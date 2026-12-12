@@ -26,6 +26,7 @@ import type { SessionTranscript } from "../session-transcript.js";
 import type { GoalNav } from "../sidebar-goals.js";
 import type { SidebarNavController } from "../sidebar-nav.js";
 import type { SidebarRail } from "../sidebar-rail.js";
+import type { StreamIngress } from "../stream-pacer.js";
 import type { TerminalLease } from "../terminal-lease.js";
 import type { WorkspaceFacts } from "../workspace-facts.js";
 import type { createAppEditor } from "./editor.js";
@@ -45,14 +46,10 @@ export interface ApplicationScope {
 	readonly tui: ApplicationShell["tui"];
 	readonly shell: ApplicationShell;
 	readonly lease: TerminalLease | undefined;
-	readonly visibleEventIngress: WeakMap<
-		object,
-		{ sequence: number; traceSequence: number; generation: number; ingressAt: number }
-	>;
 	readonly workspaceFacts: WorkspaceFacts;
 	readonly sessionTranscript: SessionTranscript;
 	readonly readStructuredEntries: SessionTranscript["readStructuredEntries"];
-	readonly recordChatEventIngress: (event: ChatLoopEvent) => void;
+	readonly recordChatEventIngress: (event: ChatLoopEvent) => StreamIngress | undefined;
 	readonly exitSummary: ReturnType<typeof createExitSummaryCollector>;
 	readonly sessionFile: ReturnType<typeof createSessionFileRecorder>;
 	readonly disposeSessionFileListeners: () => void;

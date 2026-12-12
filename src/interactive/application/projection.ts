@@ -20,7 +20,6 @@ import { createInteractiveEventProjection } from "../interactive-event-projectio
 import { createInteractiveRestart, interactiveRestartBusyReason } from "../interactive-restart.js";
 import { formatPlatformKeybindingNotice } from "../keybinding-manager.js";
 import { interopOverlaySurface } from "../overlays/interop.js";
-import { processAutoPacingAllowed } from "../stream-pacing-policy.js";
 import type { ApplicationScope } from "./scope.js";
 
 export function createAppProjection(scope: ApplicationScope) {
@@ -28,7 +27,6 @@ export function createAppProjection(scope: ApplicationScope) {
 		deps,
 		terminal,
 		tui,
-		shell,
 		exitSummary,
 		sessionTranscript,
 		sessionFile,
@@ -108,10 +106,11 @@ export function createAppProjection(scope: ApplicationScope) {
 			turnUsage?.observe(event);
 			exitSummary.observeChat(event);
 			sessionFile?.observeChat(event);
-			recordChatEventIngress(event);
+			const ingress = recordChatEventIngress(event);
 			presentation.recordChatEvent(event);
+			return ingress;
 		},
-		applyChatEvent: (event) => chatRenderer.applyEvent(event),
+		applyChatEvent: chatRenderer.applyEvent,
 		setFollowUpMessages: (messages) => {
 			followUpQueuePanel.setMessages(messages);
 			// A navigator on screen stays open when the run drains the queue under it and
@@ -143,7 +142,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		startTerminalProgress: () => agentProgress.start(),
 		stopTerminalProgress: () => agentProgress.stop(),
 		onTurnEnded: () => {
-			desktopNotifications.turnEnded();
+			desktopNotifications.turnEnded(statusController.current().summary?.stopReason);
 			scope.detachedBatchWake.poke();
 			devSession?.poke();
 			staleBuildNotice();
@@ -168,10 +167,7 @@ export function createAppProjection(scope: ApplicationScope) {
 			presentation.announceSettingChanges();
 			footer.refresh();
 			tui.requestRender();
-			const mode = settings.interface.smoothStreaming;
-			const autoAllowed = processAutoPacingAllowed(shell.hasObservedBackpressure());
-			chatRenderer.setSmoothStreamingMode(mode);
-			shell.setStreamPacingActive(mode === "on" || (mode === "auto" && autoAllowed));
+			chatRenderer.setSmoothStreamingMode(effective.interface.smoothStreaming);
 		},
 	});
 	// The overlay reads the report this process already produced at boot; it

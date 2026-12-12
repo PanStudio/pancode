@@ -21,7 +21,6 @@ import {
 	extractAssistantText,
 	extractAssistantThinking,
 	findToolSegmentOwner,
-	replaceSegmentText,
 	reportsCall,
 	scopeTerminalErrorAfterSuccessfulTool,
 	turnRetryRow,
@@ -260,7 +259,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 			onToolExecutionEnd(event);
 			return;
 		}
-		if (event.type === "message_end") {
+		if (event.type === "message_end" && event.message.role === "assistant") {
 			const current = transcript[transcript.length - 1];
 			let completedStreamedArgs = false;
 			if (current?.role === "assistant") {
@@ -300,6 +299,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 			const content = (event.message as { content?: unknown }).content;
 			const summarizedByProvider = Array.isArray(content) && content.some(isNarrationSummary);
 			if (
+				(current?.role !== "assistant" || current.messageStartSegmentIndex === undefined) &&
 				text.length === 0 &&
 				thinking.length === 0 &&
 				!notRetained &&
@@ -326,9 +326,9 @@ export function createChatEvents(scope: ChatPanelScope) {
 			// point this message began, ahead of the text the same message
 			// produced, rather than a marker dangling after the answer.
 			const messageCompleted = messageStopCompleted((event.message as { stopReason?: unknown }).stopReason);
+			const messageStart = Math.min(assistant.messageStartSegmentIndex ?? 0, assistant.segments.length);
 			closeOpenThinking(assistant, messageCompleted);
 			if (thinking.length > 0 || notRetained || hiddenByProvider) {
-				const messageStart = Math.min(assistant.messageStartSegmentIndex ?? 0, assistant.segments.length);
 				const streamedThisMessage = assistant.segments
 					.slice(messageStart)
 					.some((segment) => segment.kind === "thinking" && segment.text.length > 0);
@@ -348,7 +348,6 @@ export function createChatEvents(scope: ChatPanelScope) {
 				}
 			}
 			if (summarizedByProvider) {
-				const messageStart = Math.min(assistant.messageStartSegmentIndex ?? 0, assistant.segments.length);
 				const own = assistant.segments.slice(messageStart);
 				if (!own.some((segment) => segment.kind === "thinking" && segment.summarizedByProvider)) {
 					const firstText = own.findIndex((segment) => segment.kind === "text");
@@ -361,21 +360,14 @@ export function createChatEvents(scope: ChatPanelScope) {
 					});
 				}
 			}
-			assistant.messageStartSegmentIndex = undefined;
 			// The chat loop marks messages it sanitized after streaming (dead
 			// tool-call markup on a synthesis-locked turn); the streamed tail
 			// must be replaced, not kept alongside a duplicate segment.
 			const sanitized = (event as { lockedSynthesisSanitized?: unknown }).lockedSynthesisSanitized === true;
 			// A call the reply only wrote out leaves the prose, and the receipt or the re-prompt notice says it did not run.
-			const prose = proseBeforeWrittenCalls(event.message, text);
-			if (text.length > 0) canonicalizeMessageText(assistant, prose, sanitized || prose !== text);
-			if (!messageCompleted) {
-				// Display copy only. No later text can resolve what a cut-off stream was holding (#446).
-				const messageStart = Math.min(assistant.messageStartSegmentIndex ?? 0, assistant.segments.length);
-				for (const segment of assistant.segments.slice(messageStart))
-					if (segment.kind === "text") replaceSegmentText(segment, holdCutOffText(segment.text));
-				invalidateEntryCache(assistant);
-			}
+			const prose = text.length > 0 || sanitized ? proseBeforeWrittenCalls(event.message, text) : undefined;
+			canonicalizeMessageText(assistant, prose, messageCompleted);
+			assistant.messageStartSegmentIndex = undefined;
 			if (terminalError.length > 0) {
 				// An operator's cancel is not a route failure, and no route change fixes it.
 				const failed = (event.message as { stopReason?: unknown }).stopReason === "error";

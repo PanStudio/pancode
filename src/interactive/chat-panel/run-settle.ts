@@ -59,7 +59,7 @@ function loweredCompletion(sealed: SealedCompletion | null | undefined): Lowered
 export function createChatRunSettle(scope: ChatPanelScope) {
 	const { options, transcript, entryRenderCache, runs, workerEntries, liveReceipts, now } = scope;
 	const { invalidateEntryCache } = scope.cache;
-	const { settleUnfinishedToolSegment, closeOpenThinking } = scope.segments;
+	const { settleUnfinishedToolSegment, closeOpenThinking, canonicalizeMessageText } = scope.segments;
 	const { trackReceipt } = scope.receipts;
 	/** The attempts a retry status says went out again. A live run hears of its recovery after its receipt, a replay before. */
 	const noteRunRetries = (status: RetryStatusPayload): void => {
@@ -105,8 +105,9 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 			}
 			if (entry.pending) {
 				invalidateEntryCache(entry);
-				// A message that settled closed its own reasoning, so this one never got a stop reason.
+				// A message that settled closed its own segments, so anything still open never got a stop reason.
 				closeOpenThinking(entry, false);
+				canonicalizeMessageText(entry, undefined, false);
 				entry.pending = false;
 				entry.messageStartSegmentIndex = undefined;
 			}

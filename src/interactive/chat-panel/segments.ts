@@ -228,62 +228,47 @@ export function createChatSegments(scope: ChatPanelScope) {
 		});
 	};
 
-	/**
-	 * Canonicalize the streamed text of a completed assistant message.
-	 *
-	 * The streamed text is wherever this message put it, not necessarily at the
-	 * tail: a message that thinks, writes, and thinks again leaves its text
-	 * behind a thinking segment. Looking only at the tail appended the message
-	 * text a second time under the reasoning marker, so the answer read twice.
-	 *
-	 * One streamed segment that is a prefix of the final text (the common case)
-	 * is overwritten in place and flipped to finalized so the next render pipes
-	 * it through Markdown. Several streamed segments (text split by reasoning)
-	 * are each finalized where they stand; the deltas already are the text.
-	 * When the message arrived fully formed with no deltas (non-streaming
-	 * path, synthetic notices, replay), a fresh finalized segment is appended.
-	 * `replaceTail` forces the overwrite for messages the chat loop rewrote
-	 * after streaming (locked-turn markup sanitation): the streamed text is dead
-	 * there, not a prefix.
-	 */
+	/** Undefined keeps a cut-off stream's deltas. An explicitly empty rewrite removes them. */
 	const canonicalizeMessageText = (
 		entry: Extract<TranscriptEntry, { role: "assistant" }>,
-		text: string,
-		replaceTail = false,
+		text: string | undefined,
+		completed: boolean,
 	): void => {
-		if (text.length === 0 && !replaceTail) return;
-		closeOpenThinking(entry);
-		const messageStart = Math.min(entry.messageStartSegmentIndex ?? 0, entry.segments.length);
-		const streamed: TextSegment[] = [];
-		for (let index = messageStart; index < entry.segments.length; index += 1) {
-			const segment = entry.segments[index];
-			if (segment?.kind === "text" && !segment.finalized) streamed.push(segment);
+		const { segments } = entry;
+		const start = entry.messageStartSegmentIndex ?? 0;
+		const display = (value: string): string => (completed ? value : holdCutOffText(value));
+		let last = segments.length - 1;
+		while (last >= start) {
+			const segment = segments[last];
+			if (segment?.kind === "text" && !segment.finalized) break;
+			last--;
 		}
-		const finalize = (segment: TextSegment, value: string): void => {
-			replaceSegmentText(segment, value);
-			segment.finalized = true;
-			delete segment.diffusion;
-		};
-		if (replaceTail && streamed.length > 0) {
-			const [first, ...rest] = text.length > 0 ? streamed : [undefined, ...streamed];
-			if (first) finalize(first, text);
-			for (const dead of rest) if (dead) entry.segments.splice(entry.segments.indexOf(dead), 1);
+		if (last < start) {
+			if (text) segments.push({ kind: "text", text: display(text), finalized: true });
 			return;
 		}
-		if (text.length === 0) return;
-		if (streamed.length === 1 && streamed[0] !== undefined) {
-			const only = streamed[0];
-			// A diffusion frame is the whole text so far, never a slice of it, so
-			// the settled message replaces it even when the last frame was noise.
-			if (only.diffusion || text.startsWith(only.text)) {
-				finalize(only, text);
-				return;
+		// Preserve text separated by reasoning or tool calls up to the first
+		// correction. The final message owns the remainder, including any suffix
+		// that never arrived as a delta. Only this message may be cut short (#446).
+		let offset = 0;
+		let write = start;
+		for (let index = start; index < segments.length; index++) {
+			const segment = segments[index];
+			if (!segment) continue;
+			if (segment.kind === "text" && !segment.finalized) {
+				if (text !== undefined && offset === text.length) continue;
+				const value =
+					text === undefined || (index !== last && text.startsWith(segment.text, offset))
+						? segment.text
+						: text.slice(offset);
+				offset += value.length;
+				replaceSegmentText(segment, display(value));
+				segment.finalized = true;
+				delete segment.diffusion;
 			}
-		} else if (streamed.length > 1) {
-			for (const segment of streamed) finalize(segment, segment.text);
-			return;
+			segments[write++] = segment;
 		}
-		entry.segments.push({ kind: "text", text, finalized: true });
+		segments.length = write;
 	};
 
 	/**

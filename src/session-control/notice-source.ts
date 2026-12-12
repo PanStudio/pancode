@@ -29,3 +29,9 @@ export function isNoticeSource(value: unknown): value is NoticeSource {
 }
 
 export type { NoticeLevel };
+
+/** Typed presentation cues carried alongside a notice so the transcript does not sniff words out of its text. */
+export interface NoticeOptions {
+	/** Set when the operation or run ended by cancellation, so the TUI draws the stop mark instead of the info mark. */
+	cancelled?: true;
+}

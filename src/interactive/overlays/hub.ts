@@ -22,7 +22,7 @@ import { inspectHubCopy, readHubInventory } from "../../domains/hub/index.js";
 import type { applyHubImport, planHubImport } from "../../domains/interop/index.js";
 import type { PluginScope } from "../../domains/plugins/types.js";
 import type { OverlayHandle, TUI } from "../../engine/tui.js";
-import type { NoticeLevel } from "../command-output.js";
+import type { NoticeLevel, NoticeOptions } from "../command-output.js";
 import { GLYPH } from "../theme/index.js";
 import type { HubActionPort } from "./hub-actions.js";
 import { createHubModalFlows } from "./hub-modals.js";
@@ -54,7 +54,7 @@ const SELECTOR_CYCLE: ReadonlyArray<HubCategory | undefined> = [
 export interface HubOverlayDeps {
 	lifecycle: HubActionPort;
 	setEditorText: (text: string) => void;
-	notice: (level: NoticeLevel, text: string) => void;
+	notice: (level: NoticeLevel, text: string, options?: NoticeOptions) => void;
 	onClose: () => void;
 	initialMode?: HubMode;
 	initialSelector?: HubCategory;

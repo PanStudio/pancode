@@ -27,9 +27,11 @@ export function colorDepth(env: NodeJS.ProcessEnv = process.env): ColorDepth {
 	return "256";
 }
 
-/** Explicit ASCII UI glyphs, or a terminal with no declared glyph capabilities. */
+/** Only the bare portable locales imply ASCII. C.UTF-8 still supports Unicode. */
 export function asciiOnly(env: NodeJS.ProcessEnv = process.env): boolean {
-	return env.PANCODE_ASCII === "1" || env.TERM === "dumb" || env.TERM === "unknown";
+	if (env.PANCODE_ASCII === "1" || env.TERM === "dumb" || env.TERM === "unknown") return true;
+	const locale = env.LC_ALL || env.LC_CTYPE || env.LANG;
+	return locale === "C" || locale === "POSIX";
 }
 
 /** Shared by every terminal animation; static labels still convey active work. */

@@ -6,7 +6,7 @@ import { hubImportOutcome, hubRefreshTouch } from "../../domains/hub/index.js";
 import type { HubImportPlan } from "../../domains/interop/index.js";
 import { applyHubImport, planHubImport, releaseHubImport } from "../../domains/interop/index.js";
 import { stripTerminalSequences, type TUI } from "../../engine/tui.js";
-import type { NoticeLevel } from "../command-output.js";
+import type { NoticeLevel, NoticeOptions } from "../command-output.js";
 import { fitUnits, keyCap, pancodeTheme } from "../theme/index.js";
 import type { HubActionPort } from "./hub-actions.js";
 import { type HubRowSet, type HubRowSubject, type HubView, hubRowActions } from "./hub-model.js";
@@ -20,7 +20,7 @@ export interface HubModalFlowsContext {
 	cwd: string;
 	view: HubView;
 	lifecycle: HubActionPort;
-	notice: (level: NoticeLevel, text: string) => void;
+	notice: (level: NoticeLevel, text: string, options?: NoticeOptions) => void;
 	columns: () => number;
 	openReview?: typeof openHubReviewOverlay;
 	openImportReview?: typeof openHubImportOverlay;
@@ -111,7 +111,7 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 				child = null;
 				ctx.lifecycle.release(plan);
 				restore();
-				ctx.notice("info", `${refWords(ref)}: canceled; nothing was written.`);
+				ctx.notice("info", `${refWords(ref)}: canceled; nothing was written.`, { cancelled: true });
 				review.hide();
 			},
 			onDone: (result) => {
@@ -204,7 +204,7 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 				// reviewed bytes leave no trace, not merely that nothing was installed.
 				releaseHubImport(plan);
 				restore();
-				ctx.notice("info", `Import of ${plan.id ?? source} canceled; nothing was written.`);
+				ctx.notice("info", `Import of ${plan.id ?? source} canceled; nothing was written.`, { cancelled: true });
 				review.hide();
 			},
 			onDone: (result) => {

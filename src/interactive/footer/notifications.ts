@@ -23,6 +23,7 @@ import { visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { fitFooterText } from "../footer-panel.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
+import type { TurnStopReason } from "../status/index.js";
 import type { PancodeTheme, PancodeToken } from "../theme/index.js";
 import { GLYPH, pancodeTheme, sectionRule } from "../theme/index.js";
 
@@ -156,7 +157,7 @@ const DESKTOP_NOTIFY_BODY_MAX_BYTES = 128;
  * back; the id is a generated identifier, never operator or model text.
  */
 type DesktopNotifyEvent =
-	| { kind: "turn-finished" }
+	| { kind: "turn-ended"; reason: TurnStopReason | undefined }
 	| { kind: "batch-settled"; shortId: string }
 	| { kind: "operator-waiting" };
 
@@ -207,9 +208,20 @@ function boundNotifyBytes(text: string, maxBytes: number): string {
 	return out;
 }
 
+const TURN_NOTIFICATION: Record<TurnStopReason, string> = {
+	stop: "turn finished",
+	toolUse: "turn finished",
+	error: "turn failed",
+	aborted: "turn canceled",
+	cancelled: "turn canceled",
+	generation_guard: "generation stopped",
+	length: "turn reached the output limit",
+	no_answer: "turn ended without an answer",
+};
+
 /** The closed-vocabulary body for one event. */
 function desktopNotifyBody(event: DesktopNotifyEvent): string {
-	if (event.kind === "turn-finished") return "turn finished";
+	if (event.kind === "turn-ended") return event.reason ? TURN_NOTIFICATION[event.reason] : "turn ended";
 	// One event for a worker permission and an ask_user question alike, so the words fit both.
 	if (event.kind === "operator-waiting") return "waiting for you";
 	const shortId = boundNotifyBytes(sanitizeNotifyText(event.shortId), 32);
@@ -298,7 +310,7 @@ export interface InteractiveDesktopNotificationsDeps extends DesktopNotifierDeps
 
 export interface InteractiveDesktopNotifications {
 	/** A model turn reached its end. */
-	turnEnded(): void;
+	turnEnded(reason: TurnStopReason | undefined): void;
 	/** A dispatch run reached a terminal state; announces any batch that settled with it. */
 	dispatchSettled(): void;
 	/** A worker permission or an ask_user request parked waiting for the operator. */
@@ -323,8 +335,8 @@ export function createInteractiveDesktopNotifications(
 	const notifier = createDesktopNotifier(deps);
 	const announcedBatches = new Set<string>();
 	return {
-		turnEnded(): void {
-			notifier.notify({ kind: "turn-finished" });
+		turnEnded(reason): void {
+			notifier.notify({ kind: "turn-ended", reason });
 		},
 		dispatchSettled(): void {
 			const getOpenBatches = deps.getOpenBatches;

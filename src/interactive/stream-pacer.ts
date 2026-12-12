@@ -1,590 +1,215 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/**
- * Presentation-local adaptive pacing for streamed assistant text.
- *
- * This module deliberately knows nothing about the event bus, ChatPanel, or
- * the terminal. It owns only the ordered display-mutation queue. Callers keep
- * canonical events and persistence synchronous, then apply the slices emitted
- * here directly to their presentation model.
- */
-
+/** Ordered presentation slices. The frame clock owns scheduling; the transcript owns layout. */
+import type { SmoothStreaming } from "../core/defaults.js";
 import type { FrameClock } from "../core/frame-clock.js";
 
-export type SmoothStreamingMode = "off" | "auto" | "on";
-
-export type StreamEventClass =
-	| "transparent-mirror"
-	| "paced-display-content"
-	| "ordered-content-boundary"
-	| "cumulative-live-state"
-	| "non-transcript-input";
-
-export interface StreamSemanticEvent {
-	type: string;
-	assistantMessageEvent?: { type?: unknown };
-}
-
-const NON_TRANSCRIPT_INPUT_TYPES: ReadonlySet<string> = new Set([
-	"cursor_move",
-	"editor_mutation",
-	"input",
-	"overlay_action",
-	"scroll",
-]);
-
-/**
- * Classify an ingress event by the ordering action its presentation consumer
- * must take. Unknown events are boundaries: an extra synchronous drain is
- * safer than allowing delayed assistant text to cross a new mutation kind.
- */
-export function classifyStreamEvent(event: StreamSemanticEvent): StreamEventClass {
-	if (event.type === "message_update") {
-		const innerType = event.assistantMessageEvent?.type;
-		if (
-			innerType === "text_start" ||
-			innerType === "text_delta" ||
-			innerType === "text_end" ||
-			innerType === "thinking_start" ||
-			innerType === "thinking_delta" ||
-			innerType === "thinking_end"
-		) {
-			return "transparent-mirror";
-		}
-		if (innerType === "toolcall_delta") return "cumulative-live-state";
-	}
-	if (event.type === "text_delta" || event.type === "thinking_delta") return "paced-display-content";
-	// A diffusion frame is the whole text so far, not a slice to pace: it
-	// drains anything queued ahead of it and replaces the live segment.
-	if (event.type === "tool_execution_update" || event.type === "text_frame") return "cumulative-live-state";
-	if (NON_TRANSCRIPT_INPUT_TYPES.has(event.type)) return "non-transcript-input";
-	return "ordered-content-boundary";
-}
-
-type StreamContentKind = "text" | "thinking";
-type StreamPacerGeneration = string | number;
-type StreamPacerSliceReason = "first" | "tick" | "deadline" | "capacity" | "flush" | "off" | "folded";
-
-interface StreamPacerAdmission {
-	/** Canonical ingress sequence. Values must increase for accepted items. */
+export interface StreamIngress {
 	sequence: number;
-	generation: StreamPacerGeneration;
-	kind: StreamContentKind;
-	contentIndex: number;
-	text: string;
-	/** Canonical monotonic ingress time. Defaults to the injected clock. */
-	ingressAt?: number;
-	/**
-	 * Folded thinking still mutates the panel's complete backing state and live
-	 * counter, but is consumed as one item instead of spending animation ticks.
-	 */
-	folded?: boolean;
-	/** Reject work captured before a boundary/reset instead of crossing epochs. */
-	epoch?: number;
-}
-
-export interface StreamPacerSlice {
-	sequence: number;
-	generation: StreamPacerGeneration;
-	epoch: number;
-	kind: StreamContentKind;
-	contentIndex: number;
-	text: string;
+	generation: number;
 	ingressAt: number;
-	reason: StreamPacerSliceReason;
-	graphemes: number;
-	bytes: number;
-	remainingGraphemes: number;
+}
+
+interface Delta {
+	kind: "text" | "thinking";
+	contentIndex: number;
+	text: string;
+}
+
+interface Admission extends StreamIngress, Delta {
+	folded: boolean;
+}
+
+export interface StreamPacerSlice extends Delta {
+	sequence: number;
 	finalForItem: boolean;
 }
 
-interface StreamPacerSnapshot {
-	mode: SmoothStreamingMode;
-	epoch: number;
-	queuedItems: number;
-	queuedGraphemes: number;
-	queuedBytes: number;
-	oldestAgeMs: number;
-	timerPending: boolean;
-	disposed: boolean;
-}
-
-interface StreamPacerFlushResult {
-	reason: string;
-	fromEpoch: number;
-	toEpoch: number;
-	items: number;
-	graphemes: number;
-	bytes: number;
-}
-
-export interface StreamPacerOptions {
-	mode: SmoothStreamingMode;
+interface StreamPacerOptions {
+	mode: SmoothStreaming;
 	frameClock: FrameClock;
-	onSlice: (slice: StreamPacerSlice) => void;
-	/** Balances external queue accounting when a reset intentionally discards content. */
-	onDiscard?: (sequence: number) => void;
-	/** Re-evaluated at admission/tick time. Defaults false for conservative auto. */
+	onSlice(slice: StreamPacerSlice): void;
+	onDiscard(sequence: number): void;
 	isAutoPacingAllowed?: () => boolean;
-	/** The shortest window a burst spreads over; a slower provider cadence widens it. */
-	maxOldestAgeMs?: number;
-	/** The widest window a burst spreads over, whatever the provider's cadence. */
-	maxBurstSpreadMs?: number;
-	maxQueueGraphemes?: number;
-	maxQueueBytes?: number;
-	maxSliceGraphemes?: number;
-	maxSliceBytes?: number;
-	firstSliceGraphemes?: number;
-}
-
-export interface StreamPacer {
-	readonly epoch: number;
-	readonly mode: SmoothStreamingMode;
-	enqueue(admission: StreamPacerAdmission): { accepted: boolean; epoch: number };
-	/** Consume at most one bounded visible slice (a folded item is intentionally whole). */
-	dequeue(maxGraphemes?: number, reason?: StreamPacerSliceReason): StreamPacerSlice | null;
-	/** Invalidate scheduled callbacks, then synchronously drain all prior-epoch content. */
-	flush(reason: string): StreamPacerFlushResult;
-	/** Drop queued content after a reset/session switch, making captured work stale. */
-	invalidateEpoch(): number;
-	/** Changing to a bypass mode synchronously settles existing content first. */
-	setMode(mode: SmoothStreamingMode): void;
-	snapshot(): StreamPacerSnapshot;
-	dispose(reason?: string): StreamPacerFlushResult;
+	onPacingChange?: (active: boolean) => void;
 }
 
 interface QueueItem {
-	sequence: number;
-	generation: StreamPacerGeneration;
-	epoch: number;
-	kind: StreamContentKind;
-	contentIndex: number;
-	ingressAt: number;
-	folded: boolean;
-	graphemes: string[];
-	graphemeBytes: number[];
+	delta: Admission;
+	/** End offsets in the original string. ASCII and whole folded items need no index. */
+	ends: number[] | null;
 	offset: number;
+	remaining: number;
+	bytes: number;
 }
 
-/** Wall-clock latency ceiling for queued streamed text, independent of display refresh rate. */
-const DEFAULT_MAX_AGE_MS = 60;
-/** Wall-clock upper bound on spreading a chunky provider burst, independent of display refresh rate. */
-const DEFAULT_MAX_BURST_SPREAD_MS = 250;
-/** Weight of the newest gap between bursts in the provider cadence estimate. */
+const MIN_SPREAD_MS = 60;
+const MAX_SPREAD_MS = 250;
 const CADENCE_WEIGHT = 0.3;
-const DEFAULT_MAX_QUEUE_GRAPHEMES = 8_192;
-const DEFAULT_MAX_QUEUE_BYTES = 512 * 1_024;
-const DEFAULT_MAX_SLICE_GRAPHEMES = 64;
-const DEFAULT_MAX_SLICE_BYTES = 16 * 1_024;
-/**
- * A delta that lands on an empty queue is released at once, up to one slice, so
- * only the excess of a burst is ever spread out. Releasing by a fixed rate held
- * every token at 60 tokens a second behind the age deadline, measured through a
- * PTY as 73 ms from arrival to paint against 6 ms with pacing off, and it held
- * a token after a pause just as long on an idle screen.
- */
-const DEFAULT_FIRST_SLICE_GRAPHEMES = DEFAULT_MAX_SLICE_GRAPHEMES;
+const MAX_QUEUE_GRAPHEMES = 8192;
+const MAX_QUEUE_BYTES = 512 * 1024;
+const MAX_SLICE_GRAPHEMES = 64;
+const MAX_SLICE_BYTES = 16 * 1024;
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function positiveFinite(value: number | undefined, fallback: number): number {
-	return value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback;
-}
-
-function nonnegativeFinite(value: number | undefined, fallback: number): number {
-	return value !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback;
-}
-
-const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-/** True when every code unit is ASCII and not CR, so each character is one 1-byte grapheme. */
-function isPlainAscii(text: string): boolean {
-	for (let index = 0; index < text.length; index += 1) {
-		const code = text.charCodeAt(index);
-		if (code >= 0x80 || code === 13) return false;
-	}
-	return true;
-}
-
-function segmentForPacer(text: string): { graphemes: string[]; graphemeBytes: number[]; itemBytes: number } {
-	if (isPlainAscii(text)) {
-		const len = text.length;
-		const graphemes = new Array<string>(len);
-		const graphemeBytes = new Array<number>(len);
-		for (let index = 0; index < len; index += 1) {
-			graphemes[index] = text.charAt(index);
-			graphemeBytes[index] = 1;
+function indexGraphemes(text: string): number[] | null {
+	for (let i = 0; i < text.length; i++) {
+		if (text.charCodeAt(i) >= 0x80 || text.charCodeAt(i) === 13) {
+			return Array.from(segmenter.segment(text), ({ index, segment }) => index + segment.length);
 		}
-		return { graphemes, graphemeBytes, itemBytes: len };
 	}
-	const graphemes = Array.from(GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
-	const graphemeBytes = new Array<number>(graphemes.length);
-	let itemBytes = 0;
-	for (let index = 0; index < graphemes.length; index += 1) {
-		const b = Buffer.byteLength(graphemes[index] as string);
-		graphemeBytes[index] = b;
-		itemBytes += b;
-	}
-	return { graphemes, graphemeBytes, itemBytes };
+	return null;
 }
 
-function countGraphemesFast(text: string): number {
-	if (isPlainAscii(text)) return text.length;
-	let count = 0;
-	for (const _part of GRAPHEME_SEGMENTER.segment(text)) count += 1;
-	return count;
+function position(item: QueueItem, offset: number): number {
+	return offset === 0 ? 0 : (item.ends?.[offset - 1] ?? offset);
 }
 
-export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
-	const { frameClock } = options;
-	const now = frameClock.now;
-	const maxOldestAgeMs = positiveFinite(options.maxOldestAgeMs, DEFAULT_MAX_AGE_MS);
-	const maxBurstSpreadMs = Math.max(
-		maxOldestAgeMs,
-		positiveFinite(options.maxBurstSpreadMs, DEFAULT_MAX_BURST_SPREAD_MS),
-	);
-	const maxQueueGraphemes = Math.max(
-		1,
-		Math.floor(positiveFinite(options.maxQueueGraphemes, DEFAULT_MAX_QUEUE_GRAPHEMES)),
-	);
-	const maxQueueBytes = Math.max(1, Math.floor(positiveFinite(options.maxQueueBytes, DEFAULT_MAX_QUEUE_BYTES)));
-	const maxSliceGraphemes = Math.max(
-		1,
-		Math.floor(positiveFinite(options.maxSliceGraphemes, DEFAULT_MAX_SLICE_GRAPHEMES)),
-	);
-	const maxSliceBytes = Math.max(1, Math.floor(positiveFinite(options.maxSliceBytes, DEFAULT_MAX_SLICE_BYTES)));
-	const firstSliceGraphemes = Math.max(
-		0,
-		Math.floor(nonnegativeFinite(options.firstSliceGraphemes, DEFAULT_FIRST_SLICE_GRAPHEMES)),
-	);
-
+export function createStreamPacer(options: StreamPacerOptions) {
+	const { frameClock, onSlice, onDiscard } = options;
 	let mode = options.mode;
-	let epoch = 0;
-	let disposed = false;
-	let frameArmed = false;
 	let queue: QueueItem[] = [];
-	let queuedGraphemes = 0;
+	let visibleGraphemes = 0;
 	let queuedBytes = 0;
 	let lastSequence = -Infinity;
-	let activeGeneration: StreamPacerGeneration | null = null;
-	/** The next delta landed on an empty queue, so it owes the screen no wait. */
-	let releaseAtOnce = true;
+	let firstFrame = true;
+	let generation: Admission["generation"] | null = null;
 	let lastBurstAt: number | null = null;
-	let burstCadenceMs = 0;
+	let cadence = 0;
 
-	const pacingAllowed = (): boolean => mode === "on" || (mode === "auto" && (options.isAutoPacingAllowed?.() ?? false));
-
-	const cancelTimer = (): void => {
-		frameArmed = false;
-	};
-
-	const oldestAge = (at: number): number => {
-		const head = queue[0];
-		return head ? Math.max(0, at - head.ingressAt) : 0;
-	};
-
-	const stepOnFrame = (tickAt: number): void => {
-		if (!frameArmed || disposed) {
-			frameArmed = false;
-			return;
+	let active: boolean | undefined;
+	const pacingAllowed = (): boolean => {
+		const next = mode === "on" || (mode === "auto" && options.isAutoPacingAllowed?.() === true);
+		if (next !== active) {
+			active = next;
+			options.onPacingChange?.(next);
 		}
-		frameArmed = false;
-		if (!pacingAllowed()) {
-			flush("auto-bypass");
-			return;
-		}
-		if (queue.length === 0) return;
-		if (releaseAtOnce && firstSliceGraphemes > 0) {
-			releaseAtOnce = false;
-			// Deltas read from one network chunk are one arrival and share the release.
-			for (let budget = firstSliceGraphemes; budget > 0 && queue.length > 0; ) {
-				const first = dequeueInternal(budget, "first");
-				if (!first) break;
-				if (first.reason !== "folded") budget -= first.graphemes;
-			}
-			consumeFoldedHeads();
-			schedule();
-			return;
-		}
-		const window = spreadWindowMs();
-
-		// Every overdue item is settled now. Per-slice limits remain intact, so
-		// mutation consumers never receive an unexpectedly giant visible chunk.
-		while (queue[0] && oldestAge(tickAt) >= window) {
-			const head = queue[0];
-			if (!head) break;
-			const before = head.offset;
-			dequeueInternal(maxSliceGraphemes, "deadline");
-			if (queue[0] === head && head.offset === before) break;
-		}
-
-		// Whatever is left shares the ticks remaining before its deadline, so a
-		// burst lands as even steps and never as a trickle and then a dump.
-		const ticksLeft = Math.max(1, Math.ceil((window - oldestAge(tickAt)) / frameClock.periodMs));
-		let budget = Math.ceil(queuedGraphemes / ticksLeft);
-		while (budget > 0 && queue.length > 0) {
-			const slice = dequeueInternal(budget, "tick");
-			if (!slice) break;
-			if (slice.reason !== "folded") budget -= slice.graphemes;
-		}
-		consumeFoldedHeads();
-		schedule();
+		return next;
 	};
+	pacingAllowed();
 
-	const schedule = (): void => {
-		if (disposed || frameArmed || queue.length === 0 || !pacingAllowed()) return;
-		frameArmed = true;
-		frameClock.requestBeforeFrame(stepOnFrame);
-	};
-
-	/**
-	 * A provider that sends a block every 200 ms leaves 200 ms for its block to
-	 * land in, so spreading over less only trades one stall for a shorter burst.
-	 */
-	const spreadWindowMs = (): number => Math.min(maxBurstSpreadMs, Math.max(maxOldestAgeMs, burstCadenceMs));
-
-	const noteArrival = (at: number): void => {
-		const gap = lastBurstAt === null ? null : at - lastBurstAt;
-		// Two arrivals inside one frame period land in the same frame, so they are one burst.
-		if (gap !== null && gap <= frameClock.periodMs) return;
-		lastBurstAt = at;
-		if (gap !== null) burstCadenceMs += (gap - burstCadenceMs) * CADENCE_WEIGHT;
-	};
-
-	const dequeueInternal = (requestedGraphemes: number, reason: StreamPacerSliceReason): StreamPacerSlice | null => {
-		const head = queue[0];
-		if (!head) return null;
-		const remaining = head.graphemes.length - head.offset;
-		if (remaining <= 0) return null;
-
-		let take = head.folded
-			? remaining
-			: Math.max(1, Math.min(remaining, maxSliceGraphemes, Math.floor(requestedGraphemes)));
-		let bytes = 0;
-		if (!head.folded) {
+	const release = (item: QueueItem, budget: number): number => {
+		const { delta, offset, remaining } = item;
+		if (delta.folded) {
+			queue.shift();
+			queuedBytes -= item.bytes;
+			onSlice({ ...delta, finalForItem: true });
+			return 0;
+		}
+		let take = Math.min(remaining, budget, MAX_SLICE_GRAPHEMES);
+		const start = position(item, offset);
+		let text = delta.text.slice(start, position(item, offset + take));
+		let bytes = item.ends === null ? take : take === remaining ? item.bytes : Buffer.byteLength(text);
+		// Only unusually large clusters can exceed the byte cap within 64
+		// graphemes. Never split one, even when it alone exceeds the cap.
+		if (bytes > MAX_SLICE_BYTES && take > 1) {
+			const limit = take;
 			take = 0;
-			const limit = Math.max(1, Math.min(remaining, maxSliceGraphemes, Math.floor(requestedGraphemes)));
+			bytes = 0;
 			while (take < limit) {
-				const nextBytes = head.graphemeBytes[head.offset + take];
-				if (nextBytes === undefined) break;
-				if (take > 0 && bytes + nextBytes > maxSliceBytes) break;
-				bytes += nextBytes;
-				take += 1;
+				const at = offset + take;
+				const size = Buffer.byteLength(delta.text.slice(position(item, at), position(item, at + 1)));
+				if (take > 0 && bytes + size > MAX_SLICE_BYTES) break;
+				bytes += size;
+				take++;
 			}
-		} else {
-			for (let index = head.offset; index < head.graphemes.length; index += 1) {
-				bytes += head.graphemeBytes[index] ?? 0;
-			}
+			text = delta.text.slice(start, position(item, offset + take));
 		}
-
-		const start = head.offset;
-		const end = start + take;
-		const text = head.graphemes.slice(start, end).join("");
-		head.offset = end;
-		queuedGraphemes -= take;
 		queuedBytes -= bytes;
-		const finalForItem = head.offset === head.graphemes.length;
-		if (finalForItem) queue.shift();
-		if (queue.length === 0) {
-			activeGeneration = null;
-			releaseAtOnce = true;
-		}
-
-		const slice: StreamPacerSlice = {
-			sequence: head.sequence,
-			generation: head.generation,
-			epoch: head.epoch,
-			kind: head.kind,
-			contentIndex: head.contentIndex,
-			text,
-			ingressAt: head.ingressAt,
-			reason: head.folded ? "folded" : reason,
-			graphemes: take,
-			bytes,
-			remainingGraphemes: head.graphemes.length - head.offset,
-			finalForItem,
-		};
-		options.onSlice(slice);
-		return slice;
+		visibleGraphemes -= take;
+		item.bytes -= bytes;
+		item.offset += take;
+		item.remaining -= take;
+		if (item.remaining === 0) queue.shift();
+		onSlice({ ...delta, text, finalForItem: item.remaining === 0 });
+		return take;
 	};
 
-	const consumeFoldedHeads = (): void => {
-		while (queue[0]?.folded) dequeueInternal(Number.MAX_SAFE_INTEGER, "folded");
-	};
-
-	const drainDetached = (detached: QueueItem[], flushReason: string): StreamPacerFlushResult => {
-		const fromEpoch = detached[0]?.epoch ?? epoch - 1;
-		let items = 0;
-		let graphemes = 0;
-		let bytes = 0;
-		for (const item of detached) {
-			const start = item.offset;
-			if (start >= item.graphemes.length) continue;
-			const text = item.graphemes.slice(start).join("");
-			let itemBytes = 0;
-			for (let index = start; index < item.graphemeBytes.length; index += 1) itemBytes += item.graphemeBytes[index] ?? 0;
-			const count = item.graphemes.length - start;
-			items += 1;
-			graphemes += count;
-			bytes += itemBytes;
-			options.onSlice({
-				sequence: item.sequence,
-				generation: item.generation,
-				epoch: item.epoch,
-				kind: item.kind,
-				contentIndex: item.contentIndex,
-				text,
-				ingressAt: item.ingressAt,
-				reason: item.folded ? "folded" : "flush",
-				graphemes: count,
-				bytes: itemBytes,
-				remainingGraphemes: 0,
-				finalForItem: true,
-			});
-		}
-		return { reason: flushReason, fromEpoch, toEpoch: epoch, items, graphemes, bytes };
-	};
-
-	const flush = (reason: string): StreamPacerFlushResult => {
-		cancelTimer();
+	const drain = (discard: boolean): void => {
+		if (!queue.length) return;
 		const detached = queue;
 		queue = [];
-		queuedGraphemes = 0;
+		visibleGraphemes = 0;
 		queuedBytes = 0;
-		activeGeneration = null;
-		epoch += 1;
-		releaseAtOnce = true;
-		return drainDetached(detached, reason);
+		for (const item of detached) {
+			if (discard) onDiscard(item.delta.sequence);
+			else onSlice({ ...item.delta, text: item.delta.text.slice(position(item, item.offset)), finalForItem: true });
+		}
 	};
 
-	const api: StreamPacer = {
-		get epoch() {
-			return epoch;
-		},
+	const stepOnFrame = (now: number): void => {
+		if (!queue.length) return;
+		if (!pacingAllowed()) {
+			drain(false);
+			return;
+		}
+		// Deltas from the same network read share the first frame's immediate
+		// slice. Only the rest of a burst is spread over the provider cadence.
+		const window = Math.min(MAX_SPREAD_MS, Math.max(MIN_SPREAD_MS, cadence));
+		while (queue[0] && now - queue[0].delta.ingressAt >= window) release(queue[0], MAX_SLICE_GRAPHEMES);
+		const head = queue[0];
+		if (!head) return;
+		const left = window - Math.max(0, now - head.delta.ingressAt);
+		const ticks = Math.max(1, Math.ceil(left / frameClock.periodMs));
+		let budget = firstFrame ? MAX_SLICE_GRAPHEMES : Math.ceil(visibleGraphemes / ticks);
+		firstFrame = false;
+		while (queue[0] && (budget > 0 || queue[0].delta.folded)) budget -= release(queue[0], budget);
+		if (queue.length) frameClock.requestBeforeFrame(stepOnFrame);
+	};
+
+	return {
 		get mode() {
 			return mode;
 		},
-		enqueue(admission) {
-			if (disposed || (admission.epoch !== undefined && admission.epoch !== epoch) || admission.text.length === 0) {
-				return { accepted: false, epoch };
+		setMode(next: SmoothStreaming) {
+			mode = next;
+			if (!pacingAllowed()) drain(false);
+		},
+		enqueue(delta: Admission) {
+			if (!Number.isFinite(delta.sequence) || delta.sequence <= lastSequence) {
+				throw new Error(`stream pacer sequence must increase (received ${delta.sequence} after ${lastSequence})`);
 			}
-			if (!Number.isFinite(admission.sequence) || admission.sequence <= lastSequence) {
-				throw new Error(`stream pacer sequence must increase (received ${admission.sequence} after ${lastSequence})`);
+			if (generation !== delta.generation) {
+				if (queue.length) throw new Error("stream pacer generation changed with queued content");
+				// User think time between turns is not a provider delivery interval.
+				generation = delta.generation;
+				lastBurstAt = null;
+				cadence = 0;
 			}
-			if (activeGeneration !== null && activeGeneration !== admission.generation) {
-				throw new Error(
-					"stream pacer generation changed with queued content; flush or invalidate the prior generation first",
-				);
-			}
+			lastSequence = delta.sequence;
 			if (!pacingAllowed()) {
-				if (queue.length > 0) flush("mode-bypass");
-				lastSequence = admission.sequence;
-				const ingressAt = admission.ingressAt ?? now();
-				const plainAscii = isPlainAscii(admission.text);
-				const graphemesCount = plainAscii ? admission.text.length : countGraphemesFast(admission.text);
-				const bytes = plainAscii ? admission.text.length : Buffer.byteLength(admission.text);
-				options.onSlice({
-					sequence: admission.sequence,
-					generation: admission.generation,
-					epoch,
-					kind: admission.kind,
-					contentIndex: admission.contentIndex,
-					text: admission.text,
-					ingressAt,
-					reason: admission.folded ? "folded" : "off",
-					graphemes: graphemesCount,
-					bytes,
-					remainingGraphemes: 0,
-					finalForItem: true,
-				});
-				return { accepted: true, epoch };
+				drain(false);
+				onSlice({ ...delta, finalForItem: true });
+				return;
 			}
-
-			const { graphemes, graphemeBytes, itemBytes } = segmentForPacer(admission.text);
-			if (graphemes.length === 0) return { accepted: false, epoch };
-			const queueWasEmpty = queue.length === 0;
-			const item: QueueItem = {
-				sequence: admission.sequence,
-				generation: admission.generation,
-				epoch,
-				kind: admission.kind,
-				contentIndex: admission.contentIndex,
-				ingressAt: admission.ingressAt ?? now(),
-				folded: admission.kind === "thinking" && admission.folded === true,
-				graphemes,
-				graphemeBytes,
-				offset: 0,
-			};
-			lastSequence = admission.sequence;
-			activeGeneration = admission.generation;
-			noteArrival(item.ingressAt);
-			// A tick already scheduled must not outlast the promise made to this delta.
-			if (queueWasEmpty) cancelTimer();
-			queue.push(item);
-			queuedGraphemes += graphemes.length;
-			queuedBytes += itemBytes;
-
-			while (queuedGraphemes > maxQueueGraphemes || queuedBytes > maxQueueBytes) {
-				if (!dequeueInternal(maxSliceGraphemes, "capacity")) break;
+			const gap = lastBurstAt === null ? null : delta.ingressAt - lastBurstAt;
+			if (gap === null || gap > frameClock.periodMs) {
+				lastBurstAt = delta.ingressAt;
+				if (gap !== null) cadence += (gap - cadence) * CADENCE_WEIGHT;
 			}
-			if (queue.length === 0) cancelTimer();
-			else schedule();
-			return { accepted: true, epoch };
-		},
-		dequeue(maxGraphemes = maxSliceGraphemes, reason = "tick") {
-			if (disposed) return null;
-			const slice = dequeueInternal(Math.max(1, Math.floor(maxGraphemes)), reason);
-			consumeFoldedHeads();
-			if (queue.length === 0) cancelTimer();
-			return slice;
-		},
-		flush,
-		invalidateEpoch() {
-			cancelTimer();
-			for (const item of queue) options.onDiscard?.(item.sequence);
-			queue = [];
-			queuedGraphemes = 0;
-			queuedBytes = 0;
-			activeGeneration = null;
-			epoch += 1;
-			releaseAtOnce = true;
-			return epoch;
-		},
-		setMode(nextMode) {
-			if (nextMode === mode) return;
-			if (
-				queue.length > 0 &&
-				(nextMode === "off" || (nextMode === "auto" && !(options.isAutoPacingAllowed?.() ?? false)))
+			// Folded reasoning must keep its place but has no visible animation
+			// budget. Bound its memory without segmenting it or rushing earlier text.
+			const ends = delta.folded ? null : indexGraphemes(delta.text);
+			const remaining = delta.folded ? 0 : (ends?.length ?? delta.text.length);
+			const bytes = Buffer.byteLength(delta.text);
+			if (!queue.length) {
+				firstFrame = true;
+				frameClock.requestBeforeFrame(stepOnFrame);
+			}
+			queue.push({ delta, ends, offset: 0, remaining, bytes });
+			visibleGraphemes += remaining;
+			queuedBytes += bytes;
+			while (
+				queue[0] &&
+				(visibleGraphemes > MAX_QUEUE_GRAPHEMES || queue.length > MAX_QUEUE_GRAPHEMES || queuedBytes > MAX_QUEUE_BYTES)
 			) {
-				flush("mode-change");
+				release(queue[0], MAX_SLICE_GRAPHEMES);
 			}
-			mode = nextMode;
-			if (queue.length > 0) schedule();
 		},
-		snapshot() {
-			return {
-				mode,
-				epoch,
-				queuedItems: queue.length,
-				queuedGraphemes,
-				queuedBytes,
-				oldestAgeMs: oldestAge(now()),
-				timerPending: frameArmed,
-				disposed,
-			};
-		},
-		dispose(reason = "dispose") {
-			if (disposed) return { reason, fromEpoch: epoch, toEpoch: epoch, items: 0, graphemes: 0, bytes: 0 };
-			cancelTimer();
-			const detached = queue;
-			queue = [];
-			queuedGraphemes = 0;
-			queuedBytes = 0;
-			activeGeneration = null;
-			epoch += 1;
-			releaseAtOnce = true;
-			disposed = true;
-			return drainDetached(detached, reason);
+		flush: () => drain(false),
+		reset() {
+			generation = null;
+			drain(true);
 		},
 	};
-
-	return api;
 }

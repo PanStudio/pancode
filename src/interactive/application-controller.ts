@@ -503,7 +503,6 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			lastCtrlCAt = 0;
 			setShutdownArmed(false);
 		}
-		if (deps.leaderKeys.isPending() && deps.leaderKeys.route(data)) return { consume: true };
 		if (deps.leaderKeys.route(data)) return { consume: true };
 		// Suspend (#413) and the tier cycle (FX-13) escape every modal owner before it routes the key. The
 		// side-question, context view, cards and dispatch board consume every key they see, and transcript search

@@ -58,7 +58,6 @@ import type { SessionTranscript } from "./session-transcript.js";
 import { createSlashCommandAutocompleteProvider } from "./slash-autocomplete.js";
 import type { StatusController, TurnSummary } from "./status/index.js";
 import { createStatusController } from "./status/index.js";
-import type { SmoothStreamingMode } from "./stream-pacer.js";
 import type { WorkspaceSurfaces } from "./surfaces/registry.js";
 import type { WelcomeDashboardComponent } from "./welcome-dashboard.js";
 import { createWelcomeDashboard } from "./welcome-dashboard.js";
@@ -178,13 +177,9 @@ export interface InteractivePresentationDeps {
 	 * fresh-start onboarding above a conversation that already has history.
 	 */
 	startsResumed?: boolean;
-	resolveVisibleEventSequence?: (event: ChatLoopEvent) => number | null;
-	resolveStreamIngress?: (
-		event: ChatLoopEvent,
-	) => { sequence: number; generation: string | number; ingressAt: number } | null;
 	commitFrame?: (reason?: string) => Promise<unknown>;
 	hasObservedBackpressure?: () => boolean;
-	onSmoothStreamingMode?: (mode: SmoothStreamingMode, pacingActive: boolean) => void;
+	onPacingChange?: (active: boolean) => void;
 	scheduleInterval?: (callback: () => void, intervalMs: number) => PresentationTickerHandle;
 	clearScheduledInterval?: (handle: PresentationTickerHandle) => void;
 	now?: () => number;
@@ -403,13 +398,11 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			requestRender();
 		},
 		changeOutputStyle: (mutation) =>
-			chatRenderer.mutate(
-				() =>
-					preserveTranscriptScroll(scope.transcriptView, deps.terminal.columns, () => {
-						mutation();
-						setPresentationTier(readSettingState().output);
-					}),
-				"output-style",
+			chatRenderer.mutate(() =>
+				preserveTranscriptScroll(scope.transcriptView, deps.terminal.columns, () => {
+					mutation();
+					setPresentationTier(readSettingState().output);
+				}),
 			),
 		announceSettingChanges,
 		getQuotaSnapshots: () => {

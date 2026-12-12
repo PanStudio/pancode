@@ -46,7 +46,7 @@ const WHISPER_CATALOG: readonly WhisperEntry[] = [
 	{
 		id: "fleet",
 		dispatch: true,
-		learnedKeys: ["/run", "/delegate", "/fleet", "key:pancode.panel.agents"],
+		learnedKeys: ["dispatch", "/run", "/delegate", "/fleet", "key:pancode.panel.agents"],
 		text: (w) =>
 			w >= 96 ? "Try /run to dispatch parallel workers" : w >= 80 ? "Try /run for parallel workers" : "Try /run workers",
 	},

@@ -48,17 +48,7 @@ const THREAD_HEADER_EVENTS = [
 ] as const;
 
 export function createAppPresentation(scope: ApplicationScope) {
-	const {
-		deps,
-		terminal,
-		tui,
-		shell,
-		lease,
-		visibleEventIngress,
-		workspaceFacts,
-		sessionTranscript,
-		readStructuredEntries,
-	} = scope;
+	const { deps, terminal, tui, shell, lease, workspaceFacts, sessionTranscript, readStructuredEntries } = scope;
 	const { operatorExtensions, workspaceSurfaces } = scope.appExtensions;
 	let cachedLivePrompts: { cwd: string; at: number; refs: PromptRef[] } | null = null;
 	const stopLivePromptsCache = deps.bus.subscribe("plugin.reloaded", () => {
@@ -207,11 +197,9 @@ export function createAppPresentation(scope: ApplicationScope) {
 			return scope.overlayLifecycle.isInspectingMutation() ? "open" : "closed";
 		},
 		getPermissionTerms: () => (scope.overlayLifecycle?.isShowingPermissionTerms() === true ? "open" : "closed"),
-		resolveVisibleEventSequence: (event) => visibleEventIngress.get(event)?.traceSequence ?? null,
-		resolveStreamIngress: (event) => visibleEventIngress.get(event) ?? null,
 		commitFrame: (reason) => shell.commitCurrentFrame(reason === "teardown" ? 300 : 30_000),
 		hasObservedBackpressure: () => shell.hasObservedBackpressure(),
-		onSmoothStreamingMode: (_mode, pacingActive) => shell.setStreamPacingActive(pacingActive),
+		onPacingChange: shell.setStreamPacingActive,
 		providers: deps.providers,
 		stateDir: deps.stateDir,
 		dispatch: deps.dispatch,
@@ -312,9 +300,11 @@ export function createAppPresentation(scope: ApplicationScope) {
 					commitSetting: withSettingFeedback((...args: Parameters<typeof yoloActivation.commit>) => {
 						const committed = yoloActivation.commit(...args);
 						const [id, next, settingScope] = args;
-						// Session overrides skip config.hot_reloaded, so a session keybinding change reloads here.
+						// Session overrides skip config.hot_reloaded.
 						if (committed && id === "interface.keybindings" && settingScope === "session")
 							keybindings.reload(deps.getSettings?.().interface.keybindings ?? next.interface.keybindings ?? {});
+						if (committed && id === "interface.smoothStreaming" && settingScope === "session")
+							chatRenderer.setSmoothStreamingMode(next.interface.smoothStreaming);
 						return committed;
 					}),
 				}
@@ -371,7 +361,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 	});
 	const busNoticeSink = {
 		appendReplayBlock: (renderBlock: Parameters<typeof chatPanel.appendReplayBlock>[0]) =>
-			chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock), "bus-notice"),
+			chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock)),
 		requestRender: () => {},
 	};
 	// Registered during presentation setup (before input/startup) so an early shutdown during lease
@@ -387,7 +377,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 					chatRenderer.mutate(() => {
 						chatPanel.appendReplayBlock(renderBlock);
 						inserted = true;
-					}, "bus-notice");
+					});
 				},
 				requestRender: () => {},
 			};
@@ -414,7 +404,13 @@ export function createAppPresentation(scope: ApplicationScope) {
 				) {
 					return;
 				}
-				appendNotice(notice.level, notice.text, busNoticeSink);
+				appendNotice(
+					notice.level,
+					notice.text,
+					busNoticeSink,
+					undefined,
+					notice.cancelled ? { cancelled: true } : undefined,
+				);
 			})
 		: undefined;
 	// `/attach`: a second terminal watches this session, answers its card, or pairs.
