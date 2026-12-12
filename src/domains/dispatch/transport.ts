@@ -253,7 +253,8 @@ export function killRemoteWorkerGroup(
 	const command = [
 		`kill -0 ${target} 2>/dev/null || exit 0`,
 		// Verify the live pid is still a PanCode worker before signalling so PID reuse cannot kill an unrelated process.
-		`cmd=$(ps -p ${checkPid} -o args= 2>/dev/null) || exit 1`,
+		// BusyBox ps has no -p, so Linux reads /proc and macOS falls back to ps.
+		`cmd=$(tr '\\0' ' ' 2>/dev/null </proc/${checkPid}/cmdline || ps -p ${checkPid} -o args= 2>/dev/null) || exit 1`,
 		`case "$cmd" in *pancode-worker*|*pancode*worker*|*worker/entry.*) ;; *) exit 1 ;; esac`,
 		`kill -TERM ${target} 2>/dev/null || exit 1`,
 		`for attempt in 1 2 3; do kill -0 ${target} 2>/dev/null || exit 0; sleep 1; done`,
