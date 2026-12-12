@@ -143,7 +143,12 @@ export const PANTERM_KEY_ALLOWLIST = {
 	},
 	fontSizeUp: {
 		action: "IncreaseFontSize",
-		keys: { linux: ["ctrl+=", "ctrl++"], win32: ["ctrl+=", "ctrl++"], darwin: ["super+=", "super++"] },
+		// Rio matches shifted keys by their unmodified character. On a US keyboard "+" is Shift+=.
+		keys: {
+			linux: ["ctrl+=", "ctrl++", "ctrl+shift+="],
+			win32: ["ctrl+=", "ctrl++", "ctrl+shift+="],
+			darwin: ["super+=", "super++", "super+shift+="],
+		},
 	},
 	fontSizeDown: {
 		action: "DecreaseFontSize",
