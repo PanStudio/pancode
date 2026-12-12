@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
+import type { DetachedBatchRecord } from "../domains/dispatch/detached-batches.js";
 import { isFleetRootId } from "../domains/dispatch/fleet-root-record.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
 import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
@@ -37,7 +38,7 @@ export interface TurnControlRunnerDeps {
 	getTurnConstraints(): TurnConstraints | undefined;
 	readSessionEntries?(): ReadonlyArray<SessionEntry>;
 	/** Finished detached batches, and sealed model-started fleet roots nothing has collected. */
-	finishedDetachedBatchIds(): ReadonlyArray<string>;
+	finishedDetachedBatchIds(snapshot: ReadonlyArray<DetachedBatchRecord>): ReadonlyArray<string>;
 	/** The session's fleet launcher, told when the controller collects a root. */
 	fleetRuns?: Pick<FleetRunLauncher, "markCollected">;
 	emitNotice(text: string): void;
@@ -55,11 +56,12 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 			const dispatch = deps.dispatch;
 			if (input.signal.aborted || !dispatch) return empty;
 			try {
-				const sessionId = deps.getInvokeOptions?.().sessionId;
-				const views = batchesCollectedElsewhere(dispatch, sessionId);
-				const ready = deps.getTurnConstraints() === undefined ? deps.finishedDetachedBatchIds() : [];
+				const snapshot = dispatch.detached?.list({ includeCollected: true }) ?? [];
+				const ready = deps.getTurnConstraints() === undefined ? deps.finishedDetachedBatchIds(snapshot) : [];
+				if (snapshot.length === 0 && ready.length === 0) return empty;
+				const owner = dispatchOwnerOf(dispatch, deps.getInvokeOptions?.().sessionId);
+				const views = batchesCollectedElsewhere(dispatch, owner.sessionId, snapshot);
 				if (views.length === 0 && ready.length === 0) return empty;
-				const owner = dispatchOwnerOf(dispatch, sessionId);
 				const acknowledge = async (id: string, notice: boolean): Promise<void> => {
 					try {
 						if (notice) await dispatch.detached?.markOwnerTold?.(id);

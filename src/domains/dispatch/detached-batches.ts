@@ -26,15 +26,18 @@ import { pancodeStateDir } from "../../core/xdg.js";
 import { readSessionFileEntries, sessionCurrentPath, sessionRecorded } from "../../engine/session.js";
 import { registeredLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import { committedCollections } from "../../lib/turn-control/index.js";
-import type { CollectiveView } from "../agentives/index.js";
+import type { CollectiveView, LedgerSource } from "../agentives/index.js";
 import {
 	collectCollective,
 	detachCollective,
 	foldLedger,
+	heldLedger,
+	ledgerDir,
+	ledgerFilesVersion,
 	listHostLedgerIds,
 	normalizeLedgerId,
 	openCollective,
-	readLedgerSource,
+	readAgentLedgerFiles,
 	SESSIONLESS_COLLECTOR,
 	tellCollectiveOwner,
 } from "../agentives/index.js";
@@ -158,21 +161,43 @@ function projectDetachedBatch(ledgerId: string, view: CollectiveView): DetachedB
 	};
 }
 
-function readLedgerDetachedBatches(ledgerId: string): Array<{ collective: string; record: DetachedBatchRecord }> {
-	let source: ReturnType<typeof readLedgerSource>;
+type LedgerBatch = { collective: string; record: DetachedBatchRecord };
+const projections = new Map<
+	string,
+	{ version: string; last: LedgerSource["entries"][number] | undefined; batches: LedgerBatch[] }
+>();
+
+function readLedgerDetachedBatches(ledgerId: string): LedgerBatch[] {
+	const dir = ledgerDir(ledgerId);
+	const live = heldLedger(ledgerId);
+	const last = live?.source.entries.at(-1);
+	let version: string;
+	let views: CollectiveView[];
 	try {
-		source = readLedgerSource(ledgerId);
+		version = ledgerFilesVersion(dir);
+		const prior = projections.get(dir);
+		if (prior?.version === version && prior.last === last) return prior.batches;
+		// A new owner may have appended since our last flush. Only the writer's unflushed suffix can be ahead of disk.
+		const disk = readAgentLedgerFiles(ledgerId);
+		views =
+			live && live.source.epoch >= disk.epoch && live.source.entries.length > disk.entries.length
+				? live.collectiveViews()
+				: foldLedger(disk.entries).collectives;
 	} catch {
 		return [];
 	}
-	if (source.entries.length === 0) return [];
-	const folded = foldLedger(source.entries);
-	const out: Array<{ collective: string; record: DetachedBatchRecord }> = [];
-	for (const view of folded.collectives) {
+	const batches: LedgerBatch[] = [];
+	for (const view of views) {
 		const record = projectDetachedBatch(ledgerId, view);
-		if (record !== null) out.push({ collective: view.id, record });
+		if (record !== null) batches.push({ collective: view.id, record });
 	}
-	return out;
+	projections.delete(dir);
+	projections.set(dir, { version, last, batches });
+	if (projections.size > 512) {
+		const oldest = projections.keys().next().value;
+		if (oldest !== undefined) projections.delete(oldest);
+	}
+	return batches;
 }
 
 function locateDetachedBatch(
@@ -268,7 +293,7 @@ export function listDetachedBatches(opts?: { includeCollected?: boolean }): Read
 	for (const ledgerId of listHostLedgerIds()) {
 		for (const entry of readLedgerDetachedBatches(ledgerId)) {
 			const record = deliveryView(entry.record);
-			if (opts?.includeCollected === true || record.collectedAt === null) batches.push(record);
+			if (opts?.includeCollected === true || record.collectedAt === null) batches.push(structuredClone(record));
 		}
 	}
 	batches.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -277,7 +302,7 @@ export function listDetachedBatches(opts?: { includeCollected?: boolean }): Read
 
 export function getDetachedBatch(batchId: string): DetachedBatchRecord | null {
 	const located = locateDetachedBatch(batchId);
-	return located ? deliveryView(located.record) : null;
+	return located ? structuredClone(deliveryView(located.record)) : null;
 }
 
 /**
