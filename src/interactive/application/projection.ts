@@ -108,10 +108,11 @@ export function createAppProjection(scope: ApplicationScope) {
 			turnUsage?.observe(event);
 			exitSummary.observeChat(event);
 			sessionFile?.observeChat(event);
-			recordChatEventIngress(event);
+			const ingress = recordChatEventIngress(event);
 			presentation.recordChatEvent(event);
+			return ingress;
 		},
-		applyChatEvent: (event) => chatRenderer.applyEvent(event),
+		applyChatEvent: chatRenderer.applyEvent,
 		setFollowUpMessages: (messages) => {
 			followUpQueuePanel.setMessages(messages);
 			// A navigator on screen stays open when the run drains the queue under it and

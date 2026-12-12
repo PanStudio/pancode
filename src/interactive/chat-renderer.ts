@@ -80,7 +80,7 @@ import { type NoticeMark, renderNoticeRow, renderTranscriptNotice } from "./rend
 import { renderRetryStatus } from "./renderers/retry-status.js";
 import { renderSkillSurfaceRow } from "./renderers/skill-rows.js";
 import { renderBashTranscriptExecution, renderToolResultOnly } from "./renderers/tool-execution.js";
-import { createStreamPacer, type StreamPacerSlice } from "./stream-pacer.js";
+import { createStreamPacer, type StreamIngress, type StreamPacerSlice } from "./stream-pacer.js";
 import { GLYPH } from "./theme/index.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
 import {
@@ -129,12 +129,8 @@ export interface CreateCoalescingChatRendererDeps {
 	chatPanel: ChatPanel;
 	frameClock: FrameClock;
 	requestRender: () => void;
-	/** Sequence captured at canonical projection ingress before this panel consumer runs. */
-	visibleEventSequence?: (event: ChatLoopEvent) => number | null;
 	onQueue?: (eventSeq: number, action: "admit" | "dequeue") => void;
 	onPanelApplied?: (eventSeq: number) => void;
-	/** Canonical presentation-ingress identity; absent keeps the unpaced path. */
-	streamIngress?: (event: ChatLoopEvent) => { sequence: number; generation: string | number; ingressAt: number } | null;
 	getSmoothStreamingMode?: () => SmoothStreaming;
 	isAutoPacingAllowed?: () => boolean;
 	/** Force and await one actual frame plus any stdout drain. */
@@ -142,7 +138,7 @@ export interface CreateCoalescingChatRendererDeps {
 }
 
 export interface CoalescingChatRenderer {
-	applyEvent(event: ChatLoopEvent): void;
+	applyEvent(event: ChatLoopEvent, ingress?: StreamIngress): void;
 	/** Drain queued paced content and request one synchronous render. */
 	flush(): void;
 	/** Ordered barrier for replay, worker, command-output, and other panel mutations. */
@@ -255,16 +251,15 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 		}
 		requestTransactionalRender();
 	};
-	const pacer =
-		deps.streamIngress && deps.getSmoothStreamingMode
-			? createStreamPacer({
-					mode: deps.getSmoothStreamingMode(),
-					frameClock,
-					onSlice: applySlice,
-					onDiscard: (sequence) => deps.onQueue?.(sequence, "dequeue"),
-					...(deps.isAutoPacingAllowed ? { isAutoPacingAllowed: deps.isAutoPacingAllowed } : {}),
-				})
-			: null;
+	const pacer = deps.getSmoothStreamingMode
+		? createStreamPacer({
+				mode: deps.getSmoothStreamingMode(),
+				frameClock,
+				onSlice: applySlice,
+				onDiscard: (sequence) => deps.onQueue?.(sequence, "dequeue"),
+				...(deps.isAutoPacingAllowed ? { isAutoPacingAllowed: deps.isAutoPacingAllowed } : {}),
+			})
+		: null;
 	const setSmoothStreamingMode = (mode: SmoothStreaming): void => {
 		if (disposed || !pacer || pacer.mode === mode) return;
 		transaction(() => {
@@ -276,8 +271,7 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 		pacer?.flush();
 		releaseGatedText();
 	};
-	const applyUnpaced = (event: ChatLoopEvent): void => {
-		const visibleEventSeq = deps.visibleEventSequence?.(event) ?? null;
+	const applyUnpaced = (event: ChatLoopEvent, visibleEventSeq: number | null): void => {
 		if (visibleEventSeq !== null) deps.onQueue?.(visibleEventSeq, "admit");
 		if (event.type === "text_delta") {
 			admitText(event.contentIndex, event.delta, visibleEventSeq);
@@ -293,15 +287,14 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 	};
 
 	const renderer: CoalescingChatRenderer = {
-		applyEvent(event) {
+		applyEvent(event, ingress) {
 			if (disposed || isTransparentAssistantWrapper(event)) return;
 			if (event.type === "text_delta" || event.type === "thinking_delta") {
 				setSmoothStreamingMode(deps.getSmoothStreamingMode?.() ?? "off");
-				const ingress = pacer && pacer.mode !== "off" && event.delta ? deps.streamIngress?.(event) : null;
-				if (ingress) {
+				if (ingress && pacer && pacer.mode !== "off" && event.delta) {
 					deps.onQueue?.(ingress.sequence, "admit");
 					transaction(() => {
-						pacer?.enqueue({
+						pacer.enqueue({
 							...ingress,
 							kind: event.type === "text_delta" ? "text" : "thinking",
 							contentIndex: event.contentIndex,
@@ -316,7 +309,7 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 			// keeps consecutive answer text together behind the layout cost gate.
 			transaction(() => {
 				pacer?.flush();
-				applyUnpaced(event);
+				applyUnpaced(event, ingress?.sequence ?? null);
 			});
 		},
 		flush() {

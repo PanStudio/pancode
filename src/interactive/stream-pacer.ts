@@ -4,20 +4,24 @@
 import type { SmoothStreaming } from "../core/defaults.js";
 import type { FrameClock } from "../core/frame-clock.js";
 
-interface Delta {
+export interface StreamIngress {
 	sequence: number;
+	generation: number;
+	ingressAt: number;
+}
+
+interface Delta {
 	kind: "text" | "thinking";
 	contentIndex: number;
 	text: string;
 }
 
-interface Admission extends Delta {
-	generation: string | number;
-	ingressAt: number;
+interface Admission extends StreamIngress, Delta {
 	folded: boolean;
 }
 
 export interface StreamPacerSlice extends Delta {
+	sequence: number;
 	finalForItem: boolean;
 }
 

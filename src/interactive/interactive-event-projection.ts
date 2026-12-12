@@ -28,6 +28,7 @@ import { chainStepToolCallId, displayToolCall, gatewayChainSteps } from "../tool
 import { budgetAlertNotice, safetyBlockedNotice } from "./bus-notices.js";
 import { classifyNoticeLevel } from "./footer/notifications.js";
 import type { AgentStatus, TurnSummary } from "./status/index.js";
+import type { StreamIngress } from "./stream-pacer.js";
 
 export interface InteractiveEventProjectionDeps {
 	bus: TelemetryHub;
@@ -44,8 +45,8 @@ export interface InteractiveEventProjectionDeps {
 	getTerminalColumns: () => number;
 	now?: () => number;
 	/** Canonical synchronous ingress hook, before any projection branch consumes the event. */
-	onChatEventIngress?: (event: ChatLoopEvent) => void;
-	applyChatEvent: (event: ChatLoopEvent) => void;
+	onChatEventIngress?: (event: ChatLoopEvent) => StreamIngress | undefined;
+	applyChatEvent: (event: ChatLoopEvent, ingress?: StreamIngress) => void;
 	setFollowUpMessages: (messages: QueuedChatMessage[]) => void;
 	/** The held-queue notice in this surface's words, naming its bound keys. */
 	heldQueueNotice?: (count: number) => string;
@@ -146,7 +147,7 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 	const remainingUnsubscribers: Array<() => void> = [];
 	primaryUnsubscribers.push(
 		deps.chat.onEvent((event) => {
-			deps.onChatEventIngress?.(event);
+			const ingress = deps.onChatEventIngress?.(event);
 			if (event.type === "notice") {
 				// Context stages already occupy the rail above the editor. Info status
 				// receipts belong in the footer; errors retain their transcript evidence.
@@ -240,7 +241,7 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 				}
 				deps.refreshFooter();
 			}
-			deps.applyChatEvent(event);
+			deps.applyChatEvent(event, ingress);
 		}),
 	);
 
@@ -254,7 +255,6 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 
 	remainingUnsubscribers.push(
 		deps.chat.onEvent((event) => {
-			const showProgress = deps.getSettings?.().interface.terminalProgress ?? false;
 			// A footer hint describes the turn that raised it. Warnings persist until
 			// dismissed, so without this the last turn's interruption or unverified
 			// notice outlived the successful turn that followed.
@@ -267,7 +267,7 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 				deps.dismissNotification("nudge.continuation.spent");
 				deps.supersedeWorkNotifications?.();
 			}
-			if (event.type === "agent_start" && showProgress) deps.startTerminalProgress();
+			if (event.type === "agent_start" && deps.getSettings?.().interface.terminalProgress) deps.startTerminalProgress();
 			else if (event.type === "agent_end" && event.retryPending === undefined) {
 				deps.dismissNotification("keyboard:escape");
 				deps.stopTerminalProgress();

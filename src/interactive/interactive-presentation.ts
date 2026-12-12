@@ -178,10 +178,6 @@ export interface InteractivePresentationDeps {
 	 * fresh-start onboarding above a conversation that already has history.
 	 */
 	startsResumed?: boolean;
-	resolveVisibleEventSequence?: (event: ChatLoopEvent) => number | null;
-	resolveStreamIngress?: (
-		event: ChatLoopEvent,
-	) => { sequence: number; generation: string | number; ingressAt: number } | null;
 	commitFrame?: (reason?: string) => Promise<unknown>;
 	hasObservedBackpressure?: () => boolean;
 	onSmoothStreamingMode?: (mode: SmoothStreaming, pacingActive: boolean) => void;

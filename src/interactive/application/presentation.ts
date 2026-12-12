@@ -48,17 +48,7 @@ const THREAD_HEADER_EVENTS = [
 ] as const;
 
 export function createAppPresentation(scope: ApplicationScope) {
-	const {
-		deps,
-		terminal,
-		tui,
-		shell,
-		lease,
-		visibleEventIngress,
-		workspaceFacts,
-		sessionTranscript,
-		readStructuredEntries,
-	} = scope;
+	const { deps, terminal, tui, shell, lease, workspaceFacts, sessionTranscript, readStructuredEntries } = scope;
 	const { operatorExtensions, workspaceSurfaces } = scope.appExtensions;
 	let cachedLivePrompts: { cwd: string; at: number; refs: PromptRef[] } | null = null;
 	const stopLivePromptsCache = deps.bus.subscribe("plugin.reloaded", () => {
@@ -207,8 +197,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 			return scope.overlayLifecycle.isInspectingMutation() ? "open" : "closed";
 		},
 		getPermissionTerms: () => (scope.overlayLifecycle?.isShowingPermissionTerms() === true ? "open" : "closed"),
-		resolveVisibleEventSequence: (event) => visibleEventIngress.get(event)?.traceSequence ?? null,
-		resolveStreamIngress: (event) => visibleEventIngress.get(event) ?? null,
 		commitFrame: (reason) => shell.commitCurrentFrame(reason === "teardown" ? 300 : 30_000),
 		hasObservedBackpressure: () => shell.hasObservedBackpressure(),
 		onSmoothStreamingMode: (_mode, pacingActive) => shell.setStreamPacingActive(pacingActive),

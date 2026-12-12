@@ -38,9 +38,8 @@ export function createPresentationLayout(
 		chatPanel,
 		frameClock: deps.tui.frameClock,
 		requestRender,
-		...(deps.resolveStreamIngress && deps.getSettings
+		...(deps.getSettings
 			? {
-					streamIngress: deps.resolveStreamIngress,
 					getSmoothStreamingMode: () => {
 						const current = deps.getSettings?.();
 						const mode = current?.interface.smoothStreaming ?? "off";
@@ -59,7 +58,6 @@ export function createPresentationLayout(
 			: {}),
 		...(renderTrace
 			? {
-					visibleEventSequence: (event) => deps.resolveVisibleEventSequence?.(event) ?? null,
 					onQueue: (eventSeq, action) => renderTrace.recordQueue(eventSeq, action),
 					onPanelApplied: (eventSeq) => renderTrace.recordPanelApplied(eventSeq),
 				}
