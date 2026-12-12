@@ -123,7 +123,7 @@ All symbols are defined in the `GLYPH` object in [src/core/glyphs.ts](../../src/
 | `◆` | `workerAgent` | `agent` | Run the model started | Same surfaces as `◇`. |
 | `·` | `workerInternal` | by audience | Internal run | Board origin column only; elsewhere `·` is the unit separator. |
 | `↳` | `subProcess` | by audience | Helper or shadow run | One-row helper lines. |
-| `●` | `running` | `accent` | Running | Status marks, island rows. |
+| `●` | `running` | `accent` | Running | Status marks, island rows, live threads in the side rail and thread header. |
 | `◌` | `queued` | `dim` | Queued or pending | Status marks, task island, held boot submissions. |
 | `▹` | `phaseTool` | `muted` | Worker tool call | Tool calls a worker made; the hollow form of `▸`. |
 | `‖` | `phaseBlocked` | by surface | Wait on the operator | A rail lead that waits for the operator; it never animates. |
@@ -135,7 +135,7 @@ All symbols are defined in the `GLYPH` object in [src/core/glyphs.ts](../../src/
 | `!` | `warn` | `warning` | Warning | Warning notices, quota limits, stale state. |
 | `│` | `rail` | `frame` | Rail | Island sides, column separators. |
 | `╌` | `innerDivider` | `frame` | Inner divider | Rows inside an island. |
-| `…` | `ellipsis` | inherits | Cut | Every truncation. |
+| `…` | `ellipsis` | inherits | Cut | A single cell for truncation, including thread titles, previews and hints. ASCII mode uses `...`. |
 | `↺` | `recent` | `dim` | Recently used | Model picker mark column. |
 | `━` `─` | `meterFull` `meterEmpty` | by meter | Meter cells | Quota and resource bars. |
 | `→` | `next` | inherits | Next step | Key chords and steer targets. |

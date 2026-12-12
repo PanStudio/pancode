@@ -148,7 +148,7 @@ function aboveRow(hidden: number, width: number, options: LiveRowsOptions & Live
 		options.truncatedTotal !== undefined
 			? `${GLYPH.ellipsis} earlier output above ${GLYPH.sep} ${options.truncatedTotal} so far`
 			: `${GLYPH.ellipsis} ${hidden} ${hidden === 1 ? "line" : "lines"} above`;
-	return `${options.rail}${pancodeTheme().fg("toolMetadata", truncateToWidth(text, Math.max(1, width - options.railWidth)))}`;
+	return `${options.rail}${pancodeTheme().fg("toolMetadata", truncateToWidth(text, Math.max(1, width - options.railWidth), GLYPH.ellipsis))}`;
 }
 
 function liveRow(line: string, width: number, options: LiveRowsOptions): string {

@@ -128,7 +128,7 @@ function renderReminderRow(text: string, mark: NoticeMark, width: number): strin
 	const fits = visibleWidth(lead) + visibleWidth(gist) <= width;
 	const room = Math.max(1, width - visibleWidth(lead) - (whole && fits ? 0 : visibleWidth(tail)));
 	const shown = theme.fg("body", truncateToWidth(gist, room, GLYPH.ellipsis, false));
-	return [truncateToWidth(`${lead}${shown}${whole && fits ? "" : tail}`, width)];
+	return [truncateToWidth(`${lead}${shown}${whole && fits ? "" : tail}`, width, GLYPH.ellipsis)];
 }
 
 /**
