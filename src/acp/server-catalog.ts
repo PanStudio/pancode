@@ -6,6 +6,7 @@ import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { isRecord } from "../core/type-guards.js";
 import { sessionRemovalRefusal } from "../domains/session/index.js";
+import { SessionLiveError } from "../lib/heartbeat/live-owner.js";
 import { AcpRequestError } from "./errors.js";
 import { requireBoundedClientString, safeIso, safeStoredString, utf8Bytes } from "./server-bounds.js";
 import { assertParamKeys, sessionIdOf } from "./server-guards.js";
@@ -186,7 +187,12 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		const session = requireSession();
 		try {
 			session.setName(label, id);
-		} catch {
+		} catch (error) {
+			if (error instanceof SessionLiveError) {
+				throw new AcpRequestError(-32602, "session is still open; close it first or rename it there", {
+					code: "session_open",
+				});
+			}
 			throw new AcpRequestError(-32603, "session label could not be saved", { code: "internal_error" });
 		}
 		options.bus?.emit("session.renamed", { sessionId: id, name: label });
