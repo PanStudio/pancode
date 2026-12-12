@@ -14,9 +14,9 @@
  * `ownership.ts` before surfacing or collecting.
  *
  * Append rights follow session ownership (agentives spec 7.2, D16): while another live process owns the batch's
- * session, its ledger is that process's, and a write from here would fence its writer. A fork collecting then gets the
- * results without the durable mark, so the batch stays uncollected for its owner, who is still nudged and may collect it
- * again; that one fork collect is not deduplicated.
+ * session, its ledger is that process's, and a write from here would fence its writer. An explicit `monitor collect`
+ * from a fork still returns the results without the durable mark (noting that the batch stays open for its owner),
+ * while automatic turn-boundary collection refuses unreserved delivery and leaves the batch to its live owner.
  */
 
 import { randomBytes } from "node:crypto";
