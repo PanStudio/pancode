@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * PanTerm control channel v2 (`apps/panterm/patches/0010-control.patch`, `0012-control-v2.patch` and
- * `0013-pane-env-and-cwd.patch`): the wire contract and the types the client (`control.ts`) speaks.
+ * PanTerm control channel v2 (`apps/panterm/patches/0010-control.patch`): the wire contract and client types.
  *
  * Framing: each frame is a little-endian u32 byte length, then UTF-8 fields that each end in NUL; at most 1 MiB.
  * A connection carries one request and one reply, except `events`, which keeps its connection open. A reply is
@@ -22,7 +21,7 @@
  * - `pid` (panes only, else empty): the child's pid on Unix; empty on Windows.
  * - `exit` (panes only): empty while the child runs, its exit code once it exited and the pane is held open.
  *   A Unix signal is reported as 128 + the signal number, an unknown status as -1.
- * - `tag`: the opaque string the creator passed to `open` or `split`, else empty.
+ * - `tag`: the opaque string the creator passed to `open-tab` or `open-pane`, else empty.
  *
  * | Request                                              | Reply values      | Notes                                           |
  * | ---------------------------------------------------- | ----------------- | ----------------------------------------------- |
@@ -46,8 +45,7 @@
  *
  * Errors carry PanTerm's message: an unknown id (`no surface <id>`), a malformed field, the last-tab refusal, a
  * pane that is not split, a surface that did not start, an unknown request. A change to a request's fields renames
- * its verb (0012's `open` and `split` became `open-tab` and `open-pane` in 0013), so a running PanTerm older than
- * this client answers it as unknown instead of reading a shifted field as the program.
+ * its verb so an older PanTerm answers it as unknown instead of reading a shifted field as the program.
  *
  * WSL cannot open a Windows named pipe, so PanCode keeps one `panterm.exe --control-relay` open. Its stdin and
  * stdout carry the same frames with a leading sequence field: the client writes `seq, request...`; for every
