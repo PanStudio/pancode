@@ -26,6 +26,7 @@ import type {
 import type { ModelAdmissionReporter } from "../../core/model-admission.js";
 import { residencyConnectionKey } from "../../core/residency-connection-key.js";
 import { timeoutAbortReason } from "../../core/timeout-reason.js";
+import { isRecord } from "../../core/type-guards.js";
 import {
 	type AppliedThinking,
 	resolveModelRuntimeCapabilitiesForModel,
@@ -405,16 +406,11 @@ registerWorkerLoadAdopter("ollama", (connectionKey, endpoint, modelIds) => {
 });
 
 function emitToolCall(raw: OllamaToolCall, output: AssistantMessage, stream: AssistantMessageEventStream): void {
-	const args =
-		raw.function?.arguments && typeof raw.function.arguments === "object"
-			? (raw.function.arguments as Record<string, unknown>)
-			: {};
-	const toolCall: ToolCall = {
-		type: "toolCall",
-		id: randomUUID(),
-		name: raw.function?.name ?? "",
-		arguments: args as ToolCall["arguments"],
-	};
+	const fn = raw?.function;
+	if (typeof fn?.name !== "string" || !fn.name.trim() || !isRecord(fn.arguments)) {
+		throw new Error("Ollama returned a tool call without a valid function name and arguments object");
+	}
+	const toolCall: ToolCall = { type: "toolCall", id: randomUUID(), name: fn.name, arguments: fn.arguments };
 	output.content.push(toolCall);
 	const idx = output.content.length - 1;
 	stream.push({ type: "toolcall_start", contentIndex: idx, partial: output });
