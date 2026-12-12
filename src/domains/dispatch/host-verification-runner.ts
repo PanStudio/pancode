@@ -38,14 +38,6 @@ import { type VerificationSlotEvents, withVerificationSlot } from "./verificatio
 
 export const OUTPUT_TAIL_BYTES = 2_048;
 
-const STALE_CHECKOUT_SLOT_TAIL = "Host verification: checkout changed while waiting for the slot; nothing ran.";
-const STALE_CHECKOUT_EXEC_TAIL = "Host verification: checkout changed during execution; the pass is stale.";
-
-/** Whether a check result reflects stale checkout evidence rather than a product failure (#18). */
-export function isStaleCheckoutCheck(check: Pick<RunHostVerificationCheck, "outputTail">): boolean {
-	return check.outputTail === STALE_CHECKOUT_SLOT_TAIL || check.outputTail === STALE_CHECKOUT_EXEC_TAIL;
-}
-
 export function outputTail(value: string): string {
 	const bytes = Buffer.from(value, "utf8");
 	if (bytes.length <= OUTPUT_TAIL_BYTES) return value;
@@ -208,6 +200,8 @@ interface ResolvedCheckRun {
 	onDiagnostic?: (error: unknown) => void;
 	slot?: VerificationSlotEvents;
 	signal?: AbortSignal;
+	/** Paths recorded from workers' `edit` or `write` tool calls, when complete. */
+	workerWrittenPaths?: ReadonlySet<string>;
 }
 
 export async function runResolvedCheck(
@@ -307,11 +301,11 @@ async function checkInSlot(
 						check: resolvedCheck.check,
 						argv: [...command.argv],
 						cwd: resolvedCheck.cwd,
-						exitCode: 1,
+						exitCode: 0,
 						durationMs: 0,
 						memo: false,
-						notRun: "refused" as const,
-						outputTail: STALE_CHECKOUT_SLOT_TAIL,
+						notRun: "checkout-changed" as const,
+						outputTail: "Host verification: checkout changed while waiting for the slot; nothing ran.",
 					},
 					outputExcerpt: "",
 				};
@@ -331,7 +325,7 @@ async function spawnResolvedCheck(
 	judgmentKey: string,
 	key: string | null,
 	checkout: ReturnType<typeof checkedTree>,
-	allowUntrackedRetry = true,
+	retryOutputs?: ReadonlyMap<string, string>,
 ): Promise<{ check: RunHostVerificationCheck; outputExcerpt: string }> {
 	const tree = checkout?.tree;
 	const resolvedCheck = input.resolvedCheck;
@@ -465,19 +459,25 @@ async function spawnResolvedCheck(
 		const after = checkedTree(resolvedCheck.cwd);
 		if (after?.tree.fingerprint !== checkout.tree.fingerprint || after.tree.root !== checkout.tree.root) {
 			const outputChange = after
-				? checkOnlyWroteOutputs(input.stateDir, judgmentKey, checkout, after, input.onDiagnostic)
-				: "changed";
-			if (outputChange === "matched") return { check, outputExcerpt: outcome.report.outputExcerpt };
-			if (outputChange === "recorded_untracked" && allowUntrackedRetry && after !== null) {
+				? checkOnlyWroteOutputs(input.stateDir, judgmentKey, checkout, after, {
+						...(input.onDiagnostic !== undefined ? { onDiagnostic: input.onDiagnostic } : {}),
+						...(input.workerWrittenPaths !== undefined ? { workerWrittenPaths: input.workerWrittenPaths } : {}),
+						...(retryOutputs !== undefined ? { retryOutputs } : {}),
+						allowUntrackedRetry: retryOutputs === undefined,
+					})
+				: { kind: "changed" as const };
+			if (outputChange.kind === "matched") return { check, outputExcerpt: outcome.report.outputExcerpt };
+			if (outputChange.kind === "retry_untracked" && retryOutputs === undefined && after !== null) {
 				const retryKey =
 					resolvedCheck.kind !== "numeric-compare" && resolvedCheck.kind !== "perf-budget"
 						? memoKey(command, judgmentKey, after.tree.fingerprint, input.env)
 						: null;
-				return spawnResolvedCheck(input, command, judgmentKey, retryKey, after, false);
+				return spawnResolvedCheck(input, command, judgmentKey, retryKey, after, outputChange.outputs);
 			}
-			check.exitCode = 1;
+			check.exitCode = 0;
+			check.notRun = "checkout-changed";
 			delete check.report;
-			check.outputTail = STALE_CHECKOUT_EXEC_TAIL;
+			check.outputTail = "Host verification: checkout changed during execution; the pass is stale.";
 			return { check, outputExcerpt: "" };
 		}
 	}

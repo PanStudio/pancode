@@ -330,7 +330,10 @@ function validationFailureOf(
 		const failed = (result?.hostVerification?.checks ?? []).filter(
 			(check) =>
 				check.exitCode !== 0 ||
-				(check.notRun !== undefined && check.notRun !== "nothing-changed" && check.notRun !== "no-tests"),
+				(check.notRun !== undefined &&
+					check.notRun !== "nothing-changed" &&
+					check.notRun !== "no-tests" &&
+					check.notRun !== "checkout-changed"),
 		);
 		if (failed.length > 0)
 			return `PanCode's own check failed: ${failed.map((check) => (check.notRun !== undefined ? `${check.check} did not run: ${hostCheckNotRunNote(check.notRun)}` : `${check.check} exited ${check.exitCode ?? "without a code"}`)).join(", ")}`;

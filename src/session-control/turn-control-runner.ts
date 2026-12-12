@@ -51,12 +51,22 @@ export interface TurnControlRunnerDeps {
  */
 export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnControlRunner {
 	const empty = { block: null, runIds: [] };
+	/** Repeated identical collection failures (e.g. a fork blocked by a live original owner) are reported once. */
+	const noticedFailures = new Map<string, string>();
 	return {
 		async run(input) {
 			const dispatch = deps.dispatch;
 			if (input.signal.aborted || !dispatch) return empty;
 			try {
 				const snapshot = dispatch.detached?.list({ includeCollected: true }) ?? [];
+				// Finalize any pending ledger mark whose collector crashed after committing to its session file.
+				for (const batch of snapshot) {
+					if (batch.collectedAt !== null && typeof batch.pendingCollector === "string") {
+						await dispatch.detached?.markCollected(batch.id, batch.pendingCollector).catch(() => {
+							// Best-effort ledger finalization; another session or turn can retry if the ledger is busy.
+						});
+					}
+				}
 				const ready = deps.getTurnConstraints() === undefined ? deps.finishedDetachedBatchIds(snapshot) : [];
 				if (snapshot.length === 0 && ready.length === 0) return empty;
 				const owner = dispatchOwnerOf(dispatch, deps.getInvokeOptions?.().sessionId);
@@ -80,6 +90,8 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 				for (const id of ready) if (committed.has(id)) await acknowledge(id, false);
 				for (const view of views) if (committed.has(view.id)) await acknowledge(view.id, true);
 				const batchIds = ready.filter((id) => !committed.has(id));
+				const activeBatchIds = new Set(batchIds);
+				for (const id of noticedFailures.keys()) if (!activeBatchIds.has(id)) noticedFailures.delete(id);
 				const notices = views.filter((view) => !committed.has(view.id));
 				const delivery: TurnCollection = { batchIds: [], notices: notices.map((view) => view.id) };
 				const ownership = dispatchOwnership(owner);
@@ -88,6 +100,7 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 				let resultBytes = 0;
 				const failures: string[] = [];
 				let failedCount = 0;
+				let newFailedCount = 0;
 				for (const batchId of batchIds) {
 					if (input.signal.aborted) return empty;
 					// Admit the crossing batch whole and leave the rest for the next turn.
@@ -111,19 +124,25 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 								if (run !== null && typeof run === "object" && typeof run.runId === "string") runIds.push(run.runId);
 							}
 						rendered.push(outcome.output);
+						noticedFailures.delete(batchId);
 						delivery.batchIds.push(batchId);
 						resultBytes += Buffer.byteLength(outcome.output) + 2; // include the join separator
 					} catch (error) {
 						// Failures are not fitted results. Bound their diagnostics without starving later ready batches.
 						failedCount++;
-						if (failures.length < 4)
-							failures.push(
-								truncateUtf8(`batch ${batchId}: ${error instanceof Error ? error.message : String(error)}`, 960, "…"),
-							);
+						const detail = truncateUtf8(
+							`batch ${batchId}: ${error instanceof Error ? error.message : String(error)}`,
+							960,
+							"…",
+						);
+						if (noticedFailures.get(batchId) === detail) continue;
+						noticedFailures.set(batchId, detail);
+						newFailedCount++;
+						if (failures.length < 4) failures.push(detail);
 					}
 				}
 				if (input.signal.aborted) return empty;
-				if (failedCount > failures.length) failures.push(`${failedCount - failures.length} more batch(es)`);
+				if (newFailedCount > failures.length) failures.push(`${newFailedCount - failures.length} more batch(es)`);
 				const blocks: string[] = [];
 				if (rendered.length > 0) {
 					const left = batchIds.length - rendered.length - failedCount;

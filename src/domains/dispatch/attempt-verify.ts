@@ -30,7 +30,7 @@ import {
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { grade } from "./grading.js";
 import { compareHostVerificationBase, hostVerificationRejection, runHostVerification } from "./host-verification.js";
-import { isStaleCheckoutCheck, runResolvedCheck } from "./host-verification-runner.js";
+import { runResolvedCheck } from "./host-verification-runner.js";
 import type { ResolvedCheck } from "./host-verification-scope.js";
 import {
 	compromisedCause,
@@ -72,7 +72,10 @@ async function runRefusedPackageChecks(
 	existing: RunHostVerification | undefined,
 	skipHostChecks: boolean,
 	input: Partial<
-		Pick<Parameters<typeof runResolvedCheck>[0], "slot" | "env" | "shellSandbox" | "onDiagnostic" | "signal">
+		Pick<
+			Parameters<typeof runResolvedCheck>[0],
+			"slot" | "env" | "shellSandbox" | "onDiagnostic" | "signal" | "workerWrittenPaths"
+		>
 	>,
 ): Promise<{
 	hostVerification: RunHostVerification | undefined;
@@ -162,7 +165,7 @@ async function runRefusedPackageChecks(
 		});
 		// Aborted, unexecuted or stale checks stay unrun and never reject the run.
 		if (activeRun.aborted) mark(entry.idx, "unattended", "aborted");
-		else if (check.notRun !== undefined || isStaleCheckoutCheck(check)) mark(entry.idx, "unattended", "not_run");
+		else if (check.notRun !== undefined) mark(entry.idx, "unattended", "not_run");
 		else {
 			ran.push(check);
 			ranResolvedChecks.push(resolvedCheck);
@@ -235,6 +238,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	const verificationWorktree = req.taskWorktree ?? req.candidateWorktree;
 	const sharedVenv = verificationWorktree !== undefined && hasSharedWorktreeVenv(verificationWorktree);
 	const { signal } = rt.control.cancellationFor(rt.control.controlRootOf(envelope.id));
+	const workerWrittenPaths = settling.authoredPaths !== null ? observedRunEffects.editedPaths : undefined;
 	const hostVerificationInput = {
 		runId: envelope.id,
 		signal,
@@ -244,6 +248,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		...(sharedVenv ? { env: { ...process.env, UV_OFFLINE: "1", UV_NO_SYNC: "1" } } : {}),
 		onDiagnostic: (error: unknown) => reportDispatchDiagnostic(`write host verification memo for ${envelope.id}`, error),
 		slot: hostVerificationSlot,
+		...(workerWrittenPaths !== undefined ? { workerWrittenPaths } : {}),
 	};
 	// The hypotheses each declared check tests are bound now, before any of them starts (#406): a check-start
 	// record per bound check enters the project's log, so a slate that lands while they run is not credited.
@@ -373,6 +378,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 					failedChecks,
 					notRunChecks: observedRunEffects.notRunChecks,
 					checkOutcomes: observedRunEffects.checkOutcomes,
+					...(hostVerification !== undefined ? { hostVerification } : {}),
 					...(expectedRed ? { expectedRed: true } : {}),
 					contract: appliedResultContract,
 					output: finalText,

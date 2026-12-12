@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
@@ -133,41 +133,104 @@ function recordCheckOutputs(
 	}
 }
 
+function canonicalDir(target: string): string {
+	try {
+		return realpathSync(target);
+	} catch {
+		return resolve(target);
+	}
+}
+
+function canonicalTarget(target: string): string {
+	const resolved = resolve(target);
+	try {
+		return realpathSync(resolved);
+	} catch {
+		return join(canonicalDir(dirname(resolved)), basename(resolved));
+	}
+}
+
+function repoRelativeWrittenPaths(root: string, writtenPaths: ReadonlySet<string> | undefined): Set<string> | null {
+	if (writtenPaths === undefined) return null;
+	const resolvedRoot = resolve(root);
+	const realRoot = canonicalDir(resolvedRoot);
+	const result = new Set<string>();
+	for (const raw of writtenPaths) {
+		const resolvedTarget = resolve(resolvedRoot, raw);
+		for (const [base, target] of [
+			[resolvedRoot, resolvedTarget],
+			[realRoot, canonicalTarget(resolvedTarget)],
+		] as const) {
+			const rel = relative(base, target);
+			if (rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
+				result.add(rel.split(sep).join("/"));
+			}
+		}
+	}
+	return result;
+}
+
+type CheckOutputChange =
+	| { kind: "matched" }
+	| { kind: "retry_untracked"; outputs: ReadonlyMap<string, string> }
+	| { kind: "changed" };
+
 /**
  * Remember only bytes produced by this check, never a verdict. A worker edit breaks the match (#18).
- * Returns "matched" when every change is a new or previously recorded check output, "recorded_untracked"
- * when only untracked files changed (recording the bytes just written so one rerun can recognize a report
- * the worker wrote before the host check), and "changed" otherwise.
+ * Returns "matched" when every change is a new or previously recorded check output that no worker wrote with
+ * edit or write, "retry_untracked" when retry is allowed and only untracked files not written by a worker
+ * changed (keeping their post-run tokens in memory for the single rerun without persisting them yet), and
+ * "changed" otherwise.
  */
 export function checkOnlyWroteOutputs(
 	stateDir: string,
 	judgment: string,
 	before: NonNullable<ReturnType<typeof checkedTree>>,
 	after: NonNullable<ReturnType<typeof checkedTree>>,
-	onDiagnostic?: (error: unknown) => void,
-): "matched" | "recorded_untracked" | "changed" {
+	options: {
+		onDiagnostic?: (error: unknown) => void;
+		workerWrittenPaths?: ReadonlySet<string>;
+		retryOutputs?: ReadonlyMap<string, string>;
+		allowUntrackedRetry?: boolean;
+	} = {},
+): CheckOutputChange {
 	const key = (path: string) => sha256Hex(JSON.stringify([judgment, before.tree.root, path]));
 	const previous = readMemo(stateDir).outputs;
+	const written = repoRelativeWrittenPaths(before.tree.root, options.workerWrittenPaths);
+	const notWorkerWritten = (path: string) => written === null || !written.has(path);
 	const matched = checkOutputPaths(
 		before.snapshot,
 		after.snapshot,
 		(path, token) =>
-			before.untracked?.has(path) === true && after.untracked?.has(path) === true && previous?.[key(path)] === token,
+			before.untracked?.has(path) === true &&
+			after.untracked?.has(path) === true &&
+			notWorkerWritten(path) &&
+			(previous?.[key(path)] === token || (written !== null && options.retryOutputs?.get(path) === token)),
 	);
-	if (matched !== null) {
-		recordCheckOutputs(stateDir, key, after, matched, onDiagnostic);
-		return "matched";
+	if (matched?.every(notWorkerWritten)) {
+		recordCheckOutputs(stateDir, key, after, matched, options.onDiagnostic);
+		return { kind: "matched" };
 	}
-	const untracked = checkOutputPaths(
-		before.snapshot,
-		after.snapshot,
-		(path) => before.untracked?.has(path) === true && after.untracked?.has(path) === true,
-	);
-	if (untracked !== null && untracked.length > 0 && untracked.every((path) => after.untracked?.has(path) === true)) {
-		recordCheckOutputs(stateDir, key, after, untracked, onDiagnostic);
-		return "recorded_untracked";
+	if (options.allowUntrackedRetry === true && written !== null) {
+		const untracked = checkOutputPaths(
+			before.snapshot,
+			after.snapshot,
+			(path) => before.untracked?.has(path) === true && after.untracked?.has(path) === true && !written.has(path),
+		);
+		if (
+			untracked !== null &&
+			untracked.length > 0 &&
+			untracked.every((path) => after.untracked?.has(path) === true && !written.has(path))
+		) {
+			const outputs = new Map<string, string>();
+			for (const path of untracked) {
+				const token = after.snapshot.entries.get(path);
+				if (token?.startsWith("blob:")) outputs.set(path, token);
+			}
+			if (outputs.size === untracked.length) return { kind: "retry_untracked", outputs };
+		}
 	}
-	return "changed";
+	return { kind: "changed" };
 }
 
 /**
