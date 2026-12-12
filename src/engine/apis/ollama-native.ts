@@ -404,19 +404,6 @@ registerWorkerLoadAdopter("ollama", (connectionKey, endpoint, modelIds) => {
 	ownedEndpointsByConnection.set(connectionKey, { baseUrl: endpoint.baseUrl, headers: endpoint.headers });
 });
 
-function mapStopReason(reason: string | undefined, hadToolCall: boolean): AssistantMessage["stopReason"] {
-	if (hadToolCall) return "toolUse";
-	if (reason === "length") return "length";
-	return "stop";
-}
-
-function asDoneReason(
-	reason: AssistantMessage["stopReason"],
-): Extract<AssistantMessage["stopReason"], "stop" | "length" | "toolUse"> {
-	if (reason === "length" || reason === "toolUse") return reason;
-	return "stop";
-}
-
 function emitToolCall(raw: OllamaToolCall, output: AssistantMessage, stream: AssistantMessageEventStream): void {
 	const args =
 		raw.function?.arguments && typeof raw.function.arguments === "object"
@@ -647,8 +634,9 @@ function runStream(
 				}
 			}
 			signal?.throwIfAborted();
-			output.stopReason = mapStopReason(doneReason, hadToolCall);
-			stream.push({ type: "done", reason: asDoneReason(output.stopReason), message: output });
+			// The loop rejects the whole batch on a length stop, even calls that already parsed.
+			output.stopReason = doneReason === "length" ? "length" : hadToolCall ? "toolUse" : "stop";
+			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
 		} catch (err) {
 			output.stopReason = signal?.aborted ? "aborted" : "error";
