@@ -58,7 +58,10 @@ export function runAnalyticsCommand(args: ReadonlyArray<string>): number {
 		process.stdout.write(`Product analytics: ${saved}. This invocation: ${status.enabled ? "on" : "off"}`);
 		process.stdout.write(reason ? ` (${reason}).\n` : ".\n");
 		process.stdout.write(`${NO_COLLECTOR}\n`);
-		if (verb === "on") process.stdout.write("PanCode will ask again before sending any product analytics.\n");
+		if (verb === "on")
+			process.stdout.write(
+				"PanCode will ask again before sending any product analytics unless you set PANCODE_PRODUCT_ANALYTICS=1.\n",
+			);
 		return 0;
 	} catch (error) {
 		printError(`Product analytics: ${error instanceof Error ? error.message : String(error)}`);

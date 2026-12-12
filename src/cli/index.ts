@@ -100,7 +100,7 @@ Setup:
   pancode models [<search>]    list models for configured connections
   pancode auth <verb>          list, check, sign in to or sign out of connections and runtimes
   pancode config inspect [--json]  inspect effective customization and provenance
-  pancode analytics <verb>     Inspect or opt in to product analytics (off by default).
+  pancode analytics <verb>     inspect or opt in to product analytics (off by default)
   pancode doctor [--fix]       diagnose state; --fix creates or repairs it
   pancode paths|reset|uninstall|upgrade  directories, state recovery, removal, upgrade
   pancode gui                  open the alpha graphical application

@@ -12,8 +12,22 @@ import { readRegularFileSync } from "../../core/state-boundary.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir, pancodeStatePath, stateRootRemoved } from "../../core/xdg.js";
+import { readStateInfo } from "./state.js";
 
-const OPT_IN = { consent: "on", receiptVersion: PRODUCT_RECEIPT_VERSION, destination: "none" } as const;
+interface ProductTransport {
+	readonly destination: string;
+	send(receipt: ProductMeasurement): void | Promise<void>;
+}
+
+const configuredTransport: ProductTransport | undefined = undefined;
+
+function optIn(transport: ProductTransport | undefined) {
+	return {
+		consent: "on",
+		receiptVersion: PRODUCT_RECEIPT_VERSION,
+		destination: transport ? transport.destination : "none",
+	} as const;
+}
 
 interface AnalyticsState {
 	v: 1;
@@ -24,7 +38,7 @@ interface AnalyticsState {
 	lastStartedVersion?: string;
 }
 
-function readState(path: string): AnalyticsState {
+function readState(path: string, transport: ProductTransport | undefined): AnalyticsState {
 	let state: unknown;
 	try {
 		state = JSON.parse(readRegularFileSync(path).toString("utf8"));
@@ -33,14 +47,16 @@ function readState(path: string): AnalyticsState {
 		if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code) return { v: 1 };
 		throw error;
 	}
-	if (!isRecord(state) || state.v !== 1) return { v: 1 };
+	if (!isRecord(state)) return { v: 1 };
 	if (state.consent === "off") return { v: 1, consent: "off" };
+	if (state.v !== 1) return { v: 1 };
+	const choice = optIn(transport);
 	const granted =
-		state.consent === "on" && state.receiptVersion === OPT_IN.receiptVersion && state.destination === OPT_IN.destination;
+		state.consent === "on" && state.receiptVersion === choice.receiptVersion && state.destination === choice.destination;
 	if (state.consent !== undefined && !granted) return { v: 1 };
 	return {
 		v: 1,
-		...(granted ? OPT_IN : {}),
+		...(granted ? choice : {}),
 		...(isMeasurementDay(state.lastActiveDay) ? { lastActiveDay: state.lastActiveDay } : {}),
 		...(typeof state.lastStartedVersion === "string" ? { lastStartedVersion: state.lastStartedVersion } : {}),
 	};
@@ -77,15 +93,21 @@ function status(state: AnalyticsState) {
 	};
 }
 
-export function getProductAnalyticsStatus() {
-	return status(readState(join(pancodeStatePath(), "analytics.json")));
+export function getProductAnalyticsStatus(transport: ProductTransport | undefined = configuredTransport) {
+	return status(readState(join(pancodeStatePath(), "analytics.json"), transport));
 }
 
-export function setProductAnalyticsConsent(enabled: boolean) {
-	if (agentShell()) throw new Error("Change product analytics from your own terminal, not a PanCode agent shell.");
+export function setProductAnalyticsConsent(
+	enabled: boolean,
+	transport: ProductTransport | undefined = configuredTransport,
+) {
+	if (enabled && agentShell())
+		throw new Error("Enable product analytics from your own terminal, not a PanCode agent shell.");
 	const path = join(pancodeStateDir(), "analytics.json");
 	return withStateFileLockSync(path, () => {
-		const state: AnalyticsState = enabled ? { ...readState(path), ...OPT_IN } : { v: 1, consent: "off" };
+		const state: AnalyticsState = enabled
+			? { ...readState(path, transport), ...optIn(transport) }
+			: { v: 1, consent: "off" };
 		writeState(path, state);
 		return status(state);
 	});
@@ -115,19 +137,17 @@ export function productMeasurement(event: ProductMeasurement["event"], options: 
 	return isProductMeasurement(receipt) ? receipt : null;
 }
 
-type ProductTransport = (receipt: ProductMeasurement) => void | Promise<void>;
-
 /** Only a local stub supplies a transport. Without one, boot does not even open the consent file. */
 export async function recordProductStart(options: MeasurementOptions & { transport?: ProductTransport } = {}) {
-	const { transport } = options;
-	if (!transport) return "no-transport";
+	const { transport = configuredTransport } = options;
+	if (!transport?.destination || transport.destination === "none") return "no-transport";
 	try {
-		if (stateRootRemoved() || !getProductAnalyticsStatus().enabled) return "disabled";
+		if (stateRootRemoved() || !getProductAnalyticsStatus(transport).enabled) return "disabled";
 		const path = join(pancodeStateDir(), "analytics.json");
 		const receipts = withStateFileLockSync(
 			path,
 			() => {
-				const state = readState(path);
+				const state = readState(path, transport);
 				if (!status(state).enabled) return "disabled";
 				const at = { ...options, now: options.now ?? new Date() };
 				const active = productMeasurement("active", at);
@@ -135,8 +155,16 @@ export async function recordProductStart(options: MeasurementOptions & { transpo
 				// home.json also advances on post-install and repair, not just when a session starts.
 				const previous = state.lastStartedVersion;
 				if (state.lastActiveDay === active.day && previous === active.version) return "duplicate";
-				const transition =
-					previous === undefined ? "install" : compareReleaseVersions(active.version, previous) === 1 ? "upgrade" : null;
+				let transition: "install" | "upgrade" | null = null;
+				if (previous === undefined) {
+					const installedAt = readStateInfo()?.installedAt;
+					if (
+						typeof installedAt === "string" &&
+						Number.isFinite(Date.parse(installedAt)) &&
+						new Date(installedAt).toISOString().slice(0, 10) === active.day
+					)
+						transition = "install";
+				} else if (compareReleaseVersions(active.version, previous) === 1) transition = "upgrade";
 				const change = transition && productMeasurement(transition, at);
 				const pending: ProductMeasurement[] = change ? [change] : [];
 				if (state.lastActiveDay !== active.day) pending.push(active);
@@ -150,8 +178,8 @@ export async function recordProductStart(options: MeasurementOptions & { transpo
 		if (typeof receipts === "string") return receipts;
 		if (!receipts.length) return "duplicate";
 		for (const receipt of receipts) {
-			if (!getProductAnalyticsStatus().enabled) return "disabled";
-			await transport(receipt);
+			if (!getProductAnalyticsStatus(transport).enabled) return "disabled";
+			await transport.send(receipt);
 		}
 		return "sent";
 	} catch (error) {
