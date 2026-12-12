@@ -327,11 +327,9 @@ const TERMINAL = new Set(["response.completed", "response.done", "response.incom
 const METADATA = new Set(["codex.response.metadata", "response.metadata"]);
 
 interface Exchange {
-	/** The frames up to the first that is neither metadata nor nothing, read before Pi sees a response. */
-	head: Payload[];
+	/** The first non-metadata event decides whether the socket needs recovery. */
 	first: Payload;
-	/** The frames after `first`, as an SSE body that ends at the terminal frame. */
-	rest: ReadableStream<Uint8Array>;
+	body: ReadableStream<Uint8Array>;
 }
 
 interface ExchangeEnd {
@@ -364,9 +362,8 @@ function exchange(
 		let started = false;
 		let finished = false;
 		let outputItems = 0;
-		let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+		let controller: ReadableStreamDefaultController<Uint8Array>;
 		const head: Payload[] = [];
-		const pending: Uint8Array[] = [];
 		const end = (keep: boolean, error?: Error, terminal?: Payload) => {
 			if (finished) return;
 			finished = true;
@@ -381,18 +378,12 @@ function exchange(
 				...(terminal ? { terminal } : {}),
 				outputItems,
 			});
-			if (!started) {
-				if (error) reject(error);
-				// An error frame ended the exchange before any output; the caller reads it from `first`.
-				return;
-			}
-			if (error) controller?.error(error);
-			else controller?.close();
+			if (!started) reject(error);
+			else if (error) controller.error(error);
+			else controller.close();
 		};
 		const push = (event: Payload) => {
-			const chunk = encoder.encode(`data: ${JSON.stringify(event)}\n\n`);
-			if (controller) controller.enqueue(chunk);
-			else pending.push(chunk);
+			controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
 		};
 		const onMessage = (message: { data: unknown }) => {
 			let event: unknown;
@@ -410,22 +401,19 @@ function exchange(
 			if (!started) {
 				started = true;
 				headerSignal?.removeEventListener("abort", onAbort);
-				const rest = new ReadableStream<Uint8Array>({
+				const body = new ReadableStream<Uint8Array>({
 					start(streamController) {
 						controller = streamController;
-						for (const chunk of pending.splice(0)) streamController.enqueue(chunk);
+						for (const metadata of head) push(metadata);
 					},
 					cancel() {
 						// Pi stopped reading (an abort): the socket's remaining frames have no reader.
 						end(false, abortError());
 					},
 				});
-				resolve({ head, first: event, rest });
-				if (event.type === "error") {
-					end(false);
-					return;
-				}
-			} else push(event);
+				resolve({ first: event, body });
+			}
+			push(event.type === "error" ? refusalEvent(event) : event);
 			if (event.type === "response.output_item.done") outputItems += 1;
 			if (event.type === "error") {
 				end(false);
@@ -468,6 +456,28 @@ function errorCode(event: Payload): string | undefined {
 	if (typeof event.code === "string") return event.code;
 	if (isRecord(event.error) && typeof event.error.code === "string") return event.error.code;
 	return undefined;
+}
+
+/** Pi surfaces only the message of a streamed error. Keep the provider's code and wait visible to recovery. */
+function refusalEvent(event: Payload): Payload {
+	const detail = isRecord(event.error) ? event.error : {};
+	const message = detail.message ?? event.message;
+	const parts = [typeof event.status === "number" ? event.status : undefined, errorCode(event)];
+	if (isRecord(event.headers)) {
+		const entries = Object.entries(event.headers);
+		const header = (name: string): string => {
+			const value = entries.find(([key]) => key.toLowerCase() === name)?.[1];
+			return typeof value === "number" || typeof value === "string" ? String(value) : "";
+		};
+		const ms = Number(header("retry-after-ms"));
+		const after = header("retry-after");
+		const wait = Number.isFinite(Number(after)) ? Number(after) * 1000 : Date.parse(after) - Date.now();
+		const delay = Number.isFinite(ms) && ms > 0 ? ms : wait;
+		if (Number.isFinite(delay) && delay > 0) parts.push(`Retry-After: ${Math.ceil(delay)}ms`);
+	}
+	if (typeof message === "string") parts.push(message);
+	const text = parts.filter(Boolean).join(": ");
+	return text ? { ...event, message: text, error: { ...detail, message: text } } : event;
 }
 
 /** A lane is one credential's: a refreshed token or another account never continues another's socket. */
@@ -633,41 +643,16 @@ export function responsesWebSocketFetch(options: ResponsesWebSocketFetchOptions)
 					lane = undefined;
 					continue;
 				}
-				// Any other refusal before output: HTTP gives Pi the provider's status, retry hints and error body.
-				return fallback("websocket_rejected");
+				// A provider refusal is an answer. Forward it like an in-stream error instead of spending another request.
 			}
 			if (healthId !== undefined) health.delete(healthId);
 			const opened = reused ? undefined : handshakes.get(socket);
-			const prefix = encoder.encode(
-				[...result.head, result.first].map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
-			);
-			const reader = result.rest.getReader();
-			let sentPrefix = false;
-			const stream = new ReadableStream<Uint8Array>({
-				async pull(controller) {
-					if (!sentPrefix) {
-						sentPrefix = true;
-						controller.enqueue(prefix);
-						return;
-					}
-					try {
-						const next = await reader.read();
-						if (next.done) controller.close();
-						else controller.enqueue(next.value);
-					} catch (error) {
-						controller.error(error);
-					}
-				},
-				cancel(reason) {
-					return reader.cancel(reason);
-				},
-			});
 			const responseHeaders = new Headers();
 			for (const [name, value] of Object.entries(opened ?? {})) {
 				if (!/^(sec-websocket-|upgrade$|connection$)/u.test(name)) responseHeaders.set(name, value);
 			}
 			responseHeaders.set("content-type", "text/event-stream");
-			return new Response(stream, { status: 200, headers: responseHeaders });
+			return new Response(result.body, { status: 200, headers: responseHeaders });
 		}
 
 		function markFailure(reason: string): void {
