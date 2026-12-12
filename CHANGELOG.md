@@ -31,6 +31,7 @@
 - Desktop notifications now tell you whether a turn finished, stopped or failed instead of always saying finished.
 - The data-analytics pack now checks table grain directly on Excel workbooks without exporting a CSV first.
 - `pancode analytics` adds an opt-in choice for usage counts. It starts off and sends nothing in this release.
+- Use `/voice` to dictate into your draft without sending it. Save corrections and phrase expansions with `/voice words`.
 
 ## 0.9.9-rc.2 - 2026-12-11
 

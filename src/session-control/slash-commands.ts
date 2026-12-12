@@ -127,20 +127,28 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		group: "PanCode",
 		kinds: ["voice"],
 		args: {
-			subcommands: { status: {}, start: {}, stop: {}, cancel: {}, settings: {} },
+			subcommands: { status: {}, start: {}, stop: {}, cancel: {}, words: {}, settings: {} },
 		},
 		subcommandDescriptions: {
 			status: "Show voice state, keybinding, recorder, engine, model, and platform requirements",
 			start: "Start local dictation into the composer",
 			stop: "Stop listening and transcribe into the composer",
 			cancel: "Abort dictation without inserting text",
+			words: "Inspect, add, change, or remove saved dictation words and phrase expansions",
 			settings: "Open Keyboard settings to change the voice trigger key",
 		},
 		fromArgs(parsed) {
 			if (parsed.error) return usageError("voice", parsed.error, parsed.subcommand);
 			if (parsed.positionals.length > 0) return usageError("voice", `Unexpected argument: ${parsed.positionals[0]}`);
 			const action = parsed.subcommand;
-			if (action === "status" || action === "start" || action === "stop" || action === "cancel" || action === "settings")
+			if (
+				action === "status" ||
+				action === "start" ||
+				action === "stop" ||
+				action === "cancel" ||
+				action === "words" ||
+				action === "settings"
+			)
 				return { kind: "voice", action };
 			return { kind: "voice", action: "menu" };
 		},
