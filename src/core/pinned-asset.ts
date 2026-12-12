@@ -26,6 +26,8 @@ interface PinnedAssetLoadOptions {
 	timeoutMs: number;
 	/** After a failed download, refuse without fetching for this long, across processes. */
 	retryAfterMs?: number;
+	/** Set false to verify an already-present file without ever hitting the network. */
+	allowDownload?: boolean;
 }
 
 interface FailureRecord {
@@ -65,6 +67,9 @@ export async function loadPinnedAsset(asset: PinnedAsset, options: PinnedAssetLo
 	if (existsSync(asset.path)) {
 		const cached = readFileSync(asset.path);
 		if (sha256Hex(cached) === asset.sha256) return cached;
+	}
+	if (options.allowDownload === false) {
+		throw new Error(`${asset.label} at ${asset.path} is missing or failed sha256 verification`);
 	}
 	if (options.retryAfterMs !== undefined) {
 		const reason = pinnedAssetFailure(asset, options.retryAfterMs);

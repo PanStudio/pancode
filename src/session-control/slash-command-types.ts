@@ -49,13 +49,13 @@ import type { ReloadTarget } from "./reload-report.js";
 import type { CommandArgsSpec, ParsedArgs } from "./slash-spec.js";
 import type { WorkerEntryState } from "./worker-stream.js";
 
+/** Actions supported by `/voice` in the interactive terminal. */
+export type VoiceSlashAction = "menu" | "status" | "start" | "stop" | "cancel" | "settings";
+
 /**
  * Put a finished worker run's answer into the main agent's context. Bare
  * `/fleet share` takes the newest one.
  */
-/** Actions supported by `/voice` in the interactive terminal. */
-export type VoiceSlashAction = "menu" | "status" | "start" | "stop" | "cancel" | "settings";
-
 type ShareCommandVariant = { kind: "share"; runId?: string };
 type ArchiveCommandVariant =
 	| { kind: "archive-export"; path: string }

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Terminal dictation: Ctrl+Space captures mic audio, streams it through transcribe.cpp and inserts the transcript into
- * the composer for review, never sending it. Loaded lazily on first press; the engine installs per user like the SDK
- * components and the speech model is a sha256-pinned cache download.
+ * Terminal dictation: captures mic audio, streams it through transcribe.cpp and inserts the transcript into
+ * the composer for review, never sending it. Loaded lazily on first use; the engine installs per user like the SDK
+ * components and the speech model is a sha256-pinned download under the data directory.
  */
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
@@ -27,9 +27,6 @@ const MODEL_FILE = "moonshine-streaming-tiny-Q8_0.gguf";
 const MODEL_URL = `https://huggingface.co/handy-computer/moonshine-streaming-tiny-gguf/resolve/4125c28c22a76494162094ab3566387cd92fb2f5/${MODEL_FILE}`;
 const MODEL_SHA256 = "930e4622ad3a24158b91406c30c977fa6a26b34cb32d6ac3e57cfb23383a869e";
 const HOLD_MS = 400;
-const REPEAT_DELAY_MS = 700;
-const REPEAT_GAP_MS = 150;
-const REPEAT_RELEASE_MS = 250;
 const STOP_GRACE_MS = 1_500;
 
 export interface DictationHost {
@@ -42,32 +39,6 @@ export interface DictationHost {
 
 export type DictationPhase = "idle" | "preparing" | "listening" | "stopping";
 
-export interface DictationInspectEnv {
-	platform?: NodeJS.Platform;
-	arch?: string;
-	env?: NodeJS.ProcessEnv;
-	glibc?: boolean;
-	hasPath?: (path: string) => boolean;
-	findExecutable?: (name: string) => string | null;
-}
-
-export interface DictationCaptureCommand {
-	readonly name: string;
-	readonly file: string;
-	readonly args: string[];
-}
-
-export interface DictationReadiness {
-	readonly platform: NodeJS.Platform;
-	readonly arch: string;
-	readonly engineUnsupported: string | null;
-	readonly capture: DictationCaptureCommand | string;
-	readonly engineInstalled: boolean;
-	readonly engineBlockedByOperatorMode: boolean;
-	readonly modelPresent: boolean;
-	readonly platformHint: string;
-}
-
 export interface Dictation {
 	phase(): DictationPhase;
 	press(at?: number): void;
@@ -79,53 +50,41 @@ export interface Dictation {
 }
 
 type Attempt = {
-	readonly pressedAt: number;
-	lastPressAt: number;
-	sawRelease: boolean;
+	/** Keydown timestamp for a keyboard-started press; null after a short tap or command start so stray keyups no-op. */
+	pressedAt: number | null;
 	phase: "preparing" | "listening" | "stopping" | "closed";
-	releaseTimer?: ReturnType<typeof setTimeout>;
 	finish(): void;
 	abort(): void;
 };
 
-const modelFilePath = (): string => join(resolvePancodeDirs().cache, "dictation", MODEL_FILE);
+const modelFilePath = (): string => join(resolvePancodeDirs().data, "voice", "models", MODEL_FILE);
 
 // Package exports only an `import` condition, so require.resolve cannot locate it; the pinned version fixes the path.
-const engineEntry = (hasPath: (path: string) => boolean = existsSync): string | null =>
+const engineEntry = (): string | null =>
 	[...componentSearchDirs(ENGINE.pkg, ENGINE.version), inspectInstallation().root]
 		.map((prefix) => join(prefix, ENGINE.entry))
-		.find(hasPath) ?? null;
+		.find(existsSync) ?? null;
 
-function hasGlibcRuntime(): boolean {
-	return Boolean(
-		(process.report.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)?.header
-			?.glibcVersionRuntime,
-	);
-}
-
-function engineUnsupported(
-	platform: NodeJS.Platform = process.platform,
-	arch: string = process.arch,
-	glibc?: boolean,
-): string | null {
+function engineUnsupported(): string | null {
+	const { platform, arch } = process;
 	if ((platform === "darwin" && (arch === "arm64" || arch === "x64")) || (platform === "win32" && arch === "x64"))
 		return null;
 	if (platform === "linux" && (arch === "x64" || arch === "arm64")) {
-		return (glibc ?? hasGlibcRuntime()) ? null : `Dictation's speech engine has no build for ${platform}-${arch} (musl).`;
+		const glibc = (process.report.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)?.header
+			?.glibcVersionRuntime;
+		return glibc ? null : `Dictation's speech engine has no build for ${platform}-${arch} (musl).`;
 	}
 	return `Dictation's speech engine has no build for ${platform}-${arch}.`;
 }
 
 /** First capture program on PATH emitting 16 kHz mono s16le PCM to stdout, or a user-facing reason none can run. */
-function resolveCapture(options: DictationInspectEnv = {}): DictationCaptureCommand | string {
-	const platform = options.platform ?? process.platform;
-	const env = options.env ?? process.env;
-	const hasPath = options.hasPath ?? existsSync;
-	const findExec = options.findExecutable ?? findExecutableOnPath;
+function resolveCapture(
+	env: NodeJS.ProcessEnv = process.env,
+): { name: string; file: string; args: string[] } | string {
 	if (!env.PULSE_SERVER) {
 		if (env.SSH_CONNECTION || env.SSH_TTY)
 			return "Dictation records the machine PanCode runs on, and this session is over SSH. Dictate in a local PanCode.";
-		if (platform === "linux" && env.WSL_DISTRO_NAME && !hasPath("/mnt/wslg/PulseServer"))
+		if (process.platform === "linux" && env.WSL_DISTRO_NAME && !existsSync("/mnt/wslg/PulseServer"))
 			return "WSL has no audio server here. Dictation needs WSLg's PulseAudio (wsl --update) or a PULSE_SERVER.";
 	}
 	const pw: [string, string[]] = ["pw-record", ["--rate", "16000", "--channels", "1", "--format", "s16", "-"]];
@@ -143,101 +102,83 @@ function resolveCapture(options: DictationInspectEnv = {}): DictationCaptureComm
 	];
 	const preferPulse = Boolean(env.WSL_DISTRO_NAME || env.PULSE_SERVER);
 	const list: Array<[string, string[]]> =
-		platform === "linux"
+		process.platform === "linux"
 			? [
 					...(preferPulse ? [pa, pw] : [pw, pa]),
 					["arecord", ["-q", "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1"]],
 					sox,
 					ff(["-f", "pulse", "-i", "default"]),
 				]
-			: platform === "darwin"
+			: process.platform === "darwin"
 				? [sox, ff(["-f", "avfoundation", "-i", ":0"])]
 				: [sox];
 	for (const [name, args] of list) {
-		const file = findExec(name);
+		const file = findExecutableOnPath(name);
 		if (file) return { name, file, args };
 	}
 	return `Dictation needs ${list.map(([name]) => name).join(", ")} on PATH to reach the microphone.`;
 }
 
-function describePlatformHint(
-	platform: NodeJS.Platform,
-	arch: string,
-	unsupported: string | null,
-	env: NodeJS.ProcessEnv,
-	hasPath: (path: string) => boolean,
-): string {
-	if (unsupported) return unsupported;
+function describeSetupHint(unsupported: string | null, env: NodeJS.ProcessEnv = process.env): string | null {
+	if (unsupported) return null;
 	if (!env.PULSE_SERVER && (env.SSH_CONNECTION || env.SSH_TTY))
-		return "SSH session without PULSE_SERVER: dictation records the host PanCode runs on (use a local PanCode or forward PULSE_SERVER).";
+		return "Dictate in a local PanCode or forward PULSE_SERVER.";
+	const { platform, arch } = process;
 	if (platform === "linux") {
 		if (env.WSL_DISTRO_NAME) {
-			if (!env.PULSE_SERVER && !hasPath("/mnt/wslg/PulseServer"))
-				return "WSL needs WSLg PulseAudio (wsl --update) or PULSE_SERVER, plus a PATH recorder (prefers parecord for Pulse, or pw-record, arecord, sox, ffmpeg).";
-			return `Linux glibc (${arch}) on WSL: prefers Pulse (parecord) over pw-record, arecord, sox, or ffmpeg on PATH.`;
+			if (!env.PULSE_SERVER && !existsSync("/mnt/wslg/PulseServer"))
+				return "WSL needs WSLg PulseAudio (wsl --update) or PULSE_SERVER, plus parecord (preferred), pw-record, arecord, sox, or ffmpeg on PATH.";
+			return `Linux glibc (${arch}) on WSL; prefers Pulse (parecord) over pw-record, arecord, sox, or ffmpeg on PATH.`;
 		}
 		if (env.PULSE_SERVER)
-			return `Linux glibc (${arch}) with PULSE_SERVER: prefers Pulse (parecord) over pw-record, arecord, sox, or ffmpeg on PATH.`;
-		return `Linux glibc (${arch}): needs pw-record, parecord, arecord, sox, or ffmpeg on PATH.`;
+			return `Linux glibc (${arch}) with PULSE_SERVER; prefers Pulse (parecord) over pw-record, arecord, sox, or ffmpeg on PATH.`;
+		return `Linux glibc (${arch}); needs pw-record, parecord, arecord, sox, or ffmpeg on PATH.`;
 	}
-	if (platform === "darwin") return `macOS (${arch}): needs sox or ffmpeg on PATH and terminal Microphone permission.`;
-	return "Windows x64: needs sox on PATH and Visual C++ Redistributable 14.40+.";
+	if (platform === "darwin") return `macOS (${arch}); needs sox or ffmpeg on PATH and terminal Microphone permission.`;
+	return "Windows x64; needs sox on PATH and Visual C++ Redistributable 14.40+.";
 }
 
-/** Side-effect-free inspection of platform, recorder, engine, and model presence (no mic, network, native load, or writes). */
-export function inspectDictationReadiness(options: DictationInspectEnv = {}): DictationReadiness {
-	const platform = options.platform ?? process.platform;
-	const arch = options.arch ?? process.arch;
-	const env = options.env ?? process.env;
-	const hasPath = options.hasPath ?? existsSync;
-	const unsupported = engineUnsupported(platform, arch, options.glibc);
-	const capture = resolveCapture(options);
-	const engineInstalled = engineEntry(hasPath) !== null;
-	const engineBlockedByOperatorMode = !engineInstalled && usesOperatorComponents();
-	const modelPresent = hasPath(modelFilePath());
-	const platformHint = describePlatformHint(platform, arch, unsupported, env, hasPath);
-	return {
-		platform,
-		arch,
-		engineUnsupported: unsupported,
-		capture,
-		engineInstalled,
-		engineBlockedByOperatorMode,
-		modelPresent,
-		platformHint,
-	};
-}
-
-/** Format an honest status report for `/voice status` without claiming an untested mic or engine is ready. */
+/** Side-effect-free summary for `/voice` and `/voice status` (no mic, network, native import, install, or disk writes). */
 export function formatVoiceStatus(
 	phase: DictationPhase,
-	readiness: DictationReadiness,
 	keyLabel: string,
 	keyDisabled: boolean,
+	supportsKeyRelease: boolean,
 ): string {
+	const unsupported = engineUnsupported();
+	const capture = resolveCapture();
+	const engineInstalled = engineEntry() !== null;
+	const modelPresent = existsSync(modelFilePath());
+	const setupHint = describeSetupHint(unsupported);
 	const keyText = keyDisabled
 		? "unbound (/voice settings to bind; Esc cancels)"
-		: `${keyLabel} (tap on/off, hold 400ms+, Esc cancels)`;
+		: supportsKeyRelease
+			? `${keyLabel} (tap on/off, hold 400ms+, Esc cancels)`
+			: `${keyLabel} (tap on/off; toggle only in this terminal, Esc cancels)`;
 	const recorderText =
-		typeof readiness.capture === "string"
-			? `unavailable (${readiness.capture})`
-			: `found ${readiness.capture.name} (${readiness.capture.file}; mic untested)`;
-	const engineText = readiness.engineUnsupported
-		? `unsupported (${readiness.engineUnsupported})`
-		: readiness.engineInstalled
-			? "installed (untested)"
-			: readiness.engineBlockedByOperatorMode
-				? "not installed (unavailable in operator-components mode)"
-				: "not installed (prompts before download on first start)";
-	const modelText = readiness.modelPresent ? "cached (untested)" : "not cached (prompts before download on first start)";
+		typeof capture === "string"
+			? capture.startsWith("Dictation needs ")
+				? "none found on PATH"
+				: capture
+			: `${capture.name} (${capture.file}; mic untested)`;
+	const engineText = unsupported
+		? `${ENGINE.pkg}@${ENGINE.version} (${unsupported})`
+		: engineInstalled
+			? `${ENGINE.pkg}@${ENGINE.version} (installed, untested)`
+			: usesOperatorComponents()
+				? `${ENGINE.pkg}@${ENGINE.version} (not installed; unavailable in operator-components mode)`
+				: `${ENGINE.pkg}@${ENGINE.version} (not installed; prompts before download)`;
+	const modelText = modelPresent
+		? `${MODEL_FILE} (present on disk; hash verified on start)`
+		: `${MODEL_FILE} (not downloaded; prompts before download)`;
 	return [
-		`Voice: ${phase}`,
-		`Key: ${keyText}`,
+		`State: ${phase}`,
+		`Trigger: ${keyText}`,
 		`Recorder: ${recorderText}`,
 		`Engine: ${engineText}`,
 		`Model: ${modelText}`,
-		`Platform: ${readiness.platformHint}`,
-		"Note: files and PATH checked only; microphone and speech engine are not tested until start.",
+		...(setupHint ? [`Setup: ${setupHint}`] : []),
+		"Files and PATH checked only; mic and speech engine are not tested until start.",
 	].join("\n");
 }
 
@@ -283,14 +224,29 @@ export function createDictation(host: DictationHost): Dictation {
 			if (unsupported) throw new Error(unsupported);
 			let entry = engineEntry();
 			const modelPath = modelFilePath();
+			const modelAsset = { label: "the dictation speech model", url: MODEL_URL, sha256: MODEL_SHA256, path: modelPath };
 			const needEngine = entry === null;
-			const needModel = !existsSync(modelPath);
+			let modelState: "missing" | "corrupt" | "valid" = "missing";
+			if (existsSync(modelPath)) {
+				try {
+					await loadPinnedAsset(modelAsset, { timeoutMs: 0, allowDownload: false });
+					modelState = "valid";
+				} catch {
+					// Hash check failed or file unreadable: prompt before any network repair download.
+					modelState = "corrupt";
+				}
+			}
+			if (disposed) return null;
 			if (needEngine && usesOperatorComponents())
 				throw new Error("Dictation's speech engine is not installed for this run.");
-			if (needEngine || needModel) {
+			if (needEngine || modelState !== "valid") {
 				const parts = [
 					...(needEngine ? [`the transcribe.cpp speech engine (${ENGINE.pkg}@${ENGINE.version}, about 70 MB)`] : []),
-					...(needModel ? ["an English speech model (50 MB)"] : []),
+					...(modelState === "missing"
+						? [`the English speech model (${MODEL_FILE}, 50 MB)`]
+						: modelState === "corrupt"
+							? [`a fresh copy of the English speech model (${MODEL_FILE}, 50 MB; existing file failed hash check)`]
+							: []),
 				];
 				if (!(await host.confirm(`Dictation needs ${parts.join(" and ")}, downloaded once. Install now?`)) || disposed)
 					return null;
@@ -319,12 +275,11 @@ export function createDictation(host: DictationHost): Dictation {
 			}
 			engine ??= (await import(pathToFileURL(entry).href)) as typeof TranscribeCpp;
 			if (disposed) return null;
-			if (needModel) setLoadStatus(`Downloading the speech model (50 MB)${GLYPH.ellipsis}`);
-			await loadPinnedAsset(
-				{ label: "the dictation speech model", url: MODEL_URL, sha256: MODEL_SHA256, path: modelPath },
-				{ timeoutMs: 10 * 60_000 },
-			);
-			if (disposed) return null;
+			if (modelState !== "valid") {
+				setLoadStatus(`Downloading the speech model (50 MB)${GLYPH.ellipsis}`);
+				await loadPinnedAsset(modelAsset, { timeoutMs: 10 * 60_000 });
+				if (disposed) return null;
+			}
 			setLoadStatus(`Loading the speech model${GLYPH.ellipsis}`);
 			const loaded = await engine.TranscribeModel.load(modelPath);
 			if (disposed) {
@@ -340,11 +295,10 @@ export function createDictation(host: DictationHost): Dictation {
 		return modelLoad;
 	};
 
-	const start = (pressedAt: number, sawRelease = false): void => {
+	const start = (pressedAt: number | null): void => {
 		let pendingSession: TranscribeCpp.Session | null = null;
 		const abortPrep = (): void => {
 			if (attempt.phase !== "preparing") return;
-			clearTimeout(attempt.releaseTimer);
 			setStatus(attempt, null);
 			attempt.phase = "closed";
 			if (current === attempt) current = null;
@@ -354,8 +308,6 @@ export function createDictation(host: DictationHost): Dictation {
 		};
 		const attempt: Attempt = {
 			pressedAt,
-			lastPressAt: pressedAt,
-			sawRelease,
 			phase: "preparing",
 			finish: abortPrep,
 			abort: abortPrep,
@@ -367,7 +319,6 @@ export function createDictation(host: DictationHost): Dictation {
 			if (disposed || current !== attempt || attempt.phase !== "preparing") return;
 			const capture = resolveCapture();
 			if (typeof capture === "string") {
-				clearTimeout(attempt.releaseTimer);
 				attempt.phase = "closed";
 				if (current === attempt) current = null;
 				if (!disposed) host.notify("warning", capture);
@@ -435,7 +386,6 @@ export function createDictation(host: DictationHost): Dictation {
 				const cleanup = (): void => {
 					if (cleaned) return;
 					cleaned = true;
-					clearTimeout(attempt.releaseTimer);
 					attempt.phase = "closed";
 					if (current === attempt) current = null;
 					ownedStream.reset();
@@ -453,7 +403,6 @@ export function createDictation(host: DictationHost): Dictation {
 				attempt.finish = () => {
 					if (attempt.phase !== "listening" || aborted) return;
 					attempt.phase = "stopping";
-					clearTimeout(attempt.releaseTimer);
 					setStatus(attempt, `Transcribing${GLYPH.ellipsis}`);
 					const closed = new Promise<void>((resolve) => {
 						if (child.exitCode !== null || child.signalCode !== null) return resolve();
@@ -537,7 +486,6 @@ export function createDictation(host: DictationHost): Dictation {
 				pendingSession = null;
 				s?.dispose();
 				if (current === attempt) {
-					clearTimeout(attempt.releaseTimer);
 					attempt.phase = "closed";
 					current = null;
 					fail(error);
@@ -558,32 +506,19 @@ export function createDictation(host: DictationHost): Dictation {
 				return;
 			}
 			if (active.phase === "stopping") return;
-			const sinceLast = at - active.lastPressAt;
-			active.lastPressAt = at;
-			if (!active.sawRelease && (sinceLast < REPEAT_GAP_MS || at - active.pressedAt < REPEAT_DELAY_MS)) {
-				// Legacy hold repeats as fresh presses: stop once the repeats stop.
-				clearTimeout(active.releaseTimer);
-				const waitMs = REPEAT_RELEASE_MS - Math.max(0, performance.now() - at);
-				if (waitMs <= 0) {
-					active.finish();
-					return;
-				}
-				active.releaseTimer = setTimeout(() => active.finish(), waitMs);
-				active.releaseTimer.unref?.();
-				return;
-			}
 			active.finish();
 		},
 		release(at = performance.now()) {
 			if (disposed || current === null) return;
 			const active = current;
-			active.sawRelease = true;
-			if (active.phase === "stopping") return;
-			if (at - active.pressedAt >= HOLD_MS) active.finish();
+			if (active.pressedAt === null || active.phase === "stopping") return;
+			const heldMs = at - active.pressedAt;
+			active.pressedAt = null;
+			if (heldMs >= HOLD_MS) active.finish();
 		},
 		start() {
 			if (disposed || current !== null) return false;
-			start(performance.now(), true);
+			start(null);
 			return true;
 		},
 		stop() {
