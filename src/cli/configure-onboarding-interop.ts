@@ -110,7 +110,10 @@ async function review(wizard: SetupPicker, plans: InteropAdoptionPlan[]): Promis
 			{ label: "Choose individually", value: "more" },
 			skip,
 		]);
-		if (result.kind !== "selected" || result.value === "skip") return 0;
+		if (result.kind !== "selected" || result.value === "skip") {
+			if (!wizard.host?.cancelled()) wizard.presenter.note(`Import later with ${INTEROP_REVIEW}.`);
+			return 0;
+		}
 		if (result.value === "quick") {
 			recommended.forEach(apply);
 			return installed;
@@ -135,7 +138,10 @@ async function review(wizard: SetupPicker, plans: InteropAdoptionPlan[]): Promis
 		choices.push(skip);
 		if (!selected.size && recommended.length) choices.push(quick);
 		const result = await askSetup(wizard, heading, choices, cursor ?? choices.length - 1);
-		if (result.kind !== "selected" || result.value === "skip") break;
+		if (result.kind !== "selected" || result.value === "skip") {
+			if (!wizard.host?.cancelled()) wizard.presenter.note(`Import later with ${INTEROP_REVIEW}.`);
+			break;
+		}
 		const choice = result.value;
 		if (choice === "next" || choice === "previous") {
 			offset += choice === "next" ? pageSize : -pageSize;

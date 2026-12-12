@@ -118,7 +118,13 @@ export async function offerComputers(wizard: SetupPicker, hosts: readonly string
 			],
 			[{ label: "Skip for now", value: "" }, ...remaining.map((name) => ({ label: name, value: name }))],
 		);
-		if (result.kind !== "selected" || !result.value || wizard.host?.cancelled()) return;
+		if (result.kind !== "selected" || !result.value || wizard.host?.cancelled()) {
+			if (!wizard.host?.cancelled())
+				wizard.presenter.note(
+					"Set up computers later: run 'pancode configure --section workspace' and choose 'Import from coding agents and set up computers'.",
+				);
+			return;
+		}
 		const host = result.value;
 		remaining.splice(remaining.indexOf(host), 1);
 		const base =
@@ -130,11 +136,13 @@ export async function offerComputers(wizard: SetupPicker, hosts: readonly string
 		const taken = new Set(effectiveSettings().fleet.hosts.map((h) => h.id));
 		for (let suffix = 2; id === "local" || taken.has(id); suffix++) id = `${base}-${suffix}`;
 		const display = (text: string) => sanitizeCallTargetText(redactSecretString(text));
+		let saved = false;
 		try {
 			const { addFleetHost, fleetHost } = await import("../domains/dispatch/fleet-hosts.js");
 			const { setupFleetHost } = await import("../domains/dispatch/fleet-host-setup.js");
 			addFleetHost({ id, host, maxWorkers: 1, residency: "observe" });
 			if (fleetHost(id).host !== host) throw new Error(`Settings override ${id}. No connection made.`);
+			saved = true;
 			const preview: string[] = [];
 			wizard.host?.waiting?.(`Checking ${host} over SSH...`);
 			const setup = await setupFleetHost(id, {
@@ -156,10 +164,24 @@ export async function offerComputers(wizard: SetupPicker, hosts: readonly string
 				},
 			});
 			if (setup.outcome === "ready") wizard.presenter.completedStep(`${host} is ready for this project.`);
-			else if (setup.outcome !== "previewed")
-				wizard.presenter.warn(display(setup.record.detail ?? `${host} needs attention.`));
+			else if (setup.recorded) {
+				const detail = display(setup.record.detail ?? `${host} needs attention.`);
+				wizard.presenter.warn(
+					`${/[.!?]$/u.test(detail) ? detail : `${detail}.`} Retry later with 'pancode fleet hosts setup ${id}'.`,
+				);
+			}
 		} catch (error) {
-			wizard.presenter.warn(`${host}: ${display(error instanceof Error ? error.message : String(error))}`);
+			let retry = "";
+			if (saved) {
+				try {
+					const { fleetHost } = await import("../domains/dispatch/fleet-hosts.js");
+					if (fleetHost(id).host === host) retry = ` Retry later with 'pancode fleet hosts setup ${id}'.`;
+				} catch {
+					// Host entry was removed or settings could not be read; omit retry advice for that id.
+				}
+			}
+			const detail = display(error instanceof Error ? error.message : String(error));
+			wizard.presenter.warn(`${host}: ${retry && !/[.!?]$/u.test(detail) ? `${detail}.` : detail}${retry}`);
 		} finally {
 			wizard.host?.waiting?.(null);
 		}
