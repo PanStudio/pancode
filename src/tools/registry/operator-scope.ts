@@ -252,16 +252,16 @@ export function createOperatorScopes(reg: RegistryScope) {
 		sourceCall?: ClassifierCall,
 	): MainSandboxPolicy => {
 		const scope = { workspace: roots.workspace, scratchRoots: roots.scratchRoots, ...shellSandboxScope(deps) };
-		return shellEgress.apply(
+		const base =
 			roots.readOnly === true
 				? readOnlyMainSandboxPolicy({
 						...scope,
 						scratchDir: readOnlyScratchDir(options?.sessionId ?? deps.currentSessionId?.()),
 					})
-				: mainSandboxPolicy(scope),
-			options,
-			sourceCall,
-		);
+				: mainSandboxPolicy(scope);
+		const policy =
+			(deps.autonomy?.() ?? DEFAULT_AUTONOMY_LEVEL) === "yolo" ? { ...base, containedYolo: true as const } : base;
+		return shellEgress.apply(policy, options, sourceCall);
 	};
 	/**
 	 * True yolo for this registry's calls (#407): the operator's session at
