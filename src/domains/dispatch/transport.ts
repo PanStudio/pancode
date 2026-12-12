@@ -183,6 +183,9 @@ function buildRemoteWorkerCommand(host: SshHostEndpoint, cwd: string): string {
 }
 
 export function buildSshArgs(host: SshHostEndpoint, remoteCommand: string): string[] {
+	if (host.host.length === 0 || /[\p{Cc}\s]/u.test(host.host)) {
+		throw new Error("ssh endpoint host must be non-empty without control characters or whitespace");
+	}
 	const connectTimeout = host.connectTimeoutSec ?? DEFAULT_SSH_CONNECT_TIMEOUT_SEC;
 	const args: string[] = [
 		"-o",
@@ -201,7 +204,8 @@ export function buildSshArgs(host: SshHostEndpoint, remoteCommand: string): stri
 	if (host.port !== undefined) args.push("-p", String(host.port));
 	if (host.identityFile) args.push("-i", host.identityFile);
 	if (host.user) args.push("-l", host.user);
-	args.push(host.host, "--", remoteCommand);
+	// Terminate OpenSSH options before destination so host cannot be parsed as a flag and `--` is not sent to remote sh.
+	args.push("--", host.host, remoteCommand);
 	return args;
 }
 
