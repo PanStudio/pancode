@@ -632,7 +632,7 @@ environment keys that can change what runs. Run `pancode configure` before
 reviewing personal servers in a new home.
 
 Installation requires terminal approval or `--yes`. Without `--kind`, `--yes`
-skips hooks, MCP servers and handbooks and prints how to review them.
+skips hooks, MCP servers, handbooks and everything from the repository, and prints how to review them.
 `--kind hook --yes` approves **every** matching hook, including project hooks.
 PanCode rechecks sources and requires a new plan if they changed. The hub
 publishes and pins the full tree of each pack atomically. Other packs can

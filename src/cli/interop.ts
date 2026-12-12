@@ -29,7 +29,7 @@ const HELP = `pancode interop <subcommand>
                [--project|--user] [--yes|-y] [--dry-run] [--verbose] [--json]
 
 Review one agent's resources. --verbose lists each skip. --json asks on stderr.
-Hooks, MCP servers and handbooks need individual approval or an explicit --kind with --yes.
+Hooks, MCP servers, handbooks and repository content need individual approval or an explicit --kind with --yes.
 To connect a delegation peer, run pancode configure --interop.
 `;
 
@@ -94,9 +94,10 @@ export async function runInteropCommand(args: readonly string[]): Promise<number
 	});
 	if (yes && !filter) {
 		for (const entry of plan.entries) {
-			if (entry.action !== "install" || !requiresSeparateReview(entry)) continue;
+			// Repository content is someone else's writing: like hooks and servers it needs its own yes.
+			if (entry.action !== "install" || (!requiresSeparateReview(entry) && entry.item.scope !== "project")) continue;
 			entry.action = "skip";
-			entry.reason = `${entry.id} requires separate approval. Review with pancode interop adopt ${kind.id} --kind ${entry.item.kind}${project ? " --project" : ""}.`;
+			entry.reason = `Needs its own yes. Review with pancode interop adopt ${kind.id} --kind ${entry.item.kind}${project ? " --project" : ""}.`;
 		}
 	}
 	const offered = plan.entries.filter((e) => e.action === "install");
