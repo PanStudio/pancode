@@ -58,6 +58,7 @@ export interface InteropAdoptionEntry {
 	reason: string;
 	recommendation?: string;
 	alsoFrom?: InteropAgentId[];
+	alternatives?: Array<{ host: InteropAgentId; entry: InteropAdoptionEntry }>;
 	/** A skip because PanCode already holds this content, so the item is adopted rather than awaiting review. */
 	installed?: true;
 	id?: string;
