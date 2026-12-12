@@ -2190,10 +2190,6 @@ export function writeUserRoutes(
 	});
 }
 
-function writeUserRoute(key: string, value: RouteEntryValue | null, cwd: string | null): void {
-	writeUserRoutes([{ key, value }], cwd);
-}
-
 /** Atomically validate and commit a batch of project-local route entries under one file lock. */
 export function writeProjectLocalRoutes(
 	entries: ReadonlyArray<{ key: string; value: RouteEntryValue | null }>,
@@ -2232,11 +2228,7 @@ export function writeProjectLocalRoutes(
 	});
 }
 
-function writeProjectLocalRoute(key: string, value: RouteEntryValue | null, cwd: string): void {
-	writeProjectLocalRoutes([{ key, value }], cwd);
-}
-
 registerRouteWriters({
-	user: writeUserRoute,
-	"project.local": writeProjectLocalRoute,
+	user: (key, value, cwd) => writeUserRoutes([{ key, value }], cwd),
+	"project.local": (key, value, cwd) => writeProjectLocalRoutes([{ key, value }], cwd),
 });
