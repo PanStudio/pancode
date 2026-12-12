@@ -57,7 +57,6 @@ const WINDOWS_NAMED_PIPE_PREFIX = "\\\\.\\pipe\\";
 // The channel belongs to the PanTerm process, so a missing one means that PanTerm has exited.
 const CHANNEL_GONE = "the PanCode window is no longer running";
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
-const NUL_BYTE = Buffer.from([0]);
 
 export interface PantermTabInfo {
 	readonly id: string;
@@ -97,31 +96,23 @@ export function isPantermControlAvailable(env: NodeJS.ProcessEnv = process.env):
 	return typeof channel === "string" && channel.length > 0;
 }
 
-function encodeFrame(fields: ReadonlyArray<string>, maxBytes: number): Buffer {
-	const parts: Buffer[] = [Buffer.alloc(4)];
-	let payloadBytes = 0;
-	for (const field of fields) {
-		const encoded = Buffer.from(field.replaceAll("\0", ""), "utf8");
-		payloadBytes += encoded.byteLength + 1;
-		if (payloadBytes > maxBytes) {
-			throw new RangeError(`window control frame exceeds ${maxBytes} bytes`);
-		}
-		parts.push(encoded, NUL_BYTE);
-	}
-	(parts[0] as Buffer).writeUInt32LE(payloadBytes, 0);
-	return Buffer.concat(parts, 4 + payloadBytes);
-}
-
 /**
- * A complete frame: a 4-byte little-endian length, then UTF-8 fields each ending in NUL. Embedded NULs are
- * stripped; a payload over 1 MiB throws a RangeError.
+ * The relay sequence is outside the 1 MiB request budget: the relay removes it before forwarding the frame.
  */
-export function encodeControlFrame(fields: ReadonlyArray<string>): Buffer {
-	return encodeFrame(fields, MAX_CONTROL_FRAME_BYTES);
+function encodeControlFrame(fields: ReadonlyArray<string>, sequence?: string): Buffer {
+	const payload = `${fields.map((field) => field.replaceAll("\0", "")).join("\0")}\0`;
+	const bytes = Buffer.byteLength(payload);
+	if (bytes > MAX_CONTROL_FRAME_BYTES)
+		throw new RangeError(`window control frame exceeds ${MAX_CONTROL_FRAME_BYTES} bytes`);
+	const prefix = sequence === undefined ? "" : `${sequence}\0`;
+	const frame = Buffer.allocUnsafe(4 + prefix.length + bytes);
+	frame.writeUInt32LE(frame.length - 4);
+	frame.write(prefix + payload, 4);
+	return frame;
 }
 
 /** The fields of a NUL-terminated UTF-8 payload, or null when it is empty, unterminated or not UTF-8. */
-export function decodeControlFields(payload: Uint8Array): string[] | null {
+function decodeControlFields(payload: Uint8Array): string[] | null {
 	if (payload.byteLength === 0 || payload[payload.byteLength - 1] !== 0) return null;
 	try {
 		return UTF8_DECODER.decode(payload.subarray(0, payload.byteLength - 1)).split("\0");
@@ -131,8 +122,8 @@ export function decodeControlFields(payload: Uint8Array): string[] | null {
 }
 
 /** Reply fields as a result: `ok` and its values, or PanTerm's `error` message. */
-export function parseControlReply(fields: ReadonlyArray<string> | null): PantermControlResult<{ value: string[] }> {
-	const [status, ...rest] = fields ?? [];
+function parseControlReply(fields: ReadonlyArray<string>): PantermControlResult<{ value: string[] }> {
+	const [status, ...rest] = fields;
 	if (status === "ok") return { ok: true, value: rest };
 	if (status !== "error") return failure("failed", "malformed window control reply");
 	return failure("refused", rest[0]?.trim() || "window control error");
@@ -144,26 +135,32 @@ function frameReader(
 	onFrame: (fields: string[]) => void,
 	onError: (message: string) => void,
 ): (chunk: Buffer) => void {
-	let buffered: Buffer = Buffer.alloc(0);
-	let broken = false;
+	const header = Buffer.allocUnsafe(4);
+	let pending: Buffer | null = header;
+	let used = 0;
 	return (chunk) => {
-		if (broken) return;
-		buffered = buffered.byteLength === 0 ? chunk : Buffer.concat([buffered, chunk]);
-		while (buffered.byteLength >= 4) {
-			const length = buffered.readUInt32LE(0);
-			if (length === 0 || length > maxBytes) {
-				broken = true;
-				onError(`malformed window control frame length (${length})`);
-				return;
+		let offset = 0;
+		while (pending && offset < chunk.length) {
+			const copied = chunk.copy(pending, used, offset);
+			offset += copied;
+			used += copied;
+			if (used < pending.length) return;
+			used = 0;
+			if (pending === header) {
+				const length = header.readUInt32LE();
+				if (length === 0 || length > maxBytes) {
+					pending = null;
+					return onError(`malformed window control frame length (${length})`);
+				}
+				pending = Buffer.allocUnsafe(length);
+				continue;
 			}
-			if (buffered.byteLength < 4 + length) return;
-			const decoded = decodeControlFields(buffered.subarray(4, 4 + length));
-			buffered = buffered.byteLength === 4 + length ? Buffer.alloc(0) : buffered.subarray(4 + length);
+			const decoded = decodeControlFields(pending);
 			if (decoded === null) {
-				broken = true;
-				onError("malformed window control frame");
-				return;
+				pending = null;
+				return onError("malformed window control frame");
 			}
+			pending = header;
 			onFrame(decoded);
 		}
 	};
@@ -458,7 +455,7 @@ function openRelayRequest(relay: Relay, fields: ReadonlyArray<string>, sink: Rep
 	};
 	let frame: Buffer;
 	try {
-		frame = encodeFrame([seq, ...fields], MAX_RELAY_FRAME_BYTES);
+		frame = encodeControlFrame(fields, seq);
 	} catch (error) {
 		sink.onEnd(failure("failed", errorText(error)));
 		return { close: () => undefined };
