@@ -5,9 +5,44 @@ import { sshHostAliases } from "../core/ssh-hosts.js";
 import { interopUserHome } from "../core/xdg.js";
 import { discoverTailscaleHosts } from "../domains/dispatch/fleet-host-discovery.js";
 import { detectInteropAgents, interopAgentKind } from "../domains/interop/index.js";
-import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import type { Wizard } from "./configure-onboarding-state.js";
+import { displayWidth, terminalColumns, wrapCells } from "./text-layout.js";
+
+type SetupPicker = Pick<Wizard, "input" | "output" | "rail" | "select" | "host" | "presenter">;
+
+/** Selectors drop overflowing headings. Never approve a command, handbook or remote change on a clipped preview. */
+export async function confirmSetupChange(wizard: SetupPicker, text: string, action: string): Promise<boolean> {
+	const width = wizard.host?.desktop
+		? 2000
+		: wizard.host
+			? 34
+			: terminalColumns(wizard.output) - displayWidth(wizard.rail);
+	const size = wizard.host?.desktop ? 32 : wizard.host ? 6 : Math.max(1, (wizard.output.rows || 24) - 10);
+	const lines = sanitizeMultilineDisplayText(text, true)
+		.text.split("\n")
+		.flatMap((line) => (displayWidth(line) > width ? wrapCells(line, width) : [line]));
+	for (let start = 0; start < lines.length; start += size) {
+		if (wizard.host?.cancelled()) return false;
+		const last = start + size >= lines.length;
+		const answer = await wizard.select({
+			heading: lines.slice(start, start + size),
+			choices: [
+				{ label: last ? action : "Read more", value: true },
+				{ label: "Back", value: false },
+			],
+			initialIndex: last ? 1 : 0,
+			backLabel: "back",
+			input: wizard.input,
+			output: wizard.output,
+			railPrefix: wizard.rail,
+			clearOnExit: true,
+		});
+		if (answer.kind !== "selected" || !answer.value) return false;
+	}
+	return !wizard.host?.cancelled();
+}
 
 function preview(names: string[]): string {
 	return names.length > 4 ? `${names.slice(0, 4).join(", ")} and ${names.length - 4} more` : names.join(", ");
@@ -52,29 +87,24 @@ export async function discoverMachine() {
 	return { report, summary, hosts };
 }
 
-export async function offerComputers(wizard: Wizard, hosts: readonly string[]): Promise<void> {
+export async function offerComputers(wizard: SetupPicker, hosts: readonly string[]): Promise<void> {
 	if (!hosts.length) return;
 	const configured = effectiveSettings().fleet.hosts;
 	const remaining = hosts.filter((name) => !configured.some((host) => host.host.toLowerCase() === name.toLowerCase()));
-	const pick = <T>(heading: string[], choices: { label: string; value: T }[]) =>
-		wizard.select({
-			heading,
-			choices,
+	while (remaining.length && !wizard.host?.cancelled()) {
+		const result = await wizard.select({
+			heading: [
+				"Set up another computer?",
+				"Picking a name saves it and checks it over SSH. Setup can take several minutes.",
+				"You review changes before PanCode installs anything or copies this project.",
+			],
+			choices: [{ label: "Skip for now", value: "" }, ...remaining.map((name) => ({ label: name, value: name }))],
 			input: wizard.input,
 			output: wizard.output,
 			railPrefix: wizard.rail,
 			backLabel: "skip",
 			clearOnExit: true,
 		});
-	while (remaining.length && !wizard.host?.cancelled()) {
-		const result = await pick(
-			[
-				"Set up another computer?",
-				"Picking a name saves it and checks it over SSH. Setup can take several minutes.",
-				"You review changes before PanCode installs anything or copies this project.",
-			],
-			[{ label: "Skip for now", value: "" }, ...remaining.map((name) => ({ label: name, value: name }))],
-		);
 		if (result.kind !== "selected" || !result.value || wizard.host?.cancelled()) return;
 		const host = result.value;
 		remaining.splice(remaining.indexOf(host), 1);
@@ -84,8 +114,8 @@ export async function offerComputers(wizard: Wizard, hosts: readonly string[]): 
 				.replace(/^[-_]+/u, "")
 				.slice(0, 58) || "worker";
 		let id = base;
-		for (let suffix = 2; id === "local" || effectiveSettings().fleet.hosts.some((h) => h.id === id); suffix++)
-			id = `${base}-${suffix}`;
+		const taken = new Set(effectiveSettings().fleet.hosts.map((h) => h.id));
+		for (let suffix = 2; id === "local" || taken.has(id); suffix++) id = `${base}-${suffix}`;
 		const display = (text: string) => sanitizeCallTargetText(redactSecretString(text));
 		try {
 			const { addFleetHost, fleetHost } = await import("../domains/dispatch/fleet-hosts.js");
@@ -106,14 +136,8 @@ export async function offerComputers(wizard: Wizard, hosts: readonly string[]): 
 				async confirm() {
 					if (wizard.host?.cancelled()) return false;
 					wizard.host?.waiting?.(null);
-					const answer = await pick(
-						[`Make these changes on ${host}?`, ...preview],
-						[
-							{ label: "Not now", value: false },
-							{ label: "Apply changes and check readiness", value: true },
-						],
-					);
-					if (answer.kind !== "selected" || !answer.value || wizard.host?.cancelled()) return false;
+					if (!(await confirmSetupChange(wizard, preview.join("\n"), `Apply changes on ${host} and check readiness`)))
+						return false;
 					wizard.host?.waiting?.(`Setting up ${host}...`);
 					return true;
 				},
