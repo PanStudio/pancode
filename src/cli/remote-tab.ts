@@ -134,8 +134,10 @@ async function runAttach(args: ReadonlyArray<string>): Promise<number> {
 		...(budgetMs !== undefined ? { budgetMs } : {}),
 	});
 	if (result.outcome === "unknown") return REMOTE_TAB_EXIT_CODES.unknown;
-	if (result.outcome === "ended" && result.lastExitCode === REMOTE_TAB_EXIT_CODES.ended) {
-		return REMOTE_TAB_EXIT_CODES.ended;
+	if (result.outcome === "ended") {
+		return result.lastExitCode === REMOTE_TAB_EXIT_CODES.ok && result.lastSignal === null
+			? REMOTE_TAB_EXIT_CODES.ok
+			: REMOTE_TAB_EXIT_CODES.ended;
 	}
 	if (result.outcome === "busy") return REMOTE_TAB_EXIT_CODES.busy;
 	if (result.outcome === "disconnected") return REMOTE_TAB_EXIT_CODES.viewerDropped;

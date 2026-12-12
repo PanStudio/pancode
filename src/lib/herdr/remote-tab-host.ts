@@ -14,7 +14,17 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	realpathSync,
+	rmSync,
+	statSync,
+} from "node:fs";
 import * as net from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -28,7 +38,6 @@ import {
 	type OwnerIdentity,
 	type OwnerState,
 	ownerIdentity,
-	ownerInSameEnvironment,
 	ownerIsThisProcess,
 	ownerState,
 	processAlive,
@@ -331,7 +340,7 @@ function validateCreateTarget(
 	} catch (error) {
 		return {
 			ok: false,
-			error: `working directory is not accessible: ${error instanceof Error ? error.message : String(error)}`,
+			error: `working directory is not accessible: ${errorMessage(error)}`,
 		};
 	}
 }
@@ -358,25 +367,18 @@ function herdrSocketRpc(
 			socket.destroy();
 			resolveReply(reply);
 		};
-		const timer = setTimeout(
-			() => finish({ ok: false, error: { code: "timeout", message: `herdr ${method} timed out` } }),
-			timeoutMs,
-		);
+		const fail = (code: string, message: string): void => finish({ ok: false, error: { code, message } });
+		const timer = setTimeout(() => fail("timeout", `herdr ${method} timed out`), timeoutMs);
 		timer.unref?.();
 		socket.setEncoding("utf8");
 		socket.on("connect", () => socket.write(`${JSON.stringify({ id, method, params })}\n`));
 		socket.on("error", (error: NodeJS.ErrnoException) => {
-			finish({
-				ok: false,
-				error: {
-					code: error.code === "ENOENT" || error.code === "ECONNREFUSED" ? "server_not_running" : "socket_error",
-					message: error.message,
-				},
-			});
+			fail(
+				error.code === "ENOENT" || error.code === "ECONNREFUSED" ? "server_not_running" : "socket_error",
+				error.message,
+			);
 		});
-		socket.on("close", () =>
-			finish({ ok: false, error: { code: "closed", message: `herdr ${method} closed before reply` } }),
-		);
+		socket.on("close", () => fail("closed", `herdr ${method} closed before reply`));
 		socket.on("data", (chunk: string) => {
 			buffer += chunk;
 			for (let nl = buffer.indexOf("\n"); nl >= 0; nl = buffer.indexOf("\n")) {
@@ -392,13 +394,10 @@ function herdrSocketRpc(
 				const err = asRecord(parsed?.error);
 				if (parsed === null || (parsed.id !== id && !(parsed.id === "" && err !== null))) continue;
 				if (err !== null) {
-					finish({
-						ok: false,
-						error: {
-							code: typeof err.code === "string" ? err.code : "failed",
-							message: typeof err.message === "string" ? err.message : "herdr request failed",
-						},
-					});
+					fail(
+						typeof err.code === "string" ? err.code : "failed",
+						typeof err.message === "string" ? err.message : "herdr request failed",
+					);
 					return;
 				}
 				finish({ ok: true, result: asRecord(parsed.result) ?? {} });
@@ -408,28 +407,43 @@ function herdrSocketRpc(
 	});
 }
 
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+type JsonRecordReadResult =
+	| { readonly kind: "missing" }
+	| { readonly kind: "ok"; readonly raw: Record<string, unknown> }
+	| { readonly kind: "malformed"; readonly error: string };
+
+function readJsonRecordFile(path: string, nullError: string): JsonRecordReadResult {
+	let text: string;
+	try {
+		text = readFileSync(path, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
+		return { kind: "malformed", error: errorMessage(error) };
+	}
+	let raw: Record<string, unknown> | null;
+	try {
+		raw = asRecord(JSON.parse(text));
+	} catch (error) {
+		return { kind: "malformed", error: errorMessage(error) };
+	}
+	return raw === null ? { kind: "malformed", error: nullError } : { kind: "ok", raw };
+}
+
 type MetadataReadResult =
 	| { readonly kind: "missing" }
 	| { readonly kind: "valid"; readonly meta: RemoteTabHostMetadata }
 	| { readonly kind: "malformed"; readonly error: string };
 
 function readMetadataState(ref: string): MetadataReadResult {
-	let text: string;
-	try {
-		text = readFileSync(metaPathFor(ref), "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
-		return { kind: "malformed", error: error instanceof Error ? error.message : String(error) };
-	}
-	let raw: Record<string, unknown> | null;
-	try {
-		raw = asRecord(JSON.parse(text));
-	} catch (error) {
-		return { kind: "malformed", error: error instanceof Error ? error.message : String(error) };
-	}
+	const parsed = readJsonRecordFile(metaPathFor(ref), "invalid remote-tab metadata schema");
+	if (parsed.kind !== "ok") return parsed;
+	const { raw } = parsed;
 	const expectedSession = herdrSessionNameForRef(ref);
 	if (
-		raw === null ||
 		raw.version !== REMOTE_TAB_PROTOCOL_VERSION ||
 		raw.ref !== ref ||
 		raw.herdrSession !== expectedSession ||
@@ -544,14 +558,6 @@ function verifyManagedHerdrServerIdentity(meta: RemoteTabHostMetadata, env: Node
 			? "managed herdr server is no longer the original instance"
 			: "managed herdr server identity could not be verified";
 	}
-	const local = ownerIdentity();
-	if (
-		BIRTH_TOKEN_SOURCE_AVAILABLE &&
-		(!expected.process.pidNs || local.pidNs === null || expected.process.pidNs === local.pidNs) &&
-		processBirthToken(expected.process.pid) !== expected.process.birthToken
-	) {
-		return "managed herdr server process identity could not be verified";
-	}
 	const currentSocket = readSocketIdentity(herdrSocketPaths(meta.ref, env).api);
 	if (currentSocket === null) return "managed herdr API socket is unavailable";
 	if (currentSocket.dev !== expected.apiSocketDev || currentSocket.ino !== expected.apiSocketIno) {
@@ -560,18 +566,92 @@ function verifyManagedHerdrServerIdentity(meta: RemoteTabHostMetadata, env: Node
 	return null;
 }
 
-function liveOwnerState(identity: OwnerIdentity): OwnerState {
-	const state = ownerState(identity);
-	if (state !== "alive") return state;
-	const local = ownerIdentity();
-	if (
-		ownerInSameEnvironment(identity) &&
-		(!identity.pidNs || local.pidNs === null || identity.pidNs === local.pidNs) &&
-		processIsZombie(identity.pid)
-	) {
-		return "gone";
+function findHostPidInNamespace(
+	pidNs: string,
+	innerPid: number,
+): { readonly visible: boolean; readonly hostPid: number | null } {
+	let entries: string[];
+	try {
+		entries = readdirSync("/proc");
+	} catch {
+		return { visible: false, hostPid: null };
 	}
-	return "alive";
+	let visible = false;
+	for (const entry of entries) {
+		if (!/^\d+$/u.test(entry)) continue;
+		try {
+			if (readlinkSync(`/proc/${entry}/ns/pid`) !== pidNs) continue;
+			const status = readFileSync(`/proc/${entry}/status`, "utf8");
+			const nspid = /^NSpid:\s+(.+)$/mu.exec(status)?.[1]?.trim().split(/\s+/u);
+			if (nspid === undefined) continue;
+			visible = true;
+			if (Number(nspid[nspid.length - 1]) === innerPid) return { visible, hostPid: Number(entry) };
+		} catch {
+			// Process exited or became unreadable between readdir and read.
+		}
+	}
+	return { visible, hostPid: null };
+}
+
+function resolveLiveOwner(identity: OwnerIdentity): { readonly state: OwnerState; readonly hostPid: number | null } {
+	const state = ownerState(identity);
+	if (state !== "alive") return { state, hostPid: null };
+	const local = ownerIdentity();
+	let hostPid: number;
+	if (!identity.pidNs || local.pidNs === null || identity.pidNs === local.pidNs) {
+		hostPid = identity.pid;
+	} else {
+		const found = findHostPidInNamespace(identity.pidNs, identity.pid);
+		if (found.hostPid === null) return { state: found.visible ? "gone" : "unknown", hostPid: null };
+		hostPid = found.hostPid;
+	}
+	if (!Number.isInteger(hostPid) || hostPid <= 0 || !processAlive(hostPid) || processIsZombie(hostPid)) {
+		return { state: "gone", hostPid: null };
+	}
+	if (identity.birthToken !== null) {
+		const current = processBirthToken(hostPid);
+		if (current !== identity.birthToken) {
+			if (current !== null) return { state: "gone", hostPid: null };
+			if (BIRTH_TOKEN_SOURCE_AVAILABLE) return { state: "unknown", hostPid: null };
+		}
+	}
+	return { state: "alive", hostPid };
+}
+
+function resolveVerifiedSignalPid(identity: OwnerIdentity): number | null {
+	if (ownerIsThisProcess(identity)) return null;
+	if (BIRTH_TOKEN_SOURCE_AVAILABLE && identity.birthToken === null) return null;
+	const resolved = resolveLiveOwner(identity);
+	if (resolved.state !== "alive" || resolved.hostPid === null || resolved.hostPid === process.pid) return null;
+	return resolved.hostPid;
+}
+
+function signalVerifiedOwner(identity: OwnerIdentity, signal: "SIGTERM" | "SIGKILL"): boolean {
+	const pid = resolveVerifiedSignalPid(identity);
+	if (pid === null) return false;
+	try {
+		process.kill(pid, signal);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function pollUntil(
+	timeoutMs: number,
+	intervalMs: number,
+	check: () => boolean | Promise<boolean>,
+): Promise<boolean> {
+	const deadline = performance.now() + timeoutMs;
+	while (performance.now() < deadline) {
+		if (await check()) return true;
+		await sleep(intervalMs);
+	}
+	return await check();
+}
+
+function liveOwnerState(identity: OwnerIdentity): OwnerState {
+	return resolveLiveOwner(identity).state;
 }
 
 function storedOwnerIdentity(meta: RemoteTabHostMetadata): OwnerIdentity {
@@ -592,35 +672,19 @@ type LeaseReadResult =
 	| { readonly kind: "valid"; readonly lease: RemoteTabLeaseRecord }
 	| { readonly kind: "malformed"; readonly error: string };
 
+function releasedLeaseRecord(fencingSeq: number): RemoteTabLeaseRecord {
+	return { active: false, clientId: null, fencingSeq, holder: null, attachedAt: null, heartbeatAt: 0 };
+}
+
 function readLeaseState(ref: string): LeaseReadResult {
-	let text: string;
-	try {
-		text = readFileSync(leasePathFor(ref), "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
-		return { kind: "malformed", error: error instanceof Error ? error.message : String(error) };
-	}
-	let raw: Record<string, unknown> | null;
-	try {
-		raw = asRecord(JSON.parse(text));
-	} catch (error) {
-		return { kind: "malformed", error: error instanceof Error ? error.message : String(error) };
-	}
-	if (raw === null || typeof raw.fencingSeq !== "number" || !Number.isInteger(raw.fencingSeq) || raw.fencingSeq < 0) {
+	const parsed = readJsonRecordFile(leasePathFor(ref), "invalid fencingSeq");
+	if (parsed.kind !== "ok") return parsed;
+	const { raw } = parsed;
+	if (typeof raw.fencingSeq !== "number" || !Number.isInteger(raw.fencingSeq) || raw.fencingSeq < 0) {
 		return { kind: "malformed", error: "invalid fencingSeq" };
 	}
 	if (raw.active === false) {
-		return {
-			kind: "valid",
-			lease: {
-				active: false,
-				clientId: null,
-				fencingSeq: raw.fencingSeq,
-				holder: null,
-				attachedAt: null,
-				heartbeatAt: 0,
-			},
-		};
+		return { kind: "valid", lease: releasedLeaseRecord(raw.fencingSeq) };
 	}
 	if (raw.active !== true) return { kind: "malformed", error: "invalid active flag" };
 	const holder = parseOwnerRecord(raw.holder);
@@ -667,21 +731,14 @@ function writeLeaseRecord(leasePath: string, lease: RemoteTabLeaseRecord): void 
 }
 
 function writeLeaseReleased(leasePath: string, fencingSeq: number): void {
-	writeLeaseRecord(leasePath, {
-		active: false,
-		clientId: null,
-		fencingSeq,
-		holder: null,
-		attachedAt: null,
-		heartbeatAt: 0,
-	});
+	writeLeaseRecord(leasePath, releasedLeaseRecord(fencingSeq));
 }
 
-function removeFileQuietly(path: string): void {
+function removeQuietly(path: string, recursive = false): void {
 	try {
-		rmSync(path, { force: true });
+		rmSync(path, { recursive, force: true });
 	} catch {
-		// Best-effort cleanup of transient lease/runtime files.
+		// Best-effort cleanup of transient lease/runtime files or partial creation dirs.
 	}
 }
 
@@ -740,94 +797,67 @@ async function acquireRemoteTabLease(ref: string): Promise<LeaseAcquireResult> {
 	);
 }
 
+function withOwnedLeaseLock<T>(
+	ref: string,
+	clientId: string,
+	fencingSeq: number,
+	note: string,
+	fallback: T,
+	fn: (leasePath: string, current: RemoteTabLeaseRecord) => T,
+): Promise<T> {
+	const leasePath = leasePathFor(ref);
+	return withStateFileLock(
+		leasePath,
+		() => {
+			const currentState = readLeaseState(ref);
+			if (currentState.kind !== "valid") return fallback;
+			const current = currentState.lease;
+			if (!current.active || current.clientId !== clientId || current.fencingSeq !== fencingSeq) return fallback;
+			return fn(leasePath, current);
+		},
+		{ timeoutMs: 2_000, note },
+	);
+}
+
 async function recordViewerChildOnLease(
 	ref: string,
 	clientId: string,
 	fencingSeq: number,
 	childPid: number,
 ): Promise<void> {
-	const leasePath = leasePathFor(ref);
 	const childIdentity: OwnerIdentity = {
 		...ownerIdentity(),
 		pid: childPid,
 		birthToken: processBirthToken(childPid),
 	};
-	await withStateFileLock(
-		leasePath,
-		() => {
-			const currentState = readLeaseState(ref);
-			if (currentState.kind !== "valid") return;
-			const current = currentState.lease;
-			if (!current.active || current.clientId !== clientId || current.fencingSeq !== fencingSeq) return;
-			writeLeaseRecord(leasePath, { ...current, viewerChild: childIdentity });
-		},
-		{ timeoutMs: 2_000, note: `remote-tab viewer-child ${ref}` },
-	).catch(() => {
+	await withOwnedLeaseLock(ref, clientId, fencingSeq, `remote-tab viewer-child ${ref}`, undefined, (leasePath, cur) => {
+		writeLeaseRecord(leasePath, { ...cur, viewerChild: childIdentity });
+	}).catch(() => {
 		// Best-effort recording; lease ownership still protects against concurrent attaches.
 	});
 }
 
 async function fenceStaleViewerChild(staleChild: OwnerIdentity | null): Promise<void> {
-	if (staleChild === null || liveOwnerState(staleChild) !== "alive") return;
-	try {
-		process.kill(staleChild.pid, "SIGTERM");
-	} catch {
-		return;
-	}
-	const deadline = performance.now() + 500;
-	while (performance.now() < deadline && liveOwnerState(staleChild) === "alive") await sleep(25);
-	if (liveOwnerState(staleChild) === "alive") {
-		try {
-			process.kill(staleChild.pid, "SIGKILL");
-		} catch {
-			// Already exited.
-		}
-		await sleep(25);
-	}
+	if (staleChild === null || !signalVerifiedOwner(staleChild, "SIGTERM")) return;
+	await pollUntil(500, 25, () => resolveLiveOwner(staleChild).state !== "alive");
+	if (signalVerifiedOwner(staleChild, "SIGKILL")) await sleep(25);
 }
 
-async function refreshRemoteTabLease(ref: string, clientId: string, fencingSeq: number): Promise<boolean> {
-	const leasePath = leasePathFor(ref);
-	return withStateFileLock(
-		leasePath,
-		() => {
-			const currentState = readLeaseState(ref);
-			if (currentState.kind !== "valid") return false;
-			const current = currentState.lease;
-			if (!current.active || current.clientId !== clientId || current.fencingSeq !== fencingSeq) return false;
-			if (current.detachRequested) return false;
-			writeLeaseRecord(leasePath, { ...current, heartbeatAt: Date.now() });
-			return true;
-		},
-		{ timeoutMs: 2_000, note: `remote-tab heartbeat ${ref}` },
-	);
+function refreshRemoteTabLease(ref: string, clientId: string, fencingSeq: number): Promise<boolean> {
+	return withOwnedLeaseLock(ref, clientId, fencingSeq, `remote-tab heartbeat ${ref}`, false, (leasePath, cur) => {
+		if (cur.detachRequested) return false;
+		writeLeaseRecord(leasePath, { ...cur, heartbeatAt: Date.now() });
+		return true;
+	});
 }
 
 async function releaseRemoteTabLease(ref: string, clientId: string, fencingSeq: number): Promise<boolean> {
-	const leasePath = leasePathFor(ref);
-	if (!existsSync(leasePath)) return false;
-	return withStateFileLock(
-		leasePath,
-		() => {
-			const currentState = readLeaseState(ref);
-			if (currentState.kind !== "valid") return false;
-			const current = currentState.lease;
-			if (!current.active || current.clientId !== clientId || current.fencingSeq !== fencingSeq) return false;
-			const wasDeliberate = current.detachRequested === true;
-			writeLeaseReleased(leasePath, current.fencingSeq);
-			return wasDeliberate;
-		},
-		{ timeoutMs: 2_000, note: `remote-tab release ${ref}` },
-	);
-}
-
-async function waitForHerdrReady(socketPath: string): Promise<boolean> {
-	const deadline = performance.now() + HERDR_SERVER_READY_TIMEOUT_MS;
-	while (performance.now() < deadline) {
-		if ((await herdrSocketRpc(socketPath, "ping", {}, 500)).ok) return true;
-		await sleep(HERDR_SERVER_POLL_MS);
-	}
-	return false;
+	if (!existsSync(leasePathFor(ref))) return false;
+	return withOwnedLeaseLock(ref, clientId, fencingSeq, `remote-tab release ${ref}`, false, (leasePath, cur) => {
+		const wasDeliberate = cur.detachRequested === true;
+		writeLeaseReleased(leasePath, cur.fencingSeq);
+		return wasDeliberate;
+	});
 }
 
 interface StopDeleteHerdrResult {
@@ -844,65 +874,39 @@ async function stopAndDeleteManagedHerdrSession(
 ): Promise<StopDeleteHerdrResult> {
 	const sessionName = herdrSessionNameForRef(ref);
 	const cleanEnv = buildHerdrHostEnv(env);
-	let stopExitCode: number | null = null;
-	try {
-		const stopRes = await runCommandVector(herdrBinary, ["session", "stop", sessionName, "--json"], {
+	const fail = (error: string, stopped = false): StopDeleteHerdrResult => ({
+		confirmed: false,
+		stopped,
+		deleted: false,
+		error,
+	});
+	const runHerdrSessionCmd = (verb: "stop" | "delete") =>
+		runCommandVector(herdrBinary, ["session", verb, sessionName, "--json"], {
 			baseEnv: cleanEnv,
 			timeoutMs: HERDR_CLI_TIMEOUT_MS,
 		});
-		if (stopRes.timedOut) {
-			return {
-				confirmed: false,
-				stopped: false,
-				deleted: false,
-				error: `herdr session stop timed out for ${sessionName}`,
-			};
-		}
-		stopExitCode = stopRes.exitCode;
-	} catch (error) {
-		return {
-			confirmed: false,
-			stopped: false,
-			deleted: false,
-			error: `herdr session stop failed: ${error instanceof Error ? error.message : String(error)}`,
-		};
-	}
 
-	let deleteOk = false;
+	let stopped = false;
 	try {
-		const delRes = await runCommandVector(herdrBinary, ["session", "delete", sessionName, "--json"], {
-			baseEnv: cleanEnv,
-			timeoutMs: HERDR_CLI_TIMEOUT_MS,
-		});
+		const stopRes = await runHerdrSessionCmd("stop");
+		if (stopRes.timedOut) return fail(`herdr session stop timed out for ${sessionName}`);
+		stopped = stopRes.exitCode === 0;
+	} catch (error) {
+		return fail(`herdr session stop failed: ${errorMessage(error)}`);
+	}
+	try {
+		const delRes = await runHerdrSessionCmd("delete");
 		if (delRes.timedOut || delRes.exitCode !== 0) {
 			const detail = delRes.stderr.trim() || delRes.stdout.trim() || `exit ${delRes.exitCode}`;
-			return {
-				confirmed: false,
-				stopped: stopExitCode === 0,
-				deleted: false,
-				error: `herdr session delete failed for ${sessionName}: ${detail}`,
-			};
+			return fail(`herdr session delete failed for ${sessionName}: ${detail}`, stopped);
 		}
-		deleteOk = true;
 	} catch (error) {
-		return {
-			confirmed: false,
-			stopped: stopExitCode === 0,
-			deleted: false,
-			error: `herdr session delete failed: ${error instanceof Error ? error.message : String(error)}`,
-		};
+		return fail(`herdr session delete failed: ${errorMessage(error)}`, stopped);
 	}
-
-	const ping = await herdrSocketRpc(herdrSocketPaths(ref, env).api, "ping", {}, 1_000);
-	if (ping.ok) {
-		return {
-			confirmed: false,
-			stopped: false,
-			deleted: false,
-			error: `herdr server for ${sessionName} is still running after stop/delete`,
-		};
+	if ((await herdrSocketRpc(herdrSocketPaths(ref, env).api, "ping", {}, 1_000)).ok) {
+		return fail(`herdr server for ${sessionName} is still running after stop/delete`);
 	}
-	return { confirmed: deleteOk, stopped: stopExitCode === 0, deleted: deleteOk };
+	return { confirmed: true, stopped, deleted: true };
 }
 
 type PaneProbeResult =
@@ -1048,14 +1052,10 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 		state: "creating",
 	});
 
-	const cleanupPartial = async (): Promise<void> => {
+	const abortCreate = async (error: string): Promise<RemoteTabCreateResult> => {
 		const stopped = await stopAndDeleteManagedHerdrSession(ref, herdrBinary, env);
-		if (!stopped.confirmed) return;
-		try {
-			rmSync(dir, { recursive: true, force: true });
-		} catch {
-			// Best-effort cleanup of failed creation dir.
-		}
+		if (stopped.confirmed) removeQuietly(dir, true);
+		return failCreate("failed", error);
 	};
 
 	try {
@@ -1070,10 +1070,12 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 		});
 		serverChild.unref();
 
-		if (!(await waitForHerdrReady(sockets.api))) {
-			await cleanupPartial();
-			return failCreate("failed", `herdr server for ${herdrSession} did not become ready`);
-		}
+		const ready = await pollUntil(
+			HERDR_SERVER_READY_TIMEOUT_MS,
+			HERDR_SERVER_POLL_MS,
+			async () => (await herdrSocketRpc(sockets.api, "ping", {}, 500)).ok,
+		);
+		if (!ready) return await abortCreate(`herdr server for ${herdrSession} did not become ready`);
 		const herdrServer = captureHerdrServerIdentity(serverChild.pid, sockets.api);
 
 		const created = await herdrSocketRpc(sockets.api, "workspace.create", {
@@ -1083,9 +1085,7 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 		});
 		const paneId = created.ok ? asRecord(created.result.root_pane)?.pane_id : null;
 		if (!created.ok || typeof paneId !== "string") {
-			await cleanupPartial();
-			return failCreate(
-				"failed",
+			return await abortCreate(
 				`herdr workspace.create failed: ${created.ok ? "missing root_pane" : created.error.message}`,
 			);
 		}
@@ -1102,9 +1102,7 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 
 		const paneInfo = await probeHerdrPane(ref, paneId, env);
 		if (paneInfo.kind !== "live") {
-			await cleanupPartial();
-			return failCreate(
-				"failed",
+			return await abortCreate(
 				paneInfo.kind === "rpc-error"
 					? `managed session ${ref} probe failed during startup (${paneInfo.code}: ${paneInfo.message})`
 					: `managed session ${ref} exited before startup completed (${paneInfo.reason})`,
@@ -1142,8 +1140,7 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 			status: "detached",
 		};
 	} catch (error) {
-		await cleanupPartial();
-		return failCreate("failed", error instanceof Error ? error.message : String(error));
+		return await abortCreate(errorMessage(error));
 	}
 }
 
@@ -1165,14 +1162,10 @@ export async function inspectRemoteTabHostSession(
 	const meta = metaState.meta;
 	if (meta.state === "ended") return statusReport(identity, ref, "ended", { meta });
 	if (meta.state === "creating") {
-		const creatorState = meta.creator !== undefined ? liveOwnerState(meta.creator) : "unknown";
-		if (creatorState === "alive") return statusReport(identity, ref, "unknown", { meta, reason: "creating" });
-		if (creatorState === "gone") {
+		if (meta.creator !== undefined && liveOwnerState(meta.creator) === "gone") {
 			const ping = await herdrSocketRpc(herdrSocketPaths(ref, env).api, "ping", {}, 1_000);
-			if (!ping.ok && ping.error.code === "server_not_running") {
-				return statusReport(identity, ref, "ended", { meta, reason: "abandoned-creation" });
-			}
-			return statusReport(identity, ref, "unknown", { meta, reason: "abandoned-creation" });
+			const state = !ping.ok && ping.error.code === "server_not_running" ? "ended" : "unknown";
+			return statusReport(identity, ref, state, { meta, reason: "abandoned-creation" });
 		}
 		return statusReport(identity, ref, "unknown", { meta, reason: "creating" });
 	}
@@ -1186,8 +1179,7 @@ export async function inspectRemoteTabHostSession(
 		if (
 			probe.code === "server_not_running" &&
 			ownerLiveness === "gone" &&
-			meta.ownerBootId !== undefined &&
-			meta.ownerBootId !== null &&
+			typeof meta.ownerBootId === "string" &&
 			localBootId !== null &&
 			meta.ownerBootId !== localBootId
 		) {
@@ -1197,10 +1189,10 @@ export async function inspectRemoteTabHostSession(
 	}
 
 	if (probe.kind === "pane-gone") {
-		if (ownerLiveness === "gone") {
-			return statusReport(identity, ref, "ended", { meta, reason: probe.reason });
-		}
-		return statusReport(identity, ref, "unknown", { meta, reason: "pane-gone-owner-alive" });
+		return statusReport(identity, ref, ownerLiveness === "gone" ? "ended" : "unknown", {
+			meta,
+			reason: ownerLiveness === "gone" ? probe.reason : "pane-gone-owner-alive",
+		});
 	}
 
 	// Verify actual stored owner identity (pid + birth token) rather than accepting any replacement process.
@@ -1209,46 +1201,25 @@ export async function inspectRemoteTabHostSession(
 		return statusReport(identity, ref, "unknown", { meta, reason: "owner-identity-mismatch" });
 	}
 
+	const liveFields = { meta, livePid: meta.ownerPid, activity: probe.activity, endedAt: null };
 	const leaseState = readLeaseState(ref);
 	if (leaseState.kind === "malformed") {
-		return statusReport(identity, ref, "unknown", {
-			meta,
-			livePid: meta.ownerPid,
-			activity: probe.activity,
-			endedAt: null,
-			reason: "malformed-lease",
-		});
+		return statusReport(identity, ref, "unknown", { ...liveFields, reason: "malformed-lease" });
 	}
 	if (leaseState.kind === "valid") {
 		const liveness = evaluateLeaseState(leaseState.lease);
 		if (liveness === "unknown") {
-			return statusReport(identity, ref, "unknown", {
-				meta,
-				livePid: meta.ownerPid,
-				activity: probe.activity,
-				endedAt: null,
-				reason: "lease-holder-unknown",
-			});
+			return statusReport(identity, ref, "unknown", { ...liveFields, reason: "lease-holder-unknown" });
 		}
 		if (liveness === "live" && leaseState.lease.holder !== null) {
 			return statusReport(identity, ref, "attached", {
-				meta,
-				livePid: meta.ownerPid,
+				...liveFields,
 				viewerPid: leaseState.lease.holder.pid,
 				fencingSeq: leaseState.lease.fencingSeq,
-				activity: probe.activity,
-				endedAt: null,
 			});
 		}
 	}
-	return statusReport(identity, ref, "detached", {
-		meta,
-		livePid: meta.ownerPid,
-		viewerPid: null,
-		fencingSeq: null,
-		activity: probe.activity,
-		endedAt: null,
-	});
+	return statusReport(identity, ref, "detached", { ...liveFields, viewerPid: null, fencingSeq: null });
 }
 
 /**
@@ -1263,61 +1234,55 @@ export async function attachRemoteTabHostSession(
 ): Promise<RemoteTabAttachResult> {
 	const env = options.env ?? process.env;
 	const herdrBinary = options.herdrBinary ?? "herdr";
-	const status = await inspectRemoteTabHostSession(ref, { env });
-	if (status.status === "unknown") {
-		return {
-			ok: false,
-			outcome: "unknown",
-			exitCode: REMOTE_TAB_EXIT_CODES.unknown,
-			ref,
-			error: status.reason ? `remote tab '${ref}' is unknown (${status.reason})` : `remote tab '${ref}' is unknown`,
-		};
-	}
-	if (status.status === "ended" || status.herdrSession === null || status.paneId === null) {
-		return {
-			ok: false,
-			outcome: "ended",
-			exitCode: REMOTE_TAB_EXIT_CODES.ended,
-			ref,
-			error: `remote tab '${ref}' has ended`,
-		};
-	}
-
-	const leaseResult = await acquireRemoteTabLease(ref);
-	if (!leaseResult.acquired) {
-		if (leaseResult.reason === "busy") {
-			return {
-				ok: false,
-				outcome: "busy",
-				exitCode: REMOTE_TAB_EXIT_CODES.busy,
-				ref,
-				holderPid: leaseResult.holderPid,
-				fencingSeq: leaseResult.fencingSeq,
-				error: `remote tab '${ref}' is already attached by pid ${leaseResult.holderPid}`,
-			};
-		}
-		return {
-			ok: false,
-			outcome: "failed",
-			exitCode: REMOTE_TAB_EXIT_CODES.failed,
-			ref,
-			error: leaseResult.error,
-		};
-	}
-	const { lease, fencedStale, staleViewerChild } = leaseResult;
+	let activeFencingSeq: number | undefined;
 	const reply = (
 		ok: boolean,
 		outcome: RemoteTabAttachResult["outcome"],
 		exitCode: number,
 		error?: string,
+		extra?: { readonly holderPid?: number; readonly fencingSeq?: number },
 	): RemoteTabAttachResult => ({
 		ok,
 		outcome,
 		exitCode,
 		ref,
-		fencingSeq: lease.fencingSeq,
+		...(extra?.holderPid !== undefined ? { holderPid: extra.holderPid } : {}),
+		...(extra?.fencingSeq !== undefined
+			? { fencingSeq: extra.fencingSeq }
+			: activeFencingSeq !== undefined
+				? { fencingSeq: activeFencingSeq }
+				: {}),
 		...(error !== undefined ? { error } : {}),
 	});
+
+	const status = await inspectRemoteTabHostSession(ref, { env });
+	if (status.status === "unknown") {
+		return reply(
+			false,
+			"unknown",
+			REMOTE_TAB_EXIT_CODES.unknown,
+			status.reason ? `remote tab '${ref}' is unknown (${status.reason})` : `remote tab '${ref}' is unknown`,
+		);
+	}
+	if (status.status === "ended" || status.herdrSession === null || status.paneId === null) {
+		return reply(false, "ended", REMOTE_TAB_EXIT_CODES.ended, `remote tab '${ref}' has ended`);
+	}
+
+	const leaseResult = await acquireRemoteTabLease(ref);
+	if (!leaseResult.acquired) {
+		if (leaseResult.reason === "busy") {
+			return reply(
+				false,
+				"busy",
+				REMOTE_TAB_EXIT_CODES.busy,
+				`remote tab '${ref}' is already attached by pid ${leaseResult.holderPid}`,
+				{ holderPid: leaseResult.holderPid, fencingSeq: leaseResult.fencingSeq },
+			);
+		}
+		return reply(false, "failed", REMOTE_TAB_EXIT_CODES.failed, leaseResult.error);
+	}
+	const { lease, fencedStale, staleViewerChild } = leaseResult;
+	activeFencingSeq = lease.fencingSeq;
 
 	// Fence any orphaned stale herdr attach process before spawning the replacement viewer so it cannot race on the PTY.
 	await fenceStaleViewerChild(staleViewerChild);
@@ -1448,6 +1413,25 @@ export async function fenceDeadRemoteTabViewer(ref: string): Promise<void> {
  * Deliberately detach any active viewer on `ref`, leaving the owned host session
  * running untouched (`status: "detached"`). Fails unless detached state is confirmed.
  */
+function actionFailure(
+	ref: string,
+	status: RemoteTabLifecycleState,
+	livePid: number | null,
+	error: string,
+): RemoteTabActionResult {
+	return { ok: false, ref, status, livePid, error };
+}
+
+function listRemoteTabRefs(): string[] {
+	const root = remoteTabsRoot(false);
+	if (!existsSync(root)) return [];
+	const refs: string[] = [];
+	for (const entry of readdirSync(root, { withFileTypes: true })) {
+		if (entry.isDirectory() && isSafeRemoteTabRef(entry.name)) refs.push(entry.name);
+	}
+	return refs.sort();
+}
+
 export async function detachRemoteTabHostSession(
 	ref: string,
 	options: { readonly env?: NodeJS.ProcessEnv } = {},
@@ -1455,75 +1439,59 @@ export async function detachRemoteTabHostSession(
 	const env = options.env ?? process.env;
 	const status = await inspectRemoteTabHostSession(ref, { env });
 	if (status.status === "unknown" || status.status === "ended") {
-		return { ok: false, ref, status: status.status, livePid: null, error: `remote tab '${ref}' is ${status.status}` };
+		return actionFailure(ref, status.status, null, `remote tab '${ref}' is ${status.status}`);
 	}
 
 	const leasePath = leasePathFor(ref);
-	const detachPrep: {
-		targetHolder: OwnerIdentity | null;
-		staleViewerChild: OwnerIdentity | null;
-		leaseError: string | null;
-	} = existsSync(leasePath)
+	const emptyPrep: {
+		readonly targetHolder: OwnerIdentity | null;
+		readonly staleViewerChild: OwnerIdentity | null;
+		readonly leaseError: string | null;
+	} = { targetHolder: null, staleViewerChild: null, leaseError: null };
+	const detachPrep = existsSync(leasePath)
 		? await withStateFileLock(
 				leasePath,
 				() => {
 					const currentState = readLeaseState(ref);
-					if (currentState.kind === "missing") {
-						return { targetHolder: null, staleViewerChild: null, leaseError: null };
-					}
+					if (currentState.kind === "missing") return emptyPrep;
 					if (currentState.kind === "malformed") {
-						return {
-							targetHolder: null,
-							staleViewerChild: null,
-							leaseError: `remote tab '${ref}' lease record is malformed (${currentState.error})`,
-						};
+						return { ...emptyPrep, leaseError: `remote tab '${ref}' lease record is malformed (${currentState.error})` };
 					}
 					const current = currentState.lease;
-					if (!current.active) return { targetHolder: null, staleViewerChild: null, leaseError: null };
+					if (!current.active) return emptyPrep;
 					const liveness = evaluateLeaseState(current);
 					if (liveness === "live" && current.holder !== null) {
 						writeLeaseRecord(leasePath, { ...current, detachRequested: true });
-						return { targetHolder: current.holder, staleViewerChild: null, leaseError: null };
+						return { ...emptyPrep, targetHolder: current.holder };
 					}
 					if (liveness === "dead") {
 						writeLeaseReleased(leasePath, current.fencingSeq);
-						return { targetHolder: null, staleViewerChild: current.viewerChild ?? null, leaseError: null };
+						return { ...emptyPrep, staleViewerChild: current.viewerChild ?? null };
 					}
 					if (liveness === "unknown") {
-						return {
-							targetHolder: null,
-							staleViewerChild: null,
-							leaseError: `remote tab '${ref}' active lease holder cannot be verified`,
-						};
+						return { ...emptyPrep, leaseError: `remote tab '${ref}' active lease holder cannot be verified` };
 					}
-					return { targetHolder: null, staleViewerChild: null, leaseError: null };
+					return emptyPrep;
 				},
 				{ timeoutMs: 2_000, note: `remote-tab detach ${ref}` },
 			)
-		: { targetHolder: null, staleViewerChild: null, leaseError: null };
+		: emptyPrep;
 	if (detachPrep.leaseError !== null) {
-		return { ok: false, ref, status: "unknown", livePid: status.livePid, error: detachPrep.leaseError };
+		return actionFailure(ref, "unknown", status.livePid, detachPrep.leaseError);
 	}
 
 	await fenceStaleViewerChild(detachPrep.staleViewerChild);
 
 	const holderToSignal = detachPrep.targetHolder;
 	if (holderToSignal !== null && !ownerIsThisProcess(holderToSignal)) {
-		if (liveOwnerState(holderToSignal) === "alive") {
-			try {
-				process.kill(holderToSignal.pid, "SIGTERM");
-			} catch {
-				// Viewer already exited.
-			}
-		}
-		const deadline = performance.now() + DETACH_WAIT_MS;
-		while (performance.now() < deadline && existsSync(leasePath)) {
+		signalVerifiedOwner(holderToSignal, "SIGTERM");
+		await pollUntil(DETACH_WAIT_MS, 40, () => {
+			if (!existsSync(leasePath)) return true;
 			const currentState = readLeaseState(ref);
-			if (currentState.kind !== "valid") break;
+			if (currentState.kind !== "valid") return true;
 			const liveness = evaluateLeaseState(currentState.lease);
-			if (liveness === "released" || liveness === "dead") break;
-			await sleep(40);
-		}
+			return liveness === "released" || liveness === "dead";
+		});
 		const postWaitStaleChild = existsSync(leasePath)
 			? await withStateFileLock(
 					leasePath,
@@ -1547,16 +1515,14 @@ export async function detachRemoteTabHostSession(
 
 	const after = await inspectRemoteTabHostSession(ref, { env });
 	if (after.status !== "detached") {
-		return {
-			ok: false,
+		return actionFailure(
 			ref,
-			status: after.status,
-			livePid: after.livePid,
-			error:
-				after.status === "attached"
-					? `remote tab '${ref}' viewer remained attached after detach request`
-					: `remote tab '${ref}' could not confirm detached state (status: ${after.status})`,
-		};
+			after.status,
+			after.livePid,
+			after.status === "attached"
+				? `remote tab '${ref}' viewer remained attached after detach request`
+				: `remote tab '${ref}' could not confirm detached state (status: ${after.status})`,
+		);
 	}
 	return { ok: true, ref, status: "detached", livePid: after.livePid };
 }
@@ -1564,19 +1530,12 @@ export async function detachRemoteTabHostSession(
 async function waitForOwnerGone(meta: RemoteTabHostMetadata): Promise<boolean> {
 	if (meta.ownerPid <= 0) return true;
 	const storedOwner = storedOwnerIdentity(meta);
-	const deadline = performance.now() + END_CONFIRM_WAIT_MS;
-	while (performance.now() < deadline) {
-		if (liveOwnerState(storedOwner) === "gone") return true;
-		await sleep(40);
-	}
-	return liveOwnerState(storedOwner) === "gone";
+	return pollUntil(END_CONFIRM_WAIT_MS, 40, () => liveOwnerState(storedOwner) === "gone");
 }
 
 function markRemoteTabEnded(meta: RemoteTabHostMetadata): void {
 	const dir = remoteTabDir(meta.ref, false);
-	removeFileQuietly(join(dir, "lease.json"));
-	removeFileQuietly(join(dir, "launch.sh"));
-	removeFileQuietly(join(dir, "herdr.toml"));
+	for (const name of ["lease.json", "launch.sh", "herdr.toml"]) removeQuietly(join(dir, name));
 	writeMetadata({ ...meta, state: "ended", endedAt: meta.endedAt ?? new Date().toISOString() });
 }
 
@@ -1602,14 +1561,12 @@ function metaMatchesVerifiedOwner(
  * Reads only metadata under our state root; never discovers sessions by name.
  */
 export function findManagedRemoteTabForOwner(owner: VerifiedSessionOwner): string | null {
-	const root = remoteTabsRoot(false);
-	if (!existsSync(root)) return null;
 	const localHost = ownerIdentity().host;
-	for (const entry of readdirSync(root, { withFileTypes: true })) {
-		if (!entry.isDirectory() || !isSafeRemoteTabRef(entry.name)) continue;
-		const metaState = readMetadataState(entry.name);
-		if (metaState.kind !== "valid") continue;
-		if (metaMatchesVerifiedOwner(metaState.meta, owner, localHost)) return metaState.meta.ref;
+	for (const ref of listRemoteTabRefs()) {
+		const metaState = readMetadataState(ref);
+		if (metaState.kind === "valid" && metaMatchesVerifiedOwner(metaState.meta, owner, localHost)) {
+			return metaState.meta.ref;
+		}
 	}
 	return null;
 }
@@ -1627,7 +1584,7 @@ export async function finalizeManagedRemoteTabForOwner(
 ): Promise<RemoteTabActionResult> {
 	const env = options.env ?? process.env;
 	const herdrBinary = options.herdrBinary ?? "herdr";
-	const fail = (error: string): RemoteTabActionResult => ({ ok: false, ref, status: "unknown", livePid: null, error });
+	const fail = (error: string): RemoteTabActionResult => actionFailure(ref, "unknown", null, error);
 	if (!isSafeRemoteTabRef(ref)) return fail(`invalid remote-tab ref '${ref}'`);
 	const metaState = readMetadataState(ref);
 	if (metaState.kind !== "valid") return fail(`remote tab '${ref}' is unknown`);
@@ -1646,21 +1603,21 @@ export async function finalizeManagedRemoteTabForOwner(
 		const mismatch = verifyManagedHerdrServerIdentity(meta, env);
 		return mismatch === null ? null : fail(`remote tab '${ref}' ${mismatch}`);
 	};
-	const beforeProbe = checkServer();
-	if (beforeProbe !== null) return beforeProbe;
+	let serverErr = checkServer();
+	if (serverErr !== null) return serverErr;
 
 	const probe = await probeHerdrPane(ref, meta.paneId, env);
 	if (probe.kind !== "pane-gone") {
 		return fail(`remote tab '${ref}' pane state could not be confirmed ended`);
 	}
 
-	const beforeFence = checkServer();
-	if (beforeFence !== null) return beforeFence;
+	serverErr = checkServer();
+	if (serverErr !== null) return serverErr;
 
 	await fenceDeadRemoteTabViewer(ref);
 
-	const beforeStop = checkServer();
-	if (beforeStop !== null) return beforeStop;
+	serverErr = checkServer();
+	if (serverErr !== null) return serverErr;
 
 	const stopped = await stopAndDeleteManagedHerdrSession(ref, herdrBinary, env);
 	if (!stopped.confirmed) return fail(stopped.error ?? `failed to stop managed herdr session for '${ref}'`);
@@ -1681,34 +1638,22 @@ export async function endRemoteTabHostSession(
 ): Promise<RemoteTabActionResult> {
 	const env = options.env ?? process.env;
 	const herdrBinary = options.herdrBinary ?? "herdr";
-	if (!isSafeRemoteTabRef(ref)) {
-		return { ok: false, ref, status: "unknown", livePid: null, error: `invalid remote-tab ref '${ref}'` };
-	}
+	if (!isSafeRemoteTabRef(ref)) return actionFailure(ref, "unknown", null, `invalid remote-tab ref '${ref}'`);
 	const metaState = readMetadataState(ref);
 	if (metaState.kind !== "valid") {
-		return {
-			ok: false,
+		return actionFailure(
 			ref,
-			status: "unknown",
-			livePid: null,
-			error:
-				metaState.kind === "malformed"
-					? `remote tab '${ref}' metadata is malformed (${metaState.error})`
-					: `remote tab '${ref}' is unknown`,
-		};
+			"unknown",
+			null,
+			metaState.kind === "malformed"
+				? `remote tab '${ref}' metadata is malformed (${metaState.error})`
+				: `remote tab '${ref}' is unknown`,
+		);
 	}
 	const meta = metaState.meta;
-	if (meta.state === "ended") {
-		return { ok: true, ref, status: "ended", livePid: null };
-	}
+	if (meta.state === "ended") return { ok: true, ref, status: "ended", livePid: null };
 	if (meta.state !== "live" || meta.ownerPid <= 0) {
-		return {
-			ok: false,
-			ref,
-			status: "unknown",
-			livePid: null,
-			error: `remote tab '${ref}' cannot be ended while in state '${meta.state}'`,
-		};
+		return actionFailure(ref, "unknown", null, `remote tab '${ref}' cannot be ended while in state '${meta.state}'`);
 	}
 
 	const currentBefore = await inspectRemoteTabHostSession(ref, { env });
@@ -1716,42 +1661,38 @@ export async function endRemoteTabHostSession(
 		(currentBefore.status !== "attached" && currentBefore.status !== "detached") ||
 		currentBefore.livePid !== meta.ownerPid
 	) {
-		return {
-			ok: false,
+		return actionFailure(
 			ref,
-			status: currentBefore.status,
-			livePid: currentBefore.livePid,
-			error:
-				currentBefore.status === "ended"
-					? `remote tab '${ref}' owner is no longer live (${currentBefore.reason ?? "ended"}); refusing to stop session by name`
-					: `remote tab '${ref}' owner identity could not be verified (${currentBefore.reason ?? "unknown"})`,
-		};
+			currentBefore.status,
+			currentBefore.livePid,
+			currentBefore.status === "ended"
+				? `remote tab '${ref}' owner is no longer live (${currentBefore.reason ?? "ended"}); refusing to stop session by name`
+				: `remote tab '${ref}' owner identity could not be verified (${currentBefore.reason ?? "unknown"})`,
+		);
 	}
 
 	const detached = await detachRemoteTabHostSession(ref, { env });
 	if (!detached.ok || detached.status !== "detached" || detached.livePid !== meta.ownerPid) {
-		return {
-			ok: false,
+		return actionFailure(
 			ref,
-			status: detached.status,
-			livePid: detached.livePid,
-			error: detached.error ?? `failed to detach remote tab '${ref}' before ending`,
-		};
+			detached.status,
+			detached.livePid,
+			detached.error ?? `failed to detach remote tab '${ref}' before ending`,
+		);
 	}
 
 	const stopped = await stopAndDeleteManagedHerdrSession(ref, herdrBinary, env);
 	const ownerGone = stopped.confirmed ? await waitForOwnerGone(meta) : false;
 	if (!stopped.confirmed || !ownerGone) {
 		const current = await inspectRemoteTabHostSession(ref, { env });
-		return {
-			ok: false,
+		return actionFailure(
 			ref,
-			status: current.status,
-			livePid: current.livePid,
-			error: !stopped.confirmed
+			current.status,
+			current.livePid,
+			!stopped.confirmed
 				? (stopped.error ?? `failed to stop managed herdr session for '${ref}'`)
 				: `managed owner pid ${meta.ownerPid} is still running after stop`,
-		};
+		);
 	}
 
 	markRemoteTabEnded(meta);
@@ -1766,25 +1707,14 @@ export async function listManagedRemoteTabs(
 	options: { readonly herdrBinary?: string; readonly env?: NodeJS.ProcessEnv } = {},
 ): Promise<RemoteTabOrphanEntry[]> {
 	const env = options.env ?? process.env;
-	const refs: string[] = [];
-	const root = remoteTabsRoot(false);
-	if (existsSync(root)) {
-		for (const entry of readdirSync(root, { withFileTypes: true })) {
-			if (entry.isDirectory() && isSafeRemoteTabRef(entry.name)) refs.push(entry.name);
-		}
-	}
-	refs.sort();
-
 	const entries: RemoteTabOrphanEntry[] = [];
-	for (const ref of refs) {
+	for (const ref of listRemoteTabRefs()) {
 		const status = await inspectRemoteTabHostSession(ref, { env });
-		const herdrSession = status.herdrSession ?? herdrSessionNameForRef(ref);
-		const orphan = status.status === "detached";
 		entries.push({
 			ref,
-			herdrSession,
+			herdrSession: status.herdrSession ?? herdrSessionNameForRef(ref),
 			status: status.status,
-			orphan,
+			orphan: status.status === "detached",
 			livePid: status.livePid,
 			viewerPid: status.viewerPid,
 			cwd: status.cwd,
