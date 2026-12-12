@@ -374,7 +374,7 @@ From left to right: the sidebar toggle and New task button (shown while the rail
 | Spend | Token count and cost, each only when some of it was measured or estimated. With neither, the chip is absent. Opens Usage and quota. |
 | Changes | Added and removed line counts of applied edits. Opens the Changes view. |
 
-On phones, the approval chip shows a single `!` and keeps the full status for screen readers. The banner below it names the approval.
+On phones, the conversation title shortens to keep all header controls inside the bar. At 390 px and below the running chip shows its pulse alone. The approval chip shows a single `!`. Both retain the full status for screen readers. The banner below it names the approval.
 
 The last button shows or hides the right sidebar (`Ctrl/Cmd+Shift+\`). The ring and spend update while a turn runs, from the telemetry described under [Live telemetry](#live-telemetry), and from PanCode's settled accounting after it ends.
 
