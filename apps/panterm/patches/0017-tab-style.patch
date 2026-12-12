@@ -1,0 +1,996 @@
+Subject: [PATCH] panterm: let callers decorate and pin native tabs
+
+Keep the title and six picker colors native. Store the working, waiting,
+done or failed mark and the window-lifetime pin with the tab, not with a
+particular pane or strip position. The last pinned pane holds its output
+until unpinned; quitting the window still ends the session.
+
+Use open-tab-styled for an atomic launch, style-tab for partial updates
+and tab-style for readback. The existing open-tab tail, list records and
+event frames stay unchanged. See panterm_control.rs for the field order.
+---
+ frontends/rioterm/src/application.rs     |   8 +
+ frontends/rioterm/src/context/mod.rs     |  49 ++++--
+ frontends/rioterm/src/layout/mod.rs      |   5 +-
+ frontends/rioterm/src/main.rs            |   1 +
+ frontends/rioterm/src/panterm_control.rs |  44 ++++-
+ frontends/rioterm/src/panterm_exit.rs    |  43 ++---
+ frontends/rioterm/src/panterm_tab.rs     |  90 ++++++++++
+ frontends/rioterm/src/renderer/island.rs | 288 ++++++++++++++++++++++---------
+ frontends/rioterm/src/screen/mod.rs      |   9 +-
+ 9 files changed, 423 insertions(+), 114 deletions(-)
+
+diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
+index 06b31863cff4475bf90b8bb2bfee3659b0d0d3e1..01993912401a478e87f42ad7cd03882f211d736b 100644
+--- a/frontends/rioterm/src/application.rs
++++ b/frontends/rioterm/src/application.rs
+@@ -916,11 +916,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                             .context_manager
+                             .hold_exited_with_notice(route_id, &notice)
+                         {
++                            route.window.screen.mark_dirty();
+                             route.request_redraw();
+                             return;
+                         }
+                     }
+
++                    let old_count = route.window.screen.ctx().len();
+                     if route
+                         .window
+                         .screen
+@@ -942,6 +944,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     } else {
+                         route.window.screen.refresh_titles();
+                         let size = route.window.screen.context_manager.len();
++                        if size != old_count {
++                            if let Some(island) = &mut route.window.screen.renderer.island
++                            {
++                                island.dismiss_color_picker();
++                            }
++                        }
+                         route.window.screen.resize_top_or_bottom_line(size);
+                     }
+                 }
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index 2df76015095fe9916b0a11534b649ef4e49bbfb4..3c0779dff85d7408c1fc51b40a5298fb820804d9 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -586,16 +586,30 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         }
+     }
+
+-    /// Return the hold banner if closing `route_id` should keep the pane open
+-    /// (always on abnormal child exit, or on any exit when `always_hold` is set).
++    /// A pin keeps the last pane's scrollback, not a running child or a launch recipe.
+     pub fn hold_notice_for_close(
+         &mut self,
+         route_id: usize,
+         always_hold: bool,
+     ) -> Option<String> {
+-        let exit_status = self
+-            .get_by_route_id(route_id)
+-            .and_then(|item| item.context_mut().exit_status);
++        let index = self.tab_index_for_route(route_id)?;
++        let grid = &mut self.contexts[index];
++        let exit_status = grid.get_by_route_id(route_id)?.context().exit_status;
++        if grid.style.pinned && grid.len() == 1 {
++            use crate::panterm_exit::{exit_description, ChildExitStatus};
++            use crate::panterm_tab::TabStatus;
++            if !grid.current().exited && grid.style.status != TabStatus::Failed {
++                grid.style.status = if exit_status == Some(ChildExitStatus::Success) {
++                    TabStatus::Done
++                } else {
++                    TabStatus::Failed
++                };
++            }
++            return Some(format!(
++                "{} Unpin the tab to close it.",
++                exit_description(exit_status)
++            ));
++        }
+         crate::panterm_exit::hold_notice_for_close(always_hold, exit_status)
+     }
+
+@@ -661,11 +675,14 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         true
+     }
+
+-    /// Closes the focused pane if it is held after its command exited.
++    /// Consume input to a held pane. A pin prevents dismissing the last pane.
+     pub fn close_if_exited(&mut self) -> bool {
+         if !self.current().exited {
+             return false;
+         }
++        if self.current_grid().style.pinned && self.current_grid_len() == 1 {
++            return true;
++        }
+         self.event_proxy
+             .send_event(RioEvent::CloseTerminal(self.current_route()), self.window_id);
+         true
+@@ -703,6 +720,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+     }
+
+     pub fn remove_tab(&mut self, tab_index: usize, sugarloaf: &mut Sugarloaf) -> bool {
++        if self.contexts[tab_index].style.pinned {
++            return false;
++        }
+         self.contexts[tab_index].remove_from_sugarloaf(sugarloaf);
+         self.contexts.remove(tab_index);
+
+@@ -779,14 +799,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+     #[inline]
+     pub fn close_unfocused_tabs(&mut self, sugarloaf: &mut Sugarloaf) {
+         let current_route_id = self.current().route_id;
++        let selected = self.contexts[..self.current_index]
++            .iter()
++            .filter(|grid| grid.style.pinned)
++            .count();
+         self.contexts.retain(|ctx| {
+-            let keep = ctx.current().route_id == current_route_id;
++            let keep = ctx.style.pinned || ctx.current().route_id == current_route_id;
+             if !keep {
+                 ctx.remove_from_sugarloaf(sugarloaf);
+             }
+             keep
+         });
+-        self.set_current(0);
++        self.set_current(selected);
+     }
+
+     #[inline]
+@@ -962,15 +986,20 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         }
+     }
+
++    #[inline]
++    pub fn tab_style(&self, index: usize) -> crate::panterm_tab::TabStyle {
++        self.contexts[index].style
++    }
++
+     #[inline]
+     pub fn custom_color(&self, index: usize) -> Option<[f32; 4]> {
+-        self.contexts.get(index).and_then(|grid| grid.custom_color)
++        self.contexts.get(index).and_then(|grid| grid.style.color)
+     }
+
+     #[inline]
+     pub fn set_custom_color(&mut self, index: usize, color: Option<[f32; 4]>) {
+         if let Some(grid) = self.contexts.get_mut(index) {
+-            grid.custom_color = color;
++            grid.style.color = color;
+         }
+     }
+
+diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
+index 4e427abe87e25d9323c707a8571259c24e960230..3b074e2a23ab40e7ef60fa9f2e4658547a566b16 100644
+--- a/frontends/rioterm/src/layout/mod.rs
++++ b/frontends/rioterm/src/layout/mod.rs
+@@ -114,8 +114,7 @@ pub struct ContextGrid<T: EventListener> {
+     pub scaled_margin: Margin,
+     // custom_title has priority over the active panel's computed title.
+     pub custom_title: Option<String>,
+-    // custom_color is the tab's background override (tab color picker).
+-    pub custom_color: Option<[f32; 4]>,
++    pub style: crate::panterm_tab::TabStyle,
+     // bell is set when a pane in this tab rang while the tab was in the
+     // background; cleared once the tab is focused again.
+     pub bell: bool,
+@@ -234,7 +233,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+             tag: String::new(),
+             scaled_margin,
+             custom_title: None,
+-            custom_color: None,
++            style: Default::default(),
+             bell: false,
+             scale,
+             width,
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index ee21fb1c526e621bfcd0f8af115c78e1be75d23e..6432421b9831ab39038c6128923414ecdbfdc78c 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -22,6 +22,7 @@ mod panterm_exit;
+ mod panterm_geometry;
+ mod panterm_policy;
+ mod panterm_refresh;
++mod panterm_tab;
+ mod panterm_tray;
+ mod platform;
+ mod renderer;
+diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
+index 523796c21fb358c033676dba7c268f43fb42bd87..cfd826f9bb46e5ebc9db2710432301e50fd19be7 100644
+--- a/frontends/rioterm/src/panterm_control.rs
++++ b/frontends/rioterm/src/panterm_control.rs
+@@ -19,10 +19,16 @@
+ //! - `open-tab`, `cwd`, `title`, `tag`, `n`, `env`..., `program`, `args`...: open a tab in the
+ //!   focused window running the command (the configured `[shell]` when none) in `cwd`; empty
+ //!   means default. `ok`, tab, pane.
++//! - `open-tab-styled`, `cwd`, `title`, `tag`, `color`, `status`, `pinned`, `n`, `env`...,
++//!   `program`, `args`...: as above, with an initial tab style. Empty fields use defaults.
++//! - `style-tab`, `id`, `color`, `status`, `pinned`: update a tab. Empty fields leave that
++//!   property alone. Color: default/red/orange/yellow/green/blue/purple. Status:
++//!   idle/working/waiting/done/failed. Pinned: 0/1. Defaults: default, idle, 0.
++//! - `tab-style`, `id`: `ok`, color, status, pinned. `list` and `events` keep their v2 shape.
+ //! - `open-pane`, `target`, `dir`, `ratio`, `cwd`, `tag`, `n`, `env`..., `program`, `args`...:
+ //!   split `target` (a pane, a tab's active pane, or the focused one when empty) `right` or
+ //!   `down`, the new pane taking `ratio` (0.1..0.9, empty is half). `ok`, pane.
+-//! - `close`, `id`: close a pane or a whole tab; a window's last tab is refused.
++//! - `close`, `id`: close a pane or a whole tab; the last tab and pinned tabs are refused.
+ //! - `focus`, `id`: select the tab (and pane) and raise its window; a hidden window (closed to the
+ //!   tray, or started `--hidden`) stays hidden, so no request ever shows PanTerm unasked.
+ //! - `title`, `id`, `text`: name a tab; empty restores the automatic title.
+@@ -47,6 +53,7 @@
+ //! channel cannot be opened, and `seq` alone once that request's connection ends.
+
+ use crate::context::{Context, ContextManager};
++use crate::panterm_tab::TabStyle;
+ use crate::router::{Route, Router};
+ use crate::screen::Screen;
+ use rio_backend::event::{EventListener, EventPayload, RioEvent, RioEventType, WindowId};
+@@ -1103,7 +1110,18 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+             .into_iter()
+             .flat_map(record_fields)
+             .collect()),
+-        ("open-tab", [cwd, title, tag, launch @ ..]) => {
++        ("open-tab" | "open-tab-styled", [cwd, title, tag, rest @ ..]) => {
++            let (style, launch) = if verb == "open-tab-styled" {
++                let [color, status, pinned, launch @ ..] = rest else {
++                    return Err("missing tab style".into());
++                };
++                if !title.is_empty() && !crate::renderer::is_printable_text(title) {
++                    return Err("tab title must be printable".into());
++                }
++                (TabStyle::default().updated(color, status, pinned)?, launch)
++            } else {
++                (TabStyle::default(), rest)
++            };
+             let (env, command) = launch_fields(launch)?;
+             let Router {
+                 routes, clipboard, ..
+@@ -1121,12 +1139,28 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+                 tabs.set_custom_title(tabs.current_index(), Some(title.clone()));
+             }
+             let (tab, pane) = (tabs.current().tab_id, tabs.current().route_id);
++            tabs.current_grid_mut().style = style;
+             tabs.current_grid_mut().tag = tag.clone();
+             tabs.current_mut().tag = tag.clone();
+             tabs.current_mut().launch_dir = (!cwd.is_empty()).then(|| cwd.clone());
+             route.request_redraw();
+             Ok(vec![tab.to_string(), pane.to_string()])
+         }
++        ("tab-style", [id]) | ("style-tab", [id, _, _, _]) => {
++            let (route, index, node) = find(router, id)?;
++            if node.is_some() {
++                return Err(format!("{verb} names a tab"));
++            }
++            let screen = &mut route.window.screen;
++            let style = &mut screen.ctx_mut().contexts_mut()[index].style;
++            let [_, color, status, pinned] = args else {
++                return style.fields();
++            };
++            *style = style.updated(color, status, pinned)?;
++            screen.mark_dirty();
++            route.request_redraw();
++            Ok(Vec::new())
++        }
+         ("open-pane", [target, dir, ratio, cwd, tag, launch @ ..]) => {
+             let (env, command) = launch_fields(launch)?;
+             let down = match dir.as_str() {
+@@ -1167,10 +1201,16 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+                 let pane = grid.get(node).ok_or("no pane")?.context().route_id;
+                 tabs.should_close_context_manager(pane, &mut screen.sugarloaf);
+             } else {
++                if grid.style.pinned {
++                    return Err("unpin the tab before closing it".into());
++                }
+                 if tabs.len() == 1 {
+                     return Err("the last tab closes the window".into());
+                 }
+                 tabs.remove_tab(index, &mut screen.sugarloaf);
++                if let Some(island) = &mut screen.renderer.island {
++                    island.dismiss_color_picker();
++                }
+             }
+             screen.refresh_titles();
+             let count = screen.context_manager.len();
+diff --git a/frontends/rioterm/src/panterm_exit.rs b/frontends/rioterm/src/panterm_exit.rs
+index b6031f79cbd5e4ac041c5c96ae268eea8c7b9df0..a87867481a9dfe0bc0bc939785af186e17230065 100644
+--- a/frontends/rioterm/src/panterm_exit.rs
++++ b/frontends/rioterm/src/panterm_exit.rs
+@@ -5,7 +5,7 @@
+ //! holding the pane open preserves startup and crash diagnostics (for example
+ //! an invalid `settings.yaml` report) instead of closing the window before the
+ //! user can read or copy them. A clean exit (code 0) still closes immediately
+-//! unless `--hold` / `hold = true` is configured.
++//! unless `--hold` / `hold = true` is configured or it would close a pinned tab.
+
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum ChildExitStatus {
+@@ -92,6 +92,22 @@ impl ChildExitStatus {
+     }
+ }
+
++pub fn exit_description(status: Option<ChildExitStatus>) -> String {
++    match status {
++        Some(ChildExitStatus::Code(code)) => {
++            format!(
++                "Process exited with code {}.",
++                ChildExitStatus::format_code(code)
++            )
++        }
++        Some(ChildExitStatus::Signal(sig)) => {
++            format!("Process terminated by signal {sig}.")
++        }
++        Some(ChildExitStatus::Unknown) => "Process exited unexpectedly.".into(),
++        Some(ChildExitStatus::Success) | None => "Process exited.".into(),
++    }
++}
++
+ /// Decide whether closing a pane should hold it open and return the notice text
+ /// to print below the process output.
+ ///
+@@ -102,26 +118,13 @@ pub fn hold_notice_for_close(
+     always_hold: bool,
+     exit_status: Option<ChildExitStatus>,
+ ) -> Option<String> {
+-    match exit_status {
+-        Some(ChildExitStatus::Code(code)) => Some(format!(
+-            "Process exited with code {}. Press any key to close the terminal.",
+-            ChildExitStatus::format_code(code)
+-        )),
+-        Some(ChildExitStatus::Signal(sig)) => Some(format!(
+-            "Process terminated by signal {sig}. Press any key to close the terminal."
+-        )),
+-        Some(ChildExitStatus::Unknown) => Some(
+-            "Process exited unexpectedly. Press any key to close the terminal."
+-                .to_string(),
+-        ),
+-        Some(ChildExitStatus::Success) | None => {
+-            if always_hold {
+-                Some("Process exited. Press any key to close the terminal.".to_string())
+-            } else {
+-                None
+-            }
+-        }
++    if !always_hold && matches!(exit_status, Some(ChildExitStatus::Success) | None) {
++        return None;
+     }
++    Some(format!(
++        "{} Press any key to close the terminal.",
++        exit_description(exit_status)
++    ))
+ }
+
+ #[cfg(test)]
+diff --git a/frontends/rioterm/src/panterm_tab.rs b/frontends/rioterm/src/panterm_tab.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0097b18511876b1f1c727bd7c4de536ea37b1869
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_tab.rs
+@@ -0,0 +1,90 @@
++//! Tab decorations shared by the picker and control channel, separate from the title.
++
++pub const SWATCHES: [(&str, [f32; 4]); 6] = [
++    ("red", [0.86, 0.26, 0.27, 1.0]),
++    ("orange", [0.90, 0.57, 0.22, 1.0]),
++    ("yellow", [0.85, 0.78, 0.25, 1.0]),
++    ("green", [0.34, 0.70, 0.38, 1.0]),
++    ("blue", [0.30, 0.55, 0.85, 1.0]),
++    ("purple", [0.68, 0.40, 0.80, 1.0]),
++];
++
++#[derive(Clone, Copy, Default, PartialEq, Eq)]
++pub enum TabStatus {
++    #[default]
++    Idle,
++    Working,
++    Waiting,
++    Done,
++    Failed,
++}
++
++#[derive(Clone, Copy, Default)]
++pub struct TabStyle {
++    pub color: Option<[f32; 4]>,
++    pub status: TabStatus,
++    pub pinned: bool,
++}
++
++impl TabStyle {
++    /// Parse the entire change before spawning a child or mutating a live tab.
++    pub fn updated(
++        mut self,
++        color: &str,
++        status: &str,
++        pinned: &str,
++    ) -> Result<Self, String> {
++        self.color = match color {
++            "" => self.color,
++            "default" => None,
++            name => {
++                let (_, rgba) = SWATCHES
++                    .iter()
++                    .find(|(key, _)| *key == name)
++                    .ok_or_else(|| format!("bad tab color {name:?}"))?;
++                Some(*rgba)
++            }
++        };
++        self.status = match status {
++            "" => self.status,
++            "idle" => TabStatus::Idle,
++            "working" => TabStatus::Working,
++            "waiting" => TabStatus::Waiting,
++            "done" => TabStatus::Done,
++            "failed" => TabStatus::Failed,
++            _ => return Err(format!("bad tab status {status:?}")),
++        };
++        self.pinned = match pinned {
++            "" => self.pinned,
++            "0" => false,
++            "1" => true,
++            _ => return Err(format!("bad tab pin {pinned:?}")),
++        };
++        Ok(self)
++    }
++
++    pub fn fields(self) -> Result<Vec<String>, String> {
++        let color = match self.color {
++            None => "default",
++            Some(color) => {
++                SWATCHES
++                    .iter()
++                    .find(|(_, rgba)| *rgba == color)
++                    .ok_or("tab color is not a picker swatch")?
++                    .0
++            }
++        };
++        let status = match self.status {
++            TabStatus::Idle => "idle",
++            TabStatus::Working => "working",
++            TabStatus::Waiting => "waiting",
++            TabStatus::Done => "done",
++            TabStatus::Failed => "failed",
++        };
++        Ok(vec![
++            color.into(),
++            status.into(),
++            if self.pinned { "1" } else { "0" }.into(),
++        ])
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island.rs b/frontends/rioterm/src/renderer/island.rs
+index 4953a9dc3a9c345a79148d2a25553cad442b943b..c34d01ce93bd3ce7a86f5fa8b62929f50c81d615 100644
+--- a/frontends/rioterm/src/renderer/island.rs
++++ b/frontends/rioterm/src/renderer/island.rs
+@@ -7,6 +7,7 @@
+ // which is licensed under MIT license.
+
+ use crate::context::ContextManager;
++use crate::panterm_tab::{TabStatus, TabStyle, SWATCHES};
+ use crate::renderer::helpers::spring::Spring;
+ use rio_backend::event::{EventProxy, ProgressReport, ProgressState};
+ use rio_backend::sugarloaf::text::DrawOpts;
+@@ -56,26 +57,23 @@ const PICKER_INPUT_HEIGHT: f32 = 26.0;
+ const PICKER_INPUT_FONT_SIZE: f32 = 12.0;
+ const PICKER_INPUT_MARGIN_TOP: f32 = 8.0;
+ const PICKER_TOP_PADDING: f32 = 4.0;
+-const PICKER_HEIGHT: f32 = PICKER_TOP_PADDING
++const PICKER_WIDTH: f32 =
++    SWATCHES.len() as f32 * (PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP) + PICKER_SWATCH_SIZE;
++const PICKER_PIN_Y: f32 = ISLAND_HEIGHT
++    + PICKER_TOP_PADDING
+     + PICKER_SWATCH_SIZE
+     + PICKER_PADDING * 2.0
+     + PICKER_INPUT_MARGIN_TOP
+-    + PICKER_INPUT_HEIGHT
+-    + PICKER_PADDING;
+-const PICKER_COLORS: [[f32; 4]; 6] = [
+-    // red
+-    [0.86, 0.26, 0.27, 1.0],
+-    // orange
+-    [0.90, 0.57, 0.22, 1.0],
+-    // yellow
+-    [0.85, 0.78, 0.25, 1.0],
+-    // green
+-    [0.34, 0.70, 0.38, 1.0],
+-    // blue
+-    [0.30, 0.55, 0.85, 1.0],
+-    // purple
+-    [0.68, 0.40, 0.80, 1.0],
+-];
++    + PICKER_INPUT_HEIGHT;
++const PICKER_HEIGHT: f32 =
++    PICKER_PIN_Y - ISLAND_HEIGHT + PICKER_INPUT_HEIGHT + PICKER_PADDING;
++
++fn picker_content_x(tab_x: f32, tab_width: f32, logical_width: f32) -> f32 {
++    (tab_x + (tab_width - PICKER_WIDTH) / 2.0).clamp(
++        PICKER_PADDING,
++        (logical_width - PICKER_WIDTH - PICKER_PADDING).max(PICKER_PADDING),
++    )
++}
+
+ /// Left margin on macOS to account for traffic light buttons
+ #[cfg(target_os = "macos")]
+@@ -182,9 +180,12 @@ struct IslandFills {
+     close_hover: [f32; 4],
+ }
+
++fn luminance(bg: [f32; 4]) -> f32 {
++    0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2]
++}
++
+ fn island_fills(bg: [f32; 4]) -> IslandFills {
+-    let luminance = 0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2];
+-    if luminance > 0.5 {
++    if luminance(bg) > 0.5 {
+         IslandFills {
+             inactive: [0.0, 0.0, 0.0, 0.05],
+             active: [1.0, 1.0, 1.0, 0.92],
+@@ -309,6 +310,87 @@ pub fn close_button_hit(
+         .is_some_and(|cx| (x_unscaled - cx).abs() <= CLOSE_HIT_HALF_WIDTH)
+ }
+
++fn swatch_ink(fill: [f32; 4]) -> [f32; 4] {
++    if luminance(fill) > 0.46 {
++        [0.05, 0.05, 0.05, 1.0]
++    } else {
++        [1.0; 4]
++    }
++}
++
++// Use the title gutters, not glyphs in the title run. No timer, fallback
++// font, or change to the text reported to the window manager or subscribers.
++fn draw_tab_marks(
++    sugarloaf: &mut Sugarloaf,
++    style: TabStyle,
++    left: f32,
++    right: f32,
++    ink: [f32; 4],
++    order: u8,
++) {
++    let y = ISLAND_HEIGHT / 2.0;
++    match style.status {
++        TabStatus::Idle => {}
++        TabStatus::Working => {
++            for dx in [-4.0, 0.0, 4.0] {
++                sugarloaf.rounded_rect(
++                    None,
++                    left + dx - 1.25,
++                    y - 1.25,
++                    2.5,
++                    2.5,
++                    ink,
++                    0.0,
++                    1.25,
++                    order,
++                );
++            }
++        }
++        TabStatus::Waiting => {
++            for dx in [-3.0, 1.0] {
++                sugarloaf.rect(None, left + dx, y - 4.0, 2.0, 8.0, ink, 0.0, order);
++            }
++        }
++        TabStatus::Done => {
++            sugarloaf.line(left - 4.0, y, left - 1.0, y + 3.0, 1.8, 0.0, ink, order);
++            sugarloaf.line(
++                left - 1.0,
++                y + 3.0,
++                left + 5.0,
++                y - 4.0,
++                1.8,
++                0.0,
++                ink,
++                order,
++            );
++        }
++        TabStatus::Failed => {
++            sugarloaf.rect(None, left - 1.0, y - 5.0, 2.0, 6.0, ink, 0.0, order);
++            sugarloaf.rect(None, left - 1.0, y + 3.0, 2.0, 2.0, ink, 0.0, order);
++        }
++    }
++    if style.pinned {
++        sugarloaf.rect(None, right - 2.5, y - 5.0, 5.0, 5.0, ink, 0.0, order);
++        sugarloaf.rect(None, right - 4.0, y, 8.0, 1.5, ink, 0.0, order);
++        sugarloaf.rect(None, right - 0.75, y + 1.5, 1.5, 4.0, ink, 0.0, order);
++    }
++}
++
++fn draw_island_marks(
++    sugarloaf: &mut Sugarloaf,
++    style: TabStyle,
++    x: f32,
++    width: f32,
++    ink: [f32; 4],
++    order: u8,
++) {
++    // Leave room for a centred ellipsis even when the close button no longer fits.
++    if width >= 36.0 {
++        let inset = CLOSE_MARGIN_RIGHT.min(width * 0.24);
++        draw_tab_marks(sugarloaf, style, x + inset, x + width - inset, ink, order);
++    }
++}
++
+ fn draw_close_button(
+     sugarloaf: &mut Sugarloaf,
+     cx: f32,
+@@ -404,6 +486,7 @@ pub struct Island {
+     color_picker_tab: Option<usize>,
+     /// Current rename input text while picker is open
+     rename_input: String,
++    rename_edited: bool,
+     /// Caret blink timer
+     rename_caret_time: Instant,
+     /// In-progress tab drag (reorder by dragging)
+@@ -445,6 +528,7 @@ impl Island {
+             progress_bar_error_color: [1.0, 0.3, 0.3, 1.0],
+             color_picker_tab: None,
+             rename_input: String::new(),
++            rename_edited: false,
+             rename_caret_time: Instant::now(),
+             drag: None,
+             slide_springs: FxHashMap::default(),
+@@ -931,15 +1015,18 @@ impl Island {
+             // leaves the width of the window to spend on the title, and no
+             // fill to carry a custom colour, which moves to the text.
+             let single = num_tabs == 1;
++            let style = context_manager.tab_style(tab_index);
++            let mut swatch = style.color;
++            if !is_active {
++                if let Some(color) = &mut swatch {
++                    color[3] *= INACTIVE_CUSTOM_MUTE;
++                }
++            }
+
+             let text_color = if single {
+-                match context_manager.custom_color(tab_index) {
+-                    Some(mut custom) => {
+-                        custom[3] = 1.0;
+-                        custom
+-                    }
+-                    None => self.active_text_color,
+-                }
++                style.color.unwrap_or(self.active_text_color)
++            } else if let Some(fill) = swatch {
++                swatch_ink(over(bg_color, fill))
+             } else if is_active {
+                 self.active_text_color
+             } else {
+@@ -964,7 +1051,11 @@ impl Island {
+                 tab_width - TAB_PADDING_X * 2.0 - bell_width
+             }
+             .max(0.0);
+-            let title = fit_title_to_width(sugarloaf, &raw_title, max_text_width);
++            let title = if bell && max_text_width == 0.0 {
++                Cow::Borrowed("")
++            } else {
++                fit_title_to_width(sugarloaf, &raw_title, max_text_width)
++            };
+
+             // UI text always paints in a final pass above every rect,
+             // so the floating tab's opaque background can't occlude
+@@ -988,6 +1079,16 @@ impl Island {
+                     tab_x + (tab_width - text_width) / 2.0
+                 };
+                 let text_y = (ISLAND_HEIGHT / 2.0) - (TITLE_FONT_SIZE / 2.);
++                if single {
++                    draw_tab_marks(
++                        sugarloaf,
++                        style,
++                        text_x - 12.0,
++                        text_x + text_width + 12.0,
++                        self.active_text_color,
++                        1,
++                    );
++                }
+                 if bell {
+                     // Centered on the title's lowercase body, not the strip:
+                     // the em box hangs from `text_y` with its optical middle
+@@ -1028,21 +1129,11 @@ impl Island {
+             // bleach custom colors to pastel on light themes, so the
+             // hierarchy is carried by the mute instead.
+             let (ix, iy, iw, ih, radius) = island_rect(tab_x, tab_width);
+-            let fill = match context_manager.custom_color(tab_index) {
+-                Some(mut custom) => {
+-                    if !is_active {
+-                        custom[3] *= INACTIVE_CUSTOM_MUTE;
+-                    }
+-                    custom
+-                }
+-                None => {
+-                    if is_active {
+-                        fills.active
+-                    } else {
+-                        fills.inactive
+-                    }
+-                }
+-            };
++            let fill = swatch.unwrap_or(if is_active {
++                fills.active
++            } else {
++                fills.inactive
++            });
+             draw_island(
+                 sugarloaf,
+                 ix,
+@@ -1056,7 +1147,8 @@ impl Island {
+                 0,
+             );
+
+-            if is_active && num_tabs > 1 {
++            draw_island_marks(sugarloaf, style, ix, iw, text_color, 1);
++            if is_active && !style.pinned {
+                 if let Some(cx) = close_button_center(ix, iw) {
+                     if self.close_hover {
+                         sugarloaf.rounded_rect(
+@@ -1071,13 +1163,7 @@ impl Island {
+                             1,
+                         );
+                     }
+-                    draw_close_button(
+-                        sugarloaf,
+-                        cx,
+-                        self.active_text_color,
+-                        self.close_hover,
+-                        2,
+-                    );
++                    draw_close_button(sugarloaf, cx, text_color, self.close_hover, 2);
+                 }
+             }
+
+@@ -1127,8 +1213,16 @@ impl Island {
+                 11,
+             );
+
+-            if let Some(cx) = close_button_center(ix, iw) {
+-                draw_close_button(sugarloaf, cx, self.active_text_color, false, 12);
++            let style = context_manager.tab_style(drag_idx);
++            let ink = style
++                .color
++                .map(swatch_ink)
++                .unwrap_or(self.active_text_color);
++            draw_island_marks(sugarloaf, style, ix, iw, ink, 12);
++            if !style.pinned {
++                if let Some(cx) = close_button_center(ix, iw) {
++                    draw_close_button(sugarloaf, cx, ink, false, 12);
++                }
+             }
+
+             let raw_title = self.get_title_for_tab(context_manager, drag_idx);
+@@ -1137,7 +1231,7 @@ impl Island {
+                 let title = fit_title_to_width(sugarloaf, &raw_title, max_text_width);
+                 let title_opts = DrawOpts {
+                     font_size: TITLE_FONT_SIZE,
+-                    color: color_u8(self.active_text_color),
++                    color: color_u8(ink),
+                     ..DrawOpts::default()
+                 };
+                 let ui = sugarloaf.text_mut();
+@@ -1152,8 +1246,16 @@ impl Island {
+         if let Some(picker_tab) = self.color_picker_tab {
+             if picker_tab < num_tabs {
+                 let picker_tab_x = left_margin + picker_tab as f32 * tab_width;
+-                let selected = context_manager.custom_color(picker_tab);
+-                self.render_color_picker(sugarloaf, picker_tab_x, tab_width, selected);
++                let x = picker_content_x(
++                    picker_tab_x,
++                    tab_width,
++                    window_width / scale_factor,
++                );
++                self.render_color_picker(
++                    sugarloaf,
++                    x,
++                    context_manager.tab_style(picker_tab),
++                );
+             }
+         }
+
+@@ -1173,6 +1275,7 @@ impl Island {
+             self.color_picker_tab = None;
+         } else {
+             self.color_picker_tab = Some(tab_index);
++            self.rename_edited = false;
+             // Initialize rename input with custom title or current displayed title
+             self.rename_input = context_manager
+                 .custom_title(tab_index)
+@@ -1202,6 +1305,10 @@ impl Island {
+
+     /// Apply the rename input as a custom title for the current picker tab
+     fn apply_rename(&mut self, context_manager: &mut ContextManager<EventProxy>) {
++        // A pin or swatch click must not freeze an automatic title or undo a remote rename.
++        if !self.rename_edited {
++            return;
++        }
+         if let Some(tab) = self.color_picker_tab {
+             let trimmed = self.rename_input.trim().to_string();
+             let title = (!trimmed.is_empty()).then_some(trimmed);
+@@ -1239,6 +1346,7 @@ impl Island {
+             }
+             Key::Named(NamedKey::Backspace) => {
+                 self.rename_input.pop();
++                self.rename_edited = true;
+                 self.rename_caret_time = Instant::now();
+             }
+             _ => {
+@@ -1259,6 +1367,7 @@ impl Island {
+             return false;
+         }
+         self.rename_input.push_str(text);
++        self.rename_edited = true;
+         self.rename_caret_time = Instant::now();
+         true
+     }
+@@ -1275,7 +1384,11 @@ impl Island {
+         context_manager: &mut ContextManager<EventProxy>,
+     ) -> bool {
+         let picker_tab = match self.color_picker_tab {
+-            Some(t) => t,
++            Some(t) if t < num_tabs => t,
++            Some(_) => {
++                self.dismiss_color_picker();
++                return false;
++            }
+             None => return false,
+         };
+
+@@ -1301,16 +1414,22 @@ impl Island {
+             return false;
+         }
+
+-        // Total picker width — N color swatches + 1 reset swatch
+-        let slot_count = PICKER_COLORS.len() + 1;
+-        let total_swatches_width = slot_count as f32 * PICKER_SWATCH_SIZE
+-            + (slot_count - 1) as f32 * PICKER_SWATCH_GAP;
+-        let picker_start_x = tab_x + (tab_width - total_swatches_width) / 2.0;
++        let picker_start_x =
++            picker_content_x(tab_x, tab_width, window_width / scale_factor);
++        if (picker_start_x..=picker_start_x + PICKER_WIDTH).contains(&mouse_x_unscaled)
++            && (PICKER_PIN_Y..=PICKER_PIN_Y + PICKER_INPUT_HEIGHT)
++                .contains(&mouse_y_unscaled)
++        {
++            let style = &mut context_manager.contexts_mut()[picker_tab].style;
++            style.pinned = !style.pinned;
++            self.close_color_picker(context_manager);
++            return true;
++        }
+
+         // Check each swatch
+         let swatch_y = picker_y + PICKER_PADDING + PICKER_TOP_PADDING;
+         let swatch_y_end = swatch_y + PICKER_SWATCH_SIZE;
+-        for (i, color) in PICKER_COLORS.iter().enumerate() {
++        for (i, (_, color)) in SWATCHES.iter().enumerate() {
+             let swatch_x =
+                 picker_start_x + i as f32 * (PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP);
+             if mouse_x_unscaled >= swatch_x
+@@ -1327,7 +1446,7 @@ impl Island {
+
+         // Reset swatch — clears any custom color for this tab
+         let reset_x = picker_start_x
+-            + PICKER_COLORS.len() as f32 * (PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP);
++            + SWATCHES.len() as f32 * (PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP);
+         if mouse_x_unscaled >= reset_x
+             && mouse_x_unscaled <= reset_x + PICKER_SWATCH_SIZE
+             && mouse_y_unscaled >= swatch_y
+@@ -1347,22 +1466,16 @@ impl Island {
+     fn render_color_picker(
+         &mut self,
+         sugarloaf: &mut Sugarloaf,
+-        tab_x: f32,
+-        tab_width: f32,
+-        selected_color: Option<[f32; 4]>,
++        content_x: f32,
++        style: TabStyle,
+     ) {
+         let padding = PICKER_PADDING;
+         let bg_y = ISLAND_HEIGHT;
+
+-        // Compute total swatches width to derive the consistent inner content width
+-        // N color swatches + 1 reset swatch
+-        let slot_count = PICKER_COLORS.len() + 1;
+-        let total_swatches_width = slot_count as f32 * PICKER_SWATCH_SIZE
+-            + (slot_count - 1) as f32 * PICKER_SWATCH_GAP;
+-        let inner_width = total_swatches_width;
++        let selected_color = style.color;
++        let inner_width = PICKER_WIDTH;
+         let bg_width = inner_width + padding * 2.0;
+-        let bg_x = tab_x + (tab_width - bg_width) / 2.0;
+-        let content_x = bg_x + padding;
++        let bg_x = content_x - padding;
+
+         // Background
+         sugarloaf.rounded_rect(
+@@ -1379,7 +1492,7 @@ impl Island {
+
+         // Swatches — aligned to content_x
+         let swatch_y = bg_y + padding + PICKER_TOP_PADDING;
+-        for (i, color) in PICKER_COLORS.iter().enumerate() {
++        for (i, (_, color)) in SWATCHES.iter().enumerate() {
+             let sx = content_x + i as f32 * (PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP);
+             let is_selected = selected_color == Some(*color);
+
+@@ -1413,8 +1526,8 @@ impl Island {
+         }
+
+         // Reset swatch — neutral box with a diagonal slash, selected when no color is set
+-        let reset_x = content_x
+-            + PICKER_COLORS.len() as f32 * (PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP);
++        let reset_x =
++            content_x + SWATCHES.len() as f32 * (PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP);
+         let reset_selected = selected_color.is_none();
+         if reset_selected {
+             let border = 2.0;
+@@ -1472,6 +1585,27 @@ impl Island {
+         );
+
+         let text_inset = 6.0;
++        sugarloaf.rounded_rect(
++            None,
++            content_x,
++            PICKER_PIN_Y,
++            inner_width,
++            PICKER_INPUT_HEIGHT,
++            [0.24, 0.24, 0.24, 1.0],
++            0.0,
++            3.0,
++            10,
++        );
++        sugarloaf.text_mut().draw(
++            content_x + text_inset,
++            PICKER_PIN_Y + (PICKER_INPUT_HEIGHT - PICKER_INPUT_FONT_SIZE) / 2.0,
++            if style.pinned { "Unpin tab" } else { "Pin tab" },
++            &DrawOpts {
++                font_size: PICKER_INPUT_FONT_SIZE,
++                color: [240, 240, 240, 255],
++                ..DrawOpts::default()
++            },
++        );
+         let text_x = input_x + text_inset;
+         let max_text_width = input_width - text_inset * 2.0;
+         let text_y = input_y + (PICKER_INPUT_HEIGHT - PICKER_INPUT_FONT_SIZE) / 2.0;
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index 11cf3f6ed83d572d31f83698adbdafbcaf66967e..7771a2a91c92be68d46509f931131134c676f374 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -1310,7 +1310,7 @@ impl Screen<'_> {
+                         if let Some(ref mut island) = self.renderer.island {
+                             island.dismiss_color_picker();
+                         }
+-                        self.resize_top_or_bottom_line(1);
++                        self.resize_top_or_bottom_line(self.ctx().len());
+                         self.mark_dirty();
+                     }
+                     Act::Quit => {
+@@ -1735,6 +1735,9 @@ impl Screen<'_> {
+     }
+
+     pub fn close_tab(&mut self, clipboard: &mut Clipboard) {
++        if self.context_manager.current_grid().style.pinned {
++            return;
++        }
+         self.clear_selection();
+         self.context_manager
+             .close_current_context(&mut self.sugarloaf);
+@@ -2886,6 +2889,7 @@ impl Screen<'_> {
+         let scale_factor = self.sugarloaf.scale_factor();
+
+         let hovering = num_tabs > 1
++            && !self.context_manager.current_grid().style.pinned
+             && self.renderer.navigation.island_visible(num_tabs)
+             && mouse_y <= (ISLAND_HEIGHT * scale_factor) as f64
+             && island::close_button_hit(
+@@ -3043,6 +3047,7 @@ impl Screen<'_> {
+         }
+
+         if clicked_tab == self.context_manager.current_index()
++            && !self.context_manager.current_grid().style.pinned
+             && island::close_button_hit(&layout, clicked_tab, mouse_x_unscaled)
+         {
+             self.stop_hint_mode_if_active();
+@@ -3924,7 +3929,7 @@ impl Screen<'_> {
+                     if let Some(ref mut island) = self.renderer.island {
+                         island.dismiss_color_picker();
+                     }
+-                    self.resize_top_or_bottom_line(1);
++                    self.resize_top_or_bottom_line(self.ctx().len());
+                 }
+             }
+             PaletteAction::SelectNextTab => {
