@@ -1,0 +1,868 @@
+Subject: [PATCH] panterm: add remote SSH core model and rio-vt restricted boundary
+
+Add panterm_remote.rs for immutable PaneOrigin, 128-bit per-launch capabilities,
+destination host registry, and attachment/activity states. Enforce restricted
+drawing and bounded printable automatic titles in rio-vt before any host side
+effects (clipboard, notifications, cwd, hyperlinks, Kitty/Sixel/iTerm2/Glyph).
+---
+ frontends/rioterm/src/layout/mod.rs     |  13 +
+ frontends/rioterm/src/main.rs           |   1 +
+ frontends/rioterm/src/panterm_remote.rs | 469 ++++++++++++++++++++++++++++++++
+ rio-vt/src/crosswords/mod.rs            |  92 ++++++-
+ rio-vt/src/performer/handler.rs         |  37 ++-
+ 5 files changed, 606 insertions(+), 6 deletions(-)
+
+diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
+index 2fdece2d9d210f5bc1443f41e88e95f05c8b3660..234245fa15cc224f143afaae318fa56431d8ce0c 100644
+--- a/frontends/rioterm/src/layout/mod.rs
++++ b/frontends/rioterm/src/layout/mod.rs
+@@ -278,6 +278,19 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         self.inner.len()
+     }
+ 
++    #[inline]
++    pub fn is_remote(&self) -> bool {
++        self.current().is_remote()
++    }
++
++    #[inline]
++    pub fn remote_host_id(&self) -> Option<&str> {
++        self.current()
++            .remote
++            .as_ref()
++            .map(|r| r.target.id.as_str())
++    }
++
+     pub fn panel_count(&self) -> usize {
+         self.inner.len()
+     }
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index 7a5eec7f3c293786a400bf393b0ae2f2b6537b5b..e624e08462dd94205273a6a957341a0f37fc5d0f 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -22,6 +22,7 @@ mod panterm_exit;
+ mod panterm_geometry;
+ mod panterm_policy;
+ mod panterm_refresh;
++mod panterm_remote;
+ mod panterm_tab;
+ mod panterm_tray;
+ mod panterm_workspace;
+diff --git a/frontends/rioterm/src/panterm_remote.rs b/frontends/rioterm/src/panterm_remote.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3cfb65c0ead7d3e6511614a3fd5805539d4f9f3d
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_remote.rs
+@@ -0,0 +1,469 @@
++//! Remote SSH tab identity, per-launch capabilities, destination chooser list,
++//! and attachment lifecycle state. Capabilities stay strictly in memory and are
++//! never logged, persisted, exposed in list/events, or reused across launches.
++
++use crate::panterm_tab::TabStatus;
++use std::fmt;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::{Mutex, MutexGuard, PoisonError};
++
++pub const REMOTE_PROTOCOL_VERSION: &str = "1";
++pub const REMOTE_ENV: &str = "PANTERM_REMOTE";
++const MAX_HOSTS: usize = 64;
++const MAX_LOCAL_LABEL_CHARS: usize = 64;
++const MAX_PEER_BYTES: usize = 256;
++const MAX_REF_BYTES: usize = 256;
++const MAX_CWD_BYTES: usize = 4096;
++const MAX_MEMBER_BYTES: usize = 256;
++
++static GENERATION_COUNTER: AtomicU64 = AtomicU64::new(1);
++static LANE_COUNTER: AtomicU64 = AtomicU64::new(1);
++
++fn next_generation() -> u64 {
++    GENERATION_COUNTER.fetch_add(1, Ordering::SeqCst)
++}
++
++pub fn next_lane() -> String {
++    format!("lane-{}", LANE_COUNTER.fetch_add(1, Ordering::SeqCst))
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum PaneOrigin {
++    #[default]
++    Local,
++    Ssh,
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum AttachmentState {
++    #[default]
++    Connecting,
++    Attached,
++    Disconnected,
++    Detached,
++    Ended,
++}
++
++impl AttachmentState {
++    pub fn parse(value: &str) -> Result<Self, String> {
++        match value {
++            "connecting" => Ok(Self::Connecting),
++            "attached" => Ok(Self::Attached),
++            "disconnected" => Ok(Self::Disconnected),
++            "detached" => Ok(Self::Detached),
++            "ended" => Ok(Self::Ended),
++            _ => Err(format!("bad attachment state {value:?}")),
++        }
++    }
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum ActivityState {
++    Idle,
++    Working,
++    Waiting,
++    Done,
++    Failed,
++    #[default]
++    Unknown,
++}
++
++impl ActivityState {
++    pub fn parse(value: &str) -> Result<Self, String> {
++        match value {
++            "idle" => Ok(Self::Idle),
++            "working" => Ok(Self::Working),
++            "waiting" => Ok(Self::Waiting),
++            "done" => Ok(Self::Done),
++            "failed" => Ok(Self::Failed),
++            "unknown" => Ok(Self::Unknown),
++            _ => Err(format!("bad activity state {value:?}")),
++        }
++    }
++}
++
++pub fn tab_status_for_remote(
++    attachment: AttachmentState,
++    activity: ActivityState,
++) -> TabStatus {
++    match attachment {
++        AttachmentState::Ended => match activity {
++            ActivityState::Failed => TabStatus::Failed,
++            _ => TabStatus::Done,
++        },
++        AttachmentState::Disconnected => match activity {
++            ActivityState::Failed => TabStatus::Failed,
++            _ => TabStatus::Waiting,
++        },
++        AttachmentState::Connecting
++        | AttachmentState::Attached
++        | AttachmentState::Detached => match activity {
++            ActivityState::Working => TabStatus::Working,
++            ActivityState::Waiting => TabStatus::Waiting,
++            ActivityState::Done => TabStatus::Done,
++            ActivityState::Failed => TabStatus::Failed,
++            ActivityState::Idle | ActivityState::Unknown => TabStatus::Idle,
++        },
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum RemoteAction {
++    Reattach,
++    Detach,
++    End,
++    Orphans,
++}
++
++impl RemoteAction {
++    pub fn as_str(self) -> &'static str {
++        match self {
++            Self::Reattach => "reattach",
++            Self::Detach => "detach",
++            Self::End => "end",
++            Self::Orphans => "orphans",
++        }
++    }
++}
++
++/// 128-bit lowercase hex per-launch capability. Never formats its inner value.
++#[derive(Clone)]
++pub struct Capability(String);
++
++impl fmt::Debug for Capability {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str("Capability(<redacted>)")
++    }
++}
++
++impl Capability {
++    pub fn generate() -> Result<Self, String> {
++        let mut bytes = [0u8; 16];
++        fill_random(&mut bytes)?;
++        let mut hex = String::with_capacity(32);
++        const HEX: &[u8; 16] = b"0123456789abcdef";
++        for b in bytes {
++            hex.push(HEX[(b >> 4) as usize] as char);
++            hex.push(HEX[(b & 0x0f) as usize] as char);
++        }
++        Ok(Self(hex))
++    }
++
++    pub fn as_env_value(&self) -> &str {
++        &self.0
++    }
++
++    pub fn matches(&self, candidate: &str) -> bool {
++        let a = self.0.as_bytes();
++        let b = candidate.as_bytes();
++        if a.len() != 32 || b.len() != 32 {
++            return false;
++        }
++        let mut diff = 0u8;
++        for i in 0..32 {
++            diff |= a[i] ^ b[i];
++        }
++        diff == 0
++    }
++}
++
++#[cfg(unix)]
++fn fill_random(buf: &mut [u8]) -> Result<(), String> {
++    use std::io::Read;
++    let mut file = std::fs::File::open("/dev/urandom")
++        .map_err(|err| format!("cannot open /dev/urandom: {err}"))?;
++    file.read_exact(buf)
++        .map_err(|err| format!("cannot read /dev/urandom: {err}"))
++}
++
++#[cfg(windows)]
++fn fill_random(buf: &mut [u8]) -> Result<(), String> {
++    #[link(name = "bcrypt")]
++    extern "system" {
++        fn BCryptGenRandom(
++            h_algorithm: *mut std::ffi::c_void,
++            pb_buffer: *mut u8,
++            cb_buffer: u32,
++            dw_flags: u32,
++        ) -> i32;
++    }
++    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
++    let status = unsafe {
++        BCryptGenRandom(
++            std::ptr::null_mut(),
++            buf.as_mut_ptr(),
++            buf.len() as u32,
++            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
++        )
++    };
++    if status == 0 {
++        Ok(())
++    } else {
++        Err(format!("BCryptGenRandom failed: 0x{status:08x}"))
++    }
++}
++
++pub fn validate_host_id(id: &str) -> Result<(), String> {
++    let bytes = id.as_bytes();
++    if bytes.is_empty() || bytes.len() > 64 {
++        return Err(format!("bad host id {id:?}"));
++    }
++    if !bytes[0].is_ascii_alphanumeric() {
++        return Err(format!("bad host id {id:?}"));
++    }
++    if !bytes[1..]
++        .iter()
++        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
++    {
++        return Err(format!("bad host id {id:?}"));
++    }
++    if id.eq_ignore_ascii_case("local") {
++        return Err("host id \"local\" is reserved".into());
++    }
++    Ok(())
++}
++
++fn validate_local_label(label: &str) -> Result<String, String> {
++    if label.chars().count() > MAX_LOCAL_LABEL_CHARS
++        || label.chars().any(char::is_control)
++    {
++        return Err("invalid local label".into());
++    }
++    let trimmed = label.trim();
++    if trimmed.is_empty() {
++        Ok("Local".into())
++    } else {
++        Ok(trimmed.into())
++    }
++}
++
++fn validate_peer(peer: &str) -> Result<(), String> {
++    if peer.is_empty()
++        || peer.len() > MAX_PEER_BYTES
++        || peer.chars().any(|c| c.is_control() || c.is_whitespace())
++    {
++        return Err("invalid remote peer digest".into());
++    }
++    Ok(())
++}
++
++fn validate_ref(ref_id: &str) -> Result<(), String> {
++    if ref_id.is_empty()
++        || ref_id.len() > MAX_REF_BYTES
++        || ref_id
++            .chars()
++            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\'))
++    {
++        return Err("invalid remote attachment reference".into());
++    }
++    Ok(())
++}
++
++fn validate_remote_cwd_member(cwd: &str, member: &str) -> Result<(), String> {
++    if cwd.is_empty() && member.is_empty() {
++        return Ok(());
++    }
++    if cwd.is_empty() {
++        return Err("remote workspace member requires an absolute Linux folder".into());
++    }
++    if !cwd.starts_with('/')
++        || cwd.len() > MAX_CWD_BYTES
++        || cwd.chars().any(char::is_control)
++    {
++        return Err("remote workspace folder must be an absolute Linux path".into());
++    }
++    if member.len() > MAX_MEMBER_BYTES
++        || matches!(member, "." | "..")
++        || member.contains(['/', '\\'])
++        || member.chars().any(char::is_control)
++    {
++        return Err("invalid remote workspace member".into());
++    }
++    Ok(())
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct RemoteTarget {
++    pub id: String,
++    pub peer: String,
++    pub ref_id: String,
++    pub cwd: String,
++    pub member: String,
++}
++
++impl RemoteTarget {
++    pub fn host_only(id: &str) -> Result<Self, String> {
++        validate_host_id(id)?;
++        Ok(Self {
++            id: id.into(),
++            peer: String::new(),
++            ref_id: String::new(),
++            cwd: String::new(),
++            member: String::new(),
++        })
++    }
++
++    pub fn bound(
++        id: &str,
++        peer: &str,
++        ref_id: &str,
++        cwd: &str,
++        member: &str,
++    ) -> Result<Self, String> {
++        validate_host_id(id)?;
++        validate_peer(peer)?;
++        validate_ref(ref_id)?;
++        validate_remote_cwd_member(cwd, member)?;
++        Ok(Self {
++            id: id.into(),
++            peer: peer.into(),
++            ref_id: ref_id.into(),
++            cwd: cwd.into(),
++            member: member.into(),
++        })
++    }
++
++    pub fn validated(
++        id: &str,
++        peer: &str,
++        ref_id: &str,
++        cwd: &str,
++        member: &str,
++    ) -> Result<Self, String> {
++        if peer.is_empty() && ref_id.is_empty() && cwd.is_empty() && member.is_empty() {
++            Self::host_only(id)
++        } else {
++            Self::bound(id, peer, ref_id, cwd, member)
++        }
++    }
++}
++
++#[derive(Debug)]
++pub struct RemotePane {
++    pub lane: String,
++    pub generation: u64,
++    cap: Option<Capability>,
++    pub last_seq: u64,
++    pub target: RemoteTarget,
++    pub bound: bool,
++    pub ticket: Option<String>,
++    pub attachment: AttachmentState,
++    pub activity: ActivityState,
++    pub pending_action: Option<RemoteAction>,
++}
++
++impl RemotePane {
++    pub fn new_live(
++        target: RemoteTarget,
++        lane: String,
++        ticket: Option<String>,
++        pending_action: Option<RemoteAction>,
++    ) -> Result<(Self, String), String> {
++        let cap = Capability::generate()?;
++        let env_value = cap.as_env_value().to_owned();
++        let pane = Self {
++            lane,
++            generation: next_generation(),
++            cap: Some(cap),
++            last_seq: 0,
++            target,
++            bound: false,
++            ticket,
++            attachment: AttachmentState::Connecting,
++            activity: ActivityState::Unknown,
++            pending_action,
++        };
++        Ok((pane, env_value))
++    }
++
++    pub fn new_placeholder(target: RemoteTarget, lane: String) -> Self {
++        Self {
++            lane,
++            generation: 0,
++            cap: None,
++            last_seq: 0,
++            target,
++            bound: false,
++            ticket: None,
++            attachment: AttachmentState::Detached,
++            activity: ActivityState::Idle,
++            pending_action: None,
++        }
++    }
++
++    pub fn verify_cap(&self, candidate: &str) -> bool {
++        self.cap
++            .as_ref()
++            .is_some_and(|cap| cap.matches(candidate))
++    }
++
++    pub fn revoke_capability(&mut self) {
++        self.cap = None;
++        self.ticket = None;
++    }
++
++    pub fn status_banner(&self) -> Option<&'static str> {
++        match self.attachment {
++            AttachmentState::Disconnected => Some("Disconnected · status unknown"),
++            AttachmentState::Detached => {
++                if matches!(self.activity, ActivityState::Working | ActivityState::Waiting)
++                {
++                    Some("Detached · running · may spend")
++                } else {
++                    Some("Detached")
++                }
++            }
++            AttachmentState::Ended => Some("Session ended"),
++            AttachmentState::Connecting | AttachmentState::Attached => None,
++        }
++    }
++}
++
++#[derive(Clone, Debug)]
++pub struct TabHosts {
++    pub local_label: String,
++    pub ids: Vec<String>,
++}
++
++static TAB_HOSTS: Mutex<Option<TabHosts>> = Mutex::new(None);
++
++fn lock_hosts() -> MutexGuard<'static, Option<TabHosts>> {
++    TAB_HOSTS.lock().unwrap_or_else(PoisonError::into_inner)
++}
++
++pub fn replace_tab_hosts(local_label: &str, ids: &[String]) -> Result<(), String> {
++    if ids.len() > MAX_HOSTS {
++        return Err(format!("too many host ids (max {MAX_HOSTS})"));
++    }
++    let label = validate_local_label(local_label)?;
++    let mut validated = Vec::with_capacity(ids.len());
++    for id in ids {
++        validate_host_id(id)?;
++        if validated.iter().any(|seen| seen == id) {
++            return Err(format!("duplicate host id {id:?}"));
++        }
++        validated.push(id.clone());
++    }
++    *lock_hosts() = Some(TabHosts {
++        local_label: label,
++        ids: validated,
++    });
++    Ok(())
++}
++
++pub fn tab_hosts_snapshot() -> TabHosts {
++    lock_hosts().clone().unwrap_or_else(|| TabHosts {
++        local_label: "Local".into(),
++        ids: Vec::new(),
++    })
++}
++
++pub fn local_label() -> String {
++    tab_hosts_snapshot().local_label
++}
++
++pub fn has_registered_peers() -> bool {
++    lock_hosts()
++        .as_ref()
++        .is_some_and(|hosts| !hosts.ids.is_empty())
++}
+diff --git a/rio-vt/src/crosswords/mod.rs b/rio-vt/src/crosswords/mod.rs
+index 6371c5b180d9a798317bc5def633d0e0bbf29919..f1905dc32fcc5b1619e59eb3e2015b77fbc2399b 100644
+--- a/rio-vt/src/crosswords/mod.rs
++++ b/rio-vt/src/crosswords/mod.rs
+@@ -486,6 +486,9 @@ where
+     /// so terminals that never use the protocol never wake the embedder
+     /// for it.
+     program_status_seen: bool,
++    /// Restricted boundary for remote panes: drawing and bounded printable
++    /// automatic titles only, enforced before any host side effects.
++    restricted: bool,
+ 
+     /// When the running shell command started its output (OSC 133 `C`),
+     /// so `D` can report how long it ran. `None` between commands.
+@@ -560,6 +563,7 @@ impl<U: EventListener> Crosswords<U> {
+             sync_update_started: None,
+             program_status_enabled: false,
+             program_status_seen: false,
++            restricted: false,
+             command_started_at: None,
+             modify_other_keys: 0,
+             keyboard_mode_stack: Default::default(),
+@@ -580,6 +584,22 @@ impl<U: EventListener> Crosswords<U> {
+         self.program_status_enabled = enabled;
+     }
+ 
++    /// Enable or disable the restricted remote-pane boundary. Must be set
++    /// before starting the PTY reader so enforcement holds from the first byte.
++    pub fn set_restricted(&mut self, restricted: bool) {
++        self.restricted = restricted;
++        if restricted {
++            self.program_status_enabled = false;
++            self.current_directory = None;
++            self.title_stack.clear();
++        }
++    }
++
++    #[inline]
++    pub fn is_restricted(&self) -> bool {
++        self.restricted
++    }
++
+     pub fn set_grapheme_clustering(&mut self, enabled: bool) {
+         self.grapheme_clustering_default = enabled;
+         self.mode.set(Mode::GRAPHEME_CLUSTER, enabled);
+@@ -2832,6 +2852,10 @@ impl<U: EventListener> Crosswords<U> {
+ }
+ 
+ impl<U: EventListener> Handler for Crosswords<U> {
++    #[inline]
++    fn is_restricted(&self) -> bool {
++        self.restricted
++    }
+     #[inline]
+     fn set_mode(&mut self, mode: AnsiMode) {
+         let mode = match mode {
+@@ -3287,6 +3311,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+ 
+     #[inline]
+     fn push_title(&mut self) {
++        if self.restricted {
++            return;
++        }
+         trace!("Pushing '{:?}' onto title stack", self.title);
+ 
+         if self.title_stack.len() >= TITLE_STACK_MAX_DEPTH {
+@@ -3302,6 +3329,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+ 
+     #[inline]
+     fn pop_title(&mut self) {
++        if self.restricted {
++            return;
++        }
+         trace!("Attempting to pop title from stack...");
+ 
+         if let Some(popped) = self.title_stack.pop() {
+@@ -3585,7 +3615,15 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     }
+ 
+     fn set_title(&mut self, title: Option<String>) {
+-        let title = title.unwrap_or_default();
++        let mut title = title.unwrap_or_default();
++        if self.restricted {
++            // Bounded printable automatic titles only on remote panes.
++            title = title
++                .chars()
++                .filter(|c| !c.is_control())
++                .take(256)
++                .collect();
++        }
+         if title != self.title {
+             self.title = title;
+             self.event_proxy.send_event(
+@@ -3596,12 +3634,15 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     }
+ 
+     fn set_progress_report(&mut self, report: crate::event::ProgressReport) {
++        if self.restricted {
++            return;
++        }
+         self.event_proxy
+             .send_event(RioEvent::ProgressReport(report), self.window_id);
+     }
+ 
+     fn set_program_status(&mut self, status: crate::event::ProgramStatus) {
+-        if !self.program_status_enabled {
++        if self.restricted || !self.program_status_enabled {
+             return;
+         }
+         self.program_status_seen = true;
+@@ -3612,7 +3653,7 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     }
+ 
+     fn report_program_status_support(&mut self, terminator: &str) {
+-        if !self.program_status_enabled {
++        if self.restricted || !self.program_status_enabled {
+             return;
+         }
+         // The reply only ever carries this fixed list, never anything a
+@@ -3626,6 +3667,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     }
+ 
+     fn prompt_start(&mut self) {
++        if self.restricted {
++            return;
++        }
+         // A running command stays open across `A`: a program that
+         // draws prompts of its own (a shell on an `ssh` host, a nested
+         // shell) must not make the shell's eventual `D` go unreported.
+@@ -3640,12 +3684,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     }
+ 
+     fn command_start(&mut self) {
++        if self.restricted {
++            return;
++        }
+         // A repeated `C` restarts the clock: the latest output mark is
+         // the one whose `D` will follow.
+         self.command_started_at = Some(crate::time::Instant::now());
+     }
+ 
+     fn command_end(&mut self, exit_status: Option<i32>) {
++        if self.restricted {
++            return;
++        }
+         // Without a `C` there is no command to report: the shell is
+         // closing a command line it never ran, or marks only ends.
+         let Some(started) = self.command_started_at.take() else {
+@@ -3662,6 +3712,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     }
+ 
+     fn set_current_directory(&mut self, path: Option<std::path::PathBuf>) {
++        if self.restricted {
++            return;
++        }
+         trace!("Setting working directory {:?}", path);
+         if self.current_directory == path {
+             return;
+@@ -3714,6 +3767,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     /// Store data into clipboard.
+     #[inline]
+     fn clipboard_store(&mut self, clipboard: u8, base64: &[u8]) {
++        if self.restricted {
++            return;
++        }
+         let clipboard_type = match clipboard {
+             b'c' => ClipboardType::Clipboard,
+             b'p' | b's' => ClipboardType::Selection,
+@@ -4399,6 +4455,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+ 
+     #[inline]
+     fn set_hyperlink(&mut self, hyperlink: Option<Hyperlink>) {
++        if self.restricted {
++            return;
++        }
+         // OSC 8 hyperlinks live in `Grid::extras_table` after the cell
+         // repack. Setting one allocates a side-table slot holding the
+         // Hyperlink and stores its id on the cursor template, so every
+@@ -4467,12 +4526,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
+ 
+     #[inline]
+     fn bell(&mut self) {
++        if self.restricted {
++            return;
++        }
+         self.event_proxy
+             .send_event(RioEvent::Bell(self.route_id), self.window_id);
+     }
+ 
+     #[inline]
+     fn desktop_notification(&mut self, title: String, body: String) {
++        if self.restricted {
++            return;
++        }
+         self.event_proxy.send_event(
+             RioEvent::DesktopNotification { title, body },
+             self.window_id,
+@@ -4486,6 +4551,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+ 
+     #[inline]
+     fn clipboard_load(&mut self, clipboard: u8, terminator: &str) {
++        if self.restricted {
++            return;
++        }
+         let clipboard_type = match clipboard {
+             b'c' => ClipboardType::Clipboard,
+             b'p' | b's' => ClipboardType::Selection,
+@@ -4787,6 +4855,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+ 
+     #[inline]
+     fn sixel_graphic_start(&mut self, params: &Params) {
++        if self.restricted {
++            return;
++        }
+         let palette = self.graphics.sixel_shared_palette.take();
+         self.graphics.sixel_parser = Some(Box::new(sixel::Parser::new(params, palette)));
+     }
+@@ -4834,6 +4905,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+         palette: Option<Vec<ColorRgb>>,
+         cursor_movement: Option<u8>,
+     ) {
++        if self.restricted {
++            return;
++        }
+         debug!(
+             "insert_graphic called: id={}, {}x{}, format={:?}, cursor_movement={:?}",
+             graphic.id.get(),
+@@ -5487,6 +5561,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+         width: u8,
+         layout: rio_graphics::glyph_layout::GlyphLayout,
+     ) -> Result<(), crate::ansi::glyph_protocol::RegisterError> {
++        if self.restricted {
++            return Err(crate::ansi::glyph_protocol::RegisterError::MalformedPayload);
++        }
+         use crate::ansi::glyph_protocol::{is_pua, GlyphPayload, RegisterError};
+         use rio_graphics::glyph::glyf_decode;
+         use rio_graphics::glyph::glyph_registry::{
+@@ -5608,6 +5685,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     #[cfg(feature = "graphics")]
+     #[cfg(feature = "graphics")]
+     fn glyph_clear(&mut self, cp: Option<u32>) {
++        if self.restricted {
++            return;
++        }
+         // Nothing to clear if nothing was ever registered.
+         let Some(registry) = self.glyph_registry.as_ref() else {
+             return;
+@@ -5622,6 +5702,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     }
+ 
+     fn glyph_query(&mut self, cp: u32) {
++        if self.restricted {
++            return;
++        }
+         // Defer to the frontend: only it has access to both the per-
+         // route registry and the FontLibrary, so only it can compute
+         // the System / Glossary / Both bits accurately. The frontend
+@@ -5640,6 +5723,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     fn kitty_chunking_state_mut(
+         &mut self,
+     ) -> Option<&mut crate::ansi::kitty_graphics_protocol::KittyGraphicsState> {
++        if self.restricted {
++            return None;
++        }
+         Some(&mut self.graphics.kitty_chunking_state)
+     }
+ }
+diff --git a/rio-vt/src/performer/handler.rs b/rio-vt/src/performer/handler.rs
+index 575e19a6e09c0026b9cadd10dcf3b0470bf4133e..f4d63f1772eb02cb10661878814ea9260992c04d 100644
+--- a/rio-vt/src/performer/handler.rs
++++ b/rio-vt/src/performer/handler.rs
+@@ -71,6 +71,12 @@ pub enum ScpUpdateMode {
+ }
+ 
+ pub trait Handler {
++    /// True when this terminal is restricted to drawing and bounded printable
++    /// automatic titles (remote panes).
++    fn is_restricted(&self) -> bool {
++        false
++    }
++
+     /// OSC to set window title.
+     fn set_title(&mut self, _: Option<String>) {}
+ 
+@@ -603,6 +609,10 @@ impl<'a, H: Handler + 'a> Performer<'a, H> {
+             buffer.as_slice()
+         };
+ 
++        if self.handler.is_restricted() {
++            return;
++        }
++
+         debug!(
+             "[process_apc_buffer] Processing {} bytes (stripped to {}), starts with: {}",
+             buffer.len(),
+@@ -847,7 +857,9 @@ impl<U: Handler> Perform for Performer<'_, U> {
+     ) {
+         match (action, intermediates) {
+             ('q', []) => {
+-                self.handler.sixel_graphic_start(params);
++                if !self.handler.is_restricted() {
++                    self.handler.sixel_graphic_start(params);
++                }
+             }
+             ('q', [b'+']) => {
+                 // XTGETTCAP request: DCS + q <hex-encoded-names> ST.
+@@ -948,6 +960,25 @@ impl<U: Handler> Perform for Performer<'_, U> {
+             return;
+         }
+ 
++        if self.handler.is_restricted()
++            && !matches!(
++                params[0],
++                b"0" | b"2"
++                    | b"4"
++                    | b"10"
++                    | b"11"
++                    | b"12"
++                    | b"22"
++                    | b"50"
++                    | b"104"
++                    | b"110"
++                    | b"111"
++                    | b"112"
++            )
++        {
++            return;
++        }
++
+         match params[0] {
+             // Set window title. `parse_title` logs why it rejects a
+             // title; the payload can be large, so it is not dumped
+@@ -1384,8 +1415,8 @@ impl<U: Handler> Perform for Performer<'_, U> {
+                 14 => handler.text_area_size_pixels(),
+                 16 => handler.cells_size_pixels(),
+                 18 => handler.text_area_size_chars(),
+-                22 => handler.push_title(),
+-                23 => handler.pop_title(),
++                22 if !handler.is_restricted() => handler.push_title(),
++                23 if !handler.is_restricted() => handler.pop_title(),
+                 _ => csi_unhandled!(),
+             },
+             ('u', [b'?']) => handler.report_keyboard_mode(),

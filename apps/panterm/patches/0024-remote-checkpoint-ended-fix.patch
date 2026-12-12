@@ -1,0 +1,250 @@
+Subject: [PATCH] panterm: preserve remote checkpoints across ended restarts and validate writes
+
+Separate the confirmed checkpoint target from the per-launch target on
+RemotePane so explicit New session after End keeps the last confirmed
+valid target on disk until workspace-bind-ssh succeeds while offering a
+protocol-conforming host-only fresh target (never the ended ref) to the
+fresh launcher and still enforcing any non-empty checkpoint peer on bind.
+Validate every tab's title, layout (SavedNode::validate) and style inside
+Snapshot::write before touching disk so invalid layouts cannot overwrite
+a prior checkpoint. In activate_remote_tab, scope explicit End/Orphans
+and New session after End to the focused pane only, skip non-focused
+ended siblings before checking live children, keep End on an already-ended
+pane a no-op, retain normal split restore for ordinary reattach, and keep
+ended panes in AttachmentState::Ended during detach_remote_tab.
+---
+diff --git a/frontends/rioterm/src/panterm_remote.rs b/frontends/rioterm/src/panterm_remote.rs
+--- a/frontends/rioterm/src/panterm_remote.rs
++++ b/frontends/rioterm/src/panterm_remote.rs
+@@ -344,7 +344,10 @@ pub struct RemotePane {
+     pub generation: u64,
+     cap: Option<Capability>,
+     pub last_seq: u64,
+     pub target: RemoteTarget,
++    /// Target offered via workspace-target-ssh; differs from `target` during
++    /// a fresh replacement launch until workspace-bind-ssh confirms a new bind.
++    pub launch_target: RemoteTarget,
+     pub bound: bool,
+     pub ticket: Option<String>,
+     pub attachment: AttachmentState,
+@@ -361,32 +364,36 @@ impl RemotePane {
+     ) -> Result<(Self, String), String> {
+         let cap = Capability::generate()?;
+         let env_value = cap.as_env_value().to_owned();
++        let launch_target = target.clone();
+         let pane = Self {
+             lane,
+             generation: next_generation(),
+             cap: Some(cap),
+             last_seq: 0,
+             target,
++            launch_target,
+             bound: false,
+             ticket,
+             attachment: AttachmentState::Connecting,
+             activity: ActivityState::Unknown,
+             pending_action,
+         };
+         Ok((pane, env_value))
+     }
+ 
+     pub fn new_placeholder(target: RemoteTarget, lane: String) -> Self {
++        let launch_target = target.clone();
+         Self {
+             lane,
+             generation: 0,
+             cap: None,
+             last_seq: 0,
+             target,
++            launch_target,
+             bound: false,
+             ticket: None,
+             attachment: AttachmentState::Detached,
+             activity: ActivityState::Idle,
+             pending_action: None,
+         }
+     }
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -922,56 +922,96 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         }
+-        let (config, blinking) = self.configured_launcher_config()?;
+-        let keys = self.current_grid().get_ordered_keys();
++        let focused_key = self.current_grid().current;
++        let focused_is_ended_new_session = action.is_none()
++            && !self.current().has_live_child()
++            && self
++                .current()
++                .remote
++                .as_ref()
++                .is_some_and(|r| r.attachment == AttachmentState::Ended);
++        // Scope explicit host actions (End/Orphans) and New session after End to
++        // the focused pane only; ordinary Reattach restores all non-ended panes.
++        let keys = if action.is_some() || focused_is_ended_new_session {
++            vec![focused_key]
++        } else {
++            self.current_grid().get_ordered_keys()
++        };
++        let mut launcher_config: Option<(ContextManagerConfig, bool)> = None;
+         let mut launched = false;
+         for key in keys {
+             let pane_info = {
+                 let Some(item) = self.current_grid().get(key) else {
+                     continue;
+                 };
+                 let old = item.context();
+                 let Some(old_remote) = old.remote.as_ref() else {
+                     continue;
+                 };
+                 (
+                     old.has_live_child(),
+                     old_remote.target.clone(),
++                    old_remote.launch_target.clone(),
+                     old_remote.lane.clone(),
+                     old_remote.attachment,
+                     old.cursor_from_ref(),
+                     old.dimension,
+                     old.tab_id,
+                 )
+             };
+-            let (has_live, mut next_target, lane, attachment, cursor, dimension, tab_id) =
+-                pane_info;
++            let (
++                has_live,
++                checkpoint_target,
++                mut launch_target,
++                lane,
++                attachment,
++                cursor,
++                dimension,
++                tab_id,
++            ) = pane_info;
++            if attachment == AttachmentState::Ended {
++                if key != focused_key {
++                    // Never auto-restart or target an ended sibling when activating another pane.
++                    continue;
++                }
++                if action == Some(RemoteAction::End) {
++                    // Already ended; keep End a no-op without queuing or spawning anything.
++                    continue;
++                }
++            }
+             if has_live {
+                 // Launcher is already running (e.g. retrying on link loss);
+                 // never spawn a second launcher. Queue any explicit host action.
+                 if let Some(act) = action {
+                     if let Some(slot) = self.current_grid_mut().get_mut(key) {
+                         if let Some(remote) = slot.context_mut().remote.as_mut() {
+                             remote.pending_action = Some(act);
+                         }
+                     }
+                 }
+                 continue;
+             }
+-            if action.is_none() && attachment == AttachmentState::Ended {
+-                // Explicit "New session" after an ended host session: keep host/peer/cwd,
+-                // never try to reattach the ended attachment reference.
+-                next_target.ref_id.clear();
+-                next_target.member.clear();
++            if attachment == AttachmentState::Ended {
++                // Explicit activation after an ended host session: preserve the last
++                // confirmed checkpoint target until a replacement bind, and offer a
++                // protocol-conforming fresh host-only launch target (never the ended ref).
++                launch_target = RemoteTarget::host_only(&checkpoint_target.id)?;
+             }
+             // Retry / reattach never replays a one-use child ticket.
+-            let (remote_pane, cap_env) =
+-                RemotePane::new_live(next_target, lane, None, action)?;
++            if launcher_config.is_none() {
++                launcher_config = Some(self.configured_launcher_config()?);
++            }
++            let Some((config, blinking)) = launcher_config.as_ref() else {
++                continue;
++            };
++            let (mut remote_pane, cap_env) =
++                RemotePane::new_live(checkpoint_target, lane, None, action)?;
++            remote_pane.launch_target = launch_target;
+             let pane = Self::create_context(
+-                (&cursor, blinking),
++                (&cursor, *blinking),
+                 self.event_proxy.clone(),
+                 self.window_id,
+                 next_rich_text_id(),
+                 dimension,
+-                &config,
++                config,
+                 Some(tab_id),
+                 ContextLaunch::Ssh {
+                     pane: remote_pane,
+@@ -1013,10 +1053,19 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             let Some(old_remote) = old.remote.as_ref() else {
+                 continue;
+             };
++            let was_ended = old_remote.attachment == AttachmentState::Ended;
++            if !old.has_live_child() && was_ended {
++                continue;
++            }
+             let mut placeholder_remote =
+                 RemotePane::new_placeholder(old_remote.target.clone(), old_remote.lane.clone());
+-            placeholder_remote.attachment = AttachmentState::Detached;
++            placeholder_remote.launch_target = old_remote.launch_target.clone();
++            placeholder_remote.attachment = if was_ended {
++                AttachmentState::Ended
++            } else {
++                AttachmentState::Detached
++            };
+             placeholder_remote.activity = old_remote.activity;
+             let mut dead = create_dead_remote_context(
+                 self.event_proxy.clone(),
+                 self.window_id,
+diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
+--- a/frontends/rioterm/src/panterm_control.rs
++++ b/frontends/rioterm/src/panterm_control.rs
+@@ -1202,11 +1202,11 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+                 REMOTE_PROTOCOL_VERSION.into(),
+                 env!("PANTERM_VERSION").into(),
+                 remote.generation.to_string(),
+-                remote.target.id.clone(),
+-                remote.target.peer.clone(),
+-                remote.target.ref_id.clone(),
+-                remote.target.cwd.clone(),
+-                remote.target.member.clone(),
++                remote.launch_target.id.clone(),
++                remote.launch_target.peer.clone(),
++                remote.launch_target.ref_id.clone(),
++                remote.launch_target.cwd.clone(),
++                remote.launch_target.member.clone(),
+                 ticket,
+             ])
+         }
+@@ -1231,8 +1231,9 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+                 return Err("remote bind ref cannot change once bound".into());
+             }
+             remote.last_seq = next_seq;
+-            remote.target = target;
++            remote.target = target.clone();
++            remote.launch_target = target;
+             remote.bound = true;
+             changed();
+             route.request_overlay_redraw();
+             Ok(Vec::new())
+diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
+--- a/frontends/rioterm/src/panterm_workspace.rs
++++ b/frontends/rioterm/src/panterm_workspace.rs
+@@ -411,7 +411,15 @@ impl Snapshot {
+     fn write(&self, dir: &Path) -> io::Result<()> {
+         if self.tabs.len() > MAX_TABS {
+             return Err(io::Error::other("workspace exceeds checkpoint limits"));
+         }
++        for tab in &self.tabs {
++            if tab.title.chars().count() > 256 || tab.title.chars().any(char::is_control)
++            {
++                return Err(io::Error::other("invalid workspace title"));
++            }
++            tab.layout.validate().map_err(io::Error::other)?;
++            tab.style().map_err(io::Error::other)?;
++        }
+         // Keep v1 on disk when every tab is a single-pane local tab; upgrade to v2
+         // whenever any tab carries remote SSH targets or a split layout.
+         let bytes = if let Some(v1_tabs) = self
