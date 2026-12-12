@@ -85,6 +85,10 @@ const RATIO_MIN = 0.1;
 const RATIO_MAX = 0.9;
 /** A run, ledger, fleet root or session id handed to a PanCode view: never an option. */
 const VIEW_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+const DESTINATION_HOST_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+const WINDOWS_ABS_PATH_RE = /^[A-Za-z]:[\\/]/u;
+const CONTROL_CHAR_RE = /\p{Cc}/u;
+const MAX_DESTINATION_CWD_BYTES = 4096;
 const KIND_ARGS: Readonly<Record<TerminalKind, ReadonlyArray<string>>> = {
 	panos: ["task"],
 	"worker-view": ["run"],
@@ -210,11 +214,54 @@ async function directoryProblem(path: string): Promise<string | null> {
 	}
 }
 
+function parseRemoteDestination(
+	raw: unknown,
+): { readonly ok: true; readonly destination: string } | { readonly ok: false; readonly message: string } {
+	if (typeof raw !== "string") {
+		return { ok: false, message: "destination must be 'local' or a fleet host id" };
+	}
+	if (raw === "local") return { ok: true, destination: "local" };
+	if (raw.toLowerCase() !== "local" && DESTINATION_HOST_RE.test(raw)) {
+		return { ok: true, destination: raw };
+	}
+	return {
+		ok: false,
+		message: "destination must be 'local' or a fleet host id (1-64 letters, digits, dashes or underscores)",
+	};
+}
+
+function parseDestinationCwd(
+	raw: unknown,
+	destination: string,
+): { readonly ok: true; readonly cwd: string } | { readonly ok: false; readonly message: string } {
+	if (raw === undefined) return { ok: true, cwd: "" };
+	if (typeof raw !== "string" || raw.length === 0) {
+		return { ok: false, message: "cwd for another destination must be an absolute path" };
+	}
+	if (CONTROL_CHAR_RE.test(raw) || Buffer.byteLength(raw, "utf8") > MAX_DESTINATION_CWD_BYTES) {
+		return { ok: false, message: "cwd must not contain control characters or exceed 4096 bytes" };
+	}
+	if (destination === "local") {
+		if (!raw.startsWith("/") && !WINDOWS_ABS_PATH_RE.test(raw)) {
+			return { ok: false, message: "cwd for destination 'local' must be an absolute path" };
+		}
+		return { ok: true, cwd: raw };
+	}
+	if (!raw.startsWith("/")) {
+		return { ok: false, message: `cwd for destination '${destination}' must be an absolute Linux path` };
+	}
+	return { ok: true, cwd: raw };
+}
+
 async function planOpen(
 	args: Record<string, unknown>,
 	snapshot: TerminalSnapshot,
 	workspace: string,
 ): Promise<TerminalAdmission> {
+	const hasDestination = args.destination !== undefined;
+	if (hasDestination && snapshot.remoteLane !== true) {
+		return refused("destination is only supported in a remote tab lane");
+	}
 	const kindArg = text(args, "kind");
 	if (kindArg === undefined || !(TERMINAL_KINDS as ReadonlyArray<string>).includes(kindArg))
 		return refused(`action=open needs kind, one of ${TERMINAL_KINDS.join(", ")}`);
@@ -234,6 +281,18 @@ async function planOpen(
 	if (snapshot.remoteLane === true && ratio !== undefined) {
 		return refused("remote tab lane splits do not accept ratio");
 	}
+	let destination: string | undefined;
+	if (hasDestination) {
+		if (where !== "tab") {
+			return refused("destination applies only to a new tab (where=tab); splits stay on the current host");
+		}
+		const parsedDest = parseRemoteDestination(args.destination);
+		if (!parsedDest.ok) return refused(parsedDest.message);
+		if (args.task !== undefined) {
+			return refused("cross-host task mail is not supported; omit task when opening on another destination");
+		}
+		destination = parsedDest.destination;
+	}
 	const nearName = text(args, "near");
 	if (where === "tab" && (nearName !== undefined || ratio !== undefined))
 		return refused("near and ratio apply to a split (where=right or where=down)");
@@ -248,10 +307,17 @@ async function planOpen(
 	const nameProblem = terminalNameProblem(name);
 	if (nameProblem !== null) return refused(nameProblem);
 	if (snapshot.find(name) !== undefined) return refused(`'${name}' already names a surface; choose another name`);
-	const cwdArg = text(args, "cwd");
-	const cwd = cwdArg === undefined ? workspace : isAbsolute(cwdArg) ? cwdArg : resolve(workspace, cwdArg);
-	const cwdProblem = await directoryProblem(cwd);
-	if (cwdProblem !== null) return refused(cwdProblem);
+	let cwd: string;
+	if (destination !== undefined) {
+		const parsedCwd = parseDestinationCwd(args.cwd, destination);
+		if (!parsedCwd.ok) return refused(parsedCwd.message);
+		cwd = parsedCwd.cwd;
+	} else {
+		const cwdArg = text(args, "cwd");
+		cwd = cwdArg === undefined ? workspace : isAbsolute(cwdArg) ? cwdArg : resolve(workspace, cwdArg);
+		const cwdProblem = await directoryProblem(cwd);
+		if (cwdProblem !== null) return refused(cwdProblem);
+	}
 	const asks: string[] = [];
 	if (snapshot.owned >= TERMINAL_OWNED_CAP)
 		asks.push(`open a surface past this session's ${TERMINAL_OWNED_CAP} open ones (it has ${snapshot.owned})`);
@@ -262,6 +328,7 @@ async function planOpen(
 		kind,
 		where,
 		cwd,
+		...(destination !== undefined ? { destination } : {}),
 		...(near !== null && near !== undefined ? { nearId: near.paneId ?? near.id } : {}),
 		...(ratio !== undefined ? { ratio } : {}),
 	};
@@ -310,6 +377,9 @@ async function resolveTerminalAdmission(
 	const action = text(args, "action");
 	if (action === undefined || !(TERMINAL_ACTIONS as ReadonlyArray<string>).includes(action))
 		return refused(`action is one of ${TERMINAL_ACTIONS.join(", ")}`);
+	if (action !== "open" && args.destination !== undefined) {
+		return refused("destination applies only to action=open in a remote tab lane");
+	}
 	if (action === "list") return { kind: "list" };
 	if (action === "close" && text(args, "name")?.toLowerCase() === TERMINAL_ALL) return { kind: "close-all" };
 	const listed = await deps.host.snapshot();
@@ -398,6 +468,12 @@ export const terminalToolSurface = {
 		where: Type.Optional(
 			StringEnum([...TERMINAL_PLACEMENTS], {
 				description: "open: a new tab (default), or a split right of or below near.",
+			}),
+		),
+		destination: Type.Optional(
+			Type.String({
+				description:
+					"open in a remote tab lane (kind=panos, where=tab only): target fleet host id or 'local'; omit for the current host.",
 			}),
 		),
 		near: Type.Optional(Type.String({ description: "open as a split: the surface to split (default self)." })),
