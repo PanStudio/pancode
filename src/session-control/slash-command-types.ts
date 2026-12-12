@@ -497,6 +497,7 @@ interface SessionCommandContext {
 	/** Detection report, pending proposals, and the two consent actions `/interop` drives. */
 	interop?: {
 		report: () => InteropReport | null;
+		refresh?: () => Promise<InteropReport>;
 		proposals: () => ReadonlyArray<InteropProposal>;
 		configured: () => ReadonlyArray<{ id: string; command: string; args: ReadonlyArray<string> }>;
 		accept: (kind: InteropAgentId) => void;
