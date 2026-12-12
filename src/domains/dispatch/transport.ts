@@ -236,8 +236,12 @@ export function killRemoteWorkerGroup(
 	}
 	const target = processGroupId !== null ? -processGroupId : pid;
 	if (target === null) return Promise.resolve(null);
+	const checkPid = pid ?? processGroupId;
 	const command = [
 		`kill -0 ${target} 2>/dev/null || exit 0`,
+		// Verify the live pid is still a PanCode worker before signalling so PID reuse cannot kill an unrelated process.
+		`cmd=$(ps -p ${checkPid} -o args= 2>/dev/null) || exit 1`,
+		`case "$cmd" in *pancode-worker*|*pancode*worker*|*worker/entry.*) ;; *) exit 1 ;; esac`,
 		`kill -TERM ${target} 2>/dev/null || exit 1`,
 		`for attempt in 1 2 3; do kill -0 ${target} 2>/dev/null || exit 0; sleep 1; done`,
 		`kill -KILL ${target} 2>/dev/null || { kill -0 ${target} 2>/dev/null && exit 1; exit 0; }`,
