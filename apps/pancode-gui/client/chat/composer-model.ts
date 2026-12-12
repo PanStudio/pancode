@@ -225,18 +225,15 @@ export function composerPlaceholder(
 	running: boolean,
 	steering: SteeringAffordances,
 	initialFocus: boolean,
+	narrow: boolean,
 ): string {
-	return sessionState !== "open" && sessionState !== "parked"
-		? "This conversation is not open"
-		: viewing !== null
-			? `Viewing. ${viewing} controls this session.`
-			: running
-				? steering.steer || steering.queue
-					? "Steer Panos while it works"
-					: "Draft your next message"
-				: initialFocus
-					? "Describe a task or ask a question"
-					: "Reply or ask for the next change";
+	if (sessionState !== "open" && sessionState !== "parked") {
+		return narrow ? "Conversation not open" : "This conversation is not open";
+	}
+	if (viewing !== null) return narrow ? "Viewing only" : `Viewing. ${viewing} controls this session.`;
+	if (running) return steering.steer || steering.queue ? "Steer Panos while it works" : "Draft your next message";
+	if (initialFocus) return narrow ? "Describe a task" : "Describe a task or ask a question";
+	return narrow ? "Reply or ask a question" : "Reply or ask for the next change";
 }
 
 const CLOSED_SESSION_REASON: Readonly<Record<string, string>> = {

@@ -70,14 +70,13 @@
 	color: var(--ink-subtle);
 	background: transparent;
 }
-/* A placeholder is a hint, never content: it stays on its one line and gives way to an ellipsis, so
-   a narrow composer does not rest two lines tall on words nobody typed. */
+/* Keep the empty field one line tall. Chromium clips textarea hints without an ellipsis,
+   so composerPlaceholder supplies short prompts on phones. */
 .composer__field::placeholder {
 	color: var(--ink-muted);
 	opacity: 1;
 	overflow: hidden;
 	white-space: nowrap;
-	text-overflow: ellipsis;
 }
 
 .composer__actions {

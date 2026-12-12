@@ -579,10 +579,12 @@
 }
 /* Keep each fact whole when the outcome and all its figures need a second line. */
 .turn-outcome__line {
+	/* The middle dot advances one pixel in the receipt face. Put it and its trailing space in the gap. */
+	--separator: calc(1px + var(--space-2));
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
-	column-gap: var(--space-2);
+	column-gap: calc(var(--space-2) + var(--separator));
 	min-height: 0;
 	list-style: none;
 	white-space: nowrap;
@@ -611,6 +613,10 @@
 }
 .turn-outcome .status-mark__glyph:empty {
 	display: none;
+}
+/* The summary clips a separator that hangs off the start of a wrapped line. */
+.turn-outcome__line > :is(.turn-outcome__fact, time) {
+	margin-inline-start: calc(-1 * var(--separator));
 }
 .turn-outcome__line > :is(.turn-outcome__fact, time)::before {
 	content: "·";
@@ -1112,7 +1118,28 @@
 		flex-wrap: wrap;
 	}
 	.composer__tools {
+		max-width: 100%;
 		flex-wrap: wrap;
+	}
+}
+/* Keep the paperclip and its accessible name. The delivery switch already names when Send acts. */
+@container composer (max-width: 350px) {
+	.composer__attach {
+		min-width: 44px;
+	}
+	.composer__attach > span {
+		position: absolute;
+		clip-path: inset(50%);
+	}
+}
+@container composer (max-width: 320px) {
+	.composer[data-steering] .composer__submit > span {
+		display: none;
+	}
+}
+@container composer (max-width: 260px) {
+	.composer__tools {
+		gap: calc(var(--space-1) / 2);
 	}
 }
 
@@ -1184,6 +1211,12 @@
 	height: 1lh;
 	overflow: hidden;
 }
+/* An oversized first shortcut must also wrap out when the draft estimate leaves too little room. */
+.composer__keys::before {
+	content: "";
+	height: 1lh;
+	margin-inline-end: -0.3em;
+}
 .composer__attached {
 	flex: none;
 	margin-inline-start: 0.3em;
@@ -1193,11 +1226,13 @@
 	display: inline;
 }
 .composer__keyboard-hint .keycaps kbd {
+	display: inline-block;
+	vertical-align: top;
 	min-width: 0;
 	padding: 0 var(--space-1);
 	border-bottom-width: 1px;
 	font-size: inherit;
-	line-height: inherit;
+	line-height: 1;
 }
 .composer__keyboard-hint .keycaps kbd + kbd {
 	margin-inline-start: var(--space-1);

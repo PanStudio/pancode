@@ -1172,18 +1172,23 @@ button.wb-chip:hover:not(:disabled) {
 	.wb-bar .wb-icon--text > span {
 		display: none;
 	}
+	/* Let the title yield to the approval mark before the end controls leave the bar. */
+	.wb-bar:has(> .wb-chip--status[data-tone="approval"]) .wb-bar__title {
+		min-width: 0;
+	}
 }
-/* At phone width the status may give way before the end controls leave the bar, and a waiting
-   approval says it in two words beside the strip's mark. The full label stays in the chip's text, so
-   its accessible name is unchanged; the short words are generated and carry no name of their own. */
 @media (max-width: 390px) {
 	.wb-bar .wb-chip--status {
 		flex: 0 1 auto;
 		min-width: 0;
 	}
+}
+/* On phones the banner below names the approval. Keep a whole mark in the bar and the full
+   status text in the accessibility tree. */
+@media (max-width: 760px) {
 	.wb-bar .wb-chip--status[data-tone="approval"] {
 		position: relative;
-		gap: var(--space-1);
+		flex: none;
 		padding-inline: var(--space-2);
 	}
 	.wb-bar .wb-chip--status[data-tone="approval"] > span {
@@ -1198,12 +1203,6 @@ button.wb-chip:hover:not(:disabled) {
 		content: "!" / "";
 		font-family: var(--font-mono);
 		font-weight: 700;
-	}
-	.wb-bar .wb-chip--status[data-tone="approval"]::after {
-		content: "Approval needed" / "";
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 }
 /* A phone-width disclosure is at least a 24px target. Zero specificity: a summary sized on purpose,

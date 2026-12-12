@@ -38,6 +38,7 @@ import { queueSnapshot } from "../api/events.js";
 import { workspaceFilesQuery } from "../api/route-queries.js";
 import { Icon } from "../design/icons.js";
 import { StatusMark } from "../design/status.js";
+import { useMediaQuery } from "../design/use-media-query.js";
 import { Keycaps } from "../interaction/Keycaps.js";
 import { KEYBINDINGS } from "../interaction/keybindings.js";
 import { matchesShortcut } from "../interaction/keyboard-context.js";
@@ -740,6 +741,7 @@ export const Composer = memo(function Composer({
 	const { canAttachImages, canAttachFiles, canAttach, attachLabel } = attachAbility(capabilities.data, sessionState);
 	const attachBlock = attachmentBlock(intent.kind, attachments, capabilities.data, running, contextRunning);
 	const shellHint = shellNotice(draft.text, situation.shell);
+	const narrow = useMediaQuery("(max-width: 560px)");
 	const steerChoice = offersSteerChoice(running, modes, draft.text);
 	// An image goes as an image when the agent takes them; anything else is offered as text.
 	const readPicked = async (file: File): Promise<Attachment> => {
@@ -993,7 +995,7 @@ export const Composer = memo(function Composer({
 						rows={1}
 						// A paused task keeps its draft editable without waking its agent.
 						disabled={sessionState !== "open" && sessionState !== "parked"}
-						placeholder={composerPlaceholder(sessionState, viewing, running, steering, initialFocus)}
+						placeholder={composerPlaceholder(sessionState, viewing, running, steering, initialFocus, narrow)}
 						onChange={(event) => {
 							store.write(event.target.value);
 							setCaret(event.target.selectionStart);
@@ -1238,7 +1240,7 @@ export const Composer = memo(function Composer({
 							) : null}
 							<button
 								type="button"
-								className="composer__labeled-button"
+								className="composer__labeled-button composer__attach"
 								disabled={!canAttach || send.isPending || readingAttachments}
 								title={
 									send.isPending
@@ -1250,7 +1252,7 @@ export const Composer = memo(function Composer({
 								onClick={() => picker.current?.click()}
 							>
 								<Icon name="paperclip" />
-								{readingAttachments ? "Reading…" : "Attach"}
+								<span>{readingAttachments ? "Reading…" : "Attach"}</span>
 							</button>
 							<button
 								type="button"

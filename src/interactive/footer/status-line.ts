@@ -1090,11 +1090,16 @@ function renderAlertRow(
 	const innerWidth = width >= 4 ? width - 2 : width;
 	const pad = width >= 4 ? " " : "";
 	const body = alert.glyph === null ? alert.text : `${alert.glyph} ${alert.text}`;
-	const cut = alert.more || visibleWidth(body) > innerWidth;
+	const minAlertCells = width >= 96 ? ALERT_MIN_CELLS_WIDE : ALERT_MIN_CELLS_MID;
+	const keyRoom = innerWidth - minAlertCells - 2;
 	const dismiss =
-		dismissable && dismissKeyLabel && !dismissKeyLabel.startsWith("unbound")
+		width >= 80 && dismissable && dismissKeyLabel && !dismissKeyLabel.startsWith("unbound")
 			? `${dismissKeyLabel.split(/ [·|.] /u).at(-1) ?? ""} dismiss`
 			: "";
+	// Reserving dismiss can itself cut the alert. Keep the way to the rest if both hints won't fit.
+	const dismissWidth = visibleWidth(dismiss);
+	const reserved = dismissWidth > 0 && dismissWidth <= keyRoom ? dismissWidth + 2 : 0;
+	const cut = alert.more || visibleWidth(body) > innerWidth - reserved;
 	// Each key names what it does: a bare `Ctrl+G X` beside an alert read as part of its text (F21).
 	const more =
 		others > 0
@@ -1102,11 +1107,9 @@ function renderAlertRow(
 			: cut && deckKey !== null
 				? `${deckKey} more`
 				: "";
-	// Under 80 columns only the key to the rest stays: a cut alert with no way to read it on was a dead end at 60.
-	const narrow = width < 80;
-	const keys = (narrow ? [more] : [more, dismiss]).filter(Boolean).join(` ${GLYPH.sep} `);
+	const combined = [more, dismiss].filter(Boolean).join(` ${GLYPH.sep} `);
+	const keys = visibleWidth(combined) <= keyRoom ? combined : more;
 	const keyText = keys ? theme.fg("keyboardHint", keys) : "";
-	const minAlertCells = width >= 96 ? ALERT_MIN_CELLS_WIDE : ALERT_MIN_CELLS_MID;
 	// Only the severity lead carries the alert's hue; the message reads as a notice. A lead-less alert keeps its tone.
 	const lead = alert.glyph === null ? "" : `${alert.glyph} `;
 	const painted = (cells: number): string => {
