@@ -354,19 +354,11 @@ export async function runPancodeCommand(
 		options.resume === undefined &&
 		options.attach === undefined &&
 		!process.env.PANCODE_MAIL_LAUNCH?.trim() &&
-		process.stdin.isTTY &&
-		process.stdout.isTTY &&
 		(process.platform === "win32" ||
 			(process.platform === "linux" && (Boolean(process.env.WSL_DISTRO_NAME) || Boolean(process.env.WSL_INTEROP))))
 	) {
-		try {
-			const { offerWindowsLauncherChoice } = await import("./gui.js");
-			await offerWindowsLauncherChoice({
-				select: async (prompt) => (await import("./select.js")).promptSelect(prompt),
-			});
-		} catch {
-			// Absent GUI bundle or unreadable launcher metadata must never block booting PanCode.
-		}
+		const { offerWindowsLauncherChoice } = await import("./gui.js");
+		if (await offerWindowsLauncherChoice()) return 130;
 	}
 	// A task piped to bare `pancode` would be discarded by the bannered boot; point at `run -`, the only spelling that
 	// reads stdin (SPEC 6.2).

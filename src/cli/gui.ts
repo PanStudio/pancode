@@ -14,26 +14,21 @@ export async function inspectGuiBackground(fix: boolean): Promise<DoctorFinding[
 	return server.inspectGuiBackground(fix);
 }
 
-export async function offerWindowsLauncherChoice(options: {
-	directory?: string;
-	packageRoot?: string;
-	select: (prompt: {
-		heading: string[];
-		choices: Array<{ label: string; hint?: string; value: "keep" | "switch" }>;
-		initialIndex: number;
-		backLabel: string;
-		clearOnExit: boolean;
-	}) => Promise<
-		{ kind: "selected"; value: "keep" | "switch" } | { kind: "back" } | { kind: "quit"; cancelled?: boolean }
-	>;
-	onResult?: (message: string) => void;
-}): Promise<unknown> {
-	const packageRoot = options.packageRoot ?? resolvePackageRoot();
-	const entry = join(packageRoot, "dist/gui/server.js");
-	if (!existsSync(entry)) return { status: "skipped", reason: "no-bundle" };
-	const server = await import(pathToFileURL(entry).href);
-	if (typeof server.offerWindowsLauncherChoice !== "function") return { status: "skipped", reason: "unsupported" };
-	return server.offerWindowsLauncherChoice(options);
+export async function offerWindowsLauncherChoice(packageRoot?: string): Promise<boolean> {
+	if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+	const entry = join(packageRoot ?? resolvePackageRoot(), "dist/gui/server.js");
+	if (!existsSync(entry)) return false;
+	try {
+		const server = await import(pathToFileURL(entry).href);
+		if (typeof server.offerWindowsLauncherChoice !== "function") return false;
+		return Boolean(
+			await server.offerWindowsLauncherChoice(async (prompt: Parameters<typeof import("./select.js").promptSelect>[0]) =>
+				(await import("./select.js")).promptSelect(prompt),
+			),
+		);
+	} catch {
+		return false;
+	}
 }
 
 const HELP = `PanCode graphical application

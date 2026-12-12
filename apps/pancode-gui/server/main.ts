@@ -61,18 +61,13 @@ export { prepareGuiUninstall } from "./launcher/uninstall.js";
 export { openBrowser } from "./process-policy.js";
 
 export async function offerWindowsLauncherChoice(
-	options: Omit<Parameters<typeof import("./launcher/windows.js").offerWindowsLauncherChoice>[0], "directory"> & {
-		directory?: string;
-	},
-) {
+	select: Parameters<typeof import("./launcher/windows.js").offerWindowsLauncherChoice>[1],
+): Promise<boolean> {
 	const [{ defaultBackgroundDir }, { offerWindowsLauncherChoice: offer }] = await Promise.all([
 		import("./launcher/background.js"),
 		import("./launcher/windows.js"),
 	]);
-	return offer({
-		...options,
-		directory: options.directory ?? (await defaultBackgroundDir()),
-	});
+	return offer(await defaultBackgroundDir(), select);
 }
 
 declare const __PANCODE_GUI_BUNDLED__: boolean;

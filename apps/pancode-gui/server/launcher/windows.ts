@@ -792,7 +792,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		"      $pref=$null",
 		"      try {",
 		"        $j=([IO.File]::ReadAllText($ownerFile,[Text.Encoding]::UTF8) | ConvertFrom-Json)",
-		`        if($j.v -eq 1 -and $j.owner -ceq ${literal(owner)} -and $null -ne $j.preferred){`,
+		`        if($j.v -eq 1 -and $j.owner -ceq ${literal(owner)} -and ($j.id -is [string]) -and ($j.id -cmatch '^[a-f0-9]{16}$') -and ($j.mode -ceq 'win32' -or $j.mode -ceq 'wsl') -and ($j.menuSha256 -is [string]) -and ($j.menuSha256 -cmatch '^[0-9a-f]{64}$') -and $null -ne $j.preferred){`,
 		"          $p=$j.preferred",
 		"          if(($p.id -is [string]) -and ($p.id -cmatch '^[a-f0-9]{16}$') -and ($p.mode -ceq 'win32' -or $p.mode -ceq 'wsl') -and ($p.launchSha256 -is [string]) -and ($p.launchSha256 -cmatch '^[0-9a-f]{64}$')){ $pref=$p }",
 		"        }",
@@ -1180,30 +1180,18 @@ async function isSelfMenuClaim(menuLocalPath: string, guiRoot: string, selfId: s
 	return current !== null && sha256Hex(current) === claim.menuSha256;
 }
 
-async function resolvePreservedPreferred(
-	guiRoot: string,
-	selfId: string,
-	mode: "win32" | "wsl",
-	launchSha256: string,
-): Promise<PreferredLauncherTarget | undefined> {
-	const prior = await readMenuOwner(guiRoot);
-	const preferred = prior?.preferred;
-	if (preferred === undefined) return undefined;
-	if (preferred.id === selfId && preferred.mode === mode) {
-		return { id: selfId, mode, launchSha256 };
-	}
-	return preferred;
-}
-
 async function writeMenuOwner(
 	guiRoot: string,
 	id: string,
 	mode: "win32" | "wsl",
 	menuSha256: string,
 	manifestPath: string,
+	launchSha256: string,
 	rollback: FileRollback,
-	preferred?: PreferredLauncherTarget,
 ): Promise<void> {
+	const prior = (await readMenuOwner(guiRoot))?.preferred;
+	const preferred =
+		prior === undefined ? undefined : prior.id === id && prior.mode === mode ? { id, mode, launchSha256 } : prior;
 	const record: MenuOwnerRecord = {
 		v: 1,
 		owner,
@@ -1730,8 +1718,15 @@ async function installNativeWindowsLauncher(
 				}
 				const stagedBytes = await bytes(staged);
 				if (stagedBytes === null) throw new Error("Windows did not create the launcher shortcut.");
-				const preferred = await resolvePreservedPreferred(guiRoot, selfId, "win32", sha256Hex(launchScriptText));
-				await writeMenuOwner(guiRoot, selfId, "win32", sha256Hex(stagedBytes), manifestFile, rollback, preferred);
+				await writeMenuOwner(
+					guiRoot,
+					selfId,
+					"win32",
+					sha256Hex(stagedBytes),
+					manifestFile,
+					sha256Hex(launchScriptText),
+					rollback,
+				);
 				const priorMenu = await rollback.capture(menu);
 				await rename(staged, menu);
 				rollback.recordMutation(menu, priorMenu, "Start Menu shortcut");
@@ -2009,13 +2004,15 @@ export async function installWindowsLauncher(
 				}
 				const stagedBytes = await bytes(stagedLocal);
 				if (stagedBytes === null) throw new Error("Windows did not create the launcher shortcut.");
-				const preferred = await resolvePreservedPreferred(
+				await writeMenuOwner(
 					guiRoot,
 					selfId,
 					"wsl",
+					sha256Hex(stagedBytes),
+					manifestFile,
 					sha256Hex(content.scripts["launch.ps1"] ?? ""),
+					rollback,
 				);
-				await writeMenuOwner(guiRoot, selfId, "wsl", sha256Hex(stagedBytes), manifestFile, rollback, preferred);
 				const priorMenu = await rollback.capture(menu);
 				await rename(stagedLocal, menu);
 				rollback.recordMutation(menu, priorMenu, "Start Menu shortcut");
@@ -2408,38 +2405,13 @@ async function syncWindowsLoginAfterInstall<T extends { status: "installed"; war
 	return installed;
 }
 
-export interface WindowsLauncherChoicePrompt {
-	heading: string[];
-	choices: Array<{ label: string; hint?: string; value: "keep" | "switch" }>;
-	initialIndex: number;
-	backLabel: string;
-	clearOnExit: boolean;
-}
-
-export type WindowsLauncherChoiceSelect = (
-	options: WindowsLauncherChoicePrompt,
-) => Promise<{ kind: "selected"; value: "keep" | "switch" } | { kind: "back" } | { kind: "quit"; cancelled?: boolean }>;
-
-export interface OfferWindowsLauncherChoiceOptions {
-	directory: string;
-	select: WindowsLauncherChoiceSelect;
-	onResult?: (message: string) => void;
-}
-
-export type OfferWindowsLauncherChoiceResult =
-	| { status: "skipped"; reason: string }
-	| { status: "already-chosen"; preferred: PreferredLauncherTarget }
-	| { status: "deferred" }
-	| { status: "saved"; choice: "keep" | "switch"; preferred: PreferredLauncherTarget };
-
 async function verifySiblingLauncher(
 	guiRoot: string,
 	id: string,
 	expectedMode: "win32" | "wsl",
 	ownerRecord: MenuOwnerRecord,
 ): Promise<PreferredLauncherTarget | null> {
-	if (!/^[a-f0-9]{16}$/.test(id)) return null;
-	if (ownerRecord.id === id && ownerRecord.mode !== expectedMode) return null;
+	if (!/^[a-f0-9]{16}$/.test(id) || (ownerRecord.id === id && ownerRecord.mode !== expectedMode)) return null;
 	const dir = join(guiRoot, id);
 	if (!(await isDirectoryPresent(dir))) return null;
 	try {
@@ -2450,13 +2422,13 @@ async function verifySiblingLauncher(
 			bytes(join(dir, "app-id")),
 			bytes(join(dir, "identity.cs")),
 		]);
-		if (launchBytes === null || jumpBytes === null) return null;
+		if (launchBytes === null || launchBytes.length === 0 || jumpBytes === null) return null;
 		if (expectedMode === "wsl") {
 			if (openBytes === null || appIdBytes === null || appIdBytes.toString("utf8").trim() !== `${launcherId}.${id}`) {
 				return null;
 			}
-		} else {
-			if (openBytes !== null || appIdBytes !== null || identityBytes === null) return null;
+		} else if (openBytes !== null || appIdBytes !== null || identityBytes === null) {
+			return null;
 		}
 		const jump = JSON.parse(jumpBytes.toString("utf8")) as Record<string, unknown>;
 		const token = `\\pancode\\gui\\${id}\\launch.ps1`;
@@ -2474,7 +2446,6 @@ async function verifySiblingLauncher(
 		if (jump.v !== 1 || jump.owner !== owner || !validAppId || !matchesTask) return null;
 		return { id, mode: expectedMode, launchSha256: sha256Hex(launchBytes) };
 	} catch {
-		// Unreadable, symlinked, oversized or malformed sibling files are never offered as a target.
 		return null;
 	}
 }
@@ -2489,13 +2460,8 @@ async function findOtherManagedLauncher(
 		const owned = await verifySiblingLauncher(guiRoot, ownerRecord.id, otherMode, ownerRecord);
 		if (owned !== null) return owned;
 	}
-	let entries: string[];
-	try {
-		entries = (await readdir(guiRoot)).sort();
-	} catch {
-		return null;
-	}
-	for (const entry of entries) {
+	const entries = await readdir(guiRoot).catch(() => []);
+	for (const entry of entries.sort()) {
 		if (entry === selfId || entry === ownerRecord.id || !/^[a-f0-9]{16}$/.test(entry)) continue;
 		const candidate = await verifySiblingLauncher(guiRoot, entry, otherMode, ownerRecord);
 		if (candidate !== null) return candidate;
@@ -2504,102 +2470,95 @@ async function findOtherManagedLauncher(
 }
 
 /**
- * On first interactive start from a Windows/WSL Start Menu launcher when both native Windows and WSL installs share
- * `<local>/pancode/gui`, ask once which one the Start Menu shortcut should open next time and persist the answer in
- * `menu-owner.json` without changing the current shortcut owner.
+ * On first interactive Windows/WSL Start Menu launch when both installs share `<local>/pancode/gui`, ask once which
+ * install the Start Menu shortcut should open next time and save the answer in `menu-owner.json` without changing the
+ * shortcut owner. Returns true only when the user quits (Ctrl+C or q).
  */
 export async function offerWindowsLauncherChoice(
-	options: OfferWindowsLauncherChoiceOptions,
-): Promise<OfferWindowsLauncherChoiceResult> {
-	let state: ManifestRead;
-	try {
-		state = await readManifestState(options.directory);
-	} catch {
-		return { status: "skipped", reason: "unreadable-manifest" };
-	}
-	if (state.kind !== "valid") return { status: "skipped", reason: "no-manifest" };
+	directory: string,
+	select: (options: {
+		heading: string[];
+		choices: Array<{ label: string; hint?: string; value: "keep" | "switch" }>;
+		initialIndex: number;
+		backLabel: string;
+		clearOnExit: boolean;
+	}) => Promise<
+		{ kind: "selected"; value: "keep" | "switch" } | { kind: "back" } | { kind: "quit"; cancelled?: boolean }
+	>,
+): Promise<boolean> {
+	const state = await readManifestState(directory).catch(() => null);
+	if (state?.kind !== "valid") return false;
 	const manifest = state.manifest;
 	const selfMode = manifest.mode;
 	const otherMode: "win32" | "wsl" = selfMode === "win32" ? "wsl" : "win32";
 	const localAppDir = manifestLocalAppDir(manifest);
 	const guiRoot = dirname(localAppDir);
 	const selfId = basename(localAppDir);
-	if (!/^[a-f0-9]{16}$/.test(selfId)) return { status: "skipped", reason: "invalid-self" };
+	if (!/^[a-f0-9]{16}$/.test(selfId)) return false;
 	const selfLaunchPath = join(localAppDir, "launch.ps1");
 	const recordedSelfLaunch = manifest.files.find((file) => file.path === selfLaunchPath);
 	const canonicalMenuPath = join(dirname(manifest.menuPath), menuName);
-	let ownerRecord: MenuOwnerRecord | null;
-	let menuBytes: Buffer | null;
-	let selfLaunchBytes: Buffer | null;
-	try {
-		[ownerRecord, menuBytes, selfLaunchBytes] = await Promise.all([
-			readMenuOwner(guiRoot),
-			bytes(canonicalMenuPath),
-			bytes(selfLaunchPath),
-		]);
-	} catch {
-		return { status: "skipped", reason: "unreadable-owner" };
-	}
+	const read = await Promise.all([readMenuOwner(guiRoot), bytes(canonicalMenuPath), bytes(selfLaunchPath)]).catch(
+		() => null,
+	);
+	if (read === null) return false;
+	const [ownerRecord, menuBytes, selfLaunchBytes] = read;
 	if (
 		ownerRecord === null ||
+		ownerRecord.preferred !== undefined ||
 		menuBytes === null ||
 		sha256Hex(menuBytes) !== ownerRecord.menuSha256 ||
 		selfLaunchBytes === null ||
+		selfLaunchBytes.length === 0 ||
 		recordedSelfLaunch === undefined ||
 		sha256Hex(selfLaunchBytes) !== recordedSelfLaunch.sha256
 	) {
-		return { status: "skipped", reason: "unverified-menu" };
+		return false;
 	}
-	if (ownerRecord.preferred !== undefined) {
-		return { status: "already-chosen", preferred: ownerRecord.preferred };
-	}
-	const selfLaunchSha256 = recordedSelfLaunch.sha256;
 	const candidate = await findOtherManagedLauncher(guiRoot, selfId, otherMode, ownerRecord);
-	if (candidate === null) return { status: "skipped", reason: "no-sibling" };
+	if (candidate === null) return false;
 	const currentLabel = launcherModeLabel(selfMode);
 	const otherLabel = launcherModeLabel(otherMode);
-	const answer = await options.select({
+	const answer = await select({
 		heading: [
-			`PanCode is installed as both ${currentLabel} and ${otherLabel}.`,
-			"This window stays open here. Which should the Start Menu shortcut open next time?",
-			"Each install keeps its own sign-ins and conversations.",
+			`You're using ${currentLabel}. ${otherLabel} is also installed.`,
+			"Which should the Start Menu shortcut open next time?",
+			"Each keeps its own sign-ins and conversations.",
 		],
 		choices: [
 			{ label: `Keep ${currentLabel}`, hint: "current install", value: "keep" },
-			{ label: `Switch to ${otherLabel}`, hint: "used next time you open PanCode", value: "switch" },
+			{ label: `Switch to ${otherLabel}`, hint: "used next time", value: "switch" },
 		],
 		initialIndex: 0,
 		backLabel: "decide later",
 		clearOnExit: true,
 	});
-	if (answer.kind !== "selected") return { status: "deferred" };
-	return withMenuOwnerLock(guiRoot, async () => {
+	if (answer.kind === "quit") return true;
+	if (answer.kind !== "selected") return false;
+	const approved: PreferredLauncherTarget =
+		answer.value === "keep" ? { id: selfId, mode: selfMode, launchSha256: recordedSelfLaunch.sha256 } : candidate;
+	await withMenuOwnerLock(guiRoot, async () => {
 		const [currentOwner, currentMenu] = await Promise.all([readMenuOwner(guiRoot), bytes(canonicalMenuPath)]);
-		if (currentOwner === null || currentMenu === null || sha256Hex(currentMenu) !== currentOwner.menuSha256) {
-			return { status: "skipped", reason: "owner-changed" };
+		if (
+			currentOwner === null ||
+			currentMenu === null ||
+			currentOwner.preferred !== undefined ||
+			currentOwner.id !== ownerRecord.id ||
+			currentOwner.mode !== ownerRecord.mode ||
+			currentOwner.menuSha256 !== ownerRecord.menuSha256 ||
+			sha256Hex(currentMenu) !== currentOwner.menuSha256
+		) {
+			return;
 		}
-		if (currentOwner.preferred !== undefined) {
-			return { status: "already-chosen", preferred: currentOwner.preferred };
-		}
-		let chosen: PreferredLauncherTarget;
 		if (answer.value === "keep") {
 			const freshSelf = await bytes(selfLaunchPath);
-			if (freshSelf === null || sha256Hex(freshSelf) !== selfLaunchSha256) {
-				return { status: "skipped", reason: "self-changed" };
-			}
-			chosen = { id: selfId, mode: selfMode, launchSha256: selfLaunchSha256 };
+			if (freshSelf === null || freshSelf.length === 0 || sha256Hex(freshSelf) !== approved.launchSha256) return;
 		} else {
-			const freshSibling = await verifySiblingLauncher(guiRoot, candidate.id, otherMode, currentOwner);
-			if (freshSibling === null) return { status: "skipped", reason: "candidate-gone" };
-			chosen = freshSibling;
+			const freshSibling = await verifySiblingLauncher(guiRoot, approved.id, otherMode, currentOwner);
+			if (freshSibling === null || freshSibling.launchSha256 !== approved.launchSha256) return;
 		}
-		const nextRecord: MenuOwnerRecord = { ...currentOwner, preferred: chosen };
+		const nextRecord: MenuOwnerRecord = { ...currentOwner, preferred: approved };
 		await publish(join(guiRoot, menuOwnerFileName), `${JSON.stringify(nextRecord, null, 2)}\n`);
-		options.onResult?.(
-			answer.value === "switch"
-				? `Next time you open PanCode from the Start Menu, it will open ${otherLabel}.`
-				: `The Start Menu shortcut will keep opening ${currentLabel}.`,
-		);
-		return { status: "saved", choice: answer.value, preferred: chosen };
 	});
+	return false;
 }
