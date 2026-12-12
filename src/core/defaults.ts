@@ -28,6 +28,7 @@ import type {
 } from "./sandbox/types.js";
 import type { TelemetrySettings } from "./telemetry/capture.js";
 import { DEFAULT_OPTION_AS_ALT, type OptionAsAlt } from "./views/keyboard-actions.js";
+import type { UserWindowSettings } from "./window-settings.js";
 
 export { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
 
@@ -364,6 +365,12 @@ interface InterfaceSettings {
 	 * offers beside recent folders. Absolute paths; read from user settings only.
 	 */
 	linkedFolders: string[];
+	/** What the first tab of a newly opened PanCode window shows; read at each window open, user settings only. */
+	launchTarget: UserWindowSettings["launchTarget"];
+	/** Whether a newly opened PanCode window keeps its saved geometry or opens maximized; read at each window open. */
+	windowStartState: UserWindowSettings["windowStartState"];
+	/** Whether a login entry opens the PanCode window at sign-in; every settings surface reconciles the entry. */
+	openAtLogin: boolean;
 }
 
 /**
@@ -1086,6 +1093,9 @@ export const DEFAULT_SETTINGS = {
 		keybindings: {} as Record<string, string | string[]>,
 		optionAsAlt: DEFAULT_OPTION_AS_ALT,
 		linkedFolders: [] as string[],
+		launchTarget: "home",
+		windowStartState: "remembered",
+		openAtLogin: false,
 	} as InterfaceSettings,
 	integrations: {
 		externalAgents: {

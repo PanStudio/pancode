@@ -371,6 +371,22 @@ export async function runPancodeCommand(
 			options.resume === undefined &&
 			!process.env.PANCODE_MAIL_LAUNCH?.trim() &&
 			canonicalCwd === canonicalHome;
+		// `interface.launchTarget: last-project` opens the first tab of a new window in the last project instead, read at
+		// every window open; a gone project, a later tab or a restart keeps Home.
+		if (pantermHomeBoot && !restartHandoff && pendingLauncherNotice === null) {
+			const { launchTargetFolder } = await import("../lib/panterm/window-launch.js");
+			const folder = await launchTargetFolder(canonicalHome).catch(() => null);
+			try {
+				if (folder !== null) {
+					process.chdir(folder);
+					canonicalCwd = folder;
+					concern = workspaceConcern(folder, canonicalHome);
+					pantermHomeBoot = false;
+				}
+			} catch {
+				// The project vanished after it was found; the tab stays on Home.
+			}
+		}
 		if (pantermHomeBoot) reportHomeSession(true);
 		// Plain project folders (`concern === null`) skip pre-setup settings reads, select.js, and workspace confirmation.
 		// Broad folders (`home`/`system`) defer when Home, first-run setup, or a live `/restart` handoff handles them.

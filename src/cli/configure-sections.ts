@@ -826,7 +826,9 @@ function settingControlAction(group: string, control: SettingControl): SectionAc
 		label: `${group} · ${control.label}`,
 		hint: () => `${formatControlValue(getAtPath(readSettings(), control.path), control.path)} · ${control.description}`,
 		run: async (io) => {
-			if (await editSettingControl(io.rl, control)) io.ok(`${control.label} saved`);
+			const saved = await editSettingControl(io.rl, control);
+			if (typeof saved === "string") io.warn(`${control.label} saved. ${saved}`);
+			else if (saved) io.ok(`${control.label} saved`);
 		},
 	};
 }

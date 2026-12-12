@@ -530,6 +530,7 @@ async function runApply(
 			before: proposal.beforeSnapshot,
 			...(proposal.absentBefore.length > 0 ? { absentBefore: proposal.absentBefore } : {}),
 		});
+		const syncNotice = await syncUserWindowPaths(targetScope, proposal.paths);
 		const effect = settingEffectMessage(proposal.paths);
 		const fileLabel = targetScope === "project" ? " in .pancode/settings.local.yaml" : "";
 		const summary =
@@ -538,7 +539,7 @@ async function runApply(
 				: `Saved ${proposal.paths.length} settings (${proposal.paths.join(", ")})${fileLabel}. ${effect}`;
 		return {
 			kind: "ok",
-			output: summary,
+			output: syncNotice !== null ? `${summary}\n${syncNotice}` : summary,
 			// The apply call carries only the proposal id; the transcript row names the setting from this.
 			details: { scope: targetScope, path: proposal.path, paths: proposal.paths, changeId: proposal.id },
 		};
@@ -716,14 +717,24 @@ async function runRollback(
 			paths: entry.paths,
 			changes: restoredLines,
 		});
+		const syncNotice = await syncUserWindowPaths(targetScope, restoredPaths);
+		const rollbackOutput = `Rolled back ${entry.path} (${entry.id}).\n${diff}\n${settingEffectMessage(restoredPaths)}`;
 		return {
 			kind: "ok",
-			output: `Rolled back ${entry.path} (${entry.id}).\n${diff}\n${settingEffectMessage(restoredPaths)}`,
+			output: syncNotice !== null ? `${rollbackOutput}\n${syncNotice}` : rollbackOutput,
 			details,
 		};
 	} catch (error) {
 		return { kind: "error", message: error instanceof Error ? error.message : String(error) };
 	}
+}
+
+async function syncUserWindowPaths(scope: ConfigurePancodeScope, paths: readonly string[]): Promise<string | null> {
+	if (scope !== "user") return null;
+	const { syncWindowSettings, windowSyncKey } = await import("../lib/panterm/window-launch.js");
+	const keys = [...new Set(paths.map(windowSyncKey).filter((k) => k !== null))];
+	if (keys.length === 0) return null;
+	return syncWindowSettings(keys.length === 1 ? keys[0] : undefined);
 }
 
 function changePath(change: ConfigurePancodeChange): string {

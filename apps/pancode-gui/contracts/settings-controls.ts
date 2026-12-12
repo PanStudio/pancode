@@ -74,6 +74,8 @@ export const SettingWritten = Type.Object(
 		/** Every control whose effective value changed, the requested one first. */
 		changed: Type.Array(Type.Object({ path: Type.String(), value: Type.String() }, closed)),
 		timing: SettingTiming,
+		/** Optional post-save notice when a host side effect (such as a sign-in entry) could not be applied. */
+		notice: Type.Optional(Type.String()),
 		controls: SettingsControls,
 	},
 	closed,

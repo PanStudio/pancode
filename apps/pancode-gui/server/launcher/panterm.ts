@@ -14,7 +14,7 @@ import {
 } from "../pancode/http-shims.js";
 import type { LaunchPaths } from "./desktop-entry.js";
 import { missing, sha256Hex } from "./fs-util.js";
-import { posixShellQuote, publishFile, resolveStableLauncher } from "./macos-app.js";
+import { posixShellQuote, publishFile, resolveStableLauncher, startMaximizedShellLines } from "./macos-app.js";
 import { recentProjectFolders } from "./recent-folders.js";
 
 /**
@@ -166,6 +166,7 @@ export function linuxPantermLauncherScript(
 		`  pt=$(find_in_root ${quotedTools} || true)`,
 		"fi",
 		'if [ -n "$pt" ] && [ -f "$cfg_dir/config.toml" ]; then',
+		...startMaximizedShellLines('"$cfg_dir"', "  "),
 		"  unset HERDR_ENV HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_SOCKET_PATH HERDR_BIN_PATH TMUX TMUX_PANE ZELLIJ ZELLIJ_SESSION_NAME STY",
 		'  if [ -n "$target_dir" ]; then',
 		"    unset PANCODE_LAUNCHER_WINDOW",

@@ -58,8 +58,11 @@ export function saveControl(path: string, input: string): void {
 
 export { orderedAreaControls } from "../core/settings-controls.js";
 
-/** Open one fully explained, validated global setting edit. */
-export async function editSettingControl(prompts: ConfigurePrompts, control: SettingControl): Promise<boolean> {
+/** Open one fully explained, validated global setting edit. Returns a warning string when a post-save notice applies. */
+export async function editSettingControl(
+	prompts: ConfigurePrompts,
+	control: SettingControl,
+): Promise<boolean | string> {
 	prompts.clearScreen();
 	const presenter = createInstallPresenter({ stream: prompts.output });
 	presenter.header(control.label, "configure");
@@ -83,5 +86,11 @@ export async function editSettingControl(prompts: ConfigurePrompts, control: Set
 	applyControlValue(proposed, control.path, value, settingsRuntimeFacts());
 	if ((await prompts.choose(`Save ${control.label} globally?`, ["Save", "Cancel"], "Save")) !== "Save") return false;
 	saveControl(control.path, value);
+	const { syncWindowSettings, windowSyncKey } = await import("../lib/panterm/window-launch.js");
+	const syncKey = windowSyncKey(control.path);
+	if (syncKey !== null) {
+		const notice = await syncWindowSettings(syncKey);
+		if (notice !== null) return notice;
+	}
 	return true;
 }

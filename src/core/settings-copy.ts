@@ -77,6 +77,9 @@ export const SETTINGS_LABELS_BY_ID = {
 	"interface.keybindings": "Keybinding overrides",
 	"interface.optionAsAlt": "Option key as Alt (macOS)",
 	"interface.linkedFolders": "Linked folders",
+	"interface.launchTarget": "First tab of a new window",
+	"interface.windowStartState": "New window size",
+	"interface.openAtLogin": "Open the window at sign-in",
 	"integrations.externalAgents.entries": "Available agents",
 	"integrations.hub.catalog": "Hub catalog path",
 	"integrations.hub.remote": "Hub remote",
@@ -175,6 +178,12 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"interface.optionAsAlt": "Which macOS Option key runs PanCode shortcuts in the PanCode window and the graphical app.",
 	"interface.linkedFolders":
 		"Folders outside your home folder that the side rail lists as workspace roots and the Start menu offers.",
+	"interface.launchTarget":
+		"What the first tab of a newly opened PanCode window shows: Home or the last project you worked in.",
+	"interface.windowStartState":
+		"Whether a newly opened PanCode window opens at its remembered size and position or maximized.",
+	"interface.openAtLogin":
+		"Open the PanCode window when you sign in: minimized on Windows, hidden on macOS, as a normal window on Linux.",
 	"integrations.externalAgents.entries": "Other coding agents you can call through /run.",
 	"integrations.hub.catalog": "Path to the private resource catalog; blank uses the one in your config directory.",
 	"integrations.hub.remote": "Git remote the catalog syncs with; blank keeps the hub entirely local.",
@@ -329,6 +338,18 @@ export const SETTINGS_VALUE_HELP_BY_ID: Partial<Record<string, Record<string, st
 	"interface.home": {
 		auto: "show the home screen in new PanCode windows and when starting in a home or system folder",
 		off: "skip the home screen and keep the startup folder confirmation prompt",
+	},
+	"interface.launchTarget": {
+		home: "open the first tab on Home",
+		"last-project": "open the first tab in the last project you worked in, or on Home when that folder is gone",
+	},
+	"interface.windowStartState": {
+		remembered: "open at the size and position the window last had",
+		maximized: "open maximized; restoring it returns to the remembered size",
+	},
+	"interface.openAtLogin": {
+		true: "add a sign-in entry that opens the PanCode window",
+		false: "remove the sign-in entry PanCode added",
 	},
 	"chat.retry.enabled": {
 		true: "retry transient provider errors automatically",

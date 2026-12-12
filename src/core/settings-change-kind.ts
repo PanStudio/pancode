@@ -10,6 +10,8 @@
 export type ChangeKind = "hotReload" | "nextTurn" | "restartRequired";
 
 const HOT_RELOAD_FIELDS = new Set<string>([
+	// Every settings surface adds or removes the login entry as it saves (gui launcher sync).
+	"interface.openAtLogin",
 	// The side rail rereads the user file on every FOLDERS refresh; the Start menu takes it at its next launcher write.
 	"interface.linkedFolders",
 	// C1 / #422: pressure checkpoints and /context read the economic ceiling live.
@@ -86,6 +88,9 @@ const HOT_RELOAD_FIELDS = new Set<string>([
 ]);
 
 const NEXT_TURN_FIELDS = new Set<string>([
+	// The first tab of each new window and the launcher read these when a window opens (src/core/window-settings.ts).
+	"interface.launchTarget",
+	"interface.windowStartState",
 	// The main prompt is recompiled at the next turn, so its prefix is read again once; a worker reads it per dispatch.
 	"prompts.profile",
 	"context.memory.surfaces.observe",
