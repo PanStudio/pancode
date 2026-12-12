@@ -200,10 +200,12 @@ export function listSessionTargetsForCwd(cwd: string): Array<{ id: string; name?
 }
 
 /**
- * Resolves a session id, or a unique prefix of one, among the sessions recorded for `cwd`. It reads each meta.json and
- * never a ledger, so a named resume stays flat as other conversations grow (Astra r8-1). An exact id wins over any
- * prefix, and no match returns the input unchanged for the resume to refuse. Only an ambiguous prefix or a name pays for
- * {@link listSessionsForCwd}, which lists the candidates in the picker's last-activity order.
+ * Resolves a session id, a unique prefix of one, or a session name among the sessions recorded for `cwd`. Exact id and
+ * prefix lookups read only each meta.json so they stay flat as other conversations grow (Astra r8-1); a name lookup
+ * also checks ledgers whose metadata may lag (unclosed sessions or ledgers modified at or after meta.json) to recover
+ * interrupted renames. An exact id wins over any prefix, and no match returns the input unchanged for the resume to
+ * refuse. Only an ambiguous prefix or name pays for {@link listSessionsForCwd}, which lists the candidates in the
+ * picker's last-activity order.
  */
 export function resolveSessionIdForCwd(cwd: string, idOrPrefix: string): string | { ambiguous: string[] } {
 	const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd));
@@ -642,7 +644,7 @@ export function latestPriorSession(
 		return {
 			id: candidate.meta.id,
 			lastActiveAt: candidate.lastActiveAt,
-			name: withheld ? null : scan.name,
+			name: withheld ? null : scan.name || null,
 			// Uncut: the quoting site bounds it on a token boundary, and a cut here could split a secret first.
 			firstMessagePreview: preview,
 			messageCount: scan.messageCount,
@@ -845,8 +847,7 @@ function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
 		if (parsed.kind === "sessionInfo") {
 			const info = parsed as SessionInfoEntry;
 			if (info.name !== undefined) {
-				const trimmed = info.name.trim();
-				result.name = trimmed.length > 0 ? trimmed : null;
+				result.name = info.name.trim();
 			}
 			if (info.targetTurnId && info.label !== undefined) {
 				const existing = result.labels.get(info.targetTurnId);
@@ -902,7 +903,10 @@ function enrichMetaForListing(meta: SessionMeta, currentPath: string, cache: Lis
 		meta.currentConnection = facts.connection;
 		meta.currentModel = facts.model;
 	}
-	if (facts.name) meta.name = facts.name;
+	if (facts.name !== null) {
+		if (facts.name.length > 0) meta.name = facts.name;
+		else delete meta.name;
+	}
 	if (facts.labels.length > 0) meta.labels = facts.labels;
 	if (facts.preview) meta.firstMessagePreview = facts.preview;
 	if (facts.messageCount > 0) meta.messageCount = facts.messageCount;
