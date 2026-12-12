@@ -433,30 +433,18 @@ export function retryHarmonyFailureOnce(
 		let attempt = 1;
 		let startForwarded = false;
 		let contentSeen = false;
-		let openThinking: { contentIndex: number; content: string; partial: AssistantMessage } | null = null;
-		let pendingThinkingEnd: Extract<AssistantMessageEvent, { type: "thinking_end" }> | null = null;
+		let heldThinking: AssistantMessageEvent[] = [];
 		let firstAttempt: { reason: "server-error" | "incomplete"; usage: Usage } | null = null;
-		const flushOpenThinking = (): void => {
-			if (pendingThinkingEnd !== null) {
-				output.push(pendingThinkingEnd);
-				pendingThinkingEnd = null;
-				openThinking = null;
-				return;
-			}
-			if (openThinking !== null) {
-				output.push({
-					type: "thinking_end",
-					contentIndex: openThinking.contentIndex,
-					content: openThinking.content,
-					partial: openThinking.partial,
-				});
-				openThinking = null;
-			}
+		const flushHeldThinking = (): void => {
+			if (heldThinking.length === 0) return;
+			for (const held of heldThinking) output.push(held);
+			heldThinking = [];
 		};
 		const retry = (reason: "server-error" | "incomplete", usage: Usage): void => {
 			firstAttempt = { reason, usage };
 			attempt += 1;
 			contentSeen = false;
+			heldThinking = [];
 			source = restart();
 		};
 		const annotate = (message: AssistantMessage): AssistantMessage => {
@@ -484,7 +472,6 @@ export function retryHarmonyFailureOnce(
 							restarted = true;
 							break;
 						}
-						flushOpenThinking();
 						const error = annotate({
 							...event.error,
 							errorMessage: harmonyServerErrorMessage(options.modelId, event.error.errorMessage ?? "", options.effort),
@@ -499,7 +486,6 @@ export function retryHarmonyFailureOnce(
 							restarted = true;
 							break;
 						}
-						flushOpenThinking();
 						const error = annotate({
 							...event.message,
 							stopReason: "error",
@@ -509,43 +495,15 @@ export function retryHarmonyFailureOnce(
 						output.end(error);
 						return;
 					}
-					if (event.type === "thinking_start") {
-						if (openThinking !== null) {
-							if (attempt === 1 && pendingThinkingEnd !== null) {
-								flushOpenThinking();
-							} else {
-								pendingThinkingEnd = null;
-								openThinking = {
-									contentIndex: event.contentIndex,
-									content: openThinking.content,
-									partial: event.partial,
-								};
-								continue;
-							}
-						}
-						openThinking = { contentIndex: event.contentIndex, content: "", partial: event.partial };
-						output.push(event);
+					if (
+						attempt === 1 &&
+						!contentSeen &&
+						(event.type === "thinking_start" || event.type === "thinking_delta" || event.type === "thinking_end")
+					) {
+						heldThinking.push(event);
 						continue;
 					}
-					if (event.type === "thinking_delta") {
-						if (openThinking !== null) {
-							openThinking.content += event.delta;
-							openThinking.partial = event.partial;
-						}
-						output.push(event);
-						continue;
-					}
-					if (event.type === "thinking_end") {
-						if (attempt === 1 && !contentSeen) {
-							pendingThinkingEnd = event;
-							continue;
-						}
-						pendingThinkingEnd = null;
-						openThinking = null;
-						output.push(event);
-						continue;
-					}
-					flushOpenThinking();
+					flushHeldThinking();
 					if (isVisibleContent(event)) contentSeen = true;
 					if (event.type === "done") {
 						const message = annotate(event.message);
@@ -562,7 +520,7 @@ export function retryHarmonyFailureOnce(
 					output.push(event);
 				}
 				if (!restarted) {
-					flushOpenThinking();
+					flushHeldThinking();
 					// Every terminal event returns above, so the wrapped stream closed
 					// without one; waiting on its result() could hang forever.
 					fail(output, new Error("Harmony stream ended without a done or error event"));
@@ -570,7 +528,7 @@ export function retryHarmonyFailureOnce(
 				}
 			}
 		} catch (err) {
-			flushOpenThinking();
+			flushHeldThinking();
 			fail(output, err);
 		}
 	})();
