@@ -62,55 +62,6 @@ const readPinTargetsScript = [
 	"if ($env:PANCODE_WIN_PIN_INSPECT_FOLDER -and (Test-Path -LiteralPath $env:PANCODE_WIN_PIN_INSPECT_FOLDER)) { Get-ChildItem -LiteralPath $env:PANCODE_WIN_PIN_INSPECT_FOLDER -Filter '*.lnk' | ForEach-Object { try { $c=$s.CreateShortcut($_.FullName); $items += [pscustomobject]@{ name=[string]$_.Name; target=[string]$c.TargetPath; args=[string]$c.Arguments } } catch {} } }",
 	"[Console]::Write((ConvertTo-Json -Compress -InputObject @($items)))",
 ].join("; ");
-/**
- * Pure ASCII POSIX `sh` script fed on stdin to `wsl.exe -d <distro> --exec /bin/sh -s`.
- * Passed through `PANCODE_WIN_WSL_PROBE_SH` so Windows PowerShell 5.1 never parses or strips quotes inside it,
- * and `--exec` bypasses the distro's default shell so nothing re-parses the command line.
- */
-export const WSL_PANCODE_PROBE_SH = `${[
-	'for c in "$HOME/.local/bin/pancode" "$HOME/.pancode/bin/pancode" /usr/local/bin/pancode /usr/bin/pancode; do',
-	'  [ -x "$c" ] && { printf "__PANCODE_WSL__=%s\\t%s\\n" "$(id -un)" "$c"; exit 0; }',
-	"done",
-	"p=$(command -v pancode 2>/dev/null || true)",
-	'if [ -n "$p" ] && [ -x "$p" ]; then printf "__PANCODE_WSL__=%s\\t%s\\n" "$(id -un)" "$p"; exit 0; fi',
-	'p=$(sh -lc \'p=$(command -v pancode 2>/dev/null || true); [ -n "$p" ] && printf "__PANCODE_BIN__=%s\\n" "$p"\' 2>/dev/null | sed -n \'s/^__PANCODE_BIN__=//p\' | head -n 1)',
-	'if [ -n "$p" ] && [ -x "$p" ]; then printf "__PANCODE_WSL__=%s\\t%s\\n" "$(id -un)" "$p"; fi',
-].join("\n")}\n`;
-const WSL_LIST_TIMEOUT_MS = 10_000;
-const WSL_DEFAULT_DISTRO_TIMEOUT_MS = 25_000;
-const WSL_OTHER_DISTRO_TIMEOUT_MS = 10_000;
-const WSL_MAX_PROBED_DISTROS = 4;
-/** Outer PowerShell timeout sized above list + default distro cold boot + remaining distros + margin. */
-export const WSL_PROBE_OUTER_TIMEOUT_MS =
-	WSL_LIST_TIMEOUT_MS +
-	WSL_DEFAULT_DISTRO_TIMEOUT_MS +
-	(WSL_MAX_PROBED_DISTROS - 1) * WSL_OTHER_DISTRO_TIMEOUT_MS +
-	10_000;
-/**
- * Detects an installed PanCode inside a WSL2 distribution (default distribution first with a 25 s budget for a cold
- * WSL2 VM, 10 s for up to three additional WSL2 distros, stopping immediately on first match), returning JSON
- * `{ distro, user, command }` or empty output when WSL2 is absent or no WSL2 distro has PanCode.
- * Written for Windows PowerShell 5.1 (no `??`, NUL-stripped output for older `wsl.exe` builds).
- */
-export const detectWslPancodeScript = [
-	utf8ConsolePrefix,
-	"$ErrorActionPreference='Stop'",
-	"$root=if($env:SystemRoot){$env:SystemRoot}else{'C:\\Windows'}",
-	"$wsl=Join-Path $root 'System32\\wsl.exe'",
-	"if(-not (Test-Path -LiteralPath $wsl)){return}",
-	"$env:WSL_UTF8='1'",
-	"$lp=New-Object System.Diagnostics.ProcessStartInfo; $lp.FileName=$wsl; $lp.Arguments='--list --verbose'; $lp.UseShellExecute=$false; $lp.CreateNoWindow=$true; $lp.RedirectStandardOutput=$true; $lp.RedirectStandardError=$true",
-	"$lproc=[System.Diagnostics.Process]::Start($lp); $lo=$lproc.StandardOutput.ReadToEndAsync(); $le=$lproc.StandardError.ReadToEndAsync()",
-	`if(-not $lproc.WaitForExit(${WSL_LIST_TIMEOUT_MS})){ try{$lproc.Kill()}catch{}; return }`,
-	"if($lproc.ExitCode -ne 0){return}",
-	'$lines=($lo.GetAwaiter().GetResult() -split "`r?`n"); [void]$le.GetAwaiter().GetResult()',
-	"$distros=@()",
-	"foreach($line in $lines){ $clean=($line -replace \"`0\",'').Trim(); if(-not $clean -or $clean -match '^NAME\\s+STATE\\s+VERSION$'){continue}; if($clean -match '^(\\*)?\\s*(\\S+)\\s+.+?\\s+(\\d+)$'){ if($Matches[3] -eq '2' -and $Matches[2] -notmatch '^(?:docker-desktop|docker-desktop-data|rancher-desktop-data)$'){ $distros += [pscustomobject]@{ def=[bool]$Matches[1]; name=$Matches[2] } } } }",
-	`$ordered=@(@($distros | Where-Object {$_.def}) + @($distros | Where-Object {-not $_.def}) | Select-Object -First ${WSL_MAX_PROBED_DISTROS})`,
-	"$probe=$env:PANCODE_WIN_WSL_PROBE_SH; if(-not $probe){return}",
-	"$idx=0",
-	`foreach($d in $ordered){ $waitMs=if($idx -eq 0){${WSL_DEFAULT_DISTRO_TIMEOUT_MS}}else{${WSL_OTHER_DISTRO_TIMEOUT_MS}}; $idx++; if($d.name -notmatch '^[\\w.-]{1,64}$'){continue}; try { $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$wsl; $psi.Arguments="-d $($d.name) --exec /bin/sh -s"; $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true; $psi.RedirectStandardInput=$true; $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true; $p=[System.Diagnostics.Process]::Start($psi); $p.StandardInput.Write($probe); $p.StandardInput.Close(); $ot=$p.StandardOutput.ReadToEndAsync(); $et=$p.StandardError.ReadToEndAsync(); if(-not $p.WaitForExit($waitMs)){ try{$p.Kill()}catch{}; continue }; $outText=$ot.GetAwaiter().GetResult(); [void]$et.GetAwaiter().GetResult(); if($p.ExitCode -eq 0){ foreach($row in ($outText -split "\`r?\`n")){ $clean=($row -replace "\`0",'').Trim(); if($clean -match '^__PANCODE_WSL__=([\\w.-]{1,64})\\t(/.+)$'){ [Console]::Write((ConvertTo-Json -Compress @{ distro=$d.name; user=$Matches[1]; command=$Matches[2] })); return } } } } catch { continue } }`,
-].join("; ");
 const menuShortcutLines = [
 	"$ErrorActionPreference='Stop'",
 	"$s=New-Object -ComObject WScript.Shell",
@@ -1520,31 +1471,6 @@ async function checkSiblingPancodeShortcut(
 	return null;
 }
 
-type WslPancodeTarget = { distro: string; user: string; command: string };
-
-async function detectWslPancode(runPs: RunWindowsPowerShell): Promise<WslPancodeTarget | null> {
-	try {
-		const raw = (
-			await runPs(detectWslPancodeScript, { PANCODE_WIN_WSL_PROBE_SH: WSL_PANCODE_PROBE_SH }, WSL_PROBE_OUTER_TIMEOUT_MS)
-		).trim();
-		if (!raw) return null;
-		const parsed = JSON.parse(raw) as { distro?: unknown; user?: unknown; command?: unknown };
-		if (
-			typeof parsed.distro === "string" &&
-			/^[\w.-]{1,64}$/u.test(parsed.distro) &&
-			typeof parsed.user === "string" &&
-			/^[\w.-]{1,64}$/u.test(parsed.user) &&
-			typeof parsed.command === "string" &&
-			parsed.command.startsWith("/")
-		) {
-			return { distro: parsed.distro, user: parsed.user, command: parsed.command };
-		}
-	} catch {
-		// WSL2 absent, unavailable, or probe timed out: fall back to native PanCode.
-	}
-	return null;
-}
-
 /** Checked before native Windows background install mutates the service or task. */
 export async function assertWindowsLauncherInstallable(
 	directory: string,
@@ -1595,9 +1521,9 @@ async function installNativeWindowsLauncher(
 	const guiRoot = dirname(appDirectory);
 	const selfId = basename(appDirectory);
 	const systemRoot = env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows";
-	// The Start Menu entry always points at `conhost.exe --headless` running `launch.ps1`, which opens this build's
-	// shipped window when installed (WSL2 PanCode when installed in a WSL2 distro, else native PanCode) and falls back
-	// to `conhost.exe` running terminal PanCode when the exact window is missing.
+	// The Start Menu entry always points at `conhost.exe --headless` running `launch.ps1`, which opens this native
+	// Windows build's shipped window when installed and falls back to `conhost.exe` running native terminal PanCode
+	// when the exact window is missing.
 	const pantermDirectory = join(appDirectory, "panterm");
 	const launchScript = join(appDirectory, "launch.ps1");
 	const menuTarget = nativeWindowsHostTarget(env);
@@ -1608,29 +1534,11 @@ async function installNativeWindowsLauncher(
 	const installed = await withMenuOwnerLock(
 		guiRoot,
 		async () => {
-			const wslTarget = await detectWslPancode(runPs);
-			const fallbackCommand =
-				wslTarget !== null
-					? [
-							win32.join(systemRoot, "System32", "wsl.exe"),
-							"-d",
-							wslTarget.distro,
-							"-u",
-							wslTarget.user,
-							"--cd",
-							"~",
-							"--exec",
-							wslTarget.command,
-						]
-					: await terminalCommand(launch);
+			const fallbackCommand = await terminalCommand(launch);
 			if (fallbackCommand === null) {
 				throw new Error("PanCode CLI binary not found; cannot create a terminal launcher.");
 			}
-			const shell = pantermShell(
-				wslTarget !== null
-					? { kind: "wsl", distro: wslTarget.distro, user: wslTarget.user, command: [wslTarget.command] }
-					: { kind: "host", command: fallbackCommand },
-			);
+			const shell = pantermShell({ kind: "host", command: fallbackCommand });
 			const appDirectoryExisted = await isDirectoryPresent(appDirectory);
 			const pantermDirectoryExisted = await isDirectoryPresent(pantermDirectory);
 			const pantermThemesExisted = await isDirectoryPresent(join(pantermDirectory, "themes"));
@@ -1687,9 +1595,6 @@ async function installNativeWindowsLauncher(
 						dataToolsDir,
 						systemRoot,
 						fallbackCommand,
-						...(wslTarget !== null
-							? { wslShell: { distro: wslTarget.distro, user: wslTarget.user, command: [wslTarget.command] } }
-							: {}),
 					}),
 				);
 				await rollback.publish(jumpListFile, `${JSON.stringify(jumpListPayload, null, 2)}\n`);
