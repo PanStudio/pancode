@@ -85,5 +85,6 @@ export function readInteropReport(): InteropReport | null {
 }
 
 export function writeInteropReport(report: InteropReport): void {
-	safeResourceWrite(interopStatePath(), `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8" });
+	const agents = report.agents.map(({ inventory: _inventory, ...record }) => record);
+	safeResourceWrite(interopStatePath(), `${JSON.stringify({ ...report, agents }, null, 2)}\n`, { encoding: "utf8" });
 }
