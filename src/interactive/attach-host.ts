@@ -3,7 +3,7 @@
 /**
  * `/attach` in the terminal: the host end of an attached second terminal.
  *
- * Nothing listens until the operator runs `/attach observe|approve|pair`; the
+ * Nothing listens until the operator uses `--attach` or `/attach`; the
  * word sets the highest role this terminal admits, and `/attach off` closes the
  * socket and drops every client. The ceiling lives in this process only and is
  * not a setting. It is the terminal's, not one session's: a session change
@@ -97,7 +97,8 @@ export interface AttachControllerDeps {
 		| "interruptRefusal"
 		| "cancel"
 	>;
-	session?: Pick<SessionContract, "readEntries" | "leafId" | "current"> & Partial<Pick<SessionContract, "appendEntry">>;
+	session?: Pick<SessionContract, "readEntries" | "leafId" | "current" | "reserveId" | "pendingCreate"> &
+		Partial<Pick<SessionContract, "appendEntry">>;
 	/** The approval card seam; read at each use, since the overlay controller is built after this. */
 	cards(): Pick<OverlayPermissionLifecycle, "cardOnScreen" | "answerOnScreen" | "onCardShown">;
 	/** The open `ask_user` interview seam; read at each use, like `cards`. */
@@ -283,7 +284,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	};
 
 	const port: AttachSessionPort = {
-		sessionId,
+		sessionId: () => open?.sessionId ?? sessionId(),
 		transcript: refresh,
 		status: () => ({ phase: lastPhase }),
 		pendingApprovals: () => {
@@ -333,9 +334,9 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			const question = deps.questions?.().questionOnScreen() ?? null;
 			let since = phaseSinceAt;
 			if (since === null && (lastPhase === "idle" || lastPhase === "ended")) {
-				const leafId = deps.session?.leafId() ?? null;
-				const entries = deps.session?.readEntries() ?? [];
 				const meta = deps.session?.current();
+				const leafId = meta ? deps.session?.leafId() : null;
+				const entries = deps.session?.readEntries() ?? [];
 				const iso =
 					(leafId !== null ? entries.find((entry) => entry.turnId === leafId)?.timestamp : undefined) ??
 					entries.at(-1)?.timestamp ??
@@ -505,18 +506,18 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		follow();
 	};
 	unsubscribers.push(deps.bus.subscribe("session.parked", sessionLeft));
-	unsubscribers.push(
-		deps.bus.subscribe("session.reattached", ({ sessionId: nextId }) => {
-			phaseSinceAt = null;
-			if (open !== null && open.sessionId !== nextId) {
-				stop("the host moved to another session; attach to that one");
-			}
-			// Reattaching names the new active session explicitly, including returning to one left earlier.
-			left = null;
-			follow(nextId);
-		}),
-	);
-	const unsubscribeReset = deps.chat.onSessionReset?.(sessionLeft);
+	const sessionEntered = ({ sessionId: nextId }: { sessionId: string }): void => {
+		if (open?.sessionId === nextId || nextId !== sessionId()) return;
+		phaseSinceAt = null;
+		stop("the host moved to another session; attach to that one");
+		left = null;
+		follow(nextId);
+	};
+	unsubscribers.push(deps.bus.subscribe("session.reattached", sessionEntered));
+	unsubscribers.push(deps.bus.subscribe("session.created", sessionEntered));
+	const unsubscribeReset = deps.chat.onSessionReset?.(() => {
+		if (open?.sessionId !== sessionId()) sessionLeft();
+	});
 	if (unsubscribeReset) unsubscribers.push(unsubscribeReset);
 
 	const command = (id: string, role: AttachRole): string =>
@@ -549,9 +550,14 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		try {
 			const transport = (deps.transport ?? createUnixSocketTransport)(id);
 			const listener = await transport.listen((connection) => host.connect(connection));
-			if (disposed || ceiling === null) {
+			const current = sessionId();
+			if (disposed || ceiling === null || (current !== null && current !== id)) {
 				host.close("the host stopped admitting attach clients");
 				listener.close();
+				if (!disposed && ceiling !== null && current !== null) {
+					opening = false;
+					return await openFor(ceiling, current);
+				}
 				return { level: "info", text: "attach off" };
 			}
 			sentKeys = new Set(readKeyedBlocks().map((item) => item.key));
@@ -632,9 +638,16 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				stop("the host stopped admitting attach clients");
 				return { level: "info", text: "attach off: the socket is closed and every client was dropped" };
 			}
-			const id = sessionId();
-			if (id === null) return { level: "warn", text: "no session yet: send a first message, then run /attach" };
-			return openFor(role, id);
+			try {
+				const pending = deps.session?.pendingCreate();
+				if (pending) await pending;
+				if (disposed) return { level: "error", text: "attach is unavailable while the terminal shuts down" };
+				const id = sessionId() ?? deps.session?.reserveId?.();
+				if (!id) return { level: "error", text: "attach requires the session service" };
+				return openFor(role, id);
+			} catch (error) {
+				return { level: "error", text: `attach could not open: ${error instanceof Error ? error.message : String(error)}` };
+			}
 		},
 		status() {
 			if (ceiling !== null && open === null)

@@ -184,6 +184,7 @@ export interface InteractiveDeps {
 	startsResumed?: boolean;
 	/** `pancode --resume` without an id: the `/resume` picker opens once the first frame is out. */
 	opensResumePicker?: boolean;
+	startupAttach?: import("../entry/boot-options.js").StartupAttach;
 	/**
 	 * Persist a thinking level set by `/thinking <level>` or `/model <pattern>:<level>`.
 	 * Scope "session" leaves settings.yaml alone; omitted means the historical

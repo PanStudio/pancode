@@ -290,6 +290,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		// header starts collapsed rather than offering fresh-start onboarding.
 		...(cells.resumedSessionAtBoot ? { startsResumed: true } : {}),
 		...(options.resume?.kind === "picker" ? { opensResumePicker: true } : {}),
+		...(options.attach !== undefined ? { startupAttach: options.attach } : {}),
 		...(session ? { getSessionId: () => session.current()?.id ?? null } : {}),
 		...(contextDomain
 			? {

@@ -283,6 +283,11 @@ export async function runPancodeCommand(
 	let pendingLauncherNotice = consumeLauncherNotice(process.env);
 	const launchCwd = process.cwd();
 	let options = requested;
+	if (options.attach !== undefined && process.platform === "win32") {
+		const { ATTACH_WINDOWS_ERROR } = await import("../domains/attach/socket.js");
+		process.stderr.write(`pancode: ${ATTACH_WINDOWS_ERROR}\n`);
+		return 2;
+	}
 	const restartHandoff = !options.headless && !options.acp && hasPendingRestartIntent(pancodeStatePath(), launchCwd);
 	if (options.sessionFile !== undefined || (options.skillPaths !== undefined && options.skillPaths.length > 0)) {
 		// Resolve relative CLI path flags against the original launch directory before any home-screen or picker chdir.
@@ -336,6 +341,11 @@ export async function runPancodeCommand(
 	) {
 		process.env.PANCODE_INTERACTIVE = "1";
 	}
+	const interactive = terminalLeaseEligible(options);
+	if (options.attach !== undefined && !interactive) {
+		process.stderr.write("pancode: --attach requires an interactive terminal\n");
+		return 2;
+	}
 	// A task piped to bare `pancode` would be discarded by the bannered boot; point at `run -`, the only spelling that
 	// reads stdin (SPEC 6.2).
 	if (!options.headless && !options.acp && process.env.PANCODE_INTERACTIVE === undefined && (await stdinHasData())) {
@@ -344,7 +354,6 @@ export async function runPancodeCommand(
 	}
 	// ACP (and the GUI's sessions over it) and the interactive TUI have an operator to answer a keychain
 	// prompt; headless runs and the non-interactive boot keep the Copilot runtime's keychain closed.
-	const interactive = terminalLeaseEligible(options);
 	if (options.acp || interactive) allowCopilotKeychain();
 	let canonicalCwd: string | undefined;
 	let canonicalHome: string | undefined;
@@ -391,7 +400,11 @@ export async function runPancodeCommand(
 		// Plain project folders (`concern === null`) skip pre-setup settings reads, select.js, and workspace confirmation.
 		// Broad folders (`home`/`system`) defer when Home, first-run setup, or a live `/restart` handoff handles them.
 		if (concern !== null && !restartHandoff && !pantermHomeBoot) {
-			const mayOpenHome = interactive && options.resume === undefined && (await import("./select.js")).canSelect();
+			const mayOpenHome =
+				interactive &&
+				options.resume === undefined &&
+				options.attach === undefined &&
+				(await import("./select.js")).canSelect();
 			deferHomeCheck = mayOpenHome && !homeSettingOff();
 			deferWorkspaceCheck =
 				!deferHomeCheck &&
@@ -453,6 +466,7 @@ export async function runPancodeCommand(
 		if (
 			!pantermHomeBoot &&
 			options.resume === undefined &&
+			options.attach === undefined &&
 			!restartHandoff &&
 			homeSetting !== "off" &&
 			canonicalCwd !== undefined &&

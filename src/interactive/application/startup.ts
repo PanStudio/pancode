@@ -59,6 +59,10 @@ export function createAppStartup(scope: ApplicationScope) {
 		},
 		{ timeoutMs: 6500 },
 	);
+	if (deps.startupAttach) {
+		presentation.collapseWelcomeDashboard();
+		scope.slashRuntime.dispatchCommand(`/attach ${deps.startupAttach}`);
+	}
 	if (lease) {
 		const adopted = lease.adopt({
 			root: presentation.root,
@@ -198,6 +202,7 @@ export function createAppStartup(scope: ApplicationScope) {
 			process.stdout.isTTY === true &&
 			!deps.startsResumed &&
 			!deps.opensResumePicker &&
+			!deps.startupAttach &&
 			!deps.yoloHeldAtBoot &&
 			!isRestartHandoff() &&
 			!welcomeSeen()

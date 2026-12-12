@@ -126,6 +126,8 @@ export interface SessionCreateInput {
 
 export interface SessionContract {
 	current(): SessionMeta | null;
+	/** Publish a live identity for attach without creating a history entry before the first turn. */
+	reserveId?(): string;
 	/** Immutable entries from the current ledger, reconciled with external writes. */
 	readEntries(): ReadonlyArray<SessionEntry>;
 	create(input?: SessionCreateInput): SessionMeta;

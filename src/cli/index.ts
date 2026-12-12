@@ -115,6 +115,7 @@ Project and hub:
 
 Interactive options:
   --resume, -r [id]  --continue, -c  --fork  --session-file <path>  --no-context-files, -nc
+  --attach observe|approve|pair  Open the owner-only attach socket at launch (Unix only; off by default).
   --autonomy default|yolo  --allow-tools|--deny-tools|--delegate-tools <names>  --max-context-tokens <N>
   --route <role=target>  --routes <set>  --model <ref>  --thinking <level>  --api-key <key>  --skill <path>  --no-skills  --no-mcp
 
@@ -265,6 +266,7 @@ async function main(argv: string[]): Promise<number> {
 		sessionFile,
 		maxContextTokens,
 		resume,
+		attach,
 		route,
 		bootFlags,
 		rootFlags,
@@ -324,6 +326,10 @@ async function main(argv: string[]): Promise<number> {
 				? `--allow-tools, --deny-tools and --delegate-tools before a subcommand apply to the interactive session only; pass them after it: pancode ${subcommand} --allow-tools <names>`
 				: `--allow-tools, --deny-tools and --delegate-tools apply to the interactive session, pancode run, and pancode acp; pancode ${subcommand} does not honor them.`,
 		);
+		return 2;
+	}
+	if (attach !== undefined && subcommand) {
+		printError("--attach applies to the interactive session only; start pancode without a subcommand.");
 		return 2;
 	}
 	if (sessionFile !== undefined && subcommand) {
@@ -391,6 +397,7 @@ async function main(argv: string[]): Promise<number> {
 			...(sessionFile === undefined ? {} : { sessionFile }),
 			...(maxContextTokens === undefined ? {} : { maxContextTokens }),
 			...(resume === undefined ? {} : { resume }),
+			...(attach === undefined ? {} : { attach }),
 			...(route === undefined ? {} : { route }),
 		});
 	}
