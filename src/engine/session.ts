@@ -1326,15 +1326,36 @@ function prepareNewSession(input: CreateSessionInput) {
 	};
 }
 
+function publishSession(meta: PancodeSessionMeta, initialEntries: ReadonlyArray<unknown>): void {
+	const paths = sessionPaths(meta);
+	// Ledger first, as in createSessionAsync: a crash between the writes must not publish a record /resume refuses.
+	writeJsonlFileAtomic(paths.current, initialEntries);
+	atomicWrite(paths.meta, JSON.stringify(meta, null, 2), SESSION_FILE_MODE);
+}
+
+/** The live owner can precede the first turn. No session files exist until that turn opens the ledger. */
+export function reserveSession(cwd: string) {
+	const meta = buildMeta({ cwd });
+	const header = sessionHeaderFromMeta(meta);
+	const writer = createWriter(meta, [header], { paths: sessionDirPaths(meta).paths });
+	return {
+		meta,
+		writer,
+		publish(input: CreateSessionInput): void {
+			if (writer.fenced || resolve(input.cwd) !== meta.cwd) throw new Error("session reservation is no longer current");
+			const next = { ...input.metaExtras, ...meta, model: input.model ?? null, connection: input.connection ?? null };
+			publishSession(next, [header, ...(input.initialEntries ?? [])]);
+			Object.assign(meta, next);
+		},
+	};
+}
+
 export function createSession(input: CreateSessionInput): {
 	meta: PancodeSessionMeta;
 	writer: PancodeSessionWriter;
 } {
 	const { meta, initialEntries } = prepareNewSession(input);
-	const paths = sessionPaths(meta);
-	// Ledger first, as in createSessionAsync: a crash between the writes must not publish a record /resume refuses.
-	writeJsonlFileAtomic(paths.current, initialEntries);
-	atomicWrite(paths.meta, JSON.stringify(meta, null, 2), SESSION_FILE_MODE);
+	publishSession(meta, initialEntries);
 	return { meta, writer: createWriter(meta, initialEntries) };
 }
 

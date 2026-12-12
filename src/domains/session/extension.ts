@@ -32,6 +32,7 @@ import {
 	persistSessionMeta,
 	readCurrentEntries,
 	replaceEntries,
+	reserveSession,
 	resumeSessionState,
 	type SessionManagerState,
 	startSession,
@@ -280,6 +281,7 @@ function subscribeSessionScopeNotices(
 
 export function createSessionBundle(context: DomainContext): DomainBundle<SessionContract> {
 	let state: SessionManagerState | null = null;
+	let reserved: ReturnType<typeof reserveSession> | null = null;
 	let currentTurnId: string | null = null;
 	/** `run --name` before the run's session exists: `create()` writes it with the session (SPEC L3). */
 	let pendingName: string | null = null;
@@ -403,6 +405,8 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 	}
 
 	function parkCurrent(reason: ParkReason): SessionManagerState | null {
+		reserved?.stop();
+		reserved = null;
 		const prior = state;
 		if (!prior) return null;
 		emitPark(prior.meta.id, reason, prior.meta);
@@ -507,11 +511,22 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 
 	const contract: SessionContract = {
 		current: () => (state ? presented(state.meta) : null),
+		reserveId() {
+			assertNotCreating("reserveId");
+			if (state) return state.meta.id;
+			reserved ??= reserveSession(process.cwd());
+			return reserved.id;
+		},
 		readEntries: () => (state ? readCurrentEntries(state) : []),
 		pendingCreate: () => activeCreate,
 		create(input) {
 			assertNotCreating("create");
 			const { cwd, needsProbe, startInput } = buildStartSessionInput(input);
+			if (reserved) {
+				const next = reserved.start(startInput);
+				reserved = null;
+				return finishCreate(next, cwd, needsProbe);
+			}
 			const prior = parkCurrent("create_new");
 			if (prior) closeInBackground(prior);
 			return finishCreate(startSession(startInput), cwd, needsProbe);

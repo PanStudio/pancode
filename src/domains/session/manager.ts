@@ -9,6 +9,7 @@ import {
 	atomicWrite,
 	createSession as engineCreateSession,
 	createSessionAsync as engineCreateSessionAsync,
+	reserveSession as engineReserveSession,
 	resumeSession as engineResumeSession,
 	findSessionDir,
 	type PancodeSessionMeta,
@@ -98,6 +99,20 @@ export function startSession(input: StartSessionInput): SessionManagerState {
 	return owned(meta, writer);
 }
 
+/** Keep the same writer and heartbeat when a terminal's first message creates its session. */
+export function reserveSession(cwd: string) {
+	const reserved = engineReserveSession(cwd);
+	const stop = startSessionHeartbeat(reserved);
+	return {
+		id: reserved.meta.id,
+		stop,
+		start(input: StartSessionInput): SessionManagerState {
+			reserved.publish(engineCreateInput(input));
+			return owned(reserved.meta, reserved.writer, undefined, stop);
+		},
+	};
+}
+
 export async function startSessionAsync(input: StartSessionInput): Promise<SessionManagerState> {
 	const { meta, writer } = await engineCreateSessionAsync(engineCreateInput(input));
 	return owned(meta, writer);
@@ -119,9 +134,9 @@ function owned(
 	meta: PancodeSessionMeta,
 	writer: PancodeSessionWriter,
 	entriesIndex?: SessionEntriesIndex,
+	stop = startSessionHeartbeat({ meta, writer }),
 ): SessionManagerState {
 	const state: SessionManagerState = { meta: meta as SessionMeta, writer, ...(entriesIndex ? { entriesIndex } : {}) };
-	const stop = startSessionHeartbeat({ meta, writer });
 	const close = writer.close;
 	ownedStates.set(meta.id, state);
 	writer.close = async (options) => {

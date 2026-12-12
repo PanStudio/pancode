@@ -14,7 +14,7 @@ import { colorDisabled } from "../core/terminal-preferences.js";
 import type { SessionToolLimits } from "../core/tool-limit-flags.js";
 import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../core/tool-limit-flags.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
-import type { StartupResume } from "../entry/boot-options.js";
+import type { StartupAttach, StartupResume } from "../entry/boot-options.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 
 // Chalk reads only FORCE_COLOR, so a terminal asking for no color still got cyan rails and markers from every CLI
@@ -90,6 +90,7 @@ interface GlobalCliFlags {
 	maxContextTokens?: number;
 	/** `--resume [id]`/`-r` or `--continue`/`-c` before any subcommand: the session the interactive app opens on. */
 	resume?: StartupResume;
+	attach?: StartupAttach;
 	/** `--route role=target` (repeatable), `--routes <set>`, `--model <ref>` and `--thinking <level>` before any subcommand. */
 	route?: CallRouteFlags;
 	/**
@@ -162,6 +163,7 @@ export function extractGlobalFlags(
 	let sessionFile: string | undefined;
 	let maxContextTokens: number | undefined;
 	let resume: StartupResume | undefined;
+	let attach: StartupAttach | undefined;
 	let route: CallRouteFlags | undefined;
 	let fork = false;
 	const skillPaths: string[] = [];
@@ -222,6 +224,14 @@ export function extractGlobalFlags(
 			if (names === null || "error" in names) return failed(names?.error ?? `${arg} requires a value`);
 			toolLimits = { ...toolLimits, ...toolLimitConstraints(arg, names) };
 			i += 1;
+			continue;
+		}
+		if (arg === "--attach" || arg.startsWith("--attach=")) {
+			if (attach !== undefined) return failed("--attach may be given only once");
+			const value = arg === "--attach" ? argv[++i] : arg.slice("--attach=".length);
+			if (value !== "observe" && value !== "approve" && value !== "pair")
+				return failed("--attach requires observe, approve or pair");
+			attach = value;
 			continue;
 		}
 		if (arg === "--session-file") {
@@ -334,6 +344,7 @@ export function extractGlobalFlags(
 		...(sessionFile === undefined ? {} : { sessionFile }),
 		...(maxContextTokens === undefined ? {} : { maxContextTokens }),
 		...(resume === undefined ? {} : { resume }),
+		...(attach === undefined ? {} : { attach }),
 		...(route === undefined ? {} : { route }),
 	};
 }

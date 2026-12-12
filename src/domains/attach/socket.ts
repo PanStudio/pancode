@@ -23,6 +23,7 @@ import { ATTACH_CLIENT_LINE_MAX_BYTES } from "./protocol.js";
 
 /** sun_path holds 108 bytes on Linux and 104 on macOS, the terminating NUL included. */
 const SOCKET_PATH_MAX_BYTES = 103;
+export const ATTACH_WINDOWS_ERROR = "attach needs a Unix domain socket, which this build does not use on Windows";
 /** A client that reads this far behind the host is dropped rather than buffered without bound. */
 const CLIENT_BACKLOG_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -44,7 +45,7 @@ export function attachSocketReady(sessionId: string): boolean {
 
 /** Why this platform or path cannot carry an attach socket, or null when it can. */
 function socketPathProblem(path: string): string | null {
-	if (process.platform === "win32") return "attach needs a Unix domain socket, which this build does not use on Windows";
+	if (process.platform === "win32") return ATTACH_WINDOWS_ERROR;
 	if (Buffer.byteLength(path, "utf8") > SOCKET_PATH_MAX_BYTES)
 		return `the attach socket path is longer than a Unix socket allows (${SOCKET_PATH_MAX_BYTES} bytes): ${path}`;
 	return null;

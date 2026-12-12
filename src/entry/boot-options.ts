@@ -41,6 +41,8 @@ export type StartupResume =
 	| { kind: "latest"; fork?: boolean }
 	| { kind: "picker" };
 
+export type StartupAttach = "observe" | "approve" | "pair";
+
 export interface BootOptions {
 	apiKey?: string;
 	noContextFiles?: boolean;
@@ -78,6 +80,7 @@ export interface BootOptions {
 	 * boot, so the orchestrator receives the full id; `latest` with nothing to continue starts a fresh session.
 	 */
 	resume?: StartupResume;
+	attach?: StartupAttach;
 	/** Global `--route`/`--routes`/`--model`/`--thinking`: the interactive session's call-scope routes; settings.yaml is untouched. */
 	route?: CallRouteFlags;
 	headless?: {

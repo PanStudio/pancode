@@ -24,6 +24,7 @@ import { assertSafeId } from "../core/safe-id.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { releaseStateLocksOwnedBy, type StateLockOwner } from "../core/state-file-lock.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { attachSocketReady } from "../domains/attach/socket.js";
 import { releaseCapacityLeasesOwnedBy } from "../domains/dispatch/capacity-lease.js";
 import { expireDispatchReservationsOwnedBy } from "../domains/dispatch/reservation-store.js";
 import { endAbandonedSession } from "../domains/session/history.js";
@@ -121,10 +122,6 @@ function activitySummaryOf(view: LiveSessionView): string {
 	return activity.waitingOn ? `${activity.state}:${activity.waitingOn.tool}` : activity.state;
 }
 
-function attachAvailableFor(sessionId: string): boolean {
-	return existsSync(join(liveSessionsDir(), `${sessionId}.attach.sock`));
-}
-
 function runList(args: ReadonlyArray<string>): number {
 	let json = false;
 	let staleOnly = false;
@@ -151,7 +148,7 @@ function runList(args: ReadonlyArray<string>): number {
 						ageMs: Math.round(view.ageMs),
 						skewMs: Math.round(view.skewMs),
 						state: view.terminateRequested ? "terminating" : view.stale ? "stale" : "live",
-						attachAvailable: attachAvailableFor(view.record.id),
+						attachAvailable: attachSocketReady(view.record.id),
 					})),
 					malformed: listed.malformed,
 					clockOffsetMs,
@@ -295,7 +292,7 @@ function runInspect(args: ReadonlyArray<string>): number {
 	const clockOffsetMs = record.host !== hostname() ? stateDirClockOffsetMs() : 0;
 	const clockSkewed = clockOffsetMs !== null && Math.abs(clockOffsetMs) > HEARTBEAT_SKEW_MS;
 	const owner = ownerOnThisHost(view);
-	const attachAvailable = attachAvailableFor(record.id);
+	const attachAvailable = attachSocketReady(record.id);
 	const livenessState = view.terminateRequested ? "terminating" : view.stale ? "stale" : "live";
 	if (json) {
 		process.stdout.write(

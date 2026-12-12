@@ -245,11 +245,21 @@ session with `/attach`:
 /attach off
 ```
 
-`/attach` listens only on an owner-only Unix socket (`live/<id>.attach.sock`,
+You can open the line before sending a message, either with `/attach` in the
+chat or at launch with `pancode --attach observe|approve|pair`. For example,
+`pancode --attach pair` starts in chat and lets a pair send the first message.
+`pancode --resume <id> --attach observe` opens an existing chat for observers.
+Attach is off by default and unavailable to headless runs.
+
+`pancode session list --json` lists the live session `id` and `attachAvailable`.
+The first turn keeps that id. Closing an otherwise empty chat leaves no history entry.
+
+Both forms listen only on an owner-only Unix socket (`live/<id>.attach.sock`,
 mode `0600`) with no TCP listener ([host.ts](../../src/domains/attach/host.ts)).
 Native Windows has no Unix attach socket, so `/attach` (including `/attach pair`)
 is unavailable there; WSL sessions run on Linux and support it. Bare `/attach`
-reports status, and `/attach off`, a session change or exit closes the socket.
+reports status. Changing sessions drops the clients and opens the line for the
+new session. `/attach off` or exit closes it.
 
 Connect from another terminal (or over `ssh <host>`) with
 `pancode session attach`:
