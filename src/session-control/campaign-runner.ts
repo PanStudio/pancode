@@ -29,11 +29,12 @@ import {
 	writeSync,
 } from "node:fs";
 import os from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import type { ExtensionRunCommandResult, ExtensionRunEnd, ExtensionWorkPlace } from "@pancode/sdk/extension";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
+import { relativePathEscapes } from "../core/path-containment.js";
 import { mainRoute } from "../core/route-layers.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 
@@ -127,8 +128,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function isSameOrInside(child: string, parent: string): boolean {
-	const rel = relative(parent, child);
-	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+	return !relativePathEscapes(relative(parent, child));
 }
 
 function physicalPath(target: string): string {

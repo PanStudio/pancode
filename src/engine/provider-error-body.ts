@@ -6,6 +6,9 @@
  * discarded tail can be restored when the captured body provably is the one the
  * SDK truncated. Anything else leaves the SDK diagnostic unchanged.
  */
+import { redactCommandOutputSecrets } from "../lib/secrets/redact.js";
+import { redactSecretString } from "../lib/secrets/redaction.js";
+
 const SDK_BODY_CHARS = 4000;
 const SDK_MARKER = /\.\.\. \[truncated (\d+) chars\]/u;
 /** Bounds both the capture read and the restored diagnostic kept in the ledger. */
@@ -57,10 +60,11 @@ export function restoreTruncatedErrorBody(message: string, capturedBody: string 
 		if (typeof candidate !== "object" || candidate === null) continue;
 		const full = JSON.stringify(candidate).trim();
 		if (full.length - SDK_BODY_CHARS !== dropped || !full.startsWith(kept)) continue;
+		const sanitized = redactCommandOutputSecrets(redactSecretString(full));
 		const restored =
-			full.length > MAX_RESTORED_ERROR_BODY_CHARS
-				? `${full.slice(0, MAX_RESTORED_ERROR_BODY_CHARS)}... [truncated ${full.length - MAX_RESTORED_ERROR_BODY_CHARS} chars]`
-				: full;
+			sanitized.length > MAX_RESTORED_ERROR_BODY_CHARS
+				? `${sanitized.slice(0, MAX_RESTORED_ERROR_BODY_CHARS)}... [truncated ${sanitized.length - MAX_RESTORED_ERROR_BODY_CHARS} chars]`
+				: sanitized;
 		return `${message.slice(0, start)}${restored}${message.slice(marker.index + marker[0].length)}`;
 	}
 	return message;

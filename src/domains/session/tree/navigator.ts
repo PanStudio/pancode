@@ -12,7 +12,8 @@ import type { ResolvedLabel } from "./manager.js";
  */
 
 /**
- * Node kinds the navigator renders. `tree.json` stores turn kinds only, so the
+ * Node kinds the navigator renders. The turn tree derived from `current.jsonl`
+ * records turn kinds only, so the
  * two structural events a session can carry, a compaction and a returned-from
  * branch, live in the ledger as `compactionSummary` / `branchSummary` entries.
  * They are the two moments a reader most needs to see in the tree, so the

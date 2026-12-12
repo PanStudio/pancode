@@ -433,8 +433,20 @@ export function retryHarmonyFailureOnce(
 		let attempt = 1;
 		let startForwarded = false;
 		let contentSeen = false;
+		let openThinking: { contentIndex: number; content: string; partial: AssistantMessage } | null = null;
 		let firstAttempt: { reason: "server-error" | "incomplete"; usage: Usage } | null = null;
+		const closeOpenThinking = (): void => {
+			if (openThinking === null) return;
+			output.push({
+				type: "thinking_end",
+				contentIndex: openThinking.contentIndex,
+				content: openThinking.content,
+				partial: openThinking.partial,
+			});
+			openThinking = null;
+		};
 		const retry = (reason: "server-error" | "incomplete", usage: Usage): void => {
+			closeOpenThinking();
 			firstAttempt = { reason, usage };
 			attempt += 1;
 			contentSeen = false;
@@ -487,6 +499,14 @@ export function retryHarmonyFailureOnce(
 						output.push({ type: "error", reason: "error", error });
 						output.end(error);
 						return;
+					}
+					if (event.type === "thinking_start") {
+						openThinking = { contentIndex: event.contentIndex, content: "", partial: event.partial };
+					} else if (event.type === "thinking_delta" && openThinking !== null) {
+						openThinking.content += event.delta;
+						openThinking.partial = event.partial;
+					} else if (event.type === "thinking_end") {
+						openThinking = null;
 					}
 					if (isVisibleContent(event)) contentSeen = true;
 					if (event.type === "done") {

@@ -8,6 +8,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { relativePathEscapes } from "../../core/path-containment.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
 	MCP_FILE_LIMITS,
@@ -95,7 +96,7 @@ export function mcpFileEffects(
 
 function shownPath(target: string, cwd: string): string {
 	const relative = path.relative(cwd, target);
-	return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative) ? `./${relative}` : target;
+	return relative.length > 0 && !relativePathEscapes(relative) ? `./${relative}` : target;
 }
 
 /** The files the call sends off the host: one approval line each, and the read whose labels the bytes carry. */

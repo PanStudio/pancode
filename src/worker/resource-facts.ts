@@ -4,17 +4,14 @@
  * Host resource observation, taken by the worker process on the host that will
  * execute the run.
  *
- * CPU and memory come from the OS and are always observable. GPU count and
- * VRAM come from a bounded `nvidia-smi` probe: a host without the tool, without
- * a GPU, or with a probe that does not answer inside the window reports
- * unknown rather than zero. Model residency is reported unknown because a
- * worker only observes the models it loads itself, and inferring an endpoint's
- * resident set from a worker would be a guess dressed as a fact.
+ * CPU and memory come from the OS and are always observable. GPU count, VRAM,
+ * and model residency are reported unknown on the announce frame (host
+ * preflight observes GPUs separately) so worker startup never forks a
+ * synchronous driver probe for fields the announce path does not consume.
  *
  * Nothing here evicts or reshapes residency. Observation only.
  */
 
-import { execFileSync } from "node:child_process";
 import { cpus, freemem, hostname, totalmem } from "node:os";
 import {
 	knownResource,
@@ -24,46 +21,19 @@ import {
 	type WorkerResourceValue,
 } from "../lib/worker-wire/protocol.js";
 
-/** Bound on the GPU probe so a wedged driver cannot delay the announce. */
-const GPU_PROBE_TIMEOUT_MS = 1000;
-
-function probeNvidiaGpus(): { gpuCount: WorkerResourceValue<number>; vramBytes: WorkerResourceValue<number> } {
-	try {
-		const stdout = execFileSync("nvidia-smi", ["--query-gpu=memory.total", "--format=csv,noheader,nounits"], {
-			timeout: GPU_PROBE_TIMEOUT_MS,
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		});
-		const megabytes = stdout
-			.split("\n")
-			.map((line) => line.trim())
-			.filter((line) => line.length > 0)
-			.map((line) => Number.parseInt(line, 10))
-			.filter((value) => Number.isFinite(value) && value > 0);
-		if (megabytes.length === 0) return { gpuCount: UNKNOWN_RESOURCE, vramBytes: UNKNOWN_RESOURCE };
-		const totalBytes = megabytes.reduce((sum, value) => sum + value, 0) * 1024 * 1024;
-		return { gpuCount: knownResource(megabytes.length), vramBytes: knownResource(totalBytes) };
-	} catch {
-		// No driver, no tool, or no answer inside the window. All three are
-		// absence of evidence, never a proven absence of a GPU.
-		return { gpuCount: UNKNOWN_RESOURCE, vramBytes: UNKNOWN_RESOURCE };
-	}
-}
-
 function observePositive(value: number): WorkerResourceValue<number> {
 	return Number.isFinite(value) && value > 0 ? knownResource(value) : UNKNOWN_RESOURCE;
 }
 
 /** Observe this host's bounded resource facts for the worker announcement. */
 export function observeWorkerResourceFacts(labels: ReadonlyArray<string> = []): WorkerResourceFacts {
-	const gpu = probeNvidiaGpus();
 	return {
 		labels: [...labels].slice(0, WORKER_RESOURCE_LABEL_MAX),
 		cpuCount: observePositive(cpus().length),
 		totalMemoryBytes: observePositive(totalmem()),
 		freeMemoryBytes: observePositive(freemem()),
-		gpuCount: gpu.gpuCount,
-		vramBytes: gpu.vramBytes,
+		gpuCount: UNKNOWN_RESOURCE,
+		vramBytes: UNKNOWN_RESOURCE,
 		residentModels: UNKNOWN_RESOURCE,
 	};
 }

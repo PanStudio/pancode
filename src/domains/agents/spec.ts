@@ -352,12 +352,6 @@ export function userOriginAudienceRefusal(spec: AgentSpec, standIn: string | nul
 	return `${refusal}; for the same read-only work use the user-facing agent '${standIn}' with --read-only`;
 }
 
-/** Whether `message` is the audience refusal for `spec`, with or without a stand-in. */
-export function isUserOriginAudienceRefusal(spec: AgentSpec, message: string): boolean {
-	const head = audienceRefusalHead(spec);
-	return message === head || message.startsWith(`${head}; `);
-}
-
 /** The stand-in a shadow refusal named, or null when it named none. */
 export function audienceRefusalStandIn(message: string): string | null {
 	return (

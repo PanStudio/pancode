@@ -78,13 +78,22 @@ export const PROVIDER_KEY_SHAPE: CredentialShape = {
 	kind: "provider-key",
 	re: /\b(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}\b/g,
 };
+export const STRIPE_LIVE_KEY_SHAPE: CredentialShape = {
+	kind: "stripe-key",
+	re: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/g,
+};
+const STRIPE_TEST_KEY_SHAPE: CredentialShape = {
+	kind: "stripe-key",
+	re: /\b(?:sk|rk)_test_[A-Za-z0-9]{16,}\b/g,
+};
 
 /** Shapes that are a credential by their value alone, wherever they sit. */
 const CREDENTIAL_VALUE_SHAPES: ReadonlyArray<CredentialShape> = [
 	{ kind: "aws-access-key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
 	GITHUB_TOKEN_SHAPE,
 	GITLAB_TOKEN_SHAPE,
-	{ kind: "stripe-key", re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g },
+	STRIPE_LIVE_KEY_SHAPE,
+	STRIPE_TEST_KEY_SHAPE,
 	PROVIDER_KEY_SHAPE,
 	SLACK_TOKEN_SHAPE,
 	SLACK_WEBHOOK_SHAPE,
