@@ -37,6 +37,7 @@ import type { prepareNativeWorker } from "./spec.js";
 
 export interface WorkerRunScope {
 	readonly input: WorkerRunInput;
+	readonly startedMono: number;
 	readonly emit: WorkerEventEmit;
 	readonly phase: ReturnType<typeof createRunPhase>;
 	callTracking: ReturnType<typeof trackCallFetch> | null;

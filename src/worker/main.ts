@@ -464,6 +464,7 @@ async function main(): Promise<number> {
 		...(spec.sampling !== undefined ? { sampling: spec.sampling } : {}),
 		...(spec.synthesisAt !== undefined ? { synthesisAt: spec.synthesisAt } : {}),
 		limits: structuredClone(spec.limits),
+		...(spec.detach !== undefined ? { remoteClock: true } : {}),
 		...(spec.cacheLane !== undefined ? { cacheLane: spec.cacheLane } : {}),
 		...(spec.resultContract !== undefined ? { resultContract: spec.resultContract } : {}),
 		...(spec.helperResult === true ? { helperResult: true } : {}),
@@ -539,6 +540,7 @@ async function main(): Promise<number> {
 	// carries the full cumulative message twice (top-level + assistantMessageEvent
 	// .partial), which reserializes quadratically on stdout. No worker-stdout
 	// consumer reads those cumulative snapshots (see event-projection.ts).
+	const runStartedMono = performance.now();
 	handle = startWorkerRun(input, (event) => emitEvent(projectWorkerEventForStdout(event)));
 	const runHandle = handle;
 	// The demux buffers lines that landed before the runtime handle existed.
@@ -585,9 +587,13 @@ async function main(): Promise<number> {
 			process.stderr.write("[worker] control channel closed; continuing detached in spool mode\n");
 			detachSpool.startInboxTail((line) => demux.feed(`${line}\n`));
 			// The run keeps working to its own deadline rather than a short orphan cap: a client asleep overnight
-			// reattaches on waking, and the run's time limit already bounds one whose client never returns.
-			const deadlineAt = spec.limits.time?.deadlineAt;
-			detachedCapMs = typeof deadlineAt === "number" ? Math.max(1_000, deadlineAt - Date.now()) : DETACHED_ORPHAN_CAP_MS;
+			// reattaches on waking, and the run's time limit already bounds one whose client never returns. Use the
+			// relative wallMs against this host's monotonic clock so cross-host clock skew never aborts early.
+			const wallMs = spec.limits.time?.wallMs;
+			detachedCapMs =
+				typeof wallMs === "number"
+					? Math.max(1_000, wallMs - (performance.now() - runStartedMono))
+					: DETACHED_ORPHAN_CAP_MS;
 			detachedSinceAt = performance.now();
 			return;
 		}

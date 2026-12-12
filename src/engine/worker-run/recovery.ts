@@ -53,12 +53,14 @@ function retryableWorkerFailure(scope: WorkerRunScope): { message: string; delay
 	const statedMs = scope.callTracking?.retryAfterMs() ?? statedRetryWaitMs(tail, failure);
 	const backoffMs = recoveryRetryDelayMs(scope.recoveryAttempts + 1, retry, failure);
 	const delayMs = Math.max(backoffMs, statedMs ?? 0);
-	const deadline = scope.input.limits?.time.deadlineAt;
-	if (
-		scope.recoveryWaitedMs + delayMs > RATE_LIMIT_WAIT_BUDGET_MS ||
-		(deadline !== undefined && Date.now() + delayMs >= deadline)
-	)
-		return null;
+	const timeLimits = scope.input.limits?.time;
+	const exceedsDeadline =
+		timeLimits === undefined
+			? false
+			: scope.input.remoteClock === true
+				? performance.now() - scope.startedMono + delayMs >= timeLimits.wallMs
+				: Date.now() + delayMs >= timeLimits.deadlineAt;
+	if (scope.recoveryWaitedMs + delayMs > RATE_LIMIT_WAIT_BUDGET_MS || exceedsDeadline) return null;
 	return { message: failure.message, delayMs };
 }
 

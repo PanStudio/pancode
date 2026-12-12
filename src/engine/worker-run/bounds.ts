@@ -81,38 +81,46 @@ export function createWorkerBounds(scope: WorkerRunScope) {
 	};
 
 	const startTimers = () => {
+		const wallLimits = input.limits?.time;
+		// On a remote SSH host, wall-clock skew against the orchestrator would fire or stretch epoch-based timers;
+		// derive delays from relative `wallMs` and orchestrator-side timestamp differences instead.
+		const synthesisDelayMs =
+			input.synthesisAt === undefined
+				? undefined
+				: input.remoteClock === true && wallLimits !== undefined
+					? Math.max(0, wallLimits.wallMs - Math.max(0, wallLimits.deadlineAt - input.synthesisAt))
+					: Math.max(0, input.synthesisAt - Date.now());
 		// Qwopus 3.8 explored context init's whole 240 s ceiling one read at a time and was
 		// aborted before submitting. A host deadline ends exploration while the terminal round fits.
 		const synthesisTimer =
-			input.synthesisAt === undefined
+			synthesisDelayMs === undefined
 				? undefined
-				: setTimeout(
-						() => {
-							phase.lockTools("synthesis");
-						},
-						Math.max(0, input.synthesisAt - Date.now()),
-					);
+				: setTimeout(() => {
+						phase.lockTools("synthesis");
+					}, synthesisDelayMs);
 		synthesisTimer?.unref();
 		// DESIGN 4.5: at 85% of the wall clock the next round is the handback round, and the host stops the run at the
 		// wall. A run the wall clock moved to handback seals timed_out with what it reports (fleet M8).
-		const wallLimits = input.limits?.time;
-		const wallTimer =
+		const handbackDelayMs =
 			wallLimits === undefined
 				? undefined
-				: setTimeout(
-						() => {
-							if (phase.sealedBy !== null) return;
-							enterHandback("time");
-							emit({
-								type: "pancode_run_outcome",
-								payload: {
-									outcomeCode: "worker_run_timeout",
-									detail: `worker_run_timeout: the run reached ${Math.round(WALL_HANDBACK_SHARE * 100)}% of its ${Math.round(wallLimits.wallMs / 1000)} s wall clock; its tools are withdrawn and its next round is its report`,
-								},
-							});
-						},
-						Math.max(0, wallLimits.handbackAt - Date.now()),
-					);
+				: input.remoteClock === true
+					? Math.max(0, wallLimits.wallMs - Math.max(0, wallLimits.deadlineAt - wallLimits.handbackAt))
+					: Math.max(0, wallLimits.handbackAt - Date.now());
+		const wallTimer =
+			wallLimits === undefined || handbackDelayMs === undefined
+				? undefined
+				: setTimeout(() => {
+						if (phase.sealedBy !== null) return;
+						enterHandback("time");
+						emit({
+							type: "pancode_run_outcome",
+							payload: {
+								outcomeCode: "worker_run_timeout",
+								detail: `worker_run_timeout: the run reached ${Math.round(WALL_HANDBACK_SHARE * 100)}% of its ${Math.round(wallLimits.wallMs / 1000)} s wall clock; its tools are withdrawn and its next round is its report`,
+							},
+						});
+					}, handbackDelayMs);
 		wallTimer?.unref();
 		return { synthesisTimer, wallTimer };
 	};
