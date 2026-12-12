@@ -114,7 +114,7 @@ export function LiveElsewhereSession({
 					if (parsed !== null) handle(parsed);
 				});
 			};
-			onJson<AcpAttachJoinResult>("attach.snapshot", (snapshot) => {
+			onJson<AcpAttachJoinResult & { readonly subscriptionId?: string }>("attach.snapshot", (snapshot) => {
 				everLive = true;
 				attempt = 0;
 				setObserve(() => applyLiveObserveSnapshot(snapshot));
@@ -165,7 +165,8 @@ export function LiveElsewhereSession({
 				{showingLive ? (
 					<p className="live-elsewhere__status">
 						Read-only live · <code>{sessionId}</code>
-						{observe.owner ? ` · ${observe.owner.surface} ${observe.owner.pid}@${observe.owner.host}` : ""} ·{" "}
+						{observe.owner ? ` · ${observe.owner.surface} ${observe.owner.pid}@${observe.owner.host}` : ""}
+						{observe.control?.holder ? ` · ${observe.control.holder.label ?? observe.control.holder.surface}` : ""} ·{" "}
 						{observePhaseLabel(observe.status?.phase)}
 						{observe.connection === "reconnecting" ? " · Reconnecting…" : ""}
 						{observe.connection === "ended" ? " · Owner stopped" : ""}

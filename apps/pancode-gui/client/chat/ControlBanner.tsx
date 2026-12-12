@@ -21,7 +21,15 @@ export function useSessionControl(client: Client, sessionId: string, live: boole
 		enabled: live,
 	});
 	const transfer = useMutation({
-		mutationFn: (body: SessionControlAction) => client.call(routes.transferSessionControl, { params, query: {}, body }),
+		mutationFn: (body: SessionControlAction) =>
+			client.call(
+				routes.transferSessionControl,
+				{ params, query: {}, body },
+				undefined,
+				undefined,
+				undefined,
+				body.action === "handover" ? body.grantId : undefined,
+			),
 		onSuccess: (updated) => queries.setQueryData(["session-control", sessionId], updated),
 	});
 	// Fail closed to unknown while the query is pending or errored.

@@ -13,11 +13,14 @@ import { QueueChanged } from "../../../contracts/steering.js";
 import { TelemetryUpdate } from "../../../contracts/telemetry.js";
 import {
 	ACP_COLLECTIVES_UPDATE_NOTIFICATION,
+	ACP_CONTROL_UPDATE_NOTIFICATION,
 	ACP_EVENT_NOTIFICATION,
 	ACP_QUEUE_CHANGED_NOTIFICATION,
 	ACP_READOUTS_NOTIFICATION,
 	ACP_TELEMETRY_UPDATE_NOTIFICATION,
+	AcpControlUpdateNotificationSchema,
 	AcpReadoutsNotification,
+	type AcpSessionControlLink,
 } from "../../../contracts/wire.js";
 import { ACP_CONTEXT_STATUS_METHOD } from "../../pancode/http-shims.js";
 import { startAcpChild } from "../../process-policy.js";
@@ -53,6 +56,7 @@ interface OpenSessionHost extends SessionUpdateHost, JobProjectionHost, Retireme
 	cancelEntry(entry: Entry): Promise<void>;
 	contextStatus(id: string): Promise<unknown>;
 	followCollectives(id: string, follow?: boolean): Promise<unknown>;
+	onControlUpdate?: (sessionId: string, child: AcpClient, holder: AcpSessionControlLink | null) => void;
 }
 
 /**
@@ -197,6 +201,14 @@ export async function openSession(
 					type: "collectives.updated",
 					payload: { resource: owned.id, ledger: notice.ledger, seq: notice.seq },
 				});
+		});
+		// `_pancode/control/update` carries a starter-scoped view: treat strictly as an invalidation
+		// so every viewer re-reads `_pancode/control/state` by its own bound link.
+		transport.onNotification(ACP_CONTROL_UPDATE_NOTIFICATION, (params) => {
+			const frame = Value.Clean(AcpControlUpdateNotificationSchema, structuredClone(params));
+			if (checkSchema(AcpControlUpdateNotificationSchema, frame) && frame.sessionId === owned.id) {
+				host.onControlUpdate?.(owned.id, owned.client, frame.control.holder);
+			}
 		});
 		// Each frame replaces the session's readouts whole. It is checked as sent, not cleaned first: cleaning would
 		// strip an unknown property and pass a frame this build does not understand. A bad frame is dropped and the

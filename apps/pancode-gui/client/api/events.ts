@@ -66,6 +66,9 @@ export function subscribe(
 		if (state !== "Connecting…") releaseStreamReads(client);
 		reportConnection(state);
 	};
+	client.bindGrantReader(
+		(sessionId) => queries.getQueryData<SessionControl>(["session-control", sessionId])?.grantId ?? undefined,
+	);
 	let stream: EventSource | null = null;
 	let cursor: string | undefined;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -542,6 +545,7 @@ export function subscribe(
 	page?.addEventListener("pageshow", onPageShow);
 	return () => {
 		disposed = true;
+		client.bindGrantReader(null);
 		stopSnapshots();
 		stopTelemetry();
 		document.removeEventListener("visibilitychange", onVisibility);

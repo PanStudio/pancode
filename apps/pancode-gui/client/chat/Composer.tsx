@@ -367,10 +367,12 @@ export const Composer = memo(function Composer({
 		mutationFn: async ({
 			intent,
 			attachments: sent,
+			grantId,
 		}: {
 			intent: Exclude<SubmitIntent, { kind: "blocked" }>;
 			draft: typeof draft;
 			attachments: readonly Attachment[];
+			grantId?: string;
 		}) => {
 			if (intent.kind === "prompt") {
 				const images = sent.filter((item): item is ImageAttachment => item.kind === "image");
@@ -386,6 +388,9 @@ export const Composer = memo(function Composer({
 						},
 					},
 					intent.idempotencyKey,
+					undefined,
+					undefined,
+					grantId,
 				);
 				return null;
 			}
@@ -400,6 +405,9 @@ export const Composer = memo(function Composer({
 						},
 					},
 					intent.idempotencyKey,
+					undefined,
+					undefined,
+					grantId,
 				);
 				return null;
 			}
@@ -407,6 +415,9 @@ export const Composer = memo(function Composer({
 				routes.steerSession,
 				{ ...params, body: { text: intent.text, mode: intent.mode } },
 				intent.idempotencyKey,
+				undefined,
+				undefined,
+				grantId,
 			);
 		},
 		onSuccess: (result, submitted) => {
@@ -436,7 +447,15 @@ export const Composer = memo(function Composer({
 
 	const interrupt = useMutation({
 		meta: { errorSurface: "inline" },
-		mutationFn: () => client.call(routes.interruptSession, { ...params, body: {} }),
+		mutationFn: () =>
+			client.call(
+				routes.interruptSession,
+				{ ...params, body: {} },
+				undefined,
+				undefined,
+				undefined,
+				cs.kind === "yours" ? cs.grantId : undefined,
+			),
 		onSuccess: () => void queries.invalidateQueries({ queryKey: ["session", sessionId] }),
 	});
 	const { controls } = useSessionCommands();
@@ -852,7 +871,12 @@ export const Composer = memo(function Composer({
 			browse.current = null;
 			rememberPrompt(current.text);
 			store.markSubmitted(current);
-			send.mutate({ intent: next, draft: current, attachments: attached.current });
+			send.mutate({
+				intent: next,
+				draft: current,
+				attachments: attached.current,
+				...(cs.kind === "yours" ? { grantId: cs.grantId } : {}),
+			});
 		}
 	};
 
@@ -893,23 +917,23 @@ export const Composer = memo(function Composer({
 						>
 							{transfer.isPending ? "Reclaiming…" : "Reclaim control"}
 						</button>
-					) : liveControl && cs.kind === "yours" && cs.watchers.length > 0 ? (
+					) : liveControl && cs.kind === "yours" && cs.canHandover && cs.targets.length > 0 ? (
 						<>
 							<select
 								aria-label="Hand over control to"
-								value={chosenTarget?.clientId ?? ""}
+								value={chosenTarget?.linkId ?? ""}
 								disabled={transfer.isPending}
 								onChange={(event) => {
-									const picked = cs.watchers.find((w) => w.clientId === event.target.value);
+									const picked = cs.targets.find((t) => t.linkId === event.target.value);
 									setHandoverSelection(
-										picked ? { sessionId, grantId: cs.grantId, id: picked.clientId, label: picked.label } : null,
+										picked ? { sessionId, grantId: cs.grantId, linkId: picked.linkId, label: picked.label } : null,
 									);
 								}}
 							>
 								<option value="">Choose watcher…</option>
-								{cs.watchers.map((w) => (
-									<option key={w.clientId} value={w.clientId}>
-										{w.label}
+								{cs.targets.map((t) => (
+									<option key={t.linkId} value={t.linkId}>
+										{t.label}
 									</option>
 								))}
 							</select>
@@ -919,7 +943,7 @@ export const Composer = memo(function Composer({
 								disabled={transfer.isPending || chosenTarget === null}
 								onClick={() => {
 									if (chosenTarget) {
-										transfer.mutate({ action: "handover", targetClientId: chosenTarget.clientId, grantId: cs.grantId });
+										transfer.mutate({ action: "handover", targetLinkId: chosenTarget.linkId, grantId: cs.grantId });
 									}
 								}}
 							>

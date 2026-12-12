@@ -8,9 +8,11 @@ import type {
 	AcpAttachBlock,
 	AcpAttachJoinResult,
 	AcpAttachKeyedBlock,
+	AcpAttachOwner,
 	AcpAttachQuestion,
 	AcpAttachStatus,
 	AcpAttachUpdateNotification,
+	AcpSessionControlView,
 } from "../../contracts/wire.js";
 
 const WHERE: Readonly<Record<LiveElsewhere["surface"], string>> = {
@@ -36,7 +38,12 @@ export type LiveObserveConnection = "connecting" | "live" | "reconnecting" | "un
 
 export interface LiveObserveState {
 	readonly connection: LiveObserveConnection;
+	readonly subscriptionId: string | null;
 	readonly watchId: string | null;
+	readonly clientId: string | null;
+	readonly linkId: string | null;
+	readonly owner: AcpAttachOwner | null;
+	readonly control: AcpSessionControlView | null;
 	readonly blocks: ReadonlyArray<AcpAttachKeyedBlock>;
 	readonly omitted: number;
 	readonly status: AcpAttachStatus | null;
@@ -48,7 +55,12 @@ export interface LiveObserveState {
 export function initialLiveObserveState(): LiveObserveState {
 	return {
 		connection: "connecting",
+		subscriptionId: null,
 		watchId: null,
+		clientId: null,
+		linkId: null,
+		owner: null,
+		control: null,
 		blocks: [],
 		omitted: 0,
 		status: null,
@@ -59,10 +71,17 @@ export function initialLiveObserveState(): LiveObserveState {
 }
 
 /** Replace the entire observed state with one fresh snapshot (initial join or reconnect). Never appends. */
-export function applyLiveObserveSnapshot(joined: AcpAttachJoinResult): LiveObserveState {
+export function applyLiveObserveSnapshot(
+	joined: AcpAttachJoinResult & { readonly subscriptionId?: string },
+): LiveObserveState {
 	return {
 		connection: "live",
+		subscriptionId: joined.subscriptionId ?? null,
 		watchId: joined.watchId,
+		clientId: joined.clientId,
+		linkId: joined.linkId ?? null,
+		owner: joined.owner,
+		control: joined.snapshot.control ?? null,
 		blocks: joined.snapshot.blocks,
 		omitted: joined.snapshot.omitted,
 		status: joined.snapshot.status,
@@ -89,6 +108,9 @@ export function applyLiveObserveUpdate(state: LiveObserveState, update: AcpAttac
 			return { ...state, blocks: event.blocks, omitted: event.omitted };
 		case "status":
 			return { ...state, status: event.status };
+		case "control":
+			if (state.control !== null && event.control.seq < state.control.seq) return state;
+			return { ...state, control: event.control };
 		case "approval.open":
 			return { ...state, pendingApprovals: upsertByRequestId(state.pendingApprovals, event.request) };
 		case "approval.closed":

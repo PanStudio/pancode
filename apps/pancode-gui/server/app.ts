@@ -112,15 +112,12 @@ export function createApp(options: {
 	const clients = options.clients ?? new ClientRegistry();
 	app.onError(problemResponse);
 	const controls = new SessionControls(clients, hub);
+	const resolveOwned = (id: string) => options.sessions.supervisor.activeChild(id);
+	options.sessions.supervisor.onControlUpdate = (sessionId, child, holder) =>
+		controls.onHostControlUpdate(sessionId, child, holder);
+	options.sessions.supervisor.onControlChildRetired = (sessionId, child) => controls.onChildRetired(sessionId, child);
 	app.use("*", auth(options.origin, clients, options.network, options.tailnet));
-	app.use(
-		"/api/sessions/*",
-		controlGuard(controls, (id) => {
-			if (!options.sessions.supervisor.knows(id)) return undefined;
-			const snap = options.sessions.supervisor.get(id);
-			return snap.state === "open" || snap.state === "parked" || snap.state === "starting" ? snap.workspaceId : undefined;
-		}),
-	);
+	app.use("/api/sessions/*", controlGuard(controls, resolveOwned));
 	if (process.env.NODE_ENV === "test" && options.runtime) {
 		const inspect = options.runtime;
 		app.get("/api/_diagnostics/runtime", async (context) => context.json(await inspect()));
@@ -155,10 +152,16 @@ export function createApp(options: {
 	}));
 	register(app, hub, routes.openapi, () => openapi());
 	authRoutes(app, hub, clients, controls, { token: options.token, origin: options.origin });
-	controlRoutes(app, hub, controls, (id) => options.sessions.supervisor.get(id));
+	controlRoutes(app, hub, controls, (id) => options.sessions.supervisor.get(id), resolveOwned);
 	register(app, hub, routes.events, ({ query }, context) => {
 		const client = requestClient(context);
-		return events(context, hub, query.after, (end) => clients.stream(client, end));
+		return events(context, hub, query.after, (end) => {
+			const releaseStream = clients.stream(client, end);
+			return () => {
+				releaseStream();
+				if (client.streams === 0) controls.closeClientLinks(client.clientId, "client disconnected");
+			};
+		});
 	});
 	// The launcher asks whether a window can hear it before it focuses one, since a window left by a
 	// restarted server only says it lost the connection. A launch that named a page sends it here and every

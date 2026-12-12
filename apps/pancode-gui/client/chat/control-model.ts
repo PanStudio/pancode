@@ -1,45 +1,57 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ClientIdentity } from "../../contracts/auth.js";
-import type { SessionControl } from "../../contracts/control.js";
+import type { ControlLink, SessionControl } from "../../contracts/control.js";
 
 export type ControlState =
 	| { kind: "unknown" }
-	| { kind: "reserved"; owner: ClientIdentity | null; canReclaim: boolean }
-	| { kind: "yours"; grantId: number; watchers: ReadonlyArray<ClientIdentity> }
-	| { kind: "viewing"; controller: ClientIdentity; owner: ClientIdentity | null };
+	| { kind: "reserved"; canReclaim: boolean }
+	| {
+			kind: "yours";
+			linkId: string;
+			grantId: string;
+			canHandover: boolean;
+			targets: ReadonlyArray<ControlLink>;
+	  }
+	| { kind: "viewing"; controller: ControlLink };
 
-/** Deliberate handover target bound to the session and active grant revision it was chosen under. */
+/** Deliberate handover target bound to the session, opaque host grantId, and exact live target link. */
 export interface HandoverSelection {
 	readonly sessionId: string;
-	readonly grantId: number;
-	readonly id: string;
+	readonly grantId: string;
+	readonly linkId: string;
 	readonly label: string;
 }
 
 export function controlState(control: SessionControl | undefined): ControlState {
-	if (!control || control.state === "unknown" || control.grantId === null) return { kind: "unknown" };
-	if (control.state === "reserved" || !control.controller) {
-		return { kind: "reserved", owner: control.owner, canReclaim: control.canReclaim };
+	if (!control || control.state === "unknown" || control.state === "ended") return { kind: "unknown" };
+	if (control.state === "reserved" || !control.holder) {
+		return { kind: "reserved", canReclaim: control.canReclaim };
 	}
-	if (control.controller.clientId === control.you.clientId) {
-		return { kind: "yours", grantId: control.grantId, watchers: control.watchers };
+	if (control.linkId !== null && control.holder.linkId === control.linkId && control.grantId !== null) {
+		return {
+			kind: "yours",
+			linkId: control.linkId,
+			grantId: control.grantId,
+			canHandover: control.canHandover,
+			targets: control.targets,
+		};
 	}
-	return { kind: "viewing", controller: control.controller, owner: control.owner };
+	return { kind: "viewing", controller: control.holder };
 }
 
 /**
- * Resolves a deliberately chosen handover target only while the same session, grant revision, and
- * named live watcher remain eligible. Never substitutes another watcher.
+ * Resolves a deliberately chosen handover target only while the same session, opaque grantId, and
+ * named live host link remain eligible. Never substitutes another target link.
  */
 export function resolveHandoverTarget(
 	selection: HandoverSelection | null,
 	sessionId: string,
 	state: ControlState,
-): ClientIdentity | null {
-	if (!selection || state.kind !== "yours") return null;
+): ControlLink | null {
+	if (!selection || state.kind !== "yours" || !state.canHandover) return null;
 	if (selection.sessionId !== sessionId || selection.grantId !== state.grantId) return null;
-	return state.watchers.find((w) => w.clientId === selection.id && w.label === selection.label) ?? null;
+	return state.targets.find((t) => t.linkId === selection.linkId && t.label === selection.label) ?? null;
 }
 
 /** Banner copy when another window controls this session or control is reserved after holder loss. */
@@ -55,7 +67,7 @@ export function controlBanner(state: ControlState): { title: string; detail: str
 			title: "Control is reserved after disconnect.",
 			detail: state.canReclaim
 				? "Reclaim control from the message box to continue."
-				: `Watching read-only. Only ${state.owner?.label ?? "the owner"} can reclaim control.`,
+				: "Watching read-only. Only the verified owner can reclaim control.",
 		};
 	}
 	return null;

@@ -4,10 +4,32 @@ import { type Static, Type } from "typebox";
 import { ClientIdentity } from "./auth.js";
 import { Id } from "./common.js";
 
+const closed = { additionalProperties: false };
+const OpaqueId = Type.String({ minLength: 1, maxLength: 128 });
+
+export const ControlLink = Type.Object(
+	{
+		linkId: OpaqueId,
+		label: Type.String({ maxLength: 80 }),
+		surface: Type.Union([
+			Type.Literal("tui"),
+			Type.Literal("attach"),
+			Type.Literal("acp"),
+			Type.Literal("gui"),
+			Type.Literal("headless"),
+			Type.Literal("voice"),
+		]),
+		isOwner: Type.Boolean(),
+	},
+	closed,
+);
+export type ControlLink = Static<typeof ControlLink>;
+
 export const SessionControlState = Type.Union([
 	Type.Literal("unknown"),
 	Type.Literal("held"),
 	Type.Literal("reserved"),
+	Type.Literal("ended"),
 ]);
 export type SessionControlState = Static<typeof SessionControlState>;
 
@@ -15,38 +37,43 @@ export const SessionControlAction = Type.Union([
 	Type.Object(
 		{
 			action: Type.Literal("handover"),
-			targetClientId: Id,
-			/** Grant revision observed when initiating handover, preventing stale-grant upgrade after a round trip. */
-			grantId: Type.Optional(Type.Integer({ minimum: 1 })),
+			targetLinkId: OpaqueId,
+			/** Exact opaque host grantId captured at the holder's originating gesture. */
+			grantId: OpaqueId,
 		},
-		{ additionalProperties: false },
+		closed,
 	),
 	Type.Object(
 		{
 			action: Type.Literal("reclaim"),
 		},
-		{ additionalProperties: false },
+		closed,
 	),
 ]);
 export type SessionControlAction = Static<typeof SessionControlAction>;
 
-/** Who currently holds input control of a live session, or whether control is reserved after holder loss. */
+/** Host-adjudicated session input control view scoped to the requesting viewer's bound host link. */
 export const SessionControl = Type.Object(
 	{
 		sessionId: Id,
+		seq: Type.Integer({ minimum: 0 }),
 		state: SessionControlState,
-		/** Current active holder, or null while control is reserved after holder loss. */
+		/** Host-reported current holder link, or null while reserved/unknown/ended. */
+		holder: Type.Union([ControlLink, Type.Null()]),
+		/** Projection of holder into ClientIdentity shape; never an independent authority. */
 		controller: Type.Union([ClientIdentity, Type.Null()]),
-		/** Verified owner allowed to reclaim control after confirmed holder loss. */
-		owner: Type.Union([ClientIdentity, Type.Null()]),
-		/** Monotonic grant id from the host, or null when control state is unknown/unprojected. */
-		grantId: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
-		/** Other connected, admitted watchers currently eligible to receive an explicit handover. */
-		watchers: Type.Array(ClientIdentity, { maxItems: 64 }),
-		/** True only when `you` is the verified owner and control is reserved after confirmed holder loss. */
+		/** This viewer's own server-bound host linkId, or null when unbound/unknown. */
+		linkId: Type.Union([OpaqueId, Type.Null()]),
+		/** Opaque host grantId ONLY for this viewer when it holds input; null for every watcher. */
+		grantId: Type.Union([OpaqueId, Type.Null()]),
+		/** Live input-eligible target links reported by the host (linkId != holder). */
+		targets: Type.Array(ControlLink, { maxItems: 64 }),
+		/** Strictly host-reported permitted.reclaim for this viewer's bound link. */
 		canReclaim: Type.Boolean(),
+		/** Strictly host-reported permitted.handover for this viewer's bound link. */
+		canHandover: Type.Boolean(),
 		you: ClientIdentity,
 	},
-	{ additionalProperties: false },
+	closed,
 );
 export type SessionControl = Static<typeof SessionControl>;

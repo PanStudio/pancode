@@ -88,6 +88,8 @@ export function useFirstSession(client: Client) {
 				}
 				const sessionId = request.sessionId;
 				if (!sessionId) throw new Error("The request has no confirmed session yet. Retry the original request.");
+				const control = await client.call(routes.sessionControl, { params: { id: sessionId }, query: {}, body: {} });
+				queries.setQueryData(["session-control", sessionId], control);
 				request = { ...request, phase: "submitting" };
 				updateHomeDraft({ pending: request });
 				await client.call(
@@ -96,6 +98,7 @@ export function useFirstSession(client: Client) {
 					request.turnKey,
 					undefined,
 					request.epoch,
+					control.grantId ?? undefined,
 				);
 				rememberPrompt(request.exactTurnBody.text);
 				rememberWorkspace(workspaceId);

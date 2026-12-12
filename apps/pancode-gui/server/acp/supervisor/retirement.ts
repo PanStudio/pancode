@@ -8,6 +8,7 @@ import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 import { ENGINE_ENDED, PARKED_KEPT } from "../child-lifecycle.js";
 import type { ChildRow, ChildrenFile } from "../children-file.js";
+import type { AcpClient } from "../client.js";
 import { failTurn, type TurnSlotsHost } from "./turn-slots.js";
 
 /** The Supervisor members closing and parking a child read and write. */
@@ -19,6 +20,7 @@ export interface RetirementHost extends TurnSlotsHost {
 	snapshot(id: string): SessionSnapshot;
 	state(id: string, state: SessionSnapshot["state"], recoveredOrphan?: boolean): void;
 	recoverLedger(row: ChildRow): Promise<void>;
+	onControlChildRetired?: (sessionId: string, child: AcpClient) => void;
 }
 
 export function retire(host: RetirementHost, entry: Entry) {
@@ -82,6 +84,7 @@ async function retireEntry(host: RetirementHost, entry: Entry) {
 		if (entry.parking && !parks && !entry.crashed) host.snapshots.delete(entry.id);
 	} else host.state(entry.id, "unknown");
 	host.entries.delete(entry.id);
+	host.onControlChildRetired?.(entry.id, entry.client);
 	prune(host);
 }
 

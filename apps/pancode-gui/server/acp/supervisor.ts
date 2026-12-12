@@ -80,6 +80,7 @@ import {
 	ACP_CONNECTIONS_LIST_METHOD,
 	ACP_CONNECTIONS_PROBE_METHOD,
 	ACP_CONTEXT_LEDGER_METHOD,
+	ACP_CONTROL_META_KEY,
 	ACP_DECISION_SUPERSEDE_METHOD,
 	ACP_DISPATCH_STEER_METHOD,
 	ACP_EXTENSIONS_LIST_METHOD,
@@ -105,6 +106,7 @@ import {
 	ACP_SETTINGS_PATCH_SAFE_METHOD,
 	ACP_TRUNCATED_META_KEY,
 	AcpConnectionList,
+	type AcpSessionControlLink,
 	type AcpAutonomyLevelSchema as AutonomyLevel,
 	AcpSafeSettings as SafeSettings,
 } from "../../contracts/wire.js";
@@ -182,6 +184,10 @@ export class Supervisor {
 		this.capacity = boundedTurnCapacity(value);
 		admit(this);
 	}
+	/** Host control update invalidation hook, wired by the app to SessionControls. */
+	onControlUpdate?: (sessionId: string, child: AcpClient, holder: AcpSessionControlLink | null) => void;
+	/** Host child retirement hook so stale child links are purged on park/close/crash. */
+	onControlChildRetired?: (sessionId: string, child: AcpClient) => void;
 	constructor(
 		readonly workspaces: WorkspaceService,
 		files: AppFiles,
@@ -247,6 +253,13 @@ export class Supervisor {
 	}
 	get(id: string) {
 		return structuredClone(this.snapshot(id));
+	}
+	/** Returns the live non-closing ACP child and workspaceId for an active owned session, or null when parked/closed. */
+	activeChild(id: string): { readonly client: AcpClient; readonly workspaceId: string } | null {
+		const entry = this.entries.get(id);
+		const snap = this.snapshots.get(id);
+		if (!entry || entry.closing || !snap || (snap.state !== "open" && snap.state !== "starting")) return null;
+		return { client: entry.client, workspaceId: snap.workspaceId };
 	}
 	/** Whether this server holds the session, open or not; a cold telemetry read of one it holds never 404s (#434). */
 	knows(id: string): boolean {
@@ -414,7 +427,13 @@ export class Supervisor {
 		if (this.snapshot(id).state === "parked") await this.wake(id);
 		return {};
 	}
-	startTurn(id: string, text: string, images: ReadonlyArray<TurnImage> = [], files: ReadonlyArray<TurnFile> = []) {
+	startTurn(
+		id: string,
+		text: string,
+		images: ReadonlyArray<TurnImage> = [],
+		files: ReadonlyArray<TurnFile> = [],
+		control?: { readonly linkId: string; readonly grantId: string },
+	) {
 		const entry = this.entries.get(id);
 		if (!entry || entry.closing || this.snapshot(id).state !== "open")
 			throw new AppProblem("conflict", "Session is not available for a turn.");
@@ -438,9 +457,11 @@ export class Supervisor {
 		// Past the limit the turn is recorded at once, so the request shows in the task, and sent when a slot frees.
 		const queued = runningTurns(this) >= this.turnCapacity;
 		const turnId = begin(this, entry, text, "live", randomUUID(), images.length, files.length, queued);
+		// Capture the originating control grant before the queued closure so a delayed turn never upgrades grants.
+		const capturedControl = control;
 		const run = () =>
 			entry.client
-				.prompt(id, text, images, files)
+				.prompt(id, text, images, files, capturedControl)
 				.then((result) => {
 					if (entry.turnId === turnId)
 						finish(this, entry, result.stopReason, result.usage, null, new Date().toISOString(), result.details);
@@ -509,7 +530,7 @@ export class Supervisor {
 		permissions.decide(permissionId, decision);
 		return {};
 	}
-	async cancel(id: string, turnId: string) {
+	async cancel(id: string, turnId: string, control?: { readonly linkId: string; readonly grantId: string }) {
 		const entry = this.active(id);
 		// Only the running turn can be stopped. Answering a stale id with success would tell the
 		// operator a stop landed while the current turn runs on.
@@ -528,17 +549,25 @@ export class Supervisor {
 			failTurn(this, entry, new AppProblem("upstream_acp", STOP_FORCED));
 			entry.parking = true;
 			await retire(this, entry);
-		} else await this.cancelEntry(entry);
+		} else await this.cancelEntry(entry, control);
 		return {};
 	}
 	/** A stop the agent has not confirmed keeps the session: a busy agent answering late is normal. */
-	async cancelEntry(entry: Entry) {
+	async cancelEntry(entry: Entry, control?: { readonly linkId: string; readonly grantId: string }) {
 		try {
-			await entry.client.request(ACP_SESSION_CANCEL_METHOD, { sessionId: entry.id }, this.cancelTimeoutMs);
+			await entry.client.request(
+				ACP_SESSION_CANCEL_METHOD,
+				{
+					sessionId: entry.id,
+					...(control !== undefined ? { _meta: { [ACP_CONTROL_META_KEY]: control } } : {}),
+				},
+				this.cancelTimeoutMs,
+			);
 			entry.permissions?.cancel();
 			entry.interviews?.cancel();
 			entry.elicitations?.cancel();
-		} catch {
+		} catch (error) {
+			if (error instanceof AppProblem && error.problem.code === "conflict") throw error;
 			if (entry.turnId !== null) entry.stopUnconfirmedAt = performance.now();
 			throw new AppProblem("upstream_acp", STOP_UNCONFIRMED);
 		}
@@ -625,12 +654,25 @@ export class Supervisor {
 			throw new AppProblem("conflict", "This turn is waiting for a slot. It can take a message once it starts.");
 		return entry;
 	}
-	async steer(id: string, body: Static<typeof SteerRequest>) {
+	async steer(
+		id: string,
+		body: Static<typeof SteerRequest>,
+		control?: { readonly linkId: string; readonly grantId: string },
+	) {
 		const entry = this.steering(id);
 		const previous = entry.queueEmpty;
 		const version = ++entry.queueVersion;
 		entry.queueEmpty = null;
-		const result = await this.projected(id, ACP_SESSION_STEER_METHOD, { sessionId: id, ...body }, SteerResult);
+		const result = await this.projected(
+			id,
+			ACP_SESSION_STEER_METHOD,
+			{
+				sessionId: id,
+				...body,
+				...(control !== undefined ? { _meta: { [ACP_CONTROL_META_KEY]: control } } : {}),
+			},
+			SteerResult,
+		);
 		if (version === entry.queueVersion) entry.queueEmpty = result.accepted ? false : previous;
 		return result;
 	}
@@ -723,12 +765,16 @@ export class Supervisor {
 			});
 		return { turnId };
 	}
-	interrupt(id: string, reason?: string) {
+	interrupt(id: string, reason?: string, control?: { readonly linkId: string; readonly grantId: string }) {
 		this.steering(id);
 		return this.projected(
 			id,
 			ACP_SESSION_INTERRUPT_METHOD,
-			{ sessionId: id, ...(reason ? { reason } : {}) },
+			{
+				sessionId: id,
+				...(reason ? { reason } : {}),
+				...(control !== undefined ? { _meta: { [ACP_CONTROL_META_KEY]: control } } : {}),
+			},
 			InterruptResult,
 		);
 	}

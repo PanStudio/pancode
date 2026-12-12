@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useEffect, useId, useRef, useState } from "react";
 import type { AgentCapabilities } from "../../contracts/capabilities.js";
+import type { SessionControl } from "../../contracts/control.js";
 import type { MemoryDecision } from "../../contracts/review.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { Client } from "../api/client.js";
@@ -99,14 +100,25 @@ export const SessionBoardPanel = memo(function SessionBoardPanel({
 	const supersede = useMutation({
 		mutationFn: async ({ row, text }: { row: DecisionRow; text?: string }) => {
 			if (row.target === null) throw new Error("This decision cannot be named to PanCode.");
+			const grantId = queries.getQueryData<SessionControl>(["session-control", sessionId])?.grantId ?? undefined;
 			const result = await client.call(
 				routes.supersedeDecision,
 				{ ...params, body: { ...row.target, ...(text === undefined ? {} : { correction: text }) } },
 				crypto.randomUUID(),
+				undefined,
+				undefined,
+				grantId,
 			);
 			// The correction reaches PanCode as the operator's own request, as the terminal sends it.
 			if (result.status === "superseded" && result.correctionTurn !== undefined)
-				await client.call(routes.turn, { ...params, body: { text: result.correctionTurn } }, crypto.randomUUID());
+				await client.call(
+					routes.turn,
+					{ ...params, body: { text: result.correctionTurn } },
+					crypto.randomUUID(),
+					undefined,
+					undefined,
+					grantId,
+				);
 			return { result, corrected: text !== undefined };
 		},
 		onSuccess: async ({ result, corrected }) => {

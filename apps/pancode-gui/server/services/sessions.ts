@@ -15,6 +15,7 @@ import {
 	AcpAttachJoinResultSchema,
 	type AcpAttachOwner,
 	AcpAttachUpdateNotificationSchema,
+	type AcpSessionControlView,
 	AcpSessionList,
 } from "../../contracts/wire.js";
 import type { AcpClient } from "../acp/client.js";
@@ -44,7 +45,9 @@ export interface ObserveSubscription {
 	readonly workspaceId: string;
 	readonly sessionId: string;
 	readonly watchId: string;
+	readonly linkId: string | null;
 	readonly owner: AcpAttachOwner;
+	control: AcpSessionControlView | null;
 	readonly acpClient: AcpClient;
 	disposed: boolean;
 }
@@ -365,6 +368,10 @@ export class SessionService {
 					const update = Value.Clean(AcpAttachUpdateNotificationSchema, structuredClone(params));
 					if (!Value.Check(AcpAttachUpdateNotificationSchema, update)) return;
 					if (watchId === null || update.watchId !== watchId || update.sessionId !== sessionId) return;
+					if (update.event.type === "control" && subscription !== null) {
+						if (subscription.control !== null && update.event.control.seq < subscription.control.seq) return;
+						subscription.control = update.event.control;
+					}
 					onFrame("attach.update", update);
 					if (update.event.type === "detached") finish();
 				};
@@ -391,12 +398,14 @@ export class SessionService {
 						workspaceId,
 						sessionId,
 						watchId,
+						linkId: joined.linkId ?? null,
 						owner: joined.owner,
+						control: joined.snapshot.control ?? null,
 						acpClient: client,
 						disposed: false,
 					};
 					this.observeSubscriptions.set(subscriptionId, subscription);
-					onFrame("attach.snapshot", joined);
+					onFrame("attach.snapshot", { ...joined, subscriptionId });
 					for (const queued of early.splice(0)) deliver(queued);
 					if (!ended && !signal.aborted && !client.transport.closed) {
 						closedCheck = setInterval(() => {
