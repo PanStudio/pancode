@@ -133,8 +133,6 @@ export interface ApplicationControllerDeps {
 	routeComposerKey?: (data: string) => boolean;
 	/** A global key an installed extension holds; true when it took the press. */
 	extensionKey?: (data: string) => boolean;
-	/** A key release (kitty protocol only); dictation's hold ends on it. */
-	keyReleased?: (data: string) => void;
 	/** True while local dictation is preparing, listening, or stopping so its trigger stops from any surface. */
 	isDictationActive?: () => boolean;
 	/** Esc with composer focus cancels active dictation ahead of steer or run cancellation. */
@@ -477,10 +475,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		return result;
 	};
 	const routeInput = (data: string): ApplicationInputResult => {
-		if (isKeyRelease(data)) {
-			deps.keyReleased?.(data);
-			return { consume: true };
-		}
+		if (isKeyRelease(data)) return { consume: true };
 		// Pointer and focus reports are not keys: they must not disarm the exit,
 		// close a glance or reach a key owner. Both go on to pi-tui's viewport
 		// handler, which also drives the search box's buttons and a selection

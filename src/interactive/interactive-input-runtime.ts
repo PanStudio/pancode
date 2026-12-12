@@ -76,8 +76,6 @@ export interface InteractiveInputRuntimeDeps {
 	extraLeaderTargets?: () => ReadonlyArray<{ key: string; label: string; run: () => void }>;
 	/** A global key an installed extension holds; true when it took the press. */
 	extensionKey?: (data: string) => boolean;
-	/** A key release (kitty protocol only). */
-	keyReleased?: (data: string) => void;
 	/** An operator keystroke, not a terminal focus or pointer report. */
 	onOperatorKey?: () => void;
 	actions: {
@@ -756,7 +754,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 	const removeReload = deps.keybindings.onReload?.(() => leaderKeys.reset());
 	controller = createApplicationController({
 		...(deps.extensionKey ? { extensionKey: deps.extensionKey } : {}),
-		...(deps.keyReleased ? { keyReleased: deps.keyReleased } : {}),
 		...(deps.actions.isDictationActive ? { isDictationActive: deps.actions.isDictationActive } : {}),
 		...(deps.actions.cancelDictation ? { cancelDictation: deps.actions.cancelDictation } : {}),
 		canSwitchPanel,
