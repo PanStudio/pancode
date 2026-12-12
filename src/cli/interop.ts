@@ -3,7 +3,6 @@
 import { createInterface } from "node:readline/promises";
 import {
 	ADOPTION_KINDS,
-	type AdoptionKind,
 	adoptionSuccess,
 	applyInteropAdoption,
 	detectInteropAgents,
@@ -19,6 +18,7 @@ import {
 import { sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import { askYesNo } from "./ask.js";
 import { runInteropInspect } from "./interop-inspect.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
@@ -36,13 +36,8 @@ To connect a delegation peer, run pancode configure --interop.
 type Entry = InteropAdoptionPlan["entries"][number];
 const safe = (text: string) => sanitizeMultilineDisplayText(text, true).text;
 
-function publicEntry({
-	files: _files,
-	alternatives: _alternatives,
-	replacement: _replacement,
-	server,
-	...entry
-}: Entry) {
+function publicEntry(value: Entry) {
+	const { files: _files, alternatives: _alternatives, replacement: _replacement, server, ...entry } = value;
 	return server ? { ...entry, server: publicMcpServer(server) } : entry;
 }
 
@@ -71,42 +66,37 @@ export async function runInteropCommand(args: readonly string[]): Promise<number
 	const hosts = INTEROP_AGENT_KINDS.filter((kind) => kind.inventory);
 	const kind = hosts.find((h) => h.id === host);
 	if (!kind) return failure("usage", `name a host: ${hosts.map((h) => h.id).join(", ")}`);
-	let filter: AdoptionKind | undefined;
-	let scope: "user" | "project" | undefined;
-	let yes = false;
-	let dryRun = false;
-	let verbose = false;
-	for (let i = 0; i < options.length; i++) {
-		const arg = options[i] ?? "";
-		if (arg === "--kind" || arg.startsWith("--kind=")) {
-			const next = arg === "--kind" ? options[++i] : arg.slice("--kind=".length);
-			if (!next || !isAdoptableKind(next)) return failure("usage", `--kind must be one of ${ADOPTION_KINDS.join(", ")}`);
-			filter = next;
-		} else if (arg === "--project" || arg === "--user") {
-			if (scope) return failure("flag_conflict", "choose one destination scope");
-			scope = arg === "--project" ? "project" : "user";
-		} else if (arg === "--yes" || arg === "-y") yes = true;
-		else if (arg === "--dry-run") dryRun = true;
-		else if (arg === "--verbose") verbose = true;
-		else if (arg !== "--json")
-			return arg.startsWith("-")
-				? failure("unknown_flag", `unknown flag: ${arg}`)
-				: failure("usage", `unexpected argument: ${arg}`);
-	}
+	const flag = { kind: "boolean" } as const;
+	const parsed = parseCommandFlags(options, {
+		kind: { kind: "value" },
+		user: flag,
+		project: flag,
+		yes: { ...flag, short: "y" },
+		"dry-run": flag,
+		verbose: flag,
+		json: flag,
+	});
+	if (!parsed.ok) return failure(parsed.slug, parsed.message);
+	if (parsed.positional.length) return failure("usage", `unexpected argument: ${parsed.positional[0]}`);
+	const { kind: filter, user, project, yes, verbose = false, "dry-run": dryRun = false } = parsed.flags;
+	if (user && project) return failure("flag_conflict", "choose one destination scope");
+	if (filter !== undefined && !isAdoptableKind(filter))
+		return failure("usage", `--kind must be one of ${ADOPTION_KINDS.join(", ")}`);
+	const scope = project ? "project" : "user";
 	const report = await detectInteropAgents({ inventory: true });
 	const inventory = report.agents.find((a) => a.kind === kind.id)?.inventory;
 	if (!inventory) return failure("not_found", "inventory is unknown", 1);
 	const plan = planInteropAdoption({
 		host: kind.id,
 		inventory,
-		...(scope ? { scope } : {}),
+		scope,
 		...(filter ? { kind: filter } : {}),
 	});
 	if (yes && !filter) {
 		for (const entry of plan.entries) {
 			if (entry.action !== "install" || !requiresSeparateReview(entry)) continue;
 			entry.action = "skip";
-			entry.reason = `${entry.id} requires separate approval. Review with pancode interop adopt ${kind.id} --kind ${entry.item.kind}${scope ? ` --${scope}` : ""}.`;
+			entry.reason = `${entry.id} requires separate approval. Review with pancode interop adopt ${kind.id} --kind ${entry.item.kind}${project ? " --project" : ""}.`;
 		}
 	}
 	const offered = plan.entries.filter((e) => e.action === "install");

@@ -26,13 +26,14 @@ import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { displaySafe } from "../display-safe.js";
 import { dateLocal } from "../format-time.js";
-import { chip, chipRow, commandBlock, pancodeTheme, titleRow, wrapPaths } from "../theme/index.js";
+import { chipRow, commandBlock, pancodeTheme, titleRow, wrapPaths } from "../theme/index.js";
 import { type ListOverlayHandle, openListOverlay } from "./list-overlay.js";
 import { detailWithHead, groupedByBestMatch, type ListOverlayItem } from "./list-overlay-model.js";
 
 type Surface = NonNullable<SlashCommandContext["interop"]>;
 type Entry = InteropAdoptionPlan["entries"][number];
 type Choice = { host: InteropAgentId; entry: Entry };
+const label = (host: InteropAgentId) => interopAgentKind(host)?.label ?? host;
 
 export function interopOverlaySurface(
 	interop: InteropContract,
@@ -95,45 +96,30 @@ function agentRows(surface: Surface | undefined, report: InteropReport | null): 
 	for (const agent of report?.agents ?? []) {
 		const inventory = agent.inventory;
 		if (!inventory || (!inventory.items.length && !inventory.diagnostics.length)) continue;
-		const label = interopAgentKind(agent.kind)?.label ?? agent.kind;
-		const counts = new Map<string, number>();
-		for (const item of inventory.items) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
-		const summary = [...counts].map(([kind, n]) => `${n} ${kind}`).join(", ") || "incomplete scan";
-		rows.push(
-			row(`inventory:${agent.kind}`, "Inventory", label, summary, () => [
-				"Press Enter to review items across agents. Matching copies appear once.",
-				...inventory.items.map((item) => `${item.scope} ${item.kind}: ${item.name}`),
-				...inventory.diagnostics,
-			]),
-		);
+		const { items, diagnostics } = inventory;
+		const detail = () => [
+			"Press Enter to review items across agents. Matching copies appear once.",
+			...items.map((item) => `${item.scope} ${item.kind}: ${item.name}`),
+			...diagnostics,
+		];
+		const summary = `${items.length} items${diagnostics.length ? ", incomplete scan" : ""}`;
+		rows.push(row(`inventory:${agent.kind}`, "Inventory", label(agent.kind), summary, detail));
 	}
 	for (const proposal of proposals) {
-		rows.push(
-			row(
-				`proposal:${proposal.kind}`,
-				"Proposed",
-				proposal.label,
-				[proposal.entry.command, ...proposal.entry.args].join(" "),
-				() => [
-					"a connects this peer. x declines this executable and adapter.",
-					renderProposalEntry(proposal),
-					`Project context: ${INHERITED_PROJECT_CONTEXT}. The peer gets your task, not the project projection.`,
-					"PanCode mediates reported permission requests but may not see all of the peer's tools.",
-					...(proposal.needsNetworkInstall ? ["The pinned adapter is unverified. npx may fetch it on first use."] : []),
-					...modes(proposal.kind),
-				],
-			),
-		);
+		const command = [proposal.entry.command, ...proposal.entry.args].join(" ");
+		const detail = () => [
+			renderProposalEntry(proposal),
+			`Project context: ${INHERITED_PROJECT_CONTEXT}. The peer gets your task, not the project projection.`,
+			"PanCode mediates permission requests but may not see all of the peer's tools.",
+			...(proposal.needsNetworkInstall ? ["The pinned adapter is unverified. npx may fetch it on first use."] : []),
+			...modes(proposal.kind),
+		];
+		rows.push(row(`proposal:${proposal.kind}`, "Proposed", proposal.label, command, detail));
 	}
 	for (const agent of configured) {
 		const command = [agent.command, ...agent.args].join(" ");
-		rows.push(
-			row(`connected:${agent.id}`, "Connected", agent.id, command, () => [
-				`/run acp:${agent.id} <task>`,
-				command,
-				...modes(agent.id),
-			]),
-		);
+		const detail = () => [`/run acp:${agent.id} <task>`, command, ...modes(agent.id)];
+		rows.push(row(`connected:${agent.id}`, "Connected", agent.id, command, detail));
 	}
 	for (const record of report?.agents ?? []) {
 		const kind = interopAgentKind(record.kind);
@@ -188,9 +174,8 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 	let returnRow = "";
 	let review: Choice[] = [];
 	let versions: Choice[] = [];
-	const added = new Set<Entry>();
+	const added = new Map<Entry, string>();
 	const approvals = new Map<string, Choice[]>();
-	const label = (host: InteropAgentId) => interopAgentKind(host)?.label ?? host;
 	const cwd = process.cwd();
 	const plan = ({ host, entry }: Choice): InteropAdoptionPlan => ({ host, entries: [entry], scope, cwd });
 	const reset = () => {
@@ -209,26 +194,17 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 		);
 		if (!versions.length && recommended.length) {
 			approvals.set("recommended", recommended);
-			rows.push(
-				row(
-					"recommended",
-					"Recommended",
-					`Import ${recommended.length} across agents`,
-					interopContext(recommended.map((c) => c.entry)),
-					() => recommended.map(({ entry, host }) => `${label(host)}: ${entry.item.name}. ${entry.recommendation}`),
-				),
-			);
+			const detail = () =>
+				recommended.map(({ entry, host }) => `${label(host)}: ${entry.item.name}. ${entry.recommendation}`);
+			const cost = interopContext(recommended.map((c) => c.entry));
+			rows.push(row("recommended", "Recommended", `Import ${recommended.length} across agents`, cost, detail));
 		}
 		(versions.length ? versions : review).forEach((choice, index) => {
 			const { host, entry } = choice;
 			const id = `${versions.length ? "version" : "item"}:${index}`;
-			const group = entry.replacement
-				? "Changed since import"
-				: entry.recommendation
-					? "Recommended"
-					: "Review individually";
+			const group = entry.recommendation ? "Recommended" : entry.replacement ? "Changed" : "Review individually";
 			if (entry.action === "skip" || added.has(entry)) {
-				const message = added.has(entry) ? adoptionSuccess(host, entry) : entry.reason;
+				const message = added.get(entry) ?? entry.reason;
 				rows.push(
 					row(id, entry.action === "skip" ? "Skipped" : group, entry.item.name, message, () => [message, entry.item.path]),
 				);
@@ -296,8 +272,9 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 			const result = applyInteropAdoption(plan(choice), true);
 			if (result.installed.length) {
 				const primary = versions[0] ?? choice;
-				added.add(primary.entry);
-				ctx.notice("info", adoptionSuccess(choice.host, choice.entry));
+				const message = adoptionSuccess(choice.host, choice.entry);
+				added.set(primary.entry, message);
+				ctx.notice("info", message);
 			}
 			for (const diagnostic of result.diagnostics) ctx.notice("warn", displaySafe(diagnostic));
 		}
@@ -311,6 +288,13 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 		surface?.[action](candidate.kind);
 		reset();
 	};
+	const actionFor = (id: string) => {
+		const entry = approvals.get(id)?.[0]?.entry;
+		if (!entry) return undefined;
+		if (id === "recommended") return { key: "Enter", verb: "import recommended" };
+		const separate = requiresSeparateReview(entry) || (!versions.length && entry.alternatives);
+		return { key: separate ? "y" : "Enter", verb: entry.replacement ? "replace copy" : "import this" };
+	};
 	const handle: ListOverlayHandle = openListOverlay(tui, {
 		markerId: "interop",
 		title: "Local coding agents",
@@ -321,13 +305,7 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 		tall: true,
 		fullScreen: true,
 		onSelect: (item) => {
-			const choice = approvals.get(item.id)?.[0];
-			if (
-				choice &&
-				!requiresSeparateReview(choice.entry) &&
-				(versions.length || !choice.entry.alternatives?.length || item.id === "recommended")
-			)
-				approve(item);
+			if (actionFor(item.id)?.key === "Enter") approve(item);
 			else if (versions.length) handle.openDetail();
 			else open(item);
 		},
@@ -335,11 +313,7 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 		status: (width) =>
 			chipRow(
 				pancodeTheme(),
-				[
-					chip(pancodeTheme(), `Import to ${scope}`),
-					chip(pancodeTheme(), ADOPTION_KINDS[filter] ?? "all kinds"),
-					review.length ? "Review across all agents" : "Sources stay unchanged",
-				],
+				[`Import to ${scope}`, ADOPTION_KINDS[filter] ?? "all kinds", "Sources stay unchanged"],
 				width,
 			),
 		globalHints: [
@@ -368,15 +342,9 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 				];
 			if (id.startsWith("inventory:")) return [{ key: "Enter", verb: "review imports" }];
 			if (!review.length) return [];
-			const entry = approvals.get(id)?.[0]?.entry;
 			const hints = [{ key: "b", verb: "back" }];
-			if (entry) {
-				const key = requiresSeparateReview(entry) || (!versions.length && entry.alternatives) ? "y" : "Enter";
-				hints.unshift({
-					key,
-					verb: entry.replacement ? "replace copy" : id === "recommended" ? "import recommended" : "import this",
-				});
-			}
+			const action = actionFor(id);
+			if (action) hints.unshift(action);
 			const itemEntry = id.startsWith("item:") ? review[Number(id.slice(5))]?.entry : undefined;
 			if (itemEntry?.action === "install" && !added.has(itemEntry))
 				hints.unshift({ key: requiresSeparateReview(itemEntry) || itemEntry.alternatives ? "Enter" : "i", verb: "review" });

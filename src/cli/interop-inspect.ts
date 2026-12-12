@@ -29,47 +29,34 @@ async function interopInspectSnapshot() {
 		if (kind === undefined) continue;
 		const isConfigured = configured.has(kind.id);
 		const acp = kind.acp !== undefined || isConfigured;
-		const decision = record.decision === "accepted" || record.decision === "declined" ? record.decision : null;
+		const decision = record.decision ?? null;
 		const decisionStale = decision !== null && record.decidedFingerprint !== record.fingerprint;
 		const modes = peerModeCapabilities(kind, record, {
 			configuredAcp: isConfigured,
 			configuredConnections: settings.connections,
 		});
+		const inventory = record.inventory;
+		const counts: Record<string, number> = {};
+		const items = inventory?.items.map((item) => {
+			const { kind, name, scope, version, marketplace, installation, enabled } = item;
+			counts[kind] = (counts[kind] ?? 0) + 1;
+			const entry = adoption.get(item);
+			let state = entry ? "skipped" : "grouped";
+			if (!isAdoptableKind(kind)) state = "not adoptable";
+			else if (entry?.installed) state = "adopted";
+			else if (entry?.action === "install") state = "review required";
+			const summary = { kind, name, scope, version, marketplace, installation, enabled, adoption: state };
+			const { recommendation, sourceChanged, alsoFrom } = entry ?? {};
+			return { ...summary, recommendation, sourceChanged, alsoFrom };
+		});
 		agents.push({
-			inventory: record.inventory
+			inventory: inventory
 				? {
-						status: record.inventory.status,
-						diagnosticCount: record.inventory.diagnostics.length,
-						listing: record.inventory.listing,
-						counts: record.inventory.items.reduce<Record<string, number>>((counts, item) => {
-							counts[item.kind] = (counts[item.kind] ?? 0) + 1;
-							return counts;
-						}, {}),
-						items: record.inventory.items.map((item) => {
-							const { kind, name, scope, version, marketplace, installation, enabled } = item;
-							const entry = adoption.get(item);
-							return {
-								kind,
-								name,
-								scope,
-								...(version ? { version } : {}),
-								...(marketplace ? { marketplace } : {}),
-								...(installation ? { installation } : {}),
-								...(enabled !== undefined ? { enabled } : {}),
-								adoption: entry?.installed
-									? "adopted"
-									: !isAdoptableKind(kind)
-										? "not adoptable"
-										: !entry
-											? "grouped"
-											: entry.action === "skip"
-												? "skipped"
-												: "review required",
-								...(entry?.recommendation ? { recommendation: entry.recommendation } : {}),
-								...(entry?.sourceChanged ? { sourceChanged: true } : {}),
-								...(entry?.alsoFrom ? { alsoFrom: entry.alsoFrom } : {}),
-							};
-						}),
+						status: inventory.status,
+						diagnosticCount: inventory.diagnostics.length,
+						listing: inventory.listing,
+						counts,
+						items,
 					}
 				: null,
 			id: kind.id,

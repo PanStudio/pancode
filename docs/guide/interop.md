@@ -534,24 +534,21 @@ does not exist.
 
 ## First start
 
-The installer does not import anything. The first connection wizard in the terminal
-and desktop app looks for model servers on fixed loopback addresses, agent files
-and other computers. It offers your own configured routes and sign-ins too.
-Claude Code and Codex answer `claude auth status` and `codex login status`.
-The installed Copilot SDK can report its own account; without it, a CLI and a
-local configuration file are a setup hint, not proof of sign-in. PanCode does
-not open another agent's sign-in files, start a login or run a task to look around.
+The installer imports nothing. On first start, the terminal and desktop wizard
+look for agent files, other computers and model servers at fixed loopback addresses.
+They offer saved routes and check sign-ins with `claude auth status`, `codex login status`
+and the installed Copilot SDK. Without the SDK, Copilot files are a hint, not proof of
+sign-in. PanCode never opens an agent's sign-in files, starts a login or runs a task to look around.
 
 After saving a connection, review your own resources. **Import recommended**
 copies only the suggested text into your user configuration. You can instead
 choose individual items or skip with Esc. Hooks, servers and user instructions
 require separate reviews. Project resources are not part of this first import.
 
-Computer names come from literal `Host` entries in your SSH config, local
-`Include` files under `~/.ssh`, and the local Tailscale status. No SSH command
-runs until you select a computer. Picking one saves the host and checks it over
-SSH. Review any proposed worker installation or project checkout before it runs.
-This can take several minutes. Skip to start working without contacting anyone.
+Computer names come from literal SSH `Host` entries, local `Include` files under
+`~/.ssh` and local Tailscale status. Only picking a computer saves it and starts
+an SSH check. You review any worker installation or project checkout before it
+runs. Setup can take several minutes. Skip to start without contacting anyone.
 
 Open `/hub interop` to look again. A later start can show a reminder when
 items are waiting, but never restarts onboarding. Imported packs are snapshots.
@@ -623,27 +620,23 @@ pancode interop adopt claude-code --kind plugin --user --yes
 pancode interop adopt copilot --kind prompt --user
 ```
 
-Use the source ID in the table. `--kind` selects `skill`,
-`agent`, `prompt`, `plugin`, `mcp`, `hook`, or `instructions`. The destination defaults to user scope;
-`--project` chooses the current project's packs, and naming both scopes is
-refused. Destination scope does not filter source scope: every matching
-discovered user and project resource is reviewed in the plan. An invalid host,
-kind, or option exits 2, and an unknown inventory exits 1.
+Use a source ID from the table. `--kind` selects `skill`, `agent`, `prompt`,
+`plugin`, `mcp`, `hook` or `instructions`. Choose `--user` (default) or `--project`
+for packs, not both. Either destination includes matching user and project sources.
+An invalid host, kind or option exits 2. An unknown inventory exits 1.
 
-The plan lists each source, destination, digest, and reason for installing or
-skipping it. Its SHA-256 identifies the reviewed projection; the hub engine
-also records its standard full-tree integrity pin when publishing the pack.
-`--dry-run` prints the plan and writes nothing. Otherwise PanCode asks
-for approval in a terminal. Without a terminal, the plan remains unexecuted
-unless `--yes` was supplied. Without `--kind`, `--yes` skips hooks, MCP servers
-and user handbooks and prints how to review them. An explicit kind such as
-`--kind hook --yes` approves **every** matching entry, including project sources.
-Use `--dry-run` first. Hook commands appear in full, including in `--json`.
-MCP reviews mark masked literal values and name environment keys that can
-change what runs. Declining installs nothing. Installation rechecks
-the source against the reviewed content; a changed source requires a new plan.
-Each pack publishes atomically through the hub engine; a multi-pack
-plan may report successful packs alongside failures, and any diagnostic exits 1.
+Start with `--dry-run`. It writes nothing and shows sources, destinations,
+SHA-256 digests of the reviewed content and reasons for skips. Hook commands
+appear in full, even in `--json`. MCP reviews flag masked arguments and name
+environment keys that can change what runs. Run `pancode configure` before
+reviewing personal servers in a new home.
+
+Installation requires terminal approval or `--yes`. Without `--kind`, `--yes`
+skips hooks, MCP servers and handbooks and prints how to review them.
+`--kind hook --yes` approves **every** matching hook, including project hooks.
+PanCode rechecks sources and requires a new plan if they changed. The hub
+publishes and pins the full tree of each pack atomically. Other packs can
+succeed when one fails; any diagnostic exits 1.
 
 | Resource | Adoption behavior |
 | --- | --- |
