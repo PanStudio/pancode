@@ -435,10 +435,13 @@ export async function runWorkerAttach(stateDir: string = pancodeStateDir()): Pro
 				rmSync(paths.dir, { recursive: true, force: true });
 				return exitCode;
 			}
-			if (!targetAlive(latest.pid))
+			if (!targetAlive(latest.pid)) {
+				if (readMeta(paths.meta)?.state === "exited") continue;
 				return failure(ATTACH_EXIT_UNEXPECTED, `detached worker pid ${latest.pid} exited unexpectedly`);
+			}
 			const age = mtimeAgeMs(paths.meta);
 			if (age !== null && age > WORKER_HEARTBEAT_DEAD_MS) {
+				if (readMeta(paths.meta)?.state === "exited") continue;
 				return failure(ATTACH_EXIT_STALE, `detached worker pid ${latest.pid} heartbeat stale (${Math.round(age / 1000)}s)`);
 			}
 			if (stdinClosed) return 255;

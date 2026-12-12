@@ -404,18 +404,23 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 						activeAttachWorker = null;
 						if (reattached.stderrTail) lastAttachErr = reattached.stderrTail;
 						if (abortedByHost) break;
+						const linkDroppedAfterAck = reattached.exitCode === 255 || reattached.signal !== null;
+						const cleanAttachExit =
+							reattached.signal === null && reattached.exitCode === completion?.exitCode && !reattached.evidenceIncomplete;
 						if (
 							acknowledged &&
 							!evidenceGap &&
-							completion?.seq === bulkSeq &&
-							reattached.signal === null &&
-							reattached.exitCode === completion.exitCode &&
+							completion !== undefined &&
+							completion.seq === bulkSeq &&
 							!reattached.channelFailure &&
-							!reattached.evidenceIncomplete
+							(cleanAttachExit || (linkDroppedAfterAck && (reattached.signal !== null || !reattached.evidenceIncomplete)))
 						) {
+							const { evidenceIncomplete: _ei, ...reattachedKept } = reattached;
 							const combinedStderr = [result.stderrTail, reattached.stderrTail].filter(Boolean).join("\n");
 							confirmedResult = {
-								...reattached,
+								...reattachedKept,
+								exitCode: completion.exitCode,
+								signal: null,
 								...(combinedStderr ? { stderrTail: combinedStderr } : {}),
 							};
 							break;
