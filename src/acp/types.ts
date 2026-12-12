@@ -48,6 +48,14 @@ export const ACP_DECISION_META_KEY = "pancode/decision";
 export const ACP_COMMANDS_META_KEY = "pancode/commands";
 export const ACP_COMMANDS_LIST_METHOD = "_pancode/commands/list";
 export const ACP_COMMANDS_INVOKE_METHOD = "_pancode/commands/invoke";
+/**
+ * Read-only live attach observer over an admitted local session's attach socket.
+ * Binds no ACP-owned session and exposes no remote action channel.
+ */
+export const ACP_ATTACH_META_KEY = "pancode/attach";
+export const ACP_ATTACH_JOIN_METHOD = "_pancode/attach/join";
+export const ACP_ATTACH_LEAVE_METHOD = "_pancode/attach/leave";
+export const ACP_ATTACH_UPDATE_NOTIFICATION = "_pancode/attach/update";
 /** `_meta["pancode/prompt"]` on a prompt template's command row: the marks the terminal's palette shows on it. */
 export const ACP_PROMPT_META_KEY = "pancode/prompt";
 /**
@@ -598,6 +606,190 @@ export const AcpInitializeResultSchema = Type.Object(
 	{ additionalProperties: true },
 );
 export const AcpSessionIdentitySchema = Type.Object({ sessionId }, { additionalProperties: true });
+const attachId = Type.String({ minLength: 1, maxLength: 128 });
+const attachNonNegInt = Type.Integer({ minimum: 0 });
+
+const AcpAttachBlockSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("request"), text: Type.String() }, closed),
+	Type.Object(
+		{
+			kind: Type.Literal("response"),
+			text: Type.String(),
+			reasoning: Type.Boolean(),
+			model: Type.Union([Type.String(), Type.Null()]),
+		},
+		closed,
+	),
+	Type.Object(
+		{ kind: Type.Literal("tool"), name: Type.String(), args: Type.String(), viaGateway: Type.Boolean() },
+		closed,
+	),
+	Type.Object(
+		{
+			kind: Type.Literal("result"),
+			name: Type.String(),
+			text: Type.String(),
+			failed: Type.Boolean(),
+			viaGateway: Type.Boolean(),
+		},
+		closed,
+	),
+	Type.Object({ kind: Type.Literal("note"), title: Type.String(), text: Type.String() }, closed),
+]);
+export type AcpAttachBlock = Static<typeof AcpAttachBlockSchema>;
+
+const AcpAttachKeyedBlockSchema = Type.Object(
+	{ key: Type.String({ minLength: 1, maxLength: 256 }), block: AcpAttachBlockSchema },
+	closed,
+);
+export type AcpAttachKeyedBlock = Static<typeof AcpAttachKeyedBlockSchema>;
+
+const AcpAttachStatusSchema = Type.Object(
+	{
+		phase: Type.String({ minLength: 1, maxLength: 64 }),
+		turnId: Type.Optional(Type.Union([Type.String({ maxLength: 128 }), Type.Null()])),
+		leafTurnId: Type.Optional(Type.Union([Type.String({ maxLength: 128 }), Type.Null()])),
+	},
+	closed,
+);
+export type AcpAttachStatus = Static<typeof AcpAttachStatusSchema>;
+
+const AcpAttachApprovalSchema = Type.Object(
+	{
+		requestId: attachId,
+		tool: attachId,
+		actionClass: attachId,
+		origin: Type.Union([
+			Type.Object({ kind: Type.Literal("main") }, closed),
+			Type.Object({ kind: Type.Literal("worker"), agentId: Type.String(), runId: Type.String() }, closed),
+		]),
+		reason: Type.String(),
+		target: Type.Optional(Type.String()),
+		consequence: Type.Optional(Type.Array(Type.String())),
+		mutation: Type.Optional(
+			Type.Object(
+				{
+					kind: Type.Union([Type.Literal("write"), Type.Literal("edit")]),
+					bytes: attachNonNegInt,
+					replacements: attachNonNegInt,
+					digest: Type.String(),
+				},
+				closed,
+			),
+		),
+	},
+	closed,
+);
+export type AcpAttachApproval = Static<typeof AcpAttachApprovalSchema>;
+
+const AcpAttachQuestionSchema = Type.Object(
+	{
+		requestId: attachId,
+		questions: Type.Array(
+			Type.Object(
+				{
+					question: Type.String(),
+					header: Type.Optional(Type.String()),
+					options: Type.Optional(
+						Type.Array(Type.Object({ label: Type.String(), description: Type.Optional(Type.String()) }, closed)),
+					),
+					allowFreeText: Type.Boolean(),
+					multiSelect: Type.Optional(Type.Boolean()),
+				},
+				closed,
+			),
+		),
+	},
+	closed,
+);
+export type AcpAttachQuestion = Static<typeof AcpAttachQuestionSchema>;
+
+export const AcpAttachJoinResultSchema = Type.Object(
+	{
+		watchId: attachId,
+		sessionId,
+		clientId: Type.String({ minLength: 1, maxLength: 64 }),
+		role: Type.Literal("observer"),
+		owner: Type.Object(
+			{
+				pid: Type.Integer({ minimum: 1 }),
+				host: Type.String({ minLength: 1, maxLength: 255 }),
+				surface: Type.String({ minLength: 1, maxLength: 32 }),
+				startedAt: Type.String({ minLength: 1, maxLength: 64 }),
+			},
+			closed,
+		),
+		snapshot: Type.Object(
+			{
+				blocks: Type.Array(AcpAttachKeyedBlockSchema, { maxItems: 200 }),
+				omitted: attachNonNegInt,
+				status: AcpAttachStatusSchema,
+				pendingApprovals: Type.Array(AcpAttachApprovalSchema, { maxItems: 32 }),
+				pendingQuestions: Type.Array(AcpAttachQuestionSchema, { maxItems: 32 }),
+			},
+			closed,
+		),
+	},
+	closed,
+);
+export type AcpAttachJoinResult = Static<typeof AcpAttachJoinResultSchema>;
+export type AcpAttachLeaveResult = { left: boolean };
+
+const AcpAttachEventSchema = Type.Union([
+	Type.Object(
+		{ type: Type.Literal("block"), key: Type.String({ minLength: 1, maxLength: 256 }), block: AcpAttachBlockSchema },
+		closed,
+	),
+	Type.Object(
+		{
+			type: Type.Literal("replay"),
+			blocks: Type.Array(AcpAttachKeyedBlockSchema, { maxItems: 200 }),
+			omitted: attachNonNegInt,
+		},
+		closed,
+	),
+	Type.Object({ type: Type.Literal("status"), status: AcpAttachStatusSchema }, closed),
+	Type.Object({ type: Type.Literal("approval.open"), request: AcpAttachApprovalSchema }, closed),
+	Type.Object(
+		{
+			type: Type.Literal("approval.closed"),
+			requestId: attachId,
+			status: Type.Union([Type.Literal("granted"), Type.Literal("denied"), Type.Literal("expired")]),
+			decidedBy: Type.Optional(Type.String()),
+		},
+		closed,
+	),
+	Type.Object({ type: Type.Literal("question.open"), request: AcpAttachQuestionSchema }, closed),
+	Type.Object(
+		{
+			type: Type.Literal("question.closed"),
+			requestId: attachId,
+			status: Type.Union([Type.Literal("answered"), Type.Literal("cancelled"), Type.Literal("expired")]),
+			answeredBy: Type.Optional(Type.String()),
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			type: Type.Literal("event"),
+			kind: Type.Union([Type.Literal("run.completed"), Type.Literal("run.failed"), Type.Literal("job.changed")]),
+			payload: Type.Record(Type.String(), Type.Unknown()),
+		},
+		closed,
+	),
+	Type.Object(
+		{ type: Type.Literal("detached"), reason: Type.String({ maxLength: 512 }), ownerStopped: Type.Boolean() },
+		closed,
+	),
+]);
+export type AcpAttachEvent = Static<typeof AcpAttachEventSchema>;
+
+export const AcpAttachUpdateNotificationSchema = Type.Object(
+	{ watchId: attachId, sessionId, event: AcpAttachEventSchema },
+	closed,
+);
+export type AcpAttachUpdateNotification = Static<typeof AcpAttachUpdateNotificationSchema>;
+
 export const AcpPromptResultSchema = Type.Object(
 	{
 		stopReason: Type.Union([

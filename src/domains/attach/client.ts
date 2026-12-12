@@ -12,6 +12,7 @@
  * host refuses what the role may not send.
  */
 
+import type { AttachKeyedBlock } from "./host.js";
 import {
 	type AttachApprovalView,
 	type AttachBlock,
@@ -21,46 +22,155 @@ import {
 	type AttachQuestionView,
 	type AttachRole,
 	type AttachServerEvent,
+	type AttachStatus,
 	attachRoleAllows,
 	looksLikeSlashCommand,
 } from "./protocol.js";
 
-interface AttachClientView {
+/** Deduplicate a replay frame's blocks by stable ledger key (falling back to omitted+index for v1 hosts). */
+export function attachReplayBlocks(
+	blocks: ReadonlyArray<AttachBlock>,
+	omitted: number,
+	keys?: ReadonlyArray<string>,
+): AttachKeyedBlock[] {
+	const out: AttachKeyedBlock[] = [];
+	const seen = new Set<string>();
+	for (let i = 0; i < blocks.length; i += 1) {
+		const block = blocks[i];
+		if (block === undefined) continue;
+		const key = keys?.[i] ?? `replay:${omitted + i}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push({ key, block });
+	}
+	return out;
+}
+
+function pruneAbsent(rendered: Set<string>, active: ReadonlyMap<string, unknown>): string[] {
+	const cleared: string[] = [];
+	for (const id of [...rendered]) {
+		if (!active.has(id)) {
+			rendered.delete(id);
+			cleared.push(id);
+		}
+	}
+	return cleared;
+}
+
+export interface AttachClientView {
 	clientId: string | null;
 	sessionId: string | null;
 	role: AttachRole | null;
+	/** Active branch blocks from the latest snapshot plus ordered live blocks, keyed by stable ledger key. */
+	blocks: Array<{ key: string; block: AttachBlock }>;
+	blockKeys: Set<string>;
+	omitted: number;
+	status: AttachStatus | null;
 	/** Cards waiting for an answer, in the order the host opened them. */
 	approvals: Map<string, AttachApprovalView>;
 	/** Open `ask_user` rounds waiting for an answer, in the order the host opened them. */
 	questions: Map<string, AttachQuestionView>;
+	/** Number of completed `hello` handshakes in this invocation (>1 means reconnected). */
+	handshakes: number;
+	/** True from `hello` until the snapshot-completing `presence` frame arrives. */
+	hydrating: boolean;
+	/** Keys already printed by an append-only terminal across transient reconnects. */
+	renderedBlockKeys: Set<string>;
+	/** Pending approval request IDs already printed by an append-only terminal. */
+	renderedApprovals: Set<string>;
+	/** Pending question request IDs already printed by an append-only terminal. */
+	renderedQuestions: Set<string>;
+	lastRenderedPhase: string | null;
+	/** True when the last applied `block` had a key already in the view. */
+	lastBlockDuplicate: boolean;
+	/** Pending request IDs rendered before a reconnect that are absent from the new snapshot. */
+	lastCleared: { approvals: string[]; questions: string[] };
+	nextSyntheticKey: number;
 }
 
 export function createAttachClientView(): AttachClientView {
-	return { clientId: null, sessionId: null, role: null, approvals: new Map(), questions: new Map() };
+	return {
+		clientId: null,
+		sessionId: null,
+		role: null,
+		blocks: [],
+		blockKeys: new Set(),
+		omitted: 0,
+		status: null,
+		approvals: new Map(),
+		questions: new Map(),
+		handshakes: 0,
+		hydrating: false,
+		renderedBlockKeys: new Set(),
+		renderedApprovals: new Set(),
+		renderedQuestions: new Set(),
+		lastRenderedPhase: null,
+		lastBlockDuplicate: false,
+		lastCleared: { approvals: [], questions: [] },
+		nextSyntheticKey: 0,
+	};
 }
 
-/** Fold one event into the view. */
+/** Fold one event into the view. A fresh `hello` + `replay` replaces state rather than appending. */
 export function applyAttachEvent(view: AttachClientView, event: AttachServerEvent): void {
+	view.lastBlockDuplicate = false;
+	view.lastCleared = { approvals: [], questions: [] };
 	switch (event.type) {
 		case "hello":
+			view.handshakes += 1;
+			view.hydrating = true;
 			view.clientId = event.clientId;
 			view.sessionId = event.sessionId;
 			view.role = event.role;
+			// Replace pending requests from the new snapshot rather than carrying stale ones across reconnects.
+			view.approvals.clear();
+			view.questions.clear();
 			break;
 		case "role":
 			view.role = event.role;
+			break;
+		case "replay": {
+			const nextBlocks = attachReplayBlocks(event.blocks, event.omitted, event.keys);
+			view.blocks = nextBlocks;
+			view.blockKeys = new Set(nextBlocks.map((item) => item.key));
+			view.omitted = event.omitted;
+			break;
+		}
+		case "block": {
+			const key = event.key ?? `live:${view.nextSyntheticKey++}`;
+			if (event.key !== undefined && view.blockKeys.has(key)) {
+				view.lastBlockDuplicate = true;
+				break;
+			}
+			view.blockKeys.add(key);
+			view.blocks.push({ key, block: event.block });
+			break;
+		}
+		case "status":
+			view.status = event.status;
 			break;
 		case "approval.open":
 			view.approvals.set(event.request.requestId, event.request);
 			break;
 		case "approval.closed":
 			view.approvals.delete(event.requestId);
+			view.renderedApprovals.delete(event.requestId);
 			break;
 		case "question.open":
 			view.questions.set(event.request.requestId, event.request);
 			break;
 		case "question.closed":
 			view.questions.delete(event.requestId);
+			view.renderedQuestions.delete(event.requestId);
+			break;
+		case "presence":
+			if (view.hydrating) {
+				view.hydrating = false;
+				view.lastCleared = {
+					approvals: pruneAbsent(view.renderedApprovals, view.approvals),
+					questions: pruneAbsent(view.renderedQuestions, view.questions),
+				};
+			}
 			break;
 	}
 }
@@ -126,24 +236,43 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 					: event.role === "approver"
 						? ":approve / :deny answer a card; :reply answers a question; :brief, :ask <question>; :quit leaves"
 						: "type to message the session; :approve / :deny answer a card; :reply answers a question; :brief, :ask, :interrupt; :quit leaves";
-			return [`attached to session ${event.sessionId ?? "(none yet)"} as ${event.clientId}, ${event.role}: ${hint}`];
+			const verb = view.handshakes > 1 ? "reconnected" : "attached";
+			return [`${verb} to session ${event.sessionId ?? "(none yet)"} as ${event.clientId}, ${event.role}: ${hint}`];
 		}
 		case "role":
 			return [`the host changed your role to ${event.role}`];
 		case "presence":
 			return [
+				...view.lastCleared.approvals.map((id) => `! approval ${id} no longer pending`),
+				...view.lastCleared.questions.map((id) => `? question ${id} no longer pending`),
 				`attached: ${event.clients.map((client) => `${client.clientId}${client.label !== undefined ? ` (${client.label})` : ""} ${client.role}`).join(", ")}`,
 			];
-		case "replay":
-			return [
-				...(event.omitted > 0 ? [`(${event.omitted} earlier blocks not shown)`] : []),
-				...event.blocks.flatMap(blockLines),
-			];
-		case "block":
+		case "replay": {
+			const freshBlocks: AttachBlock[] = [];
+			for (const item of view.blocks) {
+				if (view.renderedBlockKeys.has(item.key)) continue;
+				view.renderedBlockKeys.add(item.key);
+				freshBlocks.push(item.block);
+			}
+			const showOmitted = view.handshakes <= 1 && event.omitted > 0;
+			return [...(showOmitted ? [`(${event.omitted} earlier blocks not shown)`] : []), ...freshBlocks.flatMap(blockLines)];
+		}
+		case "block": {
+			if (view.lastBlockDuplicate) return [];
+			const key = event.key;
+			if (key !== undefined) {
+				if (view.renderedBlockKeys.has(key)) return [];
+				view.renderedBlockKeys.add(key);
+			}
 			return blockLines(event.block);
+		}
 		case "status":
+			if (view.handshakes > 1 && view.lastRenderedPhase === event.status.phase) return [];
+			view.lastRenderedPhase = event.status.phase;
 			return [`status: ${event.status.phase}`];
 		case "approval.open":
+			if (view.renderedApprovals.has(event.request.requestId)) return [];
+			view.renderedApprovals.add(event.request.requestId);
 			return [
 				...approvalLines(event.request),
 				...(view.role === "approver" || view.role === "pair"
@@ -155,6 +284,8 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 				`! approval ${event.requestId} ${event.status}${event.decidedBy !== undefined ? ` by ${event.decidedBy}` : ""}`,
 			];
 		case "question.open": {
+			if (view.renderedQuestions.has(event.request.requestId)) return [];
+			view.renderedQuestions.add(event.request.requestId);
 			const hint = event.request.questions.length > 1 ? "<answer 1> | <answer 2>" : "<choice or text>";
 			return [
 				...questionLines(event.request),

@@ -59,6 +59,10 @@ import { ACP_TRUST_CAPABILITY, ACP_TRUST_META_KEY } from "./trust-notice.js";
 import type { AcpInitializeResponse } from "./types.js";
 import {
 	ACP_AGENT_META_KEY,
+	ACP_ATTACH_JOIN_METHOD,
+	ACP_ATTACH_LEAVE_METHOD,
+	ACP_ATTACH_META_KEY,
+	ACP_ATTACH_UPDATE_NOTIFICATION,
 	ACP_BRANCHES_META_KEY,
 	ACP_CEILING_FIELDS,
 	ACP_CEILING_META_KEY,
@@ -253,6 +257,14 @@ function evaluateAttendedOptIn(
 function optInStatus(outcome: AttendedOptInOutcome): { accepted: true } | { accepted: false; reason: string } {
 	return outcome.accepted ? { accepted: true } : { accepted: false, reason: outcome.reason };
 }
+
+const ATTACH_OBSERVER_CAPABILITY = {
+	version: 1,
+	join: ACP_ATTACH_JOIN_METHOD,
+	leave: ACP_ATTACH_LEAVE_METHOD,
+	notification: ACP_ATTACH_UPDATE_NOTIFICATION,
+	readOnly: true,
+} as const;
 
 /** The front and the bound server use one handshake and one capability projection. */
 export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake {
@@ -677,6 +689,7 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 									},
 								}
 							: {}),
+						[ACP_ATTACH_META_KEY]: ATTACH_OBSERVER_CAPABILITY,
 						...(features.collectives
 							? {
 									[ACP_COLLECTIVES_META_KEY]: {

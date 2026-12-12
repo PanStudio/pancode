@@ -6,6 +6,7 @@ import type { AutonomyBoundaryAbortReason } from "../domains/safety/index.js";
 import { createConversationEggs } from "../domains/session/easter-eggs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { SealedCompletion } from "../tools/finish.js";
+import { type AttachController, type AttachScreenPorts, createAttachController } from "./attach-host.js";
 import type { MachineTurnProjectionHost, MachineTurnRequest, MachineTurnResult } from "./job-turn-types.js";
 import type { TurnControlRunner } from "./turn-control-runner.js";
 
@@ -702,6 +703,10 @@ export interface ChatLoop {
 	 * and republished the context view from them, so a reopen reports what live would (SPEC §0). Makes no call.
 	 */
 	nextRequestReady(): Promise<void>;
+	/** Shared attach host controller owned by this chat loop. */
+	attach?: AttachController;
+	/** Bind an attended surface's thin screen ports (notices, shown turns, cards, interviews) into `attach`. */
+	bindAttachScreen?(ports: AttachScreenPorts): () => void;
 	/** Abort the live agent and release pi-ai session-scoped resources before shutdown. */
 	dispose(): void;
 	/**
@@ -1363,6 +1368,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 
 		dispose(): void {
 			loop.disposed = true;
+			api.attach?.dispose();
 			loop.submitOwner?.abort();
 			deps.loopGuard?.setOperatorRepeatTurn(null);
 			loop.pendingPreTurnRead?.abort();
@@ -1407,5 +1413,14 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 	const { submitTracked, submit } = createChatLoopAdmission(loop, api.submit.bind(api));
 	api.submit = submit;
 	Object.assign(api, createChatLoopMachineTurn(loop, state));
+	if (deps.bus !== undefined) {
+		const attach = createAttachController({
+			bus: deps.bus,
+			chat: api,
+			...(deps.session ? { session: deps.session } : {}),
+		});
+		api.attach = attach;
+		api.bindAttachScreen = (ports) => attach.bindScreen(ports);
+	}
 	return api;
 }

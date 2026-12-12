@@ -94,12 +94,27 @@ export type AttachSayOutcome =
 	| { status: "accepted"; via: string; turnId?: string }
 	| { status: "refused"; detail: string };
 
+export interface AttachKeyedBlock {
+	key: string;
+	block: AttachBlock;
+}
+
+/** One synchronous, consistent snapshot of the session owner taken before a client joins live updates. */
+export interface AttachSessionSnapshot {
+	sessionId: string | null;
+	blocks: ReadonlyArray<AttachKeyedBlock>;
+	status: AttachStatus;
+	pendingApprovals: ReadonlyArray<AttachApprovalView>;
+	pendingQuestions: ReadonlyArray<AttachQuestionView>;
+}
+
 /** The running session, as the hub needs it. */
 export interface AttachSessionPort {
-	sessionId(): string | null;
-	/** The transcript on the active path, oldest first. */
-	transcript(): ReadonlyArray<AttachBlock>;
-	status(): AttachStatus;
+	/**
+	 * Take one synchronous snapshot of the owner (active branch with stable ledger keys, current turn/phase,
+	 * sanitized currently pending approvals and questions), flushing any unsent live blocks to existing clients first.
+	 */
+	snapshot(): AttachSessionSnapshot;
 	/** Approval cards waiting for an answer, the one on screen first. */
 	pendingApprovals(): ReadonlyArray<AttachApprovalView>;
 	/** Answer one card by id. A card already answered, or never shown, is stale. */
@@ -215,10 +230,36 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 	let pendingPages: AttachPage[] = [];
 	let closed = false;
 
+	const boundedReplay = (
+		blocks: ReadonlyArray<AttachBlock>,
+		omitted: number,
+		keys?: ReadonlyArray<string>,
+	): Extract<AttachEventBody, { type: "replay" }> => {
+		const start = Math.max(0, blocks.length - REPLAY_TAIL);
+		return {
+			type: "replay",
+			blocks: blocks.slice(start).map(attachBlock),
+			omitted: omitted + start,
+			...(keys !== undefined ? { keys: keys.slice(start) } : {}),
+		};
+	};
+	const encodeForClient = (client: Client, event: AttachEventBody): AttachEventBody => {
+		if (client.version >= 2) return event;
+		switch (event.type) {
+			case "replay":
+				return { type: "replay", blocks: event.blocks, omitted: event.omitted };
+			case "block":
+				return { type: "block", block: event.block };
+			case "status":
+				return { type: "status", status: { phase: event.status.phase } };
+			default:
+				return event;
+		}
+	};
 	const send = (client: Client, event: AttachEventBody): void => {
 		if (client.gone || !attachEventReaches(event.type, client.version)) return;
 		try {
-			client.connection.send(JSON.stringify({ v: client.version, ...event }));
+			client.connection.send(JSON.stringify({ v: client.version, ...encodeForClient(client, event) }));
 		} catch {
 			drop(client, null);
 		}
@@ -293,28 +334,30 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			drop(client, "not admitted");
 			return;
 		}
-		// Read before the client counts as attached: a port that publishes the blocks it has not sent yet does so to
-		// the clients already here, and this one gets them once, in its replay.
-		const transcript = deps.session.transcript();
+		// Take ONE synchronous snapshot before the client counts as attached: a port that publishes blocks it has not
+		// sent yet does so to clients already here, and this client gets the exact snapshot once, then ordered live deltas.
+		const snap = deps.session.snapshot();
 		client.asked = command.role;
 		client.role = role;
 		send(client, {
 			type: "hello",
 			clientId: client.id,
-			sessionId: deps.session.sessionId(),
+			sessionId: snap.sessionId,
 			role,
 			...manifest(client, role),
 		});
 		replayPages(client);
-		const tail = transcript.slice(-REPLAY_TAIL);
-		send(client, {
-			type: "replay",
-			blocks: tail.map(attachBlock),
-			omitted: transcript.length - tail.length,
-		});
-		send(client, { type: "status", status: deps.session.status() });
-		for (const request of deps.session.pendingApprovals()) send(client, { type: "approval.open", request });
-		for (const request of deps.session.pendingQuestions?.() ?? []) send(client, { type: "question.open", request });
+		send(
+			client,
+			boundedReplay(
+				snap.blocks.map((item) => item.block),
+				0,
+				snap.blocks.map((item) => item.key),
+			),
+		);
+		send(client, { type: "status", status: snap.status });
+		for (const request of snap.pendingApprovals) send(client, { type: "approval.open", request });
+		for (const request of snap.pendingQuestions) send(client, { type: "question.open", request });
 		const narrowed = role !== command.role ? ` (asked for ${command.role})` : "";
 		deps.notice("info", `${who(client)} joined as ${role}${narrowed}`);
 		broadcastPresence();
@@ -603,7 +646,12 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		},
 		publish(event) {
 			if (closed) return;
-			const sent: AttachEventBody = event.type === "block" ? { ...event, block: attachBlock(event.block) } : event;
+			const sent: AttachEventBody =
+				event.type === "block"
+					? { ...event, block: attachBlock(event.block) }
+					: event.type === "replay"
+						? boundedReplay(event.blocks, event.omitted, event.keys)
+						: event;
 			for (const client of clients.values()) if (client.role !== null) send(client, sent);
 		},
 		page(request) {

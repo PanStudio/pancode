@@ -11,9 +11,14 @@ import {
 	type TakeOverResult,
 } from "../../contracts/sessions.js";
 import {
+	ACP_ATTACH_JOIN_METHOD,
+	ACP_ATTACH_LEAVE_METHOD,
+	ACP_ATTACH_UPDATE_NOTIFICATION,
 	ACP_SESSION_LIST_METHOD,
 	ACP_SESSION_META_KEY,
 	ACP_UNREADABLE_SESSIONS_META_KEY,
+	AcpAttachJoinResultSchema,
+	AcpAttachUpdateNotificationSchema,
 	AcpSessionList,
 } from "../../contracts/wire.js";
 import type { Supervisor } from "../acp/supervisor.js";
@@ -286,6 +291,81 @@ export class SessionService {
 		}
 		if (saved.liveElsewhere) throw liveConflict(saved.liveElsewhere);
 		return this.supervisor.open(workspaceId, id, saved.name);
+	}
+	/**
+	 * Read-only live attach observer over an admitted local session via an unbound ACP control child.
+	 * The child lives only as long as this callback; aborting `signal` tears down both the observer socket and child.
+	 */
+	async observe(
+		workspaceId: string,
+		sessionId: string,
+		onFrame: (event: "attach.snapshot" | "attach.update", data: unknown) => void,
+		signal: AbortSignal,
+	): Promise<void> {
+		if (this.supervisor.knows(sessionId)) {
+			throw new AppProblem("conflict", "Session is already open in this server.");
+		}
+		await this.supervisor.workspaceControl(
+			workspaceId,
+			async (client, cwd) => {
+				let watchId: string | null = null;
+				const early: Array<unknown> = [];
+				let ended = false;
+				let finish: () => void = () => {};
+				const done = new Promise<void>((resolve) => {
+					finish = () => {
+						if (ended) return;
+						ended = true;
+						resolve();
+					};
+				});
+				signal.addEventListener("abort", finish, { once: true });
+				const deliver = (params: unknown): void => {
+					if (signal.aborted) return;
+					const update = Value.Clean(AcpAttachUpdateNotificationSchema, structuredClone(params));
+					if (!Value.Check(AcpAttachUpdateNotificationSchema, update)) return;
+					if (watchId === null || update.watchId !== watchId || update.sessionId !== sessionId) return;
+					onFrame("attach.update", update);
+					if (update.event.type === "detached") finish();
+				};
+				const offNotification = client.transport.onNotification(ACP_ATTACH_UPDATE_NOTIFICATION, (params) => {
+					if (signal.aborted) return;
+					if (watchId === null) {
+						if (early.length < 64) early.push(params);
+						return;
+					}
+					deliver(params);
+				});
+				let closedCheck: ReturnType<typeof setInterval> | null = null;
+				try {
+					const raw = await client.request<unknown>(ACP_ATTACH_JOIN_METHOD, { sessionId, cwd });
+					const joined = Value.Clean(AcpAttachJoinResultSchema, structuredClone(raw));
+					if (!Value.Check(AcpAttachJoinResultSchema, joined)) {
+						throw new AppProblem("upstream_acp", "PanCode returned an invalid attach snapshot.");
+					}
+					watchId = joined.watchId;
+					if (signal.aborted) return;
+					onFrame("attach.snapshot", joined);
+					for (const queued of early.splice(0)) deliver(queued);
+					if (!ended && !signal.aborted && !client.transport.closed) {
+						closedCheck = setInterval(() => {
+							if (client.transport.closed) finish();
+						}, 200);
+						closedCheck.unref?.();
+						await done;
+					}
+				} finally {
+					if (closedCheck !== null) clearInterval(closedCheck);
+					ended = true;
+					signal.removeEventListener("abort", finish);
+					offNotification();
+					if (watchId !== null && !client.transport.closed) {
+						await client.request(ACP_ATTACH_LEAVE_METHOD, { watchId, sessionId }, 1_000).catch(() => undefined);
+					}
+				}
+			},
+			signal,
+		);
 	}
 	/** The saved history, readable while another process holds the session. */
 	async transcript(workspaceId: string, id: string): Promise<StoredTranscript> {

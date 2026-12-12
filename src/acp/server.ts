@@ -6,6 +6,7 @@ import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../core/defaults.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import type { AcpLiveTelemetry } from "./live-telemetry.js";
 import { createAcpLiveTelemetry } from "./live-telemetry.js";
+import { registerAcpServerAttach } from "./server-attach.js";
 import { registerAcpServerBoard } from "./server-board.js";
 import { registerAcpServerBranches } from "./server-branches.js";
 import { registerAcpServerCatalog, settleAcpWork } from "./server-catalog.js";
@@ -265,6 +266,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	options.transport.onRequest("authenticate", (params) => scope.handshake.authenticate(params));
 	const open = createAcpServerOpen(scope);
 	registerAcpServerCatalog(scope);
+	const attachObserver = registerAcpServerAttach(scope);
 	registerAcpServerBoard(scope);
 	const collectives = registerAcpServerCollectives(scope);
 	registerAcpServerBranches(scope);
@@ -301,6 +303,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	return await new Promise<number>((resolve) => {
 		options.transport.onClose(() => {
 			scope.telemetry.dispose();
+			attachObserver.dispose();
 			collectives.dispose();
 			unsubscribeTelemetryUpdates?.();
 			detachInterviews?.();

@@ -19,7 +19,6 @@ import {
 import type { RunResultFacts } from "../domains/dispatch/index.js";
 import { readRunResultFacts, readRunResultFactsForReplay, runResultWireFacts } from "../domains/dispatch/index.js";
 import { safeStoredIdentifier, safeStoredString } from "./server-bounds.js";
-import type { AcpForwardableEventKind } from "./server-options.js";
 import { ACP_REPLAY_META_KEY, ACP_RUN_RESULT_META_KEY } from "./types.js";
 import type { AcpJob } from "./types-fleet.js";
 
@@ -251,7 +250,7 @@ export const runResultMeta = (runId: string, facts: RunResultFacts | null): Reco
  */
 export const replayDispatchTerminals = (
 	forwardEvent: (
-		kind: AcpForwardableEventKind,
+		kind: "run.completed" | "run.failed",
 		turnId: string | null,
 		terminal: boolean,
 		payload: Record<string, unknown>,

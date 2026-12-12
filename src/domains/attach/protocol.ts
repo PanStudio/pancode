@@ -165,7 +165,7 @@ export interface AttachApprovalView {
 	origin: { kind: "main" } | { kind: "worker"; agentId: string; runId: string };
 	reason: string;
 	target?: string;
-	consequence?: ReadonlyArray<string>;
+	consequence?: string[];
 	mutation?: { kind: "write" | "edit"; bytes: number; replacements: number; digest: string };
 }
 
@@ -178,7 +178,7 @@ export interface AttachQuestionOption {
 export interface AttachQuestionItem {
 	question: string;
 	header?: string;
-	options?: ReadonlyArray<AttachQuestionOption>;
+	options?: AttachQuestionOption[];
 	allowFreeText: boolean;
 	multiSelect?: boolean;
 }
@@ -189,7 +189,19 @@ export interface AttachQuestionItem {
  */
 export interface AttachQuestionView {
 	requestId: string;
-	questions: ReadonlyArray<AttachQuestionItem>;
+	questions: AttachQuestionItem[];
+}
+
+/** Readonly input accepted at the host screen boundary before projecting to wire `AttachQuestionView`. */
+export interface AttachQuestionViewInput {
+	requestId: string;
+	questions: ReadonlyArray<{
+		question: string;
+		header?: string;
+		options?: ReadonlyArray<AttachQuestionOption>;
+		allowFreeText: boolean;
+		multiSelect?: boolean;
+	}>;
 }
 
 /** One question's answer inside a v2 `reply` command; maps 1:1 onto AskUserAnswer.options and value. */
@@ -211,6 +223,10 @@ export interface AttachPage {
 export interface AttachStatus {
 	/** The agent status machine's phase (`idle`, `streaming`, `tool_blocked`, ...). */
 	phase: string;
+	/** Active turn id when running, or null between turns (v2). */
+	turnId?: string | null;
+	/** Active branch leaf turn id on the ledger, or null when none yet (v2). */
+	leafTurnId?: string | null;
 }
 
 export interface AttachPresenceEntry {
@@ -273,8 +289,8 @@ export type AttachEventBody =
 	| { type: "hello"; clientId: string; sessionId: string | null; role: AttachRole; manifest?: AttachManifest }
 	| { type: "role"; role: AttachRole; manifest?: AttachManifest }
 	| { type: "presence"; clients: AttachPresenceEntry[] }
-	| { type: "replay"; blocks: AttachBlock[]; omitted: number }
-	| { type: "block"; block: AttachBlock }
+	| { type: "replay"; blocks: AttachBlock[]; omitted: number; keys?: string[] }
+	| { type: "block"; block: AttachBlock; key?: string }
 	| { type: "status"; status: AttachStatus }
 	| { type: "approval.open"; request: AttachApprovalView }
 	| { type: "approval.closed"; requestId: string; status: "granted" | "denied" | "expired"; decidedBy?: string }
@@ -298,7 +314,17 @@ export type AttachServerEvent = { v: AttachProtocolVersion } & AttachEventBody;
 /** Live events the host session publishes to every attached client; `question.*` and `event` reach v2 clients only. */
 export type AttachLiveEvent = Extract<
 	AttachEventBody,
-	{ type: "block" | "status" | "approval.open" | "approval.closed" | "question.open" | "question.closed" | "event" }
+	{
+		type:
+			| "replay"
+			| "block"
+			| "status"
+			| "approval.open"
+			| "approval.closed"
+			| "question.open"
+			| "question.closed"
+			| "event";
+	}
 >;
 
 /** Whether a client at `version` receives an event of this type. */
@@ -494,17 +520,25 @@ function clip(text: string): string {
 /** The host reminders a request opens with; the model reads them, an attached client reads the operator's words. */
 const LEADING_REMINDERS = /^(?:<system-reminder>\n[\s\S]*?\n<\/system-reminder>(?:\n\n|$))+/u;
 
-/** A transcript block bounded for the wire. */
+/** A transcript block bounded for the wire, stripped to its closed protocol fields. */
 export function attachBlock(block: AttachBlock): AttachBlock {
 	switch (block.kind) {
 		case "tool":
-			return { ...block, args: clip(block.args) };
+			return { kind: "tool", name: block.name, args: clip(block.args), viaGateway: block.viaGateway };
 		case "request":
-			return { ...block, text: clip(block.text.replace(LEADING_REMINDERS, "")) };
-		case "note":
+			return { kind: "request", text: clip(block.text.replace(LEADING_REMINDERS, "")) };
 		case "response":
+			return { kind: "response", text: clip(block.text), reasoning: block.reasoning, model: block.model };
 		case "result":
-			return { ...block, text: clip(block.text) };
+			return {
+				kind: "result",
+				name: block.name,
+				text: clip(block.text),
+				failed: block.failed,
+				viaGateway: block.viaGateway,
+			};
+		case "note":
+			return { kind: "note", title: block.title, text: clip(block.text) };
 	}
 }
 
@@ -545,7 +579,7 @@ export function attachApprovalView(view: {
 }
 
 /** One open `ask_user` round reduced to the fields that may leave the host process. */
-export function attachQuestionView(view: AttachQuestionView): AttachQuestionView {
+export function attachQuestionView(view: AttachQuestionViewInput): AttachQuestionView {
 	return {
 		requestId: view.requestId,
 		questions: view.questions.map((item) => {
@@ -605,15 +639,66 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			break;
 		case "replay":
 			if (!Array.isArray(value.blocks)) return null;
+			if (
+				value.keys !== undefined &&
+				(!Array.isArray(value.keys) ||
+					value.keys.length !== value.blocks.length ||
+					!value.keys.every((key) => typeof key === "string"))
+			)
+				return null;
 			break;
 		case "block":
 			if (!isRecord(value.block)) return null;
+			if (value.key !== undefined && typeof value.key !== "string") return null;
 			break;
-		case "approval.open":
-			if (!isRecord(value.request) || typeof value.request.requestId !== "string") return null;
+		case "status":
+			if (!isRecord(value.status) || typeof value.status.phase !== "string") return null;
 			break;
+		case "approval.open": {
+			const req = value.request;
+			if (
+				!isRecord(req) ||
+				typeof req.requestId !== "string" ||
+				req.requestId.length === 0 ||
+				req.requestId.length > 128 ||
+				typeof req.tool !== "string" ||
+				req.tool.length === 0 ||
+				req.tool.length > 128 ||
+				typeof req.actionClass !== "string" ||
+				req.actionClass.length === 0 ||
+				req.actionClass.length > 128 ||
+				typeof req.reason !== "string" ||
+				!isRecord(req.origin) ||
+				(req.origin.kind !== "main" &&
+					(req.origin.kind !== "worker" ||
+						typeof req.origin.agentId !== "string" ||
+						typeof req.origin.runId !== "string")) ||
+				(req.target !== undefined && typeof req.target !== "string") ||
+				(req.consequence !== undefined &&
+					(!Array.isArray(req.consequence) || !req.consequence.every((line) => typeof line === "string"))) ||
+				(req.mutation !== undefined &&
+					(!isRecord(req.mutation) ||
+						(req.mutation.kind !== "write" && req.mutation.kind !== "edit") ||
+						typeof req.mutation.bytes !== "number" ||
+						!Number.isInteger(req.mutation.bytes) ||
+						req.mutation.bytes < 0 ||
+						typeof req.mutation.replacements !== "number" ||
+						!Number.isInteger(req.mutation.replacements) ||
+						req.mutation.replacements < 0 ||
+						typeof req.mutation.digest !== "string"))
+			)
+				return null;
+			break;
+		}
 		case "approval.closed":
-			if (typeof value.requestId !== "string") return null;
+			if (
+				typeof value.requestId !== "string" ||
+				value.requestId.length === 0 ||
+				value.requestId.length > 128 ||
+				(value.status !== "granted" && value.status !== "denied" && value.status !== "expired") ||
+				(value.decidedBy !== undefined && typeof value.decidedBy !== "string")
+			)
+				return null;
 			break;
 		case "question.open":
 			if (

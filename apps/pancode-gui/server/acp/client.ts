@@ -220,6 +220,20 @@ export function acpProblem(error: unknown) {
 			);
 		if (code === "session_has_children")
 			return new AppProblem("conflict", "This session has forked child sessions. Delete those forks first.");
+		if (
+			code === "attach_unavailable" ||
+			code === "attach_refused" ||
+			code === "attach_timeout" ||
+			code === "attach_mismatch"
+		)
+			return new AppProblem(
+				"unavailable",
+				"This live session is not open for attach on this host. Run /attach observe in that terminal to watch it live.",
+			);
+		if (code === "session_not_live" || code === "session_foreign_owner")
+			return new AppProblem("unavailable", "This session is not live for attach on this host.");
+		if (code === "session_already_bound")
+			return new AppProblem("conflict", "This session is already open in this server.");
 		return new AppProblem(
 			"upstream_acp",
 			`PanCode ACP refused the request (${typeof code === "string" && /^[a-z_]{1,80}$/.test(code) ? code : "protocol_error"}).`,
