@@ -23,7 +23,7 @@ import {
 import { startSessionHeartbeat } from "../../lib/heartbeat/heartbeat.js";
 import { liveSessionRefusal, SessionLiveError, sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import type { SessionEntryInput, SessionMeta, TurnInput } from "./contract.js";
-import { isSessionEntry, type SessionEntry } from "./entries.js";
+import { isSessionEntry, latestLedgerSessionName, type SessionEntry } from "./entries.js";
 import { SessionEntriesIndex } from "./entries-index.js";
 import { initialThinkingLevelEntry } from "./thinking-route.js";
 
@@ -168,7 +168,15 @@ export function resumeSessionState(sessionId: string): {
 		const entriesIndex = new SessionEntriesIndex(join(dir, "current.jsonl"));
 		const fileEntries = entriesIndex.load();
 		const { meta, writer, tree } = engineResumeSession(sessionId, { fileEntries });
-		return { state: owned(meta, writer, entriesIndex), nodes: tree };
+		const sessionState = owned(meta, writer, entriesIndex);
+		// Reconcile an interrupted rename whose sessionInfo row landed before meta.json updated.
+		const ledgerName = latestLedgerSessionName(fileEntries);
+		if (ledgerName.found && ledgerName.name !== sessionState.meta.name) {
+			if (ledgerName.name !== undefined) sessionState.meta.name = ledgerName.name;
+			else delete sessionState.meta.name;
+			persistSessionMeta(sessionState);
+		}
+		return { state: sessionState, nodes: tree };
 	});
 }
 
