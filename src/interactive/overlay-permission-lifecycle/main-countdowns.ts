@@ -155,6 +155,10 @@ export function createMainCountdowns(
 	const notePresence = (): boolean => {
 		away = false;
 		const onScreen = onScreenRequestId();
+		if (onScreen === undefined && state.pendingWorker === null) return false;
+		// The operator can read only one card at a time (#421). Give the asks
+		// behind it a fresh window even if the visible card was already held.
+		for (const [id, entry] of countdowns) if (id !== onScreen) entry.countdown.restart();
 		if (onScreen === undefined) return false;
 		const entry = countdowns.get(onScreen);
 		if (entry === undefined || entry.countdown.state() !== "running") return false;

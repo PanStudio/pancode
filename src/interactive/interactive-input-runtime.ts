@@ -78,6 +78,8 @@ export interface InteractiveInputRuntimeDeps {
 	extensionKey?: (data: string) => boolean;
 	/** A key release (kitty protocol only). */
 	keyReleased?: (data: string) => void;
+	/** An operator keystroke, not a terminal focus or pointer report. */
+	onOperatorKey?: () => void;
 	actions: {
 		suspendProcess?(): void;
 		canExit(): boolean;
@@ -148,8 +150,6 @@ export interface InteractiveInputRuntimeDeps {
 		cancelPermission?(): void;
 		retryPendingPermission?(): boolean;
 		stopTurnFromPermission(): void;
-		/** Any key while a card is up says the operator is present and holds its countdown (#421). */
-		noteOperatorPresence?(): void;
 		canInspectMutation(): boolean;
 		isInspectingMutation(): boolean;
 		toggleMutationInspection(): void;
@@ -994,7 +994,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		}
 		chromePointer.track(data);
 		deps.onInputIngress?.(classifyInputAction(data, deps), data);
-		if (data.length > 0 && !isKeyRelease(data)) deps.overlay.noteOperatorPresence?.();
+		if (data.length > 0 && !isKeyRelease(data) && terminalReportKind(data) === undefined) deps.onOperatorKey?.();
 		// Enter arriving before the parked card mounts must neither submit a
 		// steer nor approve a card the operator has not yet seen.
 		if (deps.overlay.retryPendingPermission?.() && matchesKey(data, "enter")) {
