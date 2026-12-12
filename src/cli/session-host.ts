@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Host-owned session start adapter for `pancode session start`.
+ *
+ * Consumes the single host-lifetime seam (`pancode remote-tab create|end`) over a
+ * narrow fixed argv and binds a verified live session ID from `live/<id>.json`.
+ * A remote-tab ref or PID is never substituted for a session ID, a live session
+ * never spawns a second owner, and retries carrying the same `--request-id`
+ * return the original session without creating duplicates.
+ */
+
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { hostname } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { sha256Hex } from "../core/hash.js";
+import { readJsonFile } from "../core/json-file.js";
+import { resolvePackageRoot } from "../core/package-root.js";
+import { processAlive, processBirthToken } from "../core/process-identity.js";
+import { runCommandVector } from "../core/safe-exec.js";
+import { assertSafeId } from "../core/safe-id.js";
+import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { withStateFileLock } from "../core/state-file-lock.js";
+import { asRecord } from "../core/type-guards.js";
+import { attachSocketReady } from "../domains/attach/socket.js";
+import { canonicalDirOrResolve, listSessionListing } from "../domains/session/history.js";
+import {
+	hostOwnerState,
+	type LiveSessionView,
+	listLiveSessions,
+	liveSessionsDir,
+	liveSessionView,
+	ownerOnThisHost,
+} from "../lib/heartbeat/heartbeat.js";
+import { liveSessionRefusal, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
+import type { ErrorSlug } from "./lib/slugs.js";
+
+const MAX_CWD_BYTES = 4096;
+const REMOTE_TAB_REF_RE = /^[a-z0-9]{12,24}$/u;
+const REQUEST_ID_RE = /^[\x21-\x7e]{1,128}$/u;
+const REMOTE_TAB_CLI_TIMEOUT_MS = 20_000;
+const STARTUP_BIND_TIMEOUT_MS = 15_000;
+const STARTUP_POLL_INTERVAL_MS = 75;
+
+export interface HostSessionControl {
+	readonly surface: "tui" | "run" | "acp" | "process";
+	readonly host: string;
+	readonly pid: number;
+	readonly owner: "alive" | "gone" | "foreign";
+}
+
+export interface HostSessionStartRecord {
+	readonly id: string;
+	readonly host: string;
+	readonly cwd: string;
+	readonly pid: number;
+	readonly surface: "tui" | "run" | "acp";
+	readonly state: "live" | "stale" | "terminating" | "ended";
+	readonly startedAt: string;
+	readonly attachAvailable: boolean;
+	readonly hostRef: string;
+	readonly control: HostSessionControl | null;
+}
+
+export type HostStartResult =
+	| { readonly ok: true; readonly deduplicated: boolean; readonly session: HostSessionStartRecord }
+	| { readonly ok: false; readonly slug: ErrorSlug; readonly message: string; readonly exitCode: number };
+
+interface StartReceipt {
+	readonly schema: 1;
+	readonly requestId: string;
+	readonly cwd: string;
+	readonly resumeId: string | null;
+	readonly sessionId: string;
+	readonly hostRef: string;
+	readonly host: string;
+	readonly pid: number;
+	readonly surface: "tui" | "run" | "acp";
+	readonly startedAt: string;
+}
+
+function hasControlChars(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+	}
+	return false;
+}
+
+/** Validate and canonicalize an existing directory path from CLI flags. */
+export function canonicalExistingDir(raw: string): { ok: true; cwd: string } | { ok: false; error: string } {
+	if (raw.length === 0 || Buffer.byteLength(raw, "utf8") > MAX_CWD_BYTES || hasControlChars(raw)) {
+		return { ok: false, error: "directory path must be non-empty without control characters" };
+	}
+	try {
+		const real = realpathSync(resolve(raw));
+		if (!statSync(real).isDirectory()) return { ok: false, error: `not a directory: ${raw}` };
+		return { ok: true, cwd: real };
+	} catch (error) {
+		return {
+			ok: false,
+			error: `directory is not accessible: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
+}
+
+function resolveSelfCliCommand(): { file: string; prefix: readonly string[] } {
+	const argv1 = process.argv[1];
+	if (argv1 && existsSync(argv1)) {
+		const resolved = resolve(argv1);
+		if (/\.[cm]?js$/u.test(resolved)) return { file: process.execPath, prefix: [resolved] };
+		if (/\.[cm]?ts$/u.test(resolved)) return { file: process.execPath, prefix: [...process.execArgv, resolved] };
+	}
+	return { file: process.execPath, prefix: [join(resolvePackageRoot(), "dist", "cli", "index.js")] };
+}
+
+function isDescendantOf(pid: number, ancestorPid: number): boolean {
+	if (pid === ancestorPid) return true;
+	if (process.platform !== "linux") return false;
+	let current = pid;
+	for (let depth = 0; depth < 4; depth += 1) {
+		try {
+			const status = readFileSync(`/proc/${current}/status`, "utf8");
+			const match = /^PPid:\s*(\d+)/mu.exec(status);
+			const ppid = match?.[1] ? Number.parseInt(match[1], 10) : 0;
+			if (!Number.isSafeInteger(ppid) || ppid <= 1) return false;
+			if (ppid === ancestorPid) return true;
+			current = ppid;
+		} catch {
+			return false;
+		}
+	}
+	return false;
+}
+
+function receiptPathFor(requestId: string): string {
+	// Three dot-separated segments (`req-<hash>.start.json`) stay inside `live/` and are ignored by `listLiveSessions()`.
+	return join(liveSessionsDir(), `req-${sha256Hex(requestId).slice(0, 24)}.start.json`);
+}
+
+function readStartReceipt(path: string, requestId: string): StartReceipt | null {
+	const raw = asRecord(readJsonFile(path));
+	if (
+		raw === null ||
+		raw.schema !== 1 ||
+		raw.requestId !== requestId ||
+		typeof raw.cwd !== "string" ||
+		(raw.resumeId !== null && typeof raw.resumeId !== "string") ||
+		typeof raw.sessionId !== "string" ||
+		typeof raw.hostRef !== "string" ||
+		typeof raw.host !== "string" ||
+		typeof raw.pid !== "number" ||
+		!Number.isSafeInteger(raw.pid) ||
+		(raw.surface !== "tui" && raw.surface !== "run" && raw.surface !== "acp") ||
+		typeof raw.startedAt !== "string"
+	) {
+		return null;
+	}
+	return {
+		schema: 1,
+		requestId: raw.requestId,
+		cwd: raw.cwd,
+		resumeId: raw.resumeId,
+		sessionId: raw.sessionId,
+		hostRef: raw.hostRef,
+		host: raw.host,
+		pid: raw.pid,
+		surface: raw.surface,
+		startedAt: raw.startedAt,
+	};
+}
+
+function buildStartedRecord(view: LiveSessionView, hostRef: string): HostSessionStartRecord {
+	const { record } = view;
+	const owner = ownerOnThisHost(view);
+	return {
+		id: record.id,
+		host: record.host,
+		cwd: canonicalDirOrResolve(record.cwd),
+		pid: record.pid,
+		surface: record.surface,
+		state: view.terminateRequested ? "terminating" : view.stale ? "stale" : "live",
+		startedAt: record.startedAt,
+		attachAvailable: attachSocketReady(record.id),
+		hostRef,
+		control: { surface: record.surface, host: record.host, pid: record.pid, owner },
+	};
+}
+
+function extractRemoteTabError(stdout: string, stderr: string, exitCode: number): string {
+	try {
+		const parsed = asRecord(JSON.parse(stdout));
+		if (typeof parsed?.error === "string" && parsed.error.trim().length > 0) return parsed.error.trim();
+	} catch {
+		// Fall through to stderr when the child emitted plain error text.
+	}
+	const trimmed = stderr.trim();
+	if (trimmed.length > 0) return trimmed.split("\n")[0] ?? trimmed;
+	return `remote-tab exited with code ${exitCode}`;
+}
+
+async function runRemoteTab(subArgs: readonly string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+	const cli = resolveSelfCliCommand();
+	const result = await runCommandVector(cli.file, [...cli.prefix, "remote-tab", ...subArgs], {
+		baseEnv: process.env,
+		timeoutMs: REMOTE_TAB_CLI_TIMEOUT_MS,
+	});
+	return { exitCode: result.exitCode ?? 1, stdout: result.stdout, stderr: result.stderr };
+}
+
+function matchBoundLiveSession(input: {
+	canonicalCwd: string;
+	livePid: number;
+	liveBirth: string | null;
+	ref: string;
+	resumeId: string | null;
+	priorLiveIds: ReadonlySet<string>;
+	launchStartedAt: number;
+}): LiveSessionView | null {
+	const localHost = hostname();
+	const { sessions } = listLiveSessions();
+	for (const view of sessions) {
+		const { record } = view;
+		if (record.host !== localHost) continue;
+		if (ownerOnThisHost(view) !== "alive") continue;
+		if (canonicalDirOrResolve(record.cwd) !== input.canonicalCwd) continue;
+		if (input.resumeId !== null) {
+			if (record.id !== input.resumeId) continue;
+			const startedMs = Date.parse(record.startedAt);
+			if (
+				record.pid === input.livePid ||
+				isDescendantOf(record.pid, input.livePid) ||
+				(Number.isFinite(startedMs) && startedMs >= input.launchStartedAt - 2_000)
+			) {
+				return view;
+			}
+			continue;
+		}
+		// Never treat the host ref as a session ID.
+		if (record.id === input.ref) continue;
+		if (record.pid === input.livePid) {
+			if (input.liveBirth === null || record.birth === null || record.birth === input.liveBirth) return view;
+			continue;
+		}
+		if (!input.priorLiveIds.has(record.id) && isDescendantOf(record.pid, input.livePid)) return view;
+	}
+	return null;
+}
+
+async function performHostStart(input: {
+	canonicalCwd: string;
+	resumeId: string | null;
+	requestId: string | null;
+	receiptPath: string | null;
+}): Promise<HostStartResult> {
+	const { canonicalCwd, resumeId, requestId, receiptPath } = input;
+	if (requestId !== null && receiptPath !== null) {
+		const existing = readStartReceipt(receiptPath, requestId);
+		if (existing !== null) {
+			if (existing.cwd !== canonicalCwd || existing.resumeId !== resumeId) {
+				return {
+					ok: false,
+					slug: "flag_conflict",
+					message: `request-id '${requestId}' was already used for a different session start request`,
+					exitCode: 2,
+				};
+			}
+			const live = liveSessionView(existing.sessionId);
+			if (live !== null && ownerOnThisHost(live) !== "gone") {
+				return { ok: true, deduplicated: true, session: buildStartedRecord(live, existing.hostRef) };
+			}
+			return {
+				ok: true,
+				deduplicated: true,
+				session: {
+					id: existing.sessionId,
+					host: existing.host,
+					cwd: existing.cwd,
+					pid: existing.pid,
+					surface: existing.surface,
+					state: "ended",
+					startedAt: existing.startedAt,
+					attachAvailable: false,
+					hostRef: existing.hostRef,
+					control: null,
+				},
+			};
+		}
+	}
+
+	if (resumeId !== null) {
+		const listed = listSessionListing(canonicalCwd);
+		const saved = listed.sessions.find(
+			(meta) => meta.id === resumeId && canonicalDirOrResolve(meta.cwd, canonicalCwd) === canonicalCwd,
+		);
+		if (!saved) {
+			return {
+				ok: false,
+				slug: "not_found",
+				message: `no saved session '${resumeId}' in ${canonicalCwd}`,
+				exitCode: 1,
+			};
+		}
+		const liveOwner = sessionLiveOwner(saved);
+		if (liveOwner !== null) {
+			return {
+				ok: false,
+				slug: "session_live",
+				message: liveSessionRefusal(resumeId, liveOwner),
+				exitCode: 1,
+			};
+		}
+	}
+
+	const priorLiveIds = new Set(listLiveSessions().sessions.map((view) => view.record.id));
+	const launchStartedAt = Date.now();
+	const createArgs = ["create", "--cwd", canonicalCwd, ...(resumeId !== null ? ["--member", resumeId] : []), "--json"];
+	const created = await runRemoteTab(createArgs);
+	if (created.exitCode !== 0) {
+		return {
+			ok: false,
+			slug: "io",
+			message: `host session start failed: ${extractRemoteTabError(created.stdout, created.stderr, created.exitCode)}`,
+			exitCode: 1,
+		};
+	}
+
+	let parsed: Record<string, unknown> | null = null;
+	try {
+		parsed = asRecord(JSON.parse(created.stdout));
+	} catch {
+		return {
+			ok: false,
+			slug: "io",
+			message: "host session owner returned invalid JSON",
+			exitCode: 1,
+		};
+	}
+	if (
+		parsed === null ||
+		parsed.ok !== true ||
+		typeof parsed.ref !== "string" ||
+		!REMOTE_TAB_REF_RE.test(parsed.ref) ||
+		typeof parsed.livePid !== "number" ||
+		!Number.isSafeInteger(parsed.livePid) ||
+		parsed.livePid <= 0
+	) {
+		const errorText = typeof parsed?.error === "string" ? parsed.error : "missing verified ref or livePid";
+		return {
+			ok: false,
+			slug: "io",
+			message: `host session start failed: ${errorText}`,
+			exitCode: 1,
+		};
+	}
+
+	const ref = parsed.ref;
+	const livePid = parsed.livePid;
+	const matchInput = {
+		canonicalCwd,
+		livePid,
+		liveBirth: processBirthToken(livePid),
+		ref,
+		resumeId,
+		priorLiveIds,
+		launchStartedAt,
+	};
+	const deadline = Date.now() + STARTUP_BIND_TIMEOUT_MS;
+	let bound: LiveSessionView | null = null;
+	while (Date.now() < deadline) {
+		bound = matchBoundLiveSession(matchInput);
+		if (bound !== null) break;
+		if (!processAlive(livePid)) {
+			// Check once more after exit in case the launcher exec/reparented before writing its live record.
+			bound = matchBoundLiveSession(matchInput);
+			break;
+		}
+		await sleep(STARTUP_POLL_INTERVAL_MS);
+	}
+
+	if (bound === null) {
+		await runRemoteTab(["end", ref, "--json"]).catch(() => {
+			// Best-effort cleanup so a failed startup bind does not leave an orphan host session.
+		});
+		return {
+			ok: false,
+			slug: "io",
+			message: `host session (${ref}) started pid ${livePid} but did not register a live session id before timeout`,
+			exitCode: 1,
+		};
+	}
+
+	const started = buildStartedRecord(bound, ref);
+	if (requestId !== null && receiptPath !== null) {
+		const receipt: StartReceipt = {
+			schema: 1,
+			requestId,
+			cwd: canonicalCwd,
+			resumeId,
+			sessionId: started.id,
+			hostRef: ref,
+			host: started.host,
+			pid: started.pid,
+			surface: started.surface,
+			startedAt: started.startedAt,
+		};
+		safeResourceWrite(receiptPath, `${JSON.stringify(receipt)}\n`, { mode: 0o600, durable: true });
+	}
+	return { ok: true, deduplicated: false, session: started };
+}
+
+export async function startHostSession(options: {
+	cwd: string;
+	resume?: string;
+	requestId?: string;
+}): Promise<HostStartResult> {
+	const dir = canonicalExistingDir(options.cwd);
+	if (!dir.ok) return { ok: false, slug: "usage", message: dir.error, exitCode: 2 };
+	let resumeId: string | null = null;
+	if (options.resume !== undefined) {
+		try {
+			assertSafeId(options.resume, "session");
+			resumeId = options.resume;
+		} catch (error) {
+			return {
+				ok: false,
+				slug: "usage",
+				message: error instanceof Error ? error.message : String(error),
+				exitCode: 2,
+			};
+		}
+	}
+	let requestId: string | null = null;
+	if (options.requestId !== undefined) {
+		if (!REQUEST_ID_RE.test(options.requestId)) {
+			return {
+				ok: false,
+				slug: "usage",
+				message: "--request-id must contain 1-128 printable ASCII characters without spaces",
+				exitCode: 2,
+			};
+		}
+		requestId = options.requestId;
+	}
+	if (requestId === null) {
+		return performHostStart({ canonicalCwd: dir.cwd, resumeId, requestId: null, receiptPath: null });
+	}
+	const receiptPath = receiptPathFor(requestId);
+	return withStateFileLock(
+		receiptPath,
+		() => performHostStart({ canonicalCwd: dir.cwd, resumeId, requestId, receiptPath }),
+		{ timeoutMs: STARTUP_BIND_TIMEOUT_MS + REMOTE_TAB_CLI_TIMEOUT_MS, note: `session start ${requestId}` },
+	);
+}
+
+export function liveOwnerControl(
+	live: LiveSessionView | null,
+	owner: { host: string; pid: number; birth: string | null } | null,
+): HostSessionControl | null {
+	if (live !== null) {
+		return {
+			surface: live.record.surface,
+			host: live.record.host,
+			pid: live.record.pid,
+			owner: ownerOnThisHost(live),
+		};
+	}
+	if (owner !== null) {
+		return {
+			surface: "process",
+			host: owner.host,
+			pid: owner.pid,
+			owner: hostOwnerState(owner),
+		};
+	}
+	return null;
+}

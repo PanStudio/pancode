@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
@@ -17,7 +17,8 @@ import {
 	sessionHeaderIssue,
 	UnreadableSessionError,
 } from "../../engine/session.js";
-import { liveSessionOwner } from "../../lib/heartbeat/live-owner.js";
+import { type LiveSessionView, listLiveSessions, ownerOnThisHost } from "../../lib/heartbeat/heartbeat.js";
+import { liveSessionOwner, sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import { collectSessionEntries } from "./compaction/session-entries.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "./contract.js";
 import { resolveSessionCwd } from "./cwd-fallback.js";
@@ -137,6 +138,98 @@ export function listSessionListing(cwd: string): SessionListing {
 		a.lastActivityAt === b.lastActivityAt ? a.id.localeCompare(b.id) : a.lastActivityAt > b.lastActivityAt ? -1 : 1,
 	);
 	return { sessions, unreadable };
+}
+
+export interface WorkspaceSessionEntry {
+	id: string;
+	cwd: string;
+	saved: SessionMeta | null;
+	live: LiveSessionView | null;
+	owner: PancodeSessionOwner | null;
+	lastActivityAt: string;
+}
+
+export interface WorkspaceSessionListing {
+	cwd: string;
+	sessions: WorkspaceSessionEntry[];
+	unreadable: UnreadableSession[];
+	malformed: string[];
+}
+
+export function canonicalDirOrResolve(path: string, base?: string): string {
+	const resolved = base !== undefined ? resolve(base, path) : resolve(path);
+	try {
+		return realpathSync(resolved);
+	} catch {
+		return resolved;
+	}
+}
+
+/**
+ * One deduplicated list of live and saved sessions for a canonical workspace directory, shared by
+ * `pancode session list --cwd ... --include-saved` and the GUI history adapter so both surfaces agree on
+ * session identity, liveness and saved/live deduplication.
+ */
+export function listWorkspaceSessions(cwd: string): WorkspaceSessionListing {
+	const canonicalCwd = canonicalDirOrResolve(cwd);
+	const listed = listSessionListing(canonicalCwd);
+	const liveListed = listLiveSessions();
+	const cwdMatches = new Map<string, boolean>();
+	const belongsToWorkspace = (recordedCwd: string): boolean => {
+		const cached = cwdMatches.get(recordedCwd);
+		if (cached !== undefined) return cached;
+		let match = false;
+		try {
+			match = realpathSync(resolve(canonicalCwd, recordedCwd)) === canonicalCwd;
+		} catch {
+			// A recorded directory that no longer resolves cannot belong to this workspace.
+		}
+		cwdMatches.set(recordedCwd, match);
+		return match;
+	};
+	const liveById = new Map<string, LiveSessionView>();
+	for (const view of liveListed.sessions) {
+		if (canonicalDirOrResolve(view.record.cwd) !== canonicalCwd) continue;
+		liveById.set(view.record.id, view);
+	}
+	const entries = new Map<string, WorkspaceSessionEntry>();
+	for (const meta of listed.sessions) {
+		if (!belongsToWorkspace(meta.cwd)) continue;
+		const live = liveById.get(meta.id) ?? null;
+		const liveAlive = live !== null && ownerOnThisHost(live) !== "gone";
+		const owner: PancodeSessionOwner | null = liveAlive
+			? { host: live.record.host, pid: live.record.pid, birth: live.record.birth }
+			: sessionLiveOwner(meta);
+		const savedAt = meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt;
+		const liveAt = liveAlive ? live.record.at || live.record.startedAt : "";
+		const lastActivityAt = liveAt > savedAt ? liveAt : savedAt;
+		entries.set(meta.id, {
+			id: meta.id,
+			cwd: canonicalCwd,
+			saved: meta,
+			live: liveAlive ? live : null,
+			owner,
+			lastActivityAt,
+		});
+	}
+	for (const view of liveById.values()) {
+		if (entries.has(view.record.id)) continue;
+		if (ownerOnThisHost(view) === "gone") continue;
+		const { record } = view;
+		entries.set(record.id, {
+			id: record.id,
+			cwd: canonicalCwd,
+			saved: null,
+			live: view,
+			owner: { host: record.host, pid: record.pid, birth: record.birth },
+			lastActivityAt: record.at || record.startedAt,
+		});
+	}
+	const sessions = [...entries.values()].sort((a, b) =>
+		a.lastActivityAt === b.lastActivityAt ? a.id.localeCompare(b.id) : a.lastActivityAt > b.lastActivityAt ? -1 : 1,
+	);
+	const unreadable = listed.unreadable.filter((entry) => belongsToWorkspace(entry.cwd));
+	return { cwd: canonicalCwd, sessions, unreadable, malformed: liveListed.malformed };
 }
 
 /**

@@ -227,7 +227,7 @@ export function sessionRoutes(
 	);
 	register(app, hub, routes.newSession, ({ params }, context) =>
 		commands.run(`session.new:${params.id}`, idempotencyKey(context), {}, async () => {
-			const opened = await supervisor.open(params.id);
+			const opened = await sessions.create(params.id);
 			controls.claimIfFree(opened.id, requestClient(context).clientId);
 			return opened;
 		}),

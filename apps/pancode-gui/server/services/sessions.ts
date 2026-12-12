@@ -28,6 +28,97 @@ const SURFACE_WORDS: Readonly<Record<LiveElsewhere["surface"], string>> = {
 const holderText = (live: LiveElsewhere) => `${SURFACE_WORDS[live.surface]} (pid ${live.pid} on ${live.host})`;
 const liveConflict = (live: LiveElsewhere) =>
 	new AppProblem("conflict", `${holderText(live)}. Take it over to continue here.`);
+
+export interface HostStartedSession {
+	readonly id: string;
+	readonly workspaceId: string;
+	readonly host: string;
+	readonly cwd: string;
+	readonly pid: number;
+	readonly surface: "tui" | "run" | "acp";
+	readonly state: "live" | "stale" | "terminating" | "ended";
+	readonly startedAt: string;
+	readonly attachAvailable: boolean;
+	readonly deduplicated: boolean;
+}
+
+export interface HostListedSession {
+	readonly id: string;
+	readonly cwd: string;
+	readonly host: string | null;
+	readonly pid: number | null;
+	readonly surface: string | null;
+	readonly state: string;
+	readonly live: boolean;
+	readonly saved: boolean;
+	readonly attachAvailable: boolean;
+	readonly lastActivityAt: string;
+	readonly name?: string;
+}
+
+function parseHostStartedSession(raw: unknown, workspaceId: string): HostStartedSession {
+	if (typeof raw !== "object" || raw === null)
+		throw new AppProblem("operation_failed", "Host session start returned an invalid response.");
+	const doc = raw as { ok?: unknown; deduplicated?: unknown; session?: unknown };
+	if (doc.ok !== true || typeof doc.session !== "object" || doc.session === null)
+		throw new AppProblem("operation_failed", "Host session start did not return a live session.");
+	const { id, host, cwd, pid, surface, state, startedAt, attachAvailable } = doc.session as Record<string, unknown>;
+	if (
+		typeof id !== "string" ||
+		id.length === 0 ||
+		typeof host !== "string" ||
+		typeof cwd !== "string" ||
+		typeof pid !== "number" ||
+		!Number.isSafeInteger(pid) ||
+		pid <= 0 ||
+		(surface !== "tui" && surface !== "run" && surface !== "acp") ||
+		(state !== "live" && state !== "stale" && state !== "terminating" && state !== "ended") ||
+		typeof startedAt !== "string" ||
+		typeof attachAvailable !== "boolean"
+	) {
+		throw new AppProblem("operation_failed", "Host session start returned incomplete session identity.");
+	}
+	return {
+		id,
+		workspaceId,
+		host,
+		cwd,
+		pid,
+		surface,
+		state,
+		startedAt,
+		attachAvailable,
+		deduplicated: doc.deduplicated === true,
+	};
+}
+
+function parseHostListedSessions(raw: unknown): HostListedSession[] {
+	if (typeof raw !== "object" || raw === null)
+		throw new AppProblem("operation_failed", "Host session list returned an invalid response.");
+	const sessions = (raw as { sessions?: unknown }).sessions;
+	if (!Array.isArray(sessions))
+		throw new AppProblem("operation_failed", "Host session list returned an invalid sessions array.");
+	const rows: HostListedSession[] = [];
+	for (const entry of sessions) {
+		if (typeof entry !== "object" || entry === null) continue;
+		const item = entry as Record<string, unknown>;
+		if (typeof item.id !== "string" || typeof item.cwd !== "string" || typeof item.state !== "string") continue;
+		rows.push({
+			id: item.id,
+			cwd: item.cwd,
+			host: typeof item.host === "string" ? item.host : null,
+			pid: typeof item.pid === "number" && Number.isSafeInteger(item.pid) ? item.pid : null,
+			surface: typeof item.surface === "string" ? item.surface : null,
+			state: item.state,
+			live: item.live === true,
+			saved: item.saved === true,
+			attachAvailable: item.attachAvailable === true,
+			lastActivityAt: typeof item.lastActivityAt === "string" ? item.lastActivityAt : "",
+			...(typeof item.name === "string" ? { name: item.name } : {}),
+		});
+	}
+	return rows;
+}
 export class SessionService {
 	/** Each held session's board: its views, pictures and dataset previews. */
 	readonly board: BoardViewService;
@@ -167,6 +258,47 @@ export class SessionService {
 			(await this.readHistoryOverAcp(workspaceId)).find((row) => row.id === id);
 		if (!row) throw notFound();
 		return row;
+	}
+	/** Start a supervised ACP chat session for the GUI; keeps current desktop chat usable. */
+	create(workspaceId: string) {
+		return this.supervisor.open(workspaceId);
+	}
+	/**
+	 * Start a host-owned PanCode session through the one fixed CLI host contract (`pancode session start`),
+	 * sharing owner lifetime with remote-tab and PanVoice without launching a second owner over a live member.
+	 */
+	async startHost(
+		workspaceId: string,
+		options: { resume?: string; requestId?: string; signal?: AbortSignal } = {},
+	): Promise<HostStartedSession> {
+		if (!this.cli) throw new AppProblem("unsupported", "This server cannot start a host-owned session.");
+		const { path } = await this.workspaces.get(workspaceId);
+		if (options.resume !== undefined) {
+			if (this.supervisor.knows(options.resume))
+				throw new AppProblem("conflict", "Session is already open in this server.");
+			// Without a requestId, reject a live member up front; with one, let the host check the receipt first so retries deduplicate.
+			if (options.requestId === undefined) {
+				const existing = (await this.history(workspaceId, options.signal)).find((row) => row.id === options.resume);
+				if (existing?.liveElsewhere) throw liveConflict(existing.liveElsewhere);
+			}
+		}
+		const raw = await this.cli.run(
+			{
+				kind: "session.start",
+				...(options.resume !== undefined ? { resume: options.resume } : {}),
+				...(options.requestId !== undefined ? { requestId: options.requestId } : {}),
+			},
+			path,
+			options.signal,
+		);
+		return parseHostStartedSession(raw, workspaceId);
+	}
+	/** List deduplicated live and saved workspace sessions through the same fixed CLI host contract. */
+	async listHost(workspaceId: string, signal?: AbortSignal): Promise<HostListedSession[]> {
+		if (!this.cli) throw new AppProblem("unsupported", "This server cannot query the host session list.");
+		const { path } = await this.workspaces.get(workspaceId);
+		const raw = await this.cli.run({ kind: "session.list", includeSaved: true }, path, signal);
+		return parseHostListedSessions(raw);
 	}
 	async load(workspaceId: string, id: string) {
 		const saved = await this.find(workspaceId, id);
