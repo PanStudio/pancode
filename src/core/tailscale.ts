@@ -4,6 +4,7 @@ import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join, win32 } from "node:path";
 import { runCommandVector } from "./safe-exec.js";
+import { isRecord } from "./type-guards.js";
 
 const WSL_WINDOWS_TAILSCALE = [
 	"/mnt/c/Program Files/Tailscale/tailscale.exe",
@@ -199,35 +200,36 @@ export async function readTailscaleStatus(
 	return parseTailscaleStatus(result.stdout, executable);
 }
 
-/** Choose port 443 when free, else 8443 when free, else null, without modifying existing serve entries. */
-function pickTailscaleServePort(raw: string): 443 | 8443 | null {
-	const trimmed = raw.trim();
-	if (!trimmed) return 443;
+/** Foreground publishers own ports under their session ids, alongside the persistent top-level entries. */
+function pickTailscaleServePort(raw: string): TailscaleServePortResult {
+	const invalid = { ok: false, code: "invalid", reason: "Tailscale returned invalid serve status output." } as const;
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(trimmed);
+		parsed = JSON.parse(raw);
 	} catch {
-		return 443;
+		return invalid;
 	}
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return 443;
-	const data = parsed as Record<string, unknown>;
+	if (!isRecord(parsed)) return invalid;
+	const foreground = parsed.Foreground ?? {};
+	if (!isRecord(foreground)) return invalid;
 	const taken = new Set<number>();
-	if (data.TCP && typeof data.TCP === "object" && !Array.isArray(data.TCP)) {
-		for (const [key, value] of Object.entries(data.TCP as Record<string, unknown>)) {
-			if (!value) continue;
-			const port = Number(key);
-			if (Number.isInteger(port)) taken.add(port);
-		}
-	}
-	if (data.Web && typeof data.Web === "object" && !Array.isArray(data.Web)) {
-		for (const key of Object.keys(data.Web as Record<string, unknown>)) {
+	for (const config of [parsed, ...Object.values(foreground)]) {
+		if (!isRecord(config)) return invalid;
+		const tcp = config.TCP ?? {};
+		const web = config.Web ?? {};
+		if (!isRecord(tcp) || !isRecord(web)) return invalid;
+		for (const port of Object.keys(tcp)) taken.add(Number(port));
+		for (const key of Object.keys(web)) {
 			const match = /:(\d+)$/u.exec(key);
 			if (match) taken.add(Number(match[1]));
 		}
 	}
-	if (!taken.has(443)) return 443;
-	if (!taken.has(8443)) return 8443;
-	return null;
+	for (const port of [443, 8443] as const) if (!taken.has(port)) return { ok: true, port };
+	return {
+		ok: false,
+		code: "ports_busy",
+		reason: "Tailscale serve ports 443 and 8443 are both already in use on this computer.",
+	};
 }
 
 /** Check `tailscale serve status --json` and pick 443 or 8443 without modifying existing entries. */
@@ -263,15 +265,7 @@ export async function readTailscaleServePort(
 			reason: "Could not read Tailscale serve status on this computer.",
 		};
 	}
-	const port = pickTailscaleServePort(result.stdout);
-	if (port === null) {
-		return {
-			ok: false,
-			code: "ports_busy",
-			reason: "Tailscale serve ports 443 and 8443 are both already in use on this computer.",
-		};
-	}
-	return { ok: true, port };
+	return pickTailscaleServePort(result.stdout);
 }
 
 /** The exact published HTTPS origin for this computer's tailnet name and serve port. */
