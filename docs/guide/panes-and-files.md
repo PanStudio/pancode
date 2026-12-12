@@ -9,7 +9,7 @@ This page covers the PanCode window, Panos at home, agent tabs and panes, the wi
 Bare `pancode` boots straight into the terminal it was started in. It starts no
 other program and installs nothing beyond PanCode itself. On Linux x64 (glibc
 2.28 or newer), WSL, macOS and native Windows x64, the installer places the
-PanCode window (`0.5.32-9`, built on Rio `v0.5.32`) beside PanCode, and the app
+PanCode window (`0.5.32-10`, built on Rio `v0.5.32`) beside PanCode, and the app
 launcher, Start Menu or `~/Applications/PanCode.app` opens PanCode in the exact
 window version this build ships. In
 the PanCode window, unless your settings set `interface.mode` or
@@ -168,7 +168,7 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
   concurrent auto-opened tabs) and restores keyboard focus to Panos's tab so
   typing is uninterrupted
   ([panterm-lane-tabs.ts](../../src/interactive/panterm-lane-tabs.ts)).
-- **The `terminal` tool and `PANTERM_CONTROL`.** The PanCode window (`0.5.32-9`)
+- **The `terminal` tool and `PANTERM_CONTROL`.** The PanCode window (`0.5.32-10`)
   exposes a local owner-only control channel (`PANTERM_CONTROL`; on Linux and
   macOS the socket lives at `<runtime dir>/pancode/control-<hash>.sock` when a
   private runtime directory exists and the path fits the Unix socket length
