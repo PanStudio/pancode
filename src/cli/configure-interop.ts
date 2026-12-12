@@ -18,7 +18,7 @@ import {
 import { printOk } from "./argv.js";
 import { askYesNo } from "./ask.js";
 import { railPrefix } from "./configure-connection.js";
-import { createInstallPresenter, type InstallPresenter, shortenPath } from "./install-presenter.js";
+import { createInstallPresenter, shortenPath } from "./install-presenter.js";
 import { canSelect, promptMultiSelect } from "./select.js";
 
 const PEER_TRUST_NOTE =
@@ -48,8 +48,6 @@ function proposalHint(proposal: InteropProposal): string {
 interface InteropReviewIo {
 	rl: Pick<ReturnType<typeof createInterface>, "question"> | null;
 	streams?: { in: NodeJS.ReadableStream; out: NodeJS.WritableStream };
-	presenter?: InstallPresenter;
-	rail?: string;
 }
 
 export async function runInteropReview(io: InteropReviewIo): Promise<number> {
@@ -74,7 +72,7 @@ export async function runInteropReview(io: InteropReviewIo): Promise<number> {
 	const accepted: InteropAgentId[] = [];
 	const declined: InteropAgentId[] = [];
 	if (interactive && streams) {
-		const presenter = io.presenter ?? createInstallPresenter({ stream: streams.out });
+		const presenter = createInstallPresenter({ stream: streams.out });
 		for (const reason of unoffered) presenter.note(reason);
 		presenter.note(
 			`PanCode found ${proposals.length === 1 ? "one coding agent" : `${proposals.length} coding agents`} it can delegate to. ${PEER_TRUST_NOTE}${proposals.some((p) => p.needsNetworkInstall) ? " Adapters that run through npx are fetched the first time you delegate." : ""}`,
@@ -82,7 +80,7 @@ export async function runInteropReview(io: InteropReviewIo): Promise<number> {
 		const result = await promptMultiSelect<InteropAgentId>({
 			heading: ["", chalk.bold("Delegate to any of these?")],
 			choices: proposals.map((p) => ({ value: p.kind, label: p.label, hint: proposalHint(p) })),
-			railPrefix: io.rail ?? railPrefix(presenter.isPlain()),
+			railPrefix: railPrefix(presenter.isPlain()),
 			backLabel: "back",
 			confirmLabel: "confirm",
 			clearOnExit: true,
@@ -101,17 +99,14 @@ export async function runInteropReview(io: InteropReviewIo): Promise<number> {
 
 	if (accepted.length > 0) {
 		const result = acceptInteropAgents(accepted, report);
-		for (const diagnostic of result.diagnostics) {
-			if (io.presenter) io.presenter.warn(diagnostic);
-			else output.write(`note: ${diagnostic}\n`);
-		}
-		if (!io.presenter) for (const id of result.wired) printOk(`delegation agent ${id} added; use \`/run ${id} <task>\``);
+		for (const diagnostic of result.diagnostics) output.write(`note: ${diagnostic}\n`);
+		for (const id of result.wired) printOk(`delegation agent ${id} added; use \`/run ${id} <task>\``);
 	}
 	if (declined.length > 0) {
 		declineInteropAgents(declined, report);
-		const line = `Declined ${declined.join(", ")}. PanCode remembers this choice for the current executable and adapter.`;
-		if (io.presenter) io.presenter.note(line);
-		else output.write(`${line}\n`);
+		output.write(
+			`Declined ${declined.join(", ")}. PanCode remembers this choice for the current executable and adapter.\n`,
+		);
 	}
 	return 0;
 }

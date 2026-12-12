@@ -710,10 +710,7 @@ const CONTENT_PARTS = {
 			{
 				label: "Import from coding agents and set up computers",
 				hint: "look again and choose what to bring into PanCode",
-				run: async (io) => {
-					const { runWorkspaceInteropImport } = await import("./configure-onboarding-interop.js");
-					await runWorkspaceInteropImport(io);
-				},
+				run: async (io) => (await import("./configure-onboarding-interop.js")).runWorkspaceInteropImport(io),
 			},
 			{
 				label: "Hub remote sync",

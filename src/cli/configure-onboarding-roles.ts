@@ -7,6 +7,7 @@ import { formatRouteTarget, type RouteTarget } from "../core/routes.js";
 import {
 	isOrchestratorEligibleRuntime,
 	planRoutes,
+	type RoutePlan,
 	type RouteProposal,
 	type RouteStatusSnapshot,
 	resolveMeteredProposals,
@@ -15,6 +16,7 @@ import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import type { Answers, Wizard } from "./configure-onboarding-state.js";
+import { askSetup } from "./discover-machine.js";
 
 function onboardingStatusFor(answers: Answers, descriptor: ConnectionDescriptor): RouteStatusSnapshot | null {
 	const models = answers.inventory?.models ?? answers.probe?.models;
@@ -30,15 +32,10 @@ function onboardingStatusFor(answers: Answers, descriptor: ConnectionDescriptor)
 	};
 }
 
-function formatPlanLines(
-	main: RouteTarget | null,
-	routes: Readonly<Record<string, { to: ReadonlyArray<RouteTarget | "main"> }>>,
-	reasons: Readonly<Record<string, string>>,
-	unrouted: ReadonlyArray<{ readonly role: string; readonly reason: string }>,
-): string[] {
+function formatPlanLines({ main, table, reasons, unrouted }: RoutePlan): string[] {
 	const lines: string[] = [];
 	if (main !== null) lines.push(`  main -> ${formatRouteTarget(main)} (saved)`);
-	for (const [role, entry] of Object.entries(routes)) {
+	for (const [role, entry] of Object.entries(table.routes)) {
 		const first = entry.to[0];
 		if (!first) continue;
 		const targetText = first === "main" ? "main" : formatRouteTarget(first);
@@ -68,21 +65,14 @@ export async function offerRoleMapAssignment(
 	const settings = readSettings();
 	const registry = getRuntimeRegistry();
 	const chatEligible = isOrchestratorEligibleRuntime(runtime);
-	const main: RouteTarget | null =
-		answers.mode === "first" && chatEligible
-			? {
-					connection: descriptor.id,
-					model: answers.model ?? descriptor.defaultModel ?? null,
-					thinkingLevel: answers.thinking ?? null,
-				}
-			: (mainRoute(settings) ??
-				(chatEligible
-					? {
-							connection: descriptor.id,
-							model: answers.model ?? descriptor.defaultModel ?? null,
-							thinkingLevel: null,
-						}
-					: null));
+	const target: RouteTarget | null = chatEligible
+		? {
+				connection: descriptor.id,
+				model: answers.model ?? descriptor.defaultModel ?? null,
+				thinkingLevel: answers.mode === "first" ? (answers.thinking ?? null) : null,
+			}
+		: null;
+	const main = answers.mode === "first" && target ? target : (mainRoute(settings) ?? target);
 
 	const liveStatus = onboardingStatusFor(answers, descriptor);
 	const plan = planRoutes({
@@ -93,52 +83,41 @@ export async function offerRoleMapAssignment(
 		...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
 	});
 
-	const lines = formatPlanLines(plan.main, plan.table.routes, plan.reasons, plan.unrouted);
+	const sameModel = (to: RouteTarget | "main") =>
+		to === "main" || (to.connection === main?.connection && (!to.model || to.model === main.model));
 	if (
 		answers.mode === "first" &&
 		main?.model &&
 		!plan.pendingProposals.length &&
-		Object.values(plan.table.routes).every((route) =>
-			route.to.every(
-				(target) =>
-					target === "main" || (target.connection === main.connection && (target.model ?? main.model) === main.model),
-			),
-		)
+		Object.values(plan.table.routes).every((route) => route.to.every(sameModel))
 	) {
 		wizard.presenter.note(`PanCode will use ${main.model} for everything. Change this later with /model.`);
-	} else if (lines.length > 0) {
-		wizard.presenter.note(
-			[
-				"Computed default routes (not written; defaults stay computed unless pinned via `/routes` or `pancode routes set`):",
-				...lines,
-			].join("\n"),
-		);
+	} else {
+		const lines = formatPlanLines(plan);
+		if (lines.length)
+			wizard.presenter.note(["Computed default routes (not written unless you pin them):", ...lines].join("\n"));
 	}
 
 	if (plan.pendingProposals.length === 0) return;
 
 	const confirmProposal = async (proposal: RouteProposal): Promise<boolean> => {
 		const targetText = formatRouteTarget(proposal.target);
-		const decision = await wizard.select<"yes" | "no">({
-			heading: [
+		const decision = await askSetup(
+			wizard,
+			[
 				"",
 				chalk.bold(`Metered route suggestion for ${proposal.role}`),
 				`  ${proposal.role} -> ${targetText}`,
 				`  ${proposal.reason}`,
 				"  Metered providers are never enabled automatically. Saying no remembers your choice.",
 			],
-			choices: [
-				{ value: "yes", label: `Pin ${proposal.role} to ${targetText}`, hint: "writes user routes" },
-				{ value: "no", label: "No, keep computed default", hint: "do not ask again for this pair" },
+			[
+				{ value: true, label: `Pin ${proposal.role} to ${targetText}`, hint: "writes user routes" },
+				{ value: false, label: "No, keep computed default", hint: "do not ask again for this pair" },
 			],
-			initialIndex: 1,
-			railPrefix: wizard.rail,
-			backLabel: "skip",
-			clearOnExit: true,
-			input: wizard.input,
-			output: wizard.output,
-		});
-		return decision.kind === "selected" && decision.value === "yes";
+			1,
+		);
+		return decision.kind === "selected" && decision.value;
 	};
 
 	try {

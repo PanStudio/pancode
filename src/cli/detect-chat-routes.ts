@@ -154,20 +154,22 @@ async function localModels(readJson: typeof readLoopbackJson): Promise<Map<strin
 	return models;
 }
 
+interface RouteDiscovery {
+	headless?: boolean;
+	readJson?: typeof readLoopbackJson;
+	env?: NodeJS.ProcessEnv;
+	inspectComponent?: typeof inspectRuntimeComponent;
+}
+
 async function detectChatRoutes(
 	settings: Readonly<PancodeSettings>,
-	readJson: typeof readLoopbackJson = readLoopbackJson,
 	{
+		readJson = readLoopbackJson,
 		headless = false,
 		env,
 		inspectComponent,
 		copilotCheck = "models",
-	}: {
-		headless?: boolean;
-		env?: NodeJS.ProcessEnv;
-		inspectComponent?: typeof inspectRuntimeComponent;
-		copilotCheck?: "status" | "models" | "hint";
-	} = {},
+	}: RouteDiscovery & { copilotCheck?: "status" | "models" | "hint" } = {},
 ): Promise<DetectedChatRoute[]> {
 	const registry = getRuntimeRegistry();
 	registerBuiltinRuntimes(registry);
@@ -333,11 +335,7 @@ async function signedInBinary(cli: "claude" | "codex", env: NodeJS.ProcessEnv): 
 	}
 }
 
-/**
- * Vendor CLI worker runtimes (`claude`, `codex`) detected from installed binaries and existing logins. Never starts
- * any login or OAuth flow. Antigravity is not offered here: it cannot answer chat, so it is added from Add a
- * connection once a chat route exists.
- */
+/** Only chat-capable worker CLIs with a confirmed login belong on the first screen. */
 async function detectInstalledCliRuntimes(
 	settings: Readonly<PancodeSettings>,
 	env: NodeJS.ProcessEnv = process.env,
@@ -346,75 +344,48 @@ async function detectInstalledCliRuntimes(
 	if (interopDisabled(env)) return [];
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
-	const offered: OnboardingOfferedRoute[] = [];
-
-	const candidates = await Promise.all(
-		(["claude", "codex"] as const).map(async (cli) => {
-			const runtime = registry.get(cli === "claude" ? "claude-sdk" : "codex-cli");
-			if (!runtime || settings.connections.some((connection) => connection.runtime === runtime.id)) return null;
-			const binary = await signedInBinary(cli, env);
-			return binary ? { cli, runtime, binary } : null;
-		}),
-	);
-	for (const candidate of candidates) {
-		if (!candidate) continue;
-		const { cli, runtime, binary } = candidate;
+	const offer = async (cli: "claude" | "codex"): Promise<OnboardingOfferedRoute | null> => {
+		const runtime = registry.get(cli === "claude" ? "claude-sdk" : "codex-cli");
+		if (!runtime || settings.connections.some((connection) => connection.runtime === runtime.id)) return null;
+		const binary = await signedInBinary(cli, env);
+		if (!binary) return null;
 		const model =
 			cli === "claude"
 				? buildProviderSupportEntry(runtime).modelHints.includes("claude-sonnet-5-5")
 					? "claude-sonnet-5-5"
 					: "sonnet"
 				: (runtime.knownModels?.[0] ?? "codex-cli-default");
-		offered.push({
+		const route: OnboardingOfferedRoute = {
 			kind: "stored-login",
 			source: `${cli} CLI login`,
 			runtime,
 			connection: buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), { model }),
 			model,
-			...(cli === "claude" && inspectComponent("claude-sdk").state !== "installed"
-				? { needsComponent: "claude-sdk" as const }
-				: {}),
 			detectedBinary: binary,
-		});
-	}
-
-	return offered;
+		};
+		if (cli === "claude" && inspectComponent("claude-sdk").state !== "installed") route.needsComponent = "claude-sdk";
+		return route;
+	};
+	return (await Promise.all([offer("claude"), offer("codex")])).filter((route) => route !== null);
 }
 
 async function rankChatRoutes(
 	settings: Readonly<PancodeSettings>,
-	options: {
-		headless?: boolean;
-		readJson?: typeof readLoopbackJson;
-		env?: NodeJS.ProcessEnv;
-		inspectComponent?: typeof inspectRuntimeComponent;
-		copilotCheck?: "status" | "hint";
-	} = {},
-): Promise<Array<DetectedChatRoute & { kind: Candidate<ConnectionDescriptor>["source"]; owner?: string }>> {
-	const routes = await detectChatRoutes(settings, options.readJson, {
-		headless: options.headless ?? false,
-		copilotCheck: options.copilotCheck ?? "hint",
-		...(options.env !== undefined ? { env: options.env } : {}),
-		...(options.inspectComponent !== undefined ? { inspectComponent: options.inspectComponent } : {}),
-	});
-	const ranked = routes
-		.map((route, order) => ({ route, order, source: candidateSource(route) }))
-		.sort((a, b) => CANDIDATE_RANK[a.source] - CANDIDATE_RANK[b.source] || a.order - b.order);
+	options: RouteDiscovery,
+	copilotCheck: "status" | "hint",
+): Promise<OnboardingOfferedRoute[]> {
+	const routes = await detectChatRoutes(settings, { ...options, copilotCheck });
+	const ranked = routes.map((route) => ({ ...route, kind: candidateSource(route) }));
+	ranked.sort((a, b) => CANDIDATE_RANK[a.kind] - CANDIDATE_RANK[b.kind]);
 	const seen = new Set<string>();
-	const out: Array<DetectedChatRoute & { kind: Candidate<ConnectionDescriptor>["source"]; owner?: string }> = [];
-	for (const { route, source } of ranked) {
+	return ranked.flatMap((route) => {
 		const endpoint = `${route.runtime.id}|${route.connection.url ?? ""}`;
-		if (seen.has(endpoint)) continue;
+		if (seen.has(endpoint)) return [];
 		seen.add(endpoint);
 		const owner =
-			source === "local-server" && process.platform === "linux" ? loopbackListenerOwner(route.source) : undefined;
-		out.push({
-			...route,
-			kind: source,
-			...(owner ? { owner } : {}),
-		});
-	}
-	return out;
+			route.kind === "local-server" && process.platform === "linux" ? loopbackListenerOwner(route.source) : undefined;
+		return [owner ? { ...route, owner } : route];
+	});
 }
 
 /**
@@ -426,7 +397,7 @@ export async function collectSetupCandidates(
 	settings: Readonly<PancodeSettings>,
 	options: { headless?: boolean; readJson?: typeof readLoopbackJson } = {},
 ): Promise<Candidate<ConnectionDescriptor>[]> {
-	const ranked = await rankChatRoutes(settings, options);
+	const ranked = await rankChatRoutes(settings, options, "hint");
 	return ranked.map((route) => ({
 		source: route.kind,
 		label: route.source,
@@ -442,15 +413,10 @@ export async function collectSetupCandidates(
  */
 export async function collectOnboardingRoutes(
 	settings: Readonly<PancodeSettings>,
-	options: {
-		headless?: boolean;
-		readJson?: typeof readLoopbackJson;
-		env?: NodeJS.ProcessEnv;
-		inspectComponent?: typeof inspectRuntimeComponent;
-	} = {},
+	options: RouteDiscovery = {},
 ): Promise<OnboardingOfferedRoute[]> {
 	const [chatRoutes, cliRoutes] = await Promise.all([
-		rankChatRoutes(settings, { ...options, copilotCheck: "status" }),
+		rankChatRoutes(settings, options, "status"),
 		options.headless ? [] : detectInstalledCliRuntimes(settings, options.env, options.inspectComponent),
 	]);
 	return [...chatRoutes, ...cliRoutes];
@@ -654,7 +620,7 @@ export async function headlessChatRoute(
 	const memoryConnection = explicitMemoryConnectionId(settings);
 	const routes: DetectedChatRoute[] = [];
 	let reservedForMemory: string | undefined;
-	for (const candidate of await detectChatRoutes(settings, readLoopbackJson, { headless: true })) {
+	for (const candidate of await detectChatRoutes(settings, { headless: true })) {
 		if (candidate.connection.id === memoryConnection) {
 			reservedForMemory = memoryConnection;
 			continue;

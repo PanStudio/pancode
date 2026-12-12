@@ -8,9 +8,29 @@ import { detectInteropAgents, interopAgentKind } from "../domains/interop/index.
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import type { Wizard } from "./configure-onboarding-state.js";
+import type { SelectChoice } from "./select.js";
 import { displayWidth, terminalColumns, wrapCells } from "./text-layout.js";
 
-type SetupPicker = Pick<Wizard, "input" | "output" | "rail" | "select" | "host" | "presenter">;
+export type SetupPicker = Pick<Wizard, "input" | "output" | "rail" | "select" | "host" | "presenter">;
+
+export function askSetup<T>(
+	wizard: SetupPicker,
+	heading: string[],
+	choices: SelectChoice<T>[],
+	initialIndex = 0,
+	backLabel = "skip",
+) {
+	return wizard.select({
+		heading,
+		choices,
+		initialIndex,
+		backLabel,
+		input: wizard.input,
+		output: wizard.output,
+		railPrefix: wizard.rail,
+		clearOnExit: true,
+	});
+}
 
 /** Selectors drop overflowing headings. Never approve a command, handbook or remote change on a clipped preview. */
 export async function confirmSetupChange(wizard: SetupPicker, text: string, action: string): Promise<boolean> {
@@ -26,22 +46,12 @@ export async function confirmSetupChange(wizard: SetupPicker, text: string, acti
 	for (let start = 0; start < lines.length; start += size) {
 		if (wizard.host?.cancelled()) return false;
 		const last = start + size >= lines.length;
-		const answer = await wizard.select({
-			heading: [
-				`Review changes (${Math.floor(start / size) + 1}/${Math.ceil(lines.length / size)})`,
-				...lines.slice(start, start + size),
-			],
-			choices: [
-				{ label: last ? action : "Read more", value: true },
-				{ label: "Back", value: false },
-			],
-			initialIndex: last ? 1 : 0,
-			backLabel: "back",
-			input: wizard.input,
-			output: wizard.output,
-			railPrefix: wizard.rail,
-			clearOnExit: true,
-		});
+		const title = `Review changes (${Math.floor(start / size) + 1}/${Math.ceil(lines.length / size)})`;
+		const choices = [
+			{ label: last ? action : "Read more", value: true },
+			{ label: "Back", value: false },
+		];
+		const answer = await askSetup(wizard, [title, ...lines.slice(start, start + size)], choices, last ? 1 : 0, "back");
 		if (answer.kind !== "selected" || !answer.value) return false;
 	}
 	return !wizard.host?.cancelled();
@@ -99,19 +109,15 @@ export async function offerComputers(wizard: SetupPicker, hosts: readonly string
 	const configured = effectiveSettings().fleet.hosts;
 	const remaining = hosts.filter((name) => !configured.some((host) => host.host.toLowerCase() === name.toLowerCase()));
 	while (remaining.length && !wizard.host?.cancelled()) {
-		const result = await wizard.select({
-			heading: [
+		const result = await askSetup(
+			wizard,
+			[
 				"Set up another computer?",
 				"Picking a name saves it and checks it over SSH. Setup can take several minutes.",
 				"You review changes before PanCode installs anything or copies this project.",
 			],
-			choices: [{ label: "Skip for now", value: "" }, ...remaining.map((name) => ({ label: name, value: name }))],
-			input: wizard.input,
-			output: wizard.output,
-			railPrefix: wizard.rail,
-			backLabel: "skip",
-			clearOnExit: true,
-		});
+			[{ label: "Skip for now", value: "" }, ...remaining.map((name) => ({ label: name, value: name }))],
+		);
 		if (result.kind !== "selected" || !result.value || wizard.host?.cancelled()) return;
 		const host = result.value;
 		remaining.splice(remaining.indexOf(host), 1);
