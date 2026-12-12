@@ -161,8 +161,8 @@ export interface ComposerSituation {
 	readonly shell?: boolean;
 	/** The label of the other window that controls this task; this one only views it until handed control. */
 	readonly viewing?: string;
-	/** Control is reserved after the holder disconnected; nobody can type until the verified owner reclaims. */
-	readonly controlReserved?: boolean;
+	/** Input locked because host control is not yet confirmed ("unknown") or reserved after disconnect. */
+	readonly controlBlock?: "unknown" | "reserved";
 	/**
 	 * `slashNotice`'s warning for a `/name` the session does not serve. The child refuses that line,
 	 * so the composer holds it rather than warning and sending it anyway.
@@ -173,7 +173,10 @@ export interface ComposerSituation {
 /** Why a viewing window's composer takes nothing: the server refuses every message from a window without control. */
 const viewingReason = (controller: string) =>
 	`${controller} controls this session. Only the current holder can hand over input control.`;
-const RESERVED_REASON = "Control reserved after disconnect. Only the owner can reclaim it.";
+const CONTROL_BLOCK_REASON: Readonly<Record<"unknown" | "reserved", string>> = {
+	unknown: "Checking session control…",
+	reserved: "Control reserved. Only the owner can reclaim.",
+};
 
 export interface ShellLine {
 	readonly command: string;
@@ -229,12 +232,12 @@ export function composerPlaceholder(
 	steering: SteeringAffordances,
 	initialFocus: boolean,
 	narrow: boolean,
-	reserved = false,
+	controlBlock?: "unknown" | "reserved",
 ): string {
 	if (sessionState !== "open" && sessionState !== "parked") {
 		return narrow ? "Conversation not open" : "This conversation is not open";
 	}
-	if (reserved) return narrow ? "Control reserved" : "Control is reserved after holder disconnect.";
+	if (controlBlock) return CONTROL_BLOCK_REASON[controlBlock];
 	if (viewing !== null) return narrow ? "Viewing only" : `Viewing. ${viewing} controls this session.`;
 	if (running) return steering.steer || steering.queue ? "Steer Panos while it works" : "Draft your next message";
 	if (initialFocus) return narrow ? "Describe a task" : "Describe a task or ask a question";
@@ -296,7 +299,7 @@ export function submitIntent(draft: Draft, situation: ComposerSituation): Submit
 	if (situation.unreached) return blocked(UNREACHED[situation.unreached].detail);
 	if (situation.sending) return blocked("The previous send is still on the wire.");
 	if (situation.sessionControl) return blocked(controlMessage(situation.sessionControl));
-	if (situation.controlReserved) return blocked(RESERVED_REASON);
+	if (situation.controlBlock) return blocked(CONTROL_BLOCK_REASON[situation.controlBlock]);
 	if (situation.viewing !== undefined) return blocked(viewingReason(situation.viewing));
 	if (situation.sessionState !== "open")
 		return blocked(CLOSED_SESSION_REASON[situation.sessionState] ?? "This session cannot take a message.");
@@ -349,10 +352,10 @@ export function composerSituation(facts: {
 	readonly steeringUnavailable: ComposerSituation["steeringUnavailable"];
 	readonly shell: boolean;
 	readonly viewing: string | null;
-	readonly controlReserved?: boolean;
+	readonly controlBlock?: "unknown" | "reserved";
 	readonly unknownSlash: string | undefined;
 }): ComposerSituation & { readonly shell: boolean } {
-	const { send, control, steeringUnavailable, viewing, controlReserved, unknownSlash } = facts;
+	const { send, control, steeringUnavailable, viewing, controlBlock, unknownSlash } = facts;
 	return {
 		sessionState: facts.sessionState,
 		turnRunning: facts.running,
@@ -365,7 +368,7 @@ export function composerSituation(facts: {
 		...(steeringUnavailable === undefined ? {} : { steeringUnavailable }),
 		shell: facts.shell,
 		...(viewing === null ? {} : { viewing }),
-		...(controlReserved ? { controlReserved: true } : {}),
+		...(controlBlock !== undefined ? { controlBlock } : {}),
 		...(unknownSlash === undefined ? {} : { unknownSlash }),
 	};
 }
@@ -1085,7 +1088,12 @@ export function composerDelivery(
 			detail: controlMessage(situation.sessionControl),
 			tone: situation.sessionControl === "unresolved" ? "warn" : "running",
 		};
-	if (situation.controlReserved) return { label: "Control reserved", detail: RESERVED_REASON, tone: "warn" };
+	if (situation.controlBlock)
+		return {
+			label: situation.controlBlock === "unknown" ? "Checking control" : "Control reserved",
+			detail: CONTROL_BLOCK_REASON[situation.controlBlock],
+			tone: "warn",
+		};
 	if (situation.viewing !== undefined)
 		return { label: "Viewing", detail: `${situation.viewing} controls this session.`, tone: "warn" };
 	if (situation.sessionState !== "open")

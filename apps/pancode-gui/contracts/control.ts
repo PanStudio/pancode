@@ -4,7 +4,11 @@ import { type Static, Type } from "typebox";
 import { ClientIdentity } from "./auth.js";
 import { Id } from "./common.js";
 
-export const SessionControlState = Type.Union([Type.Literal("held"), Type.Literal("reserved")]);
+export const SessionControlState = Type.Union([
+	Type.Literal("unknown"),
+	Type.Literal("held"),
+	Type.Literal("reserved"),
+]);
 export type SessionControlState = Static<typeof SessionControlState>;
 
 export const SessionControlAction = Type.Union([
@@ -35,8 +39,8 @@ export const SessionControl = Type.Object(
 		controller: Type.Union([ClientIdentity, Type.Null()]),
 		/** Verified owner allowed to reclaim control after confirmed holder loss. */
 		owner: Type.Union([ClientIdentity, Type.Null()]),
-		/** Monotonic grant id; every handover or reclaim issues a fresh id. */
-		grantId: Type.Integer({ minimum: 1 }),
+		/** Monotonic grant id from the host, or null when control state is unknown/unprojected. */
+		grantId: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
 		/** Other connected, admitted watchers currently eligible to receive an explicit handover. */
 		watchers: Type.Array(ClientIdentity, { maxItems: 64 }),
 		/** True only when `you` is the verified owner and control is reserved after confirmed holder loss. */

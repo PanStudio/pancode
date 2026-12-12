@@ -27,10 +27,9 @@ export function liveElsewhereLabel(live: LiveElsewhere, since: string): string {
 
 /** Read-only explanation when another process holds this session open (kill-to-take-over is retired). */
 export function liveElsewhereExplanation(live: LiveElsewhere, showingLive: boolean): string {
-	if (showingLive) {
-		return `Watching live read-only from pid ${live.pid} on ${live.host}. This view never terminates or force-releases the owner.`;
-	}
-	return `Held open by pid ${live.pid} on ${live.host}. Saved history is read-only here; close it where it runs to resume it here.`;
+	return showingLive
+		? `Watching live from pid ${live.pid} on ${live.host}.`
+		: `Held by pid ${live.pid} on ${live.host}. Close it there to resume here.`;
 }
 
 export type LiveObserveConnection = "connecting" | "live" | "reconnecting" | "unavailable" | "ended";

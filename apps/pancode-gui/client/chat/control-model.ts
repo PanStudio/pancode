@@ -9,8 +9,16 @@ export type ControlState =
 	| { kind: "yours"; grantId: number; watchers: ReadonlyArray<ClientIdentity> }
 	| { kind: "viewing"; controller: ClientIdentity; owner: ClientIdentity | null };
 
+/** Deliberate handover target bound to the session and active grant revision it was chosen under. */
+export interface HandoverSelection {
+	readonly sessionId: string;
+	readonly grantId: number;
+	readonly id: string;
+	readonly label: string;
+}
+
 export function controlState(control: SessionControl | undefined): ControlState {
-	if (!control) return { kind: "unknown" };
+	if (!control || control.state === "unknown" || control.grantId === null) return { kind: "unknown" };
 	if (control.state === "reserved" || !control.controller) {
 		return { kind: "reserved", owner: control.owner, canReclaim: control.canReclaim };
 	}
@@ -18,6 +26,20 @@ export function controlState(control: SessionControl | undefined): ControlState 
 		return { kind: "yours", grantId: control.grantId, watchers: control.watchers };
 	}
 	return { kind: "viewing", controller: control.controller, owner: control.owner };
+}
+
+/**
+ * Resolves a deliberately chosen handover target only while the same session, grant revision, and
+ * named live watcher remain eligible. Never substitutes another watcher.
+ */
+export function resolveHandoverTarget(
+	selection: HandoverSelection | null,
+	sessionId: string,
+	state: ControlState,
+): ClientIdentity | null {
+	if (!selection || state.kind !== "yours") return null;
+	if (selection.sessionId !== sessionId || selection.grantId !== state.grantId) return null;
+	return state.watchers.find((w) => w.clientId === selection.id && w.label === selection.label) ?? null;
 }
 
 /** Banner copy when another window controls this session or control is reserved after holder loss. */
@@ -37,21 +59,6 @@ export function controlBanner(state: ControlState): { title: string; detail: str
 		};
 	}
 	return null;
-}
-
-/** The record a `session.control` event leaves for a window that already read the session's control. */
-export function applyControl(
-	control: SessionControl | undefined,
-	controller: ClientIdentity | null,
-): SessionControl | undefined {
-	if (!control) return control;
-	const state = controller ? "held" : "reserved";
-	return {
-		...control,
-		state,
-		controller,
-		canReclaim: state === "reserved" && control.owner?.clientId === control.you.clientId,
-	};
 }
 
 /**

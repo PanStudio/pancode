@@ -24,16 +24,9 @@ export function useSessionControl(client: Client, sessionId: string, live: boole
 		mutationFn: (body: SessionControlAction) => client.call(routes.transferSessionControl, { params, query: {}, body }),
 		onSuccess: (updated) => queries.setQueryData(["session-control", sessionId], updated),
 	});
-	const state = controlState(control.data);
-	return {
-		state,
-		viewing: live && state.kind === "viewing" ? state.controller : null,
-		reserved: live && state.kind === "reserved",
-		canReclaim: live && state.kind === "reserved" && state.canReclaim,
-		grantId: live && state.kind === "yours" ? state.grantId : undefined,
-		watchers: live && state.kind === "yours" ? state.watchers : [],
-		transfer,
-	};
+	// Fail closed to unknown while the query is pending or errored.
+	const state = control.isError ? ({ kind: "unknown" } as const) : controlState(control.data);
+	return { state, error: control.error, transfer };
 }
 
 /** Says so when another window controls this task or when control is reserved after holder loss. */

@@ -106,6 +106,7 @@ import { actionOpeners, commandRunners, focusHandlers, formOpeners } from "./com
 import { contextBaseline, invokeContextCommand } from "./context-command.js";
 import type { ContextOperationRef } from "./context-command-model.js";
 import { commandPresentation, contextCommandKind, startedByCommand } from "./context-command-model.js";
+import { type HandoverSelection, resolveHandoverTarget } from "./control-model.js";
 import { draftStore } from "./draft-store.js";
 import { foldFleetRuns, isLiveRun, steerOutcome } from "./fleet-facts.js";
 import { SuggestionPalette, suggestionOptionId } from "./MentionPalette.js";
@@ -204,17 +205,15 @@ export const Composer = memo(function Composer({
 	const pickerId = useId();
 	const layerOwned = useLayersActive();
 	const running = runningTurnId !== null;
-	const {
-		viewing: controller,
-		reserved,
-		canReclaim,
-		grantId,
-		watchers,
-		transfer,
-	} = useSessionControl(client, sessionId, sessionState === "open" || sessionState === "parked");
-	const viewing = controller?.label ?? null;
-	const [handoverTarget, setHandoverTarget] = useState("");
-	const target = watchers.find((w) => w.clientId === handoverTarget)?.clientId ?? watchers[0]?.clientId ?? "";
+	const liveControl = sessionState === "open" || sessionState === "parked";
+	const { state: cs, error: controlError, transfer } = useSessionControl(client, sessionId, liveControl);
+	const viewing = liveControl && cs.kind === "viewing" ? cs.controller.label : null;
+	const controlBlock = liveControl && (cs.kind === "unknown" || cs.kind === "reserved") ? cs.kind : undefined;
+	const [handoverSelection, setHandoverSelection] = useState<HandoverSelection | null>(null);
+	const chosenTarget = resolveHandoverTarget(handoverSelection, sessionId, cs);
+	useEffect(() => {
+		if (handoverSelection !== null && chosenTarget === null) setHandoverSelection(null);
+	}, [handoverSelection, chosenTarget]);
 	const params = { params: { id: sessionId }, query: {}, body: {} };
 	useEffect(() => {
 		setAttachmentsStored(persistAttachments(sessionId, attachments));
@@ -737,7 +736,7 @@ export const Composer = memo(function Composer({
 		steeringUnavailable,
 		shell: capabilities.data?.shell !== undefined,
 		viewing,
-		controlReserved: reserved,
+		...(controlBlock !== undefined ? { controlBlock } : {}),
 		unknownSlash,
 	});
 	const intent = submitIntent(draft, situation);
@@ -884,8 +883,8 @@ export const Composer = memo(function Composer({
 			>
 				<div className="composer__delivery-note" data-tone={delivery.tone} data-quiet={delivery.quiet}>
 					<strong>{delivery.label}</strong>
-					<span>{transfer.error ? transfer.error.message : delivery.detail}</span>
-					{reserved && canReclaim ? (
+					<span>{transfer.error?.message ?? controlError?.message ?? delivery.detail}</span>
+					{liveControl && cs.kind === "reserved" && cs.canReclaim ? (
 						<button
 							type="button"
 							className="composer__secondary composer__take-control"
@@ -894,42 +893,43 @@ export const Composer = memo(function Composer({
 						>
 							{transfer.isPending ? "Reclaiming…" : "Reclaim control"}
 						</button>
-					) : viewing === null && !reserved && watchers.length > 0 ? (
+					) : liveControl && cs.kind === "yours" && cs.watchers.length > 0 ? (
 						<>
-							{watchers.length > 1 ? (
-								<select
-									aria-label="Hand over control to"
-									value={target}
-									disabled={transfer.isPending}
-									onChange={(event) => setHandoverTarget(event.target.value)}
-								>
-									{watchers.map((w) => (
-										<option key={w.clientId} value={w.clientId}>
-											{w.label}
-										</option>
-									))}
-								</select>
-							) : null}
+							<select
+								aria-label="Hand over control to"
+								value={chosenTarget?.clientId ?? ""}
+								disabled={transfer.isPending}
+								onChange={(event) => {
+									const picked = cs.watchers.find((w) => w.clientId === event.target.value);
+									setHandoverSelection(
+										picked ? { sessionId, grantId: cs.grantId, id: picked.clientId, label: picked.label } : null,
+									);
+								}}
+							>
+								<option value="">Choose watcher…</option>
+								{cs.watchers.map((w) => (
+									<option key={w.clientId} value={w.clientId}>
+										{w.label}
+									</option>
+								))}
+							</select>
 							<button
 								type="button"
 								className="composer__secondary composer__take-control"
-								disabled={transfer.isPending || !target}
+								disabled={transfer.isPending || chosenTarget === null}
 								onClick={() => {
-									if (target)
-										transfer.mutate({
-											action: "handover",
-											targetClientId: target,
-											...(grantId !== undefined ? { grantId } : {}),
-										});
+									if (chosenTarget) {
+										transfer.mutate({ action: "handover", targetClientId: chosenTarget.clientId, grantId: cs.grantId });
+									}
 								}}
 							>
-								{transfer.isPending ? "Handing over…" : "Hand over"}
+								{transfer.isPending ? "Handing over…" : chosenTarget ? `Hand over to ${chosenTarget.label}` : "Hand over"}
 							</button>
 						</>
 					) : null}
 				</div>
-				{/* The server refuses every change from a window without the active control grant, so none is offered. */}
-				<fieldset className="composer__body" disabled={viewing !== null || reserved}>
+				{/* The server refuses every change from a window without a confirmed active control grant. */}
+				<fieldset className="composer__body" disabled={viewing !== null || controlBlock !== undefined}>
 					<label className="composer__label sr-only" htmlFor={fieldId}>
 						Message PanCode
 					</label>
@@ -1034,7 +1034,7 @@ export const Composer = memo(function Composer({
 						rows={1}
 						// A paused task keeps its draft editable without waking its agent.
 						disabled={sessionState !== "open" && sessionState !== "parked"}
-						placeholder={composerPlaceholder(sessionState, viewing, running, steering, initialFocus, narrow, reserved)}
+						placeholder={composerPlaceholder(sessionState, viewing, running, steering, initialFocus, narrow, controlBlock)}
 						onChange={(event) => {
 							store.write(event.target.value);
 							setCaret(event.target.selectionStart);

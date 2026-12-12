@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ClientIdentity } from "../../contracts/auth.js";
-import type { SessionControl, SessionControlAction, SessionControlState } from "../../contracts/control.js";
+import type { SessionControl, SessionControlAction } from "../../contracts/control.js";
 import type { ClientRegistry } from "./clients.js";
 import type { EventHub } from "./event-hub.js";
 import { AppProblem } from "./problem.js";
@@ -17,7 +17,7 @@ import { AppProblem } from "./problem.js";
 export interface HostControlProjection {
 	readonly sessionId: string;
 	readonly workspaceId: string;
-	readonly state: SessionControlState;
+	readonly state: "held" | "reserved";
 	readonly controller: ClientIdentity | null;
 	readonly owner: ClientIdentity | null;
 	readonly grantId: number;
@@ -42,12 +42,15 @@ export class SessionControls {
 		private readonly forwarder?: HostControlForwarder,
 	) {}
 
-	/** Stores a host-authoritative control projection and publishes holder changes. */
+	/**
+	 * Stores a host-authoritative control projection and publishes an invalidation event whenever
+	 * holder, state, owner, grant revision, or eligible watcher targets change (and never on no-op updates).
+	 */
 	applyHostProjection(projection: HostControlProjection) {
-		const previous = this.projections.get(projection.sessionId)?.controller ?? null;
+		const prev = this.projections.get(projection.sessionId);
 		this.projections.set(projection.sessionId, projection);
-		if (previous?.clientId !== projection.controller?.clientId) {
-			this.publish(projection.sessionId, projection.controller, previous);
+		if (projectionChanged(prev, projection)) {
+			this.publish(projection.sessionId, projection.controller, prev?.controller ?? null);
 		}
 	}
 
@@ -71,10 +74,10 @@ export class SessionControls {
 		if (!projection) {
 			return {
 				sessionId,
-				state: "reserved",
+				state: "unknown",
 				controller: null,
 				owner: null,
-				grantId: 1,
+				grantId: null,
 				watchers: [],
 				canReclaim: false,
 				you,
@@ -161,6 +164,25 @@ export class SessionControls {
 	private publish(sessionId: string, controller: ClientIdentity | null, previous: ClientIdentity | null) {
 		this.hub.publish({ type: "session.control", payload: { resource: sessionId, controller, previous } });
 	}
+}
+
+function sameIdentity(a: ClientIdentity | null, b: ClientIdentity | null): boolean {
+	return a === b || (a !== null && b !== null && a.clientId === b.clientId && a.label === b.label);
+}
+
+function projectionChanged(prev: HostControlProjection | undefined, next: HostControlProjection): boolean {
+	if (!prev) return true;
+	if (
+		prev.workspaceId !== next.workspaceId ||
+		prev.state !== next.state ||
+		prev.grantId !== next.grantId ||
+		!sameIdentity(prev.controller, next.controller) ||
+		!sameIdentity(prev.owner, next.owner) ||
+		prev.watchers.length !== next.watchers.length
+	) {
+		return true;
+	}
+	return prev.watchers.some((watcher, i) => !sameIdentity(watcher, next.watchers[i] ?? null));
 }
 
 function assertWorkspaceMatch(projection: HostControlProjection, workspaceId: string | undefined) {

@@ -28497,6 +28497,10 @@
 											"anyOf": [
 												{
 													"type": "string",
+													"const": "unknown"
+												},
+												{
+													"type": "string",
 													"const": "held"
 												},
 												{
@@ -28512,8 +28516,15 @@
 											"$ref": "#/components/schemas/Union_e7b69f9a"
 										},
 										"grantId": {
-											"type": "integer",
-											"minimum": 1
+											"anyOf": [
+												{
+													"type": "integer",
+													"minimum": 1
+												},
+												{
+													"type": "null"
+												}
+											]
 										},
 										"watchers": {
 											"type": "array",
@@ -28656,6 +28667,10 @@
 											"anyOf": [
 												{
 													"type": "string",
+													"const": "unknown"
+												},
+												{
+													"type": "string",
 													"const": "held"
 												},
 												{
@@ -28671,8 +28686,15 @@
 											"$ref": "#/components/schemas/Union_e7b69f9a"
 										},
 										"grantId": {
-											"type": "integer",
-											"minimum": 1
+											"anyOf": [
+												{
+													"type": "integer",
+													"minimum": 1
+												},
+												{
+													"type": "null"
+												}
+											]
 										},
 										"watchers": {
 											"type": "array",
