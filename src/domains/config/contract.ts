@@ -39,10 +39,10 @@ export interface ConfigContract {
 		}) => void,
 	): () => void;
 	/**
-	 * Revalidate the active snapshot against the newly registered or updated known-agents source so cold-start
-	 * route tables drop unknown agents and surface their notices without waiting for a manual reload.
+	 * Revalidate the active snapshot's route data against the newly registered or updated known-agents source so
+	 * cold-start route tables drop unknown agents and surface their notices without reading disk or reloading.
 	 */
-	syncKnownAgents?(options?: { dispatch?: boolean }): void;
+	syncKnownAgents?(): void;
 	/**
 	 * End a boot-time hold on watcher reloads and run the one reload a held
 	 * settings write left pending. A bundle created without a hold ignores it.

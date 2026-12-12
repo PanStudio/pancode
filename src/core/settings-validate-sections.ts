@@ -20,6 +20,7 @@ import {
 	RESERVED_ROUTE_NAMES,
 	ROLE_WANTS,
 	type RouteEntry,
+	type RouteLayer,
 	type RouteTable,
 	SIDE_ROLES,
 } from "./routes.js";
@@ -62,28 +63,111 @@ export function knownAgentsCacheKey(): string | null {
 	return agents === undefined ? null : [...agents].sort().join("\u0000");
 }
 
-/** Drop route and task entries whose agent is unknown so a skipped line never leaks into a RouteLayer. */
-export function filterKnownAgentRouteTable(table: RouteTable, externalAgentIds: ReadonlySet<string>): RouteTable {
+function filterRouteTable(
+	table: RouteTable,
+	externalAgentIds: ReadonlySet<string>,
+	prefix?: string,
+	onUnknown?: (path: string, message: string) => void,
+): RouteTable {
 	const activeKnownAgents = knownAgentsSource?.();
 	const isKnown = (agentId: string): boolean =>
 		externalAgentIds.has(agentId) || activeKnownAgents === undefined || activeKnownAgents.has(agentId);
 	const routes: Record<string, RouteEntry> = {};
 	for (const [key, entry] of Object.entries(table.routes)) {
-		if (
-			!NON_AGENT_ROUTE_KEYS.has(key) &&
-			!AGENT_GROUP_ROUTE_KEYS.has(key) &&
-			(RESERVED_ROUTE_NAMES.has(key) || !isKnown(key))
-		) {
-			continue;
+		if (!NON_AGENT_ROUTE_KEYS.has(key) && !AGENT_GROUP_ROUTE_KEYS.has(key)) {
+			if (RESERVED_ROUTE_NAMES.has(key)) continue;
+			if (!isKnown(key)) {
+				if (prefix !== undefined && onUnknown !== undefined) {
+					onUnknown(`${prefix}.${key}`, `unknown agent '${key}'; route skipped`);
+				}
+				continue;
+			}
 		}
 		routes[key] = entry;
 	}
 	const tasks: Record<string, string> = {};
 	for (const [job, agent] of Object.entries(table.tasks)) {
-		if (RESERVED_ROUTE_NAMES.has(agent) || !isKnown(agent)) continue;
+		if (RESERVED_ROUTE_NAMES.has(agent)) continue;
+		if (!isKnown(agent)) {
+			if (prefix !== undefined && onUnknown !== undefined) {
+				onUnknown(`${prefix}.task.${job}`, `unknown agent '${agent}'; route skipped`);
+			}
+			continue;
+		}
 		tasks[job] = agent;
 	}
 	return { routes, tasks };
+}
+
+/** Drop route and task entries whose agent is unknown so a skipped line never leaks into a RouteLayer. */
+export function filterKnownAgentRouteTable(table: RouteTable, externalAgentIds: ReadonlySet<string>): RouteTable {
+	return filterRouteTable(table, externalAgentIds);
+}
+
+function serializeRouteTableRaw(table: RouteTable): RouteSetRaw {
+	const out: RouteSetRaw = {};
+	for (const [key, entry] of Object.entries(table.routes)) out[key] = formatRouteEntry(entry);
+	for (const [job, agent] of Object.entries(table.tasks)) out[`task.${job}`] = agent;
+	return out;
+}
+
+export interface SnapshotRouteBaseline {
+	readonly routes: RouteTableRaw;
+	readonly routeSets: RouteSetsRaw;
+	readonly routeLayers: ReadonlyArray<RouteLayer>;
+}
+
+export interface FilteredSnapshotRoutes {
+	readonly routes: RouteTableRaw;
+	readonly routeSets: RouteSetsRaw;
+	readonly routeLayers: RouteLayer[];
+	readonly notices: Array<{ readonly path: string; readonly message: string }>;
+}
+
+/**
+ * Re-filter an active snapshot's pre-filter route tables and per-origin layers against the active known-agents
+ * provider without touching disk or unrelated settings, collecting nonfatal unknown-agent notices.
+ */
+export function filterSnapshotKnownAgentRoutes(
+	baseline: SnapshotRouteBaseline,
+	externalAgentIds: ReadonlySet<string>,
+): FilteredSnapshotRoutes {
+	const notices: Array<{ readonly path: string; readonly message: string }> = [];
+	const seenNotices = new Set<string>();
+	const recordNotice = (path: string, message: string): void => {
+		const key = `${path}\u0000${message}`;
+		if (seenNotices.has(key)) return;
+		seenNotices.add(key);
+		notices.push({ path, message });
+	};
+
+	const routeSets: RouteSetsRaw = {};
+	for (const [name, body] of Object.entries(baseline.routeSets)) {
+		const filtered = filterRouteTable(parseRouteTable(body).table, externalAgentIds, `routeSets.${name}`, recordNotice);
+		routeSets[name] = serializeRouteTableRaw(filtered);
+	}
+
+	const parsedRoutes = parseRouteTable(baseline.routes);
+	const filteredRoutesTable = filterRouteTable(parsedRoutes.table, externalAgentIds, "routes", recordNotice);
+	const routes: RouteTableRaw = { ...serializeRouteTableRaw(filteredRoutesTable) };
+	if (parsedRoutes.use !== null) routes.use = parsedRoutes.use;
+
+	const routeLayers: RouteLayer[] = [];
+	for (const layer of baseline.routeLayers) {
+		const table = filterRouteTable(layer.table, externalAgentIds, "routes", recordNotice);
+		const set =
+			layer.set !== undefined
+				? {
+						name: layer.set.name,
+						table: filterRouteTable(layer.set.table, externalAgentIds, `routeSets.${layer.set.name}`, recordNotice),
+					}
+				: undefined;
+		if (Object.keys(table.routes).length > 0 || Object.keys(table.tasks).length > 0 || set !== undefined) {
+			routeLayers.push({ scope: layer.scope, table, ...(set !== undefined ? { set } : {}) });
+		}
+	}
+
+	return { routes, routeSets, routeLayers, notices };
 }
 
 export function normalizeModelRefs(

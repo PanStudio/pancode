@@ -97,7 +97,7 @@ export function createAgentsBundle(
 				if (!rediscoveryPending && (event?.changed !== true || event.digest === discoveredPluginDigest)) return null;
 				try {
 					discover();
-					_context.getContract("config")?.syncKnownAgents?.({ dispatch: true });
+					_context.getContract("config")?.syncKnownAgents?.();
 					return null;
 				} catch (error) {
 					// Snapshot admission may already have revoked packages. Never retain
@@ -116,7 +116,7 @@ export function createAgentsBundle(
 					recipes = recipes.filter((recipe) => recipe.source !== "plugin" && !conflictingIds.has(recipe.id));
 					specs = recipes.map(normalizeAgentSpec);
 					revision += 1;
-					_context.getContract("config")?.syncKnownAgents?.({ dispatch: true });
+					_context.getContract("config")?.syncKnownAgents?.();
 					const message = error instanceof Error ? error.message : String(error);
 					writeDiagnostic(`[pancode:agents] rediscovery after resource reload failed: ${message}\n`);
 					return message;

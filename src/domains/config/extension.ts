@@ -4,6 +4,7 @@ import {
 	type PancodeSettings,
 	type SettingsMutator,
 	type SettingsReloadFailure,
+	settingsReadPath,
 	settingsReloadFailure,
 } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
@@ -19,10 +20,11 @@ import {
 	readLayeredSettings,
 	readStrictLayeredSettings,
 	type SettingsOrigin,
+	settingsSourceFor,
 	updateLayeredSettings,
 	updateProjectLocalSettings,
 } from "../../core/settings-layers.js";
-import { filterKnownAgentRouteTable } from "../../core/settings-validate-sections.js";
+import { filterSnapshotKnownAgentRoutes, type SnapshotRouteBaseline } from "../../core/settings-validate-sections.js";
 import type { ConfigChangePayload, ConfigChangeScope, ConfigChangeSource } from "../../core/telemetry/live-events.js";
 import { onHostInterfaceChange, withHostInterface } from "../../core/terminal-host.js";
 import { assertAgentIdNamespace } from "./agent-namespace.js";
@@ -56,11 +58,12 @@ export function createConfigBundle(
 	let watcher: ConfigWatcher | null = null;
 	let stopHostFollow: (() => void) | null = null;
 	let snapshot: PancodeSettings | null = null;
+	let routeBaseline: SnapshotRouteBaseline | null = null;
 	let reloadFailure: string | null = null;
 	let projectWarning: string | null = null;
+	let knownAgentWarning: string | null = null;
 	let reloadsHeld = options.holdReloads === true;
 	let reloadPending = false;
-	let inMemoryInitialSnapshot = initialSettings !== undefined && options.initialSources === undefined;
 	const sessionConnections = new Map<string, PancodeSettings["connections"][number]>();
 	function retainSessionConnections(settings: PancodeSettings): PancodeSettings {
 		for (const connection of sessionConnections.values()) {
@@ -74,6 +77,28 @@ export function createConfigBundle(
 	 * The snapshot a layered read becomes: session connections kept, run pins and the terminal host's interface values
 	 * for keys no layer sets (terminal-host.ts), with the sources that decided which keys those are.
 	 */
+	function captureRouteBaseline(settings: Readonly<PancodeSettings>): SnapshotRouteBaseline {
+		return {
+			routes: structuredClone(settings.routes),
+			routeSets: structuredClone(settings.routeSets),
+			routeLayers: structuredClone(routeLayersOf(settings, { includeDefault: false })),
+		};
+	}
+
+	function formatKnownAgentNotices(
+		notices: ReadonlyArray<{ readonly path: string; readonly message: string }>,
+		sources: Readonly<Record<string, SettingsOrigin>> | undefined,
+	): string | null {
+		if (notices.length === 0) return null;
+		const userFile = settingsReadPath();
+		const originLabel = (path: string): string => {
+			const origin = sources ? settingsSourceFor(sources, path) : "user";
+			return origin === "user" || origin === "built-in" ? userFile : origin;
+		};
+		const detail = notices.map((n) => `${originLabel(n.path)}: ${n.path}: ${n.message}`).join("; ");
+		return `[pancode:config] ${detail}; continuing with valid settings`;
+	}
+
 	function settle(settings: PancodeSettings, sources: Record<string, SettingsOrigin>): PancodeSettings {
 		const settled = withHostInterface(retainSessionConnections(settings), (path) => sources[path] !== undefined);
 		sourcesFor = { snapshot: settled, sources };
@@ -177,48 +202,29 @@ export function createConfigBundle(
 			return;
 		}
 		publishReloadFailure(null);
-		inMemoryInitialSnapshot = false;
 		snapshot = settle(next, nextSources);
+		routeBaseline = captureRouteBaseline(snapshot);
+		knownAgentWarning = null;
 		configureGitCommitAttribution(next.integrations.git);
 		if (!prev) return;
 		dispatchChange(prev, snapshot, "file");
 	}
 
-	function syncKnownAgents(syncOptions?: { dispatch?: boolean }): void {
-		if (!snapshot) return;
-		let layered: ReturnType<typeof readStrictLayeredSettings>;
-		try {
-			layered = readStrictLayeredSettings(process.cwd());
-		} catch (err) {
-			publishReloadFailure(settingsReloadFailure(err));
-			return;
-		}
-		const warning = formatSettingsLayerWarning(layered);
-		if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
-		projectWarning = warning;
-		if (inMemoryInitialSnapshot) {
-			const externalAgentIds = new Set(snapshot.integrations.externalAgents.entries.map((entry) => entry.id));
-			const filteredLayers = routeLayersOf(snapshot, { includeDefault: false }).map((layer) => ({
-				...layer,
-				table: filterKnownAgentRouteTable(layer.table, externalAgentIds),
-				...(layer.set !== undefined
-					? { set: { ...layer.set, table: filterKnownAgentRouteTable(layer.set.table, externalAgentIds) } }
-					: {}),
-			}));
-			attachRouteLayers(snapshot, filteredLayers);
-			return;
-		}
-		const prev = snapshot;
-		try {
-			assertAgentNamespace(layered.settings);
-		} catch (err) {
-			publishReloadFailure(settingsReloadFailure(err));
-			return;
-		}
-		publishReloadFailure(null);
-		snapshot = settle(layered.settings, layered.sources);
-		configureGitCommitAttribution(layered.settings.integrations.git);
-		if (syncOptions?.dispatch === true && !reloadsHeld) dispatchChange(prev, snapshot, "file");
+	function syncKnownAgents(): void {
+		if (!snapshot || !routeBaseline) return;
+		const externalAgentIds = new Set(snapshot.integrations.externalAgents.entries.map((entry) => entry.id));
+		const filtered = filterSnapshotKnownAgentRoutes(routeBaseline, externalAgentIds);
+		const currentSources = sourcesFor?.snapshot === snapshot ? sourcesFor.sources : undefined;
+		const warning = formatKnownAgentNotices(filtered.notices, currentSources);
+		if (warning !== null && warning !== knownAgentWarning) writeDiagnostic(warning);
+		knownAgentWarning = warning;
+		const nextSnapshot = structuredClone(snapshot);
+		keepConnectionOrigins(snapshot.connections, nextSnapshot.connections);
+		nextSnapshot.routes = filtered.routes;
+		nextSnapshot.routeSets = filtered.routeSets;
+		attachRouteLayers(nextSnapshot, filtered.routeLayers);
+		snapshot = nextSnapshot;
+		if (currentSources !== undefined) sourcesFor = { snapshot: nextSnapshot, sources: currentSources };
 	}
 
 	const extension: DomainExtension = {
@@ -243,6 +249,7 @@ export function createConfigBundle(
 				if (projectWarning !== null) writeDiagnostic(projectWarning);
 				snapshot = settle(layered.settings, layered.sources);
 			}
+			routeBaseline = captureRouteBaseline(snapshot);
 			configureGitCommitAttribution(snapshot.integrations.git);
 			// A command that loads domains without the session composition root (fleet, init, the context wiki)
 			// still honors the operator's limits; a session's effective view replaces this projection.
@@ -278,8 +285,9 @@ export function createConfigBundle(
 			assertAgentNamespace(next);
 			return next;
 		});
-		inMemoryInitialSnapshot = false;
 		snapshot = settle(normalized, readLayeredSettings(process.cwd()).sources);
+		routeBaseline = captureRouteBaseline(snapshot);
+		knownAgentWarning = null;
 		configureGitCommitAttribution(normalized.integrations.git);
 		dispatchChange(previous, snapshot, source, scope, localMainEdit);
 	}
