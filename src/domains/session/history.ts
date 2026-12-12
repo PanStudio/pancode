@@ -21,7 +21,7 @@ import { liveSessionOwner } from "../../lib/heartbeat/live-owner.js";
 import { collectSessionEntries } from "./compaction/session-entries.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "./contract.js";
 import { resolveSessionCwd } from "./cwd-fallback.js";
-import { isSessionHeader, type LabelEntry, type SessionInfoEntry } from "./entries.js";
+import { isSessionHeader, type LabelEntry, latestLedgerSessionName, type SessionInfoEntry } from "./entries.js";
 import { type ListingCache, type ListingFacts, openListingCache } from "./listing-cache.js";
 import { resumedSessionRoute } from "./resumed-route.js";
 
@@ -200,27 +200,36 @@ export function listSessionTargetsForCwd(cwd: string): Array<{ id: string; name?
 }
 
 /**
- * Resolves a session id, or a unique prefix of one, among the sessions recorded for `cwd`. It reads each meta.json and
- * never a ledger, so a named resume stays flat as other conversations grow (Astra r8-1). An exact id wins over any
- * prefix, and no match returns the input unchanged for the resume to refuse. Only an ambiguous prefix or a name pays for
- * {@link listSessionsForCwd}, which lists the candidates in the picker's last-activity order.
+ * Resolves a session id, a unique prefix of one, or a session name among the sessions recorded for `cwd`. Exact id and
+ * prefix lookups read only each meta.json so they stay flat as other conversations grow (Astra r8-1); a name lookup
+ * also checks ledgers whose metadata may lag (unclosed sessions or ledgers modified at or after meta.json) to recover
+ * interrupted renames. An exact id wins over any prefix, and no match returns the input unchanged for the resume to
+ * refuse. Only an ambiguous prefix or name pays for {@link listSessionsForCwd}, which lists the candidates in the
+ * picker's last-activity order.
  */
 export function resolveSessionIdForCwd(cwd: string, idOrPrefix: string): string | { ambiguous: string[] } {
 	const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd));
 	if (!existsSync(dir)) return idOrPrefix;
 	const matches: string[] = [];
 	// A session name, the way `/resume` resolves one (SPEC L3, C13), from meta.json, which every rename stamps (#443).
-	const named: string[] = [];
+	const named = new Set<string>();
+	const staleCandidates: Array<{ id: string; currentPath: string; metaMtimeNs: bigint; endedAt: unknown }> = [];
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		if (!entry.isDirectory()) continue;
-		const metaPath = join(dir, entry.name, "meta.json");
+		const sessionDir = join(dir, entry.name);
+		const metaPath = join(sessionDir, "meta.json");
 		let id: unknown;
 		let name: unknown;
+		let endedAt: unknown;
+		let metaMtimeNs: bigint;
 		try {
-			if (!statSync(metaPath).isFile()) continue;
+			const info = statSync(metaPath, { bigint: true });
+			if (!info.isFile()) continue;
+			metaMtimeNs = info.mtimeNs;
 			const meta = JSON.parse(readFileSync(metaPath, "utf8")) as Partial<SessionMeta> | null;
 			id = meta?.id;
 			name = meta?.name;
+			endedAt = meta?.endedAt;
 		} catch {
 			// A missing or malformed meta.json is not a recorded session, as in listSessionsForCwd.
 			continue;
@@ -228,11 +237,40 @@ export function resolveSessionIdForCwd(cwd: string, idOrPrefix: string): string 
 		if (typeof id !== "string") continue;
 		if (id === idOrPrefix) return id;
 		if (id.startsWith(idOrPrefix)) matches.push(id);
-		if (name === idOrPrefix) named.push(id);
+		if (name === idOrPrefix) named.add(id);
+		staleCandidates.push({ id, currentPath: join(sessionDir, "current.jsonl"), metaMtimeNs, endedAt });
 	}
 	if (matches.length === 0) {
-		if (named.length === 1 && named[0]) return named[0];
-		if (named.length === 0) return idOrPrefix;
+		// Reconcile interrupted renames only during name lookup (never on exact ids or id prefixes),
+		// and only for sessions whose metadata could lag the ledger: unclosed sessions or ledgers
+		// modified at or after meta.json.
+		for (const candidate of staleCandidates) {
+			if (!existsSync(candidate.currentPath)) continue;
+			if (candidate.endedAt !== null) {
+				let ledgerMtimeNs: bigint;
+				try {
+					ledgerMtimeNs = statSync(candidate.currentPath, { bigint: true }).mtimeNs;
+				} catch {
+					// A vanished or unreadable ledger cannot reconcile metadata.
+					continue;
+				}
+				if (ledgerMtimeNs < candidate.metaMtimeNs) continue;
+			}
+			let fileEntries: ReadonlyArray<unknown>;
+			try {
+				fileEntries = readSessionFileEntries(candidate.currentPath, { onWarning: () => {} });
+			} catch {
+				// Skip unreadable ledgers so name resolution falls back to meta.json.
+				continue;
+			}
+			if (sessionHeaderIssue(fileEntries, candidate.currentPath, candidate.id) !== null) continue;
+			const ledgerName = latestLedgerSessionName(fileEntries);
+			if (!ledgerName.found) continue;
+			if (ledgerName.name === idOrPrefix) named.add(candidate.id);
+			else named.delete(candidate.id);
+		}
+		if (named.size === 1) return [...named][0] as string;
+		if (named.size === 0) return idOrPrefix;
 		matches.push(...named);
 	}
 	if (matches.length === 1) return matches[0] as string;
@@ -606,7 +644,7 @@ export function latestPriorSession(
 		return {
 			id: candidate.meta.id,
 			lastActiveAt: candidate.lastActiveAt,
-			name: withheld ? null : scan.name,
+			name: withheld ? null : scan.name || null,
 			// Uncut: the quoting site bounds it on a token boundary, and a cut here could split a secret first.
 			firstMessagePreview: preview,
 			messageCount: scan.messageCount,
@@ -809,8 +847,7 @@ function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
 		if (parsed.kind === "sessionInfo") {
 			const info = parsed as SessionInfoEntry;
 			if (info.name !== undefined) {
-				const trimmed = info.name.trim();
-				result.name = trimmed.length > 0 ? trimmed : null;
+				result.name = info.name.trim();
 			}
 			if (info.targetTurnId && info.label !== undefined) {
 				const existing = result.labels.get(info.targetTurnId);
@@ -866,7 +903,10 @@ function enrichMetaForListing(meta: SessionMeta, currentPath: string, cache: Lis
 		meta.currentConnection = facts.connection;
 		meta.currentModel = facts.model;
 	}
-	if (facts.name) meta.name = facts.name;
+	if (facts.name !== null) {
+		if (facts.name.length > 0) meta.name = facts.name;
+		else delete meta.name;
+	}
 	if (facts.labels.length > 0) meta.labels = facts.labels;
 	if (facts.preview) meta.firstMessagePreview = facts.preview;
 	if (facts.messageCount > 0) meta.messageCount = facts.messageCount;

@@ -1311,3 +1311,22 @@ export function withProviderCheckpointMeasurements(entries: ReadonlyArray<Sessio
 			: { ...entry, providerCheckpoint: { ...entry.providerCheckpoint, replayInputTokens: tokens } };
 	});
 }
+
+/**
+ * Resolves the latest complete `sessionInfo` name from raw ledger entries.
+ * Returns `{ found: false }` when no `sessionInfo` row carries a name so
+ * callers keep `meta.name`.
+ */
+export function latestLedgerSessionName(
+	entries: ReadonlyArray<unknown>,
+): { found: true; name: string | undefined } | { found: false } {
+	let found = false;
+	let name: string | undefined;
+	for (const entry of entries) {
+		if (!isSessionEntry(entry) || entry.kind !== "sessionInfo" || entry.name === undefined) continue;
+		found = true;
+		const trimmed = entry.name.trim();
+		name = trimmed.length > 0 ? trimmed : undefined;
+	}
+	return found ? { found: true, name } : { found: false };
+}

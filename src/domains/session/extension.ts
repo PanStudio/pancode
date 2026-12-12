@@ -47,7 +47,13 @@ import {
 } from "./thread-store.js";
 import { type ForkResult, forkFromState, forkSessionAtRest } from "./tree/fork.js";
 import { appendEntryToSessionFile, readTreeBundle, removeSessionDirectory, tombstoneSession } from "./tree/manager.js";
-import { buildTreeSnapshot, computeLeafId, type TreeInputNode, type TreeSnapshot } from "./tree/navigator.js";
+import {
+	activePinnedLeafTurnId,
+	buildTreeSnapshot,
+	computeLeafId,
+	type TreeInputNode,
+	type TreeSnapshot,
+} from "./tree/navigator.js";
 import { buildEntryPreviews } from "./tree/preview.js";
 import {
 	emptyWorkspaceSnapshot,
@@ -76,8 +82,49 @@ function hashOf(meta: { cwd?: string; cwdHash?: string } | undefined): { cwdHash
 
 /** A `/tree` switch without a follow-up message survives quit + resume while its pin still names a turn (#94). */
 function persistedLeafId(meta: SessionMeta, nodes: ReadonlyArray<TreeInputNode>): string | null {
-	const pinned = meta.pinnedLeafTurnId;
-	return pinned && nodes.some((node) => node.id === pinned) ? pinned : computeLeafId(nodes);
+	return (
+		activePinnedLeafTurnId(
+			meta,
+			nodes.map((node) => node.id),
+		) ?? computeLeafId(nodes)
+	);
+}
+
+/** Clears any persisted `/tree` branch pin once an append or reopen has moved past it. */
+function clearPinnedLeaf(target: SessionManagerState): void {
+	if (
+		(target.meta.pinnedLeafTurnId === undefined || target.meta.pinnedLeafTurnId === null) &&
+		target.meta.pinnedLeafAfterTurnId === undefined
+	)
+		return;
+	target.meta.pinnedLeafTurnId = null;
+	delete target.meta.pinnedLeafAfterTurnId;
+	persistSessionMeta(target);
+}
+
+/** Resolves the leaf on reopen and clears a branch pin superseded by a newer complete message. */
+function resolveReopenedLeafId(target: SessionManagerState, nodes: ReadonlyArray<TreeInputNode>): string | null {
+	const pinned = activePinnedLeafTurnId(
+		target.meta,
+		nodes.map((node) => node.id),
+	);
+	if (pinned === null) clearPinnedLeaf(target);
+	return pinned ?? computeLeafId(nodes);
+}
+
+/** Validates `turnId` in the current ledger and persists the `/tree` branch pin with the current ledger tail (#94). */
+function pinBranchTurn(target: SessionManagerState, turnId: string): void {
+	let known = false;
+	let lastMessageTurnId: string | null = null;
+	for (const entry of readCurrentEntries(target)) {
+		if (entry.kind !== "message") continue;
+		if (entry.turnId === turnId) known = true;
+		lastMessageTurnId = entry.turnId;
+	}
+	if (!known) throw new Error(`session.switchTurn: turn not found: ${turnId}`);
+	target.meta.pinnedLeafTurnId = turnId;
+	target.meta.pinnedLeafAfterTurnId = lastMessageTurnId;
+	persistSessionMeta(target);
 }
 
 /**
@@ -413,7 +460,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		// session and any in-flight close sealing `sessionId` intact.
 		const { state: next, nodes } = resumeSessionState(sessionId);
 		closingWriters.get(sessionId)?.fence();
-		const leafTurnId = persistedLeafId(next.meta, nodes);
+		const leafTurnId = resolveReopenedLeafId(next, nodes);
 		const prior = parkCurrent(via === "resume" ? "resume_other" : "switch_branch");
 		if (prior) closeInBackground(prior);
 		context.bus.emit("session.resume_started", { sessionId, at: Date.now() });
@@ -507,10 +554,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// (or this append could not have been made: see the invariant above),
 			// so the persisted pin is stale and must not outlive it. Once cleared,
 			// timestamp inference is trustworthy again.
-			if (state.meta.pinnedLeafTurnId !== undefined && state.meta.pinnedLeafTurnId !== null) {
-				state.meta.pinnedLeafTurnId = null;
-				persistSessionMeta(state);
-			}
+			clearPinnedLeaf(state);
 			return record;
 		},
 		appendEntry(entry: SessionEntryInput) {
@@ -593,17 +637,11 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		switchBranch: (sessionId) => openExisting(sessionId, "switch_branch"),
 		switchTurn(turnId) {
 			if (!state) throw new Error("session.switchTurn: no current session");
-			const known = readCurrentEntries(state).some((entry) => entry.kind === "message" && entry.turnId === turnId);
-			if (!known) {
-				throw new Error(`session.switchTurn: turn not found: ${turnId}`);
-			}
+			// Persist the pin immediately with the ledger tail so a switch without a
+			// follow-up survives quit + resume (#94), while a newer complete append
+			// supersedes it if a crash lands before metadata clears the pin.
+			pinBranchTurn(state, turnId);
 			currentTurnId = turnId;
-			// Persist the pin immediately, not just in memory: without this, a
-			// switch made without a follow-up message was silently lost on quit
-			// because resume() had nothing but timestamp inference to fall back
-			// on and always landed back on the abandoned tip (issue #94).
-			state.meta.pinnedLeafTurnId = turnId;
-			persistSessionMeta(state);
 			context.bus.emit("session.turn_switched", { sessionId: state.meta.id, turnId, at: Date.now() });
 			return presented(state.meta);
 		},

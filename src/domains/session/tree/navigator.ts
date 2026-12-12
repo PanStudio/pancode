@@ -108,6 +108,22 @@ export function computeLeafId(nodes: ReadonlyArray<TreeInputNode>): string | nul
 }
 
 /**
+ * Returns the persisted `/tree` branch pin while it still names a turn in the
+ * ledger and no newer complete message has been appended past the ledger tail
+ * recorded at switch time.
+ */
+export function activePinnedLeafTurnId(
+	meta: Pick<SessionMeta, "pinnedLeafTurnId" | "pinnedLeafAfterTurnId">,
+	messageTurnIds: ReadonlyArray<string>,
+): string | null {
+	const pinned = meta.pinnedLeafTurnId;
+	if (!pinned || !messageTurnIds.includes(pinned)) return null;
+	const after = meta.pinnedLeafAfterTurnId;
+	if (after !== undefined && after !== null && messageTurnIds.at(-1) !== after) return null;
+	return pinned;
+}
+
+/**
  * Build a serializable snapshot from raw tree nodes + labels + meta. Pure:
  * no fs, no time. Sorts child lists by timestamp ascending so the overlay
  * renders consistently across platforms.

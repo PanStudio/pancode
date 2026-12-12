@@ -21,14 +21,9 @@ import {
 	UnreadableSessionError,
 } from "../../engine/session.js";
 import { startSessionHeartbeat } from "../../lib/heartbeat/heartbeat.js";
-import {
-	liveSessionOwner,
-	liveSessionRefusal,
-	registeredLiveOwner,
-	SessionLiveError,
-} from "../../lib/heartbeat/live-owner.js";
+import { liveSessionRefusal, SessionLiveError, sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import type { SessionEntryInput, SessionMeta, TurnInput } from "./contract.js";
-import { isSessionEntry, type SessionEntry } from "./entries.js";
+import { isSessionEntry, latestLedgerSessionName, type SessionEntry } from "./entries.js";
 import { SessionEntriesIndex } from "./entries-index.js";
 import { initialThinkingLevelEntry } from "./thinking-route.js";
 
@@ -164,8 +159,8 @@ export function resumeSessionState(sessionId: string): {
 		const persistedMeta = metaRead.meta as SessionMeta;
 		// Refuse before reopening can write another process's ledger (#420).
 		// The live registry also names a run that holds the session but has not stamped meta.json (SPEC L3).
-		const owner = liveSessionOwner(persistedMeta) ?? registeredLiveOwner(sessionId);
-		if (owner && owner.pid !== process.pid) throw new SessionLiveError(liveSessionRefusal(sessionId, owner));
+		const owner = sessionLiveOwner(persistedMeta);
+		if (owner) throw new SessionLiveError(liveSessionRefusal(sessionId, owner));
 		// The index's one read applies the replay schema before engineResumeSession
 		// clears endedAt or the domain caller parks its current writer, and is the
 		// only parse of the ledger (TURN-8). The engine reader retains its
@@ -173,7 +168,15 @@ export function resumeSessionState(sessionId: string): {
 		const entriesIndex = new SessionEntriesIndex(join(dir, "current.jsonl"));
 		const fileEntries = entriesIndex.load();
 		const { meta, writer, tree } = engineResumeSession(sessionId, { fileEntries });
-		return { state: owned(meta, writer, entriesIndex), nodes: tree };
+		const sessionState = owned(meta, writer, entriesIndex);
+		// Reconcile an interrupted rename whose sessionInfo row landed before meta.json updated.
+		const ledgerName = latestLedgerSessionName(fileEntries);
+		if (ledgerName.found && ledgerName.name !== sessionState.meta.name) {
+			if (ledgerName.name !== undefined) sessionState.meta.name = ledgerName.name;
+			else delete sessionState.meta.name;
+			persistSessionMeta(sessionState);
+		}
+		return { state: sessionState, nodes: tree };
 	});
 }
 

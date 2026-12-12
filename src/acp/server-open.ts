@@ -10,7 +10,7 @@ import type { SessionEntry } from "../domains/session/entries.js";
 import { resumedSessionRoute } from "../domains/session/resumed-route.js";
 import type { AgentMessage } from "../engine/types.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../lib/autonomy/autonomy.js";
-import { liveSessionOwner } from "../lib/heartbeat/live-owner.js";
+import { SessionLiveError, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { restoreSession as restoreControlledSession } from "../session-control/index.js";
 import type { McpClientServerSpec } from "../tools/gateway/mcp-capability-types.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
@@ -198,7 +198,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 		scope.telemetry.bind(replay !== undefined, true);
 	};
 
-	const isHeldElsewhere = (meta: SessionMeta): boolean => meta.endedAt === null && liveSessionOwner(meta) !== null;
+	const isHeldElsewhere = (meta: SessionMeta): boolean => sessionLiveOwner(meta) !== null;
 
 	/** Whether a live process other than this one holds the session's ledger now, read from its record. */
 	const sessionOpenPrefix = (
@@ -371,7 +371,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 				// Another process claimed the session between the check above and the
 				// resume's locked claim, which refused it. The client gets the same
 				// code as the early check rather than a generic load failure.
-				if (heldElsewhere(id)) {
+				if (error instanceof SessionLiveError || heldElsewhere(id)) {
 					throw new AcpRequestError(-32602, "session may already be open", { code: "session_open" });
 				}
 				throw loadFailure(error);

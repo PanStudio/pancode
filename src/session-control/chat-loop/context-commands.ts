@@ -29,6 +29,7 @@ export function createChatLoopContextCommands(
 		| "leavePreparation"
 		| "prepareCompactionPaint"
 		| "setTurnPreparation"
+		| "turnActive"
 		| "turnRuntime"
 	>,
 	state: ChatLoopContextCommandsState,
@@ -118,6 +119,14 @@ export function createChatLoopContextCommands(
 				reply("[/context compact] no current session to compact; start one with /new or /resume first");
 				return;
 			}
+			// A replay during an active turn can answer running calls as interrupted,
+			// then append the actual results beside those answers when the tools finish.
+			const busy = (): boolean => {
+				if (!state.streaming && !loop.turnActive) return false;
+				reply("[/context compact] Wait for the current turn to finish before compacting.", "error");
+				return true;
+			};
+			if (busy()) return;
 			let agentRuntime: AgentRuntime | null;
 			try {
 				await turnRuntime.ensureLiveCapabilitiesForSelectedModel();
@@ -148,6 +157,8 @@ export function createChatLoopContextCommands(
 			setTurnPreparation("compacting");
 			try {
 				await paintCompaction();
+				// A prompt can start preparing or reach the stream while capability discovery or the paint yields.
+				if (busy()) return;
 				compacted = await context.runAutoCompact(agentRuntime, true, instructions, "force");
 			} catch (err) {
 				if (err instanceof Error && err.name === "AbortError") {

@@ -26,13 +26,14 @@ import { SESSION_FILE_MODE } from "../../engine/session.js";
  * also trusted only by the build that wrote it: every landing installs under the same version, and a later build may
  * derive rows differently without anyone bumping this.
  */
-const CACHE_FORMAT = 1;
+const CACHE_FORMAT = 2;
 
 /** The ledger-derived part of one listing row; history.ts applies it to the session's meta.json. */
 export interface ListingFacts {
 	hasModelTurn: boolean;
 	connection: string | null;
 	model: string | null;
+	/** Latest trimmed `sessionInfo` name (`""` when explicitly cleared), or `null` when no ledger row sets one. */
 	name: string | null;
 	labels: string[];
 	preview: string | null;
