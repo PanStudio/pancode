@@ -19,7 +19,7 @@ import { GLYPH } from "./theme/index.js";
 // finds the cursor by those markers rather than by an SGR sequence.
 const FAKE_CURSOR_BLANK = renderFakeCursor(" ");
 export const FAKE_CURSOR_START = FAKE_CURSOR_BLANK.slice(0, FAKE_CURSOR_BLANK.indexOf(" "));
-export const EMPTY_PROMPT = `Ask Panos${GLYPH.ellipsis}`;
+const EMPTY_PROMPT = `Ask Panos${GLYPH.ellipsis}`;
 const CONFIRM_PROMPT = "A parked call is waiting for your decision";
 // The status line owns the word `preparing`; the row tail and this line each say their own fact once.
 const PREPARING_PROMPT = "PanCode has your prompt";

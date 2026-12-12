@@ -45,7 +45,6 @@ import {
 	APPROVAL_DRAFT_ROWS,
 	composerMode,
 	confirmRailHint,
-	EMPTY_PROMPT,
 	emptyPromptFor,
 	FAKE_CURSOR_START,
 	OVERLAY_RULE_BARE,
@@ -78,18 +77,11 @@ export class PancodeEditor extends Editor {
 	private revision = 0;
 	private renderedSkinEpoch = skinEpoch();
 	private readonly surfacePainters = new Map<string, (line: string) => string>();
-	private renderedBottomRail = "";
 	private renderedTopHidden = 0;
 	private renderedBottomHidden = 0;
 	private topBorderCache: { key: string; line: string } | null = null;
 	private bottomBorderCache: { key: string; line: string } | null = null;
-	private surfaceCache: {
-		key: string;
-		lines: string[];
-		topHidden: number;
-		bottomHidden: number;
-		bottomRail: string;
-	} | null = null;
+	private surfaceCache: { key: string; lines: string[] } | null = null;
 	/** Right opened the `@` viewer; it stays open while the list does and shows whichever file row is selected. */
 	private fileViewOpen = false;
 	/** The file the viewer last read, how far it has scrolled, and the body rows it drew. */
@@ -199,7 +191,12 @@ export class PancodeEditor extends Editor {
 		if (this.boardSteer !== null) {
 			this.boardSteer = null;
 			this.revision += 1;
-		} else this.setLiteralText(this.getExpandedText().trimStart().replace(/^@\S+\s*/u, ""));
+		} else
+			this.setLiteralText(
+				this.getExpandedText()
+					.trimStart()
+					.replace(/^@\S+\s*/u, ""),
+			);
 		return target.agentId;
 	}
 
@@ -253,7 +250,6 @@ export class PancodeEditor extends Editor {
 	} | null = null;
 	private lastRailTone: PancodeToken | null = null;
 	private lastWaitingEntry: DockEntry | null = null;
-	private composerRailMotion: EditorRailMotion | undefined = undefined;
 	/** The primary loop's last start or due crossing, so the bottom rail sweeps once per fire and never on first paint. */
 	private lastLoopFireToken: string | null = null;
 	private loopFireInitialized = false;
@@ -508,31 +504,75 @@ export class PancodeEditor extends Editor {
 		};
 	}
 
-	private queuedSummary(width: number, theme: PancodeTheme, compactOnly = false): string {
-		const count = this.chrome.getQueuedFollowUpCount?.() ?? 0;
+	private queuedSummary(width: number, theme: PancodeTheme, count: number, key = ""): string {
 		if (count <= 0) return "";
 		const base = `${theme.fg("attention", GLYPH.user)} ${theme.fg("draftState", `${count} queued`)}`;
-		if (compactOnly || !tierPolicy().hintRow || width < 60) return base;
-		const key = this.chrome.getQueueReviewKeyLabel?.() ?? null;
-		if (!key) return base;
+		if (!key || !tierPolicy().hintRow || width < 60) return base;
 		return `${base}${theme.fg("separator", ` ${GLYPH.sep} `)}${theme.fg("keyboardHint", `${key} review`)}`;
 	}
 
-	protected override renderTopBorder(width: number, hiddenLineCount: number): string {
+	// Pi reports the hidden rows during layout. Leave the two slots empty until
+	// the dock has decided how many more rows to hide and which rails to paint.
+	protected override renderTopBorder(_width: number, hiddenLineCount: number): string {
 		this.renderedTopHidden = hiddenLineCount;
+		return "";
+	}
+
+	protected override renderBottomBorder(_width: number, hiddenLineCount: number): string {
+		this.renderedBottomHidden = hiddenLineCount;
+		return "";
+	}
+
+	private readFrame(width: number, completing: boolean, docked: boolean) {
 		const text = this.getText();
 		const mode = composerMode(this.chrome, text);
 		const yolo = this.chrome.getAutonomy?.() === "yolo";
 		const steer = mode === "CONFIRM" ? null : this.steerTarget(text);
-		const draftOp =
-			mode === "FOLLOW-UP" && text.length > 0 && steer === null ? (this.chrome.getDraftOperator?.(text) ?? "") : "";
-		const noteKey =
-			this.parkedDraft !== null ? "P" : this.restoredDraft ? (this.chrome.isStreaming?.() === true ? "RS" : "RI") : "";
+		const note = this.draftNote(width);
 		const queuedCount = this.chrome.getQueuedFollowUpCount?.() ?? 0;
 		const queueKey = queuedCount > 0 ? (this.chrome.getQueueReviewKeyLabel?.() ?? "") : "";
 		const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
-		const railMotion = this.composerRailMotion;
-		const cacheKey = `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${text.length > 0 ? 1 : 0}|${draftOp}|${steerKey}|${noteKey}|${queuedCount}|${queueKey}${this.railMotionKey(railMotion)}`;
+		const draftOp =
+			(mode === "FOLLOW-UP" || text.trimStart().startsWith("!")) && text.length > 0 && !steer
+				? this.chrome.getDraftOperator?.(text)
+				: null;
+		const compactDoor =
+			text.length === 0 && mode === "MESSAGE" && steer === null && this.chrome.showCompactKeysDoor?.() === true;
+		const inspection = mode === "CONFIRM" ? (this.chrome.getPermissionInspection?.() ?? "none") : "none";
+		const terms = mode === "CONFIRM" ? (this.chrome.getPermissionTerms?.() ?? "closed") : "closed";
+		const shellLearned = text.trimStart().startsWith("!") && this.chrome.isShellDraftLearned?.() === true;
+		const railMotion = this.resolveRailMotion(mode === "CONFIRM" ? "attentionRail" : "composerRail", null);
+		const loops = this.chrome.getLoops?.() ?? [];
+		const loopNow = this.chrome.now?.() ?? Date.now();
+		const eligible = !docked && !completing && mode !== "CONFIRM" && !steer;
+		const sweep = this.resolveLoopSweepMotion(loops, loopNow, eligible);
+		const loopKey = eligible ? loopRailCacheKey(loops, loopNow, width, tuiMotionAllowed()) : "";
+		const base = `${width}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo}|${!!text}|${steerKey}${this.railMotionKey(railMotion)}`;
+		return {
+			text,
+			mode,
+			yolo,
+			steer,
+			draftOp,
+			note,
+			queuedCount,
+			queueKey,
+			compactDoor,
+			inspection,
+			terms,
+			shellLearned,
+			railMotion,
+			loops: eligible ? loops : [],
+			loopNow,
+			bottomMotion: railMotion ?? (eligible ? sweep : undefined),
+			topKey: `${base}|${draftOp}|${note}|${queuedCount}|${queueKey}`,
+			bottomKey: `${base}|${inspection}|${terms}|${shellLearned}|${loopKey}${this.railMotionKey(sweep)}`,
+		};
+	}
+
+	private topRail(width: number, hiddenLineCount: number, frame: ReturnType<PancodeEditor["readFrame"]>): string {
+		const { text, mode, yolo, steer, draftOp, note, queuedCount, queueKey, railMotion } = frame;
+		const cacheKey = `${frame.topKey}|${hiddenLineCount}`;
 		if (this.topBorderCache?.key === cacheKey) return this.topBorderCache.line;
 		const theme = pancodeTheme();
 		const rail = this.railState(mode === "CONFIRM", railMotion);
@@ -561,14 +601,15 @@ export class PancodeEditor extends Editor {
 							: (mode === "PREPARING" || mode === "COMPACTING") && text.length > 0
 								? theme.style("draftState", "HOLD", { bold: true })
 								: "";
-			const note = this.draftNote(width);
 			left = [draftLabel, note ? theme.style("draftState", note, { bold: true }) : ""].filter(Boolean).join(separator);
 		}
 		const modeLabel = yolo ? theme.fg("yoloLabel", "YOLO") : "";
-		let right = [position, this.queuedSummary(width, theme), modeLabel].filter(Boolean).join(separator);
+		let right = [position, this.queuedSummary(width, theme, queuedCount, queueKey), modeLabel]
+			.filter(Boolean)
+			.join(separator);
 		const bothChrome = left && right ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE;
 		if (right && visibleWidth(left) + visibleWidth(right) + bothChrome > width) {
-			right = [position, this.queuedSummary(width, theme, true), modeLabel].filter(Boolean).join(separator);
+			right = [position, this.queuedSummary(width, theme, queuedCount), modeLabel].filter(Boolean).join(separator);
 			if (modeLabel && visibleWidth(right) + bothChrome > width) right = modeLabel;
 		}
 		if (left) {
@@ -650,13 +691,9 @@ export class PancodeEditor extends Editor {
 		return Math.max(1, width - 6);
 	}
 
-	protected override renderBottomBorder(width: number, hiddenLineCount: number): string {
-		this.renderedBottomHidden = hiddenLineCount;
-		const text = this.getText();
-		const mode = composerMode(this.chrome, text);
-		const yolo = this.chrome.getAutonomy?.() === "yolo";
+	private inputRail(width: number, hiddenLineCount: number, frame: ReturnType<PancodeEditor["readFrame"]>): string {
+		const { text, mode, steer, inspection, terms, loops, loopNow, bottomMotion, shellLearned } = frame;
 		const showingAutocomplete = this.isShowingAutocomplete();
-		const steer = mode === "CONFIRM" ? null : this.steerTarget(text);
 		const hiddenTotal = this.renderedTopHidden + hiddenLineCount;
 		// Plain single-line non-shell drafts without paste markers never have a shell or line-count lead.
 		const needsLead =
@@ -666,7 +703,6 @@ export class PancodeEditor extends Editor {
 				text.trimStart().startsWith("!") ||
 				this.pastedBangOffsets.size > 0);
 		let leadShellKind: "" | "shared" | "private" = "";
-		let leadShellLearned = false;
 		let leadLineCount = 0;
 		if (needsLead) {
 			// The lead reads the text Enter hands on (pastes expanded, a pasted `!` kept literal), so a one-line
@@ -674,30 +710,14 @@ export class PancodeEditor extends Editor {
 			const submitted = this.getTextForSubmit();
 			if (this.chrome.getDraftOperator?.(submitted) === "shell") {
 				leadShellKind = submitted.trimStart().startsWith("!!") ? "private" : "shared";
-				leadShellLearned = this.chrome.isShellDraftLearned?.() === true;
 			}
 			const count = submitted.split("\n").length;
 			if (hiddenTotal > 0 || count > this.getLines().length) leadLineCount = count;
 		}
-		const inspection = mode === "CONFIRM" ? (this.chrome.getPermissionInspection?.() ?? "none") : "none";
-		const terms = mode === "CONFIRM" ? (this.chrome.getPermissionTerms?.() ?? "closed") : "closed";
-		const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
-		const railMotion = this.composerRailMotion;
-		// Modal keys own the rail's right end in this order: permission keys, steer keys, the completion list's keys.
-		// Only a rail none of them claims carries the loop chip.
-		const loopEligible = mode !== "CONFIRM" && !steer && !showingAutocomplete;
-		const loops: readonly JobRecord[] = loopEligible ? (this.chrome.getLoops?.() ?? []) : [];
-		const loopNow = loopEligible ? (this.chrome.now?.() ?? Date.now()) : 0;
-		const loopSweep = loopEligible ? this.resolveLoopSweepMotion(loops, loopNow, true) : undefined;
-		const loopKey = loopEligible ? loopRailCacheKey(loops, loopNow, width, tuiMotionAllowed()) : "";
-		const bottomMotion = railMotion ?? loopSweep;
 		const cacheKey = showingAutocomplete
 			? null
-			: `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${mode === "CONFIRM" ? `${text.length > 0 ? 1 : 0}|${inspection}|${terms}` : ""}|${steerKey}|${leadShellKind}|${leadShellLearned ? 1 : 0}|${leadLineCount}|${loopKey}${this.railMotionKey(railMotion)}${this.railMotionKey(loopSweep)}`;
-		if (cacheKey !== null && this.bottomBorderCache?.key === cacheKey) {
-			this.renderedBottomRail = this.bottomBorderCache.line;
-			return this.renderedBottomRail;
-		}
+			: `${frame.bottomKey}|${hiddenLineCount}|${leadShellKind}|${leadLineCount}`;
+		if (cacheKey !== null && this.bottomBorderCache?.key === cacheKey) return this.bottomBorderCache.line;
 		const theme = pancodeTheme();
 		const rail = this.railState(mode === "CONFIRM", bottomMotion);
 		const scroll = hiddenLineCount > 0 ? `${GLYPH.down}${hiddenLineCount}` : "";
@@ -758,7 +778,7 @@ export class PancodeEditor extends Editor {
 		]
 			.filter(Boolean)
 			.join(theme.fg("separator", ` ${GLYPH.sep} `));
-		const shellForms = leadShellLearned ? SHELL_RAIL_LEARNED_FORMS : SHELL_RAIL_FORMS;
+		const shellForms = shellLearned ? SHELL_RAIL_LEARNED_FORMS : SHELL_RAIL_FORMS;
 		const lead =
 			mode === "CONFIRM"
 				? undefined
@@ -766,7 +786,7 @@ export class PancodeEditor extends Editor {
 						shell: leadShellKind === "" ? [] : shellForms[leadShellKind],
 						lines: leadLineCount > 0 ? theme.fg("positionCount", `${leadLineCount} lines`) : null,
 					};
-		this.renderedBottomRail = this.bottomRail(
+		const line = this.bottomRail(
 			width,
 			theme,
 			rail,
@@ -774,8 +794,8 @@ export class PancodeEditor extends Editor {
 			(steer || showingAutocomplete) && mode !== "CONFIRM" ? room : undefined,
 			lead,
 		);
-		if (cacheKey !== null) this.bottomBorderCache = { key: cacheKey, line: this.renderedBottomRail };
-		return this.renderedBottomRail;
+		if (cacheKey !== null) this.bottomBorderCache = { key: cacheKey, line };
+		return line;
 	}
 
 	/**
@@ -1001,9 +1021,13 @@ export class PancodeEditor extends Editor {
 		};
 	}
 
-	private renderAutocompleteDock(lines: string[], width: number, theme: PancodeTheme): string[] {
-		// The border hook identifies the engine's exact row; labels and glyphs are never guessed.
-		const border = lines.indexOf(this.renderedBottomRail, 1);
+	private renderAutocompleteDock(
+		lines: string[],
+		width: number,
+		theme: PancodeTheme,
+		frame: ReturnType<PancodeEditor["readFrame"]>,
+	): string[] {
+		const border = lines.indexOf("", 1);
 		if (border < 1) return lines;
 		// The list opens compact and grows with its rows toward the growth ceiling; an open viewer takes the full height.
 		const viewed = this.viewedFile();
@@ -1014,7 +1038,7 @@ export class PancodeEditor extends Editor {
 			input.findIndex((line) => line.includes(FAKE_CURSOR_START)),
 		);
 		const [inputStart, inputEnd] = centeredWindow(input.length, cursor, Math.max(1, viewed ? 2 : ceiling - 2));
-		const rows = [this.renderTopBorder(width, this.renderedTopHidden + inputStart)];
+		const rows = [this.topRail(width, this.renderedTopHidden + inputStart, frame)];
 		const rowMap = [0];
 		for (let index = inputStart; index < inputEnd; index++) {
 			rows.push(input[index] ?? "");
@@ -1160,8 +1184,7 @@ export class PancodeEditor extends Editor {
 			);
 			rowMap.push(sourceRow);
 		};
-		for (let index = start; index < end; index++)
-			appendSuggestion(items[index] ?? "", sourceStart + index);
+		for (let index = start; index < end; index++) appendSuggestion(items[index] ?? "", sourceStart + index);
 		// The count row exists only when the list overflows, which is when the page keys move it.
 		if (hasCount && listRoom > 1 && last !== undefined)
 			appendSuggestion(
@@ -1177,7 +1200,7 @@ export class PancodeEditor extends Editor {
 			rows.push(" ".repeat(width));
 			rowMap.push(-1);
 		}
-		rows.push(this.renderBottomBorder(width, this.renderedBottomHidden + input.length - inputEnd));
+		rows.push(this.inputRail(width, this.renderedBottomHidden + input.length - inputEnd, frame));
 		rowMap.push(-1);
 		this.autocompleteRowMap = rowMap;
 		return rows;
@@ -1266,8 +1289,6 @@ export class PancodeEditor extends Editor {
 		if (width < 3) return [" ".repeat(Math.max(0, width))];
 		this.autocompleteRowMap = null;
 		this.paintedList = null;
-		const text = this.getText();
-		const mode = composerMode(this.chrome, text);
 		const docked = dockTop(this.dockHost);
 		const completing = this.isShowingAutocomplete();
 		if (!completing) {
@@ -1288,62 +1309,9 @@ export class PancodeEditor extends Editor {
 				return this.paintComposerBody(closing, width, closing.length - 1, "menuOption");
 			}
 		}
-		this.composerRailMotion =
-			docked === null || docked.keepComposer
-				? this.resolveRailMotion(mode === "CONFIRM" ? "attentionRail" : "composerRail", null)
-				: undefined;
-		// A loop fire starts its rail sweep here too, so a warm surface cache cannot swallow the boundary.
-		const loops = this.chrome.getLoops?.() ?? [];
-		const loopNow = this.chrome.now?.() ?? Date.now();
-		const steer = mode === "CONFIRM" ? null : this.steerTarget(text);
-		this.resolveLoopSweepMotion(
-			loops,
-			loopNow,
-			docked === null && !completing && mode !== "CONFIRM" && steer === null,
-		);
-		let surfaceKey: string | null = null;
-		if (
-			docked === null &&
-			!completing &&
-			this.composerRailMotion === undefined &&
-			this.railMotion === null &&
-			this.loopSweepMotion === null &&
-			!this.dockSpring.isAnimating()
-		) {
-			const cursor = this.getCursor();
-			const yolo = this.chrome.getAutonomy?.() === "yolo";
-			const queuedCount = this.chrome.getQueuedFollowUpCount?.() ?? 0;
-			const queueKey = queuedCount > 0 ? (this.chrome.getQueueReviewKeyLabel?.() ?? "") : "";
-			const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
-			const loopKey =
-				mode !== "CONFIRM" && steer === null ? loopRailCacheKey(loops, loopNow, width, tuiMotionAllowed()) : "";
-			const noteKey =
-				this.parkedDraft !== null ? "P" : this.restoredDraft ? (this.chrome.isStreaming?.() === true ? "RS" : "RI") : "";
-			const compactDoor =
-				text.length === 0 && mode === "MESSAGE" && steer === null && this.chrome.showCompactKeysDoor?.() === true;
-			const confirmKey =
-				mode === "CONFIRM"
-					? `${this.chrome.getPermissionInspection?.() ?? "none"}|${this.chrome.getPermissionTerms?.() ?? "closed"}`
-					: "";
-			const trimmedStart = text.length > 0 ? text.trimStart() : "";
-			const draftOpKey =
-				trimmedStart.length > 0 && (mode === "FOLLOW-UP" || trimmedStart.startsWith("!"))
-					? (this.chrome.getDraftOperator?.(text) ?? "")
-					: "";
-			const shellLearned = trimmedStart.startsWith("!") && this.chrome.isShellDraftLearned?.() === true ? 1 : 0;
-			const terminalRows = this.dockHost.terminal?.rows ?? 0;
-			surfaceKey = `${width}|${terminalRows}|${skinEpoch()}|${tierRevision()}|${this.revision}|${this.focused ? 1 : 0}|${cursor.line}:${cursor.col}|${mode}|${yolo ? 1 : 0}|${queuedCount}|${queueKey}|${steerKey}|${noteKey}|${compactDoor ? 1 : 0}|${confirmKey}|${draftOpKey}|${shellLearned}|${loopKey}|${text}`;
-			const cached = this.surfaceCache;
-			if (cached !== null && cached.key === surfaceKey) {
-				this.renderedTopHidden = cached.topHidden;
-				this.renderedBottomHidden = cached.bottomHidden;
-				this.renderedBottomRail = cached.bottomRail;
-				return cached.lines;
-			}
-		}
-		this.setAutocompleteMaxVisible(PancodeEditor.suggestionListRows(this.dockHost));
 		const theme = pancodeTheme();
 		if (docked !== null && !docked.keepComposer) {
+			this.resolveLoopSweepMotion(this.chrome.getLoops?.() ?? [], this.chrome.now?.() ?? Date.now(), false);
 			const attention = docked.approval === true && docked.island !== true;
 			const waiting = docked.approval === true || docked.frame.dockAwaitingInput?.() === true ? docked : null;
 			const railMotion = this.resolveRailMotion(attention ? "attentionRail" : "composerRail", waiting);
@@ -1352,6 +1320,23 @@ export class PancodeEditor extends Editor {
 			this.autocompleteRowMap = lines.map(() => -1);
 			return this.paintComposerBody(lines, width, bodyEnd, "menuOption");
 		}
+		const frame = this.readFrame(width, completing, docked !== null);
+		const { text, mode, steer, compactDoor } = frame;
+		let surfaceKey: string | null = null;
+		if (
+			docked === null &&
+			!completing &&
+			frame.railMotion === undefined &&
+			this.railMotion === null &&
+			this.loopSweepMotion === null &&
+			!this.dockSpring.isAnimating()
+		) {
+			const cursor = this.getCursor();
+			const terminalRows = this.dockHost.terminal?.rows ?? 0;
+			surfaceKey = `${frame.topKey}|${frame.bottomKey}|${terminalRows}|${this.revision}|${this.focused}|${cursor.line}:${cursor.col}|${compactDoor}|${text}`;
+			if (this.surfaceCache?.key === surfaceKey) return this.surfaceCache.lines;
+		}
+		this.setAutocompleteMaxVisible(PancodeEditor.suggestionListRows(this.dockHost));
 		const list = this.syncSuggestionArming() ? undefined : this.suggestionEngine().autocompleteList;
 		const keptIndex = list?.selectedIndex;
 		// An unarmed list draws no cursor mark; the engine marks the row at its selected index.
@@ -1368,25 +1353,21 @@ export class PancodeEditor extends Editor {
 		const steerFocused =
 			(mode === "CONFIRM" || docked?.approval === true) && this.chrome.isApprovalSteerFocused?.() === true;
 		if (text.length === 0 && lines[1]) {
-			const addressed = mode === "CONFIRM" ? null : this.steerTarget(text);
 			const prompt = steerFocused
 				? `Steer ${this.approvalSteerLabel()}${GLYPH.ellipsis}`
-				: addressed
-					? !addressed.live
-						? `${addressed.agentId} ended. Esc returns this composer to PanCode.`
-						: addressed.queued
-							? `${addressed.agentId} is queued and can take a message once it starts.`
-							: `Message for ${addressed.agentId}${GLYPH.ellipsis}`
+				: steer
+					? !steer.live
+						? `${steer.agentId} ended. Esc returns this composer to PanCode.`
+						: steer.queued
+							? `${steer.agentId} is queued and can take a message once it starts.`
+							: `Message for ${steer.agentId}${GLYPH.ellipsis}`
 					: emptyPromptFor(mode);
-			const compactDoor = mode === "MESSAGE" && prompt === EMPTY_PROMPT && this.chrome.showCompactKeysDoor?.() === true;
 			if (compactDoor) this.chrome.onCompactKeysDoorShown?.();
-			const next = lines.slice();
-			next[1] = renderEmptyPrompt(lines[1], width, theme, prompt, compactDoor);
-			lines = next;
+			lines[1] = renderEmptyPrompt(lines[1], width, theme, prompt, compactDoor);
 		}
 
 		if (docked !== null) {
-			const border = lines.indexOf(this.renderedBottomRail, 1);
+			const border = lines.indexOf("", 1);
 			if (border < 1) return lines;
 			const input = lines.slice(1, border);
 			const cursor = Math.max(
@@ -1411,17 +1392,11 @@ export class PancodeEditor extends Editor {
 				...this.paintComposerBody(composer, width, composer.length - 1, "inputText", 0),
 			];
 		}
-		const rendered = completing ? this.renderAutocompleteDock(lines, width, theme) : lines;
-		const painted = this.paintComposerBody(rendered, width);
-		if (surfaceKey !== null) {
-			this.surfaceCache = {
-				key: surfaceKey,
-				lines: painted,
-				topHidden: this.renderedTopHidden,
-				bottomHidden: this.renderedBottomHidden,
-				bottomRail: this.renderedBottomRail,
-			};
-		}
+		if (completing) return this.paintComposerBody(this.renderAutocompleteDock(lines, width, theme, frame), width);
+		lines[0] = this.topRail(width, this.renderedTopHidden, frame);
+		lines[lines.length - 1] = this.inputRail(width, this.renderedBottomHidden, frame);
+		const painted = this.paintComposerBody(lines, width);
+		if (surfaceKey !== null) this.surfaceCache = { key: surfaceKey, lines: painted };
 		return painted;
 	}
 
