@@ -11,7 +11,7 @@ import { GLYPH } from "../../core/glyphs.js";
 import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
-import { type KeyId, TuiAltScreen } from "../../engine/tui.js";
+import { isKeyRelease, type KeyId, TuiAltScreen } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import { toggleContextBoard } from "../context-board.js";
@@ -490,6 +490,12 @@ export function createAppInput(scope: ApplicationScope) {
 	};
 	const focusRail = (side: "left" | "right"): boolean => focusOwner(railAt(side));
 	const voice = createVoiceController(scope);
+	// ApplicationInputTui consumes key releases before the application policy runs, so watch them on the pre-drop
+	// report lane only while voice is active and return undefined to let the gate swallow them inertly.
+	const removeVoiceReleaseListener = tui.addTerminalReportListener((data) => {
+		if (isKeyRelease(data) && voice.isActive()) voice.release(data);
+		return undefined;
+	});
 	const unsubscribeSessionVoice = deps.bus?.subscribe?.("session.reattached", () => {
 		voice.cancel();
 	});
@@ -523,9 +529,6 @@ export function createAppInput(scope: ApplicationScope) {
 			if (scope.sidebarRail?.isExpanded()) void scope.sidebarRail.refresh();
 		},
 		...extensionKeys.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
-		keyReleased: (data) => {
-			voice.release(data);
-		},
 		hasQueuedMessages: () => {
 			const queue = deps.chat.queuedMessages();
 			return queue.steer.length + queue.followUp.length > 0;
@@ -747,6 +750,7 @@ export function createAppInput(scope: ApplicationScope) {
 				terminalRefresh.dispose();
 				userTasksInbox?.dispose();
 				attachController.dispose();
+				removeVoiceReleaseListener();
 				unsubscribeSessionVoice?.();
 				voice.dispose();
 				detachedBatchWake.dispose();
