@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
-import type { SmoothStreaming } from "../core/defaults.js";
 import { setPresentationTier } from "../core/presentation-tier.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
@@ -180,7 +179,7 @@ export interface InteractivePresentationDeps {
 	startsResumed?: boolean;
 	commitFrame?: (reason?: string) => Promise<unknown>;
 	hasObservedBackpressure?: () => boolean;
-	onSmoothStreamingMode?: (mode: SmoothStreaming, pacingActive: boolean) => void;
+	onPacingChange?: (active: boolean) => void;
 	scheduleInterval?: (callback: () => void, intervalMs: number) => PresentationTickerHandle;
 	clearScheduledInterval?: (handle: PresentationTickerHandle) => void;
 	now?: () => number;

@@ -199,7 +199,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		getPermissionTerms: () => (scope.overlayLifecycle?.isShowingPermissionTerms() === true ? "open" : "closed"),
 		commitFrame: (reason) => shell.commitCurrentFrame(reason === "teardown" ? 300 : 30_000),
 		hasObservedBackpressure: () => shell.hasObservedBackpressure(),
-		onSmoothStreamingMode: (_mode, pacingActive) => shell.setStreamPacingActive(pacingActive),
+		onPacingChange: shell.setStreamPacingActive,
 		providers: deps.providers,
 		stateDir: deps.stateDir,
 		dispatch: deps.dispatch,
@@ -300,9 +300,11 @@ export function createAppPresentation(scope: ApplicationScope) {
 					commitSetting: withSettingFeedback((...args: Parameters<typeof yoloActivation.commit>) => {
 						const committed = yoloActivation.commit(...args);
 						const [id, next, settingScope] = args;
-						// Session overrides skip config.hot_reloaded, so a session keybinding change reloads here.
+						// Session overrides skip config.hot_reloaded.
 						if (committed && id === "interface.keybindings" && settingScope === "session")
 							keybindings.reload(deps.getSettings?.().interface.keybindings ?? next.interface.keybindings ?? {});
+						if (committed && id === "interface.smoothStreaming" && settingScope === "session")
+							chatRenderer.setSmoothStreamingMode(next.interface.smoothStreaming);
 						return committed;
 					}),
 				}

@@ -32,27 +32,16 @@ export function createPresentationLayout(
 		() => scope.telemetrySnapshot,
 		{ failureReview: scope.factsStage.fleetBand, ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) },
 	);
-	let lastPacingMode: string | undefined;
-	let lastPacingActive: boolean | undefined;
+	const autoEligible = processAutoPacingAllowed();
 	const chatRenderer = factories.createChatRenderer({
 		chatPanel,
 		frameClock: deps.tui.frameClock,
 		requestRender,
 		...(deps.getSettings
 			? {
-					getSmoothStreamingMode: () => {
-						const current = deps.getSettings?.();
-						const mode = current?.interface.smoothStreaming ?? "off";
-						const pacingActive =
-							mode === "on" || (mode === "auto" && processAutoPacingAllowed(deps.hasObservedBackpressure?.() ?? false));
-						if (mode !== lastPacingMode || pacingActive !== lastPacingActive) {
-							lastPacingMode = mode;
-							lastPacingActive = pacingActive;
-							deps.onSmoothStreamingMode?.(mode, pacingActive);
-						}
-						return mode;
-					},
-					isAutoPacingAllowed: () => processAutoPacingAllowed(deps.hasObservedBackpressure?.() ?? false),
+					getSmoothStreamingMode: () => deps.getSettings?.().interface.smoothStreaming ?? "off",
+					isAutoPacingAllowed: () => autoEligible && !deps.hasObservedBackpressure?.(),
+					...(deps.onPacingChange ? { onPacingChange: deps.onPacingChange } : {}),
 					...(deps.commitFrame ? { commitFrame: deps.commitFrame } : {}),
 				}
 			: {}),

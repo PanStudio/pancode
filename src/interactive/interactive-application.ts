@@ -116,7 +116,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const initialInterface = deps.getSettings?.().interface;
 	const initialFrameRate = initialInterface?.frameRate;
 	const initialSmoothStreaming = initialInterface?.smoothStreaming ?? "off";
-	const initialAutoPacingAllowed = processAutoPacingAllowed(false);
 	const lease = deps.terminalLease;
 	let removeDiagnosticSink = () => {};
 	const shell =
@@ -124,7 +123,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		createProcessInteractiveShell({
 			tuiMode: deps.getSettings?.().interface.mode ?? "regular",
 			streamPacingActive:
-				initialSmoothStreaming === "on" || (initialSmoothStreaming === "auto" && initialAutoPacingAllowed),
+				initialSmoothStreaming === "on" || (initialSmoothStreaming === "auto" && processAutoPacingAllowed()),
 			...(deps.onFirstFrameCommit ? { onFirstFrameCommit: deps.onFirstFrameCommit } : {}),
 		});
 	const { terminal, tui } = shell;

@@ -133,6 +133,7 @@ export interface CreateCoalescingChatRendererDeps {
 	onPanelApplied?: (eventSeq: number) => void;
 	getSmoothStreamingMode?: () => SmoothStreaming;
 	isAutoPacingAllowed?: () => boolean;
+	onPacingChange?: (active: boolean) => void;
 	/** Force and await one actual frame plus any stdout drain. */
 	commitFrame?: (reason?: string) => Promise<unknown>;
 }
@@ -258,6 +259,7 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 				onSlice: applySlice,
 				onDiscard: (sequence) => deps.onQueue?.(sequence, "dequeue"),
 				...(deps.isAutoPacingAllowed ? { isAutoPacingAllowed: deps.isAutoPacingAllowed } : {}),
+				...(deps.onPacingChange ? { onPacingChange: deps.onPacingChange } : {}),
 			})
 		: null;
 	const setSmoothStreamingMode = (mode: SmoothStreaming): void => {
@@ -289,8 +291,8 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 	const renderer: CoalescingChatRenderer = {
 		applyEvent(event, ingress) {
 			if (disposed || isTransparentAssistantWrapper(event)) return;
+			if (event.type === "agent_start") setSmoothStreamingMode(deps.getSmoothStreamingMode?.() ?? "off");
 			if (event.type === "text_delta" || event.type === "thinking_delta") {
-				setSmoothStreamingMode(deps.getSmoothStreamingMode?.() ?? "off");
 				if (ingress && pacer && pacer.mode !== "off" && event.delta) {
 					deps.onQueue?.(ingress.sequence, "admit");
 					transaction(() => {

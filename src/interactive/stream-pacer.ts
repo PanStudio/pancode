@@ -31,6 +31,7 @@ interface StreamPacerOptions {
 	onSlice(slice: StreamPacerSlice): void;
 	onDiscard(sequence: number): void;
 	isAutoPacingAllowed?: () => boolean;
+	onPacingChange?: (active: boolean) => void;
 }
 
 interface QueueItem {
@@ -76,7 +77,16 @@ export function createStreamPacer(options: StreamPacerOptions) {
 	let lastBurstAt: number | null = null;
 	let cadence = 0;
 
-	const pacingAllowed = () => mode === "on" || (mode === "auto" && options.isAutoPacingAllowed?.() === true);
+	let active: boolean | undefined;
+	const pacingAllowed = (): boolean => {
+		const next = mode === "on" || (mode === "auto" && options.isAutoPacingAllowed?.() === true);
+		if (next !== active) {
+			active = next;
+			options.onPacingChange?.(next);
+		}
+		return next;
+	};
+	pacingAllowed();
 
 	const release = (item: QueueItem, budget: number): number => {
 		const { delta, offset, remaining } = item;
