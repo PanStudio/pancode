@@ -275,6 +275,7 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 			const sleepAbort = new AbortController();
 			let bulkSeq = 0;
 			let controlSeq = 0;
+			let evidenceGap = false;
 			const killRemote = (): void => {
 				if (settled || remoteCleanup !== null) return;
 				cancellationRequested = true;
@@ -291,6 +292,7 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 				...baseSpawnOpts,
 				onFrame: (kind) => {
 					if (kind === "bulk") bulkSeq += 1;
+					else if (kind === "gap") evidenceGap = true;
 				},
 				onAnnounce: (attestation) => {
 					remoteAttestation = attestation;
@@ -340,8 +342,10 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 						: null;
 
 				let lastAttachErr = "";
+				let failedAttach: SpawnedWorkerResult | undefined;
 				let confirmedResult: SpawnedWorkerResult | null = null;
-				if (linkLost !== null && detach !== undefined) {
+				let sawExit = false;
+				if (linkLost !== null && detach !== undefined && !evidenceGap && !result.channelFailure) {
 					detachedReconnecting = true;
 					let deadline: number | null = null;
 					let delayMs = reconnectInitialDelayMs;
@@ -352,7 +356,9 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 							if (waitMs > 0) await sleep(waitMs, undefined, { signal: sleepAbort.signal }).catch(() => undefined);
 							if (abortedByHost) break;
 						}
-						let confirmedExitCode: number | null = null;
+						const fromSeq = bulkSeq;
+						let completion: { exitCode: number; seq: number } | undefined;
+						let acknowledged = false;
 						attachReady = false;
 						const attachWorker = spawnWorkerProcess(
 							sshBinary,
@@ -366,23 +372,28 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 										type: "attach",
 										runId: detach.runId,
 										token: detach.token,
-										fromSeq: bulkSeq,
+										fromSeq,
 										fromControlSeq: controlSeq,
 									},
 									attestation: linkLost,
 								},
-								onFrame: (kind, code) => {
+								...(onChannelFailure !== undefined ? { onChannelFailure } : {}),
+								onFrame: (kind) => {
 									detachedReconnecting = false;
 									if (kind === "bulk") bulkSeq += 1;
 									else if (kind === "control") controlSeq += 1;
-									else if (kind === "exited") {
-										confirmedExitCode = code ?? 1;
-										attachWorker.send?.({ type: "attach_ack" });
-										return;
+									else if (kind === "gap") evidenceGap = true;
+									else if (typeof kind === "object") {
+										sawExit = true;
+										completion = kind;
 									}
 									if (!attachReady) {
 										attachReady = true;
 										for (const queued of pendingSends.splice(0)) attachWorker.send?.(queued);
+									}
+									// stderr can overtake the last stdout frame (#15).
+									if (!acknowledged && !evidenceGap && !abortedByHost && completion?.seq === bulkSeq) {
+										acknowledged = attachWorker.send?.({ type: "attach_ack", seq: bulkSeq }) === true;
 									}
 								},
 							},
@@ -393,22 +404,27 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 						activeAttachWorker = null;
 						if (reattached.stderrTail) lastAttachErr = reattached.stderrTail;
 						if (abortedByHost) break;
-						if (confirmedExitCode !== null) {
-							const { channelFailure: _cf, evidenceIncomplete: _ei, ...kept } = result;
-							const { channelFailure: _rcf, ...reattachedKept } = reattached;
+						if (
+							acknowledged &&
+							!evidenceGap &&
+							completion?.seq === bulkSeq &&
+							reattached.signal === null &&
+							reattached.exitCode === completion.exitCode &&
+							!reattached.channelFailure &&
+							!reattached.evidenceIncomplete
+						) {
 							const combinedStderr = [result.stderrTail, reattached.stderrTail].filter(Boolean).join("\n");
 							confirmedResult = {
-								...kept,
-								...reattachedKept,
-								exitCode: confirmedExitCode,
-								signal: null,
+								...reattached,
 								...(combinedStderr ? { stderrTail: combinedStderr } : {}),
 							};
 							break;
 						}
+						failedAttach = reattached;
+						if (evidenceGap || reattached.channelFailure || acknowledged) break;
 						if (reattached.exitCode === 255 || reattached.signal !== null) {
 							detachedReconnecting = true;
-							if (attachReady) {
+							if (bulkSeq > fromSeq) {
 								deadline = null;
 								delayMs = reconnectInitialDelayMs;
 							} else if (deadline === null) deadline = monotonicNow() + reconnectBudgetMs;
@@ -422,14 +438,14 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 				}
 
 				const isLinkLoss = linkLost !== null && !abortedByHost;
-				if (confirmedResult === null && isLinkLoss) killRemote();
+				if (confirmedResult === null && isLinkLoss && !sawExit) killRemote();
 				settled = true;
 				pendingSends.length = 0;
 				handoffEvents(null);
 				if (confirmedResult !== null) return confirmedResult;
 				const failure = await remoteCleanup;
 				// After verified kill, remove the dead worker's spool via --reap (uses remote pancodeStateDir).
-				if (linkLost !== null && detach !== undefined && failure === null) {
+				if (linkLost !== null && detach !== undefined && failure === null && !sawExit) {
 					await reapRemoteOrphan(
 						host,
 						{ runId: detach.runId, hostId: host.id, pid: linkLost.pid, processGroupId: linkLost.processGroupId },
@@ -441,7 +457,7 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 				const [channelFailure, note] = isLinkLoss
 					? [
 							"ssh_link" as const,
-							`[worker] SSH link to host '${host.id}' (${host.host}) ${detach !== undefined ? "lost and reattach failed" : `lost (${cause})`}; ${failure === null ? "remote worker group terminated" : `${failure} (remote worker may still be running)`}`,
+							`[worker] SSH link to host '${host.id}' (${host.host}) ${detach !== undefined ? "lost and reattach failed" : `lost (${cause})`}; ${sawExit ? "remote replay not confirmed" : failure === null ? "remote worker group terminated" : `${failure} (remote worker may still be running)`}`,
 						]
 					: preStartFailure
 						? [
@@ -452,7 +468,10 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 				return {
 					...result,
 					exitCode: result.exitCode === 0 ? 1 : result.exitCode,
-					...(channelFailure !== undefined ? { channelFailure: result.channelFailure ?? channelFailure } : {}),
+					...(failedAttach?.evidenceIncomplete ? { evidenceIncomplete: failedAttach.evidenceIncomplete } : {}),
+					...(channelFailure !== undefined
+						? { channelFailure: failedAttach?.channelFailure ?? result.channelFailure ?? channelFailure }
+						: {}),
 					...(failure !== null ? { remoteCleanupIncomplete: true } : {}),
 					stderrTail: [result.stderrTail, isLinkLoss ? lastAttachErr : "", note].filter(Boolean).join("\n"),
 				};
