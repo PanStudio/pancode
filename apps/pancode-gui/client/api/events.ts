@@ -26,6 +26,7 @@ const LAUNCH_FRESH_MS = 10_000;
  * per frame cancelled the read the previous frame had just started, so the burst shares one trailing read.
  */
 const OVERVIEW_COALESCE_MS = 150;
+const runtimeKeys = new Set(["session", "session-control", "operation", ...SESSION_CACHES]);
 
 /** The monotonic clock and the one-shot timer behind the telemetry refresh throttle. */
 interface RefreshTimers {
@@ -188,30 +189,8 @@ export function subscribe(
 			autonomyChanged = new Set<string>(),
 			invalidate = new Set<string>(),
 			operations: OperationEntry[] = [];
-		let resynced = false;
 		let launched: string | null = null;
 		for (const event of events) {
-			client.adoptEpoch(event.epoch);
-			if ((epoch && epoch !== event.epoch) || event.type === "resync") {
-				// Everything collected so far is stale, and so is the rest of the batch.
-				resynced = true;
-				snapshots.clear();
-				gaps.clear();
-				resumed.clear();
-				reset.clear();
-				configured.clear();
-				refreshReads.clear();
-				telemetry.clear();
-				finished.clear();
-				contextPushes.clear();
-				autonomyChanged.clear();
-				invalidate.clear();
-				operations.length = 0;
-				launched = null;
-				epoch = event.epoch;
-				continue;
-			}
-			epoch = event.epoch;
 			if (Object.hasOwn(SessionDeltas, event.type)) {
 				const delta = event as SessionDelta,
 					held = sessionBuffer(delta.payload.resource),
@@ -295,18 +274,14 @@ export function subscribe(
 			if (event.type === "hello") {
 				if (disconnected) {
 					resetRemoteIdentity();
-					if (!resynced) {
-						// A failed REST refresh can leave a conversation showing an error even
-						// after the event stream catches up. Heal the visible read on reconnect.
-						void queries.invalidateQueries({ queryKey: ["session"] });
-						void queries.invalidateQueries({ queryKey: ["sessions"] });
-						void queries.invalidateQueries({ queryKey: ["session-interview"] });
-						void queries.invalidateQueries({ queryKey: ["session-elicitation"] });
-						void queries.invalidateQueries({ queryKey: ["meta"] });
-						refreshAutonomy();
-					}
+					// A failed REST refresh can leave a conversation showing an error even
+					// after the event stream catches up. Heal the visible read on reconnect.
+					for (const key of ["session", "sessions", "session-interview", "session-elicitation"])
+						void queries.invalidateQueries({ queryKey: [key] });
+					refreshAutonomy();
 					disconnected = false;
 				}
+				void queries.invalidateQueries({ queryKey: ["meta"] }, { cancelRefetch: false });
 				connection("Connected");
 			}
 			if (event.type === "operation.finished") {
@@ -363,18 +338,6 @@ export function subscribe(
 			}
 			if (event.type === "app.launch" && clock.now() - Date.parse(event.at) < LAUNCH_FRESH_MS)
 				launched = event.payload.path;
-		}
-		if (resynced) {
-			stopTelemetry();
-			void queries.cancelQueries();
-			resetRemoteIdentity();
-			queries.removeQueries({ queryKey: ["session-autonomy"] });
-			queries.removeQueries({ queryKey: ["operation"] });
-			resetSessionBuffers();
-			void queries.resetQueries({ queryKey: ["session"] });
-			for (const key of SESSION_CACHES) void queries.resetQueries({ queryKey: [key] });
-			void queries.invalidateQueries();
-			return;
 		}
 		for (const id of new Set([...resumed, ...reset])) advanceSessionReadScope(id);
 		for (const [id, state] of snapshots) queries.setQueryData<SessionSnapshot>(["session", id], state);
@@ -488,6 +451,25 @@ export function subscribe(
 				return;
 			}
 			cursor = `${event.epoch}:${event.seq}`;
+			const changed = epoch !== undefined && epoch !== event.epoch;
+			if (epoch !== event.epoch) {
+				epoch = event.epoch;
+				client.adoptEpoch(epoch);
+			}
+			// Discard only the old epoch's unpainted text, never the first frame of its replacement.
+			if (changed || event.type === "resync") {
+				buffer.clear();
+				stopTelemetry();
+				disconnected = false;
+				void queries.cancelQueries();
+				resetSessionBuffers();
+				resetRemoteIdentity();
+				void queries.resetQueries({
+					predicate: ({ queryKey: [key] }) => typeof key === "string" && runtimeKeys.has(key),
+				});
+				void queries.invalidateQueries({}, { cancelRefetch: false });
+				if (event.type === "resync") return;
+			}
 			if (event.type === "hello") retryMs = 1_000;
 			buffer.push(event);
 		};
@@ -541,6 +523,8 @@ export function subscribe(
 	// and API reads queued behind dead streams. A hidden page lets its stream go and a restored one resumes from the
 	// cursor it kept.
 	const onPageHide = () => {
+		buffer.flush();
+		disconnected = true;
 		if (retryTimer !== null) clearTimeout(retryTimer);
 		retryTimer = null;
 		attempt += 1;

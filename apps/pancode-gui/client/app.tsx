@@ -135,14 +135,6 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 				(notice) => notify({ tone: "warning", ...notice }),
 			);
 	}, [client, queries]);
-	const previousConnection = useRef<ConnectionState>(connection);
-	useEffect(() => {
-		const previous = previousConnection.current;
-		previousConnection.current = connection;
-		if (client.signedIn && connection === "Connected" && previous !== "Connected") {
-			void queries.invalidateQueries({ queryKey: ["meta"] });
-		}
-	}, [client.signedIn, connection, queries]);
 	const setup = useSetupStatus(client, client.signedIn && !refused);
 	const overview = useSessionOverview(client, client.signedIn && !refused);
 	// A machine with no connection at all opens the wizard, full window. It stays until the wizard

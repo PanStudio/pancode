@@ -89,12 +89,15 @@ export class FrameEventBuffer {
 		this.#deliverPending();
 	}
 
-	/** Terminal: the unpainted batch is dropped because the tree it targeted is gone. */
-	close(): void {
-		if (this.#closed) return;
-		this.#closed = true;
+	clear(): void {
 		this.#cancel();
 		this.#pending = [];
+	}
+
+	/** Terminal: the unpainted batch is dropped because the tree it targeted is gone. */
+	close(): void {
+		this.#closed = true;
+		this.clear();
 	}
 
 	#cancel(): void {
