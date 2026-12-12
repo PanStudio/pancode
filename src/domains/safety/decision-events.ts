@@ -48,7 +48,7 @@ export function confirmationRuleOf(decision: SafetyDecision | undefined): { conf
 		: {};
 }
 
-export function toolDecidedPayload(input: ToolDecisionInput): EventPayload<"tool.decided"> {
+function toolDecidedPayload(input: ToolDecisionInput): EventPayload<"tool.decided"> {
 	const reasonCode = input.reasonCode ?? input.policy?.reasonCode;
 	const ruleId = input.ruleId ?? input.policy?.ruleId;
 	const policySource = input.policySource ?? input.policy?.policySource;

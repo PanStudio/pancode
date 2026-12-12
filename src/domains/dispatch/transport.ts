@@ -138,7 +138,7 @@ function remoteEnvAssignments(host: SshHostEndpoint): string {
 
 type ConnectionLifecycle = NonNullable<WorkerSpec["connection"]["lifecycle"]>;
 
-export function resolveSshConnectionLifecycle(
+function resolveSshConnectionLifecycle(
 	residency: SshHostEndpoint["residency"],
 	connectionLifecycle: WorkerSpec["connection"]["lifecycle"],
 ): ConnectionLifecycle {

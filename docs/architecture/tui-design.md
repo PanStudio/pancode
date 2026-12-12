@@ -184,7 +184,7 @@ Live work may animate through `activityCue`; waits on the operator hold a static
 
 ### 3.4 Width Degradation
 
-No row exceeds the terminal width in visible cells at any width. `tests/extended/tui-island-frames.test.ts` and `tests/extended/transcript-retry-prefix.test.ts` render at 60, 80, 120 and 200 columns, and `tests/extended/rendering-invariants.test.ts` also renders at 40. The thresholds below are constants in the named modules.
+No row exceeds the terminal width in visible cells at any width. The thresholds below are constants in the named modules.
 
 | Surface | Rule |
 | :--- | :--- |

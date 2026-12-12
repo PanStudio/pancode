@@ -229,10 +229,7 @@ export function renderPerfBaseline(input: {
 }
 
 /** Name every field on which the judging host differs from the recording host. */
-export function comparePerfEnvironments(
-	baseline: PerfEnvironment,
-	current: PerfEnvironment,
-): PerfEnvironmentComparison {
+function comparePerfEnvironments(baseline: PerfEnvironment, current: PerfEnvironment): PerfEnvironmentComparison {
 	const differing = PERF_ENVIRONMENT_FIELDS.filter((field) => baseline[field] !== current[field]);
 	return { baseline, current, differing };
 }

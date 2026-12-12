@@ -95,9 +95,6 @@ effect. Within the supported native paths, the contract keeps user workspace
 files and Git metadata unchanged while allowing PanCode's own config, data,
 state, cache, scratch, session and telemetry writes (and its PanCode-owned
 project `.pancode/` state, which the agent's tools still may not write).
-`tests/contracts/read-only-user-files.test.ts` covers the run, ACP and worker
-shell paths, and `tests/contracts/default-containment.test.ts` covers default
-admission.
 
 Read-only is a restriction, not a level, and it means the same thing wherever it comes from: the operator's `--read-only` on `pancode run` and `pancode acp`, an ACP client's `readOnly` ceiling, `/run --read-only`, fleet `scope: readonly`, recipes with `capabilityClass: read-only`, and reviewer, judge, council, oracle and watchdog-verifier dispatch.
 

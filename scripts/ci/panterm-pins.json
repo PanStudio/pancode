@@ -1,0 +1,35 @@
+{
+	"schema": 1,
+	"pantermVersion": "0.5.32-8",
+	"treeSha": "e04033d0b14d7d0db1ad22e686e3595c0d35452c",
+	"sourceRunId": 48865859118,
+	"sourceCommit": "bb914970858a97bcae6d515ccc7b31d751595e0f",
+	"sourceBranch": "v099",
+	"sourceReleaseTag": "v0.9.9-rc.2",
+	"archives": {
+		"darwin-arm64": {
+			"group": "macos",
+			"artifact": "panterm-macos",
+			"file": "panterm-0.5.32-8-darwin-arm64.tar.gz",
+			"sha256": "83cc26987a0975e9154383eae551656dc30550857bd9a6810c40a3042be16377"
+		},
+		"darwin-x64": {
+			"group": "macos",
+			"artifact": "panterm-macos",
+			"file": "panterm-0.5.32-8-darwin-x64.tar.gz",
+			"sha256": "7bd857a69c4f1188820d9b7e5daea059a7bf6bae2c0f1d6293d3e9dc5a8157cb"
+		},
+		"linux-x64": {
+			"group": "linux-win",
+			"artifact": "panterm-linux-win",
+			"file": "panterm-0.5.32-8-linux-x64.tar.gz",
+			"sha256": "e71d994b963eaf6e1a873dc3e03fe5e0eba72a7a9e74db8d290040a142690c5b"
+		},
+		"win-x64": {
+			"group": "linux-win",
+			"artifact": "panterm-linux-win",
+			"file": "panterm-0.5.32-8-win-x64.zip",
+			"sha256": "e9c98c927c0b2532cea310765c1baff95c11d0327171d881092273330268f85c"
+		}
+	}
+}

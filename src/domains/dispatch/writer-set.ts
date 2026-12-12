@@ -60,7 +60,7 @@ export function canonicalWriteRoots(request: Pick<DispatchRequest, "cwd" | "writ
  * Store directories never overlap: a put is atomic and its record write-once,
  * so two writers granted one tag both land (M-31, D-MCP 4.6).
  */
-export function writeRootsOverlap(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+function writeRootsOverlap(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
 	const l = left.filter((root) => !isStorePath(root));
 	const r = right.filter((root) => !isStorePath(root));
 	return l.some((a) => r.some((b) => isSameOrDescendant(b, a) || isSameOrDescendant(a, b)));

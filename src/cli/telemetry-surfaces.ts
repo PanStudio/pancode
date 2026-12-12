@@ -116,7 +116,7 @@ interface SurfacesReport {
  * filtered to the kinds the fold uses, one scope at a time, and a run journal that cannot be read is skipped and
  * counted, as the session telemetry source does, instead of failing the whole fold.
  */
-export async function loadSurfacesReport(stateDir: string, sessionId: string | null): Promise<SurfacesReport> {
+async function loadSurfacesReport(stateDir: string, sessionId: string | null): Promise<SurfacesReport> {
 	const records: TelemetryRecord[] = [];
 	let unreadableRuns = 0;
 	const read = async (directory: string): Promise<void> => {

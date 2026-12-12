@@ -134,7 +134,7 @@ function stepFacts(step: FleetRunPreviewStep, plan: Pick<ExecutionPlan, "isolati
 	];
 }
 
-export function formatBudgetLine(preview: FleetRunPreview): string {
+function formatBudgetLine(preview: FleetRunPreview): string {
 	return `budget: ${fleetRunBudgetText(preview)}`;
 }
 

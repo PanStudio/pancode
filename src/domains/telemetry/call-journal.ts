@@ -228,7 +228,7 @@ export function openCallJournalHealth(): Array<{ owner: string; health: JournalH
 }
 
 /** Fork initialization and live owners use the same segment and clock contract (#434). */
-export function callJournalHeader(
+function callJournalHeader(
 	writer: SegmentHeader["writer"],
 	capture: TelemetryCapture = STANDARD_CAPTURE,
 ): SegmentHeader {

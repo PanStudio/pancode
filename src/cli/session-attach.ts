@@ -50,7 +50,7 @@ interface AttachArgs {
 }
 
 /** The command line, or the problem with it. */
-export function parseAttachArgs(args: ReadonlyArray<string>): AttachArgs | string {
+function parseAttachArgs(args: ReadonlyArray<string>): AttachArgs | string {
 	let id: string | undefined;
 	let role: AttachRole = "observer";
 	let label: string | undefined;

@@ -397,7 +397,7 @@ function contestTeamsByParent(collectives: ReadonlyArray<ScopedCollectiveView>):
 }
 
 /** Pure renderer over a `CollectivesSnapshot` (spec §8). */
-export function renderCollectivesView(
+function renderCollectivesView(
 	snapshot: CollectivesSnapshot,
 	options: { collectiveId?: string; width?: number; recentEntries?: ReadonlyArray<LedgerViewEntry> } = {},
 ): string[] {

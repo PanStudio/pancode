@@ -331,7 +331,7 @@ function orderedBits(value: number): bigint {
  * most MAX_ULP_TOLERANCE, so that sentinel fails a bound only when the true
  * distance does.
  */
-export function ulpDistance(actual: number, expected: number): number {
+function ulpDistance(actual: number, expected: number): number {
 	if (!Number.isFinite(actual) || !Number.isFinite(expected)) return Number.POSITIVE_INFINITY;
 	const distance = orderedBits(actual) - orderedBits(expected);
 	const magnitude = distance < 0n ? -distance : distance;

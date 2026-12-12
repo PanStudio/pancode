@@ -141,7 +141,7 @@ export const TRASH_SUPPORTED = process.platform === "linux";
  * Why the folder at real path `real` may never go to the Trash from the rail, or null: it is or holds a rail root,
  * the home folder, PanCode's own files or install, the Trash, or another disk mounted inside it.
  */
-export async function trashRefusal(real: string, roots: readonly string[]): Promise<string | null> {
+async function trashRefusal(real: string, roots: readonly string[]): Promise<string | null> {
 	if (roots.map(realOrSelf).some((root) => isWithin(root, real))) return "A rail root is unlinked, never deleted.";
 	if (isWithin(realOrSelf(homedir()), real)) return "The home folder cannot be deleted from the rail.";
 	if (keptDirs().some((dir) => isWithin(dir, real))) return "This folder holds PanCode's own files or the Trash.";

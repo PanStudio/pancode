@@ -27,6 +27,7 @@ import { pnpmArgv } from "./pnpm.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 // lint holds the hub pins (check-hygiene runs `pin-hub.ts --check`).
+// typecheck:compare runs authoritative tsc beside tsrs --fast in parallel.
 const CHECKS = ["typecheck:compare", "lint", "check:gui"];
 
 function pnpmScript(script) {
@@ -44,7 +45,7 @@ async function check() {
 	if (failed.length) throw new Error(failed.map((outcome) => outcome.reason.message).join("\n"));
 }
 
-async function test(directory, { tier, shard, packedInstall } = {}) {
+async function test(directory, { tier, shard, packedInstall, withSmoke } = {}) {
 	const manifestPath = existsSync(join(directory, "release.json"))
 		? join(directory, "release.json")
 		: join(directory, "npm-package.json");
@@ -65,22 +66,50 @@ async function test(directory, { tier, shard, packedInstall } = {}) {
 		: ["core", "gui", "package"];
 	const runPackedInstall = tier ? packedInstall === true : true;
 	const skipped = {};
-	// Each tier already saturates the host's CPUs; running tiers sequentially avoids oversubscribing timers while
-	// sharing one compile cache across them.
 	const compileCache = process.env.NODE_COMPILE_CACHE
 		? null
 		: mkdtempSync(join(tmpdir(), "pancode-node-compile-cache-"));
 	if (compileCache) process.env.NODE_COMPILE_CACHE = compileCache;
 	const counts = {};
 	const failures = [];
-	try {
-		for (const entry of tiers) {
-			try {
-				counts[entry] = await runTests(entry, { skipped, ...(shard ? { shard } : {}) });
-			} catch (error) {
-				failures.push(error instanceof Error ? error.message : String(error));
-			}
+	const runTiers = async () => {
+		await Promise.all(
+			tiers.map(async (entry) => {
+				try {
+					counts[entry] = await runTests(entry, { skipped, ...(shard ? { shard } : {}) });
+				} catch (error) {
+					failures.push(error instanceof Error ? error.message : String(error));
+				}
+			}),
+		);
+	};
+	const runInstall = async () => {
+		if (!runPackedInstall) return;
+		const scratch = mkdtempSync(join(tmpdir(), "pancode-ci-install-"));
+		try {
+			const report = await checkPackedInstall({ tarball, prefix: join(scratch, "prefix") });
+			for (const line of report.lines) console.log(`check-packed-install: ${line}`);
+		} catch (error) {
+			failures.push(error instanceof Error ? error.message : String(error));
+		} finally {
+			rmSync(scratch, { recursive: true, force: true });
 		}
+	};
+	const runSmoke = async () => {
+		if (!withSmoke) return;
+		await new Promise((done, fail) => {
+			const child = spawn(process.execPath, [join(root, "scripts", "release", "smoke.mjs"), join(directory, "assets")], {
+				cwd: root,
+				stdio: "inherit",
+			});
+			child.once("error", fail);
+			child.once("close", (code) => (code === 0 ? done() : fail(new Error(`release smoke failed (exit ${code})`))));
+		}).catch((error) => {
+			failures.push(error instanceof Error ? error.message : String(error));
+		});
+	};
+	try {
+		await Promise.all([runTiers(), runInstall(), runSmoke()]);
 	} finally {
 		if (compileCache) {
 			delete process.env.NODE_COMPILE_CACHE;
@@ -88,16 +117,6 @@ async function test(directory, { tier, shard, packedInstall } = {}) {
 		}
 	}
 	if (failures.length > 0) throw new Error(failures.join("; "));
-	if (runPackedInstall) {
-		// The tarball installed alone into a fresh prefix, as an npm user gets it.
-		const scratch = mkdtempSync(join(tmpdir(), "pancode-ci-install-"));
-		try {
-			const report = await checkPackedInstall({ tarball, prefix: join(scratch, "prefix") });
-			for (const line of report.lines) console.log(`check-packed-install: ${line}`);
-		} finally {
-			rmSync(scratch, { recursive: true, force: true });
-		}
-	}
 	// Skips are how an environment difference hides: compare this line between a local run and its CI job.
 	console.log(
 		`Tests: ${JSON.stringify(counts)}, skipped ${JSON.stringify(skipped)}, Node ${process.version}, rg ${tools.versions.rg}, fd ${tools.versions.fd} (${tools.source}), TZ ${process.env.TZ}`,
@@ -116,10 +135,7 @@ async function all() {
 		const release = await buildRelease({ out, targets: [hostTarget()], site: true });
 		const checkFailure = await checking;
 		if (checkFailure) throw checkFailure;
-		await test(out);
-		execFileSync(process.execPath, [join(root, "scripts", "release", "smoke.mjs"), join(out, "assets")], {
-			stdio: "inherit",
-		});
+		await test(out, { withSmoke: true });
 		console.log(
 			`PASSED ${release.commit.slice(0, 12)}${release.dirty ? " with uncommitted changes" : ""} on Node ${process.version} (${hostTarget()}) in ${Math.round((Date.now() - started) / 1000)} s`,
 		);

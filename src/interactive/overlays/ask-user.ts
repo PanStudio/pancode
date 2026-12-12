@@ -20,7 +20,6 @@ import { cancelledAskUserResult, unavailableAskUserResult } from "../../tools/as
 import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "../card.js";
 import { type IslandClock, islandVerdict, timerFill } from "../decision-island.js";
-import { dockCanvasRows } from "../dock.js";
 import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
 import { scrollTranscriptPage } from "../layout.js";
 import { motionClockFor } from "../motion.js";
@@ -936,51 +935,6 @@ class AskUserOverlayView implements Component {
 		}
 		if (this.text) state.inputValue = this.text.getText();
 	}
-}
-
-/**
- * The view without a frame, for layout tests: it renders the body rows the
- * frame would wrap, at the width and row count the test names.
- */
-export interface AskUserViewForTesting {
-	ask(
-		questions: ReadonlyArray<AskUserQuestion>,
-		presentation?: DecisionPresentation,
-		round?: AskUserRoundOptions,
-	): Promise<AskUserResult>;
-	render(width: number): string[];
-	/** The dock's order: the rail's room first, then the body, then the rail drawn from what the body settled. */
-	renderDocked(width: number, railRoom: number): { body: string[]; rail: string };
-	handleInput(data: string): void;
-	footerHint(innerWidth?: number): string;
-	cancel(): void;
-}
-
-export function createAskUserViewForTesting(deps: {
-	rows: number;
-	tui?: ApplicationInputTui;
-	onCancel?: () => void;
-	screenKeys?: OpenAskUserOverlayDeps["screenKeys"];
-}): AskUserViewForTesting {
-	const view = new AskUserOverlayView({
-		onCancel: deps.onCancel ?? (() => {}),
-		...(deps.screenKeys ? { screenKeys: deps.screenKeys } : {}),
-		requestRender: () => {},
-		...(deps.tui ? { tui: deps.tui } : {}),
-	});
-	view.setBodyRows(dockCanvasRows({ terminal: { rows: deps.rows } }));
-	return {
-		ask: (questions, presentation, round) => view.begin(questions, presentation, round),
-		render: (width) => view.render(width),
-		renderDocked: (width, railRoom) => {
-			view.setRailRoom(railRoom);
-			const body = view.render(width);
-			return { body, rail: view.railHint(railRoom) };
-		},
-		handleInput: (data) => view.handleInput(data),
-		footerHint: () => view.footerHint(),
-		cancel: () => view.cancel(),
-	};
 }
 
 /** Keep one docked interview mounted across questions and background work. */

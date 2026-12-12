@@ -50,7 +50,7 @@ interface AcpFlags {
 }
 
 /** Parsed flags, or the message explaining why the invocation is not usable. */
-export function parseAcpFlags(args: ReadonlyArray<string>): AcpFlags | string {
+function parseAcpFlags(args: ReadonlyArray<string>): AcpFlags | string {
 	const flags: AcpFlags = {};
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index];

@@ -100,7 +100,7 @@ function freshNote({ basis, totals }: TokenSourcesReportV1): string[] {
 	];
 }
 
-export function renderTokenSources(report: TokenSourcesReportV1, bySource: boolean): string {
+function renderTokenSources(report: TokenSourcesReportV1, bySource: boolean): string {
 	const header = [
 		`session ${report.sessionId} · usage from ${report.basis.usage} · system side from ${report.basis.systemSide}`,
 		...(bySource ? [`note: ${report.basis.note}`] : []),

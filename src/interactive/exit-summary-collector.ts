@@ -296,7 +296,7 @@ function tokenBreakdown(view: TelemetryView, model?: string): string {
 	return [...figures, ...notes].join(` ${GLYPH.sep} `);
 }
 
-export function exitSpend(
+function exitSpend(
 	view: TelemetryView | null | undefined,
 	visitFrom: string,
 	entries: ReadonlyArray<unknown> = [],

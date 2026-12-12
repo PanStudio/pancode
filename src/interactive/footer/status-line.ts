@@ -151,7 +151,7 @@ function pathForms(path: string, style: "full" | "parent" | "base"): string[] {
 }
 
 /** Elide a long model id keeping its suffix when narrower than `max`. */
-export function elideModelId(id: string, max: number): string {
+function elideModelId(id: string, max: number): string {
 	const room = Math.max(MODEL_ID_MIN_CELLS, max);
 	if (visibleWidth(id) <= room) return id;
 	const leaf = id.slice(id.lastIndexOf("/") + 1);

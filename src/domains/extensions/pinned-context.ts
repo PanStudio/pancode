@@ -42,7 +42,7 @@ function neutralizePinnedFrame(text: string): string {
 }
 
 /** The block exactly as the model reads it. */
-export function renderPinnedContext(block: PinnedContextBlock): string {
+function renderPinnedContext(block: PinnedContextBlock): string {
 	const body =
 		block.text.length > 0
 			? `This replaces any earlier pinned context from ${block.extensionId}.\n${neutralizePinnedFrame(block.text)}`

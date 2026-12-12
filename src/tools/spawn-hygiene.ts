@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { buildSafeToolEnv } from "../core/safe-exec.js";
@@ -26,18 +25,11 @@ const KILL_GRACE_MS = 3_000;
 export const SEARCH_STDERR_CAP_BYTES = 16 * 1024;
 /** Stdout lines longer than this are dropped unbuffered (e.g. rg --json over a minified bundle). */
 const SEARCH_STDOUT_LINE_CAP_BYTES = 1024 * 1024;
-const timeoutContext = new AsyncLocalStorage<number>();
 
 /** Leave an incomplete trailing code point undecoded, and bound replacement text for invalid input. */
 function decodeBoundedUtf8(buffer: Buffer, capBytes = SEARCH_STDERR_CAP_BYTES): string {
 	const decoded = new StringDecoder("utf8").write(buffer);
 	return truncateUtf8(decoded, capBytes, "");
-}
-
-/** Scope a shorter process deadline without changing tool arguments or concurrent calls. */
-export function withSearchTimeout<T>(timeoutMs: number, run: () => T): T {
-	if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("Invalid search timeout");
-	return timeoutContext.run(timeoutMs, run);
 }
 
 /** Decode UTF-8 lines incrementally with one fixed-size byte buffer, including without newlines. */
@@ -260,7 +252,7 @@ export async function spawnLineStream(
 	args: ReadonlyArray<string>,
 	options: LineStreamOptions,
 ): Promise<LineStreamResult> {
-	const timeoutMs = options.timeoutMs ?? timeoutContext.getStore() ?? SEARCH_SPAWN_TIMEOUT_MS;
+	const timeoutMs = options.timeoutMs ?? SEARCH_SPAWN_TIMEOUT_MS;
 	const cwd = options.cwd ?? process.cwd();
 	// A worker's search binary runs under the worker's sandbox, like every other child the worker starts,
 	// with no network: its reads then stop at the sandbox's masks too, not only at the tool's path filter.

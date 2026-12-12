@@ -95,7 +95,7 @@ export interface PackBinaryInstallOptions {
  * version directory and a pin bump prunes the old one. Runs after the envelope
  * was approved, never before.
  */
-export async function installPackBinaries(
+async function installPackBinaries(
 	extensionId: string,
 	binaries: ReadonlyArray<ExtensionBinaryDeclaration>,
 	options: PackBinaryInstallOptions = {},
@@ -175,7 +175,7 @@ export async function syncPackBinaries(
 }
 
 /** Delete every vendored binary of an extension. Nothing installed is success. */
-export function removePackBinaries(extensionId: string, root: string = programsRoot()): void {
+function removePackBinaries(extensionId: string, root: string = programsRoot()): void {
 	const dir = packBinaryRoot(extensionId, root);
 	if (!existsSync(dir)) return;
 	rmSync(dir, { recursive: true, force: true });
@@ -187,7 +187,7 @@ export function removePackBinaries(extensionId: string, root: string = programsR
 }
 
 /** Where a declared binary resolves: the vendored copy at its pin, never a program on PATH. */
-export function resolvePackBinary(extensionId: string, binary: ExtensionBinaryDeclaration): ProgramResolution {
+function resolvePackBinary(extensionId: string, binary: ExtensionBinaryDeclaration): ProgramResolution {
 	return resolvePinnedEntryBinary(packBinaryTool(extensionId, binary), binary.name);
 }
 

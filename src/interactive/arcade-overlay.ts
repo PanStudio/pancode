@@ -59,7 +59,7 @@ export function createArcadePhraseScreen(options: {
 const { bg: BG, wall: WALL, teal: TEAL, orange: ORANGE, ghost: GHOST, bold: BOLD, reset: RESET } = ARCADE_PALETTE;
 
 /** Columns and rows the maze needs: two columns a cell, plus a title and a key line. */
-export function arcadeSize(maze: readonly string[] = ARCADE_MAZE): { columns: number; rows: number } {
+function arcadeSize(maze: readonly string[] = ARCADE_MAZE): { columns: number; rows: number } {
 	return { columns: Math.max(...maze.map((row) => row.length)) * 2, rows: maze.length + 2 };
 }
 
@@ -68,7 +68,7 @@ function ghostGlyph(label: string): string {
 }
 
 /** Render the board as plain lines of exactly `width` visible columns each. */
-export function renderArcade(state: ArcadeState, width: number, height: number): string[] {
+function renderArcade(state: ArcadeState, width: number, height: number): string[] {
 	const size = arcadeSize();
 	if (width < size.columns || height < size.rows) {
 		const notice = `Ms. PanCode needs a ${size.columns}x${size.rows} terminal (this one is ${width}x${height}). Press q to return.`;

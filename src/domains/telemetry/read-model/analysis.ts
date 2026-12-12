@@ -677,11 +677,6 @@ export function selectionOf(analysis: Analysis, group: { by: FactGroup; key: str
 	return selection;
 }
 
-/** How many selections a source's own analysis keeps running, the whole set included. */
-export function runningSelectionsForTesting(source: SessionSource): number {
-	return analyze(source).selections.size;
-}
-
 export function unreadableAncestors(source: SessionSource): number {
 	let count = 0;
 	for (let node: SessionSource | null = source, depth = 0; node && depth < 128; depth += 1) {
