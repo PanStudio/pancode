@@ -127,6 +127,25 @@ export interface ForeignResourceOutcome {
 	omittedFiles?: string[];
 }
 
+export function convertedResource(
+	kind: ForeignResourceOutcome["kind"],
+	source: string,
+	resource: ProjectedResource,
+	omittedFiles = resource.omittedFiles,
+): ForeignResourceOutcome {
+	const { id, name, componentPath: destination, omittedFields } = resource;
+	return {
+		kind,
+		name,
+		source,
+		status: "converted",
+		id,
+		destination,
+		...(omittedFields.length ? { omittedFields } : {}),
+		...(omittedFiles.length ? { omittedFiles } : {}),
+	};
+}
+
 interface ForeignPluginProjection {
 	format: ForeignPluginFormat;
 	manifestPath: string;
@@ -433,7 +452,7 @@ export function projectForeignPlugin(input: {
 				lenient: true,
 				...(dir === root ? { excludeTopLevel: siblingRoots } : {}),
 			});
-			const omittedFiles = resource.omittedFiles.map((file) => `${prefix}${file}`);
+			const omittedFiles = resource.omittedFiles.map((file) => prefix + file);
 			if (resource.requiredOmissions.length) {
 				outcomes.push({
 					kind: "skill",
@@ -452,16 +471,7 @@ export function projectForeignPlugin(input: {
 			resources.skills = "skills";
 			for (const file of Object.keys(resource.files))
 				projected.add(`${prefix}${file.slice(`skills/${resource.id}/`.length)}`);
-			outcomes.push({
-				kind: "skill",
-				name: resource.name,
-				source,
-				status: "converted",
-				id: resource.id,
-				destination: resource.componentPath,
-				...(resource.omittedFields.length ? { omittedFields: resource.omittedFields } : {}),
-				...(omittedFiles.length ? { omittedFiles } : {}),
-			});
+			outcomes.push(convertedResource("skill", source, resource, omittedFiles));
 		} catch (error) {
 			outcomes.push({
 				kind: "skill",
@@ -499,15 +509,7 @@ export function projectForeignPlugin(input: {
 					components.push({ kind, id: resource.id, path: resource.componentPath });
 					resources[`${kind}s`] = `${kind}s`;
 					projected.add(source);
-					outcomes.push({
-						kind,
-						name: resource.name,
-						source,
-						status: "converted",
-						id: resource.id,
-						destination: resource.componentPath,
-						...(resource.omittedFields.length ? { omittedFields: resource.omittedFields } : {}),
-					});
+					outcomes.push(convertedResource(kind, source, resource));
 				} catch (error) {
 					outcomes.push({
 						kind,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync, readdirSync, readlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, type Stats } from "node:fs";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
@@ -38,7 +38,7 @@ function fallbackResourceName(file: string, resourceKind: InteropResourceKind): 
 
 interface InventoryHelpers {
 	unknown: (message: string) => void;
-	checkNoSymlink: (base: string, target: string) => boolean;
+	checkNoSymlink: (base: string, target: string) => Stats | undefined;
 	json: (file: string) => Record<string, unknown> | undefined;
 	add: (
 		file: string,
@@ -162,40 +162,45 @@ export function discoverInteropInventory(
 		result.status = "unknown";
 		result.diagnostics.push(message);
 	};
-	const checkNoSymlink = (base: string, target: string): boolean => {
+	const checkNoSymlink = (base: string, target: string): Stats | undefined => {
 		const relative = path.relative(base, target);
-		if (relativePathEscapes(relative)) return false;
+		if (relativePathEscapes(relative)) return;
 		let file = base;
 		try {
+			let stat: Stats | undefined;
 			for (const part of ["", ...relative.split(path.sep).filter(Boolean)]) {
 				file = path.join(file, part);
-				const stat = lstatSync(file, { throwIfNoEntry: false });
-				if (!stat) return false;
+				stat = lstatSync(file, { throwIfNoEntry: false });
+				if (!stat) return;
 				if (stat.isSymbolicLink()) {
 					unknown(linkNotFollowed(file));
-					return false;
+					return;
 				}
 			}
-			return true;
+			return stat;
 		} catch {
 			unknown(`Cannot inspect ${file}`);
-			return false;
+			return;
 		}
 	};
-	const entries = (dir: string): string[] => {
+	function* entries(dir: string) {
+		if (visited > MAX_FILES || !checkNoSymlink(dir, dir)?.isDirectory()) return;
 		try {
-			const stat = lstatSync(dir);
-			if (stat.isSymbolicLink()) {
-				unknown(linkNotFollowed(dir));
-				return [];
+			const children = readdirSync(dir, { withFileTypes: true });
+			for (const entry of children.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+				if (entry.name.startsWith(".")) continue;
+				if (++visited > MAX_FILES) {
+					if (visited === MAX_FILES + 1) unknown("Inventory file limit reached.");
+					return;
+				}
+				const file = path.join(dir, entry.name);
+				if (entry.isSymbolicLink()) unknown(linkNotFollowed(file));
+				else if (entry.isDirectory() || entry.isFile()) yield { file, directory: entry.isDirectory() };
 			}
-			if (!stat.isDirectory()) return [];
-			return readdirSync(dir).sort();
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") unknown(`Cannot inspect ${dir}`);
-			return [];
 		}
-	};
+	}
 	const config = (file: string): Record<string, unknown> | undefined => {
 		if (configurations.has(file)) return configurations.get(file);
 		let parsed: Record<string, unknown> | undefined;
@@ -249,26 +254,9 @@ export function discoverInteropInventory(
 			if (warnDepth) unknown(`Depth limit reached: ${dir}`);
 			return;
 		}
-		for (const name of entries(dir)) {
-			// Hidden dot-directories (e.g. Codex `.system`, `.git`) hold generated defaults or VCS metadata.
-			if (name.startsWith(".")) continue;
-			if (++visited > MAX_FILES) {
-				unknown("Inventory file limit reached.");
-				return;
-			}
-			const file = path.join(dir, name);
-			try {
-				const stat = lstatSync(file);
-				if (stat.isSymbolicLink()) {
-					unknown(linkNotFollowed(file));
-					continue;
-				}
-				if (stat.isDirectory()) {
-					if (depth < maxDepth || warnDepth) walk(file, visit, depth + 1, maxDepth, warnDepth);
-				} else if (stat.isFile()) visit(file);
-			} catch {
-				unknown(`Cannot inspect ${file}`);
-			}
+		for (const { file, directory } of entries(dir)) {
+			if (!directory) visit(file);
+			else if (depth < maxDepth || warnDepth) walk(file, visit, depth + 1, maxDepth, warnDepth);
 		}
 	};
 	const scan = (
@@ -313,6 +301,14 @@ export function discoverInteropInventory(
 	// A null home means PANCODE_INTEROP_HOME=none (interopUserHome): only the workspace is inventoried.
 	const cwdResolved = path.resolve(cwd);
 	const cwdIsHome = home !== null && cwdResolved === path.resolve(home);
+	const instructions = (root: string, scope: "user" | "project", names: readonly string[]) => {
+		for (const name of names) {
+			const file = path.join(root, name);
+			const stat = checkNoSymlink(root, file);
+			if (stat?.isFile()) add(file, "instructions", scope, undefined, { name });
+			else if (stat) unknown(`Instruction file is not a regular file: ${file}`);
+		}
+	};
 	if (home !== null) scan(home, "user", undefined, layout.userDeclarations ?? [], []);
 	if (!cwdIsHome) {
 		scan(cwd, "project", undefined, layout.projectDeclarations ?? [], []);
@@ -333,15 +329,7 @@ export function discoverInteropInventory(
 				false,
 			);
 		}
-		for (const rel of [...kind.instructionFiles, ...(kind.rootInstructionFiles ?? [])]) {
-			const file = path.join(cwd, rel);
-			if (!checkNoSymlink(cwd, file)) continue;
-			try {
-				if (lstatSync(file).isFile()) add(file, "instructions", "project", undefined, { name: rel });
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") unknown(`Cannot inspect ${file}`);
-			}
-		}
+		instructions(cwd, "project", [...kind.instructionFiles, ...(kind.rootInstructionFiles ?? [])]);
 	}
 	// The same root the skill and prompt loaders read (interopAgentUserDir).
 	const agentDir = interopAgentUserDir(layout, home, env);
@@ -349,33 +337,18 @@ export function discoverInteropInventory(
 	const fromProject = (dir: string) =>
 		!cwdIsHome && layout.projectRoots.some((root) => path.resolve(cwd, root) === path.resolve(dir));
 	const userRoot = agentDir && !fromProject(agentDir) ? agentDir : undefined;
-	const userRoots = [
-		...(userRoot === undefined ? [] : [userRoot]),
-		...(home === null
-			? []
-			: (layout.additionalUserRoots ?? []).map((root) => path.join(home, root)).filter((dir) => !fromProject(dir))),
-	];
-	const userRootSet = new Set(userRoots.map((root) => path.resolve(root)));
-	const roots: Array<{ root: string; scope: "user" | "project" }> = [
-		...userRoots.map((root) => ({ root, scope: "user" as const })),
-		...layout.projectRoots
-			.map((root) => path.join(cwd, root))
-			.filter((root) => !userRootSet.has(path.resolve(root)))
-			.map((root) => ({ root, scope: "project" as const })),
-	];
-	const pluginRoots = new Set<string>();
-	if (userRoot !== undefined && checkNoSymlink(home && isStrictDescendant(userRoot, home) ? home : userRoot, userRoot))
-		for (const relative of layout.userInstructions ?? []) {
-			const file = path.join(userRoot, relative);
-			if (!checkNoSymlink(userRoot, file)) continue;
-			try {
-				const stat = lstatSync(file);
-				if (stat.isFile()) add(file, "instructions", "user", undefined, { name: relative });
-				else unknown(`Instruction file is not a regular file: ${file}`);
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") unknown(`Cannot inspect ${file}`);
-			}
+	const roots = new Map<string, "user" | "project">();
+	if (userRoot) roots.set(path.resolve(userRoot), "user");
+	if (home)
+		for (const dir of layout.additionalUserRoots ?? []) {
+			const root = path.resolve(home, dir);
+			if (!fromProject(root)) roots.set(root, "user");
 		}
+	for (const dir of layout.projectRoots) {
+		const root = path.resolve(cwd, dir);
+		if (!roots.has(root)) roots.set(root, "project");
+	}
+	const pluginRoots = new Set<string>();
 	const plugin = (root: string, scope: "user" | "project", metadata: Partial<InteropInventoryItem> = {}): void => {
 		if (pluginRoots.has(`${scope}:${root}`)) return;
 		if (!checkNoSymlink(root, root)) return;
@@ -401,9 +374,10 @@ export function discoverInteropInventory(
 		}
 	};
 	const io: InventoryHelpers = { unknown, checkNoSymlink, json: config, add, plugin };
-	for (const { root, scope } of roots) {
+	for (const [root, scope] of roots) {
 		const base = scope === "project" ? cwd : home && isStrictDescendant(root, home) ? home : root;
 		if (!checkNoSymlink(base, root)) continue;
+		if (userRoot && root === path.resolve(userRoot)) instructions(root, scope, layout.userInstructions ?? []);
 		scan(root, scope);
 		// Plugin registries only ever run on user roots; a project repo must never point inventory outside itself.
 		if (scope === "user" && layout.settingsRegistry === "copilot") scanCopilotUserRegistry(root, io);
@@ -418,38 +392,12 @@ export function discoverInteropInventory(
 					unknown(`Plugin search depth reached: ${dir}`);
 					return;
 				}
-				const names = entries(dir);
-				if (
-					layout.pluginManifests?.some((name) => {
-						try {
-							return checkNoSymlink(dir, path.join(dir, name)) && lstatSync(path.join(dir, name)).isFile();
-						} catch {
-							return false;
-						}
-					})
-				) {
+				if (layout.pluginManifests?.some((name) => checkNoSymlink(dir, path.join(dir, name))?.isFile())) {
 					const relative = path.relative(baseDir, dir).split(path.sep);
 					plugin(dir, scope, layout.cacheMarketplace ? { marketplace: relative[0] ?? "unknown" } : {});
 					return;
 				}
-				for (const name of names) {
-					if (name.startsWith(".")) continue;
-					if (++visited > MAX_FILES) {
-						unknown("Inventory file limit reached.");
-						return;
-					}
-					try {
-						const child = path.join(dir, name);
-						const stat = lstatSync(child);
-						if (stat.isSymbolicLink()) {
-							unknown(linkNotFollowed(child));
-							continue;
-						}
-						if (stat.isDirectory()) search(child, depth + 1);
-					} catch {
-						unknown(`Cannot inspect ${dir}`);
-					}
-				}
+				for (const { file, directory } of entries(dir)) if (directory) search(file, depth + 1);
 			};
 			search(baseDir, 0);
 		}

@@ -49,7 +49,10 @@ interface Choice {
 	key: string;
 	modified: number;
 	manual?: string | undefined;
+	newest?: boolean;
 }
+
+const HOST_FEATURES = /^(?:hooks|mcpServers|skills|context|agent|paths|user-invocable|disable-model-invocation)$/u;
 
 function manualOnly(entry: InteropAdoptionEntry, uses: number | undefined): string | undefined {
 	const { item } = entry;
@@ -60,20 +63,7 @@ function manualOnly(entry: InteropAdoptionEntry, uses: number | undefined): stri
 	if (
 		!entry.files ||
 		entry.omitted?.length ||
-		entry.outcomes?.some((o) =>
-			o.omittedFields?.some((key) =>
-				[
-					"hooks",
-					"mcpServers",
-					"skills",
-					"context",
-					"agent",
-					"paths",
-					"user-invocable",
-					"disable-model-invocation",
-				].includes(key),
-			),
-		)
+		entry.outcomes?.some((o) => o.omittedFields?.some((key) => HOST_FEATURES.test(key)))
 	)
 		return "Depends on host features or omitted files.";
 	for (const [file, text] of Object.entries(entry.files)) {
@@ -139,10 +129,10 @@ export function planInteropReview(report: InteropReport, options: ReviewOptions 
 				entry.action = "skip";
 				entry.reason = "Source no longer available. Scan again.";
 			}
-			// Usage belongs to identical content, not to a newer copy or a different version under the same name.
-			for (const choice of choices) choice.manual = manualOnly(choice.entry, usage.get(choice.key)?.count);
 		}
 	}
+	// Only identical copies share usage. Finish collecting counts before deciding any of them.
+	for (const choice of choices) choice.manual = manualOnly(choice.entry, usage.get(choice.key)?.count);
 	// A repository or an incomplete copy never displaces personal text. Modification time breaks ties, not usage.
 	choices.sort(
 		(a, b) =>
@@ -160,8 +150,9 @@ export function planInteropReview(report: InteropReport, options: ReviewOptions 
 		const first = same ?? names.get(name);
 		if (first) {
 			if (!same) {
+				first.newest = (first.newest ?? true) && first.modified > choice.modified;
 				first.entry.alternatives ??= [];
-				first.entry.alternatives.push({ host, entry: { ...entry } });
+				first.entry.alternatives.push({ host, entry });
 				copies.set(key, first);
 			}
 			folded.add(entry);
@@ -191,9 +182,9 @@ export function planInteropReview(report: InteropReport, options: ReviewOptions 
 		}
 		remaining -= cost;
 		const used = usage.get(choice.key);
-		entry.recommendation = entry.alternatives?.length
-			? entry.alternatives.length === 1
-				? "The newer of the two complete copies."
+		entry.recommendation = choice.newest
+			? entry.alternatives?.length === 1
+				? "The newer of the two copies."
 				: "The newest complete copy."
 			: used
 				? `Used ${used.count} ${used.count === 1 ? "time" : "times"} in ${interopAgentKind(used.host)?.label ?? used.host}.`

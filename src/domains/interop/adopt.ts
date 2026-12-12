@@ -28,11 +28,11 @@ import {
 	PLUGIN_SCHEMA,
 	passDerived,
 	pluginBaseDir,
-	readPluginInstallRecord,
 	readPluginManifest,
 } from "../plugins/index.js";
 import type { ForeignPackFormat, InstalledPlugin, PluginExpectedCopy, PluginOrigin } from "../plugins/types.js";
 import {
+	convertedResource,
 	detectForeignPlugin,
 	type ForeignPluginDetection,
 	type ForeignResourceOutcome,
@@ -60,21 +60,13 @@ import {
 } from "./projection.js";
 import type { InteropAgentId, InteropInventory, InteropInventoryItem } from "./types.js";
 
-export type AdoptionKind = "skill" | "agent" | "prompt" | "plugin" | "mcp" | "hook" | "instructions";
-export const ADOPTION_KINDS: ReadonlyArray<AdoptionKind> = [
-	"skill",
-	"agent",
-	"prompt",
-	"plugin",
-	"mcp",
-	"hook",
-	"instructions",
-];
+export const ADOPTION_KINDS = ["skill", "agent", "prompt", "plugin", "mcp", "hook", "instructions"] as const;
+export type AdoptionKind = (typeof ADOPTION_KINDS)[number];
 /** Whether an inventory kind has an adoption path; the rest are listed with the reason they are not migrated. */
 export function isAdoptableKind(kind: string): kind is AdoptionKind {
 	return (ADOPTION_KINDS as ReadonlyArray<string>).includes(kind);
 }
-export interface InteropAdoptionEntry {
+export interface InteropAdoptionEntry extends Partial<Omit<PreparedAdoption, "note" | "version" | "files">> {
 	item: InteropInventoryItem;
 	action: "install" | "skip";
 	reason: string;
@@ -86,25 +78,16 @@ export interface InteropAdoptionEntry {
 	alternatives?: Array<{ host: InteropAgentId; entry: InteropAdoptionEntry }>;
 	/** A skip because PanCode already holds this content, so the item is adopted rather than awaiting review. */
 	installed?: true;
-	id?: string;
 	destination?: string;
 	digest?: string;
 	/** Raw source-tree or file fingerprint captured at plan time so apply refuses any source drift. */
 	reviewFingerprint?: string;
-	omitted?: string[];
-	requirements?: string[];
-	/** Manifest format the package was read as; absent for loose resources. */
-	format?: ForeignPackFormat;
-	/** Per-resource conversion results for foreign-format packages. */
-	outcomes?: ForeignResourceOutcome[];
-	/** Host features present in the source that adoption never activates. */
-	unsupported?: string[];
 	/** Immutable bytes reviewed by the operator. Never serialized by the CLI. */
 	files?: Readonly<Record<string, string>>;
 	/** The reviewed MCP server; its env values are never serialized or printed, only its keys. */
 	server?: AdoptedMcpServer;
-	/** The reviewed PanCode hook declarations a foreign event ports to. */
-	hooks?: PortedHookDeclaration[];
+	/** One command per approval, even for several commands on the same event. */
+	hooks?: [PortedHookDeclaration];
 }
 export interface InteropAdoptionPlan {
 	host: InteropAgentId;
@@ -235,13 +218,12 @@ function prepareBareSkillPackage(root: string): PreparedAdoption & { format: "ag
 		throw new Error(
 			`Not adoptable as text: the instructions use ${resource.requiredOmissions.join(", ")}, which import never copies. To keep them, run \`pancode hub package <path>\` on a copy you have reviewed, then \`pancode hub install <path>\`.`,
 		);
-	const componentPath = resource.componentPath;
 	return {
 		id: resource.id,
 		version: identity.version,
 		files: {
 			...resource.files,
-			"plugin.json": bareSkillManifest({ ...identity, id: resource.id }, "skills", componentPath),
+			"plugin.json": bareSkillManifest({ ...identity, id: resource.id }, "skills", resource.componentPath),
 		},
 		note: [
 			"Bare skill directory packaged as one text-only skill; tool lists, scripts and host settings are not imported.",
@@ -250,18 +232,7 @@ function prepareBareSkillPackage(root: string): PreparedAdoption & { format: "ag
 		omitted: resource.omittedFiles,
 		requirements: [],
 		format: "agent-skill",
-		outcomes: [
-			{
-				kind: "skill",
-				name: resource.name,
-				source: "SKILL.md",
-				status: "converted",
-				id: resource.id,
-				destination: componentPath,
-				...(resource.omittedFields.length ? { omittedFields: resource.omittedFields } : {}),
-				...(resource.omittedFiles.length ? { omittedFiles: resource.omittedFiles } : {}),
-			},
-		],
+		outcomes: [convertedResource("skill", "SKILL.md", resource)],
 		unsupported: [],
 	};
 }
@@ -270,31 +241,25 @@ export function preparePackage(root: string, detection: ForeignPluginDetection):
 	if (detection.format === "portable") return preparePortablePackage(root);
 	if (detection.format === "agent-skill") return prepareBareSkillPackage(root);
 	if (detection.format === "none") throw new Error(`Not adoptable: ${detection.diagnostics.join(" ")}`);
-	const projection = projectForeignPlugin({
+	const plugin = projectForeignPlugin({
 		root,
 		format: detection.format,
 		...(detection.manifestPath ? { manifestPath: detection.manifestPath } : {}),
 	});
+	const { notes, manifestPath, description: _description, ...projection } = plugin;
 	if (!projection.outcomes.some((outcome) => outcome.status === "converted"))
 		throw new Error(
-			`Not adoptable: no supported component converted from ${detection.manifestPath}${
+			`Not adoptable: no supported component converted from ${manifestPath}${
 				projection.outcomes.length
 					? ` (${projection.outcomes.map((o) => `${o.kind} ${o.name}: ${o.reason ?? "unsupported"}`).join("; ")})`
 					: ""
 			}.`,
 		);
 	return {
-		id: projection.id,
-		version: projection.version,
-		files: projection.files,
+		...projection,
 		note: `${detection.format === "claude-code" ? "Claude Code" : "Codex"} plugin normalized to a portable PanCode package; hooks, MCP, LSP, scripts and host settings are never activated.${
-			projection.notes.length ? ` ${projection.notes.join(" ")}` : ""
+			notes.length ? ` ${notes.join(" ")}` : ""
 		}`,
-		omitted: projection.omitted,
-		requirements: projection.requirements,
-		format: detection.format,
-		outcomes: projection.outcomes,
-		unsupported: projection.unsupported,
 	};
 }
 
@@ -304,66 +269,48 @@ function packageSourcePath(item: InteropInventoryItem): string {
 
 function prepared(item: InteropInventoryItem, host: InteropAgentId): PreparedAdoption {
 	let value: PreparedAdoption;
+	let manifest: { extensions?: Record<string, unknown>; [key: string]: unknown };
 	if (item.kind === "plugin") {
 		value = preparePackage(item.path, detectForeignPlugin(item.path));
+		manifest = JSON.parse(value.files["plugin.json"] ?? "{}");
 	} else {
 		const id = safeName(`${host}-${item.kind}-${item.name}`);
 		const plural = `${item.kind}s`;
-		let note = "Text only; foreign execution settings are not imported.";
+		if (item.kind !== "skill" && item.kind !== "agent" && item.kind !== "prompt")
+			throw new Error(`Cannot package ${item.kind} as text.`);
 		const resource =
 			item.kind === "skill"
 				? projectSkill({ skillDir: path.dirname(item.path), fallbackName: item.name })
 				: item.kind === "agent"
 					? projectAgent({ file: item.path, name: item.name })
 					: projectPrompt({ file: item.path, name: item.name });
-		if (item.kind === "agent")
-			note =
-				"Persona copied into a read-only PanCode agent; host tools, permissions, model, hooks and skill bindings are omitted.";
-		const files = { ...resource.files };
-		files["plugin.json"] = JSON.stringify(
-			{
-				$schema: PLUGIN_SCHEMA,
-				name: id,
-				version: "0.0.0",
-				description: `Adopted ${item.kind} from ${host}`,
-				extensions: {
-					[PLUGIN_EXTENSION_KEY]: {
-						manifestVersion: 1,
-						// An adopted agent or prompt is a plugin that carries it.
-						...(item.kind === "skill" ? { kind: "skill" } : {}),
-						resources: { [plural]: plural },
-						components: [{ kind: item.kind, id: resource.id, path: resource.componentPath }],
-					},
-				},
-			},
-			null,
-			2,
-		);
+		const component = { kind: item.kind, id: resource.id, path: resource.componentPath };
+		const extension = {
+			manifestVersion: 1,
+			...(item.kind === "skill" ? { kind: "skill" } : {}),
+			resources: { [plural]: plural },
+			components: [component],
+		};
+		manifest = {
+			$schema: PLUGIN_SCHEMA,
+			name: id,
+			version: "0.0.0",
+			description: `Adopted ${item.kind} from ${host}`,
+			extensions: { [PLUGIN_EXTENSION_KEY]: extension },
+		};
 		value = {
 			id,
 			version: "0.0.0",
-			files,
-			note,
+			files: resource.files,
+			note:
+				item.kind === "agent"
+					? "Persona copied into a read-only PanCode agent; host tools, permissions, model, hooks and skill bindings are omitted."
+					: "Text only; foreign execution settings are not imported.",
 			omitted: [],
 			requirements: [],
-			...(resource.omittedFields.length
-				? {
-						outcomes: [
-							{
-								kind: item.kind as "skill" | "agent" | "prompt",
-								name: resource.name,
-								source: item.path,
-								status: "converted",
-								id: resource.id,
-								destination: resource.componentPath,
-								omittedFields: resource.omittedFields,
-							},
-						],
-					}
-				: {}),
 		};
+		if (resource.omittedFields.length) value.outcomes = [convertedResource(item.kind, item.path, resource)];
 	}
-	const manifest = JSON.parse(value.files["plugin.json"] ?? "{}") as { extensions?: Record<string, unknown> };
 	manifest.extensions = {
 		...manifest.extensions,
 		"dev.pancode.interop": {
@@ -399,7 +346,7 @@ export function unmetRequirements(
 		for (const ref of requirements) {
 			const pkg = available.get(ref);
 			if (!pkg) continue;
-			const origin = readPluginInstallRecord(pkg.id, { cwd, scope: pkg.scope })?.origin;
+			const origin = pkg.origin;
 			const provenance =
 				typeof origin === "object" && (origin.kind === "import" || origin.kind === "interop") ? origin.format : undefined;
 			if (provenance !== vendor)
@@ -429,19 +376,7 @@ export function unmetRequirements(
 	return [...problems];
 }
 
-/** Why a resource PanCode inventories has no adoption path. */
-function unportedReason(item: InteropInventoryItem): string {
-	return `Not adoptable: ${item.kind} is executable configuration or unsupported presentation data.`;
-}
-
-/**
- * The trust an adopted package installs with. Content read from the
- * operator's own home (~/.claude, ~/.codex and their peers) is theirs, and
- * the reviewed plan is the consent, so it works at once. A repository's
- * agent directories are someone else's writing: those stay foreign behind
- * integrations.hub.trustProjectImports, whatever scope they
- * are adopted into. The install record keeps the interop origin either way.
- */
+/** Only the source determines trust. Copying a repository file to user scope must never promote it. */
 function adoptedPackageTrust(item: InteropInventoryItem): "trusted" | "foreign" {
 	return item.scope === "user" ? "trusted" : "foreign";
 }
@@ -479,13 +414,13 @@ function installedResources(cwd: string) {
 			return dir ? [{ path: path.join(pkg.rootPath, dir), rootPath: pkg.rootPath, scope: "package" as const }] : [];
 		}),
 	];
-	const skills = withFrontmatterCache(() => loadSkills({ cwd, roots: roots("skills") }).items, true);
-	const bundled = withFrontmatterCache(
+	const packs = path.join(resolvePackageRoot(), "hub", "packs");
+	const [skills, bundled] = withFrontmatterCache(
 		() =>
-			loadSkills({
-				cwd,
-				roots: [{ path: path.join(resolvePackageRoot(), "hub", "packs"), scope: "package" }],
-			}).items,
+			[
+				loadSkills({ cwd, roots: roots("skills") }).items,
+				loadSkills({ cwd, roots: [{ path: packs, scope: "package" }] }).items,
+			] as const,
 		true,
 	);
 	const prompts = loadPromptTemplates({ cwd, roots: roots("prompts") }).items;
@@ -535,18 +470,7 @@ export function planInteropAdoption(input: {
 }): InteropAdoptionPlan {
 	const cwd = path.resolve(input.cwd ?? process.cwd());
 	const scope = input.scope ?? "user";
-	const {
-		installed,
-		skillHashes,
-		skillBodies,
-		bundledSkills,
-		promptBodies,
-		installedContent,
-		bySource,
-		agentDirs,
-		skillNames,
-		promptNames,
-	} = passDerived(`interop-installed\0${cwd}`, () => installedResources(cwd));
+	const local = passDerived(`interop-installed\0${cwd}`, () => installedResources(cwd));
 	const planned = new Set<string>();
 	/** Source plugins PanCode already holds, so the resources they provide read as adopted too. */
 	const adoptedPlugins = new Set<string>();
@@ -556,7 +480,7 @@ export function planInteropAdoption(input: {
 			plan.entries.push({ item, action: "skip", reason, ...(installed ? { installed: true as const } : {}) });
 		};
 		if (!isAdoptableKind(item.kind)) {
-			skip(unportedReason(item));
+			skip(`Not adoptable: ${item.kind} is executable configuration or unsupported presentation data.`);
 			continue;
 		}
 		if (input.kind && item.kind !== input.kind) {
@@ -628,39 +552,43 @@ export function planInteropAdoption(input: {
 				skip("Declared by a plugin; it arrives with that plugin's package, under plugin MCP trust.");
 				continue;
 			}
+			if (item.scope === "user" && !existsSync(pancodeConfigPath())) {
+				skip(`Run pancode configure first, then review ${item.name} with pancode interop adopt ${input.host} --kind mcp.`);
+				continue;
+			}
 			const mapping = mapForeignMcpServer(item, cwd);
 			if (!mapping.ok) {
 				skip(mapping.reason);
 				continue;
 			}
-			const key = `mcp:${mapping.destination}:${mapping.server.id}`;
+			const { server, destination, digest, omittedFields } = mapping;
+			const key = `mcp:${destination}:${server.id}`;
 			const conflict = planned.has(key)
-				? `Server id collision: ${mapping.server.id} is already planned from another source.`
-				: mcpDestinationConflict(mapping.server, mapping.destination);
+				? `Server id collision: ${server.id} is already planned from another source.`
+				: mcpDestinationConflict(server, destination);
 			if (conflict !== null) {
 				skip(conflict);
 				continue;
 			}
 			planned.add(key);
+			const target = server.url === undefined ? "run the command" : "call the address";
+			const notes = [`Adding this server lets PanCode ${target} above.`];
+			if (server.url !== undefined && Object.keys(server.headerValues).length)
+				notes.push("Secret header values stay in PanCode's private credential store.");
+			notes.push(
+				item.scope === "project"
+					? `First approve it with pancode mcp trust ${server.id}.`
+					: "Network access needs a separate grant.",
+			);
 			plan.entries.push({
 				item,
 				action: "install",
-				id: mapping.server.id,
-				destination: mapping.destination,
-				digest: mapping.digest,
-				server: mapping.server,
-				reason: [
-					mapping.server.url !== undefined
-						? "Adding this server lets PanCode call the address above."
-						: "Adding this server lets PanCode run the command above.",
-					...(mapping.server.url !== undefined && Object.keys(mapping.server.headerValues).length
-						? ["Secret header values stay in PanCode's private credential store."]
-						: []),
-					item.scope === "project"
-						? `First approve it with pancode mcp trust ${mapping.server.id}.`
-						: "Network access needs a separate grant.",
-				].join(" "),
-				...(mapping.omittedFields.length ? { unsupported: mapping.omittedFields.map((f) => `field ${f}`) } : {}),
+				id: server.id,
+				destination,
+				digest,
+				server,
+				reason: notes.join(" "),
+				...(omittedFields.length ? { unsupported: omittedFields.map((f) => `field ${f}`) } : {}),
 			});
 			continue;
 		}
@@ -669,7 +597,7 @@ export function planInteropAdoption(input: {
 			continue;
 		}
 		try {
-			const previous = bySource.get(path.resolve(item.path));
+			const previous = local.bySource.get(path.resolve(item.path));
 			if (!previous && (item.kind === "skill" || item.kind === "prompt")) {
 				const raw = inventoryText(item.path);
 				const body = textKey((item.kind === "prompt" ? parsePromptSource(item.path, raw) : prose(raw)).body);
@@ -677,13 +605,18 @@ export function planInteropAdoption(input: {
 					skip("Empty resource body.");
 					continue;
 				}
-				if (
-					item.kind === "skill" ? skillHashes.has(normalizedSkillHash(raw)) || skillBodies.has(body) : promptBodies.has(body)
-				) {
+				const present =
+					item.kind === "skill"
+						? local.skillHashes.has(normalizedSkillHash(raw)) || local.skillBodies.has(body)
+						: local.promptBodies.has(body);
+				if (present) {
 					skip(`Already installed: same ${item.kind} content.`, true);
 					continue;
 				}
-				if (item.kind === "skill" && (bundledSkills.has(`name:${item.name}`) || bundledSkills.has(`body:${body}`))) {
+				if (
+					item.kind === "skill" &&
+					(local.bundledSkills.has(`name:${item.name}`) || local.bundledSkills.has(`body:${body}`))
+				) {
 					skip("PanCode already ships this skill in the hub.");
 					continue;
 				}
@@ -696,8 +629,8 @@ export function planInteropAdoption(input: {
 				);
 				continue;
 			}
-			const hash = digest(value.files);
 			const content = digestWithoutManifest(value.files);
+			let replacement: InteropAdoptionEntry["replacement"];
 			if (previous && previous.hash !== content) {
 				const { pkg } = previous;
 				if (
@@ -710,6 +643,11 @@ export function planInteropAdoption(input: {
 					skip("The installed copy or its identity changed. Review it in the hub before removing it.");
 					continue;
 				}
+				const copy = observePluginCopy(pkg.scope, pkg.id, cwd);
+				if (copy.tree !== copy.recordedDigest || copy.tree !== pkg.provenance?.contentDigest) {
+					skip("Your installed copy has changed. PanCode will not replace local edits.");
+					continue;
+				}
 				if (!input.reviewUpdates || scope !== pkg.scope) {
 					plan.entries.push({
 						item,
@@ -719,71 +657,52 @@ export function planInteropAdoption(input: {
 					});
 					continue;
 				}
-				const copy = observePluginCopy(scope, pkg.id, cwd);
 				const files = tree(pkg.rootPath);
-				if (
-					copy.tree !== copy.recordedDigest ||
-					copy.tree !== pkg.provenance?.contentDigest ||
-					digestWithoutManifest(files) !== previous.hash
-				) {
+				if (digestWithoutManifest(files) !== previous.hash) {
 					skip("Your copy changed during review. Open the review again.");
 					continue;
 				}
-				plan.entries.push({
-					item,
-					id: pkg.id,
-					action: "install",
-					sourceChanged: true,
-					replacement: { copy, files },
-					destination: pkg.rootPath,
-					files: value.files,
-					digest: hash,
-					reviewFingerprint: reviewFingerprint(packageSourcePath(item)),
-					...(value.format ? { format: value.format } : {}),
-					reason: "The original changed. Compare it with your installed copy before replacing it.",
-				});
-				if (item.kind === "plugin") planned.add(item.path);
-				continue;
-			}
-			if (item.kind === "plugin" && installed.some((pkg) => pkg.id === value.id && pkg.version === value.version)) {
+				replacement = { copy, files };
+			} else if (
+				item.kind === "plugin" &&
+				local.installed.some((pkg) => pkg.id === value.id && pkg.version === value.version)
+			) {
 				planned.add(item.path);
 				adoptedPlugins.add(item.path);
 				skip("Already installed: same package id and version.", true);
 				continue;
-			}
-			if (installedContent.has(content)) {
+			} else if (local.installedContent.has(content)) {
 				skip("Already installed: same content digest.", true);
 				continue;
-			}
-			if (
-				(item.kind === "agent" && agentDirs.some((dir) => existsSync(path.join(dir, `${safeName(item.name)}.md`)))) ||
-				(item.kind === "skill" && skillNames.has(item.name)) ||
-				(item.kind === "prompt" && promptNames.has(safeName(item.name)))
+			} else if (
+				(item.kind === "agent" && local.agentDirs.some((dir) => existsSync(path.join(dir, `${safeName(item.name)}.md`)))) ||
+				(item.kind === "skill" && local.skillNames.has(item.name)) ||
+				(item.kind === "prompt" && local.promptNames.has(safeName(item.name)))
 			) {
 				skip(`PanCode already has a ${item.kind} named ${item.name}; it will not be replaced.`);
 				continue;
 			}
 
-			if (installed.some((pkg) => pkg.id === value.id && pkg.scope === scope) || planned.has(value.id)) {
+			if (
+				planned.has(value.id) ||
+				(!replacement && local.installed.some((pkg) => pkg.id === value.id && pkg.scope === scope))
+			) {
 				skip("Package identifier collision; existing content will not be replaced.");
 				continue;
 			}
+			const fingerprint = reviewFingerprint(packageSourcePath(item));
 			planned.add(value.id);
 			if (item.kind === "plugin") planned.add(item.path);
+			const { note, version: _version, ...projected } = value;
 			plan.entries.push({
+				...projected,
 				item,
 				action: "install",
-				id: value.id,
 				destination: path.join(pluginBaseDir(scope, cwd), value.id),
-				files: value.files,
-				digest: hash,
-				reviewFingerprint: reviewFingerprint(packageSourcePath(item)),
-				reason: value.note,
-				omitted: value.omitted,
-				requirements: value.requirements,
-				...(value.format ? { format: value.format } : {}),
-				...(value.outcomes?.length ? { outcomes: value.outcomes } : {}),
-				...(value.unsupported?.length ? { unsupported: value.unsupported } : {}),
+				digest: digest(value.files),
+				reviewFingerprint: fingerprint,
+				reason: replacement ? "The original changed. Compare it with your installed copy before replacing it." : note,
+				...(replacement ? { sourceChanged: true, replacement } : {}),
 			});
 		} catch (error) {
 			const line = error instanceof YAMLParseError ? error.linePos?.[0]?.line : undefined;
@@ -815,50 +734,28 @@ function omittedSummary(files: ReadonlyArray<string>): string[] {
 	return [`  Leaves out ${plural(files.length, "file")} (executable, host-specific, or non-text): ${named}${more}`];
 }
 
-interface SkipGroup {
-	kinds: Map<string, number>;
-	subjects: string[];
-}
-
 function skippedSummary(
 	entries: ReadonlyArray<InteropAdoptionEntry>,
 	plan: ReadonlyArray<InteropAdoptionEntry>,
 ): string[] {
 	if (entries.length === 0) return [];
-	// A component names its plugin by directory, which in a host cache ends in a version; the plugin's own entry
-	// carries the name an operator knows it by.
-	const pluginNames = new Map(
-		plan.filter((entry) => entry.item.kind === "plugin").map((entry) => [entry.item.path, entry.item.name]),
-	);
-	const ownerOf = (item: InteropInventoryItem): string => {
-		if (item.kind === "plugin") return item.name;
-		if (!item.plugin) return "outside any plugin";
-		return pluginNames.get(item.plugin) ?? path.basename(item.plugin);
-	};
-	const owners = new Map<string, Map<string, SkipGroup>>();
-	for (const entry of entries) {
-		const owner = ownerOf(entry.item);
-		const reasons = owners.get(owner) ?? new Map<string, SkipGroup>();
-		// "Executable file is not adoptable: scripts/run.sh" differs per file; one line names them all.
-		const text = entry.reason.replace(/\.$/u, "");
-		const split = /^(?<reason>.+): (?<subject>\S+)$/u.exec(text)?.groups;
-		const reason = split?.reason ?? text;
-		const group = reasons.get(reason) ?? { kinds: new Map<string, number>(), subjects: [] };
-		group.kinds.set(entry.item.kind, (group.kinds.get(entry.item.kind) ?? 0) + 1);
-		if (split?.subject) group.subjects.push(split.subject);
-		reasons.set(reason, group);
-		owners.set(owner, reasons);
+	const names = new Map(plan.filter((e) => e.item.kind === "plugin").map((e) => [e.item.path, e.item.name]));
+	const groups = new Map<string, Map<string, number>>();
+	for (const { item, reason } of entries) {
+		const owner = item.plugin
+			? (names.get(item.plugin) ?? path.basename(item.plugin))
+			: item.kind === "plugin"
+				? item.name
+				: "";
+		const key = owner ? `${owner}: ${reason}` : reason;
+		const counts = groups.get(key) ?? new Map<string, number>();
+		counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
+		groups.set(key, counts);
 	}
-	const counted = ({ kinds, subjects }: SkipGroup) =>
-		`${[...kinds].map(([kind, count]) => plural(count, kind)).join(", ")}${subjects.length ? ` (${subjects.join(", ")})` : ""}`;
-	return [
-		`Not adopted: ${plural(entries.length, "resource")} (--verbose lists each one):`,
-		...[...owners].flatMap(([owner, reasons]) =>
-			reasons.size === 1
-				? [...reasons].map(([reason, group]) => `  ${owner}: ${counted(group)}. ${reason}`)
-				: [`  ${owner}:`, ...[...reasons].map(([reason, group]) => `    ${counted(group)}. ${reason}`)],
-		),
-	];
+	const lines = [`Not adopted: ${plural(entries.length, "resource")} (--verbose lists each one):`];
+	for (const [reason, counts] of groups)
+		lines.push(`  ${[...counts].map(([kind, n]) => plural(n, kind)).join(", ")}. ${reason}`);
+	return lines;
 }
 
 function plural(count: number, noun: string): string {
@@ -907,69 +804,52 @@ export function requiresSeparateReview({ item: { kind }, replacement }: InteropA
  * install nothing, so by default they fold into one line per owning plugin and reason; `verbose` lists each.
  */
 export function renderInteropAdoptionPlan(plan: InteropAdoptionPlan, options: { verbose?: boolean } = {}): string {
-	const verbose = options.verbose === true;
-	const shown = verbose ? plan.entries : plan.entries.filter((entry) => entry.action === "install");
-	return [
-		`Adopt resources from ${plan.host} into PanCode (${plan.scope})?`,
-		...shown.flatMap((entry) => [
-			`${entry.action.toUpperCase()} ${entry.item.kind} ${safeDisplayLine(entry.item.name)} (${entry.item.scope})`,
-			`  Source: ${safeDisplayLine(entry.item.path)}`,
-			...(entry.destination ? [`  Destination: ${safeDisplayLine(entry.destination)}`, `  SHA-256: ${entry.digest}`] : []),
-			...(entry.hooks ?? []).map(
-				(hook) =>
-					`  Hook ${safeDisplayLine(hook.id)}: ${String(hook.on)}${Array.isArray(hook.tools) ? ` [${hook.tools.join(", ")}]` : ""}${hook.once ? " once per session" : ""} runs ${adoptionTarget(entry)}`,
-			),
-			// The approval covers exactly this text, so all of it is shown.
-			...(entry.item.kind === "instructions" && entry.files
-				? Object.values(entry.files).flatMap((text) =>
-						sanitizeMultilineDisplayText(redactSecretString(text), true)
-							.text.split("\n")
-							.map((line) => `  | ${line}`),
-					)
-				: []),
-			...(entry.server
-				? [
-						`  Server ${safeDisplayLine(entry.server.id)}: ${adoptionTarget(entry)}`,
-						...(entry.server.url !== undefined && Object.keys(entry.server.headerValues).length
-							? [
-									`  Headers (values moved to the credential store for ${mcpOriginOf(entry.server.url)}, not shown): ${Object.keys(entry.server.headerValues).sort().map(safeDisplayLine).join(", ")}`,
-								]
-							: []),
-						...(entry.server.url === undefined && entry.server.cwd ? [`  Cwd: ${safeDisplayLine(entry.server.cwd)}`] : []),
-						...(entry.server.url === undefined && Object.keys(entry.server.env).length
-							? [
-									`  Environment keys can change which code runs (values copied, not shown): ${Object.keys(entry.server.env).sort().map(safeDisplayLine).join(", ")}`,
-								]
-							: []),
-					]
-				: []),
-			`  ${entry.reason}`,
-			...(entry.format && entry.format !== "portable"
-				? [`  Format: ${entry.format} (normalized to a portable PanCode package)`]
-				: []),
-			...(entry.requirements?.length ? [`  Requires installed packages: ${entry.requirements.join(", ")}`] : []),
-			...renderOutcomes(entry.outcomes),
-			...(entry.unsupported ?? []).map((feature) => `  UNSUPPORTED ${feature}`),
-			...(verbose
-				? (entry.omitted ?? []).map((file) => `  SKIP ${file}: executable, host-specific, or non-text data.`)
-				: omittedSummary(entry.omitted ?? [])),
-		]),
-		...(verbose
-			? []
-			: skippedSummary(
-					plan.entries.filter((entry) => entry.action === "skip"),
-					plan.entries,
-				)),
-		...(plan.entries.some(
-			(entry) =>
-				entry.action === "install" && entry.item.scope === "project" && adoptedPackageTrust(entry.item) === "foreign",
-		)
-			? [
-					"Packages adopted from a project directory stay inactive until integrations.hub.trustProjectImports is on; packages from your own home are trusted.",
-				]
-			: []),
-		"Host files are never changed. Approval applies only to the displayed content.",
-	].join("\n");
+	const lines = [`Import from ${interopAgentKind(plan.host)?.label ?? plan.host} into PanCode (${plan.scope})?`];
+	const skipped: InteropAdoptionEntry[] = [];
+	for (const entry of plan.entries) {
+		if (entry.action === "skip" && !options.verbose) {
+			skipped.push(entry);
+			continue;
+		}
+		const { item, server, files, omitted = [] } = entry;
+		lines.push(`${entry.action.toUpperCase()} ${item.kind} ${safeDisplayLine(item.name)} (${item.scope})`);
+		if (entry.hooks) lines.push(`  Hook command: ${adoptionTarget(entry)}`);
+		if (server) {
+			const shown = publicMcpServer(server);
+			lines.push(`  Server ${shown.id}: ${adoptionTarget(entry)}`);
+			if (shown.url !== undefined) {
+				if (shown.headerNames.length)
+					lines.push(`  Headers for ${mcpOriginOf(shown.url)} (values hidden): ${shown.headerNames.join(", ")}`);
+			} else {
+				if (shown.cwd) lines.push(`  Cwd: ${safeDisplayLine(shown.cwd)}`);
+				if (shown.envKeys.length)
+					lines.push(`  Environment keys can change which code runs (values hidden): ${shown.envKeys.join(", ")}`);
+			}
+		}
+		lines.push(`  ${entry.reason}`);
+		if (item.kind === "instructions" && files)
+			for (const text of Object.values(files))
+				lines.push(
+					...redactSecretString(text)
+						.split("\n")
+						.map((line) => `  | ${line}`),
+				);
+		lines.push(`  Source: ${safeDisplayLine(item.path)}`);
+		if (entry.destination)
+			lines.push(`  Destination: ${safeDisplayLine(entry.destination)}`, `  SHA-256: ${entry.digest}`);
+		if (entry.format && entry.format !== "portable")
+			lines.push(`  Format: ${entry.format} (converted to a PanCode package)`);
+		if (entry.requirements?.length) lines.push(`  Requires installed packages: ${entry.requirements.join(", ")}`);
+		lines.push(...renderOutcomes(entry.outcomes));
+		for (const feature of entry.unsupported ?? []) lines.push(`  UNSUPPORTED ${feature}`);
+		if (options.verbose)
+			for (const file of omitted) lines.push(`  SKIP ${file}: executable, host-specific, or non-text data.`);
+		else lines.push(...omittedSummary(omitted));
+		if (item.scope === "project" && entry.files && entry.action === "install")
+			lines.push("Project packages stay inactive until integrations.hub.trustProjectImports is on.");
+	}
+	lines.push(...skippedSummary(skipped, plan.entries), "Source files stay unchanged.");
+	return sanitizeMultilineDisplayText(lines.join("\n"), true).text;
 }
 function interopOrigin(host: InteropAgentId, entry: InteropAdoptionEntry): PluginOrigin {
 	const marketplace =
