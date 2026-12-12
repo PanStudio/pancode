@@ -7,7 +7,7 @@ import {
 	tailscaleOrigin,
 	tailscaleServeFailureReason,
 } from "./pancode/http-shims.js";
-import { startTailscaleServe, stopTailscaleServe } from "./process-policy.js";
+import { startTailscaleServe } from "./process-policy.js";
 
 type TailscaleServeChild = ReturnType<typeof startTailscaleServe>;
 
@@ -63,9 +63,7 @@ export class TailnetServeManager {
 			this.retryTimer = null;
 		}
 		this.active = null;
-		const child = this.child;
-		this.child = null;
-		if (child) await stopTailscaleServe(child);
+		await this.child?.stop();
 	}
 
 	private reportErrorOnce(message: string): void {
@@ -97,6 +95,7 @@ export class TailnetServeManager {
 		this.starting = true;
 		try {
 			const status = await readTailscaleStatus(this.env);
+			if (this.closed) return { ok: false, reason: "Server is shutting down." };
 			if (!status.ok) {
 				this.lastError = status.reason;
 				return { ok: false, reason: status.reason };
@@ -118,7 +117,9 @@ export class TailnetServeManager {
 				origin,
 				ownerLogin: status.status.ownerLogin,
 			};
-			const child = startTailscaleServe(status.status.executable, portResult.port, localPort, this.env);
+			const publisher = startTailscaleServe(status.status.executable, portResult.port, localPort, this.env);
+			this.child = publisher;
+			const { child } = publisher;
 			let stderr = "";
 			child.stderr?.on("data", (chunk: Buffer) => {
 				if (stderr.length < MAX_STDERR_BYTES) stderr += chunk.toString("utf8");
@@ -135,17 +136,17 @@ export class TailnetServeManager {
 				child.once("exit", () => failEarly());
 			});
 			if (earlyExit !== null || this.closed) {
-				await stopTailscaleServe(child);
+				await publisher.stop();
+				this.child = null;
 				const reason = earlyExit ?? "Server is shutting down.";
 				this.lastError = reason;
 				return { ok: false, reason };
 			}
-			this.child = child;
 			this.active = access;
 			this.lastError = null;
 			this.reportedError = null;
 			child.once("exit", () => {
-				if (this.child !== child) return;
+				if (this.child !== publisher) return;
 				this.child = null;
 				this.active = null;
 				if (this.closed) return;

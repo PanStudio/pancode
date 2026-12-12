@@ -206,7 +206,7 @@ const TAILSCALE_SERVE_WATCHDOG = [
 	"  if (stopping) return;",
 	"  stopping = true;",
 	'  killChild("SIGTERM");',
-	'  const hard = setTimeout(() => { killChild("SIGKILL"); process.exit(0); }, 500);',
+	'  const hard = setTimeout(() => killChild("SIGKILL"), 500);',
 	"  hard.unref();",
 	"};",
 	'child.once("error", (err) => { process.stderr.write(err.message + "\\n"); process.exit(1); });',
@@ -214,8 +214,9 @@ const TAILSCALE_SERVE_WATCHDOG = [
 	'process.stdin.once("end", stop);',
 	'process.stdin.once("close", stop);',
 	"process.stdin.resume();",
-	'process.once("SIGTERM", stop);',
-	'process.once("SIGINT", stop);',
+	'process.on("SIGTERM", stop);',
+	'process.on("SIGINT", stop);',
+	'process.on("SIGHUP", stop);',
 ].join("\n");
 
 /** Start foreground `tailscale serve` bound to the parent's lifetime (including parent SIGKILL). */
@@ -230,46 +231,20 @@ export function startTailscaleServe(
 	const child = spawn(
 		process.execPath,
 		["-e", TAILSCALE_SERVE_WATCHDOG, "--", executable, String(servePort), String(localPort)],
-		{ env, shell: false, stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+		{ env, shell: false, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
 	);
 	child.stdin.on("error", () => {
 		// Parent teardown may close stdin as the watchdog exits.
 	});
-	return child;
-}
-
-/** Stop the foreground `tailscale serve` watchdog and wait for its child to exit. */
-export async function stopTailscaleServe(child: ChildProcess): Promise<void> {
-	if (child.exitCode !== null || child.signalCode !== null) return;
-	await new Promise<void>((resolve) => {
-		const done = () => {
-			clearTimeout(hard);
-			clearTimeout(giveUp);
-			resolve();
-		};
-		child.once("close", done);
-		child.once("exit", done);
-		try {
-			child.stdin?.end();
-		} catch {
-			// stdin may already be closed.
-		}
-		try {
-			child.kill("SIGTERM");
-		} catch {
-			// Process may have already exited.
-		}
-		const hard = setTimeout(() => {
-			try {
-				child.kill("SIGKILL");
-			} catch {
-				// Already gone.
-			}
-		}, 1500);
-		hard.unref();
-		const giveUp = setTimeout(done, 3000);
-		giveUp.unref();
-	});
+	// Only the watchdog signals the publisher. Killing the watchdog (notably on Windows) strands its child.
+	const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+	return {
+		child,
+		stop() {
+			child.stdin.end();
+			return closed;
+		},
+	};
 }
 
 /**
