@@ -325,7 +325,7 @@ function unitDisambiguator(unit: CopilotQuotaEntry["unit"]): { key: string; labe
 /**
  * Pure mapper from parsed Copilot quota entries into existing `UsageSnapshot` fields.
  */
-function mapCopilotQuotaEntries(entries: ReadonlyArray<CopilotQuotaEntry>): MappedCopilotQuota {
+export function mapCopilotQuotaEntries(entries: ReadonlyArray<CopilotQuotaEntry>): MappedCopilotQuota {
 	if (entries.length === 0) {
 		return {
 			windows: [],

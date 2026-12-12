@@ -199,7 +199,11 @@ export function memoryRecordFromPromotion(
  *
  * A record stores the claim it was built with; this runs when it is built, and once in the memory store upgrade.
  */
-function claimFromEvidence(lesson: string, evidenceRefs: ReadonlyArray<string>, root?: string): MemoryClaim | null {
+export function claimFromEvidence(
+	lesson: string,
+	evidenceRefs: ReadonlyArray<string>,
+	root?: string,
+): MemoryClaim | null {
 	const hashes = new Set(
 		evidenceRefs
 			.filter((ref) => ref.startsWith(COMMAND_EVIDENCE_REF_PREFIX))

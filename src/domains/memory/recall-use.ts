@@ -10,7 +10,13 @@ import {
 	receiptVouches,
 	successfulShellReceipt,
 } from "./command-evidence.js";
-import { enqueueRecallUse, type RecallUseEntry, readMemoryDeliveryLedger } from "./delivery-ledger.js";
+import {
+	enqueueRecallUse,
+	foldRecallUseRecords,
+	type RecallUseEntry,
+	type RecallUseTurn,
+	readMemoryDeliveryLedger,
+} from "./delivery-ledger.js";
 import { lessonCommands, lessonSubject, repositoryRelativePath } from "./lesson-evidence.js";
 import { readMemoryStoreSnapshot } from "./store.js";
 import type { MemoryRecord } from "./types.js";
@@ -75,7 +81,12 @@ function detectMemoryUse(
 	return claims.length === 0 ? "unscored" : null;
 }
 
-function demotedMemoryIds(ledger: RecallUseLedger): Set<string> {
+/** Folds one turn into the ledger; returns a new ledger and leaves the input untouched. */
+export function foldRecallUse(ledger: RecallUseLedger, turn: RecallUseTurn): RecallUseLedger {
+	return { version: 1, records: foldRecallUseRecords(ledger.records, turn) };
+}
+
+export function demotedMemoryIds(ledger: RecallUseLedger): Set<string> {
 	return new Set(
 		Object.entries(ledger.records)
 			.filter(([, entry]) => entry.consecutiveUnused >= MEMORY_DEMOTE_AFTER_UNUSED)

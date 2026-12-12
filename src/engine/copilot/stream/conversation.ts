@@ -23,7 +23,12 @@ interface Parked {
 }
 
 /** Upper bound on the runtime's accounting answer at the end of a step. */
-const settleMetricsMs = 1_000;
+const DEFAULT_SETTLE_METRICS_MS = 1_000;
+let settleMetricsMs = DEFAULT_SETTLE_METRICS_MS;
+
+export function setSettleMetricsMsForTesting(ms?: number): void {
+	settleMetricsMs = ms ?? DEFAULT_SETTLE_METRICS_MS;
+}
 
 /** One cumulative session total and whether the last reading of it is a usable step boundary. */
 interface MetricsBoundary {

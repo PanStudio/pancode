@@ -184,7 +184,11 @@ function noopFailureMessage(stats: HeadlessMainAgentRunStats, failOnNoop: boolea
 }
 
 /** Name the route a failure came from; a refusal before the request or a harness stop came from no route. */
-function prefixHeadlessFailure(chat: Pick<ChatLoop, "lastRunSnapshot">, message: string, notFromRoute = false): string {
+export function prefixHeadlessFailure(
+	chat: Pick<ChatLoop, "lastRunSnapshot">,
+	message: string,
+	notFromRoute = false,
+): string {
 	if (notFromRoute || message.startsWith(`${SESSION_COST_CEILING_REASON}:`) || runCapStopCode(message) !== undefined)
 		return message;
 	const snapshot = chat.lastRunSnapshot?.();

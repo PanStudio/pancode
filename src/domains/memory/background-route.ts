@@ -253,7 +253,7 @@ type AdmitBackgroundModelFlow = (destination: {
 	wireModelId: string;
 }) => string | null;
 
-function createBackgroundMemoryModelClient(
+export function createBackgroundMemoryModelClient(
 	providers: ProvidersContract,
 	settings: Readonly<PancodeSettings>,
 	timeoutMs: number,

@@ -17,7 +17,7 @@ const AVAILABLE_DIAGNOSTIC = /\s*\.\.\. \[available diagnostic: \/views transcri
  * gutter already says it is a provider retry, so the text never repeats a
  * `[retry]` tag. The live line and the replayed one read identically.
  */
-function formatRetryStatus(status: RetryStatusPayload, unbounded = false): string {
+export function formatRetryStatus(status: RetryStatusPayload, unbounded = false): string {
 	return retryStatusText(status, {
 		modelName: modelNickname,
 		errorText: unbounded ? providerErrorEvidence : presentProviderError,

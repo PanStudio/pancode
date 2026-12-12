@@ -143,7 +143,7 @@ function pinSourceSession(sessionId: string): () => void {
 	};
 }
 
-function sweepPersistedConversations(now?: number): void {
+export function sweepPersistedConversations(now?: number): void {
 	const live = new Set(conversations.map((open) => open.session.sessionId));
 	for (const id of pinnedSourceIds.keys()) live.add(id);
 	sweepCopilotConversationRecords(live, now);

@@ -38,7 +38,12 @@ export interface CopilotStepBilling {
 }
 
 /** Upper bound on waiting for a tool-requesting call's usage before handing the calls to PanCode. */
-const toolUseSettleMs = 2_000;
+const DEFAULT_TOOL_USE_SETTLE_MS = 2_000;
+let toolUseSettleMs = DEFAULT_TOOL_USE_SETTLE_MS;
+
+export function setToolUseSettleMsForTesting(ms?: number): void {
+	toolUseSettleMs = ms ?? DEFAULT_TOOL_USE_SETTLE_MS;
+}
 
 function refusalMessage(data: {
 	errorType?: string;

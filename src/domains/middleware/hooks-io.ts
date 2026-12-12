@@ -444,7 +444,7 @@ function spawnAsyncCommandRunner(
  * The observe-only on_compaction boundary has synchronous callers, including the recall bus subscriber.
  * A command there must finish on this stack, before the caller resumes.
  */
-function spawnSyncCommandRunner(
+export function spawnSyncCommandRunner(
 	workspaceRoot: string = process.cwd(),
 	confine: () => ReadonlyArray<string> = () => layeredConfineList(workspaceRoot),
 ): UserHookCommandRunner {

@@ -735,7 +735,7 @@ function classifyWorkerSiblingWorktrees(
  * hidden while kept subtrees such as `commonDir` (`<main>/.git`) and nested task
  * worktrees stay accessible.
  */
-function planAncestorWorktreeRestriction(
+export function planAncestorWorktreeRestriction(
 	policy: WorkerSandboxSpec,
 	cwd: string,
 	backend: SandboxBackend,

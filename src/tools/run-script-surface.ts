@@ -124,7 +124,7 @@ export function prepareRunScriptArguments(args: Record<string, unknown>): Record
  * arguments without touching the filesystem, so admission sees the run the
  * caller asked for whether or not it later validates.
  */
-function runScriptSafetyProjection(args: Record<string, unknown>): { command: string; cwd?: string } {
+export function runScriptSafetyProjection(args: Record<string, unknown>): { command: string; cwd?: string } {
 	const prepared = prepareRunScriptArguments(args);
 	const interpreter = typeof prepared.interpreter === "string" ? prepared.interpreter.trim() : "";
 	const script = typeof prepared.script === "string" ? prepared.script.trim() : "";

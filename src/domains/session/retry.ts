@@ -193,6 +193,23 @@ function isSubscriptionRateLimitOrQuotaSignal(errorMessage: string | null | unde
 	);
 }
 
+/**
+ * True when an error message looks like a transient failure worth retrying
+ * (provider backoff, subscription seat rate-limit/quota window, or model load).
+ * Context-overflow errors route through compaction + one-shot recovery instead.
+ */
+export function isRetryableErrorMessage(errorMessage: string | null | undefined, runtimeId?: string): boolean {
+	if (!errorMessage || isHarmonyTerminalFailure(errorMessage) || isCopilotRefusal(errorMessage)) return false;
+	if (isSubscriptionRuntime(runtimeId)) {
+		if (isSubscriptionRateLimitOrQuotaSignal(errorMessage)) return true;
+	} else if (isProviderQuotaExhausted(errorMessage)) return false;
+	return (
+		isEngineRetryableAssistantError(errorMessage) ||
+		MODEL_LOADING_PATTERN.test(errorMessage) ||
+		isCopilotTransientFailure(errorMessage)
+	);
+}
+
 export type RecoveryFailureKind =
 	| "cancelled"
 	| "context-overflow"

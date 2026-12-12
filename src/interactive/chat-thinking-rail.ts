@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /** The reasoning rail: settled thinking markers and the live thinking stream. */
-import { type AssistantProseProjection, sanitizeAssistantProse } from "../core/assistant-prose.js";
+import { AssistantProseProjection, sanitizeAssistantProse } from "../core/assistant-prose.js";
 import { formatCount } from "../core/format-time.js";
 import { escapeTerminalControls } from "../core/terminal-controls.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
@@ -249,4 +249,29 @@ export function streamThinkingRail(
 		() => `${total - (limit - 1)} rows`,
 		false,
 	);
+}
+
+/**
+ * An open, bounded rail fed the reasoning so far on each call: what {@link streamThinkingRail} draws, what
+ * {@link renderThinkingRail} draws from the whole text, and how much of it the stream has certified. A short `step` looks
+ * for a break far more often than a live rail does, so a short text puts many breaks to the certification.
+ */
+export function openThinkingRailForTesting(
+	width: number,
+	limit: number,
+	step: number,
+): (thinking: string) => { streamed: string[]; whole: () => string[]; head: number } {
+	const stream: ThinkingStream = {
+		prose: new AssistantProseProjection(),
+		layout: "",
+		head: "",
+		headRows: 0,
+		headTail: [],
+		retryAt: 0,
+	};
+	return (thinking) => ({
+		streamed: streamThinkingRail(stream, thinking, width, limit, step),
+		whole: () => renderThinkingRail(thinking, width, limit, false, true),
+		head: stream.head.length,
+	});
 }

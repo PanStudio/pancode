@@ -551,7 +551,7 @@ function listingBilling(model: Model): CopilotListingBilling | undefined {
 }
 
 /** One listing row read for a tier; the contract test feeds it a faked listing row. */
-function copilotModelRow(
+export function copilotModelRow(
 	model: Model,
 	contextTier: CopilotContextTier = "default",
 	listingReadAt: string = new Date().toISOString(),

@@ -854,7 +854,7 @@ function mainSandboxCacheEnv(
  * over it, which never follows a link. A file that cannot be made leaves the
  * variable unset.
  */
-function mainSandboxNpmUserConfig(
+export function mainSandboxNpmUserConfig(
 	cache: string,
 	masks: ReadonlyArray<SandboxMaskedPath>,
 	home: string,
@@ -1106,7 +1106,7 @@ function mainSandboxTmpBind(policy: MainSandboxPolicy, env: NodeJS.ProcessEnv = 
  * runtime sockets are masked with the worker sandbox's own list, and the
  * agent socket variable goes with them.
  */
-function mainSandboxInvocationSpec(
+export function mainSandboxInvocationSpec(
 	policy: MainSandboxPolicy,
 	command: SandboxCommand,
 	cwd: string,
@@ -1785,7 +1785,7 @@ function readTempDirEntries(
 	return entries;
 }
 
-function mainSandboxAgentMasks(
+export function mainSandboxAgentMasks(
 	env: NodeJS.ProcessEnv = process.env,
 	tmp: string = "/tmp",
 	tempEntries?: Map<string, ReadonlyArray<Dirent> | null>,
