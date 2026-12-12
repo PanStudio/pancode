@@ -4,6 +4,7 @@
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { UnsupportedResponseSchemaError } from "../../core/response-schema.js";
+import type { RouteOrigin } from "../../core/routes.js";
 import type { ToolName } from "../../core/tool-names.js";
 import {
 	endpointIdentityHash,
@@ -166,13 +167,23 @@ export function createRoutePreview(rt: DispatchRuntime) {
 	 * Refuses an ACP delegation whose guarantees the external agent cannot keep. Dispatch admission and preview share
 	 * it, so a plan never shows a delegation dispatch refuses.
 	 */
+	function describeHostOrigin(origin: RouteOrigin | null): string {
+		if (origin === null) return "";
+		const field = origin.set !== undefined ? `routeSets.${origin.set}.${origin.key}.host` : `routes.${origin.key}.host`;
+		const scope =
+			origin.scope === "user" || origin.scope === "project" || origin.scope === "project.local"
+				? `${origin.scope} settings`
+				: origin.scope;
+		return ` (from ${scope} ${field})`;
+	}
+
 	function assertAcpDelegationAdmissible(
 		req: DispatchRequest,
 		agentId: string,
 		protectedArtifactState: ProtectedArtifactState,
 		settings: EffectiveSettings = getEffectiveSettings(),
 	): void {
-		const resolvedHosts = resolveDispatchHosts(
+		const { hosts: resolvedHosts, placedBy } = resolveDispatchHosts(
 			req,
 			settings,
 			options?.getSessionId?.() ?? null,
@@ -181,7 +192,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		if (resolvedHosts.length > 0 && !resolvedHosts.includes("local")) {
 			const placement = resolvedHosts.length === 1 ? `host '${resolvedHosts[0]}'` : `hosts [${resolvedHosts.join(", ")}]`;
 			throw new Error(
-				`dispatch: ACP delegation agent '${agentId}' runs only on host 'local' and cannot be placed on ${placement}; set host 'local', include 'local', or dispatch a native worker`,
+				`dispatch: ACP delegation agent '${agentId}' runs only on host 'local' and cannot be placed on ${placement}${describeHostOrigin(placedBy)}; set host 'local', include 'local', or dispatch a native worker`,
 			);
 		}
 		assertPlannedHostIdentity(req, { id: "local", kind: "local" });

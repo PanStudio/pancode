@@ -9,7 +9,7 @@
 import type { PancodeSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
 import { buildRouteLayer, overlayRouteLayer } from "../../core/route-layers.js";
-import { agentRole, type RoleWant, resolveRoute } from "../../core/routes.js";
+import { agentRole, type RoleWant, type RouteResolution, resolveRoute } from "../../core/routes.js";
 import type { FleetRegistry } from "../scheduling/cluster.js";
 import type { DispatchHostPlacement } from "./bundle-types.js";
 import { dispatchRouteLayers } from "./connection-resolution.js";
@@ -81,10 +81,10 @@ export function resolveDispatchHosts(
 	settings: Readonly<PancodeSettings> | undefined,
 	sessionId: string | null | undefined,
 	wants: RoleWant = "balanced",
-): string[] {
-	if (req.host !== undefined && req.host.trim().length > 0) return [req.host.trim()];
+): Pick<RouteResolution, "hosts" | "placedBy"> {
+	if (req.host !== undefined && req.host.trim().length > 0) return { hosts: [req.host.trim()], placedBy: null };
 	if (req.hosts !== undefined && req.hosts.length > 0) {
-		return req.hosts.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+		return { hosts: req.hosts.map((entry) => entry.trim()).filter((entry) => entry.length > 0), placedBy: null };
 	}
 	const fallbackSession = sessionFleetHost(req.ownerSessionId ?? sessionId, settings);
 	if (settings) {
@@ -96,9 +96,11 @@ export function resolveDispatchHosts(
 			layers,
 			unusable: () => null,
 		});
-		if (resolution.hosts.length > 0) return [...resolution.hosts];
+		if (resolution.hosts.length > 0) return resolution;
 	}
-	return fallbackSession !== null ? [fallbackSession] : [];
+	return fallbackSession !== null
+		? { hosts: [fallbackSession], placedBy: { scope: "session", key: "agents" } }
+		: { hosts: [], placedBy: null };
 }
 
 /**
@@ -171,7 +173,7 @@ export function createFleetPlacementResolver(
 		// next eligible host in the resolved `hosts` list.
 		const excludedHostIds = new Set((req.reroutes ?? []).map((hop) => hop.fromHost).filter((id) => id.length > 0));
 		const wants = deps.getAgentLatency?.(req.agentId) ?? "balanced";
-		const candidates = resolveDispatchHosts(req, settings, deps.getSessionId?.(), wants);
+		const candidates = resolveDispatchHosts(req, settings, deps.getSessionId?.(), wants).hosts;
 		// No fleet configured and nothing requested: stay on the pre-fleet
 		// local path with no host identity recorded at all.
 		if (hosts.length === 0 && candidates.length === 0 && !req.reroutes?.length) return null;
@@ -206,7 +208,7 @@ export function createFleetPlacementPreviewResolver(
 		const settings = deps.getSettings();
 		const excludedHostIds = new Set((req.reroutes ?? []).map((hop) => hop.fromHost).filter((id) => id.length > 0));
 		const wants = deps.getAgentLatency?.(req.agentId) ?? "balanced";
-		const candidates = resolveDispatchHosts(req, settings, deps.getSessionId?.(), wants);
+		const candidates = resolveDispatchHosts(req, settings, deps.getSessionId?.(), wants).hosts;
 		const projectRoot = req.taskWorktree?.root ?? req.cwd ?? process.cwd();
 		const selected = selectFleetHost(settings, deps, projectRoot, candidates, excludedHostIds);
 		if (selected === null) return { host: localHostIdentity() };
