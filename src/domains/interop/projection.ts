@@ -142,28 +142,32 @@ export function reviewFingerprint(root: string): string {
 	const hash = createHash("sha256");
 	let budget = 64 * 1024 * 1024;
 	let count = 0;
+	const hashEntry = (file: string, relative: string, depth: number): void => {
+		const stat = lstatSync(file);
+		hash.update(relative).update("\0");
+		if (stat.isSymbolicLink()) hash.update(`symlink:${readlinkSync(file)}`);
+		else if (stat.isDirectory()) {
+			hash.update("dir");
+			visit(file, depth + 1);
+		} else if (stat.isFile()) {
+			hash.update(`file:${stat.mode & 0o777}:${stat.size}:`);
+			budget -= stat.size;
+			if (budget < 0) throw new Error("Source tree exceeds review limits.");
+			hash.update(readFileSync(file));
+		} else hash.update("special");
+		hash.update("\0");
+	};
 	const visit = (dir: string, depth: number): void => {
 		if (depth > 12) throw new Error("Source tree exceeds depth limit.");
 		for (const name of readdirSync(dir).sort()) {
 			if (++count > 8192) throw new Error("Source tree exceeds review limits.");
 			const file = path.join(dir, name);
-			const relative = path.relative(root, file).split(path.sep).join("/");
-			const stat = lstatSync(file);
-			hash.update(relative).update("\0");
-			if (stat.isSymbolicLink()) hash.update(`symlink:${readlinkSync(file)}`);
-			else if (stat.isDirectory()) {
-				hash.update("dir");
-				visit(file, depth + 1);
-			} else if (stat.isFile()) {
-				hash.update(`file:${stat.mode & 0o777}:${stat.size}:`);
-				budget -= stat.size;
-				if (budget < 0) throw new Error("Source tree exceeds review limits.");
-				hash.update(readFileSync(file));
-			} else hash.update("special");
-			hash.update("\0");
+			hashEntry(file, path.relative(root, file).split(path.sep).join("/"), depth);
 		}
 	};
-	visit(root, 0);
+	const rootStat = lstatSync(root);
+	if (rootStat.isDirectory()) visit(root, 0);
+	else hashEntry(root, path.basename(root), 0);
 	return hash.digest("hex");
 }
 
@@ -183,6 +187,14 @@ export function prose(text: string): { metadata: Record<string, unknown>; body: 
 	if (!metadata || typeof metadata !== "object" || Array.isArray(metadata))
 		throw new Error("Invalid resource frontmatter.");
 	return { metadata: metadata as Record<string, unknown>, body: match[2] ?? "" };
+}
+
+/** Parse a Markdown or Gemini TOML prompt file into metadata and prompt body. */
+export function parsePromptSource(file: string, raw: string): { metadata: Record<string, unknown>; body: string } {
+	if (!file.endsWith(".toml")) return prose(raw);
+	const data = parseToml(raw) as Record<string, unknown>;
+	if (typeof data.prompt !== "string") throw new Error("Not adoptable: TOML prompt has no prompt text.");
+	return { metadata: data, body: data.prompt };
 }
 
 export interface ProjectedResource {
@@ -246,6 +258,7 @@ export function projectSkill(input: {
 		}
 	const id = safeName(actualName);
 	const body = skill.body;
+	if (!body.trim()) throw new Error("Empty resource body.");
 	// Deterministic reference check over every retained text, not only SKILL.md.
 	const retained = [
 		body,
@@ -361,15 +374,17 @@ export function projectAgent(input: {
 	};
 }
 
-/** Command markdown becomes a PanCode prompt; only description and argument hint survive. */
+/** Command markdown or Gemini TOML becomes a PanCode prompt; only description and argument hint survive. */
 export function projectPrompt(input: { file: string; name: string; text?: string }): ProjectedResource {
 	if (input.text === undefined && (lstatSync(input.file).mode & 0o111) !== 0)
 		throw new Error("Executable files are not adoptable.");
-	const parsed = prose(input.text ?? inventoryText(input.file));
+	const parsed = parsePromptSource(input.file, input.text ?? inventoryText(input.file));
 	if (!parsed.body.trim()) throw new Error("Empty resource body.");
 	const name = input.name;
 	const id = safeName(name);
-	const omittedFields = Object.keys(parsed.metadata).filter((key) => !PROMPT_KEYS.has(key));
+	const omittedFields = Object.keys(parsed.metadata).filter(
+		(key) => !PROMPT_KEYS.has(key) && !(input.file.endsWith(".toml") && key === "prompt"),
+	);
 	const metadata: Record<string, unknown> = {
 		description: typeof parsed.metadata.description === "string" ? parsed.metadata.description : `Adopted prompt ${name}`,
 	};

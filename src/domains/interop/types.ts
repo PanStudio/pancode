@@ -182,13 +182,9 @@ export interface InteropInventoryLayout {
 	declarations: Array<{ path: string; kind: "hook" | "mcp"; key?: string }>;
 	userDeclarations?: Array<{ path: string; kind: "hook" | "mcp"; key?: string }>;
 	projectDeclarations?: Array<{ path: string; kind: "hook" | "mcp"; key?: string }>;
-	projectModuleConfig?: string;
-	pluginDirs: string[];
-	pluginManifests: string[];
+	pluginDirs?: string[];
+	pluginManifests?: string[];
 	installedRegistry?: string;
-	/** Evidence command, never an agent work command. */
-	listCommand: string[];
 	cacheMarketplace?: boolean;
 	settingsRegistry?: "copilot" | "codex" | "antigravity";
-	moduleConfig?: string;
 }

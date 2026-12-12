@@ -19,7 +19,7 @@ import { parseDocument, stringify as stringifyYaml } from "yaml";
 import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
-import { pancodeConfigDir } from "../../core/xdg.js";
+import { pancodeConfigPath } from "../../core/xdg.js";
 import {
 	MCP_CONFIG_CAPS,
 	MCP_CONFIG_VERSION,
@@ -106,6 +106,7 @@ function serverId(name: string): string {
 const IGNORED_FIELDS = new Set([
 	"type",
 	"url",
+	"httpUrl",
 	"headers",
 	"http_headers",
 	"command",
@@ -128,7 +129,7 @@ function mapRemoteDeclaration(raw: Record<string, unknown>, name: string): Adopt
 		return `uses the ${String(type)} transport, which PanCode does not speak`;
 	if (raw.bearer_token_env_var !== undefined || raw.env_http_headers !== undefined)
 		return "reads its credentials from host environment variables, which PanCode's mcp.yaml cannot state; store them with pancode mcp login";
-	const url = raw.url as string;
+	const url = (typeof raw.httpUrl === "string" ? raw.httpUrl : raw.url) as string;
 	const source = raw.headers ?? raw.http_headers;
 	const headerValues: Record<string, string> = {};
 	if (source !== undefined) {
@@ -153,7 +154,7 @@ function mapRemoteDeclaration(raw: Record<string, unknown>, name: string): Adopt
 function mapDeclaration(raw: Record<string, unknown>, name: string): AdoptedMcpServer | string {
 	if (raw.enabled === false) return "disabled in the source configuration";
 	const type = raw.type;
-	if (typeof raw.url === "string") return mapRemoteDeclaration(raw, name);
+	if (typeof raw.httpUrl === "string" || typeof raw.url === "string") return mapRemoteDeclaration(raw, name);
 	if (type !== undefined && type !== "stdio" && type !== "local")
 		return `uses the ${typeof type === "string" ? type : "remote"} transport without a url`;
 	if (raw.env_vars !== undefined)
@@ -226,7 +227,7 @@ function serverDigest(server: AdoptedMcpServer): string {
 
 /** The PanCode config file a source of this scope adopts into. */
 function destinationOf(scope: "user" | "project", cwd: string): { path: string; root: string } {
-	const paths = mcpConfigPaths({ cwd, configDir: pancodeConfigDir() });
+	const paths = mcpConfigPaths({ cwd, configDir: pancodeConfigPath() });
 	return scope === "user"
 		? { path: paths.user, root: path.dirname(paths.user) }
 		: { path: paths.project, root: path.dirname(path.dirname(paths.project)) };

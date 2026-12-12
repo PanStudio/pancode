@@ -6,7 +6,10 @@ import path from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
+import { shellJoin } from "../../core/shell-quote.js";
 import { pancodeConfigPath } from "../../core/xdg.js";
+import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
+import { redactSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
 import { withFrontmatterCache } from "../agents/index.js";
 import { validateHubPack } from "../hub/hub-validation.js";
 import { loadPromptTemplates } from "../hub/prompts/loader.js";
@@ -25,7 +28,12 @@ import {
 	readPluginManifest,
 } from "../plugins/index.js";
 import type { ForeignPackFormat, PluginOrigin } from "../plugins/types.js";
-import { detectForeignPlugin, type ForeignResourceOutcome, projectForeignPlugin } from "./foreign.js";
+import {
+	detectForeignPlugin,
+	type ForeignPluginDetection,
+	type ForeignResourceOutcome,
+	projectForeignPlugin,
+} from "./foreign.js";
 import {
 	applyHookAdoption,
 	hookDestinationConflict,
@@ -35,7 +43,17 @@ import {
 import { applyInstructionsAdoption, planInstructionsAdoption } from "./instructions-adopt.js";
 import { inventoryText } from "./inventory.js";
 import { type AdoptedMcpServer, applyMcpAdoption, mapForeignMcpServer, mcpDestinationConflict } from "./mcp-adopt.js";
-import { digest, projectAgent, projectPrompt, projectSkill, prose, safeName, tree } from "./projection.js";
+import {
+	digest,
+	parsePromptSource,
+	projectAgent,
+	projectPrompt,
+	projectSkill,
+	prose,
+	reviewFingerprint,
+	safeName,
+	tree,
+} from "./projection.js";
 import type { InteropAgentId, InteropInventory, InteropInventoryItem } from "./types.js";
 
 export type AdoptionKind = "skill" | "agent" | "prompt" | "plugin" | "mcp" | "hook" | "instructions";
@@ -64,6 +82,8 @@ export interface InteropAdoptionEntry {
 	id?: string;
 	destination?: string;
 	digest?: string;
+	/** Raw source-tree or file fingerprint captured at plan time so apply refuses any source drift. */
+	reviewFingerprint?: string;
 	omitted?: string[];
 	requirements?: string[];
 	/** Manifest format the package was read as; absent for loose resources. */
@@ -97,7 +117,7 @@ export interface PreparedAdoption {
 	unsupported?: string[];
 }
 /** Portable data-only projection shared by local adoption and explicit import. */
-export function preparePortablePackage(root: string): PreparedAdoption {
+function preparePortablePackage(root: string): PreparedAdoption {
 	const candidate = readPluginManifest(root);
 	if (!candidate.valid || !candidate.manifest)
 		throw new Error(
@@ -129,7 +149,7 @@ export function preparePortablePackage(root: string): PreparedAdoption {
 	// The portable skills/ convention needs no PanCode component graph. Enumerate
 	// through the shared readers so implicit components and actual runtime names
 	// get the same checks as explicitly declared components.
-	const validation = validateHubPack(root);
+	const validation = withFrontmatterCache(() => validateHubPack(root), true);
 	if (!validation.valid)
 		throw new Error(
 			`Not adoptable: invalid component content (${validation.validation.diagnostics
@@ -200,7 +220,7 @@ export function preparePortablePackage(root: string): PreparedAdoption {
  * script it would lose is refused here rather than landing hollow, and the
  * refusal names the route that keeps the script.
  */
-export function prepareBareSkillPackage(root: string): PreparedAdoption & { format: "agent-skill" } {
+function prepareBareSkillPackage(root: string): PreparedAdoption & { format: "agent-skill" } {
 	const raw = inventoryText(path.join(root, "SKILL.md"));
 	const identity = bareSkillIdentity(root, raw);
 	const resource = projectSkill({ skillDir: root, fallbackName: identity.id, lenient: true });
@@ -239,14 +259,9 @@ export function prepareBareSkillPackage(root: string): PreparedAdoption & { form
 	};
 }
 
-/** Foreign-format (Claude Code / Codex) package normalized at the import boundary. */
-export function prepareForeignPackage(
-	root: string,
-	format?: "claude-code" | "codex",
-): PreparedAdoption & { format: "claude-code" | "codex" } {
-	const detection = detectForeignPlugin(root, format);
-	if (detection.format === "portable") throw new Error("Portable root plugin.json present; use the portable route.");
-	if (detection.format === "agent-skill") throw new Error("Bare skill directory; use the bare skill route.");
+export function preparePackage(root: string, detection: ForeignPluginDetection): PreparedAdoption {
+	if (detection.format === "portable") return preparePortablePackage(root);
+	if (detection.format === "agent-skill") return prepareBareSkillPackage(root);
 	if (detection.format === "none") throw new Error(`Not adoptable: ${detection.diagnostics.join(" ")}`);
 	const projection = projectForeignPlugin({
 		root,
@@ -275,15 +290,15 @@ export function prepareForeignPackage(
 		unsupported: projection.unsupported,
 	};
 }
+
+function packageSourcePath(item: InteropInventoryItem): string {
+	return item.kind === "skill" ? path.dirname(item.path) : item.path;
+}
+
 function prepared(item: InteropInventoryItem, host: InteropAgentId): PreparedAdoption {
 	let value: PreparedAdoption;
 	if (item.kind === "plugin") {
-		const detection = detectForeignPlugin(item.path);
-		// An invalid portable manifest is diagnosed; it is never hidden by a foreign fallback.
-		value =
-			detection.format === "claude-code" || detection.format === "codex"
-				? prepareForeignPackage(item.path, detection.format)
-				: preparePortablePackage(item.path);
+		value = preparePackage(item.path, detectForeignPlugin(item.path));
 	} else {
 		const id = safeName(`${host}-${item.kind}-${item.name}`);
 		const plural = `${item.kind}s`;
@@ -522,28 +537,31 @@ export function planInteropAdoption(input: {
 				skip(mapping.reason);
 				continue;
 			}
-			const key = `hook:${mapping.destination}:${item.name}`;
-			const conflict = planned.has(key)
-				? `Hook ids for ${item.name} are already planned from another source.`
-				: hookDestinationConflict(mapping.hooks, mapping.destination);
-			if (conflict !== null) {
-				skip(conflict);
-				continue;
+			for (const ported of mapping.entries) {
+				const key = `hook:${mapping.destination}:${ported.hook.id}`;
+				const conflict = planned.has(key)
+					? `Hook id ${ported.hook.id} is already planned from another source.`
+					: hookDestinationConflict(ported.hook, mapping.destination);
+				if (conflict !== null) {
+					skip(conflict);
+					continue;
+				}
+				planned.add(key);
+				plan.entries.push({
+					item,
+					action: "install",
+					id: ported.hook.id,
+					destination: mapping.destination,
+					digest: ported.digest,
+					hooks: [ported.hook],
+					reason:
+						item.scope === "project"
+							? "Ported into the project hooks file; it runs only after `pancode config trust hooks` approves the changed file."
+							: "Ported into your PanCode hooks file: the same shell command, the event as JSON on stdin, exit 2 blocks.",
+					...(ported.notes.length ? { unsupported: ported.notes } : {}),
+				});
 			}
-			planned.add(key);
-			plan.entries.push({
-				item,
-				action: "install",
-				id: `hook:${item.name}`,
-				destination: mapping.destination,
-				digest: mapping.digest,
-				hooks: mapping.hooks,
-				reason:
-					item.scope === "project"
-						? "Ported into the project hooks file; it runs only after `pancode config trust hooks` approves the changed file."
-						: "Ported into your PanCode hooks file: the same shell command, the event as JSON on stdin, exit 2 blocks.",
-				...(mapping.notes.length ? { unsupported: mapping.notes } : {}),
-			});
+			if (mapping.notes.length > 0) skip(`Skipped hooks in ${item.name}: ${mapping.notes.join("; ")}.`);
 			continue;
 		}
 		if (item.kind === "instructions") {
@@ -605,9 +623,10 @@ export function planInteropAdoption(input: {
 			continue;
 		}
 		try {
-			if (item.kind === "skill" || item.kind === "prompt") {
+			const previous = bySource.get(path.resolve(item.path));
+			if (!previous && (item.kind === "skill" || item.kind === "prompt")) {
 				const raw = inventoryText(item.path);
-				const body = textKey(prose(raw).body);
+				const body = textKey((item.kind === "prompt" ? parsePromptSource(item.path, raw) : prose(raw)).body);
 				if (!body) {
 					skip("Empty resource body.");
 					continue;
@@ -628,7 +647,6 @@ export function planInteropAdoption(input: {
 				continue;
 			}
 			const hash = digest(value.files);
-			const previous = bySource.get(path.resolve(item.path));
 			const content = digestWithoutManifest(value.files);
 			if (previous && previous.hash !== content) {
 				skip(`Source changed since import. Review ${previous.id} in the hub before replacing it.`);
@@ -666,6 +684,7 @@ export function planInteropAdoption(input: {
 				destination: path.join(pluginBaseDir(scope, cwd), value.id),
 				files: value.files,
 				digest: hash,
+				reviewFingerprint: reviewFingerprint(packageSourcePath(item)),
 				reason: value.note,
 				omitted: value.omitted,
 				requirements: value.requirements,
@@ -679,7 +698,7 @@ export function planInteropAdoption(input: {
 	}
 	return plan;
 }
-function renderOutcomes(outcomes: ReadonlyArray<ForeignResourceOutcome> | undefined): string[] {
+export function renderOutcomes(outcomes: ReadonlyArray<ForeignResourceOutcome> | undefined): string[] {
 	return (outcomes ?? []).map((outcome) => {
 		const detail = [
 			...(outcome.omittedFields?.length ? [`omitted frontmatter: ${outcome.omittedFields.join(", ")}`] : []),
@@ -748,6 +767,22 @@ function plural(count: number, noun: string): string {
 	return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+function safeDisplayLine(value: string): string {
+	return sanitizeMultilineDisplayText(value, true).text.replace(/\n/g, "\\n");
+}
+
+function displayCommand(argv: ReadonlyArray<string>): string {
+	return safeDisplayLine(redactSecretString(shellJoin(argv)));
+}
+
+function displayUrl(url: string): string {
+	return safeDisplayLine(redactUrlCredentials(url));
+}
+
+export function requiresSeparateReview({ item: { kind } }: InteropAdoptionEntry): boolean {
+	return kind === "hook" || kind === "mcp" || kind === "instructions";
+}
+
 /**
  * The plan an operator approves. Every install is shown in full, since approval covers exactly that text. Skips
  * install nothing, so by default they fold into one line per owning plugin and reason; `verbose` lists each.
@@ -758,32 +793,39 @@ export function renderInteropAdoptionPlan(plan: InteropAdoptionPlan, options: { 
 	return [
 		`Adopt resources from ${plan.host} into PanCode (${plan.scope})?`,
 		...shown.flatMap((entry) => [
-			`${entry.action.toUpperCase()} ${entry.item.kind} ${entry.item.name} (${entry.item.scope})`,
-			`  Source: ${entry.item.path}`,
-			...(entry.destination ? [`  Destination: ${entry.destination}`, `  SHA-256: ${entry.digest}`] : []),
+			`${entry.action.toUpperCase()} ${entry.item.kind} ${safeDisplayLine(entry.item.name)} (${entry.item.scope})`,
+			`  Source: ${safeDisplayLine(entry.item.path)}`,
+			...(entry.destination ? [`  Destination: ${safeDisplayLine(entry.destination)}`, `  SHA-256: ${entry.digest}`] : []),
 			...(entry.hooks ?? []).map(
 				(hook) =>
-					`  Hook ${hook.id}: ${String(hook.on)}${Array.isArray(hook.tools) ? ` [${hook.tools.join(", ")}]` : ""}${hook.once ? " once per session" : ""} runs ${hook.argv.slice(2).join(" ")}`,
+					`  Hook ${safeDisplayLine(hook.id)}: ${String(hook.on)}${Array.isArray(hook.tools) ? ` [${hook.tools.join(", ")}]` : ""}${hook.once ? " once per session" : ""} runs ${displayCommand(hook.argv)}`,
 			),
 			// The approval covers exactly this text, so all of it is shown.
 			...(entry.item.kind === "instructions" && entry.files
-				? Object.values(entry.files).flatMap((text) => text.split("\n").map((line) => `  | ${line}`))
+				? Object.values(entry.files).flatMap((text) =>
+						sanitizeMultilineDisplayText(redactSecretString(text), true)
+							.text.split("\n")
+							.map((line) => `  | ${line}`),
+					)
 				: []),
 			...(entry.server
 				? [
 						...(entry.server.url !== undefined
 							? [
-									`  Server ${entry.server.id}: ${entry.server.url}`,
+									`  Server ${safeDisplayLine(entry.server.id)}: ${displayUrl(entry.server.url)}`,
 									...(Object.keys(entry.server.headerValues).length
 										? [
-												`  Headers (values moved to the credential store for ${mcpOriginOf(entry.server.url)}, not shown): ${Object.keys(entry.server.headerValues).sort().join(", ")}`,
+												`  Headers (values moved to the credential store for ${displayUrl(mcpOriginOf(entry.server.url))}, not shown): ${Object.keys(entry.server.headerValues).sort().map(safeDisplayLine).join(", ")}`,
 											]
 										: []),
 								]
 							: [
-									`  Server ${entry.server.id}: ${[entry.server.command, ...entry.server.args].join(" ")}`,
+									`  Server ${safeDisplayLine(entry.server.id)}: ${displayCommand([entry.server.command, ...entry.server.args])}`,
+									...(entry.server.cwd !== undefined ? [`  Cwd: ${safeDisplayLine(entry.server.cwd)}`] : []),
 									...(Object.keys(entry.server.env).length
-										? [`  Env (values copied, not shown): ${Object.keys(entry.server.env).sort().join(", ")}`]
+										? [
+												`  Env (values copied, not shown): ${Object.keys(entry.server.env).sort().map(safeDisplayLine).join(", ")}`,
+											]
 										: []),
 								]),
 					]
@@ -827,6 +869,51 @@ function interopOrigin(host: InteropAgentId, entry: InteropAdoptionEntry): Plugi
 		...(marketplace ? { marketplace } : {}),
 	};
 }
+export function recheckAndPublishPackage(
+	reviewed: Pick<InteropAdoptionEntry, "id" | "files" | "digest" | "reviewFingerprint">,
+	sourcePath: string,
+	reprepare: () => PreparedAdoption,
+	input: {
+		cwd: string;
+		scope: "user" | "project";
+		trust: "trusted" | "foreign";
+		origin: PluginOrigin;
+		lifecycle?: { operation: "import"; source: string };
+	},
+): ReturnType<typeof installHubPack> {
+	if (!reviewed.files || !reviewed.id || !reviewed.digest) throw new Error("Missing reviewed package.");
+	if (reviewFingerprint(sourcePath) !== reviewed.reviewFingerprint)
+		throw new Error("Source changed after review; inspect a new plan.");
+	const current = reprepare();
+	if (digest(reviewed.files) !== reviewed.digest || digest(current.files) !== reviewed.digest)
+		throw new Error("Source or plan changed after review; inspect a new plan.");
+	const missing = unmetRequirements(current.requirements, input.cwd, input.scope, vendorOf(current.format));
+	if (missing.length)
+		throw new Error(
+			`Unsatisfied package requirements after review: ${missing.join(", ")}. No extra resources are imported.`,
+		);
+	const staging = mkdtempSync(path.join(tmpdir(), "pancode-hub-import-"));
+	try {
+		for (const [file, text] of Object.entries(current.files)) {
+			const target = path.join(staging, file);
+			makeDirectorySync(path.dirname(target));
+			writeFileSync(target, text, { mode: 0o644 });
+		}
+		const candidate = readPluginManifest(staging);
+		if (!candidate.valid || !candidate.contentDigest)
+			throw new Error(candidate.diagnostics.map((d) => d.message).join("; "));
+		return installHubPack({
+			...input,
+			sourcePath: staging,
+			kind: candidate.manifest?.pancode.kind ?? "plugin",
+			expectedId: reviewed.id,
+			expectedDigest: candidate.contentDigest,
+		});
+	} finally {
+		rmSync(staging, { recursive: true, force: true });
+	}
+}
+
 export function applyInteropAdoption(
 	plan: InteropAdoptionPlan,
 	approved: boolean,
@@ -836,78 +923,33 @@ export function applyInteropAdoption(
 		result.diagnostics.push("Approval required; nothing installed.");
 		return result;
 	}
-	for (const entry of plan.entries) {
-		if (entry.action !== "install" || !entry.id) continue;
-		if (entry.item.kind === "hook") {
-			try {
-				const written = entry.digest ? applyHookAdoption(entry.item, plan.host, plan.cwd, entry.digest) : undefined;
-				if (written?.ok) result.installed.push(entry.id);
-				else result.diagnostics.push(`${entry.item.name}: ${written?.reason ?? "no reviewed digest"}`);
-			} catch (error) {
-				result.diagnostics.push(`${entry.item.name}: ${error instanceof Error ? error.message : String(error)}`);
-			}
-			continue;
-		}
-		if (entry.item.kind === "instructions") {
-			try {
-				const written = entry.digest ? applyInstructionsAdoption(entry.item, plan.host, entry.digest) : undefined;
-				if (written?.ok) result.installed.push(entry.id);
-				else result.diagnostics.push(`${entry.item.name}: ${written?.reason ?? "no reviewed digest"}`);
-			} catch (error) {
-				result.diagnostics.push(`${entry.item.name}: ${error instanceof Error ? error.message : String(error)}`);
-			}
-			continue;
-		}
-		if (entry.item.kind === "mcp") {
-			const written = entry.digest
-				? (() => {
-						try {
-							return applyMcpAdoption(entry.item, plan.cwd, entry.digest as string);
-						} catch (error) {
-							return { ok: false as const, reason: error instanceof Error ? error.message : String(error) };
-						}
-					})()
-				: undefined;
-			if (written?.ok) result.installed.push(`mcp:${written.id}`);
-			else result.diagnostics.push(`${entry.item.name}: ${written?.reason ?? "no reviewed digest"}`);
-			continue;
-		}
-		if (!entry.files) continue;
-		let staging: string | undefined;
+	const entries = plan.entries.filter((entry) => entry.action === "install");
+	for (const entry of entries) {
 		try {
-			const current = prepared(entry.item, plan.host);
-			if (digest(entry.files) !== entry.digest || digest(current.files) !== entry.digest)
-				throw new Error("Source or plan changed after review; inspect a new plan.");
-			const missing = unmetRequirements(current.requirements, plan.cwd, plan.scope, vendorOf(current.format));
-			if (missing.length)
-				throw new Error(
-					`Unsatisfied package requirements after review: ${missing.join(", ")}. No extra resources are imported.`,
-				);
-			staging = mkdtempSync(path.join(tmpdir(), "pancode-interop-adopt-"));
-			for (const [file, text] of Object.entries(entry.files)) {
-				const target = path.join(staging, file);
-				makeDirectorySync(path.dirname(target));
-				writeFileSync(target, text, { mode: 0o644 });
+			const { item, id, digest } = entry;
+			if (!id || !digest) throw new Error("Missing review digest or identifier.");
+			if (requiresSeparateReview(entry)) {
+				if (entries.length !== 1) throw new Error("This item requires individual approval.");
+				const written =
+					item.kind === "hook"
+						? applyHookAdoption(item, plan.host, plan.cwd, id, digest)
+						: item.kind === "mcp"
+							? applyMcpAdoption(item, plan.cwd, digest)
+							: applyInstructionsAdoption(item, plan.host, digest);
+				if (!written.ok) throw new Error(written.reason);
+				result.installed.push(item.kind === "mcp" ? `mcp:${id}` : id);
+				continue;
 			}
-			const candidate = readPluginManifest(staging);
-			if (!candidate.valid || !candidate.contentDigest)
-				throw new Error(candidate.diagnostics.map((d) => d.message).join("; "));
-			const installed = installHubPack({
-				sourcePath: staging,
-				kind: entry.item.kind === "skill" ? "skill" : "plugin",
-				trust: adoptedPackageTrust(entry.item),
+			const installed = recheckAndPublishPackage(entry, packageSourcePath(item), () => prepared(item, plan.host), {
 				cwd: plan.cwd,
 				scope: plan.scope,
-				expectedId: entry.id,
-				expectedDigest: candidate.contentDigest,
+				trust: adoptedPackageTrust(entry.item),
 				origin: interopOrigin(plan.host, entry),
 			});
 			if (installed.plugin) result.installed.push(installed.plugin.id);
 			result.diagnostics.push(...installed.diagnostics.map((d) => d.message));
 		} catch (error) {
 			result.diagnostics.push(`${entry.item.name}: ${error instanceof Error ? error.message : String(error)}`);
-		} finally {
-			if (staging) rmSync(staging, { recursive: true, force: true });
 		}
 	}
 	return result;

@@ -8,14 +8,11 @@ import {
 	type InteropAdoptionEntry,
 	type InteropAdoptionPlan,
 	planInteropAdoption,
+	requiresSeparateReview,
 	textKey,
 } from "./adopt.js";
 import { digest, prose, safeName } from "./projection.js";
 import type { InteropAgentId, InteropReport } from "./types.js";
-
-export function requiresSeparateReview(entry: InteropAdoptionEntry): boolean {
-	return entry.item.kind === "hook" || entry.item.kind === "mcp" || entry.item.kind === "instructions";
-}
 
 function textCost(entry: InteropAdoptionEntry): number {
 	if (entry.action !== "install" || !entry.files) return 0;

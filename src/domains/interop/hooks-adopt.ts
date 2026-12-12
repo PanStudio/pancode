@@ -20,7 +20,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
-import { pancodeConfigDir } from "../../core/xdg.js";
+import { pancodeConfigPath } from "../../core/xdg.js";
 import {
 	dialectToolNames,
 	isUserHookDialect,
@@ -36,8 +36,14 @@ import type { InteropAgentId, InteropInventoryItem } from "./types.js";
 /** A PanCode hook declaration as `hooks.yaml` spells it. */
 export type PortedHookDeclaration = Record<string, unknown> & { id: string; argv: string[] };
 
+interface PortedHookEntry {
+	hook: PortedHookDeclaration;
+	digest: string;
+	notes: string[];
+}
+
 type HookAdoptionMapping =
-	| { ok: true; hooks: PortedHookDeclaration[]; destination: string; digest: string; notes: string[] }
+	| { ok: true; entries: PortedHookEntry[]; destination: string; notes: string[] }
 	| { ok: false; reason: string };
 
 const EVENTS: Readonly<
@@ -72,12 +78,12 @@ function mapMatcher(matcher: unknown, dialect: UserHookDialect): { tools?: strin
 }
 
 function destinationOf(scope: "user" | "project", cwd: string): { path: string; origin: UserHookOrigin; root: string } {
-	if (scope === "user") return { path: path.join(pancodeConfigDir(), USER_HOOKS_FILENAME), origin: "user", root: cwd };
+	if (scope === "user") return { path: path.join(pancodeConfigPath(), USER_HOOKS_FILENAME), origin: "user", root: cwd };
 	const root = pancodeProjectRoot(cwd, USER_HOOKS_FILENAME);
 	return { path: path.join(root, ".pancode", USER_HOOKS_FILENAME), origin: "project", root };
 }
 
-/** Port every hook of one inventoried event, each validated by PanCode's own hook loader. */
+/** Port each command hook of one inventoried event into its own entry, validated by PanCode's hook loader. */
 export function mapForeignHooks(item: InteropInventoryItem, host: InteropAgentId, cwd: string): HookAdoptionMapping {
 	const event = EVENTS[item.name];
 	if (event === undefined) return { ok: false, reason: `Not adoptable: PanCode has no hook point for ${item.name}.` };
@@ -93,7 +99,7 @@ export function mapForeignHooks(item: InteropInventoryItem, host: InteropAgentId
 	}
 	if (!Array.isArray(groups)) return { ok: false, reason: `Not adoptable: ${item.name} is not a list of hook groups.` };
 	const destination = destinationOf(item.scope, cwd);
-	const hooks: PortedHookDeclaration[] = [];
+	const entries: PortedHookEntry[] = [];
 	const notes: string[] = [];
 	const capSeconds = USER_HOOK_COMMAND_TIMEOUT_MAX_MS / 1000;
 	groups.forEach((group, groupIndex) => {
@@ -126,12 +132,13 @@ export function mapForeignHooks(item: InteropInventoryItem, host: InteropAgentId
 				return;
 			}
 			const seconds = typeof entry.timeout === "number" && entry.timeout > 0 ? entry.timeout : 60;
-			if (seconds > capSeconds) notes.push(`${at} runs at most ${capSeconds} s; the source allowed ${seconds} s`);
+			const entryNotes =
+				seconds > capSeconds ? [`${at} runs at most ${capSeconds} s; the source allowed ${seconds} s`] : [];
 			// Claude Code hands its hooks the project root as CLAUDE_PROJECT_DIR; a PanCode hook starts there.
 			const command = /\bCLAUDE_PROJECT_DIR\b/.test(entry.command)
 				? `CLAUDE_PROJECT_DIR="$PWD"; export CLAUDE_PROJECT_DIR; ${entry.command}`
 				: entry.command;
-			hooks.push({
+			const hook: PortedHookDeclaration = {
 				id: `${host}-${slug(item.name)}-${groupIndex}-${index}`,
 				on: event.on,
 				kind: "command",
@@ -142,16 +149,17 @@ export function mapForeignHooks(item: InteropInventoryItem, host: InteropAgentId
 				dialect,
 				...(tools?.tools ? { tools: tools.tools } : {}),
 				...(event.once ? { once: event.once } : {}),
-			});
+			};
+			entries.push({ hook, digest: sha256Hex(JSON.stringify(hook)), notes: entryNotes });
 		});
 	});
-	if (hooks.length === 0)
+	if (entries.length === 0)
 		return {
 			ok: false,
 			reason: `Not adoptable: no hook of ${item.name} ports (${notes.join("; ") || "none declared"}).`,
 		};
 	const loaded = loadUserHooks(
-		[{ source: { origin: destination.origin, sourcePath: destination.path }, declarations: hooks }],
+		[{ source: { origin: destination.origin, sourcePath: destination.path }, declarations: entries.map((e) => e.hook) }],
 		{
 			workspaceRoot: destination.root,
 		},
@@ -160,9 +168,8 @@ export function mapForeignHooks(item: InteropInventoryItem, host: InteropAgentId
 	if (problems.length > 0) return { ok: false, reason: `Not adoptable as a PanCode hook: ${problems.join("; ")}.` };
 	return {
 		ok: true,
-		hooks,
+		entries,
 		destination: destination.path,
-		digest: sha256Hex(JSON.stringify(hooks)),
 		notes,
 	};
 }
@@ -179,10 +186,7 @@ function existingDeclarations(destination: string): unknown[] | string {
 }
 
 /** Why the destination already settles these hooks, or null when they can be added. */
-export function hookDestinationConflict(
-	hooks: ReadonlyArray<PortedHookDeclaration>,
-	destination: string,
-): string | null {
+export function hookDestinationConflict(hook: PortedHookDeclaration, destination: string): string | null {
 	let existing: unknown[] | string;
 	try {
 		existing = existingDeclarations(destination);
@@ -190,41 +194,37 @@ export function hookDestinationConflict(
 		return `Cannot read ${destination}: ${error instanceof Error ? error.message : String(error)}`;
 	}
 	if (typeof existing === "string") return existing;
-	const byId = new Map(existing.filter(isRecord).map((entry) => [entry.id, entry]));
-	const present = hooks.filter((hook) => byId.has(hook.id));
-	if (present.length === 0) return null;
-	if (
-		present.length === hooks.length &&
-		present.every((hook) => JSON.stringify(byId.get(hook.id)) === JSON.stringify(hook))
-	)
-		return "Already declared: same hooks in the PanCode hooks file.";
-	return `Hook id collision: ${present.map((hook) => hook.id).join(", ")} already declared in ${destination}; existing content will not be replaced.`;
+	const present = existing.find((entry) => isRecord(entry) && entry.id === hook.id);
+	if (!present) return null;
+	return JSON.stringify(present) === JSON.stringify(hook)
+		? "Already declared: same hook in the PanCode hooks file."
+		: `Hook ${hook.id} already exists in ${destination}; it will not be replaced.`;
 }
 
-/** Append the reviewed hooks, re-checking the source and the merged file. */
+/** Append one reviewed command hook, re-checking the source and the merged file. */
 export function applyHookAdoption(
 	item: InteropInventoryItem,
 	host: InteropAgentId,
 	cwd: string,
+	hookId: string,
 	reviewedDigest: string,
 ): { ok: true; destination: string } | { ok: false; reason: string } {
 	const current = mapForeignHooks(item, host, cwd);
 	if (!current.ok) return current;
-	if (current.digest !== reviewedDigest)
+	const matched = current.entries.find((entry) => entry.hook.id === hookId);
+	if (!matched || matched.digest !== reviewedDigest)
 		return { ok: false, reason: "Source changed after review; inspect a new plan." };
-	const conflict = hookDestinationConflict(current.hooks, current.destination);
+	const conflict = hookDestinationConflict(matched.hook, current.destination);
 	if (conflict !== null) return { ok: false, reason: conflict };
 	let text: string;
 	const document = existsSync(current.destination) ? parseDocument(inventoryText(current.destination)) : null;
 	const value: unknown = document?.toJS();
 	if (document !== null && (isRecord(value) || Array.isArray(value))) {
 		// Edited as a document so the operator's comments and order survive.
-		for (const hook of current.hooks) {
-			if (isRecord(value)) document.addIn(["hooks"], document.createNode(hook));
-			else document.add(document.createNode(hook));
-		}
+		if (isRecord(value)) document.addIn(["hooks"], document.createNode(matched.hook));
+		else document.add(document.createNode(matched.hook));
 		text = document.toString();
-	} else text = stringifyYaml(current.hooks);
+	} else text = stringifyYaml([matched.hook]);
 	const destination = destinationOf(item.scope, cwd);
 	const merged = existingDeclarations(current.destination);
 	const kept = Array.isArray(merged) ? merged : [];

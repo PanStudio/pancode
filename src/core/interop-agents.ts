@@ -5,51 +5,37 @@ import type { InteropAgentId, InteropAgentKind, InteropInventoryLayout } from ".
 import { relativePathEscapes } from "./path-containment.js";
 import { explicitAgentHome, interopUserHome } from "./xdg.js";
 
-const MARKDOWN_ROOTS: InteropInventoryLayout["roots"] = [
-	{ path: "skills", kind: "skill", extensions: [".md"] },
-	{ path: "agents", kind: "agent", extensions: [".md", ".toml"] },
-	{ path: "commands", kind: "prompt", extensions: [".md"] },
-];
+const skill = { path: "skills", kind: "skill" as const, extensions: [".md"] };
+const agent = { path: "agents", kind: "agent" as const, extensions: [".md", ".toml"] };
+const prompt = (path: string, ext = ".md") => ({ path, kind: "prompt" as const, extensions: [ext] });
+const hooks = (path: string) => ({ path, kind: "hook" as const, key: "hooks" });
+const mcp = (path: string, key = "mcpServers") => ({ path, kind: "mcp" as const, key });
+const MARKDOWN_ROOTS = [skill, agent, prompt("commands")];
+const OPENCODE_CONFIGS = [mcp("opencode.json", "mcp"), mcp("opencode.jsonc", "mcp")];
 const INVENTORIES: Partial<Record<InteropAgentId, InteropInventoryLayout>> = {
 	"claude-code": {
-		userDeclarations: [{ path: ".claude.json", kind: "mcp", key: "mcpServers" }],
-		projectDeclarations: [{ path: ".mcp.json", kind: "mcp", key: "mcpServers" }],
+		userDeclarations: [mcp(".claude.json")],
+		projectDeclarations: [mcp(".mcp.json")],
 		userRoot: ".claude",
 		userInstructions: ["CLAUDE.md"],
 		homeEnv: "CLAUDE_CONFIG_DIR",
 		projectRoots: [".claude"],
 		roots: [...MARKDOWN_ROOTS, { path: "output-styles", kind: "output-style", extensions: [".md"] }],
-		declarations: [
-			{ path: "settings.json", kind: "hook", key: "hooks" },
-			{ path: "settings.local.json", kind: "hook", key: "hooks" },
-			{ path: "hooks/hooks.json", kind: "hook", key: "hooks" },
-			{ path: ".mcp.json", kind: "mcp", key: "mcpServers" },
-		],
-		pluginDirs: [],
+		declarations: [hooks("settings.json"), hooks("settings.local.json"), hooks("hooks/hooks.json"), mcp(".mcp.json")],
 		pluginManifests: ["plugin.json", ".claude-plugin/plugin.json"],
 		installedRegistry: "plugins/installed_plugins.json",
-		listCommand: ["plugin", "list", "--json"],
 	},
 	codex: {
-		additionalUserRoots: [".agents"],
 		settingsRegistry: "codex",
 		cacheMarketplace: true,
 		userRoot: ".codex",
 		userInstructions: ["AGENTS.md"],
 		homeEnv: "CODEX_HOME",
-		projectRoots: [".codex", ".agents"],
-		roots: [
-			...MARKDOWN_ROOTS.filter((r) => r.kind !== "prompt"),
-			{ path: "prompts", kind: "prompt", extensions: [".md"] },
-		],
-		declarations: [
-			{ path: "config.toml", kind: "mcp" },
-			{ path: "mcp.json", kind: "mcp", key: "mcpServers" },
-			{ path: "hooks/hooks.json", kind: "hook", key: "hooks" },
-		],
+		projectRoots: [".codex"],
+		roots: [skill, agent, prompt("prompts")],
+		declarations: [mcp("config.toml", "mcp_servers"), mcp("mcp.json"), hooks("hooks.json"), hooks("hooks/hooks.json")],
 		pluginDirs: ["plugins/cache"],
 		pluginManifests: ["plugin.json", ".codex-plugin/plugin.json"],
-		listCommand: ["plugin", "list", "--json"],
 	},
 	antigravity: {
 		settingsRegistry: "antigravity",
@@ -57,53 +43,90 @@ const INVENTORIES: Partial<Record<InteropAgentId, InteropInventoryLayout>> = {
 		homeEnv: "ANTIGRAVITY_HOME",
 		projectRoots: [".agents"],
 		roots: MARKDOWN_ROOTS,
-		declarations: [
-			{ path: "hooks.json", kind: "hook", key: "hooks" },
-			{ path: "mcp_config.json", kind: "mcp", key: "mcpServers" },
-		],
+		declarations: [hooks("hooks.json"), mcp("mcp_config.json")],
 		pluginDirs: ["plugins"],
 		pluginManifests: ["plugin.json"],
-		listCommand: ["plugin", "list"],
 	},
 	copilot: {
 		settingsRegistry: "copilot",
 		userRoot: ".copilot",
+		userInstructions: ["copilot-instructions.md"],
 		homeEnv: "COPILOT_HOME",
 		projectRoots: [".github", ".copilot"],
-		roots: [...MARKDOWN_ROOTS, { path: "hooks", kind: "hook", extensions: [".json"] }],
+		projectDeclarations: [mcp(".mcp.json")],
+		roots: [...MARKDOWN_ROOTS, prompt("prompts"), { path: "hooks", kind: "hook", extensions: [".json"] }],
 		declarations: [
-			{ path: "mcp-config.json", kind: "mcp", key: "mcpServers" },
-			{ path: ".mcp.json", kind: "mcp", key: "mcpServers" },
+			mcp("mcp-config.json"),
+			mcp("mcp.json"),
+			mcp(".mcp.json"),
+			hooks("settings.json"),
+			hooks("copilot/settings.json"),
 		],
 		pluginDirs: ["installed-plugins", "plugins"],
 		pluginManifests: ["plugin.json", ".claude-plugin/plugin.json"],
-		listCommand: ["plugin", "list"],
 	},
 	opencode: {
-		projectDeclarations: [
-			{ path: "opencode.json", kind: "mcp", key: "mcp" },
-			{ path: "opencode.jsonc", kind: "mcp", key: "mcp" },
-		],
-		projectModuleConfig: "opencode.json",
+		projectDeclarations: OPENCODE_CONFIGS,
 		xdgConfigSubdir: "opencode",
-		moduleConfig: "opencode.json",
 		userRoot: ".config/opencode",
 		homeEnv: "OPENCODE_CONFIG_DIR",
 		projectRoots: [".opencode"],
 		roots: [
 			...MARKDOWN_ROOTS,
-			{ path: "agent", kind: "agent", extensions: [".md"] },
-			{ path: "command", kind: "prompt", extensions: [".md"] },
+			{ ...agent, path: "agent" },
+			prompt("command"),
 			{ path: "plugins", kind: "executable", extensions: [".js", ".ts", ".mjs"] },
 			{ path: "tools", kind: "executable", extensions: [".js", ".ts"] },
 		],
-		declarations: [
-			{ path: "opencode.json", kind: "mcp", key: "mcp" },
-			{ path: "opencode.jsonc", kind: "mcp", key: "mcp" },
+		declarations: OPENCODE_CONFIGS,
+	},
+	gemini: {
+		userRoot: ".gemini",
+		userInstructions: ["GEMINI.md"],
+		homeEnv: "GEMINI_CLI_HOME",
+		projectRoots: [".gemini"],
+		roots: [skill, agent, prompt("commands", ".toml")],
+		declarations: [mcp("settings.json"), hooks("settings.json")],
+	},
+	cursor: {
+		userRoot: ".cursor",
+		projectRoots: [".cursor"],
+		roots: MARKDOWN_ROOTS,
+		declarations: [mcp("mcp.json"), hooks("hooks.json")],
+	},
+	pi: {
+		userRoot: ".pi/agent",
+		userInstructions: ["AGENTS.md"],
+		projectRoots: [".pi"],
+		roots: [
+			skill,
+			agent,
+			prompt("prompts"),
+			{ path: "extensions", kind: "executable", extensions: [".js", ".ts", ".mjs"] },
 		],
-		pluginDirs: [],
-		pluginManifests: [],
-		listCommand: ["agent", "list"],
+		declarations: [],
+	},
+	windsurf: {
+		userRoot: ".codeium/windsurf",
+		userInstructions: ["memories/global_rules.md", "global_rules.md"],
+		projectRoots: [".windsurf"],
+		roots: [skill, prompt("workflows")],
+		declarations: [mcp("mcp_config.json"), hooks("hooks.json")],
+	},
+	cline: {
+		userRoot: ".cline",
+		homeEnv: "CLINE_DIR",
+		additionalUserRoots: ["Documents/Cline"],
+		projectRoots: [".cline", ".clinerules"],
+		roots: [skill, agent, prompt("workflows")],
+		declarations: [mcp("data/settings/cline_mcp_settings.json")],
+	},
+	agents: {
+		userRoot: ".agents",
+		userInstructions: ["AGENTS.md"],
+		projectRoots: [".agents"],
+		roots: [skill],
+		declarations: [],
 	},
 };
 
@@ -246,11 +269,16 @@ export const INTEROP_AGENT_KINDS: ReadonlyArray<InteropAgentKind> = [
 		id: "cline",
 		label: "Cline",
 		binaryNames: ["cline"],
-		userDir: "Documents/Cline",
-		projectDir: ".clinerules",
+		userDir: ".cline",
+		legacyUserDirs: ["Documents/Cline"],
+		projectDir: ".cline",
+		legacyProjectDirs: [".clinerules"],
 		instructionFiles: [],
 		rootInstructionFiles: [".clinerules"],
-		ruleDirs: [{ path: ".clinerules", suffixes: [".md", ".txt"], depth: 0 }],
+		ruleDirs: [
+			{ path: ".clinerules", suffixes: [".md", ".txt"], depth: 0 },
+			{ path: ".cline/rules", suffixes: [".md", ".txt"], depth: 0 },
+		],
 		adoptionProvider: "cline",
 	},
 	{
@@ -299,7 +327,8 @@ export function interopAgentUserDir(
 	env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
 	const named = explicitAgentHome(layout.homeEnv, env);
-	if (named !== undefined) return named;
+	// GEMINI_CLI_HOME is the parent home that holds `.gemini`, unlike the other host vars which replace the root itself.
+	if (named !== undefined) return layout.homeEnv === "GEMINI_CLI_HOME" ? path.join(named, layout.userRoot) : named;
 	if (home === null) return undefined;
 	// The XDG spec ignores a relative XDG_CONFIG_HOME.
 	const xdg = env.XDG_CONFIG_HOME?.trim();

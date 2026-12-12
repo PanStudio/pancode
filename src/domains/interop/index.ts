@@ -9,6 +9,7 @@ export {
 	isAdoptableKind,
 	planInteropAdoption,
 	renderInteropAdoptionPlan,
+	requiresSeparateReview,
 } from "./adopt.js";
 export {
 	acceptInteropAgents,
@@ -34,7 +35,7 @@ export {
 	type PeerModeCapability,
 	peerModeCapabilities,
 } from "./peer-modes.js";
-export { interopContext, planInteropReview, requiresSeparateReview } from "./review.js";
+export { interopContext, planInteropReview } from "./review.js";
 export { readInteropReport } from "./state.js";
 export type {
 	InteropAgentId,
