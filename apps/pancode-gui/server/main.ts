@@ -29,7 +29,7 @@ import { autoOpenBrowser, focusAppWindow, isSshSession, openApp, startPrivateGui
 import { type RelaunchSteps, relaunchWindow } from "./relaunch-model.js";
 import { ArenaService } from "./services/arena.js";
 import { CliRunner } from "./services/cli-runner.js";
-import { ClientRegistry } from "./services/clients.js";
+import { ClientRegistry, tailnetDevicesFile } from "./services/clients.js";
 import { ConnectionsService } from "./services/connections-cli.js";
 import { EventHub } from "./services/event-hub.js";
 import { EvidenceService } from "./services/evidence.js";
@@ -53,6 +53,7 @@ import { TelemetryService } from "./services/telemetry.js";
 import { TraceService } from "./services/traces.js";
 import { WorkspaceService } from "./services/workspaces.js";
 import { AppFiles } from "./state/files.js";
+import { TailnetServeManager } from "./tailnet-serve.js";
 import { readStdinToken } from "./token-stdin.js";
 import { WorkerHost } from "./worker/host.js";
 
@@ -196,11 +197,14 @@ export async function main(args = process.argv.slice(2)) {
 	const reopen = async (
 		local: () => Promise<string>,
 		network: () => Promise<string | null>,
+		tailnetLink: () => Promise<string | null>,
 		ask: RelaunchSteps["ask"],
 	) => {
 		console.log(`[pancode:gui] ${await local()}`);
 		const away = await network();
 		if (away) console.log(`[pancode:gui] From another machine: ${away}`);
+		const secure = await tailnetLink();
+		if (secure) console.log(`[pancode:gui] On Tailscale: ${secure}`);
 		if (!open) return;
 		if (values.newWindow) {
 			await openLink(await local(), false);
@@ -222,9 +226,9 @@ export async function main(args = process.argv.slice(2)) {
 		const { discoverApp, appLinks } = await import("./launcher/foreground.js");
 		const running = await discoverApp("network-link");
 		if (running) {
-			const { local, network } = appLinks(running, values.path);
+			const { local, network, tailnet } = appLinks(running, values.path);
 			const { showPage } = await import("./local-server.js");
-			return reopen(local, network, (path) => showPage(running.port, running.token, path));
+			return reopen(local, network, tailnet, (path) => showPage(running.port, running.token, path));
 		}
 	}
 	if (values.reuse !== "never") {
@@ -259,6 +263,7 @@ export async function main(args = process.argv.slice(2)) {
 			return reopen(
 				() => background.ticketUrl(directory, url.href),
 				() => background.networkTicketUrl(directory, url.href),
+				() => background.tailnetTicketUrl(directory, url.href),
 				(path) => background.showBackgroundPage(directory, Number(url.port || 80), path),
 			);
 		}
@@ -279,6 +284,7 @@ export async function main(args = process.argv.slice(2)) {
 	if (persistent) Object.assign(process.env, backgroundEnvironment(persistent));
 	const port = persistent?.port ?? values.port;
 	const address = persistent?.listen === undefined ? values.listen : listenAddress(persistent.listen);
+	const tailnetEnabled = persistent?.tailnet === true || values.tailnet;
 	// Read before anything starts, so a parent that sends nothing costs no workers or children.
 	const stdinToken = values.tokenStdin ? await readStdinToken(process.stdin) : undefined;
 	if (values.attachRunning) {
@@ -369,13 +375,16 @@ export async function main(args = process.argv.slice(2)) {
 		env,
 	});
 	// Held here so the opener's URL carries a single-use launch ticket rather than the launch token.
-	const clients = new ClientRegistry();
+	const clients = new ClientRegistry(Date.now, tailnetDevicesFile(stateRoot));
+	const tailnetManager = tailnetEnabled ? new TailnetServeManager(env) : null;
 	const isIdle = () => !(operations.activeCount || cli.activeCount || setup.busy) && supervisor.restartSafe;
 	const app = createApp({
 		token,
 		clients,
 		origin: () => origin,
 		network: () => network,
+		tailnet: () => tailnetManager?.access ?? null,
+		tailnetError: () => tailnetManager?.error ?? null,
 		hub,
 		operations,
 		toolchain: new ProgramsService(reads, ops, operations, hub),
@@ -416,21 +425,21 @@ export async function main(args = process.argv.slice(2)) {
 	const candidates = persistent ? listenPorts(port) : [port];
 	// Service managers probe HTTP readiness, not stdout. Neither surface reports ready before publication.
 	let accepting = false;
-	const fetch = (...args: Parameters<typeof app.fetch>) =>
-		accepting ? app.fetch(...args) : new Response(null, { status: 503 });
-	const server = createAdaptorServer({ fetch, hostname: "127.0.0.1" });
+	const listenerFetch = (listener: "loopback" | "network") => (request: Request, env?: object) =>
+		accepting ? app.fetch(request, { ...env, pancodeListener: listener }) : new Response(null, { status: 503 });
+	const server = createAdaptorServer({ fetch: listenerFetch("loopback"), hostname: "127.0.0.1" });
 	// Loopback stays the address launchers, the background app's own tools and fleet attach dial; the address
 	// `--listen` names is a second listener on the same port for browsers on other machines.
-	const remote = address ? createAdaptorServer({ fetch, hostname: address }) : undefined;
+	const remote = address ? createAdaptorServer({ fetch: listenerFetch("network"), hostname: address }) : undefined;
 	const listeners = remote ? [server, remote] : [server];
 	let retrying = false;
 	// One listener for the whole sequence: a failed attempt leaves its own callback registered.
 	server.once("listening", () => void announce().catch(() => fail("could not publish GUI listener")));
-	const publishListener = async (port: number, listen: string | null) => {
+	const publishListener = async (port: number, listen: string | null, tailnet: boolean) => {
 		if (values.tokenStdin || scratch || closing) return;
 		const { recordForeground, forgetForeground } = await import("./launcher/foreground.js");
 		if (closing) return;
-		await recordForeground(port, listen, token);
+		await recordForeground(port, listen, token, tailnet);
 		if (closing) await forgetForeground(token);
 		else recorded = true;
 	};
@@ -450,8 +459,19 @@ export async function main(args = process.argv.slice(2)) {
 				reached = `http://${network[0]}`;
 			}
 		}
+		let tailnetUrl: string | null = null;
+		if (tailnetManager) {
+			const published = await tailnetManager.start(port, !!persistent);
+			if (published.ok) {
+				tailnetUrl = published.access.origin;
+			} else if (!persistent) {
+				console.error(`[pancode:gui] ${published.reason}`);
+				fail(`tailnet error: ${published.reason}`);
+				return;
+			}
+		}
 		// A plain launch uses the service manager for managed apps, even when they listen on the network.
-		await publishListener(port, reached && !persistent ? (address ?? null) : null);
+		await publishListener(port, reached && !persistent ? (address ?? null) : null, !!tailnetUrl && !persistent);
 		if (closing) return;
 		accepting = true;
 		// A single-use ticket, never the launch token: the printed link and the opener's argv each spend their own.
@@ -484,6 +504,14 @@ export async function main(args = process.argv.slice(2)) {
 					: `[pancode:gui] From another machine: ${reached}${values.path}${values.tokenStdin ? "" : `#ticket=${clients.launchTicket(true).ticket}`}`,
 			);
 			void log.write(`Listening at ${reached}.`).catch(failLog);
+		}
+		if (tailnetUrl) {
+			console.log(
+				persistent
+					? `[pancode:gui] Also available on Tailscale at ${tailnetUrl}.`
+					: `[pancode:gui] On Tailscale: ${tailnetUrl}${values.path}${values.tokenStdin ? "" : `#ticket=${clients.launchTicket(true).ticket}`}`,
+			);
+			void log.write(`Published on Tailscale at ${tailnetUrl}.`).catch(failLog);
 		}
 		if (open)
 			void openApp(launchUrl(), process.env, undefined, false, { newWindow: values.newWindow }).then(
@@ -586,8 +614,10 @@ export async function main(args = process.argv.slice(2)) {
 			listener.close();
 			if ("closeAllConnections" in listener) listener.closeAllConnections();
 		}
+		clients.flush();
 		sessions.board.close();
 		await Promise.all([
+			tailnetManager?.stop() ?? Promise.resolve(),
 			supervisor.shutdown(),
 			arena.close(),
 			research.close(),

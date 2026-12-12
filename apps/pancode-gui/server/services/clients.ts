@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import type { ClientCredential, ClientIdentity } from "../../contracts/auth.js";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import type { ClientCredential, ClientIdentity, TailnetDevice } from "../../contracts/auth.js";
 import { sha256Hex } from "../launcher/fs-util.js";
+import { safeResourceWrite } from "../pancode/http-shims.js";
 
 /**
  * Credentials live only in this process, so a restart or a stop revokes every one of them. A window
@@ -47,8 +50,107 @@ export interface ClientRecord extends ClientIdentity {
 	enders: Set<() => void>;
 	/** How long a credential issued to this client lives. */
 	ttl: number;
+	/** True for browsers signed in at the tailnet address, which persist across restarts. */
+	persistent: boolean;
 	credential: { hash: string; expiresAt: number };
 	previous: { hash: string; expiresAt: number } | null;
+}
+
+interface PersistedTailnetDevice {
+	id: string;
+	label: string;
+	lastSeen: string;
+	credential: { hash: string; expiresAt: number };
+	previous?: { hash: string; expiresAt: number };
+}
+
+const MAX_TAILNET_DEVICES_BYTES = 128 * 1024;
+const HASH_RE = /^[a-f0-9]{64}$/u;
+const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/u;
+const LAST_SEEN_PERSIST_MS = 60_000;
+
+/** Path to the private 0600 file holding persisted tailnet browser hashes, labels and last-seen times. */
+export function tailnetDevicesFile(stateRoot: string): string {
+	return join(stateRoot, "gui", "tailnet-devices.json");
+}
+
+function readPersistedTailnetDevices(file: string, now: number): PersistedTailnetDevice[] {
+	try {
+		const info = lstatSync(file);
+		if (
+			!info.isFile() ||
+			info.isSymbolicLink() ||
+			info.nlink !== 1 ||
+			info.size > MAX_TAILNET_DEVICES_BYTES ||
+			(process.platform !== "win32" && (info.mode & 0o077) !== 0) ||
+			(process.getuid && info.uid !== process.getuid()) ||
+			realpathSync(file) !== file
+		)
+			return [];
+		const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+		const doc = parsed as { v?: unknown; devices?: unknown };
+		if (doc.v !== 1 || !Array.isArray(doc.devices)) return [];
+		const valid: PersistedTailnetDevice[] = [];
+		for (const item of doc.devices.slice(0, MAX_CLIENTS)) {
+			if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+			const row = item as Record<string, unknown>;
+			if (
+				typeof row.id !== "string" ||
+				!CLIENT_ID_RE.test(row.id) ||
+				typeof row.label !== "string" ||
+				row.label.length < 1 ||
+				row.label.length > 80 ||
+				typeof row.lastSeen !== "string"
+			)
+				continue;
+			const lastSeenMs = Date.parse(row.lastSeen);
+			if (!Number.isFinite(lastSeenMs) || now - lastSeenMs >= CREDENTIAL_TTL_MS) continue;
+			const cred = row.credential as { hash?: unknown; expiresAt?: unknown } | undefined;
+			if (
+				!cred ||
+				typeof cred.hash !== "string" ||
+				!HASH_RE.test(cred.hash) ||
+				typeof cred.expiresAt !== "number" ||
+				!Number.isFinite(cred.expiresAt)
+			)
+				continue;
+			const prev = row.previous as { hash?: unknown; expiresAt?: unknown } | undefined;
+			const previous =
+				prev &&
+				typeof prev.hash === "string" &&
+				HASH_RE.test(prev.hash) &&
+				typeof prev.expiresAt === "number" &&
+				Number.isFinite(prev.expiresAt) &&
+				prev.expiresAt > now
+					? { hash: prev.hash, expiresAt: prev.expiresAt }
+					: undefined;
+			if (cred.expiresAt <= now && !previous) continue;
+			valid.push({
+				id: row.id,
+				label: row.label,
+				lastSeen: new Date(lastSeenMs).toISOString(),
+				credential: { hash: cred.hash, expiresAt: cred.expiresAt },
+				...(previous ? { previous } : {}),
+			});
+		}
+		return valid;
+	} catch {
+		// Missing or unreadable device state starts with no remembered tailnet browsers.
+		return [];
+	}
+}
+
+/** Public summary of persisted tailnet browsers for `pancode gui background status`. */
+export function readTailnetDeviceSummaries(
+	stateRoot: string,
+	now: () => number = Date.now,
+): Array<{ id: string; label: string; lastSeen: string }> {
+	return readPersistedTailnetDevices(tailnetDevicesFile(stateRoot), now()).map(({ id, label, lastSeen }) => ({
+		id,
+		label,
+		lastSeen,
+	}));
 }
 
 const secret = () => randomBytes(32).toString("base64url");
@@ -62,10 +164,17 @@ export class ClientRegistry {
 	private readonly challengeKey = randomBytes(32);
 	/** Challenges a valid proof has spent, until they expire. Only a holder of the launch token adds one. */
 	private readonly spentChallenges = new Map<string, number>();
-	constructor(private readonly now: () => number = Date.now) {}
+	private lastPersistedAt = 0;
+	private dirty = false;
+	constructor(
+		private readonly now: () => number = Date.now,
+		private readonly tailnetStateFile?: string,
+	) {
+		if (tailnetStateFile) this.loadPersisted(tailnetStateFile);
+	}
 
 	/** Issue a credential to a client that presented a launch ticket, a launch proof or a live credential. */
-	open(label: string | undefined, resume?: string, ttl = CREDENTIAL_TTL_MS): ClientCredential {
+	open(label: string | undefined, resume?: string, ttl = CREDENTIAL_TTL_MS, persistent = false): ClientCredential {
 		const now = this.now();
 		const held = resume === undefined ? undefined : this.clients.get(resume);
 		// A live credential still holds the id: a duplicated tab or a second process gets its own.
@@ -77,8 +186,11 @@ export class ClientRegistry {
 			held.previous = null;
 			held.lastSeen = now;
 			held.ttl = ttl;
+			if (persistent) held.persistent = true;
 			// The same window, so it keeps the name other windows already know it by.
-			return this.issue(held, now);
+			const issued = this.issue(held, now);
+			if (held.persistent) this.persist(now);
+			return issued;
 		}
 		this.prune(now);
 		const record: ClientRecord = {
@@ -88,11 +200,14 @@ export class ClientRegistry {
 			streams: 0,
 			enders: new Set(),
 			ttl,
+			persistent,
 			credential: { hash: "", expiresAt: 0 },
 			previous: null,
 		};
 		this.clients.set(record.clientId, record);
-		return this.issue(record, now);
+		const issued = this.issue(record, now);
+		if (record.persistent) this.persist(now);
+		return issued;
 	}
 
 	/** The client a bearer credential belongs to, or null when no live credential matches it. */
@@ -102,11 +217,16 @@ export class ClientRegistry {
 		const id = this.byCredential.get(hash);
 		const record = id === undefined ? undefined : this.clients.get(id);
 		if (!record) return null;
+		if (now - record.lastSeen >= record.ttl) return null;
 		const valid =
 			(record.credential.hash === hash && record.credential.expiresAt > now) ||
 			(record.previous?.hash === hash && record.previous.expiresAt > now);
 		if (!valid) return null;
 		record.lastSeen = now;
+		if (record.persistent) {
+			this.dirty = true;
+			if (now - this.lastPersistedAt >= LAST_SEEN_PERSIST_MS) this.persist(now);
+		}
 		return record;
 	}
 
@@ -117,7 +237,10 @@ export class ClientRegistry {
 			hash: record.credential.hash,
 			expiresAt: Math.min(record.credential.expiresAt, now + ROTATION_GRACE_MS),
 		};
-		return this.issue(record, now);
+		record.lastSeen = now;
+		const issued = this.issue(record, now);
+		if (record.persistent) this.persist(now);
+		return issued;
 	}
 
 	ticket(record: ClientRecord) {
@@ -228,6 +351,36 @@ export class ClientRegistry {
 		this.drop(record);
 		for (const [hash, entry] of this.tickets) if (entry.clientId === record.clientId) this.tickets.delete(hash);
 		for (const end of [...record.enders]) end();
+		if (record.persistent) this.persist(this.now());
+	}
+
+	/** Remembered tailnet browsers that survive restarts, newest activity first. */
+	tailnetDevices(currentClientId?: string): TailnetDevice[] {
+		const now = this.now();
+		this.prune(now);
+		return [...this.clients.values()]
+			.filter((record) => record.persistent && !this.expired(record, now))
+			.sort((left, right) => right.lastSeen - left.lastSeen)
+			.map((record) => ({
+				id: record.clientId,
+				label: record.label,
+				lastSeen: new Date(record.lastSeen).toISOString(),
+				current: record.clientId === currentClientId,
+				active: record.streams > 0,
+			}));
+	}
+
+	/** Sign out one remembered tailnet browser by id, closing its open streams immediately. */
+	revokeTailnetDevice(id: string): ClientRecord | null {
+		const record = this.clients.get(id);
+		if (!record?.persistent) return null;
+		this.revoke(record);
+		return record;
+	}
+
+	/** Flush throttled last-seen updates for persisted tailnet browsers before server shutdown. */
+	flush(): void {
+		if (this.dirty) this.persist(this.now());
 	}
 
 	identity(id: string): ClientIdentity | null {
@@ -284,7 +437,10 @@ export class ClientRegistry {
 	}
 
 	private expired(record: ClientRecord, now: number) {
-		return record.credential.expiresAt <= now && (record.previous?.expiresAt ?? 0) <= now;
+		return (
+			now - record.lastSeen >= record.ttl ||
+			(record.credential.expiresAt <= now && (record.previous?.expiresAt ?? 0) <= now)
+		);
 	}
 
 	private drop(record: ClientRecord) {
@@ -295,10 +451,63 @@ export class ClientRegistry {
 
 	/** Forget expired clients without a stream, then the least recently seen idle ones past the bound. */
 	private prune(now: number) {
-		for (const record of this.clients.values()) if (record.streams === 0 && this.expired(record, now)) this.drop(record);
-		if (this.clients.size < MAX_CLIENTS) return;
-		const idle = [...this.clients.values()].filter((record) => record.streams === 0);
-		idle.sort((a, b) => a.lastSeen - b.lastSeen);
-		for (const record of idle.slice(0, this.clients.size - MAX_CLIENTS + 1)) this.drop(record);
+		let droppedPersistent = false;
+		for (const record of this.clients.values())
+			if (record.streams === 0 && this.expired(record, now)) {
+				if (record.persistent) droppedPersistent = true;
+				this.drop(record);
+			}
+		if (this.clients.size >= MAX_CLIENTS) {
+			const idle = [...this.clients.values()].filter((record) => record.streams === 0);
+			idle.sort((a, b) => a.lastSeen - b.lastSeen);
+			for (const record of idle.slice(0, this.clients.size - MAX_CLIENTS + 1)) {
+				if (record.persistent) droppedPersistent = true;
+				this.drop(record);
+			}
+		}
+		if (droppedPersistent) this.persist(now);
+	}
+
+	private loadPersisted(file: string): void {
+		const now = this.now();
+		for (const entry of readPersistedTailnetDevices(file, now)) {
+			const record: ClientRecord = {
+				clientId: entry.id,
+				label: entry.label,
+				lastSeen: Date.parse(entry.lastSeen),
+				streams: 0,
+				enders: new Set(),
+				ttl: CREDENTIAL_TTL_MS,
+				persistent: true,
+				credential: { ...entry.credential },
+				previous: entry.previous ? { ...entry.previous } : null,
+			};
+			this.clients.set(record.clientId, record);
+			this.byCredential.set(record.credential.hash, record.clientId);
+			if (record.previous) this.byCredential.set(record.previous.hash, record.clientId);
+		}
+		this.lastPersistedAt = now;
+	}
+
+	private persist(now: number): void {
+		if (!this.tailnetStateFile) return;
+		const devices: PersistedTailnetDevice[] = [];
+		for (const record of this.clients.values()) {
+			if (!record.persistent || this.expired(record, now)) continue;
+			devices.push({
+				id: record.clientId,
+				label: record.label,
+				lastSeen: new Date(record.lastSeen).toISOString(),
+				credential: { ...record.credential },
+				...(record.previous && record.previous.expiresAt > now ? { previous: { ...record.previous } } : {}),
+			});
+		}
+		try {
+			safeResourceWrite(this.tailnetStateFile, `${JSON.stringify({ v: 1, devices }, null, 2)}\n`, { mode: 0o600 });
+			this.lastPersistedAt = now;
+			this.dirty = false;
+		} catch {
+			// A disk write failure must not break active authenticated requests; the next mutation retries.
+		}
 	}
 }

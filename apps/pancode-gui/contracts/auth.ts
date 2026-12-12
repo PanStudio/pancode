@@ -56,3 +56,25 @@ export const EventTicket = Type.Object(
 	{ additionalProperties: false },
 );
 export type EventTicket = Static<typeof EventTicket>;
+/** Optional request body for POST /api/auth/launch-ticket; `network` requests the 10-minute off-host ticket lifetime. */
+export const LaunchTicketRequest = Type.Object(
+	{ network: Type.Optional(Type.Boolean()) },
+	{ additionalProperties: false },
+);
+export type LaunchTicketRequest = Static<typeof LaunchTicketRequest>;
+/** A browser signed in at this computer's tailnet address that survives restarts until signed out or idle for 7 days. */
+export const TailnetDevice = Type.Object(
+	{
+		id: ClientId,
+		label: ClientLabel,
+		lastSeen: Type.String(),
+		current: Type.Boolean(),
+		active: Type.Boolean(),
+	},
+	{ additionalProperties: false },
+);
+export type TailnetDevice = Static<typeof TailnetDevice>;
+export const TailnetDevices = Type.Object({ devices: Type.Array(TailnetDevice) }, { additionalProperties: false });
+export type TailnetDevices = Static<typeof TailnetDevices>;
+export const TailnetDeviceParams = Type.Object({ id: ClientId }, { additionalProperties: false });
+export type TailnetDeviceParams = Static<typeof TailnetDeviceParams>;

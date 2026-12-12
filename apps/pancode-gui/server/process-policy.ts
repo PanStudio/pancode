@@ -187,6 +187,92 @@ export function startPrivateGui(entry: string, pagePath: string, token: string, 
 }
 
 /**
+ * Tiny watchdog that owns the foreground `tailscale serve` child and tears down its process group
+ * immediately when the parent server stops or dies (even after SIGKILL, which closes the stdin pipe).
+ */
+const TAILSCALE_SERVE_WATCHDOG = [
+	'const { spawn } = require("node:child_process");',
+	"const [exe, servePort, localPort] = process.argv.slice(1);",
+	"const posix = process.platform !== 'win32';",
+	'const child = spawn(exe, ["serve", "--https=" + servePort, "http://127.0.0.1:" + localPort], {',
+	'  shell: false, detached: posix, stdio: ["ignore", "inherit", "inherit"], windowsHide: true,',
+	"});",
+	"let stopping = false;",
+	"const killChild = (sig) => {",
+	"  if (!child.pid) return;",
+	"  try { if (posix) process.kill(-child.pid, sig); else child.kill(sig); } catch {}",
+	"};",
+	"const stop = () => {",
+	"  if (stopping) return;",
+	"  stopping = true;",
+	'  killChild("SIGTERM");',
+	'  const hard = setTimeout(() => { killChild("SIGKILL"); process.exit(0); }, 500);',
+	"  hard.unref();",
+	"};",
+	'child.once("error", (err) => { process.stderr.write(err.message + "\\n"); process.exit(1); });',
+	'child.once("exit", (code, sig) => { process.exit(stopping ? 0 : (code ?? (sig ? 1 : 0))); });',
+	'process.stdin.once("end", stop);',
+	'process.stdin.once("close", stop);',
+	"process.stdin.resume();",
+	'process.once("SIGTERM", stop);',
+	'process.once("SIGINT", stop);',
+].join("\n");
+
+/** Start foreground `tailscale serve` bound to the parent's lifetime (including parent SIGKILL). */
+export function startTailscaleServe(
+	executable: string,
+	servePort: 443 | 8443,
+	localPort: number,
+	env: NodeJS.ProcessEnv = process.env,
+) {
+	if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535)
+		throw new Error("Tailscale serve requires a valid loopback port.");
+	const child = spawn(
+		process.execPath,
+		["-e", TAILSCALE_SERVE_WATCHDOG, "--", executable, String(servePort), String(localPort)],
+		{ env, shell: false, stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+	);
+	child.stdin.on("error", () => {
+		// Parent teardown may close stdin as the watchdog exits.
+	});
+	return child;
+}
+
+/** Stop the foreground `tailscale serve` watchdog and wait for its child to exit. */
+export async function stopTailscaleServe(child: ChildProcess): Promise<void> {
+	if (child.exitCode !== null || child.signalCode !== null) return;
+	await new Promise<void>((resolve) => {
+		const done = () => {
+			clearTimeout(hard);
+			clearTimeout(giveUp);
+			resolve();
+		};
+		child.once("close", done);
+		child.once("exit", done);
+		try {
+			child.stdin?.end();
+		} catch {
+			// stdin may already be closed.
+		}
+		try {
+			child.kill("SIGTERM");
+		} catch {
+			// Process may have already exited.
+		}
+		const hard = setTimeout(() => {
+			try {
+				child.kill("SIGKILL");
+			} catch {
+				// Already gone.
+			}
+		}, 1500);
+		hard.unref();
+		const giveUp = setTimeout(done, 3000);
+		giveUp.unref();
+	});
+}
+
+/**
  * Asks an upgraded PanCode to restart the idle background app it now owns. The child is detached so it
  * outlives the server it restarts, and drops the old PANCODE_PACKAGE_ROOT so it runs from its own package.
  */

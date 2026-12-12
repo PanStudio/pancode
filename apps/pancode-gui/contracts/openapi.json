@@ -29962,6 +29962,26 @@
 													"type": "null"
 												}
 											]
+										},
+										"tailnetOrigin": {
+											"anyOf": [
+												{
+													"type": "string"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"tailnetError": {
+											"anyOf": [
+												{
+													"type": "string"
+												},
+												{
+													"type": "null"
+												}
+											]
 										}
 									},
 									"additionalProperties": false
@@ -30418,7 +30438,11 @@
 						"application/json": {
 							"schema": {
 								"type": "object",
-								"properties": {},
+								"properties": {
+									"network": {
+										"type": "boolean"
+									}
+								},
 								"additionalProperties": false
 							}
 						}
@@ -30484,6 +30508,177 @@
 					}
 				],
 				"parameters": [
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 128
+						}
+					},
+					{
+						"name": "X-Pancode-Epoch",
+						"in": "header",
+						"required": false,
+						"schema": {
+							"type": "string"
+						},
+						"description": "Expected server epoch. A mismatch refuses the command before admission; refresh server state before retrying."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/auth/devices": {
+			"get": {
+				"operationId": "authDevices",
+				"summary": "Signed-in browsers remembered across restarts for this computer's tailnet address",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["devices"],
+									"properties": {
+										"devices": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": ["id", "label", "lastSeen", "current", "active"],
+												"properties": {
+													"id": {
+														"type": "string",
+														"pattern": "^[A-Za-z0-9_-]{8,64}$"
+													},
+													"label": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 80
+													},
+													"lastSeen": {
+														"type": "string"
+													},
+													"current": {
+														"type": "boolean"
+													},
+													"active": {
+														"type": "boolean"
+													}
+												},
+												"additionalProperties": false
+											}
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/auth/devices/{id}/revoke": {
+			"post": {
+				"operationId": "authRevokeDevice",
+				"summary": "Sign out one remembered tailnet browser and close its open streams immediately",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9_-]{8,64}$"
+						}
+					},
 					{
 						"name": "Idempotency-Key",
 						"in": "header",

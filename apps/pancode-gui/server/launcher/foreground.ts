@@ -35,6 +35,7 @@ const AppRecord = Type.Object(
 		bootId: nullable,
 		port: Type.Integer({ minimum: 1, maximum: 65535 }),
 		listen: nullable,
+		tailnet: Type.Optional(Type.Boolean()),
 		token: Type.String({ pattern: "^[A-Za-z0-9_-]{32,256}$" }),
 		pancode: text,
 		build: nullable,
@@ -107,13 +108,14 @@ async function changeRecords(change: (apps: AppRecord[]) => AppRecord[]) {
 	);
 }
 
-export function recordForeground(port: number, listen: string | null, token: string) {
+export function recordForeground(port: number, listen: string | null, token: string, tailnet = false) {
 	return changeRecords((apps) => [
 		...apps.filter((app) => app.token !== token),
 		{
 			...ownerIdentity(),
 			port,
 			listen,
+			...(tailnet ? { tailnet: true } : {}),
 			token,
 			roots: resolvePancodeDirs(),
 			packageRoot: resolvePackageRoot(),
@@ -134,7 +136,7 @@ export async function discoverApp(forUse: "network-link" | "ssh") {
 	let selected: AppRecord | null = null;
 	for (const app of await records(await registryFile())) {
 		if (
-			(forUse === "network-link" && app.listen === null) ||
+			(forUse === "network-link" && app.listen === null && app.tailnet !== true) ||
 			!roles.every((role) => roots[role] === app.roots[role]) ||
 			app.pancode !== getVersionInfo().pancode ||
 			app.build !== runningBuildId ||
@@ -168,6 +170,13 @@ export function appLinks(app: AppRecord, path: string) {
 			// As for a managed app, loopback must confirm this network authority at issuance.
 			const ticket = await launchTicket(app.port, app.token, origin.host);
 			return ticket ? `${origin.origin}${path}#ticket=${ticket}` : null;
+		},
+		tailnet: async () => {
+			if (app.tailnet !== true) return null;
+			const meta = await remoteServerMeta(app.port, app.port, app.token);
+			if (!meta?.tailnetOrigin) return null;
+			const ticket = await launchTicket(app.port, app.token, undefined, true);
+			return ticket ? `${meta.tailnetOrigin}${path}#ticket=${ticket}` : null;
 		},
 	};
 }

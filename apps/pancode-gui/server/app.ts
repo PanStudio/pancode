@@ -8,7 +8,7 @@ import { API_VERSION, APP_VERSION } from "../contracts/meta.js";
 import { openapi } from "../contracts/openapi.js";
 import { isPagePath } from "../contracts/pages.js";
 import { routes } from "../contracts/routes.js";
-import { auth, requestClient } from "./http/auth.js";
+import { auth, requestClient, type TailnetAccess } from "./http/auth.js";
 import { problemResponse } from "./http/problem.js";
 import { arenaRoutes } from "./http/routes-arena.js";
 import { authRoutes } from "./http/routes-auth.js";
@@ -69,6 +69,10 @@ export function createApp(options: {
 	origin: () => string;
 	/** Hosts a `--listen` listener also answers to; absent for a loopback-only server. */
 	network?: () => readonly string[];
+	/** Published Tailscale HTTPS address this server accepts on loopback; absent when off. */
+	tailnet?: () => TailnetAccess | null;
+	/** One plain sentence explaining why `--tailnet` could not publish, or null. */
+	tailnetError?: () => string | null;
 	hub: EventHub;
 	operations: OperationRegistry;
 	toolchain: ProgramsService;
@@ -108,7 +112,7 @@ export function createApp(options: {
 	const clients = options.clients ?? new ClientRegistry();
 	app.onError(problemResponse);
 	const controls = new SessionControls(clients, hub);
-	app.use("*", auth(options.origin, clients, options.network));
+	app.use("*", auth(options.origin, clients, options.network, options.tailnet));
 	app.use("/api/sessions/*", controlGuard(controls));
 	if (process.env.NODE_ENV === "test" && options.runtime) {
 		const inspect = options.runtime;
@@ -139,6 +143,8 @@ export function createApp(options: {
 		bundledDocsPath: join(resolvePackageRoot(), "docs"),
 		host: hostname(),
 		build: runningBuildId,
+		tailnetOrigin: options.tailnet?.()?.origin ?? null,
+		tailnetError: options.tailnetError?.() ?? null,
 	}));
 	register(app, hub, routes.openapi, () => openapi());
 	authRoutes(app, hub, clients, controls, { token: options.token, origin: options.origin });
