@@ -250,6 +250,8 @@ interface OperatorStatementInput {
 	text: string;
 	kind: OperatorStatedKind;
 	scope: DurableOperatorScope;
+	/** A refinement must still be editing the statement the operator placed. */
+	expected?: MemoryRecord;
 	/** The workspace a project statement belongs to. */
 	cwd: string;
 	sessionId: string | null;
@@ -295,7 +297,17 @@ export async function rememberOperatorStatement(
 				applicableTo(record, identity?.key ?? null) &&
 				normalizeOperatorStatement(record.lesson) === normalized,
 		);
-		const previous = index >= 0 ? (records[index] ?? null) : null;
+		const previous = records[index] ?? null;
+		const expected = input.expected;
+		if (
+			expected &&
+			(previous?.id !== expected.id ||
+				previous.approval?.at !== expected.approval?.at ||
+				previous.scope !== expected.scope ||
+				previous.key !== expected.key ||
+				memoryRevision(previous) !== memoryRevision(expected))
+		)
+			throw new Error("The remembered statement changed or was forgotten.");
 		const next: MemoryRecord =
 			previous === null
 				? {

@@ -122,7 +122,7 @@ interface OperatorMemoryDeps {
 
 type Placement =
 	| { scope: "session"; noteId: string; replaced: OperatorSessionNote | null }
-	| { scope: DurableOperatorScope; recordId: string; revision: string; previous: MemoryRecord | null };
+	| { scope: DurableOperatorScope; record: MemoryRecord; previous: MemoryRecord | null };
 
 type ForgetCandidate =
 	| { kind: "pin"; id: string; label: string; text: string; note: OperatorSessionNote }
@@ -354,6 +354,7 @@ async function placeDurableRecord(
 	scope: DurableOperatorScope,
 	sessionId: string | null,
 	expiresAt?: string,
+	expected?: MemoryRecord,
 ): Promise<Extract<Placement, { scope: DurableOperatorScope }>> {
 	const write = await rememberOperatorStatement(store.dataDir(), {
 		text,
@@ -361,9 +362,10 @@ async function placeDurableRecord(
 		scope,
 		cwd: store.cwd(),
 		sessionId,
+		...(expected && { expected }),
 		...(expiresAt !== undefined ? { expiresAt } : {}),
 	});
-	return { scope, recordId: write.record.id, revision: memoryRevision(write.record), previous: write.previous };
+	return { scope, ...write };
 }
 
 async function unplaceDurableRecord(
@@ -375,15 +377,24 @@ async function unplaceDurableRecord(
 ): Promise<void> {
 	if (placement.previous === null) {
 		const outcome = await forgetMemory(store.dataDir(), {
-			ids: [placement.recordId],
+			ids: [placement.record.id],
 			mode: "drop",
 			by,
 			reason,
-			expect: { [placement.recordId]: placement.revision },
+			expect: { [placement.record.id]: memoryRevision(placement.record) },
+			// Scope and approval can change without changing the wording revision.
+			writeOptions: {
+				isCurrent: () =>
+					readMemoryStoreSnapshot(store.dataDir()).records.some(
+						(r) =>
+							r.id === placement.record.id &&
+							r.approval?.at === placement.record.approval?.at &&
+							r.scope === placement.record.scope &&
+							r.key === placement.record.key,
+					),
+			},
 		});
-		if (outcome.refused.length > 0 && outcome.dropped.length === 0) {
-			throw new Error(formatRefusalList(outcome));
-		}
+		if (!outcome.dropped.length) throw new Error(formatRefusalList(outcome) || "Statement no longer present.");
 		return;
 	}
 	const previous = placement.previous;
@@ -392,7 +403,8 @@ async function unplaceDurableRecord(
 		text: previous.lesson,
 		kind: previous.provenance?.statedKind ?? "fact",
 		scope: previousScope,
-		cwd: previous.repository?.key ?? store.cwd(),
+		cwd: store.cwd(),
+		expected: placement.record,
 		sessionId: previous.provenance?.sourceSessionId ?? sessionId,
 		...(previous.expiresAt !== undefined ? { expiresAt: previous.expiresAt } : {}),
 	});
@@ -497,10 +509,13 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		expiresAt?: string,
 	): Promise<Placement> => {
 		if (from.scope !== "session" && toScope !== "session") {
-			const moved = await place(store, text, kind, toScope, expiresAt);
-			return moved.scope === "session" ? moved : { ...moved, previous: from.previous };
+			const moved = await placeDurableRecord(store, text, kind, toScope, sessionId(), expiresAt, from.record);
+			return { ...moved, previous: from.previous };
 		}
 		if (from.scope === "session") {
+			if (!notes().some((note) => note.id === from.noteId && note.text === text))
+				throw new Error("The session note changed or was forgotten.");
+			if (toScope === "session") return { ...pin(text, kind), replaced: from.replaced };
 			const moved = await place(store, text, kind, toScope, expiresAt);
 			await unplace(store, from, reason);
 			return moved;
