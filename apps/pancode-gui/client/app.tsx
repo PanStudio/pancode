@@ -457,35 +457,31 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 	) : null;
 	const stale = staleBundle(BUNDLE_VERSION, meta.data?.pancode, BUNDLE_BUILD, meta.data?.build);
 	const hasRunningTurn =
-		runningTurnId !== null || (overview.data?.sessions.some((item) => item.currentTurnId !== null) ?? false);
+		runningTurnId !== null ||
+		(overview.isSuccess && !overview.isFetching
+			? overview.data.sessions.some((item) => item.currentTurnId !== null)
+			: undefined);
 	useEffect(() => {
-		if (!stale || !meta.data) return;
+		if (!stale || !meta.isSuccess || connection !== "Connected" || meta.data.epoch !== client.currentEpoch()) return;
+		const home = homeDraft();
+		const hasDraft =
+			home.pending !== null ||
+			home.text.length > 0 ||
+			Array.from(draftStores.values()).some((store) => store.snapshot().text.length > 0) ||
+			document.querySelector("[data-unsent-attachments]") !== null ||
+			Array.from(document.querySelectorAll("textarea")).some((field) => !field.readOnly && field.value.length > 0);
+		if (!canAutoReloadStale({ hasDraft, hasRunningTurn })) return;
 		const serverKey = meta.data.build ?? meta.data.pancode;
 		const reloadGuardKey = "pancode-auto-reloaded-build";
 		try {
 			if (sessionStorage.getItem(reloadGuardKey) === serverKey) return;
-		} catch {
-			// Continue with reload check when sessionStorage is unavailable.
-		}
-		const hasHomeText = homeDraft().text.trim().length > 0;
-		let hasDraftText = false;
-		for (const store of draftStores.values()) {
-			if (store.snapshot().text.trim().length > 0) {
-				hasDraftText = true;
-				break;
-			}
-		}
-		const hasTextareaText = Array.from(document.querySelectorAll("textarea")).some(
-			(element) => element.value.trim().length > 0,
-		);
-		if (!canAutoReloadStale({ hasUnsentText: hasHomeText || hasDraftText || hasTextareaText, hasRunningTurn })) return;
-		try {
 			sessionStorage.setItem(reloadGuardKey, serverKey);
 		} catch {
-			// Best-effort loop guard when sessionStorage is unavailable.
+			// Without a durable loop guard, leave the manual reload notice in place.
+			return;
 		}
 		window.location.reload();
-	}, [stale, meta.data, hasRunningTurn]);
+	}, [client, connection, stale, meta.isSuccess, meta.data, hasRunningTurn]);
 	const staleNotice = stale ? (
 		<div className="app-update-notice" role="status">
 			<strong>{stale.title}</strong>

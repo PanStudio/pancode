@@ -11,29 +11,17 @@ export function staleBundle(
 	bundleBuild?: string | null,
 	serverBuild?: string | null,
 ): { title: string; detail: string } | null {
-	if (bundleBuild && serverBuild) {
-		if (bundleBuild === serverBuild) return null;
-		if (bundle && server && bundle !== server) {
-			return {
-				title: `This window runs PanCode ${bundle}, and the server runs ${server}.`,
-				detail: "Reload this window to use the version the server runs. It does not reload on its own.",
-			};
-		}
-		return {
-			title: server
-				? `This window runs an older build of PanCode ${server}.`
-				: "This window runs an older build of PanCode.",
-			detail: "Reload this window to use the build the server runs.",
-		};
-	}
-	if (!bundle || !server || bundle === server) return null;
+	const differentVersion = bundle && server && bundle !== server;
+	if (bundleBuild && serverBuild ? bundleBuild === serverBuild : !differentVersion) return null;
 	return {
-		title: `This window runs PanCode ${bundle}, and the server runs ${server}.`,
-		detail: "Reload this window to use the version the server runs. It does not reload on its own.",
+		title: differentVersion
+			? `This window runs PanCode ${bundle}, and the server runs ${server}.`
+			: `This window runs a different build of PanCode${server ? ` ${server}` : ""}.`,
+		detail: "Reload this window to use the build the server runs.",
 	};
 }
 
-/** True when an outdated page may reload on its own without discarding unsent text or interrupting a turn. */
-export function canAutoReloadStale(input: { hasUnsentText: boolean; hasRunningTurn: boolean }): boolean {
-	return !input.hasUnsentText && !input.hasRunningTurn;
+/** An overview still loading after reconnect is not evidence that the server is idle. */
+export function canAutoReloadStale(input: { hasDraft: boolean; hasRunningTurn: boolean | undefined }): boolean {
+	return !input.hasDraft && input.hasRunningTurn === false;
 }
