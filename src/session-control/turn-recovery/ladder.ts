@@ -51,16 +51,10 @@ interface LadderSteps {
 	ensureFailureVisibleAndPersisted: (failure: TerminalAssistantFailure) => void;
 	recordRetryStatus: (status: RetryStatusPayload, durable?: boolean) => void;
 	waitForRetryCountdown: (status: RetryStatusPayload) => Promise<"done" | "cancelled">;
-	waitsOutRateLimitMessage: (errorMessage: string | null | undefined, runtimeId: string | undefined) => boolean;
+	waitsOutRateLimit: (failure: RecoveryFailure) => boolean;
 	retryableFailure: (failure: RecoveryFailure, message?: unknown) => boolean;
-	mayAttempt: (
-		attempt: number,
-		errorMessage: string | null | undefined,
-		runtimeId: string | undefined,
-		message?: unknown,
-	) => boolean;
+	mayAttempt: (attempt: number, failure: RecoveryFailure, message?: unknown) => boolean;
 	pastWaitBudget: (statedMs: number) => boolean;
-	isProviderWait: (message: unknown, errorMessage: string | null | undefined, runtimeId: string | undefined) => boolean;
 	retryLimit: (attempt: number, waits: number, errorMessage?: string | null) => number;
 	runCompactAndRetry: (
 		agentRuntime: AgentRuntime,
@@ -81,11 +75,10 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 		ensureFailureVisibleAndPersisted,
 		recordRetryStatus,
 		waitForRetryCountdown,
-		waitsOutRateLimitMessage,
+		waitsOutRateLimit,
 		retryableFailure,
 		mayAttempt,
 		pastWaitBudget,
-		isProviderWait,
 		retryLimit,
 		runCompactAndRetry,
 	} = steps;
@@ -231,9 +224,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 		}
 		const settings = deps.retrySettings();
 		// A stated wait spends no retry, so it is sat out even when `maxRetries` is 0.
-		const noOwnRetries =
-			settings.maxRetries <= 0 &&
-			statedRetryWaitMs(initialFailure.message, initialFailure.errorMessage, agentRuntime.runtimeId) === null;
+		const noOwnRetries = settings.maxRetries <= 0 && statedRetryWaitMs(initialFailure.message, classified) === null;
 		if (!moving() && (!settings.enabled || noOwnRetries)) {
 			if (isStreamStallMessage(initialFailure.errorMessage)) {
 				recordRetriesExhausted(initialFailure.errorMessage, initialFailure.message);
@@ -248,10 +239,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 		scope.chainOwnRetries = 0;
 		scope.chainStreamStalls = 0;
 		scope.chainProviderWaits = 0;
-		while (
-			moving() ||
-			mayAttempt(scope.chainOwnRetries + 1, failure.errorMessage, agentRuntime.runtimeId, failure.message)
-		) {
+		while (moving() || mayAttempt(scope.chainOwnRetries + 1, classified, failure.message)) {
 			ensureFailureVisibleAndPersisted(failure);
 
 			let attempt = 0;
@@ -260,7 +248,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 			let cause: RetryWaitCause | null = null;
 			const movedAborted = moving();
 			if (!moving()) {
-				const statedMs = statedRetryWaitMs(failure.message, failure.errorMessage, agentRuntime.runtimeId);
+				const statedMs = statedRetryWaitMs(failure.message, classified);
 				const pastWaitLimit = statedMs !== null && scope.chainProviderWaits >= PROVIDER_WAIT_LIMIT;
 				if (statedMs !== null && (pastWaitBudget(statedMs) || pastWaitLimit)) {
 					pruneFailedAssistantFromContext(agentRuntime.agent);
@@ -292,14 +280,14 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				// Going back when told to is not the retry a count limits.
 				if (statedMs === null) scope.chainOwnRetries += 1;
 				scope.chainStreamStalls = isStreamStallMessage(failure.errorMessage) ? scope.chainStreamStalls + 1 : 0;
-				onWait = isProviderWait(failure.message, failure.errorMessage, agentRuntime.runtimeId);
+				onWait = statedMs !== null || waitsOutRateLimit(classified);
 				if (onWait) scope.chainProviderWaits += 1;
 				const retryAfterMs = failureRetryAfterMs(failure.message, failure.errorMessage);
 				// `chat.retry.maxDelayMs` limits PanCode's own backoff. It has no say over a wait the provider stated.
 				const delayMs =
 					statedMs !== null
 						? Math.max(backoffMs, statedMs)
-						: waitsOutRateLimitMessage(failure.errorMessage, agentRuntime.runtimeId)
+						: onWait
 							? Math.min(backoffMs, RATE_LIMIT_WAIT_BUDGET_MS - scope.chainWaitedMs)
 							: backoffMs;
 				scope.chainWaitedMs += delayMs;
@@ -426,7 +414,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				if (classified.kind === "auth") {
 					if (await retryAuth({ stopReason: "error", errorMessage: message })) return true;
 				}
-				if (!retryable(classified) || !mayAttempt(scope.chainOwnRetries + 1, message, agentRuntime.runtimeId)) {
+				if (!retryable(classified) || !mayAttempt(scope.chainOwnRetries + 1, classified)) {
 					if (recovered) {
 						// A fresh failure after this ladder recovered entered no ladder: it shows as a failure, not as an exhaustion.
 						ensureFailureVisibleAndPersisted({
@@ -499,10 +487,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				return true;
 			}
 			// After a recovery the counters are fresh, so a failure that may not retry never entered a ladder to exhaust.
-			if (
-				recovered &&
-				!mayAttempt(scope.chainOwnRetries + 1, nextFailure.errorMessage, agentRuntime.runtimeId, nextFailure.message)
-			) {
+			if (recovered && !mayAttempt(scope.chainOwnRetries + 1, classified, nextFailure.message)) {
 				pruneFailedAssistantFromContext(agentRuntime.agent);
 				return true;
 			}

@@ -46,10 +46,10 @@ function retryableWorkerFailure(scope: WorkerRunScope): { message: string; delay
 		message: tail.errorMessage,
 		runtimeId: scope.input.runtime.id,
 		hasAttemptOutput: recoveryAttemptHasOutput(messages.slice(scope.recoveryAttemptFrom ?? messages.length - 1)),
-		...(scope.lastProviderHttpStatus !== null ? { status: scope.lastProviderHttpStatus } : {}),
+		status: scope.callTracking?.httpStatus(),
 	});
 	if (!isRetryableRecoveryFailure(failure)) return null;
-	const statedMs = statedRetryWaitMs(tail, tail.errorMessage, scope.input.runtime.id);
+	const statedMs = statedRetryWaitMs(tail, failure);
 	if (statedMs !== null && scope.recoveryWaitedMs + statedMs > RATE_LIMIT_WAIT_BUDGET_MS) return null;
 	const backoffMs = recoveryRetryDelayMs(scope.recoveryAttempts + 1, retry, failure);
 	return { message: failure.message, delayMs: statedMs === null ? backoffMs : Math.max(backoffMs, statedMs) };
