@@ -25,6 +25,7 @@ import {
 import { newTurnId, type SessionManagerState, startSession } from "../manager.js";
 import { attachToMemberGoal } from "../thread-store.js";
 import { entryBelongsToPath } from "./active-path.js";
+import { activePinnedLeafTurnId } from "./navigator.js";
 
 /**
  * Single-point fork-from-parent-turn orchestration. Closes the caller's
@@ -209,9 +210,9 @@ function branchEntriesFromParent(
 	const pathIds = new Set(path.map((record) => record.id));
 	const forkPointIndex = parsed.findIndex((entry) => linkedRecordFromEntry(entry).id === leafTurnId);
 	// Forking the current leaf after an idle native cut inherits that cut. Historical selections stay positional (#423).
-	const latestMessage = [...parsed].reverse().find((entry) => entry.kind === "message");
+	const messageIds = parsed.flatMap((entry) => (entry.kind === "message" ? [entry.turnId] : []));
 	const latestCompaction = [...parsed].reverse().find((entry) => entry.kind === "compactionSummary");
-	const currentLeaf = parentMeta.pinnedLeafTurnId ?? latestMessage?.turnId;
+	const currentLeaf = activePinnedLeafTurnId(parentMeta, messageIds) ?? messageIds.at(-1);
 	// Projection cursor: a display record written once the path had moved past the
 	// fork message describes a later request, not the state at the fork (F11).
 	const successorIndex = forkSuccessorIndex(parsed, leafTurnId, currentLeaf);
@@ -301,13 +302,17 @@ export function forkSessionAtRest(
 }
 
 function committedLeafTurnId(parentMeta: SessionMeta): string | undefined {
-	if (parentMeta.pinnedLeafTurnId) return parentMeta.pinnedLeafTurnId;
 	const path = sessionPaths(parentMeta).current;
 	const parsed = collectSessionEntries(
 		readSessionFileEntries(path).filter((entry) => !isSessionHeader(entry)),
 		path,
 	);
 	const messages = parsed.filter((entry) => entry.kind === "message");
+	const pinned = activePinnedLeafTurnId(
+		parentMeta,
+		messages.map((entry) => entry.turnId),
+	);
+	if (pinned) return pinned;
 	const assistant = [...messages].reverse().find((entry) => entry.role === "assistant");
 	return (assistant ?? messages.at(-1))?.turnId;
 }

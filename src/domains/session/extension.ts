@@ -47,7 +47,13 @@ import {
 } from "./thread-store.js";
 import { type ForkResult, forkFromState, forkSessionAtRest } from "./tree/fork.js";
 import { appendEntryToSessionFile, readTreeBundle, removeSessionDirectory, tombstoneSession } from "./tree/manager.js";
-import { buildTreeSnapshot, computeLeafId, type TreeInputNode, type TreeSnapshot } from "./tree/navigator.js";
+import {
+	activePinnedLeafTurnId,
+	buildTreeSnapshot,
+	computeLeafId,
+	type TreeInputNode,
+	type TreeSnapshot,
+} from "./tree/navigator.js";
 import { buildEntryPreviews } from "./tree/preview.js";
 import {
 	emptyWorkspaceSnapshot,
@@ -76,8 +82,12 @@ function hashOf(meta: { cwd?: string; cwdHash?: string } | undefined): { cwdHash
 
 /** A `/tree` switch without a follow-up message survives quit + resume while its pin still names a turn (#94). */
 function persistedLeafId(meta: SessionMeta, nodes: ReadonlyArray<TreeInputNode>): string | null {
-	const pinned = meta.pinnedLeafTurnId;
-	return pinned && nodes.some((node) => node.id === pinned) ? pinned : computeLeafId(nodes);
+	return (
+		activePinnedLeafTurnId(
+			meta,
+			nodes.map((node) => node.id),
+		) ?? computeLeafId(nodes)
+	);
 }
 
 /**
@@ -413,7 +423,20 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		// session and any in-flight close sealing `sessionId` intact.
 		const { state: next, nodes } = resumeSessionState(sessionId);
 		closingWriters.get(sessionId)?.fence();
-		const leafTurnId = persistedLeafId(next.meta, nodes);
+		const pinned = activePinnedLeafTurnId(
+			next.meta,
+			nodes.map((node) => node.id),
+		);
+		const leafTurnId = pinned ?? computeLeafId(nodes);
+		if (
+			pinned === null &&
+			((next.meta.pinnedLeafTurnId !== undefined && next.meta.pinnedLeafTurnId !== null) ||
+				next.meta.pinnedLeafAfterTurnId !== undefined)
+		) {
+			next.meta.pinnedLeafTurnId = null;
+			delete next.meta.pinnedLeafAfterTurnId;
+			persistSessionMeta(next);
+		}
 		const prior = parkCurrent(via === "resume" ? "resume_other" : "switch_branch");
 		if (prior) closeInBackground(prior);
 		context.bus.emit("session.resume_started", { sessionId, at: Date.now() });
@@ -507,8 +530,12 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// (or this append could not have been made: see the invariant above),
 			// so the persisted pin is stale and must not outlive it. Once cleared,
 			// timestamp inference is trustworthy again.
-			if (state.meta.pinnedLeafTurnId !== undefined && state.meta.pinnedLeafTurnId !== null) {
+			if (
+				(state.meta.pinnedLeafTurnId !== undefined && state.meta.pinnedLeafTurnId !== null) ||
+				state.meta.pinnedLeafAfterTurnId !== undefined
+			) {
 				state.meta.pinnedLeafTurnId = null;
+				delete state.meta.pinnedLeafAfterTurnId;
 				persistSessionMeta(state);
 			}
 			return record;
@@ -593,7 +620,14 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		switchBranch: (sessionId) => openExisting(sessionId, "switch_branch"),
 		switchTurn(turnId) {
 			if (!state) throw new Error("session.switchTurn: no current session");
-			const known = readCurrentEntries(state).some((entry) => entry.kind === "message" && entry.turnId === turnId);
+			const entries = readCurrentEntries(state);
+			let known = false;
+			let lastMessageTurnId: string | null = null;
+			for (const entry of entries) {
+				if (entry.kind !== "message") continue;
+				if (entry.turnId === turnId) known = true;
+				lastMessageTurnId = entry.turnId;
+			}
 			if (!known) {
 				throw new Error(`session.switchTurn: turn not found: ${turnId}`);
 			}
@@ -603,6 +637,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// because resume() had nothing but timestamp inference to fall back
 			// on and always landed back on the abandoned tip (issue #94).
 			state.meta.pinnedLeafTurnId = turnId;
+			state.meta.pinnedLeafAfterTurnId = lastMessageTurnId;
 			persistSessionMeta(state);
 			context.bus.emit("session.turn_switched", { sessionId: state.meta.id, turnId, at: Date.now() });
 			return presented(state.meta);

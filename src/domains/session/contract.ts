@@ -59,6 +59,13 @@ export type PancodeSessionMetaExtension = {
 	 * past it the inferred newest-node leaf is correct again.
 	 */
 	pinnedLeafTurnId?: string | null;
+	/**
+	 * The last complete message turn in the ledger when `pinnedLeafTurnId` was
+	 * recorded. If a crash leaves a newer complete message appended before
+	 * metadata clears the pin, reopen sees the tail moved past this id and
+	 * ignores and clears the stale pin.
+	 */
+	pinnedLeafAfterTurnId?: string | null;
 };
 
 export type SessionMeta = PancodeSessionMeta & PancodeSessionMetaExtension;
