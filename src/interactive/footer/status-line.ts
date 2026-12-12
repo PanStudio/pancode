@@ -1037,15 +1037,19 @@ function collectFooterAlerts(
 			!isDroppedTuiInfoNotice(entry),
 	);
 	const leaderKey = formatKeyLabel(getKeybindings().getKeys("pancode.leader")[0], "");
-	const urgent = state.session.shutdownArmed
+	const quitAlert = state.session.shutdownArmed
 		? typeof state.session.shutdownArmed === "string"
 			? state.session.shutdownArmed
 			: "Ctrl+C again to quit"
-		: state.session.leaderArmed && !options.surfaceOwnsKeys
+		: null;
+	const voice = state.session.voice ?? null;
+	const leaderAlert =
+		quitAlert === null && voice === null && state.session.leaderArmed && !options.surfaceOwnsKeys
 			? leaderKey
 				? `${leaderKey} ${GLYPH.next} choose key`
 				: "Choose key"
 			: null;
+	const urgent = quitAlert ?? leaderAlert;
 	const silence = state.silenceNotes ?? null;
 	const silenceNote = silence?.find((form) => visibleWidth(form) + 2 <= width) ?? silence?.at(-1) ?? null;
 
@@ -1070,7 +1074,10 @@ function collectFooterAlerts(
 		notice: false,
 		more: false,
 	});
-	const voice = state.session.voice ?? null;
+	// Esc cancels dictation only when the composer owns Esc; surfaces, docked approvals, focused rails and an armed
+	// leader consume Esc for their own action while leaving the microphone live.
+	const composerOwnsEsc =
+		!narrow && !options.surfaceOwnsKeys && state.keyContext !== "focus" && !state.session.leaderArmed;
 	const voiceAlert: FooterAlert | null =
 		voice === null
 			? null
@@ -1078,16 +1085,20 @@ function collectFooterAlerts(
 					const stop = clean(voice.stopLabel);
 					if (voice.phase === "preparing") {
 						const stage = clean(voice.detail ?? `Preparing voice${GLYPH.ellipsis}`);
-						const text = narrow ? stage : `${stage} ${GLYPH.sep} Esc cancels`;
+						const text = composerOwnsEsc ? `${stage} ${GLYPH.sep} Esc in composer cancels` : stage;
 						return { kind: "voice", text, tone: "warning", glyph: GLYPH.running, notice: false, more: false };
 					}
 					if (voice.phase === "listening") {
 						const text = narrow
 							? `Listening ${GLYPH.sep} ${stop}`
-							: `Listening ${GLYPH.sep} ${stop} inserts ${GLYPH.sep} Esc cancels`;
+							: composerOwnsEsc
+								? `Listening ${GLYPH.sep} ${stop} inserts ${GLYPH.sep} Esc in composer cancels`
+								: `Listening ${GLYPH.sep} ${stop} inserts`;
 						return { kind: "voice", text, tone: "wordmark", glyph: GLYPH.running, notice: false, more: false };
 					}
-					const text = narrow ? `Transcribing${GLYPH.ellipsis}` : `Transcribing${GLYPH.ellipsis} ${GLYPH.sep} Esc cancels`;
+					const text = composerOwnsEsc
+						? `Transcribing${GLYPH.ellipsis} ${GLYPH.sep} Esc in composer cancels`
+						: `Transcribing${GLYPH.ellipsis}`;
 					return { kind: "voice", text, tone: "warning", glyph: GLYPH.running, notice: false, more: false };
 				})();
 	const alerts: FooterAlert[] = [
