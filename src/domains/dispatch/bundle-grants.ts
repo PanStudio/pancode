@@ -200,8 +200,6 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		if (operator === undefined || !operator.available()) return null;
 		// Contained yolo never waits on a card: the merge stays withheld, its branch preserved, as headless.
 		if (operatorContainedYolo(withLiveAutonomy(getEffectiveSettings()))) return null;
-		// A run canceled before its turn never shows a card; the watch below polls
-		// once a second and would let one flash up first.
 		if (run.aborted) return null;
 		if (releaseSlotWhenAlone) {
 			// The worker has exited and nothing runs on its lease, but the assignment holds a slot until settlement.
@@ -216,12 +214,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 				[...rt.runs.active.values()].some((other) => other.runId !== run.runId);
 			if (!siblingsShareCheckout) rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
 		}
-		// Poll run.aborted once a second so cancellation dismisses a queued or open card.
-		const canceled = new AbortController();
-		const watch = setInterval(() => {
-			if (run.aborted) canceled.abort();
-		}, 1000);
-		watch.unref?.();
+		const { signal } = rt.control.cancellationFor(rt.control.controlRootOf(run.runId));
 		// The worker has exited, so its heartbeat and pid say nothing about this run. Mark the run as waiting on the
 		// operator and vouch for it with the orchestrator pid so the watchdog and peers do not treat it as stale or dead.
 		const workerPid = rt.runs.ledger?.get(run.runId)?.pid ?? null;
@@ -238,14 +231,13 @@ export function createGrantDesk(rt: DispatchRuntime) {
 				if (run.aborted) return null;
 				// An attended operator decides in their own time, like a permission prompt: a card that settled itself
 				// after two minutes vanished with no word on screen. Esc and run cancel still settle on the safe default.
-				return open({ ask: operator.ask, signal: canceled.signal });
+				return open({ ask: operator.ask, signal });
 			});
 		} catch (error) {
 			// A card that cannot be shown falls back to the safe default, same as unattended.
 			reportDispatchDiagnostic(`${label} for ${run.runId}`, error);
 			return null;
 		} finally {
-			clearInterval(watch);
 			run.awaitingOperator = false;
 			rt.runs.ledger?.update(run.runId, { pid: workerPid, outcomeDetail: null });
 		}

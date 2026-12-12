@@ -116,6 +116,7 @@ function judgeResolvedCheck(
 async function runSealedReproduce(
 	resolvedCheck: ResolvedCheck,
 	shellSandbox: MainSandboxPolicy | undefined,
+	signal?: AbortSignal,
 ): Promise<RunHostVerificationCheck> {
 	const sealed = resolvedCheck.reproduce;
 	const argv = [...resolvedCheck.argv];
@@ -139,6 +140,7 @@ async function runSealedReproduce(
 		timeoutMs: resolvedCheck.timeoutMs,
 		spec: sealed.spec,
 		workspaceRoot: root,
+		...(signal ? { signal } : {}),
 		...(sealed.referenceSha256 !== undefined ? { referenceSha256: sealed.referenceSha256 } : {}),
 		...(shellSandbox !== undefined ? { shellSandbox } : {}),
 	});
@@ -197,13 +199,42 @@ interface ResolvedCheckRun {
 export async function runResolvedCheck(
 	input: ResolvedCheckRun,
 ): Promise<{ check: RunHostVerificationCheck; outputExcerpt: string }> {
+	try {
+		input.signal?.throwIfAborted();
+		const outcome = await checkInSlot(input);
+		input.signal?.throwIfAborted();
+		return outcome;
+	} catch (error) {
+		if (!input.signal?.aborted) throw error;
+		const { check, argv, cwd } = input.resolvedCheck;
+		return {
+			check: {
+				check,
+				argv: [...argv],
+				cwd,
+				exitCode: 1,
+				durationMs: 0,
+				memo: false,
+				notRun: "shutdown",
+				outputTail: "Host verification canceled.",
+			},
+			outputExcerpt: "",
+		};
+	}
+}
+
+async function checkInSlot(
+	input: ResolvedCheckRun,
+): Promise<{ check: RunHostVerificationCheck; outputExcerpt: string }> {
 	const resolvedCheck = input.resolvedCheck;
 	const note = `host verification ${resolvedCheck.check} for run ${input.runId}`;
 	if (resolvedCheck.kind === "reproduce") {
 		const check = await withVerificationSlot(
 			note,
-			() => runSealedReproduce(resolvedCheck, input.shellSandbox),
+			() => runSealedReproduce(resolvedCheck, input.shellSandbox, input.signal),
 			input.slot,
+			undefined,
+			input.signal,
 		);
 		return { check, outputExcerpt: check.outputTail };
 	}
@@ -275,6 +306,8 @@ export async function runResolvedCheck(
 			return check ? { check, outputExcerpt: "" } : spawnResolvedCheck(input, command, judgmentKey, key, checkout);
 		},
 		input.slot,
+		undefined,
+		input.signal,
 	);
 }
 
@@ -315,6 +348,7 @@ async function spawnResolvedCheck(
 			: await runProvenanceProbes(numeric.provenance, {
 					cwd: resolvedCheck.cwd,
 					workspaceRoot: resolvedCheck.cwd,
+					...(input.signal ? { signal: input.signal } : {}),
 					...(input.shellSandbox !== undefined ? { shellSandbox: input.shellSandbox } : {}),
 				});
 	const seed = numeric?.seed;
@@ -330,6 +364,7 @@ async function spawnResolvedCheck(
 	// Every run is judged; one that fails to execute or to be judged ends the repetition, while one outside the
 	// tolerance is recorded and the rest still run, so the spread covers every run that produced a payload.
 	for (let run = 1; run <= runCount; run += 1) {
+		input.signal?.throwIfAborted();
 		const outcome = await runCodeStep({
 			stepId: runCount > 1 ? `${stepId}-run${run}` : stepId,
 			command: runCommand,
@@ -340,6 +375,7 @@ async function spawnResolvedCheck(
 			...(input.shellSandbox !== undefined ? { shellSandbox: input.shellSandbox } : {}),
 			...(input.signal !== undefined ? { signal: input.signal } : {}),
 		});
+		input.signal?.throwIfAborted();
 		durationMs += outcome.record.durationMs;
 		// outputTruncated also covers the report excerpt; only capture loss prevents judgement.
 		let judgement: Judgement =
@@ -409,6 +445,7 @@ async function spawnResolvedCheck(
 		...(judgement.report !== undefined ? { report: judgement.report } : {}),
 		...(tree !== undefined ? { tree } : {}),
 	};
+	input.signal?.throwIfAborted();
 	if (check.exitCode === 0 && !noTests && checkout !== null) {
 		const after = checkedTree(resolvedCheck.cwd);
 		if (after?.tree.fingerprint !== checkout.tree.fingerprint || after.tree.root !== checkout.tree.root) {

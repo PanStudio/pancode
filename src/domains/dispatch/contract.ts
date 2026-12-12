@@ -718,8 +718,9 @@ export interface DispatchContract {
 	/**
 	 * Abort an assignment (its current attempt, suppressing retries) or one attempt. The outcome is `canceled`;
 	 * `reason` names a non-operator cause in outcomeDetail, which otherwise reads "operator abort".
+	 * A run that already started landing or sealing refuses the request.
 	 */
-	abort(runId: string, reason?: AbortReason): void;
+	abort(runId: string, reason?: AbortReason): undefined | "too_late";
 	/**
 	 * Whether this process aborted the run's assignment with the steer cause. A
 	 * cancel during a scheduled retry leaves the last attempt sealed failed, so

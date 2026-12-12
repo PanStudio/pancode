@@ -292,7 +292,7 @@ export async function compareHostVerificationBase(input: {
 		};
 		const stateDir = input.stateDir ?? pancodeStateDir();
 		const slotted = (): Promise<BaseReplay> =>
-			withVerificationSlot(`base replay of ${declared.check}`, replay, input.slot);
+			withVerificationSlot(`base replay of ${declared.check}`, replay, input.slot, undefined, input.signal);
 		const cachedReplay = async (key: string): Promise<BaseReplay> => {
 			const stored = readBaseReplay(stateDir, key);
 			if (stored !== undefined) return stored;
@@ -301,6 +301,8 @@ export async function compareHostVerificationBase(input: {
 				`base replay of ${declared.check}`,
 				async () => readBaseReplay(stateDir, key) ?? (await replay()),
 				input.slot,
+				undefined,
+				input.signal,
 			);
 			if (!result.incomplete) {
 				try {
@@ -459,6 +461,7 @@ export async function runHostVerification(input: {
 	runId: string;
 	request: Pick<DispatchRequest, "resolvedVerification" | "taskWorktree" | "candidateWorktree">;
 	workerSuccessful: boolean;
+	signal?: AbortSignal;
 	stateDir?: string;
 	env?: NodeJS.ProcessEnv;
 	/** The sandbox every check runs in; see `hostVerificationSandbox`. Absent runs them bare. */
@@ -475,6 +478,7 @@ export async function runHostVerification(input: {
 	const results: RunHostVerificationCheck[] = [];
 	const brokenPaths: string[] = [];
 	for (const [index, resolvedCheck] of taskChecks(input.request).entries()) {
+		if (input.signal?.aborted) break;
 		const broken =
 			input.request.candidateWorktree === undefined
 				? undefined
@@ -500,12 +504,14 @@ export async function runHostVerification(input: {
 			resolvedCheck,
 			stateDir,
 			env,
+			...(input.signal ? { signal: input.signal } : {}),
 			...(input.shellSandbox !== undefined ? { shellSandbox: input.shellSandbox } : {}),
 			...(input.onDiagnostic !== undefined ? { onDiagnostic: input.onDiagnostic } : {}),
 			...(input.slot !== undefined ? { slot: input.slot } : {}),
 		});
 		results.push(outcome.check);
 	}
+	if (input.signal?.aborted) return { status: "skipped", reason: "canceled", checks: results };
 	if (input.request.candidateWorktree !== undefined) {
 		if (brokenPaths.length > 0) return { status: "rejected", reason: brokenPaths.join("; "), checks: results };
 		// A compete candidate's check that never started for a host cause (spawn failure, refusal, no configuration,
@@ -546,6 +552,7 @@ function implicatedPaths(outputExcerpt: string, checkCwd: string): string[] {
 
 export interface BatchVerificationParticipant {
 	runId: string;
+	signal?: AbortSignal;
 	request: Pick<DispatchRequest, "resolvedVerification" | "intent" | "cwd" | "taskWorktree">;
 	workerSuccessful: boolean;
 	shellSandbox?: MainSandboxPolicy;
@@ -708,6 +715,7 @@ export function createBatchVerificationGate(
 			runId: participant.runId,
 			request: participant.request,
 			workerSuccessful: participant.workerSuccessful,
+			...(participant.signal ? { signal: participant.signal } : {}),
 			stateDir,
 			env,
 			...(participant.shellSandbox !== undefined ? { shellSandbox: participant.shellSandbox } : {}),
@@ -719,61 +727,82 @@ export function createBatchVerificationGate(
 	const nothingToRun = (participant: BatchVerificationParticipant): RunHostVerification | undefined => {
 		const checks = participant.request.resolvedVerification;
 		if (checks === undefined || checks.length === 0) return undefined;
-		return { status: "skipped", reason: "worker_not_successful", checks: [] };
+		return { status: "skipped", reason: participant.signal?.aborted ? "canceled" : "worker_not_successful", checks: [] };
 	};
 
 	async function settleBatch(wave: ReadonlyArray<ParkedMember>): Promise<void> {
 		const members = wave.map((entry) => entry.participant);
 		const contributors = members.filter(
-			(member) => member.workerSuccessful && (member.request.resolvedVerification?.length ?? 0) > 0,
+			(member) =>
+				!member.signal?.aborted && member.workerSuccessful && (member.request.resolvedVerification?.length ?? 0) > 0,
 		);
 		const memberChecks = new Map(contributors.map((member) => [member, taskChecks(member.request)]));
 		const distinct = new Map<
 			string,
-			{ resolvedCheck: ResolvedCheck; owner: BatchVerificationParticipant; index: number }
+			{ resolvedCheck: ResolvedCheck; declarers: BatchVerificationParticipant[]; index: number }
 		>();
 		const checkKeys = new Map<ResolvedCheck, string>();
 		for (const member of contributors) {
 			for (const resolvedCheck of memberChecks.get(member) ?? []) {
 				const key = checkDedupeKey(resolvedCheck);
 				checkKeys.set(resolvedCheck, key);
-				if (!distinct.has(key)) distinct.set(key, { resolvedCheck, owner: member, index: distinct.size });
+				const existing = distinct.get(key);
+				if (existing) existing.declarers.push(member);
+				else distinct.set(key, { resolvedCheck, declarers: [member], index: distinct.size });
 			}
 		}
 		const ran = new Map<string, { check: RunHostVerificationCheck; owner: string; outputExcerpt: string }>();
 		// Every member of the wave is parked on these checks, so each card says when they wait for the slot.
 		const waveSlot: VerificationSlotEvents = {
 			onWaiting: () => {
-				for (const member of members) member.slot?.onWaiting?.();
+				for (const member of members) if (!member.signal?.aborted) member.slot?.onWaiting?.();
 			},
 			onTaken: () => {
-				for (const member of members) member.slot?.onTaken?.();
+				for (const member of members) if (!member.signal?.aborted) member.slot?.onTaken?.();
 			},
 		};
 		for (const [key, entry] of distinct) {
-			const outcome = await runResolvedCheck({
-				runId: entry.owner.runId,
-				index: entry.index,
-				resolvedCheck: entry.resolvedCheck,
-				stateDir,
-				env,
-				...(entry.owner.shellSandbox !== undefined ? { shellSandbox: entry.owner.shellSandbox } : {}),
-				// The owning member's callback, because the artifact directory is
-				// named for that same run and the diagnostic text is closed over the
-				// run id it was built for (`extension.ts:5534`); any other member's
-				// callback would name a run whose artifacts the failure is not under.
-				...(entry.owner.onDiagnostic !== undefined ? { onDiagnostic: entry.owner.onDiagnostic } : {}),
-				slot: { ...waveSlot, onUnavailable: (error) => entry.owner.slot?.onUnavailable?.(error) },
-			});
-			ran.set(key, { check: outcome.check, owner: entry.owner.runId, outputExcerpt: outcome.outputExcerpt });
+			const owner = entry.declarers.find((member) => !member.signal?.aborted);
+			if (!owner) continue;
+			// One member can leave a shared check. Only its last waiter can stop the command (#20).
+			const shared = new AbortController();
+			const leave = () => {
+				if (entry.declarers.every((member) => member.signal?.aborted)) {
+					shared.abort();
+					return;
+				}
+				for (const waiter of wave) {
+					if (waiter.participant.signal?.aborted) waiter.settle(nothingToRun(waiter.participant));
+				}
+			};
+			for (const member of members) member.signal?.addEventListener("abort", leave);
+			try {
+				const outcome = await runResolvedCheck({
+					runId: owner.runId,
+					index: entry.index,
+					resolvedCheck: entry.resolvedCheck,
+					signal: shared.signal,
+					stateDir,
+					env,
+					...(owner.shellSandbox !== undefined ? { shellSandbox: owner.shellSandbox } : {}),
+					// The owning member's callback, because the artifact directory is
+					// named for that same run and the diagnostic text is closed over the
+					// run id it was built for (`extension.ts:5534`); any other member's
+					// callback would name a run whose artifacts the failure is not under.
+					...(owner.onDiagnostic !== undefined ? { onDiagnostic: owner.onDiagnostic } : {}),
+					slot: { ...waveSlot, onUnavailable: (error) => owner.slot?.onUnavailable?.(error) },
+				});
+				const survivor = entry.declarers.find((member) => !member.signal?.aborted);
+				if (survivor) ran.set(key, { check: outcome.check, owner: survivor.runId, outputExcerpt: outcome.outputExcerpt });
+			} finally {
+				for (const member of members) member.signal?.removeEventListener("abort", leave);
+			}
 		}
 		const attribution: RunHostVerificationAttribution[] = [];
 		const chargedByKey = new Map<string, Set<string>>();
 		for (const [key, entry] of ran) {
 			if (entry.check.exitCode === 0) continue;
-			const declarers = contributors.filter((member) =>
-				(memberChecks.get(member) ?? []).some((candidate) => checkKeys.get(candidate) === key),
-			);
+			const declarers = distinct.get(key)?.declarers ?? [];
 			const implicated = implicatedPaths(entry.outputExcerpt, entry.check.cwd);
 			const verdict = attributeFailure({ implicated, declarers, wave: members });
 			chargedByKey.set(key, verdict.charged);
@@ -794,7 +823,7 @@ export function createBatchVerificationGate(
 		attribution.sort((first, second) => (first.check < second.check ? -1 : first.check > second.check ? 1 : 0));
 		for (const entry of wave) {
 			const member = entry.participant;
-			if (!contributors.includes(member)) {
+			if (member.signal?.aborted || !contributors.includes(member)) {
 				entry.settle(nothingToRun(member));
 				continue;
 			}
@@ -899,8 +928,18 @@ export function createBatchVerificationGate(
 			const parkedPromise = new Promise<RunHostVerification | undefined>((settle, fail) => {
 				parked.set(input.runId, { participant: input, settle, fail });
 			});
+			const leave = () => {
+				const entry = parked.get(input.runId);
+				if (!entry) return;
+				parked.delete(input.runId);
+				liveMembers.delete(input.runId);
+				entry.settle(nothingToRun(input));
+				maybeSettle();
+			};
+			if (input.signal?.aborted) leave();
+			else input.signal?.addEventListener("abort", leave, { once: true });
 			maybeSettle();
-			return parkedPromise;
+			return parkedPromise.finally(() => input.signal?.removeEventListener("abort", leave));
 		},
 	};
 }

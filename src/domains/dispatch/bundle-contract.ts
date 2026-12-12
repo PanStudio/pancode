@@ -192,14 +192,11 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			return { receipt, receipts };
 		},
 		abort(runId, reason) {
-			// A run another PanCode process owns: its owner takes the durable cancel request and seals it canceled.
-			if (
-				rt.control.currentAssignmentRun(runId) === null &&
-				rt.grants.crossProcessFleet.cancelForeign(runId, reason?.detail ?? null)
-			)
-				return;
-			const rootRunId = rt.control.controlRootFor(runId);
 			const run = rt.control.currentAssignmentRun(runId);
+			if (run?.sealing) return "too_late";
+			// A run another PanCode process owns: its owner takes the durable cancel request and seals it canceled.
+			if (run === null && rt.grants.crossProcessFleet.cancelForeign(runId, reason?.detail ?? null)) return;
+			const rootRunId = rt.control.controlRootFor(runId);
 			rt.control.cancellationFor(rootRunId).abort(new AdmissionCanceledError(reason?.detail));
 			if (reason?.cause === "steer") rt.control.steerCanceledRoots.add(rootRunId);
 			const queued = rt.capacity.pendingCapacity.get(rootRunId);
@@ -232,6 +229,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 				run.abortDetail = reason.detail;
 				run.abortCause = reason.cause;
 			}
+			if (run.workerExited) return;
 			try {
 				run.abort();
 			} catch {

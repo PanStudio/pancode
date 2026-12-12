@@ -234,7 +234,6 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		dynamicHash: receiptDraft.dynamicHash ?? null,
 		...(activeRun.heartbeatAt ? { heartbeatAt: rt.heartbeat.heartbeatIso(activeRun.heartbeatAt) } : {}),
 	};
-	activeRun.sealing = true;
 	if (attempt.runJournal === undefined) throw new Error(`run ${envelope.id} has no run journal to settle in`);
 	const receipt = await settleRunResult(
 		runRegistryRef,
