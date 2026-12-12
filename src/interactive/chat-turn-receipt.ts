@@ -7,16 +7,7 @@ import { renderCalls } from "../core/telemetry/render.js";
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { turnNoAnswerSentence, writtenCallsFact } from "../session-control/chat-loop/messages.js";
 import { coldReasonList } from "../session-control/cold-reasons.js";
-import {
-	AMBER_WARN,
-	dimLine,
-	GREEN_OK,
-	hangProseLines,
-	PROSE_GUTTER_WIDTH,
-	RED_CRIT,
-	RESET,
-	SECONDARY,
-} from "./chat-ink.js";
+import { AMBER_WARN, GREEN_OK, hangProseLines, PROSE_GUTTER_WIDTH, RED_CRIT, RESET, SECONDARY } from "./chat-ink.js";
 import { type ChatPanelTurnUsage, reasoningFromTurnUsage } from "./chat-transcript-model.js";
 import { wallClockLocal } from "./format-time.js";
 import { MOTION_BASE_MS, tuiMotionAllowed } from "./motion.js";
@@ -84,16 +75,36 @@ export function renderTurnUsageLine(
 					).map(releaseSpaces),
 				)
 			: [];
-	if (receipt === "outcome") {
-		// A written call that did not run is news at every tier too, and the outcome receipt has no other row to carry it.
-		if (usage.ending?.kind === "call_not_run")
-			return [
-				`${glyph}${dimLine(joinFacts([`${word}${receiptDuration(usage)}`, writtenCallsFact(usage.ending.writtenTools), ...endedFact]), room)}`,
-			];
-		// The outcome receipt states no spend, but a turn still ends visibly: its outcome word, how long it took, when,
-		// and why no answer came when none did.
-		return [`${glyph}${dimLine(joinFacts([`${word}${receiptDuration(usage)}`, ...endedFact]), room)}`, ...noAnswer];
-	}
+	// Reserve the whole clock before adding optional facts. If even the required facts overflow,
+	// shorten the wait label first, then wrap at a fact boundary as in Detailed.
+	const finish = (facts: string[]): string[] => {
+		const all = [...facts, ...endedFact];
+		const line = joinFacts(all);
+		const fits = visibleWidth(line) <= room;
+		// On a continuation, carry the last fact with the clock when the pair fits.
+		if (!fits && ended !== null && facts.length > 1 && receipt !== "full") {
+			const closing = joinFacts(all.slice(-2));
+			if (visibleWidth(closing) <= room) all.splice(-2, 2, closing);
+		}
+		const rows = fits ? [releaseSpaces(line)] : factRows(all, room);
+		return [
+			...hangProseLines(
+				rows.map((row) => `${SECONDARY()}${row}${RESET}`),
+				glyph,
+			),
+			...noAnswer,
+		];
+	};
+	const briefFacts = (label: string): string[] => {
+		const notes = [
+			...(callsNotRun === null ? [] : [callsNotRun]),
+			...(receipt === "summary" && usage.promptRecall === true ? [PROMPT_RECALL_FACT] : []),
+		];
+		const facts = [label, ...receiptDuration(usage), ...notes];
+		if ((usage.humanWaitMs ?? 0) < 1000 || visibleWidth(joinFacts([...facts, ...endedFact])) <= room) return facts;
+		return [label, ...receiptDuration(usage, true), ...notes];
+	};
+	if (receipt === "outcome") return finish(briefFacts(word));
 	const spend = usage.spend;
 	// A turn that left workers running states their spend apart and live, so its outcome drops their count frozen at its end.
 	const shownOutcome = spend?.workers !== undefined && outcome.startsWith(TURN_ENDED) ? TURN_ENDED : word;
@@ -128,11 +139,7 @@ export function renderTurnUsageLine(
 		// Detailed keeps the sum.
 		const stated = moved !== null ? spend?.answer : spend;
 		// A narrow row loses the least useful facts whole, so it never ends on half an amount.
-		const rowFacts = [
-			`${shownOutcome}${receiptDuration(usage)}`,
-			...(callsNotRun === null ? [] : [callsNotRun]),
-			...(usage.promptRecall === true ? [PROMPT_RECALL_FACT] : []),
-		];
+		const rowFacts = briefFacts(shownOutcome);
 		const callsFact =
 			calls !== null || retries !== null || moved !== null ? [calls, retries, moved].filter(Boolean).join(", ") : null;
 		// `in` is the uncached part, so the cached shares travel with the amounts: a narrow row that dropped them alone
@@ -145,10 +152,8 @@ export function renderTurnUsageLine(
 			stated?.cacheWritten !== undefined ? `cache write ${stated.cacheWritten}` : null,
 		].filter((part): part is string => part !== null);
 		const amounts = amountParts.join(RECEIPT_SEP) || null;
-		// Shown in this order; kept by rank, where a bare call count yields to the amounts it qualifies. Amounts too wide
-		// for the row keep as many whole facts as fit and a `…` where the rest were cut, so a narrow row never passes its
-		// call count or a partial amount off as the whole spend. A turn whose workers are stated apart also states its own
-		// cost, and their fact outranks the rest.
+		// Keep the token amounts and their cache breakdown together or omit the group.
+		// A bare call count yields to the amounts it qualifies. Separate worker spend ranks first.
 		const ordered = [callsFact, coverageNote, amounts, workersFact === null ? null : (spend?.cost ?? null), workersFact];
 		const rank = [4, ...(retries === null && moved === null ? [2, 1, 0] : [0, 1, 2]), 3];
 		const kept = new Set<number>();
@@ -159,23 +164,14 @@ export function renderTurnUsageLine(
 		for (const index of rank) {
 			if (ordered[index] == null) continue;
 			if (fits(index)) kept.add(index);
-			else if (index === 2) {
-				for (let count = amountParts.length - 1; count >= 0; count--) {
-					ordered[2] = [...amountParts.slice(0, count), GLYPH.ellipsis].join(RECEIPT_SEP);
-					if (fits(2)) {
-						kept.add(2);
-						break;
-					}
-				}
-			}
 		}
 		rowFacts.push(...(ordered.filter((fact, at) => fact != null && kept.has(at)) as string[]));
-		return [`${glyph}${dimLine(releaseSpaces(joinFacts([...rowFacts, ...endedFact])), room)}`, ...noAnswer];
+		return finish(rowFacts);
 	}
 	const facts: string[] = [
 		shownOutcome,
 		...[callsNotRun, retries, moved].filter((fact): fact is string => fact !== null),
-		...receiptDuration(usage).split(RECEIPT_SEP).slice(1),
+		...receiptDuration(usage),
 	];
 	// Detailed states what the turn spent, one fact per field, as the read model
 	// folds the turn with its workers, so the line and the footer agree: the
@@ -206,14 +202,7 @@ export function renderTurnUsageLine(
 	}
 	// How many calls had no usage data closes the line once, after the figures it qualifies (F4).
 	if (spend?.coverage) facts.push(spend.coverage);
-	facts.push(...endedFact);
-	return [
-		...hangProseLines(
-			factRows(facts, room).map((row) => `${SECONDARY()}${row}${RESET}`),
-			glyph,
-		),
-		...noAnswer,
-	];
+	return finish(facts);
 }
 
 /**
@@ -234,17 +223,15 @@ function factRows(facts: readonly string[], room: number): string[] {
 	return rows.flatMap((line) => (visibleWidth(line) > room ? wrapTextWithAnsi(line, room) : [line]));
 }
 
-/**
- * The receipt closes a turn with its outcome glyph in the gutter, like every
- * other block's mark, so where each turn ended and how is scannable down the
- * left edge. Only the glyph carries color; the facts stay dim.
- */
-/** A turn that waited on the operator states its work and that wait apart: the sum describes neither. */
-function receiptDuration(usage: ChatPanelTurnUsage): string {
-	if (usage.elapsedMs === undefined) return "";
+/** A turn that waited on the operator states work and wait separately. */
+function receiptDuration(usage: ChatPanelTurnUsage, shortWait = false): string[] {
+	if (usage.elapsedMs === undefined) return [];
 	const waited = usage.humanWaitMs ?? 0;
-	if (waited < 1000) return `${RECEIPT_SEP}${formatElapsed(usage.elapsedMs)}`;
-	return `${RECEIPT_SEP}${formatElapsed(Math.max(0, usage.elapsedMs - waited))} work${RECEIPT_SEP}${formatElapsed(waited)} waiting on you`;
+	if (waited < 1000) return [formatElapsed(usage.elapsedMs)];
+	return [
+		`${formatElapsed(Math.max(0, usage.elapsedMs - waited))} work`,
+		`${formatElapsed(waited)} ${shortWait ? "wait" : "waiting on you"}`,
+	];
 }
 
 /** The separator {@link joinFacts} draws, for facts a receipt joins before the row does. */
