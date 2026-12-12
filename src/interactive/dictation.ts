@@ -229,9 +229,7 @@ export function formatVoiceStatus(
 			: readiness.engineBlockedByOperatorMode
 				? "not installed (unavailable in operator-components mode)"
 				: "not installed (prompts before download on first start)";
-	const modelText = readiness.modelPresent
-		? "cached (untested)"
-		: "not cached (prompts before download on first start)";
+	const modelText = readiness.modelPresent ? "cached (untested)" : "not cached (prompts before download on first start)";
 	return [
 		`Voice: ${phase}`,
 		`Key: ${keyText}`,

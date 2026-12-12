@@ -13,9 +13,9 @@ import { getTerminationCoordinator } from "../../core/termination.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { TuiAltScreen } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
+import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import { toggleContextBoard } from "../context-board.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
-import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
@@ -134,7 +134,8 @@ function createVoiceController(scope: ApplicationScope) {
 			const keyText = keyDisabled()
 				? "unbound (/voice settings to bind)"
 				: `${keyLabel()} (tap on/off, hold 400ms+, Esc cancels)`;
-			const recorderNote = typeof readiness.capture === "string" ? "recorder unavailable" : `recorder: ${readiness.capture.name}`;
+			const recorderNote =
+				typeof readiness.capture === "string" ? "recorder unavailable" : `recorder: ${readiness.capture.name}`;
 			const engineNote = readiness.engineUnsupported
 				? "engine unsupported"
 				: readiness.engineInstalled

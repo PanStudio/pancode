@@ -124,7 +124,7 @@ export interface InteractiveInputRuntimeDeps {
 		/** Copy the latest structured approval command to the system clipboard (write-only). */
 		copyCommand?(): void;
 		/** Start or stop dictation into the draft; returns false when blocked by a non-composer surface. */
-		dictate?(): boolean | void;
+		dictate?(): boolean;
 		/** True while dictation is active so its trigger can stop from any surface without starting over modals. */
 		isDictationActive?(): boolean;
 		/** Cancel active dictation on composer Esc; returns true only when an active capture was cancelled. */
@@ -510,6 +510,40 @@ function buildKeyActionDeps(
 	};
 }
 
+function dispatchAltScreenLeaderAction(
+	id: string,
+	tui: InteractiveInputRuntimeDeps["tui"],
+	explainSearchUnavailable?: () => void,
+): void {
+	if (!(tui instanceof TuiAltScreen)) {
+		explainSearchUnavailable?.();
+		return;
+	}
+	switch (id) {
+		case "tui.altScreen.search":
+			tui.toggleSearch();
+			break;
+		case "tui.altScreen.pageUp":
+			tui.scrollBy(-Math.max(1, tui.terminal.rows - 3));
+			break;
+		case "tui.altScreen.pageDown":
+			tui.scrollBy(Math.max(1, tui.terminal.rows - 3));
+			break;
+		case "tui.altScreen.top":
+			tui.scrollToTop();
+			break;
+		case "tui.altScreen.bottom":
+			tui.scrollToBottom();
+			break;
+		case "tui.altScreen.previousPrompt":
+			tui.scrollToPrompt(-1);
+			break;
+		case "tui.altScreen.nextPrompt":
+			tui.scrollToPrompt(1);
+			break;
+	}
+}
+
 /** Compose the main-editor input boundary without booting a terminal or provider. */
 export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps): ApplicationController {
 	let controller: ApplicationController;
@@ -684,34 +718,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			return true;
 		}
 		if (id.startsWith("tui.altScreen.")) {
-			const tui = deps.tui;
-			if (!(tui instanceof TuiAltScreen)) {
-				deps.explainSearchUnavailable?.();
-				return true;
-			}
-			switch (id) {
-				case "tui.altScreen.search":
-					tui.toggleSearch();
-					break;
-				case "tui.altScreen.pageUp":
-					tui.scrollBy(-Math.max(1, tui.terminal.rows - 3));
-					break;
-				case "tui.altScreen.pageDown":
-					tui.scrollBy(Math.max(1, tui.terminal.rows - 3));
-					break;
-				case "tui.altScreen.top":
-					tui.scrollToTop();
-					break;
-				case "tui.altScreen.bottom":
-					tui.scrollToBottom();
-					break;
-				case "tui.altScreen.previousPrompt":
-					tui.scrollToPrompt(-1);
-					break;
-				case "tui.altScreen.nextPrompt":
-					tui.scrollToPrompt(1);
-					break;
-			}
+			dispatchAltScreenLeaderAction(id, deps.tui, deps.explainSearchUnavailable);
 			return true;
 		}
 		if (surfaceAction(id)) return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
