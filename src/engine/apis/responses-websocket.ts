@@ -191,9 +191,14 @@ function replayKey(item: unknown): string {
 		const text = item.content.map((part) => (isRecord(part) ? (part.text ?? part.refusal) : null));
 		return sha256Hex(JSON.stringify([item.type, item.id, item.phase, text]));
 	}
-	return sha256Hex(
-		JSON.stringify([item.type, item.id, item.call_id, item.name, item.namespace, item.arguments, item.input]),
-	);
+	// Pi replays a call's arguments as `JSON.stringify` of the parsed object, not the provider's own text.
+	let args = item.arguments;
+	try {
+		if (typeof args === "string") args = JSON.stringify(JSON.parse(args));
+	} catch {
+		// Arguments that do not parse can only match their own text.
+	}
+	return sha256Hex(JSON.stringify([item.type, item.id, item.call_id, item.name, item.namespace, args, item.input]));
 }
 
 /** The new items when `input` extends the conversation the lane holds, or undefined when only a full frame fits. */
