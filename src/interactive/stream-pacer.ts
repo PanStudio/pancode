@@ -68,6 +68,7 @@ export function createStreamPacer(options: StreamPacerOptions) {
 	let queuedBytes = 0;
 	let lastSequence = -Infinity;
 	let firstFrame = true;
+	let generation: Admission["generation"] | null = null;
 	let lastBurstAt: number | null = null;
 	let cadence = 0;
 
@@ -124,16 +125,13 @@ export function createStreamPacer(options: StreamPacerOptions) {
 		}
 		// Deltas from the same network read share the first frame's immediate
 		// slice. Only the rest of a burst is spread over the provider cadence.
-		let budget = MAX_SLICE_GRAPHEMES;
-		if (!firstFrame) {
-			const window = Math.min(MAX_SPREAD_MS, Math.max(MIN_SPREAD_MS, cadence));
-			while (queue[0] && now - queue[0].delta.ingressAt >= window) release(queue[0], MAX_SLICE_GRAPHEMES);
-			const head = queue[0];
-			if (!head) return;
-			const left = window - Math.max(0, now - head.delta.ingressAt);
-			const ticks = Math.max(1, Math.ceil(left / frameClock.periodMs));
-			budget = Math.ceil(queuedGraphemes / ticks);
-		}
+		const window = Math.min(MAX_SPREAD_MS, Math.max(MIN_SPREAD_MS, cadence));
+		while (queue[0] && now - queue[0].delta.ingressAt >= window) release(queue[0], MAX_SLICE_GRAPHEMES);
+		const head = queue[0];
+		if (!head) return;
+		const left = window - Math.max(0, now - head.delta.ingressAt);
+		const ticks = Math.max(1, Math.ceil(left / frameClock.periodMs));
+		let budget = firstFrame ? MAX_SLICE_GRAPHEMES : Math.ceil(queuedGraphemes / ticks);
 		firstFrame = false;
 		while (queue[0] && (budget > 0 || queue[0].delta.folded)) budget -= release(queue[0], budget);
 		if (queue.length) frameClock.requestBeforeFrame(stepOnFrame);
@@ -151,8 +149,12 @@ export function createStreamPacer(options: StreamPacerOptions) {
 			if (!Number.isFinite(delta.sequence) || delta.sequence <= lastSequence) {
 				throw new Error(`stream pacer sequence must increase (received ${delta.sequence} after ${lastSequence})`);
 			}
-			if (queue[0] && queue[0].delta.generation !== delta.generation) {
-				throw new Error("stream pacer generation changed with queued content");
+			if (generation !== delta.generation) {
+				if (queue.length) throw new Error("stream pacer generation changed with queued content");
+				// User think time between turns is not a provider delivery interval.
+				generation = delta.generation;
+				lastBurstAt = null;
+				cadence = 0;
 			}
 			lastSequence = delta.sequence;
 			if (!pacingAllowed()) {
@@ -180,6 +182,9 @@ export function createStreamPacer(options: StreamPacerOptions) {
 			}
 		},
 		flush: () => drain(false),
-		reset: () => drain(true),
+		reset() {
+			generation = null;
+			drain(true);
+		},
 	};
 }
