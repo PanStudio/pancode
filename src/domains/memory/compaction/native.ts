@@ -12,11 +12,11 @@ import {
 import { openCallScope } from "../../telemetry/index.js";
 import {
 	conversationMessages,
+	cutUserContext,
 	extractFileOps,
 	extractOperatorNotes,
 	formatOperatorNotes,
 	nativeSkipReason,
-	operatorMessageText,
 } from "./ledger-extract.js";
 import { captureSkillContext } from "./skill-context.js";
 import { addCompactionUsage } from "./summary-stream.js";
@@ -80,17 +80,7 @@ export async function compactNatively(
 			},
 			input.signal,
 		);
-		const latestUser = [...input.entries]
-			.reverse()
-			.find(
-				(entry) =>
-					entry.kind === "message" &&
-					entry.role === "user" &&
-					(entry.payload as { synthetic?: unknown } | null)?.synthetic !== true,
-			);
-		const text = latestUser?.kind === "message" ? operatorMessageText(latestUser) : null;
-		const userContext =
-			!input.pendingOperatorTurn && latestUser && text ? { turnId: latestUser.turnId, text } : undefined;
+		const userContext = cutUserContext(input, input.entries, input.entries.length);
 		return {
 			providerCheckpoint: prepared.handle,
 			publishProviderCheckpoint: prepared.publish,
