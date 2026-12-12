@@ -20,6 +20,8 @@ interface FleetHostSetupOptions {
 	projectRoot?: string;
 	/** Execute the install and checkout the probe calls for; without it setup previews them and stops. */
 	yes: boolean;
+	/** Ask after displaying the prepared changes, while the reviewed artifacts are still held. */
+	confirm?: () => Promise<boolean>;
 	/** This setup run registered the host, so a refusal that the entry itself causes removes it again. */
 	added?: boolean;
 	/** Test seam for the SSH client binary. */
@@ -123,7 +125,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		const plannedSync = sync !== null && !("refusal" in sync) ? sync : null;
 		if (install === null && plannedCheckout === null && plannedSync === null) {
 			// Nothing to change on the host; the recorded check below says what still stands in the way.
-		} else if (!options.yes) {
+		} else if (!options.yes && !(await options.confirm?.())) {
 			const steps = [
 				...(install !== null ? ["install"] : []),
 				...(plannedCheckout !== null ? ["create the checkout"] : []),

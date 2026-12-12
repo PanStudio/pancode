@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { effectiveSettings } from "../core/settings-layers.js";
 import { sshHostAliases } from "../core/ssh-hosts.js";
 import { interopUserHome } from "../core/xdg.js";
 import { discoverTailscaleHosts } from "../domains/dispatch/fleet-host-discovery.js";
 import { detectInteropAgents, interopAgentKind } from "../domains/interop/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { redactSecretString } from "../lib/secrets/redaction.js";
+import type { Wizard } from "./configure-onboarding-state.js";
 
 function preview(names: string[]): string {
 	return names.length > 4 ? `${names.slice(0, 4).join(", ")} and ${names.length - 4} more` : names.join(", ");
@@ -34,7 +37,7 @@ export async function discoverMachine() {
 			: [],
 	]);
 	for (const peer of peers) {
-		const name = sanitizeCallTargetText(peer.magicDns ?? peer.name);
+		const name = peer.magicDns ?? peer.addresses[0];
 		if (name && ![name, peer.name, ...peer.addresses].some((id) => computers.has(id.toLowerCase())))
 			computers.set(name.toLowerCase(), name);
 	}
@@ -44,10 +47,84 @@ export async function discoverMachine() {
 		return agent.inventory?.items.length ? [`${label} files`] : [];
 	});
 	if (agents.length) summary.unshift(`On this computer: ${preview(agents)}.`);
-	if (computers.size)
-		summary.push(
-			`Other computers (not contacted): ${preview([...computers.values()])}.`,
-			"Set one up later: pancode fleet hosts setup <id> --host <name>",
+	const hosts = [...computers.values()];
+	if (hosts.length) summary.push(`Other computers (not contacted): ${preview(hosts)}.`);
+	return { report, summary, hosts };
+}
+
+export async function offerComputers(wizard: Wizard, hosts: readonly string[]): Promise<void> {
+	if (!hosts.length) return;
+	const configured = effectiveSettings().fleet.hosts;
+	const remaining = hosts.filter((name) => !configured.some((host) => host.host.toLowerCase() === name.toLowerCase()));
+	const pick = <T>(heading: string[], choices: { label: string; value: T }[]) =>
+		wizard.select({
+			heading,
+			choices,
+			input: wizard.input,
+			output: wizard.output,
+			railPrefix: wizard.rail,
+			backLabel: "skip",
+			clearOnExit: true,
+		});
+	while (remaining.length && !wizard.host?.cancelled()) {
+		const result = await pick(
+			[
+				"Set up another computer?",
+				"Picking a name saves it and checks it over SSH. Setup can take several minutes.",
+				"You review changes before PanCode installs anything or copies this project.",
+			],
+			[{ label: "Skip for now", value: "" }, ...remaining.map((name) => ({ label: name, value: name }))],
 		);
-	return { report, summary };
+		if (result.kind !== "selected" || !result.value || wizard.host?.cancelled()) return;
+		const host = result.value;
+		remaining.splice(remaining.indexOf(host), 1);
+		const base =
+			host
+				.replace(/[^a-z0-9_-]+/giu, "-")
+				.replace(/^[-_]+/u, "")
+				.slice(0, 58) || "worker";
+		let id = base;
+		for (let suffix = 2; id === "local" || effectiveSettings().fleet.hosts.some((h) => h.id === id); suffix++)
+			id = `${base}-${suffix}`;
+		const display = (text: string) => sanitizeCallTargetText(redactSecretString(text));
+		try {
+			const { addFleetHost, fleetHost } = await import("../domains/dispatch/fleet-hosts.js");
+			const { setupFleetHost } = await import("../domains/dispatch/fleet-host-setup.js");
+			addFleetHost({ id, host, maxWorkers: 1, residency: "observe" });
+			if (fleetHost(id).host !== host) throw new Error(`Settings override ${id}. No connection made.`);
+			const preview: string[] = [];
+			wizard.host?.waiting?.(`Checking ${host} over SSH...`);
+			const setup = await setupFleetHost(id, {
+				yes: false,
+				added: true,
+				write(line) {
+					for (const text of line.split("\n").map(display)) {
+						preview.push(text);
+						wizard.presenter.note(text);
+					}
+				},
+				async confirm() {
+					if (wizard.host?.cancelled()) return false;
+					wizard.host?.waiting?.(null);
+					const answer = await pick(
+						[`Make these changes on ${host}?`, ...preview],
+						[
+							{ label: "Not now", value: false },
+							{ label: "Apply changes and check readiness", value: true },
+						],
+					);
+					if (answer.kind !== "selected" || !answer.value || wizard.host?.cancelled()) return false;
+					wizard.host?.waiting?.(`Setting up ${host}...`);
+					return true;
+				},
+			});
+			if (setup.outcome === "ready") wizard.presenter.completedStep(`${host} is ready for this project.`);
+			else if (setup.outcome !== "previewed")
+				wizard.presenter.warn(display(setup.record.detail ?? `${host} needs attention.`));
+		} catch (error) {
+			wizard.presenter.warn(`${host}: ${display(error instanceof Error ? error.message : String(error))}`);
+		} finally {
+			wizard.host?.waiting?.(null);
+		}
+	}
 }
