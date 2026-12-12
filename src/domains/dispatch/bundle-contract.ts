@@ -191,7 +191,12 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		},
 		abort(runId, reason) {
 			const run = rt.control.currentAssignmentRun(runId);
-			if (run?.sealing) return "too_late";
+			if (run?.sealing) {
+				const rootRunId = rt.control.controlRootFor(runId);
+				// Stop any subsequent retry of this control root even though the sealing attempt itself can no longer cancel.
+				rt.control.cancellationFor(rootRunId).abort(new AdmissionCanceledError(reason?.detail));
+				return "too_late";
+			}
 			// A run another PanCode process owns: its owner takes the durable cancel request and seals it canceled.
 			if (run === null && rt.grants.crossProcessFleet.cancelForeign(runId, reason?.detail ?? null)) return;
 			const rootRunId = rt.control.controlRootFor(runId);
