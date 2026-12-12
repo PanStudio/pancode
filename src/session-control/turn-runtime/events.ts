@@ -29,12 +29,11 @@ import { closingCompletion, completionOfToolResult } from "../../tools/finish.js
 import {
 	type AssistantCallTiming,
 	estimatedUsageForInterruptedTurn,
-	extractText,
-	extractThinking,
 	HOST_STATUS_NOTICE_KEY,
 	hasStructuredToolCall,
 	isEmptyAbortedAssistantMessage,
 	noteWrittenCalls,
+	streamedBlocks,
 	sumRunUsage,
 	terminalFailureFromAssistantMessage,
 	toolCallLabel,
@@ -122,6 +121,8 @@ export function createAgentEventHandler(
 	// Per streamed assistant message: how far each block was last checked for repetition. The prose filter
 	// hands every delta a fresh partial object, so the counters reset on the message lifecycle, not identity.
 	const repetitionCheck = { text: 0, thinking: 0 };
+	let text = streamedBlocks("text");
+	let thinkingText = streamedBlocks("thinking");
 	const onAgentEvent = async (event: AgentEvent): Promise<void> => {
 		if (event.type === "agent_start") {
 			scope.runIdentity = deps.turnIdentity?.();
@@ -385,8 +386,11 @@ export function createAgentEventHandler(
 		}
 		if (publicEvent) deps.emit(publicEvent);
 		if (enrichedEvent.type === "message_start") {
+			text = streamedBlocks("text");
+			thinkingText = streamedBlocks("thinking");
 			repetitionCheck.text = 0;
 			repetitionCheck.thinking = 0;
+			state.toolProseAssessedChars = 0;
 		}
 		if (publicEvent?.type === "message_update") {
 			const assistantEvent = publicEvent.assistantMessageEvent as {
@@ -397,10 +401,11 @@ export function createAgentEventHandler(
 			};
 			const isTextDelta = assistantEvent.type === "text_delta";
 			const isThinkingDelta = assistantEvent.type === "thinking_delta";
+			const frame = isTextDelta ? readDiffusionFrame(assistantEvent) : null;
 			const extractedDelta = isTextDelta
-				? extractText(assistantEvent.partial)
+				? (frame?.text ?? text(assistantEvent.partial, assistantEvent.contentIndex))
 				: isThinkingDelta
-					? extractThinking(assistantEvent.partial)
+					? thinkingText(assistantEvent.partial, assistantEvent.contentIndex)
 					: undefined;
 			if (extractedDelta !== undefined && state.repetitionAbortReason === null && state.activeInterruptReason === null) {
 				const thinking = isThinkingDelta;
@@ -448,8 +453,8 @@ export function createAgentEventHandler(
 			}
 			if (isTextDelta) {
 				const partialText = extractedDelta ?? "";
-				const frame = readDiffusionFrame(assistantEvent);
 				if (frame) {
+					state.toolProseAssessedChars = Math.min(state.toolProseAssessedChars, partialText.length);
 					deps.emit({
 						type: "text_frame",
 						contentIndex: assistantEvent.contentIndex ?? 0,

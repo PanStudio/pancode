@@ -133,6 +133,40 @@ export function extractThinking(message: AgentMessage | undefined): string {
 		.join("");
 }
 
+/**
+ * Adapters already accumulate the open block. Keep the closed blocks as a prefix instead of flattening the
+ * growing answer with Array.join on every delta (#27). Compare prior values, not the mutable partial object:
+ * a filter can replace a block and a provider can advance the partial ahead of its delta.
+ */
+export function streamedBlocks(kind: "text" | "thinking") {
+	const prior: string[] = [];
+	let prefix = "";
+	const value = (block: Extract<AgentMessage, { role: "assistant" }>["content"][number] | undefined): string => {
+		if (kind === "text" && block?.type === "text" && typeof block.text === "string") return block.text;
+		if (kind === "thinking" && block?.type === "thinking" && typeof block.thinking === "string") return block.thinking;
+		return "";
+	};
+	return (message: AgentMessage | undefined, index: number | undefined): string => {
+		if (!isAssistantMessage(message) || !Array.isArray(message.content)) return "";
+		const blocks = message.content;
+		if (index === undefined || index < 0 || index !== blocks.length - 1)
+			return kind === "text" ? extractText(message) : extractThinking(message);
+		let changed = prior.length !== index;
+		for (let i = 0; i < index; i++) {
+			const part = value(blocks[i]);
+			if (prior[i] !== part) {
+				prior[i] = part;
+				changed = true;
+			}
+		}
+		if (changed) {
+			prior.length = index;
+			prefix = prior.join("");
+		}
+		return prefix + value(blocks[index]);
+	};
+}
+
 export interface TerminalAssistantFailure {
 	stopReason: "error" | "aborted";
 	errorMessage: string;
