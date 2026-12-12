@@ -389,20 +389,31 @@ export function failureRetryAfterMs(
 	const structuredReset = futureResetWaitMs([facts?.retryUntil, facts?.resetAt], nowMs);
 	if (structuredReset !== null) return structuredReset;
 	if (!errorMessage) return null;
-	const named = errorMessage.match(
-		/(?:retry[- ]after[:=\s]+|try again in\s+|please retry in\s+|retry in\s+|resets? in\s+|server requested\s+)(\d+(?:\.\d+)?)\s*(?:(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|h)\b)?/i,
-	);
-	if (named?.[1]) {
-		const unit = (named[2] ?? "s").toLowerCase();
-		const scale =
-			unit.startsWith("ms") || unit.startsWith("milli")
-				? 1
-				: unit.startsWith("h")
-					? 3_600_000
-					: unit.startsWith("m")
-						? 60_000
-						: 1000;
-		return Number(named[1]) * scale;
+	const named =
+		/(?:retry[- ]after[:=\s]+|try again in\s+|(?:please )?retry in\s+|resets? in\s+|server requested\s+)(?=\d)/iu.exec(
+			errorMessage,
+		);
+	if (named) {
+		// Sticky matching consumes adjacent components (1m30s), never unrelated numbers later in the error.
+		const part = /(\d+(?:\.\d+)?)\s*(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|h)(?![a-z])\s*/iuy;
+		const start = named.index + named[0].length;
+		part.lastIndex = start;
+		let total = 0;
+		for (let match = part.exec(errorMessage); match; match = part.exec(errorMessage)) {
+			const unit = match[2]?.toLowerCase() ?? "";
+			const scale =
+				unit.startsWith("ms") || unit.startsWith("milli")
+					? 1
+					: unit.startsWith("h")
+						? 3_600_000
+						: unit.startsWith("m")
+							? 60_000
+							: 1000;
+			total += Number(match[1]) * scale;
+		}
+		if (total > 0) return Math.ceil(total);
+		const bare = /^\d+(?:\.\d+)?\b/u.exec(errorMessage.slice(start));
+		if (bare) return Math.ceil(Number(bare[0]) * 1000);
 	}
 	return futureResetWaitMs(
 		[

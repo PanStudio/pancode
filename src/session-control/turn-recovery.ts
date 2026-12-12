@@ -21,6 +21,7 @@ import {
 	RATE_LIMIT_WAIT_BUDGET_MS,
 	type RetryWaitCause,
 	recoveryAttemptHasOutput,
+	recoveryRetryDelayMs,
 	statedRetryWaitMs,
 } from "../domains/session/retry.js";
 import { LOCAL_CONTEXT_OVERFLOW_PREFIX } from "../engine/apis/output-budget.js";
@@ -441,7 +442,10 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 			? scope.chainWaitedMs < RATE_LIMIT_WAIT_BUDGET_MS
 			: attempt <= deps.retrySettings().maxRetries;
 	};
-	const pastWaitBudget = (statedMs: number): boolean => scope.chainWaitedMs + statedMs > RATE_LIMIT_WAIT_BUDGET_MS;
+	const pastWaitBudget = (statedMs: number, failure: RecoveryFailure): boolean =>
+		scope.chainWaitedMs +
+			Math.max(statedMs, recoveryRetryDelayMs(scope.chainAttempt + 1, deps.retrySettings(), failure)) >
+		RATE_LIMIT_WAIT_BUDGET_MS;
 	/** The chain's retry limit as a status states it: never below what PanCode has spent of its own. */
 	const retryLimit = (attempt: number, waits: number, errorMessage?: string | null): number =>
 		Math.max(attempt - waits, isStreamStallMessage(errorMessage) ? streamStallLimit() : deps.retrySettings().maxRetries);
@@ -478,7 +482,8 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 		const statedMs = statedRetryWaitMs(message, classified);
 		if (!settings.enabled || (settings.maxRetries <= 0 && statedMs === null) || !retryableFailure(classified, message))
 			return null;
-		if (statedMs !== null && (pastWaitBudget(statedMs) || scope.chainProviderWaits >= PROVIDER_WAIT_LIMIT)) return null;
+		if (statedMs !== null && (pastWaitBudget(statedMs, classified) || scope.chainProviderWaits >= PROVIDER_WAIT_LIMIT))
+			return null;
 		if (!mayAttempt(scope.chainOwnRetries + 1, classified, message)) return null;
 		const onWait = statedMs !== null || waitsOutRateLimit(classified);
 		const waits = scope.chainProviderWaits + (onWait ? 1 : 0);

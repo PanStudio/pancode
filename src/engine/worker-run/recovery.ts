@@ -13,6 +13,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
 	classifyRecoveryFailure,
+	failureRetryAfterMs,
 	isRetryableRecoveryFailure,
 	RATE_LIMIT_WAIT_BUDGET_MS,
 	recoveryAttemptHasOutput,
@@ -49,10 +50,16 @@ function retryableWorkerFailure(scope: WorkerRunScope): { message: string; delay
 		status: scope.callTracking?.httpStatus(),
 	});
 	if (!isRetryableRecoveryFailure(failure)) return null;
-	const statedMs = statedRetryWaitMs(tail, failure);
-	if (statedMs !== null && scope.recoveryWaitedMs + statedMs > RATE_LIMIT_WAIT_BUDGET_MS) return null;
+	const statedMs = scope.callTracking?.retryAfterMs() ?? statedRetryWaitMs(tail, failure);
 	const backoffMs = recoveryRetryDelayMs(scope.recoveryAttempts + 1, retry, failure);
-	return { message: failure.message, delayMs: statedMs === null ? backoffMs : Math.max(backoffMs, statedMs) };
+	const delayMs = Math.max(backoffMs, statedMs ?? 0);
+	const deadline = scope.input.limits?.time.deadlineAt;
+	if (
+		scope.recoveryWaitedMs + delayMs > RATE_LIMIT_WAIT_BUDGET_MS ||
+		(deadline !== undefined && Date.now() + delayMs >= deadline)
+	)
+		return null;
+	return { message: failure.message, delayMs };
 }
 
 type AgentEnd = Extract<AgentEvent, { type: "agent_end" }>;
@@ -71,6 +78,16 @@ export function emitWorkerEvent(scope: WorkerRunScope, event: AgentEvent): void 
 		return;
 	}
 	if (event.type !== "agent_end") {
+		if (event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error") {
+			const retryAfterMs =
+				scope.callTracking?.retryAfterMs() ?? failureRetryAfterMs(event.message, event.message.errorMessage);
+			if (retryAfterMs !== null && retryAfterMs > 0) {
+				Object.assign(event.message, {
+					retryAfterMs,
+					retryWaitRemainingMs: RATE_LIMIT_WAIT_BUDGET_MS - scope.recoveryWaitedMs,
+				});
+			}
+		}
 		scope.emit(event);
 		return;
 	}

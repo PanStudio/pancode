@@ -54,7 +54,7 @@ interface LadderSteps {
 	waitsOutRateLimit: (failure: RecoveryFailure) => boolean;
 	retryableFailure: (failure: RecoveryFailure, message?: unknown) => boolean;
 	mayAttempt: (attempt: number, failure: RecoveryFailure, message?: unknown) => boolean;
-	pastWaitBudget: (statedMs: number) => boolean;
+	pastWaitBudget: (statedMs: number, failure: RecoveryFailure) => boolean;
 	retryLimit: (attempt: number, waits: number, errorMessage?: string | null) => number;
 	runCompactAndRetry: (
 		agentRuntime: AgentRuntime,
@@ -250,7 +250,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 			if (!moving()) {
 				const statedMs = statedRetryWaitMs(failure.message, classified);
 				const pastWaitLimit = statedMs !== null && scope.chainProviderWaits >= PROVIDER_WAIT_LIMIT;
-				if (statedMs !== null && (pastWaitBudget(statedMs) || pastWaitLimit)) {
+				if (statedMs !== null && (pastWaitBudget(statedMs, classified) || pastWaitLimit)) {
 					pruneFailedAssistantFromContext(agentRuntime.agent);
 					recordRetryStatus({
 						phase: "exhausted",

@@ -6,6 +6,7 @@ import { engineRetryDelayMs } from "../../engine/ai.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
 import { asAssignmentId } from "./assignment.js";
 import { holdRetrySeat, suppressRetrySeat } from "./attempt-ledger.js";
+import type { NativeAttemptState } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { activeRunEventIdentity } from "./bundle-support.js";
 import type { ActiveRun, RetryQueueEntry, RetryScheduleResult } from "./bundle-types.js";
@@ -113,6 +114,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		contextOverflow = false,
 		currentRetryReason: string | null = null,
 		unmetObligation?: Obligation,
+		providerWait?: NativeAttemptState["providerWait"],
 	): RetryScheduleResult {
 		if (rt.drain.draining) return { scheduled: false };
 		const rootRunId = run.lineage.rootRunId;
@@ -250,7 +252,17 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		const backoffDelayMs = engineRetryDelayMs(RETRY_BACKOFF_BASE_MS, RETRY_BACKOFF_CAP_MS, backoffAttempt);
 		// An in-flight assignment is governed by maxRetries and backoff alone. The
 		// connection cooldown it just created protects new work, not this chain.
-		const delayMs = Math.max(backoffDelayMs, decision.retryAfterMs ?? 0);
+		const delayMs = Math.max(backoffDelayMs, decision.retryAfterMs ?? 0, providerWait?.delayMs ?? 0);
+		if (
+			providerWait &&
+			(delayMs > providerWait.remainingMs || now() + delayMs >= (run.req.assignmentDeadlineAt ?? Infinity))
+		) {
+			retryBackoff.delete(controlRoot);
+			return {
+				scheduled: false,
+				settlementDetail: "the provider wait exceeds the remaining retry budget or assignment deadline",
+			};
+		}
 		const attempt = run.lineage.attempt + 1;
 		const reason = overflowReason ?? (detail !== null ? `${outcome}: ${detail}` : outcome);
 		const dueAt = now() + delayMs;
@@ -315,6 +327,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		failureClass: FailureClass,
 		contextOverflow = false,
 		unmetObligation?: Obligation,
+		providerWait?: NativeAttemptState["providerWait"],
 	): boolean {
 		const controlAttempt = rt.control.controlAttempts.get(run.runId);
 		if (controlAttempt !== undefined && run.lineage.depth > 0) controlAttempt.receipt = receipt;
@@ -340,6 +353,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			contextOverflow,
 			retryReason,
 			unmetObligation,
+			providerWait,
 		);
 		if (retry.scheduled) return true;
 		const currentStatus = assignments.get(assignment.id)?.status;

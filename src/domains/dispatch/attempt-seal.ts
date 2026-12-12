@@ -408,6 +408,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		failureClass,
 		contextOverflow,
 		evidence.obligationUnmet,
+		attempt.providerWait,
 	);
 	attempt.assignmentCompleted = true;
 	// The idle tree kept above goes once no retry will run in it.
