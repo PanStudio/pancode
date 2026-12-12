@@ -31,25 +31,36 @@ type Choice = { host: InteropAgentId; entry: Entry };
 const label = (id: InteropAgentId) => interopAgentKind(id)?.label ?? id;
 const cost = (choices: Choice[]) => interopContext(choices.map((c) => c.entry));
 
-function subject({ host, entry }: Choice) {
+function identicalSources({ host, entry }: Choice): InteropAgentId[] {
+	if (entry.alternatives?.length || !entry.alsoFrom?.length) return [host];
+	return [...new Set([host, ...entry.alsoFrom])];
+}
+
+function subject(choice: Choice) {
+	const { entry } = choice;
 	const { item } = entry;
 	const target = adoptionTarget(entry);
 	const kind = item.kind === "mcp" ? "MCP server" : item.kind;
+	const sources = identicalSources(choice).map(label).join(" + ");
 	return sanitizeCallTargetText(
-		`${label(host)}${item.scope === "project" ? " (project)" : ""}: 1 ${kind} (${item.name}${target ? `: ${target}` : ""})`,
+		`${sources}${item.scope === "project" ? " (project)" : ""}: 1 ${kind} (${item.name}${target ? `: ${target}` : ""})`,
 	);
 }
 
-function hint({ entry }: Choice) {
-	const also = entry.alsoFrom?.map(label).join(", ");
+function hint({ host, entry }: Choice, includeRecommendedPrefix = true) {
+	const different = entry.alternatives?.length
+		? entry.alsoFrom
+				?.filter((id) => id !== host)
+				.map(label)
+				.join(", ")
+		: undefined;
+	const reason = entry.recommendation
+		? includeRecommendedPrefix
+			? `Recommended: ${entry.recommendation}`
+			: entry.recommendation
+		: entry.reason;
 	return sanitizeCallTargetText(
-		[
-			entry.recommendation ? `Recommended: ${entry.recommendation}` : entry.reason,
-			also && `also in ${also}${entry.alternatives?.length ? ", different version" : ""}`,
-			interopContext([entry]),
-		]
-			.filter(Boolean)
-			.join(" "),
+		[reason, different && `Also in ${different}, different version.`, interopContext([entry])].filter(Boolean).join(" "),
 	);
 }
 
@@ -91,7 +102,13 @@ async function review(wizard: SetupPicker, plans: InteropAdoptionPlan[]): Promis
 	if (items.length > 4) {
 		const separate = items.filter(({ entry }) => requiresSeparateReview(entry));
 		const preview = [...heading];
-		for (const c of recommended.slice(0, 4)) preview.push(`${subject(c)}: ${hint(c)}`);
+		if (recommended.length) {
+			preview.push("Recommended:");
+			for (const c of recommended.slice(0, 4)) {
+				const detail = hint(c, false);
+				preview.push(detail ? `${subject(c)}. ${detail}` : subject(c));
+			}
+		}
 		if (recommended.length > 4)
 			preview.push(`And ${recommended.length - 4} more. Choose individually to see all reasons.`);
 		if (separate.length) {
