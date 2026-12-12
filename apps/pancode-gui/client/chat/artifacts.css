@@ -239,6 +239,13 @@
 	}
 }
 
+.artifacts__content img {
+	display: block;
+	max-width: 100%;
+	max-height: 40vh;
+	margin: 0 auto var(--space-3);
+	object-fit: contain;
+}
 .artifacts__content pre {
 	margin: 0;
 	padding: 0;

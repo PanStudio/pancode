@@ -108,6 +108,13 @@ export function ArtifactsPanel({
 							) : null}
 							{/* biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users scroll the artifact independently. */}
 							<section className="artifacts__content" tabIndex={0} aria-label={`${page.data.title}, ${page.data.format}`}>
+								{page.data.image ? (
+									<img
+										src={`data:${page.data.image.mimeType};base64,${page.data.image.data}`}
+										alt={page.data.title}
+										decoding="async"
+									/>
+								) : null}
 								<pre>
 									<code>{page.data.lines.join("\n")}</code>
 								</pre>

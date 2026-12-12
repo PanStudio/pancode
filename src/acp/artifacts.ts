@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { AcpArtifactPage, AcpArtifactReadRequest, AcpArtifactRow } from "./types-views.js";
+import { ACP_ARTIFACT_PAGE_BYTES } from "./types-views.js";
 
 export { ACP_ARTIFACTS_LIST_METHOD, ACP_ARTIFACTS_META_KEY, ACP_ARTIFACTS_READ_METHOD } from "./types.js";
 
@@ -52,8 +53,6 @@ const CATEGORY_SET = new Set<string>(ACP_ARTIFACT_CATEGORIES);
 /** Rows per category in one list, newest first. */
 export const ACP_ARTIFACTS_PER_CATEGORY = 200;
 const DEFAULT_READ_LINES = 2_000;
-/** JSON-encoded bytes of one page's lines, well inside the transport's 1 MiB frame. */
-const MAX_PAGE_BYTES = 512 * 1024;
 const MAX_TITLE_BYTES = 512;
 const MAX_SUBTITLE_BYTES = 1_024;
 
@@ -216,10 +215,10 @@ export async function readAcpArtifact(
 	for (; index < totalLines && lines.length < limit; index++) {
 		let line = source.lines[index] ?? "";
 		let size = Buffer.byteLength(JSON.stringify(line), "utf8") + 1;
-		if (size > MAX_PAGE_BYTES - bytes) {
+		if (size > ACP_ARTIFACT_PAGE_BYTES - bytes) {
 			// A later page takes this line whole; only a line larger than a page is cut.
 			if (lines.length > 0) break;
-			line = utf8Slice(line, MAX_PAGE_BYTES / 8);
+			line = utf8Slice(line, ACP_ARTIFACT_PAGE_BYTES / 8);
 			size = Buffer.byteLength(JSON.stringify(line), "utf8") + 1;
 			clippedLines++;
 		}
@@ -229,7 +228,7 @@ export async function readAcpArtifact(
 	// The picture rides the first page whole or not at all; a client that gets none reads the file at its path line.
 	const picture = !request.details && offset === 0 ? loaded.image : undefined;
 	const image =
-		picture !== undefined && picture.data.length + bytes <= MAX_PAGE_BYTES
+		picture?.data && picture.data.length + bytes <= ACP_ARTIFACT_PAGE_BYTES
 			? { mimeType: picture.mimeType, data: picture.data }
 			: undefined;
 	return {
