@@ -2,9 +2,56 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approvalActions, sessionScopeRows } from "../client/chat/approval-model.js";
+import {
+	answeredPermissionIds,
+	approvalActions,
+	BUDGET_SECONDS,
+	deriveApprovalTimings,
+	ESCALATION_SECONDS,
+	sessionScopeRows,
+} from "../client/chat/approval-model.js";
 import type { Permission } from "../contracts/permissions.js";
 import { Permissions } from "../server/acp/permissions.js";
+
+const REQUESTED = Date.parse("2026-09-20T10:00:00.000Z");
+
+function permission(overrides: Partial<Permission> = {}): Permission {
+	return {
+		id: "perm-1",
+		turnId: "turn-1",
+		toolCallId: "call-1",
+		title: "edit",
+		kind: "edit",
+		requestedAt: new Date(REQUESTED).toISOString(),
+		escalateAt: new Date(REQUESTED + ESCALATION_SECONDS * 1000).toISOString(),
+		expiresAt: new Date(REQUESTED + BUDGET_SECONDS * 1000).toISOString(),
+		status: "pending",
+		canStopTurn: false,
+		...overrides,
+	};
+}
+
+test("the budget expires exactly at expiresAt and the remaining countdown never goes negative", () => {
+	const value = permission();
+	assert.equal(deriveApprovalTimings(value, REQUESTED + BUDGET_SECONDS * 1000 - 1).expired, false);
+	const over = deriveApprovalTimings(value, REQUESTED + BUDGET_SECONDS * 1000 + 60_000);
+	assert.equal(over.expired, true);
+	assert.equal(over.remainingMs, 0);
+	assert.equal(over.remainingSeconds, 0);
+});
+
+test("an answer the server refused as a conflict counts as given, so the card submits exactly once", () => {
+	const answered = answeredPermissionIds([
+		{ id: "p1", status: "success", problemCode: undefined },
+		{ id: "p1", status: "error", problemCode: "conflict" },
+		{ id: "p2", status: "error", problemCode: "conflict" },
+		{ id: "p3", status: "error", problemCode: "internal" },
+		{ id: "p4", status: "pending", problemCode: undefined },
+		{ id: undefined, status: "success", problemCode: undefined },
+	]);
+	assert.deepEqual([...answered].sort(), ["p1", "p2"]);
+	assert.equal(answered.has("p3"), false, "a failed answer can be sent again");
+});
 
 // ---- asks the app shows, and asks it declines without ending the session ------------------------
 

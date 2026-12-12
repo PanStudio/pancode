@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, notStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,7 +10,12 @@ import { resolvePackageRoot } from "../../src/core/package-root.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
 import { parseFrontmatter } from "../../src/domains/agents/frontmatter.js";
 import type { CompileInputs, WorkerPromptInputs } from "../../src/domains/prompts/compiler.js";
-import { compile, compileWorker, PROMPT_BUDGET_CHARS } from "../../src/domains/prompts/compiler.js";
+import {
+	compile,
+	compileWorker,
+	PROMPT_BUDGET_CHARS,
+	workerSafetyOneLiner,
+} from "../../src/domains/prompts/compiler.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import type { FragmentTable } from "../../src/lib/fragments/fragment-loader.js";
 import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
@@ -300,6 +305,31 @@ describe("prompt tier inputs", () => {
 
 		it("stays within PROMPT_BUDGET_CHARS per tier", () => {
 			deepStrictEqual(overBudget(loadFragments()), []);
+		});
+	});
+
+	describe("read-only worker authority line (D-C)", () => {
+		const promise = /workspace edits and recognized commands run/;
+		const worker = (name: string, extra: Partial<WorkerPromptInputs> = {}) => {
+			const tier = loadTier(name);
+			if (tier.kind !== "worker") throw new Error(`${name} is not a worker tier`);
+			return compileWorker(loadFragments(), { ...tier.inputs, ...extra }).systemPrompt;
+		};
+
+		it("a read-only run is not promised workspace edits; any other worker's line is unchanged", () => {
+			const readOnly = worker("worker-scout");
+			ok(readOnly.includes("# Read-only run"));
+			ok(!promise.test(readOnly), "a read-only run must not be told workspace edits run");
+			match(
+				readOnly,
+				/workspace edits are not permitted in this run; read-only inspection runs; other commands require approval\./,
+			);
+			ok(promise.test(worker("worker-scout", { readOnly: false })));
+			ok(promise.test(worker("worker-coder")));
+			strictEqual(
+				workerSafetyOneLiner("deny"),
+				"workspace edits and recognized commands run; other commands require approval. Approval-required calls are denied immediately; they are not parked for an operator.",
+			);
 		});
 	});
 });

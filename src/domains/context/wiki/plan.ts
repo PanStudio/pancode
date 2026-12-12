@@ -442,7 +442,7 @@ function intentForScope(
  * become pages; the rest fold their files into the closest ancestor page that
  * did, so a small directory is documented somewhere rather than dropped.
  */
-function buildCandidatePlan(codewiki: Codewiki, depth: ResolvedWikiDepth): WikiPlan {
+export function buildCandidatePlan(codewiki: Codewiki, depth: ResolvedWikiDepth): WikiPlan {
 	return candidateWithScopes(codewiki, depth).plan;
 }
 
