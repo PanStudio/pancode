@@ -117,7 +117,7 @@ const MAX_QUEUED_SENDS = 64;
 
 /** OpenSSH stderr messages that establish a transport/link drop rather than a remote command signal exit. */
 const SSH_LINK_LOSS_STDERR =
-	/timeout,\s*server\b.*not responding|closed by remote host|broken pipe|connection reset by peer|connection timed out|connection closed by|network is unreachable|no route to host|packet_write_wait/iu;
+	/timeout,\s*server\b.*not responding|closed by remote host|broken pipe|connection reset|software caused connection abort|connection timed out|operation timed out|connection closed by|connection to \S+(?:\s+port\s+\d+)?\s+closed|network is unreachable|network is down|host is down|host is unreachable|no route to host|packet_write_wait|ssh_dispatch_run_fatal|corrupted mac|mux_client_read_packet/iu;
 
 /**
  * The env whitelist exported to the remote worker. Nothing from the
