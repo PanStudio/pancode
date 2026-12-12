@@ -136,7 +136,13 @@ export type StepView =
 	| (Base & { kind: "server"; prompt: TextPrompt; title: string; guidance: readonly string[] })
 	| (Base & { kind: "detected"; prompt: SelectPrompt; served: string; options: readonly Choice[] })
 	/** The routes PanCode found before the first question, best first, and the way out to set up something else. */
-	| (Base & { kind: "offered"; prompt: SelectPrompt; routes: readonly Choice[]; other: Choice | null })
+	| (Base & {
+			kind: "offered";
+			prompt: SelectPrompt;
+			summary: readonly string[];
+			routes: readonly Choice[];
+			other: Choice | null;
+	  })
 	| (Base & { kind: "login-method"; prompt: SelectPrompt; provider: string; options: readonly Choice[] })
 	| (Base & {
 			kind: "model";
@@ -392,6 +398,7 @@ export function stepFor(prompt: Prompt): StepView {
 				stage: "provider",
 				scene: "focus",
 				prompt,
+				summary: rest(prompt),
 				routes: prompt.choices.filter((choice) => choice !== other),
 				other,
 			};

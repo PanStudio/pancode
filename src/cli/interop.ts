@@ -8,7 +8,6 @@ import {
 	type AdoptionKind,
 	applyInteropAdoption,
 	detectInteropAgents,
-	INTEROP_AGENT_KINDS,
 	type InteropAdoptionPlan,
 	type InteropAgentId,
 	interopAgentKind,
@@ -40,38 +39,6 @@ function publicEntry({ files: _files, server, ...entry }: InteropAdoptionPlan["e
 				}
 			: {}),
 	};
-}
-
-/**
- * The configure flow's migration step: one reviewed plan per detected host
- * with an inventory, each applied only on an explicit yes. Without a way to
- * answer it prints the plans and writes nothing.
- */
-export async function runInteropAdoptionReview(io: {
-	rl: { question(query: string): Promise<string> } | null;
-}): Promise<number> {
-	const report = await detectInteropAgents({ inventory: true });
-	let offered = 0;
-	let failed = false;
-	for (const kind of INTEROP_AGENT_KINDS) {
-		const inventory = report.agents.find((agent) => agent.kind === kind.id)?.inventory;
-		if (!kind.inventory || !inventory || inventory.items.length === 0) continue;
-		const plan = planInteropAdoption({ host: kind.id, inventory });
-		if (!plan.entries.some((entry) => entry.action === "install")) continue;
-		offered++;
-		process.stdout.write(`\n${renderInteropAdoptionPlan(plan)}\n`);
-		if (io.rl === null) continue;
-		const yes = (await io.rl.question(`Adopt from ${kind.label}? [y/N] `)).trim().toLowerCase() === "y";
-		if (!yes) continue;
-		const result = applyInteropAdoption(plan, true);
-		for (const id of result.installed) process.stdout.write(`Installed ${id}\n`);
-		for (const diagnostic of result.diagnostics) process.stderr.write(`${diagnostic}\n`);
-		if (result.diagnostics.length > 0) failed = true;
-	}
-	if (offered === 0) process.stdout.write("Nothing new to adopt from other coding agents.\n");
-	else if (io.rl === null)
-		process.stdout.write("\nRun `pancode interop adopt <host>` on a terminal to adopt any of these.\n");
-	return failed ? 1 : 0;
 }
 
 function failure(path: ReadonlyArray<string>, slug: ErrorSlug, message: string, json: boolean, code = 2): number {

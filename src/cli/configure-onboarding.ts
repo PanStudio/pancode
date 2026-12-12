@@ -31,9 +31,11 @@ import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import {
+	EMPTY_CAPABILITIES,
 	isFleetDefaultEligibleRuntime,
 	isOrchestratorEligibleRuntime,
 	recordConnectionCheck,
+	resolveModelCapabilities,
 	runtimeEnforcement,
 } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -78,6 +80,7 @@ import {
 	type Step,
 	type Wizard,
 } from "./configure-onboarding-state.js";
+import { discoverMachine, offerComputers } from "./discover-machine.js";
 import type { InstallPresenter } from "./install-presenter.js";
 import { createInstallPresenter, shortenPath } from "./install-presenter.js";
 import { canSelect, promptSelect, promptText } from "./select.js";
@@ -232,18 +235,27 @@ export async function runOnboardingWizard(
 
 	const existing = options.mode === "edit" ? options.connection : undefined;
 	const offered: OfferedRoute[] = [];
-	if (options.mode === "first" && !options.runtime) {
+	let machine: Answers["machine"];
+	if (options.mode === "first") {
 		const settings = readSettings();
-		const { classifyDefaultConnection } = await import("./default-connection.js");
-		// Readiness reads the projected route; discovery below gets the saved settings, so nothing projected is persisted.
-		if (classifyDefaultConnection(settings).kind !== "usable") {
-			const { collectOnboardingRoutes } = await import("./detect-chat-routes.js");
-			offered.push(...(await collectOnboardingRoutes(settings)));
+		const discover = discoverMachine().catch((error: unknown) => {
+			presenter.warn(`Could not inspect this computer: ${error instanceof Error ? error.message : String(error)}`);
+			return undefined;
+		});
+		if (!options.runtime) {
+			const { classifyDefaultConnection } = await import("./default-connection.js");
+			// Readiness reads the projected route; discovery below gets the saved settings, so nothing projected is persisted.
+			if (classifyDefaultConnection(settings).kind !== "usable") {
+				const { collectOnboardingRoutes } = await import("./detect-chat-routes.js");
+				offered.push(...(await collectOnboardingRoutes(settings)));
+			}
 		}
+		machine = await discover;
 	}
 	const answers: Answers = {
 		mode: options.mode,
 		offered,
+		machine,
 		existing,
 		runtime: existing
 			? (getRuntimeRegistry().get(existing.runtime) ?? undefined)
@@ -294,6 +306,7 @@ export async function runOnboardingWizard(
 			host?.clearMessages();
 		}
 		if (outcome === "imported") {
+			await finishDiscovery(wizard, answers);
 			presenter.done("Done");
 			return 0;
 		}
@@ -505,8 +518,20 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 		await offerRoleMapAssignment(wizard, answers, descriptor, runtime);
 	}
 
-	if (answers.mode === "first" && !wizard.host?.cancelled()) {
-		await offerFirstRunInteropImport(wizard);
+	if (answers.mode === "first" && answers.machine && !wizard.host?.cancelled()) {
+		const cw = resolveModelCapabilities(
+			{
+				connection: descriptor,
+				runtime,
+				capabilities: EMPTY_CAPABILITIES,
+				probeCapabilities: answers.probe?.discoveredCapabilities ?? null,
+				probeModelCapabilities: answers.probe?.modelCapabilities ?? null,
+				probeModelId: descriptor.defaultModel ?? null,
+			},
+			descriptor.defaultModel,
+			null,
+		).contextWindow;
+		await finishDiscovery(wizard, answers, cw);
 	}
 
 	if (!wizard.host) {
@@ -515,4 +540,10 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 	}
 	presenter.done("Done");
 	return 0;
+}
+
+async function finishDiscovery(wizard: Wizard, answers: Answers, contextWindow?: number): Promise<void> {
+	if (!answers.machine || wizard.host?.cancelled()) return;
+	await offerFirstRunInteropImport(wizard, answers.machine.report, contextWindow);
+	await offerComputers(wizard, answers.machine.hosts);
 }
