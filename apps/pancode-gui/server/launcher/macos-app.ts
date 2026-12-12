@@ -134,6 +134,16 @@ export function posixShellQuote(value: string): string {
 	return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+/** The arguments after PanCode's command that apply `interface.windowStartState` before a launcher starts PanTerm. */
+export function windowLaunchArguments(configDir: string): string[] {
+	return ["gui", "launcher", "window", "--config-dir", configDir];
+}
+
+/** The POSIX launcher line that runs it; a failure never stops the window from opening. */
+export function windowLaunchLine(command: readonly string[], configDir: string): string {
+	return `${[...command, ...windowLaunchArguments(configDir)].map(posixShellQuote).join(" ")} </dev/null >/dev/null 2>&1 || true`;
+}
+
 /**
  * The launcher an installer-managed install keeps on PATH. It resolves the current version on every
  * launch, whereas a versioned server entry goes stale at the next upgrade.
@@ -205,6 +215,7 @@ function macosLauncherScript(
 			`\tpick_panterm_in_root ${toolsDirQuoted} || true`,
 			"fi",
 			`if [ -n "$panterm" ] && [ -f ${configFileQuoted} ]; then`,
+			`\t${windowLaunchLine(options.terminalCommand, options.pantermConfig)}`,
 			"\texport PANCODE_LAUNCHER_WINDOW=1",
 			`\texec "$panterm" '--config-dir' ${configDirQuoted}`,
 			"fi",

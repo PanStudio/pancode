@@ -11,6 +11,7 @@ import {
 	pantermShell,
 	psSingleQuoted,
 	readPantermVersion,
+	readUserWindowSettings,
 	resolvePancodeDirs,
 	StateFileLockTimeoutError,
 	withStateFileLock,
@@ -19,7 +20,7 @@ import {
 import { isWsl, runWindowsPowerShell } from "../process-policy.js";
 import { type LaunchPaths, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
-import { resolveStableLauncher } from "./macos-app.js";
+import { resolveStableLauncher, windowLaunchArguments } from "./macos-app.js";
 import { terminalCommand } from "./panterm.js";
 import {
 	formatFolderActionLabel,
@@ -41,6 +42,9 @@ const menuName = "PanCode.lnk";
 const startupName = "PanCode (background).lnk";
 const manifestName = "windows.json";
 const menuOwnerFileName = "menu-owner.json";
+/** The Startup folder entry `interface.openAtLogin` adds; native and WSL launchers claim it as they claim PanCode.lnk. */
+const loginShortcutName = "PanCode.lnk";
+const loginOwnerFileName = "login-owner.json";
 const jumpListFileName = "jump-list.json";
 /** WScript.Shell window style 7, minimized without focus, for a shortcut whose target is a hidden script host. */
 const hiddenHostStyle = "7";
@@ -616,8 +620,8 @@ export function wslLaunchArguments(
 		.map(windowsArgument)
 		.join(" ");
 }
-/** A Windows host captures WSL's failure, including failure to start the distribution itself; `first` runs before it. */
-export function visibleWslScript(args: string, first = "") {
+/** A Windows host captures WSL's failure, including failure to start the distribution itself. */
+export function visibleWslScript(args: string) {
 	const script = [
 		"$ErrorActionPreference='Stop'",
 		`try { $wslArgs=${psSingleQuoted(args)}; if ($NewWindow) { $wslArgs += ' --new-window' }; $p=New-Object System.Diagnostics.Process; $p.StartInfo.FileName=Join-Path $env:WINDIR 'System32\\wsl.exe'`,
@@ -628,7 +632,7 @@ export function visibleWslScript(args: string, first = "") {
 		"$text=$out.Result + $err.Result; if ($p.ExitCode -ne 0) { throw ('WSL exited with code ' + $p.ExitCode + ': ' + $text) }",
 		"} catch { Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show(('PanCode could not open.' + [Environment]::NewLine + $_.Exception.Message + [Environment]::NewLine + 'Open your WSL terminal and run: pancode doctor --fix'), 'PanCode launch failed', 'OK', 'Error'); exit 1 }",
 	].join("; ");
-	return `\uFEFFparam([switch]$NewWindow)\n${first}${script}\n`;
+	return `\uFEFFparam([switch]$NewWindow)\n${script}\n`;
 }
 
 export function visibleWslArguments(scriptPath: string, scriptArgs: readonly string[] = []) {
@@ -664,6 +668,24 @@ export function headlessPowerShellArguments(
 		.join(" ");
 	if (args.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
 	return args;
+}
+
+function windowLaunchStep(command: readonly string[], sysRoot: string): string {
+	const [program, ...args] = /\.(?:cmd|bat)$/iu.test(command[0] ?? "")
+		? [win32.join(sysRoot, "System32", "cmd.exe"), "/c", ...command]
+		: command;
+	if (program === undefined) return "";
+	return `try { $wl=New-Object System.Diagnostics.ProcessStartInfo; $wl.FileName=${psSingleQuoted(program)}; $wl.Arguments=${psSingleQuoted(args.map(windowsArgument).join(" "))}; $wl.UseShellExecute=$false; $wl.CreateNoWindow=$true; $wp=[System.Diagnostics.Process]::Start($wl); if(-not $wp.WaitForExit(15000)){ $wp.Kill() } } catch {}`;
+}
+
+function windowLaunchCommand(
+	pantermDir: string,
+	pancode: readonly string[],
+	wsl?: { exe: string; distro: string; user: string },
+): string[] {
+	return wsl
+		? [wsl.exe, "-d", wsl.distro, "-u", wsl.user, "--cd", pantermDir, "--exec", ...pancode, ...windowLaunchArguments(".")]
+		: [...pancode, ...windowLaunchArguments(pantermDir)];
 }
 
 export interface WindowsJumpListItem {
@@ -745,6 +767,8 @@ export type WindowsEmbeddedLaunchSpec = {
 	dataToolsDir?: string;
 	systemRoot?: string;
 	fallbackCommand: readonly string[];
+	/** The PanCode command that applies `interface.windowStartState` to `pantermDir` before PanTerm starts. */
+	windowLaunchCommand?: readonly string[];
 	/** Set when the launched PanCode runs inside a WSL2 distribution so `-Directory` / `-PickFolder` pass `--cd`. */
 	wslShell?: { distro: string; user: string; command: readonly string[] };
 };
@@ -771,6 +795,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		: [...spec.fallbackCommand];
 	const ptArgs = nativePantermArguments(spec.pantermDir);
 	const fallbackArgs = fallbackArgv.map(windowsArgument).join(" ");
+	const windowLaunch = windowLaunchStep(spec.windowLaunchCommand ?? [], sysRoot);
 	const pantermVersion = readPantermVersion();
 	const resolveLines = [
 		"$pt=Find-InRoot $env:PANCODE_PROGRAMS_DIR",
@@ -820,7 +845,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 				"if($targetDir){ if(Test-Path -LiteralPath $targetDir -PathType Container){ $workDir=$targetDir; $runPtArgs=$ptArgs + ' --working-dir ' + (Quote-WinArg $targetDir) } else { $notice='Folder no longer exists: ' + $targetDir + ' -- opening PanCode in your default folder.'; [Console]::Error.WriteLine($notice); $env:PANCODE_LAUNCHER_NOTICE=$notice } }",
 			];
 	const script = [
-		"param([switch]$NewWindow,[switch]$PickFolder,[string]$Directory='')",
+		"param([switch]$NewWindow,[switch]$PickFolder,[switch]$Minimized,[string]$Directory='')",
 		"$ErrorActionPreference='Stop'",
 		"function Test-Exe([string]$p){ if(-not $p -or -not (Test-Path -LiteralPath $p -PathType Leaf)){return $false}; $it=Get-Item -LiteralPath $p -ErrorAction SilentlyContinue; return ($null -ne $it -and $it.Length -gt 0) }",
 		"function Quote-WinArg([string]$v){ if($v -eq ''){return '\"\"'}; if($v -match '^[\\w@%+=:,./~-]+$'){return $v}; $e=[regex]::Replace($v,'(\\\\*)\\\"','$1$1\\\"'); $e=[regex]::Replace($e,'(\\\\+)$','$1$1'); return '\"' + $e + '\"' }",
@@ -835,9 +860,11 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		`$fallbackArgs=${literal(fallbackArgs)}`,
 		...dirLines,
 		...resolveLines,
-		"$launched=$false",
-		"if($pt -and (Test-Path -LiteralPath (Join-Path $cfgDir 'config.toml') -PathType Leaf)){ if($runPtArgs -eq $ptArgs){ $env:PANCODE_LAUNCHER_WINDOW='1'; if($NewWindow){ $runPtArgs+=' --working-dir ' + (Quote-WinArg ([Environment]::CurrentDirectory)) } } else { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore }; try { $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$pt; $psi.Arguments=$runPtArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=[System.Diagnostics.ProcessWindowStyle]::Normal; $proc=[System.Diagnostics.Process]::Start($psi); if($null -ne $proc){ if($proc.WaitForExit(1500)){ $launched=($proc.ExitCode -eq 0) } else { $launched=$true } } } catch { $launched=$false } finally { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore } }",
-		"if(-not $launched){ $sysRoot=if($env:SystemRoot){$env:SystemRoot}else{'C:\\Windows'}; $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=Join-Path $sysRoot 'System32\\conhost.exe'; $psi.Arguments=$runFallbackArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=[System.Diagnostics.ProcessWindowStyle]::Normal; [void][System.Diagnostics.Process]::Start($psi) }",
+		"$launched=$false; $winStyle=if($Minimized){[System.Diagnostics.ProcessWindowStyle]::Minimized}else{[System.Diagnostics.ProcessWindowStyle]::Normal}",
+		"if($pt -and (Test-Path -LiteralPath (Join-Path $cfgDir 'config.toml') -PathType Leaf)){ " +
+			(windowLaunch ? `${windowLaunch}; ` : "") +
+			"if($runPtArgs -eq $ptArgs){ $env:PANCODE_LAUNCHER_WINDOW='1'; if($NewWindow){ $runPtArgs+=' --working-dir ' + (Quote-WinArg ([Environment]::CurrentDirectory)) } } else { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore }; try { $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$pt; $psi.Arguments=$runPtArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=$winStyle; $proc=[System.Diagnostics.Process]::Start($psi); if($null -ne $proc){ if($Minimized){ try { $idCs=Join-Path $PSScriptRoot 'identity.cs'; if(Test-Path -LiteralPath $idCs -PathType Leaf){ Add-Type -Path $idCs; for($i=0;$i -lt 25 -and -not $proc.HasExited;$i++){ $proc.Refresh(); if($proc.MainWindowHandle -ne [IntPtr]::Zero){ [PancodeIdentity]::Minimize($proc.MainWindowHandle.ToInt64()); break }; Start-Sleep -Milliseconds 200 } } } catch {} }; if($proc.WaitForExit(1500)){ $launched=($proc.ExitCode -eq 0) } else { $launched=$true } } } catch { $launched=$false } finally { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore } }",
+		"if(-not $launched){ $sysRoot=if($env:SystemRoot){$env:SystemRoot}else{'C:\\Windows'}; $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=Join-Path $sysRoot 'System32\\conhost.exe'; $psi.Arguments=$runFallbackArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=$winStyle; [void][System.Diagnostics.Process]::Start($psi) }",
 		"} catch { Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show(('PanCode could not open.' + [Environment]::NewLine + $_.Exception.Message + [Environment]::NewLine + 'Run: pancode doctor --fix'), 'PanCode launch failed', 'OK', 'Error'); exit 1 }",
 	].join("\n");
 	return `\uFEFF${script}\n`;
@@ -1039,10 +1066,10 @@ async function withMenuOwnerLock<T>(
 	}
 }
 
-async function readMenuOwner(guiRoot: string): Promise<MenuOwnerRecord | null> {
+async function readMenuOwner(guiRoot: string, file = menuOwnerFileName): Promise<MenuOwnerRecord | null> {
 	let text: Buffer | null;
 	try {
-		text = await bytes(join(guiRoot, menuOwnerFileName));
+		text = await bytes(join(guiRoot, file));
 	} catch (error) {
 		if (isUnreadableLauncherError(error)) {
 			throw new UnreadableMenuOwnerError(
@@ -1599,7 +1626,7 @@ async function installNativeWindowsLauncher(
 	const matcher = nativeMenuMatcher(appDirectory, env);
 	const manifestFile = join(directory, manifestName);
 	let committed = false;
-	return withMenuOwnerLock(
+	const installed = await withMenuOwnerLock(
 		guiRoot,
 		async () => {
 			const wslTarget = await detectWslPancode(runPs);
@@ -1681,6 +1708,14 @@ async function installNativeWindowsLauncher(
 						dataToolsDir,
 						systemRoot,
 						fallbackCommand,
+						windowLaunchCommand:
+							wslTarget !== null
+								? windowLaunchCommand(pantermDirectory, [wslTarget.command], {
+										exe: win32.join(systemRoot, "System32", "wsl.exe"),
+										distro: wslTarget.distro,
+										user: wslTarget.user,
+									})
+								: windowLaunchCommand(pantermDirectory, fallbackCommand),
 						...(wslTarget !== null
 							? { wslShell: { distro: wslTarget.distro, user: wslTarget.user, command: [wslTarget.command] } }
 							: {}),
@@ -1792,6 +1827,7 @@ async function installNativeWindowsLauncher(
 		},
 		{ isCommitted: () => committed },
 	);
+	return syncWindowsLoginAfterInstall(installed, directory, runPs, env, folders?.[1]);
 }
 
 /**
@@ -1817,28 +1853,20 @@ async function wslLauncherContent(
 	}
 	const pantermDir = `${windowsDirectory}\\panterm`;
 	const launchScriptWin = `${windowsDirectory}\\launch.ps1`;
+	const wslExe = "C:\\Windows\\System32\\wsl.exe";
+	const prepareWindow = windowLaunchCommand(pantermDir, terminal, { exe: wslExe, distro, user });
 	// The Start Menu entry always points at `conhost.exe --headless` running `launch.ps1`, which resolves this build's
 	// shipped `panterm.exe` at launch time and falls back to `conhost.exe` running WSL terminal PanCode when absent.
-	// Sign-in starts the background service and launches `panterm.exe --hidden` only if the shipped receipt matches.
-	const startHiddenPanterm = `${[
-		`$ptDir=Join-Path ${psSingleQuoted(local)} 'PanCode\\PanTerm'`,
-		"$ptBin=Join-Path $ptDir 'panterm.exe'",
-		"$ptRec=Join-Path $ptDir 'pancode-install.json'",
-		"if((Test-Path -LiteralPath $ptBin -PathType Leaf) -and (Test-Path -LiteralPath $ptRec -PathType Leaf) -and (((Get-Item -LiteralPath $ptRec -Force -ErrorAction SilentlyContinue).Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)){",
-		`  try { $j=Get-Content -LiteralPath $ptRec -Raw -Encoding UTF8 | ConvertFrom-Json; if($j.owner -eq 'pancode' -and $j.id -eq 'panterm' -and $j.version -eq ${psSingleQuoted(readPantermVersion())}){ Start-Process -FilePath $ptBin -ArgumentList ${psSingleQuoted(`${nativePantermArguments(pantermDir)} --hidden`)} } } catch {}`,
-		"}",
-	].join("; ")}\n`;
+	// Sign-in only wakes WSL and starts the background app; `interface.openAtLogin` manages `Startup\PanCode.lnk`.
 	const scripts: Record<string, string> = {
 		"open.ps1": visibleWslScript(wslLaunchArguments(distro, user, launch, directory, "open", launcher)),
-		"start.ps1": visibleWslScript(
-			wslLaunchArguments(distro, user, launch, directory, "start", launcher),
-			startHiddenPanterm,
-		),
+		"start.ps1": visibleWslScript(wslLaunchArguments(distro, user, launch, directory, "start", launcher)),
 		"launch.ps1": windowsEmbeddedLaunchScript({
 			mode: "wsl",
 			pantermDir,
 			localAppData: local,
-			fallbackCommand: ["C:\\Windows\\System32\\wsl.exe", "-d", distro, "-u", user, "--cd", "~", "--exec", ...terminal],
+			fallbackCommand: [wslExe, "-d", distro, "-u", user, "--cd", "~", "--exec", ...terminal],
+			windowLaunchCommand: prepareWindow,
 			wslShell: { distro, user, command: terminal },
 		}),
 		"identity.cs": windowsIdentitySource,
@@ -1912,7 +1940,7 @@ export async function installWindowsLauncher(
 	const manifestFile = join(directory, manifestName);
 	const localPantermDirectory = windowsToWsl(pantermDirectory, mountRoot);
 	let committed = false;
-	return withMenuOwnerLock(
+	const installed = await withMenuOwnerLock(
 		guiRoot,
 		async () => {
 			// Under the lock, so a sibling that claimed the entry since the status read keeps it.
@@ -2086,6 +2114,7 @@ export async function installWindowsLauncher(
 		},
 		{ isCommitted: () => committed },
 	);
+	return installed.status === "installed" ? syncWindowsLoginAfterInstall(installed, directory, runPs, env) : installed;
 }
 
 /**
@@ -2209,6 +2238,7 @@ export async function uninstallWindowsLauncher(
 				});
 			}
 			if (!menuHandedToSibling) await clearMenuOwnerIfSelf(guiRoot, selfId);
+			await removeOwnedLoginShortcutLocked(manifest, guiRoot, selfId, runPs);
 			await unlink(join(directory, manifestName));
 		},
 		{ primaryRole: "Windows launcher removal failed" },
@@ -2244,4 +2274,138 @@ export async function assertWindowsLauncherRemovable(
 	if (changed) throw new Error("Windows launcher files were changed; they will not be removed.");
 	if (menuHandedToSibling) return null;
 	return (await bytes(state.manifest.menuPath)) !== null ? state.manifest.menuPath : null;
+}
+
+const loginShortcutScript =
+	"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; $l=$s.CreateShortcut($env:PANCODE_WIN_LOGIN_PATH); $l.TargetPath=$env:PANCODE_WIN_TARGET; $l.Arguments=$env:PANCODE_WIN_MENU_ARGS; if($env:PANCODE_WIN_ICON){$l.IconLocation=$env:PANCODE_WIN_ICON}; $l.Description='Opens PanCode minimized when you sign in'; $l.WindowStyle=7; $l.Save()";
+
+async function loginShortcutTarget(manifest: Manifest, runPs: RunWindowsPowerShell, startupHint?: string) {
+	const mountRoot =
+		manifest.mode === "wsl" ? deriveWslMountRoot(manifest.appDirectory, manifest.appLocalDirectory) : "/mnt";
+	const startup =
+		manifest.mode === "wsl"
+			? manifest.folders[1]
+			: startupHint || (await runPs(foldersScript)).trim().split(/\r?\n/u)[1]?.trim();
+	if (!startup) throw new Error("Windows did not report the Startup folder.");
+	const winJoin = manifest.mode === "wsl" ? win32.join : join;
+	const path = winJoin(startup, loginShortcutName);
+	return { mountRoot, winJoin, path, local: toLocalWindowsPath(path, mountRoot) };
+}
+
+async function inspectLoginClaim(local: string, guiRoot: string, selfId: string, mountRoot: string) {
+	let current: Buffer | null;
+	try {
+		current = await bytes(local);
+	} catch (error) {
+		if (isUnreadableLauncherError(error)) return "other" as const;
+		throw error;
+	}
+	if (current === null) return "absent" as const;
+	const claim = await readMenuOwner(guiRoot, loginOwnerFileName).catch((error) => {
+		if (isUnreadableLauncherError(error)) return null;
+		throw error;
+	});
+	if (claim === null || sha256Hex(current) !== claim.menuSha256) return "other" as const;
+	if (claim.id === selfId) return "own" as const;
+	return (await isSiblingLive(guiRoot, claim, mountRoot)) ? ("sibling" as const) : ("other" as const);
+}
+
+async function removeOwnedLoginShortcutLocked(
+	manifest: Manifest,
+	guiRoot: string,
+	selfId: string,
+	runPs: RunWindowsPowerShell,
+): Promise<void> {
+	const claim = await readMenuOwner(guiRoot, loginOwnerFileName).catch(() => null);
+	if (claim?.id !== selfId) return;
+	const target = await loginShortcutTarget(manifest, runPs).catch(() => null);
+	if (target === null) return;
+	const state = await inspectLoginClaim(target.local, guiRoot, selfId, target.mountRoot).catch(() => "other" as const);
+	if (state === "own") {
+		await unlink(target.local).catch((error: NodeJS.ErrnoException) => {
+			if (!missing(error)) throw error;
+		});
+	}
+	if (state === "own" || state === "absent") {
+		await unlink(join(guiRoot, loginOwnerFileName)).catch((error: NodeJS.ErrnoException) => {
+			if (!missing(error)) throw error;
+		});
+	}
+}
+
+/**
+ * Inspects or updates `Startup\PanCode.lnk` (`interface.openAtLogin`) for the launcher in `directory`, using
+ * `login-owner.json` for verified native/WSL handoff. Unverified or unreadable files are never changed.
+ */
+export async function windowsLoginShortcut(
+	directory: string,
+	want?: boolean,
+	runPs: RunWindowsPowerShell = runWindowsPowerShell,
+	env: NodeJS.ProcessEnv = process.env,
+	startupHint?: string,
+): Promise<{ path: string | null; state: "absent" | "own" | "sibling" | "other" }> {
+	const state = await readManifestState(directory);
+	if (state.kind !== "valid") return { path: null, state: "absent" };
+	const manifest = state.manifest;
+	const localAppDir = manifestLocalAppDir(manifest);
+	const guiRoot = dirname(localAppDir);
+	const selfId = basename(localAppDir);
+	const { mountRoot, winJoin, path, local } = await loginShortcutTarget(manifest, runPs, startupHint);
+	if (want === undefined) return { path, state: await inspectLoginClaim(local, guiRoot, selfId, mountRoot) };
+	return withMenuOwnerLock(guiRoot, async () => {
+		const found = await inspectLoginClaim(local, guiRoot, selfId, mountRoot);
+		if (found === "other" || (!want && found !== "own")) return { path, state: found };
+		if (!want) {
+			await unlink(local);
+			await unlink(join(guiRoot, loginOwnerFileName)).catch((error: NodeJS.ErrnoException) => {
+				if (!missing(error)) throw error;
+			});
+			return { path, state: "absent" as const };
+		}
+		const icon = manifest.files.find((file) => file.path.endsWith(".ico"));
+		await makeDirectory(dirname(local));
+		await runPs(loginShortcutScript, {
+			PANCODE_WIN_LOGIN_PATH: path,
+			PANCODE_WIN_TARGET: nativeWindowsHostTarget(env),
+			PANCODE_WIN_MENU_ARGS: headlessPowerShellArguments(winJoin(manifest.appDirectory, "launch.ps1"), env, [
+				"-Minimized",
+			]),
+			PANCODE_WIN_ICON: icon ? `${winJoin(manifest.appDirectory, basename(icon.path))},0` : "",
+		});
+		const written = await bytes(local);
+		if (written === null) throw new Error("Windows did not create the sign-in shortcut.");
+		const record: MenuOwnerRecord = {
+			v: 1,
+			owner,
+			id: selfId,
+			mode: manifest.mode,
+			menuSha256: sha256Hex(written),
+			manifestPath: join(directory, manifestName),
+		};
+		await publish(join(guiRoot, loginOwnerFileName), `${JSON.stringify(record, null, 2)}\n`);
+		return { path, state: "own" as const };
+	});
+}
+
+async function syncWindowsLoginAfterInstall<T extends { status: "installed"; warning?: string }>(
+	installed: T,
+	directory: string,
+	runPs: RunWindowsPowerShell,
+	env: NodeJS.ProcessEnv,
+	startupHint?: string,
+): Promise<T> {
+	const configDir =
+		env.PANCODE_CONFIG_DIR?.trim() || (env.PANCODE_HOME?.trim() ? join(env.PANCODE_HOME.trim(), "config") : undefined);
+	if (!readUserWindowSettings(configDir).openAtLogin) return installed;
+	try {
+		const res = await windowsLoginShortcut(directory, true, runPs, env, startupHint);
+		if (res.state === "other" && res.path !== null) {
+			const note = `PanCode left ${res.path} alone because it did not write it; move it aside to let PanCode manage the sign-in entry.`;
+			return { ...installed, warning: installed.warning ? `${installed.warning} ${note}` : note };
+		}
+	} catch {
+		const note = "Windows sign-in shortcut could not be updated.";
+		return { ...installed, warning: installed.warning ? `${installed.warning} ${note}` : note };
+	}
+	return installed;
 }

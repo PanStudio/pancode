@@ -317,7 +317,11 @@ const SCOPES: Readonly<Record<Verb, readonly string[]>> = {
 
 const ARITY: Readonly<Record<Verb, number>> = { get: 1, set: 2, unset: 1 };
 
-export function runConfigSettingCommand(verb: Verb, args: ReadonlyArray<string>, cwd = process.cwd()): number {
+export async function runConfigSettingCommand(
+	verb: Verb,
+	args: ReadonlyArray<string>,
+	cwd = process.cwd(),
+): Promise<number> {
 	// A verb named like an Object.prototype member (toString, constructor) is an unknown subcommand, refused as
 	// `config bogus` is, not looked up through the prototype.
 	if (!Object.hasOwn(SCOPES, verb)) {
@@ -353,18 +357,26 @@ export function runConfigSettingCommand(verb: Verb, args: ReadonlyArray<string>,
 		}
 		const pointer = routingPointer(path);
 		if (pointer !== null) throw new SettingUsageError(`${path} is routing; ${pointer}`);
+		const syncLogin = async () =>
+			scope === "user" && path === "interface.openAtLogin"
+				? (await import("../lib/panterm/window-launch.js")).syncOpenAtLogin()
+				: null;
+		const emit = (payload: Record<string, unknown>, line: string, notice: string | null) => {
+			if (json) writeJson(process.stdout, jsonDocument({ ...payload, ...(notice ? { notice } : {}) }));
+			else {
+				process.stdout.write(`${line}\n`);
+				if (notice !== null) process.stderr.write(`${notice}\n`);
+			}
+			return EXIT_CODES.success;
+		};
 		if (verb === "set") {
 			const text = valueText(control, parsed.positional[1] as string);
 			const file = scope === "project" ? setProject(path, text, cwd) : setUser(path, text);
 			const value = getAtPath(scope === "project" ? readLayeredSettings(cwd).settings : readSettings(), path) ?? null;
-			if (json) writeJson(process.stdout, jsonDocument({ path, scope, value, file }));
-			else process.stdout.write(`Saved ${path} = ${renderValue(value)} in ${file}.\n`);
-			return EXIT_CODES.success;
+			return emit({ path, scope, value, file }, `Saved ${path} = ${renderValue(value)} in ${file}.`, await syncLogin());
 		}
 		const file = scope === "project" ? unsetProject(path, cwd) : unsetUser(path);
-		if (json) writeJson(process.stdout, jsonDocument({ path, scope, removed: true, file }));
-		else process.stdout.write(`Removed ${path} from ${file}.\n`);
-		return EXIT_CODES.success;
+		return emit({ path, scope, removed: true, file }, `Removed ${path} from ${file}.`, await syncLogin());
 	} catch (error) {
 		const failure = failureOf(error);
 		writeCliFailure({ path: commandPath, slug: failure.slug, message: describe(error), json });

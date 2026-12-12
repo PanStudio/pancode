@@ -6,6 +6,7 @@ import { backgroundCapability } from "../../contracts/launch-capability.js";
 import { controlService } from "../process-policy.js";
 import { backgroundRemoval, defaultBackgroundDir, sameInstallation } from "./background.js";
 import { contents, launcherStatus, uninstallLauncher } from "./install.js";
+import { ownedLoginEntry } from "./login-entry.js";
 import { macosAppStatus, uninstallMacosApp } from "./macos-app.js";
 import type { RunWindowsPowerShell } from "./windows.js";
 
@@ -82,7 +83,12 @@ export async function prepareGuiUninstall(
 		}
 	}
 
+	// Only an entry PanCode can show it wrote is listed and removed; one it cannot check stays.
+	const login = options.backgroundOnly
+		? null
+		: await ownedLoginEntry({ platform, stateDir: options.stateDir, ...(runPs ? { runPs } : {}) }).catch(() => null);
 	const items = [
+		...(login ? [{ label: "Sign-in entry", path: login.path }] : []),
 		...backgrounds.flatMap((plan) => [
 			{ label: "Background service", path: plan.path },
 			...(plan.desktopPath ? [{ label: "Desktop launcher", path: plan.desktopPath }] : []),
@@ -99,6 +105,8 @@ export async function prepareGuiUninstall(
 			const current = await prepareGuiUninstall(options, control, platform, runPs);
 			if (JSON.stringify(current.items) !== JSON.stringify(items))
 				throw new Error("Web installation changed during confirmation; run uninstall again.");
+			// Windows proves the entry through the launcher record the background removal deletes, so it goes first.
+			await login?.remove();
 			for (const plan of backgrounds) await plan.remove();
 			if (ownedLinuxDesktop) await uninstallLauncher(options.desktopPrefix, "linux");
 			if (ownedMacosApp) await uninstallMacosApp(defaultDir);

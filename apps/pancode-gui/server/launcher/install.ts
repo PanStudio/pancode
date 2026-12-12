@@ -942,6 +942,14 @@ async function pantermEntry(
 export async function launcher(args: string[], paths: LaunchPaths, platform: NodeJS.Platform = process.platform) {
 	const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { prefix: { type: "string" } } });
 	const command = positionals[0];
+	// The sign-in entry (interface.openAtLogin) names the default window launcher, so it follows that one.
+	const login = values.prefix === undefined ? await import("./login-entry.js") : null;
+	if (command === "login" && login !== null && positionals.length === 1) {
+		// Every settings surface runs this as it saves the setting; it prints only what the operator must know.
+		const notice = await login.syncLoginEntry();
+		if (notice !== null) console.log(notice);
+		return;
+	}
 	if (positionals.length !== 1 || !["install", "status", "uninstall"].includes(command ?? ""))
 		throw new Error(
 			"Usage: pancode gui launcher install|status|uninstall [--prefix <absolute desktop applications directory>]",
@@ -970,4 +978,10 @@ export async function launcher(args: string[], paths: LaunchPaths, platform: Nod
 				: await launcherStatus(prefix, platform);
 	console.log(JSON.stringify(result, null, 2));
 	if (result.status === "conflict" || result.status === "unavailable") process.exitCode = 1;
+	else if (command === "install" && login !== null) {
+		const notice = await login.syncLoginEntry();
+		if (notice !== null) console.error(notice);
+	} else if (command === "uninstall" && login !== null) {
+		await (await login.ownedLoginEntry())?.remove();
+	}
 }

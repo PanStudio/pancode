@@ -145,6 +145,8 @@ const CHOICES: Record<string, readonly string[]> = {
 	"interface.exitSummary": ["on", "off"],
 	"interface.home": ["auto", "off"],
 	"interface.optionAsAlt": ["auto", "both", "left"],
+	"interface.launchTarget": ["home", "last-project"],
+	"interface.windowStartState": ["remembered", "maximized"],
 	"telemetry.mode": ["standard", "research"],
 	"report.offers": ["ask", "off"],
 	"prompts.profile": ["v1", "v2"],

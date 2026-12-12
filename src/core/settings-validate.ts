@@ -77,6 +77,7 @@ import {
 import { MAX_TIMER_DELAY_MS } from "./timers.js";
 import { isRecord } from "./type-guards.js";
 import { OPTION_AS_ALT_VALUES } from "./views/keyboard-actions.js";
+import { WINDOW_LAUNCH_TARGETS, WINDOW_START_STATES } from "./window-settings.js";
 
 const TOP_LEVEL_KEYS = [
 	"version",
@@ -1059,6 +1060,9 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			"keybindings",
 			"optionAsAlt",
 			"linkedFolders",
+			"launchTarget",
+			"windowStartState",
+			"openAtLogin",
 		]);
 		if ("frameRate" in ui) {
 			const parsed = expectInteger(issues, "interface.frameRate", ui.frameRate, {
@@ -1071,7 +1075,7 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			const parsed = expectInteger(issues, "interface.guiTurnCapacity", ui.guiTurnCapacity, { min: 1, max: 16 });
 			if (parsed !== undefined) settings.interface.guiTurnCapacity = parsed;
 		}
-		for (const key of ["terminalProgress", "desktopNotifications", "autoUpdate"] as const) {
+		for (const key of ["terminalProgress", "desktopNotifications", "autoUpdate", "openAtLogin"] as const) {
 			if (!(key in ui)) continue;
 			const parsed = expectBoolean(issues, `interface.${key}`, ui[key]);
 			if (parsed !== undefined) (settings.interface as unknown as Record<string, unknown>)[key] = parsed;
@@ -1092,6 +1096,8 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			["fullscreenScrollbar", ["hidden", "auto", "always"]],
 			["home", ["auto", "off"]],
 			["optionAsAlt", OPTION_AS_ALT_VALUES],
+			["launchTarget", WINDOW_LAUNCH_TARGETS],
+			["windowStartState", WINDOW_START_STATES],
 		] as const) {
 			if (!(key in ui)) continue;
 			const parsed = expectEnum(issues, `interface.${key}`, ui[key], allowed);

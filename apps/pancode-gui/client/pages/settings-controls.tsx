@@ -151,7 +151,7 @@ function ControlRow({
 	const [structuredValid, setStructuredValid] = useState(true);
 	const [editorRevision, setEditorRevision] = useState(0);
 	const [confirmed, setConfirmed] = useState(false),
-		[saved, setSaved] = useState<{ sentences: string[]; timing: SettingWritten["timing"] } | null>(null);
+		[saved, setSaved] = useState<{ sentences: string[]; timing: SettingWritten["timing"]; notice?: string } | null>(null);
 	const write = useMutation({
 		meta: { errorSurface: "inline" },
 		scope: { id: `settings-write:${workspaceId}` },
@@ -160,6 +160,7 @@ function ControlRow({
 			setSaved({
 				sentences: writtenSentences(result.changed, result.controls.controls, control.path),
 				timing: result.timing,
+				...(result.notice ? { notice: result.notice } : {}),
 			});
 			onDraft(null, variables.value);
 			setConfirmed(false);
@@ -427,7 +428,8 @@ function ControlRow({
 						)}
 						{saved && (
 							<p className="setting-control__saved" role="status">
-								{saved.sentences.join(" ")} {control.timingNote ? `${control.timingNote}.` : TIMING_SENTENCE[saved.timing]}
+								{saved.sentences.join(" ")}{" "}
+								{saved.notice ?? (control.timingNote ? `${control.timingNote}.` : TIMING_SENTENCE[saved.timing])}
 							</p>
 						)}
 					</form>

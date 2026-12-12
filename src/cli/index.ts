@@ -466,7 +466,15 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	["mcp", async (subArgs) => (await import("./mcp.js")).runMcpCommand(subArgs)],
 	["store", async (subArgs) => (await import("./store.js")).runStoreCommand(subArgs)],
 	["verifiers", async (subArgs) => (await import("./verifiers.js")).runVerifiersCommand(subArgs)],
-	["gui", async (subArgs) => (await import("./gui.js")).runGuiCommand(subArgs)],
+	[
+		"gui",
+		async (subArgs) => {
+			// Every window launcher runs this before it starts PanTerm, so it answers without the graphical app's bundle.
+			if (subArgs[0] === "launcher" && subArgs[1] === "window")
+				return (await import("../lib/panterm/window-launch.js")).runWindowLaunch(subArgs.slice(2));
+			return (await import("./gui.js")).runGuiCommand(subArgs);
+		},
+	],
 	["archive", async (subArgs) => (await import("./archive.js")).runArchiveCommand(subArgs)],
 	["context", async (subArgs) => (await import("./context.js")).runContextCommand(subArgs)],
 	[

@@ -119,6 +119,9 @@ public static class PancodeIdentity {
     public static void Close(long handle) {
         PostMessage(new IntPtr(handle),0x0010,IntPtr.Zero,IntPtr.Zero);
     }
+    public static void Minimize(long handle) {
+        ShowWindow(new IntPtr(handle),6);
+    }
     public static IntPtr Window(int pid) {
         IntPtr result=IntPtr.Zero;
         EnumWindows((window,state)=> {

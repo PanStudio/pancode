@@ -405,6 +405,17 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 		deps.bus.subscribe("config.hot_reloaded", (payload) => {
 			deps.onConfigHotReload?.(payload.settings);
 			deps.refreshSettingsOverlay();
+			// The sign-in entry follows interface.openAtLogin as soon as this session sees it change, by any surface.
+			if (payload.diff.hotReload.includes("interface.openAtLogin"))
+				void import("../lib/panterm/window-launch.js")
+					.then(({ syncOpenAtLogin }) => syncOpenAtLogin())
+					.then(
+						(notice) => {
+							if (notice !== null) deps.notify("warning", notice, "config:open-at-login", 0);
+							else deps.dismissNotification("config:open-at-login");
+						},
+						() => undefined,
+					);
 		}),
 		deps.bus.subscribe("config.reload_failed", (payload) => {
 			if (deps.isReloadReporting?.()) return;

@@ -1183,12 +1183,15 @@ function stripProjectRuntimeTrust(
  * private local file does not travel with the checkout to another host.
  */
 /**
- * The Option key belongs to the operator's physical keyboard and linked folders to the operator's disks, neither of
- * which a repository describes.
+ * The Option key belongs to the operator's physical keyboard, linked folders to the operator's disks and the window
+ * settings to the operator's desktop, none of which a repository describes.
  */
 const USER_ONLY_INTERFACE_KEYS = {
 	optionAsAlt: "the Option key setting is set only in user settings; project value ignored",
 	linkedFolders: "linked folders are set only in user settings; project value ignored",
+	launchTarget: "the window launch target is set only in user settings; project value ignored",
+	windowStartState: "the window start state is set only in user settings; project value ignored",
+	openAtLogin: "opening the window at sign-in is set only in user settings; project value ignored",
 } as const;
 
 function stripProjectUserInterface(

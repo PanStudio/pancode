@@ -15629,6 +15629,9 @@
 										"timing": {
 											"$ref": "#/components/schemas/Union_d85bd6b4"
 										},
+										"notice": {
+											"type": "string"
+										},
 										"controls": {
 											"type": "object",
 											"required": ["sections", "controls", "userFile"],
