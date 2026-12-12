@@ -76,7 +76,7 @@ function completedReroutes(
  *    scopes (session, thread, project.local, project, user, default),
  * 3. Plus legacy in-memory session fallback when no session route writer was registered.
  */
-function resolveDispatchHosts(
+export function resolveDispatchHosts(
 	req: Pick<DispatchRequest, "agentId" | "host" | "hosts" | "ownerSessionId">,
 	settings: Readonly<PancodeSettings> | undefined,
 	sessionId: string | null | undefined,
