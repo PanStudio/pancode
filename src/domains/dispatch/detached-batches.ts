@@ -246,7 +246,8 @@ function deliveryView(record: DetachedBatchRecord): DetachedBatchRecord {
 	const delivery = pendingDelivery(record.id, pendingCollector ?? SESSIONLESS_COLLECTOR);
 	if (delivery === "held") return record;
 	if (delivery === "open" || pendingCollector === null) return batch;
-	return { ...batch, collectedBy: pendingCollector, collectedAt: delivery.at };
+	// Keep pendingCollector alongside collectedAt so turn control can finalize the ledger mark once.
+	return { ...batch, pendingCollector, collectedBy: pendingCollector, collectedAt: delivery.at };
 }
 
 export async function registerDetachedBatch(input: RegisterDetachedBatchInput): Promise<DetachedBatchRecord> {

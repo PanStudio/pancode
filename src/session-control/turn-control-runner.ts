@@ -59,6 +59,14 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 			if (input.signal.aborted || !dispatch) return empty;
 			try {
 				const snapshot = dispatch.detached?.list({ includeCollected: true }) ?? [];
+				// Finalize any pending ledger mark whose collector crashed after committing to its session file.
+				for (const batch of snapshot) {
+					if (batch.collectedAt !== null && typeof batch.pendingCollector === "string") {
+						await dispatch.detached?.markCollected(batch.id, batch.pendingCollector).catch(() => {
+							// Best-effort ledger finalization; another session or turn can retry if the ledger is busy.
+						});
+					}
+				}
 				const ready = deps.getTurnConstraints() === undefined ? deps.finishedDetachedBatchIds(snapshot) : [];
 				if (snapshot.length === 0 && ready.length === 0) return empty;
 				const owner = dispatchOwnerOf(dispatch, deps.getInvokeOptions?.().sessionId);
