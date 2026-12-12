@@ -153,19 +153,17 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		)
 			return;
 		pantermWorkspaceStarted = true;
-		const current = session?.current();
-		const initialBind = current
-			? { cwd: current.cwd, session: current.id }
-			: detectTerminalHost().homeSession || options.resume?.kind === "picker"
-				? null
-				: { cwd: process.cwd(), session: "" };
+		const getCurrentTarget = () => {
+			const current = session?.current();
+			return current ? { cwd: current.cwd, session: current.id } : null;
+		};
+		const initialBind =
+			getCurrentTarget() ??
+			(detectTerminalHost().homeSession || options.resume?.kind === "picker" ? null : { cwd: process.cwd(), session: "" });
 		pantermWorkspaceReporter = workspaceRecoveryModule.createPantermWorkspaceReporter({
 			paneId: pantermWorkspace.paneId,
 			bus,
-			getCurrentTarget: () => {
-				const active = session?.current();
-				return active ? { cwd: active.cwd, session: active.id } : null;
-			},
+			getCurrentTarget,
 			initialBind,
 			onWarn: deliverHostWarning,
 		});
