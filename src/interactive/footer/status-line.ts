@@ -151,7 +151,7 @@ function pathForms(path: string, style: "full" | "parent" | "base"): string[] {
 }
 
 /** Elide a long model id keeping its suffix when narrower than `max`. */
-function elideModelId(id: string, max: number): string {
+export function elideModelId(id: string, max: number): string {
 	const room = Math.max(MODEL_ID_MIN_CELLS, max);
 	if (visibleWidth(id) <= room) return id;
 	const leaf = id.slice(id.lastIndexOf("/") + 1);
@@ -1270,4 +1270,18 @@ export function renderStatusLineParts(
 		lastMemo = { key: memoKey, baseKey, alertRows, feedback, row2: cachedRow2, parts };
 	}
 	return parts;
+}
+
+/**
+ * Render the Hybrid B->A status line region (alert row if live, status bar, and key/whisper row).
+ * Memoized by width x tier x facts revision when `state.factsRevision` is supplied.
+ */
+export function renderStatusLine(
+	state: FooterDashboardRenderState,
+	width: number,
+	terminalRows = Number.POSITIVE_INFINITY,
+	themeOverride?: PancodeTheme,
+): string[] {
+	const { alertRows, bodyRows } = renderStatusLineParts(state, width, terminalRows, themeOverride);
+	return [...alertRows, ...bodyRows];
 }

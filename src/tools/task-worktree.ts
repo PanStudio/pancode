@@ -639,7 +639,7 @@ function removeWorktreeDirectory(worktree: TaskWorktree): void {
 	}
 }
 
-function cleanupTaskWorktree(worktree: TaskWorktree, deleteBranch: boolean): void {
+export function cleanupTaskWorktree(worktree: TaskWorktree, deleteBranch: boolean): void {
 	assertOwnership(worktree);
 	removeWorktreeDirectory(worktree);
 	if (deleteBranch) git(worktree.root, ["branch", "-D", worktree.branch]);
