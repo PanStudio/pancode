@@ -20,12 +20,13 @@ import {
 	listManagedRemoteTabs,
 	REMOTE_TAB_EXIT_CODES,
 	type RemoteTabLifecycleState,
+	remoteTabHostIdentity,
 	resolveManagedPancodeCliEntry,
 } from "../lib/herdr/remote-tab-host.js";
 import { buildRemoteTabHostArgv, runRemoteTabViewerLoop } from "../lib/panterm/remote-tab.js";
 import { runRemoteLaneBridge } from "./remote-lane.js";
 
-const USAGE = `usage: pancode remote-tab <create|attach|status|detach|end|list|cleanup|lane-bridge> [options]
+const USAGE = `usage: pancode remote-tab <identity|create|attach|status|detach|end|list|cleanup|lane-bridge> [options]
   internal: manages host-owned persistent herdr sessions for remote tabs
 `;
 
@@ -240,6 +241,21 @@ async function runListOrCleanup(verb: "list" | "cleanup", args: ReadonlyArray<st
 	return REMOTE_TAB_EXIT_CODES.ok;
 }
 
+function runIdentity(args: ReadonlyArray<string>): number {
+	let json = false;
+	for (const arg of args) {
+		if (arg === "--json") json = true;
+		else {
+			process.stderr.write(`pancode remote-tab identity: unexpected argument '${arg}'\n`);
+			return REMOTE_TAB_EXIT_CODES.usage;
+		}
+	}
+	const identity = remoteTabHostIdentity();
+	if (json) writeJson(identity);
+	else process.stdout.write(`${identity.protocol} ${identity.pancodeVersion} ${identity.buildId ?? ""}\n`);
+	return REMOTE_TAB_EXIT_CODES.ok;
+}
+
 export async function runRemoteTabCommand(args: ReadonlyArray<string>): Promise<number> {
 	const sub = args[0];
 	if (sub === undefined || sub === "--help" || sub === "-h") {
@@ -247,6 +263,7 @@ export async function runRemoteTabCommand(args: ReadonlyArray<string>): Promise<
 		return REMOTE_TAB_EXIT_CODES.ok;
 	}
 	const rest = args.slice(1);
+	if (sub === "identity") return runIdentity(rest);
 	if (sub === "create") return runCreate(rest);
 	if (sub === "attach") return runAttach(rest);
 	if (sub === "status" || sub === "detach" || sub === "end") return runRefSubcommand(sub, rest);

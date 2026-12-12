@@ -11,10 +11,12 @@
  */
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { performance } from "node:perf_hooks";
+import { setTimeout as sleep } from "node:timers/promises";
 import { runningBuildId } from "../core/build-info.js";
 import { validateSettingsFile } from "../core/config.js";
 import type { FleetHostSettings } from "../core/defaults.js";
-import { readPancodeVersion } from "../core/package-root.js";
+import { readPancodeVersion, readPantermVersion } from "../core/package-root.js";
 import { asRecord } from "../core/type-guards.js";
 import {
 	isSafeRemoteTabRef,
@@ -63,6 +65,11 @@ import { directPantermWorkspacePaneId } from "../lib/panterm/workspace-recovery.
 const SSH_CONTROL_TIMEOUT_MS = 15_000;
 const SSH_CONTROL_MAX_OUTPUT_BYTES = 256 * 1024;
 const SAFE_MANAGED_BINARY_RE = /^[A-Za-z0-9/._+@-]+$/u;
+const BRIDGE_RECOVERY_MAX_ATTEMPTS = 5;
+const BRIDGE_RECOVERY_INITIAL_DELAY_MS = 500;
+const BRIDGE_RECOVERY_MAX_DELAY_MS = 5_000;
+const BRIDGE_RECOVERY_BUDGET_MS = 30_000;
+const BRIDGE_RECOVERY_HEALTHY_MS = 10_000;
 
 export interface RemoteTabLauncherOptions {
 	/** Consumed 128-bit lowercase hex capability from `PANTERM_REMOTE`, or null if malformed. */
@@ -262,7 +269,7 @@ function startSshLaneBridge(
 	coordinator: RemoteLaneCoordinator,
 	env: NodeJS.ProcessEnv,
 	callbacks: {
-		readonly onTransientDrop: (reason: string) => void;
+		readonly onTransientDrop: (reason: string, wasHealthy: boolean) => void;
 		readonly onFatalError: (reason: string) => void;
 	},
 ): ActiveLaneBridge {
@@ -276,6 +283,7 @@ function startSshLaneBridge(
 	});
 	let stopped = false;
 	let readyVerified = false;
+	let readyAt: number | null = null;
 	let buffered = "";
 
 	const stop = (reason: string, permanent = false): void => {
@@ -299,8 +307,9 @@ function startSshLaneBridge(
 
 	const dropTransient = (reason: string): void => {
 		if (stopped) return;
+		const wasHealthy = readyAt !== null && performance.now() - readyAt >= BRIDGE_RECOVERY_HEALTHY_MS;
 		stop(reason, false);
-		callbacks.onTransientDrop(reason);
+		callbacks.onTransientDrop(reason, wasHealthy);
 	};
 
 	child.stdout.setEncoding("utf8");
@@ -337,6 +346,7 @@ function startSshLaneBridge(
 					return;
 				}
 				readyVerified = true;
+				readyAt = performance.now();
 				continue;
 			}
 			if (!readyVerified) {
@@ -414,6 +424,22 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 	}
 	const target = targetReply.target;
 
+	let expectedWindowVersion: string;
+	try {
+		expectedWindowVersion = readPantermVersion();
+	} catch (error) {
+		return fail(
+			`could not determine expected PanTerm window version: ${error instanceof Error ? error.message : String(error)}`,
+			REMOTE_TAB_EXIT_CODES.failed,
+		);
+	}
+	if (target.windowVersion !== expectedWindowVersion) {
+		return fail(
+			`PanTerm window version (${target.windowVersion}) does not match local PanCode (${expectedWindowVersion}); upgrade the local PanCode window before opening '${target.hostId}'`,
+			REMOTE_TAB_EXIT_CODES.failed,
+		);
+	}
+
 	const readHosts = options.readUserFleetHosts ?? readLocalUserFleetHosts;
 	const readUserFleetEndpoints = (): ReadonlyArray<RemoteTabSshEndpoint> => readHosts().map(fleetHostToEndpoint);
 	const initialEndpoints = readUserFleetEndpoints();
@@ -472,6 +498,19 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 		return fail(`peer verification failed for '${target.hostId}': ${verifiedResult.reason}`);
 	}
 	const verifiedPeer = verifiedResult.verified;
+
+	// Verify remote protocol, version, and nonempty build parity via an identity-only read before releasing any saved
+	// ref/cwd/member, ticket, or create call.
+	const preflight = await runSshJsonControl(endpoint, verifiedPeer, { kind: "identity" }, env);
+	if (!preflight.ok) {
+		await pushAttachmentState("disconnected", "failed");
+		return fail(preflight.error, REMOTE_TAB_EXIT_CODES.failed);
+	}
+	const preflightIdentityError = validateRemoteReplyIdentity(target.hostId, preflight.data);
+	if (preflightIdentityError !== null) {
+		await pushAttachmentState("disconnected", "failed");
+		return fail(preflightIdentityError, REMOTE_TAB_EXIT_CODES.failed);
+	}
 
 	let activeRef = target.ref;
 	let boundCwd = target.cwd;
@@ -573,6 +612,9 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 
 	const viewerAbort = new AbortController();
 	let activeBridge: ActiveLaneBridge | null = null;
+	let bridgeRecoveryAbort: AbortController | null = null;
+	let bridgeGeneration = 0;
+	let bridgeConsecutiveFailures = 0;
 	let fatalError: string | null = null;
 	let viewerAttached = false;
 	const coordinator = createRemoteLaneCoordinator({
@@ -588,31 +630,125 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 		deliverAuthorizedSend,
 	});
 
+	const cancelBridgeRecovery = (): void => {
+		bridgeGeneration += 1;
+		if (bridgeRecoveryAbort !== null) {
+			if (!bridgeRecoveryAbort.signal.aborted) bridgeRecoveryAbort.abort();
+			bridgeRecoveryAbort = null;
+		}
+	};
+
 	const suspendForReconnect = (reason: string): void => {
+		cancelBridgeRecovery();
 		coordinator.suspend(reason);
-		activeBridge?.stop(reason, false);
+		const existing = activeBridge;
 		activeBridge = null;
+		existing?.stop(reason, false);
 	};
 
 	const stopAll = (reason: string, fatal = false): void => {
 		if (fatal && fatalError === null) fatalError = reason;
-		activeBridge?.stop(reason, true);
+		cancelBridgeRecovery();
+		const existing = activeBridge;
 		activeBridge = null;
+		existing?.stop(reason, true);
 		coordinator.invalidate(reason);
 		if (!viewerAbort.signal.aborted) viewerAbort.abort(reason);
 	};
 
+	const scheduleBridgeRecovery = (): void => {
+		if (
+			bridgeRecoveryAbort !== null ||
+			activeBridge?.isRunning() ||
+			!viewerAttached ||
+			coordinator.invalidated ||
+			viewerAbort.signal.aborted ||
+			bridgeConsecutiveFailures >= BRIDGE_RECOVERY_MAX_ATTEMPTS
+		) {
+			return;
+		}
+		const recoveryAbort = new AbortController();
+		bridgeRecoveryAbort = recoveryAbort;
+		bridgeGeneration += 1;
+		const myGen = bridgeGeneration;
+		const onViewerAbort = (): void => recoveryAbort.abort();
+		viewerAbort.signal.addEventListener("abort", onViewerAbort, { once: true });
+
+		const stillValid = (): boolean =>
+			!recoveryAbort.signal.aborted &&
+			!viewerAbort.signal.aborted &&
+			!coordinator.invalidated &&
+			viewerAttached &&
+			myGen === bridgeGeneration &&
+			!activeBridge?.isRunning();
+
+		void (async () => {
+			let attempt = 0;
+			let delayMs = BRIDGE_RECOVERY_INITIAL_DELAY_MS;
+			const deadline = performance.now() + BRIDGE_RECOVERY_BUDGET_MS;
+			try {
+				while (attempt < BRIDGE_RECOVERY_MAX_ATTEMPTS && stillValid()) {
+					const remaining = deadline - performance.now();
+					if (remaining <= 0) return;
+					try {
+						await sleep(Math.min(delayMs, remaining), undefined, { signal: recoveryAbort.signal });
+					} catch {
+						// Cancelled on stop, replacement, fatal mismatch, or viewer loss.
+						return;
+					}
+					if (!stillValid()) return;
+					attempt += 1;
+					const rechecked = await revalidateRemoteTabEndpoint(endpoint, verifiedPeer, {
+						...verifyBase,
+						endpointSource: "user-settings",
+						registeredEndpoints: readUserFleetEndpoints(),
+						signal: recoveryAbort.signal,
+					});
+					if (!stillValid()) return;
+					if (!rechecked.ok) {
+						if (isTemporaryRemoteTabVerificationFailure(rechecked.code)) {
+							coordinator.suspend(`waiting for fresh peer verification: ${rechecked.reason}`);
+							delayMs = Math.min(BRIDGE_RECOVERY_MAX_DELAY_MS, delayMs * 2);
+							continue;
+						}
+						stopAll(`origin peer identity changed during control bridge recovery: ${rechecked.reason}`, true);
+						return;
+					}
+					if (!coordinator.resume(rechecked.verified)) {
+						stopAll("origin peer identity changed before control bridge resume", true);
+						return;
+					}
+					if (bridgeRecoveryAbort === recoveryAbort) bridgeRecoveryAbort = null;
+					ensureFreshLaneBridge(rechecked.verified);
+					return;
+				}
+			} finally {
+				viewerAbort.signal.removeEventListener("abort", onViewerAbort);
+				if (bridgeRecoveryAbort === recoveryAbort) bridgeRecoveryAbort = null;
+			}
+		})();
+	};
+
 	const ensureFreshLaneBridge = (freshPeer: VerifiedRemoteTabPeer): void => {
 		if (activeBridge?.isRunning()) return;
-		activeBridge = startSshLaneBridge(endpoint, freshPeer, activeRef, coordinator, env, {
-			onTransientDrop: (reason) => {
+		cancelBridgeRecovery();
+		let created: ActiveLaneBridge | null = null;
+		created = startSshLaneBridge(endpoint, freshPeer, activeRef, coordinator, env, {
+			onTransientDrop: (reason, wasHealthy) => {
+				if (activeBridge !== created) return;
 				activeBridge = null;
 				coordinator.suspend(reason);
+				bridgeConsecutiveFailures = wasHealthy ? 0 : bridgeConsecutiveFailures + 1;
+				if (viewerAttached && !coordinator.invalidated && !viewerAbort.signal.aborted) {
+					scheduleBridgeRecovery();
+				}
 			},
 			onFatalError: (reason) => {
+				if (activeBridge !== created) return;
 				stopAll(reason, true);
 			},
 		});
+		activeBridge = created;
 	};
 
 	const viewerSpawnSpecFor = (peer: VerifiedRemoteTabPeer) => ({
@@ -666,6 +802,7 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 					stopAll("origin peer identity changed before reconnect resume", true);
 					return { ok: false, retryable: false };
 				}
+				bridgeConsecutiveFailures = 0;
 				ensureFreshLaneBridge(rechecked.verified);
 				return { ok: true, spawnSpec: viewerSpawnSpecFor(rechecked.verified) };
 			},
@@ -684,9 +821,6 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 					stopAll(`origin peer identity changed during status check: ${rechecked.reason}`, true);
 					return "unknown";
 				}
-				if (viewerAttached && !activeBridge?.isRunning() && coordinator.resume(rechecked.verified)) {
-					ensureFreshLaneBridge(rechecked.verified);
-				}
 				const statusReply = await runSshJsonControl(endpoint, rechecked.verified, { kind: "status", ref: activeRef }, env);
 				if (!statusReply.ok) return "unknown";
 				const identityError = validateRemoteReplyIdentity(target.hostId, statusReply.data);
@@ -698,6 +832,13 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 			},
 			onStateChange: (viewerState) => {
 				viewerAttached = viewerState === "attached";
+				if (viewerAttached) {
+					if (!activeBridge?.isRunning() && !coordinator.invalidated && !viewerAbort.signal.aborted) {
+						scheduleBridgeRecovery();
+					}
+				} else {
+					cancelBridgeRecovery();
+				}
 				const mapped = mapViewerStateToAttachment(viewerState);
 				void pushAttachmentState(mapped.state, mapped.activity);
 			},

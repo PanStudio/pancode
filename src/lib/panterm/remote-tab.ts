@@ -45,6 +45,7 @@ export interface RemoteTabSshEndpoint {
 }
 
 export type RemoteTabHostAction =
+	| { readonly kind: "identity" }
 	| { readonly kind: "create"; readonly cwd?: string; readonly memberId?: string; readonly ticketStdin?: boolean }
 	| { readonly kind: "attach"; readonly ref: string }
 	| { readonly kind: "status"; readonly ref: string }
@@ -139,6 +140,7 @@ export function buildRemoteTabHostArgv(action: RemoteTabHostAction): string[] {
 		case "end":
 			assertSafeRef(action.ref);
 			return ["remote-tab", action.kind, action.ref, "--json"];
+		case "identity":
 		case "list":
 		case "cleanup":
 			return ["remote-tab", action.kind, "--json"];
