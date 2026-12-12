@@ -272,12 +272,6 @@ export function applyOverrides(base: Readonly<PancodeSettings>, overrides: Sessi
 	return view;
 }
 
-/** Raw `main` and active `use` main selection on a settings object without relying on attached route layers. */
-export function rawMainSelection(settings: Readonly<PancodeSettings>): string {
-	const use = typeof settings.routes.use === "string" ? settings.routes.use : null;
-	return JSON.stringify([settings.routes.main ?? null, use !== null ? (settings.routeSets[use]?.main ?? null) : null]);
-}
-
 function sameMainTarget(a: RouteTarget | null, b: RouteTarget | null): boolean {
 	return (
 		(a?.connection ?? null) === (b?.connection ?? null) &&
@@ -321,15 +315,6 @@ interface RoutingChangeNotice {
 	text: string;
 }
 
-function activeMainConnection(effective: Readonly<PancodeSettings>): string | null {
-	const live = mainRoute(effective)?.connection ?? null;
-	if (live !== null) return live;
-	const skipped = routeOf(effective, "main").steps.find(
-		(e) => (e.scope === "session" || e.scope === "call") && e.target !== "main" && e.target !== "off",
-	);
-	return skipped ? (parseRouteTarget(skipped.target)?.connection ?? null) : null;
-}
-
 interface RoutingNoticeEvent {
 	diff?: { nextTurn?: ReadonlyArray<string> };
 	settings?: Readonly<PancodeSettings>;
@@ -355,11 +340,18 @@ export function createRoutingNoticeGate() {
 			if (!saved || !Array.isArray(changed)) return { emit: [], cleared: [] };
 			const effectiveMain = mainRoute(effective);
 			const savedMain = mainRoute(saved);
-			const activeConn = activeMainConnection(effective);
-			const hasConn = (id: string) => saved.connections.some((e) => e.id === id);
+			let activeConn = effectiveMain?.connection ?? null;
+			if (activeConn === null) {
+				const skipped = routeOf(effective, "main").steps.find(
+					(e) => (e.scope === "session" || e.scope === "call") && e.target !== "main" && e.target !== "off",
+				);
+				activeConn = skipped ? (parseRouteTarget(skipped.target)?.connection ?? null) : null;
+			}
 			const touched = (prefix: string) => changed.some((p) => p === prefix || p.startsWith(`${prefix}.`));
 			const connTouched = touched("connections");
-			const connRemoved = activeConn !== null && connTouched && !hasConn(activeConn);
+			const activeConnPresent = activeConn === null || saved.connections.some((e) => e.id === activeConn);
+			const connRemoved = connTouched && !activeConnPresent;
+			const mainSame = sameMainTarget(savedMain, effectiveMain);
 			const cycleSame = cycleKey(saved) === cycleKey(effective);
 			const diverged: string[] = [];
 			if (
@@ -368,7 +360,7 @@ export function createRoutingNoticeGate() {
 				effectiveMain !== null &&
 				(connTouched || touched("routes") || touched("routeSets")) &&
 				(payload.previous === undefined || !sameMainTarget(mainRoute(payload.previous), savedMain)) &&
-				!sameMainTarget(savedMain, effectiveMain)
+				!mainSame
 			) {
 				diverged.push("main route");
 			}
@@ -381,33 +373,30 @@ export function createRoutingNoticeGate() {
 			}
 			const cleared: RoutingChangeNotice["kind"][] = [];
 			const maybeClear = (kind: RoutingChangeNotice["kind"], resolved: boolean) => {
-				if (!resolved || !announced.delete(kind)) return;
-				cleared.push(kind);
+				if (resolved && announced.delete(kind)) cleared.push(kind);
 			};
-			maybeClear("external-divergence", effectiveMain !== null && sameMainTarget(savedMain, effectiveMain) && cycleSame);
-			maybeClear("active-connection-removed", activeConn === null || hasConn(activeConn));
-			const notices: RoutingChangeNotice[] = [];
+			maybeClear("external-divergence", effectiveMain !== null && mainSame && cycleSame);
+			maybeClear("active-connection-removed", activeConnPresent);
+			const emit: RoutingChangeNotice[] = [];
+			const push = (notice: RoutingChangeNotice) => {
+				if (announced.get(notice.kind) === notice.text) return;
+				announced.set(notice.kind, notice.text);
+				emit.push(notice);
+			};
 			if (diverged.length > 0) {
-				const hint = options?.commandHints ? " Change live routing via /routes or /model." : "";
-				notices.push({
+				push({
 					kind: "external-divergence",
 					level: "info",
-					text: `settings.yaml changed (${diverged.join(", ")}). This session keeps its routing; new sessions use the saved defaults.${hint}`,
+					text: `settings.yaml changed (${diverged.join(", ")}). This session keeps its routing; new sessions use the saved defaults.${options?.commandHints ? " Change live routing via /routes or /model." : ""}`,
 				});
 			}
 			if (connRemoved) {
-				const hint = options?.commandHints ? " (/model)" : "";
-				notices.push({
+				push({
 					kind: "active-connection-removed",
 					level: "warning",
-					text: `active connection '${activeConn}' was removed from settings.yaml; chat turns will fail until you pick a new connection${hint}.`,
+					text: `active connection '${activeConn}' was removed from settings.yaml; chat turns will fail until you pick a new connection${options?.commandHints ? " (/model)" : ""}.`,
 				});
 			}
-			const emit = notices.filter((n) => {
-				if (announced.get(n.kind) === n.text) return false;
-				announced.set(n.kind, n.text);
-				return true;
-			});
 			return { emit, cleared };
 		},
 	};

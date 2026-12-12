@@ -153,17 +153,6 @@ function routesPatchEditsMain(
 	);
 }
 
-function buildAcpSafeSettings(settings: PancodeSettings): AcpSafeSettingsSnapshot {
-	const main = mainRoute(settings);
-	return {
-		connection: main?.connection ?? null,
-		model: main?.model ?? null,
-		thinkingLevel: main?.thinkingLevel ?? "off",
-		autonomy: settings.safety.autonomy,
-		containment: { sandbox: settings.safety.sandbox, judgeEnabled: settings.safety.judge.enabled },
-	};
-}
-
 export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	const { config, providers, session, bus, startupOverrides, sessionRouting } = deps;
 	const conversationOverrides = new Map<string, SessionOverrides>();
@@ -192,11 +181,11 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	let hadSession = session?.current() != null;
 	let preservedMainByDivergence = false;
 	let suppressMainPreservation = false;
-	const withoutMainPreservation = <T>(fn: () => T): T => {
+	const withoutMainPreservation = (fn: () => void): void => {
 		const prev = suppressMainPreservation;
 		suppressMainPreservation = true;
 		try {
-			return fn();
+			fn();
 		} finally {
 			suppressMainPreservation = prev;
 		}
@@ -207,11 +196,11 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			bumpSessionState();
 		});
 	const clearPreservedMain = (
-		routes: Record<string, RouteEntryValue | null>,
+		routes: Record<string, RouteEntryValue | null> | undefined,
 		routeSets: PancodeSettings["routeSets"],
 	) => {
 		if (!routesPatchEditsMain(routes, routeSets)) return;
-		if (!Object.hasOwn(routes, "main") && preservedMainByDivergence) delete sessionRouting.routes.main;
+		if (preservedMainByDivergence) delete sessionRouting.routes.main;
 		preservedMainByDivergence = false;
 	};
 	const withExplicitMainSave = (editsMain: boolean, run: () => void): void => {
@@ -348,10 +337,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		value: RouteEntryValue | null,
 	): void =>
 		withExplicitMainSave(routesPatchEditsMain({ [key]: value }, getCurrentSettings().routeSets), () =>
-			persist((saved) => {
-				if (value === null) delete saved.routes[key];
-				else saved.routes[key] = value;
-			}, "slash-command"),
+			persist((saved) => applyRoutesPatchToSaved(saved, { routes: { [key]: value } }), "slash-command"),
 		);
 	const publishSessionSettingsChange = (previous: PancodeSettings, source: ConfigChangeSource): void => {
 		const sessionId = session?.current()?.id;
@@ -361,23 +347,18 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		if (diff.hotReload.length + diff.nextTurn.length + diff.restartRequired.length === 0) return;
 		bus.emit("config.session_changed", { sessionId, diff, settings, previous, source, scope: "session" });
 	};
-	const writeSessionRouteKey = (
-		key: string,
-		value: RouteEntryValue | null,
-		source: ConfigChangeSource = "slash-command",
-	): void => {
-		const previous = getCurrentSettings();
-		clearPreservedMain({ [key]: value }, previous.routeSets);
-		applyRoutingPatch(sessionRouting, { routes: { [key]: value } });
-		if (key === "main" && value === null) reloadWithoutPreservation();
-		else bumpSessionState();
-		publishSessionSettingsChange(previous, source);
-		if (key === "main" || key === "use") persistCurrentThinkingLevel();
-	};
 	const start = (onDrain: (hook: () => void) => void): void => {
 		bumpSessionState();
 		const unregisterRouteWriters = registerRouteWriters({
-			session: (key, value) => writeSessionRouteKey(key, value),
+			session(key, value) {
+				const previous = getCurrentSettings();
+				clearPreservedMain({ [key]: value }, previous.routeSets);
+				applyRoutingPatch(sessionRouting, { routes: { [key]: value } });
+				if (key === "main" && value === null) reloadWithoutPreservation();
+				else bumpSessionState();
+				publishSessionSettingsChange(previous, "slash-command");
+				if (key === "main" || key === "use") persistCurrentThinkingLevel();
+			},
 			user: (key, value) => writeSavedRoute(persistSavedMutation, key, value),
 			"project.local": (key, value) => writeSavedRoute(persistProjectMutation, key, value),
 		});
@@ -423,36 +404,28 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			for (const unsubscribe of unsubscribeSettingsProjectionSync) unsubscribe();
 		});
 	};
-	const clearSavedKeysFromSession = (patch: RoutingPatch): RoutingPatch => {
-		const cleared: RoutingPatch = {};
-		if (patch.routes !== undefined) {
-			cleared.routes = Object.fromEntries(Object.keys(patch.routes).map((key) => [key, null]));
-		}
-		if (patch.scope !== undefined) cleared.scope = patch.scope;
-		return cleared;
-	};
-	const persistRoutingPatch = (
-		patch: RoutingPatch,
-		persist: (mutator: SettingsMutator, source: ConfigChangeSource) => void,
-		source: ConfigChangeSource,
-	): void => {
-		withExplicitMainSave(routesPatchEditsMain(patch.routes, getCurrentSettings().routeSets), () =>
-			commitRoutingPatch(
-				sessionRouting,
-				clearSavedKeysFromSession(patch),
-				() => persist((saved) => applyRoutesPatchToSaved(saved, patch), source),
-				bumpSessionState,
-			),
-		);
-		persistCurrentThinkingLevel();
-	};
 	const applyRoutingAtScope = (patch: RoutingPatch, scope: SettingsScope, source: ConfigChangeSource): void => {
 		if (scope === "global" || scope === "project") {
-			persistRoutingPatch(patch, scope === "global" ? persistSavedMutation : persistProjectMutation, source);
+			const persist = scope === "global" ? persistSavedMutation : persistProjectMutation;
+			const cleared: RoutingPatch = {
+				...(patch.routes !== undefined
+					? { routes: Object.fromEntries(Object.keys(patch.routes).map((key) => [key, null])) }
+					: {}),
+				...(patch.scope !== undefined ? { scope: patch.scope } : {}),
+			};
+			withExplicitMainSave(routesPatchEditsMain(patch.routes, getCurrentSettings().routeSets), () =>
+				commitRoutingPatch(
+					sessionRouting,
+					cleared,
+					() => persist((saved) => applyRoutesPatchToSaved(saved, patch), source),
+					bumpSessionState,
+				),
+			);
+			persistCurrentThinkingLevel();
 			return;
 		}
 		const previous = getCurrentSettings();
-		if (patch.routes !== undefined) clearPreservedMain(patch.routes, previous.routeSets);
+		clearPreservedMain(patch.routes, previous.routeSets);
 		applyRoutingPatch(sessionRouting, patch);
 		bumpSessionState();
 		publishSessionSettingsChange(previous, source);
@@ -506,7 +479,17 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		const target = formatRouteTarget({ connection, model, thinkingLevel });
 		applyRoutingAtScope({ routes: { main: target } }, scope, source);
 	};
-	const readAcpSafeSettings = (): AcpSafeSettingsSnapshot => buildAcpSafeSettings(getCurrentSettings());
+	const readAcpSafeSettings = (): AcpSafeSettingsSnapshot => {
+		const settings = getCurrentSettings();
+		const main = mainRoute(settings);
+		return {
+			connection: main?.connection ?? null,
+			model: main?.model ?? null,
+			thinkingLevel: main?.thinkingLevel ?? "off",
+			autonomy: settings.safety.autonomy,
+			containment: { sandbox: settings.safety.sandbox, judgeEnabled: settings.safety.judge.enabled },
+		};
+	};
 	const commitAcpSafeSettings = (patch: AcpSafeSettingsPatch, source: "acp" | "gui"): AcpSafeSettingsSnapshot => {
 		persistSavedMutation((saved) => {
 			if (patch["safety.autonomy"] !== undefined) saved.safety.autonomy = patch["safety.autonomy"];

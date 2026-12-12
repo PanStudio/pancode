@@ -13,7 +13,6 @@ import { configureGuardrails, guardrailValuesFromSettings } from "../../core/gua
 import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
 import { keepRouteLayers } from "../../core/route-layers.js";
 import { pinRunSettings } from "../../core/run-overrides.js";
-import { rawMainSelection } from "../../core/session-routing.js";
 import type { ChangeKind } from "../../core/settings-change-kind.js";
 import { formatSettingsLayerWarning } from "../../core/settings-layer-diagnostics.js";
 import {
@@ -220,21 +219,22 @@ export function createConfigBundle(
 		},
 	};
 
-	function applyUpdate(
-		write: (mutate: SettingsMutator) => PancodeSettings,
-		mutate: SettingsMutator,
-		source: ConfigChangeSource,
-		scope: "user" | "project",
-	): void {
+	function applyUpdate(mutate: SettingsMutator, source: ConfigChangeSource, scope: "user" | "project"): void {
 		if (!snapshot) throw new Error("config domain not started");
 		const previous = snapshot;
 		let localMainEdit = false;
+		const write = scope === "user" ? updateLayeredSettings : updateProjectLocalSettings;
+		const mainSelection = (s: Readonly<PancodeSettings>) =>
+			JSON.stringify([
+				s.routes.main ?? null,
+				typeof s.routes.use === "string" ? (s.routeSets[s.routes.use]?.main ?? null) : null,
+			]);
 		// Apply the effective-view delta under one lock, comparing raw before/after main selection on the fresh disk state
 		// so an unrelated save that absorbs an external disk edit does not look like an intentional main route switch.
-		const normalized = write((candidate) => {
-			const before = rawMainSelection(candidate);
+		const normalized = write(process.cwd(), (candidate) => {
+			const before = mainSelection(candidate);
 			const next = mutate(candidate) ?? candidate;
-			if (rawMainSelection(next) !== before) localMainEdit = true;
+			if (mainSelection(next) !== before) localMainEdit = true;
 			assertAgentNamespace(next);
 			return next;
 		});
@@ -260,12 +260,8 @@ export function createConfigBundle(
 				sourcesFor = { snapshot, sources: readLayeredSettings(process.cwd()).sources };
 			return sourcesFor.sources;
 		},
-		update(mutate, source) {
-			applyUpdate((fn) => updateLayeredSettings(process.cwd(), fn), mutate, source, "user");
-		},
-		updateProject(mutate, source) {
-			applyUpdate((fn) => updateProjectLocalSettings(process.cwd(), fn), mutate, source, "project");
-		},
+		update: (mutate, source) => applyUpdate(mutate, source, "user"),
+		updateProject: (mutate, source) => applyUpdate(mutate, source, "project"),
 		onChange(kind, listener) {
 			listeners.get(kind)?.add(listener);
 			return () => {
