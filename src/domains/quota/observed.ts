@@ -41,12 +41,13 @@ const observed = new Map<string, ObservedEntry>();
 /** Record one usage read as a cache made it. A failed read keeps the last good snapshot. */
 export function noteQuotaRead(snapshot: UsageSnapshot, ttlMs: number, nowMs: number): void {
 	const previous = observed.get(snapshot.providerId);
+	const readAtMs = Date.parse(snapshot.fetchedAt ?? "");
 	if (snapshot.status === "ok") {
-		observed.set(snapshot.providerId, { snapshot, storedAtMs: nowMs, ttlMs, retryUntilMs: null });
+		// A cache can receive an older observation. Its poll clock does not renew the evidence.
+		observed.set(snapshot.providerId, { snapshot, storedAtMs: readAtMs, ttlMs, retryUntilMs: null });
 		return;
 	}
 	const retryAfterSeconds = snapshot.retryAfterSeconds;
-	const readAtMs = snapshot.fetchedAt === null ? Number.NaN : Date.parse(snapshot.fetchedAt);
 	observed.set(snapshot.providerId, {
 		snapshot: previous?.snapshot ?? null,
 		latest: snapshot,
@@ -63,9 +64,10 @@ export function noteQuotaRead(snapshot: UsageSnapshot, ttlMs: number, nowMs: num
 export function observedQuota(key: string, nowMs: number): ObservedQuota | null {
 	const entry = observed.get(key);
 	if (entry === undefined) return null;
+	const ageMs = nowMs - entry.storedAtMs;
 	return {
 		snapshot: entry.snapshot,
-		stale: entry.snapshot === null || entry.snapshot.stale === true || nowMs - entry.storedAtMs >= entry.ttlMs,
+		stale: entry.snapshot === null || entry.snapshot.stale === true || !(ageMs >= 0 && ageMs < entry.ttlMs),
 		retryUntil:
 			entry.retryUntilMs !== null && entry.retryUntilMs > nowMs ? new Date(entry.retryUntilMs).toISOString() : null,
 	};
@@ -212,14 +214,17 @@ export function codexStreamSnapshot(observation: CodexQuotaObservation): UsageSn
 /** OAI-1 / #423: keep sibling CLI reads and other connection/account observations separate. */
 export function noteCodexStreamQuota(connectionId: string, observation: CodexQuotaObservation): void {
 	const key = codexKey(connectionId, observation.accountScope);
-	const snapshot = codexStreamSnapshot(observation);
+	const storedAtMs = Date.parse(observation.observedAt);
+	const previous = observed.get(key);
+	if (!Number.isFinite(storedAtMs) || (previous && previous.storedAtMs > storedAtMs)) return;
+	const current = observed.get(codexConnections.get(connectionId) ?? "");
 	observed.set(key, {
-		snapshot,
-		storedAtMs: Date.parse(observation.observedAt),
+		snapshot: codexStreamSnapshot(observation),
+		storedAtMs,
 		ttlMs: STREAM_QUOTA_TTL_MS,
 		retryUntilMs: null,
 	});
-	codexConnections.set(connectionId, key);
+	if (!current || current.storedAtMs <= storedAtMs) codexConnections.set(connectionId, key);
 }
 
 export function observedCodexQuota(
