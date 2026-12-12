@@ -192,6 +192,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 		getBackgroundCalls: () => backgroundCalls.active(),
 		...(deps.getLeaderArmed ? { getLeaderArmed: deps.getLeaderArmed } : {}),
 		...(deps.getShutdownArmed ? { getShutdownArmed: deps.getShutdownArmed } : {}),
+		...(deps.getVoiceState ? { getVoiceState: deps.getVoiceState } : {}),
 		getActiveEggs: () => deps.chat?.activeEggs?.() ?? [],
 		getActiveSkillSurface: () => deps.chat?.activeSkillSurface?.() ?? [],
 		getAutonomyStatus: () => deps.chat?.autonomyStatus?.() ?? null,

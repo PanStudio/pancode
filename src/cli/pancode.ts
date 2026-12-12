@@ -382,6 +382,21 @@ export async function runPancodeCommand(
 		}
 		options = { ...options, resume: { ...options.resume, id } };
 	}
+	// On first interactive Windows/WSL launcher boot when both installs share the Start Menu root, offer the sibling once.
+	if (
+		interactive &&
+		launcherWindow &&
+		!savedWorkspaceTarget &&
+		!restartHandoff &&
+		options.resume === undefined &&
+		options.attach === undefined &&
+		!process.env.PANCODE_MAIL_LAUNCH?.trim() &&
+		(process.platform === "win32" ||
+			(process.platform === "linux" && (Boolean(process.env.WSL_DISTRO_NAME) || Boolean(process.env.WSL_INTEROP))))
+	) {
+		const { offerWindowsLauncherChoice } = await import("./gui.js");
+		if (await offerWindowsLauncherChoice()) return 130;
+	}
 	// A task piped to bare `pancode` would be discarded by the bannered boot; point at `run -`, the only spelling that
 	// reads stdin (SPEC 6.2).
 	if (!options.headless && !options.acp && process.env.PANCODE_INTERACTIVE === undefined && (await stdinHasData())) {

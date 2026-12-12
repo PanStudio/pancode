@@ -182,6 +182,7 @@ export function createAppEditor(scope: ApplicationScope) {
 	 * immediately submitted to cannot produce a second transition.
 	 */
 	const adoptExistingConversation = (): void => {
+		scope.appInput?.cancelVoice();
 		presentation.resetForNewSession();
 		exitSummary.sessionChanged();
 		presentation.collapseWelcomeDashboard();

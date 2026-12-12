@@ -69,8 +69,8 @@ export interface ApplicationScope {
 	 * APPLICATION_DOUBLE_TAP_MS (3 s) window. Owned here for the same reason as the leader flag above.
 	 */
 	shutdownArmed: string | false;
-	/** The live microphone line while dictation records or transcribes, else null. */
-	dictationStatus?: string | null;
+	/** Active local voice state published to footer and Alt+U deck, else null. */
+	voiceState: import("../footer/widgets.js").VoiceChromeState | null;
 	updateTimer: ReturnType<typeof setTimeout> | undefined;
 	updateMonitor: ReturnType<typeof import("../update-monitor.js").startUpdateMonitor> | undefined;
 	upgradeFlow: ReturnType<typeof import("../interactive-upgrade.js").createInteractiveUpgradeFlow> | undefined;

@@ -71,6 +71,16 @@ import { createComposerSurfacePainter } from "./theme/yolo-surface.js";
 /** Fewest rows the `@` viewer takes before the list gives up rows to it. */
 const FILE_VIEW_MIN_ROWS = 6;
 
+function sanitizeDictationText(text: string): string {
+	// Strip terminal escape sequences and ASCII control bytes before rail painting or composer insertion.
+	let out = "";
+	for (const ch of stripTerminalSequences(text)) {
+		const code = ch.charCodeAt(0);
+		out += code < 0x20 || code === 0x7f ? " " : ch;
+	}
+	return out.replace(/\s+/gu, " ").trim();
+}
+
 export class PancodeEditor extends Editor {
 	private pastedBangOffsets = new Set<number>();
 	private pasteExpansion: { revision: number; visible: string; text: string } | null = null;
@@ -203,8 +213,56 @@ export class PancodeEditor extends Editor {
 		return target.agentId;
 	}
 
+	private voicePreview: string | null = null;
+	private voiceSweepMotion: { startedAt: number; tone: PancodeToken } | null = null;
+
+	/**
+	 * Nonmutating live dictation tail painted on the top rail while listening; null clears it.
+	 * Returns true when the sanitised rail text changed so callers can schedule a repaint without refreshing the footer.
+	 */
+	setVoicePreview(text: string | null): boolean {
+		const next = text === null ? null : sanitizeDictationText(text) || null;
+		if (next === this.voicePreview) return false;
+		this.voicePreview = next;
+		this.topBorderCache = null;
+		return true;
+	}
+
+	/**
+	 * Insert one final dictated transcript literally at the live cursor (single undo snapshot, pasted-bang guarded),
+	 * spacing cleanly against neighboring characters on both sides of the cursor's line and running one short rail sweep.
+	 */
+	insertDictatedText(rawText: string): boolean {
+		const clean = sanitizeDictationText(rawText);
+		this.setVoicePreview(null);
+		if (!clean) return false;
+		const { line, col } = this.getCursor();
+		const row = this.getLines()[line] ?? "";
+		const before = col > 0 ? (row[col - 1] ?? "") : "";
+		const after = col < row.length ? (row[col] ?? "") : "";
+		const needLead =
+			before !== "" && !/\s/u.test(before) && !/[([{"'“‘/@#]/u.test(before) && !/^[.,;:!?)\]}"'”’]/u.test(clean);
+		const needTrail =
+			after !== "" && !/\s/u.test(after) && !/^[.,;:!?)\]}"'”’]/u.test(after) && !/[([{"'“‘]$/u.test(clean);
+		this.insertTextAtCursor(`${needLead ? " " : ""}${clean}${needTrail ? " " : ""}`);
+		if (process.stdout.isTTY === true && tuiMotionAllowed() && hasTruecolorMotionPalette(pancodeTheme())) {
+			const startedAt = performance.now();
+			this.voiceSweepMotion = { startedAt, tone: "composerRail" };
+			this.tickMotion("editor-voice-insert-sweep", "voiceSweepMotion", startedAt, MOTION_SWEEP_MS);
+		}
+		return true;
+	}
+
 	/** Rail words for a draft that is not what the composer would normally hold, or empty. */
 	private draftNote(width: number): string {
+		if (this.voicePreview !== null) {
+			const maxTail = Math.max(12, Math.min(48, width - 26));
+			const tail =
+				this.voicePreview.length > maxTail
+					? `${GLYPH.ellipsis}${this.voicePreview.slice(-(maxTail - 1))}`
+					: this.voicePreview;
+			return `${GLYPH.running} ${tail}`;
+		}
 		if (this.parkedDraft !== null) return width >= 80 ? `DRAFT KEPT ${GLYPH.sep} back after this command` : "DRAFT KEPT";
 		// Enter queues during a run, and the STEER beside this note already says so.
 		if (this.restoredDraft) {
@@ -268,7 +326,12 @@ export class PancodeEditor extends Editor {
 	}
 
 	/** Keep a one-shot clock ticking until `duration` passes, unless a newer motion replaced the one started at `startedAt`. */
-	private tickMotion(name: string, slot: "railMotion" | "loopSweepMotion", startedAt: number, duration: number): void {
+	private tickMotion(
+		name: string,
+		slot: "railMotion" | "loopSweepMotion" | "voiceSweepMotion",
+		startedAt: number,
+		duration: number,
+	): void {
 		const replaced = (): boolean => this[slot]?.startedAt !== startedAt;
 		motionClockFor(this.dockHost).start(name, {
 			kind: "oneshot",
@@ -352,6 +415,17 @@ export class PancodeEditor extends Editor {
 		const elapsed = Math.max(0, performance.now() - active.startedAt);
 		if (elapsed >= MOTION_SWEEP_MS) {
 			this.loopSweepMotion = null;
+			return undefined;
+		}
+		return { fromTone: active.tone, toneProgress: 1, sweepPhase: Math.min(1, elapsed / MOTION_SWEEP_MS) };
+	}
+
+	private resolveVoiceSweepMotion(allowSweep: boolean): EditorRailMotion | undefined {
+		const active = this.voiceSweepMotion;
+		if (active === null || !allowSweep) return undefined;
+		const elapsed = Math.max(0, performance.now() - active.startedAt);
+		if (elapsed >= MOTION_SWEEP_MS) {
+			this.voiceSweepMotion = null;
 			return undefined;
 		}
 		return { fromTone: active.tone, toneProgress: 1, sweepPhase: Math.min(1, elapsed / MOTION_SWEEP_MS) };
@@ -549,6 +623,7 @@ export class PancodeEditor extends Editor {
 		const loopNow = this.chrome.now?.() ?? Date.now();
 		const eligible = !docked && !completing && mode !== "CONFIRM" && !steer;
 		const sweep = this.resolveLoopSweepMotion(loops, loopNow, eligible);
+		const voiceSweep = this.resolveVoiceSweepMotion(!docked && !completing && mode !== "CONFIRM");
 		const loopKey = eligible ? loopRailCacheKey(loops, loopNow, width, tuiMotionAllowed()) : "";
 		const base = `${width}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo}|${!!text}|${steerKey}${this.railMotionKey(railMotion)}`;
 		return {
@@ -566,20 +641,21 @@ export class PancodeEditor extends Editor {
 			terms,
 			shellLearned,
 			railMotion,
+			topMotion: railMotion ?? voiceSweep,
 			loops: eligible ? loops : [],
 			loopNow,
 			bottomMotion: railMotion ?? (eligible ? sweep : undefined),
-			topKey: `${base}|${draftOp}|${note}|${queuedCount}|${queueKey}`,
+			topKey: `${base}|${draftOp}|${note}|${queuedCount}|${queueKey}${this.railMotionKey(voiceSweep)}`,
 			bottomKey: `${base}|${inspection}|${terms}|${shellLearned}|${loopKey}${this.railMotionKey(sweep)}`,
 		};
 	}
 
 	private topRail(width: number, hiddenLineCount: number, frame: ReturnType<PancodeEditor["readFrame"]>): string {
-		const { text, mode, yolo, steer, draftOp, note, queuedCount, queueKey, railMotion } = frame;
+		const { text, mode, yolo, steer, draftOp, note, queuedCount, queueKey, topMotion } = frame;
 		const cacheKey = `${frame.topKey}|${hiddenLineCount}`;
 		if (this.topBorderCache?.key === cacheKey) return this.topBorderCache.line;
 		const theme = pancodeTheme();
-		const rail = this.railState(mode === "CONFIRM", railMotion);
+		const rail = this.railState(mode === "CONFIRM", topMotion);
 		const separator = theme.fg("separator", ` ${GLYPH.sep} `);
 		const position = hiddenLineCount > 0 ? theme.fg("positionCount", `${GLYPH.up}${hiddenLineCount}`) : "";
 		let left = "";

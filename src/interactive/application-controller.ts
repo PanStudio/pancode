@@ -38,8 +38,6 @@ export const CLOSED_ACTION_ORDER = [
 export const SURFACE_ACTION_ORDER = [
 	"pancode.suspend",
 	"pancode.output.cycle",
-	// A live microphone must stop from wherever the keyboard is.
-	"pancode.dictation.toggle",
 ] as const satisfies ReadonlyArray<PancodeKeybinding>;
 
 /** Direct panel switches: work from Chat and from any mounted internal panel, never over blocking modals. */
@@ -135,8 +133,10 @@ export interface ApplicationControllerDeps {
 	routeComposerKey?: (data: string) => boolean;
 	/** A global key an installed extension holds; true when it took the press. */
 	extensionKey?: (data: string) => boolean;
-	/** A key release (kitty protocol only); dictation's hold ends on it. */
-	keyReleased?: (data: string) => void;
+	/** True while local dictation is preparing, listening, or stopping so its trigger stops from any surface. */
+	isDictationActive?: () => boolean;
+	/** Esc with composer focus cancels active dictation ahead of steer or run cancellation. */
+	cancelDictation?: () => boolean;
 	hasQueuedMessages?: () => boolean;
 	explainProtectedExit?: () => void;
 	/** An Esc was absorbed because it followed one that closed a surface; the run is still going. */
@@ -475,10 +475,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		return result;
 	};
 	const routeInput = (data: string): ApplicationInputResult => {
-		if (isKeyRelease(data)) {
-			deps.keyReleased?.(data);
-			return { consume: true };
-		}
+		if (isKeyRelease(data)) return { consume: true };
 		// Pointer and focus reports are not keys: they must not disarm the exit,
 		// close a glance or reach a key owner. Both go on to pi-tui's viewport
 		// handler, which also drives the search box's buttons and a selection
@@ -502,6 +499,15 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		if (shutdownArmed) {
 			lastCtrlCAt = 0;
 			setShutdownArmed(false);
+		}
+		// A live microphone stops from any surface, including while Ctrl+G leader is armed; starting stays composer-only.
+		if (
+			deps.isDictationActive?.() === true &&
+			deps.matchesAction(data, "pancode.dictation.toggle") &&
+			deps.dispatchAction("pancode.dictation.toggle")
+		) {
+			deps.leaderKeys.reset();
+			return { consume: true };
 		}
 		if (deps.leaderKeys.route(data)) return { consume: true };
 		// Suspend (#413) and the tier cycle (FX-13) escape every modal owner before it routes the key. The
@@ -545,6 +551,10 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		if (deps.getOverlayState() === "closed" && deps.closeGlance?.()) {
 			if (isEscapeKey(data)) lastOwnerEscapeAt = deps.clock.now();
 			deps.requestRender();
+			return { consume: true };
+		}
+		if (isEscapeKey(data) && deps.cancelDictation?.()) {
+			lastOwnerEscapeAt = deps.clock.now();
 			return { consume: true };
 		}
 		if (isEscapeKey(data) && deps.cancelSteerDraft?.()) {

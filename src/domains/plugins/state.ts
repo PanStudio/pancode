@@ -13,6 +13,7 @@ import {
 	unlinkSync,
 } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { derivedPublisher, publisherCollision, readPublisher } from "../../core/package-publisher.js";
@@ -635,8 +636,20 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		const previouslyInstalled = Object.hasOwn(state.installed, manifest.name);
 		const previousDigest = state.installed[manifest.name]?.contentDigest;
 		const previousOrigin = state.installed[manifest.name]?.origin;
-		if (isForeignPluginOrigin(previousOrigin))
-			throw new Error("interop packs require a new reviewed adoption; remove the installed copy and adopt it again");
+		if (isForeignPluginOrigin(previousOrigin)) {
+			const reviewed = options.expect?.copies.find((copy) => copy.scope === scope && copy.id === manifest.name);
+			if (
+				!options.force ||
+				!reviewed ||
+				reviewed.partial ||
+				reviewed.tree !== previousDigest ||
+				previousOrigin?.kind !== "interop" ||
+				!isDeepStrictEqual(options.origin, previousOrigin) ||
+				options.trust !== reviewed.trust ||
+				!options.expectedDigest
+			)
+				throw new Error("Imported packs require a fresh review of the original source and the installed copy.");
+		}
 		const previousKind = state.installed[manifest.name]?.kind ?? readPluginManifest(target).manifest?.pancode.kind;
 		if (previousKind && previousKind !== kind)
 			throw new Error("pack kind cannot change during replacement; remove it explicitly first");

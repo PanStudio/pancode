@@ -884,6 +884,14 @@ function renderKeyWhisperRow(
 		const room = left === "" ? leftBudget : leftBudget - visibleWidth(left) - visibleWidth(sep);
 		const edges = edgeKeyHint(state.keyHintFacts?.edges, room);
 		if (edges) left = left === "" ? theme.fg("keyboardHint", edges) : `${left}${sep}${theme.fg("keyboardHint", edges)}`;
+		const voiceKey = state.session.voice ? null : actionKeyLabel("pancode.dictation.toggle");
+		if (voiceKey !== null) {
+			const voiceHint = `${voiceKey} dictate`;
+			const voiceRoom = left === "" ? leftBudget : leftBudget - visibleWidth(left) - visibleWidth(sep);
+			if (visibleWidth(voiceHint) <= voiceRoom) {
+				left = left === "" ? theme.fg("keyboardHint", voiceHint) : `${left}${sep}${theme.fg("keyboardHint", voiceHint)}`;
+			}
+		}
 	}
 
 	const rightPrefixRoom = (left ? innerWidth - visibleWidth(left) - 2 : innerWidth) - deckWidth - 3;
@@ -961,6 +969,7 @@ function renderKeyWhisperRow(
 
 type FooterAlertKind =
 	| "urgent"
+	| "voice"
 	| "feedback"
 	| "error"
 	| "window"
@@ -1028,15 +1037,19 @@ function collectFooterAlerts(
 			!isDroppedTuiInfoNotice(entry),
 	);
 	const leaderKey = formatKeyLabel(getKeybindings().getKeys("pancode.leader")[0], "");
-	const urgent = state.session.shutdownArmed
+	const quitAlert = state.session.shutdownArmed
 		? typeof state.session.shutdownArmed === "string"
 			? state.session.shutdownArmed
 			: "Ctrl+C again to quit"
-		: state.session.leaderArmed && !options.surfaceOwnsKeys
+		: null;
+	const voice = state.session.voice ?? null;
+	const leaderAlert =
+		quitAlert === null && voice === null && state.session.leaderArmed && !options.surfaceOwnsKeys
 			? leaderKey
 				? `${leaderKey} ${GLYPH.next} choose key`
 				: "Choose key"
 			: null;
+	const urgent = quitAlert ?? leaderAlert;
 	const silence = state.silenceNotes ?? null;
 	const silenceNote = silence?.find((form) => visibleWidth(form) + 2 <= width) ?? silence?.at(-1) ?? null;
 
@@ -1061,8 +1074,36 @@ function collectFooterAlerts(
 		notice: false,
 		more: false,
 	});
+	// Esc cancels dictation only when the composer owns Esc; surfaces, docked approvals, focused rails and an armed
+	// leader consume Esc for their own action while leaving the microphone live.
+	const composerOwnsEsc =
+		!narrow && !options.surfaceOwnsKeys && state.keyContext !== "focus" && !state.session.leaderArmed;
+	const voiceAlert: FooterAlert | null =
+		voice === null
+			? null
+			: (() => {
+					const stop = clean(voice.stopLabel);
+					if (voice.phase === "preparing") {
+						const stage = clean(voice.detail ?? `Preparing voice${GLYPH.ellipsis}`);
+						const text = composerOwnsEsc ? `${stage} ${GLYPH.sep} Esc in composer cancels` : stage;
+						return { kind: "voice", text, tone: "warning", glyph: GLYPH.running, notice: false, more: false };
+					}
+					if (voice.phase === "listening") {
+						const text = narrow
+							? `Listening ${GLYPH.sep} ${stop}`
+							: composerOwnsEsc
+								? `Listening ${GLYPH.sep} ${stop} inserts ${GLYPH.sep} Esc in composer cancels`
+								: `Listening ${GLYPH.sep} ${stop} inserts`;
+						return { kind: "voice", text, tone: "wordmark", glyph: GLYPH.running, notice: false, more: false };
+					}
+					const text = composerOwnsEsc
+						? `Transcribing${GLYPH.ellipsis} ${GLYPH.sep} Esc in composer cancels`
+						: `Transcribing${GLYPH.ellipsis}`;
+					return { kind: "voice", text, tone: "warning", glyph: GLYPH.running, notice: false, more: false };
+				})();
 	const alerts: FooterAlert[] = [
 		...(urgent === null ? [] : [plain("urgent", urgent, "warning", null)]),
+		...(voiceAlert === null ? [] : [voiceAlert]),
 		...newestFirst(live.filter((entry) => entry.level === "error")).map((entry) => noticeAlert(entry, "error")),
 		...(ending && readout ? [plain("window", readout.text, "warning", GLYPH.warn)] : []),
 		...(displacedLoop === null ? [] : [plain("loop_error", displacedLoop, "error", GLYPH.error)]),
@@ -1169,6 +1210,8 @@ export function renderStatusLineParts(
 		: timed
 			? `${Math.floor(state.now / 1000)}`
 			: "0";
+	const voice = state.session.voice ?? null;
+	const voiceKey = `${voice?.phase ?? ""}:${voice?.detail ?? ""}:${voice?.stopLabel ?? ""}:${actionKeyLabel("pancode.dictation.toggle") ?? ""}`;
 	const baseKey =
 		themeOverride === undefined && state.factsRevision !== undefined
 			? [
@@ -1178,6 +1221,7 @@ export function renderStatusLineParts(
 					tierRevision(),
 					skinEpoch(),
 					state.factsRevision,
+					voiceKey,
 					deckOpen ? 1 : 0,
 					keyContext,
 					state.keyHintFacts?.queued ?? 0,
@@ -1218,6 +1262,7 @@ export function renderStatusLineParts(
 				? null
 				: !reduced ||
 						top.kind === "urgent" ||
+						top.kind === "voice" ||
 						top.kind === "error" ||
 						(surfaceOwnsKeys && (top.kind === "window" || top.kind === "loop_error"))
 					? top

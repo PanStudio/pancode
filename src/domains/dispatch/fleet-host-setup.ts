@@ -20,6 +20,8 @@ interface FleetHostSetupOptions {
 	projectRoot?: string;
 	/** Execute the install and checkout the probe calls for; without it setup previews them and stops. */
 	yes: boolean;
+	/** Ask after displaying the prepared changes, while the reviewed artifacts are still held. */
+	confirm?: () => Promise<boolean>;
 	/** This setup run registered the host, so a refusal that the entry itself causes removes it again. */
 	added?: boolean;
 	/** Test seam for the SSH client binary. */
@@ -67,8 +69,8 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			/could not resolve|name or service not known|nodename nor servname|no route to host|network is unreachable|connection refused|timed out/iu.test(
 				probe.detail ?? "",
 			)
-				? `  Check the address and that ${host.host} is on and reachable from this machine, then rerun setup.`
-				: `  Setup needs key-based SSH and a known host key. Run 'ssh ${destination(host)} true' once to accept the host key, then rerun setup.`,
+				? `  Check the address and that ${host.host} is on and reachable from this machine, then run 'pancode fleet hosts setup ${id}'.`
+				: `  Setup needs key-based SSH and a known host key. Run 'ssh ${destination(host)} true' once to accept the host key, then run 'pancode fleet hosts setup ${id}'.`,
 		);
 		return { outcome: "unreachable", record: probe, recorded: false };
 	}
@@ -95,7 +97,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 	if (needsInstall && !setupManagesEntry(fleetHost(id))) {
 		write(`  ${probe.detail ?? "the worker entry does not run this build"}`);
 		write(
-			"  This host uses a custom fleet.hosts[].pancodeEntry, which setup does not replace. Point it at this build, or remove the entry so setup can manage the install.",
+			`  This host uses a custom fleet.hosts[].pancodeEntry, which setup does not replace. Point it at this build, or remove the entry so setup can manage the install, then run 'pancode fleet hosts setup ${id}'.`,
 		);
 		return { outcome: "needs-attention", record: probe, recorded: false };
 	}
@@ -123,7 +125,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 		const plannedSync = sync !== null && !("refusal" in sync) ? sync : null;
 		if (install === null && plannedCheckout === null && plannedSync === null) {
 			// Nothing to change on the host; the recorded check below says what still stands in the way.
-		} else if (!options.yes) {
+		} else if (!options.yes && !(await options.confirm?.())) {
 			const steps = [
 				...(install !== null ? ["install"] : []),
 				...(plannedCheckout !== null ? ["create the checkout"] : []),

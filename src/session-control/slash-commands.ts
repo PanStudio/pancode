@@ -120,6 +120,48 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 	},
 	{
+		name: "voice",
+		rank: 2,
+		acp: false,
+		description: "Open the voice menu, check readiness, or control local dictation",
+		group: "PanCode",
+		kinds: ["voice"],
+		args: {
+			subcommands: { status: {}, start: {}, stop: {}, cancel: {}, words: {}, settings: {} },
+		},
+		subcommandDescriptions: {
+			status: "Show voice state, keybinding, recorder, engine, model, and platform requirements",
+			start: "Start local dictation into the composer",
+			stop: "Stop listening and transcribe into the composer",
+			cancel: "Abort dictation without inserting text",
+			words: "Inspect, add, change, or remove saved dictation words and phrase expansions",
+			settings: "Open Keyboard settings to change the voice trigger key",
+		},
+		fromArgs(parsed) {
+			if (parsed.error) return usageError("voice", parsed.error, parsed.subcommand);
+			if (parsed.positionals.length > 0) return usageError("voice", `Unexpected argument: ${parsed.positionals[0]}`);
+			const action = parsed.subcommand;
+			if (
+				action === "status" ||
+				action === "start" ||
+				action === "stop" ||
+				action === "cancel" ||
+				action === "words" ||
+				action === "settings"
+			)
+				return { kind: "voice", action };
+			return { kind: "voice", action: "menu" };
+		},
+		handle(command, ctx) {
+			if (command.kind !== "voice") return;
+			if (!ctx.voice) {
+				ctx.notice("warn", "voice is available only in the interactive terminal");
+				return "rejected";
+			}
+			ctx.voice(command.action);
+		},
+	},
+	{
 		name: "board",
 		rank: 3,
 		acp: false,

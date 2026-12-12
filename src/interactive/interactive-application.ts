@@ -281,6 +281,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		},
 		leaderArmed: false,
 		shutdownArmed: false,
+		voiceState: null,
 		turnState: () => (waitingSessionId !== null ? "waiting" : deps.chat.isStreaming() ? "live" : "idle"),
 		updateTimer: undefined,
 		updateMonitor: undefined,

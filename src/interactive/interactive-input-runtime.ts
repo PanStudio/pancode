@@ -76,8 +76,6 @@ export interface InteractiveInputRuntimeDeps {
 	extraLeaderTargets?: () => ReadonlyArray<{ key: string; label: string; run: () => void }>;
 	/** A global key an installed extension holds; true when it took the press. */
 	extensionKey?: (data: string) => boolean;
-	/** A key release (kitty protocol only). */
-	keyReleased?: (data: string) => void;
 	/** An operator keystroke, not a terminal focus or pointer report. */
 	onOperatorKey?: () => void;
 	actions: {
@@ -123,8 +121,12 @@ export interface InteractiveInputRuntimeDeps {
 		hasApprovalCommand?(): boolean;
 		/** Copy the latest structured approval command to the system clipboard (write-only). */
 		copyCommand?(): void;
-		/** Start or stop dictation into the draft. */
-		dictate?(): void;
+		/** Start or stop dictation into the draft; returns false when blocked by a non-composer surface. */
+		dictate?(): boolean;
+		/** True while dictation is active so its trigger can stop from any surface without starting over modals. */
+		isDictationActive?(): boolean;
+		/** Cancel active dictation on composer Esc; returns true only when an active capture was cancelled. */
+		cancelDictation?(): boolean;
 	};
 	overlay: {
 		getState(): OverlayState;
@@ -506,6 +508,40 @@ function buildKeyActionDeps(
 	};
 }
 
+function dispatchAltScreenLeaderAction(
+	id: string,
+	tui: InteractiveInputRuntimeDeps["tui"],
+	explainSearchUnavailable?: () => void,
+): void {
+	if (!(tui instanceof TuiAltScreen)) {
+		explainSearchUnavailable?.();
+		return;
+	}
+	switch (id) {
+		case "tui.altScreen.search":
+			tui.toggleSearch();
+			break;
+		case "tui.altScreen.pageUp":
+			tui.scrollBy(-Math.max(1, tui.terminal.rows - 3));
+			break;
+		case "tui.altScreen.pageDown":
+			tui.scrollBy(Math.max(1, tui.terminal.rows - 3));
+			break;
+		case "tui.altScreen.top":
+			tui.scrollToTop();
+			break;
+		case "tui.altScreen.bottom":
+			tui.scrollToBottom();
+			break;
+		case "tui.altScreen.previousPrompt":
+			tui.scrollToPrompt(-1);
+			break;
+		case "tui.altScreen.nextPrompt":
+			tui.scrollToPrompt(1);
+			break;
+	}
+}
+
 /** Compose the main-editor input boundary without booting a terminal or provider. */
 export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps): ApplicationController {
 	let controller: ApplicationController;
@@ -546,9 +582,10 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			}) as Partial<Record<OverlayState, PancodeKeybinding>>
 		)[deps.overlay.getState()];
 	const canToggleOwner = () => owner().keyboardScope === "browse";
-	/** Runs from every scope, as its direct key does (FX-13). */
+	/** Runs from every scope, as its direct key does (FX-13); dictation only escapes modals while live. */
 	const surfaceAction = (id: Keybinding | undefined): boolean =>
-		(SURFACE_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "");
+		(SURFACE_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "") ||
+		(id === "pancode.dictation.toggle" && deps.actions.isDictationActive?.() === true);
 	const panelAction = (id: Keybinding | undefined): boolean =>
 		(PANEL_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "") ||
 		(id === "pancode.sidebar.toggle" && deps.actions.toggleSidebar !== undefined);
@@ -679,34 +716,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			return true;
 		}
 		if (id.startsWith("tui.altScreen.")) {
-			const tui = deps.tui;
-			if (!(tui instanceof TuiAltScreen)) {
-				deps.explainSearchUnavailable?.();
-				return true;
-			}
-			switch (id) {
-				case "tui.altScreen.search":
-					tui.toggleSearch();
-					break;
-				case "tui.altScreen.pageUp":
-					tui.scrollBy(-Math.max(1, tui.terminal.rows - 3));
-					break;
-				case "tui.altScreen.pageDown":
-					tui.scrollBy(Math.max(1, tui.terminal.rows - 3));
-					break;
-				case "tui.altScreen.top":
-					tui.scrollToTop();
-					break;
-				case "tui.altScreen.bottom":
-					tui.scrollToBottom();
-					break;
-				case "tui.altScreen.previousPrompt":
-					tui.scrollToPrompt(-1);
-					break;
-				case "tui.altScreen.nextPrompt":
-					tui.scrollToPrompt(1);
-					break;
-			}
+			dispatchAltScreenLeaderAction(id, deps.tui, deps.explainSearchUnavailable);
 			return true;
 		}
 		if (surfaceAction(id)) return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
@@ -744,7 +754,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 	const removeReload = deps.keybindings.onReload?.(() => leaderKeys.reset());
 	controller = createApplicationController({
 		...(deps.extensionKey ? { extensionKey: deps.extensionKey } : {}),
-		...(deps.keyReleased ? { keyReleased: deps.keyReleased } : {}),
+		...(deps.actions.isDictationActive ? { isDictationActive: deps.actions.isDictationActive } : {}),
+		...(deps.actions.cancelDictation ? { cancelDictation: deps.actions.cancelDictation } : {}),
 		canSwitchPanel,
 		allowOverlayPointer: (data) => deps.overlay.getState() === "tour" || chromePointer.allowOverlay(data),
 		routeComposerKey: (data) => {

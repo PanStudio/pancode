@@ -160,6 +160,7 @@ export function projectFooterRenderState(
 			hasSessionRoute: route.hasSessionRoute,
 			leaderArmed: notices.leaderArmed,
 			shutdownArmed: notices.shutdownArmed,
+			...(notices.voice !== null ? { voice: notices.voice } : {}),
 			activeSkills: workspace.activeSkills,
 			duckBadge: workspace.duckBadge,
 			memoryIntervention: workspace.memoryIntervention,

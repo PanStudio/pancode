@@ -211,6 +211,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 
 	let newSessionInFlight: Promise<boolean> | null = null;
 	const startNewSession = async (input?: { threadId?: string }): Promise<void> => {
+		scope.appInput?.cancelVoice();
 		const session = deps.session;
 		if (!session) {
 			emitCommandNotice(slashRuntime.notice, "error", "new", "session contract unavailable");

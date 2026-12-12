@@ -49,6 +49,9 @@ import type { ReloadTarget } from "./reload-report.js";
 import type { CommandArgsSpec, ParsedArgs } from "./slash-spec.js";
 import type { WorkerEntryState } from "./worker-stream.js";
 
+/** Actions supported by `/voice` in the interactive terminal. */
+export type VoiceSlashAction = "menu" | "status" | "start" | "stop" | "cancel" | "words" | "settings";
+
 /**
  * Put a finished worker run's answer into the main agent's context. Bare
  * `/fleet share` takes the newest one.
@@ -217,6 +220,8 @@ type SlashCommandVariant =
 	| { kind: "view-verify"; runId: string }
 	/** `/attach`: open, narrow, widen or close this session's attach socket. */
 	| { kind: "attach"; action: "observe" | "approve" | "pair" | "off" | "status" }
+	/** `/voice`: open the voice menu, inspect readiness, or control local dictation. */
+	| { kind: "voice"; action: VoiceSlashAction }
 	| { kind: "board"; action: "toggle" | "hide" | "close" | { view: string } }
 	| { kind: "web" }
 	| { kind: "thinking-set"; level: string }
@@ -497,6 +502,7 @@ interface SessionCommandContext {
 	/** Detection report, pending proposals, and the two consent actions `/interop` drives. */
 	interop?: {
 		report: () => InteropReport | null;
+		refresh?: () => Promise<InteropReport>;
 		proposals: () => ReadonlyArray<InteropProposal>;
 		configured: () => ReadonlyArray<{ id: string; command: string; args: ReadonlyArray<string> }>;
 		accept: (kind: InteropAgentId) => void;
@@ -628,6 +634,8 @@ interface SessionCommandContext {
 	openView?: (filter?: string) => void;
 	/** The attach socket behind `/attach`. Absent outside the interactive terminal. */
 	attach?: AttachOperations;
+	/** Local dictation control behind `/voice`. Absent outside the interactive terminal. */
+	voice?: (action: VoiceSlashAction) => void;
 	/** Open this session on the web (`/web`). Absent outside interactive mode. */
 	openWeb?: () => Promise<void> | void;
 	/** The shared job control behind `/loop`. Absent where no session-owned job host exists. */

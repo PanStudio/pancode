@@ -13,6 +13,7 @@ import { buildDescriptor, connectionApiKeyRef } from "./configure-connection.js"
 import type { ConfigureWizardHost } from "./configure-host.js";
 import type { ConfigureCategory } from "./configure-layout.js";
 import type { DetectedChatRoute, OnboardingOfferedRoute } from "./detect-chat-routes.js";
+import type { discoverMachine } from "./discover-machine.js";
 import type { InstallPresenter } from "./install-presenter.js";
 
 export interface OnboardingStreams {
@@ -32,11 +33,11 @@ export interface Answers {
 	mode: "first" | "add" | "edit";
 	/** Routes PanCode found before the first question, best first; only the first-run flow offers them. */
 	offered: OfferedRoute[];
+	/** Local machine inventory and computer summary read once at first start and reused after Save. */
+	machine?: Awaited<ReturnType<typeof discoverMachine>> | undefined;
 	detectedChatRoute?: DetectedChatRoute | undefined;
 	/** Vendor CLI executable resolved on PATH when the route came from CLI detection. */
 	detectedBinary?: string | undefined;
-	/** Subscription tier detected from non-secret vendor CLI metadata, when available. */
-	detectedTier?: string | undefined;
 	/** The first-run flow's "What do you have?" answer. */
 	have?: Have | undefined;
 	/** The key screen supplied the credential, so the credential screens are not asked. */
@@ -221,20 +222,13 @@ export function draftDescriptor(
 
 /** Rows of the first-run list, saying where each route came from in the user's words. */
 export function offeredRow(route: OfferedRoute): { label: string; hint: string } {
-	if (route.needsComponent === "copilot-sdk") {
-		const accountMatch = /\(([^)]+)\)$/u.exec(route.source);
-		const label = accountMatch
-			? `GitHub Copilot CLI (${accountMatch[1]}), install Copilot SDK`
-			: "GitHub Copilot CLI found, install Copilot SDK";
-		return { label, hint: "installs copilot-sdk component and connects in one step" };
-	}
-	if (route.needsComponent === "claude-sdk") {
-		const accountMatch = /\(([^)]+)\)$/u.exec(route.source);
-		const label = accountMatch
-			? `Claude CLI (${accountMatch[1]}), install Claude SDK`
-			: "Claude CLI found, install Claude SDK";
-		return { label, hint: "worker runtime; installs claude-sdk component and connects" };
-	}
+	if (route.needsComponent === "copilot-sdk")
+		return { label: "GitHub Copilot CLI found, install Copilot SDK", hint: "checks sign-in after installation" };
+	if (route.needsComponent === "claude-sdk")
+		return {
+			label: "Claude Code signed in, install Claude SDK",
+			hint: "worker runtime; installs the component and connects",
+		};
 	if (route.runtime.id === "claude-sdk" && route.detectedBinary) {
 		return {
 			label: `Claude Agent SDK, ${route.source}`,
@@ -271,7 +265,6 @@ export function offeredRow(route: OfferedRoute): { label: string; hint: string }
 export function clearConnection(answers: Answers): void {
 	answers.detectedChatRoute = undefined;
 	answers.detectedBinary = undefined;
-	answers.detectedTier = undefined;
 	answers.category = undefined;
 	answers.runtime = undefined;
 	answers.connectionId = undefined;
