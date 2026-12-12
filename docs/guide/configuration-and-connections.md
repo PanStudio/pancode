@@ -480,8 +480,8 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | `interface.home` | `auto` | restart (next window); `auto` \| `off`; `auto` shows the pre-boot Home list when starting in a plain terminal in a home or system folder (opening PanCode from its launcher into the PanCode window boots straight into Panos at home with the HOME side rail), `off` keeps the startup folder prompt |
 | `interface.keybindings` | `{}` | immediately |
 | `interface.linkedFolders` | `[]` | immediately in the side rail's FOLDERS view; the Windows Start menu offers them after its next launcher write (`gui background install`); absolute folder paths shown as extra workspace roots beside the home folder, user settings only |
-| `interface.launchTarget` | `home` | next window; `home` \| `last-project`; what the first tab of a newly opened PanCode window opens (Home when the last project folder is gone), user settings only |
-| `interface.windowStartState` | `remembered` | next window; `remembered` \| `maximized`; whether a newly opened PanCode window restores its saved size and position or opens maximized, user settings only |
+| `interface.launchTarget` | `home` | restart (next window); `home` \| `last-project`; what the first tab of a newly opened PanCode window opens (Home when the last project folder is gone), user settings only |
+| `interface.windowStartState` | `remembered` | restart (next window); `remembered` \| `maximized`; whether a newly opened PanCode window restores its saved size and position or opens maximized, user settings only |
 | `interface.openAtLogin` | `false` | immediately; opens the PanCode window minimized when you sign in to the computer. PanCode adds and removes its own sign-in entry and leaves any other alone, user settings only |
 | `interface.optionAsAlt` | `auto` | restart: the PanCode window applies it when its window config is next written (`gui background install`, a new window), the graphical app at its next settings read; `auto` \| `both` \| `left`; which macOS Option key runs shortcuts, user settings only |
 
