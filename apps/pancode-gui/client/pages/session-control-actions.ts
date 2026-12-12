@@ -90,7 +90,7 @@ export function useSessionControls(client: Client) {
 		currentEpoch,
 		start: (item: SessionControlTarget, action: "stop" | "close", expectedEpoch: string | null = currentEpoch()) => {
 			if (action === "stop" && !item.currentTurnId) return;
-			const capturedGrant = queries.getQueryData<SessionControl>(["session-control", item.id])?.grantId ?? undefined;
+			const capturedGrant = queries.getQueryData<SessionControl>(["session-control", item.id])?.grantId ?? null;
 			const request: SessionControlRequest = {
 				sessionId: item.id,
 				workspaceId: item.workspaceId,
@@ -99,7 +99,7 @@ export function useSessionControls(client: Client) {
 				turnId: action === "stop" ? item.currentTurnId : null,
 				key: crypto.randomUUID(),
 				epoch: expectedEpoch,
-				...(capturedGrant !== undefined ? { grantId: capturedGrant } : {}),
+				grantId: capturedGrant,
 				stage: "sending",
 				message: "Checking PanCode before submitting…",
 				restarted: false,

@@ -85,7 +85,7 @@ export function createClient(
 			key?: string,
 			signal?: AbortSignal,
 			expectedEpoch?: string,
-			grantId?: string,
+			grantId?: string | null,
 		): Promise<Output<R>> {
 			// A refused link only recovers through a fresh one, so nothing else is read in this document.
 			if (tokenRejected()) throw new ApiProblem(unauthorizedProblem());
@@ -98,8 +98,13 @@ export function createClient(
 				route.path !== "/api/sessions/:id/control"
 					? (input.params as Record<string, unknown>).id
 					: undefined;
+			// Explicit `null` means the originating action had no grant: never fall back to a fresh cached grant.
 			const commandGrant =
-				grantId ?? (typeof sessionParam === "string" ? grantReader?.(sessionParam) : undefined);
+				grantId !== undefined
+					? (grantId ?? undefined)
+					: typeof sessionParam === "string"
+						? grantReader?.(sessionParam)
+						: undefined;
 			const path = route.path.replace(/:([A-Za-z0-9]+)/g, (_, name: string) =>
 				encodeURIComponent(String((input.params as Record<string, unknown>)[name])),
 			);

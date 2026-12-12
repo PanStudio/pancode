@@ -44,15 +44,21 @@ export class Interviews {
 			this.changed(round);
 		});
 	}
-	answer(id: string, submission: InterviewSubmission) {
+	/**
+	 * Validates an interview submission against the active round without consuming it,
+	 * so a host refusal leaves the exact pending interview card open.
+	 */
+	prepareAnswer(
+		id: string,
+		submission: InterviewSubmission,
+	): { readonly interviewId: string | undefined; readonly result: InterviewResult } {
 		const pending = this.pending;
 		if (!pending || pending.round.id !== id)
 			throw new AppProblem("conflict", "This interview round is no longer waiting.");
 		if (!Value.Check(InterviewSubmission, submission))
 			throw new AppProblem("validation", "The interview answer does not match its submission contract.");
 		if ("cancelled" in submission) {
-			this.cancel();
-			return;
+			return { interviewId: pending.round.interviewId, result: { answers: [], cancelled: true } };
 		}
 		if (submission.answers.length !== pending.round.questions.length)
 			throw new AppProblem("validation", "Answer every question before submitting this round.");
@@ -75,7 +81,21 @@ export class Interviews {
 				...(text ? { value: answer.text } : {}),
 			};
 		});
-		this.finish({ answers });
+		return { interviewId: pending.round.interviewId, result: { answers } };
+	}
+	/**
+	 * Clears the pending interview card after the real host accepted `_pancode/control/interview/answer`.
+	 * Intentionally does NOT resolve the parked `_pancode/interview/request` promise, avoiding a second decision.
+	 */
+	settleAccepted(id: string) {
+		const pending = this.pending;
+		if (!pending || pending.round.id !== id) return;
+		this.pending = null;
+		this.changed(null);
+	}
+	answer(id: string, submission: InterviewSubmission) {
+		const { result } = this.prepareAnswer(id, submission);
+		this.finish(result);
 	}
 	cancel() {
 		if (this.pending) this.finish({ answers: [], cancelled: true });

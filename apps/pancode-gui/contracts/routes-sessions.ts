@@ -29,7 +29,12 @@ import { Empty, Id } from "./common.js";
 import { ConnectionProbe, SessionConnections } from "./connections.js";
 import { ContextLedger } from "./context-ledger.js";
 import { ContextOperationStatus } from "./context-work.js";
-import { SessionControl, SessionControlAction } from "./control.js";
+import {
+	SessionControl,
+	SessionControlAction,
+	WatchedSessionActionBody,
+	WatchedSessionActionResult,
+} from "./control.js";
 import { ElicitationPrompt, ElicitationSubmission } from "./elicitation.js";
 import { ExtensionReload, SessionExtensions } from "./extensions.js";
 import { FleetPreview, FleetPreviewRequest, FleetRunRequest, FleetRunResult } from "./fleet-run.js";
@@ -583,6 +588,16 @@ export const sessionRoutes = {
 		stream: true,
 		summary: "Read-only live observer stream for a session held open by another local process",
 		...runtimeRoutes.observeSession,
+	}),
+	observeSessionAction: defineRoute({
+		...post,
+		status: 200,
+		params: Type.Object({ id: Id, sessionId: Id }, { additionalProperties: false }),
+		body: WatchedSessionActionBody,
+		response: WatchedSessionActionResult,
+		summary:
+			"Forward a host-adjudicated control or input action over an existing live observe subscription using its original grant",
+		...runtimeRoutes.observeSessionAction,
 	}),
 	sessions: defineRoute({
 		...get,

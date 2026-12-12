@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { SessionControlAction } from "../../contracts/control.js";
+import type { SessionControl, SessionControlAction } from "../../contracts/control.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
-import { controlBanner, controlState } from "./control-model.js";
+import { controlBanner, controlState, mergeSessionControl } from "./control-model.js";
 import { ConversationBanner } from "./SessionStates.js";
 
 /**
@@ -30,7 +30,12 @@ export function useSessionControl(client: Client, sessionId: string, live: boole
 				undefined,
 				body.action === "handover" ? body.grantId : undefined,
 			),
-		onSuccess: (updated) => queries.setQueryData(["session-control", sessionId], updated),
+		onSuccess: (updated) => {
+			queries.setQueryData<SessionControl>(["session-control", sessionId], (current) =>
+				mergeSessionControl(current, updated, "transfer"),
+			);
+			void queries.invalidateQueries({ queryKey: ["session-control", sessionId] });
+		},
 	});
 	// Fail closed to unknown while the query is pending or errored.
 	const state = control.isError ? ({ kind: "unknown" } as const) : controlState(control.data);

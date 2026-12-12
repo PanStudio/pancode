@@ -136,8 +136,11 @@ function InterviewDialog({ client, sessionId, round }: { client: Client; session
 			void queries.invalidateQueries({ queryKey: ["session", sessionId] });
 		},
 		onError: (error) => {
-			if (problemCode(error) === "conflict")
+			if (problemCode(error) === "conflict") {
+				// A refused/stale host decision leaves the round pending; clear the old idempotency key for a fresh attempt.
+				submitted.current = null;
 				void queries.invalidateQueries({ queryKey: ["session-interview", sessionId] });
+			}
 		},
 		onSettled: () => {
 			submitting.current = false;

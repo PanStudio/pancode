@@ -12,7 +12,12 @@ import {
 } from "../../contracts/permissions.js";
 import { boundedText } from "../../contracts/session-projection.js";
 import type { TimelineItem } from "../../contracts/sessions.js";
-import { ACP_DECISION_META_KEY, ACP_DISPATCH_PLAN_META_KEY, ACP_WORKER_ASK_META_KEY } from "../../contracts/wire.js";
+import {
+	ACP_DECISION_META_KEY,
+	ACP_DISPATCH_PLAN_META_KEY,
+	ACP_PERMISSION_ASK_META_KEY,
+	ACP_WORKER_ASK_META_KEY,
+} from "../../contracts/wire.js";
 import { type AcpRequestPermissionResponse, ESCAPE_SCOPE_OPTION_PREFIX } from "../pancode/http-shims.js";
 import { AppProblem, checkSchema } from "../services/problem.js";
 import { record } from "./client.js";
@@ -21,6 +26,8 @@ export type PermissionTimers = { escalateMs: number; budgetMs: number };
 const PERMISSION_TIMERS: PermissionTimers = { escalateMs: 45000, budgetMs: 600000 };
 type Pending = {
 	value: Permission;
+	/** Host-assigned pending requestId carried on main (`pancode/permissionAsk`) or worker (`pancode/workerAsk`) asks. */
+	hostRequestId?: string;
 	allow: string;
 	reject: string;
 	/** Absent when the agent offered only the two one-time choices. */
@@ -115,6 +122,12 @@ export class Permissions {
 		const facts = optionalMeta(params._meta, ACP_DECISION_META_KEY, PermissionDecisionFacts);
 		const plan = optionalMeta(params._meta, ACP_DISPATCH_PLAN_META_KEY, DispatchPlanFacts);
 		const worker = optionalMeta(params._meta, ACP_WORKER_ASK_META_KEY, WorkerAskFacts);
+		const askMeta = record(record(params._meta)[ACP_PERMISSION_ASK_META_KEY]);
+		const mainRequestId =
+			typeof askMeta.requestId === "string" && askMeta.requestId.length > 0 && askMeta.requestId.length <= 128
+				? askMeta.requestId
+				: undefined;
+		const hostRequestId = worker?.requestId ?? mainRequestId;
 		// A forwarded worker ask has its own window, after which the agent denies the worker and the turn goes on.
 		const workerWindow =
 			worker?.timeoutMs !== undefined && Number.isFinite(worker.timeoutMs) && worker.timeoutMs > 0
@@ -140,6 +153,7 @@ export class Permissions {
 		return new Promise<AcpRequestPermissionResponse>((resolve) => {
 			const pending: Pending = {
 				value: permission,
+				...(hostRequestId !== undefined ? { hostRequestId } : {}),
 				allow: allowId,
 				reject: rejectId,
 				...(stop ? { stop: stop.optionId as string } : {}),
@@ -174,7 +188,14 @@ export class Permissions {
 			this.publish("permission.requested", permission);
 		});
 	}
-	decide(id: string, decision: PermissionDecision) {
+	/**
+	 * Validates a pending permission decision and its offered options without consuming the card,
+	 * so a host-adjudicated RPC refusal leaves the exact pending approval open.
+	 */
+	prepareDecision(
+		id: string,
+		decision: PermissionDecision,
+	): { readonly hostRequestId: string | undefined; readonly optionId: string; readonly allowed: boolean } {
 		const pending = this.pending;
 		if (!pending || pending.value.id !== id) throw new AppProblem("conflict", "Permission is no longer waiting.");
 		// A turn-ending refusal the agent never offered would land on an unknown
@@ -184,27 +205,42 @@ export class Permissions {
 			throw new AppProblem("conflict", "PanCode did not offer a turn-ending refusal for this request.");
 		if (decision === "allow-session-scope" && !pending.scope)
 			throw new AppProblem("conflict", "PanCode did not offer a session approval for this request.");
-		this.take(pending);
 		const allowed = decision === "allow-once" || decision === "allow-session-scope";
-		this.publish("permission.resolved", { ...pending.value, status: allowed ? "allowed" : "rejected" });
 		const optionId =
 			decision === "allow-once"
 				? pending.allow
 				: decision === "allow-session-scope"
-					? pending.scope
+					? (pending.scope as string)
 					: decision === "reject-and-stop"
-						? pending.stop
+						? (pending.stop as string)
 						: pending.reject;
-		pending.resolve({ outcome: { outcome: "selected", optionId: optionId as string } });
+		return { hostRequestId: pending.hostRequestId, optionId, allowed };
 	}
 	/**
-	 * The agent says a forwarded worker ask stopped waiting (the worker timed out, its run ended, or
-	 * its owner revoked it). The card leaves with the same status a cancelled one has, and the parked
-	 * response settles as cancelled so the next approval is not refused as a second pending one.
+	 * Closes the local pending card after the real host accepted `_pancode/control/decision/decide`.
+	 * Intentionally does NOT resolve the parked `session/request_permission` promise, avoiding a second decision.
+	 */
+	settleAccepted(id: string, allowed: boolean) {
+		const pending = this.pending;
+		if (!pending || pending.value.id !== id) return;
+		this.take(pending);
+		this.publish("permission.resolved", { ...pending.value, status: allowed ? "allowed" : "rejected" });
+	}
+	decide(id: string, decision: PermissionDecision) {
+		const { optionId, allowed } = this.prepareDecision(id, decision);
+		const pending = this.pending;
+		if (!pending || pending.value.id !== id) throw new AppProblem("conflict", "Permission is no longer waiting.");
+		this.take(pending);
+		this.publish("permission.resolved", { ...pending.value, status: allowed ? "allowed" : "rejected" });
+		pending.resolve({ outcome: { outcome: "selected", optionId } });
+	}
+	/**
+	 * The agent says a forwarded worker or main-session ask stopped waiting (settled via host control,
+	 * timed out, run ended, or revoked). The card leaves as cancelled unless already settled by the host.
 	 */
 	withdraw(requestId: unknown) {
 		const pending = this.pending;
-		if (!pending || typeof requestId !== "string" || pending.value.worker?.requestId !== requestId) return;
+		if (!pending || typeof requestId !== "string" || pending.hostRequestId !== requestId) return;
 		this.cancel();
 	}
 	cancel() {

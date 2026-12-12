@@ -100,7 +100,7 @@ export const SessionBoardPanel = memo(function SessionBoardPanel({
 	const supersede = useMutation({
 		mutationFn: async ({ row, text }: { row: DecisionRow; text?: string }) => {
 			if (row.target === null) throw new Error("This decision cannot be named to PanCode.");
-			const grantId = queries.getQueryData<SessionControl>(["session-control", sessionId])?.grantId ?? undefined;
+			const grantId = queries.getQueryData<SessionControl>(["session-control", sessionId])?.grantId ?? null;
 			const result = await client.call(
 				routes.supersedeDecision,
 				{ ...params, body: { ...row.target, ...(text === undefined ? {} : { correction: text }) } },

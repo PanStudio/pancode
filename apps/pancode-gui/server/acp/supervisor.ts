@@ -106,6 +106,7 @@ import {
 	ACP_SETTINGS_PATCH_SAFE_METHOD,
 	ACP_TRUNCATED_META_KEY,
 	AcpConnectionList,
+	AcpControlDecisionResultSchema,
 	type AcpSessionControlLink,
 	type AcpAutonomyLevelSchema as AutonomyLevel,
 	AcpSafeSettings as SafeSettings,
@@ -188,6 +189,8 @@ export class Supervisor {
 	onControlUpdate?: (sessionId: string, child: AcpClient, holder: AcpSessionControlLink | null) => void;
 	/** Host child retirement hook so stale child links are purged on park/close/crash. */
 	onControlChildRetired?: (sessionId: string, child: AcpClient) => void;
+	/** Host child parked-wake hook so an unbound starter is released before the session becomes open. */
+	onControlChildWoken?: (sessionId: string, workspaceId: string, child: AcpClient) => Promise<void>;
 	constructor(
 		readonly workspaces: WorkspaceService,
 		files: AppFiles,
@@ -254,11 +257,11 @@ export class Supervisor {
 	get(id: string) {
 		return structuredClone(this.snapshot(id));
 	}
-	/** Returns the live non-closing ACP child and workspaceId for an active owned session, or null when parked/closed. */
+	/** Returns the live non-closing ACP child and workspaceId for an active owned session, or null when starting/parked/closed. */
 	activeChild(id: string): { readonly client: AcpClient; readonly workspaceId: string } | null {
 		const entry = this.entries.get(id);
 		const snap = this.snapshots.get(id);
-		if (!entry || entry.closing || !snap || (snap.state !== "open" && snap.state !== "starting")) return null;
+		if (!entry || entry.closing || !entry.bound || !snap || snap.state !== "open") return null;
 		return { client: entry.client, workspaceId: snap.workspaceId };
 	}
 	/** Whether this server holds the session, open or not; a cold telemetry read of one it holds never 404s (#434). */
@@ -378,12 +381,21 @@ export class Supervisor {
 		}
 	}
 	/** `label` is a saved session's ledger name; the replayed transcript cannot restore it, so the snapshot starts with it. */
-	async open(workspaceId: string, existingId?: string, label?: string) {
+	async open(
+		workspaceId: string,
+		existingId?: string,
+		label?: string,
+		onCreated?: (child: {
+			readonly sessionId: string;
+			readonly workspaceId: string;
+			readonly client: AcpClient;
+		}) => Promise<void>,
+	) {
 		if (existingId && this.snapshots.get(existingId)?.state === "parked") {
 			await this.wake(existingId);
 			return this.get(existingId);
 		}
-		return this.track(openSession(this, workspaceId, existingId, false, label));
+		return this.track(openSession(this, workspaceId, existingId, false, label, onCreated));
 	}
 	private async track(pending: Promise<SessionSnapshot>) {
 		this.opening.add(pending);
@@ -397,7 +409,11 @@ export class Supervisor {
 	private wake(id: string) {
 		let job = this.waking.get(id);
 		if (!job) {
-			job = this.track(openSession(this, this.snapshot(id).workspaceId, id, true))
+			job = this.track(
+				openSession(this, this.snapshot(id).workspaceId, id, true, undefined, async ({ sessionId, workspaceId, client }) => {
+					await this.onControlChildWoken?.(sessionId, workspaceId, client);
+				}),
+			)
 				.then(() => undefined)
 				.finally(() => this.waking.delete(id));
 			this.waking.set(id, job);
@@ -458,7 +474,7 @@ export class Supervisor {
 		const queued = runningTurns(this) >= this.turnCapacity;
 		const turnId = begin(this, entry, text, "live", randomUUID(), images.length, files.length, queued);
 		// Capture the originating control grant before the queued closure so a delayed turn never upgrades grants.
-		const capturedControl = control;
+		const capturedControl = this.requireControl(entry, control);
 		const run = () =>
 			entry.client
 				.prompt(id, text, images, files, capturedControl)
@@ -498,17 +514,61 @@ export class Supervisor {
 		entry.activeAt = performance.now();
 		return entry;
 	}
+	private requireControl(
+		entry: Entry,
+		control: { readonly linkId: string; readonly grantId: string } | undefined,
+	): { readonly linkId: string; readonly grantId: string } | undefined {
+		if (!entry.client.capabilities.control) return control;
+		if (!control) throw new AppProblem("conflict", "A current host control grant is required for this action.");
+		return control;
+	}
+	private controlMeta(
+		entry: Entry,
+		control: { readonly linkId: string; readonly grantId: string } | undefined,
+	): Record<string, unknown> {
+		const required = this.requireControl(entry, control);
+		return required !== undefined ? { _meta: { [ACP_CONTROL_META_KEY]: required } } : {};
+	}
 	interview(id: string) {
 		const entry = this.active(id);
 		if (!entry.client.capabilities.interviews)
 			throw new AppProblem("conflict", "This runtime does not expose operator interviews over ACP.");
 		return entry.interviews?.current() ?? null;
 	}
-	answerInterview(id: string, roundId: string, submission: InterviewSubmission) {
+	async answerInterview(
+		id: string,
+		roundId: string,
+		submission: InterviewSubmission,
+		control?: { readonly linkId: string; readonly grantId: string },
+	) {
 		const entry = this.active(id);
 		if (!entry.client.capabilities.interviews || !entry.interviews)
 			throw new AppProblem("conflict", "This runtime does not expose operator interviews over ACP.");
-		entry.interviews.answer(roundId, submission);
+		const controlCap = entry.client.capabilities.control;
+		if (!controlCap) {
+			entry.interviews.answer(roundId, submission);
+			return {};
+		}
+		const required = this.requireControl(entry, control);
+		if (!required) throw new AppProblem("conflict", "A current host control grant is required to answer interviews.");
+		const { interviewId, result } = entry.interviews.prepareAnswer(roundId, submission);
+		if (!interviewId)
+			throw new AppProblem("conflict", "This interview round does not carry a host interview identifier.");
+		const raw = await entry.client.request<unknown>(controlCap.answerInterview, {
+			sessionId: id,
+			interviewId,
+			linkId: required.linkId,
+			grantId: required.grantId,
+			...(result.cancelled ? { cancelled: true } : { answers: result.answers }),
+		});
+		const settled = projected(
+			AcpControlDecisionResultSchema,
+			raw,
+			"upstream_acp",
+			"PanCode returned an invalid host interview decision result.",
+		);
+		if (!settled.ok) throw new AppProblem("conflict", settled.reason);
+		entry.interviews.settleAccepted(roundId);
 		return {};
 	}
 	elicitation(id: string) {
@@ -517,21 +577,65 @@ export class Supervisor {
 			throw new AppProblem("conflict", "This runtime does not put MCP elicitations to the GUI.");
 		return entry.elicitations?.current() ?? null;
 	}
-	answerElicitation(id: string, promptId: string, submission: ElicitationSubmission) {
+	answerElicitation(
+		id: string,
+		promptId: string,
+		submission: ElicitationSubmission,
+		control?: { readonly linkId: string; readonly grantId: string },
+	) {
 		const entry = this.active(id);
 		if (!entry.client.capabilities.elicitation || !entry.elicitations)
 			throw new AppProblem("conflict", "This runtime does not put MCP elicitations to the GUI.");
+		if (entry.client.capabilities.control) {
+			this.requireControl(entry, control);
+			// ACP control v1 has no host-adjudicated elicitation decision RPC; refuse explicitly without consuming the card.
+			throw new AppProblem(
+				"unsupported",
+				"Host-adjudicated MCP elicitation decisions are not supported by this PanCode runtime.",
+			);
+		}
 		entry.elicitations.answer(promptId, submission);
 		return {};
 	}
-	decide(id: string, permissionId: string, decision: PermissionDecision) {
-		const permissions = this.active(id).permissions;
+	async decide(
+		id: string,
+		permissionId: string,
+		decision: PermissionDecision,
+		control?: { readonly linkId: string; readonly grantId: string },
+	) {
+		const entry = this.active(id);
+		const permissions = entry.permissions;
 		if (!permissions) throw new AppProblem("conflict", "This session has no approval waiting.");
-		permissions.decide(permissionId, decision);
+		const controlCap = entry.client.capabilities.control;
+		if (!controlCap) {
+			permissions.decide(permissionId, decision);
+			return {};
+		}
+		const required = this.requireControl(entry, control);
+		if (!required) throw new AppProblem("conflict", "A current host control grant is required to decide approvals.");
+		const { hostRequestId, optionId, allowed } = permissions.prepareDecision(permissionId, decision);
+		if (!hostRequestId)
+			throw new AppProblem("conflict", "This approval request does not carry a host request identifier.");
+		const raw = await entry.client.request<unknown>(controlCap.decidePermission, {
+			sessionId: id,
+			requestId: hostRequestId,
+			optionId,
+			linkId: required.linkId,
+			grantId: required.grantId,
+		});
+		const settled = projected(
+			AcpControlDecisionResultSchema,
+			raw,
+			"upstream_acp",
+			"PanCode returned an invalid host approval decision result.",
+		);
+		if (!settled.ok) throw new AppProblem("conflict", settled.reason);
+		permissions.settleAccepted(permissionId, allowed);
 		return {};
 	}
 	async cancel(id: string, turnId: string, control?: { readonly linkId: string; readonly grantId: string }) {
 		const entry = this.active(id);
+		const required = this.requireControl(entry, control);
 		// Only the running turn can be stopped. Answering a stale id with success would tell the
 		// operator a stop landed while the current turn runs on.
 		if (entry.turnId !== turnId) {
@@ -549,7 +653,7 @@ export class Supervisor {
 			failTurn(this, entry, new AppProblem("upstream_acp", STOP_FORCED));
 			entry.parking = true;
 			await retire(this, entry);
-		} else await this.cancelEntry(entry, control);
+		} else await this.cancelEntry(entry, required);
 		return {};
 	}
 	/** A stop the agent has not confirmed keeps the session: a busy agent answering late is normal. */
@@ -660,6 +764,7 @@ export class Supervisor {
 		control?: { readonly linkId: string; readonly grantId: string },
 	) {
 		const entry = this.steering(id);
+		const controlMeta = this.controlMeta(entry, control);
 		const previous = entry.queueEmpty;
 		const version = ++entry.queueVersion;
 		entry.queueEmpty = null;
@@ -669,7 +774,7 @@ export class Supervisor {
 			{
 				sessionId: id,
 				...body,
-				...(control !== undefined ? { _meta: { [ACP_CONTROL_META_KEY]: control } } : {}),
+				...controlMeta,
 			},
 			SteerResult,
 		);
@@ -684,22 +789,38 @@ export class Supervisor {
 		if (version === entry.queueVersion) entry.queueEmpty = result.steer.length + result.followUp.length === 0;
 		return result;
 	}
-	async clearQueue(id: string) {
+	async clearQueue(id: string, control?: { readonly linkId: string; readonly grantId: string }) {
 		const entry = this.steering(id);
+		const controlMeta = this.controlMeta(entry, control);
 		const version = ++entry.queueVersion;
 		entry.queueEmpty = null;
-		const result = await this.projected(id, ACP_SESSION_QUEUE_CLEAR_METHOD, { sessionId: id }, QueueCleared);
+		const result = await this.projected(
+			id,
+			ACP_SESSION_QUEUE_CLEAR_METHOD,
+			{ sessionId: id, ...controlMeta },
+			QueueCleared,
+		);
 		if (version === entry.queueVersion) entry.queueEmpty = true;
 		return result;
 	}
-	async editQueue(id: string, body: Static<typeof QueueEditRequest>) {
+	async editQueue(
+		id: string,
+		body: Static<typeof QueueEditRequest>,
+		control?: { readonly linkId: string; readonly grantId: string },
+	) {
 		const entry = this.steering(id);
+		const controlMeta = this.controlMeta(entry, control);
 		const queue = entry.client.capabilities.queue;
 		if (!queue?.ops.includes(body.op))
 			throw new AppProblem("conflict", "This PanCode build cannot change one waiting message.");
 		const version = ++entry.queueVersion;
 		entry.queueEmpty = null;
-		const result = await this.projected(id, queue.edit, { sessionId: id, ...body }, QueueEditResult);
+		const result = await this.projected(
+			id,
+			queue.edit,
+			{ sessionId: id, ...body, ...controlMeta },
+			QueueEditResult,
+		);
 		if (version === entry.queueVersion) entry.queueEmpty = result.entries.length === 0;
 		return result;
 	}
@@ -708,10 +829,15 @@ export class Supervisor {
 	 * a turn ends the child, so the line is recorded as a turn of its own: the frames land in it and
 	 * Stop cancels it like any other.
 	 */
-	shell(id: string, body: Static<typeof ShellRequest>) {
+	shell(
+		id: string,
+		body: Static<typeof ShellRequest>,
+		control?: { readonly linkId: string; readonly grantId: string },
+	) {
 		const entry = this.entries.get(id);
 		if (!entry || entry.closing || this.snapshot(id).state !== "open")
 			throw new AppProblem("conflict", "Session is not available for a shell line.");
+		const controlMeta = this.controlMeta(entry, control);
 		const shell = entry.client.capabilities.shell;
 		if (!shell) throw new AppProblem("conflict", "This PanCode build does not run shell lines from this window.");
 		if (entry.turnId) throw new AppProblem("conflict", "A shell line runs between turns. Wait for this turn or stop it.");
@@ -726,7 +852,12 @@ export class Supervisor {
 		entry.prompt = entry.client
 			.request<unknown>(
 				shell.run,
-				{ sessionId: id, command, ...(excludeFromContext ? { excludeFromContext } : {}) },
+				{
+					sessionId: id,
+					command,
+					...(excludeFromContext ? { excludeFromContext } : {}),
+					...controlMeta,
+				},
 				// The engine ends the line at its own limit; the margin is for the entry to land.
 				shell.timeoutMs + 15_000,
 			)
@@ -766,20 +897,26 @@ export class Supervisor {
 		return { turnId };
 	}
 	interrupt(id: string, reason?: string, control?: { readonly linkId: string; readonly grantId: string }) {
-		this.steering(id);
+		const entry = this.steering(id);
+		const controlMeta = this.controlMeta(entry, control);
 		return this.projected(
 			id,
 			ACP_SESSION_INTERRUPT_METHOD,
 			{
 				sessionId: id,
 				...(reason ? { reason } : {}),
-				...(control !== undefined ? { _meta: { [ACP_CONTROL_META_KEY]: control } } : {}),
+				...controlMeta,
 			},
 			InterruptResult,
 		);
 	}
-	steerDispatchRun(id: string, body: Static<typeof DispatchSteerRequest>) {
+	steerDispatchRun(
+		id: string,
+		body: Static<typeof DispatchSteerRequest>,
+		control?: { readonly linkId: string; readonly grantId: string },
+	) {
 		const entry = this.steering(id);
+		const controlMeta = this.controlMeta(entry, control);
 		if (!entry.client.capabilities.steering?.dispatch)
 			throw new AppProblem("conflict", "This PanCode build has no fleet to steer.");
 		// `cancel` carries no operator text and the engine refuses one, so the
@@ -788,7 +925,13 @@ export class Supervisor {
 		return this.projected(
 			id,
 			ACP_DISPATCH_STEER_METHOD,
-			{ sessionId: id, runId, action, ...(action === "guide" && message ? { message } : {}) },
+			{
+				sessionId: id,
+				runId,
+				action,
+				...(action === "guide" && message ? { message } : {}),
+				...controlMeta,
+			},
 			DispatchSteerResult,
 		);
 	}
@@ -1139,8 +1282,13 @@ export class Supervisor {
 			),
 		};
 	}
-	async invokeCommand(id: string, body: Static<typeof CommandRequest>) {
+	async invokeCommand(
+		id: string,
+		body: Static<typeof CommandRequest>,
+		control?: { readonly linkId: string; readonly grantId: string },
+	) {
 		const entry = this.active(id);
+		const controlMeta = this.controlMeta(entry, control);
 		if (!entry.client.capabilities.commands)
 			throw new AppProblem("conflict", "This PanCode build exposes no operator commands.");
 		const catalog = await this.commands(id);
@@ -1161,7 +1309,13 @@ export class Supervisor {
 			const argv = body.argv ?? [];
 			if (argv.some((arg) => /[\r\n]/u.test(arg)))
 				throw new AppProblem("validation", "Command arguments cannot contain line breaks.");
-			const { turnId } = this.startTurn(id, `/${body.command}${argv.length ? ` ${argv.join(" ")}` : ""}`);
+			const { turnId } = this.startTurn(
+				id,
+				`/${body.command}${argv.length ? ` ${argv.join(" ")}` : ""}`,
+				[],
+				[],
+				control,
+			);
 			await entry.prompt;
 			const turn = this.snapshot(id).turns.find((row) => row.id === turnId);
 			return {
@@ -1186,7 +1340,7 @@ export class Supervisor {
 		const request = this.projected(
 			id,
 			ACP_COMMANDS_INVOKE_METHOD,
-			{ sessionId: id, command: body.command, ...(body.argv ? { argv: body.argv } : {}) },
+			{ sessionId: id, command: body.command, ...(body.argv ? { argv: body.argv } : {}), ...controlMeta },
 			CommandResult,
 			COMMAND_TIMEOUT_MS,
 		);

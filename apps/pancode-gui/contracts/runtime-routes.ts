@@ -204,6 +204,10 @@ export const routes = {
 		method: "GET",
 		path: "/api/workspaces/:id/sessions/:sessionId/observe",
 	},
+	observeSessionAction: {
+		method: "POST",
+		path: "/api/workspaces/:id/sessions/:sessionId/observe/action",
+	},
 	sessions: { method: "GET", path: "/api/sessions" },
 	sessionOverview: { method: "GET", path: "/api/sessions/overview" },
 	session: { method: "GET", path: "/api/sessions/:id" },

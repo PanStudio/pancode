@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
+	ACP_CONTROL_ANSWER_INTERVIEW_METHOD,
+	ACP_CONTROL_DECIDE_PERMISSION_METHOD,
 	ACP_CONTROL_ELIGIBILITY_METHOD,
 	ACP_CONTROL_HANDOVER_METHOD,
 	ACP_CONTROL_LINK_CLOSE_METHOD,
@@ -86,6 +88,8 @@ export const ControlCapability = Type.Object(
 		reclaim: Type.Literal(ACP_CONTROL_RECLAIM_METHOD),
 		rescue: Type.Literal(ACP_CONTROL_RESCUE_METHOD),
 		stop: Type.Literal(ACP_CONTROL_STOP_METHOD),
+		decidePermission: Type.Literal(ACP_CONTROL_DECIDE_PERMISSION_METHOD),
+		answerInterview: Type.Literal(ACP_CONTROL_ANSWER_INTERVIEW_METHOD),
 		notification: Type.Literal(ACP_CONTROL_UPDATE_NOTIFICATION),
 	},
 	closed,

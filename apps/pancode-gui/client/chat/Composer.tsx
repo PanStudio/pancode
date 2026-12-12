@@ -372,7 +372,7 @@ export const Composer = memo(function Composer({
 			intent: Exclude<SubmitIntent, { kind: "blocked" }>;
 			draft: typeof draft;
 			attachments: readonly Attachment[];
-			grantId?: string;
+			grantId: string | null;
 		}) => {
 			if (intent.kind === "prompt") {
 				const images = sent.filter((item): item is ImageAttachment => item.kind === "image");
@@ -454,7 +454,7 @@ export const Composer = memo(function Composer({
 				undefined,
 				undefined,
 				undefined,
-				cs.kind === "yours" ? cs.grantId : undefined,
+				cs.kind === "yours" ? cs.grantId : null,
 			),
 		onSuccess: () => void queries.invalidateQueries({ queryKey: ["session", sessionId] }),
 	});
@@ -875,7 +875,7 @@ export const Composer = memo(function Composer({
 				intent: next,
 				draft: current,
 				attachments: attached.current,
-				...(cs.kind === "yours" ? { grantId: cs.grantId } : {}),
+				grantId: cs.kind === "yours" ? cs.grantId : null,
 			});
 		}
 	};

@@ -19,8 +19,8 @@ export type SessionControlRequest = Readonly<{
 	turnId: string | null;
 	key: string;
 	epoch: string | null;
-	/** Opaque host control grant captured at the originating click; never refreshed on retry. */
-	grantId?: string;
+	/** Opaque host control grant captured at the originating click (null if missing); never refreshed on retry. */
+	grantId: string | null;
 	stage: "sending" | "unresolved" | "complete";
 	message: string;
 	restarted: boolean;

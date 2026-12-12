@@ -26,18 +26,18 @@ export function sessionRoutes(
 	register(app, hub, routes.sessionInterview, ({ params }) => supervisor.interview(params.id));
 	register(app, hub, routes.answerInterview, ({ params, body }, context) =>
 		commands.run(`interview:${params.id}:${params.roundId}`, idempotencyKey(context), body, async () =>
-			supervisor.answerInterview(params.id, params.roundId, body),
+			supervisor.answerInterview(params.id, params.roundId, body, requestControlGrant(context)),
 		),
 	);
 	register(app, hub, routes.sessionElicitation, ({ params }) => supervisor.elicitation(params.id));
 	register(app, hub, routes.answerElicitation, ({ params, body }, context) =>
 		commands.run(`elicitation:${params.id}:${params.promptId}`, idempotencyKey(context), body, async () =>
-			supervisor.answerElicitation(params.id, params.promptId, body),
+			supervisor.answerElicitation(params.id, params.promptId, body, requestControlGrant(context)),
 		),
 	);
 	register(app, hub, routes.permission, ({ params, body }, context) =>
 		commands.run(`permission:${params.id}:${params.permissionId}`, idempotencyKey(context), body, async () =>
-			supervisor.decide(params.id, params.permissionId, body.decision),
+			supervisor.decide(params.id, params.permissionId, body.decision, requestControlGrant(context)),
 		),
 	);
 	register(app, hub, routes.cancelTurn, ({ params }, context) =>
@@ -56,13 +56,19 @@ export function sessionRoutes(
 	);
 	register(app, hub, routes.sessionQueue, ({ params }) => supervisor.queue(params.id));
 	register(app, hub, routes.clearSessionQueue, ({ params }, context) =>
-		commands.run(`queue.clear:${params.id}`, idempotencyKey(context), {}, () => supervisor.clearQueue(params.id)),
+		commands.run(`queue.clear:${params.id}`, idempotencyKey(context), {}, () =>
+			supervisor.clearQueue(params.id, requestControlGrant(context)),
+		),
 	);
 	register(app, hub, routes.editSessionQueue, ({ params, body }, context) =>
-		commands.run(`queue.edit:${params.id}`, idempotencyKey(context), body, () => supervisor.editQueue(params.id, body)),
+		commands.run(`queue.edit:${params.id}`, idempotencyKey(context), body, () =>
+			supervisor.editQueue(params.id, body, requestControlGrant(context)),
+		),
 	);
 	register(app, hub, routes.shellSession, ({ params, body }, context) =>
-		commands.run(`shell:${params.id}`, idempotencyKey(context), body, async () => supervisor.shell(params.id, body)),
+		commands.run(`shell:${params.id}`, idempotencyKey(context), body, async () =>
+			supervisor.shell(params.id, body, requestControlGrant(context)),
+		),
 	);
 	register(app, hub, routes.interruptSession, ({ params, body }, context) =>
 		commands.run(`interrupt:${params.id}`, idempotencyKey(context), body, () =>
@@ -71,7 +77,7 @@ export function sessionRoutes(
 	);
 	register(app, hub, routes.steerDispatchRun, ({ params, body }, context) =>
 		commands.run(`dispatch.steer:${params.id}:${body.runId}`, idempotencyKey(context), body, () =>
-			supervisor.steerDispatchRun(params.id, body),
+			supervisor.steerDispatchRun(params.id, body, requestControlGrant(context)),
 		),
 	);
 	register(app, hub, routes.sessionBoard, ({ params }) => supervisor.board(params.id));
@@ -191,7 +197,7 @@ export function sessionRoutes(
 	register(app, hub, routes.sessionCommands, ({ params }) => supervisor.commands(params.id));
 	register(app, hub, routes.invokeSessionCommand, ({ params, body }, context) =>
 		commands.run(`command:${params.id}:${body.command}`, idempotencyKey(context), body, () =>
-			supervisor.invokeCommand(params.id, body),
+			supervisor.invokeCommand(params.id, body, requestControlGrant(context)),
 		),
 	);
 	register(app, hub, routes.sessionSettings, ({ params }) => supervisor.settings(params.id));
@@ -248,12 +254,10 @@ export function sessionRoutes(
 	);
 	register(app, hub, routes.newSession, ({ params }, context) =>
 		commands.run(`session.new:${params.id}`, idempotencyKey(context), {}, async () => {
-			const opened = await sessions.create(params.id);
-			const owned = supervisor.activeChild(opened.id);
-			if (owned) {
-				await controls.bindStarter(opened.id, owned.workspaceId, requestClient(context).clientId, owned.client);
-			}
-			return opened;
+			const clientId = requestClient(context).clientId;
+			return sessions.create(params.id, ({ sessionId, workspaceId, client }) =>
+				controls.bindStarter(sessionId, workspaceId, clientId, client),
+			);
 		}),
 	);
 	register(app, hub, routes.startHostSession, ({ params, body }, context) => {
@@ -279,18 +283,19 @@ export function sessionRoutes(
 			bindStream ? (end) => bindStream(client, end) : undefined,
 		);
 	});
+	register(app, hub, routes.observeSessionAction, ({ params, body }, context) => {
+		const client = requestClient(context);
+		return commands.run(`observe.action:${params.id}:${params.sessionId}`, idempotencyKey(context), body, () =>
+			sessions.watchedAction(params.id, params.sessionId, client.clientId, body),
+		);
+	});
 	register(app, hub, routes.loadSession, ({ params, body }, context) =>
 		commands.run(`session.load:${params.id}`, idempotencyKey(context), body, async () => {
-			const hadChild = supervisor.activeChild(params.id) !== null;
-			const loaded = await sessions.load(body.workspaceId, params.id);
-			// Bind starter ONLY when resuming a confirmed-ended session with no running child, never an active one.
-			if (!hadChild) {
-				const owned = supervisor.activeChild(loaded.id);
-				if (owned) {
-					await controls.bindStarter(loaded.id, owned.workspaceId, requestClient(context).clientId, owned.client);
-				}
-			}
-			return loaded;
+			const clientId = requestClient(context).clientId;
+			// `onCreated` runs strictly when this call created a new non-parked child, never on a parked wake or competing load.
+			return sessions.load(body.workspaceId, params.id, ({ sessionId, workspaceId, client }) =>
+				controls.bindStarter(sessionId, workspaceId, clientId, client),
+			);
 		}),
 	);
 	register(app, hub, routes.sessions, () => supervisor.list());
@@ -311,7 +316,8 @@ export function sessionRoutes(
 		commands.run(`session.close:${params.id}`, idempotencyKey(context), {}, async () => {
 			const owned = supervisor.activeChild(params.id);
 			const grant = requestControlGrant(context);
-			if (owned && grant) {
+			if (owned?.client.capabilities.control) {
+				if (!grant) throw new AppProblem("conflict", "A current host control grant is required to close this session.");
 				await controls.stopOwned(params.id, owned.workspaceId, requestClient(context).clientId, owned.client, grant);
 			}
 			const closed = await supervisor.close(params.id);
@@ -320,11 +326,6 @@ export function sessionRoutes(
 		}),
 	);
 	// A sighting is repeated on purpose and changes nothing durable, so it keeps no command record.
-	// Never binds a starter link; if a sighting woke a parked child, invalidate so viewers bind fresh links.
-	register(app, hub, routes.viewSession, async ({ params }) => {
-		const hadChild = supervisor.activeChild(params.id) !== null;
-		const result = await supervisor.view(params.id);
-		if (!hadChild && supervisor.activeChild(params.id) !== null) controls.invalidate(params.id);
-		return result;
-	});
+	// Never binds a starter link; parked wakes close their unbound starter and invalidate viewers via `onControlChildWoken`.
+	register(app, hub, routes.viewSession, ({ params }) => supervisor.view(params.id));
 }

@@ -86,6 +86,7 @@ export async function openSession(
 	existingId?: string,
 	resume = false,
 	label?: string,
+	onReady?: (child: { readonly sessionId: string; readonly workspaceId: string; readonly client: AcpClient }) => Promise<void>,
 ) {
 	if (host.stopping) throw new AppProblem("unavailable", "The server is shutting down.");
 	if (existingId && (host.entries.has(existingId) || host.loading.has(existingId)))
@@ -335,6 +336,7 @@ export async function openSession(
 			await retire(host, entry);
 			throw new AppProblem("unavailable", "Server shut down while opening the session.");
 		}
+		if (onReady) await onReady({ sessionId: boundId, workspaceId, client: entry.client });
 		entry.activeAt = performance.now();
 		host.state(boundId, "open");
 		if (hasQueue(entry)) await host.queue(boundId).catch(() => {});

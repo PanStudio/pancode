@@ -3,6 +3,7 @@
 import { type Static, Type } from "typebox";
 import { ClientIdentity } from "./auth.js";
 import { Id } from "./common.js";
+import { AcpSessionControlViewSchema } from "./wire.js";
 
 const closed = { additionalProperties: false };
 const OpaqueId = Type.String({ minLength: 1, maxLength: 128 });
@@ -77,3 +78,106 @@ export const SessionControl = Type.Object(
 	closed,
 );
 export type SessionControl = Static<typeof SessionControl>;
+
+const WatchedQuestionAnswer = Type.Object(
+	{
+		options: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 32 })),
+		text: Type.Optional(Type.String({ minLength: 1, maxLength: 8_192 })),
+	},
+	closed,
+);
+
+/** Host-adjudicated control and input actions forwarded over an existing live observe subscription. */
+export const WatchedSessionActionBody = Type.Union([
+	Type.Object(
+		{
+			subscriptionId: OpaqueId,
+			linkId: Type.Union([OpaqueId, Type.Null()]),
+			action: Type.Literal("handover"),
+			targetLinkId: OpaqueId,
+			/** Exact opaque grantId captured from the holder's `control.yourGrantId`. */
+			grantId: OpaqueId,
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			subscriptionId: OpaqueId,
+			linkId: Type.Union([OpaqueId, Type.Null()]),
+			action: Type.Literal("reclaim"),
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			subscriptionId: OpaqueId,
+			linkId: Type.Union([OpaqueId, Type.Null()]),
+			action: Type.Literal("rescue"),
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			subscriptionId: OpaqueId,
+			linkId: Type.Union([OpaqueId, Type.Null()]),
+			action: Type.Literal("say"),
+			grantId: OpaqueId,
+			text: Type.String({ minLength: 1, maxLength: 8_192 }),
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			subscriptionId: OpaqueId,
+			linkId: Type.Union([OpaqueId, Type.Null()]),
+			action: Type.Literal("interrupt"),
+			grantId: OpaqueId,
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			subscriptionId: OpaqueId,
+			linkId: Type.Union([OpaqueId, Type.Null()]),
+			action: Type.Literal("reply"),
+			grantId: OpaqueId,
+			requestId: OpaqueId,
+			answers: Type.Array(WatchedQuestionAnswer, { minItems: 1, maxItems: 16 }),
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			subscriptionId: OpaqueId,
+			linkId: Type.Union([OpaqueId, Type.Null()]),
+			action: Type.Literal("approve"),
+			grantId: OpaqueId,
+			requestId: OpaqueId,
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			subscriptionId: OpaqueId,
+			linkId: Type.Union([OpaqueId, Type.Null()]),
+			action: Type.Literal("deny"),
+			grantId: OpaqueId,
+			requestId: OpaqueId,
+		},
+		closed,
+	),
+]);
+export type WatchedSessionActionBody = Static<typeof WatchedSessionActionBody>;
+
+export const WatchedSessionActionResult = Type.Object(
+	{
+		ok: Type.Literal(true),
+		subscriptionId: OpaqueId,
+		linkId: Type.Union([OpaqueId, Type.Null()]),
+		detail: Type.Optional(Type.String({ maxLength: 512 })),
+		requestId: Type.Optional(OpaqueId),
+		control: Type.Optional(AcpSessionControlViewSchema),
+	},
+	closed,
+);
+export type WatchedSessionActionResult = Static<typeof WatchedSessionActionResult>;

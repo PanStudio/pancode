@@ -23,6 +23,28 @@ export interface HandoverSelection {
 	readonly label: string;
 }
 
+/**
+ * Monotonically merges an incoming host control view into the cached query data.
+ * Rejects stale/equal seq (`<=`) on the same link and prevents a late transfer response from an old link
+ * from overwriting a newer bound link.
+ */
+export function mergeSessionControl(
+	current: SessionControl | undefined,
+	incoming: SessionControl,
+	mode: "query" | "transfer",
+): SessionControl {
+	if (!current || current.sessionId !== incoming.sessionId || current.state === "unknown") return incoming;
+	if (mode === "transfer") {
+		if (current.linkId !== null && incoming.linkId !== null && current.linkId !== incoming.linkId) return current;
+		if (incoming.state === "unknown") return current;
+		if (incoming.seq <= current.seq) return current;
+		return incoming;
+	}
+	if (incoming.state === "unknown") return incoming;
+	if (current.linkId !== null && incoming.linkId === current.linkId && incoming.seq <= current.seq) return current;
+	return incoming;
+}
+
 export function controlState(control: SessionControl | undefined): ControlState {
 	if (!control || control.state === "unknown" || control.state === "ended") return { kind: "unknown" };
 	if (control.state === "reserved" || !control.holder) {

@@ -2,12 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
+import type { SessionControl } from "../../contracts/control.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, emptyInput } from "../api/client.js";
 import { freshMeta } from "../api/queries.js";
 import { sessionBuffer } from "../api/sessions.js";
 import { touchFirst } from "../chat/composer-field.js";
 import { rememberPrompt } from "../chat/composer-history.js";
+import { mergeSessionControl } from "../chat/control-model.js";
 import { focusComposerSoon } from "../interaction/focus-return.js";
 import { ownDrafts, rememberOwnDraft } from "../shell/own-drafts.js";
 import { rememberWorkspace } from "../shell/sessions.js";
@@ -62,6 +64,19 @@ export function useFirstSession(client: Client) {
 							})
 						: [];
 					const sessionId = reusableDraft(sessions, workspaceId, owned)?.id ?? null;
+					let initialGrant: string | null | undefined;
+					if (sessionId !== null) {
+						const cached = queries.getQueryData<SessionControl>(["session-control", sessionId]);
+						if (cached !== undefined) {
+							initialGrant = cached.grantId;
+						} else {
+							const control = await client.call(routes.sessionControl, { params: { id: sessionId }, query: {}, body: {} });
+							queries.setQueryData<SessionControl>(["session-control", sessionId], (prev) =>
+								mergeSessionControl(prev, control, "query"),
+							);
+							initialGrant = control.grantId;
+						}
+					}
 					request = {
 						workspaceId,
 						exactTurnBody: { text: draft.text.trim() },
@@ -69,6 +84,7 @@ export function useFirstSession(client: Client) {
 						createKey: crypto.randomUUID(),
 						turnKey: crypto.randomUUID(),
 						sessionId,
+						...(initialGrant !== undefined ? { grantId: initialGrant } : {}),
 						phase: sessionId ? "created" : "creating",
 						draftRevision: draft.revision,
 					};
@@ -83,14 +99,18 @@ export function useFirstSession(client: Client) {
 						request.epoch,
 					);
 					rememberOwnDraft(session.id);
-					request = { ...request, sessionId: session.id, phase: "created" };
+					const control = await client.call(routes.sessionControl, { params: { id: session.id }, query: {}, body: {} });
+					queries.setQueryData<SessionControl>(["session-control", session.id], (prev) =>
+						mergeSessionControl(prev, control, "query"),
+					);
+					request = { ...request, sessionId: session.id, grantId: control.grantId ?? null, phase: "created" };
 					updateHomeDraft({ pending: request });
 				}
 				const sessionId = request.sessionId;
 				if (!sessionId) throw new Error("The request has no confirmed session yet. Retry the original request.");
-				const control = await client.call(routes.sessionControl, { params: { id: sessionId }, query: {}, body: {} });
-				queries.setQueryData(["session-control", sessionId], control);
-				request = { ...request, phase: "submitting" };
+				// Preserve the originating grant across retries; a missing original must never refresh from cache or server.
+				const originatingGrant = request.grantId ?? null;
+				request = { ...request, grantId: originatingGrant, phase: "submitting" };
 				updateHomeDraft({ pending: request });
 				await client.call(
 					routes.turn,
@@ -98,7 +118,7 @@ export function useFirstSession(client: Client) {
 					request.turnKey,
 					undefined,
 					request.epoch,
-					control.grantId ?? undefined,
+					originatingGrant,
 				);
 				rememberPrompt(request.exactTurnBody.text);
 				rememberWorkspace(workspaceId);

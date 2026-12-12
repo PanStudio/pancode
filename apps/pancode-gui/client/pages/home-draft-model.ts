@@ -10,6 +10,8 @@ export interface FirstRequest {
 	readonly createKey: string;
 	readonly turnKey: string;
 	readonly sessionId: string | null;
+	/** Originating host grant captured when the session was bound (null if absent); never refreshed on retry. */
+	readonly grantId?: string | null;
 	readonly phase: "creating" | "created" | "submitting";
 	readonly draftRevision: number;
 }
@@ -34,6 +36,8 @@ export const EMPTY_HOME_DRAFT: HomeDraft = {
 };
 const id = (value: unknown): value is string =>
 	typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(value);
+const grant = (value: unknown): value is string =>
+	typeof value === "string" && /^[\x21-\x7e]{1,128}$/u.test(value);
 
 /** Storage is untrusted and optional. Editable text must never invalidate a sound pending command. */
 export function decodeHomeDraft(raw: string | null): HomeDraft {
@@ -50,6 +54,7 @@ export function decodeHomeDraft(raw: string | null): HomeDraft {
 				!id(request.createKey) ||
 				!id(request.turnKey) ||
 				(request.sessionId !== null && !id(request.sessionId)) ||
+				(request.grantId !== undefined && request.grantId !== null && !grant(request.grantId)) ||
 				!["creating", "created", "submitting"].includes(request.phase) ||
 				(request.phase !== "creating" && request.sessionId === null) ||
 				!Number.isSafeInteger(request.draftRevision) ||
@@ -85,6 +90,7 @@ export function decodeHomeDraft(raw: string | null): HomeDraft {
 						createKey: request.createKey,
 						turnKey: request.turnKey,
 						sessionId: request.sessionId,
+						...(request.grantId !== undefined ? { grantId: request.grantId } : {}),
 						phase: request.phase,
 						draftRevision: request.draftRevision,
 						exactTurnBody: { text: request.exactTurnBody.text },

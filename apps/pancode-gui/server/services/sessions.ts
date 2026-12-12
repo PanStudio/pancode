@@ -4,17 +4,24 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { Value } from "typebox/value";
 import { CollectivesDeltas, type CollectivesDeltasRequest, CollectivesSnapshot } from "../../contracts/collectives.js";
+import type { WatchedSessionActionBody, WatchedSessionActionResult } from "../../contracts/control.js";
 import { HostStartedSession, type LiveElsewhere, SessionSummary, StoredTranscript } from "../../contracts/sessions.js";
 import {
+	ACP_ATTACH_ACTION_METHOD,
 	ACP_ATTACH_JOIN_METHOD,
 	ACP_ATTACH_LEAVE_METHOD,
 	ACP_ATTACH_UPDATE_NOTIFICATION,
+	ACP_CONTROL_HANDOVER_METHOD,
+	ACP_CONTROL_RECLAIM_METHOD,
+	ACP_CONTROL_RESCUE_METHOD,
 	ACP_SESSION_LIST_METHOD,
 	ACP_SESSION_META_KEY,
 	ACP_UNREADABLE_SESSIONS_META_KEY,
+	AcpAttachActionResultSchema,
 	AcpAttachJoinResultSchema,
 	type AcpAttachOwner,
 	AcpAttachUpdateNotificationSchema,
+	AcpControlActionResultSchema,
 	type AcpSessionControlView,
 	AcpSessionList,
 } from "../../contracts/wire.js";
@@ -252,8 +259,15 @@ export class SessionService {
 		return row;
 	}
 	/** Start a supervised ACP chat session for the GUI; keeps current desktop chat usable. */
-	create(workspaceId: string) {
-		return this.supervisor.open(workspaceId);
+	create(
+		workspaceId: string,
+		onCreated?: (child: {
+			readonly sessionId: string;
+			readonly workspaceId: string;
+			readonly client: AcpClient;
+		}) => Promise<void>,
+	) {
+		return this.supervisor.open(workspaceId, undefined, undefined, onCreated);
 	}
 	/**
 	 * Start a host-owned PanCode session through the one fixed CLI host contract (`pancode session start`),
@@ -292,7 +306,15 @@ export class SessionService {
 		const raw = await this.cli.run({ kind: "session.list", includeSaved: true }, path, signal);
 		return parseHostListedSessions(raw);
 	}
-	async load(workspaceId: string, id: string) {
+	async load(
+		workspaceId: string,
+		id: string,
+		onCreated?: (child: {
+			readonly sessionId: string;
+			readonly workspaceId: string;
+			readonly client: AcpClient;
+		}) => Promise<void>,
+	) {
 		const saved = await this.find(workspaceId, id);
 		if (saved.unreadable) {
 			const newer = /newer PanCode/u.test(saved.unreadable.reason);
@@ -304,14 +326,15 @@ export class SessionService {
 			);
 		}
 		if (saved.liveElsewhere) throw liveConflict(saved.liveElsewhere);
-		return this.supervisor.open(workspaceId, id, saved.name);
+		return this.supervisor.open(workspaceId, id, saved.name, onCreated);
 	}
-	/** Looks up an active live observer subscription only when all bindings (client, workspace, session) still match. */
+	/** Looks up an active live observer subscription only when all bindings (client, workspace, session, link, live child) match. */
 	getObserveSubscription(
 		subscriptionId: string,
 		clientId: string,
 		workspaceId: string,
 		sessionId: string,
+		expectedLinkId?: string | null,
 	): ObserveSubscription | null {
 		const sub = this.observeSubscriptions.get(subscriptionId);
 		if (
@@ -320,11 +343,121 @@ export class SessionService {
 			sub.clientId !== clientId ||
 			sub.workspaceId !== workspaceId ||
 			sub.sessionId !== sessionId ||
-			sub.acpClient.transport.closed
+			sub.acpClient.transport.closed ||
+			(expectedLinkId !== undefined && sub.linkId !== expectedLinkId)
 		) {
 			return null;
 		}
 		return sub;
+	}
+	/**
+	 * Monotonically folds a host-scoped control view onto an active watch subscription.
+	 * Rejects stale/equal seq (`<=`) and mismatched session/link views so an old link or late result never rolls state back.
+	 */
+	private foldObservedControl(sub: ObserveSubscription, incoming: AcpSessionControlView | undefined): boolean {
+		if (!incoming || sub.disposed) return false;
+		if (incoming.sessionId !== sub.sessionId) return false;
+		if (sub.linkId !== null && incoming.you !== null && incoming.you.linkId !== sub.linkId) return false;
+		if (sub.control !== null && incoming.seq <= sub.control.seq) return false;
+		sub.control = incoming;
+		return true;
+	}
+	/**
+	 * Forwards one host-adjudicated control or input action over the caller's existing live observe subscription
+	 * and ACP child without spawning a new host or reopening the session. Requires the holder's exact original
+	 * `grantId` (`control.yourGrantId`) for watched handover and `_pancode/attach/action`; never substitutes a newer grant.
+	 */
+	async watchedAction(
+		workspaceId: string,
+		sessionId: string,
+		clientId: string,
+		body: WatchedSessionActionBody,
+	): Promise<WatchedSessionActionResult> {
+		if (this.supervisor.knows(sessionId)) {
+			throw new AppProblem("conflict", "Session is already open in this server.");
+		}
+		await this.workspaces.get(workspaceId);
+		const sub = this.getObserveSubscription(body.subscriptionId, clientId, workspaceId, sessionId, body.linkId);
+		if (!sub) {
+			throw new AppProblem(
+				"conflict",
+				"This live observer subscription is no longer active or its control link changed. Refresh before acting.",
+			);
+		}
+		const { acpClient, watchId, subscriptionId, linkId } = sub;
+		if (body.action === "handover") {
+			const raw = await acpClient.request<unknown>(ACP_CONTROL_HANDOVER_METHOD, {
+				sessionId,
+				watchId,
+				grantId: body.grantId,
+				targetLinkId: body.targetLinkId,
+			});
+			const res = projected(
+				AcpControlActionResultSchema,
+				raw,
+				"upstream_acp",
+				"PanCode returned an invalid watched control action result.",
+			);
+			const accepted = this.foldObservedControl(sub, res.control);
+			if (!res.ok) throw new AppProblem("conflict", res.reason);
+			return {
+				ok: true,
+				subscriptionId,
+				linkId,
+				...(accepted && res.control ? { control: res.control } : {}),
+			};
+		}
+		if (body.action === "reclaim" || body.action === "rescue") {
+			if (body.action === "rescue" && sub.control?.permitted.rescueHeadless !== true) {
+				throw new AppProblem("conflict", "The host does not permit rescuing this session from this observer link.");
+			}
+			const method = body.action === "reclaim" ? ACP_CONTROL_RECLAIM_METHOD : ACP_CONTROL_RESCUE_METHOD;
+			const raw = await acpClient.request<unknown>(method, { sessionId, watchId });
+			const res = projected(
+				AcpControlActionResultSchema,
+				raw,
+				"upstream_acp",
+				"PanCode returned an invalid watched control action result.",
+			);
+			const accepted = this.foldObservedControl(sub, res.control);
+			if (!res.ok) throw new AppProblem("conflict", res.reason);
+			return {
+				ok: true,
+				subscriptionId,
+				linkId,
+				...(accepted && res.control ? { control: res.control } : {}),
+			};
+		}
+		const action =
+			body.action === "say"
+				? { type: "say" as const, text: body.text }
+				: body.action === "interrupt"
+					? { type: "interrupt" as const }
+					: body.action === "reply"
+						? { type: "reply" as const, requestId: body.requestId, answers: body.answers }
+						: { type: body.action, requestId: body.requestId };
+		const raw = await acpClient.request<unknown>(ACP_ATTACH_ACTION_METHOD, {
+			sessionId,
+			watchId,
+			grantId: body.grantId,
+			action,
+		});
+		const res = projected(
+			AcpAttachActionResultSchema,
+			raw,
+			"upstream_acp",
+			"PanCode returned an invalid watched session action result.",
+		);
+		const accepted = this.foldObservedControl(sub, res.control);
+		if (!res.ok) throw new AppProblem("conflict", res.reason);
+		return {
+			ok: true,
+			subscriptionId,
+			linkId,
+			detail: res.detail,
+			...(res.requestId !== undefined ? { requestId: res.requestId } : {}),
+			...(accepted && res.control ? { control: res.control } : {}),
+		};
 	}
 	/**
 	 * Read-only live attach observer over an admitted local session via an unbound ACP control child.
@@ -369,8 +502,7 @@ export class SessionService {
 					if (!Value.Check(AcpAttachUpdateNotificationSchema, update)) return;
 					if (watchId === null || update.watchId !== watchId || update.sessionId !== sessionId) return;
 					if (update.event.type === "control" && subscription !== null) {
-						if (subscription.control !== null && update.event.control.seq < subscription.control.seq) return;
-						subscription.control = update.event.control;
+						if (!this.foldObservedControl(subscription, update.event.control)) return;
 					}
 					onFrame("attach.update", update);
 					if (update.event.type === "detached") finish();

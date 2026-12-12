@@ -12,6 +12,7 @@ import type {
 	AcpAttachQuestion,
 	AcpAttachStatus,
 	AcpAttachUpdateNotification,
+	AcpSessionControlLink,
 	AcpSessionControlView,
 } from "../../contracts/wire.js";
 
@@ -108,9 +109,13 @@ export function applyLiveObserveUpdate(state: LiveObserveState, update: AcpAttac
 			return { ...state, blocks: event.blocks, omitted: event.omitted };
 		case "status":
 			return { ...state, status: event.status };
-		case "control":
-			if (state.control !== null && event.control.seq < state.control.seq) return state;
-			return { ...state, control: event.control };
+		case "control": {
+			const next = event.control;
+			if (next.sessionId !== update.sessionId) return state;
+			if (state.linkId !== null && next.you !== null && next.you.linkId !== state.linkId) return state;
+			if (state.control !== null && next.seq <= state.control.seq) return state;
+			return { ...state, control: next };
+		}
 		case "approval.open":
 			return { ...state, pendingApprovals: upsertByRequestId(state.pendingApprovals, event.request) };
 		case "approval.closed":
@@ -124,6 +129,67 @@ export function applyLiveObserveUpdate(state: LiveObserveState, update: AcpAttac
 		case "event":
 			return state;
 	}
+}
+
+/**
+ * Monotonically folds a control view returned by a watched action/transfer response.
+ * Ignores late responses from a different subscription, old link, or stale/equal seq (`<=`).
+ */
+export function applyLiveObserveControlResult(
+	state: LiveObserveState,
+	incoming: AcpSessionControlView | undefined,
+	subscriptionId: string,
+	linkId: string | null,
+): LiveObserveState {
+	if (!incoming || state.subscriptionId !== subscriptionId || state.linkId !== linkId) return state;
+	if (state.linkId !== null && incoming.you !== null && incoming.you.linkId !== state.linkId) return state;
+	if (state.control !== null && incoming.seq <= state.control.seq) return state;
+	return { ...state, control: incoming };
+}
+
+export interface WatchedControlCapabilities {
+	readonly holdsInput: boolean;
+	/** Exact host-scoped `yourGrantId` only while this watch holds input; null for every passive observer. */
+	readonly grantId: string | null;
+	readonly canInput: boolean;
+	readonly canInterrupt: boolean;
+	readonly canApprove: boolean;
+	readonly canAnswerQuestion: boolean;
+	readonly canHandover: boolean;
+	readonly canReclaim: boolean;
+	readonly canRescueHeadless: boolean;
+	/** Live named transfer targets reported by the host (never synthesized in the GUI). */
+	readonly targets: ReadonlyArray<AcpSessionControlLink>;
+}
+
+/** Projects strictly host-permitted controls for a watched live session; passive observers never acquire rights. */
+export function watchedControlCapabilities(state: LiveObserveState): WatchedControlCapabilities {
+	const control = state.control;
+	const active = state.connection === "live" && state.subscriptionId !== null && control !== null;
+	const holdsInput =
+		active &&
+		control.grantState === "held" &&
+		control.you?.holdsInput === true &&
+		typeof control.yourGrantId === "string" &&
+		control.yourGrantId.length > 0;
+	const grantId = holdsInput ? (control.yourGrantId ?? null) : null;
+	const targets = active
+		? control.transferTargets
+				.map((id) => control.links.find((link) => link.linkId === id))
+				.filter((link): link is AcpSessionControlLink => link !== undefined)
+		: [];
+	return {
+		holdsInput,
+		grantId,
+		canInput: holdsInput && control.permitted.input,
+		canInterrupt: holdsInput && control.permitted.interrupt,
+		canApprove: holdsInput && control.permitted.approve,
+		canAnswerQuestion: holdsInput && control.permitted.answerQuestion,
+		canHandover: holdsInput && control.permitted.handover && targets.length > 0,
+		canReclaim: active && control.permitted.reclaim,
+		canRescueHeadless: active && control.permitted.rescueHeadless,
+		targets,
+	};
 }
 
 const OBSERVE_RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 6_000, 8_000] as const;
