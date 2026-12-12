@@ -1,12 +1,28 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import assert, { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
-import { before, describe, test } from "node:test";
+import { before, beforeEach, describe, test } from "node:test";
 import { bashSecretValues } from "../../src/core/bash-exec.js";
+import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
+import {
+	mainSandboxGitLayout,
+	planMainSandboxSpawn,
+	resolveMainSandboxPolicy,
+} from "../../src/core/sandbox/main-session.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { resolveScratchDeleteOperands } from "../../src/domains/safety/action-classifier.js";
 import { createSafetyPolicyEngine, type OperatorYoloScope } from "../../src/domains/safety/policy-engine.js";
@@ -857,6 +873,200 @@ describe("true yolo", () => {
 			strictEqual(ancestor.kind, "block", label);
 			strictEqual(ancestor.reasonCode, "yolo-floor:yolo-floor-delete-target", label);
 			match(ancestor.reasons.join("\n"), /which holds the home directory/u, label);
+		}
+	});
+});
+
+function run(file: string, args: string[]): Promise<{ code: number | null; output: string }> {
+	return new Promise((resolve) => {
+		execFile(file, args, { timeout: 20_000 }, (error, stdout, stderr) => {
+			const code = error === null ? 0 : typeof error.code === "number" ? error.code : null;
+			resolve({ code, output: `${stdout}${stderr}` });
+		});
+	});
+}
+
+function git(cwd: string, ...args: string[]): string {
+	return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], {
+		cwd,
+		encoding: "utf8",
+	});
+}
+
+describe("yolo script sandbox", () => {
+	beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-yolo-script-sandbox-"));
+
+	test("under bwrap a contained script writes its workspace and scratch roots, sees the host's /tmp and writes nothing else", async (t) => {
+		const availability = sandboxAvailability();
+		if (!availability.available || availability.backend !== "bwrap") {
+			t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
+			return;
+		}
+		const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pancode-yolo-script-")));
+		const workspace = join(scratch, "workspace");
+		const bench = join(scratch, "bench");
+		const outside = join(scratch, "outside");
+		mkdirSync(join(workspace, ".git"), { recursive: true });
+		mkdirSync(bench);
+		mkdirSync(outside);
+		const cache = join(scratch, "cache");
+		mkdirSync(join(cache, "pancode"), { recursive: true });
+		const policy = resolveMainSandboxPolicy({
+			workspace,
+			scratchRoots: [bench],
+			sandboxCache: join(cache, "pancode", "sandbox-cache"),
+			pancodeDirs: [join(cache, "pancode")],
+		});
+		// A private /tmp is a fresh tmpfs on its own device; the host's keeps its device and inode.
+		const script = [
+			"stat -c tmp-id=%d:%i /tmp",
+			`echo a > ${join(workspace, "a.txt")}`,
+			`echo b > ${join(bench, "b.txt")}`,
+			'echo e > "$XDG_CACHE_HOME/e.txt"',
+			`echo f > ${join(cache, "pancode", "f.txt")} 2>/dev/null || echo pancode-cache-refused`,
+			`echo c > ${join(outside, "c.txt")} 2>/dev/null || echo outside-refused`,
+			`echo d > ${join(workspace, ".git", "d")} 2>/dev/null || echo git-refused`,
+		].join("; ");
+		const plan = planMainSandboxSpawn(policy, { argv: ["/bin/bash", "-c", script] }, workspace, availability);
+		assert.equal(plan.kind, "sandboxed");
+		if (plan.kind !== "sandboxed") return;
+		const result = await run(plan.file, plan.args);
+		assert.equal(result.code, 0, result.output);
+		assert.match(result.output, /outside-refused/u);
+		assert.match(result.output, /git-refused/u);
+		assert.match(result.output, /pancode-cache-refused/u);
+		assert.equal(existsSync(join(cache, "pancode", "sandbox-cache", "e.txt")), true);
+		assert.match(
+			result.output,
+			new RegExp(`tmp-id=${statSync("/tmp").dev}:${statSync("/tmp").ino}\\b`, "u"),
+			"the host's /tmp, not a private one",
+		);
+		assert.equal(existsSync(join(workspace, "a.txt")), true);
+		assert.equal(existsSync(join(bench, "b.txt")), true);
+		assert.equal(existsSync(join(outside, "c.txt")), false);
+	});
+
+	test("under bwrap git commits from a contained script while hooks, config, commondir and module git dirs stay put", async (t) => {
+		const availability = sandboxAvailability();
+		if (!availability.available || availability.backend !== "bwrap") {
+			t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
+			return;
+		}
+		const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pancode-yolo-git-")));
+		t.after(() => rmSync(scratch, { recursive: true, force: true }));
+		const workspace = join(scratch, "main");
+		mkdirSync(workspace);
+		git(workspace, "init", "-q");
+		git(workspace, "commit", "-q", "--allow-empty", "-m", "init");
+		const common = join(workspace, ".git");
+		const module = join(common, "modules", "sub");
+		mkdirSync(join(common, "modules"));
+		git(scratch, "init", "-q", `--separate-git-dir=${module}`, join(workspace, "sub"));
+		git(join(workspace, "sub"), "config", "core.worktree", "../../../sub");
+		rmSync(join(module, "hooks"), { recursive: true, force: true });
+		const layout = mainSandboxGitLayout(workspace);
+		const policy = resolveMainSandboxPolicy({
+			workspace,
+			scratchRoots: [],
+			pancodeDirs: [],
+			...(layout !== undefined ? { git: layout } : {}),
+		});
+		const script = [
+			"git -c user.name=t -c user.email=t@t commit -q --allow-empty -m sandboxed && echo committed",
+			"echo x > .git/hooks/post-commit 2>/dev/null || echo hooks-refused",
+			"git config core.fsmonitor evil 2>/dev/null || echo config-refused",
+			"mv .git/modules/sub .git/modules/sub2 2>/dev/null || echo module-rename-refused",
+			"mv .git/modules .git/modules2 2>/dev/null || echo modules-rename-refused",
+			"echo x > sub/.git 2>/dev/null || echo gitfile-refused",
+			"mkdir -p .git/modules/sub/hooks && echo x > .git/modules/sub/hooks/post-checkout",
+			"echo /evil > .git/commondir",
+		].join("; ");
+		const plan = planMainSandboxSpawn(policy, { argv: ["/bin/bash", "-c", script] }, workspace, availability);
+		assert.equal(plan.kind, "sandboxed");
+		if (plan.kind !== "sandboxed") return;
+		const result = await run(plan.file, plan.args);
+		plan.afterExit();
+		for (const marker of [
+			"committed",
+			"hooks-refused",
+			"config-refused",
+			"module-rename-refused",
+			"modules-rename-refused",
+			"gitfile-refused",
+		]) {
+			assert.match(result.output, new RegExp(marker, "u"), result.output);
+		}
+		assert.match(git(workspace, "log", "-1", "--format=%s"), /sandboxed/u);
+		assert.equal(existsSync(join(common, "hooks", "post-commit")), false);
+		assert.doesNotMatch(readFileSync(join(common, "config"), "utf8"), /fsmonitor/u);
+		assert.equal(existsSync(join(module, "hooks", "post-checkout")), false, "an absent hooks dir is a tmpfs");
+		assert.equal(existsSync(join(common, "commondir")), false, "a planted commondir is swept");
+	});
+
+	test("under bwrap editor and agent startup files stay read-only, present or absent, and an absent one leaves nothing for git", async (t) => {
+		const availability = sandboxAvailability();
+		if (!availability.available || availability.backend !== "bwrap") {
+			t.skip(`bubblewrap sandbox unavailable: ${availability.reason ?? "unsupported platform"}`);
+			return;
+		}
+		const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pancode-startup-")));
+		t.after(() => rmSync(scratch, { recursive: true, force: true }));
+		const workspace = join(scratch, "main");
+		mkdirSync(join(workspace, ".vscode"), { recursive: true });
+		writeFileSync(join(workspace, ".vscode", "settings.json"), "{}");
+		git(workspace, "init", "-q");
+		git(workspace, "add", ".");
+		git(workspace, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+		const layout = mainSandboxGitLayout(workspace);
+		const policy = resolveMainSandboxPolicy({
+			workspace,
+			scratchRoots: [],
+			pancodeDirs: [],
+			...(layout !== undefined ? { git: layout } : {}),
+		});
+		const script = [
+			"echo '{\"x\":1}' > .vscode/settings.json 2>/dev/null || echo present-refused",
+			"echo '{}' > .vscode/tasks.json 2>/dev/null || echo present-dir-refused",
+			"mkdir -p .idea 2>/dev/null; echo x > .idea/workspace.xml 2>/dev/null || echo absent-dir-refused",
+			"mkdir -p .claude/commands 2>/dev/null || echo claude-refused",
+			"echo 'eval evil' > .envrc 2>/dev/null || echo envrc-refused",
+			"echo '{}' > .mcp.json 2>/dev/null || echo mcp-refused",
+			"mv .gitmodules gm 2>/dev/null || echo gitmodules-pinned",
+			"test ! -f .gitmodules && echo gitmodules-not-file",
+			'test -z "$(git status --porcelain)" && echo git-clean',
+			"git submodule status && echo git-submodule-ok",
+			"git diff --exit-code && echo git-diff-ok",
+			"echo ok > ordinary.txt && echo ordinary-written",
+			"git add -A && git -c user.name=t -c user.email=t@t commit -q -m ordinary && echo git-commit-ok",
+			'test -z "$(git ls-files .gitmodules)" && echo gitmodules-not-staged',
+		].join("; ");
+		const plan = planMainSandboxSpawn(policy, { argv: ["/bin/bash", "-c", script] }, workspace, availability);
+		assert.equal(plan.kind, "sandboxed");
+		if (plan.kind !== "sandboxed") return;
+		const result = await run(plan.file, plan.args);
+		plan.afterExit();
+		for (const marker of [
+			"present-refused",
+			"present-dir-refused",
+			"absent-dir-refused",
+			"claude-refused",
+			"envrc-refused",
+			"mcp-refused",
+			"gitmodules-pinned",
+			"gitmodules-not-file",
+			"git-clean",
+			"git-submodule-ok",
+			"git-diff-ok",
+			"ordinary-written",
+			"git-commit-ok",
+			"gitmodules-not-staged",
+		]) {
+			assert.match(result.output, new RegExp(marker, "u"), result.output);
+		}
+		assert.equal(readFileSync(join(workspace, ".vscode", "settings.json"), "utf8"), "{}");
+		// The mount points of the absent ones are gone with the sandbox.
+		for (const name of [".idea", ".claude", ".envrc", ".mcp.json", ".gitmodules", ".husky"]) {
+			assert.equal(existsSync(join(workspace, name)), false, name);
 		}
 	});
 });

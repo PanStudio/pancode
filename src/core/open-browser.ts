@@ -100,7 +100,7 @@ export function windowsUrlOpener(url: string, env: NodeJS.ProcessEnv = process.e
  * argument. Null when BROWSER is unset or blank. xdg-open consults BROWSER only after a desktop's own
  * handler, so on a desktop BROWSER=true still opened a browser; PanCode reads it first.
  */
-function browserEnvOpener(url: string, env: NodeJS.ProcessEnv = process.env): [string, string[]] | null {
+export function browserEnvOpener(url: string, env: NodeJS.ProcessEnv = process.env): [string, string[]] | null {
 	const [command, ...rest] = (env.BROWSER ?? "").trim().split(/\s+/u);
 	if (!command) return null;
 	const substituted = rest.some((word) => word.includes("%s"));

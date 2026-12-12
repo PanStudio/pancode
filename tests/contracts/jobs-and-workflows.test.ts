@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, test } from "node:test";
-import type { JobRecord } from "../../src/core/job-types.js";
+import { afterEach, beforeEach, describe, it, test } from "node:test";
+import type { JobCreateInput, JobOwner, JobRecord } from "../../src/core/job-types.js";
+import { notConfinedLabel } from "../../src/core/sandbox/host-launch.js";
+import { collectHostLaunches } from "../../src/core/sandbox/host-launch-record.js";
+import type { SandboxLaunchRecord } from "../../src/core/sandbox/launch-record.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import type { TurnConstraints } from "../../src/core/turn-constraints.js";
@@ -14,17 +17,32 @@ import {
 	type SafetyJudgeOutcome,
 	type SafetyJudgeSeat,
 } from "../../src/domains/safety/safety-judge.js";
-import type { JobStore } from "../../src/domains/scheduling/job-types.js";
+import { createJobController } from "../../src/domains/scheduling/job-controller.js";
+import { jobIsComplete } from "../../src/domains/scheduling/job-model.js";
+import type {
+	JobController,
+	JobExecutionContext,
+	JobRunnerPorts,
+	JobRunResult,
+	JobStore,
+} from "../../src/domains/scheduling/job-types.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createJobHost } from "../../src/entry/job-host.js";
 import type { ChatLoop } from "../../src/session-control/chat-loop.js";
-import { jobCommandEffect } from "../../src/tools/job-command.js";
+import {
+	executeJobCommand,
+	jobCommandEffect,
+	prepareJobCommand,
+	prepareJobConditions,
+} from "../../src/tools/job-command.js";
 import { createRegistry } from "../../src/tools/registry.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 function present<T>(v: T | null | undefined): T {
 	ok(v !== undefined && v !== null);
 	return v;
 }
+const settle = (): Promise<void> => new Promise((r) => setImmediate(r));
 const writeExec = (p: string, body: string) => writeFileSync(p, body, { mode: 0o700 });
 const makeHostSession = (id: string, cwd: string) => ({
 	current: () =>
@@ -313,5 +331,183 @@ describe("contained-yolo command jobs", () => {
 			strictEqual(resumed.kind, "error");
 			match(resumed.message, /identity changed/u);
 		});
+	});
+});
+
+describe("job ownership, scheduling and execution settlement", () => {
+	let scratch: IsolatedPancodeEnv;
+	let controller: JobController | undefined;
+	let clock: number;
+	let owner: JobOwner;
+	let releaseOnCleanup: Array<() => void>;
+	const input = (): JobCreateInput => ({ intervalMs: 1000, runner: { kind: "command", argv: ["node", "--version"] } });
+	beforeEach(async () => {
+		scratch = await isolatePancodeEnv("pancode-job-contract-");
+		clock = 100000;
+		releaseOnCleanup = [];
+		owner = { sessionId: "job-session", cwd: scratch.dir, generation: "generation-a" };
+	});
+	afterEach(async () => {
+		for (const release of releaseOnCleanup) release();
+		await controller?.close();
+		controller = undefined;
+		scratch.restore();
+	});
+
+	function make(
+		ports: Partial<JobRunnerPorts> = {},
+		store: JobStore = memoryStore(),
+		monotonicNow?: () => number,
+	): JobController {
+		controller = createJobController({
+			automatic: false,
+			now: () => clock,
+			...(monotonicNow ? { monotonicNow } : {}),
+			store,
+			ports: {
+				isCurrent: (r) => r.sessionId === owner.sessionId && r.cwd === owner.cwd && r.generation === owner.generation,
+				admit: async () => ({ status: "ready" }),
+				run: async (ctx) => {
+					strictEqual(ctx.start(), true);
+					return { outcome: "succeeded", json: { ready: false } };
+				},
+				deliver: async (ctx) => {
+					strictEqual(ctx.start(), true);
+					return { outcome: "succeeded" };
+				},
+				...ports,
+			},
+		});
+		return controller;
+	}
+	async function tick(host: JobController, elapsedMs = 0) {
+		clock += elapsedMs;
+		host.tick();
+		await settle();
+	}
+	function heldOccurrence(result: JobRunResult = { outcome: "succeeded" }) {
+		let finish: (() => void) | undefined;
+		const held = {
+			signal: undefined as AbortSignal | undefined,
+			running: 0,
+			maximum: 0,
+			starts: 0,
+			finish: () => present(finish)(),
+			async run(ctx: JobExecutionContext) {
+				strictEqual(ctx.start(), true);
+				held.signal = ctx.signal;
+				held.starts++;
+				held.running++;
+				held.maximum = Math.max(held.maximum, held.running);
+				await new Promise<void>((r) => {
+					finish = r;
+					releaseOnCleanup.push(r);
+				});
+				held.running--;
+				return structuredClone(result);
+			},
+		};
+		return held;
+	}
+	const completedStatus: JobRunnerPorts["run"] = async (ctx) => {
+		strictEqual(ctx.start(), true);
+		return { outcome: "succeeded", json: { status: "completed" } };
+	};
+	const scheduleAnalysis = (host: JobController) =>
+		host.create(
+			{
+				...input(),
+				deadlineAt: clock + 5000,
+				until: { path: ["status"], op: "eq", value: "completed" },
+				onMatch: { kind: "main_turn", prompt: "Analyze the observed result" },
+			},
+			owner,
+		);
+
+	it("enforces delivery deadlines and multi-condition waits (#450)", async () => {
+		let deliveries = 0;
+		const hostW = make({
+			admit: async (ctx) =>
+				ctx.phase === "delivery" ? { status: "wait", reason: "operator turn active" } : { status: "ready" },
+			run: completedStatus,
+			deliver: async () => {
+				deliveries++;
+				return { outcome: "succeeded" };
+			},
+		});
+		const cw = await scheduleAnalysis(hostW);
+		await tick(hostW, 1000);
+		const pend = present(hostW.get(cw.id, owner));
+		deepStrictEqual([pend.reason, pend.delivery?.state, jobIsComplete(pend)], ["condition", "pending", false]);
+		await tick(hostW, 5000);
+		const exp = present(hostW.get(cw.id, owner));
+		deepStrictEqual([deliveries, jobIsComplete(exp), exp.delivery?.state], [0, true, "dropped"]);
+		await hostW.close();
+
+		const followUp = heldOccurrence();
+		const hostF = make({ run: completedStatus, deliver: followUp.run });
+		const cf = await scheduleAnalysis(hostF);
+		await tick(hostF, 1000);
+		await tick(hostF, 1000);
+		strictEqual(present(hostF.get(cf.id, owner)).delivery?.state, "running");
+		await tick(hostF, 5000);
+		strictEqual(present(followUp.signal).aborted, false);
+		followUp.finish();
+		await settle();
+		const doneF = present(hostF.get(cf.id, owner));
+		deepStrictEqual([doneF.reason, doneF.delivery?.state], ["condition", "delivered"]);
+		await hostF.close();
+
+		const flag = join(scratch.dir, "cluster-done");
+		const launches: SandboxLaunchRecord[] = [];
+		const hostM = make({
+			run: async (ctx) => {
+				const ran = await collectHostLaunches(() =>
+					executeJobCommand(ctx, undefined, undefined, { label: notConfinedLabel("job", "jobs") }),
+				);
+				launches.push(...ran.launches);
+				return ran.value;
+			},
+		});
+		const cm = await hostM.create(
+			{
+				intervalMs: 1000,
+				count: 3,
+				runner: {
+					...prepareJobCommand(["node", "-e", 'console.log(JSON.stringify({ ci: "success" }))'], scratch.dir),
+					also: prepareJobConditions(
+						[
+							{
+								argv: [
+									"node",
+									"-e",
+									`console.log(JSON.stringify({ done: require("fs").existsSync(${JSON.stringify(flag)}) }))`,
+								],
+								until: { path: ["done"], op: "eq", value: true },
+							},
+						],
+						scratch.dir,
+					),
+				},
+				until: { path: ["ci"], op: "eq", value: "success" },
+			},
+			owner,
+		);
+		const poll = async (count: number) => {
+			clock += 1000;
+			hostM.tick();
+			const job = () => present(hostM.get(cm.id, owner));
+			for (let i = 0; i < 200 && job().settled < count; i++) await new Promise((r) => setTimeout(r, 10));
+			return job();
+		};
+		const waiting = await poll(1);
+		deepStrictEqual([waiting.state, waiting.reason], ["active", null]);
+		writeFileSync(flag, "");
+		const matched = await poll(2);
+		deepStrictEqual([matched.reason, matched.starts], ["condition", 2]);
+		deepStrictEqual(
+			launches.map((l) => [l.launcher, l.integration, l.confinement, l.why, l.outcome]),
+			Array.from({ length: 4 }, () => ["job", "jobs", "unconfined", "not-opted-in", "ran"]),
+		);
 	});
 });

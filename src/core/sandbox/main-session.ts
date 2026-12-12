@@ -728,7 +728,7 @@ export function mainSandboxGitControlPaths(workspace: string): string[] {
  * Absent git paths are listed read-only too: seatbelt denies creating them,
  * while bubblewrap's -try binds skip them and the spawn plan covers them.
  */
-function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSandboxPolicy {
+export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSandboxPolicy {
 	const git = input.git;
 	const writableRoots = [
 		...new Set([
