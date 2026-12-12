@@ -99,14 +99,12 @@ export const guiTests = orderTestFiles(
 		.map((name) => `tests/${name}`),
 );
 
-export const packageTests = orderTestFiles(
-	[
-		"tests/smoke/installed-package.test.ts",
-		"tests/smoke/native-call-timing.test.ts",
-		"tests/extended/instant-shell-import-graph.test.ts",
-		"tests/extended/dogfood-doctor-readonly.test.ts",
-	].filter((file) => existsSync(join(root, file))),
-);
+export const packageTests = orderTestFiles([
+	"tests/smoke/installed-package.test.ts",
+	"tests/smoke/native-call-timing.test.ts",
+	"tests/extended/instant-shell-import-graph.test.ts",
+	"tests/extended/dogfood-doctor-readonly.test.ts",
+]);
 
 export const fullTests = orderTestFiles(["tests/contracts", "tests/extended", "tests/smoke"].flatMap(testFilesIn));
 

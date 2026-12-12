@@ -27,8 +27,8 @@ import { pnpmArgv } from "./pnpm.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 // lint holds the hub pins (check-hygiene runs `pin-hub.ts --check`).
-// Typecheck runs once via `typecheck` (tsrs --fast); `typecheck:compare` stays available for tsc parity checks.
-const CHECKS = ["typecheck", "lint", "check:gui"];
+// typecheck:compare runs authoritative tsc beside tsrs --fast in parallel.
+const CHECKS = ["typecheck:compare", "lint", "check:gui"];
 
 function pnpmScript(script) {
 	return new Promise((done, fail) => {
