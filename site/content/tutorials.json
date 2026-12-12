@@ -504,5 +504,25 @@
       "guide/research-and-arena.md",
       "guide/quality-policy.md"
     ]
+  },
+  {
+    "slug": "spreadsheet-to-chart-and-report",
+    "title": "From a spreadsheet to a chart and a short report",
+    "description": "Turn an Excel workbook into a reconciled chart and a short plain-English report using the data tool and the data-analytics pack.",
+    "category": "Knowledge work",
+    "time": "6 min",
+    "author": "Anthony Kougkas",
+    "source": "spreadsheet-to-chart-and-report.md",
+    "cover": "cli-data-analytics-setup",
+    "basis": "Recorded session",
+    "versionScope": "0.9.10",
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/analytics.md",
+      "guide/panhub.md",
+      "guide/tool-usage.md"
+    ]
   }
 ]
