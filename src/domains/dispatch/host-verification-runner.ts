@@ -208,6 +208,8 @@ interface ResolvedCheckRun {
 	onDiagnostic?: (error: unknown) => void;
 	slot?: VerificationSlotEvents;
 	signal?: AbortSignal;
+	/** Paths recorded from workers' `edit` or `write` tool calls, when complete. */
+	workerWrittenPaths?: ReadonlySet<string>;
 }
 
 export async function runResolvedCheck(
@@ -331,7 +333,7 @@ async function spawnResolvedCheck(
 	judgmentKey: string,
 	key: string | null,
 	checkout: ReturnType<typeof checkedTree>,
-	allowUntrackedRetry = true,
+	retryOutputs?: ReadonlyMap<string, string>,
 ): Promise<{ check: RunHostVerificationCheck; outputExcerpt: string }> {
 	const tree = checkout?.tree;
 	const resolvedCheck = input.resolvedCheck;
@@ -465,15 +467,20 @@ async function spawnResolvedCheck(
 		const after = checkedTree(resolvedCheck.cwd);
 		if (after?.tree.fingerprint !== checkout.tree.fingerprint || after.tree.root !== checkout.tree.root) {
 			const outputChange = after
-				? checkOnlyWroteOutputs(input.stateDir, judgmentKey, checkout, after, input.onDiagnostic)
-				: "changed";
-			if (outputChange === "matched") return { check, outputExcerpt: outcome.report.outputExcerpt };
-			if (outputChange === "recorded_untracked" && allowUntrackedRetry && after !== null) {
+				? checkOnlyWroteOutputs(input.stateDir, judgmentKey, checkout, after, {
+						...(input.onDiagnostic !== undefined ? { onDiagnostic: input.onDiagnostic } : {}),
+						...(input.workerWrittenPaths !== undefined ? { workerWrittenPaths: input.workerWrittenPaths } : {}),
+						...(retryOutputs !== undefined ? { retryOutputs } : {}),
+						allowUntrackedRetry: retryOutputs === undefined,
+					})
+				: { kind: "changed" as const };
+			if (outputChange.kind === "matched") return { check, outputExcerpt: outcome.report.outputExcerpt };
+			if (outputChange.kind === "retry_untracked" && retryOutputs === undefined && after !== null) {
 				const retryKey =
 					resolvedCheck.kind !== "numeric-compare" && resolvedCheck.kind !== "perf-budget"
 						? memoKey(command, judgmentKey, after.tree.fingerprint, input.env)
 						: null;
-				return spawnResolvedCheck(input, command, judgmentKey, retryKey, after, false);
+				return spawnResolvedCheck(input, command, judgmentKey, retryKey, after, outputChange.outputs);
 			}
 			check.exitCode = 1;
 			delete check.report;

@@ -59,6 +59,8 @@ export interface RunEffects {
 	proofs: ReadonlyMap<string, ObservedProof>;
 	/** Absolute paths the run's successful tool calls aimed a mutation at. */
 	mutatedPaths: ReadonlySet<string>;
+	/** Absolute paths the run's successful `edit` or `write` calls wrote. */
+	editedPaths: ReadonlySet<string>;
 	/**
 	 * Absolute paths whose only mutation attempt came back blocked or errored.
 	 * Observed live (receipt 182h2ai478p5): a coder's edit was refused by the
@@ -675,6 +677,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	const outputTarget = checkOutputReader(cwd, options.env, options.scratchRoots, undefined, Date.now());
 	const declaredChecks = declaredVerifierCommands(cwd, options.sessionVerifiers);
 	const mutatedPaths = new Set<string>();
+	const editedPaths = new Set<string>();
 	const readPaths = new Set<string>();
 	const failedMutationPaths = new Set<string>();
 	const validationCommands = new Set<string>();
@@ -912,6 +915,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			)
 				options.onWorkspaceChange(toolCallId);
 			for (const target of reading.paths) mutatedPaths.add(target);
+			if (effects.tool === ToolNames.Edit || effects.tool === ToolNames.Write) {
+				for (const target of reading.paths) editedPaths.add(target);
+			}
 			if (effects.readPath !== null && effects.outcome === "ok") readPaths.add(effects.readPath);
 			if (fresh && statusAttributable() && reading.shell?.outsideCwd !== true && reading.shell?.outsideLockedEnv !== true)
 				for (const command of effects.validationCommands) validationCommands.add(command);
@@ -979,6 +985,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			return {
 				proofs: currentProofs,
 				mutatedPaths: new Set(mutatedPaths),
+				editedPaths: new Set(editedPaths),
 				readPaths: new Set(readPaths),
 				failedMutationPaths: new Set([...failedMutationPaths].filter((target) => !mutatedPaths.has(target))),
 				validationCommands: new Set(validationCommands),
