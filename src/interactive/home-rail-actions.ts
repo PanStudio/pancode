@@ -124,6 +124,9 @@ export function homeEntrySubtitle(entry: HomeEntry, snap: HomeRailSnapshot, now:
 	if (entry.kind === "project" || entry.kind === "resume") {
 		const base = sanitizeCallTargetText(entry.kind === "project" ? entry.display : entry.project);
 		const age = entry.lastActivityAt !== null ? relative(entry.lastActivityAt, now) : null;
+		if (entry.kind === "resume" && entry.liveState !== undefined) {
+			return withSuffix(`${entry.liveState} ${GLYPH.sep} ${base}`, age);
+		}
 		return withSuffix(base, age ?? (entry.kind === "project" && entry.hint ? sanitizeCallTargetText(entry.hint) : null));
 	}
 	if (entry.kind === "open-folder") return "pick a folder";

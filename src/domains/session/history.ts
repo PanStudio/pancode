@@ -494,11 +494,18 @@ export function listRecentSessionWorkspaces(options: RecentSessionWorkspacesOpti
 			return aKey === bKey ? 0 : aKey > bKey ? -1 : 1;
 		});
 		const newest = metas[0] as SessionMeta;
+		let recentSessions: SessionMeta[] = [];
+		if (sessionsCap > 0) {
+			recentSessions = metas.slice(0, sessionsCap);
+			for (const meta of metas.slice(sessionsCap)) {
+				if (liveSessionOwner(meta) !== null) recentSessions.push(meta);
+			}
+		}
 		found.push({
 			cwd: bucketCwd,
 			sessions: metas.length,
 			lastActivityAt: newest.lastActivityAt ?? newest.createdAt,
-			recentSessions: sessionsCap > 0 ? metas.slice(0, sessionsCap) : [],
+			recentSessions,
 			bucketKey,
 		});
 	}

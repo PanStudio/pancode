@@ -8,11 +8,14 @@
  * Sessions are listed from each `meta.json` only; a transcript is never read for a label, because that costs boot time.
  */
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { hostname } from "node:os";
 import path from "node:path";
 import { GLYPH } from "../../core/glyphs.js";
 import { isLauncherWindow } from "../../core/terminal-host.js";
 import { workspaceConcern } from "../../core/workspace-concern.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
+import { type LiveSessionView, listLiveSessions } from "../../lib/heartbeat/heartbeat.js";
+import { otherProcessSessionState } from "../../lib/heartbeat/live-owner.js";
 import type { SessionMeta } from "./contract.js";
 import { listSessionMetasForCwd } from "./history.js";
 import {
@@ -223,13 +226,15 @@ export type HomeEntry =
 			label: string;
 			project: string;
 			lastActivityAt: string | null;
+			/** Present when another process is actively running or waiting on operator input in this session. */
+			liveState?: "running" | "waiting";
 	  }
 	| { kind: "open-folder"; label: string; hint: string }
 	| { kind: "new-project"; label: string; hint: string }
 	| { kind: "start-here"; dir: string; label: string; hint: string };
 
 export interface HomeSection {
-	id: "projects" | "resume" | "start";
+	id: "live" | "projects" | "resume" | "start";
 	title: string;
 	entries: HomeEntry[];
 }
@@ -240,6 +245,8 @@ interface HomeEntrySources {
 	discover: (canonicalHome: string) => Array<{ dir: string; label: string; hint: string }>;
 	/** The canonical path of an existing folder, or null when it is gone or not a folder. */
 	folder: (dir: string) => string | null;
+	/** Live session heartbeat views; defaults to `listLiveSessions().sessions` when using default sources. */
+	liveSessions: () => ReadonlyArray<LiveSessionView>;
 }
 
 export interface HomeEntriesInput {
@@ -281,30 +288,113 @@ function sessionActivityKey(meta: SessionMeta): string {
 	return meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? "";
 }
 
-function resumeEntries(
+function projectSessions(
 	sources: Partial<HomeEntrySources> | undefined,
-	projects: ReadonlyArray<RecentProjectRecord>,
+	project: RecentProjectRecord,
 	usePrereadSessions: boolean,
+): SessionMeta[] {
+	if (usePrereadSessions && project.recentSessions !== undefined) return project.recentSessions;
+	const sessions: SessionMeta[] = [];
+	for (const recordedCwd of project.recordedCwds) {
+		try {
+			sessions.push(
+				...(sources?.sessionsForCwd !== undefined
+					? sources.sessionsForCwd(recordedCwd)
+					: listSessionMetasForCwd(recordedCwd)),
+			);
+		} catch {
+			// Skip unreadable bucket lookups so other recorded spellings still populate.
+		}
+	}
+	return sessions;
+}
+
+function collectLiveEntries(input: {
+	home: string;
+	folder: (dir: string) => string | null;
+	rawLive: ReadonlyArray<LiveSessionView>;
+	projects: ReadonlyArray<RecentProjectRecord>;
+	sessionsByProject: ReadonlyMap<string, ReadonlyArray<SessionMeta>>;
+}): Array<HomeEntry & { kind: "resume" }> {
+	const self = { host: hostname(), pid: process.pid };
+	const liveViews = new Map(input.rawLive.map((view) => [view.record.id, view] as const));
+	const metaById = new Map<string, { meta: SessionMeta; project: RecentProjectRecord }>();
+	for (const project of input.projects) {
+		for (const meta of input.sessionsByProject.get(project.dir) ?? []) {
+			if (typeof meta.id === "string" && meta.id.length > 0 && !metaById.has(meta.id)) {
+				metaById.set(meta.id, { meta, project });
+			}
+		}
+	}
+	const seen = new Set<string>();
+	const entries: Array<HomeEntry & { kind: "resume" }> = [];
+
+	for (const view of input.rawLive) {
+		const id = view.record.id;
+		if (seen.has(id)) continue;
+		const matched = metaById.get(id);
+		const state = otherProcessSessionState(view, matched?.meta, self);
+		if (state !== "running" && state !== "waiting") continue;
+		const dir = matched?.project.dir ?? input.folder(view.record.cwd);
+		if (dir === null || workspaceConcern(dir, input.home) !== null) continue;
+		seen.add(id);
+		const liveName = typeof view.record.name === "string" ? view.record.name.trim() : "";
+		const metaName = typeof matched?.meta.name === "string" ? matched.meta.name.trim() : "";
+		const label = liveName.length > 0 ? liveName : metaName.length > 0 ? metaName : id.slice(0, SHORT_ID_LENGTH);
+		const recordedCwd =
+			typeof matched?.meta.cwd === "string" && matched.meta.cwd.length > 0
+				? matched.meta.cwd
+				: view.record.cwd.length > 0
+					? view.record.cwd
+					: undefined;
+		entries.push({
+			kind: "resume",
+			id,
+			dir,
+			...(recordedCwd !== undefined ? { recordedCwd } : {}),
+			label,
+			project: matched?.project.label ?? (path.basename(dir) || dir),
+			lastActivityAt: view.record.activity?.since ?? view.record.at ?? view.record.startedAt ?? null,
+			liveState: state,
+		});
+	}
+
+	for (const [id, { meta, project }] of metaById) {
+		if (seen.has(id)) continue;
+		const state = otherProcessSessionState(liveViews.get(id), meta, self);
+		if (state !== "running" && state !== "waiting") continue;
+		seen.add(id);
+		const name = typeof meta.name === "string" ? meta.name.trim() : "";
+		entries.push({
+			kind: "resume",
+			id,
+			dir: project.dir,
+			...(typeof meta.cwd === "string" && meta.cwd.length > 0 ? { recordedCwd: meta.cwd } : {}),
+			label: name.length > 0 ? name : id.slice(0, SHORT_ID_LENGTH),
+			project: project.label,
+			lastActivityAt: meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? null,
+			liveState: state,
+		});
+	}
+
+	entries.sort((a, b) => {
+		if (a.liveState !== b.liveState) return a.liveState === "waiting" ? -1 : 1;
+		const aAt = a.lastActivityAt ?? "";
+		const bAt = b.lastActivityAt ?? "";
+		if (aAt !== bAt) return aAt > bAt ? -1 : 1;
+		return a.id.localeCompare(b.id);
+	});
+	return entries;
+}
+
+function resumeEntries(
+	projects: ReadonlyArray<RecentProjectRecord>,
+	sessionsByProject: ReadonlyMap<string, ReadonlyArray<SessionMeta>>,
+	excludeIds: ReadonlySet<string>,
 ): HomeEntry[] {
 	const entries: HomeEntry[] = [];
 	for (const project of projects.slice(0, RESUME_PROJECTS)) {
-		let sessions: SessionMeta[];
-		if (usePrereadSessions && project.recentSessions !== undefined) {
-			sessions = project.recentSessions;
-		} else {
-			sessions = [];
-			for (const recordedCwd of project.recordedCwds) {
-				try {
-					sessions.push(
-						...(sources?.sessionsForCwd !== undefined
-							? sources.sessionsForCwd(recordedCwd)
-							: listSessionMetasForCwd(recordedCwd)),
-					);
-				} catch {
-					// Skip unreadable bucket lookups so other recorded spellings still populate.
-				}
-			}
-		}
+		const sessions = sessionsByProject.get(project.dir) ?? [];
 		const unique: SessionMeta[] = [];
 		const seenIds = new Set<string>();
 		const ordered =
@@ -316,7 +406,7 @@ function resumeEntries(
 					})
 				: sessions;
 		for (const meta of ordered) {
-			if (typeof meta.id !== "string" || meta.id.length === 0 || seenIds.has(meta.id)) continue;
+			if (typeof meta.id !== "string" || meta.id.length === 0 || seenIds.has(meta.id) || excludeIds.has(meta.id)) continue;
 			seenIds.add(meta.id);
 			unique.push(meta);
 			if (unique.length >= RESUME_PER_PROJECT) break;
@@ -362,19 +452,43 @@ export function buildHomeEntries(input: HomeEntriesInput): HomeSection[] {
 	const sources = input.sources;
 	const hasCustomWorkspaces = sources?.workspaces !== undefined;
 	const hasCustomSessions = sources?.sessionsForCwd !== undefined;
+	const folder = sources?.folder !== undefined ? (dir: string) => sources.folder?.(dir) ?? null : existingProjectDir;
 	const recent = collectRecentProjects({
 		home: input.home,
 		limit: MAX_RECENT_PROJECTS,
 		sessionsPerWorkspace: hasCustomSessions ? 0 : RESUME_PER_PROJECT,
-		folder: sources?.folder !== undefined ? (dir) => sources.folder?.(dir) ?? null : existingProjectDir,
+		folder,
 		...(sources?.workspaces !== undefined ? { workspaces: () => sources.workspaces?.() ?? [] } : {}),
 	});
+	const usePrereadSessions = !hasCustomSessions && !hasCustomWorkspaces;
+	const sessionsByProject = new Map<string, SessionMeta[]>();
+	for (let i = 0; i < recent.length; i += 1) {
+		const project = recent[i] as RecentProjectRecord;
+		if (i < RESUME_PROJECTS || (usePrereadSessions && project.recentSessions !== undefined)) {
+			sessionsByProject.set(project.dir, projectSessions(sources, project, usePrereadSessions));
+		}
+	}
+	const rawLive =
+		sources?.liveSessions !== undefined
+			? sources.liveSessions()
+			: !hasCustomWorkspaces && !hasCustomSessions
+				? listLiveSessions().sessions
+				: [];
+	const live = collectLiveEntries({
+		home: input.home,
+		folder,
+		rawLive,
+		projects: recent,
+		sessionsByProject,
+	});
+	const liveIds = new Set(live.map((entry) => entry.id));
 	const projects = recent.length > 0 ? recent.map(toProjectEntry) : discoveredProjects(sources, input.home);
 	const sections: HomeSection[] = [];
+	if (live.length > 0) sections.push({ id: "live", title: "Still running", entries: live });
 	if (projects.length > 0) {
 		sections.push({ id: "projects", title: recent.length > 0 ? "Recent projects" : "Projects", entries: projects });
 	}
-	const resume = resumeEntries(sources, recent, !hasCustomSessions && !hasCustomWorkspaces);
+	const resume = resumeEntries(recent, sessionsByProject, liveIds);
 	if (resume.length > 0) sections.push({ id: "resume", title: "Resume a session", entries: resume });
 	sections.push({ id: "start", title: "Start", entries: startEntries(input.cwd, input.home) });
 	return sections;
