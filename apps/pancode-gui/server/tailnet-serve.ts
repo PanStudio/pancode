@@ -122,12 +122,12 @@ export class TailnetServeManager {
 				child.stdout.off("data", read);
 				resolve(reason);
 			};
-			let output = "";
+			let stdout = "";
 			const read = (chunk: string) => {
-				output += chunk.slice(0, OUTPUT_LIMIT - output.length);
-				const url = output.match(/^https:\/\/[^\s]+(?=\r?\n)/imu)?.[0]?.toLowerCase();
+				stdout += chunk.slice(0, OUTPUT_LIMIT - stdout.length);
+				const url = stdout.match(/^https:\/\/\S+(?=\r?\n)/imu)?.[0]?.toLowerCase();
 				if (url) finish(url === origin || url === `${origin}/` ? null : "Tailscale published a different address.");
-				else if (output.length === OUTPUT_LIMIT) finish(tailscaleServeFailureReason(stderr));
+				else if (stdout.length === OUTPUT_LIMIT) finish(tailscaleServeFailureReason(stderr));
 			};
 			child.stdout.setEncoding("utf8").on("data", read);
 			child.once("error", (error) => finish(error.message));
