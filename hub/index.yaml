@@ -298,12 +298,12 @@ entries:
       notebook."
     category: science-and-data
     lineage: *a1
-    version: 0.2.2
+    version: 0.2.3
     sourceUrl: packs/plugins/data-analytics
-    sha256: bbbba6cac9a0a488d0a7c99b4aa5c2e93aeaa840a359db99dff962d5545e6777
+    sha256: 3e83d20fec509f88e2a1282184bf75457d7c2c9af192646ee488d8e9cbaf2366
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 51417a125c6ba124363a07a91f9bfa871ce76ad8425d856c68865d5e9997930c
+    mcpDigest: dabf7858e8e1e448e6d00256273ea780d45589b09cf4ab383808e1b2ba2cf591
     provides:
       - kind: agent
         name: dashboard-builder
