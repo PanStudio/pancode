@@ -619,22 +619,13 @@ export async function listPantermSurfaces(
 	return surfaces !== null ? { ok: true, surfaces } : failure("failed", "malformed window control reply");
 }
 
-/** Every open PanTerm tab in tab order across windows, or why the channel could not list them. */
-export async function readPantermTabs(
-	options: PantermControlOptions = {},
-): Promise<PantermControlResult<{ value: PantermTabInfo[] }>> {
-	const reply = await listPantermSurfaces(options);
-	if (!reply.ok) return reply;
-	const value = reply.surfaces
-		.filter((surface) => surface.kind === "tab")
-		.map((tab) => ({ id: tab.id, selected: tab.focused, title: tab.title }));
-	return { ok: true, value };
-}
-
 /** Every open PanTerm tab in tab order across windows, or `null` when unavailable or malformed. */
 export async function listPantermTabs(options: PantermControlOptions = {}): Promise<PantermTabInfo[] | null> {
-	const reply = await readPantermTabs(options);
-	return reply.ok ? reply.value : null;
+	const reply = await listPantermSurfaces(options);
+	if (!reply.ok) return null;
+	return reply.surfaces
+		.filter((surface) => surface.kind === "tab")
+		.map((tab) => ({ id: tab.id, selected: tab.focused, title: tab.title }));
 }
 
 /** `n`, `NAME=value` x `n`, then the program and its arguments, as `open-tab` and `open-pane` end. */
