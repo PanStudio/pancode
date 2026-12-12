@@ -15,14 +15,18 @@
 
 import {
 	AUTHORIZATION_SHAPE,
-	CREDENTIAL_SHAPES,
+	CREDENTIAL_LEAD_SHAPES,
 	type CredentialShape,
 	eitherCase,
+	GITHUB_TOKEN_SHAPE,
+	GITLAB_TOKEN_SHAPE,
 	PASS_KEY_WORDS,
+	PROVIDER_KEY_SHAPE,
 	passesSkDigitRule,
 	replaceCredentialShapes,
 	SECRET_KEY_WORDS,
 	SK_KEY_SHAPE,
+	STRIPE_LIVE_KEY_SHAPE,
 } from "../../core/secret-shapes.js";
 import { isRecord } from "../../core/type-guards.js";
 
@@ -281,8 +285,17 @@ function redactAssignment(match: string, prefix: string, secret: string): string
 	if (shown) return match;
 	return ENV_REFERENCE_RE.test(core) && tail.length === 0 ? match : `${prefix}[redacted]${tail}`;
 }
-// Display shares the single credential-shape list from core/secret-shapes so value and lead shapes never drift.
-const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [AUTHORIZATION_SHAPE, SK_KEY_SHAPE, ...CREDENTIAL_SHAPES];
+// Display hides Authorization, git host tokens, live Stripe/provider keys and command/header shapes. Other value shapes
+// (AWS key ids, Slack tokens/webhooks, Stripe test keys) stay with evidence redaction so docs examples remain readable.
+const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [
+	AUTHORIZATION_SHAPE,
+	GITHUB_TOKEN_SHAPE,
+	GITLAB_TOKEN_SHAPE,
+	SK_KEY_SHAPE,
+	STRIPE_LIVE_KEY_SHAPE,
+	PROVIDER_KEY_SHAPE,
+	...CREDENTIAL_LEAD_SHAPES,
+];
 
 function redactTokenShapes(v: string): string {
 	return replaceCredentialShapes(v, DISPLAY_TOKEN_SHAPES, (k, m) => (passesSkDigitRule(k, m) ? "[redacted]" : m));

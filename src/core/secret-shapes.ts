@@ -39,12 +39,12 @@ export const SECRET_KEY_WORDS = [
 	PASS_KEY_WORDS,
 ].join("|");
 
-const GITHUB_TOKEN_SHAPE: CredentialShape = {
+export const GITHUB_TOKEN_SHAPE: CredentialShape = {
 	kind: "github-token",
 	re: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
 };
 // The dotted tail is the routing suffix of GitLab's newer tokens, as in `glpat-<key>.01.<id>`.
-const GITLAB_TOKEN_SHAPE: CredentialShape = {
+export const GITLAB_TOKEN_SHAPE: CredentialShape = {
 	kind: "gitlab-token",
 	re: /\bgl(?:pat|dt|rt|ptt|soat|ft)-[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]{2,})*/g,
 };
@@ -74,9 +74,17 @@ export const SK_KEY_SHAPE: CredentialShape = {
 /** A real `sk-` key holds a digit, or is a 48-letter legacy `sk-` key with no hyphenated slug like `sk-worker-deployment`. */
 export const passesSkDigitRule = (k: string, v: string): boolean =>
 	k !== "sk-key" || /\d/u.test(v) || /^sk-[A-Za-z]{48}$/u.test(v);
-const PROVIDER_KEY_SHAPE: CredentialShape = {
+export const PROVIDER_KEY_SHAPE: CredentialShape = {
 	kind: "provider-key",
 	re: /\b(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}\b/g,
+};
+export const STRIPE_LIVE_KEY_SHAPE: CredentialShape = {
+	kind: "stripe-key",
+	re: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/g,
+};
+const STRIPE_TEST_KEY_SHAPE: CredentialShape = {
+	kind: "stripe-key",
+	re: /\b(?:sk|rk)_test_[A-Za-z0-9]{16,}\b/g,
 };
 
 /** Shapes that are a credential by their value alone, wherever they sit. */
@@ -84,7 +92,8 @@ const CREDENTIAL_VALUE_SHAPES: ReadonlyArray<CredentialShape> = [
 	{ kind: "aws-access-key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
 	GITHUB_TOKEN_SHAPE,
 	GITLAB_TOKEN_SHAPE,
-	{ kind: "stripe-key", re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g },
+	STRIPE_LIVE_KEY_SHAPE,
+	STRIPE_TEST_KEY_SHAPE,
 	PROVIDER_KEY_SHAPE,
 	SLACK_TOKEN_SHAPE,
 	SLACK_WEBHOOK_SHAPE,
@@ -132,7 +141,7 @@ function cliPassword(lead: string, flags = "g"): CredentialShape {
 
 /** Shapes where the command or header names the credential that follows it. */
 // A shape that can match across a line break needs certifiedThinkingBreak (chat-panel.ts) and RAIL_FAMILIES (url-userinfo-hold.test.ts) updated.
-const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
+export const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
 	ENV_SECRET_SHAPE,
 	// `curl -u name:pw` and `--user name:pw`: the name stays, the password goes.
 	{
