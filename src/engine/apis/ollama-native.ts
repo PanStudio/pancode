@@ -410,7 +410,12 @@ function emitToolCall(raw: OllamaToolCall, output: AssistantMessage, stream: Ass
 	if (typeof fn?.name !== "string" || !fn.name.trim() || !isRecord(fn.arguments)) {
 		throw new Error("Ollama returned a tool call without a valid function name and arguments object");
 	}
-	const toolCall: ToolCall = { type: "toolCall", id: randomUUID(), name: fn.name, arguments: fn.arguments };
+	const toolCall: ToolCall = {
+		type: "toolCall",
+		id: randomUUID(),
+		name: fn.name,
+		arguments: fn.arguments as ToolCall["arguments"],
+	};
 	output.content.push(toolCall);
 	const idx = output.content.length - 1;
 	stream.push({ type: "toolcall_start", contentIndex: idx, partial: output });
