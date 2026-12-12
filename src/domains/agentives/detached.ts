@@ -86,6 +86,7 @@ export async function collectCollective(
 	collective: string,
 	collectorSessionId?: string | null,
 	root?: string,
+	mode?: "prepare",
 ): Promise<CollectiveView | undefined> {
 	const collector =
 		collectorSessionId !== undefined && collectorSessionId !== null && collectorSessionId.length > 0
@@ -96,13 +97,17 @@ export async function collectCollective(
 		(ledger) => {
 			const view = ledger.collective(collective);
 			if (view === undefined || ledger.state !== "open") return;
+			const session = collector ?? SESSIONLESS_COLLECTOR;
 			if (view.collectedBy === undefined) {
+				// A canceled preparation reserves delivery for the same session across restarts (#16).
+				if (view.pendingCollector !== undefined && (mode === "prepare" || view.pendingCollector !== session)) return;
 				ledger.record({
 					collective,
-					body: { kind: "collective.collect", session: collector ?? SESSIONLESS_COLLECTOR },
+					body: { kind: "collective.collect", session, ...(mode === "prepare" ? { pending: true } : {}) },
 				});
 				return;
 			}
+			if (mode === "prepare") return;
 			const ownerSession = view.detached?.session ?? null;
 			if (
 				collector !== null &&

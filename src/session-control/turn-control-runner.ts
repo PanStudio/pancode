@@ -7,8 +7,9 @@ import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js
 import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import { batchesCollectedElsewhere, collectedElsewhereLine } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
+import { committedCollections, type SessionEntry, type TurnCollection } from "../domains/session/entries.js";
 import { renderCollectedBlock, renderCollectedElsewhereBlock } from "../lib/turn-control/index.js";
-import { collectDetachedBatch } from "../tools/monitor-collect.js";
+import { collectRuns } from "../tools/monitor-collect.js";
 import { monitorFleetRoot } from "../tools/monitor-fleet.js";
 import type { ToolInvokeOptions } from "../tools/registry/contract.js";
 import { truncateUtf8 } from "../tools/truncate-utf8.js";
@@ -20,6 +21,8 @@ interface TurnControlInput {
 export interface TurnControlResult {
 	block: string | null;
 	runIds: ReadonlyArray<string>;
+	delivery?: TurnCollection;
+	acknowledge?(): Promise<void>;
 }
 export interface TurnControlRunner {
 	run(input: TurnControlInput): Promise<TurnControlResult>;
@@ -28,6 +31,7 @@ export interface TurnControlRunnerDeps {
 	dispatch: DispatchContract | undefined;
 	getInvokeOptions?: () => ToolInvokeOptions;
 	getTurnConstraints(): TurnConstraints | undefined;
+	readSessionEntries?(): ReadonlyArray<SessionEntry>;
 	/** Finished detached batches, and sealed model-started fleet roots nothing has collected. */
 	finishedDetachedBatchIds(): ReadonlyArray<string>;
 	/** The session's fleet launcher, told when the controller collects a root. */
@@ -41,46 +45,46 @@ export interface TurnControlRunnerDeps {
  * stops treating its runs as still in the background.
  */
 export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnControlRunner {
-	const tellCollectedElsewhere = async (): Promise<string | null> => {
-		const dispatch = deps.dispatch;
-		if (!dispatch) return null;
-		let views: ReturnType<typeof batchesCollectedElsewhere>;
-		try {
-			views = batchesCollectedElsewhere(dispatch, deps.getInvokeOptions?.().sessionId);
-		} catch {
-			return null;
-		}
-		if (views.length === 0) return null;
-		for (const view of views) {
-			try {
-				await dispatch.detached?.markOwnerTold?.(view.id);
-			} catch {
-				/* Best effort: an unrecorded notice is repeated next turn, never lost. */
-			}
-		}
-		return renderCollectedElsewhereBlock(views.map(collectedElsewhereLine));
-	};
-	const withElsewhere = (block: string | null, elsewhere: string | null): string | null =>
-		elsewhere === null ? block : block === null ? elsewhere : `${block}\n\n${elsewhere}`;
+	const empty = { block: null, runIds: [] };
 	return {
 		async run(input) {
-			if (input.signal.aborted) return { block: null, runIds: [] };
-			const elsewhere = await tellCollectedElsewhere();
-			const batchIds = deps.getTurnConstraints() === undefined ? deps.finishedDetachedBatchIds() : [];
-			if (batchIds.length === 0) return { block: elsewhere, runIds: [] };
-			const runIds: string[] = [];
+			const dispatch = deps.dispatch;
+			if (input.signal.aborted || !dispatch) return empty;
 			try {
-				if (!deps.dispatch) throw new Error("detached collection is unavailable");
-				const monitorDeps = { dispatch: deps.dispatch };
-				const ownership = dispatchOwnership(dispatchOwnerOf(monitorDeps.dispatch, deps.getInvokeOptions?.().sessionId));
+				const sessionId = deps.getInvokeOptions?.().sessionId;
+				const views = batchesCollectedElsewhere(dispatch, sessionId);
+				const ready = deps.getTurnConstraints() === undefined ? deps.finishedDetachedBatchIds() : [];
+				if (views.length === 0 && ready.length === 0) return empty;
+				const owner = dispatchOwnerOf(dispatch, sessionId);
+				const acknowledge = async (id: string, notice: boolean): Promise<void> => {
+					try {
+						if (notice) await dispatch.detached?.markOwnerTold?.(id);
+						else if (isFleetRootId(id)) deps.fleetRuns?.markCollected(id);
+						else if ((await dispatch.detached?.markCollected(id, owner.sessionId))?.collectedAt == null)
+							throw new Error("the batch remains open");
+					} catch (error) {
+						deps.emitNotice(
+							`[Collected] acknowledgement pending for ${id}: ${error instanceof Error ? error.message : String(error)}`,
+						);
+					}
+				};
+				// The session append is the commit point. If the process stopped before
+				// the ledger caught up, repair the mark without inserting the block again.
+				const committed = committedCollections(deps.readSessionEntries?.() ?? []);
+				for (const id of ready) if (committed.has(id)) await acknowledge(id, false);
+				for (const view of views) if (committed.has(view.id)) await acknowledge(view.id, true);
+				const batchIds = ready.filter((id) => !committed.has(id));
+				const notices = views.filter((view) => !committed.has(view.id));
+				const delivery: TurnCollection = { batchIds: [], notices: notices.map((view) => view.id) };
+				const ownership = dispatchOwnership(owner);
+				const runIds: string[] = [];
 				const rendered: string[] = [];
 				let resultBytes = 0;
 				const failures: string[] = [];
 				let failedCount = 0;
 				for (const batchId of batchIds) {
-					if (input.signal.aborted) throw new Error("canceled");
-					// Collect marks a batch before returning. Admit the crossing batch whole (under two batch caps
-					// total, plus framing) and leave the rest unmarked for the next turn.
+					if (input.signal.aborted) return empty;
+					// Admit the crossing batch whole and leave the rest for the next turn.
 					if (resultBytes >= BATCH_RESULT_BYTES) break;
 					try {
 						const fleet = isFleetRootId(batchId);
@@ -91,20 +95,17 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 									timeoutMs: 0,
 									signal: input.signal,
 									ownership,
-									...(deps.fleetRuns !== undefined ? { onCollected: deps.fleetRuns.markCollected } : {}),
 								})
-							: await collectDetachedBatch(monitorDeps, batchId, ownership);
+							: await collectRuns({ dispatch }, batchId, [], ownership, "prepare");
 						if (outcome.kind !== "ok") throw new Error(outcome.message);
-						if (fleet) {
-							if (outcome.details?.complete !== true) throw new Error(`fleet root ${batchId} has not sealed`);
-							runIds.push(batchId);
-						} else if (outcome.details?.complete !== true || outcome.details.collected !== true) {
-							throw new Error(`batch ${batchId} is not durably collected`);
-						} else if (Array.isArray(outcome.details.runs))
+						if (outcome.details?.complete !== true) throw new Error(`batch ${batchId} has not finished`);
+						if (fleet) runIds.push(batchId);
+						else if (Array.isArray(outcome.details.runs))
 							for (const run of outcome.details.runs) {
 								if (run !== null && typeof run === "object" && typeof run.runId === "string") runIds.push(run.runId);
 							}
 						rendered.push(outcome.output);
+						delivery.batchIds.push(batchId);
 						resultBytes += Buffer.byteLength(outcome.output) + 2; // include the join separator
 					} catch (error) {
 						// Failures are not fitted results. Bound their diagnostics without starving later ready batches.
@@ -115,19 +116,31 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 							);
 					}
 				}
-				if (input.signal.aborted) throw new Error("canceled");
+				if (input.signal.aborted) return empty;
 				if (failedCount > failures.length) failures.push(`${failedCount - failures.length} more batch(es)`);
-				if (rendered.length === 0) throw new Error(failures.join("; "));
-				const left = batchIds.length - rendered.length - failedCount;
-				deps.emitNotice(`[Collected] ${rendered.length} batch(es)`);
-				for (const failure of failures) rendered.push(`Collection unavailable for ${failure}`);
-				if (left > 0) rendered.push(`${left} more finished batch(es) follow at the next turn boundary.`);
-				const block = renderCollectedBlock(rendered.join("\n\n"));
-				return { block: withElsewhere(block, elsewhere), runIds };
+				const blocks: string[] = [];
+				if (rendered.length > 0) {
+					const left = batchIds.length - rendered.length - failedCount;
+					for (const failure of failures) rendered.push(`Collection unavailable for ${failure}`);
+					if (left > 0) rendered.push(`${left} more finished batch(es) follow at the next turn boundary.`);
+					blocks.push(renderCollectedBlock(rendered.join("\n\n")));
+				} else if (failures.length) deps.emitNotice(`[Collected] unavailable: ${failures.join("; ")}`);
+				if (notices.length) blocks.push(renderCollectedElsewhereBlock(notices.map(collectedElsewhereLine)));
+				if (!blocks.length) return empty;
+				return {
+					block: blocks.join("\n\n"),
+					runIds,
+					delivery,
+					async acknowledge() {
+						if (delivery.batchIds.length) deps.emitNotice(`[Collected] ${delivery.batchIds.length} batch(es)`);
+						for (const id of delivery.batchIds) await acknowledge(id, false);
+						for (const id of delivery.notices) await acknowledge(id, true);
+					},
+				};
 			} catch (error) {
-				const message = input.signal.aborted ? "canceled" : error instanceof Error ? error.message : String(error);
-				if (!input.signal.aborted) deps.emitNotice(`[Collected] unavailable: ${message}`);
-				return { block: input.signal.aborted ? null : elsewhere, runIds: [] };
+				if (!input.signal.aborted)
+					deps.emitNotice(`[Collected] unavailable: ${error instanceof Error ? error.message : String(error)}`);
+				return empty;
 			}
 		},
 	};

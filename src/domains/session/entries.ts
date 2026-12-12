@@ -171,6 +171,30 @@ export type HostInsertSource = (typeof HOST_INSERT_SOURCES)[number];
 
 export type HostInsertPlace = { before: string } | { after: string };
 
+/** Stored alongside the exact user message or continuation carrying these results (#16). */
+export interface TurnCollection {
+	batchIds: string[];
+	notices: string[];
+}
+
+export function committedCollections(entries: ReadonlyArray<SessionEntry>): Set<string> {
+	const delivered = new Set<string>();
+	for (const entry of entries) {
+		const row =
+			entry.kind === "message" && entry.role === "user"
+				? entry.payload
+				: entry.kind === "custom" && entry.customType === HOST_INSERT_CUSTOM_TYPE
+					? entry.data
+					: null;
+		if (!isRecord(row) || !isRecord(row.collection)) continue;
+		const { batchIds, notices } = row.collection;
+		if (!isStringArray(batchIds) || !isStringArray(notices)) continue;
+		for (const id of batchIds) delivered.add(id);
+		for (const id of notices) delivered.add(id);
+	}
+	return delivered;
+}
+
 /** What a restoration install was offered under, so a retry can tell its own install from another. */
 export interface HostInsertRestoration {
 	installId: string;
@@ -189,6 +213,7 @@ export interface HostInsertRecord {
 	place: HostInsertPlace;
 	replaces?: string[];
 	restoration?: HostInsertRestoration;
+	collection?: TurnCollection;
 	/** The middleware rule that emitted a `reminder` record (X6), such as `nudge.read-streak`. */
 	rule?: string;
 }

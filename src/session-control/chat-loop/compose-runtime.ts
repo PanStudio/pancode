@@ -152,9 +152,13 @@ export function createChatLoopTurnRuntime(
 			try {
 				const result = await deps.turnControl.run({ userTurnId, signal: controllerAbort.signal });
 				if (controllerAbort.signal.aborted || ownerSignal?.aborted || identity !== loop.submitGeneration) return null;
-				noteTurnControlCollection(result);
-				outcomeCollector.recordControl(userTurnId, result.runIds);
-				return result.block;
+				return {
+					...result,
+					committed() {
+						noteTurnControlCollection(result);
+						outcomeCollector.recordControl(userTurnId, result.runIds);
+					},
+				};
 			} finally {
 				signal?.removeEventListener("abort", forward);
 			}

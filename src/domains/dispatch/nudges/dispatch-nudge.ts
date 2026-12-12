@@ -373,7 +373,11 @@ export function openDetachedBatchViews(
 	// Nothing named reaches no owner: a deferred contract's owner() throws and starts the engine load.
 	if (records.length === 0) return [];
 	const ownership = dispatchOwnership(dispatchOwnerOf(dispatch));
-	const owned = records.filter((record) => ownership.collectsBatch(record));
+	const owned = records.filter(
+		(record) =>
+			ownership.collectsBatch(record) &&
+			(record.pendingCollector == null || record.pendingCollector === ownership.owner.sessionId),
+	);
 	return owned.map((record) => {
 		let terminal = 0;
 		const terminalOutcomes: DetachedTerminalOutcomeCounts = {};

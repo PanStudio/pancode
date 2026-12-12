@@ -55,6 +55,8 @@ export interface DetachedBatchRecord {
 	createdAt: string;
 	/** ISO timestamp when the batch's results were collected; null while open. */
 	collectedAt: string | null;
+	/** Reserved for automatic insertion but not yet committed to that session (#16). */
+	pendingCollector?: string | null;
 	/** Session that first collected the batch, when the collector named one. */
 	collectedBy?: string;
 	/**
@@ -142,6 +144,9 @@ function projectDetachedBatch(ledgerId: string, view: CollectiveView): DetachedB
 		...(detached.cwd !== undefined ? { cwd: detached.cwd } : {}),
 		createdAt: detached.at,
 		collectedAt: view.collectedAt ?? null,
+		...(view.pendingCollector !== undefined
+			? { pendingCollector: view.pendingCollector === SESSIONLESS_COLLECTOR ? null : view.pendingCollector }
+			: {}),
 		...(collectedBy !== undefined ? { collectedBy } : {}),
 		...(view.toldAt !== undefined ? { ownerToldAt: view.toldAt } : {}),
 		...(view.policy.form === "peers" ? { board: { ledger: ledgerId, collective: view.id } } : {}),
@@ -247,10 +252,14 @@ export function getDetachedBatch(batchId: string): DetachedBatchRecord | null {
 export async function markDetachedBatchCollected(
 	batchId: string,
 	collectorSessionId?: string | null,
+	mode?: "prepare",
 ): Promise<DetachedBatchRecord | null> {
 	const located = locateDetachedBatch(batchId);
 	if (located === null || ownedElsewhere(located.record)) return null;
-	const view = await collectCollective(located.ledger, located.collective, collectorSessionId);
+	// The first user append can itself create a session. Finish a project-only
+	// reservation under the identity it had before that append.
+	const collector = located.record.pendingCollector === null ? null : collectorSessionId;
+	const view = await collectCollective(located.ledger, located.collective, collector, undefined, mode);
 	return view === undefined ? null : projectDetachedBatch(located.ledger, view);
 }
 

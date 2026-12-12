@@ -279,6 +279,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	};
 	const turnControl = createTurnControlRunner({
 		dispatch,
+		readSessionEntries: readCurrentSessionEntries,
 		getInvokeOptions: () => {
 			const sessionId = session?.current()?.id;
 			return sessionId === undefined ? {} : { sessionId };

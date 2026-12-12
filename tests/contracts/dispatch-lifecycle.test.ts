@@ -1084,13 +1084,15 @@ describe("dispatch session ownership across sessions", () => {
 					emitNotice: () => {},
 				});
 				const turn = () => parentTurns.run({ userTurnId: "turn-p", signal: new AbortController().signal });
+				const notice = await turn();
 				match(
-					(await turn()).block ?? "",
+					notice.block ?? "",
 					new RegExp(
 						`^\\[Collected elsewhere\\][^]*batch batch-p was collected by session session-f: run ${handle.runId} \\(scout\\) succeeded\\. It is settled, not running in the background`,
 					),
 				);
-				strictEqual((await turn()).block, null, "the parent is told once");
+				await notice.acknowledge?.();
+				strictEqual((await turn()).block, null, "the parent is told once after committing the notice");
 				match(
 					okResult(await parent.call(ToolNames.Monitor, { mode: "collect", batch_id: "batch-p" })).output,
 					/batch batch-p \(already collected by session session-f\)/,

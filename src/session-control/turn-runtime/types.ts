@@ -19,6 +19,7 @@ import type { ChatNoticeEvent } from "../chat-loop.js";
 import type { ContinuityController } from "../continuity-controller.js";
 import type { HostInserts } from "../host-inserts.js";
 import type { TurnContext } from "../turn-context.js";
+import type { TurnControlResult } from "../turn-control-runner.js";
 import type { TurnMiddleware } from "../turn-middleware.js";
 import type { TurnPersistence } from "../turn-persistence.js";
 import type { AgentRuntime, ChatLoopConnection, TurnRuntimeState } from "../turn-state.js";
@@ -142,7 +143,7 @@ export interface TurnRuntimeDeps {
 	 * detached-batch collection), returned as a block for model context. The
 	 * submit path did this for a resubmitted continuation.
 	 */
-	prepareInRunContinuation?: (signal?: AbortSignal) => Promise<string | null>;
+	prepareInRunContinuation?: (signal?: AbortSignal) => Promise<(TurnControlResult & { committed(): void }) | null>;
 }
 
 /**
