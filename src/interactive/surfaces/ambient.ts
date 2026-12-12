@@ -10,7 +10,7 @@ import type { AskUserHandler } from "../../tools/ask-user.js";
 import { runExtensionInterview } from "../../tools/extension-interview.js";
 import type { NotificationInput } from "../footer/notifications.js";
 import type { OverlayLifecycleController } from "../overlay-lifecycle.js";
-import { frame, pancodeTheme } from "../theme/index.js";
+import { frame, GLYPH, pancodeTheme } from "../theme/index.js";
 import { renderView } from "./view-renderer.js";
 
 const DRAWING_KEYS = [
@@ -202,7 +202,7 @@ export function createAmbientSurfaces(deps: AmbientDeps): AmbientSurfaces {
 						const output = renderView(event.view, Math.max(1, width - 4), { maxRows: CARD_ROWS, cutNote });
 						if (output.cut) card.cut = true;
 						return frame(pancodeTheme(), extensionOwnerLabel(event.extensionId), output.lines, Math.max(4, width)).map(
-							(line) => truncateToWidth(line, Math.max(1, width)),
+							(line) => truncateToWidth(line, Math.max(1, width), GLYPH.ellipsis),
 						);
 					});
 					break;

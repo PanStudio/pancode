@@ -195,7 +195,7 @@ export function hubStatusLine(
 				notices,
 				`${keyCap(theme, "s")} ${theme.fg("annotation", otherScope)}`,
 				view.mode === "browse" ? `${keyCap(theme, "d")} ${theme.fg("annotation", "domain")}` : null,
-				`${keyCap(theme, "f")} ${theme.fg("annotation", "filter")}`,
+				`${keyCap(theme, "f")} ${theme.fg("annotation", "kind")}`,
 				view.mode === "browse" && wide ? `${keyCap(theme, "l")} ${theme.fg("annotation", "provenance")}` : null,
 				wide ? null : theme.fg("annotation", total),
 				counts.truncated ? statusChip(theme, "warning", wide ? "incomplete results" : "incomplete") : null,

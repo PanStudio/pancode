@@ -496,7 +496,7 @@ class RegularRoot implements Component {
 			// The main-screen renderer throws on an overwide row; one component's bug clips instead.
 			const overwide = visibleWidth(raw) > width;
 			if (overwide) cut = true;
-			const line = overwide ? truncateToWidth(raw, width) : raw;
+			const line = overwide ? truncateToWidth(raw, width, GLYPH.ellipsis) : raw;
 			if (out[row] !== line) {
 				if (firstChanged < 0) firstChanged = row;
 				out[row] = line;

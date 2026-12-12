@@ -58,7 +58,13 @@ import { contextOccupancyFrom, footerRateSpeed, isMainBusy } from "./status-line
 
 const PACKAGE_VERSION = readPancodeVersion();
 const TAG_COL_WIDTH = 10;
-const TAG_COL_NARROW = 7;
+const TAG_COL_NARROW = 8;
+const NARROW_TAGS: Readonly<Record<string, string>> = {
+	"NEEDS YOU": "ALERT",
+	"BG AGENT": "AGENT",
+	STANDING: "SETUP",
+	"LAST TURN": "TURN",
+};
 
 const STAGE_LABELS: Readonly<Record<ContextActivityPhase, string>> = {
 	scan: "scan",
@@ -106,7 +112,7 @@ function taggedRow(
 	innerWidth: number,
 ): string {
 	const tagW = innerWidth < 68 ? TAG_COL_NARROW : TAG_COL_WIDTH;
-	const shownTag = tagW === TAG_COL_NARROW && tag.length > 6 ? tag.slice(0, 6) : tag;
+	const shownTag = tagW === TAG_COL_NARROW ? (NARROW_TAGS[tag] ?? tag) : tag;
 	const tagCol = padAnsi(theme.style(tagToken, shownTag, { bold: true }), tagW);
 	const bodyRoom = Math.max(8, innerWidth - tagW);
 	return `${tagCol}${lrLine(body, right, bodyRoom)}`;
@@ -464,22 +470,6 @@ export function renderDeckDrawer(
 		activeWorkers.length === 0 &&
 		(state.status.phase === "writing" || state.status.phase === "thinking" || state.status.phase === "waiting_model");
 
-	// Row 0: Header (`◥▼◤ PanCode · <title state / version> [· YOLO confinement]` | live status pills). The goal
-	// itself lives only in the thread header above the transcript (product spec §4).
-	const liveState = policy.evidence ? state.semanticTitle?.state?.trim() : undefined;
-	const sessionLabel = liveState
-		? theme.fg("wordmarkCode", clean(liveState))
-		: theme.fg("metadata", `v${PACKAGE_VERSION}`);
-	const showYoloRow = state.session.autonomy === "yolo" && state.session.autonomyWindow !== undefined;
-	// Show autonomy once in the HUD: the YOLO window row owns autonomy + confinement when present;
-	// only fall back to a header badge when no YOLO window row will render.
-	const yoloBadge = showYoloRow ? "" : formatYoloBadge(theme, state);
-	const headerLeft = [
-		`${brandMark(theme)} ${wordmarkName(theme)}`,
-		...(yoloBadge ? [yoloBadge] : [sessionLabel]),
-		...(yoloBadge && w >= 92 ? [sessionLabel] : []),
-	].join(sep);
-
 	const statusPills: string[] = [];
 	if (unresolved.length > 0) {
 		statusPills.push(
@@ -522,6 +512,23 @@ export function renderDeckDrawer(
 		// Speed is shown once on the STREAM row, never repeated in the header pill.
 		statusPills.push(theme.style("wordmark", `${GLYPH.running} streaming`, { bold: true }));
 	}
+
+	// Row 0: Header (`◥▼◤ PanCode · <title state / version> [· YOLO confinement]` | live status pills). The goal
+	// itself lives only in the thread header above the transcript (product spec §4).
+	const liveState = policy.evidence && busy && statusPills.length > 0 ? state.semanticTitle?.state?.trim() : undefined;
+	const sessionLabel = liveState
+		? theme.fg("wordmarkCode", clean(liveState))
+		: theme.fg("metadata", `v${PACKAGE_VERSION}`);
+	const showYoloRow = state.session.autonomy === "yolo" && state.session.autonomyWindow !== undefined;
+	// Show autonomy once in the HUD: the YOLO window row owns autonomy + confinement when present;
+	// only fall back to a header badge when no YOLO window row will render.
+	const yoloBadge = showYoloRow ? "" : formatYoloBadge(theme, state);
+	const headerLeft = [
+		`${brandMark(theme)} ${wordmarkName(theme)}`,
+		...(yoloBadge ? [yoloBadge] : [sessionLabel]),
+		...(yoloBadge && w >= 92 ? [sessionLabel] : []),
+	].join(sep);
+
 	if (statusPills.length === 0) {
 		const cachePill =
 			cacheShare !== null && policy.evidence ? `${sep}${theme.fg("annotation", `${cacheShare} cache`)}` : "";
@@ -736,19 +743,17 @@ export function renderDeckDrawer(
 			const lastNote = lastClock ? theme.fg("annotation", lastClock) : "";
 			const turnBody = turnMetrics || (lastClock ? theme.fg("annotation", `completed in ${lastClock}`) : "");
 			if (turnBody) {
-				const turnTag = innerW < 68 ? "TURN" : "LAST TURN";
-				rows.push(taggedRow(theme, turnTag, "sectionHeading", turnBody, turnMetrics ? lastNote : "", innerW));
+				rows.push(taggedRow(theme, "LAST TURN", "sectionHeading", turnBody, turnMetrics ? lastNote : "", innerW));
 			}
 		};
 
 		const pushSessionRow = (): void => {
 			if (!toolsLine || rows.length >= preTraceLimit) return;
-			const sessionTag = innerW < 68 ? "SESS" : "SESSION";
 			const sessionRight =
 				ready?.sessionToolTime !== undefined
 					? theme.fg("annotation", `${ready.sessionToolTime} in tools`)
 					: theme.fg("metadata", "session");
-			rows.push(taggedRow(theme, sessionTag, "sectionHeading", toolsLine, sessionRight, innerW));
+			rows.push(taggedRow(theme, "SESSION", "sectionHeading", toolsLine, sessionRight, innerW));
 		};
 
 		if (policy.provenance) {

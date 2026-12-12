@@ -393,7 +393,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const glyphWidth = visibleWidth(mark.glyph);
 		const glyph = `${banded("state", theme.fg(mark.tone, mark.glyph))} `;
 		const goalRoom = Math.max(1, width - glyphWidth - 1 - right1Width - 2);
-		const goalText = truncateToWidth(theme.style("heading", row.title, { bold: true }), goalRoom);
+		const goalText = truncateToWidth(theme.style("heading", row.title, { bold: true }), goalRoom, GLYPH.ellipsis);
 		const goalWidth = visibleWidth(goalText);
 		const left1 = `${glyph}${banded("goal", goalText)}`;
 		const left1Width = visibleWidth(left1);
@@ -407,7 +407,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		pushRow1("config", chipStart, chipWidth);
 		if (webLabel) pushRow1("web", chipStart + chipWidth + 2, webLabel.length);
 		const webChip = webLabel ? `  ${banded("web", theme.fg("commandHint", webLabel))}` : "";
-		const row1 = truncateToWidth(`${left1}${" ".repeat(gap1)}${chip}${webChip}`, width);
+		const row1 = truncateToWidth(`${left1}${" ".repeat(gap1)}${chip}${webChip}`, width, GLYPH.ellipsis);
 
 		const folders = thread.thread.resources?.folders ?? [];
 		const members = [...row.members].sort((a, b) => activity(b).localeCompare(activity(a)));
@@ -458,6 +458,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const row2 = truncateToWidth(
 			`${left2.line}${" ".repeat(Math.max(1, sessionStart - left2.used))}${right2.line}`,
 			width,
+			GLYPH.ellipsis,
 		);
 		return [row1, row2];
 	};

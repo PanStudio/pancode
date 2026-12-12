@@ -58,7 +58,11 @@ export function renderRetryStatus(
 	}
 	// One heading row leaves room for the failure itself, not just a View hint.
 	// The diagnosis hangs in the content column beneath the mark.
-	const headingRow = truncateToWidth(renderNoticeRow(formatRetryStatus(heading), "retry", width)[0] ?? "", width);
+	const headingRow = truncateToWidth(
+		renderNoticeRow(formatRetryStatus(heading), "retry", width)[0] ?? "",
+		width,
+		GLYPH.ellipsis,
+	);
 	// A stop on the wait budget states the next step in its heading, so all of it has to reach the screen.
 	if (stoppedOnWait(status) !== null) return renderNoticeRow(formatRetryStatus(heading), "error", width);
 	const diagnosis = presentProviderError(errorMessage);
@@ -68,7 +72,7 @@ export function renderRetryStatus(
 		const hint = " /views";
 		return [
 			headingRow,
-			`  ${pancodeTheme().fg("body", truncateToWidth(`${truncateToWidth(diagnosis, Math.max(1, inner - hint.length))}${hint}`, inner))}`,
+			`  ${pancodeTheme().fg("body", truncateToWidth(`${truncateToWidth(diagnosis, Math.max(1, inner - hint.length), GLYPH.ellipsis)}${hint}`, inner, GLYPH.ellipsis))}`,
 		];
 	}
 	return [

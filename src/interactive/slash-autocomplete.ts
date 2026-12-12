@@ -533,7 +533,7 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 				runsBare: !hint,
 			};
 			if (description) item.description = description;
-			if (hint) item.remainingGrammar = truncateToWidth(hint, ARGUMENT_HINT_BUDGET);
+			if (hint) item.remainingGrammar = truncateToWidth(hint, ARGUMENT_HINT_BUDGET, GLYPH.ellipsis);
 			if (template.unavailable) item.disabledReason = template.unavailable;
 			items.push(item);
 		}
