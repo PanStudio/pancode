@@ -18,7 +18,8 @@ import {
 	spawn,
 	spawnSync,
 } from "node:child_process";
-import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { noteBlockingSpan } from "./blocking-span.js";
@@ -40,113 +41,38 @@ import { isSameOrDescendant } from "./path-containment.js";
 
 type At<T> = Omit<T, "cwd"> & { cwd?: string | undefined };
 
-const POSIX_GIT_FALLBACKS: ReadonlyArray<string> = ["/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git"];
 const MANAGED_SHIM_DIR_RE = /[/\\]git-hooks[/\\]v\d+-shim$/u;
-
-let cachedGitResolution: { pathEnv: string; binary: string; realBinary: string } | undefined;
-
-function readPathEnv(env: NodeJS.ProcessEnv = process.env): string {
-	if (process.platform !== "win32") return env.PATH ?? "";
-	const direct = env.PATH ?? env.Path;
-	if (direct !== undefined) return direct;
-	for (const [key, value] of Object.entries(env)) {
-		if (key.toUpperCase() === "PATH" && value !== undefined) return value;
-	}
-	return "";
-}
+let cachedGit: { pathEnv: string; binary: string; realBinary: string } | undefined;
 
 function tryRealpath(target: string): string | null {
 	try {
 		return realpathSync(target);
 	} catch {
-		// Target may not exist or be unreadable; fall back to lexical path checks.
+		// Target may not exist; fall back to lexical path checks.
 		return null;
 	}
 }
 
-function enclosingGitRoot(start: string): string | null {
-	let current = path.resolve(start);
-	for (;;) {
-		const parent = path.dirname(current);
-		if (parent === current) return null;
-		if (existsSync(path.join(current, ".git"))) return current;
-		current = parent;
-	}
-}
-
 function excludedWorkspaceRoots(cwd: string | undefined): string[] {
+	const home = path.resolve(homedir());
+	const realHome = tryRealpath(home);
 	const roots = new Set<string>();
 	const add = (dir: string): void => {
 		const resolved = path.resolve(dir);
-		if (path.dirname(resolved) === resolved) return;
-		roots.add(resolved);
 		const real = tryRealpath(resolved);
-		if (real !== null && path.dirname(real) !== real) roots.add(real);
-		const repo = enclosingGitRoot(resolved);
-		if (repo !== null) {
-			roots.add(repo);
-			const realRepo = tryRealpath(repo);
-			if (realRepo !== null && path.dirname(realRepo) !== realRepo) roots.add(realRepo);
-		}
+		// A root that is the home directory or contains it is not a workspace and excludes nothing.
+		if (isSameOrDescendant(home, resolved) || (realHome !== null && real !== null && isSameOrDescendant(realHome, real)))
+			return;
+		roots.add(resolved);
+		if (real !== null) roots.add(real);
 	};
 	try {
 		add(process.cwd());
 	} catch {
 		// Unlinked cwd; rely on options.cwd if provided.
 	}
-	if (cwd !== undefined && cwd.length > 0) add(cwd);
+	if (cwd) add(cwd);
 	return [...roots];
-}
-
-function isInsideAnyRoot(target: string, roots: ReadonlyArray<string>): boolean {
-	return roots.some((root) => isSameOrDescendant(target, root));
-}
-
-function isRunnableFile(candidate: string): boolean {
-	try {
-		if (!statSync(candidate).isFile()) return false;
-		accessSync(candidate, process.platform === "win32" ? constants.F_OK : constants.X_OK);
-		return true;
-	} catch {
-		// Absent, directory, or not executable.
-		return false;
-	}
-}
-
-function findGitExecutable(
-	pathEnv: string,
-	excludedRoots: ReadonlyArray<string>,
-): { binary: string; realBinary: string } | null {
-	const delimiter = process.platform === "win32" ? ";" : ":";
-	const names = process.platform === "win32" ? ["git.exe", "git.cmd", "git.bat"] : ["git"];
-	const accept = (candidate: string): { binary: string; realBinary: string } | null => {
-		if (!isRunnableFile(candidate)) return null;
-		const resolved = path.resolve(candidate);
-		const real = tryRealpath(resolved) ?? resolved;
-		if (isInsideAnyRoot(resolved, excludedRoots) || isInsideAnyRoot(real, excludedRoots)) return null;
-		return { binary: resolved, realBinary: real };
-	};
-	for (const rawDir of pathEnv.split(delimiter)) {
-		const dir = rawDir.trim().replace(/^"(.*)"$/u, "$1");
-		if (dir.length === 0 || !path.isAbsolute(dir)) continue;
-		if (MANAGED_SHIM_DIR_RE.test(dir)) continue;
-		const resolvedDir = path.resolve(dir);
-		const realDir = tryRealpath(resolvedDir);
-		if (isInsideAnyRoot(resolvedDir, excludedRoots) || (realDir !== null && isInsideAnyRoot(realDir, excludedRoots))) {
-			continue;
-		}
-		for (const name of names) {
-			const hit = accept(path.join(resolvedDir, name));
-			if (hit !== null) return hit;
-		}
-	}
-	if (process.platform !== "win32") {
-		for (const fallback of POSIX_GIT_FALLBACKS) {
-			const hit = accept(fallback);
-			if (hit !== null) return hit;
-		}
-	}
-	return null;
 }
 
 /**
@@ -154,22 +80,39 @@ function findGitExecutable(
  * working tree so internal calls do not rely on a bare PATH lookup.
  */
 function resolveInternalGit(cwd: string | undefined): string {
-	const pathEnv = readPathEnv();
-	if (cachedGitResolution !== undefined && cachedGitResolution.pathEnv === pathEnv) {
-		if (cwd === undefined || cwd.length === 0) return cachedGitResolution.binary;
+	const pathEnv = process.env.PATH ?? "";
+	if (cachedGit !== undefined && cachedGit.pathEnv === pathEnv) {
+		if (!cwd) return cachedGit.binary;
 		const resolvedCwd = path.resolve(cwd);
-		if (
-			!isSameOrDescendant(cachedGitResolution.binary, resolvedCwd) &&
-			!isSameOrDescendant(cachedGitResolution.realBinary, resolvedCwd)
-		) {
-			return cachedGitResolution.binary;
+		if (!isSameOrDescendant(cachedGit.binary, resolvedCwd) && !isSameOrDescendant(cachedGit.realBinary, resolvedCwd)) {
+			return cachedGit.binary;
 		}
 	}
 	const excluded = excludedWorkspaceRoots(cwd);
-	const found = findGitExecutable(pathEnv, excluded);
-	if (found !== null) {
-		cachedGitResolution = { pathEnv, ...found };
-		return found.binary;
+	const insideExcluded = (target: string): boolean => excluded.some((root) => isSameOrDescendant(target, root));
+	const delimiter = process.platform === "win32" ? ";" : ":";
+	const names = process.platform === "win32" ? ["git.exe", "git.cmd", "git.bat"] : ["git"];
+	const mode = process.platform === "win32" ? constants.F_OK : constants.X_OK;
+	for (const rawDir of pathEnv.split(delimiter)) {
+		const dir = rawDir.trim().replace(/^"(.*)"$/u, "$1");
+		if (!dir || !path.isAbsolute(dir) || MANAGED_SHIM_DIR_RE.test(dir)) continue;
+		const resolvedDir = path.resolve(dir);
+		const realDir = tryRealpath(resolvedDir);
+		if (insideExcluded(resolvedDir) || (realDir !== null && insideExcluded(realDir))) continue;
+		for (const name of names) {
+			const candidate = path.join(resolvedDir, name);
+			try {
+				if (!statSync(candidate).isFile()) continue;
+				accessSync(candidate, mode);
+			} catch {
+				// Absent, directory, or not executable.
+				continue;
+			}
+			const realBinary = tryRealpath(candidate) ?? candidate;
+			if (insideExcluded(realBinary)) continue;
+			cachedGit = { pathEnv, binary: candidate, realBinary };
+			return candidate;
+		}
 	}
 	const err = new Error("git executable not found outside the workspace") as NodeJS.ErrnoException;
 	err.code = "ENOENT";
