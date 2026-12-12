@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
+import { routeLayersOf } from "../../core/route-layers.js";
 import { settingsChangeKind } from "../../core/settings-change-kind.js";
 
 /**
@@ -19,6 +20,13 @@ export interface ConfigDiff {
 
 export function diffSettings(prev: PancodeSettings, next: PancodeSettings): ConfigDiff {
 	const changed = collectChangedPaths(prev, next);
+	if (
+		!changed.some((p) => p === "routes" || p.startsWith("routes.")) &&
+		JSON.stringify(routeLayersOf(prev, { includeDefault: false })) !==
+			JSON.stringify(routeLayersOf(next, { includeDefault: false }))
+	) {
+		changed.push("routes");
+	}
 	const diff: ConfigDiff = { hotReload: [], nextTurn: [], restartRequired: [] };
 	for (const p of changed) {
 		diff[settingsChangeKind(p)].push(p);
