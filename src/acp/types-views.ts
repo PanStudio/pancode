@@ -263,7 +263,10 @@ const wireArtifactsText = Type.String({ maxLength: 8192 });
 
 const wireArtifactsCount = Type.Integer({ minimum: 0 });
 
-const wireArtifactsFormat = Type.Union([Type.Literal("text"), Type.Literal("markdown"), Type.Literal("json")]);
+const wireArtifactsFormat = literalUnion(["text", "markdown", "json", "image"]);
+
+/** The encoded lines and optional base64 picture share one page inside the 1 MiB transport frame. */
+export const ACP_ARTIFACT_PAGE_BYTES = 512 * 1024;
 
 export const AcpArtifactListSchema = Type.Object(
 	{
@@ -299,6 +302,15 @@ export const AcpArtifactPageSchema = Type.Object(
 		totalLines: wireArtifactsCount,
 		nextOffset: Type.Union([wireArtifactsCount, Type.Null()]),
 		clippedLines: Type.Optional(wireArtifactsCount),
+		image: Type.Optional(
+			Type.Object(
+				{
+					mimeType: literalUnion(["image/png", "image/jpeg", "image/gif", "image/webp"]),
+					data: Type.String({ minLength: 4, maxLength: ACP_ARTIFACT_PAGE_BYTES, pattern: "^[A-Za-z0-9+/]+={0,2}$" }),
+				},
+				closed,
+			),
+		),
 		details: Type.Optional(Type.Object({ format: wireArtifactsFormat, lineCount: wireArtifactsCount }, closed)),
 		refused: Type.Optional(Type.Object({ reason: wireArtifactsText }, closed)),
 	},

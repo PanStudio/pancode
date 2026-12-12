@@ -21178,7 +21178,7 @@
 														"maxLength": 8192
 													},
 													"format": {
-														"$ref": "#/components/schemas/Union_0198081c"
+														"$ref": "#/components/schemas/Union_f2002369"
 													},
 													"subtitle": {
 														"type": "string",
@@ -21328,7 +21328,7 @@
 											"maxLength": 8192
 										},
 										"format": {
-											"$ref": "#/components/schemas/Union_0198081c"
+											"$ref": "#/components/schemas/Union_f2002369"
 										},
 										"lines": {
 											"type": "array",
@@ -21360,12 +21360,28 @@
 											"type": "integer",
 											"minimum": 0
 										},
+										"image": {
+											"type": "object",
+											"required": ["mimeType", "data"],
+											"properties": {
+												"mimeType": {
+													"$ref": "#/components/schemas/Union_0887f58f"
+												},
+												"data": {
+													"type": "string",
+													"minLength": 4,
+													"maxLength": 524288,
+													"pattern": "^[A-Za-z0-9+/]+={0,2}$"
+												}
+											},
+											"additionalProperties": false
+										},
 										"details": {
 											"type": "object",
 											"required": ["format", "lineCount"],
 											"properties": {
 												"format": {
-													"$ref": "#/components/schemas/Union_0198081c"
+													"$ref": "#/components/schemas/Union_f2002369"
 												},
 												"lineCount": {
 													"type": "integer",
@@ -48541,22 +48557,6 @@
 					}
 				]
 			},
-			"Union_0198081c": {
-				"anyOf": [
-					{
-						"type": "string",
-						"const": "text"
-					},
-					{
-						"type": "string",
-						"const": "markdown"
-					},
-					{
-						"type": "string",
-						"const": "json"
-					}
-				]
-			},
 			"Union_0249c42c": {
 				"anyOf": [
 					{
@@ -51543,6 +51543,26 @@
 					{
 						"type": "string",
 						"const": "ssh"
+					}
+				]
+			},
+			"Union_f2002369": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "text"
+					},
+					{
+						"type": "string",
+						"const": "markdown"
+					},
+					{
+						"type": "string",
+						"const": "json"
+					},
+					{
+						"type": "string",
+						"const": "image"
 					}
 				]
 			},
