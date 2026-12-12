@@ -32,8 +32,9 @@ import {
 	verifiedSkillContextCheckpoint,
 } from "../domains/session/entries.js";
 import { HANDOFF_SEED_CUSTOM_TYPE, handoffSeedContextText, isHandoffSeedData } from "../domains/session/handoff.js";
+import { isOperatorMessage } from "../domains/session/history.js";
 import { foldTaskBoard } from "../domains/session/task-board.js";
-import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
+import { filterEntriesToActivePath, findLastEntry } from "../domains/session/tree/active-path.js";
 import {
 	type BashExecutionMessage,
 	BRANCH_SUMMARY_PREFIX,
@@ -759,12 +760,7 @@ function userContextSent(activeEntries: ReadonlyArray<SessionEntry>, checkpoint:
 	for (const entry of activeEntries.slice(start + 1)) {
 		if (entry.kind !== "message") continue;
 		if (entry.role === "assistant") return true;
-		if (
-			entry.role === "user" &&
-			(entry.payload as { synthetic?: unknown } | null)?.synthetic !== true &&
-			entry.turnId !== checkpoint.userContext?.turnId
-		)
-			return false;
+		if (isOperatorMessage(entry) && entry.turnId !== checkpoint.userContext?.turnId) return false;
 	}
 	return false;
 }
@@ -1037,14 +1033,7 @@ export function renderReplayElements(
 	// history it would follow whatever prompt the render's cursor reaches, so a restore taken before a prompt and a
 	// render that includes it would disagree on the order.
 	const continuityCommitTurnId = [...replayEntries].reverse().find((entry) => entry.kind === "continuityCommit")?.turnId;
-	const latestOperator = [...replayEntries]
-		.reverse()
-		.find(
-			(entry) =>
-				entry.kind === "message" &&
-				entry.role === "user" &&
-				(entry.payload as { synthetic?: unknown } | null)?.synthetic !== true,
-		);
+	const latestOperator = findLastEntry(replayEntries, isOperatorMessage);
 	const inserts = visibleHostInserts(replayEntries, activeEntries);
 	const placeInserts = (records: ReadonlyArray<HostInsertRecord> | undefined): void => {
 		for (const record of records ?? []) {

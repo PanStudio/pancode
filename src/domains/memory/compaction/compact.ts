@@ -28,7 +28,7 @@ import {
 	findCutPoint,
 	formatExactFacts,
 	getLastAssistantUsage,
-	type PreservedUserContext,
+	operatorMessageText,
 	type SessionEntry,
 	serializeConversation,
 	stripEchoedExactFacts,
@@ -46,12 +46,12 @@ import { checkedHistorySummary, tagCompactionFailure } from "./checkpoint-valida
 import {
 	carriedUserContext,
 	conversationMessages,
+	cutUserContext,
 	extractFileOps,
 	extractOperatorNotes,
 	findLatestCompactionIndex,
 	formatOperatorNotes,
 	hasConversation,
-	operatorMessageText,
 	preservedOperatorTurnId,
 	priorCompactionContextEntries,
 } from "./ledger-extract.js";
@@ -469,36 +469,9 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 	// Keep it in the canonical checkpoint so live replay and resume agree.
 	// A checkpoint's verbatim request belongs to its original turn. Once a new
 	// user turn exists, replay must not present the old request as still active.
-	let userContext: PreservedUserContext | undefined = input.pendingOperatorTurn
+	const userContext = input.pendingOperatorTurn
 		? undefined
-		: carriedUserContext(entries, priorCheckpoint);
-	// Manual compaction has no live active-turn hint after a turn settles.
-	// Preserve the latest operator request if the split removes it as well.
-	let activeUserIndex = -1;
-	for (let index = entries.length - 1; !input.pendingOperatorTurn && index >= 0; index--) {
-		const entry = entries[index];
-		if (entry?.kind !== "message" || entry.role !== "user") continue;
-		if ((entry.payload as { synthetic?: unknown } | null)?.synthetic === true) continue;
-		if (input.preserveUserTurnId === undefined || entry.turnId === input.preserveUserTurnId) {
-			activeUserIndex = index;
-			break;
-		}
-	}
-	const activeUser =
-		activeUserIndex >= 0 && activeUserIndex < cut.firstKeptEntryIndex ? entries[activeUserIndex] : undefined;
-	if (activeUser?.kind === "message" && activeUser.payload && typeof activeUser.payload === "object") {
-		const payload = activeUser.payload;
-		// Composed text can contain transient reminders. Reassert only the
-		// operator's canonical words when present, without normalizing them.
-		const operatorText = "operatorText" in payload ? payload.operatorText : undefined;
-		const text =
-			typeof operatorText === "string" && operatorText.trim().length > 0
-				? operatorText
-				: "text" in payload && typeof payload.text === "string"
-					? payload.text
-					: null;
-		if (text !== null) userContext = { turnId: activeUser.turnId, text };
-	}
+		: (cutUserContext(input, entries, cut.firstKeptEntryIndex) ?? carriedUserContext(entries, priorCheckpoint));
 
 	const summary = `${stripEchoedExactFacts(
 		summaryParts

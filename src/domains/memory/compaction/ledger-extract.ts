@@ -13,7 +13,9 @@ import {
 	type FileOperations,
 	findLastEntry,
 	formatExactFacts,
+	isOperatorMessage,
 	OPERATOR_NOTE_ENTRY,
+	operatorMessageText,
 	type PreservedUserContext,
 	recordPriorFileOperations,
 	resolveContinuityProjection,
@@ -58,17 +60,7 @@ export function hasConversation(slice: ReadonlyArray<SessionEntry>): boolean {
 /** The operator turn an automatic pass carries verbatim whether or not it is cut, so it compresses nothing. */
 export function preservedOperatorTurnId(input: CompactInput, entries: ReadonlyArray<SessionEntry>): string | undefined {
 	if (input.pendingOperatorTurn) return undefined;
-	return (
-		input.preserveUserTurnId ??
-		[...entries]
-			.reverse()
-			.find(
-				(entry) =>
-					entry.kind === "message" &&
-					entry.role === "user" &&
-					(entry.payload as { synthetic?: unknown } | null)?.synthetic !== true,
-			)?.turnId
-	);
+	return input.preserveUserTurnId ?? findLastEntry(entries, isOperatorMessage)?.turnId;
 }
 
 /**
@@ -167,18 +159,6 @@ function unescapeOperatorNote(note: string): string {
 		.replace(/&#13;/gu, "\r")
 		.replace(/&#10;/gu, "\n")
 		.replace(/&amp;/gu, "&");
-}
-
-export function operatorMessageText(entry: SessionEntry): string | null {
-	if (entry.kind !== "message" || entry.role !== "user") return null;
-	const payload = asRecord(entry.payload);
-	if (payload === null || payload.synthetic === true) return null;
-	if (typeof payload.operatorText === "string") return payload.operatorText;
-	if (typeof payload.text === "string") return payload.text;
-	const parts = contentBlocks(payload)
-		.filter((block) => block.type === "text" && typeof block.text === "string")
-		.map((block) => block.text as string);
-	return parts.length > 0 ? parts.join("\n") : null;
 }
 
 export function extractOperatorNotes(
@@ -333,14 +313,23 @@ export function carriedUserContext(
 	prior: SessionEntry | undefined,
 ): PreservedUserContext | undefined {
 	if (prior?.kind !== "compactionSummary" || !prior.userContext) return undefined;
-	const latestOperator = findLastEntry(
-		entries,
-		(entry) =>
-			entry.kind === "message" &&
-			entry.role === "user" &&
-			(entry.payload as { synthetic?: unknown } | null)?.synthetic !== true,
-	);
+	const latestOperator = findLastEntry(entries, isOperatorMessage);
 	return !latestOperator || latestOperator.turnId === prior.userContext.turnId ? prior.userContext : undefined;
+}
+
+/** Only reassert an operator turn when the cut removes it from replay. */
+export function cutUserContext(
+	input: CompactInput,
+	entries: ReadonlyArray<SessionEntry>,
+	cut: number,
+): PreservedUserContext | undefined {
+	const id = preservedOperatorTurnId(input, entries);
+	if (!id) return undefined;
+	const index = entries.findIndex((entry) => entry.turnId === id);
+	const entry = entries[index];
+	if (!entry || index >= cut) return undefined;
+	const text = operatorMessageText(entry);
+	return text ? { turnId: id, text } : undefined;
 }
 
 /** Blocks a host checkpoint rebuilds from the entries. */
