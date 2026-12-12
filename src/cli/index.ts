@@ -511,6 +511,8 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	["version", async (subArgs) => (await import("./version.js")).runVersionCommand(subArgs)],
 	["help", async (subArgs) => (await import("./help-command.js")).runHelpCommand(subArgs)],
 	["schema", async (subArgs) => (await import("./schema.js")).runSchemaCommand(subArgs)],
+	// Hidden: internal host-owned persistent remote-tab session lifecycle.
+	["remote-tab", async (subArgs) => (await import("./remote-tab.js")).runRemoteTabCommand(subArgs)],
 	[
 		"worker",
 		async (subArgs) => {
