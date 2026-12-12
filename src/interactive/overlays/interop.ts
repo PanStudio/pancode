@@ -102,7 +102,7 @@ function agentRows(surface: Surface | undefined, report: InteropReport | null): 
 			...items.map((item) => `${item.scope} ${item.kind}: ${item.name}`),
 			...diagnostics,
 		];
-		const summary = `${items.length} items${diagnostics.length ? ", incomplete scan" : ""}`;
+		const summary = `${items.length} ${items.length === 1 ? "item" : "items"}${diagnostics.length ? ", incomplete scan" : ""}`;
 		rows.push(row(`inventory:${agent.kind}`, "Inventory", label(agent.kind), summary, detail));
 	}
 	for (const proposal of proposals) {
@@ -252,7 +252,9 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 				...(contextWindow ? { contextWindow } : {}),
 			});
 			review = plans.flatMap(({ host, entries }) =>
-				entries.filter((entry) => !kind || entry.item.kind === kind).map((entry) => ({ host, entry })),
+				entries
+					.filter((entry) => !entry.installed && (!kind || entry.item.kind === kind))
+					.map((entry) => ({ host, entry })),
 			);
 			if (!review.length) return ctx.notice("info", "Nothing to review for this kind.");
 		} else {
