@@ -46,6 +46,15 @@ export const CliCommand = Type.Union([
 	Type.Object({ kind: Type.Literal("memory.list") }, closed),
 	Type.Object({ kind: Type.Literal("memory.decide"), id: MemoryId, decision: MemoryDecision }, closed),
 	Type.Object({ kind: Type.Literal("session.terminate"), id: Id, force: Type.Boolean() }, closed),
+	Type.Object(
+		{
+			kind: Type.Literal("session.start"),
+			resume: Type.Optional(Id),
+			requestId: Type.Optional(Type.String({ minLength: 1, maxLength: 128, pattern: "^[\\x21-\\x7e]+$" })),
+		},
+		closed,
+	),
+	Type.Object({ kind: Type.Literal("session.list"), includeSaved: Type.Optional(Type.Boolean()) }, closed),
 ]);
 export type CliCommand = Static<typeof CliCommand>;
 /** The only admitted CLI argv. There is no generic command or extra-arguments escape hatch. */
@@ -191,6 +200,26 @@ export function commandPlan(input: unknown, cwd?: string): { argv: string[]; out
 					"taken over in PanCode on the desktop",
 					"--json",
 				],
+				output: "json",
+			};
+		case "session.start":
+			if (!cwd) throw new AppProblem("validation", "A canonical workspace is required to start a host session.");
+			return {
+				argv: [
+					"session",
+					"start",
+					"--cwd",
+					cwd,
+					...(input.resume ? ["--resume", input.resume] : []),
+					...(input.requestId ? ["--request-id", input.requestId] : []),
+					"--json",
+				],
+				output: "json",
+			};
+		case "session.list":
+			if (!cwd) throw new AppProblem("validation", "A canonical workspace is required to list workspace sessions.");
+			return {
+				argv: ["session", "list", "--cwd", cwd, ...(input.includeSaved ? ["--include-saved"] : []), "--json"],
 				output: "json",
 			};
 	}

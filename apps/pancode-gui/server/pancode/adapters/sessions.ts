@@ -10,15 +10,14 @@ import { relativePathEscapes } from "../../../../../src/core/path-containment.js
 import { pancodeStateDir } from "../../../../../src/core/xdg.js";
 import {
 	endAbandonedSession,
-	listSessionListing,
 	listSessionWorkspaces,
+	listWorkspaceSessions,
+	type WorkspaceSessionEntry,
 } from "../../../../../src/domains/session/history.js";
-import type { SessionEntry, SessionMeta } from "../../../../../src/domains/session/index.js";
+import type { SessionEntry } from "../../../../../src/domains/session/index.js";
 import {
-	liveSessionView,
 	readTreeBundle,
 	renderTranscriptMarkdown,
-	sessionLiveOwner,
 	UnreadableSessionError,
 } from "../../../../../src/domains/session/index.js";
 import { AppProblem } from "../../services/problem.js";
@@ -79,8 +78,7 @@ function preflightSessionLedger(cwd: string, id: string): string | null {
 export function sessionWorkspaces() {
 	return preflightLedger() ? listSessionWorkspaces() : [];
 }
-type StoredSession = SessionMeta;
-/** One saved session as ACP `session/list` would describe it, before the server adds its workspace id. */
+/** One saved or live session as ACP `session/list` would describe it, before the server adds its workspace id. */
 type HistoryRow = {
 	id: string;
 	createdAt: string;
@@ -109,72 +107,71 @@ const unreadable = () => new AppProblem("unavailable", "The saved session list c
  * The process that holds this session open, when it is another one: its live record names the surface and when it
  * opened. This app's own engine children are live too; the server, which knows their pids, drops those.
  */
-function liveElsewhere(meta: StoredSession): LiveElsewhereRow | undefined {
-	const owner = sessionLiveOwner(meta);
-	if (owner === null) return undefined;
-	const view = liveSessionView(meta.id);
-	const record = view?.record;
+function liveElsewhereFor(entry: WorkspaceSessionEntry): LiveElsewhereRow | undefined {
+	if (entry.owner === null) return undefined;
+	const record = entry.live?.record;
 	return {
 		surface: record ? SURFACES[record.surface] : "process",
-		since: safeIso(record?.startedAt ?? meta.lastActivityAt ?? meta.createdAt),
-		host: safeStoredString(owner.host, 255),
-		pid: owner.pid,
-		stale: view?.stale ?? false,
-		canTakeOver: view !== null,
+		since: safeIso(record?.startedAt ?? entry.saved?.lastActivityAt ?? entry.saved?.createdAt ?? entry.lastActivityAt),
+		host: safeStoredString(entry.owner.host, 255),
+		pid: entry.owner.pid,
+		stale: entry.live?.stale ?? false,
+		canTakeOver: entry.live !== null,
 	};
 }
-function historyRow(meta: StoredSession): HistoryRow {
-	let fields: ReturnType<typeof sessionListFields>;
-	try {
-		fields = sessionListFields(meta);
-	} catch {
-		// The engine fails the whole list on a configured route it cannot represent; so does this read.
-		throw unreadable();
+function historyRow(entry: WorkspaceSessionEntry): HistoryRow {
+	const live = liveElsewhereFor(entry);
+	if (entry.saved !== null) {
+		let fields: ReturnType<typeof sessionListFields>;
+		try {
+			fields = sessionListFields(entry.saved);
+		} catch {
+			// The engine fails the whole list on a configured route it cannot represent; so does this read.
+			throw unreadable();
+		}
+		const { updatedAt, ...row } = fields;
+		const lastActivityAt =
+			entry.live !== null && entry.lastActivityAt > updatedAt ? safeIso(entry.lastActivityAt) : updatedAt;
+		return { id: entry.id, ...row, lastActivityAt, ...(live ? { liveElsewhere: live } : {}) };
 	}
-	const { updatedAt, ...row } = fields;
-	const live = liveElsewhere(meta);
-	return { id: meta.id, ...row, lastActivityAt: updatedAt, ...(live ? { liveElsewhere: live } : {}) };
+	const record = entry.live?.record;
+	const createdAt = safeIso(record?.startedAt ?? entry.lastActivityAt);
+	const lastActivityAt = safeIso(entry.lastActivityAt);
+	return {
+		id: entry.id,
+		createdAt,
+		endedAt: null,
+		connection: record?.connection ? safeStoredString(record.connection, 256) : null,
+		model: record?.model ? safeStoredString(record.model, 256) : null,
+		...(record?.name ? { name: safeStoredString(record.name, 512) } : {}),
+		lastActivityAt,
+		...(live ? { liveElsewhere: live } : {}),
+	};
 }
 /**
- * A workspace's saved sessions, read from the ledger in this thread rather than by booting an engine for ACP
- * `session/list`. It mirrors that method line by line (src/acp/server.ts `workspaceHistory` and the
- * `session/list` handler): a safe stored id, a recorded cwd that resolves to this workspace, and a transcript
- * holding a model turn, newest activity first, each row projected by the engine's own `sessionListFields`. `cwd` is
- * the workspace's canonical path.
+ * A workspace's deduplicated live and saved sessions, read via the shared `listWorkspaceSessions` host
+ * listing in this thread rather than by booting an engine for ACP `session/list`. Saved-only sessions without
+ * a model turn stay hidden, while live host sessions are always visible so GUI and phone list the same live IDs.
  */
 export function listSessionHistory(cwd: string): HistoryRow[] {
-	let listed: ReturnType<typeof listSessionListing>;
+	let listed: ReturnType<typeof listWorkspaceSessions>;
 	try {
-		if (!preflightWorkspaceLedger(cwd)) return [];
-		listed = listSessionListing(cwd);
+		// Always check symlink containment when a ledger bucket exists; still read live sessions when none exists yet.
+		preflightWorkspaceLedger(cwd);
+		listed = listWorkspaceSessions(cwd);
 	} catch (error) {
 		// A ledger that escapes its state directory keeps preflight's own answer; anything else is unreadable.
 		if (error instanceof AppProblem) throw error;
 		throw unreadable();
 	}
-	const cwdMatches = new Map<string, boolean>();
-	const belongsToWorkspace = (recordedCwd: string): boolean => {
-		const cached = cwdMatches.get(recordedCwd);
-		if (cached !== undefined) return cached;
-		let match = false;
-		try {
-			// The engine resolves a relative record against its own cwd, which is this workspace.
-			match = realpathSync(resolve(cwd, recordedCwd)) === cwd;
-		} catch {
-			// A recorded directory that no longer resolves cannot belong to this workspace; the engine skips it too.
-		}
-		cwdMatches.set(recordedCwd, match);
-		return match;
-	};
 	const rows: HistoryRow[] = [];
-	for (const meta of listed.sessions) {
-		if (!listableSessionId(meta.id) || meta.hasModelTurn === false) continue;
-		if (!belongsToWorkspace(meta.cwd)) continue;
-		rows.push(historyRow(meta));
+	for (const entry of listed.sessions) {
+		if (!listableSessionId(entry.id)) continue;
+		if (entry.owner === null && (entry.saved === null || entry.saved.hasModelTurn === false)) continue;
+		rows.push(historyRow(entry));
 	}
 	for (const entry of listed.unreadable) {
 		if (!listableSessionId(entry.id)) continue;
-		if (!belongsToWorkspace(entry.cwd)) continue;
 		const at = safeIso(entry.lastActivityAt);
 		rows.push({
 			id: entry.id,

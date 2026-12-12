@@ -160,6 +160,15 @@ export function Sessions({ client }: { client: Client }) {
 				</button>
 				<button
 					type="button"
+					className="wb-icon wb-icon--text"
+					disabled={!workspace.data || actions.launch.busy}
+					onClick={() => actions.launch.startHost(workspaceId)}
+				>
+					<Icon name="system" />
+					<span>{actions.launch.startingHost === workspaceId ? "Starting host…" : "Start host session"}</span>
+				</button>
+				<button
+					type="button"
 					className="primary"
 					disabled={!workspace.data || actions.launch.busy}
 					onClick={() => actions.newTask(workspaceId)}
@@ -207,6 +216,17 @@ export function Sessions({ client }: { client: Client }) {
 						</div>
 					) : null}
 					{overview.error || actions.error ? <p role="alert">{overview.error?.message ?? actions.error?.message}</p> : null}
+					{actions.launch.hostStarted?.workspaceId === workspaceId ? (
+						<div className="taskpage__notice" role="status">
+							<strong>
+								Host session {actions.launch.hostStarted.id} started on {actions.launch.hostStarted.host}
+							</strong>
+							<p>
+								Running as pid {actions.launch.hostStarted.pid} ({actions.launch.hostStarted.surface}). Refreshing project work
+								to show it here.
+							</p>
+						</div>
+					) : null}
 					<div className="taskpage__toolbar">
 						<label className="taskpage__search">
 							<Icon name="search" />

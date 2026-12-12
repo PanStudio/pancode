@@ -27,7 +27,13 @@ import { pancodeStateDir } from "../core/xdg.js";
 import { attachSocketReady } from "../domains/attach/socket.js";
 import { releaseCapacityLeasesOwnedBy } from "../domains/dispatch/capacity-lease.js";
 import { expireDispatchReservationsOwnedBy } from "../domains/dispatch/reservation-store.js";
-import { endAbandonedSession } from "../domains/session/history.js";
+import {
+	canonicalDirOrResolve,
+	endAbandonedSession,
+	listSessionWorkspaces,
+	listWorkspaceSessions,
+	type WorkspaceSessionEntry,
+} from "../domains/session/history.js";
 import { cwdHash, type PancodeSessionMeta } from "../engine/session.js";
 import {
 	currentRequester,
@@ -51,8 +57,10 @@ import {
 import { jsonFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import type { SessionHistoryVerb } from "./session-history.js";
+import { canonicalExistingDir, liveOwnerControl, startHostSession } from "./session-host.js";
 
-const USAGE = `usage: pancode session list [--json] [--stale]
+const USAGE = `usage: pancode session list [--cwd <path>] [--include-saved] [--all] [--stale] [--json]
+       pancode session start --cwd <path> [--resume <id>] [--request-id <id>] [--json]
        pancode session inspect <id> [--json]
        pancode session attach <id> [--role observer|approver|pair] [--label <name>] [--json]
        pancode session terminate <id> [--force] [--reason <text>] [--json]
@@ -89,7 +97,7 @@ export async function runSessionCommand(args: ReadonlyArray<string>): Promise<nu
 	const [sub, ...rest] = args;
 	const historyVerb = sub !== undefined && HISTORY_VERBS.has(sub);
 	if (
-		(sub === "list" || sub === "inspect" || sub === "terminate" || historyVerb) &&
+		(sub === "list" || sub === "start" || sub === "inspect" || sub === "terminate" || historyVerb) &&
 		(rest.includes("--help") || rest.includes("-h"))
 	) {
 		process.stdout.write(USAGE);
@@ -100,6 +108,7 @@ export async function runSessionCommand(args: ReadonlyArray<string>): Promise<nu
 		return runSessionHistoryCommand(sub as SessionHistoryVerb, rest);
 	}
 	if (sub === "list") return runList(rest);
+	if (sub === "start") return runStart(rest);
 	if (sub === "inspect") return runInspect(rest);
 	if (sub === "terminate") return runTerminate(rest);
 	if (sub === "attach") return (await import("./session-attach.js")).runSessionAttach(rest);
@@ -122,33 +131,225 @@ function activitySummaryOf(view: LiveSessionView): string {
 	return activity.waitingOn ? `${activity.state}:${activity.waitingOn.tool}` : activity.state;
 }
 
-function runList(args: ReadonlyArray<string>): number {
-	let json = false;
-	let staleOnly = false;
-	for (const arg of args) {
-		if (arg === "--json") json = true;
-		else if (arg === "--stale") staleOnly = true;
-		else {
-			process.stderr.write(`pancode session list: unexpected argument: ${arg}\n${USAGE}`);
-			return 2;
+function writeAlignedTable(rows: ReadonlyArray<ReadonlyArray<string>>): void {
+	const widths = rows[0]?.map((_, column) => Math.max(...rows.map((row) => row[column]?.length ?? 0))) ?? [];
+	for (const row of rows) {
+		process.stdout.write(
+			`${row.map((cell, column) => (column === row.length - 1 ? cell : cell.padEnd(widths[column] ?? 0))).join("  ")}\n`,
+		);
+	}
+}
+
+function listFailure(json: boolean, slug: ErrorSlug, message: string, code: number, usage = ""): number {
+	if (json) writeJson(process.stdout, jsonFailure(slug, message));
+	process.stderr.write(`pancode session list: ${message}\n${usage}`);
+	return code;
+}
+
+function projectUnifiedSessionRow(entry: WorkspaceSessionEntry): Record<string, unknown> {
+	const { live, saved, owner } = entry;
+	const liveRecord = live?.record ?? null;
+	const isLive = owner !== null;
+	const state = live
+		? live.terminateRequested
+			? "terminating"
+			: live.stale
+				? "stale"
+				: "live"
+		: isLive
+			? "live"
+			: "saved";
+	const control = liveOwnerControl(live, owner);
+	return {
+		...(liveRecord ? liveRecord : {}),
+		id: entry.id,
+		cwd: entry.cwd,
+		host: liveRecord?.host ?? owner?.host ?? null,
+		pid: liveRecord?.pid ?? owner?.pid ?? null,
+		surface: liveRecord?.surface ?? (owner ? "process" : null),
+		state,
+		live: isLive,
+		saved: saved !== null,
+		attachAvailable: live !== null ? attachSocketReady(entry.id) : false,
+		startedAt: liveRecord?.startedAt ?? saved?.createdAt ?? entry.lastActivityAt,
+		createdAt: saved?.createdAt ?? liveRecord?.startedAt ?? entry.lastActivityAt,
+		endedAt: saved?.endedAt ?? null,
+		lastActivityAt: entry.lastActivityAt,
+		...(liveRecord?.name || saved?.name ? { name: liveRecord?.name ?? saved?.name } : {}),
+		...(saved?.firstMessagePreview ? { firstMessagePreview: saved.firstMessagePreview } : {}),
+		...(saved?.messageCount !== undefined ? { messageCount: saved.messageCount } : {}),
+		...(saved?.hasModelTurn !== undefined ? { hasModelTurn: saved.hasModelTurn } : {}),
+		...(liveRecord?.model || saved?.currentModel || saved?.model
+			? { model: liveRecord?.model ?? saved?.currentModel ?? saved?.model }
+			: {}),
+		...(liveRecord?.connection || saved?.currentConnection || saved?.connection
+			? { connection: liveRecord?.connection ?? saved?.currentConnection ?? saved?.connection }
+			: {}),
+		...(live ? { ageMs: Math.round(live.ageMs), skewMs: Math.round(live.skewMs) } : {}),
+		control,
+	};
+}
+
+function runUnifiedList(options: { canonicalCwd: string | null; staleOnly: boolean; json: boolean }): number {
+	const { canonicalCwd, staleOnly, json } = options;
+	const entriesById = new Map<string, WorkspaceSessionEntry>();
+	const unreadable: Array<{ id: string; cwd: string; path: string; reason: string; lastActivityAt: string }> = [];
+	let malformed: string[] = [];
+	if (canonicalCwd !== null) {
+		const listed = listWorkspaceSessions(canonicalCwd);
+		malformed = listed.malformed;
+		for (const entry of listed.sessions) entriesById.set(entry.id, entry);
+		for (const bad of listed.unreadable) {
+			unreadable.push({
+				id: bad.id,
+				cwd: bad.cwd,
+				path: bad.path,
+				reason: bad.reason,
+				lastActivityAt: bad.lastActivityAt,
+			});
+		}
+	} else {
+		const liveListed = listLiveSessions();
+		malformed = liveListed.malformed;
+		const seenCwds = new Set<string>();
+		for (const ws of listSessionWorkspaces()) {
+			const wsCwd = canonicalDirOrResolve(ws.cwd);
+			if (seenCwds.has(wsCwd)) continue;
+			seenCwds.add(wsCwd);
+			const listed = listWorkspaceSessions(wsCwd);
+			for (const entry of listed.sessions) if (!entriesById.has(entry.id)) entriesById.set(entry.id, entry);
+			for (const bad of listed.unreadable) {
+				unreadable.push({
+					id: bad.id,
+					cwd: bad.cwd,
+					path: bad.path,
+					reason: bad.reason,
+					lastActivityAt: bad.lastActivityAt,
+				});
+			}
+		}
+		for (const view of liveListed.sessions) {
+			if (entriesById.has(view.record.id) || ownerOnThisHost(view) === "gone") continue;
+			const { record } = view;
+			entriesById.set(record.id, {
+				id: record.id,
+				cwd: canonicalDirOrResolve(record.cwd),
+				saved: null,
+				live: view,
+				owner: { host: record.host, pid: record.pid, birth: record.birth },
+				lastActivityAt: record.at || record.startedAt,
+			});
 		}
 	}
-	const listed = listLiveSessions();
-	const clockOffsetMs = listed.sessions.some((view) => view.record.host !== hostname()) ? stateDirClockOffsetMs() : 0;
-	const clockSkewed = clockOffsetMs !== null && Math.abs(clockOffsetMs) > HEARTBEAT_SKEW_MS;
-	const views = listed.sessions.filter((view) => !staleOnly || view.stale);
+	const filtered = [...entriesById.values()]
+		.filter((entry) => !staleOnly || entry.live?.stale === true)
+		.sort((a, b) =>
+			a.lastActivityAt === b.lastActivityAt ? a.id.localeCompare(b.id) : a.lastActivityAt > b.lastActivityAt ? -1 : 1,
+		);
+	const clockOffsetMs = filtered.some((entry) => entry.live && entry.live.record.host !== hostname())
+		? stateDirClockOffsetMs()
+		: 0;
 	if (json) {
 		process.stdout.write(
 			`${JSON.stringify(
 				{
 					stateDir: pancodeStateDir(),
 					staleAfterMs: HEARTBEAT_STALE_MS,
+					...(canonicalCwd !== null ? { cwd: canonicalCwd } : {}),
+					sessions: filtered.map(projectUnifiedSessionRow),
+					unreadable,
+					malformed,
+					clockOffsetMs,
+				},
+				null,
+				2,
+			)}\n`,
+		);
+		return 0;
+	}
+	if (filtered.length === 0) {
+		process.stdout.write("no sessions\n");
+		return 0;
+	}
+	writeAlignedTable([
+		["ID", "STATE", "CONTROL", "ACTIVITY", "CWD"],
+		...filtered
+			.map((entry) => {
+				const control = liveOwnerControl(entry.live, entry.owner);
+				return [
+					entry.id,
+					entry.live ? stateOf(entry.live) : entry.owner ? "live" : "saved",
+					control ? `${control.surface}:${control.pid}@${control.host}` : "-",
+					entry.live ? activitySummaryOf(entry.live) : "-",
+					entry.cwd,
+				];
+			})
+			.map((row) => row.map(printable)),
+	]);
+	return 0;
+}
+
+function runList(args: ReadonlyArray<string>): number {
+	let json = false;
+	let staleOnly = false;
+	let includeSaved = false;
+	let all = false;
+	let cwdArg: string | undefined;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === "--json") json = true;
+		else if (arg === "--stale") staleOnly = true;
+		else if (arg === "--include-saved") includeSaved = true;
+		else if (arg === "--all") all = true;
+		else if (arg === "--cwd") {
+			const value = args[index + 1];
+			if (value === undefined || value.startsWith("-")) {
+				return listFailure(args.includes("--json"), "usage", "--cwd requires a directory path", 2, USAGE);
+			}
+			cwdArg = value;
+			index += 1;
+		} else {
+			return listFailure(args.includes("--json"), "usage", `unexpected argument: ${arg}`, 2, USAGE);
+		}
+	}
+	let canonicalCwd: string | null = null;
+	if (cwdArg !== undefined) {
+		const dir = canonicalExistingDir(cwdArg);
+		if (!dir.ok) return listFailure(json, "usage", dir.error, 2);
+		canonicalCwd = dir.cwd;
+	}
+	if (includeSaved || all) {
+		return runUnifiedList({
+			canonicalCwd: canonicalCwd ?? (all ? null : canonicalDirOrResolve(process.cwd())),
+			staleOnly,
+			json,
+		});
+	}
+	const listed = listLiveSessions();
+	const clockOffsetMs = listed.sessions.some((view) => view.record.host !== hostname()) ? stateDirClockOffsetMs() : 0;
+	const clockSkewed = clockOffsetMs !== null && Math.abs(clockOffsetMs) > HEARTBEAT_SKEW_MS;
+	const views = listed.sessions.filter(
+		(view) =>
+			(!staleOnly || view.stale) && (canonicalCwd === null || canonicalDirOrResolve(view.record.cwd) === canonicalCwd),
+	);
+	if (json) {
+		process.stdout.write(
+			`${JSON.stringify(
+				{
+					stateDir: pancodeStateDir(),
+					staleAfterMs: HEARTBEAT_STALE_MS,
+					...(canonicalCwd !== null ? { cwd: canonicalCwd } : {}),
 					sessions: views.map((view) => ({
 						...view.record,
 						ageMs: Math.round(view.ageMs),
 						skewMs: Math.round(view.skewMs),
 						state: view.terminateRequested ? "terminating" : view.stale ? "stale" : "live",
 						attachAvailable: attachSocketReady(view.record.id),
+						control: liveOwnerControl(view, {
+							host: view.record.host,
+							pid: view.record.pid,
+							birth: view.record.birth,
+						}),
 					})),
 					malformed: listed.malformed,
 					clockOffsetMs,
@@ -175,7 +376,7 @@ function runList(args: ReadonlyArray<string>): number {
 		listNotes();
 		return 0;
 	}
-	const rows = [
+	writeAlignedTable([
 		["ID", "HOST", "PID", "SURFACE", "STARTED", "HEARTBEAT", "STATE", "ACTIVITY", "CWD"],
 		...views
 			.map((view) => [
@@ -190,14 +391,54 @@ function runList(args: ReadonlyArray<string>): number {
 				view.record.cwd,
 			])
 			.map((row) => row.map(printable)),
-	];
-	const widths = rows[0]?.map((_, column) => Math.max(...rows.map((row) => row[column]?.length ?? 0))) ?? [];
-	for (const row of rows) {
-		process.stdout.write(
-			`${row.map((cell, column) => (column === row.length - 1 ? cell : cell.padEnd(widths[column] ?? 0))).join("  ")}\n`,
-		);
-	}
+	]);
 	listNotes();
+	return 0;
+}
+
+function startFailure(json: boolean, slug: ErrorSlug, message: string, code: number, usage = ""): number {
+	if (json) writeJson(process.stdout, jsonFailure(slug, message));
+	process.stderr.write(`pancode session start: ${message}\n${usage}`);
+	return code;
+}
+
+async function runStart(args: ReadonlyArray<string>): Promise<number> {
+	let cwd: string | undefined;
+	let resume: string | undefined;
+	let requestId: string | undefined;
+	let json = false;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === "--json") json = true;
+		else if (arg === "--cwd" || arg === "--resume" || arg === "--request-id") {
+			const value = args[index + 1];
+			if (value === undefined || value.startsWith("-")) {
+				return startFailure(args.includes("--json"), "usage", `${arg} requires a value`, 2, USAGE);
+			}
+			if (arg === "--cwd") cwd = value;
+			else if (arg === "--resume") resume = value;
+			else requestId = value;
+			index += 1;
+		} else {
+			return startFailure(args.includes("--json"), "usage", `unexpected argument: ${arg}`, 2, USAGE);
+		}
+	}
+	if (cwd === undefined) {
+		return startFailure(json, "usage", "missing --cwd <path>", 2, USAGE);
+	}
+	const result = await startHostSession({
+		cwd,
+		...(resume !== undefined ? { resume } : {}),
+		...(requestId !== undefined ? { requestId } : {}),
+	});
+	if (!result.ok) return startFailure(json, result.slug, result.message, result.exitCode);
+	if (json) {
+		process.stdout.write(
+			`${JSON.stringify({ ok: true, deduplicated: result.deduplicated, session: result.session }, null, 2)}\n`,
+		);
+	} else {
+		process.stdout.write(`${result.session.id}\n`);
+	}
 	return 0;
 }
 

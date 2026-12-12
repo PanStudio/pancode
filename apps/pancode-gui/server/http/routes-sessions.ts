@@ -227,11 +227,21 @@ export function sessionRoutes(
 	);
 	register(app, hub, routes.newSession, ({ params }, context) =>
 		commands.run(`session.new:${params.id}`, idempotencyKey(context), {}, async () => {
-			const opened = await supervisor.open(params.id);
+			const opened = await sessions.create(params.id);
 			controls.claimIfFree(opened.id, requestClient(context).clientId);
 			return opened;
 		}),
 	);
+	register(app, hub, routes.startHostSession, ({ params, body }, context) => {
+		const key = idempotencyKey(context);
+		return commands.run(`session.host-start:${params.id}`, key, body, () =>
+			sessions.startHost(params.id, {
+				...(body.resume !== undefined ? { resume: body.resume } : {}),
+				requestId: key,
+				signal: context.req.raw.signal,
+			}),
+		);
+	});
 	register(app, hub, routes.storedTranscript, ({ params }) => sessions.transcript(params.id, params.sessionId));
 	register(app, hub, routes.takeOverSession, ({ params }, context) =>
 		commands.run(`session.take-over:${params.sessionId}`, idempotencyKey(context), params, () =>

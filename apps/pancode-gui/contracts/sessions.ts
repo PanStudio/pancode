@@ -142,6 +142,23 @@ export const TakeOverResult = Type.Object(
 	closed,
 );
 export type TakeOverResult = Static<typeof TakeOverResult>;
+/** A host-owned PanCode session started through `pancode session start`. */
+export const HostStartedSession = Type.Object(
+	{
+		id: Id,
+		workspaceId: Id,
+		host: Type.String({ maxLength: 255 }),
+		cwd: Type.String({ maxLength: 4096 }),
+		pid: Type.Integer({ minimum: 1 }),
+		surface: Type.Union([Type.Literal("tui"), Type.Literal("run"), Type.Literal("acp")]),
+		state: Type.Union([Type.Literal("live"), Type.Literal("stale"), Type.Literal("terminating"), Type.Literal("ended")]),
+		startedAt: string,
+		attachAvailable: Type.Boolean(),
+		deduplicated: Type.Boolean(),
+	},
+	closed,
+);
+export type HostStartedSession = Static<typeof HostStartedSession>;
 /** A saved session whose metadata or ledger this build cannot read. */
 export const UnreadableSession = Type.Object(
 	{
