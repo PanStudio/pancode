@@ -208,13 +208,11 @@ export function analyzeRun(
 	let firstAt: string | null = null;
 	let lastAt: string | null = null;
 	let hostFirstAt: string | null = null;
-	let hostLastAt: string | null = null;
 	for (const record of source.records) {
 		if (firstAt === null || record.t < firstAt) firstAt = record.t;
 		if (lastAt === null || record.t > lastAt) lastAt = record.t;
 		if (record.origin === undefined) {
 			if (hostFirstAt === null || record.t < hostFirstAt) hostFirstAt = record.t;
-			if (hostLastAt === null || record.t > hostLastAt) hostLastAt = record.t;
 		}
 		if (record.k === "run.settled" && (!settled || record.t >= settled.at)) settled = { at: record.t, data: record.data };
 		if (record.k === "evidence.assessed" && (!assessed || record.t >= assessed.at))
@@ -230,7 +228,7 @@ export function analyzeRun(
 		settled,
 		assessed,
 		firstAt: hostFirstAt ?? firstAt,
-		lastAt: hostLastAt ?? lastAt,
+		lastAt,
 		sessionId: source.records[0]?.ctx.sessionId ?? reference?.ctx.sessionId ?? null,
 		turnId,
 		referencedAt: reference?.t ?? null,
