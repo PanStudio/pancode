@@ -169,11 +169,22 @@ export interface OuterHerdrCoords {
 	readonly paneId: string;
 }
 
+const MANAGED_HERDR_SOCKET_RE = /(?:^|[/\\])herdr[/\\]sessions[/\\]pc-([a-z0-9]{12,24})[/\\]herdr\.sock$/u;
+
 /** Non-null when this process sits in an operator's herdr pane that it can report its state to. */
 export function outerHerdrCoords(env: Env = process.env): OuterHerdrCoords | null {
 	const socketPath = env.HERDR_SOCKET_PATH;
 	const paneId = env.HERDR_PANE_ID;
 	return env.HERDR_ENV === "1" && socketPath && paneId ? { socketPath, paneId } : null;
+}
+
+/**
+ * Ref of a PanCode-managed private herdr pane (`pc-<ref>`), or null for ordinary terminals and user herdr panes.
+ */
+export function managedHerdrRef(env: Env = process.env): string | null {
+	const coords = outerHerdrCoords(env);
+	if (coords === null) return null;
+	return MANAGED_HERDR_SOCKET_RE.exec(coords.socketPath)?.[1] ?? null;
 }
 
 const NON_KITTY_ENV = ["VSCODE_INJECTION", "VSCODE_IPC_HOOK_CLI", "WT_SESSION", "WT_PROFILE_ID"] as const;

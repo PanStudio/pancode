@@ -188,16 +188,19 @@ function buildStartedRecord(view: LiveSessionView, hostRef: string): HostSession
 	};
 }
 
-function extractRemoteTabError(stdout: string, stderr: string, exitCode: number): string {
-	try {
-		const parsed = asRecord(JSON.parse(stdout));
-		if (typeof parsed?.error === "string" && parsed.error.trim().length > 0) return parsed.error.trim();
-	} catch {
-		// Fall through to stderr when the child emitted plain error text.
+function describeCreateFailure(code: unknown): string {
+	switch (code) {
+		case "unsupported-platform":
+			return "Starting a background session is not supported on this host.";
+		case "invalid-target":
+			return "Could not start a session in that folder.";
+		case "herdr-unavailable":
+			return "Could not start a session because the terminal host is not available.";
+		case "socket-path-too-long":
+			return "Could not start a session because the host socket path is too long.";
+		default:
+			return "Could not start a PanCode session on this host.";
 	}
-	const trimmed = stderr.trim();
-	if (trimmed.length > 0) return trimmed.split("\n")[0] ?? trimmed;
-	return `remote-tab exited with code ${exitCode}`;
 }
 
 async function runRemoteTab(subArgs: readonly string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
@@ -317,27 +320,14 @@ async function performHostStart(input: {
 	const launchStartedAt = Date.now();
 	const createArgs = ["create", "--cwd", canonicalCwd, ...(resumeId !== null ? ["--member", resumeId] : []), "--json"];
 	const created = await runRemoteTab(createArgs);
-	if (created.exitCode !== 0) {
-		return {
-			ok: false,
-			slug: "io",
-			message: `host session start failed: ${extractRemoteTabError(created.stdout, created.stderr, created.exitCode)}`,
-			exitCode: 1,
-		};
-	}
-
 	let parsed: Record<string, unknown> | null = null;
 	try {
 		parsed = asRecord(JSON.parse(created.stdout));
 	} catch {
-		return {
-			ok: false,
-			slug: "io",
-			message: "host session owner returned invalid JSON",
-			exitCode: 1,
-		};
+		// Handled below via describeCreateFailure(undefined).
 	}
 	if (
+		created.exitCode !== 0 ||
 		parsed === null ||
 		parsed.ok !== true ||
 		typeof parsed.ref !== "string" ||
@@ -346,21 +336,21 @@ async function performHostStart(input: {
 		!Number.isSafeInteger(parsed.livePid) ||
 		parsed.livePid <= 0
 	) {
-		const errorText = typeof parsed?.error === "string" ? parsed.error : "missing verified ref or livePid";
 		return {
 			ok: false,
 			slug: "io",
-			message: `host session start failed: ${errorText}`,
+			message: describeCreateFailure(parsed?.code),
 			exitCode: 1,
 		};
 	}
 
 	const ref = parsed.ref;
 	const livePid = parsed.livePid;
+	const liveBirth = processBirthToken(livePid);
 	const matchInput = {
 		canonicalCwd,
 		livePid,
-		liveBirth: processBirthToken(livePid),
+		liveBirth,
 		ref,
 		resumeId,
 		priorLiveIds,
@@ -368,25 +358,33 @@ async function performHostStart(input: {
 	};
 	const deadline = Date.now() + STARTUP_BIND_TIMEOUT_MS;
 	let bound: LiveSessionView | null = null;
+	let exitedEarly = false;
 	while (Date.now() < deadline) {
 		bound = matchBoundLiveSession(matchInput);
 		if (bound !== null) break;
 		if (!processAlive(livePid)) {
 			// Check once more after exit in case the launcher exec/reparented before writing its live record.
 			bound = matchBoundLiveSession(matchInput);
+			exitedEarly = bound === null;
 			break;
 		}
 		await sleep(STARTUP_POLL_INTERVAL_MS);
 	}
 
 	if (bound === null) {
-		await runRemoteTab(["end", ref, "--json"]).catch(() => {
-			// Best-effort cleanup so a failed startup bind does not leave an orphan host session.
-		});
+		const ended = await runRemoteTab(["end", ref, "--json"]).catch(() => null);
+		if (ended === null || ended.exitCode !== 0) {
+			const { finalizeManagedRemoteTabForOwner } = await import("../lib/herdr/remote-tab-host.js");
+			await finalizeManagedRemoteTabForOwner(ref, { host: hostname(), pid: livePid, birth: liveBirth }).catch(() => {
+				// Best-effort cleanup so a failed startup bind does not leave an orphan host session.
+			});
+		}
 		return {
 			ok: false,
 			slug: "io",
-			message: `host session (${ref}) started pid ${livePid} but did not register a live session id before timeout`,
+			message: exitedEarly
+				? "The PanCode session exited before it finished starting."
+				: "The PanCode session did not finish starting in time.",
 			exitCode: 1,
 		};
 	}

@@ -40,6 +40,7 @@ import { isSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
+import { managedHerdrRef } from "../../core/terminal-host.js";
 import { asRecord } from "../../core/type-guards.js";
 import { pancodeStateDir, pancodeStatePath, xdgBaseDir } from "../../core/xdg.js";
 
@@ -210,6 +211,18 @@ export interface RemoteTabActionResult {
 
 export function isSafeRemoteTabRef(ref: string): boolean {
 	return REMOTE_TAB_REF_RE.test(ref);
+}
+
+/**
+ * Whether `env` runs inside a PanCode-managed private `pc-<ref>` herdr pane
+ * backed by active host metadata under our state dir, never matching ordinary
+ * terminals or user herdr panes.
+ */
+export function isManagedRemoteTabSession(env: NodeJS.ProcessEnv = process.env): boolean {
+	const ref = managedHerdrRef(env);
+	if (ref === null) return false;
+	const metaState = readMetadataState(ref);
+	return metaState.kind === "valid" && (metaState.meta.state === "creating" || metaState.meta.state === "live");
 }
 
 export function hasControlChars(value: string): boolean {
@@ -1475,6 +1488,92 @@ async function waitForOwnerGone(meta: RemoteTabHostMetadata): Promise<boolean> {
 	return liveOwnerState(storedOwner) === "gone";
 }
 
+function markRemoteTabEnded(meta: RemoteTabHostMetadata): void {
+	const dir = remoteTabDir(meta.ref, false);
+	removeFileQuietly(join(dir, "lease.json"));
+	removeFileQuietly(join(dir, "launch.sh"));
+	removeFileQuietly(join(dir, "herdr.toml"));
+	writeMetadata({ ...meta, state: "ended", endedAt: meta.endedAt ?? new Date().toISOString() });
+}
+
+interface VerifiedSessionOwner {
+	readonly host: string;
+	readonly pid: number;
+	readonly birth: string | null;
+}
+
+function metaMatchesVerifiedOwner(
+	meta: RemoteTabHostMetadata,
+	owner: VerifiedSessionOwner,
+	localHost: string,
+): boolean {
+	if (meta.state !== "live" || meta.ownerPid <= 0 || meta.ownerPid !== owner.pid) return false;
+	if ((meta.ownerHost ?? localHost) !== owner.host) return false;
+	if (!BIRTH_TOKEN_SOURCE_AVAILABLE) return true;
+	return meta.ownerBirthToken !== null && owner.birth !== null && meta.ownerBirthToken === owner.birth;
+}
+
+/**
+ * Find the single PanCode-managed remote-tab ref whose metadata owns `owner`.
+ * Reads only metadata under our state root; never discovers sessions by name.
+ */
+export function findManagedRemoteTabForOwner(owner: VerifiedSessionOwner): string | null {
+	const root = remoteTabsRoot(false);
+	if (!existsSync(root)) return null;
+	const localHost = ownerIdentity().host;
+	for (const entry of readdirSync(root, { withFileTypes: true })) {
+		if (!entry.isDirectory() || !isSafeRemoteTabRef(entry.name)) continue;
+		const metaState = readMetadataState(entry.name);
+		if (metaState.kind !== "valid") continue;
+		if (metaMatchesVerifiedOwner(metaState.meta, owner, localHost)) return metaState.meta.ref;
+	}
+	return null;
+}
+
+/**
+ * Tear down only the private `pc-<ref>` herdr host owned by a verified owner
+ * after that owner was terminated or exited. Delegates to the live-owner end
+ * path if the owner is still alive, and refuses on any identity mismatch or
+ * unverified state.
+ */
+export async function finalizeManagedRemoteTabForOwner(
+	ref: string,
+	owner: VerifiedSessionOwner,
+	options: { readonly herdrBinary?: string; readonly env?: NodeJS.ProcessEnv } = {},
+): Promise<RemoteTabActionResult> {
+	const env = options.env ?? process.env;
+	const herdrBinary = options.herdrBinary ?? "herdr";
+	const fail = (error: string): RemoteTabActionResult => ({ ok: false, ref, status: "unknown", livePid: null, error });
+	if (!isSafeRemoteTabRef(ref)) return fail(`invalid remote-tab ref '${ref}'`);
+	const metaState = readMetadataState(ref);
+	if (metaState.kind !== "valid") return fail(`remote tab '${ref}' is unknown`);
+	const meta = metaState.meta;
+	if (meta.state === "ended") return { ok: true, ref, status: "ended", livePid: null };
+	if (!metaMatchesVerifiedOwner(meta, owner, ownerIdentity().host)) {
+		return fail(`remote tab '${ref}' owner identity does not match`);
+	}
+
+	await waitForOwnerGone(meta);
+	const liveness = liveOwnerState(storedOwnerIdentity(meta));
+	if (liveness === "alive") return endRemoteTabHostSession(ref, options);
+	if (liveness !== "gone") return fail(`remote tab '${ref}' owner liveness could not be verified`);
+
+	const probe = await probeHerdrPane(ref, meta.paneId, env);
+	if (probe.kind !== "pane-gone" && !(probe.kind === "rpc-error" && probe.code === "server_not_running")) {
+		return fail(`remote tab '${ref}' pane state could not be confirmed ended`);
+	}
+
+	await fenceDeadRemoteTabViewer(ref);
+	const herdrSessionDir = dirname(herdrSocketPaths(ref, env).api);
+	if (probe.kind === "pane-gone" || existsSync(herdrSessionDir)) {
+		const stopped = await stopAndDeleteManagedHerdrSession(ref, herdrBinary, env);
+		if (!stopped.confirmed) return fail(stopped.error ?? `failed to stop managed herdr session for '${ref}'`);
+	}
+
+	markRemoteTabEnded(meta);
+	return { ok: true, ref, status: "ended", livePid: null };
+}
+
 /**
  * Explicitly end a PanCode-owned remote-tab session: require verified live
  * owner identity and confirmed detach before stopping and deleting only its
@@ -1560,11 +1659,7 @@ export async function endRemoteTabHostSession(
 		};
 	}
 
-	const dir = remoteTabDir(ref, false);
-	removeFileQuietly(join(dir, "lease.json"));
-	removeFileQuietly(join(dir, "launch.sh"));
-	removeFileQuietly(join(dir, "herdr.toml"));
-	writeMetadata({ ...meta, state: "ended", endedAt: meta.endedAt ?? new Date().toISOString() });
+	markRemoteTabEnded(meta);
 	return { ok: true, ref, status: "ended", livePid: null };
 }
 

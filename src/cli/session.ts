@@ -699,6 +699,7 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 	}
 	const { record } = view;
 	const owner = ownerOnThisHost(view);
+	const ownerId = { host: record.host, pid: record.pid, birth: record.birth };
 	const base = { id, host: record.host, pid: record.pid, ageMs: Math.round(view.ageMs) };
 	const age = formatWaitClock(view.ageMs);
 
@@ -760,6 +761,7 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 				2,
 			);
 		}
+		if (owner === "gone") await cleanupManagedRemoteTabForOwner(ownerId);
 		return emit(
 			{
 				...base,
@@ -802,12 +804,15 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 			0,
 		);
 	}
+	const { findManagedRemoteTabForOwner } = await import("../lib/herdr/remote-tab-host.js");
+	const managedRef = findManagedRemoteTabForOwner(ownerId);
 	try {
 		process.kill(record.pid, "SIGTERM");
 	} catch {
 		// Exited between the probe and the signal; the wait below sees the record go.
 	}
 	const exited = await waitForRecordGone(id, record.pid);
+	if (exited && managedRef !== null) await cleanupManagedRemoteTabForOwner(ownerId, managedRef);
 	return emit(
 		{
 			...base,
@@ -820,6 +825,18 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 		json,
 		0,
 	);
+}
+
+async function cleanupManagedRemoteTabForOwner(
+	ownerId: { host: string; pid: number; birth: string | null },
+	knownRef?: string | null,
+): Promise<void> {
+	const remoteTabHost = await import("../lib/herdr/remote-tab-host.js");
+	const ref = knownRef !== undefined ? knownRef : remoteTabHost.findManagedRemoteTabForOwner(ownerId);
+	if (ref === null) return;
+	await remoteTabHost.finalizeManagedRemoteTabForOwner(ref, ownerId).catch(() => {
+		// Best-effort cleanup of the private herdr host once the owned session has ended.
+	});
 }
 
 async function waitForRecordGone(id: string, pid: number): Promise<boolean> {
