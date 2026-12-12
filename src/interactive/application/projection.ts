@@ -143,7 +143,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		startTerminalProgress: () => agentProgress.start(),
 		stopTerminalProgress: () => agentProgress.stop(),
 		onTurnEnded: () => {
-			desktopNotifications.turnEnded();
+			desktopNotifications.turnEnded(statusController.current().summary?.stopReason);
 			scope.detachedBatchWake.poke();
 			devSession?.poke();
 			staleBuildNotice();
