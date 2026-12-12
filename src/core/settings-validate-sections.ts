@@ -261,33 +261,25 @@ export function validateHomeReads(issues: Issues, value: unknown, settings: Panc
 	if ("roots" in raw) {
 		const parsed = expectStringArray(issues, "safety.homeReads.roots", raw.roots);
 		if (parsed !== undefined) {
-			next.roots = [
-				...new Set(
-					parsed.filter((root) => {
-						const problem = homeReadRootProblem(root);
-						if (problem !== null) issues.add("safety.homeReads.roots", `${root}: ${problem}`);
-						return problem === null;
-					}),
-				),
-			];
+			next.roots = parsed.filter((root) => {
+				const problem = homeReadRootProblem(root);
+				if (problem !== null) issues.add("safety.homeReads.roots", `${root}: ${problem}`);
+				return problem === null;
+			});
 		}
 	}
 	if ("toolchains" in raw) {
 		const parsed = expectStringArray(issues, "safety.homeReads.toolchains", raw.toolchains);
 		if (parsed !== undefined) {
-			next.toolchains = [
-				...new Set(
-					parsed.filter((name): name is (typeof HOME_READ_TOOLCHAINS)[number] => {
-						const known = (HOME_READ_TOOLCHAINS as readonly string[]).includes(name);
-						if (!known)
-							issues.add(
-								"safety.homeReads.toolchains",
-								`${name}: unknown toolchain (known: ${HOME_READ_TOOLCHAINS.join(", ")})`,
-							);
-						return known;
-					}),
-				),
-			];
+			next.toolchains = parsed.filter((name): name is (typeof HOME_READ_TOOLCHAINS)[number] => {
+				const known = (HOME_READ_TOOLCHAINS as readonly string[]).includes(name);
+				if (!known)
+					issues.add(
+						"safety.homeReads.toolchains",
+						`${name}: unknown toolchain (known: ${HOME_READ_TOOLCHAINS.join(", ")})`,
+					);
+				return known;
+			});
 		}
 	}
 }
@@ -316,15 +308,11 @@ export function validateEgress(issues: Issues, rawValue: unknown, settings: Panc
 		if ("presets" in value) {
 			const parsed = expectStringArray(issues, `${path}.presets`, value.presets);
 			if (parsed !== undefined) {
-				next.presets = [
-					...new Set(
-						parsed.filter((name): name is (typeof EGRESS_PRESET_NAMES)[number] => {
-							const known = (EGRESS_PRESET_NAMES as readonly string[]).includes(name);
-							if (!known) issues.add(`${path}.presets`, `${name}: unknown preset (known: ${EGRESS_PRESET_NAMES.join(", ")})`);
-							return known;
-						}),
-					),
-				];
+				next.presets = parsed.filter((name): name is (typeof EGRESS_PRESET_NAMES)[number] => {
+					const known = (EGRESS_PRESET_NAMES as readonly string[]).includes(name);
+					if (!known) issues.add(`${path}.presets`, `${name}: unknown preset (known: ${EGRESS_PRESET_NAMES.join(", ")})`);
+					return known;
+				});
 			}
 		}
 	}
