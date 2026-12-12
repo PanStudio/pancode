@@ -12,7 +12,6 @@ import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { factRows, GLYPH, meter, pancodeTheme, sectionRule, type Tone } from "../theme/index.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
-import { renderDeckDrawer } from "./deck-drawer.js";
 import { renderStatusLine } from "./status-line.js";
 import type { LocalMachineMetrics } from "./system-metrics.js";
 import { zipColumns } from "./widgets.js";
@@ -143,17 +142,4 @@ export function renderCompactDashboard(
 	terminalRows = Number.POSITIVE_INFINITY,
 ): string[] {
 	return renderStatusLine(state, width, terminalRows);
-}
-
-/**
- * Render the Alt+U boxed island deck drawer (`Route`, `Work`, `Context`).
- * Delegates to `src/interactive/footer/deck-drawer.ts`.
- */
-function dashboardPageViewport(
-	state: FooterDashboardRenderState,
-	width: number,
-	terminalRows: number,
-	_toggleKey: string,
-): string[] {
-	return renderDeckDrawer(state, width, terminalRows);
 }

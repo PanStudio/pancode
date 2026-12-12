@@ -123,7 +123,7 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
  * in memory, so a CI job with one key in its environment runs without a setup step. Null leaves the
  * run to its established path; a number is the exit code for a choice the operator has to make.
  */
-async function borrowHeadlessRoute(
+export async function borrowHeadlessRoute(
 	connectionId: string | undefined,
 	model: string | undefined,
 	routeSet?: string,
@@ -1307,7 +1307,7 @@ async function isAdmissionRefusal(
 }
 
 /** The structured frame a `run --agent --json` stream carries for a refused admission; null otherwise. */
-function admissionRefusedFrame(
+export function admissionRefusedFrame(
 	parsed: Pick<RunCliArgs, "json" | "agentId">,
 	message: string,
 	refused: boolean,

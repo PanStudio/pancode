@@ -397,7 +397,7 @@ function templateVariants(
  * the `standard` variant, else the main body. The tier settles once per
  * session model, so a template sends the same body on every turn of it.
  */
-function promptTemplateBody(
+export function promptTemplateBody(
 	template: Pick<PromptTemplate, "content" | "variants">,
 	tier: ModelTier = "standard",
 ): { body: string; variant?: ModelTier } {
