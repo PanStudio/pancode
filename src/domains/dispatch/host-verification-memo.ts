@@ -104,45 +104,70 @@ export function storeMemoEntry(stateDir: string, entry: MemoEntry): void {
 	});
 }
 
-/** Remember only bytes produced by this check, never a verdict. A worker edit breaks the match (#18). */
+function recordCheckOutputs(
+	stateDir: string,
+	key: (path: string) => string,
+	after: NonNullable<ReturnType<typeof checkedTree>>,
+	outputs: ReadonlyArray<string>,
+	onDiagnostic?: (error: unknown) => void,
+): void {
+	const fresh = new Map<string, string>();
+	for (const path of outputs) {
+		const token = after.snapshot.entries.get(path);
+		if (after.untracked?.has(path) && token?.startsWith("blob:")) fresh.set(key(path), token);
+	}
+	if (fresh.size === 0) return;
+	try {
+		withStateFileLockSync(memoPath(stateDir), () => {
+			const memo = readMemo(stateDir);
+			const recent = new Map(Object.entries(memo.outputs ?? {}));
+			for (const [id, token] of fresh) {
+				recent.delete(id);
+				recent.set(id, token);
+			}
+			memo.outputs = Object.fromEntries([...recent].slice(-512));
+			writeMemo(stateDir, memo);
+		});
+	} catch (error) {
+		onDiagnostic?.(error);
+	}
+}
+
+/**
+ * Remember only bytes produced by this check, never a verdict. A worker edit breaks the match (#18).
+ * Returns "matched" when every change is a new or previously recorded check output, "recorded_untracked"
+ * when only untracked files changed (recording the bytes just written so one rerun can recognize a report
+ * the worker wrote before the host check), and "changed" otherwise.
+ */
 export function checkOnlyWroteOutputs(
 	stateDir: string,
 	judgment: string,
 	before: NonNullable<ReturnType<typeof checkedTree>>,
 	after: NonNullable<ReturnType<typeof checkedTree>>,
 	onDiagnostic?: (error: unknown) => void,
-): boolean {
+): "matched" | "recorded_untracked" | "changed" {
 	const key = (path: string) => sha256Hex(JSON.stringify([judgment, before.tree.root, path]));
 	const previous = readMemo(stateDir).outputs;
-	const outputs = checkOutputPaths(
+	const matched = checkOutputPaths(
 		before.snapshot,
 		after.snapshot,
 		(path, token) =>
 			before.untracked?.has(path) === true && after.untracked?.has(path) === true && previous?.[key(path)] === token,
 	);
-	if (!outputs) return false;
-	const fresh = new Map<string, string>();
-	for (const path of outputs) {
-		const token = after.snapshot.entries.get(path);
-		if (after.untracked?.has(path) && token?.startsWith("blob:")) fresh.set(key(path), token);
+	if (matched !== null) {
+		recordCheckOutputs(stateDir, key, after, matched, onDiagnostic);
+		return "matched";
 	}
-	if (fresh.size > 0) {
-		try {
-			withStateFileLockSync(memoPath(stateDir), () => {
-				const memo = readMemo(stateDir);
-				const recent = new Map(Object.entries(memo.outputs ?? {}));
-				for (const [id, token] of fresh) {
-					recent.delete(id);
-					recent.set(id, token);
-				}
-				memo.outputs = Object.fromEntries([...recent].slice(-512));
-				writeMemo(stateDir, memo);
-			});
-		} catch (error) {
-			onDiagnostic?.(error);
-		}
+	const untracked = checkOutputPaths(
+		before.snapshot,
+		after.snapshot,
+		(path) => before.untracked?.has(path) === true && after.untracked?.has(path) === true,
+	);
+	if (untracked !== null && untracked.length > 0 && untracked.every((path) => after.untracked?.has(path) === true)) {
+		recordCheckOutputs(stateDir, key, after, untracked, onDiagnostic);
+		return "recorded_untracked";
 	}
-	return true;
+	return "changed";
 }
 
 /**

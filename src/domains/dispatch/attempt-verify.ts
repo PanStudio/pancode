@@ -30,7 +30,7 @@ import {
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { grade } from "./grading.js";
 import { compareHostVerificationBase, hostVerificationRejection, runHostVerification } from "./host-verification.js";
-import { runResolvedCheck } from "./host-verification-runner.js";
+import { isStaleCheckoutCheck, runResolvedCheck } from "./host-verification-runner.js";
 import type { ResolvedCheck } from "./host-verification-scope.js";
 import {
 	compromisedCause,
@@ -160,9 +160,9 @@ async function runRefusedPackageChecks(
 			env,
 			shellSandbox: sandbox,
 		});
-		// Aborted or unexecuted checks stay unrun and never reject the run.
+		// Aborted, unexecuted or stale checks stay unrun and never reject the run.
 		if (activeRun.aborted) mark(entry.idx, "unattended", "aborted");
-		else if (check.notRun !== undefined) mark(entry.idx, "unattended", "not_run");
+		else if (check.notRun !== undefined || isStaleCheckoutCheck(check)) mark(entry.idx, "unattended", "not_run");
 		else {
 			ran.push(check);
 			ranResolvedChecks.push(resolvedCheck);

@@ -24,7 +24,7 @@ import { PLAYBOOK_COMMAND_BASE_ENV } from "../agents/playbook-commands.js";
 import { CODE_STEP_CAPTURE_MAX_BYTES } from "./code-step.js";
 import type { DispatchRequest } from "./contract.js";
 import { BASE_PREFLIGHT_EXIT, BASE_PREFLIGHT_SCRIPT, baseModulesLinks } from "./host-verification-base.js";
-import { failsTheSameOnBase, hostCheckBaseNote } from "./host-verification-note.js";
+import { failsTheSameOnBase, hostCheckBaseNote, hostCheckNotRunNote } from "./host-verification-note.js";
 import {
 	BASE_REPLAY_CACHE_MAX,
 	BASE_REPLAY_LINES_MAX,
@@ -39,7 +39,7 @@ import {
 	taskCheckOutput,
 	taskRoots,
 } from "./host-verification-replay.js";
-import { checkDedupeKey, outputTail, runResolvedCheck } from "./host-verification-runner.js";
+import { checkDedupeKey, isStaleCheckoutCheck, outputTail, runResolvedCheck } from "./host-verification-runner.js";
 import {
 	lintFormatScopeArgv,
 	lintScriptFollowUpChecks,
@@ -385,8 +385,11 @@ export function hostVerificationRejection(
 	verification: RunHostVerification | undefined,
 ): { outcomeCode: "host_verification_rejected"; detail: string } | null {
 	if (verification?.status !== "rejected") return null;
-	// Name a failure the run is rejected for, not one its base already has.
+	// Name a failure the run is rejected for, not one its base already has or stale checkout evidence.
 	const failedCheck =
+		verification.checks.find(
+			(check) => check.exitCode !== 0 && !failsTheSameOnBase(check) && !isStaleCheckoutCheck(check),
+		) ??
 		verification.checks.find((check) => check.exitCode !== 0 && !failsTheSameOnBase(check)) ??
 		verification.checks.find((check) => check.exitCode !== 0);
 	return {
@@ -401,7 +404,9 @@ export function hostVerificationRejection(
 						: `host verification check '${failedCheck.check}' rejected with exit code ${failedCheck.exitCode}`) +
 			(failedCheck === undefined
 				? "; the base was not compared"
-				: `; ${hostCheckBaseNote(failedCheck)}. The host ran this check; rejection is not evidence that the worker skipped validation.`),
+				: failedCheck.notRun !== undefined
+					? `; ${hostCheckNotRunNote(failedCheck.notRun)}.`
+					: `; ${hostCheckBaseNote(failedCheck)}. The host ran this check; rejection is not evidence that the worker skipped validation.`),
 	};
 }
 
@@ -524,6 +529,12 @@ export async function runHostVerification(input: {
 		}
 	}
 	if (judgedNothingForNoTests(results)) return { status: "skipped", reason: NO_TESTS_COLLECTED_REASON, checks: results };
+	if (
+		results.some(isStaleCheckoutCheck) &&
+		results.every((check) => check.exitCode === 0 || isStaleCheckoutCheck(check))
+	) {
+		return { status: "skipped", reason: CHECKOUT_CHANGED_REASON, checks: results };
+	}
 	return {
 		status: results.every((check) => check.exitCode === 0) ? "verified" : "rejected",
 		checks: results,
@@ -531,6 +542,7 @@ export async function runHostVerification(input: {
 }
 
 const NO_TESTS_COLLECTED_REASON = "no_tests_collected";
+const CHECKOUT_CHANGED_REASON = "checkout_changed";
 
 /**
  * No check ran a test, and one ran but collected none. Such a run is not `verified`: that status lets the merge gate
@@ -801,7 +813,7 @@ export function createBatchVerificationGate(
 		const attribution: RunHostVerificationAttribution[] = [];
 		const chargedByKey = new Map<string, Set<string>>();
 		for (const [key, entry] of ran) {
-			if (entry.check.exitCode === 0) continue;
+			if (entry.check.exitCode === 0 || isStaleCheckoutCheck(entry.check)) continue;
 			const declarers = distinct.get(key)?.declarers ?? [];
 			const implicated = implicatedPaths(entry.outputExcerpt, entry.check.cwd);
 			const verdict = attributeFailure({ implicated, declarers, wave: members });
@@ -840,25 +852,25 @@ export function createBatchVerificationGate(
 						? { ...shared.check, argv: [...shared.check.argv] }
 						: { ...shared.check, argv: [...shared.check.argv], evidenceRunId: shared.owner },
 				);
-				if (shared.check.exitCode === 0) continue;
+				if (shared.check.exitCode === 0 || isStaleCheckoutCheck(shared.check)) continue;
 				if (chargedByKey.get(key)?.has(member.runId) === true) rejected = true;
 				else unimplicated = true;
 			}
+			const stale = own.some(isStaleCheckoutCheck);
+			const noTests = judgedNothingForNoTests(own);
 			entry.settle({
 				// `verified` states that every declared check passed, which is what
 				// `trust-status.ts:619` certifies and what the board and
 				// `worker-evidence.ts:161` print. An exculpated member's checks array
 				// still carries a non-zero exit code, so it seals its own status
 				// instead of borrowing that claim.
-				status: rejected
-					? "rejected"
-					: unimplicated
-						? "not_implicated"
-						: judgedNothingForNoTests(own)
-							? "skipped"
-							: "verified",
+				status: rejected ? "rejected" : unimplicated ? "not_implicated" : stale || noTests ? "skipped" : "verified",
 				...(!rejected && unimplicated ? { reason: "batch_settled_not_implicated" } : {}),
-				...(!rejected && !unimplicated && judgedNothingForNoTests(own) ? { reason: NO_TESTS_COLLECTED_REASON } : {}),
+				...(!rejected && !unimplicated && stale
+					? { reason: CHECKOUT_CHANGED_REASON }
+					: !rejected && !unimplicated && noTests
+						? { reason: NO_TESTS_COLLECTED_REASON }
+						: {}),
 				checks: own,
 				strategy: "batch-settled",
 				// Copied per receipt so no two members of the batch share a mutable array.
