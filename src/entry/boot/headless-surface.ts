@@ -4,6 +4,7 @@ import { segmentUsageFromView } from "../../cli/modes/json-stream.js";
 import { runHeadlessMainAgent } from "../../cli/modes/print.js";
 import { startRunOutput, writeLocalAnswer, writeRunDiagnostic } from "../../cli/run-failure.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../core/headless-permission.js";
+import { createHeadlessHostLifetime } from "../../core/headless-rescue.js";
 import { recordPackActivity } from "../../core/pack-activity.js";
 import { narrowTurnConstraints, templateTurnConstraints } from "../../core/turn-constraints.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -108,7 +109,47 @@ export async function runHeadlessSurface(
 			`pancode run: --max-cost-usd does not bound unpriced routes: ${unpricedRoutes.join(", ")}; declare connections[].pricing to bound them\n`,
 		);
 	}
+	const headlessControl = chat.attach?.configureHostMode({
+		mode: "headless",
+		independentHost: headless.independentHost === true,
+		starterSurface: "headless",
+		onHeadlessCallerExit: (event) => {
+			headlessLifetime?.handleCallerExit(event);
+		},
+	});
+	const headlessLifetime =
+		headlessControl === undefined
+			? null
+			: createHeadlessHostLifetime({
+					control: headlessControl,
+					disarmDeadline: () => headless.deadline?.settle(),
+					subscribeShutdown: (listener) => bus.subscribe("shutdown.requested", listener),
+					onRescued: (event) => {
+						headless.onCallerExit?.(event);
+						if (typeof process.send === "function") {
+							try {
+								process.send({
+									type: "rescued",
+									sessionId: event.sessionId,
+									exitCode: event.exitCode,
+									notice: event.notice ?? "",
+								});
+								process.disconnect?.();
+							} catch {
+								// Caller IPC channel already closed.
+							}
+						}
+					},
+					onCallerSettled: (event) => {
+						headless.onCallerExit?.(event);
+					},
+				});
+	if (headless.attachCeiling !== undefined && chat.attach !== undefined) {
+		await chat.attach.admit(headless.attachCeiling);
+	}
 	const unsubscribeHeadlessPermission = toolRegistry.onPermissionRequired((call, decision, meta) => {
+		// Once rescued into interactive mode, approvals wait for the interactive rescuer instead of auto-denying.
+		if (headlessLifetime?.wasRescued() === true) return;
 		void resolvePermission(
 			{ bus, registry: toolRegistry },
 			{
@@ -355,15 +396,31 @@ export async function runHeadlessSurface(
 				// The offer line is a courtesy; a ledger that cannot be read or written leaves the run's exit as it was.
 			}
 		}
+		if (headlessLifetime?.wasRescued() === true) {
+			// Rescued watched job: the waiting CLI caller already exited with code 6; keep the same host alive interactively.
+			const interactiveExitCode = await headlessLifetime.waitUntilInteractiveEnd();
+			await termination.shutdown(interactiveExitCode);
+			return { exitCode: interactiveExitCode, bootTimeMs: timer.snapshot().totalMs };
+		}
 		if (code === 0) {
 			// The armed task's lesson step waits on disk for the next attended process; the exit waits on no model.
 			memoryOwner.queueTaskLessons();
 			const meta = session?.current();
 			if (meta) saveTaskBankSnapshot(pancodeStateDir(), meta.id, taskMemoryBank.snapshot());
 		}
+		const settleReason =
+			headless.deadline?.expired() === true
+				? "timed_out"
+				: termination.getPhase() !== "idle"
+					? "canceled"
+					: code === 0
+						? "completed"
+						: "failed";
+		headlessLifetime?.settleOrdinary(settleReason, code);
 		await termination.shutdown(code);
 		return { exitCode: code, bootTimeMs: timer.snapshot().totalMs };
 	} finally {
+		headlessLifetime?.dispose();
 		unsubscribeHeadlessPermission();
 		unsubscribeHeadlessLedgerWake();
 		unsubscribeLoopGuardStop();

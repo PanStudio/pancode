@@ -8,9 +8,11 @@ import type { HeadlessSamplingOverrides } from "../cli/modes/headless-run-types.
 import type { ScriptedAnswers } from "../cli/run-answers.js";
 import type { PancodeSettings } from "../core/config.js";
 import type { CallRouteFlags } from "../core/route-layers.js";
+import type { HeadlessCallerExitEvent } from "../core/session-control-machine.js";
 import type { SettingsOrigin } from "../core/settings-layers.js";
 import type { SessionToolLimits } from "../core/tool-limit-flags.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
+import type { AttachRole } from "../domains/attach/protocol.js";
 import type { ThinkingLevel } from "../domains/providers/index.js";
 import type { SessionVerifier } from "../domains/safety/finish-contract.js";
 import type { HeadlessCompactionRequest } from "../domains/session/headless-compact.js";
@@ -141,6 +143,12 @@ export interface BootOptions {
 		 * registers ask_user and asks extension interviews, answered from the file.
 		 */
 		answers?: ScriptedAnswers;
+		/** True only when booted in a detached host process whose lifetime is separated from the waiting CLI caller. */
+		independentHost?: boolean;
+		/** Optional authorized live attach ceiling for watched headless jobs; omitted means unwatched. */
+		attachCeiling?: AttachRole;
+		/** Fired at most once when the waiting headless caller settles or is rescued into interactive mode. */
+		onCallerExit?: (event: HeadlessCallerExitEvent) => void;
 	};
 	acp?: {
 		transport?: AcpJsonRpcPeerTransport;
