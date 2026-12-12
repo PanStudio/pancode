@@ -715,6 +715,7 @@ function attachWorkerChannel(
 		child.stderr?.destroy();
 		child.unref();
 		end();
+		const rejectedBeforeAdmit = scope.announceFailed && !scope.announceAccepted;
 		if (!sawSpawnError && !scope.announceAccepted && !scope.announceFailed) {
 			scope.announceFailed = true;
 			appendStderr("[worker] Missing worker attestation: peer exited before announcing its route identity\n");
@@ -726,7 +727,9 @@ function attachWorkerChannel(
 		// A worker killed by a signal never ran its own drain, so even a trail
 		// that ends on a frame boundary cannot be known to be whole.
 		if (code === null && signal !== null && !sawSpawnError) {
-			markEvidenceIncomplete(`the worker was terminated by ${signal} before it finished its output`, true);
+			const reason = `the worker was terminated by ${signal} before it finished its output`;
+			if (rejectedBeforeAdmit) evidenceIncomplete ??= reason;
+			else markEvidenceIncomplete(reason, true);
 		}
 		// The signal itself stays in `signal`; receipts admit only exit codes 0-2,
 		// so a signal death reads as the generic failure code, never as 0.

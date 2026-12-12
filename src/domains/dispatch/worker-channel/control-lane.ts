@@ -106,8 +106,8 @@ export function createControlLane(
 	function handleControlLine(line: string): void {
 		const frame = parseControlFrame(line);
 		if (!frame.ok) {
-			appendStderr(`[worker] rejected control frame: ${frame.reason}\n`);
 			if (!scope.announceAccepted) failAttestation(`Invalid worker attestation: ${frame.reason}`);
+			else appendStderr(`[worker] rejected control frame: ${frame.reason}\n`);
 			return;
 		}
 		stampHeartbeat();

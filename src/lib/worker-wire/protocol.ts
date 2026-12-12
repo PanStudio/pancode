@@ -62,8 +62,10 @@ export const INTERNAL_HELPER_RESULT_KINDS = [
  * Version 3 carries the ledger as acknowledged proposals and credit-paged
  * deltas, so a version 2 worker would post into a channel that never answers
  * and is refused.
+ * Version 4 stamps the parent's clock on SSH `admit` frames and exits 254 to
+ * request detached-stdout spool replay.
  */
-export const WORKER_PROTOCOL_VERSION = 3;
+export const WORKER_PROTOCOL_VERSION = 4;
 
 export { CONTROL_FRAME_PREFIX };
 
@@ -774,8 +776,16 @@ function parseAttestation(value: unknown): FrameParseResult<WorkerAttestation> {
 		return { ok: false, reason: "announce attestation is not an object" };
 	}
 	const record = value;
-	if (record.protocolVersion !== WORKER_PROTOCOL_VERSION) {
-		return { ok: false, reason: `announce protocol version ${String(record.protocolVersion)} is unsupported` };
+	const protocolVersion = record.protocolVersion;
+	if (protocolVersion !== WORKER_PROTOCOL_VERSION) {
+		if (!isPositiveInteger(protocolVersion)) {
+			return { ok: false, reason: "announce protocolVersion must be a positive integer" };
+		}
+		const action =
+			protocolVersion < WORKER_PROTOCOL_VERSION
+				? "the worker is older; upgrade PanCode on the worker host"
+				: "this parent is older; upgrade PanCode on this machine";
+		return { ok: false, reason: `worker protocol ${protocolVersion}, parent ${WORKER_PROTOCOL_VERSION}: ${action}` };
 	}
 	const specVersion = readFiniteNumber(record, "specVersion");
 	if (specVersion === null) return { ok: false, reason: "announce specVersion must be a finite number" };
