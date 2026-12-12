@@ -192,6 +192,18 @@ export interface AttachQuestionView {
 	questions: AttachQuestionItem[];
 }
 
+/** Readonly input accepted at the host screen boundary before projecting to wire `AttachQuestionView`. */
+export interface AttachQuestionViewInput {
+	requestId: string;
+	questions: ReadonlyArray<{
+		question: string;
+		header?: string;
+		options?: ReadonlyArray<AttachQuestionOption>;
+		allowFreeText: boolean;
+		multiSelect?: boolean;
+	}>;
+}
+
 /** One question's answer inside a v2 `reply` command; maps 1:1 onto AskUserAnswer.options and value. */
 export interface AttachQuestionAnswer {
 	options?: ReadonlyArray<string>;
@@ -567,16 +579,7 @@ export function attachApprovalView(view: {
 }
 
 /** One open `ask_user` round reduced to the fields that may leave the host process. */
-export function attachQuestionView(view: {
-	requestId: string;
-	questions: ReadonlyArray<{
-		question: string;
-		header?: string;
-		options?: ReadonlyArray<AttachQuestionOption>;
-		allowFreeText: boolean;
-		multiSelect?: boolean;
-	}>;
-}): AttachQuestionView {
+export function attachQuestionView(view: AttachQuestionViewInput): AttachQuestionView {
 	return {
 		requestId: view.requestId,
 		questions: view.questions.map((item) => {
@@ -651,23 +654,51 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 		case "status":
 			if (!isRecord(value.status) || typeof value.status.phase !== "string") return null;
 			break;
-		case "approval.open":
+		case "approval.open": {
+			const req = value.request;
 			if (
-				!isRecord(value.request) ||
-				typeof value.request.requestId !== "string" ||
-				typeof value.request.tool !== "string" ||
-				typeof value.request.actionClass !== "string" ||
-				typeof value.request.reason !== "string" ||
-				!isRecord(value.request.origin) ||
-				(value.request.origin.kind !== "main" &&
-					(value.request.origin.kind !== "worker" ||
-						typeof value.request.origin.agentId !== "string" ||
-						typeof value.request.origin.runId !== "string"))
+				!isRecord(req) ||
+				typeof req.requestId !== "string" ||
+				req.requestId.length === 0 ||
+				req.requestId.length > 128 ||
+				typeof req.tool !== "string" ||
+				req.tool.length === 0 ||
+				req.tool.length > 128 ||
+				typeof req.actionClass !== "string" ||
+				req.actionClass.length === 0 ||
+				req.actionClass.length > 128 ||
+				typeof req.reason !== "string" ||
+				!isRecord(req.origin) ||
+				(req.origin.kind !== "main" &&
+					(req.origin.kind !== "worker" ||
+						typeof req.origin.agentId !== "string" ||
+						typeof req.origin.runId !== "string")) ||
+				(req.target !== undefined && typeof req.target !== "string") ||
+				(req.consequence !== undefined &&
+					(!Array.isArray(req.consequence) || !req.consequence.every((line) => typeof line === "string"))) ||
+				(req.mutation !== undefined &&
+					(!isRecord(req.mutation) ||
+						(req.mutation.kind !== "write" && req.mutation.kind !== "edit") ||
+						typeof req.mutation.bytes !== "number" ||
+						!Number.isInteger(req.mutation.bytes) ||
+						req.mutation.bytes < 0 ||
+						typeof req.mutation.replacements !== "number" ||
+						!Number.isInteger(req.mutation.replacements) ||
+						req.mutation.replacements < 0 ||
+						typeof req.mutation.digest !== "string"))
 			)
 				return null;
 			break;
+		}
 		case "approval.closed":
-			if (typeof value.requestId !== "string") return null;
+			if (
+				typeof value.requestId !== "string" ||
+				value.requestId.length === 0 ||
+				value.requestId.length > 128 ||
+				(value.status !== "granted" && value.status !== "denied" && value.status !== "expired") ||
+				(value.decidedBy !== undefined && typeof value.decidedBy !== "string")
+			)
+				return null;
 			break;
 		case "question.open":
 			if (

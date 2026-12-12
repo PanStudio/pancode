@@ -320,7 +320,6 @@ export class SessionService {
 					};
 				});
 				signal.addEventListener("abort", finish, { once: true });
-				const offClose = client.transport.onClose(finish);
 				const deliver = (params: unknown): void => {
 					if (signal.aborted) return;
 					const update = Value.Clean(AcpAttachUpdateNotificationSchema, structuredClone(params));
@@ -337,6 +336,15 @@ export class SessionService {
 					}
 					deliver(params);
 				});
+				const watchChildExit = async (): Promise<void> => {
+					while (!ended && !signal.aborted) {
+						if (client.transport.closed || (await client.transport.waitForExit(200))) {
+							finish();
+							return;
+						}
+					}
+				};
+				let exitWatcher: Promise<void> | null = null;
 				try {
 					const raw = await client.request<unknown>(ACP_ATTACH_JOIN_METHOD, { sessionId, cwd });
 					const joined = Value.Clean(AcpAttachJoinResultSchema, structuredClone(raw));
@@ -347,15 +355,18 @@ export class SessionService {
 					if (signal.aborted) return;
 					onFrame("attach.snapshot", joined);
 					for (const queued of early.splice(0)) deliver(queued);
-					if (!ended && !signal.aborted && !client.transport.closed) await done;
+					if (!ended && !signal.aborted && !client.transport.closed) {
+						exitWatcher = watchChildExit();
+						await done;
+					}
 				} finally {
 					ended = true;
 					signal.removeEventListener("abort", finish);
-					offClose();
 					offNotification();
 					if (watchId !== null && !client.transport.closed) {
 						await client.request(ACP_ATTACH_LEAVE_METHOD, { watchId, sessionId }, 1_000).catch(() => undefined);
 					}
+					await exitWatcher;
 				}
 			},
 			signal,

@@ -286,7 +286,8 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 						if (event.type === "hello") {
 							everAttached = true;
 							reconnectAttempt = 0;
-							ownerIdentity ??= currentOwnerIdentity(parsed.id);
+							const liveOwner = currentOwnerIdentity(parsed.id);
+							if (liveOwner !== null) ownerIdentity = liveOwner;
 						} else if (event.type === "bye") {
 							stopReason = "host-bye";
 						}

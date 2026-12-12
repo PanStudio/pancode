@@ -63,25 +63,63 @@ function ownerOnlyDir(dir: string): void {
 	if ((stat.mode & 0o077) !== 0) chmodSync(dir, 0o700);
 }
 
-/** Split a byte stream into lines, refusing one longer than `maxBytes`. */
+const LF = 0x0a;
+const CR = 0x0d;
+
+/** Split a byte stream into UTF-8 lines, framing raw bytes before decoding and refusing any line over `maxBytes`. */
 function boundedLineReader(
 	maxBytes: number,
 	onLine: (line: string) => void,
 	onOverflow: () => void,
 ): (chunk: Buffer) => void {
-	let pending = "";
+	let pending: Buffer = Buffer.alloc(0);
+	let overflowed = false;
+	const triggerOverflow = (): void => {
+		overflowed = true;
+		pending = Buffer.alloc(0);
+		onOverflow();
+	};
 	return (chunk) => {
-		pending += chunk.toString("utf8");
-		for (;;) {
-			const end = pending.indexOf("\n");
-			if (end === -1) break;
-			const line = pending.slice(0, end).replace(/\r$/u, "");
-			pending = pending.slice(end + 1);
-			if (line.length > 0) onLine(line);
-		}
-		if (Buffer.byteLength(pending, "utf8") > maxBytes) {
-			pending = "";
-			onOverflow();
+		if (overflowed || chunk.length === 0) return;
+		let offset = 0;
+		while (offset < chunk.length) {
+			const nl = chunk.indexOf(LF, offset);
+			if (nl === -1) {
+				const tailLen = chunk.length - offset;
+				// Allow one trailing CR that may pair with an LF starting the next chunk.
+				const crAllowance = chunk[chunk.length - 1] === CR ? 1 : 0;
+				if (pending.length + tailLen > maxBytes + crAllowance) {
+					triggerOverflow();
+					return;
+				}
+				const tail = offset === 0 ? chunk : chunk.subarray(offset);
+				pending = pending.length === 0 ? Buffer.from(tail) : Buffer.concat([pending, tail]);
+				return;
+			}
+			const partLen = nl - offset;
+			const part = chunk.subarray(offset, nl);
+			const hasCr = partLen > 0 ? part[partLen - 1] === CR : pending.length > 0 && pending[pending.length - 1] === CR;
+			const lineBytes = pending.length + partLen - (hasCr ? 1 : 0);
+			if (lineBytes > maxBytes) {
+				triggerOverflow();
+				return;
+			}
+			if (lineBytes > 0) {
+				const trimmedPart = hasCr && partLen > 0 ? part.subarray(0, partLen - 1) : part;
+				const trimmedPending = hasCr && partLen === 0 ? pending.subarray(0, pending.length - 1) : pending;
+				const buf =
+					trimmedPending.length === 0
+						? trimmedPart
+						: trimmedPart.length === 0
+							? trimmedPending
+							: Buffer.concat([trimmedPending, trimmedPart]);
+				pending = Buffer.alloc(0);
+				onLine(buf.toString("utf8"));
+				if (overflowed) return;
+			} else {
+				pending = Buffer.alloc(0);
+			}
+			offset = nl + 1;
 		}
 	};
 }
@@ -198,22 +236,25 @@ export interface AttachOwnerIdentity {
 }
 
 /**
- * Whether `sessionId`'s owner is proven alive, proven stopped, or unknown.
- * Never lets a missing heartbeat or dropped socket link alone prove the owner stopped:
- * only a dead/recycled local PID or an explicit termination request proves stop.
+ * Whether `sessionId`'s owner is proven alive, proven stopped, running on another host, or unknown.
+ * Never lets a missing or stale heartbeat or a dropped socket link alone prove the owner stopped:
+ * only a confirmed dead/recycled local PID or an explicit termination request proves stop.
  */
 export function attachOwnerState(
 	sessionId: string,
 	knownOwner?: AttachOwnerIdentity | null,
-): "live" | "stopped" | "unknown" {
+): "live" | "stopped" | "foreign" | "unknown" {
 	const live = listLiveSessions().sessions.find((view) => view.record.id === sessionId);
 	if (live !== undefined) {
 		const hostState = ownerOnThisHost(live);
 		if (hostState === "gone" || live.terminateRequested) return "stopped";
-		if (hostState === "alive") return "live";
-		return live.stale ? "stopped" : "live";
+		return hostState === "foreign" ? "foreign" : "live";
 	}
-	if (knownOwner != null && hostOwnerState(knownOwner) === "gone") return "stopped";
+	if (knownOwner != null) {
+		const knownState = hostOwnerState(knownOwner);
+		if (knownState === "gone") return "stopped";
+		if (knownState === "foreign") return "foreign";
+	}
 	return "unknown";
 }
 

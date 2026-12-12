@@ -39,7 +39,7 @@ import type { AttachPagePort } from "../domains/attach/index.js";
 import type {
 	AttachBlock,
 	AttachQuestionAnswer,
-	AttachQuestionView,
+	AttachQuestionViewInput,
 	AttachRole,
 	AttachStatus,
 } from "../domains/attach/protocol.js";
@@ -75,13 +75,13 @@ export interface AttachApprovalScreenPort {
 
 /** Thin ask_user interview port injected by an attended surface. */
 export interface AttachQuestionScreenPort {
-	questionOnScreen(): AttachQuestionView | null;
+	questionOnScreen(): AttachQuestionViewInput | null;
 	answerOnScreen(
 		requestId: string,
 		answers: ReadonlyArray<AttachQuestionAnswer>,
 		by: { answeredBy: string },
 	): AttachQuestionOutcome;
-	onQuestionOpened(listener: (view: AttachQuestionView) => void): () => void;
+	onQuestionOpened(listener: (view: AttachQuestionViewInput) => void): () => void;
 	onQuestionClosed(
 		listener: (event: { requestId: string; status: "answered" | "cancelled" | "expired"; answeredBy?: string }) => void,
 	): () => void;
