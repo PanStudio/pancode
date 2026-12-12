@@ -11,7 +11,7 @@ import type { DomainBundle, DomainContext, DomainExtension } from "../../core/do
 import { configureGitCommitAttribution } from "../../core/git-commit-attribution.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../../core/guardrails.js";
 import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
-import { keepRouteLayers } from "../../core/route-layers.js";
+import { attachRouteLayers, keepRouteLayers, routeLayersOf } from "../../core/route-layers.js";
 import { pinRunSettings } from "../../core/run-overrides.js";
 import type { ChangeKind } from "../../core/settings-change-kind.js";
 import { formatSettingsLayerWarning } from "../../core/settings-layer-diagnostics.js";
@@ -22,6 +22,7 @@ import {
 	updateLayeredSettings,
 	updateProjectLocalSettings,
 } from "../../core/settings-layers.js";
+import { filterKnownAgentRouteTable } from "../../core/settings-validate-sections.js";
 import type { ConfigChangePayload, ConfigChangeScope, ConfigChangeSource } from "../../core/telemetry/live-events.js";
 import { onHostInterfaceChange, withHostInterface } from "../../core/terminal-host.js";
 import { assertAgentIdNamespace } from "./agent-namespace.js";
@@ -59,6 +60,7 @@ export function createConfigBundle(
 	let projectWarning: string | null = null;
 	let reloadsHeld = options.holdReloads === true;
 	let reloadPending = false;
+	let inMemoryInitialSnapshot = initialSettings !== undefined && options.initialSources === undefined;
 	const sessionConnections = new Map<string, PancodeSettings["connections"][number]>();
 	function retainSessionConnections(settings: PancodeSettings): PancodeSettings {
 		for (const connection of sessionConnections.values()) {
@@ -175,10 +177,48 @@ export function createConfigBundle(
 			return;
 		}
 		publishReloadFailure(null);
+		inMemoryInitialSnapshot = false;
 		snapshot = settle(next, nextSources);
 		configureGitCommitAttribution(next.integrations.git);
 		if (!prev) return;
 		dispatchChange(prev, snapshot, "file");
+	}
+
+	function syncKnownAgents(syncOptions?: { dispatch?: boolean }): void {
+		if (!snapshot) return;
+		let layered: ReturnType<typeof readStrictLayeredSettings>;
+		try {
+			layered = readStrictLayeredSettings(process.cwd());
+		} catch (err) {
+			publishReloadFailure(settingsReloadFailure(err));
+			return;
+		}
+		const warning = formatSettingsLayerWarning(layered);
+		if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
+		projectWarning = warning;
+		if (inMemoryInitialSnapshot) {
+			const externalAgentIds = new Set(snapshot.integrations.externalAgents.entries.map((entry) => entry.id));
+			const filteredLayers = routeLayersOf(snapshot, { includeDefault: false }).map((layer) => ({
+				...layer,
+				table: filterKnownAgentRouteTable(layer.table, externalAgentIds),
+				...(layer.set !== undefined
+					? { set: { ...layer.set, table: filterKnownAgentRouteTable(layer.set.table, externalAgentIds) } }
+					: {}),
+			}));
+			attachRouteLayers(snapshot, filteredLayers);
+			return;
+		}
+		const prev = snapshot;
+		try {
+			assertAgentNamespace(layered.settings);
+		} catch (err) {
+			publishReloadFailure(settingsReloadFailure(err));
+			return;
+		}
+		publishReloadFailure(null);
+		snapshot = settle(layered.settings, layered.sources);
+		configureGitCommitAttribution(layered.settings.integrations.git);
+		if (syncOptions?.dispatch === true && !reloadsHeld) dispatchChange(prev, snapshot, "file");
 	}
 
 	const extension: DomainExtension = {
@@ -238,6 +278,7 @@ export function createConfigBundle(
 			assertAgentNamespace(next);
 			return next;
 		});
+		inMemoryInitialSnapshot = false;
 		snapshot = settle(normalized, readLayeredSettings(process.cwd()).sources);
 		configureGitCommitAttribution(normalized.integrations.git);
 		dispatchChange(previous, snapshot, source, scope, localMainEdit);
@@ -245,6 +286,7 @@ export function createConfigBundle(
 
 	const contract: ConfigContract = {
 		reload: onWatcherFire,
+		syncKnownAgents,
 		holdReloads(connections = []) {
 			for (const connection of connections) sessionConnections.set(connection.id, connection);
 			reloadsHeld = true;
