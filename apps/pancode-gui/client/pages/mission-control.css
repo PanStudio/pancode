@@ -122,16 +122,6 @@
 	.mission__figures {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
-	/* At 320px the seven touch controls leave only 2px for the title. Break at the existing spacer. */
-	@media (max-width: 379px) {
-		.wb-bar:has(+ .mission) {
-			flex-wrap: wrap;
-			row-gap: 0;
-		}
-		.wb-bar:has(+ .mission) > .wb-bar__spacer {
-			flex-basis: 100%;
-		}
-	}
 	.mission__figures > :nth-child(2n) {
 		border-right: 0;
 	}
@@ -147,6 +137,16 @@
 	.mission__toolbar select {
 		flex: 1;
 		max-width: none;
+	}
+}
+/* At 320px the seven touch controls leave only 2px for the title. Break at the existing spacer. */
+@media (max-width: 379px) {
+	.wb-bar:has(+ .mission) {
+		flex-wrap: wrap;
+		row-gap: 0;
+	}
+	.wb-bar:has(+ .mission) > .wb-bar__spacer {
+		flex-basis: 100%;
 	}
 }
 .mission__filters {
