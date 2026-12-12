@@ -811,9 +811,9 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 				"    $env:WSLENV=if($env:WSLENV){($env:WSLENV.TrimEnd(':') + ':PANCODE_LAUNCHER_NOTICE/u')}else{'PANCODE_LAUNCHER_NOTICE/u'}",
 				"  }",
 				"  if($null -ne $wslArgv){",
-				"    # PanTerm's Windows ConPTY backend joins `-e` args with spaces before CreateProcessW, so keep one quoting layer for ConPTY.",
-				"    $runPtArgs=$ptArgs + ' -e ' + (($wslArgv | ForEach-Object { Quote-WinArg (Quote-WinArg $_) }) -join ' ')",
+				"    # PanTerm receives argv and quotes it for ConPTY itself.",
 				"    $runFallbackArgs=(($wslArgv | ForEach-Object { Quote-WinArg $_ }) -join ' ')",
+				"    $runPtArgs=$ptArgs + ' -e ' + $runFallbackArgs",
 				"  }",
 				"}",
 			]
