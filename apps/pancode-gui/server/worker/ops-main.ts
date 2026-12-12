@@ -37,12 +37,18 @@ serveWorker(async (call, progress) => {
 	if (call.method === "settings.write") {
 		const { writeSettingControl } = await import("../pancode/adapters/settings-controls.js");
 		const written = writeSettingControl(call.params.cwd ?? null, call.params.write);
-		if (call.params.write.path === "interface.openAtLogin") {
+		const only =
+			call.params.write.path === "interface.openAtLogin"
+				? ("openAtLogin" as const)
+				: call.params.write.path === "interface.windowStartState"
+					? ("windowStartState" as const)
+					: null;
+		if (only !== null) {
 			let notice: string | null = null;
 			try {
-				notice = await (await import("../launcher/login-entry.js")).syncLoginEntry();
+				notice = await (await import("../launcher/login-entry.js")).syncWindowSettings({ only });
 			} catch (error) {
-				notice = `PanCode could not update the sign-in entry: ${error instanceof Error ? error.message : String(error)}`;
+				notice = `PanCode could not update window settings: ${error instanceof Error ? error.message : String(error)}`;
 			}
 			if (notice !== null) return { ...written, notice };
 		}

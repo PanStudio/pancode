@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { installBackground } from "../server/launcher/background.js";
 import { backgroundPaths, newBackgroundConfig } from "../server/launcher/background-config.js";
 import { installLauncher, launcherStatus } from "../server/launcher/install.js";
+import { ownedLoginEntry, syncWindowSettings } from "../server/launcher/login-entry.js";
 import { prepareGuiUninstall } from "../server/launcher/uninstall.js";
 import { installWindowsLauncher, windowsToWsl } from "../server/launcher/windows.js";
 import { isolatePancodeEnvForTest } from "./harness/scratch-home.js";
@@ -265,4 +266,71 @@ test("WSL GUI uninstall previews and removes Start Menu shortcut while leaving W
 	assert.ok(await stat(join(ptDir, "panterm.exe")));
 	assert.equal((await launcherStatus(desktopPrefix, "linux")).status, "absent");
 	assert.deepEqual((await prepareGuiUninstall(options, svc.control, "linux", runPs)).items, []);
+});
+
+test("a login entry PanCode did not write is never changed or removed on Linux, macOS, and Windows/WSL", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-foreign-login-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const home = join(root, "home");
+	const configDir = join(root, "config");
+	const stateDir = join(root, "state");
+	const xdgConfig = join(home, ".config");
+	await mkdir(configDir, { recursive: true });
+	const setLogin = (on: boolean) =>
+		writeFile(join(configDir, "settings.yaml"), `version: 2\ninterface:\n  openAtLogin: ${on}\n`);
+	const assertPreserved = async (file: string, content: string, opts: Parameters<typeof syncWindowSettings>[0]) => {
+		await mkdir(join(file, ".."), { recursive: true });
+		await writeFile(file, content);
+		for (const on of [true, false]) {
+			await setLogin(on);
+			const notice = await syncWindowSettings({ ...opts, only: "openAtLogin" });
+			assert.match(notice ?? "", /did not write it/u);
+			assert.equal(await readFile(file, "utf8"), content);
+		}
+		assert.equal(await ownedLoginEntry(opts), null);
+		assert.equal(await readFile(file, "utf8"), content);
+	};
+
+	// Linux XDG autostart
+	await assertPreserved(
+		join(xdgConfig, "autostart", "dev.pancode.PanCode.desktop"),
+		"[Desktop Entry]\nName=Other\nExec=/bin/true\n",
+		{ platform: "linux", env: { HOME: home, PANCODE_CONFIG_DIR: configDir, XDG_CONFIG_HOME: xdgConfig }, stateDir },
+	);
+
+	// macOS LaunchAgent
+	await assertPreserved(
+		join(home, "Library", "LaunchAgents", "dev.pancode.PanCode.login.plist"),
+		"<plist>foreign</plist>\n",
+		{ platform: "darwin", env: { HOME: home, PANCODE_CONFIG_DIR: configDir }, stateDir },
+	);
+
+	// Windows/WSL Startup\PanCode.lnk
+	const mountRoot = join(root, "mnt");
+	const winBase = join(mountRoot, "c", "Users", "dev");
+	for (const d of ["Programs", "Startup", "Local"]) await mkdir(join(winBase, d), { recursive: true });
+	const bgDir = join(stateDir, "gui/background");
+	await mkdir(bgDir, { recursive: true });
+	const runPs = async (_script: string, values: Record<string, string> = {}) => {
+		for (const key of ["PANCODE_WIN_MENU_PATH", "PANCODE_WIN_STARTUP_PATH", "PANCODE_WIN_LOGIN_PATH"]) {
+			if (values[key]) await writeFile(windowsToWsl(values[key], mountRoot), "stub");
+		}
+		return "";
+	};
+	const wslEnv = { HOME: home, PANCODE_CONFIG_DIR: configDir, WSL_DISTRO_NAME: "Ubuntu-24.04", PATH: "" };
+	await installWindowsLauncher(
+		bgDir,
+		{ ...launch, icon: fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url)) },
+		["C:\\Users\\dev\\Programs", "C:\\Users\\dev\\Startup", "C:\\Users\\dev\\Local", ""],
+		"linux",
+		runPs,
+		wslEnv,
+		{ mountRoot, wsl: true },
+	);
+	await assertPreserved(join(winBase, "Startup", "PanCode.lnk"), "foreign-shortcut", {
+		platform: "linux",
+		env: wslEnv,
+		stateDir,
+		runPs,
+	});
 });

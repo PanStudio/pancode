@@ -12,6 +12,7 @@ import {
 	pantermConfigDir,
 	pantermShell,
 	readInstallerRecord,
+	readUserWindowSettings,
 	resolvePancodeDirs,
 	StateFileLockTimeoutError,
 	withStateFileLock,
@@ -26,7 +27,14 @@ import {
 	matchesOwnedDesktopEntry,
 } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
-import { defaultMacosApplicationsDir, installMacosApp, macosAppStatus, uninstallMacosApp } from "./macos-app.js";
+import {
+	defaultMacosApplicationsDir,
+	installMacosApp,
+	macosAppStatus,
+	START_MAXIMIZED_MARKER,
+	syncStartMaximizedMarker,
+	uninstallMacosApp,
+} from "./macos-app.js";
 import {
 	canonicalizePrefix,
 	isPrivatePrefixLauncherDir,
@@ -774,6 +782,12 @@ export async function installLauncher(
 					await writeTrackedAtomic(writtenFiles, exclusiveOwnerPath, nextOwnerPayload, 0o600, true, priorOwnerSnapshot);
 				}
 			}
+			const markerDir = launch.pantermLauncher ? dirname(launch.pantermLauncher) : launch.pantermConfig;
+			if (markerDir !== undefined) {
+				await syncStartMaximizedMarker(markerDir, readUserWindowSettings().windowStartState === "maximized").catch(
+					() => undefined,
+				);
+			}
 			return launcherStatus(prefix, platform);
 		} catch (error) {
 			return await rollbackWrittenFiles(writtenFiles, error);
@@ -891,6 +905,9 @@ export async function uninstallLauncher(
 						}
 					}
 					if (recorded.configDir !== null && recorded.configHash !== null) {
+						await unlink(join(recorded.configDir, START_MAXIMIZED_MARKER)).catch((error: NodeJS.ErrnoException) => {
+							if (!missing(error)) throw error;
+						});
 						const configFile = join(recorded.configDir, "config.toml");
 						const configText = await contents(configFile).catch(() => null);
 						if (configText !== null && sha256Hex(configText) === recorded.configHash) {
@@ -942,11 +959,13 @@ async function pantermEntry(
 export async function launcher(args: string[], paths: LaunchPaths, platform: NodeJS.Platform = process.platform) {
 	const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { prefix: { type: "string" } } });
 	const command = positionals[0];
-	// The sign-in entry (interface.openAtLogin) names the default window launcher, so it follows that one.
-	const login = values.prefix === undefined ? await import("./login-entry.js") : null;
-	if (command === "login" && login !== null && positionals.length === 1) {
-		// Every settings surface runs this as it saves the setting; it prints only what the operator must know.
-		const notice = await login.syncLoginEntry();
+	// The sign-in entry and start-maximized marker follow the default window launcher.
+	const sync = values.prefix === undefined ? await import("./login-entry.js") : null;
+	if (command === "sync" && sync !== null && positionals.length <= 2) {
+		const target = positionals[1];
+		if (target !== undefined && target !== "openAtLogin" && target !== "windowStartState")
+			throw new Error("Usage: pancode gui launcher sync [openAtLogin|windowStartState]");
+		const notice = await sync.syncWindowSettings(target ? { only: target } : {});
 		if (notice !== null) console.log(notice);
 		return;
 	}
@@ -978,10 +997,10 @@ export async function launcher(args: string[], paths: LaunchPaths, platform: Nod
 				: await launcherStatus(prefix, platform);
 	console.log(JSON.stringify(result, null, 2));
 	if (result.status === "conflict" || result.status === "unavailable") process.exitCode = 1;
-	else if (command === "install" && login !== null) {
-		const notice = await login.syncLoginEntry();
+	else if (command === "install" && sync !== null) {
+		const notice = await sync.syncWindowSettings();
 		if (notice !== null) console.error(notice);
-	} else if (command === "uninstall" && login !== null) {
-		await (await login.ownedLoginEntry())?.remove();
+	} else if (command === "uninstall" && sync !== null) {
+		await (await sync.ownedLoginEntry())?.remove();
 	}
 }

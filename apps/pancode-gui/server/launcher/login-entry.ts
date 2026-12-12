@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Sign-in entry behind `interface.openAtLogin`: XDG autostart on Linux, LaunchAgent on macOS, and
- * `Startup\PanCode.lnk` on Windows/WSL. PanCode modifies or removes only an entry it can verify it wrote;
- * any other file or symlink stays untouched with one sentence explaining why.
+ * Shared reconciler for `interface.openAtLogin` (XDG autostart, macOS LaunchAgent, Windows/WSL `Startup\PanCode.lnk`)
+ * and `interface.windowStartState` (`start-maximized` marker in the window's config directory). PanCode modifies or
+ * removes only a sign-in entry it can verify it wrote; any other file or symlink stays with one sentence explaining why.
  */
 
 import { realpathSync } from "node:fs";
-import { unlink } from "node:fs/promises";
+import { readdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { makeDirectory, readUserWindowSettings, resolvePancodeDirs, xdgBaseDir } from "../pancode/http-shims.js";
@@ -15,8 +15,8 @@ import { isWsl, type runWindowsPowerShell } from "../process-policy.js";
 import { desktopArgument, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile } from "./fs-util.js";
 import { contents, launcherStatus } from "./install.js";
-import { MACOS_APP_NAME, macosAppStatus, publishFile } from "./macos-app.js";
-import { windowsLoginShortcut } from "./windows.js";
+import { MACOS_APP_NAME, macosAppStatus, publishFile, syncStartMaximizedMarker } from "./macos-app.js";
+import { windowsLoginShortcut, windowsPantermConfigDir } from "./windows.js";
 
 type EntryState = "absent" | "own" | "sibling" | "other";
 interface LoginEntry {
@@ -24,11 +24,12 @@ interface LoginEntry {
 	state: EntryState;
 	notice?: string;
 }
-interface LoginOptions {
+interface SyncOptions {
 	platform?: NodeJS.Platform;
 	env?: NodeJS.ProcessEnv;
 	stateDir?: string;
 	runPs?: typeof runWindowsPowerShell;
+	only?: "openAtLogin" | "windowStartState";
 }
 
 const MACOS_AGENT_LABEL = `${launcherId}.login`;
@@ -135,7 +136,31 @@ async function fileEntry(
 	return { path, state: "own" };
 }
 
-async function loginEntry(want: boolean | undefined, options: LoginOptions): Promise<LoginEntry> {
+async function syncStartMaximized(
+	maximized: boolean,
+	platform: NodeJS.Platform,
+	env: NodeJS.ProcessEnv,
+	stateDir: string,
+): Promise<void> {
+	const dirs = new Set<string>();
+	if (platform === "win32" || (platform === "linux" && isWsl(env, platform))) {
+		const { defaultBackgroundDir } = await import("./background.js");
+		const dir = await windowsPantermConfigDir(await defaultBackgroundDir(stateDir));
+		if (dir !== null) dirs.add(dir);
+	} else {
+		const base = join(stateDir, "panterm");
+		dirs.add(base);
+		if (platform === "linux") {
+			for (const bucket of ["prefixes", "instances"]) {
+				const entries = await readdir(join(base, bucket), { withFileTypes: true }).catch(() => []);
+				for (const entry of entries) if (entry.isDirectory()) dirs.add(join(base, bucket, entry.name, "panterm"));
+			}
+		}
+	}
+	for (const dir of dirs) await syncStartMaximizedMarker(dir, maximized);
+}
+
+async function loginEntry(want: boolean | undefined, options: SyncOptions): Promise<LoginEntry> {
 	const platform = options.platform ?? process.platform;
 	const env = options.env ?? process.env;
 	const stateDir = options.stateDir ?? resolvePancodeDirs().state;
@@ -174,17 +199,24 @@ async function loginEntry(want: boolean | undefined, options: LoginOptions): Pro
 	return { path: null, state: "absent" };
 }
 
-/** Reconciles the sign-in entry with `interface.openAtLogin`; returns one sentence when the user should know. */
-export async function syncLoginEntry(options: LoginOptions = {}): Promise<string | null> {
-	const want = readUserWindowSettings(configDirFor(options.env ?? process.env)).openAtLogin;
-	const found = await loginEntry(want, options);
+/** Reconciles `interface.windowStartState` and `interface.openAtLogin`; returns one sentence when the user should know. */
+export async function syncWindowSettings(options: SyncOptions = {}): Promise<string | null> {
+	const platform = options.platform ?? process.platform;
+	const env = options.env ?? process.env;
+	const stateDir = options.stateDir ?? resolvePancodeDirs().state;
+	const settings = readUserWindowSettings(configDirFor(env));
+	if (options.only !== "openAtLogin") {
+		await syncStartMaximized(settings.windowStartState === "maximized", platform, env, stateDir);
+	}
+	if (options.only === "windowStartState") return null;
+	const found = await loginEntry(settings.openAtLogin, options);
 	if (found.notice) return found.notice;
 	return found.path !== null && found.state === "other" ? leftAlone(found.path) : null;
 }
 
 /** Returns PanCode's verified sign-in entry for uninstall, or null when absent or unverified. */
 export async function ownedLoginEntry(
-	options: LoginOptions = {},
+	options: SyncOptions = {},
 ): Promise<{ path: string; remove: () => Promise<void> } | null> {
 	const found = await loginEntry(undefined, options);
 	if (found.path === null || found.state !== "own") return null;

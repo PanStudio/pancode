@@ -20,7 +20,7 @@ import {
 import { isWsl, runWindowsPowerShell } from "../process-policy.js";
 import { type LaunchPaths, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
-import { resolveStableLauncher, windowLaunchArguments } from "./macos-app.js";
+import { resolveStableLauncher, START_MAXIMIZED_MARKER, syncStartMaximizedMarker } from "./macos-app.js";
 import { terminalCommand } from "./panterm.js";
 import {
 	formatFolderActionLabel,
@@ -670,24 +670,6 @@ export function headlessPowerShellArguments(
 	return args;
 }
 
-function windowLaunchStep(command: readonly string[], sysRoot: string): string {
-	const [program, ...args] = /\.(?:cmd|bat)$/iu.test(command[0] ?? "")
-		? [win32.join(sysRoot, "System32", "cmd.exe"), "/c", ...command]
-		: command;
-	if (program === undefined) return "";
-	return `try { $wl=New-Object System.Diagnostics.ProcessStartInfo; $wl.FileName=${psSingleQuoted(program)}; $wl.Arguments=${psSingleQuoted(args.map(windowsArgument).join(" "))}; $wl.UseShellExecute=$false; $wl.CreateNoWindow=$true; $wp=[System.Diagnostics.Process]::Start($wl); if(-not $wp.WaitForExit(15000)){ $wp.Kill() } } catch {}`;
-}
-
-function windowLaunchCommand(
-	pantermDir: string,
-	pancode: readonly string[],
-	wsl?: { exe: string; distro: string; user: string },
-): string[] {
-	return wsl
-		? [wsl.exe, "-d", wsl.distro, "-u", wsl.user, "--cd", pantermDir, "--exec", ...pancode, ...windowLaunchArguments(".")]
-		: [...pancode, ...windowLaunchArguments(pantermDir)];
-}
-
 export interface WindowsJumpListItem {
 	title: string;
 	target: string;
@@ -767,8 +749,6 @@ export type WindowsEmbeddedLaunchSpec = {
 	dataToolsDir?: string;
 	systemRoot?: string;
 	fallbackCommand: readonly string[];
-	/** The PanCode command that applies `interface.windowStartState` to `pantermDir` before PanTerm starts. */
-	windowLaunchCommand?: readonly string[];
 	/** Set when the launched PanCode runs inside a WSL2 distribution so `-Directory` / `-PickFolder` pass `--cd`. */
 	wslShell?: { distro: string; user: string; command: readonly string[] };
 };
@@ -795,7 +775,6 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		: [...spec.fallbackCommand];
 	const ptArgs = nativePantermArguments(spec.pantermDir);
 	const fallbackArgs = fallbackArgv.map(windowsArgument).join(" ");
-	const windowLaunch = windowLaunchStep(spec.windowLaunchCommand ?? [], sysRoot);
 	const pantermVersion = readPantermVersion();
 	const resolveLines = [
 		"$pt=Find-InRoot $env:PANCODE_PROGRAMS_DIR",
@@ -862,7 +841,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		...resolveLines,
 		"$launched=$false; $winStyle=if($Minimized){[System.Diagnostics.ProcessWindowStyle]::Minimized}else{[System.Diagnostics.ProcessWindowStyle]::Normal}",
 		"if($pt -and (Test-Path -LiteralPath (Join-Path $cfgDir 'config.toml') -PathType Leaf)){ " +
-			(windowLaunch ? `${windowLaunch}; ` : "") +
+			`$sm=Join-Path $cfgDir '${START_MAXIMIZED_MARKER}'; $st=Join-Path $cfgDir 'window-state.toml'; if((Test-Path -LiteralPath $sm -PathType Leaf) -and (Test-Path -LiteralPath $st -PathType Leaf) -and (((Get-Item -LiteralPath $st -Force -ErrorAction SilentlyContinue).Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)){ try { $t=[IO.File]::ReadAllText($st); $n=[regex]::Replace($t,'(?m)^maximized\\s*=\\s*false(?=\\r?$)','maximized = true'); if($n -ne $t){ [IO.File]::WriteAllText($st,$n) } } catch {} }; ` +
 			"if($runPtArgs -eq $ptArgs){ $env:PANCODE_LAUNCHER_WINDOW='1'; if($NewWindow){ $runPtArgs+=' --working-dir ' + (Quote-WinArg ([Environment]::CurrentDirectory)) } } else { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore }; try { $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$pt; $psi.Arguments=$runPtArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=$winStyle; $proc=[System.Diagnostics.Process]::Start($psi); if($null -ne $proc){ if($Minimized){ try { $idCs=Join-Path $PSScriptRoot 'identity.cs'; if(Test-Path -LiteralPath $idCs -PathType Leaf){ Add-Type -Path $idCs; for($i=0;$i -lt 25 -and -not $proc.HasExited;$i++){ $proc.Refresh(); if($proc.MainWindowHandle -ne [IntPtr]::Zero){ [PancodeIdentity]::Minimize($proc.MainWindowHandle.ToInt64()); break }; Start-Sleep -Milliseconds 200 } } } catch {} }; if($proc.WaitForExit(1500)){ $launched=($proc.ExitCode -eq 0) } else { $launched=$true } } } catch { $launched=$false } finally { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore } }",
 		"if(-not $launched){ $sysRoot=if($env:SystemRoot){$env:SystemRoot}else{'C:\\Windows'}; $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=Join-Path $sysRoot 'System32\\conhost.exe'; $psi.Arguments=$runFallbackArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=$winStyle; [void][System.Diagnostics.Process]::Start($psi) }",
 		"} catch { Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show(('PanCode could not open.' + [Environment]::NewLine + $_.Exception.Message + [Environment]::NewLine + 'Run: pancode doctor --fix'), 'PanCode launch failed', 'OK', 'Error'); exit 1 }",
@@ -1708,14 +1687,6 @@ async function installNativeWindowsLauncher(
 						dataToolsDir,
 						systemRoot,
 						fallbackCommand,
-						windowLaunchCommand:
-							wslTarget !== null
-								? windowLaunchCommand(pantermDirectory, [wslTarget.command], {
-										exe: win32.join(systemRoot, "System32", "wsl.exe"),
-										distro: wslTarget.distro,
-										user: wslTarget.user,
-									})
-								: windowLaunchCommand(pantermDirectory, fallbackCommand),
 						...(wslTarget !== null
 							? { wslShell: { distro: wslTarget.distro, user: wslTarget.user, command: [wslTarget.command] } }
 							: {}),
@@ -1853,8 +1824,6 @@ async function wslLauncherContent(
 	}
 	const pantermDir = `${windowsDirectory}\\panterm`;
 	const launchScriptWin = `${windowsDirectory}\\launch.ps1`;
-	const wslExe = "C:\\Windows\\System32\\wsl.exe";
-	const prepareWindow = windowLaunchCommand(pantermDir, terminal, { exe: wslExe, distro, user });
 	// The Start Menu entry always points at `conhost.exe --headless` running `launch.ps1`, which resolves this build's
 	// shipped `panterm.exe` at launch time and falls back to `conhost.exe` running WSL terminal PanCode when absent.
 	// Sign-in only wakes WSL and starts the background app; `interface.openAtLogin` manages `Startup\PanCode.lnk`.
@@ -1865,8 +1834,7 @@ async function wslLauncherContent(
 			mode: "wsl",
 			pantermDir,
 			localAppData: local,
-			fallbackCommand: [wslExe, "-d", distro, "-u", user, "--cd", "~", "--exec", ...terminal],
-			windowLaunchCommand: prepareWindow,
+			fallbackCommand: ["C:\\Windows\\System32\\wsl.exe", "-d", distro, "-u", user, "--cd", "~", "--exec", ...terminal],
 			wslShell: { distro, user, command: terminal },
 		}),
 		"identity.cs": windowsIdentitySource,
@@ -2239,6 +2207,9 @@ export async function uninstallWindowsLauncher(
 			}
 			if (!menuHandedToSibling) await clearMenuOwnerIfSelf(guiRoot, selfId);
 			await removeOwnedLoginShortcutLocked(manifest, guiRoot, selfId, runPs);
+			await unlink(join(base, "panterm", START_MAXIMIZED_MARKER)).catch((error: NodeJS.ErrnoException) => {
+				if (!missing(error)) throw error;
+			});
 			await unlink(join(directory, manifestName));
 		},
 		{ primaryRole: "Windows launcher removal failed" },
@@ -2387,6 +2358,12 @@ export async function windowsLoginShortcut(
 	});
 }
 
+/** Local PanTerm config directory for the Windows/WSL launcher recorded in `directory`, or null. */
+export async function windowsPantermConfigDir(directory: string): Promise<string | null> {
+	const state = await readManifestState(directory);
+	return state.kind === "valid" ? join(manifestLocalAppDir(state.manifest), "panterm") : null;
+}
+
 async function syncWindowsLoginAfterInstall<T extends { status: "installed"; warning?: string }>(
 	installed: T,
 	directory: string,
@@ -2396,7 +2373,12 @@ async function syncWindowsLoginAfterInstall<T extends { status: "installed"; war
 ): Promise<T> {
 	const configDir =
 		env.PANCODE_CONFIG_DIR?.trim() || (env.PANCODE_HOME?.trim() ? join(env.PANCODE_HOME.trim(), "config") : undefined);
-	if (!readUserWindowSettings(configDir).openAtLogin) return installed;
+	const settings = readUserWindowSettings(configDir);
+	const pantermDir = await windowsPantermConfigDir(directory);
+	if (pantermDir !== null) {
+		await syncStartMaximizedMarker(pantermDir, settings.windowStartState === "maximized").catch(() => undefined);
+	}
+	if (!settings.openAtLogin) return installed;
 	try {
 		const res = await windowsLoginShortcut(directory, true, runPs, env, startupHint);
 		if (res.state === "other" && res.path !== null) {

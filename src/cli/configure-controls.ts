@@ -86,8 +86,10 @@ export async function editSettingControl(
 	applyControlValue(proposed, control.path, value, settingsRuntimeFacts());
 	if ((await prompts.choose(`Save ${control.label} globally?`, ["Save", "Cancel"], "Save")) !== "Save") return false;
 	saveControl(control.path, value);
-	if (control.path === "interface.openAtLogin") {
-		const notice = await (await import("../lib/panterm/window-launch.js")).syncOpenAtLogin();
+	const { syncWindowSettings, windowSyncKey } = await import("../lib/panterm/window-launch.js");
+	const syncKey = windowSyncKey(control.path);
+	if (syncKey !== null) {
+		const notice = await syncWindowSettings(syncKey);
 		if (notice !== null) return notice;
 	}
 	return true;

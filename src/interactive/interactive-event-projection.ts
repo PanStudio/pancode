@@ -398,6 +398,10 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 					0,
 				);
 			}
+			if (event.diff.nextTurn.includes("interface.windowStartState"))
+				void import("../lib/panterm/window-launch.js")
+					.then(({ syncWindowSettings }) => syncWindowSettings("windowStartState"))
+					.catch(() => undefined);
 			deps.refreshSettingsOverlay();
 			deps.refreshFooter();
 			deps.requestRender();
@@ -408,7 +412,7 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 			// The sign-in entry follows interface.openAtLogin as soon as this session sees it change, by any surface.
 			if (payload.diff.hotReload.includes("interface.openAtLogin"))
 				void import("../lib/panterm/window-launch.js")
-					.then(({ syncOpenAtLogin }) => syncOpenAtLogin())
+					.then(({ syncWindowSettings }) => syncWindowSettings("openAtLogin"))
 					.then(
 						(notice) => {
 							if (notice !== null) deps.notify("warning", notice, "config:open-at-login", 0);

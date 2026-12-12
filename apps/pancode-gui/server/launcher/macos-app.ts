@@ -24,6 +24,7 @@ import {
 	pantermShell,
 	readInstallerRecord,
 	readPantermVersion,
+	readUserWindowSettings,
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	writePantermConfig,
@@ -134,14 +135,31 @@ export function posixShellQuote(value: string): string {
 	return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** The arguments after PanCode's command that apply `interface.windowStartState` before a launcher starts PanTerm. */
-export function windowLaunchArguments(configDir: string): string[] {
-	return ["gui", "launcher", "window", "--config-dir", configDir];
+export const START_MAXIMIZED_MARKER = "start-maximized";
+
+/** POSIX sh lines that force `maximized = true` in `window-state.toml` only when `start-maximized` exists. */
+export function startMaximizedShellLines(configDirExpr: string, indent: string): string[] {
+	return [
+		`${indent}if [ -f ${configDirExpr}/${START_MAXIMIZED_MARKER} ] && [ -f ${configDirExpr}/window-state.toml ] && [ ! -L ${configDirExpr}/window-state.toml ]; then`,
+		`${indent}\t_ws_tmp=${configDirExpr}/.window-state.toml.tmp.$$`,
+		`${indent}\tif sed 's/^maximized *= *false *$/maximized = true/' ${configDirExpr}/window-state.toml > "$_ws_tmp" 2>/dev/null; then`,
+		`${indent}\t\tmv -f "$_ws_tmp" ${configDirExpr}/window-state.toml 2>/dev/null || rm -f "$_ws_tmp"`,
+		`${indent}\telse rm -f "$_ws_tmp"; fi`,
+		`${indent}fi`,
+	];
 }
 
-/** The POSIX launcher line that runs it; a failure never stops the window from opening. */
-export function windowLaunchLine(command: readonly string[], configDir: string): string {
-	return `${[...command, ...windowLaunchArguments(configDir)].map(posixShellQuote).join(" ")} </dev/null >/dev/null 2>&1 || true`;
+/** Creates or removes `<configDir>/start-maximized` when `<configDir>/config.toml` is present. */
+export async function syncStartMaximizedMarker(configDir: string, maximized: boolean): Promise<void> {
+	const marker = join(configDir, START_MAXIMIZED_MARKER);
+	if (!maximized) {
+		await unlink(marker).catch((error: NodeJS.ErrnoException) => {
+			if (!missing(error)) throw error;
+		});
+		return;
+	}
+	if (!(await existsLstat(join(configDir, "config.toml")))) return;
+	await publishFile(marker, "1\n", 0o644);
 }
 
 /**
@@ -215,7 +233,7 @@ function macosLauncherScript(
 			`\tpick_panterm_in_root ${toolsDirQuoted} || true`,
 			"fi",
 			`if [ -n "$panterm" ] && [ -f ${configFileQuoted} ]; then`,
-			`\t${windowLaunchLine(options.terminalCommand, options.pantermConfig)}`,
+			...startMaximizedShellLines(configDirQuoted, "\t"),
 			"\texport PANCODE_LAUNCHER_WINDOW=1",
 			`\texec "$panterm" '--config-dir' ${configDirQuoted}`,
 			"fi",
@@ -494,6 +512,9 @@ export async function installMacosApp(
 					`PanCode.app is already installed at ${existing.appPath}. Uninstall it before moving it to ${appPath}.`,
 				);
 			publish();
+			await syncStartMaximizedMarker(pantermConfig, readUserWindowSettings().windowStartState === "maximized").catch(
+				() => undefined,
+			);
 			const prevHashes = new Map(existing.files.map((item) => [item.path, item.sha256]));
 			if (existing.entry === record.entry && files.every((file) => prevHashes.get(file.path) === file.sha256))
 				return { status: "installed", appPath, manifest: manifestPath, entry: record.entry };
@@ -509,6 +530,9 @@ export async function installMacosApp(
 		);
 	}
 	publish();
+	await syncStartMaximizedMarker(pantermConfig, readUserWindowSettings().windowStartState === "maximized").catch(
+		() => undefined,
+	);
 	await makeDirectory(applicationsDir);
 	await makeDirectory(manifestDir, 0o700);
 	const staging = await mkdtemp(join(applicationsDir, ".PanCode.app-"));
@@ -563,6 +587,9 @@ export async function assertMacosAppRemovable(manifestDir: string): Promise<stri
 export async function uninstallMacosApp(manifestDir: string): Promise<"absent"> {
 	const appPath = await assertMacosAppRemovable(manifestDir);
 	if (appPath !== null) await removeOwnedBundle(appPath);
+	await unlink(join(pantermConfigDir(), START_MAXIMIZED_MARKER)).catch((error: NodeJS.ErrnoException) => {
+		if (!missing(error)) throw error;
+	});
 	await unlink(join(manifestDir, MACOS_APP_MANIFEST)).catch((error: NodeJS.ErrnoException) => {
 		if (!missing(error)) throw error;
 	});

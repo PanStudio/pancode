@@ -357,10 +357,12 @@ export async function runConfigSettingCommand(
 		}
 		const pointer = routingPointer(path);
 		if (pointer !== null) throw new SettingUsageError(`${path} is routing; ${pointer}`);
-		const syncLogin = async () =>
-			scope === "user" && path === "interface.openAtLogin"
-				? (await import("../lib/panterm/window-launch.js")).syncOpenAtLogin()
-				: null;
+		const syncWindow = async () => {
+			if (scope !== "user") return null;
+			const { syncWindowSettings, windowSyncKey } = await import("../lib/panterm/window-launch.js");
+			const key = windowSyncKey(path);
+			return key !== null ? syncWindowSettings(key) : null;
+		};
 		const emit = (payload: Record<string, unknown>, line: string, notice: string | null) => {
 			if (json) writeJson(process.stdout, jsonDocument({ ...payload, ...(notice ? { notice } : {}) }));
 			else {
@@ -373,10 +375,10 @@ export async function runConfigSettingCommand(
 			const text = valueText(control, parsed.positional[1] as string);
 			const file = scope === "project" ? setProject(path, text, cwd) : setUser(path, text);
 			const value = getAtPath(scope === "project" ? readLayeredSettings(cwd).settings : readSettings(), path) ?? null;
-			return emit({ path, scope, value, file }, `Saved ${path} = ${renderValue(value)} in ${file}.`, await syncLogin());
+			return emit({ path, scope, value, file }, `Saved ${path} = ${renderValue(value)} in ${file}.`, await syncWindow());
 		}
 		const file = scope === "project" ? unsetProject(path, cwd) : unsetUser(path);
-		return emit({ path, scope, removed: true, file }, `Removed ${path} from ${file}.`, await syncLogin());
+		return emit({ path, scope, removed: true, file }, `Removed ${path} from ${file}.`, await syncWindow());
 	} catch (error) {
 		const failure = failureOf(error);
 		writeCliFailure({ path: commandPath, slug: failure.slug, message: describe(error), json });
