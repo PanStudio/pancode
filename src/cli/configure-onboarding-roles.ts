@@ -94,7 +94,19 @@ export async function offerRoleMapAssignment(
 	});
 
 	const lines = formatPlanLines(plan.main, plan.table.routes, plan.reasons, plan.unrouted);
-	if (lines.length > 0) {
+	if (
+		answers.mode === "first" &&
+		main?.model &&
+		!plan.pendingProposals.length &&
+		Object.values(plan.table.routes).every((route) =>
+			route.to.every(
+				(target) =>
+					target === "main" || (target.connection === main.connection && (target.model ?? main.model) === main.model),
+			),
+		)
+	) {
+		wizard.presenter.note(`PanCode will use ${main.model} for everything. Change this later with /model.`);
+	} else if (lines.length > 0) {
 		wizard.presenter.note(
 			[
 				"Computed default routes (not written; defaults stay computed unless pinned via `/routes` or `pancode routes set`):",

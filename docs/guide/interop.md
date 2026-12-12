@@ -553,10 +553,11 @@ runs until you select a computer. Picking one saves the host and checks it over
 SSH. Review any proposed worker installation or project checkout before it runs.
 This can take several minutes. Skip to start working without contacting anyone.
 
-Open **Workspace** in `pancode configure --section workspace` to look again.
-A new installation or a changed file does not restart onboarding. Imported
-packs are snapshots. If the source changes, review the differences yourself,
-remove the old pack in the hub and import again. No sync job overwrites your copy.
+Open `/hub interop` to look again. A later start can show a reminder when
+items are waiting, but never restarts onboarding. Imported packs are snapshots.
+When a source changes, open its review to compare the original with your copy.
+Press `y` to replace it or go back to keep it. PanCode rechecks both copies
+and refuses to replace a locally edited pack or change its trust.
 
 ## Inspect installed hosts
 
@@ -728,10 +729,10 @@ in `default`, and `--dry-run` never asks.
 Open `/hub interop` to inspect inventory or connect an external delegation peer.
 Inventory detail folds behind Enter and wraps in the scrolling detail pane.
 Press `s` to switch between user and project destinations and `c` to cycle
-resource kinds. On an inventory row press `i` to review across all agents.
-Press `y` on the recommended set or on an individual text item to import it.
-Use `i` on an item to compare versions or open a command or handbook review;
-`y` there approves only that item. Press `b` to go back without importing.
+resource kinds. On an inventory row press Enter to review across all agents.
+Enter imports the recommended set or a single text item. For competing versions
+it opens the choices. For a hook, server, handbook or changed source, Enter
+opens a separate review and `y` approves only that item. Press `b` to go back.
 Connection remains a separate action: `a` connects a proposed peer and `x`
 declines it. `/hub agents` browses the hub's own agents and is a separate
 surface from this one.

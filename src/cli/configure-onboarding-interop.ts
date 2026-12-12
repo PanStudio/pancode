@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
+import { INTEROP_REVIEW } from "../core/interop-agents.js";
 import { mainRoute } from "../core/route-layers.js";
 import {
 	ADOPTION_KINDS,
+	adoptionSuccess,
 	adoptionTarget,
 	applyInteropAdoption,
 	detectInteropAgents,
@@ -81,13 +83,13 @@ async function review(wizard: Picker, plans: InteropAdoptionPlan[]): Promise<num
 	let installed = 0;
 	const apply = (choice: Choice) => {
 		const result = applyInteropAdoption(single(choice), true);
-		for (const id of result.installed) wizard.presenter.completedStep(`Imported ${sanitizeCallTargetText(id)}`);
+		if (result.installed.length) wizard.presenter.completedStep(adoptionSuccess(choice.host, choice.entry));
 		for (const message of result.diagnostics) wizard.presenter.warn(sanitizeCallTargetText(message));
 		installed += result.installed.length;
 	};
 	const heading = [
 		"Import your existing setup",
-		"Source files stay unchanged. Reopen in Settings > Workspace.",
+		`Source files stay unchanged. Reopen with ${INTEROP_REVIEW}.`,
 		...(held ? [`${held} left out of recommendations to save context.`] : []),
 	];
 	const skip = { label: "Skip for now", value: "skip" as const };
@@ -97,12 +99,24 @@ async function review(wizard: Picker, plans: InteropAdoptionPlan[]): Promise<num
 		value: "quick" as const,
 	};
 	if (items.length > 4) {
+		const separate = items.filter((c) => requiresSeparateReview(c.entry));
+		const kinds = [
+			...new Set(
+				separate.map((c) =>
+					c.entry.item.kind === "mcp" ? "servers" : c.entry.item.kind === "hook" ? "hooks" : "instruction files",
+				),
+			),
+		];
 		const result = await ask(
 			[
 				...heading,
 				...recommended.slice(0, 4).map((c) => `${subject(c)}: ${hint(c)}`),
 				...(recommended.length > 4 ? [`And ${recommended.length - 4} more. Choose individually to see all reasons.`] : []),
-				`${items.length - recommended.length} other items need your choice. Hooks and servers are always separate.`,
+				...(separate.length
+					? [
+							`${separate.length} more ${separate.length === 1 ? "item needs" : "items need"} your own yes (${kinds.join(", ")}). See them later with ${INTEROP_REVIEW}.`,
+						]
+					: []),
 			],
 			[...(recommended.length ? [quick] : []), { label: "Choose individually", value: "more" }, skip],
 		);

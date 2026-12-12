@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { createTwoFilesPatch } from "diff";
 import { readSettings } from "../../core/config.js";
 import { mainRoute } from "../../core/route-layers.js";
 import {
 	ADOPTION_KINDS,
+	adoptionSuccess,
 	applyInteropAdoption,
 	detectInteropAgents,
 	INHERITED_PROJECT_CONTEXT,
@@ -24,9 +26,9 @@ import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { displaySafe } from "../display-safe.js";
 import { dateLocal } from "../format-time.js";
-import { chip, chipRow, commandBlock, pancodeTheme, titleRow } from "../theme/index.js";
+import { chip, chipRow, commandBlock, pancodeTheme, titleRow, wrapPaths } from "../theme/index.js";
 import { type ListOverlayHandle, openListOverlay } from "./list-overlay.js";
-import { detailWithHead, type ListOverlayItem } from "./list-overlay-model.js";
+import { detailWithHead, groupedByBestMatch, type ListOverlayItem } from "./list-overlay-model.js";
 
 type Surface = NonNullable<SlashCommandContext["interop"]>;
 type Entry = InteropAdoptionPlan["entries"][number];
@@ -67,7 +69,9 @@ function row(id: string, group: string, title: string, summary: string, detail: 
 				rest: detail().flatMap((value) =>
 					sanitizeMultilineDisplayText(value, true)
 						.text.split("\n")
-						.flatMap((line) => commandBlock(theme, line, width)),
+						.flatMap((line) =>
+							/^\s*(?:Hook |Server |[|+-])/u.test(line) ? commandBlock(theme, line, width) : wrapPaths(line, width),
+						),
 				),
 			};
 		}),
@@ -97,7 +101,7 @@ function agentRows(surface: Surface | undefined, report: InteropReport | null): 
 		const summary = [...counts].map(([kind, n]) => `${n} ${kind}`).join(", ") || "incomplete scan";
 		rows.push(
 			row(`inventory:${agent.kind}`, "Inventory", label, summary, () => [
-				"Press i to review items across agents. Matching copies appear once.",
+				"Press Enter to review items across agents. Matching copies appear once.",
 				...inventory.items.map((item) => `${item.scope} ${item.kind}: ${item.name}`),
 				...inventory.diagnostics,
 			]),
@@ -111,7 +115,7 @@ function agentRows(surface: Surface | undefined, report: InteropReport | null): 
 				proposal.label,
 				[proposal.entry.command, ...proposal.entry.args].join(" "),
 				() => [
-					"a connects this peer. x declines until its binary path or version changes.",
+					"a connects this peer. x declines this executable and adapter.",
 					renderProposalEntry(proposal),
 					`Project context: ${INHERITED_PROJECT_CONTEXT}. The peer gets your task, not the project projection.`,
 					"PanCode mediates reported permission requests but may not see all of the peer's tools.",
@@ -154,7 +158,24 @@ function agentRows(surface: Surface | undefined, report: InteropReport | null): 
 			]),
 		);
 	}
-	return rows;
+	return groupedByBestMatch(rows);
+}
+
+function comparison(entry: Entry): string[] {
+	const before = entry.replacement?.files;
+	const after = entry.files;
+	if (!before || !after) return [];
+	return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((file) => {
+		if (before[file] === after[file]) return [];
+		const old = before[file] ?? "";
+		const next = after[file] ?? "";
+		return [
+			createTwoFilesPatch(`Your copy/${file}`, `Original/${file}`, old, next, "", "", {
+				context: Infinity,
+				maxEditLength: 1000,
+			}) ?? `Your copy/${file}\n${old}\nOriginal/${file}\n${next}`,
+		];
+	});
 }
 
 export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: () => void): OverlayHandle {
@@ -164,8 +185,10 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 	let filter = -1;
 	let closed = false;
 	let source = "";
+	let returnRow = "";
 	let review: Choice[] = [];
 	let versions: Choice[] = [];
+	const added = new Set<Entry>();
 	const approvals = new Map<string, Choice[]>();
 	const label = (host: InteropAgentId) => interopAgentKind(host)?.label ?? host;
 	const cwd = process.cwd();
@@ -173,14 +196,17 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 	const reset = () => {
 		review = [];
 		versions = [];
+		added.clear();
 		approvals.clear();
 		handle.setItems(agentRows(surface, report));
 		if (source) handle.selectById(source);
 	};
-	const showReview = () => {
+	const showReview = (focus?: string) => {
 		approvals.clear();
 		const rows: ListOverlayItem[] = [];
-		const recommended = review.filter(({ entry }) => entry.recommendation && !requiresSeparateReview(entry));
+		const recommended = review.filter(
+			({ entry }) => entry.recommendation && !added.has(entry) && !requiresSeparateReview(entry),
+		);
 		if (!versions.length && recommended.length) {
 			approvals.set("recommended", recommended);
 			rows.push(
@@ -196,34 +222,44 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 		(versions.length ? versions : review).forEach((choice, index) => {
 			const { host, entry } = choice;
 			const id = `${versions.length ? "version" : "item"}:${index}`;
-			const group = entry.action === "skip" ? "Skipped" : entry.recommendation ? "Recommended" : "Review individually";
-			if (entry.action === "install" && (versions.length || !requiresSeparateReview(entry))) approvals.set(id, [choice]);
+			const group = entry.replacement
+				? "Changed since import"
+				: entry.recommendation
+					? "Recommended"
+					: "Review individually";
+			if (entry.action === "skip" || added.has(entry)) {
+				const message = added.has(entry) ? adoptionSuccess(host, entry) : entry.reason;
+				rows.push(
+					row(id, entry.action === "skip" ? "Skipped" : group, entry.item.name, message, () => [message, entry.item.path]),
+				);
+				return;
+			}
+			const separate = requiresSeparateReview(entry);
+			if (versions.length || !separate) approvals.set(id, [choice]);
 			const also = entry.alsoFrom?.map(label).join(", ");
 			const note = also ? `Also in ${also}${entry.alternatives?.length ? ", different version" : ""}.` : "";
-			rows.push(
-				row(id, group, entry.item.name, `${label(host)}: ${entry.item.kind} ${note}`, () => [
-					entry.recommendation ?? entry.reason,
-					note,
-					interopContext([entry]),
-					...(entry.alternatives?.length ? ["Press i to compare versions. Import one only."] : []),
-					renderInteropAdoptionPlan(plan(choice), { verbose: true }),
-					...(versions.length && !requiresSeparateReview(entry)
-						? Object.entries(entry.files ?? {})
-								.filter(([file]) => file.endsWith(".md"))
-								.map(([, text]) => text)
-						: []),
-				]),
-			);
+			const detail = () => {
+				const lines = [entry.recommendation, note, interopContext([entry])].filter((s): s is string => !!s);
+				if (versions.length && separate)
+					lines.push(entry.replacement ? "Press y to replace your copy." : "Press y to approve this item.");
+				else if (!versions.length && (separate || entry.alternatives)) lines.push("Press Enter to review.");
+				if (versions.length) lines.push(...comparison(entry));
+				lines.push(renderInteropAdoptionPlan(plan(choice), { verbose: true }));
+				if (versions.length && !separate)
+					for (const [file, text] of Object.entries(entry.files ?? {})) if (file.endsWith(".md")) lines.push(text);
+				return lines;
+			};
+			rows.push(row(id, group, entry.item.name, `${label(host)}: ${entry.item.kind} ${note}`, detail));
 		});
 		handle.clearFilter();
-		handle.setItems(rows);
-		if (rows[0]) handle.selectById(rows[0].id);
+		handle.setItems(groupedByBestMatch(rows));
+		if (rows[0] && (!focus || !handle.selectById(focus))) handle.selectById(rows[0].id);
 		handle.openDetail();
 	};
 	const back = () => {
 		if (!versions.length) return reset();
 		versions = [];
-		showReview();
+		showReview(returnRow);
 	};
 	const open = ({ id }: ListOverlayItem) => {
 		if (id.startsWith("inventory:") && report) {
@@ -235,6 +271,7 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 			const plans = planInteropReview(report, {
 				cwd,
 				scope,
+				reviewUpdates: true,
 				...(kind ? { kind } : {}),
 				...(contextWindow ? { contextWindow } : {}),
 			});
@@ -243,12 +280,30 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 			);
 			if (!review.length) return ctx.notice("info", "Nothing to review for this kind.");
 		} else {
-			if (!id.startsWith("item:")) return;
+			if (!id.startsWith("item:")) return handle.toggleDetail();
 			const choice = review[Number(id.slice(5))];
-			if (choice?.entry.action !== "install") return;
+			if (choice?.entry.action !== "install" || added.has(choice.entry)) return handle.openDetail();
+			returnRow = id;
 			versions = [choice, ...(choice.entry.alternatives ?? [])];
 		}
 		showReview();
+	};
+	const approve = ({ id }: ListOverlayItem) => {
+		const choices = approvals.get(id);
+		if (!choices) return;
+		approvals.clear();
+		for (const choice of choices) {
+			const result = applyInteropAdoption(plan(choice), true);
+			if (result.installed.length) {
+				const primary = versions[0] ?? choice;
+				added.add(primary.entry);
+				ctx.notice("info", adoptionSuccess(choice.host, choice.entry));
+			}
+			for (const diagnostic of result.diagnostics) ctx.notice("warn", displaySafe(diagnostic));
+		}
+		const focus = versions.length ? returnRow : id;
+		versions = [];
+		showReview(focus);
 	};
 	const decide = ({ id }: ListOverlayItem, action: "accept" | "decline") => {
 		const candidate = surface?.proposals().find((p) => `proposal:${p.kind}` === id);
@@ -263,6 +318,19 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 		filterable: true,
 		explicitSearch: true,
 		layout: "split",
+		tall: true,
+		fullScreen: true,
+		onSelect: (item) => {
+			const choice = approvals.get(item.id)?.[0];
+			if (
+				choice &&
+				!requiresSeparateReview(choice.entry) &&
+				(versions.length || !choice.entry.alternatives?.length || item.id === "recommended")
+			)
+				approve(item);
+			else if (versions.length) handle.openDetail();
+			else open(item);
+		},
 		emptyMessage: "No local coding agents detected.",
 		status: (width) =>
 			chipRow(
@@ -298,15 +366,21 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 					{ key: "a", verb: "connect" },
 					{ key: "x", verb: "decline" },
 				];
-			if (id.startsWith("inventory:")) return [{ key: "i", verb: "review imports" }];
+			if (id.startsWith("inventory:")) return [{ key: "Enter", verb: "review imports" }];
 			if (!review.length) return [];
-			return [
-				...(approvals.has(id) ? [{ key: "y", verb: id === "recommended" ? "import recommended" : "import this" }] : []),
-				...(id.startsWith("item:") && review[Number(id.slice(5))]?.entry.action === "install"
-					? [{ key: "i", verb: "open review" }]
-					: []),
-				{ key: "b", verb: "back" },
-			];
+			const entry = approvals.get(id)?.[0]?.entry;
+			const hints = [{ key: "b", verb: "back" }];
+			if (entry) {
+				const key = requiresSeparateReview(entry) || (!versions.length && entry.alternatives) ? "y" : "Enter";
+				hints.unshift({
+					key,
+					verb: entry.replacement ? "replace copy" : id === "recommended" ? "import recommended" : "import this",
+				});
+			}
+			const itemEntry = id.startsWith("item:") ? review[Number(id.slice(5))]?.entry : undefined;
+			if (itemEntry?.action === "install" && !added.has(itemEntry))
+				hints.unshift({ key: requiresSeparateReview(itemEntry) || itemEntry.alternatives ? "Enter" : "i", verb: "review" });
+			return hints;
 		},
 		confirmActions: {
 			x: {
@@ -320,17 +394,7 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 			b: () => {
 				if (review.length) back();
 			},
-			y: ({ id }) => {
-				const choices = approvals.get(id);
-				if (!choices) return;
-				approvals.clear();
-				for (const choice of choices) {
-					const result = applyInteropAdoption(plan(choice), true);
-					for (const installed of result.installed) ctx.notice("info", `Installed ${displaySafe(installed)}.`);
-					for (const diagnostic of result.diagnostics) ctx.notice("warn", displaySafe(diagnostic));
-				}
-				reset();
-			},
+			y: approve,
 			a: (item) => decide(item, "accept"),
 			x: (item) => decide(item, "decline"),
 		},
