@@ -132,13 +132,16 @@ export function buildSummary(input: BuildSummaryInput): TurnSummary {
 	let tally = emptyRunTally();
 	for (const message of input.messages) {
 		tally = foldMessageIntoRunTally(tally, message);
-		if (message.role === "assistant") {
+		if (message.role === "assistant" && !input.cancelled) {
 			const reason = assistantStopReason((message as { stopReason?: unknown }).stopReason);
-			// toolUse ends one model round. A later answer ends the turn without masking an abort or error.
-			if (reason && (reason !== "stop" || (stopReason === "toolUse" && !input.cancelled))) {
-				stopReason =
-					reason === "aborted" && isGenerationGuardAbort(recordAbortSource(message)) ? "generation_guard" : reason;
-			}
+			// The last reply decides how the turn ended, matching the transcript receipt (for example, a normal reply
+			// after an earlier reply was cut off inside a tool call by the output limit).
+			stopReason =
+				reason === null
+					? "stop"
+					: reason === "aborted" && isGenerationGuardAbort(recordAbortSource(message))
+						? "generation_guard"
+						: reason;
 		}
 	}
 	if ((stopReason === "stop" || stopReason === "toolUse") && classifyTurnEnding(input.messages)?.kind === "no_answer")
