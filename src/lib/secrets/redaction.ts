@@ -15,13 +15,10 @@
 
 import {
 	AUTHORIZATION_SHAPE,
-	CREDENTIAL_LEAD_SHAPES,
+	CREDENTIAL_SHAPES,
 	type CredentialShape,
 	eitherCase,
-	GITHUB_TOKEN_SHAPE,
-	GITLAB_TOKEN_SHAPE,
 	PASS_KEY_WORDS,
-	PROVIDER_KEY_SHAPE,
 	passesSkDigitRule,
 	replaceCredentialShapes,
 	SECRET_KEY_WORDS,
@@ -284,16 +281,8 @@ function redactAssignment(match: string, prefix: string, secret: string): string
 	if (shown) return match;
 	return ENV_REFERENCE_RE.test(core) && tail.length === 0 ? match : `${prefix}[redacted]${tail}`;
 }
-// Display hides the Authorization value, git host tokens and the command and header shapes. Other value shapes stay with
-// evidence redaction, whose markers name the kind.
-const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [
-	AUTHORIZATION_SHAPE,
-	GITHUB_TOKEN_SHAPE,
-	GITLAB_TOKEN_SHAPE,
-	SK_KEY_SHAPE,
-	PROVIDER_KEY_SHAPE,
-	...CREDENTIAL_LEAD_SHAPES,
-];
+// Display shares the single credential-shape list from core/secret-shapes so value and lead shapes never drift.
+const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [AUTHORIZATION_SHAPE, SK_KEY_SHAPE, ...CREDENTIAL_SHAPES];
 
 function redactTokenShapes(v: string): string {
 	return replaceCredentialShapes(v, DISPLAY_TOKEN_SHAPES, (k, m) => (passesSkDigitRule(k, m) ? "[redacted]" : m));

@@ -39,12 +39,12 @@ export const SECRET_KEY_WORDS = [
 	PASS_KEY_WORDS,
 ].join("|");
 
-export const GITHUB_TOKEN_SHAPE: CredentialShape = {
+const GITHUB_TOKEN_SHAPE: CredentialShape = {
 	kind: "github-token",
 	re: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
 };
 // The dotted tail is the routing suffix of GitLab's newer tokens, as in `glpat-<key>.01.<id>`.
-export const GITLAB_TOKEN_SHAPE: CredentialShape = {
+const GITLAB_TOKEN_SHAPE: CredentialShape = {
 	kind: "gitlab-token",
 	re: /\bgl(?:pat|dt|rt|ptt|soat|ft)-[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]{2,})*/g,
 };
@@ -74,7 +74,7 @@ export const SK_KEY_SHAPE: CredentialShape = {
 /** A real `sk-` key holds a digit, or is a 48-letter legacy `sk-` key with no hyphenated slug like `sk-worker-deployment`. */
 export const passesSkDigitRule = (k: string, v: string): boolean =>
 	k !== "sk-key" || /\d/u.test(v) || /^sk-[A-Za-z]{48}$/u.test(v);
-export const PROVIDER_KEY_SHAPE: CredentialShape = {
+const PROVIDER_KEY_SHAPE: CredentialShape = {
 	kind: "provider-key",
 	re: /\b(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}\b/g,
 };
@@ -132,7 +132,7 @@ function cliPassword(lead: string, flags = "g"): CredentialShape {
 
 /** Shapes where the command or header names the credential that follows it. */
 // A shape that can match across a line break needs certifiedThinkingBreak (chat-panel.ts) and RAIL_FAMILIES (url-userinfo-hold.test.ts) updated.
-export const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
+const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
 	ENV_SECRET_SHAPE,
 	// `curl -u name:pw` and `--user name:pw`: the name stays, the password goes.
 	{
