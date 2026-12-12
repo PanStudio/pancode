@@ -13,12 +13,12 @@ import type { ActiveRun, RetryQueueEntry, RetryScheduleResult } from "./bundle-t
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
-import { decideRetry, type FailureClass, failureClassWords } from "./failure-classification.js";
+import { decideRetry, type FailureClass, failureClassWords, type RetryDecision } from "./failure-classification.js";
 import { OBLIGATION_RETRY_LIMIT, type Obligation } from "./obligation.js";
 import { assignmentStatusForOutcome } from "./outcome.js";
 import * as recovery from "./recovery-candidates.js";
 import { getDispatchReservation } from "./reservation-store.js";
-import { type PlannedRetryRoute, planObligationRetry, planOverflowRetry } from "./retry-route-plan.js";
+import { nextChainTarget, type PlannedRetryRoute, planObligationRetry, planOverflowRetry } from "./retry-route-plan.js";
 import { hasPotentiallyMutatingAttempt } from "./tool-stats.js";
 import { RETRYABLE_OUTCOMES, type RunOutcome, type RunResult } from "./types.js";
 import type { DispatchFailoverMode } from "./validation.js";
@@ -103,6 +103,46 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			reportDispatchDiagnostic(`read retry liveness for reservation member ${reservation.memberId}`, error);
 			return false;
 		}
+	}
+
+	/** Connection the scheduled retry will use, so a provider wait applies only when staying on the failed connection. */
+	function nextRetryConnection(
+		run: ActiveRun,
+		decision: RetryDecision,
+		plannedRoutes: ReadonlyArray<PlannedRetryRoute>,
+		samplesFor: ReturnType<typeof rt.core.routeObserver.snapshot>["samplesFor"],
+	): string | null {
+		if (plannedRoutes.length > 0) return plannedRoutes[0]?.connection ?? run.connectionId;
+		const mode = failoverModeFor(run.req);
+		if (mode === "none") return run.connectionId;
+		if (mode === "approved") {
+			try {
+				return rt.retryRun.approvedRetryCandidates(run, decision)[0]?.connection ?? null;
+			} catch {
+				// No eligible envelope candidate; executeRetry will settle the refusal without reusing run.connectionId.
+				return null;
+			}
+		}
+		const excludedParts = decision.excludedRouteParts.filter(
+			(part): part is "connection" | "model" => part === "connection" || part === "model",
+		);
+		if (excludedParts.length === 0) return run.connectionId;
+		const probeReq: DispatchRequest = {
+			...run.req,
+			lineage: {
+				parentRunId: run.runId,
+				rootRunId: run.lineage.rootRunId,
+				attempt: run.lineage.attempt + 1,
+				depth: run.lineage.depth,
+			},
+		};
+		const alternate = nextChainTarget(
+			{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor },
+			run,
+			probeReq,
+			{ excludedParts },
+		);
+		return alternate?.connection ?? run.connectionId;
 	}
 
 	function maybeScheduleRetry(
@@ -252,10 +292,15 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		const backoffDelayMs = engineRetryDelayMs(RETRY_BACKOFF_BASE_MS, RETRY_BACKOFF_CAP_MS, backoffAttempt);
 		// An in-flight assignment is governed by maxRetries and backoff alone. The
 		// connection cooldown it just created protects new work, not this chain.
-		const delayMs = Math.max(backoffDelayMs, decision.retryAfterMs ?? 0, providerWait?.delayMs ?? 0);
+		// Provider-requested waits hold only when the retry stays on the same connection.
+		const sameConnectionWait =
+			providerWait !== undefined && nextRetryConnection(run, decision, plannedRoutes, retrySamples) === run.connectionId
+				? providerWait
+				: undefined;
+		const delayMs = Math.max(backoffDelayMs, decision.retryAfterMs ?? 0, sameConnectionWait?.delayMs ?? 0);
 		if (
-			providerWait &&
-			(delayMs > providerWait.remainingMs || now() + delayMs >= (run.req.assignmentDeadlineAt ?? Infinity))
+			sameConnectionWait &&
+			(delayMs > sameConnectionWait.remainingMs || now() + delayMs >= (run.req.assignmentDeadlineAt ?? Infinity))
 		) {
 			retryBackoff.delete(controlRoot);
 			return {
