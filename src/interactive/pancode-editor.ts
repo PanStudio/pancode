@@ -25,7 +25,12 @@ import {
 	dockSpringFor,
 	dockTop,
 } from "./dock.js";
-import { guardPastedEditorOperator, remapPastedBangOffsets, startsWithPastedOperator } from "./editor-bash.js";
+import {
+	guardPastedEditorOperator,
+	remapPastedBangOffsets,
+	startsWithPastedOperator,
+	unguardPastedEditorOperator,
+} from "./editor-bash.js";
 import type { SuggestionEngine } from "./editor-completion.js";
 import {
 	cursorAwaitsSlashArgument,
@@ -158,6 +163,7 @@ export class PancodeEditor extends Editor {
 	/** Remember which run the board addressed this draft to. */
 	markSteerTarget(run: { runId: string; agentId: string }): void {
 		this.boardSteer = run;
+		this.revision += 1;
 	}
 
 	/** Who this draft goes to if it steers a worker, and whether that worker is still running. */
@@ -180,7 +186,7 @@ export class PancodeEditor extends Editor {
 		if (run === null || this.steerTarget(text) === null) return text;
 		this.boardSteer = null;
 		this.sentSteer = run;
-		return `@${run.runId} ${text}`;
+		return `@${run.runId} ${unguardPastedEditorOperator(text)}`;
 	}
 
 	/** The worker a just-submitted line was addressed to from the board, when `target` is that address. */
@@ -200,7 +206,7 @@ export class PancodeEditor extends Editor {
 		if (this.boardSteer !== null) {
 			this.boardSteer = null;
 			this.revision += 1;
-		} else this.setText(text.trimStart().replace(/^@\S+\s*/u, ""));
+		} else this.setLiteralText(this.getExpandedText().trimStart().replace(/^@\S+\s*/u, ""));
 		return target.agentId;
 	}
 
