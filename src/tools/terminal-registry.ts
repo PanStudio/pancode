@@ -50,10 +50,14 @@ export function terminalTag(sessionId: string, kind: TerminalKind, name: string)
 	return `${sessionId}/${kind}/${name}`;
 }
 
+interface TerminalTag {
+	readonly session: string;
+	readonly kind: TerminalKind;
+	readonly name: string;
+}
+
 /** The session, launch kind and name a surface's tag records, or null for a tag no PanCode session wrote. */
-function parseTerminalTag(
-	tag: string | undefined,
-): { readonly session: string; readonly kind: TerminalKind; readonly name: string } | null {
+function parseTerminalTag(tag: string | undefined): TerminalTag | null {
 	if (tag === undefined) return null;
 	const [session, kind, name, ...rest] = tag.split("/");
 	if (rest.length > 0 || session === undefined || session.length === 0 || name === undefined) return null;
@@ -108,6 +112,7 @@ export class TerminalRegistry {
 		this.surfaces.clear();
 		for (const surface of listed) this.surfaces.set(surface.id, surface);
 		for (const id of this.opened.keys()) if (!this.surfaces.has(id)) this.opened.delete(id);
+		for (const id of this.foreignNames.keys()) if (!this.surfaces.has(id)) this.foreignNames.delete(id);
 	}
 
 	/** Record ids this process opened, their launch kind and folder, so tags read back never relax policy on their own. */
@@ -119,57 +124,55 @@ export class TerminalRegistry {
 		const surface = this.surfaces.get(id);
 		this.surfaces.delete(id);
 		this.opened.delete(id);
+		this.foreignNames.delete(id);
 		if (surface?.kind !== "tab") return;
 		for (const [paneId, pane] of this.surfaces) {
-			if (pane.tabId === id) {
-				this.surfaces.delete(paneId);
-				this.opened.delete(paneId);
-			}
+			if (pane.tabId === id) this.forget(paneId);
 		}
 	}
 
 	/** Apply one `events` frame; a later `list` corrects anything an event could not. */
 	apply(event: PantermEvent): void {
-		if (event.type === "opened") {
-			this.surfaces.set(event.surface.id, event.surface);
-			return;
-		}
 		if (event.type === "closed") {
 			this.forget(event.id);
 			return;
 		}
-		const surface = this.surfaces.get(event.id);
+		const surface = event.type === "opened" ? event.surface : this.surfaces.get(event.id);
 		if (surface === undefined) return;
-		if (event.type === "exited") this.surfaces.set(event.id, { ...surface, exited: { code: event.code } });
+		if (event.type === "opened") this.surfaces.set(surface.id, surface);
+		else if (event.type === "exited") this.surfaces.set(event.id, { ...surface, exited: { code: event.code } });
 		else if (event.type === "title") this.surfaces.set(event.id, { ...surface, title: event.title });
-		else {
+		if (event.type === "focus" || (event.type === "opened" && surface.focused)) {
 			for (const [id, other] of this.surfaces) {
 				const sibling =
 					surface.kind === "tab" ? other.kind === "tab" : other.kind === "pane" && other.tabId === surface.tabId;
-				if (sibling && other.focused !== (id === event.id)) this.surfaces.set(id, { ...other, focused: id === event.id });
+				if (sibling && other.focused !== (id === surface.id))
+					this.surfaces.set(id, { ...other, focused: id === surface.id });
 			}
 		}
 	}
 
 	snapshot(sessionId: string | null, selfPaneId: string | null, selfTabId: string | null = null): TerminalSnapshot {
 		const entries: TerminalEntry[] = [];
-		const used = new Set<string>([TERMINAL_SELF]);
-		const all = [...this.surfaces.values()];
-		// Names belonging to surfaces this process opened are reserved against externally tagged duplicates earlier in list order.
-		const verifiedNames = new Set<string>();
-		for (const surface of all) {
+		const panesByTab = new Map<string, PantermSurface[]>();
+		const tags = new Map<string, TerminalTag>();
+		const owners = new Map<string, string>();
+		for (const surface of this.surfaces.values()) {
 			const tag = parseTerminalTag(surface.tag);
-			if (tag !== null && tag.session === sessionId && this.opened.get(surface.id)?.kind === tag.kind)
-				verifiedNames.add(tag.name.toLowerCase());
+			if (tag) tags.set(surface.id, tag);
+			if (surface.kind !== "pane") continue;
+			const panes = panesByTab.get(surface.tabId);
+			if (panes) panes.push(surface);
+			else panesByTab.set(surface.tabId, [surface]);
+			if (!tag || tag.session !== sessionId || surface.id === selfPaneId) continue;
+			// A tab and its original pane share a name. Only that pane can claim it, and a
+			// duplicate tag earlier in view order cannot displace a pane we opened ourselves.
+			const key = tag.name.toLowerCase();
+			if (!owners.has(key) || this.opened.get(surface.id)?.kind === tag.kind) owners.set(key, surface.id);
 		}
-		const panesOf = (tabId: string) => all.filter((surface) => surface.kind === "pane" && surface.tabId === tabId);
-		const ownedName = (surface: PantermSurface): { kind: TerminalKind; name: string } | null => {
-			const tag = parseTerminalTag(surface.tag);
-			if (tag === null || tag.session !== sessionId) return null;
-			const lower = tag.name.toLowerCase();
-			if (used.has(lower)) return null;
-			if (verifiedNames.has(lower) && this.opened.get(surface.id)?.kind !== tag.kind) return null;
-			return tag;
+		const ownedName = (pane: PantermSurface) => {
+			const tag = tags.get(pane.id);
+			return tag && owners.get(tag.name.toLowerCase()) === pane.id ? tag : null;
 		};
 		const entry = (
 			surface: PantermSurface,
@@ -182,9 +185,8 @@ export class TerminalRegistry {
 				hasForeignPanes: boolean;
 			},
 		): TerminalEntry => {
-			const tag = parseTerminalTag(surface.tag);
+			const tag = tags.get(surface.id);
 			const exited = fields.pane?.exited ?? surface.exited;
-			used.add(fields.name.toLowerCase());
 			return {
 				name: fields.name,
 				kind: surface.kind,
@@ -200,45 +202,36 @@ export class TerminalRegistry {
 					fields.owned !== null &&
 					this.opened.get(surface.id)?.kind === fields.owned.kind &&
 					(fields.pane === null || this.opened.get(fields.pane.id)?.kind === fields.owned.kind),
-				ownerSession: tag !== null && tag.session !== sessionId ? tag.session : null,
+				ownerSession: tag && tag.session !== sessionId ? tag.session : null,
 				title: surface.title,
 				// Windows PanTerm starts a WSL PanCode through `wsl.exe --cd`, so it reports no folder; this process knows it.
 				cwd: fields.pane?.cwd || surface.cwd || this.opened.get(fields.pane?.id ?? surface.id)?.cwd || "",
-				focused: surface.focused,
+				focused: (this.surfaces.get(surface.tabId)?.focused ?? false) && (fields.pane ?? surface).focused,
 				...(exited !== undefined ? { exited } : {}),
 			};
 		};
-		for (const tab of all) {
+		for (const tab of this.surfaces.values()) {
 			if (tab.kind !== "tab") continue;
-			const panes = panesOf(tab.id);
+			const panes = panesByTab.get(tab.id) ?? [];
 			let tabName: string | null = null;
-			const covered = new Set<string>();
+			let covered: PantermSurface | undefined;
 			const isSelfTab = tab.id === selfTabId || panes.some((pane) => pane.id === selfPaneId);
 			const effectiveSelfPaneId =
 				isSelfTab && selfPaneId === null && panes.length === 1 ? (panes[0]?.id ?? null) : selfPaneId;
 			// This PanCode's own tab is reached through `self`; nothing else may close or retitle it by name.
 			if (!isSelfTab) {
-				const owned = ownedName(tab);
-				const sameTag = owned !== null ? panes.filter((pane) => pane.tag === tab.tag) : [];
-				const own =
-					owned !== null
-						? sameTag.length === 1
-							? sameTag
-							: []
-						: panes.length === 1 && parseTerminalTag(panes[0]?.tag)?.session !== sessionId
-							? panes
-							: [];
-				for (const pane of own) covered.add(pane.id);
-				const hasForeignPanes = panes.some(
-					(pane) => pane.id === effectiveSelfPaneId || parseTerminalTag(pane.tag)?.session !== sessionId,
-				);
+				covered = panes.find((pane) => pane.tag === tab.tag && ownedName(pane) !== null);
+				const owned = covered ? ownedName(covered) : null;
+				const single = panes.length === 1 ? panes[0] : undefined;
+				if (single && !owned && !ownedName(single) && !this.foreignNames.has(single.id)) covered = single;
+				const hasForeignPanes = panes.some((pane) => !ownedName(pane));
 				tabName = owned?.name ?? this.foreignName(tab.id);
 				entries.push(
-					entry(tab, { name: tabName, owned, pane: own[0] ?? null, tabName: null, self: false, hasForeignPanes }),
+					entry(tab, { name: tabName, owned, pane: covered ?? null, tabName: null, self: false, hasForeignPanes }),
 				);
 			}
 			for (const pane of panes) {
-				if (covered.has(pane.id)) continue;
+				if (pane === covered) continue;
 				const isSelf = pane.id === effectiveSelfPaneId;
 				const owned = isSelf ? null : ownedName(pane);
 				const name = isSelf ? TERMINAL_SELF : (owned?.name ?? this.foreignName(pane.id));
