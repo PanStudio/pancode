@@ -4,111 +4,25 @@ import { readSettings } from "../core/config.js";
 import {
 	detectInteropAgents,
 	INTEROP_AGENT_KINDS,
-	type InteropAdoptionPlan,
-	type InteropAgentId,
-	type InteropPresence,
 	interopAgentKind,
+	interopContext,
+	interopProposals,
 	isAdoptableKind,
-	type PeerModeCapability,
 	peerModeCapabilities,
-	planInteropAdoption,
+	planInteropReview,
 } from "../domains/interop/index.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 
-type InteropDecisionState = "accepted" | "declined";
-
-interface InteropInspectAgent {
-	readonly inventory: {
-		status: string;
-		diagnosticCount: number;
-		listing: "unknown";
-		counts: Record<string, number>;
-		items: ReadonlyArray<{
-			kind: string;
-			name: string;
-			scope: string;
-			version?: string;
-			marketplace?: string;
-			installation?: string;
-			enabled?: boolean;
-			adoption: string;
-		}>;
-	} | null;
-	readonly id: InteropAgentId;
-	readonly label: string;
-	readonly presence: InteropPresence;
-	/** The bounded version probe result, or last observed version. */
-	readonly version: string | null;
-	/** Whether the agent owns a directory under the operator's home. The path stays host-side. */
-	readonly hasUserDirectory: boolean;
-	/** Whether PanCode has a built-in ACP recipe or an operator-configured ACP connection. */
-	readonly acp: boolean;
-	/** PanCode-owned headless runtime and the two local facts required to launch it. */
-	readonly headless: { runtimeId: string; configured: boolean; binaryPresent: boolean } | null;
-	/** Launch choices with a status, precise limitation, and next setup action. */
-	readonly modes: ReadonlyArray<PeerModeCapability>;
-	/** Whether the ACP adapter can start without a network install; null for a kind with no recipe. */
-	readonly adapter: InteropPresence | null;
-	/** Whether a `delegation.agents` entry already names this agent. */
-	readonly configured: boolean;
-	/** The operator's standing answer, or null when they have not been asked. */
-	readonly decision: InteropDecisionState | null;
-	readonly decidedAt: string | null;
-	/**
-	 * True when the facts moved since the decision was taken.
-	 *
-	 * A standing answer suppresses re-proposal only while the facts it was made
-	 * against still hold, so this is what says PanCode will ask again.
-	 */
-	readonly decisionStale: boolean;
-	/** True when PanCode would offer to wire this agent on the next review. */
-	readonly proposed: boolean;
-	/** True when wiring it would fetch the adapter from the network on first use. */
-	readonly needsNetworkInstall: boolean;
-}
-
-interface InteropInspectSnapshot {
-	readonly version: 1;
-	readonly generatedAt: string;
-	readonly detectedAt: string;
-	/**
-	 * How many agent kinds the registry knows, so an empty list reads as "none
-	 * detected" rather than "nothing to detect". Explicit inspection includes all five inventory-enabled hosts, including absent
-	 * binaries; lightweight bootstrap detection still drops empty kinds.
-	 */
-	readonly knownKinds: number;
-	readonly agents: readonly InteropInspectAgent[];
-}
-
-/**
- * Each inventory item's adoption state as the adoption plan reads it, so inspect and `interop adopt --dry-run` agree: an
- * item PanCode already holds reads `adopted`, one the plan would install `review required`, and one it cannot port
- * `not adoptable`. An item the plan skips for another reason keeps `review required`.
- */
-function adoptionStates(
-	host: InteropAgentId,
-	inventory: Parameters<typeof planInteropAdoption>[0]["inventory"] | undefined,
-): Map<unknown, string> {
-	const states = new Map<unknown, string>();
-	if (inventory === undefined || inventory.items.length === 0) return states;
-	let plan: InteropAdoptionPlan;
-	try {
-		plan = planInteropAdoption({ host, inventory });
-	} catch {
-		return states;
-	}
-	for (const entry of plan.entries) {
-		if (!isAdoptableKind(entry.item.kind)) states.set(entry.item, "not adoptable");
-		else if (entry.installed === true) states.set(entry.item, "adopted");
-	}
-	return states;
-}
-
-async function interopInspectSnapshot(now: () => number = Date.now): Promise<InteropInspectSnapshot> {
-	const report = await detectInteropAgents({ cwd: process.cwd(), probeVersion: true, inventory: true });
+async function interopInspectSnapshot() {
+	const report = await detectInteropAgents({ inventory: true });
 	const settings = readSettings();
+	const proposals = new Set(interopProposals(report, settings).map((proposal) => proposal.kind));
+	const entries = planInteropReview(report).flatMap((plan) => plan.entries);
+	const adoption = new Map(entries.map((entry) => [entry.item, entry]));
+	const recommended = entries.filter((entry) => entry.recommendation);
 	const configured = new Set(settings.integrations.externalAgents.entries.map((agent) => agent.id));
 	const configuredRuntimes = new Set(settings.connections.map((connection) => connection.runtime));
-	const agents: InteropInspectAgent[] = [];
+	const agents = [];
 	for (const record of report.agents) {
 		const kind = interopAgentKind(record.kind);
 		if (kind === undefined) continue;
@@ -120,7 +34,6 @@ async function interopInspectSnapshot(now: () => number = Date.now): Promise<Int
 			configuredAcp: isConfigured,
 			configuredConnections: settings.connections,
 		});
-		const adoption = adoptionStates(kind.id, record.inventory);
 		agents.push({
 			inventory: record.inventory
 				? {
@@ -133,6 +46,7 @@ async function interopInspectSnapshot(now: () => number = Date.now): Promise<Int
 						}, {}),
 						items: record.inventory.items.map((item) => {
 							const { kind, name, scope, version, marketplace, installation, enabled } = item;
+							const entry = adoption.get(item);
 							return {
 								kind,
 								name,
@@ -141,7 +55,15 @@ async function interopInspectSnapshot(now: () => number = Date.now): Promise<Int
 								...(marketplace ? { marketplace } : {}),
 								...(installation ? { installation } : {}),
 								...(enabled !== undefined ? { enabled } : {}),
-								adoption: adoption.get(item) ?? (isAdoptableKind(kind) ? "review required" : "not adoptable"),
+								adoption: entry?.installed
+									? "adopted"
+									: !isAdoptableKind(kind)
+										? "not adoptable"
+										: entry?.action === "skip"
+											? "skipped"
+											: "review required",
+								...(entry?.recommendation ? { recommendation: entry.recommendation } : {}),
+								...(entry?.alsoFrom ? { alsoFrom: entry.alsoFrom } : {}),
 							};
 						}),
 					}
@@ -165,18 +87,17 @@ async function interopInspectSnapshot(now: () => number = Date.now): Promise<Int
 			decision,
 			decidedAt: decision === null ? null : (record.decidedAt ?? null),
 			decisionStale,
-			// The same rule `interopProposals` applies, restated over the projected
-			// fields so the flag cannot drift from what the review would offer.
-			proposed:
-				kind.acp !== undefined && record.presence === "present" && !isConfigured && (decision === null || decisionStale),
+			proposed: proposals.has(kind.id),
 			needsNetworkInstall: kind.acp !== undefined && record.adapter !== "present",
 		});
 	}
 	return {
 		version: 1,
-		generatedAt: new Date(now()).toISOString(),
+		generatedAt: new Date().toISOString(),
 		detectedAt: report.detectedAt,
 		knownKinds: INTEROP_AGENT_KINDS.length,
+		recommended: recommended.length,
+		context: interopContext(recommended),
 		agents,
 	};
 }
@@ -188,7 +109,8 @@ export async function runInteropInspect(args: ReadonlyArray<string>): Promise<nu
 	}
 	const snapshot = await interopInspectSnapshot();
 	if (args[0] === "--json") process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
-	else
+	else {
+		if (snapshot.recommended) process.stdout.write(`${snapshot.recommended} recommended; ${snapshot.context}.\n`);
 		for (const agent of snapshot.agents) {
 			process.stdout.write(
 				`${agent.label}: ${agent.presence}; version ${agent.version ?? "unknown"}; ACP ${agent.acp ? (agent.configured ? "configured" : "not configured") : "unsupported"}; adapter ${agent.adapter ?? "unsupported"}; headless ${agent.headless ? `${agent.headless.runtimeId} (${agent.headless.binaryPresent ? "binary installed" : "install CLI"}, ${agent.headless.configured ? "connection configured" : "connection needed"})` : "unsupported"}\n`,
@@ -205,8 +127,9 @@ export async function runInteropInspect(args: ReadonlyArray<string>): Promise<nu
 			);
 			for (const item of agent.inventory?.items ?? [])
 				process.stdout.write(
-					`  ${item.scope} ${item.kind} ${item.name}${item.version ? ` @ ${item.version}` : ""}${item.marketplace ? ` (${item.marketplace})` : ""}; ${item.adoption}\n`,
+					`  ${item.scope} ${item.kind} ${sanitizeCallTargetText(item.name)}${item.version ? ` @ ${sanitizeCallTargetText(item.version)}` : ""}${item.marketplace ? ` (${sanitizeCallTargetText(item.marketplace)})` : ""}; ${item.recommendation ? `recommended: ${item.recommendation}` : item.adoption}${item.alsoFrom ? ` Also in ${item.alsoFrom.join(", ")}.` : ""}\n`,
 				);
 		}
+	}
 	return 0;
 }
