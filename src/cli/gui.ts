@@ -18,9 +18,9 @@ const HELP = `PanCode graphical application
 
 Usage:
   pancode gui [--path </app/path>] [--open | --no-open] [--foreground | --reuse-background]
-              [--port <0-65535>] [--listen <ip>] [--idle-exit <duration>] [--log-file <file>]
+              [--port <0-65535>] [--listen <ip>] [--tailnet] [--idle-exit <duration>] [--log-file <file>]
               [--token-stdin]
-  pancode gui background install [--handover] [--open] [--port <1-65535>] [--listen <ip>] [--directory <dir>] [--prefix <dir>] [--json]
+  pancode gui background install [--handover] [--open] [--port <1-65535>] [--listen <ip>] [--tailnet] [--directory <dir>] [--prefix <dir>] [--json]
   pancode gui background status|start|open|restart [--if-idle]|stop|uninstall [--directory <dir>]
   pancode gui launcher install|status|uninstall [--prefix <dir>]
 
@@ -32,11 +32,16 @@ other device only needs a browser.
 A browser or desktop app window opens by itself only from a local interactive
 terminal on a desktop; over SSH PanCode never opens a browser and prints the
 URL instead. --open opens on local desktops, --no-open never does. --foreground
-always starts a private server, and so does any of --port, --listen,
+always starts a private server, and so does any of --port, --listen, --tailnet,
 --idle-exit <duration> or --log-file. --path opens a particular page.
 --reuse-background fails instead of starting a private server when the
 background app cannot be used.
 --token-stdin reads the launch token from stdin for a private server.
+
+--tailnet publishes this machine's loopback app over HTTPS on your Tailscale
+network through foreground tailscale serve, accepting only this machine's
+published tailnet name and owner login. Sign-ins at that address survive
+restarts for up to 7 days of silence and can be revoked in Settings.
 
 --listen <ip> also serves the app on that address of this machine, such as its
 tailnet address, so a browser on another machine of your tailnet, homelab or

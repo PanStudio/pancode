@@ -8,11 +8,12 @@ import { API_VERSION } from "../contracts/runtime.js";
 import { routes } from "../contracts/runtime-routes.js";
 import type { SessionSummary } from "../contracts/sessions.js";
 import { useTokenRejected } from "./api/auth-state.js";
-import { BUNDLE_VERSION } from "./api/bundle-version.js";
+import { BUNDLE_BUILD, BUNDLE_VERSION } from "./api/bundle-version.js";
 import type { Client } from "./api/client.js";
 import { type ConnectionState, subscribe } from "./api/events.js";
 import { sessionQuery } from "./api/session-query.js";
 import { lastTokenWasRefused } from "./api/token.js";
+import { stores as draftStores } from "./chat/draft-registry.js";
 import { Icon } from "./design/icons.js";
 import { RouteFocus, SIDEBAR_ID, useSidebarCollapsed } from "./design/navigation.js";
 import { dismissAll, LiveRegions, NoticeToasts, notify, useNotices } from "./design/notifications.js";
@@ -26,6 +27,7 @@ import { useKeyboardSettingsBoot } from "./interaction/keyboard-context.js";
 import { HelpFrame, PaletteFrame, preloadDialogs } from "./interaction/LazyDialogs.js";
 import { useLayersActive, useShortcut } from "./interaction/use-shortcut.js";
 import { useSetupStatus } from "./pages/connection-onboarding.js";
+import { homeDraft } from "./pages/home-draft.js";
 import { onReportRequest, type ReportRequest } from "./report/report-events.js";
 import { offerNotice } from "./report/report-model.js";
 import { ASIDE_DOCK_QUERY, toggleAside, useAsideExpanded } from "./shell/aside-state.js";
@@ -44,7 +46,7 @@ import {
 	wizardModeFor,
 	workspacesByRecency,
 } from "./shell/shell-model.js";
-import { staleBundle } from "./shell/stale-bundle-model.js";
+import { canAutoReloadStale, staleBundle } from "./shell/stale-bundle-model.js";
 import { useApplyTheme } from "./shell/theme.js";
 import { WindowTitlebar } from "./shell/WindowTitlebar.js";
 import { appWindow, launchedPath, openAppWindow, whenFocused } from "./shell/windows.js";
@@ -133,6 +135,14 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 				(notice) => notify({ tone: "warning", ...notice }),
 			);
 	}, [client, queries]);
+	const previousConnection = useRef<ConnectionState>(connection);
+	useEffect(() => {
+		const previous = previousConnection.current;
+		previousConnection.current = connection;
+		if (client.signedIn && connection === "Connected" && previous !== "Connected") {
+			void queries.invalidateQueries({ queryKey: ["meta"] });
+		}
+	}, [client.signedIn, connection, queries]);
 	const setup = useSetupStatus(client, client.signedIn && !refused);
 	const overview = useSessionOverview(client, client.signedIn && !refused);
 	// A machine with no connection at all opens the wizard, full window. It stays until the wizard
@@ -453,7 +463,37 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 			</p>
 		</div>
 	) : null;
-	const stale = staleBundle(BUNDLE_VERSION, meta.data?.pancode);
+	const stale = staleBundle(BUNDLE_VERSION, meta.data?.pancode, BUNDLE_BUILD, meta.data?.build);
+	const hasRunningTurn =
+		runningTurnId !== null || (overview.data?.sessions.some((item) => item.currentTurnId !== null) ?? false);
+	useEffect(() => {
+		if (!stale || !meta.data) return;
+		const serverKey = meta.data.build ?? meta.data.pancode;
+		const reloadGuardKey = "pancode-auto-reloaded-build";
+		try {
+			if (sessionStorage.getItem(reloadGuardKey) === serverKey) return;
+		} catch {
+			// Continue with reload check when sessionStorage is unavailable.
+		}
+		const hasHomeText = homeDraft().text.trim().length > 0;
+		let hasDraftText = false;
+		for (const store of draftStores.values()) {
+			if (store.snapshot().text.trim().length > 0) {
+				hasDraftText = true;
+				break;
+			}
+		}
+		const hasTextareaText = Array.from(document.querySelectorAll("textarea")).some(
+			(element) => element.value.trim().length > 0,
+		);
+		if (!canAutoReloadStale({ hasUnsentText: hasHomeText || hasDraftText || hasTextareaText, hasRunningTurn })) return;
+		try {
+			sessionStorage.setItem(reloadGuardKey, serverKey);
+		} catch {
+			// Best-effort loop guard when sessionStorage is unavailable.
+		}
+		window.location.reload();
+	}, [stale, meta.data, hasRunningTurn]);
 	const staleNotice = stale ? (
 		<div className="app-update-notice" role="status">
 			<strong>{stale.title}</strong>

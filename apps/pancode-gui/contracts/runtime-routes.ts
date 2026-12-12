@@ -252,6 +252,8 @@ export const routes = {
 	authRotate: { name: "authRotate", method: "POST", path: "/api/auth/rotate" },
 	authLaunchTicket: { name: "authLaunchTicket", method: "POST", path: "/api/auth/launch-ticket" },
 	authRevoke: { name: "authRevoke", method: "POST", path: "/api/auth/revoke" },
+	authDevices: { name: "authDevices", method: "GET", path: "/api/auth/devices" },
+	authRevokeDevice: { name: "authRevokeDevice", method: "POST", path: "/api/auth/devices/:id/revoke" },
 	eventTicket: { name: "eventTicket", method: "POST", path: "/api/events/ticket" },
 	events: { name: "events", method: "GET", path: "/api/events" },
 	tools: { name: "tools", method: "GET", path: "/api/programs" },

@@ -17,6 +17,8 @@ const BackgroundConfig = Type.Object(
 		port: Type.Integer({ minimum: 1, maximum: 65535 }),
 		/** The address `install --listen` named, where browsers on other machines reach the app. */
 		listen: Type.Optional(Type.String({ minLength: 2, maxLength: 45 })),
+		/** Whether the background app publishes itself on this computer's Tailscale HTTPS address. */
+		tailnet: Type.Optional(Type.Boolean()),
 		token: Token,
 		roots: Type.Object({ config: path, data: path, state: path, cache: path }, { additionalProperties: false }),
 		packageRoot: path,
@@ -69,11 +71,13 @@ export async function newBackgroundConfig(
 	desktopPrefix: string,
 	env = process.env,
 	listen?: string,
+	tailnet?: boolean,
 ): Promise<BackgroundConfig> {
 	const config = {
 		v: 1 as const,
 		port,
 		...(listen !== undefined ? { listen } : {}),
+		...(tailnet ? { tailnet: true } : {}),
 		token: randomBytes(32).toString("base64url"),
 		roots: resolvePancodeDirs(),
 		packageRoot: resolvePackageRoot(),

@@ -34,9 +34,16 @@ export {
 } from "../../../../src/core/process-identity.js";
 export { recentProjectFolders } from "../../../../src/core/recent-projects.js";
 export { pendingInstalledVersion, registerRunningBuild } from "../../../../src/core/running-build.js";
+export { safeResourceWrite } from "../../../../src/core/safe-resource-write.js";
 export { isSecretPath } from "../../../../src/core/sandbox/secret-files.js";
 export { psSingleQuoted } from "../../../../src/core/shell-quote.js";
 export { StateFileLockTimeoutError, withStateFileLock } from "../../../../src/core/state-file-lock.js";
+export {
+	readTailscaleServePort,
+	readTailscaleStatus,
+	tailscaleOrigin,
+	tailscaleServeFailureReason,
+} from "../../../../src/core/tailscale.js";
 export {
 	renderCompactCount,
 	renderCount,

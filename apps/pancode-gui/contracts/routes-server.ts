@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
-import { ClientBootstrap, ClientCredential, EventTicket, LaunchChallenge } from "./auth.js";
+import {
+	ClientBootstrap,
+	ClientCredential,
+	EventTicket,
+	LaunchChallenge,
+	LaunchTicketRequest,
+	TailnetDeviceParams,
+	TailnetDevices,
+} from "./auth.js";
 import { Empty, Id } from "./common.js";
 import { EventCursor } from "./events.js";
 import { Meta } from "./meta.js";
@@ -51,6 +59,7 @@ export const serverRoutes = {
 		...post,
 		status: 200,
 		params: Empty,
+		body: LaunchTicketRequest,
 		response: EventTicket,
 		summary: "A single-use, short-lived ticket a launcher puts in the URL it opens instead of the launch token",
 		...runtimeRoutes.authLaunchTicket,
@@ -63,6 +72,20 @@ export const serverRoutes = {
 		summary:
 			"Sign this client out: its credential and stream tickets stop working, its event streams close and the sessions it controls are freed",
 		...runtimeRoutes.authRevoke,
+	}),
+	authDevices: defineRoute({
+		...get,
+		response: TailnetDevices,
+		summary: "Signed-in browsers remembered across restarts for this computer's tailnet address",
+		...runtimeRoutes.authDevices,
+	}),
+	authRevokeDevice: defineRoute({
+		...post,
+		status: 200,
+		params: TailnetDeviceParams,
+		response: Empty,
+		summary: "Sign out one remembered tailnet browser and close its open streams immediately",
+		...runtimeRoutes.authRevokeDevice,
 	}),
 	eventTicket: defineRoute({
 		...post,

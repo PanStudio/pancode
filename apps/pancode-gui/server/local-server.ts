@@ -17,6 +17,10 @@ export interface LocalServerMeta {
 	build?: string | null;
 	/** The port that answered, which is the fallback port when the configured one was busy. */
 	port?: number;
+	/** The published HTTPS tailnet origin when `--tailnet` is active, or null. */
+	tailnetOrigin?: string | null;
+	/** One plain sentence explaining why `--tailnet` could not publish, or null. */
+	tailnetError?: string | null;
 }
 
 /** Readiness checks are the sole app-owned socket client: fixed loopback, fixed path, no redirects. */
@@ -279,6 +283,16 @@ async function localServerMeta(port: number, token: string): Promise<LocalServer
 				pancode: typeof value.pancode === "string" ? value.pancode.slice(0, 64) : "unknown",
 				...(typeof value.idle === "boolean" ? { idle: value.idle } : {}),
 				...(typeof value.build === "string" ? { build: value.build.slice(0, 128) } : {}),
+				...(typeof value.tailnetOrigin === "string"
+					? { tailnetOrigin: value.tailnetOrigin.slice(0, 300) }
+					: value.tailnetOrigin === null
+						? { tailnetOrigin: null }
+						: {}),
+				...(typeof value.tailnetError === "string"
+					? { tailnetError: value.tailnetError.slice(0, 300) }
+					: value.tailnetError === null
+						? { tailnetError: null }
+						: {}),
 				port,
 			}
 		: null;
@@ -289,6 +303,7 @@ export interface RemoteServerMeta {
 	pancode: string;
 	build: string | null;
 	host: string;
+	tailnetOrigin?: string | null;
 }
 export async function remoteServerMeta(
 	port: number,
@@ -301,6 +316,11 @@ export async function remoteServerMeta(
 		pancode: value.pancode.slice(0, 64),
 		build: typeof value.build === "string" ? value.build.slice(0, 128) : null,
 		host: typeof value.host === "string" ? value.host.slice(0, 253) : "",
+		...(typeof value.tailnetOrigin === "string"
+			? { tailnetOrigin: value.tailnetOrigin.slice(0, 300) }
+			: value.tailnetOrigin === null
+				? { tailnetOrigin: null }
+				: {}),
 	};
 }
 
@@ -398,10 +418,20 @@ export async function showPage(port: number, token: string, path?: string): Prom
  * A single-use, short-lived ticket for the URL a launcher opens, so the launch token never sits in an
  * opener's argv or the page's storage. Null when the app did not issue one.
  */
-export async function launchTicket(port: number, token: string, authority?: string) {
+export async function launchTicket(port: number, token: string, authority?: string, network = false) {
 	identity(port, token);
-	const ticket = (await appAnswer(port, port, token, "Launcher", "POST", "/api/auth/launch-ticket", {}, authority))
-		?.ticket;
+	const ticket = (
+		await appAnswer(
+			port,
+			port,
+			token,
+			"Launcher",
+			"POST",
+			"/api/auth/launch-ticket",
+			network ? { network: true } : {},
+			authority,
+		)
+	)?.ticket;
 	return typeof ticket === "string" && /^[\w-]{43}$/.test(ticket) ? ticket : null;
 }
 /** With `current`, each attempt proves the token the app published last, since a starting app rotates it. */

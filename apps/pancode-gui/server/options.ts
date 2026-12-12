@@ -38,6 +38,7 @@ export function serverOptions(args: string[]) {
 		options: {
 			port: { type: "string" },
 			listen: { type: "string" },
+			tailnet: { type: "boolean", default: false },
 			fixture: { type: "boolean", default: false },
 			open: { type: "boolean", default: false },
 			"no-open": { type: "boolean", default: false },
@@ -66,6 +67,7 @@ export function serverOptions(args: string[]) {
 			!values["no-open"] ||
 			values.port !== "0" ||
 			values.listen !== undefined ||
+			values.tailnet ||
 			values.persistent !== undefined ||
 			values.fixture ||
 			values["idle-exit"] === undefined ||
@@ -98,6 +100,7 @@ export function serverOptions(args: string[]) {
 	const configuresForeground =
 		values.port !== undefined ||
 		values.listen !== undefined ||
+		values.tailnet ||
 		values["token-stdin"] ||
 		values.fixture ||
 		values.persistent !== undefined ||
@@ -110,6 +113,7 @@ export function serverOptions(args: string[]) {
 		(!values.persistent ||
 			values.port !== undefined ||
 			values.listen !== undefined ||
+			values.tailnet ||
 			values["token-stdin"] ||
 			values["idle-exit"] !== undefined ||
 			values.fixture ||
@@ -117,7 +121,7 @@ export function serverOptions(args: string[]) {
 			values["new-window"])
 	)
 		throw new Error(
-			"--persistent requires a configuration file and cannot be combined with --port, --listen, --token-stdin, --idle-exit, --fixture, --open or --new-window.",
+			"--persistent requires a configuration file and cannot be combined with --port, --listen, --tailnet, --token-stdin, --idle-exit, --fixture, --open or --new-window.",
 		);
 	let idleMs: number | undefined;
 	let idleLabel: string | undefined;
@@ -134,6 +138,8 @@ export function serverOptions(args: string[]) {
 		port: integer("port", values.port ?? "0", 0, 65535),
 		/** Undefined for the loopback-only server every launch without `--listen` is. */
 		listen: values.listen === undefined ? undefined : listenAddress(values.listen),
+		/** Publish this server over Tailscale HTTPS via foreground `tailscale serve`. */
+		tailnet: values.tailnet,
 		idleMs,
 		idleLabel,
 		fixture: values.fixture,

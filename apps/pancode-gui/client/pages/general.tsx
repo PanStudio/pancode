@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
-import type { Client } from "../api/client.js";
+import { type Client, emptyInput } from "../api/client.js";
 import { THEME_COLORS } from "../design/navigation.js";
 import { AppPreferencesPanel } from "../design/pwa.js";
 import { RetryAlert } from "../design/run-inspection.js";
@@ -42,7 +42,22 @@ export function GeneralPage({ client }: { client: Client }) {
 	const shell = useShell();
 	const selection = useWorkspaceSelection(client);
 	const theme = useTheme();
+	const queries = useQueryClient();
 	const meta = useQuery(metaQuery(client));
+	const devices = useQuery({
+		meta: { errorSurface: "inline" },
+		queryKey: ["auth-devices"],
+		queryFn: ({ signal }) => client.call(routes.authDevices, emptyInput, undefined, signal),
+		enabled: client.signedIn,
+		retry: false,
+	});
+	const revokeDevice = useMutation({
+		mutationFn: (id: string) =>
+			client.call(routes.authRevokeDevice, { params: { id }, query: {}, body: {} }, crypto.randomUUID()),
+		onSuccess: () => {
+			void queries.invalidateQueries({ queryKey: ["auth-devices"] });
+		},
+	});
 	// The selection reads "" until the project list loads; an empty id would request /workspaces//reports.
 	const workspaceId = selection.id || shell?.activeWorkspaceId || null;
 	const reports = useQuery({
@@ -210,6 +225,51 @@ export function GeneralPage({ client }: { client: Client }) {
 					)}
 				</div>
 			</section>
+
+			{meta.data?.tailnetOrigin || (devices.data && devices.data.devices.length > 0) ? (
+				<section className="general__block" aria-labelledby="general-devices">
+					<div className="general__label">
+						<h2 id="general-devices">Signed-in devices</h2>
+						<p>
+							Browsers signed in through this computer's Tailscale address stay connected across restarts for up to 7 days of
+							silence.
+						</p>
+					</div>
+					<div className="general__control">
+						{meta.data?.tailnetOrigin ? (
+							<p>
+								Tailscale address: <code>{meta.data.tailnetOrigin}</code>
+							</p>
+						) : null}
+						{devices.isPending ? <p role="status">Reading signed-in devices…</p> : null}
+						{devices.error ? (
+							<RetryAlert retry={() => void devices.refetch()}>
+								Signed-in devices unavailable: {devices.error.message}
+							</RetryAlert>
+						) : null}
+						{devices.data && devices.data.devices.length === 0 ? (
+							<p>No browsers are currently signed in at the Tailscale address.</p>
+						) : null}
+						{devices.data && devices.data.devices.length > 0 ? (
+							<ul className="general__reports" aria-label="Signed-in devices">
+								{devices.data.devices.map((device) => (
+									<li key={device.id}>
+										<StatusMark tone={device.active ? "success" : "neutral"} label={device.active ? "Connected" : "Idle"} />
+										<span className="general__report-title">
+											{device.label}
+											{device.current ? <small> · this browser</small> : null}
+											<small> · last seen {new Date(device.lastSeen).toLocaleString()}</small>
+										</span>
+										<button type="button" disabled={revokeDevice.isPending} onClick={() => revokeDevice.mutate(device.id)}>
+											Sign out
+										</button>
+									</li>
+								))}
+							</ul>
+						) : null}
+					</div>
+				</section>
+			) : null}
 
 			<section className="general__block" aria-labelledby="general-app">
 				<div className="general__label">

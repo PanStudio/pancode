@@ -29,6 +29,7 @@ const displayName = {
 export default defineConfig({
 	define: {
 		__PANCODE_BUNDLE_VERSION__: JSON.stringify(version),
+		__PANCODE_BUNDLE_BUILD__: "null",
 		__PANCODE_MARK_CUTS__: JSON.stringify(markCuts),
 		__PANCODE_DISPLAY_NAME__: JSON.stringify(displayName),
 	},

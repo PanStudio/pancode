@@ -44,13 +44,14 @@ export function authRoutes(
 					? "The launch ticket is unknown, used or expired."
 					: "A launch ticket, a launch proof or a live credential is required.",
 			);
-		if (answer === null) return clients.open(body.label, body.resume);
-		return { ...clients.open(body.label, body.resume, LAUNCHER_TTL_MS), serverProof: answer };
+		const persistent = context.get("pancodeTailnet") === true;
+		if (answer === null) return clients.open(body.label, body.resume, undefined, persistent);
+		return { ...clients.open(body.label, body.resume, LAUNCHER_TTL_MS, false), serverProof: answer };
 	});
-	register(app, hub, routes.authLaunchTicket, (_input, context) => {
-		// The auth middleware admitted the Host, so any but the loopback origin's is the `--listen` address.
-		const host = context.req.header("host") ?? new URL(context.req.url).host;
-		return clients.launchTicket(host !== new URL(launch.origin()).host);
+	register(app, hub, routes.authLaunchTicket, ({ body }, context) => {
+		// The auth middleware admitted the Host, so any but the loopback origin's is the `--listen` or tailnet address.
+		const host = (context.req.header("host") ?? new URL(context.req.url).host).toLowerCase();
+		return clients.launchTicket(body.network === true || host !== new URL(launch.origin()).host);
 	});
 	register(app, hub, routes.authRotate, (_input, context) => clients.rotate(requestClient(context)));
 	register(app, hub, routes.eventTicket, (_input, context) => clients.ticket(requestClient(context)));
@@ -59,6 +60,15 @@ export function authRoutes(
 		// Released while the client is still known, so the event names it as the previous holder.
 		controls.releaseAll(client.clientId);
 		clients.revoke(client);
+		return {};
+	});
+	register(app, hub, routes.authDevices, (_input, context) => ({
+		devices: clients.tailnetDevices(requestClient(context).clientId),
+	}));
+	register(app, hub, routes.authRevokeDevice, ({ params }) => {
+		const revoked = clients.revokeTailnetDevice(params.id);
+		if (!revoked) throw new AppProblem("not_found", "Signed-in device was not found.");
+		controls.releaseAll(revoked.clientId);
 		return {};
 	});
 }
