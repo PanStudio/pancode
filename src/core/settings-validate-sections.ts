@@ -21,6 +21,7 @@ import {
 	ROLE_WANTS,
 	type RouteEntry,
 	type RouteLayer,
+	type RouteScope,
 	type RouteTable,
 	SIDE_ROLES,
 } from "./routes.js";
@@ -117,11 +118,17 @@ export interface SnapshotRouteBaseline {
 	readonly routeLayers: ReadonlyArray<RouteLayer>;
 }
 
+export interface SnapshotRouteNotice {
+	readonly path: string;
+	readonly message: string;
+	readonly origin?: RouteScope;
+}
+
 export interface FilteredSnapshotRoutes {
 	readonly routes: RouteTableRaw;
 	readonly routeSets: RouteSetsRaw;
 	readonly routeLayers: RouteLayer[];
-	readonly notices: Array<{ readonly path: string; readonly message: string }>;
+	readonly notices: SnapshotRouteNotice[];
 }
 
 /**
@@ -132,13 +139,22 @@ export function filterSnapshotKnownAgentRoutes(
 	baseline: SnapshotRouteBaseline,
 	externalAgentIds: ReadonlySet<string>,
 ): FilteredSnapshotRoutes {
-	const notices: Array<{ readonly path: string; readonly message: string }> = [];
-	const seenNotices = new Set<string>();
-	const recordNotice = (path: string, message: string): void => {
-		const key = `${path}\u0000${message}`;
-		if (seenNotices.has(key)) return;
-		seenNotices.add(key);
-		notices.push({ path, message });
+	const notices: SnapshotRouteNotice[] = [];
+	const seenByOrigin = new Set<string>();
+	const seenPathMessages = new Set<string>();
+	const recordNotice = (path: string, message: string, origin?: RouteScope): void => {
+		const pathMessageKey = `${path}\u0000${message}`;
+		if (origin === undefined) {
+			if (seenPathMessages.has(pathMessageKey)) return;
+			seenPathMessages.add(pathMessageKey);
+			notices.push({ path, message });
+			return;
+		}
+		const originKey = `${origin}\u0000${pathMessageKey}`;
+		if (seenByOrigin.has(originKey)) return;
+		seenByOrigin.add(originKey);
+		seenPathMessages.add(pathMessageKey);
+		notices.push({ path, message, origin });
 	};
 
 	const routeSets: RouteSetsRaw = {};
@@ -147,14 +163,11 @@ export function filterSnapshotKnownAgentRoutes(
 		routeSets[name] = serializeRouteTableRaw(filtered);
 	}
 
-	const parsedRoutes = parseRouteTable(baseline.routes);
-	const filteredRoutesTable = filterRouteTable(parsedRoutes.table, externalAgentIds, "routes", recordNotice);
-	const routes: RouteTableRaw = { ...serializeRouteTableRaw(filteredRoutesTable) };
-	if (parsedRoutes.use !== null) routes.use = parsedRoutes.use;
-
 	const routeLayers: RouteLayer[] = [];
 	for (const layer of baseline.routeLayers) {
-		const table = filterRouteTable(layer.table, externalAgentIds, "routes", recordNotice);
+		const table = filterRouteTable(layer.table, externalAgentIds, "routes", (path, message) =>
+			recordNotice(path, message, layer.scope),
+		);
 		const set =
 			layer.set !== undefined
 				? {
@@ -166,6 +179,11 @@ export function filterSnapshotKnownAgentRoutes(
 			routeLayers.push({ scope: layer.scope, table, ...(set !== undefined ? { set } : {}) });
 		}
 	}
+
+	const parsedRoutes = parseRouteTable(baseline.routes);
+	const filteredRoutesTable = filterRouteTable(parsedRoutes.table, externalAgentIds, "routes", recordNotice);
+	const routes: RouteTableRaw = { ...serializeRouteTableRaw(filteredRoutesTable) };
+	if (parsedRoutes.use !== null) routes.use = parsedRoutes.use;
 
 	return { routes, routeSets, routeLayers, notices };
 }

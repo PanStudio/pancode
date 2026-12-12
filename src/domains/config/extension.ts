@@ -24,7 +24,11 @@ import {
 	updateLayeredSettings,
 	updateProjectLocalSettings,
 } from "../../core/settings-layers.js";
-import { filterSnapshotKnownAgentRoutes, type SnapshotRouteBaseline } from "../../core/settings-validate-sections.js";
+import {
+	filterSnapshotKnownAgentRoutes,
+	type SnapshotRouteBaseline,
+	type SnapshotRouteNotice,
+} from "../../core/settings-validate-sections.js";
 import type { ConfigChangePayload, ConfigChangeScope, ConfigChangeSource } from "../../core/telemetry/live-events.js";
 import { onHostInterfaceChange, withHostInterface } from "../../core/terminal-host.js";
 import { assertAgentIdNamespace } from "./agent-namespace.js";
@@ -86,16 +90,16 @@ export function createConfigBundle(
 	}
 
 	function formatKnownAgentNotices(
-		notices: ReadonlyArray<{ readonly path: string; readonly message: string }>,
+		notices: ReadonlyArray<SnapshotRouteNotice>,
 		sources: Readonly<Record<string, SettingsOrigin>> | undefined,
 	): string | null {
 		if (notices.length === 0) return null;
 		const userFile = settingsReadPath();
-		const originLabel = (path: string): string => {
-			const origin = sources ? settingsSourceFor(sources, path) : "user";
+		const originLabel = (notice: SnapshotRouteNotice): string => {
+			const origin = notice.origin ?? (sources ? settingsSourceFor(sources, notice.path) : "user");
 			return origin === "user" || origin === "built-in" ? userFile : origin;
 		};
-		const detail = notices.map((n) => `${originLabel(n.path)}: ${n.path}: ${n.message}`).join("; ");
+		const detail = notices.map((n) => `${originLabel(n)}: ${n.path}: ${n.message}`).join("; ");
 		return `[pancode:config] ${detail}; continuing with valid settings`;
 	}
 
