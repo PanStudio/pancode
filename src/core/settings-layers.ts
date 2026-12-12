@@ -1330,8 +1330,6 @@ interface ReadLayeredSettingsOptions {
 interface PreparedLayers {
 	projectFile: string;
 	localFile: string;
-	projectRaw: RawLayer;
-	localRaw: RawLayer;
 	project: RawLayer;
 	local: RawLayer;
 }
@@ -1340,8 +1338,6 @@ interface PreparedLayers {
 const NO_PROJECT_LAYERS: PreparedLayers = {
 	projectFile: "",
 	localFile: "",
-	projectRaw: { origin: "project", path: "", blob: undefined },
-	localRaw: { origin: "project.local", path: "", blob: undefined },
 	project: { origin: "project", path: "", blob: undefined },
 	local: { origin: "project.local", path: "", blob: undefined },
 };
@@ -1451,7 +1447,7 @@ function prepareProjectLayers(
 				? undefined
 				: (stripCredentials(localRaw.blob, "project.local", "", issues) as Record<string, unknown>),
 	};
-	return { projectFile, localFile, projectRaw, localRaw, project, local };
+	return { projectFile, localFile, project, local };
 }
 
 /**
@@ -1798,11 +1794,11 @@ function readLayeredSettingsCore(
 			...(cwd === null
 				? []
 				: [
-						{ origin: "project" as const, path: prepared.projectFile, present: prepared.projectRaw.blob !== undefined },
+						{ origin: "project" as const, path: prepared.projectFile, present: prepared.project.blob !== undefined },
 						{
 							origin: "project.local" as const,
 							path: prepared.localFile,
-							present: prepared.localRaw.blob !== undefined,
+							present: prepared.local.blob !== undefined,
 						},
 					]),
 			...(thread === null ? [] : [{ origin: "thread" as const, path: thread.path, present: true }]),
