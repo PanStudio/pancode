@@ -133,7 +133,9 @@ export function mapForeignHooks(item: InteropInventoryItem, host: InteropAgentId
 			}
 			const seconds = typeof entry.timeout === "number" && entry.timeout > 0 ? entry.timeout : 60;
 			const entryNotes =
-				seconds > capSeconds ? [`${at} runs at most ${capSeconds} s; the source allowed ${seconds} s`] : [];
+				seconds > capSeconds
+					? [`PanCode stops this command after ${capSeconds} seconds (the original allowed ${seconds}).`]
+					: [];
 			// Claude Code hands its hooks the project root as CLAUDE_PROJECT_DIR; a PanCode hook starts there.
 			const command = /\bCLAUDE_PROJECT_DIR\b/.test(entry.command)
 				? `CLAUDE_PROJECT_DIR="$PWD"; export CLAUDE_PROJECT_DIR; ${entry.command}`

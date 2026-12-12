@@ -9,6 +9,7 @@ import { discoveryScore } from "../../core/harness-discovery.js";
 import { type LifecycleContext, recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { gitVia } from "../../core/internal-git-run.js";
+import { INTEROP_REVIEW } from "../../core/interop-agents.js";
 import { publisherCollision } from "../../core/package-publisher.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
@@ -747,7 +748,7 @@ export function planHubUpdate(
 	if (!options.force && record && pluginContentDigest(plugin.rootPath) !== record.contentDigest)
 		throw new Error(`plugin_local_changes: ${id}; use --force to replace local changes`);
 	if (record?.origin.kind === "interop")
-		throw new Error("interop packs require a new reviewed adoption; remove the installed copy and adopt it again");
+		throw new Error(`Open ${INTEROP_REVIEW} to compare the original and your copy before replacing it.`);
 	const catalogOrigin = record?.origin.kind === "catalog";
 	const discovery = discoverHub(options);
 	const catalog = catalogOrigin

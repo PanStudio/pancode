@@ -40,6 +40,7 @@ interface ReviewOptions {
 	kind?: AdoptionKind;
 	userOnly?: boolean;
 	contextWindow?: number;
+	reviewUpdates?: boolean;
 }
 
 interface Choice {
@@ -191,7 +192,9 @@ export function planInteropReview(report: InteropReport, options: ReviewOptions 
 		remaining -= cost;
 		const used = usage.get(choice.key);
 		entry.recommendation = entry.alternatives?.length
-			? "Most recent complete personal version."
+			? entry.alternatives.length === 1
+				? "The newer of the two complete copies."
+				: "The newest complete copy."
 			: used
 				? `Used ${used.count} ${used.count === 1 ? "time" : "times"} in ${interopAgentKind(used.host)?.label ?? used.host}.`
 				: `Your ${item.kind} works here as text without scripts.`;

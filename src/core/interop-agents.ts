@@ -5,6 +5,8 @@ import type { InteropAgentId, InteropAgentKind, InteropInventoryLayout } from ".
 import { relativePathEscapes } from "./path-containment.js";
 import { explicitAgentHome, interopUserHome } from "./xdg.js";
 
+export const INTEROP_REVIEW = "/hub interop";
+
 const skill = { path: "skills", kind: "skill" as const, extensions: [".md"] };
 const agent = { path: "agents", kind: "agent" as const, extensions: [".md", ".toml"] };
 const prompt = (path: string, ext = ".md") => ({ path, kind: "prompt" as const, extensions: [ext] });

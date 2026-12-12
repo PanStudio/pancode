@@ -4,6 +4,7 @@ import { createInterface } from "node:readline/promises";
 import {
 	ADOPTION_KINDS,
 	type AdoptionKind,
+	adoptionSuccess,
 	applyInteropAdoption,
 	detectInteropAgents,
 	INTEROP_AGENT_KINDS,
@@ -35,7 +36,13 @@ To connect a delegation peer, run pancode configure --interop.
 type Entry = InteropAdoptionPlan["entries"][number];
 const safe = (text: string) => sanitizeMultilineDisplayText(text, true).text;
 
-function publicEntry({ files: _files, alternatives: _alternatives, server, ...entry }: Entry) {
+function publicEntry({
+	files: _files,
+	alternatives: _alternatives,
+	replacement: _replacement,
+	server,
+	...entry
+}: Entry) {
 	return server ? { ...entry, server: publicMcpServer(server) } : entry;
 }
 
@@ -131,6 +138,7 @@ export async function runInteropCommand(args: readonly string[]): Promise<number
 		if (!yes && !approved.length) diagnostics.push("Approval required; nothing installed.");
 		for (const entry of yes ? offered : approved) {
 			const result = applyInteropAdoption({ ...plan, entries: [entry] }, true);
+			if (!json && result.installed.length) output.write(`${adoptionSuccess(kind.id, entry)}\n`);
 			installed.push(...result.installed);
 			diagnostics.push(...result.diagnostics);
 		}
@@ -139,7 +147,6 @@ export async function runInteropCommand(args: readonly string[]): Promise<number
 		process.stdout.write(
 			`${JSON.stringify({ version: 1, host: plan.host, scope: plan.scope, dryRun, entries: plan.entries.map(publicEntry), context, unknown: inventory.diagnostics, installed, diagnostics })}\n`,
 		);
-	else for (const id of installed) process.stdout.write(`Installed ${safe(id)}\n`);
 	for (const message of diagnostics) process.stderr.write(`${safe(message)}\n`);
 	return diagnostics.length ? 1 : 0;
 }
