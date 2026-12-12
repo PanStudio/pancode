@@ -29,7 +29,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { AI_AGENT_NAME } from "../../core/agent-environment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
-import type { WorkerAttestation } from "../../lib/worker-wire/protocol.js";
+import { WORKER_STDOUT_DETACHED_REPLAY_MARKER, type WorkerAttestation } from "../../lib/worker-wire/protocol.js";
 import { validWorkerProcessId, type WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { RemoteOrphanTarget } from "./orphan-recovery.js";
 import type { RunHostIdentity } from "./types.js";
@@ -334,10 +334,13 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 				const unrequested = !abortedByHost && !channelFailureTriggeredCleanup && (result.hostSignals?.length ?? 0) === 0;
 				const preStartFailure =
 					unrequested && remoteAttestation === null && (result.exitCode === 255 || result.signal !== null);
+				const stderrTail = result.stderrTail ?? "";
 				const linkLost =
 					unrequested &&
 					remoteAttestation !== null &&
-					(result.signal !== null || (result.exitCode === 255 && SSH_LINK_LOSS_STDERR.test(result.stderrTail ?? "")))
+					(result.signal !== null ||
+						(result.exitCode === 255 &&
+							(stderrTail.includes(WORKER_STDOUT_DETACHED_REPLAY_MARKER) || SSH_LINK_LOSS_STDERR.test(stderrTail))))
 						? remoteAttestation
 						: null;
 

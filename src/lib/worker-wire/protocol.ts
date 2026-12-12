@@ -93,6 +93,8 @@ export const WORKER_STDOUT_INCOMPLETE_MARKER = "[worker] bulk output incomplete:
 export const WORKER_STDOUT_FAILURE_MARKER = "[worker] bulk lane failure ";
 /** Followed by the stored exit code and final bulk sequence after replay flushes (#15). */
 export const WORKER_DETACH_EXITED_MARKER = "@pancode-detach-exited/2 ";
+/** Stderr line a detached-stdout worker writes before exiting 255 so SSH transport replays the spool. */
+export const WORKER_STDOUT_DETACHED_REPLAY_MARKER = "[worker] stdout detached; replay from spool";
 
 /** Orchestrator event-queue ceiling, in frames, before display frames drop. */
 export const WORKER_EVENT_QUEUE_MAX_FRAMES = 4096;

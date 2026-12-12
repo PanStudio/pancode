@@ -517,9 +517,11 @@ async function main(): Promise<number> {
 				pid: process.pid,
 				onSpoolError: (err, spoolDir) => {
 					const msg = err instanceof Error ? err.message : String(err);
+					const stdoutWasDetached = configureStdoutSpool();
 					configureStdoutSpool(null);
 					detachSpool = null;
-					if (channelDetached) {
+					if (channelDetached || stdoutWasDetached) {
+						process.stderr.write(`[worker] detach spool write failed (${msg}); aborting run\n`);
 						abortOnce("internal");
 						armForceExit();
 					} else {
@@ -636,6 +638,7 @@ async function main(): Promise<number> {
 		// A run that finished while its client was away rests: it exits and leaves its spool, marked exited with its
 		// code, as the evidence and notice `pancode worker --attach` replays whenever the client comes back.
 		detachSpool?.finish(drained || finalExitCode !== 0 ? finalExitCode : 1, keepForAttach);
+		if (!keepForAttach && detachSpool !== null && configureStdoutSpool()) configureStdoutSpool(null);
 		process.off("SIGINT", onSignal);
 		process.off("SIGTERM", onSignal);
 	}
