@@ -28,7 +28,7 @@ workers do not receive this main-session middleware reminder.
 | Action | Use it for |
 | --- | --- |
 | Automatic compaction | Routine pressure management under `context.compaction.threshold`. Pauses after 3 consecutive failures, see [Automatic compaction and its failure pause](#automatic-compaction-and-its-failure-pause). |
-| `/context compact [instructions]` (or `/compact`) | An operator-directed summary, optionally focused on specific information. It skips working-set eviction and always summarizes. |
+| `/context compact [instructions]` (or `/compact`) | An operator-directed summary, optionally focused on specific information. It skips working-set eviction and always summarizes. Refused while a turn is active so in-flight tool calls finish first. |
 | `self_compact({"note_to_self":"…"})` | An assistant-directed handoff followed by continuation of the same task. |
 | `/context recover <handoffId> <reduce\|deliver>` | Explicit recovery of an interrupted handoff. |
 | Server overflow recovery | Runs by itself when a provider rejects a request for exceeding its window: one compact-and-retry. When the operator's message is already in the session, the retry continues from it instead of sending the request a second time. |
@@ -120,6 +120,7 @@ Other outcomes have their own notices:
 | Superseded results evicted on an uncached route | `[context engine] superseded: N results a later identical call covers evicted; ~X -> ~Y tokens, recall by ref with context(scope="recall")` |
 | Eviction considered and declined before a summary | `[context engine] working set: nothing evictable …; llm_summary runs instead`, or the same line naming `context.workingSet.enabled false` |
 | Checkpoint would not shrink the context | `compaction would not reduce context; checkpoint discarded (usage recorded)`. The paid summary call stays in the usage totals. |
+| Manual compact during an active turn | `[/context compact] Wait for the current turn to finish before compacting.` |
 | Nothing older to summarize | `[/context compact] too short to compact (<used> of <window> tokens used); no older history can be summarized yet`, or `session is empty; start a conversation first` |
 | Server rejected the request | `Server rejected this request for exceeding its context window; compacting and retrying once.` With an unknown window the notice adds that the serving limit is unknown. |
 | The summary that should clear an overflow was refused or failed | `[PanCode] overflow summary failed (<reason>); the request was fitted by evicting older observations instead, without a summary.` The turn continues when eviction alone fits the request. |

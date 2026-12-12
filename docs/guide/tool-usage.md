@@ -1329,7 +1329,7 @@ Manages tabs and split panes by name when PanCode runs directly in the PanCode w
 | `cwd`, `task`, `run`, `session`, `command`, `unsandboxed_reason` | Kind-specific launch parameters for `open`. |
 | `text` | For `title`: tab title (empty restores automatic title). For `send`: literal keys typed into the surface (`\r` for Enter). |
 
-`focus`, `title`, `resize` and `close` are free on surfaces this session opened (up to the owned-surface cap); acting on a surface this session did not open asks the operator, `open kind=command` asks like unsandboxed `bash`, and `send` runs freely only on views. Never use `send` to type work into another PanCode session; send it a task or message with [`agents`](#agents-one-hop-cross-session-agent-mail).
+`focus`, `title`, `resize` and `close` are free on surfaces this session opened (up to the owned-surface cap); acting on a surface this session did not open asks the operator, `open kind=command` asks like unsandboxed `bash`, and `send` runs freely only on views. When a launched child exits non-zero immediately, `open` returns an error with its exit code while leaving its output open in the window, and `send` refuses input to an exited pane. Never use `send` to type work into another PanCode session; send it a task or message with [`agents`](#agents-one-hop-cross-session-agent-mail).
 
 ## agents: one-hop cross-session agent mail
 

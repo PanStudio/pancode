@@ -41,9 +41,13 @@ inside PanCode in any terminal. See [The Board panel](#the-board-panel) and
 
 When the PanCode window is available, opening PanCode from your app launcher,
 Start Menu, `~/Applications/PanCode.app` or the installer's choice `1` opens it
-straight into a Panos session in your home folder
-([pancode.ts](../../src/cli/pancode.ts)); without a window launcher, choice `1`
-and the launcher fall back to opening PanCode in your terminal.
+straight into a Panos session in your home folder by default (or your most
+recent project folder when `interface.launchTarget` is `last-project`, falling
+back to home if that folder is gone;
+[pancode.ts](../../src/cli/pancode.ts),
+[window-launch.ts](../../src/lib/panterm/window-launch.ts)); without a window
+launcher, choice `1` and the launcher fall back to opening PanCode in your
+terminal.
 There is no pre-boot Home menu and no home-folder confirmation prompt there.
 New tabs opened with the tab bar's `+` button start independent home sessions,
 and `/restart` preserves the home session across restart
@@ -131,14 +135,14 @@ picker, a YOLO-at-boot hold card or a `/restart` handoff.
 
 In the PanCode window with an active control channel, the tour has six anchored
 steps (**Meet Panos**, **The side rail**, **Projects and tabs**, **Models and
-routes**, **Approvals and autonomy**, and **Where to go next**); without a
+routes**, **Approvals**, and **Where to go next**); without a
 control channel **Projects and tabs** is hidden (leaving five steps when the
 side rail is available, or the four base steps without the rail). Navigate
 with mouse hover and clicks or with `→`/`Enter` (next), `←`/`Backspace` (back)
 and `Esc` (skip). The final step offers `Enter` (or clicking its button) to
 send Panos `"Show me around PanCode"`. In screen-reader
-(`PANCODE_SCREEN_READER=1`) or ASCII mode (`PANCODE_ASCII=1`, `TERM=dumb` or
-`TERM=unknown`), first launch prints a one-line notice instead of an overlay,
+(`PANCODE_SCREEN_READER=1`) or ASCII mode (`PANCODE_ASCII=1`, `TERM=dumb`,
+`TERM=unknown`, or a bare `C` or `POSIX` locale), first launch prints a one-line notice instead of an overlay,
 and `/tour` prints a numbered text overview. Replay the tour any time in an
 interactive terminal with `/tour`.
 
@@ -188,6 +192,9 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
     Windows).
   - `list` and `title` events render stale split panes before reading them, so
     a background split peer's current title is reported without changing focus.
+  - `open` returns an error when a launched process exits non-zero immediately
+    (leaving its output open in the window), and `send` refuses keys to an
+    exited pane.
   - Managing surfaces this session opened is free up to 8 open surfaces; acting
     on an unowned surface or opening past the cap asks operator confirmation.
 - **Cross-session agent mail.** Panos coordinates child sessions and workers
@@ -338,6 +345,9 @@ Board views load in-process when first shown and on `r`. After a turn in which t
 | Key | Default | What it controls |
 | --- | --- | --- |
 | `interface.home` | `"auto"` | `auto` shows the pre-boot Home list when starting in a plain terminal in a home or system folder (opening PanCode from its launcher into the PanCode window boots straight into Panos at home with the HOME side rail); `off` skips the pre-boot list and keeps the startup folder prompt. |
+| `interface.launchTarget` | `"home"` | `home` or `last-project`: what the first tab of a newly opened PanCode window opens (Home when the last project folder is gone), user settings only. |
+| `interface.windowStartState` | `"remembered"` | `remembered` or `maximized`: whether a newly opened PanCode window restores its saved size and position or opens maximized, user settings only. |
+| `interface.openAtLogin` | `false` | Opens the PanCode window minimized when you sign in to the computer, managing PanCode's own sign-in entry without touching others, user settings only. |
 | `interface.linkedFolders` | `[]` | Extra absolute workspace roots shown in the side rail's FOLDERS view and in the Windows Start Menu Jump List (user settings only). |
 | `interface.optionAsAlt` | `"auto"` | `auto`, `both` or `left`: which macOS Option key runs PanCode shortcuts in the PanCode window and the desktop app (user settings only). |
 | `interface.keybindings."pancode.panel.board"` | `alt+4` | Rebind the board key. The leader entry `Ctrl+G` then `4` is fixed. |
