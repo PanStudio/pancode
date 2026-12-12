@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isAbsolute } from "node:path";
+import { AdmissionCanceledError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { DispatchContract } from "./contract.js";
 import { sealCouncilSynthesis } from "./council-synthesis.js";
@@ -176,30 +177,30 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		},
 		async waitForMember(runId) {
 			const root = rt.control.controlRootFor(runId);
-			await contract.drainMember?.(runId);
-			const receipts: RunResult[] = [];
-			for (const [attemptId, attempt] of rt.control.controlAttempts) {
-				if (rt.control.controlRootsByAttempt.get(attemptId) === root && attempt.receipt !== undefined) {
-					receipts.push(attempt.receipt);
-					// #231's owner now holds the evidence; session control metadata
-					// must not retain full receipts after the fleet collects them.
-					delete attempt.receipt;
-				}
+			// Concurrent collectors share the ordered chain, including retries added while they drain.
+			const chain = rt.control.controlAttempts.get(root)?.chain;
+			try {
+				await contract.drainMember?.(runId);
+			} finally {
+				rt.control.retireMember(root);
 			}
+			const receipts: RunResult[] = chain?.flatMap(({ receipt }) => (receipt ? [receipt] : [])) ?? [];
 			const receipt = receipts.at(-1);
 			if (receipt === undefined) throw new Error(`dispatch: member '${runId}' has no terminal run result`);
 			return { receipt, receipts };
 		},
 		abort(runId, reason) {
-			// A run another PanCode process owns: its owner takes the durable cancel request and seals it canceled.
-			if (
-				rt.control.currentAssignmentRun(runId) === null &&
-				rt.grants.crossProcessFleet.cancelForeign(runId, reason?.detail ?? null)
-			)
-				return;
-			const rootRunId = rt.control.controlRootFor(runId);
 			const run = rt.control.currentAssignmentRun(runId);
-			rt.control.canceledControlRoots.add(rootRunId);
+			if (run?.sealing) {
+				const rootRunId = rt.control.controlRootFor(runId);
+				// Stop any subsequent retry of this control root even though the sealing attempt itself can no longer cancel.
+				rt.control.cancellationFor(rootRunId).abort(new AdmissionCanceledError(reason?.detail));
+				return "too_late";
+			}
+			// A run another PanCode process owns: its owner takes the durable cancel request and seals it canceled.
+			if (run === null && rt.grants.crossProcessFleet.cancelForeign(runId, reason?.detail ?? null)) return;
+			const rootRunId = rt.control.controlRootFor(runId);
+			rt.control.cancellationFor(rootRunId).abort(new AdmissionCanceledError(reason?.detail));
 			if (reason?.cause === "steer") rt.control.steerCanceledRoots.add(rootRunId);
 			const queued = rt.capacity.pendingCapacity.get(rootRunId);
 			// A fleet member waits for its own slot under its control root without a queued row; with no live
@@ -231,6 +232,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 				run.abortDetail = reason.detail;
 				run.abortCause = reason.cause;
 			}
+			if (run.workerExited) return;
 			try {
 				run.abort();
 			} catch {

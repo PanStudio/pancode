@@ -144,20 +144,16 @@ export function createChatLoopTurnRuntime(
 			const userTurnId = state.activeUserTurnId;
 			if (!deps.turnControl || userTurnId === null) return null;
 			const identity = loop.submitGeneration;
-			const ownerSignal = loop.submitOwner?.signal;
-			const controllerAbort = new AbortController();
-			const forward = () => controllerAbort.abort();
-			signal?.addEventListener("abort", forward, { once: true });
-			if (signal?.aborted || ownerSignal?.aborted) controllerAbort.abort();
-			try {
-				const result = await deps.turnControl.run({ userTurnId, signal: controllerAbort.signal });
-				if (controllerAbort.signal.aborted || ownerSignal?.aborted || identity !== loop.submitGeneration) return null;
-				noteTurnControlCollection(result);
-				outcomeCollector.recordControl(userTurnId, result.runIds);
-				return result.block;
-			} finally {
-				signal?.removeEventListener("abort", forward);
-			}
+			const preparing = AbortSignal.any([signal, loop.submitOwner?.signal].filter((s) => s !== undefined));
+			const result = await deps.turnControl.run({ userTurnId, signal: preparing });
+			if (preparing.aborted || identity !== loop.submitGeneration) return null;
+			return {
+				...result,
+				committed() {
+					noteTurnControlCollection(result);
+					outcomeCollector.recordControl(userTurnId, result.runIds);
+				},
+			};
 		},
 	});
 }

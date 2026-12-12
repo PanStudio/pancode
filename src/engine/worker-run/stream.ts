@@ -82,9 +82,6 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 		refreshWorkerOAuthKey,
 	} = scope;
 	let responseRound = 0;
-	// Status of the current round's own attempt; a stale status from an earlier
-	// round must not veto the message-based rejection check (#427).
-	let roundProviderHttpStatus: number | null = null;
 
 	// Resolved snapshots lose the tool-addition boundaries; retain them so the
 	// terminal handoff can reuse the work phase's cached prefix (#423).
@@ -434,7 +431,6 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 					const tracking = trackCallFetch(fetchImpl);
 					scope.callTracking = tracking;
 					scope.callUsageReported = false;
-					roundProviderHttpStatus = null;
 					tracking.start(currentModel.api, attempt.options?.transport);
 					const lockedRound = phase.toolsLocked || phase.resultForced;
 					const attemptOptions = { ...attempt.options, pancodeInputTokens: inputTokens };
@@ -466,8 +462,6 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 								streamIdle: { ms: workerSettings.chat.retry.streamStallMs, connectionId: input.connection.id },
 								fetch: async (url, init) => {
 									const response = await tracking.fetch(url, init);
-									scope.lastProviderHttpStatus = response.status;
-									roundProviderHttpStatus = response.status;
 									// Pi retries a retryable status inside one attempt; the response that opens the stream is
 									// the first byte (#434).
 									if (response.ok) scope.workerTelemetry?.mark("firstByte");
@@ -508,7 +502,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 		const admitted = contextGuard.inputTokens + handbackSurfaceTokens;
 		const authRetried = retryStreamOnceOnAuthRejection(
 			request(messages, admitted),
-			(error) => isProviderAuthRejection(error.errorMessage, roundProviderHttpStatus ?? undefined),
+			(error) => isProviderAuthRejection(error.errorMessage, scope.callTracking?.httpStatus()),
 			async () => {
 				const apiKey = await refreshWorkerOAuthKey();
 				if (apiKey === null) return null;

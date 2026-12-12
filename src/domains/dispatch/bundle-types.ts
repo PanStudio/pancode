@@ -115,6 +115,8 @@ export interface ActiveRun {
 	abortCause: AbortReason["cause"] | null;
 	/** Set by the reconciler before terminating a dead/stalled worker. */
 	stallKilled: boolean;
+	/** Host checks can still be canceled after the native worker has exited. */
+	workerExited?: boolean;
 	/**
 	 * The worker is done and its receipt is being written. The terminal row
 	 * patch waits for the receipt file (#428), so the heartbeat cannot use

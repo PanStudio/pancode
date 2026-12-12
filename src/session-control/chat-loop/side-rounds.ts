@@ -23,6 +23,7 @@ import {
 } from "../drafts.js";
 import { runHandoffRound } from "../handoff-round.js";
 import { runOutOfTurnRound, type SideQuestionResult } from "../side-question.js";
+import { firstTokenStallLimitMs } from "./policy.js";
 import type { ChatLoopScope } from "./scope.js";
 import { prepareSideTarget } from "./steering.js";
 
@@ -42,6 +43,11 @@ export function createChatLoopSideRounds(
 		withEndpointKeySlot,
 		withEndpointSlot,
 	} = loop;
+	const streamIdle = ({ connectionId, runtimeId }: { connectionId: string; runtimeId: string }) => {
+		const retry = loop.retrySettings();
+		const tier = deps.providers.getRuntime(runtimeId)?.tier;
+		return { ms: retry.streamStallMs, connectionId, firstTokenMs: firstTokenStallLimitMs(retry, tier) ?? 0 };
+	};
 	return {
 		async askSideQuestion(question: string, options: SideQuestionOptions = {}): Promise<SideQuestionOutcome> {
 			const text = question.trim();
@@ -79,7 +85,7 @@ export function createChatLoopSideRounds(
 						...(prepared.apiKey !== undefined ? { apiKey: prepared.apiKey } : {}),
 						...(prepared.refreshApiKey ? { refreshApiKey: prepared.refreshApiKey } : {}),
 						...(options.signal ? { signal: options.signal } : {}),
-						streamIdle: { ms: loop.retrySettings().streamStallMs, connectionId: prepared.runtime.connectionId },
+						streamIdle: streamIdle(prepared.runtime),
 						...(options.onDelta ? { onDelta: options.onDelta } : {}),
 					}),
 				);
@@ -132,7 +138,7 @@ export function createChatLoopSideRounds(
 								...(resolved.apiKey !== undefined ? { apiKey: resolved.apiKey } : {}),
 								...(resolved.refreshApiKey ? { refreshApiKey: resolved.refreshApiKey } : {}),
 								...(request.signal ? { signal: request.signal } : {}),
-								streamIdle: { ms: loop.retrySettings().streamStallMs, connectionId: resolved.connectionId },
+								streamIdle: streamIdle(resolved),
 								...(request.onDelta ? { onDelta: request.onDelta } : {}),
 								...(request.onToolCallStart ? { onToolCallStart: request.onToolCallStart } : {}),
 							}),
@@ -196,7 +202,7 @@ export function createChatLoopSideRounds(
 										...(prepared.apiKey !== undefined ? { apiKey: prepared.apiKey } : {}),
 										...(prepared.refreshApiKey ? { refreshApiKey: prepared.refreshApiKey } : {}),
 										...(options.signal ? { signal: options.signal } : {}),
-										streamIdle: { ms: loop.retrySettings().streamStallMs, connectionId: prepared.runtime.connectionId },
+										streamIdle: streamIdle(prepared.runtime),
 										...(options.onCandidate ? { onDelta: (partial: string) => options.onCandidate?.(index, partial) } : {}),
 									}),
 								options.signal,
@@ -247,7 +253,7 @@ export function createChatLoopSideRounds(
 						...(prepared.apiKey !== undefined ? { apiKey: prepared.apiKey } : {}),
 						...(prepared.refreshApiKey ? { refreshApiKey: prepared.refreshApiKey } : {}),
 						...(options.signal ? { signal: options.signal } : {}),
-						streamIdle: { ms: loop.retrySettings().streamStallMs, connectionId: prepared.runtime.connectionId },
+						streamIdle: streamIdle(prepared.runtime),
 						...(options.repair ? { repair: options.repair } : {}),
 					}),
 				);

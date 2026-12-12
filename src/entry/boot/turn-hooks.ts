@@ -279,12 +279,13 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	};
 	const turnControl = createTurnControlRunner({
 		dispatch,
+		readSessionEntries: readCurrentSessionEntries,
 		getInvokeOptions: () => {
 			const sessionId = session?.current()?.id;
 			return sessionId === undefined ? {} : { sessionId };
 		},
 		getTurnConstraints: () => cells.chat.currentTurnConstraints?.(),
-		finishedDetachedBatchIds: () => finishedDetachedBatchIds(dispatch, fleetRuns),
+		finishedDetachedBatchIds: (snapshot) => finishedDetachedBatchIds(dispatch, fleetRuns, snapshot),
 		...(fleetRuns ? { fleetRuns } : {}),
 		emitNotice: (text) => {
 			if (cells.deferredWatchdogNoticeSink) cells.deferredWatchdogNoticeSink(text);

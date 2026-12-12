@@ -21,7 +21,7 @@ import {
 	type RunTokenMeter,
 } from "./worker-event-fold.js";
 
-export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDelegation) {
+export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDelegation, signal?: AbortSignal) {
 	const { agents, monotonicNow, now, safety, startAcpRun } = rt.core;
 	const { context } = rt;
 	let acp: AcpDelegationRunHandle;
@@ -46,10 +46,12 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 		let credentialExpiresAt: number | undefined;
 		if (isBuiltinClaudeAcp(lifecycle.agentConfig)) {
 			const selected = { ...claudeAuthEnvironment(), ...lifecycle.agentConfig.env };
-			const credential = await resolveClaudeLaunchCredential(undefined, selected);
+			const credential = await resolveClaudeLaunchCredential(undefined, selected, signal ? { signal } : undefined);
 			environment = withClaudeCredential(selected, credential?.apiKey) as Record<string, string>;
 			credentialExpiresAt = credential?.expiresAt;
 		}
+		signal?.throwIfAborted();
+		rt.control.cancellationFor(launch.lease.assignmentId).signal.throwIfAborted();
 		acp = startAcpRun({
 			...(telemetryContext
 				? {

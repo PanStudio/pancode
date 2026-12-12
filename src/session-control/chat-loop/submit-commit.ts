@@ -17,6 +17,7 @@ import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import type { ChatSubmitOptions } from "../chat-loop.js";
 import type { SubmitEvidence } from "../run-evidence.js";
 import { retireActiveUserContextForNextOperator } from "../session-replay-messages.js";
+import type { TurnControlResult } from "../turn-control-runner.js";
 import type { ChatLoopRunSnapshot, ChatLoopSubmitState } from "../turn-state.js";
 import { type AgentRuntime, clearActiveInterrupt } from "../turn-state.js";
 import type { ChatLoopScope } from "./scope.js";
@@ -34,7 +35,7 @@ interface SubmitCommitInput {
 	reservedUserTurnId: string;
 	operatorText: string;
 	referencedPaths: readonly string[];
-	turnControlRunIds: ReadonlyArray<string> | null;
+	turnControl: TurnControlResult | null;
 	pendingSkillPolicy: PendingSkillToolPolicy | undefined;
 	toolSignature: string;
 	askUserPolicy: AskUserToolPolicy | undefined;
@@ -149,8 +150,10 @@ function appendSubmittedTurn(
 		options.origin,
 		options.operatorAuthored === true,
 		options.queuedBatch?.members,
+		input.turnControl?.delivery,
 	);
 	if (userTurnId !== null) {
+		void input.turnControl?.acknowledge?.();
 		for (const { activation, body } of input.hostSkills)
 			deps.session?.recordHostSkillActivation(activation, userTurnId, body);
 	}
@@ -218,7 +221,7 @@ function finishSubmittedTurn(
 		previousRunSnapshot,
 		previousThinkingLevel,
 		previousModel,
-		turnControlRunIds,
+		turnControl,
 		pendingSkillPolicy,
 		toolSignature,
 		askUserPolicy,
@@ -228,8 +231,10 @@ function finishSubmittedTurn(
 	const { userTurnId, turnIndex } = appended;
 	let { turnSnapshot } = input;
 	context.logPromptCompileIfPending();
-	if (turnControlRunIds !== null)
-		outcomeCollector.recordControl(userTurnId ?? input.reservedUserTurnId, turnControlRunIds);
+	if (turnControl !== null) {
+		loop.noteTurnControlCollection(turnControl);
+		outcomeCollector.recordControl(userTurnId ?? input.reservedUserTurnId, turnControl.runIds);
+	}
 	// #423: Pi's native effort and tool updates preserve the cached prefix on capable models.
 	const cacheModel = agentRuntime.agent.state.model;
 	const cacheCompat =

@@ -292,8 +292,8 @@ export interface WorkerProcessOptions {
 	 * adopts `attestation` as already admitted, and bounds the wait for the first frame/heartbeat by `announceDeadlineMs`.
 	 */
 	attachHandshake?: { initialFrame: unknown; attestation: WorkerAttestation };
-	/** Invoked on each parsed bulk, control, heartbeat or detach-exited frame for SSH reattach bookkeeping. */
-	onFrame?: (kind: "bulk" | "control" | "heartbeat" | "exited", exitCode?: number) => void;
+	/** SSH replay advances only on accepted frames. An interior gap cannot be repaired by replaying a suffix. */
+	onFrame?: (frame: "bulk" | "control" | "heartbeat" | "gap" | { exitCode: number; seq: number }) => void;
 }
 
 /**
@@ -505,9 +505,10 @@ function attachWorkerChannel(
 
 	let evidenceIncomplete: string | null = null;
 
-	function markEvidenceIncomplete(reason: string): void {
+	function markEvidenceIncomplete(reason: string, interruptedTail = false): void {
 		if (evidenceIncomplete !== null) return;
 		evidenceIncomplete = reason;
+		if (!interruptedTail) opts?.onFrame?.("gap");
 		appendStderr(`[worker] bulk evidence incomplete: ${reason}\n`);
 	}
 
@@ -553,12 +554,12 @@ function attachWorkerChannel(
 		}
 		if (scope.announceFailed) return;
 		if (attach !== undefined) stampHeartbeat();
-		opts?.onFrame?.("bulk");
 		const bulk = frame.value as { type?: unknown; payload?: unknown } | null;
 		if (typeof bulk === "object" && bulk !== null && bulk.type === WORKER_HOOK_REQUEST_EVENT) {
 			const request = scope.announceAccepted ? parseWorkerHookRequest(bulk.payload) : null;
 			if (request === null) appendStderr("[worker] dropped a hook request from an unadmitted or malformed frame\n");
 			else opts?.onHookRequest?.(request);
+			opts?.onFrame?.("bulk");
 			return;
 		}
 		if (scope.bulkDiscarding) {
@@ -576,9 +577,11 @@ function attachWorkerChannel(
 				return;
 			}
 			startAttestationGrace();
+			opts?.onFrame?.("bulk");
 			return;
 		}
 		push(frame.value, bytes);
+		if (!scope.bulkDiscarding) opts?.onFrame?.("bulk");
 	}
 
 	const stdoutReader = createLineReader(
@@ -610,8 +613,11 @@ function attachWorkerChannel(
 				}
 				if (attach !== undefined && line.startsWith(WORKER_DETACH_EXITED_MARKER)) {
 					stampHeartbeat();
-					const code = Number.parseInt(line.slice(WORKER_DETACH_EXITED_MARKER.length).trim(), 10);
-					opts?.onFrame?.("exited", Number.isSafeInteger(code) ? code : 1);
+					const match = /^(\d+) (\d+)$/u.exec(line.slice(WORKER_DETACH_EXITED_MARKER.length));
+					const exitCode = Number(match?.[1]);
+					const seq = Number(match?.[2]);
+					if (exitCode <= 255 && Number.isSafeInteger(seq)) opts?.onFrame?.({ exitCode, seq });
+					else markEvidenceIncomplete("invalid detach completion marker");
 					return;
 				}
 				if (line.startsWith(WORKER_STDOUT_FAILURE_MARKER)) {
@@ -691,7 +697,7 @@ function attachWorkerChannel(
 		}
 		if (stdoutReader.truncated()) {
 			malformedStdoutLines += 1;
-			markEvidenceIncomplete("the final bulk frame was truncated");
+			markEvidenceIncomplete("the final bulk frame was truncated", true);
 		}
 		flushStderr();
 		scope.settled = true;
@@ -718,7 +724,7 @@ function attachWorkerChannel(
 		// A worker killed by a signal never ran its own drain, so even a trail
 		// that ends on a frame boundary cannot be known to be whole.
 		if (code === null && signal !== null && !sawSpawnError) {
-			markEvidenceIncomplete(`the worker was terminated by ${signal} before it finished its output`);
+			markEvidenceIncomplete(`the worker was terminated by ${signal} before it finished its output`, true);
 		}
 		// The signal itself stays in `signal`; receipts admit only exit codes 0-2,
 		// so a signal death reads as the generic failure code, never as 0.

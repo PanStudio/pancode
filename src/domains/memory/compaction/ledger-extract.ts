@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { expandChainMessages } from "../../../core/tool-surface.js";
 import { asRecord } from "../../../core/type-guards.js";
+import { pancodeDataDir } from "../../../core/xdg.js";
 import { foldWorkingSet, recallableRefs } from "../../context/index.js";
 import type { ContinuityCheckpointPayload } from "../../session/continuity/contract.js";
 import {
@@ -12,14 +13,20 @@ import {
 	type FileOperations,
 	findLastEntry,
 	formatExactFacts,
+	isOperatorMessage,
+	OPERATOR_NOTE_ENTRY,
+	operatorMessageText,
 	type PreservedUserContext,
 	recordPriorFileOperations,
 	resolveContinuityProjection,
 	type SessionEntry,
+	standingOperatorNotes,
 	stripEchoedExactFacts,
 	summaryOutputBudget,
 	summaryRoomTokens,
 } from "../../session/index.js";
+import { forgetTextKey, readMemoryTombstones } from "../forget.js";
+import { detectOperatorMemoryIntent, normalizeOperatorStatement } from "../operator-statement.js";
 import type { CompactInput } from "./types.js";
 
 /**
@@ -53,17 +60,7 @@ export function hasConversation(slice: ReadonlyArray<SessionEntry>): boolean {
 /** The operator turn an automatic pass carries verbatim whether or not it is cut, so it compresses nothing. */
 export function preservedOperatorTurnId(input: CompactInput, entries: ReadonlyArray<SessionEntry>): string | undefined {
 	if (input.pendingOperatorTurn) return undefined;
-	return (
-		input.preserveUserTurnId ??
-		[...entries]
-			.reverse()
-			.find(
-				(entry) =>
-					entry.kind === "message" &&
-					entry.role === "user" &&
-					(entry.payload as { synthetic?: unknown } | null)?.synthetic !== true,
-			)?.turnId
-	);
+	return input.preserveUserTurnId ?? findLastEntry(entries, isOperatorMessage)?.turnId;
 }
 
 /**
@@ -114,17 +111,12 @@ export function priorCompactionContextEntries(
 	const compaction = entries[compactionIndex];
 	if (compaction?.kind !== "compactionSummary") return [];
 
-	let firstKeptIndex = -1;
-	if (compaction.firstKeptTurnId.length > 0) {
-		for (let index = 0; index < compactionIndex; index++) {
-			if (entries[index]?.turnId === compaction.firstKeptTurnId) {
-				firstKeptIndex = index;
-				break;
-			}
-		}
-	}
-
-	const retainedSuffix = firstKeptIndex >= 0 ? entries.slice(firstKeptIndex, compactionIndex) : [];
+	if (!compaction.firstKeptTurnId) return [compaction];
+	const first = entries.findIndex((entry) => entry.turnId === compaction.firstKeptTurnId);
+	if (first < 0) return [compaction];
+	// A portable cut over the original ledger can straddle a native checkpoint.
+	// Replay keeps only the latest summary, so the next paid pass must do the same.
+	const retainedSuffix = entries.slice(first, compactionIndex).filter((entry) => entry.kind !== "compactionSummary");
 	// Put the summary first: semantically it precedes the retained suffix even
 	// though append-only session order stores the summary after that suffix.
 	return [compaction, ...retainedSuffix];
@@ -142,7 +134,7 @@ const OPERATOR_NOTE_MAX_CHARS = 400;
 // The `/compact` instruction is the operator's own standing text: kept whole up to a hard bound.
 const COMPACT_NOTE_PREFIX = "/compact: ";
 const COMPACT_NOTE_MAX_CHARS = 8000;
-export const OPERATOR_NOTE_MAX_COUNT = 30;
+const OPERATOR_NOTE_MAX_COUNT = 30;
 const OPERATOR_NOTES_BLOCK = /<operator-notes\b([^>]*)>\s*\n([\s\S]*?)\n\s*<\/operator-notes\s*>/giu;
 
 function escapeOperatorNote(note: string): string {
@@ -164,19 +156,22 @@ function unescapeOperatorNote(note: string): string {
 		.replace(/&amp;/gu, "&");
 }
 
-export function operatorMessageText(entry: SessionEntry): string | null {
-	if (entry.kind !== "message" || entry.role !== "user") return null;
-	const payload = asRecord(entry.payload);
-	if (payload === null || payload.synthetic === true) return null;
-	if (typeof payload.operatorText === "string") return payload.operatorText;
-	if (typeof payload.text === "string") return payload.text;
-	const parts = contentBlocks(payload)
-		.filter((block) => block.type === "text" && typeof block.text === "string")
-		.map((block) => block.text as string);
-	return parts.length > 0 ? parts.join("\n") : null;
-}
-
-export function extractOperatorNotes(entries: ReadonlyArray<SessionEntry>, latest?: string): string[] {
+export function extractOperatorNotes(
+	entries: ReadonlyArray<SessionEntry>,
+	latest?: string,
+	ledger = entries,
+): string[] {
+	// A withdrawal after the cut also retires a note copied into an earlier summary.
+	const pinned = standingOperatorNotes(ledger);
+	const withdrawn = new Set<string>();
+	for (const entry of ledger) {
+		if (entry.kind !== "custom" || entry.customType !== OPERATOR_NOTE_ENTRY) continue;
+		const data = asRecord(entry.data);
+		if (typeof data?.text === "string" && !pinned.some((note) => note.id === data.id)) {
+			const text = normalizeOperatorStatement(data.text);
+			if (text) withdrawn.add(text);
+		}
+	}
 	const notes = new Set<string>();
 	const add = (note: string): void => {
 		const trimmed = note.trim();
@@ -204,6 +199,21 @@ export function extractOperatorNotes(entries: ReadonlyArray<SessionEntry>, lates
 		}
 	}
 	if (latest !== undefined) add(latest);
+	if (notes.size) {
+		const tombstones = readMemoryTombstones(pancodeDataDir());
+		for (const note of notes) {
+			const normalized = normalizeOperatorStatement(note);
+			if ([...withdrawn].some((text) => normalized.includes(text))) notes.delete(note);
+			if (!tombstones.size) continue;
+			const intent = detectOperatorMemoryIntent(note);
+			if (
+				tombstones.has(forgetTextKey(note)) ||
+				(intent?.action === "remember" && tombstones.has(forgetTextKey(intent.text)))
+			)
+				notes.delete(note);
+		}
+	}
+	for (const note of pinned) notes.add(note.text.trim());
 	return [...notes].slice(-OPERATOR_NOTE_MAX_COUNT);
 }
 
@@ -298,14 +308,23 @@ export function carriedUserContext(
 	prior: SessionEntry | undefined,
 ): PreservedUserContext | undefined {
 	if (prior?.kind !== "compactionSummary" || !prior.userContext) return undefined;
-	const latestOperator = findLastEntry(
-		entries,
-		(entry) =>
-			entry.kind === "message" &&
-			entry.role === "user" &&
-			(entry.payload as { synthetic?: unknown } | null)?.synthetic !== true,
-	);
+	const latestOperator = findLastEntry(entries, isOperatorMessage);
 	return !latestOperator || latestOperator.turnId === prior.userContext.turnId ? prior.userContext : undefined;
+}
+
+/** Only reassert an operator turn when the cut removes it from replay. */
+export function cutUserContext(
+	input: CompactInput,
+	entries: ReadonlyArray<SessionEntry>,
+	cut: number,
+): PreservedUserContext | undefined {
+	const id = preservedOperatorTurnId(input, entries);
+	if (!id) return undefined;
+	const index = entries.findIndex((entry) => entry.turnId === id);
+	const entry = entries[index];
+	if (!entry || index >= cut) return undefined;
+	const text = operatorMessageText(entry);
+	return text ? { turnId: id, text } : undefined;
 }
 
 /** Blocks a host checkpoint rebuilds from the entries. */

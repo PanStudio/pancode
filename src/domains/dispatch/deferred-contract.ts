@@ -124,8 +124,7 @@ export function createDeferredDispatchContract(
 			register: async (input) => await (await engine.load()).detached.register(input),
 			get: (batchId) => now("detached.get").detached.get(batchId),
 			list: (opts) => now("detached.list").detached.list(opts),
-			markCollected: async (batchId, collectorSessionId) =>
-				await (await engine.load()).detached.markCollected(batchId, collectorSessionId),
+			markCollected: async (...args) => (await engine.load()).detached.markCollected(...args),
 			markOwnerTold: async (batchId) => await (await engine.load()).detached.markOwnerTold?.(batchId),
 		},
 		snapshot: () => now("snapshot").snapshot(),

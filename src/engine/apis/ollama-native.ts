@@ -6,7 +6,6 @@ import type {
 	AssistantMessageEventStream,
 	Context,
 	ImageContent,
-	Message,
 	Model,
 	SimpleStreamOptions,
 	StreamOptions,
@@ -29,6 +28,7 @@ import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import { isRecord } from "../../core/type-guards.js";
 import {
 	type AppliedThinking,
+	acceptsImageInput,
 	resolveModelRuntimeCapabilitiesForModel,
 	type ThinkingLevel,
 } from "../../domains/providers/index.js";
@@ -37,6 +37,7 @@ import type { LocalModelQuirks, SamplingProfile } from "../../domains/providers/
 import { calculateEngineCost } from "../ai.js";
 import { resolvedRequestContext } from "../context.js";
 import { createGemmaChannelFilter, usesGemmaChannelMarkers } from "../gemma-channel-filter.js";
+import { omitImageBlocks } from "../image-context.js";
 import { modelAdmissionReporter } from "../model-admission.js";
 import { createSentinelStripper } from "../strip-tokenizer-sentinels.js";
 import { zeroUsage } from "../types.js";
@@ -173,17 +174,15 @@ function toolToOllama(tool: Tool): OllamaTool {
 	return { type: "function", function: fn };
 }
 
-function userToOllama(content: string | (TextContent | ImageContent)[]): OllamaMessage {
-	if (typeof content === "string") return { role: "user", content };
+function contentToOllama(content: string | (TextContent | ImageContent)[]): Pick<OllamaMessage, "content" | "images"> {
+	if (typeof content === "string") return { content };
 	const textParts: string[] = [];
 	const images: string[] = [];
 	for (const block of content) {
 		if (block.type === "text") textParts.push(block.text);
 		else if (block.type === "image") images.push(block.data);
 	}
-	const out: OllamaMessage = { role: "user", content: textParts.join("\n") };
-	if (images.length > 0) out.images = images;
-	return out;
+	return { content: textParts.join("\n"), ...(images.length ? { images } : {}) };
 }
 
 function assistantToOllama(msg: AssistantMessage, targetModel: Model<"ollama-native">): OllamaMessage {
@@ -211,28 +210,29 @@ function assistantToOllama(msg: AssistantMessage, targetModel: Model<"ollama-nat
 	return out;
 }
 
-function translateMessage(msg: Message, targetModel: Model<"ollama-native">): OllamaMessage | null {
-	if (msg.role === "user") return userToOllama(msg.content);
-	if (msg.role === "assistant") return assistantToOllama(msg, targetModel);
-	if (msg.role === "toolResult") {
-		const text = msg.content
-			.filter((b): b is TextContent => b.type === "text")
-			.map((b) => b.text)
-			.join("\n");
-		return { role: "tool", content: text, tool_name: msg.toolName };
-	}
-	return null;
-}
-
 function buildMessages(context: Context, targetModel: Model<"ollama-native">): OllamaMessage[] {
 	const messages: OllamaMessage[] = [];
 	if (context.systemPrompt && context.systemPrompt.length > 0) {
 		messages.push({ role: "system", content: context.systemPrompt });
 	}
-	for (const msg of context.messages) {
-		const translated = translateMessage(msg, targetModel);
-		if (translated) messages.push(translated);
+	const history = acceptsImageInput({ modelInput: targetModel.input })
+		? context.messages
+		: omitImageBlocks(context.messages);
+	const toolImages: OllamaMessage[] = [];
+	for (const msg of history) {
+		if (msg.role === "toolResult") {
+			const { content, images } = contentToOllama(msg.content);
+			messages.push({ role: "tool", content, tool_name: msg.toolName });
+			// Templates can consume images only on user turns. Never split a group of sibling tool replies (#24).
+			if (images?.length)
+				toolImages.push({ role: "user", content: `Images from ${msg.toolName} (${msg.toolCallId})`, images });
+			continue;
+		}
+		if (toolImages.length) messages.push(...toolImages.splice(0));
+		if (msg.role === "user") messages.push({ role: "user", ...contentToOllama(msg.content) });
+		else if (msg.role === "assistant") messages.push(assistantToOllama(msg, targetModel));
 	}
+	messages.push(...toolImages);
 	return messages;
 }
 

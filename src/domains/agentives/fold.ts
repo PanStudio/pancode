@@ -148,6 +148,7 @@ export interface CollectiveView {
 	stops: StopView[];
 	detached?: DetachedCollectiveView;
 	close?: Omit<BodyOf<"collective.close">, "kind">;
+	pendingCollector?: string;
 	collectedBy?: string;
 	collectedAt?: string;
 	told: boolean;
@@ -232,10 +233,16 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 		acc.view.detached ??= { at, ...fields };
 	},
 	"collective.collect": (acc, entry) => {
-		if (acc.view.collectedBy === undefined) {
-			acc.view.collectedBy = entry.body.session;
-			acc.view.collectedAt = entry.at;
+		const { session, pending } = entry.body;
+		const view = acc.view;
+		if (view.collectedBy !== undefined) return;
+		if (pending) {
+			view.pendingCollector = session;
+			return;
 		}
+		delete view.pendingCollector;
+		view.collectedBy = session;
+		view.collectedAt = entry.at;
 	},
 	"collective.told": (acc, entry) => {
 		acc.view.told = true;

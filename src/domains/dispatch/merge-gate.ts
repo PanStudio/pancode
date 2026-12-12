@@ -5,6 +5,7 @@ import type { RunAssurance } from "../../core/telemetry/run-vocabulary.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { mutationReportDeclaredChecks, mutationReportFailures } from "../agents/result-contract-builder-report.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
+import type { RunHostVerificationCheck } from "./types.js";
 
 /**
  * Whether a failed run's task worktree is committed to its branch as a partial
@@ -137,6 +138,8 @@ interface MergeGateInput {
 	notRunChecks?: ReadonlySet<string>;
 	/** Final-tree observed check outcomes; a reported failure settled by an observed pass of the same check is cleared. */
 	checkOutcomes?: ReadonlyMap<string, boolean>;
+	/** Host verification checks when declared checks were configured for this run. */
+	hostVerification?: { checks: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun">> };
 	/** True for an `expect: red` step whose red outcome is host-observed failing checks (K8). */
 	expectedRed?: boolean;
 }
@@ -339,6 +342,17 @@ export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null
 			input.checkOutcomes,
 		);
 		return { reason, appliesWhen };
+	}
+	const staleHostChecks =
+		input.hostVerification?.checks.filter((check) => check.notRun === "checkout-changed").map((check) => check.check) ??
+		[];
+	if (staleHostChecks.length > 0) {
+		const named = staleHostChecks.slice(0, 3).map(boundedCheck).join("; ");
+		const more = staleHostChecks.length > 3 ? `; and ${staleHostChecks.length - 3} more` : "";
+		return {
+			reason: `the checkout changed during host verification, so its declared checks did not judge the result (${named}${more})`,
+			appliesWhen: "once those checks pass on the settled tree",
+		};
 	}
 	if (
 		input.assurance === "grounded" ||

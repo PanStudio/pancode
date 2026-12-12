@@ -214,6 +214,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 						),
 					)
 				: Promise.resolve(null);
+		const control = rt.control.cancellationFor(launch.lease.assignmentId).signal;
+		const signal = preparation?.signal ? AbortSignal.any([control, preparation.signal]) : control;
 		const spawnNow = (lane: { lane: number; release: () => void } | null): SpawnedWorker => {
 			// Nothing waits between here and spawn: the worker launches at the dispatcher's level now.
 			if (narrowPermitToLiveLevel()) attempt.spec = buildSpec();
@@ -248,25 +250,21 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				followerLane = null;
 				return lane;
 			};
-			const canceledBeforeSpawn = (): boolean =>
-				rt.control.canceledControlRoots.has(rt.control.controlRootOf(req.runIdHint ?? "", launch.lease.assignmentId)) ||
-				preparation?.signal?.aborted === true;
 			worker = startAfterPrefixHold(
-				async (signal) => {
-					const hold = await waitForPrefixLeader(group, {
-						signal: preparation?.signal ? AbortSignal.any([signal, preparation.signal]) : signal,
-					});
+				async (local) => {
+					const waitSignal = AbortSignal.any([signal, local]);
+					const hold = await waitForPrefixLeader(group, { signal: waitSignal });
 					if (hold?.role === "follower") {
 						timing.prefixHoldMs = hold.heldMs;
 						timing.prefixLeaderRunId = hold.leaderRunId;
 					}
-					if (signal.aborted || canceledBeforeSpawn()) return;
+					if (waitSignal.aborted) return;
 					followerLane = await claimLane();
-					if (signal.aborted || canceledBeforeSpawn()) takeLane()?.release();
+					if (waitSignal.aborted) takeLane()?.release();
 				},
 				() => {
 					const lane = takeLane();
-					if (canceledBeforeSpawn()) {
+					if (signal.aborted) {
 						lane?.release();
 						return null;
 					}
@@ -286,9 +284,9 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			);
 		} else {
 			const lane = await claimLane();
-			if (preparation?.signal?.aborted === true) {
+			if (signal.aborted) {
 				lane?.release();
-				preparation.signal.throwIfAborted();
+				signal.throwIfAborted();
 			}
 			worker = spawnNow(lane);
 		}

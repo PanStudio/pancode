@@ -305,7 +305,7 @@ const HOST_BODIES = {
 			Type.Array(Type.Object({ runId: Text(128), assignmentId: Text(128), agentId: Text(200) }, Strict), { maxItems: 64 }),
 		),
 	}),
-	"collective.collect": Body("collective.collect", { session: Text(128) }),
+	"collective.collect": Body("collective.collect", { session: Text(128), pending: Type.Optional(Type.Literal(true)) }),
 	"collective.told": Body("collective.told", {}),
 	/** Host-stamped worktree artifact submitted for a member, with git digests for pure replay classification. */
 	submission: Body("submission", {

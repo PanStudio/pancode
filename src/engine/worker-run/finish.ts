@@ -115,8 +115,9 @@ export async function finishWorkerRun(scope: WorkerRunScope): Promise<WorkerRunR
 		// read as a worker runtime fault and resent twice.
 		const errorMessage = getTerminalAgentError(messages);
 		if (errorMessage !== null) {
-			if (scope.lastProviderHttpStatus !== null && scope.lastProviderHttpStatus >= 400) {
-				process.stderr.write(`${WORKER_PROVIDER_HTTP_STATUS_MARKER}${scope.lastProviderHttpStatus}\n`);
+			const status = scope.callTracking?.httpStatus();
+			if (status != null && status >= 400) {
+				process.stderr.write(`${WORKER_PROVIDER_HTTP_STATUS_MARKER}${status}\n`);
 			}
 			if (errorMessage.length > 0) {
 				process.stderr.write(`[worker] agent ended with stopReason=error: ${errorMessage}\n`);
