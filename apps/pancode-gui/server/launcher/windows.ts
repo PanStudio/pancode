@@ -149,6 +149,11 @@ type WslManifest = BaseManifest & {
 	folders: WindowsFolders;
 	appLocalDirectory?: string;
 };
+type PreferredLauncherTarget = {
+	id: string;
+	mode: "win32" | "wsl";
+	launchSha256: string;
+};
 type MenuOwnerRecord = {
 	v: 1;
 	owner: typeof owner;
@@ -156,6 +161,7 @@ type MenuOwnerRecord = {
 	mode: "win32" | "wsl";
 	menuSha256: string;
 	manifestPath?: string;
+	preferred?: PreferredLauncherTarget;
 };
 type Manifest = NativeManifest | WslManifest;
 export type WindowsLauncherState =
@@ -759,7 +765,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 				"    $notice='Folder no longer exists: ' + $targetDir + ' -- opening PanCode in your home folder.'",
 				"    [Console]::Error.WriteLine($notice)",
 				"    $env:PANCODE_LAUNCHER_NOTICE=$notice",
-				"    $env:WSLENV=if($env:WSLENV){($env:WSLENV.TrimEnd(':') + ':PANCODE_LAUNCHER_NOTICE/u')}else{'PANCODE_LAUNCHER_NOTICE/u'}",
+				"    Add-WslEnv 'PANCODE_LAUNCHER_NOTICE/u'",
 				"  }",
 				"  if($null -ne $wslArgv){",
 				"    # PanTerm receives argv and quotes it for ConPTY itself.",
@@ -774,15 +780,70 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 				"$workDir=[Environment]::GetFolderPath('UserProfile')",
 				"if($targetDir){ if(Test-Path -LiteralPath $targetDir -PathType Container){ $workDir=$targetDir; $runPtArgs=$ptArgs + ' --working-dir ' + (Quote-WinArg $targetDir) } else { $notice='Folder no longer exists: ' + $targetDir + ' -- opening PanCode in your default folder.'; [Console]::Error.WriteLine($notice); $env:PANCODE_LAUNCHER_NOTICE=$notice } }",
 			];
+	const ownLabel = launcherModeLabel(spec.mode);
+	const routeLines = [
+		"if(-not $Routed){",
+		"  Remove-Item Env:PANCODE_LAUNCHER_NOTICE -ErrorAction Ignore",
+		"  if($PSScriptRoot){",
+		"    $guiRoot=Split-Path -Parent $PSScriptRoot",
+		"    $selfId=Split-Path -Leaf $PSScriptRoot",
+		`    $ownerFile=Join-Path $guiRoot ${literal(menuOwnerFileName)}`,
+		"    if((Test-SafeDir $guiRoot) -and (Test-SafeFile $ownerFile)){",
+		"      $pref=$null",
+		"      try {",
+		"        $j=([IO.File]::ReadAllText($ownerFile,[Text.Encoding]::UTF8) | ConvertFrom-Json)",
+		`        if($j.v -eq 1 -and $j.owner -ceq ${literal(owner)} -and $null -ne $j.preferred){`,
+		"          $p=$j.preferred",
+		"          if(($p.id -is [string]) -and ($p.id -cmatch '^[a-f0-9]{16}$') -and ($p.mode -ceq 'win32' -or $p.mode -ceq 'wsl') -and ($p.launchSha256 -is [string]) -and ($p.launchSha256 -cmatch '^[0-9a-f]{64}$')){ $pref=$p }",
+		"        }",
+		"      } catch {}",
+		"      if($null -ne $pref -and $pref.id -cne $selfId){",
+		"        $sibDir=Join-Path $guiRoot $pref.id",
+		"        $sibLaunch=Join-Path $sibDir 'launch.ps1'",
+		"        $ok=$false",
+		"        if((Test-SafeDir $sibDir) -and (Test-SafeFile $sibLaunch)){",
+		"          $sha=[System.Security.Cryptography.SHA256]::Create()",
+		"          try {",
+		"            $hex=([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($sibLaunch))).Replace('-','').ToLowerInvariant())",
+		"            $ok=($hex -ceq $pref.launchSha256)",
+		"          } catch { $ok=$false } finally { $sha.Dispose() }",
+		"        }",
+		"        if($ok){",
+		"          $fwd=@{ Routed=$true }",
+		"          if($NewWindow){ $fwd.NewWindow=$true }",
+		"          if($PickFolder){ $fwd.PickFolder=$true }",
+		"          if($Minimized){ $fwd.Minimized=$true }",
+		"          if($Directory){ $fwd.Directory=$Directory }",
+		"          & $sibLaunch @fwd",
+		"          exit $LASTEXITCODE",
+		"        } else {",
+		"          $miss=if($pref.mode -ceq 'wsl'){'PanCode in WSL'}else{'PanCode on Windows'}",
+		`          $notice='Your chosen ' + $miss + ' launcher is unavailable; opening ' + ${literal(ownLabel)} + ' instead.'`,
+		"          [Console]::Error.WriteLine($notice)",
+		"          $env:PANCODE_LAUNCHER_NOTICE=$notice",
+		...(spec.wslShell ? ["          Add-WslEnv 'PANCODE_LAUNCHER_NOTICE/u'"] : []),
+		"        }",
+		"      }",
+		"    }",
+		"  }",
+		"}",
+	];
 	const script = [
-		"param([switch]$NewWindow,[switch]$PickFolder,[switch]$Minimized,[string]$Directory='')",
+		"param([switch]$NewWindow,[switch]$PickFolder,[switch]$Minimized,[string]$Directory='',[switch]$Routed)",
 		"$ErrorActionPreference='Stop'",
+		"function Test-SafeDir([string]$d){ if(-not $d -or -not (Test-Path -LiteralPath $d -PathType Container)){return $false}; $it=Get-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue; return ($null -ne $it -and (($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)) }",
+		"function Test-SafeFile([string]$f){ if(-not $f -or -not (Test-Path -LiteralPath $f -PathType Leaf)){return $false}; $it=Get-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue; return ($null -ne $it -and (($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) -and $it.Length -gt 0 -and $it.Length -le 1048576) }",
 		"function Test-Exe([string]$p){ if(-not $p -or -not (Test-Path -LiteralPath $p -PathType Leaf)){return $false}; $it=Get-Item -LiteralPath $p -ErrorAction SilentlyContinue; return ($null -ne $it -and $it.Length -gt 0) }",
+		...(spec.wslShell
+			? [
+					"function Add-WslEnv([string]$e){ if(-not $env:WSLENV){$env:WSLENV=$e} elseif(-not (($env:WSLENV -split ':') -contains $e)){$env:WSLENV=$env:WSLENV.TrimEnd(':') + ':' + $e} }",
+				]
+			: []),
 		"function Quote-WinArg([string]$v){ if($v -eq ''){return '\"\"'}; if($v -match '^[\\w@%+=:,./~-]+$'){return $v}; $e=[regex]::Replace($v,'(\\\\*)\\\"','$1$1\\\"'); $e=[regex]::Replace($e,'(\\\\+)$','$1$1'); return '\"' + $e + '\"' }",
 		`function Find-InRoot([string]$r){ if(-not $r -or -not [IO.Path]::IsPathRooted($r)){return $null}; $c=Join-Path $r ${literal(`panterm\\${pantermVersion}\\panterm.exe`)}; if(Test-Exe $c){return $c}; return $null }`,
 		`function Find-AtContract([string]$l){ if(-not $l -or -not [IO.Path]::IsPathRooted($l)){return $null}; $d=Join-Path $l 'PanCode\\PanTerm'; $c=Join-Path $d 'panterm.exe'; $r=Join-Path $d 'pancode-install.json'; if(-not (Test-Exe $c) -or -not (Test-Path -LiteralPath $r -PathType Leaf)){return $null}; if(((Get-Item -LiteralPath $r -Force -ErrorAction SilentlyContinue).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $null}; try { $j=Get-Content -LiteralPath $r -Raw -Encoding UTF8 | ConvertFrom-Json; if($j.owner -eq 'pancode' -and $j.id -eq 'panterm' -and $j.version -eq ${literal(pantermVersion)}){return $c} } catch {}; return $null }`,
 		"try {",
-		"Remove-Item Env:PANCODE_LAUNCHER_NOTICE -ErrorAction Ignore",
+		...routeLines,
 		"$targetDir=$Directory",
 		"if($PickFolder){ Add-Type -AssemblyName System.Windows.Forms; $owner=New-Object System.Windows.Forms.Form; $owner.TopMost=$true; $owner.ShowInTaskbar=$false; $dialog=New-Object System.Windows.Forms.FolderBrowserDialog; $dialog.Description='Open a folder in PanCode'; $dialog.ShowNewFolderButton=$true; $res=$dialog.ShowDialog($owner); $owner.Dispose(); if($res -ne [System.Windows.Forms.DialogResult]::OK -or -not $dialog.SelectedPath){ exit 0 }; $targetDir=$dialog.SelectedPath }",
 		`$cfgDir=${literal(spec.pantermDir)}`,
@@ -794,7 +855,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		"if($pt -and (Test-Path -LiteralPath (Join-Path $cfgDir 'config.toml') -PathType Leaf)){ " +
 			`$sm=Join-Path $cfgDir '${START_MAXIMIZED_MARKER}'; $st=Join-Path $cfgDir 'window-state.toml'; if((Test-Path -LiteralPath $sm -PathType Leaf) -and (Test-Path -LiteralPath $st -PathType Leaf) -and (((Get-Item -LiteralPath $st -Force -ErrorAction SilentlyContinue).Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)){ try { $t=[IO.File]::ReadAllText($st); $n=[regex]::Replace($t,'(?m)^maximized\\s*=\\s*false(?=\\r?$)','maximized = true'); if($n -ne $t){ [IO.File]::WriteAllText($st,$n) } } catch {} }; ` +
 			"if($runPtArgs -eq $ptArgs){ $env:PANCODE_LAUNCHER_WINDOW='1'; if($NewWindow){ $runPtArgs+=' --working-dir ' + (Quote-WinArg ([Environment]::CurrentDirectory)) } } else { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore }; try { $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$pt; $psi.Arguments=$runPtArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=$winStyle; $proc=[System.Diagnostics.Process]::Start($psi); if($null -ne $proc){ if($Minimized){ try { $idCs=Join-Path $PSScriptRoot 'identity.cs'; if(Test-Path -LiteralPath $idCs -PathType Leaf){ Add-Type -Path $idCs; for($i=0;$i -lt 25 -and -not $proc.HasExited;$i++){ $proc.Refresh(); if($proc.MainWindowHandle -ne [IntPtr]::Zero){ [PancodeIdentity]::Minimize($proc.MainWindowHandle.ToInt64()); break }; Start-Sleep -Milliseconds 200 } } } catch {} }; if($proc.WaitForExit(1500)){ $launched=($proc.ExitCode -eq 0) } else { $launched=$true } } } catch { $launched=$false } finally { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore } }",
-		"if(-not $launched){ $sysRoot=if($env:SystemRoot){$env:SystemRoot}else{'C:\\Windows'}; $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=Join-Path $sysRoot 'System32\\conhost.exe'; $psi.Arguments=$runFallbackArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=$winStyle; [void][System.Diagnostics.Process]::Start($psi) }",
+		`if(-not $launched){ if($runPtArgs -eq $ptArgs){ $env:PANCODE_LAUNCHER_WINDOW='1'${spec.wslShell ? "; Add-WslEnv 'PANCODE_LAUNCHER_WINDOW/u'" : ""} } else { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore }; try { $sysRoot=if($env:SystemRoot){$env:SystemRoot}else{'C:\\Windows'}; $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=Join-Path $sysRoot 'System32\\conhost.exe'; $psi.Arguments=$runFallbackArgs; if($workDir){$psi.WorkingDirectory=$workDir}; $psi.UseShellExecute=$true; $psi.WindowStyle=$winStyle; [void][System.Diagnostics.Process]::Start($psi) } finally { Remove-Item Env:PANCODE_LAUNCHER_WINDOW -ErrorAction Ignore } }`,
 		"} catch { Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show(('PanCode could not open.' + [Environment]::NewLine + $_.Exception.Message + [Environment]::NewLine + 'Run: pancode doctor --fix'), 'PanCode launch failed', 'OK', 'Error'); exit 1 }",
 	].join("\n");
 	return `\uFEFF${script}\n`;
@@ -996,6 +1057,25 @@ async function withMenuOwnerLock<T>(
 	}
 }
 
+function launcherModeLabel(mode: "win32" | "wsl"): string {
+	return mode === "wsl" ? "PanCode in WSL" : "PanCode on Windows";
+}
+
+function parsePreferredTarget(raw: unknown): PreferredLauncherTarget | undefined {
+	if (raw === null || typeof raw !== "object") return undefined;
+	const value = raw as Record<string, unknown>;
+	if (
+		typeof value.id === "string" &&
+		/^[a-f0-9]{16}$/.test(value.id) &&
+		(value.mode === "win32" || value.mode === "wsl") &&
+		typeof value.launchSha256 === "string" &&
+		/^[0-9a-f]{64}$/.test(value.launchSha256)
+	) {
+		return { id: value.id, mode: value.mode, launchSha256: value.launchSha256 };
+	}
+	return undefined;
+}
+
 async function readMenuOwner(guiRoot: string, file = menuOwnerFileName): Promise<MenuOwnerRecord | null> {
 	let text: Buffer | null;
 	try {
@@ -1023,6 +1103,7 @@ async function readMenuOwner(guiRoot: string, file = menuOwnerFileName): Promise
 		) {
 			const manifestPath =
 				typeof value.manifestPath === "string" && value.manifestPath.length > 0 ? value.manifestPath : undefined;
+			const preferred = parsePreferredTarget(value.preferred);
 			return {
 				v: 1,
 				owner,
@@ -1030,6 +1111,7 @@ async function readMenuOwner(guiRoot: string, file = menuOwnerFileName): Promise
 				mode: value.mode,
 				menuSha256: value.menuSha256,
 				...(manifestPath !== undefined ? { manifestPath } : {}),
+				...(preferred !== undefined ? { preferred } : {}),
 			};
 		}
 	} catch {
@@ -1098,6 +1180,21 @@ async function isSelfMenuClaim(menuLocalPath: string, guiRoot: string, selfId: s
 	return current !== null && sha256Hex(current) === claim.menuSha256;
 }
 
+async function resolvePreservedPreferred(
+	guiRoot: string,
+	selfId: string,
+	mode: "win32" | "wsl",
+	launchSha256: string,
+): Promise<PreferredLauncherTarget | undefined> {
+	const prior = await readMenuOwner(guiRoot);
+	const preferred = prior?.preferred;
+	if (preferred === undefined) return undefined;
+	if (preferred.id === selfId && preferred.mode === mode) {
+		return { id: selfId, mode, launchSha256 };
+	}
+	return preferred;
+}
+
 async function writeMenuOwner(
 	guiRoot: string,
 	id: string,
@@ -1105,8 +1202,17 @@ async function writeMenuOwner(
 	menuSha256: string,
 	manifestPath: string,
 	rollback: FileRollback,
+	preferred?: PreferredLauncherTarget,
 ): Promise<void> {
-	const record: MenuOwnerRecord = { v: 1, owner, id, mode, menuSha256, manifestPath };
+	const record: MenuOwnerRecord = {
+		v: 1,
+		owner,
+		id,
+		mode,
+		menuSha256,
+		manifestPath,
+		...(preferred !== undefined ? { preferred } : {}),
+	};
 	await rollback.publish(join(guiRoot, menuOwnerFileName), `${JSON.stringify(record, null, 2)}\n`);
 }
 
@@ -1586,17 +1692,15 @@ async function installNativeWindowsLauncher(
 				const extraFiles: string[] = [identitySource, jumpListFile, launchScript];
 				await rollback.publish(identitySource, windowsIdentitySource);
 				extraFiles.push(...(await writeTrackedPantermConfig(pantermDirectory, shell, rollback)));
-				await rollback.publish(
-					launchScript,
-					windowsEmbeddedLaunchScript({
-						mode: "win32",
-						pantermDir: pantermDirectory,
-						localAppData: local,
-						dataToolsDir,
-						systemRoot,
-						fallbackCommand,
-					}),
-				);
+				const launchScriptText = windowsEmbeddedLaunchScript({
+					mode: "win32",
+					pantermDir: pantermDirectory,
+					localAppData: local,
+					dataToolsDir,
+					systemRoot,
+					fallbackCommand,
+				});
+				await rollback.publish(launchScript, launchScriptText);
 				await rollback.publish(jumpListFile, `${JSON.stringify(jumpListPayload, null, 2)}\n`);
 				const jumpListRecord: JumpListRecord = {
 					appId: launcherId,
@@ -1626,7 +1730,8 @@ async function installNativeWindowsLauncher(
 				}
 				const stagedBytes = await bytes(staged);
 				if (stagedBytes === null) throw new Error("Windows did not create the launcher shortcut.");
-				await writeMenuOwner(guiRoot, selfId, "win32", sha256Hex(stagedBytes), manifestFile, rollback);
+				const preferred = await resolvePreservedPreferred(guiRoot, selfId, "win32", sha256Hex(launchScriptText));
+				await writeMenuOwner(guiRoot, selfId, "win32", sha256Hex(stagedBytes), manifestFile, rollback, preferred);
 				const priorMenu = await rollback.capture(menu);
 				await rename(staged, menu);
 				rollback.recordMutation(menu, priorMenu, "Start Menu shortcut");
@@ -1904,7 +2009,13 @@ export async function installWindowsLauncher(
 				}
 				const stagedBytes = await bytes(stagedLocal);
 				if (stagedBytes === null) throw new Error("Windows did not create the launcher shortcut.");
-				await writeMenuOwner(guiRoot, selfId, "wsl", sha256Hex(stagedBytes), manifestFile, rollback);
+				const preferred = await resolvePreservedPreferred(
+					guiRoot,
+					selfId,
+					"wsl",
+					sha256Hex(content.scripts["launch.ps1"] ?? ""),
+				);
+				await writeMenuOwner(guiRoot, selfId, "wsl", sha256Hex(stagedBytes), manifestFile, rollback, preferred);
 				const priorMenu = await rollback.capture(menu);
 				await rename(stagedLocal, menu);
 				rollback.recordMutation(menu, priorMenu, "Start Menu shortcut");
@@ -2295,4 +2406,200 @@ async function syncWindowsLoginAfterInstall<T extends { status: "installed"; war
 		return { ...installed, warning: installed.warning ? `${installed.warning} ${note}` : note };
 	}
 	return installed;
+}
+
+export interface WindowsLauncherChoicePrompt {
+	heading: string[];
+	choices: Array<{ label: string; hint?: string; value: "keep" | "switch" }>;
+	initialIndex: number;
+	backLabel: string;
+	clearOnExit: boolean;
+}
+
+export type WindowsLauncherChoiceSelect = (
+	options: WindowsLauncherChoicePrompt,
+) => Promise<{ kind: "selected"; value: "keep" | "switch" } | { kind: "back" } | { kind: "quit"; cancelled?: boolean }>;
+
+export interface OfferWindowsLauncherChoiceOptions {
+	directory: string;
+	select: WindowsLauncherChoiceSelect;
+	onResult?: (message: string) => void;
+}
+
+export type OfferWindowsLauncherChoiceResult =
+	| { status: "skipped"; reason: string }
+	| { status: "already-chosen"; preferred: PreferredLauncherTarget }
+	| { status: "deferred" }
+	| { status: "saved"; choice: "keep" | "switch"; preferred: PreferredLauncherTarget };
+
+async function verifySiblingLauncher(
+	guiRoot: string,
+	id: string,
+	expectedMode: "win32" | "wsl",
+	ownerRecord: MenuOwnerRecord,
+): Promise<PreferredLauncherTarget | null> {
+	if (!/^[a-f0-9]{16}$/.test(id)) return null;
+	if (ownerRecord.id === id && ownerRecord.mode !== expectedMode) return null;
+	const dir = join(guiRoot, id);
+	if (!(await isDirectoryPresent(dir))) return null;
+	try {
+		const [launchBytes, jumpBytes, openBytes, appIdBytes, identityBytes] = await Promise.all([
+			bytes(join(dir, "launch.ps1")),
+			bytes(join(dir, jumpListFileName)),
+			bytes(join(dir, "open.ps1")),
+			bytes(join(dir, "app-id")),
+			bytes(join(dir, "identity.cs")),
+		]);
+		if (launchBytes === null || jumpBytes === null) return null;
+		if (expectedMode === "wsl") {
+			if (openBytes === null || appIdBytes === null || appIdBytes.toString("utf8").trim() !== `${launcherId}.${id}`) {
+				return null;
+			}
+		} else {
+			if (openBytes !== null || appIdBytes !== null || identityBytes === null) return null;
+		}
+		const jump = JSON.parse(jumpBytes.toString("utf8")) as Record<string, unknown>;
+		const token = `\\pancode\\gui\\${id}\\launch.ps1`;
+		const tasks = Array.isArray(jump.tasks) ? jump.tasks : [];
+		const matchesTask = tasks.some(
+			(item) =>
+				item !== null &&
+				typeof item === "object" &&
+				typeof (item as Record<string, unknown>).args === "string" &&
+				((item as Record<string, unknown>).args as string).replaceAll("/", "\\").toLowerCase().includes(token),
+		);
+		const validAppId =
+			typeof jump.appId === "string" &&
+			(expectedMode === "win32" ? jump.appId === launcherId : isPancodeAppId(jump.appId));
+		if (jump.v !== 1 || jump.owner !== owner || !validAppId || !matchesTask) return null;
+		return { id, mode: expectedMode, launchSha256: sha256Hex(launchBytes) };
+	} catch {
+		// Unreadable, symlinked, oversized or malformed sibling files are never offered as a target.
+		return null;
+	}
+}
+
+async function findOtherManagedLauncher(
+	guiRoot: string,
+	selfId: string,
+	otherMode: "win32" | "wsl",
+	ownerRecord: MenuOwnerRecord,
+): Promise<PreferredLauncherTarget | null> {
+	if (ownerRecord.id !== selfId && ownerRecord.mode === otherMode) {
+		const owned = await verifySiblingLauncher(guiRoot, ownerRecord.id, otherMode, ownerRecord);
+		if (owned !== null) return owned;
+	}
+	let entries: string[];
+	try {
+		entries = (await readdir(guiRoot)).sort();
+	} catch {
+		return null;
+	}
+	for (const entry of entries) {
+		if (entry === selfId || entry === ownerRecord.id || !/^[a-f0-9]{16}$/.test(entry)) continue;
+		const candidate = await verifySiblingLauncher(guiRoot, entry, otherMode, ownerRecord);
+		if (candidate !== null) return candidate;
+	}
+	return null;
+}
+
+/**
+ * On first interactive start from a Windows/WSL Start Menu launcher when both native Windows and WSL installs share
+ * `<local>/pancode/gui`, ask once which one the Start Menu shortcut should open next time and persist the answer in
+ * `menu-owner.json` without changing the current shortcut owner.
+ */
+export async function offerWindowsLauncherChoice(
+	options: OfferWindowsLauncherChoiceOptions,
+): Promise<OfferWindowsLauncherChoiceResult> {
+	let state: ManifestRead;
+	try {
+		state = await readManifestState(options.directory);
+	} catch {
+		return { status: "skipped", reason: "unreadable-manifest" };
+	}
+	if (state.kind !== "valid") return { status: "skipped", reason: "no-manifest" };
+	const manifest = state.manifest;
+	const selfMode = manifest.mode;
+	const otherMode: "win32" | "wsl" = selfMode === "win32" ? "wsl" : "win32";
+	const localAppDir = manifestLocalAppDir(manifest);
+	const guiRoot = dirname(localAppDir);
+	const selfId = basename(localAppDir);
+	if (!/^[a-f0-9]{16}$/.test(selfId)) return { status: "skipped", reason: "invalid-self" };
+	const selfLaunchPath = join(localAppDir, "launch.ps1");
+	const recordedSelfLaunch = manifest.files.find((file) => file.path === selfLaunchPath);
+	const canonicalMenuPath = join(dirname(manifest.menuPath), menuName);
+	let ownerRecord: MenuOwnerRecord | null;
+	let menuBytes: Buffer | null;
+	let selfLaunchBytes: Buffer | null;
+	try {
+		[ownerRecord, menuBytes, selfLaunchBytes] = await Promise.all([
+			readMenuOwner(guiRoot),
+			bytes(canonicalMenuPath),
+			bytes(selfLaunchPath),
+		]);
+	} catch {
+		return { status: "skipped", reason: "unreadable-owner" };
+	}
+	if (
+		ownerRecord === null ||
+		menuBytes === null ||
+		sha256Hex(menuBytes) !== ownerRecord.menuSha256 ||
+		selfLaunchBytes === null ||
+		recordedSelfLaunch === undefined ||
+		sha256Hex(selfLaunchBytes) !== recordedSelfLaunch.sha256
+	) {
+		return { status: "skipped", reason: "unverified-menu" };
+	}
+	if (ownerRecord.preferred !== undefined) {
+		return { status: "already-chosen", preferred: ownerRecord.preferred };
+	}
+	const selfLaunchSha256 = recordedSelfLaunch.sha256;
+	const candidate = await findOtherManagedLauncher(guiRoot, selfId, otherMode, ownerRecord);
+	if (candidate === null) return { status: "skipped", reason: "no-sibling" };
+	const currentLabel = launcherModeLabel(selfMode);
+	const otherLabel = launcherModeLabel(otherMode);
+	const answer = await options.select({
+		heading: [
+			`PanCode is installed as both ${currentLabel} and ${otherLabel}.`,
+			"This window stays open here. Which should the Start Menu shortcut open next time?",
+			"Each install keeps its own sign-ins and conversations.",
+		],
+		choices: [
+			{ label: `Keep ${currentLabel}`, hint: "current install", value: "keep" },
+			{ label: `Switch to ${otherLabel}`, hint: "used next time you open PanCode", value: "switch" },
+		],
+		initialIndex: 0,
+		backLabel: "decide later",
+		clearOnExit: true,
+	});
+	if (answer.kind !== "selected") return { status: "deferred" };
+	return withMenuOwnerLock(guiRoot, async () => {
+		const [currentOwner, currentMenu] = await Promise.all([readMenuOwner(guiRoot), bytes(canonicalMenuPath)]);
+		if (currentOwner === null || currentMenu === null || sha256Hex(currentMenu) !== currentOwner.menuSha256) {
+			return { status: "skipped", reason: "owner-changed" };
+		}
+		if (currentOwner.preferred !== undefined) {
+			return { status: "already-chosen", preferred: currentOwner.preferred };
+		}
+		let chosen: PreferredLauncherTarget;
+		if (answer.value === "keep") {
+			const freshSelf = await bytes(selfLaunchPath);
+			if (freshSelf === null || sha256Hex(freshSelf) !== selfLaunchSha256) {
+				return { status: "skipped", reason: "self-changed" };
+			}
+			chosen = { id: selfId, mode: selfMode, launchSha256: selfLaunchSha256 };
+		} else {
+			const freshSibling = await verifySiblingLauncher(guiRoot, candidate.id, otherMode, currentOwner);
+			if (freshSibling === null) return { status: "skipped", reason: "candidate-gone" };
+			chosen = freshSibling;
+		}
+		const nextRecord: MenuOwnerRecord = { ...currentOwner, preferred: chosen };
+		await publish(join(guiRoot, menuOwnerFileName), `${JSON.stringify(nextRecord, null, 2)}\n`);
+		options.onResult?.(
+			answer.value === "switch"
+				? `Next time you open PanCode from the Start Menu, it will open ${otherLabel}.`
+				: `The Start Menu shortcut will keep opening ${currentLabel}.`,
+		);
+		return { status: "saved", choice: answer.value, preferred: chosen };
+	});
 }

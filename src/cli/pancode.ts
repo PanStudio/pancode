@@ -346,6 +346,28 @@ export async function runPancodeCommand(
 		process.stderr.write("pancode: --attach requires an interactive terminal\n");
 		return 2;
 	}
+	// On first interactive Windows/WSL launcher boot when both installs share the Start Menu root, offer the sibling once.
+	if (
+		interactive &&
+		launcherWindow &&
+		!restartHandoff &&
+		options.resume === undefined &&
+		options.attach === undefined &&
+		!process.env.PANCODE_MAIL_LAUNCH?.trim() &&
+		process.stdin.isTTY &&
+		process.stdout.isTTY &&
+		(process.platform === "win32" ||
+			(process.platform === "linux" && (Boolean(process.env.WSL_DISTRO_NAME) || Boolean(process.env.WSL_INTEROP))))
+	) {
+		try {
+			const { offerWindowsLauncherChoice } = await import("./gui.js");
+			await offerWindowsLauncherChoice({
+				select: async (prompt) => (await import("./select.js")).promptSelect(prompt),
+			});
+		} catch {
+			// Absent GUI bundle or unreadable launcher metadata must never block booting PanCode.
+		}
+	}
 	// A task piped to bare `pancode` would be discarded by the bannered boot; point at `run -`, the only spelling that
 	// reads stdin (SPEC 6.2).
 	if (!options.headless && !options.acp && process.env.PANCODE_INTERACTIVE === undefined && (await stdinHasData())) {
