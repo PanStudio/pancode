@@ -283,16 +283,15 @@ function mergeProbeResult(
 		}
 	}
 	if (probe?.ok === false && !keepsReportedWindow) {
-		// A failed refresh cannot renew a serving-window observation. Keep
-		// selectable models and non-window hints, then let the next TTL retry.
+		// A failed refresh cannot renew live serving windows or slots. Slot priors have their own expiry.
 		if (probeCapabilities) {
-			const { contextWindow: _staleWindow, ...rest } = probeCapabilities;
+			const { contextWindow: _staleWindow, parallelSlots: _staleSlots, ...rest } = probeCapabilities;
 			probeCapabilities = rest;
 		}
 		if (probeModelCapabilities) {
 			probeModelCapabilities = Object.fromEntries(
 				Object.entries(probeModelCapabilities).map(([modelId, caps]) => {
-					const { contextWindow: _staleWindow, ...rest } = caps;
+					const { contextWindow: _staleWindow, parallelSlots: _staleSlots, ...rest } = caps;
 					return [modelId, rest];
 				}),
 			);
@@ -915,7 +914,7 @@ export function createProvidersBundle(
 			// Durable so the next process resolves this endpoint's real slot count
 			// instead of the conservative default. Fire and forget: the probe's answer
 			// is already in `statuses`, and a failed write must not fail the probe.
-			void recordEndpointSlotsFromStatus(status);
+			if (probeResult.ok && probeResult.modelsSource !== "cache") void recordEndpointSlotsFromStatus(status);
 			context.bus.emit("provider.health_changed", { id: connection.id, status });
 			return status;
 		})();
