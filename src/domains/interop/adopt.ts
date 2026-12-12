@@ -25,7 +25,12 @@ import {
 	readPluginManifest,
 } from "../plugins/index.js";
 import type { ForeignPackFormat, PluginOrigin } from "../plugins/types.js";
-import { detectForeignPlugin, type ForeignResourceOutcome, projectForeignPlugin } from "./foreign.js";
+import {
+	detectForeignPlugin,
+	type ForeignPluginDetection,
+	type ForeignResourceOutcome,
+	projectForeignPlugin,
+} from "./foreign.js";
 import {
 	applyHookAdoption,
 	hookDestinationConflict,
@@ -35,7 +40,17 @@ import {
 import { applyInstructionsAdoption, planInstructionsAdoption } from "./instructions-adopt.js";
 import { inventoryText } from "./inventory.js";
 import { type AdoptedMcpServer, applyMcpAdoption, mapForeignMcpServer, mcpDestinationConflict } from "./mcp-adopt.js";
-import { digest, projectAgent, projectPrompt, projectSkill, prose, safeName, tree } from "./projection.js";
+import {
+	digest,
+	parsePromptSource,
+	projectAgent,
+	projectPrompt,
+	projectSkill,
+	prose,
+	reviewFingerprint,
+	safeName,
+	tree,
+} from "./projection.js";
 import type { InteropAgentId, InteropInventory, InteropInventoryItem } from "./types.js";
 
 export type AdoptionKind = "skill" | "agent" | "prompt" | "plugin" | "mcp" | "hook" | "instructions";
@@ -63,6 +78,8 @@ export interface InteropAdoptionEntry {
 	id?: string;
 	destination?: string;
 	digest?: string;
+	/** Raw source-tree or file fingerprint captured at plan time so apply refuses any source drift. */
+	reviewFingerprint?: string;
 	omitted?: string[];
 	requirements?: string[];
 	/** Manifest format the package was read as; absent for loose resources. */
@@ -96,7 +113,7 @@ export interface PreparedAdoption {
 	unsupported?: string[];
 }
 /** Portable data-only projection shared by local adoption and explicit import. */
-export function preparePortablePackage(root: string): PreparedAdoption {
+function preparePortablePackage(root: string): PreparedAdoption {
 	const candidate = readPluginManifest(root);
 	if (!candidate.valid || !candidate.manifest)
 		throw new Error(
@@ -128,7 +145,7 @@ export function preparePortablePackage(root: string): PreparedAdoption {
 	// The portable skills/ convention needs no PanCode component graph. Enumerate
 	// through the shared readers so implicit components and actual runtime names
 	// get the same checks as explicitly declared components.
-	const validation = validateHubPack(root);
+	const validation = withFrontmatterCache(() => validateHubPack(root), true);
 	if (!validation.valid)
 		throw new Error(
 			`Not adoptable: invalid component content (${validation.validation.diagnostics
@@ -199,7 +216,7 @@ export function preparePortablePackage(root: string): PreparedAdoption {
  * script it would lose is refused here rather than landing hollow, and the
  * refusal names the route that keeps the script.
  */
-export function prepareBareSkillPackage(root: string): PreparedAdoption & { format: "agent-skill" } {
+function prepareBareSkillPackage(root: string): PreparedAdoption & { format: "agent-skill" } {
 	const raw = inventoryText(path.join(root, "SKILL.md"));
 	const identity = bareSkillIdentity(root, raw);
 	const resource = projectSkill({ skillDir: root, fallbackName: identity.id, lenient: true });
@@ -239,7 +256,7 @@ export function prepareBareSkillPackage(root: string): PreparedAdoption & { form
 }
 
 /** Foreign-format (Claude Code / Codex) package normalized at the import boundary. */
-export function prepareForeignPackage(
+function prepareForeignPackage(
 	root: string,
 	format?: "claude-code" | "codex",
 ): PreparedAdoption & { format: "claude-code" | "codex" } {
@@ -274,15 +291,35 @@ export function prepareForeignPackage(
 		unsupported: projection.unsupported,
 	};
 }
+
+/** Unified package preparation shared by discovered plugin adoption and explicit hub import. */
+export function preparePackage(
+	root: string,
+	options: { format?: "claude-code" | "codex"; allowBareSkill?: boolean } = {},
+): { detection: ForeignPluginDetection; value: PreparedAdoption } {
+	const detection = detectForeignPlugin(root, options.format);
+	if (detection.format === "portable") return { detection, value: preparePortablePackage(root) };
+	if (detection.format === "agent-skill") {
+		return {
+			detection,
+			value: options.allowBareSkill ? prepareBareSkillPackage(root) : preparePortablePackage(root),
+		};
+	}
+	if (detection.format === "none") {
+		if (!options.allowBareSkill) return { detection, value: preparePortablePackage(root) };
+		throw new Error(detection.diagnostics.join(" "));
+	}
+	return { detection, value: prepareForeignPackage(root, detection.format) };
+}
+
+function packageSourcePath(item: InteropInventoryItem): string {
+	return item.kind === "skill" ? path.dirname(item.path) : item.path;
+}
+
 function prepared(item: InteropInventoryItem, host: InteropAgentId): PreparedAdoption {
 	let value: PreparedAdoption;
 	if (item.kind === "plugin") {
-		const detection = detectForeignPlugin(item.path);
-		// An invalid portable manifest is diagnosed; it is never hidden by a foreign fallback.
-		value =
-			detection.format === "claude-code" || detection.format === "codex"
-				? prepareForeignPackage(item.path, detection.format)
-				: preparePortablePackage(item.path);
+		value = preparePackage(item.path, { allowBareSkill: false }).value;
 	} else {
 		const id = safeName(`${host}-${item.kind}-${item.name}`);
 		const plural = `${item.kind}s`;
@@ -606,7 +643,7 @@ export function planInteropAdoption(input: {
 		try {
 			if (item.kind === "skill" || item.kind === "prompt") {
 				const raw = inventoryText(item.path);
-				const body = textKey(prose(raw).body);
+				const body = textKey((item.kind === "prompt" ? parsePromptSource(item.path, raw) : prose(raw)).body);
 				if (!body) {
 					skip("Empty resource body.");
 					continue;
@@ -618,6 +655,7 @@ export function planInteropAdoption(input: {
 					continue;
 				}
 			}
+			const sourceFingerprint = reviewFingerprint(packageSourcePath(item));
 			const value = prepared(item, input.host);
 			const missing = unmetRequirements(value.requirements, cwd, scope, vendorOf(value.format));
 			if (missing.length) {
@@ -665,6 +703,7 @@ export function planInteropAdoption(input: {
 				destination: path.join(pluginBaseDir(scope, cwd), value.id),
 				files: value.files,
 				digest: hash,
+				reviewFingerprint: sourceFingerprint,
 				reason: value.note,
 				omitted: value.omitted,
 				requirements: value.requirements,
@@ -678,7 +717,7 @@ export function planInteropAdoption(input: {
 	}
 	return plan;
 }
-function renderOutcomes(outcomes: ReadonlyArray<ForeignResourceOutcome> | undefined): string[] {
+export function renderOutcomes(outcomes: ReadonlyArray<ForeignResourceOutcome> | undefined): string[] {
 	return (outcomes ?? []).map((outcome) => {
 		const detail = [
 			...(outcome.omittedFields?.length ? [`omitted frontmatter: ${outcome.omittedFields.join(", ")}`] : []),
@@ -826,6 +865,64 @@ function interopOrigin(host: InteropAgentId, entry: InteropAdoptionEntry): Plugi
 		...(marketplace ? { marketplace } : {}),
 	};
 }
+/**
+ * Shared recheck-and-publish path for local adoption and explicit hub import:
+ * verifies raw source drift, re-projects and confirms the reviewed digest,
+ * rechecks requirements, stages bytes, and publishes through the hub engine
+ * while preserving each caller's trust tier and provenance origin.
+ */
+export function recheckAndPublishPackage(input: {
+	sourcePath: string;
+	reviewFingerprint: string;
+	expectedDigest: string;
+	expectedId: string;
+	files: Readonly<Record<string, string>>;
+	reprepare: () => PreparedAdoption;
+	cwd: string;
+	scope: "user" | "project";
+	kind?: "skill" | "plugin";
+	trust: "trusted" | "foreign";
+	origin: PluginOrigin;
+	lifecycle?: { operation: "import"; source: string };
+	stagingPrefix: string;
+}): ReturnType<typeof installHubPack> {
+	if (reviewFingerprint(input.sourcePath) !== input.reviewFingerprint)
+		throw new Error("Source changed after review; inspect a new plan.");
+	const current = input.reprepare();
+	if (digest(input.files) !== input.expectedDigest || digest(current.files) !== input.expectedDigest)
+		throw new Error("Source or plan changed after review; inspect a new plan.");
+	const missing = unmetRequirements(current.requirements, input.cwd, input.scope, vendorOf(current.format));
+	if (missing.length)
+		throw new Error(
+			`Unsatisfied package requirements after review: ${missing.join(", ")}. No extra resources are imported.`,
+		);
+	let staging: string | undefined;
+	try {
+		staging = mkdtempSync(path.join(tmpdir(), input.stagingPrefix));
+		for (const [file, text] of Object.entries(input.files)) {
+			const target = path.join(staging, file);
+			makeDirectorySync(path.dirname(target));
+			writeFileSync(target, text, { mode: 0o644 });
+		}
+		const candidate = readPluginManifest(staging);
+		if (!candidate.valid || !candidate.contentDigest)
+			throw new Error(candidate.diagnostics.map((d) => d.message).join("; "));
+		return installHubPack({
+			...(input.lifecycle ? { lifecycle: input.lifecycle } : {}),
+			sourcePath: staging,
+			kind: input.kind ?? candidate.manifest?.pancode.kind ?? "plugin",
+			trust: input.trust,
+			cwd: input.cwd,
+			scope: input.scope,
+			expectedId: input.expectedId,
+			expectedDigest: candidate.contentDigest,
+			origin: input.origin,
+		});
+	} finally {
+		if (staging) rmSync(staging, { recursive: true, force: true });
+	}
+}
+
 export function applyInteropAdoption(
 	plan: InteropAdoptionPlan,
 	approved: boolean,
@@ -871,42 +968,26 @@ export function applyInteropAdoption(
 			else result.diagnostics.push(`${entry.item.name}: ${written?.reason ?? "no reviewed digest"}`);
 			continue;
 		}
-		if (!entry.files) continue;
-		let staging: string | undefined;
+		if (!entry.files || !entry.digest || !entry.reviewFingerprint) continue;
 		try {
-			const current = prepared(entry.item, plan.host);
-			if (digest(entry.files) !== entry.digest || digest(current.files) !== entry.digest)
-				throw new Error("Source or plan changed after review; inspect a new plan.");
-			const missing = unmetRequirements(current.requirements, plan.cwd, plan.scope, vendorOf(current.format));
-			if (missing.length)
-				throw new Error(
-					`Unsatisfied package requirements after review: ${missing.join(", ")}. No extra resources are imported.`,
-				);
-			staging = mkdtempSync(path.join(tmpdir(), "pancode-interop-adopt-"));
-			for (const [file, text] of Object.entries(entry.files)) {
-				const target = path.join(staging, file);
-				makeDirectorySync(path.dirname(target));
-				writeFileSync(target, text, { mode: 0o644 });
-			}
-			const candidate = readPluginManifest(staging);
-			if (!candidate.valid || !candidate.contentDigest)
-				throw new Error(candidate.diagnostics.map((d) => d.message).join("; "));
-			const installed = installHubPack({
-				sourcePath: staging,
-				kind: entry.item.kind === "skill" ? "skill" : "plugin",
-				trust: adoptedPackageTrust(entry.item),
+			const installed = recheckAndPublishPackage({
+				sourcePath: packageSourcePath(entry.item),
+				reviewFingerprint: entry.reviewFingerprint,
+				expectedDigest: entry.digest,
+				expectedId: entry.id,
+				files: entry.files,
+				reprepare: () => prepared(entry.item, plan.host),
 				cwd: plan.cwd,
 				scope: plan.scope,
-				expectedId: entry.id,
-				expectedDigest: candidate.contentDigest,
+				kind: entry.item.kind === "skill" ? "skill" : "plugin",
+				trust: adoptedPackageTrust(entry.item),
 				origin: interopOrigin(plan.host, entry),
+				stagingPrefix: "pancode-interop-adopt-",
 			});
 			if (installed.plugin) result.installed.push(installed.plugin.id);
 			result.diagnostics.push(...installed.diagnostics.map((d) => d.message));
 		} catch (error) {
 			result.diagnostics.push(`${entry.item.name}: ${error instanceof Error ? error.message : String(error)}`);
-		} finally {
-			if (staging) rmSync(staging, { recursive: true, force: true });
 		}
 	}
 	return result;

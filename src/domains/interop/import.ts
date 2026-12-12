@@ -7,19 +7,16 @@
  * seam with foreign trust, then reports publication, validation and runtime
  * admission as three separate facts.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import { makeDirectorySync } from "../../core/make-directory.js";
 import { type HubPackValidationResult, validateHubPack } from "../hub/hub-validation.js";
 import { fetchPluginSource, parsePluginGithubSource, pluginLocalPath } from "../plugins/catalog.js";
-import { installHubPack, listInstalledPlugins, pluginBaseDir, readPluginManifest } from "../plugins/index.js";
+import { listInstalledPlugins, pluginBaseDir } from "../plugins/index.js";
 import type { ForeignPackFormat, PluginOrigin } from "../plugins/types.js";
 import {
 	type PreparedAdoption,
-	prepareBareSkillPackage,
-	prepareForeignPackage,
-	preparePortablePackage,
+	preparePackage,
+	recheckAndPublishPackage,
+	renderOutcomes,
 	unmetRequirements,
 	vendorOf,
 } from "./adopt.js";
@@ -89,11 +86,7 @@ function prepare(
 	root: string,
 	format?: "claude-code" | "codex",
 ): { detection: ForeignPluginDetection; value: PreparedAdoption } {
-	const detection = detectForeignPlugin(root, format);
-	if (detection.format === "portable") return { detection, value: preparePortablePackage(root) };
-	if (detection.format === "agent-skill") return { detection, value: prepareBareSkillPackage(root) };
-	if (detection.format === "none") throw new Error(detection.diagnostics.join(" "));
-	return { detection, value: prepareForeignPackage(root, detection.format) };
+	return preparePackage(root, { allowBareSkill: true, ...(format ? { format } : {}) });
 }
 
 export function planHubImport(
@@ -196,7 +189,6 @@ export function applyHubImport(
 		gateEnabled: options.trustProjectImports === undefined ? ("unknown" as const) : options.trustProjectImports,
 	};
 	const result: HubImportApplyResult = { published: false, admission, diagnostics: [] };
-	let staging: string | undefined;
 	try {
 		if (!approved) {
 			result.diagnostics.push("Approval required; nothing installed.");
@@ -206,38 +198,20 @@ export function applyHubImport(
 			result.diagnostics.push(...(plan.reasons.length ? plan.reasons : ["Plan is not installable."]));
 			return result;
 		}
-		if (reviewFingerprint(plan.source.root) !== plan.reviewFingerprint)
-			throw new Error("Source changed after review; inspect a new plan.");
-		const current = prepare(
-			plan.source.root,
-			plan.format === "claude-code" || plan.format === "codex" ? plan.format : undefined,
-		).value;
-		if (digest(plan.files) !== plan.digest || digest(current.files) !== plan.digest)
-			throw new Error("Plan changed after review; inspect a new plan.");
-		const missing = unmetRequirements(current.requirements, plan.cwd, plan.scope, vendorOf(current.format));
-		if (missing.length)
-			throw new Error(
-				`Unsatisfied pack requirements after review: ${missing.join(", ")}. No extra resources are imported.`,
-			);
-		staging = mkdtempSync(path.join(tmpdir(), "pancode-hub-import-"));
-		for (const [file, text] of Object.entries(plan.files)) {
-			const target = path.join(staging, file);
-			makeDirectorySync(path.dirname(target));
-			writeFileSync(target, text, { mode: 0o644 });
-		}
-		const candidate = readPluginManifest(staging);
-		if (!candidate.valid || !candidate.contentDigest)
-			throw new Error(candidate.diagnostics.map((d) => d.message).join("; "));
-		const installed = installHubPack({
-			lifecycle: { operation: "import", source: plan.source.input },
-			sourcePath: staging,
-			kind: candidate.manifest?.pancode.kind ?? "plugin",
-			trust: "foreign",
+		const format = plan.format === "claude-code" || plan.format === "codex" ? plan.format : undefined;
+		const installed = recheckAndPublishPackage({
+			sourcePath: plan.source.root,
+			reviewFingerprint: plan.reviewFingerprint,
+			expectedDigest: plan.digest,
+			expectedId: plan.id,
+			files: plan.files,
+			reprepare: () => prepare(plan.source.root, format).value,
 			cwd: plan.cwd,
 			scope: plan.scope,
-			expectedId: plan.id,
-			expectedDigest: candidate.contentDigest,
+			trust: "foreign",
 			origin: plan.origin,
+			lifecycle: { operation: "import", source: plan.source.input },
+			stagingPrefix: "pancode-hub-import-",
 		});
 		result.diagnostics.push(...installed.diagnostics.map((d) => d.message));
 		if (installed.plugin) {
@@ -251,7 +225,6 @@ export function applyHubImport(
 		result.diagnostics.push(error instanceof Error ? error.message : String(error));
 		return result;
 	} finally {
-		if (staging) rmSync(staging, { recursive: true, force: true });
 		releaseHubImport(plan);
 	}
 }
@@ -271,16 +244,7 @@ export function renderHubImportPlan(plan: HubImportPlan): string {
 			: ["  BLOCKED"]),
 		...plan.reasons.map((reason) => `  ${reason}`),
 		...(plan.requirements.length ? [`  Requires installed packs: ${plan.requirements.join(", ")}`] : []),
-		...plan.outcomes.map((outcome) => {
-			const detail = [
-				...(outcome.omittedFields?.length ? [`omitted frontmatter: ${outcome.omittedFields.join(", ")}`] : []),
-				...(outcome.omittedFiles?.length ? [`omitted files: ${outcome.omittedFiles.join(", ")}`] : []),
-				...(outcome.reason ? [outcome.reason] : []),
-			];
-			return outcome.status === "converted"
-				? `  CONVERT ${outcome.kind} ${outcome.name} -> ${outcome.destination}${detail.length ? ` (${detail.join("; ")})` : ""}`
-				: `  UNSUPPORTED ${outcome.kind} ${outcome.name} (${outcome.source}): ${detail.join("; ")}`;
-		}),
+		...renderOutcomes(plan.outcomes),
 		...plan.unsupported.map((feature) => `  UNSUPPORTED ${feature}`),
 		...plan.omitted.map((file) => `  SKIP ${file}: executable, host-specific, or non-text data.`),
 		"Imported resources keep foreign trust and stay behind the project-import trust setting.",
