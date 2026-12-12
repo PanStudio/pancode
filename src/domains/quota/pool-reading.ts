@@ -231,6 +231,10 @@ export function quotaDenial(reading: QuotaReading, nowMs = Date.now()): QuotaDen
 		resetsAt: binding?.resetsAt ?? reading.resetsAt ?? null,
 		observedAt: reading.observedAt,
 		validUntil,
-		fresh: validUntil !== null && Date.parse(validUntil) > nowMs && reading.stale !== true,
+		fresh:
+			validUntil !== null &&
+			Date.parse(reading.observedAt) <= nowMs &&
+			Date.parse(validUntil) > nowMs &&
+			reading.stale !== true,
 	};
 }

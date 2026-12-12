@@ -32,6 +32,7 @@ import { credentialsPresent } from "./credentials.js";
 import { recordEndpointSlotsFromStatus } from "./endpoint-capacity.js";
 import { probeCapabilitiesForModel, withholdUnreportedServingWindow } from "./model-capabilities.js";
 import { compareConfiguredModelProfiles } from "./model-profiles.js";
+import { isModelRoutedRuntime } from "./model-routed-provider.js";
 import { loadPluginRuntimes } from "./plugins.js";
 import { probeToolCall } from "./probe/tool-call.js";
 import { createProfileKnowledgeBase } from "./profile-knowledge.js";
@@ -282,16 +283,15 @@ function mergeProbeResult(
 		}
 	}
 	if (probe?.ok === false && !keepsReportedWindow) {
-		// A failed refresh cannot renew a serving-window observation. Keep
-		// selectable models and non-window hints, then let the next TTL retry.
+		// A failed refresh cannot renew live serving windows or slots. Slot priors have their own expiry.
 		if (probeCapabilities) {
-			const { contextWindow: _staleWindow, ...rest } = probeCapabilities;
+			const { contextWindow: _staleWindow, parallelSlots: _staleSlots, ...rest } = probeCapabilities;
 			probeCapabilities = rest;
 		}
 		if (probeModelCapabilities) {
 			probeModelCapabilities = Object.fromEntries(
 				Object.entries(probeModelCapabilities).map(([modelId, caps]) => {
-					const { contextWindow: _staleWindow, ...rest } = caps;
+					const { contextWindow: _staleWindow, parallelSlots: _staleSlots, ...rest } = caps;
 					return [modelId, rest];
 				}),
 			);
@@ -806,12 +806,13 @@ export function createProvidersBundle(
 			const selectedModelId = probeResult.ok ? probeCandidateModelId(connection) : null;
 			const selectedCapabilities = selectedModelId ? probeResult.modelCapabilities?.[selectedModelId] : undefined;
 			if (selectedModelId && selectedCapabilities && probeResult.capabilityModelId !== selectedModelId) {
-				// Serving slots belong to the endpoint, not the model; per-model rows never carry them.
-				const slots = probeResult.discoveredCapabilities?.parallelSlots;
+				// A router's selected deployment cannot set a bound for its siblings.
+				const { parallelSlots = probeResult.discoveredCapabilities?.parallelSlots, ...caps } = selectedCapabilities;
 				probeResult = {
 					...probeResult,
 					capabilityModelId: selectedModelId,
-					discoveredCapabilities: { ...(slots !== undefined ? { parallelSlots: slots } : {}), ...selectedCapabilities },
+					discoveredCapabilities:
+						parallelSlots === undefined || isModelRoutedRuntime(connection.runtime) ? caps : { ...caps, parallelSlots },
 				};
 			}
 			options?.signal?.throwIfAborted();
@@ -913,7 +914,7 @@ export function createProvidersBundle(
 			// Durable so the next process resolves this endpoint's real slot count
 			// instead of the conservative default. Fire and forget: the probe's answer
 			// is already in `statuses`, and a failed write must not fail the probe.
-			void recordEndpointSlotsFromStatus(status);
+			if (probeResult.ok && probeResult.modelsSource !== "cache") void recordEndpointSlotsFromStatus(status);
 			context.bus.emit("provider.health_changed", { id: connection.id, status });
 			return status;
 		})();

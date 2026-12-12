@@ -20,6 +20,7 @@ import {
 	type Usage,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import type { ServerSentEvent } from "@earendil-works/pi-ai/utils/sse";
 import { SseDecoder } from "@earendil-works/pi-ai/utils/sse";
 import type { BackendCompletionTimings, BackendTimingsSource } from "../../core/cache-telemetry.js";
 import {
@@ -290,28 +291,9 @@ function isContentFilterErrorFrame(error: unknown): boolean {
 	return [error.code, error.type].some((value) => typeof value === "string" && isProviderContentFilter(value));
 }
 
-/**
- * The OpenAI SDK throws on an in-stream error frame before Pi's hook can see
- * it, and Pi's error text drops the frame's code. This scan is the only
- * remaining read of the SSE stream; `captureErrorBody` still reads a non-2xx
- * body from a clone.
- */
-function observeErrorFrameBytes(chunk: Uint8Array | undefined, sse: SseDecoder, capture: ResponseModelIdCapture): void {
-	const events = chunk ? sse.push(chunk) : sse.end();
-	for (const event of events) {
-		if (!event.data.includes('"error"')) continue;
-		try {
-			const payload = JSON.parse(event.data) as unknown;
-			if (isRecord(payload) && isContentFilterErrorFrame(payload.error)) capture.contentFilter = true;
-		} catch {
-			// A partial or vendor-specific event is pi-ai's parsing concern.
-		}
-	}
-}
-
 const NON_STREAM_EXCERPT_BYTES = 2048;
 /** A body that opens with an SSE field is a stream whatever its content type says. */
-const SSE_BODY_START = /^\uFEFF?\s*(?:data|event):/u;
+const SSE_BODY_START = /^\uFEFF?\s*(?:data|event|id|retry)?:/u;
 
 function isStreamingRequest(init: RequestInit | undefined): boolean {
 	return typeof init?.body === "string" && /"stream"\s*:\s*true/u.test(init.body);
@@ -435,8 +417,8 @@ function adaptOutgoingToolArgumentsFormat(
  * before Pi's incremental string-delta parser sees them so object-format routes
  * never throw or drop arguments.
  */
-function normalizeIncomingToolArgsPayload(payload: unknown): { payload: unknown; changed: boolean } {
-	if (!isRecord(payload) || !Array.isArray(payload.choices)) return { payload, changed: false };
+function normalizeIncomingToolArgsPayload(payload: unknown): boolean {
+	if (!isRecord(payload) || !Array.isArray(payload.choices)) return false;
 	let changed = false;
 	for (const choice of payload.choices) {
 		if (!isRecord(choice)) continue;
@@ -451,52 +433,41 @@ function normalizeIncomingToolArgsPayload(payload: unknown): { payload: unknown;
 			}
 		}
 	}
-	return { payload, changed };
+	return changed;
 }
 
-function normalizeSseToolArgumentsChunk(
-	chunk: Uint8Array | undefined,
-	sse: SseDecoder,
-	encoder: TextEncoder,
-): Uint8Array | null {
-	const events = chunk ? sse.push(chunk) : sse.end();
-	if (events.length === 0) return null;
-	let out = "";
-	for (const event of events) {
-		if (event.data === "[DONE]" || !event.data.includes('"tool_calls"')) {
-			out += `${event.event ? `event: ${event.event}\n` : ""}data: ${event.data}\n\n`;
-			continue;
-		}
+function normalizeSseEvent(event: ServerSentEvent, capture: ResponseModelIdCapture): string {
+	if (event.data.includes('"tool_calls"') || event.data.includes('"error"')) {
 		try {
-			const parsed = JSON.parse(event.data) as unknown;
-			const { payload, changed } = normalizeIncomingToolArgsPayload(parsed);
-			const serialized = changed ? JSON.stringify(payload) : event.data;
-			out += `${event.event ? `event: ${event.event}\n` : ""}data: ${serialized}\n\n`;
+			const payload: unknown = JSON.parse(event.data);
+			// The SDK throws before Pi's hook can see a refusal and drops the frame's code.
+			if (isRecord(payload) && isContentFilterErrorFrame(payload.error)) capture.contentFilter = true;
+			if (normalizeIncomingToolArgsPayload(payload))
+				return `${event.event ? `event: ${event.event}\n` : ""}data: ${JSON.stringify(payload)}\n\n`;
 		} catch {
-			out += `${event.event ? `event: ${event.event}\n` : ""}data: ${event.data}\n\n`;
+			// Let Pi report malformed provider events.
 		}
 	}
-	return encoder.encode(out);
+	// A multiline event needs every data: prefix, not just the first one.
+	return `${event.raw.join("\n")}\n\n`;
 }
 
 function observeEventStream(response: Response, capture: ResponseModelIdCapture): Response {
 	// Each HTTP response owns its own decoder so a retry inside one capture starts clean.
 	const sse = new SseDecoder();
-	const argSse = new SseDecoder();
 	const encoder = new TextEncoder();
+	const emit = (events: ServerSentEvent[], controller: TransformStreamDefaultController<Uint8Array>) => {
+		capture.observed = true;
+		if (events.length)
+			controller.enqueue(encoder.encode(events.map((event) => normalizeSseEvent(event, capture)).join("")));
+	};
 	const body = (response.body as ReadableStream<Uint8Array>).pipeThrough(
 		new TransformStream<Uint8Array, Uint8Array>({
 			transform(chunk, controller) {
-				capture.observed = true;
-				observeErrorFrameBytes(chunk, sse, capture);
-				const normalized = normalizeSseToolArgumentsChunk(chunk, argSse, encoder);
-				if (normalized !== null) controller.enqueue(normalized);
+				emit(sse.push(chunk), controller);
 			},
 			flush(controller) {
-				capture.observed = true;
-				observeErrorFrameBytes(undefined, sse, capture);
-				const tail = normalizeSseToolArgumentsChunk(undefined, argSse, encoder);
-				if (tail !== null) controller.enqueue(tail);
+				emit(sse.end(), controller);
 			},
 		}),
 	);

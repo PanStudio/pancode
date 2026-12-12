@@ -25,6 +25,7 @@ import type {
 import type { ModelAdmissionReporter } from "../../core/model-admission.js";
 import { residencyConnectionKey } from "../../core/residency-connection-key.js";
 import { timeoutAbortReason } from "../../core/timeout-reason.js";
+import { isRecord } from "../../core/type-guards.js";
 import {
 	type AppliedThinking,
 	acceptsImageInput,
@@ -404,29 +405,16 @@ registerWorkerLoadAdopter("ollama", (connectionKey, endpoint, modelIds) => {
 	ownedEndpointsByConnection.set(connectionKey, { baseUrl: endpoint.baseUrl, headers: endpoint.headers });
 });
 
-function mapStopReason(reason: string | undefined, hadToolCall: boolean): AssistantMessage["stopReason"] {
-	if (hadToolCall) return "toolUse";
-	if (reason === "length") return "length";
-	return "stop";
-}
-
-function asDoneReason(
-	reason: AssistantMessage["stopReason"],
-): Extract<AssistantMessage["stopReason"], "stop" | "length" | "toolUse"> {
-	if (reason === "length" || reason === "toolUse") return reason;
-	return "stop";
-}
-
 function emitToolCall(raw: OllamaToolCall, output: AssistantMessage, stream: AssistantMessageEventStream): void {
-	const args =
-		raw.function?.arguments && typeof raw.function.arguments === "object"
-			? (raw.function.arguments as Record<string, unknown>)
-			: {};
+	const fn = raw?.function;
+	if (typeof fn?.name !== "string" || !fn.name.trim() || !isRecord(fn.arguments)) {
+		throw new Error("Ollama returned a tool call without a valid function name and arguments object");
+	}
 	const toolCall: ToolCall = {
 		type: "toolCall",
 		id: randomUUID(),
-		name: raw.function?.name ?? "",
-		arguments: args as ToolCall["arguments"],
+		name: fn.name,
+		arguments: fn.arguments as ToolCall["arguments"],
 	};
 	output.content.push(toolCall);
 	const idx = output.content.length - 1;
@@ -635,20 +623,23 @@ function runStream(
 					flushChannel();
 					closeActiveText();
 					closeActiveThinking();
-					output.usage.input = response.prompt_eval_count ?? 0;
-					output.usage.output = response.eval_count ?? 0;
+					const count = (n: unknown) => (typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : 0);
+					output.usage.input = count(response.prompt_eval_count);
+					output.usage.output = count(response.eval_count);
 					output.usage.totalTokens = output.usage.input + output.usage.output;
-					const reasoningTokens = estimateReasoningTokens(output.content);
+					const reasoningTokens = Math.min(estimateReasoningTokens(output.content), output.usage.output);
 					if (reasoningTokens > 0) {
 						(output.usage as Usage & { reasoningTokens?: number }).reasoningTokens = reasoningTokens;
+						output.usage.reasoningTokensField = "estimated";
 					}
 					calculateEngineCost(model, output.usage);
 					doneReason = response.done_reason;
 				}
 			}
 			signal?.throwIfAborted();
-			output.stopReason = mapStopReason(doneReason, hadToolCall);
-			stream.push({ type: "done", reason: asDoneReason(output.stopReason), message: output });
+			// The loop rejects the whole batch on a length stop, even calls that already parsed.
+			output.stopReason = doneReason === "length" ? "length" : hadToolCall ? "toolUse" : "stop";
+			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
 		} catch (err) {
 			output.stopReason = signal?.aborted ? "aborted" : "error";

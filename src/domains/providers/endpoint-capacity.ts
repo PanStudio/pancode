@@ -184,6 +184,8 @@ export function endpointCapacityFor(
 	const label = endpointLabel(key);
 	const override = positiveInteger(input.connection.maxConcurrentRequests);
 	if (override !== undefined) return { key, label, limit: override, source: "override" };
+	// A model's parallelism is never evidence of a router-wide limit, even in a persisted prior.
+	if (isModelRoutedRuntime(input.connection.runtime)) return null;
 	const discovered = positiveInteger(input.discoveredSlots);
 	if (discovered !== undefined) return { key, label, limit: discovered, source: "discovered" };
 	const prior = priors[key];
