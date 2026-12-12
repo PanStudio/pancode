@@ -350,10 +350,27 @@ export async function runRemoteTabViewerLoop(options: RemoteTabViewerLoopOptions
 		for (;;) {
 			if (options.signal?.aborted) return finish("detached");
 			if (reconnectDeadline !== null && performance.now() >= reconnectDeadline) return finish("disconnected");
+			if (preSpawnWasAttached && options.inspectStatus !== undefined) {
+				const rechecked = await options.inspectStatus().catch(() => "unknown" as const);
+				if (options.signal?.aborted) return finish("detached");
+				if (rechecked === "ended") return finish("ended");
+				const remaining = reconnectDeadline === null ? fastProbeDelayMs : reconnectDeadline - performance.now();
+				if (remaining <= 0) return finish("disconnected");
+				if (rechecked !== "detached") {
+					try {
+						const waitMs = Math.min(fastProbeDelayMs, remaining);
+						await sleep(waitMs, undefined, options.signal ? { signal: options.signal } : undefined);
+					} catch {
+						return finish("detached");
+					}
+					continue;
+				}
+				preSpawnWasAttached = false;
+			}
 			attempts += 1;
 			incidentAttempts += 1;
 			const currentAttempt = attempts;
-			const probeStartup = !preSpawnWasAttached && options.inspectStatus !== undefined;
+			const probeStartup = options.inspectStatus !== undefined;
 			if (probeStartup) ttyDiscarder.start();
 			else ttyDiscarder.restore();
 			options.onStateChange?.(currentAttempt === 1 ? "attaching" : "reconnecting", currentAttempt);
