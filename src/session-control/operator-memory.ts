@@ -135,7 +135,6 @@ interface Capture {
 	kind: OperatorStatedKind;
 	/** The operator named the scope; classification never moves it. */
 	explicitScope: boolean;
-	sessionId: string | null;
 	/** Expiry requested via `/remember --for`. */
 	expiresAt?: string;
 	forDuration?: string;
@@ -420,6 +419,16 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	const surface = deps.surface ?? (headless ? "headless" : "tui");
 
 	const sessionId = (): string | null => deps.session?.current()?.id ?? null;
+	let owner = sessionId();
+	// The loop outlives a session. Only captures made before the first session may follow it into one.
+	const syncSession = (): void => {
+		const current = sessionId();
+		if (owner !== null && owner !== current) {
+			captures.length = 0;
+			lastCandidates = [];
+		}
+		owner = current;
+	};
 
 	const decisionBy = (): MemoryDecisionBy => ({
 		actor: "operator",
@@ -442,6 +451,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	};
 
 	const notes = (): OperatorSessionNote[] => {
+		syncSession();
 		if (pending.length > 0 && deps.session?.current()) {
 			const queued = pending;
 			pending = [];
@@ -570,7 +580,8 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			.then(async (verdict) => {
 				clearTimeout(timer);
 				// The operator may have moved or undone it meanwhile; their action wins.
-				if (verdict === null || capture.undone || capture.placement !== placement) return;
+				syncSession();
+				if (verdict === null || !captures.includes(capture) || capture.undone || capture.placement !== placement) return;
 				const scope = capture.explicitScope ? placement.scope : verdict.scope;
 				// A record carrying --for expiry stays durable; never demote it to a session pin.
 				if (capture.expiresAt !== undefined && scope === "session") return;
@@ -606,6 +617,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	): Promise<OperatorMemoryReport> => {
 		const store = deps.store;
 		if (store === undefined || !store.enabled()) return unavailable();
+		syncSession();
 		const expiry = resolveRememberExpiry(intent.scope, options?.forDuration);
 		if (!expiry.ok) return expiry.report;
 		const capture: Capture = {
@@ -613,7 +625,6 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			text: intent.text,
 			kind: intent.kind,
 			explicitScope: intent.scope !== null,
-			sessionId: sessionId(),
 			...(expiry.expiresAt !== undefined ? { expiresAt: expiry.expiresAt } : {}),
 			...(expiry.forDuration !== undefined ? { forDuration: expiry.forDuration } : {}),
 			undone: false,
@@ -654,7 +665,6 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			text: candidate.text,
 			kind: candidate.kind === "record" ? (candidate.record.provenance?.statedKind ?? "fact") : "fact",
 			explicitScope: true,
-			sessionId: sessionId(),
 			undone: false,
 		};
 		try {
@@ -710,6 +720,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	const forget = async (target: string, options?: { purge?: boolean }): Promise<OperatorMemoryReport> => {
 		const store = deps.store;
 		if (store === undefined || !store.enabled()) return unavailable("Not forgotten");
+		syncSession();
 		const trimmed = target.trim();
 		if (trimmed.length === 0)
 			return { level: "warning", text: "usage: /forget <text | #n | id> [--purge] | /forget undo [decisionId]" };
@@ -755,10 +766,12 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		decisionId: string | undefined,
 	): Promise<OperatorMemoryReport> => runUndoDurableDecision(store, decisionId, decisionBy(), captures);
 
-	const find = (captureId?: string): Capture | undefined =>
-		captureId === undefined
+	const find = (captureId?: string): Capture | undefined => {
+		syncSession();
+		return captureId === undefined
 			? [...captures].reverse().find((capture) => !capture.undone)
 			: captures.find((capture) => capture.id === captureId);
+	};
 
 	const undoLocalCapture = async (store: OperatorMemoryStorePort, capture: Capture): Promise<OperatorMemoryReport> => {
 		if (capture.retraction?.kind === "decision") {
@@ -812,6 +825,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		},
 		forget,
 		async undoForget(decisionId) {
+			syncSession();
 			const store = deps.store;
 			if (store === undefined || !store.enabled()) return unavailable("Undo unavailable");
 			if (decisionId !== undefined) {
