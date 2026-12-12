@@ -2,32 +2,33 @@
 
 ## Unreleased
 
-### Desktop app
+### On your phone and in the browser
 
-- `pancode gui --tailnet` and `pancode gui background install --tailnet` publish PanCode over HTTPS on your Tailscale network, so a phone can install PanCode as a standalone app. Only this computer's own Tailscale account is allowed in, and each browser still signs in with a one-time link from `pancode gui --no-open`.
-- Browsers signed in at the Tailscale address stay signed in across server restarts for up to 7 days of silence. **Settings -> General -> Signed-in devices** lists each remembered browser with a **Sign out** button that closes its connection immediately.
-- An idle browser window reloads automatically after a server upgrade, and waits while a turn is running or you have unsent text or attachments.
-- Phone screens keep conversation headers, approval marks, composer tools and keyboard focus usable at narrow widths.
-- Screenshot and image artifacts open inline in the session Artifacts panel.
+- Install PanCode on your phone over HTTPS on Tailscale with `pancode gui background install --tailnet`. Only your own Tailscale account can reach it, and `pancode gui --no-open` prints each device's one-time sign-in link.
+- Phone and browser sign-ins over Tailscale survive restarts for up to 7 days of silence. **Settings -> General -> Signed-in devices** lists every remembered device with a **Sign out** button.
+- Narrow phone screens keep headers, approval marks, composer buttons and keyboard navigation usable.
+- An idle browser window reloads by itself after an upgrade, and waits while a turn is running or you have unsent text or attachments.
+- Saved screenshots and images now open right inside the session's Artifacts panel.
 
-### PanCode's own window
+### Start screen, window and launchers
 
-- The bundled PanCode window moves to `0.5.32-10`. Mouse wheel scrolling goes to the split pane under the pointer, shifted `=` zooms in, and focus and process lifetime stay with the selected pane across tab and split changes.
-- Three new user settings control how the window opens: `interface.launchTarget` (`home` or `last-project`), `interface.windowStartState` (`remembered` or `maximized`) and `interface.openAtLogin` (starts the window minimized at sign-in and cleans up its entry on uninstall).
-- Launching folders from WSL or a Linux desktop launcher preserves your home folder and quotes Windows paths cleanly.
+- Running and waiting sessions now appear at the top of the start screen, so you can jump straight back to active work.
+- Choose in Settings whether a new PanCode window opens your home folder or your last project, opens maximized or restores its last size, and starts minimized when you sign in.
+- In split panes, the mouse wheel scrolls the pane under your pointer, zoom-in works with shifted `=`, and focus stays where you put it across tab and split changes.
+- The Windows Start Menu entry now opens the PanCode installation it was installed with. Opening folders from WSL or a Linux desktop launcher keeps your home folder and handles spaces in Windows paths.
 
-### Sessions and work protection
+### Work that no longer gets lost
 
-- Running `/compact` or `/context compact` while a turn is still active is now refused instead of interrupting in-flight tool calls.
-- Interrupted session renames recover cleanly on reopen, writing to or renaming a session open in another process is refused even across reused PIDs, and a stale branch pin after a newer message no longer hides recent turns.
-- Unsent drafts stay intact when choosing how to send a queued message, when addressing or leaving a worker, and when pasting text with leading operators and editing or undoing it.
+- Running `/compact` while a turn is still in progress is now refused instead of cutting running tools short.
+- Unsent drafts stay intact when you decide how to send a queued message, switch to or leave a worker, or edit pasted text.
+- Interrupted session renames recover on reopen, two sessions can no longer overwrite each other, and recent turns no longer disappear behind an older branch.
 
-### Terminal, attach and PanHub
+### Everyday use and privacy
 
-- `/attach` works before a session's first turn, and `pancode --attach <observe|approve|pair>` opens attach at launch so a second terminal can join right away.
-- Desktop notifications report the actual turn outcome (finished, cancelled or failed) instead of always saying finished, and bare `C` and `POSIX` locales pick ASCII glyphs automatically.
-- The `terminal` tool reports an immediate non-zero exit when opening a pane and refuses sending keys to a pane whose process has exited.
-- The `fix-issue`, `file-ticket` and `team-lead` skills now carry tickets through local lanes, and `skill:worktree-merge` is removed (covered by `team-lead`).
+- `/attach` now works before your first message, and `pancode --attach` opens an attach line right at launch so another terminal can join immediately.
+- Desktop notifications now tell you whether a turn finished, stopped or failed instead of always saying finished.
+- The data-analytics pack now checks table grain directly on Excel workbooks without exporting a CSV first.
+- `pancode analytics` adds an opt-in choice for usage counts. It starts off and sends nothing in this release.
 
 ## 0.9.9-rc.2 - 2026-12-11
 
