@@ -90,7 +90,6 @@ export class PancodeEditor extends Editor {
 		bottomHidden: number;
 		bottomRail: string;
 	} | null = null;
-	private autocompleteDockOpen = false;
 	/** Right opened the `@` viewer; it stays open while the list does and shows whichever file row is selected. */
 	private fileViewOpen = false;
 	/** The file the viewer last read, how far it has scrolled, and the body rows it drew. */
@@ -378,7 +377,7 @@ export class PancodeEditor extends Editor {
 
 	/** The selected row of an open `@` list when it is a file or folder on disk. */
 	private selectedFileRow(): SlashCompletionItem | null {
-		if (!super.isShowingAutocomplete() || !this.syncSuggestionArming()) return null;
+		if (!this.isShowingAutocomplete() || !this.syncSuggestionArming()) return null;
 		const item = this.suggestionEngine().autocompleteList?.getSelectedItem() as SlashCompletionItem | null | undefined;
 		return item?.file ? item : null;
 	}
@@ -1169,7 +1168,6 @@ export class PancodeEditor extends Editor {
 		};
 		for (let index = start; index < end; index++)
 			appendSuggestion(items[index] ?? "", this.autocompleteSourceStart + index);
-		if (items.length === 0) appendSuggestion(theme.fg("emptyState", "No suggestions to display"), -1);
 		// The count row exists only when the list overflows, which is when the page keys move it.
 		if (hasCount && listRoom > 1 && last !== undefined)
 			appendSuggestion(
@@ -1198,18 +1196,11 @@ export class PancodeEditor extends Editor {
 		if (rowMap === null) return super.handleMouse(event);
 		const sourceRow = rowMap[event.y] ?? -1;
 		if (sourceRow < 0) return event.type === "click" ? { handled: true } : undefined;
-		const before = this.getText();
-		const result = super.handleMouse({
+		return super.handleMouse({
 			...event,
 			y: sourceRow,
 			x: sourceRow >= this.autocompleteSourceStart ? event.x - 2 : event.x,
 		});
-		if (this.getText() !== before) this.autocompleteDockOpen = super.isShowingAutocomplete();
-		return result;
-	}
-
-	override isShowingAutocomplete(): boolean {
-		return this.autocompleteDockOpen || super.isShowingAutocomplete();
 	}
 
 	private paintComposerBody(
@@ -1265,12 +1256,19 @@ export class PancodeEditor extends Editor {
 		const text = this.getText();
 		const mode = composerMode(this.chrome, text);
 		const docked = dockTop(this.dockHost);
+		const completing = this.isShowingAutocomplete();
+		if (!completing) {
+			this.armingList = null;
+			this.suggestionStamp = null;
+			this.fileViewOpen = false;
+			this.fileView = null;
+		}
 		if (docked?.approval === true || docked?.keepComposer === true) {
 			this.dockSpring.reset();
-		} else if (docked === null && this.isShowingAutocomplete()) {
+		} else if (docked === null && completing) {
 			this.dockSpring.cancelCollapse();
 		}
-		if (docked === null && !this.isShowingAutocomplete()) {
+		if (docked === null && !completing) {
 			const closing = this.dockSpring.closingLines(width, Math.max(1, this.getLines().length));
 			if (closing !== null) {
 				this.autocompleteRowMap = closing.map(() => -1);
@@ -1288,12 +1286,12 @@ export class PancodeEditor extends Editor {
 		this.resolveLoopSweepMotion(
 			loops,
 			loopNow,
-			docked === null && !this.isShowingAutocomplete() && mode !== "CONFIRM" && steer === null,
+			docked === null && !completing && mode !== "CONFIRM" && steer === null,
 		);
 		let surfaceKey: string | null = null;
 		if (
 			docked === null &&
-			!this.isShowingAutocomplete() &&
+			!completing &&
 			this.composerRailMotion === undefined &&
 			this.railMotion === null &&
 			this.loopSweepMotion === null &&
@@ -1333,7 +1331,6 @@ export class PancodeEditor extends Editor {
 		this.setAutocompleteMaxVisible(PancodeEditor.suggestionListRows(this.dockHost));
 		const theme = pancodeTheme();
 		if (docked !== null && !docked.keepComposer) {
-			this.autocompleteDockOpen = false;
 			const attention = docked.approval === true && docked.island !== true;
 			const waiting = docked.approval === true || docked.frame.dockAwaitingInput?.() === true ? docked : null;
 			const railMotion = this.resolveRailMotion(attention ? "attentionRail" : "composerRail", waiting);
@@ -1403,15 +1400,9 @@ export class PancodeEditor extends Editor {
 				...this.paintComposerBody(composer, width, composer.length - 1, "inputText", 0),
 			];
 		}
-		if (super.isShowingAutocomplete()) this.autocompleteDockOpen = true;
-		if (text.length === 0) this.autocompleteDockOpen = false;
-		if (!super.isShowingAutocomplete()) {
-			this.fileViewOpen = false;
-			this.fileView = null;
-		}
-		const rendered = this.autocompleteDockOpen ? this.renderAutocompleteDock(lines, width, theme) : lines;
+		const rendered = completing ? this.renderAutocompleteDock(lines, width, theme) : lines;
 		const painted = this.paintComposerBody(rendered, width);
-		if (surfaceKey !== null && !this.autocompleteDockOpen) {
+		if (surfaceKey !== null) {
 			this.surfaceCache = {
 				key: surfaceKey,
 				lines: painted,
@@ -1436,24 +1427,15 @@ export class PancodeEditor extends Editor {
 	 * while preserving PanCode's arming, staleness, disabled-row, and `runsBare` command-row rules.
 	 */
 	override confirmAutocomplete(): "none" | "applied" | "submit" {
-		if (!this.syncSuggestionArming()) {
-			if (super.isShowingAutocomplete()) {
-				this.suggestionEngine().cancelAutocomplete?.();
-				this.autocompleteDockOpen = false;
-			}
-			return "none";
-		}
-		if (this.suggestionsAreStale()) {
-			this.suggestionEngine().cancelAutocomplete?.();
-			this.autocompleteDockOpen = false;
-			return "none";
-		}
 		if (!this.isShowingAutocomplete()) return "none";
+		if (!this.syncSuggestionArming() || this.suggestionsAreStale()) {
+			this.suggestionEngine().cancelAutocomplete?.();
+			return "none";
+		}
 		const selected = this.selectedSuggestion();
 		// A row that refuses keeps the list and the reason under it. Closing would strand a partial `/co` on the composer.
 		if (selected?.disabledReason) return "applied";
 		const textBefore = this.getText();
-		this.autocompleteDockOpen = false;
 		const outcome = super.confirmAutocomplete();
 		if (outcome === "none") return "none";
 		this.revision += 1;
@@ -1558,14 +1540,14 @@ export class PancodeEditor extends Editor {
 		const keybindings = getKeybindings();
 		this.autoOpenPending = false;
 		if (this.handleFileViewKey(data)) return;
-		if (super.isShowingAutocomplete() && keybindings.matches(data, "tui.select.confirm")) {
+		if (this.isShowingAutocomplete() && keybindings.matches(data, "tui.select.confirm")) {
 			if (this.confirmAutocomplete() === "applied") {
 				if (this.parkedDraft !== null && this.getText().length === 0) this.setText("");
 				return;
 			}
 		}
 		const acceptsTab = keybindings.matches(data, "tui.input.tab");
-		if (!this.syncSuggestionArming() && super.isShowingAutocomplete()) {
+		if (!this.syncSuggestionArming() && this.isShowingAutocomplete()) {
 			const moves = (["tui.select.up", "tui.select.down", "tui.select.pageUp", "tui.select.pageDown"] as const).some(
 				(action) => keybindings.matches(data, action),
 			);
@@ -1578,7 +1560,6 @@ export class PancodeEditor extends Editor {
 		}
 		if (acceptsTab && this.suggestionsAreStale()) {
 			this.suggestionEngine().cancelAutocomplete?.();
-			this.autocompleteDockOpen = false;
 			if (this.getText().trimStart().startsWith("/")) {
 				this.reopenSuggestions();
 				return;
@@ -1588,8 +1569,6 @@ export class PancodeEditor extends Editor {
 			return;
 		} else this.suggestionsAreStale();
 		const killsText = KILL_ACTIONS.some((action) => keybindings.matches(data, action));
-		const closesSuggestions = keybindings.matches(data, "tui.select.cancel") || acceptsTab;
-		if (closesSuggestions) this.autocompleteDockOpen = false;
 		const completingTab = this.isShowingAutocomplete() && acceptsTab;
 		const revision = this.revision;
 		const submit = this.onSubmit;
@@ -1608,7 +1587,7 @@ export class PancodeEditor extends Editor {
 		if (killsText) this.followSuggestionsAfterKill(textBeforeInput);
 		if (completingTab && this.getText() !== textBeforeInput) {
 			this.reopenAfterCompletion();
-		} else if (data === " " && !pasteMutation && !super.isShowingAutocomplete() && cursorAwaitsSlashArgument(this)) {
+		} else if (data === " " && !pasteMutation && !this.isShowingAutocomplete() && cursorAwaitsSlashArgument(this)) {
 			// A space after a command or subcommand asks what comes next.
 			this.reopenSuggestions(true);
 		}
@@ -1631,7 +1610,6 @@ export class PancodeEditor extends Editor {
 	override setText(text: string): void {
 		this.revision += 1;
 		this.autoOpenPending = false;
-		this.autocompleteDockOpen = false;
 		this.pastedBangOffsets.clear();
 		this.bracketedPasteActive = false;
 		this.restoredDraft = false;
