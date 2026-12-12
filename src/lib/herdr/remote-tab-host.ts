@@ -1476,9 +1476,10 @@ async function waitForOwnerGone(meta: RemoteTabHostMetadata): Promise<boolean> {
 }
 
 /**
- * Explicitly end a PanCode-owned remote-tab session: require positive ownership
- * metadata, detach any viewer, stop and delete only its private `pc-<ref>` herdr
- * session, and retain all recoverable state unless termination is confirmed.
+ * Explicitly end a PanCode-owned remote-tab session: require verified live
+ * owner identity and confirmed detach before stopping and deleting only its
+ * private `pc-<ref>` herdr session, retaining all state on any refusal or
+ * unconfirmed termination.
  */
 export async function endRemoteTabHostSession(
 	ref: string,
@@ -1506,8 +1507,44 @@ export async function endRemoteTabHostSession(
 	if (meta.state === "ended") {
 		return { ok: true, ref, status: "ended", livePid: null };
 	}
+	if (meta.state !== "live" || meta.ownerPid <= 0) {
+		return {
+			ok: false,
+			ref,
+			status: "unknown",
+			livePid: null,
+			error: `remote tab '${ref}' cannot be ended while in state '${meta.state}'`,
+		};
+	}
 
-	if (meta.state === "live") await detachRemoteTabHostSession(ref, { env });
+	const currentBefore = await inspectRemoteTabHostSession(ref, { env });
+	if (
+		(currentBefore.status !== "attached" && currentBefore.status !== "detached") ||
+		currentBefore.livePid !== meta.ownerPid
+	) {
+		return {
+			ok: false,
+			ref,
+			status: currentBefore.status,
+			livePid: currentBefore.livePid,
+			error:
+				currentBefore.status === "ended"
+					? `remote tab '${ref}' owner is no longer live (${currentBefore.reason ?? "ended"}); refusing to stop session by name`
+					: `remote tab '${ref}' owner identity could not be verified (${currentBefore.reason ?? "unknown"})`,
+		};
+	}
+
+	const detached = await detachRemoteTabHostSession(ref, { env });
+	if (!detached.ok || detached.status !== "detached" || detached.livePid !== meta.ownerPid) {
+		return {
+			ok: false,
+			ref,
+			status: detached.status,
+			livePid: detached.livePid,
+			error: detached.error ?? `failed to detach remote tab '${ref}' before ending`,
+		};
+	}
+
 	const stopped = await stopAndDeleteManagedHerdrSession(ref, herdrBinary, env);
 	const ownerGone = stopped.confirmed ? await waitForOwnerGone(meta) : false;
 	if (!stopped.confirmed || !ownerGone) {
