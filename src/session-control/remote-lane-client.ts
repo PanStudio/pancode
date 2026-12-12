@@ -131,6 +131,10 @@ export function createRemoteLaneClient(ref: string, options: { readonly socketPa
 						failAllPending(failure("refused", `remote lane invalidated: ${msg.reason}`), msg.reason);
 						continue;
 					}
+					if (msg.type !== "lane.response") {
+						teardownSocket(failure("failed", "unexpected delivery frame on requester socket"), "protocol violation");
+						return;
+					}
 					const entry = pending.get(msg.requestId);
 					if (entry === undefined) continue;
 					pending.delete(msg.requestId);

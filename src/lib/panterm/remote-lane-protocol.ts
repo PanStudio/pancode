@@ -15,16 +15,20 @@ import type { PantermLaneOutcome, PantermSplitDirection } from "./control-types.
 
 export const REMOTE_LANE_PROTOCOL_VERSION = 1 as const;
 export const REMOTE_LANE_MAX_FRAME_BYTES = 65_536;
-export const REMOTE_LANE_MAX_SEND_CHARS = 200;
 
+const REMOTE_LANE_MAX_SEND_CHARS = 200;
 const REMOTE_LANE_MAX_CWD_BYTES = 4096;
 const REMOTE_LANE_MAX_TICKET_BYTES = 256;
 
 const SAFE_REQUEST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const SAFE_HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const SAFE_DESTINATION_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+const SAFE_INCARNATION_RE = /^[0-9a-f]{16,64}$/u;
 const WINDOWS_ABS_PATH_RE = /^[A-Za-z]:[\\/]/u;
+const MAX_ORIGIN_LABEL_CHARS = 128;
+const MAX_DELIVERY_REASON_CHARS = 256;
 const VALID_OUTCOMES: ReadonlySet<PantermLaneOutcome> = new Set(["opened", "allowed", "denied", "failed"]);
+const VALID_DELIVERY_VIAS: ReadonlySet<"follow-up" | "idle-queue"> = new Set(["follow-up", "idle-queue"]);
 
 export type RemoteLaneActionPayload =
 	| {
@@ -83,8 +87,96 @@ export interface RemoteLaneBridgeReadyMessage {
 	readonly buildId: string | null;
 }
 
-export type RemoteLaneHostToLocalMessage = RemoteLaneBridgeReadyMessage | RemoteLaneRequestMessage;
-export type RemoteLaneLocalToHostMessage = RemoteLaneResponseMessage | RemoteLaneInvalidateMessage;
+export type RemoteLaneDeliveryVia = "follow-up" | "idle-queue";
+
+/** Target TUI owner -> host bridge registration over ref-private Unix socket only. */
+export interface RemoteLaneOwnerRegisterMessage {
+	readonly v: typeof REMOTE_LANE_PROTOCOL_VERSION;
+	readonly type: "owner.register";
+	readonly ref: string;
+	readonly incarnation: string;
+	readonly sessionId: string;
+	readonly ownerPid: number;
+	readonly ownerBirthToken: string | null;
+}
+
+/** Target TUI owner -> host bridge invalidation when session resets, parks, or disposes. */
+export interface RemoteLaneOwnerUnreadyMessage {
+	readonly v: typeof REMOTE_LANE_PROTOCOL_VERSION;
+	readonly type: "owner.unready";
+	readonly ref: string;
+	readonly reason: string;
+}
+
+/** Target TUI owner -> host bridge queue-acceptance acknowledgement. */
+export interface RemoteLaneOwnerDeliverAckMessage {
+	readonly v: typeof REMOTE_LANE_PROTOCOL_VERSION;
+	readonly type: "owner.deliver.ack";
+	readonly deliveryId: string;
+	readonly accepted: boolean;
+	readonly via?: RemoteLaneDeliveryVia;
+	readonly reason?: string;
+}
+
+/** Host bridge -> local child launcher verified target-owner readiness report. */
+export interface RemoteLaneTargetReadyMessage {
+	readonly v: typeof REMOTE_LANE_PROTOCOL_VERSION;
+	readonly type: "target.ready";
+	readonly ref: string;
+	readonly incarnation: string;
+	readonly sessionId: string;
+	readonly viewerPid: number | null;
+	readonly fencingSeq: number | null;
+}
+
+/** Host bridge -> local child launcher target-owner unready notification. */
+export interface RemoteLaneTargetUnreadyMessage {
+	readonly v: typeof REMOTE_LANE_PROTOCOL_VERSION;
+	readonly type: "target.unready";
+	readonly ref: string;
+	readonly reason: string;
+}
+
+/** Local child launcher -> host bridge -> verified target TUI owner single-use delivery request. */
+export interface RemoteLaneDeliverMessage {
+	readonly v: typeof REMOTE_LANE_PROTOCOL_VERSION;
+	readonly type: "lane.deliver";
+	readonly deliveryId: string;
+	readonly incarnation: string;
+	readonly sessionId: string;
+	readonly expectedViewerPid: number;
+	readonly expectedFencingSeq: number;
+	readonly origin: string;
+	readonly text: string;
+	readonly deadlineMs: number;
+}
+
+/** Host bridge -> local child launcher delivery acknowledgement correlated by `deliveryId`. */
+export interface RemoteLaneDeliverAckMessage {
+	readonly v: typeof REMOTE_LANE_PROTOCOL_VERSION;
+	readonly type: "lane.deliver.ack";
+	readonly deliveryId: string;
+	readonly accepted: boolean;
+	readonly via?: RemoteLaneDeliveryVia;
+	readonly reason?: string;
+}
+
+export type RemoteLaneOwnerToBridgeMessage =
+	| RemoteLaneOwnerRegisterMessage
+	| RemoteLaneOwnerUnreadyMessage
+	| RemoteLaneOwnerDeliverAckMessage;
+
+export type RemoteLaneHostToLocalMessage =
+	| RemoteLaneBridgeReadyMessage
+	| RemoteLaneRequestMessage
+	| RemoteLaneTargetReadyMessage
+	| RemoteLaneTargetUnreadyMessage
+	| RemoteLaneDeliverAckMessage;
+
+export type RemoteLaneLocalToHostMessage =
+	| RemoteLaneResponseMessage
+	| RemoteLaneInvalidateMessage
+	| RemoteLaneDeliverMessage;
 
 export function isValidRemoteLaneHandle(handle: string): boolean {
 	return SAFE_HANDLE_RE.test(handle);
@@ -92,6 +184,11 @@ export function isValidRemoteLaneHandle(handle: string): boolean {
 
 export function isValidRemoteLaneTicket(ticket: string): boolean {
 	return ticket.length === 0 || (Buffer.byteLength(ticket, "utf8") <= REMOTE_LANE_MAX_TICKET_BYTES && isSafeId(ticket));
+}
+
+/** Validate remote send plain text without trimming or rewriting: rejects empty, whitespace-only, controls, >200. */
+export function isValidRemoteLaneSendText(text: string): boolean {
+	return text.length > 0 && text.length <= REMOTE_LANE_MAX_SEND_CHARS && text.trim().length > 0 && !hasControlChars(text);
 }
 
 function isValidLaneCwd(cwd: string, allowWindowsLocal: boolean): boolean {
@@ -152,12 +249,7 @@ function validateRemoteLanePayload(raw: unknown): RemoteLaneActionPayload | null
 		}
 		case "send": {
 			if (typeof rec.handle !== "string" || !isValidRemoteLaneHandle(rec.handle)) return null;
-			if (
-				typeof rec.text !== "string" ||
-				rec.text.length === 0 ||
-				rec.text.length > REMOTE_LANE_MAX_SEND_CHARS ||
-				rec.text.includes("\0")
-			) {
+			if (typeof rec.text !== "string" || !isValidRemoteLaneSendText(rec.text)) {
 				return null;
 			}
 			return { op: "send", handle: rec.handle, text: rec.text };
@@ -167,7 +259,11 @@ function validateRemoteLanePayload(raw: unknown): RemoteLaneActionPayload | null
 	}
 }
 
-export function parseRemoteLaneHostMessage(line: string): RemoteLaneHostToLocalMessage | null {
+function isPositiveSafeInt(value: unknown): value is number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function parseVersionedRecord(line: string): Record<string, unknown> | null {
 	if (Buffer.byteLength(line, "utf8") > REMOTE_LANE_MAX_FRAME_BYTES) return null;
 	let parsed: unknown;
 	try {
@@ -178,6 +274,94 @@ export function parseRemoteLaneHostMessage(line: string): RemoteLaneHostToLocalM
 	}
 	const rec = asRecord(parsed);
 	if (rec === null || rec.v !== REMOTE_LANE_PROTOCOL_VERSION || typeof rec.type !== "string") return null;
+	return rec;
+}
+
+interface DeliverAckFields {
+	readonly deliveryId: string;
+	readonly accepted: boolean;
+	readonly via?: RemoteLaneDeliveryVia;
+	readonly reason?: string;
+}
+
+function parseDeliverAckFields(rec: Record<string, unknown>): DeliverAckFields | null {
+	const deliveryId = rec.deliveryId;
+	const accepted = rec.accepted;
+	const via = rec.via;
+	const reason = rec.reason;
+	if (typeof deliveryId !== "string" || !SAFE_REQUEST_ID_RE.test(deliveryId) || typeof accepted !== "boolean") {
+		return null;
+	}
+	if (accepted) {
+		if (typeof via !== "string" || !VALID_DELIVERY_VIAS.has(via as RemoteLaneDeliveryVia)) return null;
+		return { deliveryId, accepted: true, via: via as RemoteLaneDeliveryVia };
+	}
+	if (
+		reason !== undefined &&
+		(typeof reason !== "string" || reason.length > MAX_DELIVERY_REASON_CHARS || hasControlChars(reason))
+	) {
+		return null;
+	}
+	return { deliveryId, accepted: false, ...(reason !== undefined ? { reason } : {}) };
+}
+
+export function parseRemoteLaneOwnerMessage(line: string): RemoteLaneOwnerToBridgeMessage | null {
+	const rec = parseVersionedRecord(line);
+	if (rec === null) return null;
+	if (rec.type === "owner.register") {
+		const ref = rec.ref;
+		const incarnation = rec.incarnation;
+		const sessionId = rec.sessionId;
+		const ownerPid = rec.ownerPid;
+		const ownerBirthToken = rec.ownerBirthToken;
+		if (
+			typeof ref !== "string" ||
+			!isSafeRemoteTabRef(ref) ||
+			typeof incarnation !== "string" ||
+			!SAFE_INCARNATION_RE.test(incarnation) ||
+			typeof sessionId !== "string" ||
+			!isSafeId(sessionId) ||
+			!isPositiveSafeInt(ownerPid) ||
+			(ownerBirthToken !== null && (typeof ownerBirthToken !== "string" || hasControlChars(ownerBirthToken)))
+		) {
+			return null;
+		}
+		return {
+			v: REMOTE_LANE_PROTOCOL_VERSION,
+			type: "owner.register",
+			ref,
+			incarnation,
+			sessionId,
+			ownerPid,
+			ownerBirthToken,
+		};
+	}
+	if (rec.type === "owner.unready") {
+		const ref = rec.ref;
+		const reason = rec.reason;
+		if (
+			typeof ref !== "string" ||
+			!isSafeRemoteTabRef(ref) ||
+			typeof reason !== "string" ||
+			reason.length === 0 ||
+			reason.length > MAX_DELIVERY_REASON_CHARS ||
+			hasControlChars(reason)
+		) {
+			return null;
+		}
+		return { v: REMOTE_LANE_PROTOCOL_VERSION, type: "owner.unready", ref, reason };
+	}
+	if (rec.type === "owner.deliver.ack") {
+		const ack = parseDeliverAckFields(rec);
+		if (ack === null) return null;
+		return { v: REMOTE_LANE_PROTOCOL_VERSION, type: "owner.deliver.ack", ...ack };
+	}
+	return null;
+}
+
+export function parseRemoteLaneHostMessage(line: string): RemoteLaneHostToLocalMessage | null {
+	const rec = parseVersionedRecord(line);
+	if (rec === null) return null;
 	if (rec.type === "bridge.ready") {
 		if (
 			typeof rec.ref !== "string" ||
@@ -202,20 +386,60 @@ export function parseRemoteLaneHostMessage(line: string): RemoteLaneHostToLocalM
 		if (payload === null) return null;
 		return { v: REMOTE_LANE_PROTOCOL_VERSION, type: "lane.request", requestId: rec.requestId, payload };
 	}
+	if (rec.type === "target.ready") {
+		const ref = rec.ref;
+		const incarnation = rec.incarnation;
+		const sessionId = rec.sessionId;
+		const viewerPid = rec.viewerPid;
+		const fencingSeq = rec.fencingSeq;
+		if (
+			typeof ref !== "string" ||
+			!isSafeRemoteTabRef(ref) ||
+			typeof incarnation !== "string" ||
+			!SAFE_INCARNATION_RE.test(incarnation) ||
+			typeof sessionId !== "string" ||
+			!isSafeId(sessionId) ||
+			(viewerPid !== null && !isPositiveSafeInt(viewerPid)) ||
+			(fencingSeq !== null && !isPositiveSafeInt(fencingSeq))
+		) {
+			return null;
+		}
+		return {
+			v: REMOTE_LANE_PROTOCOL_VERSION,
+			type: "target.ready",
+			ref,
+			incarnation,
+			sessionId,
+			viewerPid,
+			fencingSeq,
+		};
+	}
+	if (rec.type === "target.unready") {
+		const ref = rec.ref;
+		const reason = rec.reason;
+		if (
+			typeof ref !== "string" ||
+			!isSafeRemoteTabRef(ref) ||
+			typeof reason !== "string" ||
+			reason.length === 0 ||
+			reason.length > MAX_DELIVERY_REASON_CHARS ||
+			hasControlChars(reason)
+		) {
+			return null;
+		}
+		return { v: REMOTE_LANE_PROTOCOL_VERSION, type: "target.unready", ref, reason };
+	}
+	if (rec.type === "lane.deliver.ack") {
+		const ack = parseDeliverAckFields(rec);
+		if (ack === null) return null;
+		return { v: REMOTE_LANE_PROTOCOL_VERSION, type: "lane.deliver.ack", ...ack };
+	}
 	return null;
 }
 
 export function parseRemoteLaneLocalMessage(line: string): RemoteLaneLocalToHostMessage | null {
-	if (Buffer.byteLength(line, "utf8") > REMOTE_LANE_MAX_FRAME_BYTES) return null;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(line);
-	} catch {
-		// Malformed JSON on the NDJSON stream is rejected by callers.
-		return null;
-	}
-	const rec = asRecord(parsed);
-	if (rec === null || rec.v !== REMOTE_LANE_PROTOCOL_VERSION || typeof rec.type !== "string") return null;
+	const rec = parseVersionedRecord(line);
+	if (rec === null) return null;
 	if (rec.type === "lane.invalidate") {
 		if (typeof rec.reason !== "string" || rec.reason.length === 0 || hasControlChars(rec.reason)) return null;
 		return { v: REMOTE_LANE_PROTOCOL_VERSION, type: "lane.invalidate", reason: rec.reason };
@@ -240,6 +464,47 @@ export function parseRemoteLaneLocalMessage(line: string): RemoteLaneLocalToHost
 			requestId: rec.requestId,
 			outcome,
 			value: rec.value,
+		};
+	}
+	if (rec.type === "lane.deliver") {
+		const deliveryId = rec.deliveryId;
+		const incarnation = rec.incarnation;
+		const sessionId = rec.sessionId;
+		const expectedViewerPid = rec.expectedViewerPid;
+		const expectedFencingSeq = rec.expectedFencingSeq;
+		const origin = rec.origin;
+		const text = rec.text;
+		const deadlineMs = rec.deadlineMs;
+		if (
+			typeof deliveryId !== "string" ||
+			!SAFE_REQUEST_ID_RE.test(deliveryId) ||
+			typeof incarnation !== "string" ||
+			!SAFE_INCARNATION_RE.test(incarnation) ||
+			typeof sessionId !== "string" ||
+			!isSafeId(sessionId) ||
+			!isPositiveSafeInt(expectedViewerPid) ||
+			!isPositiveSafeInt(expectedFencingSeq) ||
+			typeof origin !== "string" ||
+			origin.length === 0 ||
+			origin.length > MAX_ORIGIN_LABEL_CHARS ||
+			hasControlChars(origin) ||
+			typeof text !== "string" ||
+			!isValidRemoteLaneSendText(text) ||
+			!isPositiveSafeInt(deadlineMs)
+		) {
+			return null;
+		}
+		return {
+			v: REMOTE_LANE_PROTOCOL_VERSION,
+			type: "lane.deliver",
+			deliveryId,
+			incarnation,
+			sessionId,
+			expectedViewerPid,
+			expectedFencingSeq,
+			origin,
+			text,
+			deadlineMs,
 		};
 	}
 	return null;

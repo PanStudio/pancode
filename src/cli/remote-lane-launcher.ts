@@ -31,7 +31,11 @@ import {
 	queryPantermSshWorkspaceTarget,
 	reportPantermAttachmentState,
 } from "../lib/panterm/control.js";
-import type { PantermAttachmentActivity, PantermAttachmentState } from "../lib/panterm/control-types.js";
+import type {
+	PantermAttachmentActivity,
+	PantermAttachmentState,
+	PantermSshWorkspaceTarget,
+} from "../lib/panterm/control-types.js";
 import {
 	type AuthorizedSendDeliveryContext,
 	type AuthorizedSendDeliveryResult,
@@ -43,8 +47,15 @@ import {
 	parseRemoteLaneHostMessage,
 	REMOTE_LANE_MAX_FRAME_BYTES,
 	REMOTE_LANE_PROTOCOL_VERSION,
+	type RemoteLaneDeliverMessage,
 	type RemoteLaneLocalToHostMessage,
 } from "../lib/panterm/remote-lane-protocol.js";
+import {
+	type ChildRendezvousChannel,
+	type ChildTargetDeliverResult,
+	isRendezvousTicket,
+	redeemChildRendezvous,
+} from "../lib/panterm/remote-lane-rendezvous.js";
 import {
 	buildRemoteTabHostCommand,
 	type RemoteTabHostAction,
@@ -259,7 +270,19 @@ function writeBridgeMessage(child: ChildProcessWithoutNullStreams, message: Remo
 
 interface ActiveLaneBridge {
 	readonly isRunning: () => boolean;
+	readonly deliverToTarget: (
+		frame: RemoteLaneDeliverMessage,
+		signal?: AbortSignal,
+	) => Promise<ChildTargetDeliverResult>;
 	readonly stop: (reason: string, permanent?: boolean) => void;
+}
+
+interface ObservedTargetOwner {
+	readonly ref: string;
+	readonly incarnation: string;
+	readonly sessionId: string;
+	readonly viewerPid: number | null;
+	readonly fencingSeq: number | null;
 }
 
 function startSshLaneBridge(
@@ -271,6 +294,8 @@ function startSshLaneBridge(
 	callbacks: {
 		readonly onTransientDrop: (reason: string, wasHealthy: boolean) => void;
 		readonly onFatalError: (reason: string) => void;
+		readonly onTargetReady: (owner: ObservedTargetOwner) => void;
+		readonly onTargetUnready: (reason: string) => void;
 	},
 ): ActiveLaneBridge {
 	const args = buildConstrainedRemoteTabSshArgs(peer, {
@@ -285,10 +310,25 @@ function startSshLaneBridge(
 	let readyVerified = false;
 	let readyAt: number | null = null;
 	let buffered = "";
+	const pendingDeliveries = new Map<
+		string,
+		{ readonly resolve: (result: ChildTargetDeliverResult) => void; readonly cleanup: () => void }
+	>();
+
+	const failBridgeDeliveries = (reason: string): void => {
+		const entries = [...pendingDeliveries.values()];
+		pendingDeliveries.clear();
+		for (const entry of entries) {
+			entry.cleanup();
+			entry.resolve({ ok: false, reason });
+		}
+	};
 
 	const stop = (reason: string, permanent = false): void => {
 		if (stopped) return;
 		stopped = true;
+		failBridgeDeliveries(reason);
+		callbacks.onTargetUnready(reason);
 		if (permanent) coordinator.invalidate(reason);
 		else coordinator.suspend(reason);
 		writeBridgeMessage(child, { v: REMOTE_LANE_PROTOCOL_VERSION, type: "lane.invalidate", reason });
@@ -350,8 +390,41 @@ function startSshLaneBridge(
 				continue;
 			}
 			if (!readyVerified) {
-				dropTransient("lane request arrived before verified bridge.ready");
+				dropTransient("lane message arrived before verified bridge.ready");
 				return;
+			}
+			if (msg.type === "target.ready") {
+				if (msg.ref !== ref) {
+					failFatal("lane bridge target.ready ref mismatch");
+					return;
+				}
+				callbacks.onTargetReady({
+					ref: msg.ref,
+					incarnation: msg.incarnation,
+					sessionId: msg.sessionId,
+					viewerPid: msg.viewerPid,
+					fencingSeq: msg.fencingSeq,
+				});
+				continue;
+			}
+			if (msg.type === "target.unready") {
+				if (msg.ref === ref) {
+					failBridgeDeliveries(msg.reason);
+					callbacks.onTargetUnready(msg.reason);
+				}
+				continue;
+			}
+			if (msg.type === "lane.deliver.ack") {
+				const entry = pendingDeliveries.get(msg.deliveryId);
+				if (entry === undefined) continue;
+				pendingDeliveries.delete(msg.deliveryId);
+				entry.cleanup();
+				entry.resolve(
+					msg.accepted && msg.via !== undefined
+						? { ok: true, via: msg.via }
+						: { ok: false, reason: msg.reason ?? "target refused send admission" },
+				);
+				continue;
 			}
 			void coordinator.handleRequest(msg).then((reply) => {
 				if (!stopped) writeBridgeMessage(child, reply);
@@ -364,7 +437,143 @@ function startSshLaneBridge(
 
 	return {
 		isRunning: () => !stopped && child.exitCode === null && child.signalCode === null,
+		deliverToTarget(frame, signal): Promise<ChildTargetDeliverResult> {
+			if (stopped || !readyVerified || child.exitCode !== null || child.signalCode !== null) {
+				return Promise.resolve({ ok: false, reason: "target lane bridge is not connected" });
+			}
+			if (signal?.aborted) return Promise.resolve({ ok: false, reason: "target send cancelled" });
+			if (pendingDeliveries.has(frame.deliveryId)) {
+				return Promise.resolve({ ok: false, reason: "duplicate delivery id" });
+			}
+			const timeoutMs = Math.max(250, Math.min(10_000, frame.deadlineMs));
+			return new Promise<ChildTargetDeliverResult>((resolveDeliver) => {
+				let done = false;
+				const finish = (result: ChildTargetDeliverResult): void => {
+					if (done) return;
+					done = true;
+					pendingDeliveries.delete(frame.deliveryId);
+					cleanup();
+					resolveDeliver(result);
+				};
+				const onAbort = (): void => finish({ ok: false, reason: "target send cancelled" });
+				const timer = setTimeout(() => finish({ ok: false, reason: "target delivery timed out" }), timeoutMs);
+				const cleanup = (): void => {
+					clearTimeout(timer);
+					signal?.removeEventListener("abort", onAbort);
+				};
+				signal?.addEventListener("abort", onAbort, { once: true });
+				pendingDeliveries.set(frame.deliveryId, { resolve: finish, cleanup });
+				writeBridgeMessage(child, frame);
+			});
+		},
 		stop,
+	};
+}
+
+function parsePositiveInt(value: unknown): number | null {
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+interface ChildTargetState {
+	setOwner(owner: ObservedTargetOwner): void;
+	clearOwner(reason: string): void;
+	updateLease(viewerPid: number | null, fencingSeq: number | null): void;
+	setViewerAttached(attached: boolean, reason?: string): void;
+	handleDeliver(
+		bridge: ActiveLaneBridge | null,
+		invalidated: boolean,
+		aborted: boolean,
+		req: {
+			readonly deliveryId: string;
+			readonly incarnation: string;
+			readonly sessionId: string;
+			readonly expectedViewerPid: number;
+			readonly expectedFencingSeq: number;
+			readonly origin: string;
+			readonly text: string;
+			readonly deadlineMs: number;
+		},
+		signal: AbortSignal,
+	): Promise<ChildTargetDeliverResult>;
+	dispose(reason: string): void;
+}
+
+function createChildTargetState(childChannel: ChildRendezvousChannel | null): ChildTargetState {
+	let owner: { readonly ref: string; readonly incarnation: string; readonly sessionId: string } | null = null;
+	let lease: { readonly viewerPid: number; readonly fencingSeq: number } | null = null;
+	let viewerAttached = false;
+
+	const sync = (unreadyReason?: string): void => {
+		if (childChannel === null) return;
+		if (viewerAttached && owner !== null && lease !== null) {
+			childChannel.reportTargetReady({
+				ref: owner.ref,
+				incarnation: owner.incarnation,
+				sessionId: owner.sessionId,
+				viewerPid: lease.viewerPid,
+				fencingSeq: lease.fencingSeq,
+			});
+		} else {
+			childChannel.reportTargetUnready(unreadyReason ?? "target owner or host input lease is not attached");
+		}
+	};
+
+	return {
+		setOwner(next) {
+			owner = { ref: next.ref, incarnation: next.incarnation, sessionId: next.sessionId };
+			if (next.viewerPid !== null && next.fencingSeq !== null) {
+				lease = { viewerPid: next.viewerPid, fencingSeq: next.fencingSeq };
+			}
+			sync();
+		},
+		clearOwner(reason) {
+			owner = null;
+			sync(reason);
+		},
+		updateLease(viewerPid, fencingSeq) {
+			lease = viewerPid !== null && fencingSeq !== null ? { viewerPid, fencingSeq } : null;
+			sync("target host input lease is not active");
+		},
+		setViewerAttached(attached, reason) {
+			viewerAttached = attached;
+			if (!attached) lease = null;
+			sync(reason);
+		},
+		async handleDeliver(bridge, invalidated, aborted, req, signal): Promise<ChildTargetDeliverResult> {
+			if (aborted || invalidated || !viewerAttached || bridge === null || !bridge.isRunning()) {
+				return { ok: false, reason: "target launcher or control bridge is not attached" };
+			}
+			if (owner === null || owner.incarnation !== req.incarnation || owner.sessionId !== req.sessionId) {
+				return { ok: false, reason: "target session incarnation changed or is unready" };
+			}
+			if (lease === null || lease.viewerPid !== req.expectedViewerPid || lease.fencingSeq !== req.expectedFencingSeq) {
+				return { ok: false, reason: "target host input lease changed before delivery" };
+			}
+			return await bridge.deliverToTarget(
+				{
+					v: REMOTE_LANE_PROTOCOL_VERSION,
+					type: "lane.deliver",
+					deliveryId: req.deliveryId,
+					incarnation: req.incarnation,
+					sessionId: req.sessionId,
+					expectedViewerPid: req.expectedViewerPid,
+					expectedFencingSeq: req.expectedFencingSeq,
+					origin: req.origin,
+					text: req.text,
+					deadlineMs: req.deadlineMs,
+				},
+				signal,
+			);
+		},
+		dispose(reason) {
+			owner = null;
+			lease = null;
+			viewerAttached = false;
+			if (childChannel !== null) {
+				childChannel.reportTargetUnready(reason);
+				childChannel.dispose();
+			}
+		},
 	};
 }
 
@@ -391,6 +600,152 @@ function mapViewerStateToAttachment(state: RemoteTabViewerState): {
 
 function parseLifecycleState(value: unknown): RemoteTabLifecycleState {
 	return value === "attached" || value === "detached" || value === "ended" ? value : "unknown";
+}
+
+type ResolvedSessionOutcome =
+	| {
+			readonly ok: true;
+			readonly activeRef: string;
+			readonly boundCwd: string;
+			readonly boundMember: string;
+			readonly childChannel: ChildRendezvousChannel | null;
+	  }
+	| {
+			readonly ok: false;
+			readonly message: string;
+			readonly exitCode: number;
+			readonly state: PantermAttachmentState;
+			readonly activity: PantermAttachmentActivity;
+	  };
+
+async function openOrInspectRemoteTabSession(
+	target: PantermSshWorkspaceTarget,
+	endpoint: RemoteTabSshEndpoint,
+	verifiedPeer: VerifiedRemoteTabPeer,
+	env: NodeJS.ProcessEnv,
+): Promise<ResolvedSessionOutcome> {
+	if (target.ref.length === 0) {
+		// Redeem any launcher-local rendezvous ticket strictly after peer and build parity verification.
+		// Never forward rendezvous tokens to SSH, launch env, logs, or disk; release only the separate mail token.
+		let childChannel: ChildRendezvousChannel | null = null;
+		let createMailToken = "";
+		if (isRendezvousTicket(target.ticket)) {
+			childChannel = await redeemChildRendezvous({
+				ticket: target.ticket,
+				childGeneration: target.generation,
+				fleetId: verifiedPeer.fleetId,
+				peer: verifiedPeer.peer,
+			});
+			if (childChannel !== null) {
+				createMailToken = childChannel.mailLaunchToken;
+			} else {
+				process.stderr.write(
+					"pancode: remote child rendezvous ticket could not be redeemed; continuing without send binding\n",
+				);
+			}
+		} else {
+			createMailToken = target.ticket;
+		}
+		const hasTicket = createMailToken.length > 0;
+		const created = await runSshJsonControl(
+			endpoint,
+			verifiedPeer,
+			{
+				kind: "create",
+				...(target.cwd.length > 0 ? { cwd: target.cwd } : {}),
+				...(target.member.length > 0 ? { memberId: target.member } : {}),
+				...(hasTicket ? { ticketStdin: true } : {}),
+			},
+			env,
+			hasTicket ? createMailToken : undefined,
+		);
+		if (!created.ok) {
+			childChannel?.dispose();
+			return {
+				ok: false,
+				message: created.error,
+				exitCode: REMOTE_TAB_EXIT_CODES.failed,
+				state: "disconnected",
+				activity: "failed",
+			};
+		}
+		const identityError = validateRemoteReplyIdentity(target.hostId, created.data);
+		if (identityError !== null) {
+			childChannel?.dispose();
+			return {
+				ok: false,
+				message: identityError,
+				exitCode: REMOTE_TAB_EXIT_CODES.failed,
+				state: "disconnected",
+				activity: "failed",
+			};
+		}
+		if (created.data.ok !== true || typeof created.data.ref !== "string" || !isSafeRemoteTabRef(created.data.ref)) {
+			childChannel?.dispose();
+			const errMsg = typeof created.data.error === "string" ? created.data.error : "remote session creation failed";
+			return {
+				ok: false,
+				message: errMsg,
+				exitCode: REMOTE_TAB_EXIT_CODES.failed,
+				state: "disconnected",
+				activity: "failed",
+			};
+		}
+		return {
+			ok: true,
+			activeRef: created.data.ref,
+			boundCwd: typeof created.data.cwd === "string" ? created.data.cwd : target.cwd,
+			boundMember: typeof created.data.memberId === "string" ? created.data.memberId : target.member,
+			childChannel,
+		};
+	}
+
+	if (!isSafeRemoteTabRef(target.ref)) {
+		return {
+			ok: false,
+			message: `saved remote tab ref '${target.ref}' is invalid`,
+			exitCode: REMOTE_TAB_EXIT_CODES.usage,
+			state: "disconnected",
+			activity: "failed",
+		};
+	}
+	const inspected = await runSshJsonControl(endpoint, verifiedPeer, { kind: "status", ref: target.ref }, env);
+	if (!inspected.ok) {
+		return {
+			ok: false,
+			message: inspected.error,
+			exitCode: REMOTE_TAB_EXIT_CODES.failed,
+			state: "disconnected",
+			activity: "failed",
+		};
+	}
+	const identityError = validateRemoteReplyIdentity(target.hostId, inspected.data);
+	if (identityError !== null) {
+		return {
+			ok: false,
+			message: identityError,
+			exitCode: REMOTE_TAB_EXIT_CODES.failed,
+			state: "disconnected",
+			activity: "failed",
+		};
+	}
+	const status = parseLifecycleState(inspected.data.status);
+	if (status === "ended" || status === "unknown") {
+		return {
+			ok: false,
+			message: `saved remote tab '${target.ref}' is ${status}; refusing to create a duplicate session`,
+			exitCode: status === "ended" ? REMOTE_TAB_EXIT_CODES.ended : REMOTE_TAB_EXIT_CODES.unknown,
+			state: status === "ended" ? "ended" : "disconnected",
+			activity: status === "ended" ? "done" : "unknown",
+		};
+	}
+	return {
+		ok: true,
+		activeRef: target.ref,
+		boundCwd: typeof inspected.data.cwd === "string" ? inspected.data.cwd : target.cwd,
+		boundMember: typeof inspected.data.memberId === "string" ? inspected.data.memberId : target.member,
+		childChannel: null,
+	};
 }
 
 /**
@@ -512,67 +867,12 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 		return fail(preflightIdentityError, REMOTE_TAB_EXIT_CODES.failed);
 	}
 
-	let activeRef = target.ref;
-	let boundCwd = target.cwd;
-	let boundMember = target.member;
-
-	if (activeRef.length === 0) {
-		const hasTicket = target.ticket.length > 0;
-		const created = await runSshJsonControl(
-			endpoint,
-			verifiedPeer,
-			{
-				kind: "create",
-				...(target.cwd.length > 0 ? { cwd: target.cwd } : {}),
-				...(target.member.length > 0 ? { memberId: target.member } : {}),
-				...(hasTicket ? { ticketStdin: true } : {}),
-			},
-			env,
-			hasTicket ? target.ticket : undefined,
-		);
-		if (!created.ok) {
-			await pushAttachmentState("disconnected", "failed");
-			return fail(created.error, REMOTE_TAB_EXIT_CODES.failed);
-		}
-		const identityError = validateRemoteReplyIdentity(target.hostId, created.data);
-		if (identityError !== null) {
-			await pushAttachmentState("disconnected", "failed");
-			return fail(identityError, REMOTE_TAB_EXIT_CODES.failed);
-		}
-		if (created.data.ok !== true || typeof created.data.ref !== "string" || !isSafeRemoteTabRef(created.data.ref)) {
-			await pushAttachmentState("disconnected", "failed");
-			const errMsg = typeof created.data.error === "string" ? created.data.error : "remote session creation failed";
-			return fail(errMsg, REMOTE_TAB_EXIT_CODES.failed);
-		}
-		activeRef = created.data.ref;
-		boundCwd = typeof created.data.cwd === "string" ? created.data.cwd : target.cwd;
-		boundMember = typeof created.data.memberId === "string" ? created.data.memberId : target.member;
-	} else {
-		if (!isSafeRemoteTabRef(activeRef)) {
-			await pushAttachmentState("disconnected", "failed");
-			return fail(`saved remote tab ref '${activeRef}' is invalid`);
-		}
-		const inspected = await runSshJsonControl(endpoint, verifiedPeer, { kind: "status", ref: activeRef }, env);
-		if (!inspected.ok) {
-			await pushAttachmentState("disconnected", "failed");
-			return fail(inspected.error, REMOTE_TAB_EXIT_CODES.failed);
-		}
-		const identityError = validateRemoteReplyIdentity(target.hostId, inspected.data);
-		if (identityError !== null) {
-			await pushAttachmentState("disconnected", "failed");
-			return fail(identityError, REMOTE_TAB_EXIT_CODES.failed);
-		}
-		const status = parseLifecycleState(inspected.data.status);
-		if (status === "ended" || status === "unknown") {
-			await pushAttachmentState(status === "ended" ? "ended" : "disconnected", status === "ended" ? "done" : "unknown");
-			return fail(
-				`saved remote tab '${activeRef}' is ${status}; refusing to create a duplicate session`,
-				status === "ended" ? REMOTE_TAB_EXIT_CODES.ended : REMOTE_TAB_EXIT_CODES.unknown,
-			);
-		}
-		boundCwd = typeof inspected.data.cwd === "string" ? inspected.data.cwd : target.cwd;
-		boundMember = typeof inspected.data.memberId === "string" ? inspected.data.memberId : target.member;
+	const resolvedSession = await openOrInspectRemoteTabSession(target, endpoint, verifiedPeer, env);
+	if (!resolvedSession.ok) {
+		await pushAttachmentState(resolvedSession.state, resolvedSession.activity);
+		return fail(resolvedSession.message, resolvedSession.exitCode);
 	}
+	const { activeRef, boundCwd, boundMember, childChannel } = resolvedSession;
 
 	const bound = await bindPantermSshWorkspace(
 		{
@@ -595,22 +895,20 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 	const deliverAuthorizedSend = async (
 		context: AuthorizedSendDeliveryContext,
 	): Promise<AuthorizedSendDeliveryResult> => {
-		// Recheck the origin host's live owner and active host input lease at delivery before target admission.
+		// Retain origin host lease verification before target delivery; target admission is proven separately via childChannel.
 		const originStatus = await runSshJsonControl(endpoint, context.origin, { kind: "status", ref: activeRef }, env);
 		if (!originStatus.ok) return { ok: false, reason: originStatus.error };
+		const originIdentityErr = validateRemoteReplyIdentity(target.hostId, originStatus.data);
+		if (originIdentityErr !== null) return { ok: false, reason: originIdentityErr };
 		if (parseLifecycleState(originStatus.data.status) !== "attached") {
 			return { ok: false, reason: `origin remote tab '${activeRef}' no longer holds an active host input lease` };
 		}
-		return {
-			ok: false,
-			reason:
-				context.destination === "local"
-					? "local PanCode target cannot safely admit raw remote send text without PTY key injection"
-					: "target PanCode session cannot safely admit raw send text without PTY key injection; use the agents tool for PanCode sessions",
-		};
+		if (context.signal.aborted) return { ok: false, reason: "send delivery cancelled" };
+		return await context.deliverToBoundTarget(`remote lane ${context.origin.fleetId} (${context.handle.generation})`);
 	};
 
 	const viewerAbort = new AbortController();
+	const childTarget = createChildTargetState(childChannel);
 	let activeBridge: ActiveLaneBridge | null = null;
 	let bridgeRecoveryAbort: AbortController | null = null;
 	let bridgeGeneration = 0;
@@ -629,6 +927,15 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 		controlOptions: controlOpts,
 		deliverAuthorizedSend,
 	});
+	childChannel?.onDeliverRequest((req) =>
+		childTarget.handleDeliver(
+			activeBridge,
+			coordinator.invalidated,
+			viewerAbort.signal.aborted,
+			req,
+			viewerAbort.signal,
+		),
+	);
 
 	const cancelBridgeRecovery = (): void => {
 		bridgeGeneration += 1;
@@ -640,6 +947,7 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 
 	const suspendForReconnect = (reason: string): void => {
 		cancelBridgeRecovery();
+		childTarget.clearOwner(reason);
 		coordinator.suspend(reason);
 		const existing = activeBridge;
 		activeBridge = null;
@@ -649,6 +957,7 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 	const stopAll = (reason: string, fatal = false): void => {
 		if (fatal && fatalError === null) fatalError = reason;
 		cancelBridgeRecovery();
+		childTarget.dispose(reason);
 		const existing = activeBridge;
 		activeBridge = null;
 		existing?.stop(reason, true);
@@ -747,6 +1056,14 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 				if (activeBridge !== created) return;
 				stopAll(reason, true);
 			},
+			onTargetReady: (owner) => {
+				if (activeBridge !== created) return;
+				childTarget.setOwner(owner);
+			},
+			onTargetUnready: (reason) => {
+				if (activeBridge !== created) return;
+				childTarget.clearOwner(reason);
+			},
 		});
 		activeBridge = created;
 	};
@@ -774,6 +1091,7 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 			signal: viewerAbort.signal,
 			onViewerDrop: async () => {
 				viewerAttached = false;
+				childTarget.setViewerAttached(false, "remote viewer link dropped");
 				suspendForReconnect("remote viewer link dropped; awaiting fresh peer verification");
 			},
 			prepareAttempt: async (attempt) => {
@@ -783,6 +1101,7 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 				}
 				// Reconnect attempts never reuse stale SSH argv: require a fresh matching binding before both legs.
 				viewerAttached = false;
+				childTarget.setViewerAttached(false, "revalidating remote peer before reconnect");
 				suspendForReconnect("revalidating remote peer before reconnect");
 				const rechecked = await revalidateRemoteTabEndpoint(endpoint, verifiedPeer, {
 					...verifyBase,
@@ -828,10 +1147,20 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 					stopAll(identityError, true);
 					return "unknown";
 				}
-				return parseLifecycleState(statusReply.data.status);
+				const status = parseLifecycleState(statusReply.data.status);
+				if (status === "attached") {
+					childTarget.updateLease(
+						parsePositiveInt(statusReply.data.viewerPid),
+						parsePositiveInt(statusReply.data.fencingSeq),
+					);
+				} else {
+					childTarget.updateLease(null, null);
+				}
+				return status;
 			},
 			onStateChange: (viewerState) => {
 				viewerAttached = viewerState === "attached";
+				childTarget.setViewerAttached(viewerAttached, `viewer state is ${viewerState}`);
 				if (viewerAttached) {
 					if (!activeBridge?.isRunning() && !coordinator.invalidated && !viewerAbort.signal.aborted) {
 						scheduleBridgeRecovery();

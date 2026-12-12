@@ -16,13 +16,19 @@ import { type PantermLaneControlOptions, requestPantermLane } from "./control.js
 import type { PantermLaneRequest, PantermLaneResult } from "./control-types.js";
 import {
 	isValidRemoteLaneHandle,
+	isValidRemoteLaneSendText,
 	isValidRemoteLaneTicket,
-	REMOTE_LANE_MAX_SEND_CHARS,
 	REMOTE_LANE_PROTOCOL_VERSION,
 	type RemoteLaneActionPayload,
 	type RemoteLaneRequestMessage,
 	type RemoteLaneResponseMessage,
 } from "./remote-lane-protocol.js";
+import {
+	type BoundTargetSnapshot,
+	type ChildTargetDeliverResult,
+	createPendingChildRendezvous,
+	type PendingChildRendezvous,
+} from "./remote-lane-rendezvous.js";
 import type { RemoteTabSshEndpoint } from "./remote-tab.js";
 import {
 	evaluateRemoteTabLanePolicy,
@@ -37,6 +43,7 @@ import {
 } from "./remote-tab-trust.js";
 
 const DEFAULT_MODE_WATCH_INTERVAL_MS = 500;
+const LOCAL_SEND_REFUSAL = "local PanCode targets do not have a verified remote-lane input owner binding";
 
 export interface OwnedRemoteLaneHandle {
 	readonly handle: string;
@@ -46,12 +53,20 @@ export interface OwnedRemoteLaneHandle {
 	readonly createdAt: string;
 }
 
+interface OwnedRemoteLaneRecord extends OwnedRemoteLaneHandle {
+	readonly rendezvous: PendingChildRendezvous | null;
+}
+
 export interface AuthorizedSendDeliveryContext {
+	readonly deliveryId: string;
 	readonly handle: OwnedRemoteLaneHandle;
 	readonly origin: VerifiedRemoteTabPeer;
 	readonly destination: "local" | VerifiedRemoteTabPeer;
+	readonly capturedTarget: BoundTargetSnapshot;
 	readonly text: string;
 	readonly signal: AbortSignal;
+	/** Commit once over the bound child launcher's private rendezvous channel after rechecking binding and lease. */
+	readonly deliverToBoundTarget: (originLabel: string) => Promise<ChildTargetDeliverResult>;
 }
 
 export type AuthorizedSendDeliveryResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
@@ -114,12 +129,220 @@ export function isTemporaryRemoteTabVerificationFailure(code: string): boolean {
 	return code === "unresolvable-destination" || code === "verification-unavailable";
 }
 
-function defaultDeliverAuthorizedSend(): Promise<AuthorizedSendDeliveryResult> {
-	return Promise.resolve({
-		ok: false,
-		reason:
-			"target PanCode session cannot safely admit raw send text without PTY key injection; use the agents tool for PanCode sessions",
+function sameTargetSnapshot(a: BoundTargetSnapshot | null, b: BoundTargetSnapshot): boolean {
+	return (
+		a !== null &&
+		a.childGeneration === b.childGeneration &&
+		a.ref === b.ref &&
+		a.incarnation === b.incarnation &&
+		a.sessionId === b.sessionId &&
+		a.viewerPid === b.viewerPid &&
+		a.fencingSeq === b.fencingSeq
+	);
+}
+
+function defaultDeliverAuthorizedSend(context: AuthorizedSendDeliveryContext): Promise<AuthorizedSendDeliveryResult> {
+	return context.deliverToBoundTarget(`remote lane ${context.origin.fleetId} (${context.handle.generation})`);
+}
+
+function toPublicHandle(record: OwnedRemoteLaneRecord): OwnedRemoteLaneHandle {
+	return {
+		handle: record.handle,
+		generation: record.generation,
+		target: record.target,
+		cwd: record.cwd,
+		createdAt: record.createdAt,
+	};
+}
+
+function openRendezvousFor(
+	destination: RemoteTabOwnedHandleTarget,
+	mailLaunchToken: string,
+): PendingChildRendezvous | null {
+	if (destination.kind !== "remote") return null;
+	return createPendingChildRendezvous({
+		expectedFleetId: destination.fleetId,
+		expectedPeer: destination.peer,
+		mailLaunchToken,
 	});
+}
+
+interface SendExecutionEnv {
+	readonly options: RemoteLaneCoordinatorOptions;
+	readonly ownedMeta: Map<string, OwnedRemoteLaneRecord>;
+	readonly ownedTargets: Map<string, RemoteTabOwnedHandleTarget>;
+	readonly deliverSend: (context: AuthorizedSendDeliveryContext) => Promise<AuthorizedSendDeliveryResult>;
+	readonly getInvalidatedReason: () => string | null;
+	readonly onAuthChanged: (nextKey: string, reason: string) => void;
+	readonly verifyOrigin: (
+		registeredEndpoints: ReadonlyArray<RemoteTabSshEndpoint>,
+		signal: AbortSignal,
+	) => Promise<VerifiedRemoteTabPeer | string>;
+	readonly verifyDestinationPeer: (
+		fleetId: string,
+		registeredEndpoints: ReadonlyArray<RemoteTabSshEndpoint>,
+		signal: AbortSignal,
+		expectedBinding?: { readonly fleetId: string; readonly peer: string },
+	) => Promise<VerifiedRemoteTabPeer | string>;
+}
+
+async function executeRemoteLaneSend(
+	env: SendExecutionEnv,
+	requestId: string,
+	payload: Extract<RemoteLaneActionPayload, { readonly op: "send" }>,
+	freshOrigin: VerifiedRemoteTabPeer,
+	registeredEndpoints: ReadonlyArray<RemoteTabSshEndpoint>,
+	localAuth: RemoteTabLocalAuthorization,
+	wireRequestId: string,
+	callLane: (req: PantermLaneRequest) => Promise<PantermLaneResult>,
+	signal: AbortSignal,
+): Promise<RemoteLaneResponseMessage> {
+	const { options, ownedMeta, ownedTargets } = env;
+	const targetMeta = isValidRemoteLaneHandle(payload.handle) ? ownedMeta.get(payload.handle) : undefined;
+	if (targetMeta === undefined || targetMeta.generation !== options.generation) {
+		return response(requestId, "denied", "send target is not owned by this live generation");
+	}
+	if (!isValidRemoteLaneSendText(payload.text)) {
+		return response(requestId, "denied", "send text must be non-empty plain text without controls within 200 chars");
+	}
+	if (targetMeta.target.kind === "local") {
+		return response(requestId, "denied", LOCAL_SEND_REFUSAL);
+	}
+	// Capture the exact bound target incarnation and active host input lease before requesting window consent.
+	const capturedTarget = targetMeta.rendezvous?.snapshotTarget() ?? null;
+	if (capturedTarget === null) {
+		return response(requestId, "denied", "target pane has no proven live owner binding or active host input lease");
+	}
+	let admissionTargetPeer: VerifiedRemoteTabPeer | undefined;
+	if (targetMeta.target.fleetId !== freshOrigin.fleetId) {
+		const verifiedTarget = await env.verifyDestinationPeer(
+			targetMeta.target.fleetId,
+			registeredEndpoints,
+			signal,
+			targetMeta.target,
+		);
+		if (typeof verifiedTarget === "string") return response(requestId, "denied", verifiedTarget);
+		admissionTargetPeer = verifiedTarget;
+	}
+	const admissionDecision = evaluateRemoteTabLanePolicy({
+		origin: freshOrigin,
+		expectedOrigin: options.originPeer,
+		localAuth,
+		action: {
+			op: "send",
+			handle: targetMeta.handle,
+			text: payload.text,
+			...(admissionTargetPeer !== undefined ? { targetPeer: admissionTargetPeer } : {}),
+		},
+		ownedHandles: ownedTargets,
+	});
+	if (!admissionDecision.ok) return response(requestId, "denied", admissionDecision.reason);
+
+	const reply = await callLane({
+		paneId: options.paneId,
+		capability: options.capability,
+		generation: options.generation,
+		requestId: wireRequestId,
+		policy: admissionDecision.policy,
+		op: "send",
+		handle: targetMeta.handle,
+		text: payload.text,
+	});
+	if (!reply.ok) return response(requestId, "failed", reply.error);
+	if (reply.outcome !== "allowed") {
+		return response(requestId, reply.outcome === "denied" ? "denied" : "failed", reply.value || "send refused");
+	}
+
+	// Recheck ownership, generation, bound target incarnation/lease, local mode, peer identity, and policy at delivery.
+	const invalidated = env.getInvalidatedReason();
+	if (invalidated !== null || signal.aborted) {
+		return response(requestId, "denied", invalidated ?? "lane invalidated before delivery");
+	}
+	const liveMeta = ownedMeta.get(targetMeta.handle);
+	if (liveMeta !== targetMeta || liveMeta.generation !== options.generation) {
+		return response(requestId, "denied", "send target ownership changed before delivery");
+	}
+	if (!sameTargetSnapshot(liveMeta.rendezvous?.snapshotTarget() ?? null, capturedTarget)) {
+		return response(requestId, "denied", "target session incarnation or host input lease changed during consent");
+	}
+	const deliveryAuth = options.readLocalAuth();
+	if (localAuthKey(deliveryAuth) !== localAuthKey(localAuth)) {
+		env.onAuthChanged(localAuthKey(deliveryAuth), "local authorization mode changed before delivery");
+		return response(requestId, "denied", "local authorization mode changed before delivery");
+	}
+	const deliveryEndpoints = options.readUserFleetEndpoints();
+	const deliveryOrigin = await env.verifyOrigin(deliveryEndpoints, signal);
+	if (typeof deliveryOrigin === "string") return response(requestId, "denied", deliveryOrigin);
+
+	let deliveryTargetPeer: VerifiedRemoteTabPeer | undefined;
+	let deliveryDestination: VerifiedRemoteTabPeer;
+	if (
+		liveMeta.target.kind === "remote" &&
+		liveMeta.target.fleetId === deliveryOrigin.fleetId &&
+		liveMeta.target.peer === deliveryOrigin.peer
+	) {
+		deliveryDestination = deliveryOrigin;
+	} else if (liveMeta.target.kind === "remote") {
+		const verifiedDest = await env.verifyDestinationPeer(
+			liveMeta.target.fleetId,
+			deliveryEndpoints,
+			signal,
+			liveMeta.target,
+		);
+		if (typeof verifiedDest === "string") return response(requestId, "denied", verifiedDest);
+		deliveryTargetPeer = verifiedDest;
+		deliveryDestination = verifiedDest;
+	} else {
+		return response(requestId, "denied", LOCAL_SEND_REFUSAL);
+	}
+
+	const deliveryDecision = evaluateRemoteTabLanePolicy({
+		origin: deliveryOrigin,
+		expectedOrigin: options.originPeer,
+		localAuth: deliveryAuth,
+		action: {
+			op: "send",
+			handle: liveMeta.handle,
+			text: payload.text,
+			...(deliveryTargetPeer !== undefined ? { targetPeer: deliveryTargetPeer } : {}),
+		},
+		ownedHandles: ownedTargets,
+	});
+	if (!deliveryDecision.ok) return response(requestId, "denied", deliveryDecision.reason);
+
+	const deliveryId = `dlv-${options.generation}-${randomBytes(6).toString("hex")}`;
+	const deliverToBoundTarget = async (originLabel: string): Promise<ChildTargetDeliverResult> => {
+		const latestInvalid = env.getInvalidatedReason();
+		if (latestInvalid !== null || signal.aborted) {
+			return { ok: false, reason: latestInvalid ?? "lane invalidated before target commit" };
+		}
+		const currentMeta = ownedMeta.get(targetMeta.handle);
+		if (currentMeta !== liveMeta || currentMeta.rendezvous === null) {
+			return { ok: false, reason: "send target binding was removed before commit" };
+		}
+		if (!sameTargetSnapshot(currentMeta.rendezvous.snapshotTarget(), capturedTarget)) {
+			return { ok: false, reason: "target session incarnation or host input lease changed before commit" };
+		}
+		return await currentMeta.rendezvous.deliver({
+			deliveryId,
+			target: capturedTarget,
+			origin: originLabel,
+			text: payload.text,
+			signal,
+		});
+	};
+
+	const delivered = await env.deliverSend({
+		deliveryId,
+		handle: toPublicHandle(liveMeta),
+		origin: deliveryOrigin,
+		destination: deliveryDestination,
+		capturedTarget,
+		text: payload.text,
+		signal,
+		deliverToBoundTarget,
+	});
+	return delivered.ok ? response(requestId, "allowed", "") : response(requestId, "denied", delivered.reason);
 }
 
 function response(
@@ -138,7 +361,7 @@ function localAuthKey(auth: RemoteTabLocalAuthorization): string {
 export function createRemoteLaneCoordinator(options: RemoteLaneCoordinatorOptions): RemoteLaneCoordinator {
 	const sendLane = options.sendLaneRequest ?? requestPantermLane;
 	const deliverSend = options.deliverAuthorizedSend ?? defaultDeliverAuthorizedSend;
-	const ownedMeta = new Map<string, OwnedRemoteLaneHandle>();
+	const ownedMeta = new Map<string, OwnedRemoteLaneRecord>();
 	const ownedTargets = new Map<string, RemoteTabOwnedHandleTarget>();
 	const inFlight = new Map<string, AbortController>();
 	const seenRequestIds = new Set<string>();
@@ -175,6 +398,7 @@ export function createRemoteLaneCoordinator(options: RemoteLaneCoordinatorOption
 		invalidatedReason = reason;
 		suspendedReason = null;
 		cancelPending(reason);
+		for (const entry of ownedMeta.values()) entry.rendezvous?.dispose(reason);
 		ownedMeta.clear();
 		ownedTargets.clear();
 		try {
@@ -272,7 +496,12 @@ export function createRemoteLaneCoordinator(options: RemoteLaneCoordinatorOption
 		return `ln-${options.generation}-${seq}-${randomBytes(4).toString("hex")}`;
 	};
 
-	const recordOwned = (handle: string, target: RemoteTabOwnedHandleTarget, cwd: string): void => {
+	const recordOwned = (
+		handle: string,
+		target: RemoteTabOwnedHandleTarget,
+		cwd: string,
+		rendezvous: PendingChildRendezvous | null,
+	): void => {
 		ownedTargets.set(handle, target);
 		ownedMeta.set(handle, {
 			handle,
@@ -280,12 +509,28 @@ export function createRemoteLaneCoordinator(options: RemoteLaneCoordinatorOption
 			target,
 			cwd,
 			createdAt: new Date().toISOString(),
+			rendezvous,
 		});
 	};
 
-	const forgetOwned = (handle: string): void => {
+	const forgetOwned = (handle: string, reason = "surface closed"): void => {
+		ownedMeta.get(handle)?.rendezvous?.dispose(reason);
 		ownedTargets.delete(handle);
 		ownedMeta.delete(handle);
+	};
+
+	const sendEnv: SendExecutionEnv = {
+		options,
+		ownedMeta,
+		ownedTargets,
+		deliverSend,
+		getInvalidatedReason: () => invalidatedReason,
+		onAuthChanged: (nextKey, reason) => {
+			lastAuthKey = nextKey;
+			cancelPending(reason);
+		},
+		verifyOrigin,
+		verifyDestinationPeer,
 	};
 
 	const handlePayload = async (
@@ -340,6 +585,7 @@ export function createRemoteLaneCoordinator(options: RemoteLaneCoordinatorOption
 				});
 				if (!decision.ok) return response(requestId, "denied", decision.reason);
 
+				const rendezvous = openRendezvousFor(decision.destination, payload.ticket);
 				const reply = await callLane({
 					paneId: options.paneId,
 					capability: options.capability,
@@ -349,16 +595,21 @@ export function createRemoteLaneCoordinator(options: RemoteLaneCoordinatorOption
 					op: "open",
 					destination: destHostId,
 					cwd: payload.cwd,
-					ticket: payload.ticket,
+					ticket: rendezvous !== null ? rendezvous.rendezvousTicket : payload.ticket,
 				});
-				if (!reply.ok) return response(requestId, "failed", reply.error);
+				if (!reply.ok) {
+					rendezvous?.dispose(reply.error);
+					return response(requestId, "failed", reply.error);
+				}
 				if (reply.outcome !== "opened") {
+					rendezvous?.dispose(reply.value || "open refused");
 					return response(requestId, reply.outcome === "denied" ? "denied" : "failed", reply.value || "open refused");
 				}
 				if (invalidatedReason !== null || signal.aborted) {
+					rendezvous?.dispose(invalidatedReason ?? "lane request invalidated");
 					return response(requestId, "failed", invalidatedReason ?? "lane request invalidated");
 				}
-				recordOwned(reply.value, decision.destination, payload.cwd);
+				recordOwned(reply.value, decision.destination, payload.cwd, rendezvous);
 				return response(requestId, "opened", reply.value);
 			}
 
@@ -389,6 +640,7 @@ export function createRemoteLaneCoordinator(options: RemoteLaneCoordinatorOption
 				});
 				if (!decision.ok) return response(requestId, "denied", decision.reason);
 
+				const rendezvous = openRendezvousFor(decision.destination, payload.ticket);
 				const reply = await callLane({
 					paneId: options.paneId,
 					capability: options.capability,
@@ -399,16 +651,21 @@ export function createRemoteLaneCoordinator(options: RemoteLaneCoordinatorOption
 					handle: payload.handle,
 					direction: payload.direction,
 					cwd: payload.cwd,
-					ticket: payload.ticket,
+					ticket: rendezvous !== null ? rendezvous.rendezvousTicket : payload.ticket,
 				});
-				if (!reply.ok) return response(requestId, "failed", reply.error);
+				if (!reply.ok) {
+					rendezvous?.dispose(reply.error);
+					return response(requestId, "failed", reply.error);
+				}
 				if (reply.outcome !== "opened") {
+					rendezvous?.dispose(reply.value || "split refused");
 					return response(requestId, reply.outcome === "denied" ? "denied" : "failed", reply.value || "split refused");
 				}
 				if (invalidatedReason !== null || signal.aborted) {
+					rendezvous?.dispose(invalidatedReason ?? "lane request invalidated");
 					return response(requestId, "failed", invalidatedReason ?? "lane request invalidated");
 				}
-				recordOwned(reply.value, decision.destination, payload.cwd);
+				recordOwned(reply.value, decision.destination, payload.cwd, rendezvous);
 				return response(requestId, "opened", reply.value);
 			}
 
@@ -459,113 +716,18 @@ export function createRemoteLaneCoordinator(options: RemoteLaneCoordinatorOption
 				return response(requestId, "allowed", "");
 			}
 
-			case "send": {
-				const targetMeta = isValidRemoteLaneHandle(payload.handle) ? ownedMeta.get(payload.handle) : undefined;
-				if (targetMeta === undefined || targetMeta.generation !== options.generation) {
-					return response(requestId, "denied", "send target is not owned by this live generation");
-				}
-				if (payload.text.length === 0 || payload.text.length > REMOTE_LANE_MAX_SEND_CHARS || payload.text.includes("\0")) {
-					return response(requestId, "denied", "send text is invalid or exceeds the allowed limit");
-				}
-				let admissionTargetPeer: VerifiedRemoteTabPeer | undefined;
-				if (targetMeta.target.kind === "remote" && targetMeta.target.fleetId !== freshOrigin.fleetId) {
-					const verifiedTarget = await verifyDestinationPeer(
-						targetMeta.target.fleetId,
-						registeredEndpoints,
-						signal,
-						targetMeta.target,
-					);
-					if (typeof verifiedTarget === "string") return response(requestId, "denied", verifiedTarget);
-					admissionTargetPeer = verifiedTarget;
-				}
-				const admissionDecision = evaluateRemoteTabLanePolicy({
-					origin: freshOrigin,
-					expectedOrigin: options.originPeer,
+			case "send":
+				return await executeRemoteLaneSend(
+					sendEnv,
+					requestId,
+					payload,
+					freshOrigin,
+					registeredEndpoints,
 					localAuth,
-					action: {
-						op: "send",
-						handle: targetMeta.handle,
-						text: payload.text,
-						...(admissionTargetPeer !== undefined ? { targetPeer: admissionTargetPeer } : {}),
-					},
-					ownedHandles: ownedTargets,
-				});
-				if (!admissionDecision.ok) return response(requestId, "denied", admissionDecision.reason);
-
-				const reply = await callLane({
-					paneId: options.paneId,
-					capability: options.capability,
-					generation: options.generation,
-					requestId: wireRequestId,
-					policy: admissionDecision.policy,
-					op: "send",
-					handle: targetMeta.handle,
-					text: payload.text,
-				});
-				if (!reply.ok) return response(requestId, "failed", reply.error);
-				if (reply.outcome !== "allowed") {
-					return response(requestId, reply.outcome === "denied" ? "denied" : "failed", reply.value || "send refused");
-				}
-
-				// Recheck ownership, generation, local mode, peer identity, and policy at delivery.
-				if (invalidatedReason !== null || signal.aborted) {
-					return response(requestId, "denied", invalidatedReason ?? "lane invalidated before delivery");
-				}
-				const liveMeta = ownedMeta.get(targetMeta.handle);
-				if (liveMeta === undefined || liveMeta.generation !== options.generation) {
-					return response(requestId, "denied", "send target ownership changed before delivery");
-				}
-				const deliveryAuth = options.readLocalAuth();
-				if (localAuthKey(deliveryAuth) !== localAuthKey(localAuth)) {
-					lastAuthKey = localAuthKey(deliveryAuth);
-					cancelPending("local authorization mode changed before delivery");
-					return response(requestId, "denied", "local authorization mode changed before delivery");
-				}
-				const deliveryEndpoints = options.readUserFleetEndpoints();
-				const deliveryOrigin = await verifyOrigin(deliveryEndpoints, signal);
-				if (typeof deliveryOrigin === "string") return response(requestId, "denied", deliveryOrigin);
-
-				let deliveryTargetPeer: VerifiedRemoteTabPeer | undefined;
-				let deliveryDestination: "local" | VerifiedRemoteTabPeer;
-				if (liveMeta.target.kind === "local") {
-					deliveryDestination = "local";
-				} else if (liveMeta.target.fleetId === deliveryOrigin.fleetId && liveMeta.target.peer === deliveryOrigin.peer) {
-					deliveryDestination = deliveryOrigin;
-				} else {
-					const verifiedDest = await verifyDestinationPeer(
-						liveMeta.target.fleetId,
-						deliveryEndpoints,
-						signal,
-						liveMeta.target,
-					);
-					if (typeof verifiedDest === "string") return response(requestId, "denied", verifiedDest);
-					deliveryTargetPeer = verifiedDest;
-					deliveryDestination = verifiedDest;
-				}
-
-				const deliveryDecision = evaluateRemoteTabLanePolicy({
-					origin: deliveryOrigin,
-					expectedOrigin: options.originPeer,
-					localAuth: deliveryAuth,
-					action: {
-						op: "send",
-						handle: liveMeta.handle,
-						text: payload.text,
-						...(deliveryTargetPeer !== undefined ? { targetPeer: deliveryTargetPeer } : {}),
-					},
-					ownedHandles: ownedTargets,
-				});
-				if (!deliveryDecision.ok) return response(requestId, "denied", deliveryDecision.reason);
-
-				const delivered = await deliverSend({
-					handle: liveMeta,
-					origin: deliveryOrigin,
-					destination: deliveryDestination,
-					text: payload.text,
+					wireRequestId,
+					callLane,
 					signal,
-				});
-				return delivered.ok ? response(requestId, "allowed", "") : response(requestId, "denied", delivered.reason);
-			}
+				);
 		}
 	};
 
@@ -575,7 +737,7 @@ export function createRemoteLaneCoordinator(options: RemoteLaneCoordinatorOption
 			return invalidatedReason !== null;
 		},
 		ownedHandles() {
-			return [...ownedMeta.values()];
+			return [...ownedMeta.values()].map(toPublicHandle);
 		},
 		cancelPending,
 		suspend,

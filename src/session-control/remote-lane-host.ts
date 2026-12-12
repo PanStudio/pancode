@@ -12,6 +12,7 @@
 import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst } from "../domains/agentives/mail-ops.js";
 import type { PantermControlErrorKind, PantermSurfaceKind } from "../lib/panterm/control-types.js";
+import { isValidRemoteLaneSendText } from "../lib/panterm/remote-lane-protocol.js";
 import {
 	TERMINAL_SELF,
 	TERMINAL_TASK_MAX,
@@ -300,6 +301,12 @@ export function createRemoteLaneHostAdapter(deps: RemoteLaneHostDeps): RemoteLan
 			const target = ownedByHandle.get(entry.id);
 			if (target === undefined) {
 				return failure("refused", `'${entry.name}' is not an active surface owned by this remote lane generation`);
+			}
+			if (!isValidRemoteLaneSendText(text)) {
+				return failure(
+					"refused",
+					"remote send requires non-empty plain text without control characters within 200 chars",
+				);
 			}
 			const reply = await deps.lane.request({ op: "send", handle: target.handle, text });
 			if (!reply.ok) return reply;

@@ -1807,3 +1807,124 @@ export async function cleanupManagedRemoteTabs(
 
 	return { removedRefs, stoppedSessions, preservedLiveRefs };
 }
+
+export type RemoteTabOwnerVerificationResult =
+	| {
+			readonly ok: true;
+			readonly status: "attached" | "detached";
+			readonly livePid: number;
+			readonly viewerPid: number | null;
+			readonly fencingSeq: number | null;
+	  }
+	| { readonly ok: false; readonly reason: string };
+
+/**
+ * Verify that an owner registration claiming `(ownerPid, ownerBirthToken)` matches the exact live managed owner
+ * recorded in `meta.json` and confirmed by `inspectRemoteTabHostSession(ref)`.
+ */
+export async function verifyRemoteTabOwnerRegistration(
+	ref: string,
+	ownerPid: number,
+	ownerBirthToken: string | null,
+	options: { readonly env?: NodeJS.ProcessEnv } = {},
+): Promise<RemoteTabOwnerVerificationResult> {
+	if (!isSafeRemoteTabRef(ref)) return { ok: false, reason: "invalid remote-tab ref" };
+	if (!Number.isSafeInteger(ownerPid) || ownerPid <= 0) return { ok: false, reason: "invalid owner pid" };
+	const metaState = readMetadataState(ref);
+	if (metaState.kind !== "valid") return { ok: false, reason: "managed remote-tab metadata unavailable" };
+	const meta = metaState.meta;
+	if (meta.state !== "live" || meta.ownerPid !== ownerPid) {
+		return { ok: false, reason: "registering process is not the live managed owner" };
+	}
+	if (BIRTH_TOKEN_SOURCE_AVAILABLE) {
+		if (meta.ownerBirthToken === null || ownerBirthToken !== meta.ownerBirthToken) {
+			return { ok: false, reason: "registering process birth token does not match managed owner" };
+		}
+	}
+	if (liveOwnerState(storedOwnerIdentity(meta)) !== "alive") {
+		return { ok: false, reason: "managed owner process is no longer live" };
+	}
+	const report = await inspectRemoteTabHostSession(ref, options);
+	if ((report.status !== "attached" && report.status !== "detached") || report.livePid !== meta.ownerPid) {
+		return { ok: false, reason: `managed remote tab '${ref}' is ${report.status}` };
+	}
+	return {
+		ok: true,
+		status: report.status,
+		livePid: report.livePid,
+		viewerPid: report.viewerPid,
+		fencingSeq: report.fencingSeq,
+	};
+}
+
+function checkThisProcessOwnerAndLeaseSync(
+	ref: string,
+	expectedViewerPid: number,
+	expectedFencingSeq: number,
+): string | null {
+	if (!isSafeRemoteTabRef(ref)) return "invalid remote-tab ref";
+	const metaState = readMetadataState(ref);
+	if (metaState.kind !== "valid") return "managed remote-tab metadata unavailable";
+	const meta = metaState.meta;
+	const birthVerified = !BIRTH_TOKEN_SOURCE_AVAILABLE || meta.ownerBirthToken !== null;
+	if (meta.state !== "live" || !birthVerified || !ownerIsThisProcess(storedOwnerIdentity(meta))) {
+		return "target process does not match the live managed owner";
+	}
+	const leaseState = readLeaseState(ref);
+	if (leaseState.kind !== "valid") return "target host input lease is unavailable or malformed";
+	const lease = leaseState.lease;
+	if (!lease.active || lease.detachRequested === true || lease.holder === null) {
+		return "target host input lease is not active";
+	}
+	if (evaluateLeaseState(lease) !== "live") return "target host input lease holder is not live";
+	if (lease.holder.pid !== expectedViewerPid || lease.fencingSeq !== expectedFencingSeq) {
+		return "target host input lease or fencing sequence changed";
+	}
+	return null;
+}
+
+/**
+ * Synchronous check inside the target TUI process that this process is still the exact live managed owner and that
+ * the target host input lease still matches `(expectedViewerPid, expectedFencingSeq)`. Never mutates the lease.
+ */
+export function verifyRemoteTabOwnerLeaseNow(
+	ref: string,
+	expectedViewerPid: number,
+	expectedFencingSeq: number,
+): boolean {
+	return checkThisProcessOwnerAndLeaseSync(ref, expectedViewerPid, expectedFencingSeq) === null;
+}
+
+/**
+ * Serialize target-side send admission under the same per-ref lease lock used by attach and detach. Re-reads owner
+ * metadata and live lease inside the lock without acquiring, taking over, or refreshing any viewer lease, then runs
+ * `commit` synchronously with no intervening await.
+ */
+export async function withRemoteTabTargetSendLock<T>(
+	ref: string,
+	expected: { readonly viewerPid: number; readonly fencingSeq: number },
+	commit: () => T,
+	options: { readonly signal?: AbortSignal; readonly timeoutMs?: number } = {},
+): Promise<{ readonly ok: true; readonly result: T } | { readonly ok: false; readonly reason: string }> {
+	if (!isSafeRemoteTabRef(ref)) return { ok: false, reason: "invalid remote-tab ref" };
+	const leasePath = leasePathFor(ref);
+	if (!existsSync(leasePath)) return { ok: false, reason: "target host input lease is absent" };
+	try {
+		return await withStateFileLock(
+			leasePath,
+			() => {
+				if (options.signal?.aborted) return { ok: false as const, reason: "target send cancelled" };
+				const problem = checkThisProcessOwnerAndLeaseSync(ref, expected.viewerPid, expected.fencingSeq);
+				if (problem !== null) return { ok: false as const, reason: problem };
+				return { ok: true as const, result: commit() };
+			},
+			{
+				timeoutMs: Math.min(2_000, Math.max(100, options.timeoutMs ?? 2_000)),
+				...(options.signal !== undefined ? { signal: options.signal } : {}),
+				note: `remote-tab target-send ${ref}`,
+			},
+		);
+	} catch (error) {
+		return { ok: false, reason: `target lease lock failed: ${errorMessage(error)}` };
+	}
+}

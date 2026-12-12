@@ -17,10 +17,12 @@ import {
 	REMOTE_TAB_EXIT_CODES,
 	remoteTabHostIdentity,
 	remoteTabLaneSocketPath,
+	verifyRemoteTabOwnerRegistration,
 } from "../lib/herdr/remote-tab-host.js";
 import {
 	parseRemoteLaneHostMessage,
 	parseRemoteLaneLocalMessage,
+	parseRemoteLaneOwnerMessage,
 	REMOTE_LANE_MAX_FRAME_BYTES,
 	REMOTE_LANE_PROTOCOL_VERSION,
 	type RemoteLaneHostToLocalMessage,
@@ -28,12 +30,23 @@ import {
 } from "../lib/panterm/remote-lane-protocol.js";
 
 const MAX_UNIX_SOCKET_BYTES = 107;
-const MAX_CLIENTS = 4;
+const MAX_CLIENTS = 6;
 const MAX_IN_FLIGHT = 16;
+const MAX_DELIVER_TIMEOUT_MS = 10_000;
 
 interface PendingBridgeRequest {
 	readonly socket: Socket;
 	readonly clientRequestId: string;
+}
+
+interface RegisteredOwner {
+	readonly socket: Socket;
+	readonly incarnation: string;
+	readonly sessionId: string;
+}
+
+interface PendingDelivery {
+	readonly timer: ReturnType<typeof setTimeout>;
 }
 
 function writeNdjson(
@@ -109,10 +122,44 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 	removeSocketQuietly(sockPath);
 
 	const clients = new Set<Socket>();
+	const socketRoles = new Map<Socket, "unknown" | "requester" | "owner">();
 	const pending = new Map<string, PendingBridgeRequest>();
+	const pendingDeliveries = new Map<string, PendingDelivery>();
+	const seenDeliveryIds = new Set<string>();
+	let registeredOwner: RegisteredOwner | null = null;
 	let nextSeq = 1;
 	let closed = false;
 	let server: Server | null = null;
+
+	const failAllDeliveries = (reason: string): void => {
+		const ids = [...pendingDeliveries.keys()];
+		for (const deliveryId of ids) {
+			const entry = pendingDeliveries.get(deliveryId);
+			if (entry !== undefined) clearTimeout(entry.timer);
+			pendingDeliveries.delete(deliveryId);
+			writeNdjson(process.stdout, {
+				v: REMOTE_LANE_PROTOCOL_VERSION,
+				type: "lane.deliver.ack",
+				deliveryId,
+				accepted: false,
+				reason,
+			});
+		}
+	};
+
+	const clearRegisteredOwner = (reason: string, notifyLocal: boolean): void => {
+		if (registeredOwner === null) return;
+		registeredOwner = null;
+		failAllDeliveries(reason);
+		if (notifyLocal) {
+			writeNdjson(process.stdout, {
+				v: REMOTE_LANE_PROTOCOL_VERSION,
+				type: "target.unready",
+				ref,
+				reason,
+			});
+		}
+	};
 
 	const failAllPending = (reason: string): void => {
 		const entries = [...pending.entries()];
@@ -130,7 +177,9 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 
 	const broadcastInvalidation = (reason: string): void => {
 		failAllPending(reason);
+		failAllDeliveries(reason);
 		for (const socket of clients) {
+			if (socketRoles.get(socket) === "owner") continue;
 			writeNdjson(socket, { v: REMOTE_LANE_PROTOCOL_VERSION, type: "lane.invalidate", reason });
 		}
 	};
@@ -141,9 +190,13 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 			closed = true;
 			process.off("SIGTERM", onSignal);
 			process.off("SIGINT", onSignal);
-			if (reason !== undefined) broadcastInvalidation(reason);
+			if (reason !== undefined) {
+				clearRegisteredOwner(reason, false);
+				broadcastInvalidation(reason);
+			}
 			for (const socket of clients) socket.destroy();
 			clients.clear();
+			socketRoles.clear();
 			pending.clear();
 			server?.close();
 			removeSocketQuietly(sockPath);
@@ -160,11 +213,16 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 				return;
 			}
 			clients.add(socket);
+			socketRoles.set(socket, "unknown");
 
 			const cleanupClient = (): void => {
 				clients.delete(socket);
+				socketRoles.delete(socket);
 				for (const [bridgeId, entry] of pending) {
 					if (entry.socket === socket) pending.delete(bridgeId);
+				}
+				if (registeredOwner?.socket === socket) {
+					clearRegisteredOwner("target owner disconnected", !closed);
 				}
 			};
 			socket.on("close", cleanupClient);
@@ -174,11 +232,87 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 				socket,
 				REMOTE_LANE_MAX_FRAME_BYTES,
 				(line) => {
+					const role = socketRoles.get(socket) ?? "unknown";
+					const ownerMsg = parseRemoteLaneOwnerMessage(line);
+					if (ownerMsg !== null) {
+						if (role === "requester") {
+							socket.destroy();
+							return;
+						}
+						if (ownerMsg.type === "owner.register") {
+							if (ownerMsg.ref !== ref) {
+								socket.destroy();
+								return;
+							}
+							socketRoles.set(socket, "owner");
+							void verifyRemoteTabOwnerRegistration(ref, ownerMsg.ownerPid, ownerMsg.ownerBirthToken).then(
+								(verified) => {
+									if (closed || socket.destroyed) return;
+									if (!verified.ok) {
+										socket.destroy();
+										return;
+									}
+									if (registeredOwner !== null && registeredOwner.socket !== socket) {
+										const previous = registeredOwner.socket;
+										clearRegisteredOwner("target owner replaced", false);
+										previous.destroy();
+									} else if (
+										registeredOwner !== null &&
+										(registeredOwner.incarnation !== ownerMsg.incarnation ||
+											registeredOwner.sessionId !== ownerMsg.sessionId)
+									) {
+										failAllDeliveries("target session incarnation changed");
+									}
+									registeredOwner = {
+										socket,
+										incarnation: ownerMsg.incarnation,
+										sessionId: ownerMsg.sessionId,
+									};
+									writeNdjson(process.stdout, {
+										v: REMOTE_LANE_PROTOCOL_VERSION,
+										type: "target.ready",
+										ref,
+										incarnation: ownerMsg.incarnation,
+										sessionId: ownerMsg.sessionId,
+										viewerPid: verified.viewerPid,
+										fencingSeq: verified.fencingSeq,
+									});
+								},
+								() => {
+									if (!socket.destroyed) socket.destroy();
+								},
+							);
+							return;
+						}
+						if (role !== "owner" || registeredOwner?.socket !== socket) {
+							socket.destroy();
+							return;
+						}
+						if (ownerMsg.type === "owner.unready") {
+							if (ownerMsg.ref === ref) clearRegisteredOwner(ownerMsg.reason, !closed);
+							return;
+						}
+						const pendingEntry = pendingDeliveries.get(ownerMsg.deliveryId);
+						if (pendingEntry === undefined) return;
+						clearTimeout(pendingEntry.timer);
+						pendingDeliveries.delete(ownerMsg.deliveryId);
+						writeNdjson(process.stdout, {
+							v: REMOTE_LANE_PROTOCOL_VERSION,
+							type: "lane.deliver.ack",
+							deliveryId: ownerMsg.deliveryId,
+							accepted: ownerMsg.accepted,
+							...(ownerMsg.via !== undefined ? { via: ownerMsg.via } : {}),
+							...(ownerMsg.reason !== undefined ? { reason: ownerMsg.reason } : {}),
+						});
+						return;
+					}
+
 					const message = parseRemoteLaneHostMessage(line);
-					if (message === null || message.type !== "lane.request") {
+					if (role === "owner" || message === null || message.type !== "lane.request") {
 						socket.destroy();
 						return;
 					}
+					socketRoles.set(socket, "requester");
 					if (pending.size >= MAX_IN_FLIGHT) {
 						writeNdjson(socket, {
 							v: REMOTE_LANE_PROTOCOL_VERSION,
@@ -238,6 +372,43 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 					if (incoming === null) return;
 					if (incoming.type === "lane.invalidate") {
 						broadcastInvalidation(incoming.reason);
+						return;
+					}
+					if (incoming.type === "lane.deliver") {
+						const rejectDelivery = (reason: string): void => {
+							writeNdjson(process.stdout, {
+								v: REMOTE_LANE_PROTOCOL_VERSION,
+								type: "lane.deliver.ack",
+								deliveryId: incoming.deliveryId,
+								accepted: false,
+								reason,
+							});
+						};
+						if (seenDeliveryIds.has(incoming.deliveryId) || pendingDeliveries.has(incoming.deliveryId)) {
+							rejectDelivery("duplicate delivery id");
+							return;
+						}
+						if (
+							registeredOwner === null ||
+							registeredOwner.socket.destroyed ||
+							registeredOwner.incarnation !== incoming.incarnation ||
+							registeredOwner.sessionId !== incoming.sessionId
+						) {
+							rejectDelivery("target owner incarnation is not registered or changed");
+							return;
+						}
+						seenDeliveryIds.add(incoming.deliveryId);
+						if (seenDeliveryIds.size > 1024) {
+							const oldest = seenDeliveryIds.values().next().value;
+							if (oldest !== undefined) seenDeliveryIds.delete(oldest);
+						}
+						const boundedMs = Math.max(250, Math.min(MAX_DELIVER_TIMEOUT_MS, incoming.deadlineMs));
+						const timer = setTimeout(() => {
+							if (!pendingDeliveries.delete(incoming.deliveryId)) return;
+							rejectDelivery("target owner delivery acknowledgement timed out");
+						}, boundedMs);
+						pendingDeliveries.set(incoming.deliveryId, { timer });
+						writeNdjson(registeredOwner.socket, incoming);
 						return;
 					}
 					const entry = pending.get(incoming.requestId);
