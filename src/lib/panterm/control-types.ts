@@ -113,6 +113,15 @@ export interface PantermWorkspaceTarget {
 	readonly session: string;
 }
 
+/**
+ * Result of `workspace-target`: either an ordinary launch (`target: null`), a saved target, a decoded `ok` reply with
+ * an unexpected field count (`kind: "invalid-reply"`), or a control refusal / transport failure.
+ */
+export type PantermWorkspaceTargetResult =
+	| { readonly ok: true; readonly target: PantermWorkspaceTarget | null }
+	| { readonly ok: false; readonly kind: "invalid-reply"; readonly fieldCount: number; readonly error: string }
+	| PantermControlFailure;
+
 export type PantermEvent =
 	| { readonly type: "opened"; readonly surface: PantermSurface }
 	| { readonly type: "closed"; readonly kind: PantermSurfaceKind; readonly id: string; readonly tabId: string }

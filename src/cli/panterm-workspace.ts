@@ -33,9 +33,15 @@ export async function resolveStartupPantermWorkspace(
 
 	const reply = await queryPantermWorkspaceTarget(paneId, { env });
 	if (!reply.ok) {
+		if (reply.kind === "invalid-reply") {
+			return {
+				kind: "invalid",
+				message: `Saved workspace target reply had ${reply.fieldCount} fields instead of 0 or 2.`,
+			};
+		}
 		return {
 			kind: "unresolved",
-			notice: `Window workspace recovery is unavailable for this pane (${reply.error}); continuing ordinary startup.`,
+			notice: "Window workspace recovery is unavailable for this pane; continuing ordinary startup.",
 		};
 	}
 	if (reply.target === null) {

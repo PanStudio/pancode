@@ -321,12 +321,12 @@ export async function runPancodeCommand(
 	// Query PanTerm for a saved workspace target before any folder, Home, `last-project`, restart, or `--resume`
 	// selection runs. Only directly hosted, attended PanCode processes with their own decimal `PANTERM_PANE` ask.
 	let savedWorkspaceTarget = false;
+	let pendingWorkspaceRecoveryNotice: string | null = null;
 	if (interactive && pantermHost && process.env.PANTERM_CONTROL?.trim() && process.env.PANTERM_PANE) {
 		const { resolveStartupPantermWorkspace } = await import("./panterm-workspace.js");
 		const workspace = await resolveStartupPantermWorkspace(process.env);
 		if (workspace.kind === "unresolved") {
-			pendingLauncherNotice =
-				pendingLauncherNotice !== null ? `${pendingLauncherNotice} ${workspace.notice}` : workspace.notice;
+			pendingWorkspaceRecoveryNotice = workspace.notice;
 		} else if (workspace.kind === "ordinary") {
 			options = { ...options, pantermWorkspace: { paneId: workspace.paneId, savedTarget: false } };
 		} else if (workspace.kind === "invalid") {
@@ -434,6 +434,14 @@ export async function runPancodeCommand(
 			}
 		}
 		if (pantermHomeBoot) reportHomeSession(true);
+		// Keep a workspace-recovery notice independent of real launcher notices until after `launchTarget: last-project`.
+		if (pendingWorkspaceRecoveryNotice !== null) {
+			pendingLauncherNotice =
+				pendingLauncherNotice !== null
+					? `${pendingLauncherNotice} ${pendingWorkspaceRecoveryNotice}`
+					: pendingWorkspaceRecoveryNotice;
+			pendingWorkspaceRecoveryNotice = null;
+		}
 		// Plain project folders (`concern === null`) skip pre-setup settings reads, select.js, and workspace confirmation.
 		// Broad folders (`home`/`system`) defer when Home, first-run setup, or a live `/restart` handoff handles them.
 		if (concern !== null && !restartHandoff && !pantermHomeBoot) {

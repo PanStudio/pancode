@@ -6,18 +6,17 @@
  */
 
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
 import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import { detectEditorTerminal } from "../../core/editor-terminal.js";
-import { isSafeId } from "../../core/safe-id.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
-import { bindPantermWorkspace, isPantermControlAvailable, PANTERM_PANE_ENV } from "./control.js";
+import {
+	bindPantermWorkspace,
+	isPantermControlAvailable,
+	isPantermDecimalPaneId,
+	PANTERM_PANE_ENV,
+	workspaceTargetSyntaxError,
+} from "./control.js";
 import type { PantermControlResult, PantermWorkspaceTarget } from "./control-types.js";
-
-const DECIMAL_PANE_ID = /^\d+$/u;
-const CONTROL_CHAR = /\p{Cc}/u;
-const MAX_WORKSPACE_CWD_BYTES = 4096;
-const MAX_WORKSPACE_SESSION_BYTES = 256;
 
 function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -34,7 +33,7 @@ export function directPantermWorkspacePaneId(env: NodeJS.ProcessEnv = process.en
 	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return null;
 	if (detectEditorTerminal(env) !== null) return null;
 	const raw = env[PANTERM_PANE_ENV];
-	return typeof raw === "string" && DECIMAL_PANE_ID.test(raw) ? raw : null;
+	return typeof raw === "string" && isPantermDecimalPaneId(raw) ? raw : null;
 }
 
 export type WorkspaceTargetPathValidation =
@@ -50,44 +49,23 @@ export type WorkspaceTargetPathValidation =
 	  };
 
 /**
- * Validate a `workspace-target` reply before any session lookup or `chdir`: raw and canonical paths must be absolute,
- * accessible directories within 4096 UTF-8 bytes with no control characters, and a nonempty session id must pass
- * `isSafeId` within 256 UTF-8 bytes with no control characters.
+ * Validate a `workspace-target` or `workspace-bind` target before any lookup, `chdir`, or send: raw and canonical
+ * paths must be absolute, accessible directories within 4096 UTF-8 bytes with no control characters, and a nonempty
+ * session id must pass `isSafeId` within 256 UTF-8 bytes with no control characters.
  */
 export function validateWorkspaceTargetPaths(target: PantermWorkspaceTarget): WorkspaceTargetPathValidation {
-	const { cwd: rawCwd, session } = target;
-	if (rawCwd.length === 0) return { ok: false, message: "Saved workspace target is missing its folder path." };
-	if (CONTROL_CHAR.test(rawCwd)) {
-		return { ok: false, message: "Saved workspace folder path contains control characters." };
-	}
-	if (Buffer.byteLength(rawCwd, "utf8") > MAX_WORKSPACE_CWD_BYTES) {
-		return { ok: false, message: "Saved workspace folder path exceeds the 4096-byte limit." };
-	}
-	if (!isAbsolute(rawCwd)) {
-		return { ok: false, message: "Saved workspace folder must be an absolute path." };
-	}
-	if (CONTROL_CHAR.test(session)) {
-		return { ok: false, message: "Saved workspace session ID contains control characters." };
-	}
-	if (Buffer.byteLength(session, "utf8") > MAX_WORKSPACE_SESSION_BYTES) {
-		return { ok: false, message: "Saved workspace session ID exceeds the 256-byte limit." };
-	}
-	if (session.length > 0 && !isSafeId(session)) {
-		return { ok: false, message: "Saved workspace session ID is invalid." };
-	}
+	const syntaxError = workspaceTargetSyntaxError(target);
+	if (syntaxError !== null) return { ok: false, message: syntaxError };
+
 	let realCwd: string;
 	try {
-		realCwd = realpathSync(rawCwd);
+		realCwd = realpathSync(target.cwd);
 	} catch (error) {
 		return { ok: false, message: `Saved workspace folder is unavailable: ${errorText(error)}` };
 	}
-	if (
-		realCwd.length === 0 ||
-		!isAbsolute(realCwd) ||
-		CONTROL_CHAR.test(realCwd) ||
-		Buffer.byteLength(realCwd, "utf8") > MAX_WORKSPACE_CWD_BYTES
-	) {
-		return { ok: false, message: "Saved workspace folder resolves to an invalid path." };
+	const canonicalError = workspaceTargetSyntaxError({ cwd: realCwd, session: target.session });
+	if (canonicalError !== null) {
+		return { ok: false, message: `Saved workspace folder resolves to an invalid path: ${canonicalError}` };
 	}
 	try {
 		if (!statSync(realCwd).isDirectory()) {
@@ -97,17 +75,7 @@ export function validateWorkspaceTargetPaths(target: PantermWorkspaceTarget): Wo
 	} catch (error) {
 		return { ok: false, message: `Saved workspace folder is not accessible: ${errorText(error)}` };
 	}
-	return { ok: true, rawCwd, realCwd, session };
-}
-
-/** Validate and canonicalize a target before sending `workspace-bind`; returns null when invalid or inaccessible. */
-function validateWorkspaceBindTarget(cwd: string, session: string): PantermWorkspaceTarget | null {
-	const checked = validateWorkspaceTargetPaths({ cwd, session });
-	return checked.ok ? { cwd: checked.realCwd, session: checked.session } : null;
-}
-
-function sameTarget(a: PantermWorkspaceTarget, b: PantermWorkspaceTarget): boolean {
-	return a.cwd === b.cwd && a.session === b.session;
+	return { ok: true, rawCwd: target.cwd, realCwd, session: target.session };
 }
 
 export interface PantermWorkspaceReporterDeps {
@@ -122,26 +90,24 @@ export interface PantermWorkspaceReporterDeps {
 
 export interface PantermWorkspaceReporter {
 	flush(): Promise<void>;
-	dispose(): void;
 }
 
 /**
- * Serializes `workspace-bind` updates for one directly hosted PanTerm pane after startup succeeds and on every
- * subsequent `session.created` or `session.reattached`. Never throws or terminates live work on bind failure.
+ * Serializes every accepted `workspace-bind` update for one directly hosted PanTerm pane on a FIFO promise chain,
+ * starting with `initialBind` and continuing on every `session.created` or `session.reattached`. Detaches on `flush`
+ * without discarding already-accepted updates and awaits the chain tail. Never throws or terminates live work.
  */
 export function createPantermWorkspaceReporter(deps: PantermWorkspaceReporterDeps): PantermWorkspaceReporter {
 	const bind =
 		deps.bind ??
 		((paneId: string, target: PantermWorkspaceTarget) =>
 			bindPantermWorkspace(paneId, target, deps.env !== undefined ? { env: deps.env } : {}));
-	let stopped = false;
-	let desired: PantermWorkspaceTarget | null = null;
-	let acked: PantermWorkspaceTarget | null = null;
-	let inFlight: Promise<void> | null = null;
+	let detached = false;
+	let tail: Promise<void> | null = null;
 	let lastWarnedError: string | null = null;
 
 	const warnStale = (detail: string): void => {
-		if (stopped || lastWarnedError === detail) return;
+		if (lastWarnedError === detail) return;
 		lastWarnedError = detail;
 		try {
 			deps.onWarn(`Window workspace recovery may be stale: ${detail}.`);
@@ -150,40 +116,32 @@ export function createPantermWorkspaceReporter(deps: PantermWorkspaceReporterDep
 		}
 	};
 
-	const pump = (): void => {
-		if (inFlight !== null || stopped || desired === null) return;
-		const run = (async () => {
-			while (!stopped && desired !== null) {
-				const next = desired;
-				desired = null;
-				if (acked !== null && sameTarget(acked, next)) continue;
-				const result = await bind(deps.paneId, next);
-				if (result.ok) {
-					acked = next;
-					lastWarnedError = null;
-				} else {
-					warnStale(result.error);
-				}
-			}
-		})().finally(() => {
-			if (inFlight === run) inFlight = null;
-			if (!stopped && desired !== null) pump();
-		});
-		inFlight = run;
+	const sendOne = async (valid: PantermWorkspaceTarget): Promise<void> => {
+		try {
+			const result = await bind(deps.paneId, valid);
+			if (result.ok) lastWarnedError = null;
+			else warnStale(result.error);
+		} catch (error) {
+			warnStale(errorText(error));
+		}
 	};
 
-	const schedule = (target: PantermWorkspaceTarget | null): void => {
-		if (stopped || target === null) return;
-		const valid = validateWorkspaceBindTarget(target.cwd, target.session);
-		if (valid === null) return;
-		if (desired !== null && sameTarget(desired, valid)) return;
-		if (desired === null && inFlight === null && acked !== null && sameTarget(acked, valid)) return;
-		desired = valid;
-		pump();
+	const enqueue = (target: PantermWorkspaceTarget | null): void => {
+		if (detached || target === null) return;
+		const checked = validateWorkspaceTargetPaths(target);
+		if (!checked.ok) {
+			warnStale(checked.message);
+			return;
+		}
+		const valid: PantermWorkspaceTarget = { cwd: checked.realCwd, session: checked.session };
+		const next: Promise<void> = (tail === null ? sendOne(valid) : tail.then(() => sendOne(valid))).finally(() => {
+			if (tail === next) tail = null;
+		});
+		tail = next;
 	};
 
 	const onSessionChange = (): void => {
-		schedule(deps.getCurrentTarget());
+		enqueue(deps.getCurrentTarget());
 	};
 
 	const unsubscribers = [
@@ -191,26 +149,15 @@ export function createPantermWorkspaceReporter(deps: PantermWorkspaceReporterDep
 		deps.bus.subscribe("session.reattached", onSessionChange),
 	];
 
-	if (deps.initialBind !== null) schedule(deps.initialBind);
-
-	const stop = (): void => {
-		if (stopped) return;
-		stopped = true;
-		desired = null;
-		for (const unsubscribe of unsubscribers) unsubscribe();
-	};
+	if (deps.initialBind !== null) enqueue(deps.initialBind);
 
 	return {
-		async flush(): Promise<void> {
-			stop();
-			if (inFlight !== null) {
-				await inFlight.catch(() => {
-					// Bind failures are already warned and must not block clean shutdown.
-				});
+		flush(): Promise<void> {
+			if (!detached) {
+				detached = true;
+				for (const unsubscribe of unsubscribers) unsubscribe();
 			}
-		},
-		dispose(): void {
-			stop();
+			return tail ?? Promise.resolve();
 		},
 	};
 }

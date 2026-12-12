@@ -35,6 +35,7 @@ import type {
 	PantermSurface,
 	PantermSurfaceKind,
 	PantermWorkspaceTarget,
+	PantermWorkspaceTargetResult,
 } from "./control-types.js";
 
 /** Environment variable naming the PanTerm Unix socket path or Windows named pipe. */
@@ -665,12 +666,37 @@ const CONTROL_CHAR = /\p{Cc}/u;
 const MAX_WORKSPACE_CWD_BYTES = 4096;
 const MAX_WORKSPACE_SESSION_BYTES = 256;
 
+/** True when `paneId` is a non-empty decimal PanTerm pane identifier. */
+export function isPantermDecimalPaneId(paneId: string): boolean {
+	return DECIMAL_PANE_ID.test(paneId);
+}
+
+/**
+ * Validate the wire-level syntax of a workspace target (`cwd` and `session`), returning a plain error message or `null`.
+ * Shared by both `bindPantermWorkspace` and startup target validation.
+ */
+export function workspaceTargetSyntaxError(target: PantermWorkspaceTarget): string | null {
+	const { cwd, session } = target;
+	if (cwd.length === 0) return "workspace folder must be an absolute path";
+	if (CONTROL_CHAR.test(cwd)) return "workspace folder path contains control characters";
+	if (Buffer.byteLength(cwd, "utf8") > MAX_WORKSPACE_CWD_BYTES) {
+		return "workspace folder path exceeds the 4096-byte limit";
+	}
+	if (!isAbsolute(cwd)) return "workspace folder must be an absolute path";
+	if (CONTROL_CHAR.test(session)) return "workspace session ID contains control characters";
+	if (Buffer.byteLength(session, "utf8") > MAX_WORKSPACE_SESSION_BYTES) {
+		return "workspace session ID exceeds the 256-byte limit";
+	}
+	if (session.length > 0 && !isSafeId(session)) return "workspace session ID is invalid";
+	return null;
+}
+
 /** Ask PanTerm whether this pane was activated from a saved tab; `target: null` means an ordinary launch. */
 export async function queryPantermWorkspaceTarget(
 	paneId: string,
 	options: PantermControlOptions = {},
-): Promise<PantermControlResult<{ target: PantermWorkspaceTarget | null }>> {
-	if (!DECIMAL_PANE_ID.test(paneId)) {
+): Promise<PantermWorkspaceTargetResult> {
+	if (!isPantermDecimalPaneId(paneId)) {
 		return failure("refused", "workspace request requires a decimal pane id");
 	}
 	const reply = await sendPantermControl(["workspace-target", paneId], options);
@@ -680,7 +706,12 @@ export async function queryPantermWorkspaceTarget(
 		const [cwd, session] = reply.value;
 		if (cwd !== undefined && session !== undefined) return { ok: true, target: { cwd, session } };
 	}
-	return failure("failed", "malformed window control reply");
+	return {
+		ok: false,
+		kind: "invalid-reply",
+		fieldCount: reply.value.length,
+		error: `workspace-target returned ${reply.value.length} fields instead of 0 or 2`,
+	};
 }
 
 /** Report this pane's current validated folder and resumable session id (or `""` when folder-only) to PanTerm. */
@@ -689,24 +720,11 @@ export async function bindPantermWorkspace(
 	target: PantermWorkspaceTarget,
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult> {
-	if (!DECIMAL_PANE_ID.test(paneId)) {
+	if (!isPantermDecimalPaneId(paneId)) {
 		return failure("refused", "workspace request requires a decimal pane id");
 	}
-	if (
-		target.cwd.length === 0 ||
-		!isAbsolute(target.cwd) ||
-		Buffer.byteLength(target.cwd, "utf8") > MAX_WORKSPACE_CWD_BYTES ||
-		CONTROL_CHAR.test(target.cwd)
-	) {
-		return failure("refused", "workspace folder must be an absolute path without control characters");
-	}
-	if (
-		Buffer.byteLength(target.session, "utf8") > MAX_WORKSPACE_SESSION_BYTES ||
-		CONTROL_CHAR.test(target.session) ||
-		(target.session.length > 0 && !isSafeId(target.session))
-	) {
-		return failure("refused", "invalid workspace session id");
-	}
+	const syntaxError = workspaceTargetSyntaxError(target);
+	if (syntaxError !== null) return failure("refused", syntaxError);
 	const reply = await sendPantermControl(["workspace-bind", paneId, target.cwd, target.session], options);
 	if (!reply.ok) return reply;
 	if (reply.value.length !== 0) return failure("failed", "malformed window control reply");

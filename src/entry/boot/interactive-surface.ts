@@ -137,28 +137,44 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		if (hostWarningDeliver !== null) hostWarningDeliver(text);
 		else pendingHostWarnings.push(text);
 	};
-	const pantermWorkspaceReporter =
-		options.pantermWorkspace !== undefined
-			? (await import("../../lib/panterm/workspace-recovery.js")).createPantermWorkspaceReporter({
-					paneId: options.pantermWorkspace.paneId,
-					bus,
-					getCurrentTarget: () => {
-						const current = session?.current();
-						return current ? { cwd: current.cwd, session: current.id } : null;
-					},
-					initialBind: (() => {
-						const current = session?.current();
-						if (current) return { cwd: current.cwd, session: current.id };
-						if (detectTerminalHost().homeSession || options.resume?.kind === "picker") return null;
-						return { cwd: process.cwd(), session: "" };
-					})(),
-					onWarn: deliverHostWarning,
-				})
-			: null;
-	if (pantermWorkspaceReporter !== null) {
+	const pantermWorkspace = options.pantermWorkspace;
+	const workspaceRecoveryModule =
+		pantermWorkspace !== undefined ? await import("../../lib/panterm/workspace-recovery.js") : null;
+	let pantermWorkspaceReporter: import("../../lib/panterm/workspace-recovery.js").PantermWorkspaceReporter | null = null;
+	let pantermWorkspaceStarted = false;
+	let pantermWorkspaceDrained = false;
+	// Start binding only once interactive open commits its first frame, so a failed startInteractive never binds.
+	const startPantermWorkspaceReporterOnce = (): void => {
+		if (
+			pantermWorkspaceStarted ||
+			pantermWorkspaceDrained ||
+			pantermWorkspace === undefined ||
+			workspaceRecoveryModule === null
+		)
+			return;
+		pantermWorkspaceStarted = true;
+		const current = session?.current();
+		const initialBind = current
+			? { cwd: current.cwd, session: current.id }
+			: detectTerminalHost().homeSession || options.resume?.kind === "picker"
+				? null
+				: { cwd: process.cwd(), session: "" };
+		pantermWorkspaceReporter = workspaceRecoveryModule.createPantermWorkspaceReporter({
+			paneId: pantermWorkspace.paneId,
+			bus,
+			getCurrentTarget: () => {
+				const active = session?.current();
+				return active ? { cwd: active.cwd, session: active.id } : null;
+			},
+			initialBind,
+			onWarn: deliverHostWarning,
+		});
+	};
+	if (pantermWorkspace !== undefined) {
 		let flushed: Promise<void> | undefined;
 		termination.onDrain(() => {
-			flushed = pantermWorkspaceReporter.flush();
+			pantermWorkspaceDrained = true;
+			flushed = pantermWorkspaceReporter?.flush();
 		});
 		termination.onPersist(() => flushed);
 	}
@@ -197,6 +213,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 						// during hydration reloads here.
 						config?.releaseReloads?.();
 						void worktreeRecovery.start();
+						startPantermWorkspaceReporterOnce();
 					},
 				}
 			: {
@@ -204,6 +221,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 						timer.mark("first TUI paint");
 						recordBoot();
 						void worktreeRecovery.start();
+						startPantermWorkspaceReporterOnce();
 					},
 				}),
 		...(initialNotices.length > 0 ? { initialNotices } : {}),
@@ -406,7 +424,8 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		},
 	}).finally(() => {
 		outerHerdrReporter?.dispose();
-		pantermWorkspaceReporter?.dispose();
+		pantermWorkspaceDrained = true;
+		void pantermWorkspaceReporter?.flush();
 		userTasksInbox.dispose();
 	});
 	return { exitCode: 0, bootTimeMs: timer.snapshot().totalMs };
