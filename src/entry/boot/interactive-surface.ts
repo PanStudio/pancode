@@ -131,6 +131,51 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		});
 		termination.onPersist(() => released);
 	}
+	let hostWarningDeliver: ((text: string) => void) | null = null;
+	const pendingHostWarnings: string[] = [];
+	const deliverHostWarning = (text: string): void => {
+		if (hostWarningDeliver !== null) hostWarningDeliver(text);
+		else pendingHostWarnings.push(text);
+	};
+	const pantermWorkspace = options.pantermWorkspace;
+	const workspaceRecoveryModule =
+		pantermWorkspace !== undefined ? await import("../../lib/panterm/workspace-recovery.js") : null;
+	let pantermWorkspaceReporter: import("../../lib/panterm/workspace-recovery.js").PantermWorkspaceReporter | null = null;
+	let pantermWorkspaceStarted = false;
+	let pantermWorkspaceDrained = false;
+	// Start binding only once interactive open commits its first frame, so a failed startInteractive never binds.
+	const startPantermWorkspaceReporterOnce = (): void => {
+		if (
+			pantermWorkspaceStarted ||
+			pantermWorkspaceDrained ||
+			pantermWorkspace === undefined ||
+			workspaceRecoveryModule === null
+		)
+			return;
+		pantermWorkspaceStarted = true;
+		const getCurrentTarget = () => {
+			const current = session?.current();
+			return current ? { cwd: current.cwd, session: current.id } : null;
+		};
+		const initialBind =
+			getCurrentTarget() ??
+			(detectTerminalHost().homeSession || options.resume?.kind === "picker" ? null : { cwd: process.cwd(), session: "" });
+		pantermWorkspaceReporter = workspaceRecoveryModule.createPantermWorkspaceReporter({
+			paneId: pantermWorkspace.paneId,
+			bus,
+			getCurrentTarget,
+			initialBind,
+			onWarn: deliverHostWarning,
+		});
+	};
+	if (pantermWorkspace !== undefined) {
+		let flushed: Promise<void> | undefined;
+		termination.onDrain(() => {
+			pantermWorkspaceDrained = true;
+			flushed = pantermWorkspaceReporter?.flush();
+		});
+		termination.onPersist(() => flushed);
+	}
 	await startInteractive({
 		jobs: jobHost.operations,
 		getConnections: () => ({
@@ -166,6 +211,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 						// during hydration reloads here.
 						config?.releaseReloads?.();
 						void worktreeRecovery.start();
+						startPantermWorkspaceReporterOnce();
 					},
 				}
 			: {
@@ -173,6 +219,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 						timer.mark("first TUI paint");
 						recordBoot();
 						void worktreeRecovery.start();
+						startPantermWorkspaceReporterOnce();
 					},
 				}),
 		...(initialNotices.length > 0 ? { initialNotices } : {}),
@@ -281,6 +328,13 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 						: { handedOff: false, reason: "Terminal transcript did not accept the job notice." };
 				},
 			}),
+		registerHostWarningSink: (deliver) => {
+			hostWarningDeliver = deliver;
+			for (const warning of pendingHostWarnings.splice(0)) deliver(warning);
+			return () => {
+				if (hostWarningDeliver === deliver) hostWarningDeliver = null;
+			};
+		},
 		getSettings: getCurrentSettings,
 		getFleetHosts: () => result.getContract("scheduling")?.fleet?.list() ?? [],
 		getRouteBreakers: () => result.getContract("dispatch")?.routeBreakers?.() ?? [],
@@ -368,6 +422,8 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		},
 	}).finally(() => {
 		outerHerdrReporter?.dispose();
+		pantermWorkspaceDrained = true;
+		void pantermWorkspaceReporter?.flush();
 		userTasksInbox.dispose();
 	});
 	return { exitCode: 0, bootTimeMs: timer.snapshot().totalMs };

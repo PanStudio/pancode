@@ -281,16 +281,15 @@ export async function runPancodeCommand(
 	const launcherWindow = consumeLauncherWindowMarker(process.env);
 	const pantermHost = terminalHost(process.env).panterm !== null;
 	let pendingLauncherNotice = consumeLauncherNotice(process.env);
-	const launchCwd = process.cwd();
+	let launchCwd = process.cwd();
 	let options = requested;
 	if (options.attach !== undefined && process.platform === "win32") {
 		const { ATTACH_WINDOWS_ERROR } = await import("../domains/attach/socket.js");
 		process.stderr.write(`pancode: ${ATTACH_WINDOWS_ERROR}\n`);
 		return 2;
 	}
-	const restartHandoff = !options.headless && !options.acp && hasPendingRestartIntent(pancodeStatePath(), launchCwd);
 	if (options.sessionFile !== undefined || (options.skillPaths !== undefined && options.skillPaths.length > 0)) {
-		// Resolve relative CLI path flags against the original launch directory before any home-screen or picker chdir.
+		// Resolve relative CLI path flags against the original launch directory before any workspace, home-screen, or picker chdir.
 		options = {
 			...options,
 			...(options.sessionFile !== undefined ? { sessionFile: resolve(launchCwd, options.sessionFile) } : {}),
@@ -299,9 +298,66 @@ export async function runPancodeCommand(
 				: {}),
 		};
 	}
+	// Bare `pancode` (no subcommand) boots interactive mode implicitly, but only
+	// when stdin is a real TTY. Piped or /dev/null stdin (used by verify.ts,
+	// CI runners, and non-interactive scripts) should fall through to the
+	// bannered non-interactive boot so those scripts do not hang on the TUI.
+	// Explicit PANCODE_INTERACTIVE=1 still forces interactive mode. A piped
+	// stdout (`pancode | tee log`) has no terminal to draw on either.
+	if (
+		!options.headless &&
+		!options.acp &&
+		process.env.PANCODE_INTERACTIVE === undefined &&
+		process.stdin.isTTY &&
+		process.stdout.isTTY
+	) {
+		process.env.PANCODE_INTERACTIVE = "1";
+	}
+	const interactive = terminalLeaseEligible(options);
+	if (options.attach !== undefined && !interactive) {
+		process.stderr.write("pancode: --attach requires an interactive terminal\n");
+		return 2;
+	}
+	// Query PanTerm for a saved workspace target before any folder, Home, `last-project`, restart, or `--resume`
+	// selection runs. Only directly hosted, attended PanCode processes with their own decimal `PANTERM_PANE` ask.
+	let savedWorkspaceTarget = false;
+	let pendingWorkspaceRecoveryNotice: string | null = null;
+	if (interactive && pantermHost && process.env.PANTERM_CONTROL?.trim() && process.env.PANTERM_PANE) {
+		const { resolveStartupPantermWorkspace } = await import("./panterm-workspace.js");
+		const workspace = await resolveStartupPantermWorkspace(process.env);
+		if (workspace.kind === "unresolved") {
+			pendingWorkspaceRecoveryNotice = workspace.notice;
+		} else if (workspace.kind === "ordinary") {
+			options = { ...options, pantermWorkspace: { paneId: workspace.paneId, savedTarget: false } };
+		} else if (workspace.kind === "invalid") {
+			process.stderr.write(`pancode: cannot open saved workspace tab: ${workspace.message}\n`);
+			return 2;
+		} else if (workspace.kind === "target") {
+			try {
+				process.chdir(workspace.realCwd);
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				process.stderr.write(`pancode: cannot open saved workspace folder ${workspace.realCwd}: ${detail}\n`);
+				return 2;
+			}
+			launchCwd = workspace.realCwd;
+			savedWorkspaceTarget = true;
+			const { resume: _ignoredResume, ...restOptions } = options;
+			options = {
+				...restOptions,
+				pantermWorkspace: {
+					paneId: workspace.paneId,
+					savedTarget: true,
+					...(workspace.session.length > 0 ? { savedSessionId: workspace.session } : {}),
+				},
+			};
+		}
+	}
+	const restartHandoff =
+		!options.headless && !options.acp && !savedWorkspaceTarget && hasPendingRestartIntent(pancodeStatePath(), launchCwd);
 	// `--resume <id|prefix>` resolves with `/resume`'s own resolver before any prompt or the shell takes the terminal,
 	// so a miss or an ambiguous prefix ends the launch with exit 2; the orchestrator then receives the full id.
-	if (options.resume?.kind === "id" && !options.headless && !options.acp) {
+	if (!savedWorkspaceTarget && options.resume?.kind === "id" && !options.headless && !options.acp) {
 		const requestedId = options.resume.id;
 		const [{ resolveSessionTarget }, { listSessionListing, sessionWithMissingCwd }, { formatUnreadableSessionMessage }] =
 			await Promise.all([
@@ -326,30 +382,11 @@ export async function runPancodeCommand(
 		}
 		options = { ...options, resume: { ...options.resume, id } };
 	}
-	// Bare `pancode` (no subcommand) boots interactive mode implicitly, but only
-	// when stdin is a real TTY. Piped or /dev/null stdin (used by verify.ts,
-	// CI runners, and non-interactive scripts) should fall through to the
-	// bannered non-interactive boot so those scripts do not hang on the TUI.
-	// Explicit PANCODE_INTERACTIVE=1 still forces interactive mode. A piped
-	// stdout (`pancode | tee log`) has no terminal to draw on either.
-	if (
-		!options.headless &&
-		!options.acp &&
-		process.env.PANCODE_INTERACTIVE === undefined &&
-		process.stdin.isTTY &&
-		process.stdout.isTTY
-	) {
-		process.env.PANCODE_INTERACTIVE = "1";
-	}
-	const interactive = terminalLeaseEligible(options);
-	if (options.attach !== undefined && !interactive) {
-		process.stderr.write("pancode: --attach requires an interactive terminal\n");
-		return 2;
-	}
 	// On first interactive Windows/WSL launcher boot when both installs share the Start Menu root, offer the sibling once.
 	if (
 		interactive &&
 		launcherWindow &&
+		!savedWorkspaceTarget &&
 		!restartHandoff &&
 		options.resume === undefined &&
 		options.attach === undefined &&
@@ -388,6 +425,7 @@ export async function runPancodeCommand(
 		// confirmation card. Tabs opened for a project folder, a resume, or a staged child session are excluded; a
 		// `/restart` handoff from an active home session preserves the marker so `homeSession` survives restart.
 		pantermHomeBoot =
+			!savedWorkspaceTarget &&
 			interactive &&
 			launcherWindow &&
 			pantermHost &&
@@ -411,10 +449,19 @@ export async function runPancodeCommand(
 			}
 		}
 		if (pantermHomeBoot) reportHomeSession(true);
+		// Keep a workspace-recovery notice independent of real launcher notices until after `launchTarget: last-project`.
+		if (pendingWorkspaceRecoveryNotice !== null) {
+			pendingLauncherNotice =
+				pendingLauncherNotice !== null
+					? `${pendingLauncherNotice} ${pendingWorkspaceRecoveryNotice}`
+					: pendingWorkspaceRecoveryNotice;
+			pendingWorkspaceRecoveryNotice = null;
+		}
 		// Plain project folders (`concern === null`) skip pre-setup settings reads, select.js, and workspace confirmation.
 		// Broad folders (`home`/`system`) defer when Home, first-run setup, or a live `/restart` handoff handles them.
 		if (concern !== null && !restartHandoff && !pantermHomeBoot) {
 			const mayOpenHome =
+				!savedWorkspaceTarget &&
 				interactive &&
 				options.resume === undefined &&
 				options.attach === undefined &&
@@ -476,8 +523,9 @@ export async function runPancodeCommand(
 		// boot Panos at home; a tab opened via the control channel for a project folder or a resume inherits that env
 		// and must not be treated as a launcher window.
 		const effectiveLauncherWindow = pantermHost ? false : launcherWindow;
-		// Decide from cheap inputs first: plain project launches and PanTerm home boots skip select.js and home-screen.js.
+		// Decide from cheap inputs first: plain project launches, saved workspace tabs, and PanTerm home boots skip select.js and home-screen.js.
 		if (
+			!savedWorkspaceTarget &&
 			!pantermHomeBoot &&
 			options.resume === undefined &&
 			options.attach === undefined &&
@@ -607,6 +655,9 @@ export async function runPancodeCommand(
 			const { realpathSync } = await import("node:fs");
 			canonicalCwd = realpathSync(process.cwd());
 			concern = canonicalHome !== undefined ? workspaceConcern(canonicalCwd, canonicalHome) : null;
+			if (options.pantermWorkspace?.savedTarget) {
+				options = { ...options, pantermWorkspace: { paneId: options.pantermWorkspace.paneId, savedTarget: false } };
+			}
 			// The picker chdir'd into a project; reload settings and re-run the route gate for the chosen workspace.
 			projectWarning = null;
 			routeState.startupSettings = readStartupSettings();

@@ -34,6 +34,8 @@
  * | `resize, id, ratio`                                  | (none)            | Panes only: the pane's share of its split, 0.1..0.9. |
  * | `send, id, text`                                     | (none)            | Writes text as typed to the pane (a tab: its active pane). |
  * | `events`                                             | (none), then frames | One frame per event until the client disconnects. |
+ * | `workspace-target, pane`                             | (none) or `cwd, session` | Saved target for an activated tab's pane; empty `session` is folder-only. |
+ * | `workspace-bind, pane, cwd, session`                 | (none)            | Records the pane's current folder and resumable session id. |
  *
  * Launch environment: `n` is a decimal count and each of the `n` fields after it is `NAME=value`. The pane's program
  * gets PanTerm's own environment with these set on top. A name that is empty, holds `=`, `:`, or `/`, starts with
@@ -54,7 +56,8 @@
  *
  * Client (`control.ts`), each never throwing and answering {@link PantermControlResult}: `listPantermSurfaces`,
  * `openPantermTab`, `splitPantermPane`, `closePantermSurface`, `focusPantermTab`, `titlePantermTab`,
- * `resizePantermPane`, `sendPantermText`, `subscribePantermEvents`.
+ * `resizePantermPane`, `sendPantermText`, `subscribePantermEvents`, `queryPantermWorkspaceTarget`,
+ * `bindPantermWorkspace`.
  */
 
 export type PantermSurfaceKind = "tab" | "pane";
@@ -104,6 +107,20 @@ export interface PantermSplitRequest extends PantermLaunch {
 	/** The new pane's share of the split space; absent is 0.5, PanTerm clamps to 0.1..0.9. */
 	readonly ratio?: number;
 }
+
+export interface PantermWorkspaceTarget {
+	readonly cwd: string;
+	readonly session: string;
+}
+
+/**
+ * Result of `workspace-target`: either an ordinary launch (`target: null`), a saved target, a decoded `ok` reply with
+ * an unexpected field count (`kind: "invalid-reply"`), or a control refusal / transport failure.
+ */
+export type PantermWorkspaceTargetResult =
+	| { readonly ok: true; readonly target: PantermWorkspaceTarget | null }
+	| { readonly ok: false; readonly kind: "invalid-reply"; readonly fieldCount: number; readonly error: string }
+	| PantermControlFailure;
 
 export type PantermEvent =
 	| { readonly type: "opened"; readonly surface: PantermSurface }
