@@ -58,6 +58,8 @@ const httpModules = new Map([
 	["src/core/make-directory.ts", new Set(["makeDirectory"])],
 	// The Start-menu jump list offers the operator's linked folders, read from user settings alone.
 	["src/core/linked-folders.ts", new Set(["readUserLinkedFolders"])],
+	["src/core/recent-projects.ts", new Set(["recentProjectFolders"])],
+	["src/core/window-settings.ts", new Set(["readUserWindowSettings"])],
 	// The GUI opens links with the CLI's opener choice and SSH rule; its loopback check, spawn and reaping stay its own.
 	["src/core/open-browser.ts", new Set(["isSshSession", "urlOpener"])],
 	["src/domains/install/install-method.ts", new Set(["readInstallerRecord"])],
