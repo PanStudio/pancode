@@ -98,6 +98,14 @@ export function createTerminalTool(deps: TerminalToolDeps): ToolSpec {
 				const { plan } = admission;
 				const opened = await host.open(plan, options?.signal);
 				if (!opened.ok) return failed(opened, `open ${plan.name}`);
+				if (opened.entry.exited && opened.entry.exited.code !== 0) {
+					const exitCode = opened.entry.exited.code;
+					return {
+						kind: "error",
+						message: `terminal: ${opened.entry.name} exited with code ${exitCode}; its output is still open in the window.`,
+						details: { action: "open", name: opened.entry.name, exitCode },
+					};
+				}
 				const placement =
 					plan.where === "tab"
 						? "as a new tab"
