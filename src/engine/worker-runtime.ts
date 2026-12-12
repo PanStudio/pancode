@@ -105,7 +105,6 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		heldRunEnd: null,
 		recoveryResuming: false,
 		wakeRecoveryWait: null,
-		startedMono: performance.now(),
 		get registry() {
 			return registry;
 		},

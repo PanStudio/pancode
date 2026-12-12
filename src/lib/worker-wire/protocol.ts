@@ -123,6 +123,8 @@ export const WORKER_ADMISSION_WAIT_MS = 30_000;
 export interface WorkerAdmitFrame {
 	type: "admit";
 	specDigest: string;
+	/** Parent epoch ms sampled on verified admit for SSH workers so remote timers track parent time monotonically. */
+	now?: number;
 }
 
 /**

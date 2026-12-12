@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { performance } from "node:perf_hooks";
 import { isRecord } from "../core/type-guards.js";
 import {
 	parseLedgerDeltaFrame,
@@ -66,7 +67,7 @@ interface WorkerStdinDemux {
 	 * channel closing first, and after `timeoutMs`. Steers, permission decisions,
 	 * and ledger deltas that arrive while this waits stay buffered for their handlers.
 	 */
-	awaitAdmission(expectedDigest: string, timeoutMs: number): Promise<void>;
+	awaitAdmission(expectedDigest: string, timeoutMs: number, requireClock?: boolean): Promise<(() => number) | undefined>;
 	/** Post-spec lines that were malformed, unhandled, duplicate-admit, or oversized. */
 	droppedLineCount(): number;
 	/**
@@ -218,23 +219,27 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 	let channelCloseHandler: (() => void) | null = null;
 	let channelCloseDelivered = false;
 	let channelClosedAfterSpec = false;
-	// Undefined until an admit frame arrives; null when it carried no usable digest.
-	let admittedDigest: string | null | undefined;
+	// Undefined until an admit frame arrives; `digest` null means unusable digest, `now` null means invalid clock.
+	let admitted: { digest: string | null; now: (() => number) | null | undefined } | undefined;
 	let admission: {
 		expected: string;
-		resolve: () => void;
+		requireClock: boolean;
+		resolve: (clock: (() => number) | undefined) => void;
 		reject: (err: Error) => void;
 		timer: ReturnType<typeof setTimeout>;
 	} | null = null;
 
-	function admissionVerdict(expected: string): Error | null {
-		if (admittedDigest === null || admittedDigest === undefined) {
+	function admissionVerdict(expected: string, requireClock: boolean): Error | null {
+		if (admitted === undefined || admitted.digest === null) {
 			return new Error("the admit frame carried no spec digest");
 		}
-		if (admittedDigest !== expected) {
+		if (admitted.digest !== expected) {
 			return new Error(
-				`the admit frame names spec digest ${admittedDigest.slice(0, 12)}, but this worker attested ${expected.slice(0, 12)}`,
+				`the admit frame names spec digest ${admitted.digest.slice(0, 12)}, but this worker attested ${expected.slice(0, 12)}`,
 			);
+		}
+		if (admitted.now === null || (requireClock && admitted.now === undefined)) {
+			return new Error("the admit frame carried no usable parent clock");
 		}
 		return null;
 	}
@@ -244,7 +249,7 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 		if (wait === null) return;
 		admission = null;
 		clearTimeout(wait.timer);
-		if (error === null) wait.resolve();
+		if (error === null) wait.resolve(admitted?.now ?? undefined);
 		else wait.reject(error);
 	}
 
@@ -337,13 +342,24 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 		}
 		if (value.type === "admit") {
 			// Only the first verdict counts; a repeat cannot revoke or re-grant it.
-			if (admittedDigest !== undefined) {
+			if (admitted !== undefined) {
 				droppedLines += 1;
 				return;
 			}
 			const digest = value.specDigest;
-			admittedDigest = typeof digest === "string" && SHA256_HEX.test(digest) ? digest : null;
-			if (admission !== null) finishAdmission(admissionVerdict(admission.expected));
+			const validDigest = typeof digest === "string" && SHA256_HEX.test(digest) ? digest : null;
+			let clock: (() => number) | null | undefined;
+			if (value.now !== undefined) {
+				if (typeof value.now === "number" && Number.isFinite(value.now) && value.now > 0) {
+					const parentNow = value.now;
+					const admittedAtMono = performance.now();
+					clock = () => parentNow + (performance.now() - admittedAtMono);
+				} else {
+					clock = null;
+				}
+			}
+			admitted = { digest: validDigest, now: clock };
+			if (admission !== null) finishAdmission(admissionVerdict(admission.expected, admission.requireClock));
 			return;
 		}
 		droppedLines += 1;
@@ -445,21 +461,21 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 			holdHandler = handler;
 		},
 		onLedgerDelta: ledgerDeltas.on,
-		awaitAdmission(expectedDigest: string, timeoutMs: number): Promise<void> {
+		awaitAdmission(expectedDigest: string, timeoutMs: number, requireClock = false): Promise<(() => number) | undefined> {
 			if (admission !== null) return Promise.reject(new Error("admission is already being awaited"));
-			if (admittedDigest !== undefined) {
-				const error = admissionVerdict(expectedDigest);
-				return error === null ? Promise.resolve() : Promise.reject(error);
+			if (admitted !== undefined) {
+				const error = admissionVerdict(expectedDigest, requireClock);
+				return error === null ? Promise.resolve(admitted.now ?? undefined) : Promise.reject(error);
 			}
 			if (closed) {
 				return Promise.reject(new Error("the control channel closed before the orchestrator admitted this worker"));
 			}
-			return new Promise<void>((resolve, reject) => {
+			return new Promise<(() => number) | undefined>((resolve, reject) => {
 				const timer = setTimeout(
 					() => finishAdmission(new Error(`no admit frame arrived within ${timeoutMs} ms of the announce`)),
 					timeoutMs,
 				);
-				admission = { expected: expectedDigest, resolve, reject, timer };
+				admission = { expected: expectedDigest, requireClock, resolve, reject, timer };
 			});
 		},
 		droppedLineCount(): number {

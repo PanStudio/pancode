@@ -161,19 +161,11 @@ function workerSpecForSshHost(
 	host: SshHostEndpoint,
 	spec: WorkerSpec,
 	detach?: { runId: string; token: string },
-	now: number = Date.now(),
 ): WorkerSpec {
 	// A dev-root owner token means nothing on another host's registry and must not leave this machine.
 	const { devRootOwner: _local, ...portable } = spec;
-	// Rebase wallMs to the remaining parent budget at spawn time so remote monotonic timers account for queue and earlier-attempt elapsed time.
-	const time = spec.limits?.time;
-	const limits =
-		time !== undefined && Number.isFinite(time.deadlineAt)
-			? { ...spec.limits, time: { ...time, wallMs: Math.max(1, time.deadlineAt - now) } }
-			: spec.limits;
 	return {
 		...portable,
-		...(limits !== undefined ? { limits } : {}),
 		...(detach !== undefined ? { detach } : {}),
 		connection: {
 			...spec.connection,
@@ -284,7 +276,7 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 			const detachRunId = spec.telemetryContext?.runId;
 			const detach =
 				detachRunId !== undefined ? { runId: detachRunId, token: randomBytes(16).toString("hex") } : undefined;
-			const sshSpec = workerSpecForSshHost(host, spec, detach, (spawnOpts?.now ?? Date.now)());
+			const sshSpec = workerSpecForSshHost(host, spec, detach);
 			const reconnectBudgetMs = opts?.reconnectBudgetMs ?? DEFAULT_RECONNECT_BUDGET_MS;
 			const reconnectInitialDelayMs = opts?.reconnectInitialDelayMs ?? DEFAULT_RECONNECT_INITIAL_DELAY_MS;
 			let remoteAttestation: WorkerAttestation | null = null;
@@ -315,6 +307,7 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 			};
 			const worker = spawnWorkerProcess(sshBinary, buildSshArgs(host, buildRemoteWorkerCommand(host, cwd)), sshSpec, {
 				...baseSpawnOpts,
+				admitClock: true,
 				onFrame: (kind) => {
 					if (kind === "bulk") bulkSeq += 1;
 					else if (kind === "gap") evidenceGap = true;

@@ -71,8 +71,8 @@ export interface WorkerRunInput {
 	 * without them keeps the role table, the settings' response bound and no wall clock.
 	 */
 	limits?: RunLimits;
-	/** True when running on a remote host whose wall clock may differ from the orchestrator's. */
-	remoteClock?: boolean;
+	/** Clock returning parent-aligned epoch ms; defaults to `Date.now` for local runs. */
+	now?: () => number;
 	/** The dispatcher's cache lane for this run; absent means the first. */
 	cacheLane?: number;
 	/** Orchestrator-resolved runtime decision carried on the WorkerSpec. */

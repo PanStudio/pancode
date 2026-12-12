@@ -54,12 +54,7 @@ function retryableWorkerFailure(scope: WorkerRunScope): { message: string; delay
 	const backoffMs = recoveryRetryDelayMs(scope.recoveryAttempts + 1, retry, failure);
 	const delayMs = Math.max(backoffMs, statedMs ?? 0);
 	const timeLimits = scope.input.limits?.time;
-	const exceedsDeadline =
-		timeLimits === undefined
-			? false
-			: scope.input.remoteClock === true
-				? performance.now() - scope.startedMono + delayMs >= timeLimits.wallMs
-				: Date.now() + delayMs >= timeLimits.deadlineAt;
+	const exceedsDeadline = timeLimits !== undefined && (scope.input.now ?? Date.now)() + delayMs >= timeLimits.deadlineAt;
 	if (scope.recoveryWaitedMs + delayMs > RATE_LIMIT_WAIT_BUDGET_MS || exceedsDeadline) return null;
 	return { message: failure.message, delayMs };
 }
