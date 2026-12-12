@@ -29,6 +29,13 @@
 			"height": 630,
 			"sha256": "6c5f627efb6d922adea2c0dd324c34d0c494a51584ac2a131c4814ee544957c1"
 		},
+		"cli-data-analytics-setup": {
+			"source": "assets/guides/cli-data-analytics-setup.png",
+			"path": "assets/social/cli-data-analytics-setup.png",
+			"width": 1200,
+			"height": 630,
+			"sha256": "0c3050bb1bbbf5942a6e1140edccf2eb71ef85fc85ee20eed424a44631aa888c"
+		},
 		"cli-diffusion-mercury": {
 			"source": "assets/guides/cli-diffusion-mercury.png",
 			"path": "assets/social/cli-diffusion-mercury.png",

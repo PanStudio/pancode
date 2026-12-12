@@ -44,6 +44,7 @@ INPUTS = {
     "assets/guides/cli-hub-dry-run.webp": [640, 1024, 1600],
     "assets/guides/tui-hub-installed.webp": [640, 1024, 1600],
     "assets/guides/cli-hub-list-plugin.webp": [640, 1024, 1600],
+    "assets/guides/cli-data-analytics-setup.webp": [640, 1024, 1600],
     "assets/guides/tui-interop.webp": [640, 1024, 1600],
     "assets/guides/cli-interop-inspect.webp": [640, 1024, 1600],
     "assets/guides/cli-doctor.webp": [640, 1024, 1600],
