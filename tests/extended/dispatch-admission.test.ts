@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
-import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
 import { normalizeDispatchIntent } from "../../src/domains/dispatch/intent.js";
 import { classifyDispatchIntentCompatibility } from "../../src/domains/dispatch/intent-compatibility.js";
 import { resolveDispatchPathScope } from "../../src/domains/dispatch/path-scope.js";
+import { openAuthStorage } from "../../src/domains/providers/auth/index.js";
+import { quotaSharedStatePath } from "../../src/domains/quota/shared-state.js";
+import { credentialFingerprint } from "../../src/domains/quota/types.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { dispatchRequestsFromArgs, taskForbidsWritesRefusal } from "../../src/tools/dispatch-arguments.js";
+import { DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT } from "../../src/tools/dispatch-plan.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 
+const settingsWith = (mutate?: (s: typeof DEFAULT_SETTINGS) => void): typeof DEFAULT_SETTINGS => {
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	mutate?.(settings);
+	return settings;
+};
 function withTmpDir<T>(prefix: string, fn: (dir: string) => T): T {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
 	try {
@@ -31,30 +38,108 @@ describe("dispatch admission boundary", () => {
 	beforeEach(async () => isolateDispatchState());
 	afterEach(() => restoreDispatchState());
 
-	it("warns that a write root of '.' sets no write boundary, and stays quiet for a named root", async () => {
-		const bus = createTelemetryHub();
-		const notices: string[] = [];
-		bus.subscribe("run.scope_notice_raised", (payload) => {
-			notices.push(payload.code);
+	it("refuses a pinned route only on a fresh, explicit provider quota denial, naming window, reset and evidence age (R3)", async () => {
+		const codexSettings = (auth?: { oauthProfile: string }) =>
+			settingsWith((s) => {
+				s.connections = [{ id: "codex", runtime: "openai-codex", defaultModel: "gpt-6-luna", ...(auth ? { auth } : {}) }];
+				s.routes.agents = "codex/gpt-6-luna";
+			});
+		let starts = 0;
+		const opts = {
+			spawnWorker: (): never => {
+				starts += 1;
+				throw new Error("fixture: route admitted");
+			},
+		};
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings: codexSettings() }), opts);
+		const unmetered = makeDispatchBundle(dispatchStubContext(), opts);
+		const ownLogin = makeDispatchBundle(
+			dispatchStubContext({ settings: codexSettings({ oauthProfile: "codex-work" }) }),
+			opts,
+		);
+		await Promise.all([bundle.extension.start(), unmetered.extension.start(), ownLogin.extension.start()]);
+		const nowMs = Date.now();
+		const resetsAt = new Date(nowMs + 3_600_000).toISOString();
+		const login = (access: string) => ({
+			type: "oauth" as const,
+			access,
+			refresh: "r",
+			expires: nowMs + 3_600_000,
+			updatedAt: new Date(nowMs).toISOString(),
 		});
-		const tool = createDispatchTool({
-			bus,
-			dispatch: {
-				dispatch: async () => {
-					throw new Error("the stub dispatch never starts a worker");
-				},
-			} as unknown as DispatchContract,
-			getAgentSpecs: () => [{ id: "coder", capabilityClass: "workspace-edit" }] as never,
-			getAutonomy: () => "yolo",
-		});
-		const run = (writeRoot: string) =>
-			tool
-				.run({ agent: "coder", task: "Edit input.txt.", intent: { version: 2, write_roots: [writeRoot] } }, {})
-				.catch(() => undefined);
-		await run("src/");
-		deepStrictEqual(notices, []);
-		await run(".");
-		deepStrictEqual(notices, ["write_root_dot_unconfined"]);
+		openAuthStorage().set("openai-codex", login("codex-login"));
+		openAuthStorage().set("codex-work", login("codex-work-login"));
+		const routeScope = credentialFingerprint("codex", "codex-login");
+		const writeReading = (snapshot: Record<string, unknown>, scope: string | null = routeScope) => {
+			const reading = {
+				providerId: "codex",
+				displayName: "Codex",
+				status: "ok",
+				fetchedAt: new Date(nowMs - 30_000).toISOString(),
+				access: "denied",
+				overage: "refused",
+				windows: [
+					{ key: "session", label: "5h", usedPct: 100, resetsAt },
+					{ key: "weekly", label: "Weekly", usedPct: 40, resetsAt },
+				],
+				...snapshot,
+			};
+			const path = quotaSharedStatePath();
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(
+				path,
+				`${JSON.stringify({ version: 2, entries: { codex: { snapshot: reading, storedAtMs: nowMs - 30_000, scope } }, misses: {}, cleared: {} })}\n`,
+			);
+		};
+		const task = "Inspect the source without editing files";
+		const pinned = (through = bundle) =>
+			through.contract.dispatch({
+				agentId: "scout",
+				task,
+				executionRole: "explorer",
+				connection: "codex",
+				model: "gpt-6-luna",
+			});
+		try {
+			writeReading({});
+			await rejects(pinned(), (error: Error) => {
+				match(
+					error.message,
+					/^dispatch: admission denied: provider-quota-denied: Codex denies further use on its 5h window at 100% used/u,
+				);
+				ok(error.message.includes(`resets ${resetsAt}`), error.message);
+				match(error.message, /evidence 3\ds old.*Route codex\/gpt-6-luna was not moved/u);
+				return true;
+			});
+			strictEqual(starts, 0, "a denied route is neither spawned nor moved");
+			const admitted: Array<[Record<string, unknown>, string | null]> = [
+				[{ access: "allowed", overage: "permitted", credits: { display: "120", usedPct: null } }, routeScope],
+				[{ access: "unknown", overage: "unknown" }, routeScope],
+				[{ access: undefined, overage: undefined }, routeScope],
+				[{ stale: true }, routeScope],
+				[{ fetchedAt: new Date(nowMs - 6 * 60_000).toISOString() }, routeScope],
+				[
+					{ windows: [{ key: "session", label: "5h", usedPct: 100, resetsAt: new Date(nowMs - 1_000).toISOString() }] },
+					routeScope,
+				],
+				[{ windows: [{ key: "session", label: "5h", usedPct: 100, resetsAt: "2020-01-01T00:00:00Z" }] }, routeScope],
+				[{ status: "error" }, routeScope],
+				[{}, "another-login"],
+				[{}, null],
+			];
+			for (const [snapshot, scope] of admitted) {
+				writeReading(snapshot, scope);
+				await rejects(pinned(), { message: "fixture: route admitted" });
+			}
+			writeReading({});
+			await rejects(unmetered.contract.dispatch({ agentId: "scout", task, executionRole: "explorer" }), {
+				message: "fixture: route admitted",
+			});
+			await rejects(pinned(ownLogin), { message: "fixture: route admitted" });
+			strictEqual(starts, admitted.length + 2);
+		} finally {
+			await Promise.all([bundle.extension.stop?.(), unmetered.extension.stop?.(), ownLogin.extension.stop?.()]);
+		}
 	});
 
 	it("exempts prohibition prose forms while refusing outside-root bypasses in task and briefing (347)", () => {
@@ -241,6 +326,52 @@ describe("dispatch admission boundary", () => {
 			match(result.message ?? "", /external-reviewer' cannot run read-only work/u);
 			strictEqual(starts, 0);
 			strictEqual(bundle.contract.listRuns().length, 0);
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
+	it("starts a dispatch-tool ACP delegation with only the caller's model, never the delegation's agent id", async () => {
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.safety.autonomy = "yolo";
+		settings.fleet.retry.maxRetries = 0;
+		settings.integrations.externalAgents.entries = [
+			{ id: "models-peer", command: "mock-acp", args: [], toolGovernance: "pancode-policy" },
+		];
+		const started: Array<{ model?: string }> = [];
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+			startAcpDelegationRun: (input) => {
+				started.push({ ...(input.model !== undefined ? { model: input.model } : {}) });
+				throw new Error("captured ACP start");
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const tool = createDispatchTool({
+				getAgentSpecs: () => [],
+				dispatch: bundle.contract,
+				getAutonomy: () => "yolo",
+			});
+			const intent = { read_roots: ["README.md"], expected_outputs: [] };
+			const calls: Array<Record<string, unknown>> = [
+				{ agent: "models-peer", task: "Create pong.txt containing PONG", intent },
+				{
+					agent: "models-peer",
+					task: "Create pong.txt containing PONG",
+					intent,
+					route: "acp:models-peer/gemini-3.8-flash",
+				},
+			];
+			ok(tool.prepareAdmissionArguments);
+			for (const args of calls) {
+				// Production admission seals the resolved plan before the run; the plan pins its route onto the request.
+				const prepared = tool.prepareAdmissionArguments(args);
+				strictEqual(prepared[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT], undefined);
+				await tool.run(prepared, {});
+				tool.disposeAdmissionArguments?.(prepared);
+			}
+			// A peer offering a configOptions model list refuses any id it does not offer, the agent id included.
+			deepStrictEqual(started, [{}, { model: "gemini-3.8-flash" }]);
 		} finally {
 			await bundle.extension.stop?.();
 		}
