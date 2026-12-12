@@ -514,7 +514,7 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 	readonly terminationScope: AcpTerminationScope = process.platform === "win32" ? "child" : "process-group";
 	private nextId = 1;
 	private buffer = "";
-	private discardingLine = false;
+	private stdoutOversized = false;
 	private isClosed = false;
 	private inputEnded = false;
 	private childHandlesClosed = false;
@@ -677,15 +677,8 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 	}
 
 	private consumeStdout(chunk: string): void {
-		if (this.isClosed) return;
-		let remaining = chunk;
-		if (this.discardingLine) {
-			const idx = remaining.indexOf("\n");
-			if (idx === -1) return;
-			this.discardingLine = false;
-			remaining = remaining.slice(idx + 1);
-		}
-		this.buffer += remaining;
+		if (this.stdoutOversized) return;
+		this.buffer += chunk;
 		for (;;) {
 			const idx = this.buffer.indexOf("\n");
 			if (idx === -1) break;
@@ -697,18 +690,15 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 				return;
 			}
 			this.handleLine(line);
-			if (this.isClosed) {
-				this.buffer = "";
-				return;
-			}
+			if (this.stdoutOversized) return;
 		}
 		if (exceedsLineBytes(this.buffer, ACP_MAX_CHILD_STDOUT_LINE_BYTES)) {
-			this.discardingLine = true;
 			this.failOversizedStdoutLine();
 		}
 	}
 
 	private failOversizedStdoutLine(): void {
+		this.stdoutOversized = true;
 		this.buffer = "";
 		this.closeChannel(new AcpProtocolError(`ACP stdout line exceeded ${ACP_MAX_CHILD_STDOUT_LINE_BYTES} byte limit`));
 		this.signalOwnedScope("SIGTERM");
