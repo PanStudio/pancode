@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { GLYPH } from "../../core/glyphs.js";
 import { sameDirectory } from "../../core/leading-cd.js";
-import { liveSessionView, ownerOnThisHost } from "../heartbeat/heartbeat.js";
+import type { LiveSessionRecord } from "../heartbeat/heartbeat.js";
+import { listLiveSessions, liveSessionView, ownerOnThisHost } from "../heartbeat/heartbeat.js";
 import {
 	focusPantermTab,
 	isPantermControlAvailable,
@@ -142,6 +143,21 @@ function sameFolder(pane: PantermSurface, cwd: string): boolean {
 	return pane.cwd !== "" && (pane.cwd === cwd || sameDirectory(pane.cwd, cwd));
 }
 
+function matchLivePane(panes: readonly PantermSurface[], record: LiveSessionRecord): PantermSurface | undefined {
+	const { pid, pantermPane, cwd } = record;
+	const ancestors = sessionAncestors(pid);
+	// Pane numbers repeat across windows with different control channels. Prefer process identity;
+	// Windows has no pid, so corroborate its pane id with the session's OSC 7 folder when reported.
+	return (
+		panes.find((p) => p.pid === pid) ??
+		panes.find((p) => p.pid !== null && ancestors.has(p.pid)) ??
+		panes.find(
+			(p) =>
+				p.id === pantermPane && (p.pid === null || process.platform === "darwin") && (p.cwd === "" || sameFolder(p, cwd)),
+		)
+	);
+}
+
 async function focusPane(id: string): Promise<ThreadTabResult> {
 	const focused = await focusPantermTab(id);
 	return focused.ok ? { ok: true, tab: "focused" } : focused;
@@ -159,25 +175,25 @@ async function focusExisting(request: ThreadTabRequest, tag: string): Promise<Th
 	if (live !== null) {
 		const owner = ownerOnThisHost(live);
 		if (owner === "alive") {
-			const { pid, pantermPane, cwd } = live.record;
-			const ancestors = sessionAncestors(pid);
-			// Pane numbers repeat across windows with different control channels. Prefer process identity;
-			// Windows has no pid, so corroborate its pane id with the session's OSC 7 folder when reported.
-			const match =
-				panes.find((p) => p.pid === pid) ??
-				panes.find((p) => p.pid !== null && ancestors.has(p.pid)) ??
-				panes.find(
-					(p) =>
-						p.id === pantermPane && (p.pid === null || process.platform === "darwin") && (p.cwd === "" || sameFolder(p, cwd)),
-				);
+			const match = matchLivePane(panes, live.record);
 			if (match) return focusPane(match.id);
 		}
 		if (owner === "alive" || (owner === "foreign" && !live.stale))
 			return { ok: false, error: "This session is open in another terminal; switch to it there." };
 	}
-	// The launch tag survives renames and a restart of the caller, but not the pane it identifies.
-	const known = panes.find((p) => p.tag === tag || p.tag === request.sessionId);
-	if (known) return focusPane(known.id);
+	// The launch tag survives renames and a restart of the caller, but not the pane it identifies;
+	// skip a tagged pane that another live session now occupies.
+	const tagged = panes.filter((p) => p.tag === tag || p.tag === request.sessionId);
+	if (tagged.length > 0) {
+		const occupied = new Set<string>();
+		for (const view of listLiveSessions().sessions) {
+			if (view.record.id === request.sessionId || ownerOnThisHost(view) !== "alive") continue;
+			const pane = matchLivePane(panes, view.record);
+			if (pane) occupied.add(pane.id);
+		}
+		const known = tagged.find((p) => !occupied.has(p.id));
+		if (known) return focusPane(known.id);
+	}
 	const title = pantermTabTitle(request.title);
 	if (!title) return null;
 	const titled = new Set(
