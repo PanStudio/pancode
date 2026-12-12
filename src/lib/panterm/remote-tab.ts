@@ -393,10 +393,12 @@ export async function runRemoteTabViewerLoop(options: RemoteTabViewerLoopOptions
 			attempts += 1;
 			incidentAttempts += 1;
 			const currentAttempt = attempts;
+			const probeStartup = options.inspectStatus !== undefined;
+			const attemptState: RemoteTabViewerState = currentAttempt === 1 ? "attaching" : "reconnecting";
 			let activeSpawnSpec = options.spawnSpec;
 			if (options.prepareAttempt !== undefined) {
 				ttyDiscarder.start();
-				options.onStateChange?.(currentAttempt === 1 ? "attaching" : "reconnecting", currentAttempt);
+				options.onStateChange?.(attemptState, currentAttempt);
 				const prepared = await options.prepareAttempt(currentAttempt);
 				if (options.signal?.aborted) return finish("detached");
 				if (!prepared.ok) {
@@ -405,7 +407,6 @@ export async function runRemoteTabViewerLoop(options: RemoteTabViewerLoopOptions
 					reconnectDeadline ??= now + budgetMs;
 					const remaining = reconnectDeadline - now;
 					if (remaining <= 0 || delayMs >= remaining) return finish("disconnected");
-					options.onStateChange?.("reconnecting", currentAttempt);
 					try {
 						await sleep(delayMs, undefined, options.signal ? { signal: options.signal } : undefined);
 					} catch {
@@ -416,11 +417,12 @@ export async function runRemoteTabViewerLoop(options: RemoteTabViewerLoopOptions
 					continue;
 				}
 				activeSpawnSpec = prepared.spawnSpec;
+				if (!probeStartup) ttyDiscarder.restore();
+			} else {
+				if (probeStartup) ttyDiscarder.start();
+				else ttyDiscarder.restore();
+				options.onStateChange?.(attemptState, currentAttempt);
 			}
-			const probeStartup = options.inspectStatus !== undefined;
-			if (probeStartup) ttyDiscarder.start();
-			else ttyDiscarder.restore();
-			options.onStateChange?.(currentAttempt === 1 ? "attaching" : "reconnecting", currentAttempt);
 			const viewerRun = await spawnViewerOnce(activeSpawnSpec, {
 				...(options.signal !== undefined ? { signal: options.signal } : {}),
 				...(probeStartup

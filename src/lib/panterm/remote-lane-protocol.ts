@@ -109,9 +109,12 @@ function validateRemoteLanePayload(raw: unknown): RemoteLaneActionPayload | null
 	if (rec === null || typeof rec.op !== "string") return null;
 	switch (rec.op) {
 		case "open": {
-			const destination = typeof rec.destination === "string" ? rec.destination : "";
-			const cwd = typeof rec.cwd === "string" ? rec.cwd : "";
-			const ticket = typeof rec.ticket === "string" ? rec.ticket : "";
+			const destination = rec.destination;
+			const cwd = rec.cwd;
+			const ticket = rec.ticket;
+			if (typeof destination !== "string" || typeof cwd !== "string" || typeof ticket !== "string") {
+				return null;
+			}
 			if (
 				!isValidLaneDestination(destination) ||
 				!isValidLaneCwd(cwd, destination === "local") ||
@@ -122,13 +125,20 @@ function validateRemoteLanePayload(raw: unknown): RemoteLaneActionPayload | null
 			return { op: "open", destination, cwd, ticket };
 		}
 		case "split": {
-			const handle = typeof rec.handle === "string" ? rec.handle : "";
+			const handle = rec.handle;
 			const direction = rec.direction;
-			const cwd = typeof rec.cwd === "string" ? rec.cwd : "";
-			const ticket = typeof rec.ticket === "string" ? rec.ticket : "";
+			const cwd = rec.cwd;
+			const ticket = rec.ticket;
+			if (
+				typeof handle !== "string" ||
+				typeof cwd !== "string" ||
+				typeof ticket !== "string" ||
+				(direction !== "right" && direction !== "down")
+			) {
+				return null;
+			}
 			if (
 				(handle.length > 0 && !isValidRemoteLaneHandle(handle)) ||
-				(direction !== "right" && direction !== "down") ||
 				!isValidLaneCwd(cwd, false) ||
 				!isValidRemoteLaneTicket(ticket)
 			) {
