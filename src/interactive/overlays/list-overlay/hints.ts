@@ -95,7 +95,7 @@ export function hintEntries(ctx: ListOverlayHintState): { entries: HintEntry[]; 
 	const hasDetail = !!filteredItems(ctx)[ctx.selectedIndex]?.detail;
 	if (hasDetail && ctx.detailPaneDrawn) hintEntries.push({ key: "PgUp/PgDn", verb: "scroll detail" });
 	if (ctx.options.filterable) {
-		hintEntries.push(ctx.options.explicitSearch ? { key: "/", verb: "filter", critical: true } : FILTER_HINT);
+		hintEntries.push(ctx.options.explicitSearch ? { key: "/", verb: "search", critical: true } : FILTER_HINT);
 	}
 	hintEntries.push(...(ctx.options.globalHints ?? []));
 

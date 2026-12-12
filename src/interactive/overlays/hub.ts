@@ -360,6 +360,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		},
 		filterable: true,
 		explicitSearch: true,
+		filterPlaceholder: "type to search",
 		fullScreen: true,
 		layout: "split",
 		emptyMessage: () =>
@@ -371,7 +372,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 				? "Press r to read the hub again; n opens the notices."
 				: view.mode === "browse"
 					? "Press d, f or l to adjust filters, b for Installed, register a local package with pancode hub register <path>, import one with /hub import <path>, or press o to adopt from another local agent."
-					: "Press b to browse installable packages by domain, or f to adjust the filter.",
+					: "Press b to browse installable packages by domain, or f to change kind.",
 		emptyError: () => failure,
 		status: (width) =>
 			hubStatusLine(
@@ -391,7 +392,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			{ key: "b", verb: "browse/installed", short: "view" },
 			{ key: "s", verb: "user/project", short: "scope" },
 			{ key: "d", verb: "domain" },
-			{ key: "f", verb: "filter" },
+			{ key: "f", verb: "kind" },
 			{ key: "l", verb: "provenance" },
 			{ key: "n", verb: "notices" },
 			{ key: "o", verb: `adopt ${GLYPH.sep} /hub import <path>`, short: "adopt" },
@@ -423,7 +424,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 			},
 			f: () => {
 				view.selector = cycleNext(SELECTOR_CYCLE, view.selector);
-				deps.notice("info", view.selector ? `Filter: ${view.selector}.` : "Showing all kinds and components.");
+				deps.notice("info", view.selector ? `Kind: ${view.selector}.` : "Showing all kinds and components.");
 				handle.refreshTabs();
 			},
 			l: () => {
