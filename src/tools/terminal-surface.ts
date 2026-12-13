@@ -48,7 +48,7 @@ interface ShellEffect {
  * What admission resolved for one call, bound to the exact arguments object admission and execution share. The
  * operator approves the surface and plan resolved here; the body runs on them, never on a name looked up again.
  */
-export type TerminalAdmission =
+type TerminalAdmission =
 	| { readonly kind: "unavailable"; readonly reason: string }
 	| { readonly kind: "refused"; readonly message: string }
 	| { readonly kind: "list" }
