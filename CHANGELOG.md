@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reading a non-regular file such as a named pipe in the state directory now fails promptly instead of hanging the reader.
 - A plugin install or catalog check whose Git command fails to start now reports the error instead of terminating PanCode.
 - The first prompt in a new terminal session is sent to the model again; since 0.9.10 it was recorded and nothing answered until a second prompt.
 - On Windows with no `VISUAL` or `EDITOR` set, PanCode picks an editor only among the file types `PATHEXT` names, so it no longer hands an extensionless script such as Git's `vi` to the command shell.
