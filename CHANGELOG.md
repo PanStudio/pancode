@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `PANCODE_INTEROP_HOME` now also redirects where `/usage` reads the Claude Code, Codex CLI, Antigravity and Copilot sign-ins, as documented, and the Copilot quota row detects a sign-in kept under `$XDG_CONFIG_HOME/github-copilot` the way setup does.
 - The Anthropic Max quota reading taken from response headers is no longer journaled a second time as a usage poll, and a fresh process, such as the context tool's route review, now sees the quota readings another PanCode process already polled, so a role whose first target is out of quota on a polled account is flagged.
 - `pancode` and `pancode run` now judge a stored credential at startup the way a turn does: an entry with no type, or of the wrong kind for the connection (an OAuth login under an API key connection, say), no longer passes the startup check only to fail on the first turn, and the stored copy of a connection's key variable that setup writes for the desktop app now counts when the variable is unset.
 - A project's `.pancode/model-catalog.d/` overlay now applies only when you have trusted that project's settings, since it changes model capabilities and request quirks the same way settings do. An untrusted one is skipped with one notice naming `pancode config trust settings`.
