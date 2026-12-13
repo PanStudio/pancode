@@ -125,6 +125,8 @@ export interface SessionControlMachine {
 	/** Advance view sequence and notify observers when external runtime facts (work/decisions) changed. */
 	bumpViewSeq(): void;
 	/** Returns the active grantId only when `linkId` currently holds input; otherwise null. */
+	/** A machine built before the host's session existed takes the first real id, keeping its links and grants. Returns false unless it is still "pending". */
+	adoptSessionId(sessionId: string): boolean;
 	grantFor(linkId: string): string | null;
 	hasLiveLink(linkId: string): boolean;
 	admitLink(
@@ -219,6 +221,8 @@ interface LiveLink {
 
 interface MachineState {
 	readonly config: SessionControlMachineConfig;
+	/** "pending" until the host's session exists; then the first real id, once (see adoptSessionId). */
+	sessionId: string;
 	readonly incarnation: string;
 	readonly independentHost: boolean;
 	linkSeq: number;
@@ -342,7 +346,7 @@ function buildControlView(
 	};
 	return {
 		seq: m.seq,
-		sessionId: m.config.sessionId,
+		sessionId: m.sessionId,
 		mode: m.mode,
 		work: facts.work,
 		grantState: currentGrant.state,
@@ -364,7 +368,7 @@ function releaseHeadlessCallerOnce(
 ): HeadlessCallerExitEvent | null {
 	if (m.headlessCaller.status !== "waiting") return null;
 	const exitEvent: HeadlessCallerExitEvent = {
-		sessionId: m.config.sessionId,
+		sessionId: m.sessionId,
 		reason,
 		exitCode,
 		notice,
@@ -379,9 +383,9 @@ function releaseHeadlessCallerOnce(
 }
 
 function checkSession(m: MachineState, sessionId: string): SessionControlDenial | null {
-	if (m.mode === "ended") return deny("session-ended", `session ${m.config.sessionId} has ended`);
-	if (sessionId !== m.config.sessionId) {
-		return deny("session-mismatch", `action targeted session ${sessionId}, not ${m.config.sessionId}`);
+	if (m.mode === "ended") return deny("session-ended", `session ${m.sessionId} has ended`);
+	if (sessionId !== m.sessionId) {
+		return deny("session-mismatch", `action targeted session ${sessionId}, not ${m.sessionId}`);
 	}
 	return null;
 }
@@ -431,6 +435,7 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 	const incarnation = config.incarnation ?? freshHostIncarnation();
 	const m: MachineState = {
 		config,
+		sessionId: config.sessionId,
 		incarnation,
 		independentHost: config.independentHost === true,
 		linkSeq: 0,
@@ -479,12 +484,14 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 	};
 
 	return {
-		sessionId: config.sessionId,
+		get sessionId() {
+			return m.sessionId;
+		},
 		incarnation,
 		initialLinkId,
 		initialGrantId,
 		state: () => ({
-			sessionId: config.sessionId,
+			sessionId: m.sessionId,
 			incarnation,
 			ownerPrincipalId: config.ownerPrincipalId,
 			mode: m.mode,
@@ -496,6 +503,12 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 		}),
 		controlView: (forLinkId, facts) => buildControlView(m, forLinkId, facts),
 		bumpViewSeq: () => notifyChanged(m),
+		adoptSessionId: (sessionId) => {
+			if (m.sessionId !== "pending" || m.mode === "ended") return false;
+			m.sessionId = sessionId;
+			notifyChanged(m);
+			return true;
+		},
 		grantFor: (linkId) => (m.grant.state === "held" && m.grant.linkId === linkId ? m.grant.grantId : null),
 		hasLiveLink: (linkId) => m.links.has(linkId),
 		admitLink: (input) => {
@@ -631,7 +644,7 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 				m,
 				"rescued",
 				HEADLESS_TAKEOVER_EXIT_CODE,
-				formatHeadlessTakeoverNotice(m.config.sessionId),
+				formatHeadlessTakeoverNotice(m.sessionId),
 			);
 			if (callerExit === null) return deny("caller-already-released", "headless caller was already released");
 			notifyChanged(m);
@@ -682,7 +695,7 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 		},
 		authorizeStop,
 		settleHeadlessCaller: (input) => {
-			if (m.mode === "ended") return deny("session-ended", `session ${config.sessionId} has ended`);
+			if (m.mode === "ended") return deny("session-ended", `session ${m.sessionId} has ended`);
 			if (m.mode !== "headless" || m.headlessCaller.status !== "waiting") {
 				return deny("caller-already-released", "headless caller is not waiting");
 			}
@@ -699,7 +712,7 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 			return { ok: true, ...ended };
 		},
 		endSession: () => {
-			if (m.mode === "ended") return deny("session-ended", `session ${config.sessionId} has already ended`);
+			if (m.mode === "ended") return deny("session-ended", `session ${m.sessionId} has already ended`);
 			const ended = finalizeSessionEnd(m);
 			return { ok: true, ...ended };
 		},
