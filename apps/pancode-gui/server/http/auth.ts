@@ -14,6 +14,8 @@ declare module "hono" {
 		pancodeClient: ClientRecord;
 		/** True when this request arrived at the server's published Tailscale address on loopback. */
 		pancodeTailnet: boolean;
+		/** Which listener surface admitted this request: loopback, network (`--listen`), or Tailscale Serve. */
+		pancodeListener: "loopback" | "network" | "tailnet";
 	}
 }
 
@@ -81,7 +83,7 @@ export function auth(
 		const loopbackHost = new URL(origin()).host;
 		const activeTailnet = tailnet();
 		const onLoopback = (context.env as { pancodeListener?: string } | undefined)?.pancodeListener !== "network";
-		const isLoopback = host === loopbackHost;
+		const isLoopback = onLoopback && host === loopbackHost;
 		const isNetwork = !isLoopback && network().includes(host);
 		const isTailnet = !isLoopback && !isNetwork && activeTailnet !== null && host === activeTailnet.host;
 		if (!isLoopback && !isNetwork && !isTailnet)
@@ -104,6 +106,7 @@ export function auth(
 				isTailnet ? 421 : 401,
 			);
 		context.set("pancodeTailnet", isTailnet);
+		context.set("pancodeListener", isTailnet ? "tailnet" : isNetwork ? "network" : "loopback");
 		// One set for API responses, problem responses, the SSE stream and static
 		// assets alike; a second copy anywhere else would only drift from this one.
 		for (const [name, value] of Object.entries(SECURITY_HEADERS)) context.header(name, value);

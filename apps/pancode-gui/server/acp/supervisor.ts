@@ -324,6 +324,13 @@ export class Supervisor {
 		return this.snapshot(id).revision + 1;
 	}
 	state(id: string, state: SessionSnapshot["state"], recoveredOrphan = false) {
+		if (state === "closed") {
+			const existing = this.snapshots.get(id);
+			if (existing) {
+				this.snapshots.delete(id);
+				this.snapshots.set(id, existing);
+			}
+		}
 		this.publish({
 			type: "session.changed",
 			payload: { resource: id, revision: this.revision(id), state, recoveredOrphan },

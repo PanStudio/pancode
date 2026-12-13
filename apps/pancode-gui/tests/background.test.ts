@@ -44,7 +44,6 @@ import {
 	parseTaskSpec,
 	taskScript,
 	taskStatus,
-	windowsArgument,
 } from "../server/launcher/service-model.js";
 import {
 	installWindowsLauncher,
@@ -54,7 +53,7 @@ import {
 } from "../server/launcher/windows.js";
 import { findLocalServer } from "../server/local-server.js";
 import { serverOptions } from "../server/options.js";
-import { ownerIdentity, readPantermVersion } from "../server/pancode/http-shims.js";
+import { ownerIdentity, quoteWindowsArgument, readPantermVersion } from "../server/pancode/http-shims.js";
 import { autoOpenBrowser, type controlService, serviceCommand } from "../server/process-policy.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "./harness/scratch-home.js";
 
@@ -257,9 +256,9 @@ test("background setup is a launchd agent on macOS and a logon task on Windows; 
 	assert.match(launchdStatus(null, "different", mac.unitFile, "/agent.plist"), /^FragmentPath=\/agent\.plist\n/);
 	assert.match(launchdStatus(null, "absent", mac.unitFile, "/agent.plist"), /^FragmentPath=\nActiveState=inactive/);
 	// Windows: a logon task whose command line follows CommandLineToArgvW quoting.
-	assert.equal(windowsArgument("C:\\Program Files\\nodejs\\node.exe"), '"C:\\Program Files\\nodejs\\node.exe"');
-	assert.equal(windowsArgument('say "hi" \\'), '"say \\"hi\\" \\\\"');
-	assert.equal(windowsArgument("C:\\plain"), "C:\\plain");
+	assert.equal(quoteWindowsArgument("C:\\Program Files\\nodejs\\node.exe"), '"C:\\Program Files\\nodejs\\node.exe"');
+	assert.equal(quoteWindowsArgument('say "hi" \\'), '"say \\"hi\\" \\\\"');
+	assert.equal(quoteWindowsArgument("C:\\plain"), "C:\\plain");
 	const win = backgroundPaths("/background", "win32");
 	const spec = parseTaskSpec(backgroundUnit(config, win.directory, "win32"));
 	assert.equal(spec.name, win.unit);

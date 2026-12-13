@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- In the desktop app, closing a long-lived session after many newer sessions have closed no longer returns a 404 or leaves session control held, and reopening a session that was previously parked in approval-free mode no longer restores that mode after a later park and wake.
+- On the desktop app's `--listen` network listener, requests claiming a loopback `Host` header are no longer treated as loopback, and the native folder picker runs only on loopback requests.
+- On WSL with a custom `automount.root`, the desktop app now detects the active drive mount root from mounted Windows drives instead of assuming `/mnt`, and transcript downloads resolve `.pancode/exports` from the project root.
+- The desktop app's operation registry now drops evicted idempotency keys instead of retaining them until restart, and the Linux launcher no longer silently refreshes pre-0.9.8 unrecorded desktop entries.
 - Every model connection now has a data class, Yours, Hosted nothing kept or Hosted, which you can declare with `connections[].data`. Background memory and titles use only the session's own model or a Yours or nothing-kept connection unless you route them elsewhere, and a model that costs nothing no longer counts as local.
 - `pancode connections`, `/model`, `/routes` and the footer now show each connection's data class, and a free hosted model reads Hosted with a note that no charge says nothing about where the data goes.
 - After `/cwd` or Fork here into another folder, the model is told once that the conversation moved, so it does not reuse relative paths from the old folder.
