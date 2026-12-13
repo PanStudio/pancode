@@ -53,9 +53,10 @@ export function writeLedgerFile(cwd: string, ledger: LedgerFile): void {
  * `--verify` record is kept.
  */
 export function writeHandbookLedger(cwd: string, entries: ReadonlyArray<HandbookLedgerEntry>): void {
-	const commit = gitOutput(cwd, ["rev-parse", "HEAD"])?.trim() || null;
-	const { verifiedCommit, verifiedAt, verification } = readLedgerFile(cwd);
-	writeLedgerFile(cwd, {
+	const root = pancodeProjectRoot(cwd);
+	const commit = gitOutput(root, ["rev-parse", "HEAD"])?.trim() || null;
+	const { verifiedCommit, verifiedAt, verification } = readLedgerFile(root);
+	writeLedgerFile(root, {
 		version: 1,
 		commit,
 		entries: entries.map((entry) => ({ ...entry, commit })),

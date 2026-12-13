@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `context init` run from a repository subdirectory now writes `handbook-ledger.json` at the project root so it stays aligned with `--verify`, `--accept` and handbook freshness checks.
 - Wiki staleness checks now skip full-tree hashing when `HEAD` has moved, memoize unchanged results per process, and run off the main thread during `/context refresh`.
 - `code_nav mode=project` keeps reporting Git HEAD, branch and the first 24 status records even when `git status` exceeds 64 KiB, instead of reporting Git as unknown.
 - Session startup in projects with adopted agent context now re-reads only recorded source paths instead of scanning the full workspace tree on the main thread.
