@@ -3,8 +3,9 @@
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import path from "node:path";
+import { findExecutableOnPath } from "../lib/programs/resolve.js";
 
-/** The shell every POSIX host runs bash commands under. */
+/** The default bash path on POSIX hosts. */
 export const POSIX_BASH = "/bin/bash";
 
 /** What the resolver reads from the host, injectable so the Windows ladder runs on any platform. */
@@ -18,7 +19,14 @@ interface BashShellHost {
 const LIVE_HOST: BashShellHost = {
 	platform: process.platform,
 	env: process.env,
-	isFile: (file) => statSync(file, { throwIfNoEntry: false })?.isFile() === true,
+	isFile: (file) => {
+		try {
+			return statSync(file, { throwIfNoEntry: false })?.isFile() === true;
+		} catch {
+			// An unreadable or looping path is not a usable shell, so the resolver moves on to the next candidate.
+			return false;
+		}
+	},
 	gitShellPath: (gitExe) => {
 		const result = spawnSync(gitExe, ["var", "GIT_SHELL_PATH"], {
 			encoding: "utf-8",
@@ -57,7 +65,9 @@ function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
 
 /**
  * The bash a command runs under, or null when this host has none. POSIX hosts
- * keep `/bin/bash`. Windows has nothing there, and `spawn /bin/bash ENOENT`
+ * use `/bin/bash` when it exists and otherwise fall back to the first
+ * executable `bash` on PATH (for hosts such as NixOS that have no `/bin/bash`).
+ * Windows has nothing there, and `spawn /bin/bash ENOENT`
  * pushed every shell step onto run_script (#421), so it resolves Git Bash: the
  * first `bash.exe` on PATH, then the standard Git for Windows locations. The
  * `bash.exe` under the system directory or WindowsApps is the WSL launcher,
@@ -69,7 +79,12 @@ function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
  * the tool directories the wrapper would have added.
  */
 export function resolveBashShell(host: BashShellHost = LIVE_HOST): string | null {
-	if (host.platform !== "win32") return POSIX_BASH;
+	if (host.platform !== "win32") {
+		if (host.isFile(POSIX_BASH)) return POSIX_BASH;
+		// A relative PATH entry resolves against the cwd now, not the cwd of each later command.
+		const found = findExecutableOnPath("bash", { platform: host.platform, env: host.env });
+		return found === null ? null : path.resolve(found);
+	}
 	const win = path.win32;
 	const systemRoot = (envValue(host.env, "SystemRoot") ?? envValue(host.env, "windir") ?? "C:\\Windows").toLowerCase();
 	const wslLauncherDirs = ["system32", "syswow64", "sysnative"].map((dir) => `${win.join(systemRoot, dir)}\\`);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync } from "node:fs";
-import { AUTONOMY_CEILING_ENV } from "./bash-exec.js";
+import { AUTONOMY_CEILING_ENV } from "./tool-env-controls.js";
 
 /**
  * Root refusal for yolo (#407). Yolo runs every command without asking and

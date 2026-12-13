@@ -48,11 +48,22 @@ function read(): LifecycleReceipt[] {
 	if (!existsSync(file)) return [];
 	if (statSync(file).size > MAX_BYTES) throw new Error("The hub receipt store exceeds its size limit");
 	const value = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; receipts?: unknown };
-	if (value.version !== 1 || !Array.isArray(value.receipts)) throw new Error("invalid hub receipt store");
+	if (value?.version !== 1 || !Array.isArray(value.receipts)) throw new Error("invalid hub receipt store");
 	return value.receipts.filter(
 		(row): row is LifecycleReceipt =>
 			row && typeof row.operationId === "string" && typeof row.id === "string" && typeof row.at === "string",
 	);
+}
+function readForWrite(): LifecycleReceipt[] {
+	try {
+		return read();
+	} catch (error) {
+		// A file the system refuses to read is not damage: replacing it would erase receipts this process cannot see.
+		if (typeof (error as NodeJS.ErrnoException).code === "string") throw error;
+		const reason = error instanceof Error ? error.message : String(error);
+		writeDiagnostic(`[pancode:hub] replacing damaged hub receipt store: ${reason}\n`);
+		return [];
+	}
 }
 export function readLifecycleReceipts(id?: string, scope?: string, kind?: string): LifecycleReceipt[] {
 	try {
@@ -84,15 +95,16 @@ export function recordLifecycleReceipt(
 		withStateFileLockSync(
 			receiptPath(),
 			() => {
-				const receipts = [...read().filter((row) => row.operationId !== receipt.operationId), receipt].slice(
+				const receipts = [...readForWrite().filter((row) => row.operationId !== receipt.operationId), receipt].slice(
 					-HUB_RECEIPT_LIMIT,
 				);
 				let text = JSON.stringify({ version: 1, receipts });
-				while (Buffer.byteLength(text) > MAX_BYTES && receipts.length > 1) {
+				// The limit counts the trailing newline, so a full store still reads back under it.
+				while (Buffer.byteLength(text) + 1 > MAX_BYTES && receipts.length > 1) {
 					receipts.shift();
 					text = JSON.stringify({ version: 1, receipts });
 				}
-				if (Buffer.byteLength(text) > MAX_BYTES) throw new Error("The hub receipt exceeds its size limit");
+				if (Buffer.byteLength(text) + 1 > MAX_BYTES) throw new Error("The hub receipt exceeds its size limit");
 				safeResourceWrite(receiptPath(), `${text}\n`, { encoding: "utf8" });
 			},
 			{ timeoutMs: 1000 },

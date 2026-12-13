@@ -64,7 +64,7 @@ const SUBSCRIPTION_RUNTIME_IDS: ReadonlySet<string> = new Set([
 	"copilot-sdk",
 ]);
 
-export type SubscriptionRuntimeHint =
+type SubscriptionRuntimeHint =
 	| string
 	| { id?: string | undefined; tier?: string | undefined; auth?: string | undefined }
 	| null

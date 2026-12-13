@@ -77,10 +77,12 @@ interface ZoneFormatters {
 let built: ZoneFormatters | null = null;
 
 function zoneFormatter(kind: ZoneFormatterKind): Intl.DateTimeFormat {
-	const zoneName = process.env.TZ;
+	// The raw value keys the cache: an empty TZ can mean UTC to Intl's default zone and the system zone once unset.
+	const rawZone = process.env.TZ;
+	const zoneName = rawZone || undefined;
 	const locale = localeEnv();
-	if (built === null || built.zone !== zoneName || built.locale !== locale) {
-		built = { zone: zoneName, locale, formatters: {} };
+	if (built === null || built.zone !== rawZone || built.locale !== locale) {
+		built = { zone: rawZone, locale, formatters: {} };
 	}
 	const cached = built.formatters[kind];
 	if (cached !== undefined) return cached;
@@ -95,8 +97,7 @@ function zoneFormatter(kind: ZoneFormatterKind): Intl.DateTimeFormat {
 	// resolution goes stale there, so this is correct regardless of whether
 	// that turns out to be a V8/ICU bug that ever gets fixed. Do not "simplify"
 	// this back to relying on process.env.TZ implicitly.
-	const zone = zoneName === undefined ? undefined : { timeZone: zoneName };
-	const formatter =
+	const build = (zone: Intl.DateTimeFormatOptions | undefined): Intl.DateTimeFormat =>
 		kind === "clock"
 			? new Intl.DateTimeFormat("en-GB", { ...CLOCK_OPTIONS, ...zone })
 			: kind === "date"
@@ -104,6 +105,14 @@ function zoneFormatter(kind: ZoneFormatterKind): Intl.DateTimeFormat {
 				: kind === "day"
 					? new Intl.DateTimeFormat("en-US", { ...DAY_OPTIONS, ...zone })
 					: buildWallClock(zone);
+	let formatter: Intl.DateTimeFormat;
+	try {
+		formatter = build(zoneName === undefined ? undefined : { timeZone: zoneName });
+	} catch (err) {
+		if (zoneName === undefined || !(err instanceof RangeError)) throw err;
+		// Non-IANA TZ values (for example `:/etc/localtime`) are rejected by Intl; fall back to the process default.
+		formatter = build(undefined);
+	}
 	built.formatters[kind] = formatter;
 	return formatter;
 }

@@ -3,12 +3,13 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findExecutableOnPath, vscodeCliCandidates } from "./editor-opener.js";
+import { findExecutableOnPath } from "../lib/programs/resolve.js";
+import { vscodeCliCandidates } from "./editor-opener.js";
 import { detectEditorTerminal } from "./editor-terminal.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { shellQuote } from "./shell-quote.js";
+import { pancodeStateDir, stateRootRemoved } from "./xdg.js";
 
 type ExternalEditorProbe = (candidates: ReadonlyArray<string>) => string | null;
 
@@ -20,7 +21,7 @@ export interface ExternalEditResult {
 
 function defaultProbe(candidates: ReadonlyArray<string>, env: NodeJS.ProcessEnv = process.env): string | null {
 	for (const candidate of candidates) {
-		const resolved = findExecutableOnPath(candidate, env, process.platform);
+		const resolved = findExecutableOnPath(candidate, { env });
 		if (resolved !== null) return resolved;
 	}
 	return null;
@@ -65,8 +66,9 @@ export function resolveExternalEditor(
 }
 
 /**
- * Open the text in the operator's editor through a 0600 file in `directory`. Text with its own containment rule
- * passes its directory, so a killed editor does not leave it in the shared temp dir.
+ * Open the text in the operator's editor through a 0600 file in `directory`, by default `editor-drafts` under the
+ * state dir. Drafts such as the whole settings document never go to the shared temp dir, where a killed editor
+ * would leave them outside PanCode's own directories.
  */
 export function editTextExternally(
 	initialText: string,
@@ -75,8 +77,16 @@ export function editTextExternally(
 	directory?: string,
 ): ExternalEditResult {
 	if (!command) return { ok: false, error: "no external editor configured; set VISUAL or EDITOR" };
-	if (directory !== undefined) makeDirectorySync(directory, 0o700);
-	const tmpFile = join(directory ?? tmpdir(), `pancode-editor-${process.pid}-${randomUUID()}${extension}`);
+	// A draft must not bring back a state root that was removed while this process ran.
+	if (stateRootRemoved()) return { ok: false, error: "the PanCode state directory was removed; restart PanCode" };
+	let draftDirectory: string;
+	try {
+		draftDirectory = directory ?? join(pancodeStateDir(), "editor-drafts");
+		makeDirectorySync(draftDirectory, 0o700);
+	} catch (err) {
+		return { ok: false, error: `cannot create the draft folder: ${err instanceof Error ? err.message : String(err)}` };
+	}
+	const tmpFile = join(draftDirectory, `pancode-editor-${process.pid}-${randomUUID()}${extension}`);
 	try {
 		writeFileSync(tmpFile, initialText, { encoding: "utf8", mode: 0o600, flag: "wx" });
 		const result = runEditor(command, tmpFile);

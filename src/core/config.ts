@@ -429,7 +429,7 @@ export function updateSettings(mutate: SettingsMutator, options: SettingsUpdateO
  * updateSettings) and the settings overlay's Fleet and Connections rows (on the
  * effective view, committed per leaf). Registry-backed eligibility checks stay with the caller.
  */
-export interface UseConnectionOptions {
+interface UseConnectionOptions {
 	model?: string;
 	orchestratorModel?: string;
 	workerModel?: string;
@@ -437,7 +437,16 @@ export interface UseConnectionOptions {
 	backgroundModel?: string;
 }
 
-export type ConnectionSelectionRole = "chat" | "fleet" | "memory";
+type ConnectionSelectionRole = "chat" | "fleet" | "memory";
+
+function isRoleScoped(options: UseConnectionOptions): boolean {
+	return (
+		options.orchestratorModel !== undefined ||
+		options.workerModel !== undefined ||
+		options.workerConnectionId !== undefined ||
+		options.backgroundModel !== undefined
+	);
+}
 
 /**
  * A role flag scopes `connections use` to the roles it names, and `--model` is only
@@ -447,13 +456,7 @@ export type ConnectionSelectionRole = "chat" | "fleet" | "memory";
  * --fleet-model Z` changed fleet alone and left chat where it was.
  */
 function unusedSharedModelReason(connectionId: string, options: UseConnectionOptions): string | null {
-	if (options.model === undefined) return null;
-	const scoped =
-		options.orchestratorModel !== undefined ||
-		options.workerModel !== undefined ||
-		options.workerConnectionId !== undefined ||
-		options.backgroundModel !== undefined;
-	if (!scoped) return null;
+	if (options.model === undefined || !isRoleScoped(options)) return null;
 	// Scoped, chat is selected only by --orchestrator-model, which it then uses.
 	// Fleet falls back to --model only on this connection with no --fleet-model.
 	const fleetUsesShared =
@@ -471,7 +474,7 @@ function unusedSharedModelReason(connectionId: string, options: UseConnectionOpt
 }
 
 /** Thrown by {@link useConnectionInSettings} when an option would be silently ignored. */
-export class ConnectionUseRefusal extends Error {}
+class ConnectionUseRefusal extends Error {}
 
 /** Select only explicitly named roles; without role options retain chat/fleet selection. */
 export function useConnectionInSettings(
@@ -489,11 +492,7 @@ export function useConnectionInSettings(
 			? settings.connections.find((entry) => entry.id === options.workerConnectionId)
 			: connection;
 	if (!workerConnection) return null;
-	const scoped =
-		options.orchestratorModel !== undefined ||
-		options.workerModel !== undefined ||
-		options.workerConnectionId !== undefined ||
-		options.backgroundModel !== undefined;
+	const scoped = isRoleScoped(options);
 	const roles: ConnectionSelectionRole[] = [];
 	if (!scoped || options.orchestratorModel !== undefined) roles.push("chat");
 	if (!scoped || options.workerModel !== undefined || options.workerConnectionId !== undefined) roles.push("fleet");

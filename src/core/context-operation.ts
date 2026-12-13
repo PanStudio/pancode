@@ -98,6 +98,15 @@ export function createContextOperation(
 	};
 }
 
+const CONTEXT_OPERATION_KINDS: Record<ContextActivityKind, true> = {
+	"context-init": true,
+	"context-clear": true,
+	"context-refresh": true,
+	"context-recall": true,
+	"context-recover": true,
+	compaction: true,
+};
+
 const UNIT_NAMES: Record<ContextOperationFact["unit"], readonly [string, string]> = {
 	paths: ["path", "paths"],
 	"source-files": ["source file", "source files"],
@@ -182,9 +191,8 @@ export function readContextOperation(value: unknown): ContextOperation | null {
 		op.id.length > 128 ||
 		typeof op.cwd !== "string" ||
 		typeof op.startedAt !== "string" ||
-		!["context-init", "context-clear", "context-refresh", "context-recall", "context-recover", "compaction"].includes(
-			op.kind,
-		) ||
+		typeof op.kind !== "string" ||
+		!Object.hasOwn(CONTEXT_OPERATION_KINDS, op.kind) ||
 		!["operator", "automatic"].includes(op.origin) ||
 		(op.sessionId !== null && typeof op.sessionId !== "string") ||
 		typeof op.reason !== "string"
@@ -199,19 +207,10 @@ export function readContextOperation(value: unknown): ContextOperation | null {
 			op.facts.some(
 				(f) =>
 					!f ||
-					![
-						"created",
-						"updated",
-						"indexed",
-						"ingested",
-						"preserved",
-						"omitted",
-						"removed",
-						"read",
-						"summarized",
-						"recalled",
-					].includes(f.kind) ||
-					!["paths", "source-files", "rules", "messages", "entries", "observations"].includes(f.unit) ||
+					typeof f.kind !== "string" ||
+					!Object.hasOwn(FACT_VERBS, f.kind) ||
+					typeof f.unit !== "string" ||
+					!Object.hasOwn(UNIT_NAMES, f.unit) ||
 					(f.count !== undefined && (!Number.isSafeInteger(f.count) || f.count < 0)) ||
 					(f.paths !== undefined && (!Array.isArray(f.paths) || !f.paths.every((p: unknown) => typeof p === "string"))),
 			))

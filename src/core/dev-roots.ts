@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { canonicalizeExistingPath } from "./path-canonical.js";
-import { processAlive, processBirthToken } from "./process-identity.js";
+import { type OwnerIdentity, ownerIdentity, ownerState } from "./process-identity.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
 import { isRecord } from "./type-guards.js";
@@ -16,10 +16,8 @@ import { pancodeStateDir } from "./xdg.js";
  * nor lets its model write it. Nothing is shared: a folder two sessions both
  * want belongs to whichever registered first until that process exits.
  */
-interface DevRootRecord {
+interface DevRootRecord extends OwnerIdentity {
 	owner: string;
-	pid: number;
-	birthToken: string | null;
 	registeredAt: string;
 }
 
@@ -57,9 +55,37 @@ function registryPath(): string {
 	return path.join(pancodeStateDir(), "extension-dev-roots.json");
 }
 
-function alive(record: DevRootRecord): boolean {
-	if (!processAlive(record.pid)) return false;
-	return record.birthToken === null || processBirthToken(record.pid) === record.birthToken;
+function isNullableString(value: unknown): value is string | null {
+	return typeof value === "string" || value === null;
+}
+
+function parseRecord(entry: unknown): DevRootRecord | null {
+	if (!isRecord(entry)) return null;
+	const { owner, host, env, pid, birthToken, pidNs, bootId, registeredAt } = entry;
+	if (
+		typeof owner !== "string" ||
+		typeof host !== "string" ||
+		host.length === 0 ||
+		typeof pid !== "number" ||
+		!Number.isInteger(pid) ||
+		pid <= 0 ||
+		!isNullableString(birthToken) ||
+		!isNullableString(pidNs) ||
+		!isNullableString(bootId) ||
+		typeof registeredAt !== "string"
+	)
+		return null;
+	if (env !== undefined && (typeof env !== "string" || env.length === 0)) return null;
+	return {
+		owner,
+		host,
+		...(env !== undefined ? { env } : {}),
+		pid,
+		birthToken,
+		pidNs,
+		bootId,
+		registeredAt,
+	};
 }
 
 function readRegistry(file: string): DevRootFile {
@@ -75,25 +101,15 @@ function readRegistry(file: string): DevRootFile {
 	if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.roots)) return empty;
 	const roots: Record<string, DevRootRecord> = {};
 	for (const [root, entry] of Object.entries(parsed.roots)) {
-		if (
-			isRecord(entry) &&
-			typeof entry.owner === "string" &&
-			typeof entry.pid === "number" &&
-			Number.isInteger(entry.pid) &&
-			typeof entry.registeredAt === "string"
-		)
-			roots[root] = {
-				owner: entry.owner,
-				pid: entry.pid,
-				birthToken: typeof entry.birthToken === "string" ? entry.birthToken : null,
-				registeredAt: entry.registeredAt,
-			};
+		const record = parseRecord(entry);
+		if (record !== null) roots[root] = record;
 	}
 	return { version: 1, roots };
 }
 
 function liveRoots(file: DevRootFile): Record<string, DevRootRecord> {
-	return Object.fromEntries(Object.entries(file.roots).filter(([, record]) => alive(record)));
+	// Keep "unknown" owners (another host or an invisible pid namespace) so shared state dirs do not lose claims.
+	return Object.fromEntries(Object.entries(file.roots).filter(([, record]) => ownerState(record) !== "gone"));
 }
 
 /**
@@ -109,8 +125,7 @@ export function registerDevRoot(root: string): { ok: true } | { ok: false; heldB
 		if (held !== undefined && held.owner !== OWNER) return { ok: false as const, heldBy: held };
 		roots[key] = {
 			owner: OWNER,
-			pid: process.pid,
-			birthToken: processBirthToken(),
+			...ownerIdentity(),
 			registeredAt: held?.registeredAt ?? new Date().toISOString(),
 		};
 		safeResourceWrite(file, `${JSON.stringify({ version: 1, roots }, null, 2)}\n`, {

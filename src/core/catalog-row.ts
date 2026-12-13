@@ -3,7 +3,7 @@
 import { isRecord } from "./type-guards.js";
 
 /** Per-million rates, the shape of a catalog model's `cost` (Pi `ModelCost`). */
-export interface CatalogRowRates {
+interface CatalogRowRates {
 	input: number;
 	output: number;
 	cacheRead: number;

@@ -31,12 +31,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { afterEach, before, beforeEach, describe, it, type TestContext, test } from "node:test";
 import { scratchRootFindings, shellSandboxFinding } from "../../src/cli/doctor.js";
 import { runPancodeRun } from "../../src/cli/run.js";
-import {
-	AUTONOMY_CEILING_ENV,
-	bashSecretValues,
-	runBashCommand,
-	setToolEnvAutonomy,
-} from "../../src/core/bash-exec.js";
+import { bashSecretValues, runBashCommand } from "../../src/core/bash-exec.js";
 import { readSettings, settingsPath } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { initializePancodeHome } from "../../src/core/init.js";
@@ -58,6 +53,7 @@ import {
 import { resolveWorkerSandboxSpec } from "../../src/core/sandbox/worker-policy.js";
 import { readLayeredSettings, setThreadSettingsSource } from "../../src/core/settings-layers.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { AUTONOMY_CEILING_ENV, setToolEnvAutonomy } from "../../src/core/tool-env-controls.js";
 import { mcpToolName, type ToolName, ToolNames } from "../../src/core/tool-names.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
@@ -2347,7 +2343,8 @@ describe("true yolo", () => {
 		writeFileSync(
 			fresh,
 			[
-				`import { runBashCommand, setToolEnvAutonomy } from ${JSON.stringify(join(root, "src/core/bash-exec.ts"))};`,
+				`import { runBashCommand } from ${JSON.stringify(join(root, "src/core/bash-exec.ts"))};`,
+				`import { setToolEnvAutonomy } from ${JSON.stringify(join(root, "src/core/tool-env-controls.ts"))};`,
 				"let contained = true;",
 				'setToolEnvAutonomy(() => "yolo", () => contained);',
 				`const probe = async () => (await runBashCommand('printf %s "\${${YOLO_CONFINEMENT_PIN_ENV}-unset}"')).stdout;`,

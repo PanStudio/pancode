@@ -3,6 +3,13 @@
 ## Unreleased
 
 - The first prompt in a new terminal session is sent to the model again; since 0.9.10 it was recorded and nothing answered until a second prompt.
+- On Windows with no `VISUAL` or `EDITOR` set, PanCode picks an editor only among the file types `PATHEXT` names, so it no longer hands an extensionless script such as Git's `vi` to the command shell.
+- On Linux, quitting PanCode stops a process group a finished command left running only while a process that command started still holds it, so a group number the system has since handed to another program is left alone.
+- Drafts you open in your external editor, such as with `pancode configure --edit` or the prompt and handoff editors, go to `editor-drafts/` in the state directory instead of the system temp directory, so a draft PanCode could not remove no longer stays behind there.
+- A dev extension folder held by a session on another host that shares the state directory, or in another pid namespace, stays held, so a second session no longer loads and writes the same folder.
+- On hosts without `/bin/bash`, such as NixOS, the bash tool, `!` shell lines and `--verify` checks run the first `bash` on `PATH`.
+- Local times render when `TZ` is empty or is not a zone name, such as `TZ=:/etc/localtime`. PanCode falls back to the system zone where the clock, receipts and the local-time reminder used to fail.
+- Installing or updating an extension or plugin no longer fails and rolls back when `hub-receipts.json` in the state directory is damaged. PanCode says once that it is replacing the file, and the install goes through.
 - An agent you route by name to an Antigravity connection, such as `coder`, `tester` or `documenter`, now shows as routed in `pancode routes`, the route views, `pancode doctor` and what Panos reads about your settings, where it used to say `cannot serve agent`. A recipe Antigravity cannot run, such as `reviewer`, now says why and to route it to another connection, and an Antigravity connection set as the `agents` default says it cannot be one and to route agents to it by name.
 - A file written by the write, edit or artifact tool lands in the directory that was checked, even when that directory is moved or replaced by a link during the write. On Linux, a directory that cannot be opened for reading no longer takes such a write.
 - A release is live on GitHub and pancode.dev about a minute after it is approved. npm follows a few minutes later and carries `latest` only; the `beta` label on npm is gone, while `--channel beta` keeps working for installer installs.

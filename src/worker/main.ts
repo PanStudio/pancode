@@ -15,7 +15,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync, rmSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { AI_AGENT_NAME } from "../core/agent-environment.js";
-import { killLiveCommandGroups, setToolEnvAutonomy, startLoginEnvCapture } from "../core/bash-exec.js";
+import { killLiveCommandGroups, startLoginEnvCapture } from "../core/bash-exec.js";
 import { deleteInjectedCompileCacheFrom } from "../core/compile-cache.js";
 import { adoptDevRootOwner } from "../core/dev-roots.js";
 import {
@@ -31,6 +31,7 @@ import { WEB_FETCH_PROXY_PORT } from "../core/sandbox/egress/setup.js";
 import { withWorkerGitHookPaths } from "../core/sandbox/git-hooks-fingerprint.js";
 import { configureWorkerResourceLimits } from "../core/sandbox/resource-limits.js";
 import { configureWorkerProcessSandbox } from "../core/sandbox/worker-process.js";
+import { setToolEnvAutonomy } from "../core/tool-env-controls.js";
 
 process.env.AI_AGENT = AI_AGENT_NAME;
 

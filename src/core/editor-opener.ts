@@ -11,8 +11,9 @@
  * both Node 22/24's `EINVAL` on direct `.cmd` spawns and `cmd.exe` argument parsing.
  */
 
-import { accessSync, constants, existsSync, readFileSync } from "node:fs";
-import path, { win32 } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { win32 } from "node:path";
+import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import { detectEditorTerminal } from "./editor-terminal.js";
 import { launchDetached } from "./safe-exec.js";
 
@@ -80,48 +81,6 @@ export function vscodeCliCandidates(
 	return [preferred, ...DEFAULT_VSCODE_CLIS.filter((candidate) => candidate !== preferred)];
 }
 
-function pathVariable(env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform): string {
-	if (platform !== "win32") return env.PATH ?? "";
-	const direct = env.PATH ?? env.Path;
-	if (direct !== undefined) return direct;
-	for (const [key, value] of Object.entries(env)) {
-		if (key.toUpperCase() === "PATH" && value !== undefined) return value;
-	}
-	return "";
-}
-
-/** Locate an executable on PATH without spawning a shell. */
-export function findExecutableOnPath(
-	command: string,
-	env: Readonly<Record<string, string | undefined>> = process.env,
-	platform: NodeJS.Platform = process.platform,
-	canAccess: (candidate: string, mode: number) => boolean = defaultCanAccess,
-): string | null {
-	const delimiter = platform === "win32" ? ";" : ":";
-	const joinPath = platform === "win32" ? win32.join : path.posix.join;
-	const extensions = platform === "win32" ? [".cmd", ".exe", ".bat", ""] : [""];
-	const mode = platform === "win32" ? constants.F_OK : constants.X_OK;
-	for (const rawDir of pathVariable(env, platform).split(delimiter)) {
-		const dir = rawDir.trim().replace(/^"(.*)"$/u, "$1");
-		if (dir.length === 0) continue;
-		for (const ext of extensions) {
-			const candidate = joinPath(dir, `${command}${ext}`);
-			if (canAccess(candidate, mode)) return candidate;
-		}
-	}
-	return null;
-}
-
-function defaultCanAccess(candidate: string, mode: number): boolean {
-	try {
-		accessSync(candidate, mode);
-		return true;
-	} catch {
-		// Absent or non-executable in this PATH directory.
-		return false;
-	}
-}
-
 /**
  * Parse a Windows VS Code family `.cmd` shim (`"%~dp0..\Code.exe" "%~dp0..\...\cli.js" %*`)
  * into a direct executable + argument pair so we never invoke `cmd.exe`.
@@ -168,7 +127,7 @@ export function resolveEditorCli(
 	options: ResolveEditorCliOptions = {},
 ): EditorCli | null {
 	if (detectEditorTerminal(env)?.id !== "vscode") return null;
-	const find = options.findOnPath ?? ((command: string) => findExecutableOnPath(command, env, platform));
+	const find = options.findOnPath ?? ((command: string) => findExecutableOnPath(command, { env, platform }));
 	const readText = options.readText ?? defaultReadText;
 	const fileExists = options.fileExists ?? existsSync;
 	for (const name of vscodeCliCandidates(env)) {

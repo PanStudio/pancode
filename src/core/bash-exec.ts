@@ -24,7 +24,7 @@ import {
 } from "./safe-exec.js";
 import type { EgressReport } from "./sandbox/egress/bridge.js";
 import { holdsNamedCredential, knownSecretValues, scrubSandboxEnv } from "./sandbox/env-scrub.js";
-import type { SandboxLaunchLabel, SandboxLaunchRecord } from "./sandbox/launch-record.js";
+import type { SandboxLaunchRecord } from "./sandbox/launch-record.js";
 import type { MainSandboxPolicy } from "./sandbox/main-session.js";
 import { killLiveResourceScopes } from "./sandbox/resource-limits.js";
 import { signalSandboxPayload } from "./sandbox/signal.js";
@@ -37,7 +37,7 @@ import { signalWin32ProcessTree } from "./win32-taskkill.js";
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
 // bash.ts, ~16 KB): output is retained and spilled to an offload file up to
 // this bound, and only a runaway command that blows past it gets the child
-// killed. Never truncate merely because the *display* cap was hit — the tail
+// killed. Never truncate merely because the *display* cap was hit. The tail
 // (failing assertion, compiler error, exit summary) must survive.
 export const BASH_HARD_CAP_BYTES = 16 * 1024 * 1024;
 
@@ -105,8 +105,6 @@ interface RunBashCommandOptions {
 	onOutput?: BashOutputListener;
 	/** Set by the bash tool for a contained main-session call: it runs in the main-session sandbox with this policy. */
 	shellSandbox?: MainSandboxPolicy;
-	/** Names what launched the command in its sandbox record; absent, the record says `shell`. */
-	launchLabel?: SandboxLaunchLabel;
 	/** Called with the shell's pid once it is spawned; off Windows the pid is also its process group id. */
 	onSpawn?: (pid: number) => void;
 	/**
@@ -116,8 +114,6 @@ interface RunBashCommandOptions {
 	idleMs?: number;
 	/** The main session's `safety.resources.main` ceilings for an agent command; a worker's come from its spec. */
 	resourceLimits?: ResourceLimits;
-	/** `"pipe"` (default) captures stdout/stderr; `"inherit"` attaches directly to the host terminal. */
-	stdio?: "pipe" | "inherit";
 }
 
 type BashOutputListener = (target: "stdout" | "stderr", text: string) => void;
@@ -261,8 +257,6 @@ export function createBashOutputProgressController(
 	};
 }
 
-export { AUTONOMY_CEILING_ENV, setToolEnvAutonomy } from "./tool-env-controls.js";
-
 /**
  * What every bash command's environment drops, sandboxed or not: exported functions, PanCode's control keys and a
  * parent PanCode's git shim, so admission resolves names on the PATH the command runs with.
@@ -304,7 +298,7 @@ function buildToolEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
 // a lean profile, hundreds of ms with nvm/conda in it). The profile exists to
 // shape the environment, so capture that environment once per process and
 // spawn every subsequent command as `bash -o pipefail -c` with the snapshot. Each
-// call still gets a fresh shell — only the env composition is cached, so
+// call still gets a fresh shell. Only the env composition is cached, so
 // there is no state bleed and cancellation semantics are untouched. When the
 // capture fails (profile error, timeout, no PATH), every call falls back to
 // the filtered non-login environment; failed capture must not source secrets again.
@@ -352,12 +346,12 @@ let holdLoginEnvCapture: (() => void) | null = null;
  * A login bash prints its environment; null when it failed or timed out. Until a command waits on it the capture holds
  * no event-loop handle, so a run that ends first is not kept open by it, and a still-running child dies with the process.
  */
-function captureLoginEnv(): Promise<NodeJS.ProcessEnv | null> {
+function captureLoginEnv(shell: string): Promise<NodeJS.ProcessEnv | null> {
 	return new Promise<NodeJS.ProcessEnv | null>((resolve) => {
 		let stdout = "";
 		let settled = false;
 		// The login profile is the operator's code: it runs in its own session, away from the TUI's terminal (M-12).
-		const child = spawn("/bin/bash", ["-lc", "env -0"], {
+		const child = spawn(shell, ["-lc", "env -0"], {
 			env: buildToolEnv(),
 			stdio: ["ignore", "pipe", "ignore"],
 			detached: true,
@@ -414,13 +408,15 @@ interface BashSpawnPlan {
 export function startLoginEnvCapture(): Promise<NodeJS.ProcessEnv | null> {
 	if (loginEnvCapture !== null) return loginEnvCapture;
 	// Git Bash's login environment spells PATH and the other path lists the MSYS way, which the Windows-side env
-	// PanCode hands every child cannot take, so there the capture does not run and reads as failed.
-	if (process.platform === "win32") {
+	// PanCode hands every child cannot take, so there the capture does not run and reads as failed. Skip too when no
+	// bash resolves on this host.
+	const shell = process.platform === "win32" ? null : bashShellPath();
+	if (shell === null) {
 		loginEnvSettled = true;
 		loginEnvCapture = Promise.resolve(null);
 		return loginEnvCapture;
 	}
-	loginEnvCapture = captureLoginEnv().then((env) => {
+	loginEnvCapture = captureLoginEnv(shell).then((env) => {
 		// The capture ran with this moment's generated keys; the snapshot outlives that moment.
 		if (env !== null) for (const key of GENERATED_TOOL_ENV_KEYS) Reflect.deleteProperty(env, key);
 		loginEnvSnapshot = env;
@@ -529,17 +525,95 @@ function armedTimeoutLimit(timeout: number, deadlineAt: number | undefined): Bas
 		: { by: "run-deadline", ms: Math.max(0, Math.ceil(left)) };
 }
 
-/** Process groups of commands this process started that may still hold members, keyed by leader pid. */
-const liveCommandGroups = new Set<number>();
+/**
+ * Ownership record for a tracked command process group: maps each tracked member pid to its `/proc/<pid>/stat` start
+ * time, or `null` when `/proc` start times are unavailable (e.g. macOS).
+ */
+interface LiveCommandGroup {
+	members: Map<number, string> | null;
+}
 
-function readLinuxProcStartTime(pid: number): { start: string; zombie: boolean } | null {
+/** Process groups of commands this process started that may still hold members, keyed by leader pid. */
+const liveCommandGroups = new Map<number, LiveCommandGroup>();
+
+function readLinuxProcStartTime(pid: number): { start: string; pgid: number; zombie: boolean } | null {
+	if (process.platform !== "linux") return null;
 	try {
 		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-		const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-		return { start: fields[19] ?? "", zombie: fields[0] === "Z" };
+		const close = stat.lastIndexOf(")");
+		if (close === -1) return null;
+		const fields = stat.slice(close + 2).split(" ");
+		return { start: fields[19] ?? "", pgid: Number(fields[2]), zombie: fields[0] === "Z" };
 	} catch {
 		return null;
 	}
+}
+
+function processGroupExists(pgid: number): boolean {
+	try {
+		process.kill(-pgid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+function readLinuxGroupMembers(groupId: number): Map<number, string> | null {
+	if (process.platform !== "linux") return null;
+	let names: string[];
+	try {
+		names = readdirSync("/proc");
+	} catch {
+		return null;
+	}
+	const members = new Map<number, string>();
+	for (const name of names) {
+		if (!/^\d+$/u.test(name)) continue;
+		const pid = Number(name);
+		const info = readLinuxProcStartTime(pid);
+		if (info !== null && !info.zombie && info.pgid === groupId && info.start !== "") {
+			members.set(pid, info.start);
+		}
+	}
+	return members;
+}
+
+function captureSpawnCommandGroup(groupId: number): LiveCommandGroup {
+	// Off Linux (e.g. macOS) /proc start times are unavailable, so keep signalling the recorded group.
+	if (process.platform !== "linux") return { members: null };
+	const leader = readLinuxProcStartTime(groupId);
+	if (leader !== null && !leader.zombie && leader.start !== "") {
+		return { members: new Map([[groupId, leader.start]]) };
+	}
+	return { members: readLinuxGroupMembers(groupId) };
+}
+
+function refreshLiveCommandGroup(groupId: number): void {
+	if (!liveCommandGroups.has(groupId)) return;
+	if (!processGroupExists(groupId)) {
+		liveCommandGroups.delete(groupId);
+		return;
+	}
+	if (process.platform !== "linux") return;
+	const members = readLinuxGroupMembers(groupId);
+	if (members === null) return;
+	if (members.size === 0) {
+		liveCommandGroups.delete(groupId);
+		return;
+	}
+	liveCommandGroups.set(groupId, { members });
+}
+
+function liveCommandGroupStillOwned(pgid: number, record: LiveCommandGroup): boolean {
+	// Off Linux (e.g. macOS) /proc start times are unavailable, so keep signalling the recorded group.
+	if (record.members === null) return true;
+	for (const [memberPid, expectedStart] of record.members) {
+		const current = readLinuxProcStartTime(memberPid);
+		if (current !== null && !current.zombie && current.start === expectedStart && current.pgid === pgid) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /**
@@ -676,7 +750,9 @@ function onlyDetachedSetsidHolders(groupId: number): boolean {
 				pgid: Number(fields[2]),
 				sid: Number(fields[3]),
 			});
-		} catch {}
+		} catch {
+			// The process exited between readdir and read.
+		}
 	}
 	const groupMembers = [...procs.entries()].filter(([, info]) => info.pgid === groupId);
 	if (groupMembers.length === 0) return false;
@@ -736,7 +812,8 @@ export function signalProcessGroup(
  * the worker.
  */
 export function killLiveCommandGroups(): void {
-	for (const pgid of liveCommandGroups) {
+	for (const [pgid, record] of liveCommandGroups) {
+		if (!liveCommandGroupStillOwned(pgid, record)) continue;
 		try {
 			signalProcessGroup(pgid, "SIGKILL");
 		} catch {
@@ -748,93 +825,13 @@ export function killLiveCommandGroups(): void {
 	killLiveResourceScopes();
 }
 
-type ReadyContainedLaunch = Extract<ReturnType<typeof planContainedLaunch>, { kind: "ready" }>;
-
-function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | undefined): Promise<BashCommandResult> {
-	return new Promise<BashCommandResult>((deliver) => {
-		let settled = false;
-		const child = spawn(contained.spawnFile, contained.spawnArgs, {
-			...(cwd === undefined ? {} : { cwd }),
-			env: contained.spawnEnv,
-			stdio: contained.stdio(["inherit", "inherit", "inherit"]),
-		});
-		contained.attach(child);
-
-		const signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
-		for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-			const handler = (): void => {
-				contained.sampleEgressListeners();
-				if (child.pid !== undefined && contained.sandboxed && signalSandboxPayload(child.pid, sig)) return;
-				try {
-					child.kill(sig);
-				} catch {
-					// Child already exited.
-				}
-			};
-			signalHandlers.push([sig, handler]);
-			process.on(sig, handler);
-		}
-		const cleanup = (): void => {
-			for (const [sig, handler] of signalHandlers) process.off(sig, handler);
-			contained.closeEgress();
-		};
-
-		child.once("error", (error) => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			const scopedFailure = contained.scopedSpawnError(error.message, notSpawnedResult);
-			if (scopedFailure !== null) {
-				deliver(scopedFailure);
-				return;
-			}
-			contained.settleAndDeliver(
-				{
-					error: error as NodeJS.ErrnoException,
-					stdout: "",
-					stderr: error.message,
-					exitCode: null,
-					signal: null,
-					aborted: false,
-					timedOut: false,
-					outputCapped: false,
-					outputBytes: Buffer.byteLength(error.message, "utf8"),
-				},
-				{ outcome: "launch-failed", exitCode: null },
-				notSpawnedResult,
-				deliver,
-			);
-		});
-
-		child.once("exit", (code, signalName) => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			contained.settleAndDeliver(
-				{
-					error: exitError(code, signalName),
-					stdout: "",
-					stderr: "",
-					exitCode: code,
-					signal: signalName,
-					aborted: false,
-					timedOut: false,
-					outputCapped: false,
-					outputBytes: 0,
-				},
-				{ outcome: "ran", exitCode: code },
-				notSpawnedResult,
-				deliver,
-			);
-		});
-	});
-}
-
 export async function runBashCommand(command: string, options: RunBashCommandOptions = {}): Promise<BashCommandResult> {
 	const shell = bashShellPath();
 	if (shell === null) {
 		return notSpawnedResult(
-			"no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)",
+			process.platform === "win32"
+				? "no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)"
+				: "no bash was found on this host; install bash or put it on PATH",
 		);
 	}
 	const plan = await bashSpawnPlan();
@@ -847,7 +844,6 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		argv: shellArgv,
 		cwd,
 		defaultLabel: "shell",
-		...(options.launchLabel !== undefined ? { launchLabel: options.launchLabel } : {}),
 		...(options.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
 		typedGitWritablePaths: [],
 		...(options.resourceLimits !== undefined ? { resourceLimits: options.resourceLimits } : {}),
@@ -872,9 +868,6 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			...notSpawnedResult(contained.message),
 			...(contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
 		};
-	}
-	if (options.stdio === "inherit") {
-		return runInheritBashChild(contained, options.cwd);
 	}
 	return new Promise<BashCommandResult>((deliver) => {
 		const timeout = clampTimerDelayMs(options.timeoutMs ?? 300_000);
@@ -903,7 +896,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		});
 		if (child.pid !== undefined) options.onSpawn?.(child.pid);
 		const groupId = process.platform !== "win32" ? child.pid : undefined;
-		if (groupId !== undefined) liveCommandGroups.add(groupId);
+		if (groupId !== undefined) liveCommandGroups.set(groupId, captureSpawnCommandGroup(groupId));
 		const spawnedAt = performance.now();
 		let shellExited: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
 		let detachedPipeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -913,6 +906,9 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				signal: signalName,
 				afterMs: Math.max(0, Math.round(performance.now() - spawnedAt)),
 			};
+			// Output pipes can hold settlement open after the shell exits, so record the survivors (`sleep 60 &`) now:
+			// the exit-time kill accepts only recorded members. An empty group costs one signal-0 probe and no scan.
+			if (groupId !== undefined) refreshLiveCommandGroup(groupId);
 			if (groupId !== undefined && process.platform === "linux" && !settled && !killSent) {
 				detachedPipeTimer = setTimeout(() => {
 					detachedPipeTimer = null;
@@ -1159,7 +1155,10 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			);
 		});
 		const settleExit = (code: number | null, signalName: NodeJS.Signals | null): void => {
-			if (groupId !== undefined && !hasOwnedProcesses()) liveCommandGroups.delete(groupId);
+			if (groupId !== undefined) {
+				if (!hasOwnedProcesses()) liveCommandGroups.delete(groupId);
+				else refreshLiveCommandGroup(groupId);
+			}
 			if (settled) return;
 			settled = true;
 			clearTimers();

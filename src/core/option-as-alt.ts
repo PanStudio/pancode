@@ -18,7 +18,7 @@ import {
 import { resolvePancodeDirs } from "./xdg.js";
 
 /** The value to apply, and why the file's own value was not used when it was unreadable or invalid. */
-export interface UserOptionAsAlt {
+interface UserOptionAsAlt {
 	value: OptionAsAlt;
 	issue?: string;
 }

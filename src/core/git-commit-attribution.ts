@@ -861,7 +861,7 @@ function managedHooksDirectoryIsIntact(directory: string): boolean {
 }
 
 /** The installed hooks directory, installed on first use. */
-function managedHooksDirectory(): string | null {
+function managedHooksDirectory(): string {
 	const directory = join(pancodeStateDir(), "git-hooks", `v${MANAGED_HOOK_VERSION}`);
 	// Intact hooks are used as found: an isolated worker sees them read-only, where even a chmod fails.
 	if (managedHooksDirectoryIsIntact(directory)) return directory;
@@ -1117,9 +1117,12 @@ export function withManagedGitCommitAttributionEnvironment(
 		env[DEFAULT_HOOKS_EQUIVALENT_ENV] = probe.declaredDefaultHooksPath;
 	}
 
-	let hooksDirectory: string | null;
 	try {
-		hooksDirectory = managedHooksDirectory();
+		const hooksDirectory = managedHooksDirectory();
+		env[CONFIG_BASE_COUNT_ENV] = String(count);
+		env.GIT_CONFIG_COUNT = String(count + 1);
+		env[`GIT_CONFIG_KEY_${count}`] = "core.hooksPath";
+		env[`GIT_CONFIG_VALUE_${count}`] = hooksDirectory;
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		return {
@@ -1127,11 +1130,6 @@ export function withManagedGitCommitAttributionEnvironment(
 			diagnostic: boundedDiagnostic(`managed hooks unavailable; PanCode commit attribution skipped (${reason})`),
 		};
 	}
-	if (hooksDirectory === null) return { env, diagnostic: null };
-	env[CONFIG_BASE_COUNT_ENV] = String(count);
-	env.GIT_CONFIG_COUNT = String(count + 1);
-	env[`GIT_CONFIG_KEY_${count}`] = "core.hooksPath";
-	env[`GIT_CONFIG_VALUE_${count}`] = hooksDirectory;
 	// PanCode authors through the environment only with the managed git shim in
 	// front of PATH, which drops that author from every command the hook cannot
 	// credit the human on. A git reached without the shim (an absolute path,

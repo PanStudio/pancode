@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /** A span the event loop spent waiting synchronously, named by what it waited on. */
-export interface BlockingSpan {
+interface BlockingSpan {
 	label: string;
 	ms: number;
 }
