@@ -101,6 +101,7 @@ export interface PancodeKeybindingManager {
 	invalidCount(): number;
 	invalidBindings(): ReadonlyArray<InvalidKeybinding>;
 	platformWarnings(): ReadonlyArray<PlatformKeybindingWarning>;
+	keyReach(id: Keybinding): { arrives: boolean; reason: string | null };
 	leaderTargets(): ReadonlyArray<LeaderTarget>;
 	hotkeyEntries(): ReadonlyArray<{ id: Keybinding; keys: string; description: string; source: "default" | "user" }>;
 }
@@ -285,7 +286,7 @@ function terminalKeySupportFromHost(host: TerminalKeyHost): TerminalKeySupport {
 	};
 }
 
-export function detectTerminalKeySupport(
+function detectTerminalKeySupport(
 	env: NodeJS.ProcessEnv | Readonly<Record<string, string | undefined>> = process.env,
 ): TerminalKeySupport {
 	return terminalKeySupportFromHost(detectTerminalKeyHost(env));
@@ -351,7 +352,7 @@ function keyRiskReason(keyId: string, support: TerminalKeySupport): string | nul
 
 const HOST_DEFAULT_WARNING_ID = "pancode.host.defaults";
 
-export function detectPlatformKeybindingWarnings(
+function detectPlatformKeybindingWarnings(
 	userBindings: Readonly<KeybindingsConfig>,
 	support: TerminalKeySupport = detectTerminalKeySupport(),
 ): ReadonlyArray<PlatformKeybindingWarning> {
@@ -604,6 +605,20 @@ function buildManager(
 		invalidCount: () => validated.invalid.reduce((sum, entry) => sum + entry.keys.length, 0),
 		invalidBindings: () => validated.invalid,
 		platformWarnings: () => detectPlatformKeybindingWarnings(validated.valid, support),
+		// Per-action reachability from existing host detection so /help marks folded default Alt keys (#59).
+		keyReach: (id) => {
+			const keys = inner.getKeys(id);
+			if (keys.length === 0) return { arrives: true, reason: null };
+			let firstReason: string | null = null;
+			for (const key of keys) {
+				// Intercepting Ctrl-Z still performs the suspend action (#413).
+				if (id === "pancode.suspend" && normalizeKeyForRisk(key) === "ctrl+z") return { arrives: true, reason: null };
+				const risk = altLetterUsesMenu(key, support) ? (support.hint ?? support.reason) : keyRiskReason(key, support);
+				if (risk === null) return { arrives: true, reason: null };
+				if (firstReason === null) firstReason = risk;
+			}
+			return { arrives: false, reason: firstReason };
+		},
 		leaderTargets,
 		hotkeyEntries: () =>
 			(Object.keys(PANCODE_KEYBINDINGS) as Keybinding[]).map((id) => ({

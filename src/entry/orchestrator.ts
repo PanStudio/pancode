@@ -63,11 +63,8 @@ import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import {
 	actionKeyLabel,
 	createKeybindingManagerView,
-	detectPlatformKeybindingWarnings,
-	detectTerminalKeySupport,
 	formatInvalidKeybindingNotice,
 	formatKeyLabel,
-	formatPlatformKeybindingNotice,
 	validateKeybindings,
 } from "../interactive/keybinding-manager.js";
 import { createToolProseRegistration } from "../interactive/tool-prose-registration.js";
@@ -378,13 +375,10 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 		createTurnControlRunner,
 		createTurnOutcomeCollector,
 		cwdHash,
-		detectPlatformKeybindingWarnings,
-		detectTerminalKeySupport,
 		emitQuotaNotice,
 		EXIT_RELEASE_MS,
 		formatExtensionReloadNotice,
 		formatInvalidKeybindingNotice,
-		formatPlatformKeybindingNotice,
 		INTERACTIVE_LOOP_BLOCK_BUDGET,
 		INTERACTIVE_SAME_CALL_BLOCK_LIMIT,
 		loadInteractiveIndex: seams.loadInteractiveIndex,

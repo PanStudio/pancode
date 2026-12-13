@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { AsyncLocalStorage } from "node:async_hooks";
-import { replySegment } from "../../core/answer-segments.js";
+import { finishReplyStands, userTurnStartIndex } from "../../core/answer-segments.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { continuationCountsAgainstCap, TURN_CONTINUATION_CAP } from "../../core/job-types.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { resourceLimitsFromSettings } from "../../core/sandbox/resource-limits.js";
 import { findToolCallMessage, observedToolCallOrigin, toolCallBatch } from "../../core/telemetry/context.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { effectiveToolCall } from "../../core/tool-surface.js";
 import { routeCallsPerRound, turnBudgetWidthScale } from "../../core/turn-budget-width.js";
 import {
 	acceptsImageInput,
 	modelCandidatesForStatus,
 	resolveModelCapabilities,
 } from "../../domains/providers/index.js";
+import { mutationPathsForTool } from "../../domains/safety/finish-mutations.js";
 import { absentOutputs, namedOutputs } from "../../domains/session/output-obligations.js";
 import type { RetrySettings } from "../../domains/session/retry.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
@@ -104,6 +106,40 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
 	};
 }
 
+/**
+ * Whether the user turn holding `messages[index]` made a successful state-changing call before it: a write, edit,
+ * artifact or a shell command with a write or delete target whose result is not an error. A short closing line after
+ * such a turn ("Done, the typo is fixed.") is a whole answer, so `finish` beside it ends the turn without asking again.
+ */
+function turnWroteBefore(messages: ReadonlyArray<unknown>, index: number): boolean {
+	const writing = new Set<string>();
+	for (let cursor = userTurnStartIndex(messages, index); cursor < index; cursor += 1) {
+		const message = messages[cursor] as
+			| { role?: unknown; content?: unknown; toolCallId?: unknown; isError?: unknown }
+			| null
+			| undefined;
+		if (message?.role === "assistant" && Array.isArray(message.content)) {
+			for (const block of message.content as Array<{
+				type?: unknown;
+				id?: unknown;
+				name?: unknown;
+				arguments?: unknown;
+			}>) {
+				if (block?.type !== "toolCall" || typeof block.id !== "string" || typeof block.name !== "string") continue;
+				const { toolName, args } = effectiveToolCall(block.name, block.arguments);
+				if (mutationPathsForTool(toolName, args).length > 0) writing.add(block.id);
+			}
+		} else if (
+			message?.role === "toolResult" &&
+			message.isError !== true &&
+			typeof message.toolCallId === "string" &&
+			writing.has(message.toolCallId)
+		)
+			return true;
+	}
+	return false;
+}
+
 /** The options one tool call is invoked with, read from the running turn when the call starts. */
 export function toolInvokeOptions(
 	loop: Pick<
@@ -114,14 +150,18 @@ export function toolInvokeOptions(
 	toolCallId?: string,
 ): Partial<ToolInvokeOptions> {
 	const { deps, requestBudgetRoll, hostRunContext, headlessObservation } = loop;
-	const messages = state.runtime?.agent.state.messages ?? [];
+	const messages: ReadonlyArray<unknown> = state.runtime?.agent.state.messages ?? [];
 	const callMatch = findToolCallMessage(messages, toolCallId);
 	const options: Partial<ToolInvokeOptions> = {
 		toolResultMaxBytes: deps.getSettings().context.toolResultMaxBytes,
 		abortCause: () => state.activeInterruptReason ?? state.toolProseAbortReason,
 		operatorMail: loop.queues.operatorMail,
+		...(deps.backgroundWork !== undefined ? { backgroundWork: deps.backgroundWork } : {}),
 		...(callMatch?.toolCall.name === ToolNames.Finish
-			? { finishReplied: state.turnReplied || replySegment(callMatch.message) !== null }
+			? (() => {
+					const index = messages.lastIndexOf(callMatch.message);
+					return { finishReplied: finishReplyStands(messages, index, turnWroteBefore(messages, index)) };
+				})()
 			: {}),
 		...toolLimitOptions(deps.getSettings().safety),
 		...observedToolCallOrigin(messages, toolCallId),

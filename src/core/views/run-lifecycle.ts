@@ -73,6 +73,15 @@ export function runOutcomeView(outcome: string): RunLifecycleView {
 	return outcome === "canceled" || outcome === "cancelled" ? "stopped" : "failed";
 }
 
+/** Display labels for a settled run that declared partial work with kept changes (`worker_partial_work`). */
+export const PARTIAL_WORK_LABEL = "partial, changes kept";
+export const PARTIAL_WORK_SHORT_LABEL = "partial";
+
+/** True when the run's outcome code marks declared partial completion with kept changes rather than a crash. */
+export function isPartialWorkOutcomeCode(outcomeCode: string | null | undefined): boolean {
+	return outcomeCode === "worker_partial_work";
+}
+
 /** Whether the run has not ended: queued, running or being cancelled. */
 export function runLifecycleLive(state: RunLifecycle | undefined): boolean {
 	return state === undefined || (state.phase !== "ended" && state.phase !== "settled");

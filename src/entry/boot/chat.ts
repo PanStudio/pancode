@@ -61,8 +61,8 @@ import type { BUILTIN_SLASH_NAMES } from "../../session-control/slash-commands.j
 import type { TurnControlRunner } from "../../session-control/turn-control-runner.js";
 import type { TurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
+import { type BackgroundWork, backgroundShellLabel } from "../../tools/background-work.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
-import type { DispatchBackgroundRegistry } from "../../tools/dispatch-background.js";
 import { mcpSubmitReader } from "../../tools/gateway/mcp-submit-reader.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";
 import type { VisionSidecar } from "../../tools/vision-sidecar.js";
@@ -95,6 +95,7 @@ interface BootChatInput {
 	admitModelFlow: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
 	askUserBridge: AskUserHandler;
 	autonomyWindow: AutonomyWindow;
+	backgroundWork: BackgroundWork;
 	beforeTurnRecorded: (target: SessionContract) => void;
 	bootStderr: (text: string) => void;
 	BUILTIN_SLASH_NAMES: typeof BUILTIN_SLASH_NAMES;
@@ -116,7 +117,6 @@ interface BootChatInput {
 	) => Promise<CompactResult | null>;
 	decisionBoard: DecisionBoardStore;
 	dispatch: DispatchContract;
-	dispatchBackground: DispatchBackgroundRegistry;
 	EXIT_RELEASE_MS: typeof EXIT_RELEASE_MS;
 	extensionReload: ExtensionReloadCoordinator;
 	extensions: ExtensionsContract | undefined;
@@ -193,6 +193,59 @@ function routeSourcesFor(settings: Readonly<PancodeSettings>): Record<string, st
 }
 
 /**
+ * Retires a replaced conversation's background shells on session reset and names any still-running shells before
+ * process exit kills live command groups (#58).
+ */
+function wireBackgroundShellLifecycle(deps: {
+	backgroundWork: BackgroundWork;
+	chat: ReturnType<typeof createChatLoop>;
+	session: SessionContract | undefined;
+	termination: ReturnType<typeof getTerminationCoordinator>;
+	emitNotice: (text: string) => void;
+	bootStderr: (text: string) => void;
+}): { noteSession: (sessionId: string | null) => void; unsubscribe: () => void } {
+	let rememberedSessionId: string | null = deps.session?.current()?.id ?? null;
+	// Track lazily created sessions when a shell starts so replacing that conversation retires it (#58).
+	const unsubscribeStart = deps.backgroundWork.subscribe((shell, change) => {
+		if (change === "started" && shell.sessionId !== null) rememberedSessionId = shell.sessionId;
+	});
+	const unsubscribeReset = deps.chat.onSessionReset?.(() => {
+		const nextSessionId = deps.session?.current()?.id ?? null;
+		const previousSessionId = rememberedSessionId;
+		rememberedSessionId = nextSessionId;
+		if (previousSessionId === null || previousSessionId === nextSessionId) return;
+		const stopped = deps.backgroundWork.retire(previousSessionId, "conversation replaced");
+		if (stopped.length === 0) return;
+		const ids = stopped.map((shell) => shell.id).join(", ");
+		deps.emitNotice(`Background commands stopped (conversation replaced): ${ids}`);
+	});
+	let exitNoticeWritten = false;
+	const stopOnExit = (): void => {
+		if (!exitNoticeWritten) {
+			const running = deps.backgroundWork.list().filter((shell) => shell.state === "running");
+			if (running.length > 0) {
+				exitNoticeWritten = true;
+				const items = running.map((shell) => `${shell.id} (${backgroundShellLabel(shell.command)})`).join(", ");
+				deps.bootStderr(`Stopping background commands: ${items}\n`);
+			}
+		}
+		killLiveCommandGroups();
+	};
+	// Detached shell command groups outlive PanCode unless reaped before exit when drain times out or force-exits.
+	deps.termination.onTerminate(stopOnExit);
+	deps.termination.onForceExit(stopOnExit);
+	return {
+		noteSession(sessionId) {
+			if (sessionId !== null) rememberedSessionId = sessionId;
+		},
+		unsubscribe() {
+			unsubscribeStart();
+			unsubscribeReset?.();
+		},
+	};
+}
+
+/**
  * Stage P12: the chat loop over everything wired before it, its settlement and shutdown, the resumed transcript
  * replay, and the run helpers the surfaces share (context init, run IO capture, the session extension host).
  */
@@ -203,6 +256,7 @@ export function startBootChat(input: BootChatInput) {
 		admitModelFlow,
 		askUserBridge,
 		autonomyWindow,
+		backgroundWork,
 		beforeTurnRecorded,
 		bootStderr,
 		BUILTIN_SLASH_NAMES,
@@ -213,7 +267,6 @@ export function startBootChat(input: BootChatInput) {
 		createProductionAutoCompact,
 		decisionBoard,
 		dispatch,
-		dispatchBackground,
 		EXIT_RELEASE_MS,
 		extensionReload,
 		extensions,
@@ -260,6 +313,7 @@ export function startBootChat(input: BootChatInput) {
 		visionSidecar,
 	} = input;
 	const { cells } = input;
+	let backgroundLifecycle: ReturnType<typeof wireBackgroundShellLifecycle> | undefined;
 	// No boundary from here to `lease.adopt`. The chat loop starts a connection probe
 	// and a prewarm timer whose notices, like the lease diagnostics taken below,
 	// reach only subscribers the interactive application registers; a loop turn
@@ -368,7 +422,9 @@ export function startBootChat(input: BootChatInput) {
 		},
 		onOperatorTurn: ({ task }) => {
 			cells.operatorTask = task;
-			if ((session?.current()?.id ?? null) !== cells.outcomeSessionId) seedOutcomeFromSession();
+			const currentId = session?.current()?.id ?? null;
+			backgroundLifecycle?.noteSession(currentId);
+			if (currentId !== cells.outcomeSessionId) seedOutcomeFromSession();
 		},
 		currentOperatorTask: () => cells.operatorTask,
 		systemOne,
@@ -430,7 +486,8 @@ export function startBootChat(input: BootChatInput) {
 		toolRegistry,
 		admitFlow: admitModelFlow,
 		labelReferencedPaths: (paths) => flowLedger.labelPaths(paths, process.cwd(), "file-reference"),
-		hasAttachedDispatch: () => dispatchBackground.size() > 0,
+		backgroundWork,
+		hasAttachedDispatch: () => backgroundWork.dispatchCount() > 0,
 		// The pre-warm buys latency for a person about to type the next turn. A
 		// headless `run` submits its one prompt immediately and an unattended boot
 		// never submits at all, so neither has latency to buy; the ACP surface has
@@ -448,6 +505,17 @@ export function startBootChat(input: BootChatInput) {
 			})
 		: undefined;
 	jobHost.attachChat(chat);
+	backgroundLifecycle = wireBackgroundShellLifecycle({
+		backgroundWork,
+		chat,
+		session,
+		termination,
+		emitNotice: (text) => {
+			if (cells.deferredWatchdogNoticeSink) cells.deferredWatchdogNoticeSink(text);
+			else bootStderr(`${text}\n`);
+		},
+		bootStderr,
+	});
 	memoryGuardian.wake("ready");
 
 	// Stop preparation and tool admission synchronously at the shutdown edge;
@@ -476,15 +544,13 @@ export function startBootChat(input: BootChatInput) {
 	termination.onDrain(
 		async () => {
 			unsubscribeChatShutdown();
+			backgroundLifecycle?.unsubscribe();
 			// Tool cleanup precedes terminal accounting and accepted writes; the
 			// extra hook allowance covers settlement before domain persistence closes.
 			await beginChatSettlement();
 		},
 		{ timeoutMs: chatShutdownAllowanceMs },
 	);
-	// Detached shell command groups outlive PanCode unless reaped before exit when drain times out or force-exits.
-	termination.onTerminate(() => killLiveCommandGroups());
-	termination.onForceExit(() => killLiveCommandGroups());
 
 	// Every Ollama chat pins its model with keep_alive -1, and the ownership
 	// record dies with this process, so release the models this process loaded

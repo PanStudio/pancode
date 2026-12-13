@@ -114,13 +114,20 @@ export async function dispatchBatch(
 			handles.push({ ...handle, agentId: req.agentId });
 		}
 	} catch (error) {
-		// Held followers start (and are aborted) at once rather than waiting out the cap.
+		// Held followers start (and are aborted unless detached) at once rather than waiting out the cap.
 		releaseGroups();
-		for (const handle of handles) {
-			try {
-				contract.abort(handle.runId);
-			} catch {
-				// best-effort cleanup for partially admitted batches
+		if (preparation?.detached === true) {
+			// Detached workers that already started outlive the dispatching turn; leave them running.
+			for (const handle of handles) {
+				handle.finalPromise.catch(() => {});
+			}
+		} else {
+			for (const handle of handles) {
+				try {
+					contract.abort(handle.runId);
+				} catch {
+					// best-effort cleanup for partially admitted batches
+				}
 			}
 		}
 		throw error;

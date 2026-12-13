@@ -11,11 +11,8 @@ import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { RouteBreakerView } from "../domains/dispatch/contract.js";
 import type { InteropProposal } from "../domains/interop/index.js";
-import {
-	type ProvidersContract,
-	type RouteInventoryAgent,
-	resolveModelRuntimeCapabilitiesForProviders,
-} from "../domains/providers/index.js";
+import type { ProvidersContract, RouteInventoryAgent } from "../domains/providers/index.js";
+import { resolveModelRuntimeCapabilitiesForProviders, warmPickerRows } from "../domains/providers/index.js";
 import type { FleetHostSnapshot } from "../domains/scheduling/cluster.js";
 import type { TUI } from "../engine/tui.js";
 import type { RouteMoveFit, RouteMoveResult, RouteMoveWait } from "../session-control/chat-loop.js";
@@ -40,7 +37,7 @@ interface OverlayModelSelectorsDeps {
 	tui: TUI;
 	transitions: Pick<OverlayTransitions, "state" | "handle">;
 	providers: ProvidersContract;
-	bus: TelemetryHub;
+	bus?: TelemetryHub;
 	refreshFooter: Pick<FooterDashboardPanel, "refresh">["refresh"];
 	notify: (level: NotificationLevel, text: string, key?: string) => void;
 	closeOverlay: () => void;
@@ -87,6 +84,7 @@ interface OverlayModelSelectors {
 	openRoutesOverlayState(initialRole?: string): void;
 	openSettingsOverlayState(section?: SettingsSectionId, rowId?: SettingsCenterRowId): void;
 	refreshSettingsOverlay(): void;
+	dispose(): void;
 }
 
 /** Why a pick cannot reach this turn, for the dialog and the confirmation alike. */
@@ -140,6 +138,36 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 	const openModelScope = deps.openModelScopeOverlay ?? openModelScopeOverlay;
 	const openSettings = deps.openSettingsOverlay ?? openSettingsOverlay;
 	let settingsOverlayRefresh: (() => void) | null = null;
+
+	const warmCache = (): void => {
+		const getSettings = deps.getSettings;
+		if (!getSettings) return;
+		// Refill the memoized picker rows off the open path; open pickers never subscribe (#61).
+		warmPickerRows(() => ({
+			settings: getSettings(),
+			providers: deps.providers,
+		}));
+	};
+
+	const refreshProvidersInBackground = (): void => {
+		if (typeof deps.providers.probeAllLive !== "function") return;
+		// Probe on close rather than open so health and catalogs refresh for the next open without moving rows (#61).
+		void deps.providers.probeAllLive().catch(() => {
+			// Background close-time probe is best-effort; cached rows stay usable until the next refresh (#61).
+		});
+	};
+
+	const unsubscribers: Array<() => void> = [];
+	if (typeof deps.bus?.subscribe === "function") {
+		for (const channel of [
+			"provider.health_changed",
+			"config.hot_reloaded",
+			"config.next_turn_scheduled",
+			"config.session_changed",
+		] as const) {
+			unsubscribers.push(deps.bus.subscribe(channel, warmCache));
+		}
+	}
 
 	/** Apply a resolved pick at a scope and say what landed, or why nothing did. */
 	const applyModelScope = (ref: PendingModelScope, scope: ModelScopeChoice): void => {
@@ -255,7 +283,6 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 			...(deps.routeMoveWait ? { turnEffect: () => modelListTurnEffect(deps.routeMoveWait?.() ?? "idle") } : {}),
 			providers: deps.providers,
-			bus: deps.bus,
 			...(initialSelection ? { initialSelection } : {}),
 			// Enter uses the pick for this session; `s` opens the card that saves it.
 			onSelect: (ref) => {
@@ -284,9 +311,13 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 				};
 				if (deps.commitSetting) deps.commitSetting("chat.modelPicker.favorites", next, "global");
 				else deps.writeSettings?.(next);
+				warmCache();
 				deps.refreshFooter();
 			},
-			onClose: deps.closeOverlay,
+			onClose: () => {
+				deps.closeOverlay();
+				refreshProvidersInBackground();
+			},
 		});
 		deps.tui.requestRender();
 	};
@@ -367,7 +398,6 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			settings,
 			...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 			providers: deps.providers,
-			bus: deps.bus,
 			title: `Model for ${row.role}`,
 			activeTarget: row.target,
 			requireTools: row.group !== "side",
@@ -384,6 +414,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			},
 			onClose: () => {
 				deps.closeOverlay();
+				refreshProvidersInBackground();
 				openRoutesOverlayState(row.role);
 			},
 		});
@@ -474,5 +505,8 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		openRoutesOverlayState,
 		openSettingsOverlayState,
 		refreshSettingsOverlay: () => settingsOverlayRefresh?.(),
+		dispose: () => {
+			for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
+		},
 	};
 }

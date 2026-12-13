@@ -673,6 +673,8 @@ export function createProvidersBundle(
 	const kb: KnowledgeBase = profileKb;
 	let lastProfileComparison: string | null = null;
 	const statuses = new Map<string, ConnectionStatus>();
+	// Incremented whenever `statuses` or cached per-model reasoning changes so picker row memos invalidate (#61).
+	let catalogRevision = 0;
 	const reasoningCache = new Map<string, true>();
 	const probesInFlight = new Map<
 		string,
@@ -735,6 +737,7 @@ export function createProvidersBundle(
 		if (!desc) {
 			const status = buildStatus(connection, null, null, previous);
 			statuses.set(connection.id, status);
+			catalogRevision++;
 			context.bus.emit("provider.health_changed", { id: connection.id, status });
 			return status;
 		}
@@ -744,6 +747,7 @@ export function createProvidersBundle(
 		if (!live || typeof probeRuntime !== "function") {
 			const status = buildStatus(connection, desc, null, previous);
 			statuses.set(connection.id, status);
+			catalogRevision++;
 			// A runtime with nothing to probe still answers whether the connection is reachable (its credential, say).
 			releaseResidentColdRoutes(status);
 			return status;
@@ -761,6 +765,7 @@ export function createProvidersBundle(
 				previous,
 			);
 			statuses.set(connection.id, status);
+			catalogRevision++;
 			context.bus.emit("provider.health_changed", { id: connection.id, status });
 			return status;
 		}
@@ -892,6 +897,7 @@ export function createProvidersBundle(
 			const status = buildStatus(current, desc, probeResult, previous);
 			if (toolProbe) status.toolProbe = toolProbe;
 			statuses.set(connection.id, status);
+			catalogRevision++;
 			recordProbedModelSnapshot(connection, desc, probeResult);
 			// The residency probe is what resumes a role a cold slot stopped (cold-route.ts).
 			releaseResidentColdRoutes(status);
@@ -942,7 +948,11 @@ export function createProvidersBundle(
 			const result = await desc.probeReasoning(connection, modelId, probeCtx);
 			if (!currentProbeConnection(connection) || options.signal?.aborted) return null;
 			if (result.reasoning === true && !result.error) {
-				reasoningCache.set(reasoningCacheKey(connectionId, modelId), true);
+				const key = reasoningCacheKey(connectionId, modelId);
+				if (!reasoningCache.has(key)) {
+					reasoningCache.set(key, true);
+					catalogRevision++;
+				}
 				return true;
 			}
 			return cached;
@@ -997,14 +1007,20 @@ export function createProvidersBundle(
 		for (const [id, status] of next) {
 			statuses.set(id, status);
 		}
+		catalogRevision++;
 	}
 
 	async function probeAllLive(options?: LiveProbeOptions): Promise<void> {
 		const settings = readConfig();
 		const activeIds = new Set(settings.connections.map((ep) => ep.id));
+		let removed = false;
 		for (const id of Array.from(statuses.keys())) {
-			if (!activeIds.has(id)) statuses.delete(id);
+			if (!activeIds.has(id)) {
+				statuses.delete(id);
+				removed = true;
+			}
 		}
+		if (removed) catalogRevision++;
 		await Promise.all(settings.connections.map((ep) => probeConnectionInternal(ep, true, options)));
 		if (!stopped) computeAndInjectDefaultRoutes();
 	}
@@ -1049,6 +1065,9 @@ export function createProvidersBundle(
 	const contract: ProvidersContract = {
 		list() {
 			return Array.from(statuses.values());
+		},
+		catalogRevision() {
+			return catalogRevision;
 		},
 		getConnection(id) {
 			const settings = readConfig();

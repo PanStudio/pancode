@@ -42,6 +42,7 @@ import type {
 } from "../session-control/slash-command-types.js";
 import type { TerminalHost } from "../session-control/terminal-host.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
+import type { BackgroundWork } from "../tools/background-work.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
 import type { OpenTasksOverlayOptions } from "./tasks-overlay.js";
@@ -266,6 +267,8 @@ export interface InteractiveDeps {
 	 * as a notice than as a keypress that changes no pixel.
 	 */
 	onBackgroundDispatch?: () => { ok: boolean; message: string };
+	/** Backgroundable running calls and backgrounded shell commands (#58). */
+	backgroundWork?: Pick<BackgroundWork, "foreground" | "list" | "views" | "subscribe">;
 	/**
 	 * Optional initial expanded/collapsed override for the managed-window Projects/Fleet side rail.
 	 * Production defaults to collapsed (`false`) whenever the window is eligible.

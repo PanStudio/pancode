@@ -50,6 +50,9 @@ export function createControlRoots(rt: DispatchRuntime) {
 		}
 		return controller;
 	}
+	function clearCancellation(root: string): void {
+		if (!controlAttempts.has(root)) cancellations.delete(root);
+	}
 	/** Control roots the dispatching session canceled through the steer tool (ns:61). */
 	const steerCanceledRoots = new Set<string>();
 	const memberWork = new Map<string, Set<Promise<unknown>>>();
@@ -222,6 +225,7 @@ export function createControlRoots(rt: DispatchRuntime) {
 	return {
 		assignmentRootFor,
 		cancellationFor,
+		clearCancellation,
 		controlAttempts,
 		controlRootFor,
 		controlRootForAttempt,

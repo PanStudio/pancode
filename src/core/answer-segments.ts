@@ -97,6 +97,78 @@ export function replySegment(message: unknown): string | null {
 	return readAssistantMessage(message)?.reply ?? null;
 }
 
+// Standalone host inserts such as FINISH_DECLARATION_REMINDER and no-answer reprompts also use single-line
+// <system-reminder>...</system-reminder>, so this stays separate from the strict composed-prompt parser in reminder-framing.ts.
+const HOST_REMINDER_ONLY_BLOCK = /^<system-reminder>\n?[\s\S]*?\n?<\/system-reminder>(?:\n\n|$)/u;
+const SYSTEM_REMINDER_BLOCK = /<system-reminder>[\s\S]*?<\/system-reminder>/gu;
+
+/**
+ * Maximum trimmed code-point length at which beside-finish text after tool results can still be refused as narration
+ * when it is also shorter than the operator's prompt.
+ */
+const SHORT_FINISH_REPLY_CAP = 240;
+
+function userMessageText(message: unknown): string | null {
+	const record = message as { role?: unknown; content?: unknown } | null | undefined;
+	if (record?.role !== "user") return null;
+	if (typeof record.content === "string") return record.content;
+	if (!Array.isArray(record.content)) return "";
+	let text = "";
+	for (const block of record.content as unknown[]) {
+		const entry = block as { type?: unknown; text?: unknown } | null | undefined;
+		if (entry?.type === "text" && typeof entry.text === "string") text += entry.text;
+	}
+	return text;
+}
+
+function isHostReminderOnlyText(text: string): boolean {
+	let rest = text.trim();
+	if (rest.length === 0) return false;
+	let matched = false;
+	for (let match = HOST_REMINDER_ONLY_BLOCK.exec(rest); match; match = HOST_REMINDER_ONLY_BLOCK.exec(rest)) {
+		matched = true;
+		rest = rest.slice(match[0].length);
+	}
+	return matched && rest.length === 0;
+}
+
+/** Index of the first message in the user turn containing `beforeIndex`, crossing host-only `<system-reminder>` inserts. */
+export function userTurnStartIndex(messages: ReadonlyArray<unknown>, beforeIndex: number): number {
+	for (let index = beforeIndex - 1; index >= 0; index -= 1) {
+		const text = userMessageText(messages[index]);
+		// Cross host-inserted `<system-reminder>` tails (such as FINISH_DECLARATION_REMINDER); stop at the operator's message.
+		if (text !== null && !isHostReminderOnlyText(text)) return index;
+	}
+	return 0;
+}
+
+/**
+ * Whether a `finish` call at `messages[index]` may terminate the turn as already replied.
+ * An earlier reply in the same user turn always lets it stand. Otherwise, text beside `finish` stands unless it is the
+ * first text directly after a tool result and shorter in trimmed code points than both the fixed cap and the
+ * operator's prompt (with host `<system-reminder>` blocks removed), which catches short narration without inspecting
+ * prose words. A turn that already changed state (`turnWrote`) lets a short closing line stand, since "Done, the typo
+ * is fixed." answers it whatever the prompt's length. Asking once leaves the finish message's own reply segment in the
+ * turn, so a second `finish` call sees that earlier reply and terminates.
+ */
+export function finishReplyStands(messages: ReadonlyArray<unknown>, index: number, turnWrote = false): boolean {
+	if (index < 0 || index >= messages.length) return false;
+	const turnStart = userTurnStartIndex(messages, index);
+	for (let cursor = index - 1; cursor >= turnStart; cursor -= 1) {
+		if (replySegment(messages[cursor]) !== null) return true;
+	}
+	const beside = replySegment(messages[index]);
+	if (beside === null) return false;
+	if (turnWrote) return true;
+	const previous = index > 0 ? (messages[index - 1] as { role?: unknown } | null | undefined) : undefined;
+	if (previous?.role !== "toolResult") return true;
+	const besideLength = [...beside.trim()].length;
+	if (besideLength >= SHORT_FINISH_REPLY_CAP) return true;
+	const promptRaw = userMessageText(messages[turnStart]);
+	const promptText = promptRaw === null ? "" : promptRaw.replace(SYSTEM_REMINDER_BLOCK, "").trim();
+	return besideLength >= [...promptText].length;
+}
+
 /** One settled event of the final user turn that bears on its answer, in order. */
 export type TurnAnswerEntry =
 	/** An assistant message as it settled (`message_end`, or a stream's `turn_end`). */

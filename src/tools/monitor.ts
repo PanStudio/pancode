@@ -9,6 +9,7 @@ import {
 	formatEffectiveBudget,
 } from "../core/run-budget-envelope.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { collectiveGrants, pendingGrants } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
@@ -20,6 +21,8 @@ import { isTerminalRunEnvelope, type RunEnvelope } from "../domains/dispatch/typ
 import { summarizeTrustStatus, trustStateWord } from "../domains/evidence/trust-projection.js";
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
+import type { BackgroundWork } from "./background-work.js";
+import { BACKGROUND_SHELL_PREFIX, backgroundShellLabel } from "./background-work.js";
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import {
 	collectiveRequestsAwaitingMain,
@@ -28,7 +31,7 @@ import {
 	requestsAwaitingMain,
 } from "./grant-request-text.js";
 import type { JobOperations } from "./job-types.js";
-import { collectRuns, durableRunEvidence } from "./monitor-collect.js";
+import { collectBackgroundShell, collectRuns, durableRunEvidence } from "./monitor-collect.js";
 import { monitorFleetRoot } from "./monitor-fleet.js";
 import { listJobMonitor, runJobMonitor } from "./monitor-jobs.js";
 import { monitorToolSurface } from "./monitor-surface.js";
@@ -83,6 +86,8 @@ export interface MonitorToolDeps {
 	jobs?: JobOperations;
 	/** The session's fleet launcher, told when a model-started root's result is collected. */
 	fleetRuns?: Pick<FleetRunLauncher, "markCollected">;
+	/** Background `bash` commands owned by this session (#58). */
+	backgroundWork?: BackgroundWork;
 }
 
 /** A revision fence retains changes that land while a durable snapshot is being read. */
@@ -144,7 +149,7 @@ function observeDispatchChanges(
 }
 
 function runLine(run: RunEnvelope): string {
-	const state = run.outcome ?? run.status;
+	const state = isPartialWorkOutcomeCode(run.outcomeCode) ? PARTIAL_WORK_SHORT_LABEL : (run.outcome ?? run.status);
 	return `- ${run.id} agent=${run.agentId} state=${state} host=${run.host?.id ?? "local"} started=${run.startedAt} tokens=${renderFactField(run.spend.totalTokens)}`;
 }
 
@@ -230,7 +235,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 				]
 			: []),
 		`run ${run.id} (${run.agentId})`,
-		`state: ${run.status}${run.outcome ? ` outcome=${run.outcome}` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
+		`state: ${run.status}${run.outcome ? ` outcome=${run.outcome}` : ""}${isPartialWorkOutcomeCode(run.outcomeCode) ? ` (${PARTIAL_WORK_LABEL})` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
 		`connection=${run.connectionId} model=${run.wireModelId} runtime=${run.runtimeKind} host=${run.host?.id ?? "local"}${reroutes}`,
 		`started=${run.startedAt} ended=${run.endedAt ?? "n/a"} exit=${run.exitCode ?? "n/a"}`,
 		`tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}`,
@@ -494,11 +499,23 @@ function settledRunRecord(
 	return { run, record, settled: record.settled };
 }
 
-/** The sealed answer text alone, the rest a compact dispatch result, collect or record cut at the run's budget (M3). */
-function runAnswer(deps: MonitorToolDeps, runId: string, ownership: DispatchOwnership): ToolResult {
+/** The sealed answer text alone, paged by UTF-8 byte offset within RECORD_MAX_BYTES per page (M3). */
+function runAnswer(
+	deps: MonitorToolDeps,
+	runId: string,
+	ownership: DispatchOwnership,
+	rawOffset?: unknown,
+): ToolResult {
+	let requestedOffset = 0;
+	if (rawOffset !== undefined) {
+		if (typeof rawOffset !== "number" || !Number.isSafeInteger(rawOffset) || rawOffset < 0) {
+			return { kind: "error", message: "monitor: offset must be an integer >= 0" };
+		}
+		requestedOffset = rawOffset;
+	}
 	const settled = settledRunRecord(deps, runId, ownership);
 	if ("error" in settled) return settled.error;
-	const { run, record } = settled;
+	const { record } = settled;
 	const inspection = inspectRunTrustStatus(record);
 	// The deliverable is shown only under a seal that verifies; an open or failed seal vouches for none of it.
 	const answer =
@@ -509,15 +526,39 @@ function runAnswer(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 			message: `monitor: run '${runId}' has no sealed answer to show (seal ${inspection.integrity.state}); mode="record" shows what it recorded`,
 		};
 	}
-	const text = truncateUtf8(
-		answer.text,
-		RECORD_MAX_BYTES,
-		`\n[answer cut at ${RECORD_MAX_BYTES} bytes; the whole text is output.text in ${durableRunEvidence(run).resultPath ?? "the run's result object"}]`,
-	);
+	const buf = Buffer.from(answer.text, "utf8");
+	const total = buf.byteLength;
+	if ((total === 0 && requestedOffset > 0) || (total > 0 && requestedOffset >= total)) {
+		return {
+			kind: "error",
+			message: `monitor: offset ${requestedOffset} is past the end of run '${runId}' answer (${total} bytes)`,
+		};
+	}
+	// Snap backward off UTF-8 continuation bytes so an offset never splits or skips a code point.
+	let start = requestedOffset;
+	while (start > 0 && ((buf[start] ?? 0) & 0xc0) === 0x80) start -= 1;
+	let end = Math.min(total, start + RECORD_MAX_BYTES);
+	while (end > start && end < total && ((buf[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+	const chunk = buf.subarray(start, end).toString("utf8");
+	const hasMore = end < total;
+	const parts = [`answer bytes ${start}-${end} of ${total}`];
+	if (chunk.length > 0) parts.push(chunk);
+	if (answer.truncated) parts.push(`[stored truncated; the run's full text was ${answer.bytes} bytes]`);
+	if (hasMore) parts.push(`more remains: monitor(mode="answer", run_id=${JSON.stringify(runId)}, offset=${end})`);
 	return {
 		kind: "ok",
-		output: answer.truncated ? `${text}\n[stored truncated; the run's full text was ${answer.bytes} bytes]` : text,
-		details: { mode: "answer", runId, bytes: answer.bytes, state: answer.state },
+		output: parts.join("\n"),
+		details: {
+			mode: "answer",
+			runId,
+			bytes: answer.bytes,
+			state: answer.state,
+			offset: start,
+			end,
+			totalBytes: total,
+			hasMore,
+			...(hasMore ? { nextOffset: end } : {}),
+		},
 	};
 }
 
@@ -816,12 +857,32 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolSpec {
 				});
 			}
 			if (mode === "list") {
-				const runs = listRuns(deps, options);
-				if (!deps.jobs || runs.kind === "error") return runs;
-				const jobs = listJobMonitor(deps.jobs);
-				return jobs.kind === "error"
-					? runs
-					: { kind: "ok", output: `${runs.output}\n\n${jobs.output}`, details: { ...runs.details, ...jobs.details } };
+				let listed = listRuns(deps, options);
+				if (listed.kind === "error") return listed;
+				if (deps.jobs) {
+					const jobs = listJobMonitor(deps.jobs);
+					if (jobs.kind === "ok") {
+						listed = {
+							kind: "ok",
+							output: `${listed.output}\n\n${jobs.output}`,
+							details: { ...listed.details, ...jobs.details },
+						};
+					}
+				}
+				const shells = deps.backgroundWork?.list(options?.sessionId) ?? [];
+				if (shells.length > 0) {
+					const shellLines = shells.map((shell) => `${shell.id} ${shell.state}  ${backgroundShellLabel(shell.command)}`);
+					listed = {
+						kind: "ok",
+						output: `${listed.output}\n\nbackground commands:\n${shellLines.join("\n")}`,
+						details: {
+							...listed.details,
+							shellCount: shells.length,
+							shells: shells.map((shell) => ({ id: shell.id, state: shell.state, command: shell.command })),
+						},
+					};
+				}
+				return listed;
 			}
 			if (mode === "collect") {
 				const batchId = batchArg;
@@ -831,11 +892,15 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolSpec {
 				if (batchId.length === 0 && runIds.length === 0) {
 					return { kind: "error", message: "monitor: mode=collect requires batch_id or a non-empty run_ids array" };
 				}
+				const timeoutMs = boundedTimeout(args.timeout_ms, COLLECT_DEFAULT_TIMEOUT_MS);
+				if (batchId.startsWith(BACKGROUND_SHELL_PREFIX)) {
+					return collectBackgroundShell(deps.backgroundWork, batchId, timeoutMs, options?.signal, options?.operatorMail);
+				}
 				return runCollect(
 					deps,
 					batchId,
 					runIds,
-					boundedTimeout(args.timeout_ms, COLLECT_DEFAULT_TIMEOUT_MS),
+					timeoutMs,
 					options?.signal,
 					ownershipFor(deps, options),
 					options?.operatorMail,
@@ -868,7 +933,7 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolSpec {
 			if (mode === "status") return runStatus(deps, runId, ownership);
 			if (mode === "peek") return runPeek(deps, runId, ownership);
 			if (mode === "tools") return runTools(deps, runId, ownership);
-			if (mode === "answer") return runAnswer(deps, runId, ownership);
+			if (mode === "answer") return runAnswer(deps, runId, ownership, args.offset);
 			return runRecord(deps, runId, ownership);
 		},
 	};

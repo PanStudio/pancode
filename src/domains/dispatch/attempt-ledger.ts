@@ -7,6 +7,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { readLayeredSettings } from "../../core/settings-layers.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL } from "../../core/views/run-lifecycle.js";
 import type { LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
 import { measureCommitInCleanCheckout, withCleanCommitCheckout } from "../../tools/verify/measure-commit.js";
 import {
@@ -379,7 +380,7 @@ export const SETTLEMENT_DIGEST = /^[0-9a-f]{64}$/u;
  */
 export function endAttemptSeat(
 	seat: AttemptLedgerSeat,
-	receipt: Pick<RunResult, "outcome" | "outcomeDetail" | "output"> & {
+	receipt: Pick<RunResult, "outcome" | "outcomeCode" | "outcomeDetail" | "output"> & {
 		digest?: string;
 		command?: AttemptEnd["command"];
 	},
@@ -403,14 +404,20 @@ export function endAttemptSeat(
 	}
 }
 
-function reportPreview(run: string, receipt: Pick<RunResult, "outcome" | "outcomeDetail" | "output">): string {
+function reportPreview(
+	run: string,
+	receipt: Pick<RunResult, "outcome" | "outcomeCode" | "outcomeDetail" | "output">,
+): string {
 	const output = receipt.output;
 	const text =
 		output?.state === "final" && output.text.trim().length > 0
 			? output.text
 			: (receipt.outcomeDetail ?? "No final output was captured.");
 	const incomplete = output?.truncated || output?.state === "partial" ? " (incomplete output)" : "";
-	const full = `${receipt.outcome}${incomplete}; full report: fleet view ${run}. ${text}`;
+	const outcome = isPartialWorkOutcomeCode(receipt.outcomeCode)
+		? `${PARTIAL_WORK_LABEL} (worker_partial_work)`
+		: receipt.outcome;
+	const full = `${outcome}${incomplete}; full report: fleet view ${run}. ${text}`;
 	if (full.length <= PREVIEW_MAX_CHARS) return full;
 	let cut = PREVIEW_MAX_CHARS - PREVIEW_MARKER.length;
 	const last = full.charCodeAt(cut - 1);

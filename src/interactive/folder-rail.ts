@@ -8,7 +8,7 @@
  */
 import { matchesKey, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import type { FolderNode, FolderTree } from "./folder-rail-tree.js";
-import { clipPlain, railBand, railPopup } from "./sidebar-popup.js";
+import { clipPlain, clipTail, railBand, railPopup } from "./sidebar-popup.js";
 import { GLYPH, RAIL_GLYPH as MARK, padAnsi, pancodeTheme } from "./theme/index.js";
 
 /** The PC Menu key as xterm (`CSI 29 ~`) and the kitty keyboard protocol report it. */
@@ -192,7 +192,10 @@ export function createFolderRail(deps: {
 		const head = `${" ".repeat(node.depth * 2)}${node.root === "linked" ? MARK.link : node.expanded ? MARK.open : MARK.closed} `;
 		const right =
 			node.branch !== null ? `${MARK.branch} ${node.branch}` : node.root === "linked" ? `${MARK.to} ${node.path}` : "";
-		const name = clipPlain(`${node.name}/`, Math.max(1, width - visibleWidth(head)));
+		const nameWidth = Math.max(1, width - visibleWidth(head));
+		const fullName = `${node.name}/`;
+		// On the selection band, show the hidden tail of a clipped folder name without changing row count (#46).
+		const name = highlight ? clipTail(fullName, nameWidth) : clipPlain(fullName, nameWidth);
 		const gap = width - visibleWidth(head) - visibleWidth(name) - visibleWidth(right);
 		const tone = node.ignored ? "annotation" : node.hidden ? "secondaryDescription" : "body";
 		const tail =

@@ -20,6 +20,7 @@ import {
 	runCountBuckets,
 	runCountRow,
 } from "../../core/run-row.js";
+import { PARTIAL_WORK_LABEL } from "../../core/views/run-lifecycle.js";
 import {
 	isCheckerValidationExempt,
 	reviewFindingsWords,
@@ -29,7 +30,7 @@ import type { Component } from "../../engine/tui.js";
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { isHelperRun } from "../../session-control/worker-stream.js";
-import type { DispatchBoardRow } from "../dispatch-row-model.js";
+import { type DispatchBoardRow, isPartialWorkRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import type { HarnessFactsSource } from "../harness-facts.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
@@ -390,9 +391,11 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 	const theme = pancodeTheme();
 	const agentWidth = width >= 80 ? 9 : 8;
 	const originGlyph = fact.origin === "operator" ? GLYPH.workerHuman : GLYPH.workerAgent;
-	const isFailed = fact.outcome === "failed" || fact.validation === "failed" || fact.integrity === "compromised";
+	const isPartial = isPartialWorkRow(row);
+	const isFailed =
+		!isPartial && (fact.outcome === "failed" || fact.validation === "failed" || fact.integrity === "compromised");
 	const isWaiting = fact.approval !== undefined;
-	const glyphTone = isFailed ? "error" : isWaiting ? "warning" : "workerIdentity";
+	const glyphTone = isFailed ? "error" : isPartial || isWaiting ? "warning" : "workerIdentity";
 	const agentText = theme.fg("workerIdentity", padRightVisible(fact.agent, agentWidth));
 	const timeText = theme.fg("counter", padLeftVisible(fact.elapsed ?? "", 6));
 	const lead = `  ${theme.fg(glyphTone, originGlyph)} ${agentText} ${timeText}  `;
@@ -416,7 +419,10 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 
 	const phaseRoom = rightText ? remaining - visibleWidth(rightText) - 2 : remaining;
 	let phaseText: string;
-	if (isFailed) {
+	if (isPartial) {
+		const headline = fact.reason ?? PARTIAL_WORK_LABEL;
+		phaseText = theme.fg("warning", truncateToWidth(`${GLYPH.warn} ${headline}`, phaseRoom, GLYPH.ellipsis, false));
+	} else if (isFailed) {
 		const headline = fact.reason ?? "failed";
 		phaseText = theme.fg("error", truncateToWidth(`${GLYPH.error} ${headline}`, phaseRoom, GLYPH.ellipsis, false));
 	} else if (isWaiting && fact.approval) {

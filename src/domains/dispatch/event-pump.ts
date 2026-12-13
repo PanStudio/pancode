@@ -23,7 +23,7 @@ import { isRecord } from "../../core/type-guards.js";
 import {
 	assistantTextFromContent,
 	isDurableAssistantMessage,
-	WORKER_OUTPUT_MAX_BYTES,
+	WORKER_ANSWER_CAPTURE_BYTES,
 } from "../../core/worker-output.js";
 import { truncateUtf8 } from "../../tools/truncate-utf8.js";
 import { resultContractOutputBytes } from "../agents/result-contract-allowance.js";
@@ -187,7 +187,7 @@ const WORKER_OUTPUT_TRUNCATION_MARKER = "\n[worker output truncated]";
  * structured contracts share the helper acceptance ceiling; prose contracts keep the floor.
  */
 export function workerOutputCaptureBytes(contract: ResultContract | null | undefined): number {
-	return Math.max(WORKER_OUTPUT_MAX_BYTES, resultContractOutputBytes(contract) ?? 0);
+	return Math.max(WORKER_ANSWER_CAPTURE_BYTES, resultContractOutputBytes(contract) ?? 0);
 }
 
 interface WorkerOutputCapture {
@@ -196,7 +196,7 @@ interface WorkerOutputCapture {
 }
 
 interface WorkerOutputCaptureOptions {
-	/** Byte bound for the sealed text; defaults to WORKER_OUTPUT_MAX_BYTES. */
+	/** Byte bound for the sealed text; defaults to WORKER_ANSWER_CAPTURE_BYTES. */
 	maxBytes?: number;
 	/** Only enabled for an admitted helper on a runtime with host-owned terminal events. */
 	helperResult?: {
@@ -258,7 +258,7 @@ function boundedOutput(state: RunResultOutput["state"], text: string, maxBytes: 
 export function createWorkerOutputCapture(options: WorkerOutputCaptureOptions = {}): WorkerOutputCapture {
 	const maxBytes = Math.max(
 		workerOutputCaptureBytes(options.helperResult?.contract),
-		Math.floor(options.maxBytes ?? WORKER_OUTPUT_MAX_BYTES),
+		Math.floor(options.maxBytes ?? WORKER_ANSWER_CAPTURE_BYTES),
 	);
 	let finalText: string | null = null;
 	let partialText = "";

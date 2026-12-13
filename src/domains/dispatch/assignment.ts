@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL } from "../../core/views/run-lifecycle.js";
 import {
 	type AssignmentAttemptStartEvent,
 	type AssignmentEventStream,
@@ -81,6 +82,9 @@ export function assignmentNotRetried(
 	const detail = assignment.outcomeDetail;
 	if (detail) return detail.length > 240 ? `${detail.slice(0, 239)}…` : detail;
 	const used = Math.max(0, assignment.attempts.length - 1);
+	if (isPartialWorkOutcomeCode(receipt.outcomeCode)) {
+		return `${PARTIAL_WORK_LABEL} (worker_partial_work); the host did not retry so its edits stay intact (${used} of maxRetries ${assignment.policy.maxRetries} retries used)`;
+	}
 	const code = receipt.outcomeCode ? ` (${receipt.outcomeCode})` : "";
 	return `the host did not retry this ${receipt.outcome} run${code}; ${used} of maxRetries ${assignment.policy.maxRetries} retries used`;
 }

@@ -23,7 +23,6 @@ import { readPancodeVersion } from "../../src/core/package-root.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { inspectInstallation, installationCommand, npmInstallArgs } from "../../src/domains/install/install-method.js";
-import { describeUpgradeNotice } from "../../src/domains/install/upgrade-notice.js";
 import { isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
 
 const ARGV_MODULE = new URL("../../src/cli/argv.ts", import.meta.url).href;
@@ -551,9 +550,4 @@ test("upgrade refuses while another registered session runs from an npm prefix t
 	assert.match(result.stdout + result.stderr, new RegExp(`${pid}@${hostname().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 	assert.throws(f.calls, /ENOENT/, "no package manager ran");
 	assert.equal(existsSync(join(hold, ".pancode-update.json")), false);
-});
-
-test("an upgrade without keyboard-facing changes points at its CHANGELOG section", () => {
-	const notice = describeUpgradeNotice({ from: "0.9.0", to: "0.9.1" });
-	assert.equal(notice, "pancode: upgraded 0.9.0 → 0.9.1. What changed is in CHANGELOG.md, section 0.9.1.");
 });

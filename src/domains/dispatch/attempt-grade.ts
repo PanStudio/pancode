@@ -21,6 +21,13 @@ import { type GradeContract, type GradeFacts, type GradeVerdict, grade } from ".
 import { wallHandbackOutcomeDetail } from "./handback.js";
 import { resolveObligation } from "./obligation.js";
 import { type RunTerminationEvidence, resolveRunOutcome, resultContractWasDue } from "./outcome.js";
+import type { HostRemoveOutcome } from "./remove-requests.js";
+import {
+	applyRemoveRequest,
+	formatRemoveRefusal,
+	REMOVE_LIMITATION_REASON,
+	removeRequestFromEntries,
+} from "./remove-requests.js";
 import { assessDispatchFinishContract } from "./run-finish.js";
 import {
 	hasDurableFinalOutput,
@@ -45,7 +52,12 @@ import {
 	type ValidationGroundingInput,
 } from "./validation-grounding.js";
 import { countCheckingCalls } from "./worker-event-fold.js";
-import { resolveWriteRootRequest, writeRootRequestDetail, writeRootRequestFromEntries } from "./write-root-requests.js";
+import {
+	recordedLimitationsFromEntries,
+	resolveWriteRootRequest,
+	writeRootRequestDetail,
+	writeRootRequestFromEntries,
+} from "./write-root-requests.js";
 
 export async function gradeAttemptResult(
 	rt: DispatchRuntime,
@@ -141,7 +153,7 @@ export async function gradeAttemptResult(
 		attempt.failureMessage = attempt.permissionDenialDetail;
 	}
 	// The stream drained above, so this is the run's whole write record.
-	const observedRunEffects = runEffects.snapshot();
+	let observedRunEffects = runEffects.snapshot();
 	// The commit keeps byproducts out only on the strength of a complete
 	// tool trail. A subprocess runtime publishes no tool events and a
 	// partial trail has holes where a write would sit, so either one cannot
@@ -149,7 +161,7 @@ export async function gradeAttemptResult(
 	// untracked file instead of dropping the worker's own. The remote
 	// commit of an independent SSH checkout and the local task commit
 	// both take this one answer.
-	const authoredPaths =
+	let authoredPaths =
 		toolTelemetryCoverageOf(telemetryIngestionErrorsOf(result), snapshotUnfinishedTools(inFlightTools).length) ===
 		"complete"
 			? observedRunEffects.mutatedPaths
@@ -173,6 +185,42 @@ export async function gradeAttemptResult(
 			changeReturnFailure = `SSH change return failed: ${error instanceof Error ? error.message : String(error)}. Remote ${placed.id} branch ${remoteReturn.worktree.branch} at ${remoteReturn.worktree.path} is preserved.`;
 		}
 	}
+	// Carry out admitted `limitation(reason: "remove")` requests on the host
+	// before measuring mutated paths, running host checks, or committing the
+	// task worktree. Doing this here keeps exact-file sandboxes tight while
+	// letting deletion-only runs settle as real changes.
+	let hostRemovals: HostRemoveOutcome | null = null;
+	if (outcome === "succeeded" && !lifecycle.readOnly && !activeRun.aborted && changeReturnFailure === null) {
+		const removeRequest = removeRequestFromEntries(finishContractEntries);
+		if (removeRequest !== null) {
+			const removalCwd = req.taskWorktree?.path ?? req.candidateWorktree?.path ?? lifecycle.cwd;
+			hostRemovals = applyRemoveRequest({
+				req,
+				cwd: removalCwd,
+				readOnlyPaths: attempt.spec.sandbox?.readOnlyPaths ?? [],
+				request: removeRequest,
+			});
+			if (hostRemovals.applied.length > 0) {
+				const mutatedPaths = new Set(observedRunEffects.mutatedPaths);
+				const failedMutationPaths = new Set(observedRunEffects.failedMutationPaths);
+				for (const removed of hostRemovals.applied) {
+					mutatedPaths.add(removed.absolutePath);
+					failedMutationPaths.delete(removed.absolutePath);
+					const lifecycleTarget = resolvePath(lifecycle.cwd, removed.relativePath);
+					mutatedPaths.add(lifecycleTarget);
+					failedMutationPaths.delete(lifecycleTarget);
+				}
+				observedRunEffects = {
+					...observedRunEffects,
+					mutatedPaths,
+					failedMutationPaths,
+					mutationObserved: true,
+				};
+				if (authoredPaths !== null) authoredPaths = observedRunEffects.mutatedPaths;
+			}
+		}
+	}
+	const hostRemovedPaths = hostRemovals?.applied.map((entry) => entry.relativePath) ?? [];
 	const finishContract = assessDispatchFinishContract(
 		{ safety },
 		{
@@ -183,6 +231,7 @@ export async function gradeAttemptResult(
 			assistantText: attempt.finishContractAssistantText,
 			assistantTurnId: attempt.finishContractAssistantTurnId,
 			gitHelpers: runEffects.gitHelpers,
+			...(hostRemovedPaths.length > 0 ? { hostRemovedPaths } : {}),
 		},
 	);
 	const resolvedOutcomeCode = resolveTrustedOutcomeCodes(trustedOutcomeCodes);
@@ -212,7 +261,12 @@ export async function gradeAttemptResult(
 			: undefined;
 	const appliedResultContract = dispatchResultContract(req, lifecycle.recipe) ?? null;
 	const classifyTool = (tool: string): ActionClass => safety.classify({ tool }).actionClass;
-	const mutatedPathCount = finishContract?.assessment.mutatedPaths.length ?? null;
+	const mutatedPathCount =
+		finishContract !== null
+			? finishContract.assessment.mutatedPaths.length
+			: hostRemovedPaths.length > 0
+				? hostRemovedPaths.length
+				: null;
 	// DESIGN 4.8: what the result must rest on, from the run's role. A gate's read roots are what it may read.
 	const gradeContract: GradeContract = {
 		role: lifecycle.runRole,
@@ -314,17 +368,37 @@ export async function gradeAttemptResult(
 	const activity = summarizeToolActivity(toolStats, classifyTool);
 	// A limitation the run recorded is a typed declaration whether or not the finish contract kept its words: an
 	// assessment of a run that changed nothing carries no evidence, and an empty list is not "none recorded".
-	const limitationSummaries =
-		finishContract?.assessment.evidence
-			.filter((item) => item.kind === "limitation")
-			.map((item) => item.summary.trim())
-			.filter((summary) => summary.length > 0) ?? [];
+	// A "remove" request carried out in full by the host is no longer an open limitation; refused paths stay recorded.
+	const openLimitationCalls = recordedLimitationsFromEntries(finishContractEntries, hostRemovals);
+	const nonRemoveLimitationCount = (toolStats.get(ToolNames.Limitation)?.ok ?? 0) - (hostRemovals?.callCount ?? 0);
 	const recordedLimitations =
-		(toolStats.get(ToolNames.Limitation)?.ok ?? 0) > 0
-			? limitationSummaries.length > 0
-				? limitationSummaries
-				: ["a limitation was recorded"]
-			: [];
+		openLimitationCalls.length > 0
+			? openLimitationCalls.map((item) =>
+					item.reason === REMOVE_LIMITATION_REASON
+						? item.scope
+						: `limitation recorded: ${item.scope} (reason=${item.reason})`,
+				)
+			: nonRemoveLimitationCount > 0
+				? ["a limitation was recorded"]
+				: [];
+	// The typed reason beside each entry, so grading never parses the text above; an untyped fallback reads "unknown".
+	const recordedLimitationReasons =
+		openLimitationCalls.length > 0
+			? openLimitationCalls.map((item) => item.reason)
+			: recordedLimitations.map(() => "unknown");
+	const rawCompletion = builderReportCompletion(appliedResultContract, finalText);
+	const completion =
+		hostRemovals !== null && hostRemovals.refused.length > 0 && rawCompletion?.state === "done"
+			? { ...rawCompletion, state: "partly_done" as const }
+			: rawCompletion;
+	if (
+		hostRemovals !== null &&
+		hostRemovals.refused.length > 0 &&
+		rawCompletion === null &&
+		(mutatedPathCount ?? 0) > 0
+	) {
+		for (const refusal of hostRemovals.refused) detailNotes.push(formatRemoveRefusal(refusal));
+	}
 	gradeFacts.handback = {
 		finalOutput: hasDurableFinalOutput(capturedOutput),
 		resultContract:
@@ -341,7 +415,7 @@ export async function gradeAttemptResult(
 				: {
 						executed: executedCalls(activity),
 						observations: observationCalls(toolStats, classifyTool),
-						mutatingSucceeded: activity.mutatingSucceeded,
+						mutatingSucceeded: activity.mutatingSucceeded || hostRemovedPaths.length > 0,
 						storeWritten: activity.storeWritten === true,
 					},
 		mutatedPathCount,
@@ -352,8 +426,9 @@ export async function gradeAttemptResult(
 			timedOut: escalationCounts.timedOut,
 		},
 		recordedLimitations: recordedLimitations.length > 0 ? recordedLimitations : [],
+		recordedLimitationReasons,
 		writeRootRequest,
-		completion: builderReportCompletion(appliedResultContract, finalText),
+		completion,
 		// A claim is unmet evidence only when no checking call ran at all; a name that matched no command lowers quality.
 		ungroundedChecks:
 			validationGrounding !== null && invalidatesQuality(validationGrounding) ? validationGrounding.ungrounded : [],
@@ -401,6 +476,7 @@ export async function gradeAttemptResult(
 		evidence,
 		observedRunEffects,
 		authoredPaths,
+		hostRemovals,
 		detailNotes,
 		appliedResultContract,
 		gradeContract,
