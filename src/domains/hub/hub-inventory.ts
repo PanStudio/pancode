@@ -288,11 +288,24 @@ function relativeTo(anchor: string | undefined, filePath: string): string | unde
 	return relative !== null ? relative.split(path.sep).join("/") : undefined;
 }
 
-function keyPath(anchors: KeyAnchors, sourceId: string, filePath: string, owner: HubCopy | undefined): string {
+type ProjectResourceKind = "skill" | "prompt" | "agent" | "playbook";
+
+function projectRootFor(cwd: string, kind: ProjectResourceKind): string {
+	return pancodeProjectRoot(cwd, `${kind}s`);
+}
+
+function keyPath(
+	anchors: KeyAnchors,
+	kind: ProjectResourceKind,
+	sourceId: string,
+	filePath: string,
+	owner: HubCopy | undefined,
+): string {
 	const candidate =
 		(owner ? relativeTo(owner.root, filePath) : undefined) ??
 		(sourceId === "core" || sourceId === "bundled" ? relativeTo(anchors.packageRoot, filePath) : undefined) ??
 		(sourceId === "config" ? relativeTo(anchors.configDir, filePath) : undefined) ??
+		(sourceId === "project" ? relativeTo(projectRootFor(anchors.cwd, kind), filePath) : undefined) ??
 		(sourceId === "project" || sourceId.endsWith("-project") ? relativeTo(anchors.cwd, filePath) : undefined) ??
 		relativeTo(anchors.home, filePath);
 	return candidate ?? path.basename(filePath);
@@ -653,7 +666,7 @@ function fromSkill(skill: Skill, index: OwnerIndex): HubComponent {
 			: undefined;
 	const scope = skill.scope === "cli" ? "user" : skill.scope;
 	return {
-		key: hubComponentKey("skill", skill.name, sourceId, keyPath(index.anchors, sourceId, skill.filePath, owner)),
+		key: hubComponentKey("skill", skill.name, sourceId, keyPath(index.anchors, "skill", sourceId, skill.filePath, owner)),
 		kind: "skill",
 		name: skill.name,
 		description: clip(skill.description),
@@ -688,7 +701,12 @@ function fromPrompt(template: PromptTemplate, index: OwnerIndex): HubComponent {
 				: "discovered only; explicitly import into PanCode with interop adopt or hub import"
 			: undefined;
 	return {
-		key: hubComponentKey("prompt", template.name, sourceId, keyPath(index.anchors, sourceId, template.filePath, owner)),
+		key: hubComponentKey(
+			"prompt",
+			template.name,
+			sourceId,
+			keyPath(index.anchors, "prompt", sourceId, template.filePath, owner),
+		),
 		kind: "prompt",
 		name: template.name,
 		description: clip(template.description),
@@ -723,7 +741,7 @@ function fromAgent(recipe: AgentRecipe, index: OwnerIndex): HubComponent {
 	const { sourceId, owner } = agentSourceId(recipe, index);
 	const scope = agentScope(recipe.source);
 	return {
-		key: hubComponentKey("agent", recipe.id, sourceId, keyPath(index.anchors, sourceId, recipe.filepath, owner)),
+		key: hubComponentKey("agent", recipe.id, sourceId, keyPath(index.anchors, "agent", sourceId, recipe.filepath, owner)),
 		kind: "agent",
 		name: recipe.id,
 		description: clip(recipe.description),
@@ -746,7 +764,7 @@ function fromAgentDiagnostic(diagnostic: AgentRecipeDiagnostic, index: OwnerInde
 	const availability: HubComponentAvailability =
 		diagnostic.kind === "overridden" ? "shadowed" : diagnostic.kind === "ignored" ? "unavailable" : "invalid";
 	return {
-		key: hubComponentKey("agent", name, sourceId, keyPath(index.anchors, sourceId, diagnostic.filepath, owner)),
+		key: hubComponentKey("agent", name, sourceId, keyPath(index.anchors, "agent", sourceId, diagnostic.filepath, owner)),
 		kind: "agent",
 		name,
 		description: "",
@@ -779,7 +797,7 @@ function fromFleet(listing: ReturnType<typeof listPlaybooks>[number], index: Own
 			: "invalid";
 	const reason = listing.error ?? undefined;
 	return {
-		key: hubComponentKey("playbook", name, sourceId, keyPath(index.anchors, sourceId, listing.path, owner)),
+		key: hubComponentKey("playbook", name, sourceId, keyPath(index.anchors, "playbook", sourceId, listing.path, owner)),
 		kind: "playbook",
 		name,
 		description: clip(listing.playbook?.description ?? ""),
@@ -810,7 +828,12 @@ function fromCollisionLoser(
 	const owner = scope === "package" ? ownerByPath(index, collision.loserPath) : undefined;
 	const sourceId = owner ? hubCopySourceId(owner) : sourceIdFor(collision.loserPath, scope);
 	return {
-		key: hubComponentKey(kind, collision.name, sourceId, keyPath(index.anchors, sourceId, collision.loserPath, owner)),
+		key: hubComponentKey(
+			kind,
+			collision.name,
+			sourceId,
+			keyPath(index.anchors, kind, sourceId, collision.loserPath, owner),
+		),
 		kind,
 		name: collision.name,
 		description: "",
@@ -853,9 +876,8 @@ function diagnosticSourceClass(
  * under no known root gets `unknown-<scope>`, never an invented vendor.
  */
 function looseSourceId(anchors: KeyAnchors, kind: "skill" | "prompt") {
-	const projectAnchor = canonicalizeExistingPath(
-		path.join(pancodeProjectRoot(anchors.cwd, kind === "skill" ? "skills" : "prompts"), ".pancode"),
-	);
+	const entry = `${kind}s`;
+	const projectAnchor = canonicalizeExistingPath(path.join(projectRootFor(anchors.cwd, kind), ".pancode", entry));
 	return (filePath: string, scope: "package" | "user" | "project"): string => {
 		if (scope === "package") return "plugin:unknown";
 		const target = canonicalizeExistingPath(filePath);
