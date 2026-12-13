@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Every setting value in `/settings` and the web app's Settings now opens as a short list of presets with plain-English meanings, the current value marked, human-readable durations and sizes (with `0` named when it means no limit), any custom value shown as your own, and "Enter my own value…" as the last entry.
 - On macOS, `safety.egress.<main|workers>.mode: proxied` sends sandboxed commands through PanCode's egress proxy on a per-launch loopback port with a per-launch password instead of running them with the open network, `off` and `proxied` launches may reach only a short list of system services, and `/doctor` and the worker line no longer say the network is open until a macOS proxy exists. A test suite or dev server that a command starts cannot be called on `localhost` by that same command on a Mac; `safety.egress.main.mode: open` in your user settings allows it, unmonitored.
 - `pancode fleet hosts install` and `setup` put the worker install under `workers/` in the host's own PanCode data directory (`PANCODE_DATA_DIR`, else `PANCODE_HOME/data`, else the platform data root, so `~/Library/Application Support/pancode/data` on a Mac), and cleanup and the running-worker lease follow it.
 - Unknown CLI flags, missing sessions, unknown models, unknown agent recipes, and missing fleet runs now name the command to run next, and `pancode gui` exits with status 2 on invalid options.
