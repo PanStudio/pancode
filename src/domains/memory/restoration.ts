@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ceilChars } from "../session/context-accounting.js";
 import type { TaskMemoryEntry, TaskMemorySnapshot } from "./task-bank.js";
+import { statesWholeWords } from "./util.js";
 
 export interface MemoryRestorationInput {
 	readonly bank: {
@@ -96,21 +97,4 @@ export function renderMemoryRestoration(input: MemoryRestorationInput): MemoryRe
 
 function normalize(text: string): string {
 	return text.replace(/\s+/gu, " ").trim();
-}
-
-const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
-
-/**
- * The text contains the phrase as whole words: a substring that starts or
- * ends inside a word (`port 80` within `port 8080`) states something else.
- */
-function statesWholeWords(text: string, phrase: string): boolean {
-	const opensWord = WORD_CHARACTER.test(phrase[0] ?? "");
-	const closesWord = WORD_CHARACTER.test(phrase.at(-1) ?? "");
-	for (let at = text.indexOf(phrase); at >= 0; at = text.indexOf(phrase, at + 1)) {
-		const before = text[at - 1] ?? "";
-		const after = text[at + phrase.length] ?? "";
-		if ((!opensWord || !WORD_CHARACTER.test(before)) && (!closesWord || !WORD_CHARACTER.test(after))) return true;
-	}
-	return false;
 }

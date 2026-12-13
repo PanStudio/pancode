@@ -22,6 +22,7 @@ import { memoryRevision } from "./promotion.js";
 import { loadMemoryRecords, mutateMemoryRecords } from "./store.js";
 import type { TaskMemoryModelClient } from "./task-memory-policy.js";
 import { type MemoryRecord, OPERATOR_STATED_KINDS, type OperatorStatedKind } from "./types.js";
+import { statesWholeWords } from "./util.js";
 
 /** Where a stated memory lives: pinned to this session, this project's memory, or the operator's own everywhere. */
 const OPERATOR_MEMORY_SCOPES = ["session", "project", "global"] as const;
@@ -222,18 +223,20 @@ const STOP_TERMS = new Set(["the", "and", "that", "this", "with", "for", "use", 
 
 /**
  * How well a forget request names a stored statement: 3 for the same words,
- * 2 when one contains the other, otherwise the share of terms they have in
- * common when at least half do, and 0 for no match.
+ * 2 when one contains the other as whole words (and the request has at least
+ * one content term), otherwise the share of terms they have in common when at
+ * least half do, and 0 for no match.
  */
 export function operatorStatementMatch(request: string, stored: string): number {
 	const left = normalizeOperatorStatement(request);
 	const right = normalizeOperatorStatement(stored);
 	if (left.length === 0 || right.length === 0) return 0;
 	if (left === right) return 3;
-	if (right.includes(left) || left.includes(right)) return 2;
 	const a = terms(left);
+	if (a.size === 0) return 0;
+	if (statesWholeWords(right, left) || statesWholeWords(left, right)) return 2;
 	const b = terms(right);
-	if (a.size === 0 || b.size === 0) return 0;
+	if (b.size === 0) return 0;
 	const shared = [...a].filter((term) => b.has(term)).length;
 	const ratio = shared / Math.min(a.size, b.size);
 	return ratio >= 0.5 ? ratio : 0;
