@@ -5,21 +5,21 @@ Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 ~/projects/calibration-lab $ pancode hub search --kind plugin
 package                version  state      domain                         lineage  trust
-plugin:autotldr        0.2.2    available  Documents and knowledge        Native   panstudio verified Apache-2.0
+plugin:pantldr         0.4.0    available  Documents and knowledge        Native   panstudio verified Apache-2.0
   Point it at anything.
 plugin:data-analytics  0.2.2    available  Science and data               Native   pancode core LicenseRef-PanCode-1.0
   General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data…
 plugin:hpc             0.5.2    available  Science and data               Native   pancode core LicenseRef-PanCode-1.0
   HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server (nod…
-plugin:keepindex       1.3.0    available  Documents and knowledge        Native   panstudio verified Apache-2.0
+plugin:keepindex       1.4.0    available  Documents and knowledge        Native   panstudio verified Apache-2.0
   Private, read-only search over your own KeepIndex: indexed folders and Obsidian vaults, documents, saved Collections, and, when asked, browser…
 plugin:life-science    0.1.3    available  Science and data               Native   pancode core LicenseRef-PanCode-1.0
   Life-science pack: skills that query the RCSB Protein Data Bank, UniProtKB and PubChem over their public, key-free REST APIs with web_fetch, a…
 plugin:literature      0.3.6    available  Papers, citations and writing  Native   pancode core LicenseRef-PanCode-1.0
   Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:panci…
-plugin:pancite         0.4.0    available  Papers, citations and writing  Native   panstudio verified Apache-2.0
+plugin:pancite         0.5.0    available  Papers, citations and writing  Native   panstudio verified Apache-2.0
   PanCite connects research assistants to free scholarly metadata and optional academic APIs.
-plugin:panwrite        1.2.0    available  Papers, citations and writing  Native   panstudio verified Apache-2.0
+plugin:panwrite        1.4.0    available  Papers, citations and writing  Native   panstudio verified Apache-2.0
   Portable, evidence-grounded academic research and writing workflows.
 plugin:science-data    0.5.2    available  Science and data               Native   pancode core LicenseRef-PanCode-1.0
   Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads H…
