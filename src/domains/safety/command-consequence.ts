@@ -7,7 +7,7 @@
  * This is presentation only. Nothing on the admission path reads it, so a
  * command this module does not recognize shows no extra line and a recognized
  * one is neither blocked nor asked about because of it. It reads the same
- * literal argv the write and delete scanners read (`shellCommandSteps`), so it
+ * literal argv the write and delete scanners read (`readCommand(...).steps()`), so it
  * inherits their limits: no variable expansion, no aliases, no script bodies.
  * An operand written as `$DIR` is shown as `$DIR`.
  *
@@ -23,7 +23,10 @@
 import { ToolNames } from "../../core/tool-names.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
-import { type ShellCommandStep, sedInPlaceOperands, shellCommandSteps } from "./command-path-walks.js";
+import { sedInPlaceOperands } from "./command-path-walks.js";
+import type { CommandStepReading } from "./command-reading.js";
+import { readCommand } from "./command-reading.js";
+import { readGitArgv } from "./git-policy.js";
 
 /** Sentences shown before the rest collapse into `and N more`, unless more of them are severe. */
 const COMMAND_CONSEQUENCE_MAX_LINES = 3;
@@ -132,8 +135,8 @@ function describeCommandConsequences(command: string, options: CommandConsequenc
 	}
 	const rawHome = typeof options.home === "function" ? options.home() : options.home;
 	const home = rawHome !== undefined && !HOME_WORD.test(command) && !PRIVILEGE_WORD.test(command) ? rawHome : undefined;
-	const steps: ShellCommandStep[] = [];
-	for (const step of shellCommandSteps(command, home)) {
+	const steps: CommandStepReading[] = [];
+	for (const step of readCommand(command).steps(home)) {
 		const unwrapped = unwrapStep(step);
 		if (unwrapped !== null) steps.push(unwrapped);
 	}
@@ -239,7 +242,7 @@ const WRAPPERS: Readonly<Record<string, WrapperShape>> = {
 };
 
 /** The step a wrapper runs, or null when it runs nothing this module can name. */
-function unwrapStep(input: ShellCommandStep): ShellCommandStep | null {
+function unwrapStep(input: CommandStepReading): CommandStepReading | null {
 	let step = input;
 	for (let depth = 0; depth < 8; depth += 1) {
 		const shape = WRAPPERS[step.executable];
@@ -295,7 +298,7 @@ function isRuntimeWord(word: string): boolean {
 	return word.startsWith("$") || word.startsWith("`");
 }
 
-function stepConsequences(step: ShellCommandStep, context: Context): string[] {
+function stepConsequences(step: CommandStepReading, context: Context): string[] {
 	const out: string[] = [];
 	for (const target of step.truncatingRedirects) {
 		if (context.pathKind?.(target) === "file") out.push(`Overwrites ${shown(target)}`);
@@ -313,7 +316,7 @@ function stepConsequences(step: ShellCommandStep, context: Context): string[] {
 	return out;
 }
 
-function executableConsequence(step: ShellCommandStep, context: Context): string | null {
+function executableConsequence(step: CommandStepReading, context: Context): string | null {
 	const { executable, args } = step;
 	switch (executable) {
 		case "git":
@@ -544,18 +547,6 @@ function joinPath(dir: string, name: string): string {
 // git
 // ---------------------------------------------------------------------------
 
-/** Global options that take their value as the next word. */
-const GIT_GLOBAL_VALUE_OPTIONS: ReadonlySet<string> = new Set([
-	"-C",
-	"-c",
-	"--git-dir",
-	"--work-tree",
-	"--namespace",
-	"--exec-path",
-	"--super-prefix",
-	"--config-env",
-]);
-
 /**
  * The long options of the subcommands classified here. git's option parser
  * accepts any unique prefix (`--del`, `--force-w`), so a flag is matched
@@ -616,24 +607,15 @@ interface GitScope {
 }
 
 function gitConsequence(args: ReadonlyArray<string>, cwdKnown: boolean): string | null {
+	const git = readGitArgv(args);
+	if (git.subcommand === null) return null;
 	let repoDir: string | null = null;
-	let redirected = false;
-	let index = 0;
-	for (; index < args.length; index += 1) {
-		const word = args[index];
-		if (word === undefined) continue;
-		if (!word.startsWith("-")) break;
-		if (/^--(?:git-dir|work-tree)(?:=|$)/u.test(word)) redirected = true;
-		// Each -C is relative to the one before it.
-		if (word === "-C") {
-			const next = args[index + 1] ?? "";
-			repoDir = repoDir === null || next.startsWith("/") ? next : `${repoDir}/${next}`;
-		}
-		if (GIT_GLOBAL_VALUE_OPTIONS.has(word)) index += 1;
+	// Each -C is relative to the one before it.
+	for (const next of git.chdirs) {
+		repoDir = repoDir === null || next.startsWith("/") ? next : `${repoDir}/${next}`;
 	}
-	const sub = args[index];
-	if (sub === undefined) return null;
-	const rest = args.slice(index + 1);
+	const redirected = args.slice(0, git.subcommandAt).some((word) => /^--(?:git-dir|work-tree)(?:=|$)/u.test(word));
+	const rest = git.rest;
 	// checkout, restore and clean act on the directory git runs in and below it,
 	// which `-C` moves, and `--git-dir` or `--work-tree` move somewhere unknown.
 	// `reset --hard` acts on the whole working tree whichever directory it runs in.
@@ -647,7 +629,7 @@ function gitConsequence(args: ReadonlyArray<string>, cwdKnown: boolean): string 
 				? `the whole working tree containing ${shown(repoDir)}`
 				: "the whole working tree",
 	};
-	switch (sub) {
+	switch (git.subcommand) {
 		case "checkout":
 			return gitCheckout(rest, scope);
 		case "restore":

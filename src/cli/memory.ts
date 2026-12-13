@@ -42,17 +42,19 @@ import { FLOW_RESTRICTION_ENTRY_TYPE } from "../domains/session/history.js";
 import { openSession } from "../engine/session.js";
 import { printError, printNote, printOk } from "./argv.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
+import { leaves as memoryLeaves } from "./specs/memory.js";
 
-const HELP = `pancode memory list [--approved-by operator|guardian] [--json]
+const HELP = `pancode ${leafUsage(memoryLeaves, "memory list")}
 pancode memory propose --from-evidence <runId> [scope options]
 pancode memory propose --from-claim <claim-id-prefix>
-pancode memory promote --from-handoff <path> [--entry <id>...] --scope <scope> [scope options]
-pancode memory approve <memoryId>
-pancode memory reject <memoryId>
-pancode memory forget <id...> [--purge] [--after <duration>] [--into "<text>"] [--reason <text>] [--json]
-pancode memory undo <decisionId> [--json]
-pancode memory log [--json]
-pancode memory consolidate [--distill] [--json]
+pancode ${leafUsage(memoryLeaves, "memory promote")}
+pancode ${leafUsage(memoryLeaves, "memory approve")}
+pancode ${leafUsage(memoryLeaves, "memory reject")}
+pancode ${leafUsage(memoryLeaves, "memory forget")}
+pancode ${leafUsage(memoryLeaves, "memory undo")}
+pancode ${leafUsage(memoryLeaves, "memory log")}
+pancode ${leafUsage(memoryLeaves, "memory consolidate")}
 
 Manage scoped, approved, evidence-linked local memory records.
 

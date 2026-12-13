@@ -5,10 +5,11 @@ import { normalizeGatewayArguments } from "../../core/gateway-envelope.js";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import { surfaceSpecPlacement } from "../../core/tool-surface.js";
 import { StringEnum } from "../../engine/ai.js";
+import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import type { ToolSurface } from "../lazy-tool.js";
 import type { ToolInvokeOptions, ToolRegistry } from "../registry/contract.js";
 import { nestedChainResult } from "../registry/nested-calls.js";
-import type { ToolResult, ToolSpec } from "../tool-spec.js";
+import type { ToolResult } from "../tool-spec.js";
 import { runGatewayChain } from "./chain.js";
 import type { McpCapabilitySource } from "./mcp-capability-types.js";
 import { runGatewayCall } from "./tool/call.js";
@@ -79,8 +80,6 @@ const gatewayToolSurface: ToolSurface = {
 			),
 		),
 	}),
-	baseActionClass: "read",
-	executionMode: "sequential",
 };
 
 /** What `find` would list for this run with each capability's full description, for a caller that filters them. */
@@ -102,7 +101,7 @@ export function gatewayCapabilityItems(
 	return [...entries].map(([name, description]) => ({ name, description }));
 }
 
-export function createGatewayTool(deps: GatewayToolDeps): ToolSpec {
+export function createGatewayTool(deps: GatewayToolDeps): BuiltinToolSurface {
 	const ctx = createGatewayToolContext(deps);
 
 	return {

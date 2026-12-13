@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
-import type { ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 
 export type RequestSelfCompact = (note: unknown, toolCallId: string, signal?: AbortSignal) => Promise<string>;
 
 /** Admission only. The native host owns reduction after this receipt settles. */
-export function createSelfCompactTool(request: RequestSelfCompact): ToolSpec {
+export function createSelfCompactTool(request: RequestSelfCompact): BuiltinToolSurface {
 	return {
 		name: ToolNames.SelfCompact,
 		description:
@@ -18,8 +18,6 @@ export function createSelfCompactTool(request: RequestSelfCompact): ToolSpec {
 				description: "Assistant-authored handoff text; nonblank, at most 8192 UTF-8 bytes. Preserved exactly.",
 			}),
 		}),
-		baseActionClass: "read",
-		executionMode: "sequential",
 		async run(args, options) {
 			try {
 				const note = (args as { note_to_self?: unknown }).note_to_self;

@@ -54,18 +54,20 @@ import type { McpCapabilitySource, McpCapabilitySourceOptions } from "../tools/g
 import type { RegistryVerdict, ToolRegistry } from "../tools/registry/contract.js";
 import { printError } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
 import { mcpEditOutput, mcpLoginOutput, mcpLogoutOutput } from "./mcp-credentials.js";
+import { leaves as mcpLeaves } from "./specs/mcp.js";
 
 const HELP = `pancode mcp <command>
 
 Commands:
-  pancode mcp list [--refresh] [--json]
+  pancode ${leafUsage(mcpLeaves, "mcp list")}
   pancode mcp add <id> [--scope user|project] --url <url> [--header <Name>=<key>]... [--json]
   pancode mcp add <id> [--scope user|project] -- <command> [args...] [--json]
-  pancode mcp remove <id> [--scope user|project] [--json]
-  pancode mcp login <id> [--client-secret] [--json]
-  pancode mcp logout <id> [--json]
-  pancode mcp test <id> [--call <tool> [--args <json>]]... [--json]
+  pancode ${leafUsage(mcpLeaves, "mcp remove")}
+  pancode ${leafUsage(mcpLeaves, "mcp login")}
+  pancode ${leafUsage(mcpLeaves, "mcp logout")}
+  pancode ${leafUsage(mcpLeaves, "mcp test")}
   pancode mcp trust <id> [--action-class <class>] [--network] [--allow <host:port>]... [--json]
   pancode mcp trust <id> --surface [--hash <sha256>] [--json]
   pancode mcp trust <id> --skill <name|uri> [--hash <manifest digest>] [--json]

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // First, so every module below finds `crypto.randomUUID` on a page served over plain HTTP.
 import "./api/random-uuid.js";
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import type { RouteObject } from "react-router";
@@ -37,6 +37,20 @@ const credentials = createCredentials(
 listenForForget(credentials.revoke);
 const client = createClient(launch, fetch, machine, credentials);
 const local = machine ? createClient(launch, fetch, null, credentials) : client;
+// TanStack Query v5 listens only to visibilitychange, which misses switching from a terminal window to an
+// already-visible browser window. Notify on window focus too while keeping visibilityState authoritative.
+focusManager.setEventListener((handleFocus) => {
+	const onVisibilityChange = () => handleFocus();
+	const onWindowFocus = () => {
+		if (document.visibilityState !== "hidden") handleFocus();
+	};
+	window.addEventListener("visibilitychange", onVisibilityChange, false);
+	window.addEventListener("focus", onWindowFocus, false);
+	return () => {
+		window.removeEventListener("visibilitychange", onVisibilityChange);
+		window.removeEventListener("focus", onWindowFocus);
+	};
+});
 const queries = new QueryClient({
 	// A few seconds of freshness stops two views that mount together from asking for the same thing twice.
 	defaultOptions: { queries: { retry: false, staleTime: 5_000 } },

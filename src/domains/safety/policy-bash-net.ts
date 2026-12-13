@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { scanShellLike } from "../../core/shell-scan.js";
+import { readCommand } from "./command-reading.js";
 import { hidesShellContent } from "./policy-bash-paths.js";
 import { hasCommandSubstitution, hasSequencingOperators, isUnderOrSame } from "./policy-call-args.js";
 import { GIT_INSPECT_RULE_ID, isGitInspection, recognizeCommandChain } from "./policy-command-chain.js";
@@ -112,12 +112,13 @@ export function evaluateBashPolicy(
 	// A recognized read-only loop proves every value its variable and its `$(find ...)` list can take, so the
 	// hidden-content and substitution rails judge the command with those words masked: any other variable or
 	// substitution still asks.
+	const commandReading = readCommand(command);
 	const loopChain =
 		typeof input === "string" &&
 		/(?:^|[\s;&|])for\s/u.test(command) &&
 		bareInlineShellScript(command) === null &&
 		decodedAnsiCCommand(command) === null
-			? { chain: recognizeCommandChain(command, callCwd, workspaceRoot, policy, readScope) }
+			? { chain: recognizeCommandChain(commandReading, callCwd, workspaceRoot, policy, readScope) }
 			: null;
 	const railCommand = maskSpans(command, loopChain?.chain?.provenSpans ?? []);
 	if (
@@ -238,10 +239,11 @@ export function evaluateBashPolicy(
 			execRecognition: "recognized",
 		};
 	}
+	const recognitionReading = recognitionCommand === command ? commandReading : readCommand(recognitionCommand);
 	const chain =
 		loopChain !== null
 			? loopChain.chain
-			: recognizeCommandChain(recognitionCommand, callCwd, workspaceRoot, policy, readScope);
+			: recognizeCommandChain(recognitionReading, callCwd, workspaceRoot, policy, readScope);
 	if (chain !== null) {
 		const chainReasons = [
 			`every step of the command is recognized: ${chain.ruleIds.join(", ")}`,
@@ -311,10 +313,10 @@ export function evaluateBashPolicy(
 			};
 		}
 	}
-	const standaloneWords = scanShellLike(recognitionCommand);
+	const standaloneWords = recognitionReading.tokens;
 	if (
 		standaloneWords.every((word) => !word.operator) &&
-		isGitInspection(standaloneWords, recognitionCommand, callCwd, workspaceRoot, readScope)
+		isGitInspection(standaloneWords, recognitionReading, callCwd, workspaceRoot, readScope)
 	) {
 		return {
 			kind: "allow",

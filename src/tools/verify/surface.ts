@@ -66,7 +66,5 @@ export const verifyToolSurface: ToolSurface = {
 			}),
 		),
 	}),
-	baseActionClass: "execute",
-	executionMode: "sequential",
 	prepareArguments: prepareVerifyArguments,
 };

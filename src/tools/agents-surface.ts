@@ -49,8 +49,6 @@ export const agentsToolSurface: ToolSurface = {
 			Type.String({ description: "The held task's assigner, when two assigners used the same task id (status)." }),
 		),
 	}),
-	baseActionClass: "dispatch",
-	executionMode: "sequential",
 	prepareArguments(args) {
 		const prepared = { ...args };
 		for (const key of ["dependsOn", "notifyOn"] as const) {

@@ -6,6 +6,9 @@ export const spec = defineCommandSpec({
 	path: ["uninstall"],
 	summary: "remove PanCode: its state, settings and launcher",
 	hidden: false,
+	usage:
+		"uninstall [--keep-binary] [--keep-package] [--keep-config] [--keep-data] [--inactive] [--dry-run] [--yes] [--json]",
+	effects: ["write-local", "destructive"],
 });
 
 export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [

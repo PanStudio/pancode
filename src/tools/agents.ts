@@ -13,7 +13,8 @@ import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownershi
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { addressedWorker, isWorkerAddress, TASK_TIMEOUT_MAX_MS } from "../lib/mailbox/envelope.js";
 import { AGENTS_ACTIONS, AGENTS_RECEIPT_STATES, AGENTS_REPORT_STATES, agentsToolSurface } from "./agents-surface.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /**
  * The agents tool: this session's one-hop comms with its direct boss, its direct children, and the workers it
@@ -255,7 +256,7 @@ async function report(host: MailHost, args: Record<string, unknown>, state: stri
 	return sendResult(`task ${taskId} ${state} receipt`, reported.receipt);
 }
 
-export function createAgentsTool(deps: AgentsToolDeps): ToolSpec {
+export function createAgentsTool(deps: AgentsToolDeps): BuiltinToolSurface {
 	return {
 		...agentsToolSurface,
 		async run(args, options): Promise<ToolResult> {

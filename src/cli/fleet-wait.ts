@@ -23,9 +23,11 @@ import {
 	unsettledFleetDocument,
 } from "../domains/dispatch/fleet-root-record.js";
 import { ensurePancodeState } from "../domains/install/index.js";
+import { leafUsage } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const USAGE = "usage: pancode fleet wait <fleetRootId> [--timeout <duration>] [--json]";
+const USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet wait")}`;
 const POLL_MS = 250;
 const PATH = ["fleet", "wait"] as const;
 

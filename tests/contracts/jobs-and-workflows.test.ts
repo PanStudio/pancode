@@ -77,6 +77,7 @@ import { stepPipelineEnd } from "../../src/session-control/chat-loop/submit-sett
 import { type ChatLoop, type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { loopTransitionNotices, reportLoopChanges } from "../../src/session-control/loop-command.js";
 import { bashTool } from "../../src/tools/bash.js";
+import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { registerCoreTools } from "../../src/tools/core-bootstrap.js";
 import type { McpCapabilitySource } from "../../src/tools/gateway/mcp-capability-types.js";
 import { createJobTool, type JobToolDeps } from "../../src/tools/job.js";
@@ -166,22 +167,32 @@ describe("job-admission", () => {
 				containment: () => ({ sandbox: true, snapshots: false }),
 				...(rewrite ? { middleware: createMiddlewareBundle({ registrations: [makeRewriteHook(rewrite)] }).contract } : {}),
 			});
-			registry.register({
-				...bashTool,
-				run: async (_a, o) => {
-					seen.bash = o?.shellSandbox !== undefined;
-					return { kind: "ok", output: "" };
-				},
-			});
-			registry.register({
-				...bashTool,
-				name: ToolNames.Job,
-				hostEffectCalls: (a) => jobCommandEffect(runnerOf(a), cwd),
-				run: async (_a, o) => {
-					seen.job = o?.shellSandbox !== undefined;
-					return { kind: "ok", output: "scheduled" };
-				},
-			});
+			registry.register(
+				builtin(
+					{
+						...bashTool,
+						run: async (_a, o) => {
+							seen.bash = o?.shellSandbox !== undefined;
+							return { kind: "ok", output: "" };
+						},
+					},
+					{ path: "src/tools/bash.ts", scope: "core" },
+				),
+			);
+			registry.register(
+				builtin(
+					{
+						...bashTool,
+						name: ToolNames.Job,
+						hostEffectCalls: (a) => jobCommandEffect(runnerOf(a), cwd),
+						run: async (_a, o) => {
+							seen.job = o?.shellSandbox !== undefined;
+							return { kind: "ok", output: "scheduled" };
+						},
+					},
+					{ path: "src/tools/job.ts", scope: "core" },
+				),
+			);
 			return { registry, seen };
 		};
 		const assertOk = (v: Awaited<ReturnType<ReturnType<typeof createRegistry>["invoke"]>>) =>
@@ -304,7 +315,7 @@ describe("contained-yolo command jobs", () => {
 			notice: () => {},
 			store: memoryStore(),
 		});
-		registry.register(host.tool);
+		registry.register(builtin(host.tool, { path: "src/tools/job.ts", scope: "core" }));
 		if (opts.constraints) {
 			const read = opts.constraints;
 			host.attachChat({ jobConstraints: () => read(), currentTurnConstraints: () => read() } as unknown as ChatLoop);
@@ -574,7 +585,7 @@ describe("job ownership, scheduling and execution settlement", () => {
 		constraints: JobToolDeps["constraints"] = () => undefined,
 	) => {
 		const tool = createJobTool({ controller: ctrl, registry, owner: () => owner, constraints, hostRefusal: () => null });
-		registry.register(tool.spec);
+		registry.register(builtin(tool.spec, { path: "src/tools/job.ts", scope: "core" }));
 		return tool;
 	};
 	const runtimeFixture = (overrides: Partial<Parameters<typeof createJobRuntime>[0]>) =>

@@ -4,10 +4,10 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { expandHome, expandHomeLiteral } from "../../core/expand-home.js";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
-import { type ShellToken, scanShellLike } from "../../core/shell-scan.js";
-import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
+import type { ShellToken } from "../../core/shell-scan.js";
+import { extractCommandPathWalks } from "./command-path-walks.js";
+import { type CommandStepReading, readCommand } from "./command-reading.js";
 import { SHELL_MOVES } from "./command-readings.js";
-import { scanShellLikeDeep } from "./heredoc-scan.js";
 
 /**
  * What the floor's script scan knows about the shell that runs a scanned
@@ -117,7 +117,7 @@ export function readScriptLine(reader: ScriptReader, shell: ScriptShell, line: s
 	}
 	if (line.trim().startsWith("#") || line.trim() === "")
 		return { data: true, context: reader.base, expanded: line, bases: shell.cwds };
-	const context = deeperContext(reader.base, lineContext(reader, scanShellLike(line)));
+	const context = deeperContext(reader.base, lineContext(reader, readCommand(line).tokens));
 	// A loop body repeats and a function body runs at its call, so values and
 	// directories known here may not be the ones it sees; only HOME holds.
 	const deferred = context === "loop" || context === "function";
@@ -143,11 +143,13 @@ export function advanceScriptShell(
 	read: ScriptLine,
 ): string | null {
 	if (read.data) return null;
-	const tokens = scanShellLike(line);
+	const lineReading = readCommand(line);
+	const tokens = lineReading.tokens;
 	reader.heredocs.push(...hereDocumentEnds(tokens));
 	const problem = trackFrames(reader, tokens);
 	if (problem !== null) return problem;
-	const steps = shellCommandSteps(read.expanded, homedir());
+	const expandedReading = read.expanded === line ? lineReading : readCommand(read.expanded);
+	const steps = expandedReading.steps(homedir());
 	if (steps.some((step) => step.executable === "eval")) return "it runs eval, whose words the scan cannot place";
 	if (
 		steps.some(
@@ -155,10 +157,10 @@ export function advanceScriptShell(
 		)
 	)
 		return "it declares a name reference";
-	const assigned = assignmentOnly(scanShellLike(read.expanded));
+	const assigned = assignmentOnly(expandedReading.tokens);
 	const plain = read.context === "plain" && assigned !== null;
 	const prefixed = commandPrefixAssignments(tokens);
-	for (const name of setNames(line, steps)) {
+	for (const name of setNames(line, steps, lineReading.deep)) {
 		if (plain && assigned.has(name)) continue;
 		if (SHELL_LAYOUT_VARIABLES.has(name)) {
 			// `IFS= read -r line` sets IFS for that command alone.
@@ -183,7 +185,7 @@ export function advanceScriptShell(
 			if (name !== undefined && step.executable === "export") shell.exported.add(name);
 		}
 	}
-	return moveShell(shell, read, steps, scanShellLikeDeep(read.expanded));
+	return moveShell(shell, read, steps, expandedReading.deep);
 }
 
 /**
@@ -229,23 +231,24 @@ function hereDocumentEnds(tokens: ReadonlyArray<ShellToken>): string[] {
  */
 export function commandMoveBases(command: string, cwd: string): string[] | null {
 	const home = homedir();
-	const steps = shellCommandSteps(command, home);
+	const reading = readCommand(command);
+	const steps = reading.steps(home);
 	// Any CDPATH assignment can redirect a relative `cd` to an unplaced directory (item 224).
-	if (setNames(command, steps).has("CDPATH")) return null;
+	if (setNames(command, steps, reading.deep).has("CDPATH")) return null;
 	const shell = newScriptShell([cwd]);
-	const context = lineContext(newScriptReader("plain"), scanShellLike(command));
+	const context = lineContext(newScriptReader("plain"), reading.tokens);
 	const read: ScriptLine = { data: false, context, expanded: command, bases: [cwd] };
 	const envMoves = extractCommandPathWalks(command).flatMap((walk) =>
 		walk.flatMap((event) => (event.kind === "cd" && event.viaEnv === true ? [expandHome(event.target, home)] : [])),
 	);
-	const problem = moveShell(shell, read, steps, scanShellLikeDeep(command), envMoves);
+	const problem = moveShell(shell, read, steps, reading.deep, envMoves);
 	return problem === null ? shell.cwds : null;
 }
 
 function moveShell(
 	shell: ScriptShell,
 	read: ScriptLine,
-	steps: ReturnType<typeof shellCommandSteps>,
+	steps: ReadonlyArray<CommandStepReading>,
 	tokens: ReadonlyArray<ShellToken>,
 	envMoves: ReadonlyArray<string> = [],
 ): string | null {
@@ -350,9 +353,13 @@ function literalValue(value: string, shell: ScriptShell): string | null {
  * `export`, `let`), bare names passed to a command (`read`, `for`, `unset`,
  * `printf -v`, `local`), `${NAME:=x}` defaults and arithmetic assignments.
  */
-function setNames(line: string, steps: ReturnType<typeof shellCommandSteps>): Set<string> {
+function setNames(
+	line: string,
+	steps: ReadonlyArray<CommandStepReading>,
+	deepTokens: ReadonlyArray<ShellToken>,
+): Set<string> {
 	const names = new Set<string>();
-	for (const token of scanShellLikeDeep(line)) {
+	for (const token of deepTokens) {
 		if (token.operator) continue;
 		const assigned = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=/u.exec(token.value)?.[1];
 		if (assigned !== undefined) names.add(assigned);

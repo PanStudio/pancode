@@ -8,6 +8,65 @@ export const spec = defineCommandSpec({
 	hidden: false,
 });
 
+export const leaves = [
+	defineCommandSpec({
+		path: ["memory", "approve"],
+		summary: "",
+		hidden: false,
+		usage: "memory approve <memoryId>",
+	}),
+	defineCommandSpec({
+		path: ["memory", "consolidate"],
+		summary: "",
+		hidden: false,
+		usage: "memory consolidate [--distill] [--json]",
+	}),
+	defineCommandSpec({
+		path: ["memory", "forget"],
+		summary: "",
+		hidden: false,
+		usage: 'memory forget <id...> [--purge] [--after <duration>] [--into "<text>"] [--reason <text>] [--json]',
+		effects: ["write-local", "destructive"],
+	}),
+	defineCommandSpec({
+		path: ["memory", "list"],
+		summary: "",
+		hidden: false,
+		usage: "memory list [--approved-by operator|guardian] [--json]",
+		effects: ["read"],
+	}),
+	defineCommandSpec({
+		path: ["memory", "log"],
+		summary: "",
+		hidden: false,
+		usage: "memory log [--json]",
+	}),
+	defineCommandSpec({
+		path: ["memory", "promote"],
+		summary: "",
+		hidden: false,
+		usage: "memory promote --from-handoff <path> [--entry <id>...] --scope <scope> [scope options]",
+	}),
+	defineCommandSpec({
+		path: ["memory", "propose"],
+		summary: "",
+		hidden: false,
+		usage: "memory propose --from-evidence <runId> [scope options] | --from-claim <claim-id-prefix>",
+	}),
+	defineCommandSpec({
+		path: ["memory", "reject"],
+		summary: "",
+		hidden: false,
+		usage: "memory reject <memoryId>",
+	}),
+	defineCommandSpec({
+		path: ["memory", "undo"],
+		summary: "",
+		hidden: false,
+		usage: "memory undo <decisionId> [--json]",
+	}),
+] as const;
+
 const SCOPE_FLAGS = [
 	{ name: "--scope", value: ["repo", "global", "runtime", "agent"] },
 	{ name: "--repository", value: "path" },

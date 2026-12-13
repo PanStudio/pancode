@@ -20,7 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { normalizeGatewayArguments } from "../core/gateway-envelope.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { ToolNames } from "../core/tool-names.js";
+import { BUILTIN_TOOLS, type BuiltinToolName, ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import {
 	argText,
@@ -83,10 +83,12 @@ export function classifyResourceRead(toolName: string, args: unknown): string | 
 
 /**
  * Resolve the presentation policy for one tool. Every tool folds by default;
- * write and edit keep their mutation diff visible under the folded row.
+ * mutate-plane builtins keep their mutation diff visible under the folded row.
  */
 export function toolPresentationPolicy(toolName: string): ToolPresentationPolicy {
-	return toolName === ToolNames.Write || toolName === ToolNames.Edit ? FOLDED_WITH_DIFF : FOLDED;
+	return Object.hasOwn(BUILTIN_TOOLS, toolName) && BUILTIN_TOOLS[toolName as BuiltinToolName].plane === "mutate"
+		? FOLDED_WITH_DIFF
+		: FOLDED;
 }
 
 /**

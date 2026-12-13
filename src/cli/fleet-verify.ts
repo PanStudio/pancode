@@ -18,7 +18,9 @@ import { openRunRegistry } from "../domains/dispatch/state.js";
 import { inspectRunTrustStatus, TRUST_STATUS_AXES, type TrustStatusAxis } from "../domains/evidence/index.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
 import { parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
 
 /** A run's trust as of this check: still pending, verified, failed, or unavailable. */
 type FleetVerifyState = "pending" | "verified" | "failed" | "unavailable";
@@ -150,7 +152,7 @@ function verdictExitCode(state: FleetVerifyState): number {
 }
 
 const VERIFY_PATH = ["fleet", "verify"] as const;
-const VERIFY_USAGE = "usage: pancode fleet verify <runId|fleetRootId> [--json] [--exit-code]";
+const VERIFY_USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet verify")}`;
 
 export function runFleetVerify(args: ReadonlyArray<string>): number {
 	const parsed = parseCommandFlags(args, { json: { kind: "boolean" }, "exit-code": { kind: "boolean" } });

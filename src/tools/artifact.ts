@@ -7,11 +7,12 @@ import { isSameOrDescendant } from "../core/path-containment.js";
 import { ensureProjectIgnore } from "../core/project-root.js";
 import { ToolNames } from "../core/tool-names.js";
 import { StringEnum } from "../engine/ai.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { type AtomicPublishResult, publishFileAtomically, withFileMutationQueue } from "./file-mutation-queue.js";
 import { resolveToCwd } from "./path-utils.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import { artifactToolLanding, hookLandingRefusal, publishTargetAdmission } from "./tool-landing.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /**
  * The artifact tool: named document writers. kind=plan|review|report writes
@@ -93,7 +94,7 @@ async function writeArtifact(
 	};
 }
 
-export function createArtifactTool(deps: ArtifactToolDeps = {}): ToolSpec {
+export function createArtifactTool(deps: ArtifactToolDeps = {}): BuiltinToolSurface {
 	return {
 		name: ToolNames.Artifact,
 		description: `Write a named artifact: kind=plan|review|report writes a Markdown document and leaves the turn open so you can reply to the operator (one line is enough). Without an explicit path it lands in ${PANCODE_ARTIFACT_DIR}/ (PLAN.md, REVIEW.md, REPORT.md); pass path only when the user asked for a file at a specific place.`,
@@ -105,8 +106,6 @@ export function createArtifactTool(deps: ArtifactToolDeps = {}): ToolSpec {
 				Type.String({ description: "Override the default artifact path; must stay inside the workspace." }),
 			),
 		}),
-		baseActionClass: "write",
-		executionMode: "sequential",
 		describeHookLanding: (args) => artifactToolLanding(args, cwdFromDeps(deps)),
 		async run(args, options): Promise<ToolResult> {
 			const kind = typeof args.kind === "string" ? args.kind : "";

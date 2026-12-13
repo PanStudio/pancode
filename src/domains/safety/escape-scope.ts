@@ -24,7 +24,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import type { ClassifierCall } from "./action-classifier.js";
 import { stepScriptOperand } from "./call-consequence.js";
-import { shellCommandSteps } from "./command-path-walks.js";
+import { readCommand } from "./command-reading.js";
 import type { SafetyDecision } from "./contract.js";
 import { asksToLeaveSandbox, SANDBOX_ESCAPE_REASON, SANDBOX_ESCAPE_RULE_ID } from "./sandbox-escape.js";
 
@@ -110,7 +110,7 @@ function escapeReach(call: ClassifierCall, roots: ReadonlyArray<string>, cwdBase
 		}
 	} else if (call.tool === ToolNames.Bash) {
 		if (typeof args.command !== "string" || args.command.trim().length === 0) return "it runs no command";
-		const steps = shellCommandSteps(args.command);
+		const steps = readCommand(args.command).steps();
 		if (steps.length === 0) return "PanCode cannot read its command as steps";
 		for (const step of steps) {
 			if (step.truncatingRedirects.length > 0) return "it redirects output into a file";

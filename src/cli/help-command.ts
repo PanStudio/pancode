@@ -7,18 +7,27 @@
  * `src/cli/specs/` alone, so it loads no command implementation. `help <path>` prints that path's own help by running
  * `pancode <path> --help` in a child, which keeps this module free of every command graph too.
  *
- * Fields the specs do not declare yet are derived: `positionals` and `flags` from the leaf's synopsis, `effects`
- * from its verb. Such an entry says `"source": "usage"`; a curated entry says `"source": "spec"`.
+ * Behavioral facts (`effects`, `outputs`, `exit`, `longRunning`, `stdin`, `successMeans`, `defaultAction`, `exempt`,
+ * `source`) are read from each spec with defaults when absent; `positionals` and `flags` are derived from the leaf's
+ * synopsis unless the spec module supplies them directly, then overlaid with any curated `leafFlags`.
  */
 import { spawnSync } from "node:child_process";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { parseCommandFlags } from "./lib/flags.js";
-import type { FlagSpec } from "./lib/help.js";
+import type {
+	CommandEffect,
+	CommandOutput,
+	CommandSpec,
+	CommandSpecLoaders,
+	FlagSpec,
+	ManifestFlag,
+	ManifestPositional,
+	ManifestValue,
+} from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { ERROR_SLUGS } from "./lib/slugs.js";
-import { type ManifestFlag, type ManifestValue, RUN_FLAGS } from "./specs/manifest.js";
+import { specTree } from "./lib/spec-tree.js";
 import { SCHEMA_NAMES } from "./specs/schema.js";
-import { specTree } from "./specs/table.js";
 
 const HELP_PATH = ["help"] as const;
 
@@ -38,23 +47,8 @@ to that path and the leaves under it. Reading the manifest loads no command impl
 --topics prints run's full reference prose.
 `;
 
-type Effect = "read" | "write-local" | "network" | "model" | "destructive";
-type StdinUse = "none" | "task" | "secret" | "data";
-type SuccessMeans = "completed" | "accepted" | "allChildrenPassed";
-
-interface ManifestPositional {
-	name: string;
-	required: boolean;
-	variadic: boolean;
-}
-
 /** A leaf's flag row; `persistence` comes only from a spec's curated `leafFlags` (SPEC 6.4, review R08). */
 type LeafFlag = ManifestFlag & { readonly persistence?: FlagSpec["persistence"] };
-
-interface ManifestOutput {
-	format: "text" | "json" | "stream-json";
-	schema?: string;
-}
 
 interface ManifestLeaf {
 	path: string[];
@@ -68,165 +62,21 @@ interface ManifestLeaf {
 	summary: string;
 	usage?: string;
 	positionals: ManifestPositional[];
-	stdin: StdinUse;
+	stdin: NonNullable<CommandSpec["stdin"]>;
 	flags: LeafFlag[];
-	effects: Effect[];
-	outputs: ManifestOutput[];
+	effects: CommandEffect[];
+	outputs: CommandOutput[];
 	exit: { codes: number[]; exitCodeMap?: Record<string, number> };
 	longRunning: boolean;
-	successMeans: SuccessMeans;
+	successMeans: NonNullable<CommandSpec["successMeans"]>;
 	source: "spec" | "usage";
 }
 
-/** C2: groups that run a read when bare. */
-const DEFAULT_ACTION_GROUPS = new Set([
-	"context",
-	"connections",
-	"agents",
-	"tasks",
-	"claims",
-	"semantic",
-	"auth",
-	"config",
-	"usage",
-]);
+const DEFAULT_EFFECTS: readonly CommandEffect[] = ["read", "write-local"];
+const DEFAULT_EXIT_CODES: readonly number[] = [0, 1, 2];
 
-/** C1: private wire entries, exempt from the `--help` rule. */
-const EXEMPT: Readonly<Record<string, string>> = {
-	setup: "private wire entry: accepts exactly --next",
-	worker: "private wire entry: WorkerSpec on stdin, NDJSON on stdout",
-};
-
-const LONG_RUNNING = new Set(["acp", "gui", "run", "worker", "fleet run", "fleet wait", "fleet events"]);
-
-const MODEL_WORK = new Set([
-	"run",
-	"acp",
-	"fleet run",
-	"session compact",
-	"context init",
-	"context wiki",
-	"connections",
-]);
-const NETWORK_WRITE_KEYS = new Set(["hub search", "hub refresh", "report", "doctor"]);
-const READ_KEYS = new Set([
-	"agents",
-	"claims",
-	"help",
-	"paths",
-	"schema",
-	"tasks",
-	"telemetry doctor",
-	"usage",
-	"usage report",
-	"version",
-]);
-const READ_VERBS = new Set([
-	"list",
-	"show",
-	"status",
-	"inspect",
-	"get",
-	"view",
-	"search",
-	"stat",
-	"tags",
-	"history",
-	"where",
-	"standings",
-	"bindings",
-	"diff",
-	"validate",
-	"graph",
-	"decisions",
-	"code-steps",
-	"events",
-	"calls",
-	"cost",
-	"tokens",
-	"timeline",
-	"why-stopped",
-	"quota",
-	"health",
-	"runs",
-	"explain",
-	"insights",
-	"drift",
-	"inventory",
-	"components",
-	"wait",
-]);
-const DESTRUCTIVE_VERBS = new Set(["remove", "remove-tag", "reset", "uninstall", "forget", "prune", "terminate"]);
-const NETWORK_VERBS = new Set([
-	"send",
-	"sweep",
-	"login",
-	"install",
-	"update",
-	"sync",
-	"push",
-	"upgrade",
-	"archive",
-	"test",
-]);
-
-const RUN_EXIT = [0, 1, 2, 3, 4, 5, 124, 129, 130, 141, 143];
-
-function effectsFor(key: string, verb: string): Effect[] {
-	if (MODEL_WORK.has(key)) return ["read", "write-local", "network", "model"];
-	if (NETWORK_WRITE_KEYS.has(key)) return ["read", "write-local", "network"];
-	if (key === "models") return ["read", "network"];
-	if (READ_KEYS.has(key)) return ["read"];
-	if (DESTRUCTIVE_VERBS.has(verb)) return ["write-local", "destructive"];
-	if (NETWORK_VERBS.has(verb)) return ["read", "write-local", "network"];
-	if (READ_VERBS.has(verb)) return ["read"];
-	return ["read", "write-local"];
-}
-
-function outputsFor(key: string, usage: string | undefined): ManifestOutput[] {
-	switch (key) {
-		case "run":
-			return [
-				{ format: "text" },
-				{ format: "json", schema: "run-result" },
-				{ format: "stream-json", schema: "run-events" },
-			];
-		case "fleet run":
-			return [
-				{ format: "text" },
-				{ format: "json", schema: "fleet-result" },
-				{ format: "stream-json", schema: "fleet-result" },
-			];
-		case "fleet wait":
-			return [{ format: "text" }, { format: "json", schema: "fleet-result" }];
-		case "help":
-			return [{ format: "text" }, { format: "json", schema: "help" }];
-		case "schema":
-			return [{ format: "json" }];
-		default:
-			return usage?.includes("--json") === true ? [{ format: "text" }, { format: "json" }] : [{ format: "text" }];
-	}
-}
-
-function exitFor(key: string): ManifestLeaf["exit"] {
-	switch (key) {
-		case "run":
-			return { codes: RUN_EXIT };
-		case "fleet verify":
-			return { codes: [0, 1, 2, 75], exitCodeMap: { verified: 0, failed: 1, unavailable: 1, pending: 75 } };
-		case "evidence inspect":
-			return { codes: [0, 1, 2], exitCodeMap: { sealed: 0, failedSeal: 1, unsettled: 1 } };
-		case "fleet run":
-			return { codes: [0, 1, 2, 4, 124, 129, 130, 141, 143] };
-		case "fleet wait":
-			return { codes: [0, 1, 2, 4, 75, 124, 129, 130, 141, 143] };
-		case "fleet stop":
-		case "fleet cancel":
-		case "upgrade":
-			return { codes: [0, 1, 2, 75] };
-		default:
-			return { codes: [0, 1, 2] };
-	}
+function defaultOutputs(usage: string | undefined): CommandOutput[] {
+	return usage?.includes("--json") === true ? [{ format: "text" }, { format: "json" }] : [{ format: "text" }];
 }
 
 /**
@@ -254,7 +104,7 @@ function synopsisValue(valueText: string): ManifestValue {
  */
 function fromUsage(usage: string, pathLength: number): { positionals: ManifestPositional[]; flags: ManifestFlag[] } {
 	const tokens = usage.split(/\s+/u).slice(pathLength).join(" ").match(TOKEN) ?? [];
-	const positionals: ManifestPositional[] = [];
+	const positionals: Array<{ name: string; required: boolean; variadic: boolean }> = [];
 	const flags = new Map<string, ManifestFlag>();
 	const groups: Array<{ names: string[]; alternatives: boolean }> = [];
 	let depth = 0;
@@ -317,37 +167,49 @@ function fromUsage(usage: string, pathLength: number): { positionals: ManifestPo
 
 function leafEntry(
 	path: string[],
-	summary: string,
-	usage: string | undefined,
-	options: { hidden: boolean; kind: "leaf" | "group" },
+	spec: CommandSpec,
+	options: {
+		hidden: boolean;
+		kind: "leaf" | "group";
+		inheritedEffects: readonly CommandEffect[];
+		positionals?: ReadonlyArray<ManifestPositional>;
+		flags?: ReadonlyArray<ManifestFlag>;
+	},
 ): ManifestLeaf {
-	const key = path.join(" ");
-	const verb = path.at(-1) ?? "";
-	const top = path[0] ?? "";
-	const parsed =
-		key === "run"
-			? { positionals: [{ name: "task", required: false, variadic: true }], flags: RUN_FLAGS }
+	const usage = spec.usage !== undefined && spec.usage.length > 0 ? spec.usage : undefined;
+	const derived =
+		options.positionals !== undefined && options.flags !== undefined
+			? null
 			: usage !== undefined
 				? fromUsage(usage, path.length)
 				: { positionals: [], flags: [{ name: "--help", aliases: ["-h"], value: "boolean" as const }] };
+	const positionals = options.positionals ?? derived?.positionals ?? [];
+	const flags = options.flags ?? derived?.flags ?? [];
+	const exit =
+		spec.exit !== undefined
+			? {
+					codes: [...spec.exit.codes],
+					...(spec.exit.exitCodeMap !== undefined ? { exitCodeMap: { ...spec.exit.exitCodeMap } } : {}),
+				}
+			: { codes: [...DEFAULT_EXIT_CODES] };
 	return {
 		path,
 		aliases: [],
 		hidden: options.hidden,
 		kind: options.kind,
-		...(options.kind === "group" ? { defaultAction: DEFAULT_ACTION_GROUPS.has(top) && path.length === 1 } : {}),
-		...(EXEMPT[key] !== undefined ? { exempt: EXEMPT[key] } : {}),
-		summary,
+		...(options.kind === "group" ? { defaultAction: path.length === 1 && spec.defaultAction === true } : {}),
+		...(spec.exempt !== undefined ? { exempt: spec.exempt } : {}),
+		summary: spec.summary,
 		...(usage !== undefined ? { usage } : {}),
-		positionals: parsed.positionals,
-		stdin: key === "run" ? "task" : key === "worker" ? "data" : "none",
-		flags: [...parsed.flags],
-		effects: effectsFor(key, verb),
-		outputs: outputsFor(key, usage),
-		exit: exitFor(key),
-		longRunning: LONG_RUNNING.has(key),
-		successMeans: key === "fleet run" || key === "fleet wait" ? "allChildrenPassed" : "completed",
-		source: key === "run" || key === "help" || key === "schema" ? "spec" : "usage",
+		positionals: [...positionals],
+		stdin: spec.stdin ?? "none",
+		flags: [...flags],
+		effects: [...(spec.effects ?? options.inheritedEffects)],
+		outputs: spec.outputs !== undefined ? [...spec.outputs] : defaultOutputs(usage),
+		exit,
+		longRunning: spec.longRunning ?? false,
+		successMeans: spec.successMeans ?? "completed",
+		source: spec.source ?? "usage",
 	};
 }
 
@@ -360,28 +222,36 @@ function withCuratedFlags(derived: ReadonlyArray<LeafFlag>, curated: ReadonlyArr
 	return help !== undefined ? [...flags.values(), help] : [...flags.values()];
 }
 
-/** Every canonical leaf, top-level commands first in table order, then nested leaves by path. */
-async function buildManifest(): Promise<ManifestLeaf[]> {
-	const { tops, nested, leafFlags } = await specTree();
-	const hiddenTop = new Set(tops.filter((top) => top.hidden).map((top) => top.name));
+/** Every canonical leaf, top-level commands first in declaration order, then nested leaves by path. */
+async function buildManifest(specs: CommandSpecLoaders): Promise<ManifestLeaf[]> {
+	const { tops, nested, leafFlags } = await specTree(specs);
+	const hiddenTop = new Set(tops.filter((top) => top.spec.hidden).map((top) => top.name));
+	const topEffects = new Map<string, readonly CommandEffect[]>(
+		tops.map((top) => [top.name, top.spec.effects ?? DEFAULT_EFFECTS]),
+	);
 	const parents = new Set<string>();
 	for (const key of nested.keys()) {
 		const words = key.split(" ");
 		for (let end = 1; end < words.length; end += 1) parents.add(words.slice(0, end).join(" "));
 	}
 	const entries: ManifestLeaf[] = tops.map((top) =>
-		leafEntry([top.name], top.summary, top.usage, {
-			hidden: top.hidden,
+		leafEntry([top.name], top.spec, {
+			hidden: top.spec.hidden,
 			kind: parents.has(top.name) ? "group" : "leaf",
+			inheritedEffects: DEFAULT_EFFECTS,
+			...(top.positionals !== undefined ? { positionals: top.positionals } : {}),
+			...(top.flags !== undefined ? { flags: top.flags } : {}),
 		}),
 	);
 	for (const key of [...nested.keys()].sort()) {
 		const leaf = nested.get(key);
+		if (leaf === undefined) continue;
 		const path = key.split(" ");
 		entries.push(
-			leafEntry(path, leaf?.summary ?? "", leaf?.usage, {
+			leafEntry(path, leaf, {
 				hidden: hiddenTop.has(path[0] ?? ""),
 				kind: parents.has(key) ? "group" : "leaf",
+				inheritedEffects: topEffects.get(path[0] ?? "") ?? DEFAULT_EFFECTS,
 			}),
 		);
 	}
@@ -429,7 +299,7 @@ const HELP_FLAGS = {
 	help: { kind: "boolean", short: "h" },
 } as const;
 
-export async function runHelpCommand(args: ReadonlyArray<string>): Promise<number> {
+export async function runHelpCommand(args: ReadonlyArray<string>, specs: CommandSpecLoaders): Promise<number> {
 	const parsed = parseCommandFlags(args, HELP_FLAGS);
 	if (!parsed.ok) {
 		writeCliFailure({ path: HELP_PATH, slug: parsed.slug, message: parsed.message, json: args.includes("--json") });
@@ -451,7 +321,7 @@ export async function runHelpCommand(args: ReadonlyArray<string>): Promise<numbe
 		writeCliFailure({ path: HELP_PATH, slug: "usage", message: "--all applies only to the root help", json });
 		return EXIT_CODES.notStarted;
 	}
-	const manifest = words.length > 0 || json ? await buildManifest() : [];
+	const manifest = words.length > 0 || json ? await buildManifest(specs) : [];
 	const key = words.join(" ");
 	if (words.length > 0) {
 		const known = manifest.some(

@@ -15,11 +15,11 @@ import {
 	type AttachPagePort,
 	type AttachPageUrgency,
 } from "../domains/attach/index.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { builtin } from "./builtin-tool-catalog.js";
 import type { ToolRegistry } from "./registry/contract.js";
-import type { ToolSpec } from "./tool-spec.js";
 
-function createPageOperatorTool(port: AttachPagePort): ToolSpec {
+function createPageOperatorTool(port: AttachPagePort): BuiltinToolSurface {
 	// Turns run one at a time, so the last paged turn is the whole one-page-per-run memory.
 	let pagedTurn: string | null = null;
 	return {
@@ -40,8 +40,6 @@ function createPageOperatorTool(port: AttachPagePort): ToolSpec {
 			},
 			{ additionalProperties: false },
 		),
-		baseActionClass: "read",
-		executionMode: "sequential",
 		async run(args, options) {
 			const text = typeof args.text === "string" ? args.text.trim() : "";
 			if (text === "") return { kind: "error", message: "page_operator requires text" };

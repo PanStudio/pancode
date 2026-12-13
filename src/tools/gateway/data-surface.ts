@@ -281,8 +281,6 @@ export const dataToolSurface: ToolSurface = {
 			}),
 		),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 	prepareArguments: prepareDataArguments,
 	prepareAdmissionArguments: prepareDataAdmissionArguments,
 };

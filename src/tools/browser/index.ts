@@ -13,6 +13,7 @@ import {
 } from "../../domains/install/browser-component.js";
 import { acceptsImageInput } from "../../domains/providers/image-input.js";
 import type { ImageContent } from "../../engine/types.js";
+import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import { prepareBoundedImage, readBoundedRegularFile } from "../file-references.js";
 import {
 	commitObservationReservation,
@@ -23,7 +24,7 @@ import {
 import { readMaxBytes } from "../read.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import { imageOmissionNotice } from "../result-shaping.js";
-import type { ToolResult, ToolSpec } from "../tool-spec.js";
+import type { ToolResult } from "../tool-spec.js";
 import { byteLength } from "../truncate-utf8.js";
 import type { BrowserEventDelta, BrowserReply, BrowserServerState, BrowserViewport } from "./protocol.js";
 import { BrowserSessions } from "./session.js";
@@ -52,7 +53,7 @@ interface BrowserToolDeps {
 	getWorkspaceRoot: () => string;
 }
 
-export type BrowserTool = ToolSpec & { closeSessions(): Promise<void> };
+export type BrowserTool = BuiltinToolSurface & { closeSessions(): Promise<void> };
 
 function parseViewport(value: unknown): BrowserViewport | null | undefined {
 	if (value === undefined) return undefined;

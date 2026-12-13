@@ -511,8 +511,6 @@ export const terminalToolSurface = {
 		),
 		ratio: Type.Optional(Type.Number({ description: "open as a split, or resize: the pane's share, 0.1 to 0.9." })),
 	}),
-	baseActionClass: "read",
-	executionMode: "sequential",
 	safetyCall(args) {
 		const admission = admissions.get(args);
 		// Arguments admission never resolved fail closed: whatever could run a shell line is judged as one.

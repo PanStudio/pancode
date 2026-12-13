@@ -47,6 +47,7 @@ import { estimateAgentMessageTokens } from "../../domains/session/context-accoun
 import type { SessionEntryInput } from "../../domains/session/contract.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
+import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import {
 	commitObservationReservation,
 	finalizeObservation,
@@ -57,7 +58,7 @@ import {
 	reserveObservation,
 } from "../observation.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
-import type { ToolResult, ToolSpec } from "../tool-spec.js";
+import type { ToolResult } from "../tool-spec.js";
 import { truncateHead } from "../truncate.js";
 import { listDocsCorpus, searchDocs } from "./docs-engine.js";
 import { buildHarnessReview, buildRoutePlanView, type KeymapView, projectRouteInventory } from "./harness-review.js";
@@ -1302,7 +1303,7 @@ function runKeysScope(
 export function createContextTool(
 	deps: ContextToolDeps = {},
 	surface = createContextToolSurface(deps.getSettings?.()),
-): ToolSpec {
+): BuiltinToolSurface {
 	const mcp =
 		deps.mcpSkills === undefined
 			? null

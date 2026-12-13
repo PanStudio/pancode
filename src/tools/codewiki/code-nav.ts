@@ -21,6 +21,7 @@ import { readWikiPage } from "../../domains/context/wiki/frontmatter.js";
 import { listWikiPages } from "../../domains/context/wiki/layout.js";
 import { readWikiMeta } from "../../domains/context/wiki/meta.js";
 import { wikiCompletenessFromMeta } from "../../domains/context/wiki/staleness.js";
+import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import { compileGlobRegex, emptySearchText } from "../ignore-policy.js";
 import {
 	commitObservationReservation,
@@ -32,7 +33,7 @@ import {
 } from "../observation.js";
 import { resolveReadPath } from "../path-utils.js";
 import { writeToolOffload } from "../result-shaping.js";
-import type { ToolResult, ToolSpec } from "../tool-spec.js";
+import type { ToolResult } from "../tool-spec.js";
 import { byteLength } from "../truncate-utf8.js";
 import {
 	codeNavToolSurface,
@@ -912,7 +913,7 @@ function parseLimit(value: unknown, fallback: number): number {
 	return fallback;
 }
 
-export const codeNavTool: ToolSpec = {
+export const codeNavTool: BuiltinToolSurface = {
 	...codeNavToolSurface,
 	async run(args, options): Promise<ToolResult> {
 		const rawSource = args.source;

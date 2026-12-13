@@ -124,6 +124,7 @@ import {
 	bashTool,
 	shapeBashProgress,
 } from "../../src/tools/bash.js";
+import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { deterministicDiagnosticSummary } from "../../src/tools/result-disposition.js";
 import { shapeToolResult } from "../../src/tools/result-shaping.js";
@@ -1048,7 +1049,7 @@ describe("contained secrets", () => {
 			autonomy: () => "yolo",
 			scratchRoots: () => [],
 		});
-		registry.register(bashTool);
+		registry.register(builtin(bashTool, { path: "src/tools/bash.ts", scope: "core" }));
 		const runBash = async (command: string) => {
 			const verdict = await registry.invoke({ tool: ToolNames.Bash, args: { command } });
 			strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? verdict.reason : "");
@@ -1108,13 +1109,18 @@ describe("contained secrets", () => {
 		strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0).masks.length, 0);
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => "default" });
 		// Path policy refuses a typed write to a key file, so the body stands in for any write the tool name covers.
-		registry.register({
-			...writeTool,
-			run: async () => {
-				writeFileSync(join(root, "sub", "x.pem"), FAKE_PRIVATE_KEY);
-				return { kind: "ok", output: "wrote" };
-			},
-		} as typeof writeTool);
+		registry.register(
+			builtin(
+				{
+					...writeTool,
+					run: async () => {
+						writeFileSync(join(root, "sub", "x.pem"), FAKE_PRIVATE_KEY);
+						return { kind: "ok", output: "wrote" };
+					},
+				},
+				{ path: "src/tools/write.ts", scope: "core" },
+			),
+		);
 		const verdict = await registry.invoke({ tool: ToolNames.Write, args: { path: "sub/notes.txt", content: "x" } });
 		strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? verdict.reason : "");
 		deepStrictEqual(
@@ -1190,7 +1196,7 @@ describe("contained secrets", () => {
 			scratchRoots: () => [],
 			containment: () => ({ sandbox: true, snapshots: false }),
 		});
-		registry.register(bashTool);
+		registry.register(builtin(bashTool, { path: "src/tools/bash.ts", scope: "core" }));
 		const verdict = await registry.invoke({ tool: ToolNames.Bash, args: { command } });
 		strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? verdict.reason : "");
 		const contained = verdict.kind === "ok" ? JSON.stringify(verdict.result) : "";
@@ -2164,8 +2170,9 @@ describe("URL userinfo hold", () => {
 			"'Authorization': 'Basic ZQXJ1ZQXJ'",
 		];
 		const marker = "\n[… omitted …]\n";
+		const bashSpec = builtin(bashTool, { path: "src/tools/bash.ts", scope: "core" });
 		const shape = (output: string) =>
-			shapeToolResult(bashTool, { kind: "ok", output }, undefined, BASH_DEFAULT_RESULT_DISPOSITION) as {
+			shapeToolResult(bashSpec, { kind: "ok", output }, undefined, BASH_DEFAULT_RESULT_DISPOSITION) as {
 				output: string;
 				modelContext: string;
 			};
@@ -2226,10 +2233,15 @@ describe("URL userinfo hold", () => {
 			}
 		}
 		strictEqual(dropShortCutHead("a b ", cutHeadGuard()), "a b ");
-		const tiny = shapeToolResult(bashTool, { kind: "ok", output: "x".repeat(2_000) }, undefined, {
-			...BASH_DEFAULT_RESULT_DISPOSITION,
-			context: { mode: "bounded", maxBytes: 900 },
-		}) as { modelContext: string };
+		const tiny = shapeToolResult(
+			builtin(bashTool, { path: "src/tools/bash.ts", scope: "core" }),
+			{ kind: "ok", output: "x".repeat(2_000) },
+			undefined,
+			{
+				...BASH_DEFAULT_RESULT_DISPOSITION,
+				context: { mode: "bounded", maxBytes: 900 },
+			},
+		) as { modelContext: string };
 		const marker = tiny.modelContext.indexOf("\n[… omitted …]\n");
 		strictEqual(tiny.modelContext.slice(marker - 8, marker), "xxxxxxxx");
 		strictEqual(tiny.modelContext.slice(-8), "xxxxxxxx");

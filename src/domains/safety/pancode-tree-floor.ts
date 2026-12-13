@@ -4,9 +4,11 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { canonicalizeRawPath, type PathWalkMemo } from "../../core/path-canonical.js";
 import { xdgBaseDir } from "../../core/xdg.js";
-import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
+import { extractCommandPathWalks } from "./command-path-walks.js";
 import { commandAssignments } from "./command-pins.js";
+import { readCommand } from "./command-reading.js";
 import { readTarArgs } from "./command-readings.js";
+import { readGitArgv } from "./git-policy.js";
 import type { PathPolicyOperation } from "./path-policy.js";
 import { expandHome } from "./skill-authority.js";
 import { expandBraces, segmentNames } from "./yolo-floor-delete.js";
@@ -477,35 +479,31 @@ function stepTargets(executable: string, args: ReadonlyArray<string>): string[] 
  * `init`, `clone` or `worktree add` makes, and the file `config --file` edits.
  */
 function gitTargets(args: ReadonlyArray<string>): string[] {
+	const git = readGitArgv(args);
 	const out: string[] = [];
 	let dir = ".";
-	let index = 0;
-	for (; index < args.length; index += 1) {
-		const word = args[index] as string;
-		if (!word.startsWith("-")) break;
-		if (word === "-C" || (word.startsWith("-C") && word.length > 2)) {
-			const value = word === "-C" ? args[++index] : word.slice(2);
-			if (value === undefined) break;
-			dir =
-				path.posix.isAbsolute(value) || value.startsWith("~") || value.startsWith("$")
-					? value
-					: path.posix.join(dir, value);
-			out.push(dir);
-			continue;
-		}
-		const eq = word.indexOf("=");
-		const name = eq === -1 ? word : word.slice(0, eq);
-		if (name === "--git-dir" || name === "--work-tree") {
-			const value = eq === -1 ? args[++index] : word.slice(eq + 1);
+	for (const value of git.chdirs) {
+		dir =
+			path.posix.isAbsolute(value) || value.startsWith("~") || value.startsWith("$") ? value : path.posix.join(dir, value);
+		out.push(dir);
+	}
+	const globals = args.slice(0, git.subcommandAt);
+	for (let index = 0; index < globals.length; index += 1) {
+		const word = globals[index] as string;
+		if (word === "--git-dir" || word === "--work-tree") {
+			const value = globals[index + 1];
 			if (value !== undefined) out.push(value);
+			index += 1;
 			continue;
 		}
-		if (eq === -1 && ["-c", "--namespace", "--super-prefix", "--config-env", "--exec-path"].includes(name)) index += 1;
+		if (word.startsWith("--git-dir=") || word.startsWith("--work-tree=")) {
+			out.push(word.slice(word.indexOf("=") + 1));
+		}
 	}
 	const at = (value: string) =>
 		path.posix.isAbsolute(value) || value.startsWith("~") || value.startsWith("$") ? value : path.posix.join(dir, value);
-	const subcommand = args[index];
-	const rest = args.slice(index + 1);
+	const subcommand = git.subcommand;
+	const rest = git.rest;
 	if (subcommand === "init") {
 		const { operands, options } = readArgs(rest, "b", ["--initial-branch", "--separate-git-dir", "--template"]);
 		out.push(...(operands.length > 0 ? operands : ["."]).map(at), ...valuesOf(options, ["--separate-git-dir"]).map(at));
@@ -554,7 +552,7 @@ export function pancodeFloorReading(command: string): PancodeFloorReading {
 		}
 	}
 	const aliases: string[] = [];
-	for (const step of shellCommandSteps(command)) {
+	for (const step of readCommand(command).steps()) {
 		for (const target of stepTargets(step.executable, step.args)) targets.push({ operation: "write", path: target });
 		if (step.executable === "alias") {
 			for (const word of step.args) {
