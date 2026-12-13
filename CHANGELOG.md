@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The fullscreen transcript search box now opens inside the primary scroll view beneath the header instead of covering it.
 - An `agy acp` peer's private launch directories now live under PanCode's cache directory (`run/agy/`) instead of the system temp directory; an entry `TMPDIR` still relocates them.
 - A worker run that declared part of its assignment open and kept its changes reads `partial, changes kept` in `/fleet`, the footer, `monitor` and `collect` (with its own `partial=` count), instead of the red `failed` a crashed run shows.
 - A worker that finished everything its task asked for no longer settles as failed for listing checks the task forbade: its guidance says excluded work is not open work, and a partly done declaration whose every item is typed `out_of_scope` settles as done with those items kept in the detail.
