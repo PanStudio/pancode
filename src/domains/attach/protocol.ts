@@ -143,6 +143,7 @@ const COMMAND_ORDER: ReadonlyArray<AttachCommandType> = [
 	"control.handover",
 	"control.reclaim",
 	"control.rescue",
+	"control.stop",
 	"ask",
 	"talk",
 	"talk.cancel",

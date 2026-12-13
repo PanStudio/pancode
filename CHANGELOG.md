@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Attach `approver` clients can now receive input control handover from the host to decide approvals and answer questions without gaining `say` or `interrupt`, and attach hello hints note that control handover is needed first.
+- The attach v2 manifest now includes `control.stop`.
 - Forked sessions can now read stored tool details from their parent session chain.
 - `/handoff` now matches settled decision keys on word boundaries so unrelated decisions whose words contain a short key are kept.
 - Default Markdown/HTML transcript and prompt exports now resolve `.pancode/exports/` through the project root when run from a subdirectory.
