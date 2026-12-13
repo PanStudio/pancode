@@ -94,8 +94,8 @@ import {
 	readCopilotSignedInAccount,
 } from "../../src/engine/copilot/quota.js";
 import { registerPancodeOAuthProviders } from "../../src/engine/oauth.js";
-import { retryStreamOnceOnAuthRejection } from "../../src/engine/oauth-retry-stream.js";
 import { restoreTruncatedErrorBody } from "../../src/engine/provider-error-body.js";
+import { retryStreamOnce } from "../../src/engine/retry-stream.js";
 import type { Component, OverlayHandle, OverlayOptions, TUI } from "../../src/engine/tui.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import type { AgentMessage } from "../../src/engine/types.js";
@@ -622,13 +622,14 @@ describe("auth oauth refresh", () => {
 		const rejected = "Your authentication token has expired. Please try refreshing it.";
 		const run = async (source: ReturnType<typeof stream>, recover: () => Promise<ReturnType<typeof stream> | null>) => {
 			let recovers = 0;
-			const out = retryStreamOnceOnAuthRejection(
+			const out = retryStreamOnce(
 				source,
 				(e) => isProviderAuthRejection(e.errorMessage),
 				() => {
 					recovers++;
 					return recover();
 				},
+				{ onRecoverError: "replace" },
 			);
 			const events: string[] = [];
 			for await (const event of out) events.push(event.type);

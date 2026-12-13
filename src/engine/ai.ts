@@ -433,18 +433,12 @@ export function providerContentFilterMessage(providerText: string): string {
 	return `provider content filter refused the response (content_filter)${text.length > 0 ? `: ${text}` : ""}`;
 }
 
-// Mirrors pi-ai post-1.5.2 `utils/retry.ts` transport patterns; delete at the pi upgrade.
-const TRANSPORT_DROP_PATTERN =
-	/connection.?closed|(?<![a-z0-9_])(?:ECONNRESET|ECONNABORTED|ECONNREFUSED|ETIMEDOUT|EPIPE)(?![a-z0-9_])|connection reset by peer|websocket.?connection.?limit.?reached/i;
-
 /** Classify one provider error through pi-ai without leaking its message shape across the engine boundary. */
 export function isEngineRetryableAssistantError(errorMessage: string): boolean {
 	// A content filter refusal stays final even when its provider text matches a Pi transport pattern, such as
 	// Pi 1.6's "Connection closed." (#12064).
 	if (isProviderContentFilter(errorMessage)) return false;
-	const message = errorOnlyMessage(errorMessage);
-	if (piIsRetryableAssistantError(message)) return true;
-	return TRANSPORT_DROP_PATTERN.test(errorMessage) && !piIsContextOverflow(message);
+	return piIsRetryableAssistantError(errorOnlyMessage(errorMessage));
 }
 
 export {

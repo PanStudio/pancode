@@ -12,6 +12,7 @@ import {
 	type AnthropicMessagesCompat,
 	type Context,
 	getToolStateChanges,
+	isContextOverflow,
 	type OpenAIResponsesCompat,
 	type SystemMessage,
 	type Tool,
@@ -36,9 +37,8 @@ import {
 	withLockedSynthesisDirective,
 	withRequestTailDirective,
 } from "../loop-guard-synthesis.js";
-import { retryStreamOnceOnAuthRejection } from "../oauth-retry-stream.js";
-import { retryStreamOnceOnOverflow } from "../overflow-retry-stream.js";
 import { applyToolRounds, deterministicSampling, streamToolRound } from "../provider-payload.js";
+import { retryStreamOnce } from "../retry-stream.js";
 import type { AgentMessage } from "../types.js";
 import { boundWorkerResponse } from "../worker-response-stream.js";
 import { withResultContractReminder } from "../worker-result-contract.js";
@@ -500,7 +500,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 		// retry of the same request, as the main turn does; a failed refresh ends
 		// the round with the login remedy (#427).
 		const admitted = contextGuard.inputTokens + handbackSurfaceTokens;
-		const authRetried = retryStreamOnceOnAuthRejection(
+		const authRetried = retryStreamOnce(
 			request(messages, admitted),
 			(error) => isProviderAuthRejection(error.errorMessage, scope.callTracking?.httpStatus()),
 			async () => {
@@ -509,6 +509,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 				roundApiKey = apiKey;
 				return request(messages, admitted);
 			},
+			{ onRecoverError: "replace" },
 		);
 		// A server that refuses the contract's schema before answering gets the
 		// same round once without it; the prompt and validator still hold the
@@ -516,7 +517,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 		const first =
 			contractFormat === undefined
 				? authRetried
-				: retryStreamOnceOnAuthRejection(
+				: retryStreamOnce(
 						authRetried,
 						(error) => isResponseSchemaRejection(error.errorMessage),
 						async () => {
@@ -524,15 +525,21 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 							requestOptions = optionsWith(workerResponseFormat);
 							return request(messages, admitted);
 						},
+						{ onRecoverError: "replace" },
 					);
 		// The server is the authority on its own limit. An unreported window, a
 		// window that changed since it was resolved, or a server tokenizer that
 		// counts above PanCode's estimate all surface as a server overflow. It earns
 		// one reversible eviction and one retry; a second overflow is final.
-		return retryStreamOnceOnOverflow(first, () => {
-			const projected = contextGuard.recover(pressure);
-			return projected ? request(projected, contextGuard.inputTokens) : null;
-		});
+		return retryStreamOnce(
+			first,
+			isContextOverflow,
+			() => {
+				const projected = contextGuard.recover(pressure);
+				return projected ? request(projected, contextGuard.inputTokens) : null;
+			},
+			{ onRecoverError: "keep" },
+		);
 	};
 	return streamFn;
 }
