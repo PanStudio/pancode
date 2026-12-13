@@ -18,7 +18,7 @@ import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
-import { pancodeProjectRoot } from "../../core/project-root.js";
+import { pancodeProjectRoot, pancodeWorkspaceRoot } from "../../core/project-root.js";
 import {
 	type SafeResourceWriteResult,
 	safeResourceBackupPath,
@@ -121,6 +121,7 @@ interface ShareImportRecovery {
 }
 
 const PROJECT_CONTEXT_FILES = ["PANCODE.md", "AGENTS.md", "CODEX.md", "GEMINI.md", "CLAUDE.md"] as const;
+const IMPORTABLE_CONTEXT_FILE = "PANCODE.md";
 const SETTINGS_FRAGMENT_PATH = "settings.fragment.yaml";
 
 function isErrorWithCode(value: unknown): value is NodeJS.ErrnoException {
@@ -428,8 +429,9 @@ export function createShareArchive(options: ShareExportOptions = {}): PancodeSha
 	const scopes = requestedScopes(options.scope);
 
 	if (includes.includeContext && scopes.includes("project")) {
+		const workspaceRoot = pancodeWorkspaceRoot(cwd);
 		for (const name of PROJECT_CONTEXT_FILES) {
-			const full = path.join(cwd, name);
+			const full = path.join(workspaceRoot, name);
 			try {
 				if (!statSync(full).isFile()) continue;
 				addBufferFile(files, {
@@ -634,8 +636,10 @@ function targetRootForFile(entry: ShareArchiveFile, options: ShareImportOptions)
 		return { root: path.join(projectRoot, ".pancode", dir), containmentRoot: projectRoot, scope };
 	};
 	switch (entry.type) {
-		case "project-context":
-			return { root: cwd, containmentRoot: cwd, scope: "project" };
+		case "project-context": {
+			const workspaceRoot = pancodeWorkspaceRoot(cwd);
+			return { root: workspaceRoot, containmentRoot: workspaceRoot, scope: "project" };
+		}
 		case "prompt":
 			return scope === "user"
 				? { root: path.join(config, "prompts"), containmentRoot: config, scope }
@@ -754,8 +758,13 @@ function resolveImportTarget(
 			path: entry.relativePath,
 		};
 	}
-	const realPathDiagnostic = validateRealPathContainment(entry, target, targetRoot.containmentRoot);
-	if (realPathDiagnostic) return realPathDiagnostic;
+	// Foreign instruction files (AGENTS.md, CLAUDE.md, CODEX.md, GEMINI.md) are never written on import,
+	// so skip filesystem containment checks that would otherwise fail on common symlinks such as AGENTS.md -> PANCODE.md.
+	const isForeignContextFile = entry.type === "project-context" && segments[0] !== IMPORTABLE_CONTEXT_FILE;
+	if (!isForeignContextFile) {
+		const realPathDiagnostic = validateRealPathContainment(entry, target, targetRoot.containmentRoot);
+		if (realPathDiagnostic) return realPathDiagnostic;
+	}
 	return {
 		entry,
 		target,
@@ -962,6 +971,15 @@ function prepareShareImport(filePath: string, options: ShareImportOptions = {}):
 	}
 	for (const targetInfo of preflight.targets) {
 		const { entry, target, scope, buffer } = targetInfo;
+		if (entry.type === "project-context" && entry.relativePath !== IMPORTABLE_CONTEXT_FILE) {
+			diagnostics.push({
+				type: "warning",
+				message: `${entry.relativePath} is not written by archive import; copy it by hand if needed`,
+				path: target,
+			});
+			actions.push({ action: "skip", type: entry.type, scope, path: target });
+			continue;
+		}
 		if (entry.type === "playbook") {
 			try {
 				parsePlaybook(buffer.toString("utf8"), target);
@@ -1092,7 +1110,14 @@ export function importShareArchive(filePath: string, options: ShareImportOptions
 		for (let index = 0; index < prepared.targets.length; index += 1) {
 			const targetInfo = prepared.targets[index];
 			const action = prepared.actions[index];
-			if (!targetInfo || !action || action.action === "skip" || targetInfo.entry.type === "extension") continue;
+			if (
+				!targetInfo ||
+				!action ||
+				action.action === "skip" ||
+				targetInfo.entry.type === "extension" ||
+				(targetInfo.entry.type === "project-context" && targetInfo.entry.relativePath !== IMPORTABLE_CONTEXT_FILE)
+			)
+				continue;
 			failed = targetInfo.target;
 			// The plan was built before any write; a link planted since then must not redirect this one.
 			const moved = validateRealPathContainment(targetInfo.entry, targetInfo.target, targetInfo.containmentRoot);

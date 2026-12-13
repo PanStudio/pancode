@@ -217,13 +217,6 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 					label: name,
 					description: "route set",
 				})),
-			"external-agents": async () =>
-				(deps.getSettings?.().integrations.externalAgents.entries ?? []).map((entry) => ({
-					id: entry.id,
-					value: entry.id,
-					label: entry.id,
-					description: entry.command,
-				})),
 			"shareable-runs": async () => runValues(true),
 			runs: async () => runValues(false),
 			paths: async ({ prefix, signal }) => {

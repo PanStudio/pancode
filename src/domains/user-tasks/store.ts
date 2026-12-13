@@ -4,9 +4,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PANCODE_PROJECT_DIR } from "../../core/artifact-paths.js";
 import { canonicalProjectRoot } from "../../core/project-root.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
-import { atomicWrite } from "../../engine/session.js";
 import { normalizeUserTaskAcceptance, type UserTaskAcceptance } from "./acceptance.js";
 
 const USER_TASKS_FILE_VERSION = 1 as const;
@@ -232,7 +232,11 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 	const path = join(canonicalProjectRoot(deps.cwd), USER_TASKS_RELATIVE_PATH);
 	const exists = deps.exists ?? existsSync;
 	const read = deps.read ?? ((target: string) => readFileSync(target, "utf8"));
-	const write = deps.write ?? ((target: string, body: string) => atomicWrite(target, body));
+	const write =
+		deps.write ??
+		((target: string, body: string) => {
+			safeResourceWrite(target, body);
+		});
 	const now = (): string => (deps.now?.() ?? new Date()).toISOString();
 	// Injected I/O is an in-memory store with no other writer, so only real disk files take the lock.
 	const onDisk = deps.exists === undefined && deps.read === undefined && deps.write === undefined;

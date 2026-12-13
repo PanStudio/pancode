@@ -12,7 +12,7 @@ import {
 	realpathSync,
 	rmSync,
 } from "node:fs";
-import { readFile, realpath, writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join, relative, resolve as resolvePath } from "node:path";
 import { stripAuthoredTrailers } from "../core/commit-message.js";
 import { sha256Hex } from "../core/hash.js";
@@ -20,7 +20,7 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { safeResourceWriteAsync } from "../core/safe-resource-write.js";
+import { ensureProjectIgnore } from "../core/project-root.js";
 import { TASK_WORKTREE_KIND } from "../core/task-worktree-claim.js";
 import { currentProcessLease } from "./process-lease.js";
 import { workHeldBy } from "./task-worktree-claims.js";
@@ -245,28 +245,6 @@ export function gitHeadIsUnborn(root: string): boolean {
 	}
 }
 
-const CLAIMS_EXCLUDE_PATTERN = "/.pancode/worktrees/";
-
-/**
- * Keep the claim directory out of the operator's `git status`. The claim JSON
- * and any on-disk worktree live under the project root, and an untracked
- * `.pancode/` in the operator's repo is noise PanCode must not create. The
- * checkout's own `info/exclude` is used so no tracked file changes.
- */
-export async function excludeProjectWorktreesFromStatus(root: string): Promise<void> {
-	try {
-		const excludePath = await gitAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]);
-		const current = await readFile(excludePath, "utf8").catch(() => "");
-		if (current.split(/\r?\n/u).includes(CLAIMS_EXCLUDE_PATTERN)) return;
-		await safeResourceWriteAsync(
-			excludePath,
-			`${current}${current.length === 0 || current.endsWith("\n") ? "" : "\n"}${CLAIMS_EXCLUDE_PATTERN}\n`,
-		);
-	} catch {
-		// Best effort: an unwritable info/exclude leaves the claim visible to git status, and the run is unaffected.
-	}
-}
-
 export async function createTaskWorktree(
 	root: string,
 	runId: string,
@@ -298,7 +276,7 @@ export async function createTaskWorktree(
 	makeDirectorySync(parent, 0o700);
 	if (!isCanonicalWorktreePathInside(parent, path))
 		throw new Error(`task worktree path escapes its parent for run ${runId}`);
-	await excludeProjectWorktreesFromStatus(canonical);
+	ensureProjectIgnore(canonical);
 	// Parallel checkout writes the tree in well under half the time of git's sequential default, on the project root's
 	// disk as on an off-disk root. Four workers bound it: fleet workers already compete for CPUs.
 	await gitAsync(canonical, ["-c", "checkout.workers=4", "worktree", "add", "-b", branch, path, resolvedBase]);

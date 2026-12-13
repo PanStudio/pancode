@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { homedir } from "node:os";
 import path from "node:path";
+import { expandHome } from "../../core/expand-home.js";
 import { canonicalizeExistingPath, canonicalizeRawPath, type PathWalkMemo } from "../../core/path-canonical.js";
 import { isSameOrDescendantResolved } from "../../core/path-containment.js";
 
@@ -40,14 +40,8 @@ export type PathPolicyDecision =
 
 const ORDERED_KINDS: readonly PathPolicyKind[] = ["zeroAccessPaths", "readOnlyPaths", "noWritePaths", "noDeletePaths"];
 
-function expandTilde(rawPath: string): string {
-	if (rawPath === "~") return homedir();
-	if (rawPath.startsWith("~/")) return path.join(homedir(), rawPath.slice(2));
-	return rawPath;
-}
-
 function normalizePolicyEntry(rawPath: string, root: string): string {
-	const expanded = expandTilde(rawPath.trim());
+	const expanded = expandHome(rawPath.trim());
 	const resolved = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(root, expanded);
 	return canonicalizeExistingPath(resolved);
 }
@@ -150,7 +144,7 @@ export function evaluatePathPolicy(
 	cwd = policy.root,
 	memo?: PathWalkMemo,
 ): PathPolicyDecision {
-	const expanded = expandTilde(targetPath);
+	const expanded = expandHome(targetPath);
 	// Physical, the way the kernel resolves the path: `data/link/../x` lands
 	// beside the link's target. An unresolvable path matches its lexical form;
 	// path policy only adds blocks, and the syscall fails on it anyway.
@@ -214,7 +208,7 @@ function matchesEntry(
 
 function compilePathPattern(rawPath: string, root: string): RegExp | null {
 	if (!rawPath.includes("*")) return null;
-	const expanded = expandTilde(rawPath.trim());
+	const expanded = expandHome(rawPath.trim());
 	const relative = normalizeSeparators(expanded);
 	const relativePattern = segmentPattern(relative);
 	// A bare basename glob like `*.pem` already matches under `root` as a suffix of any path.

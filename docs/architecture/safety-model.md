@@ -251,7 +251,7 @@ A block re-sorted into an ask never asks on top of an operator-only ask that alr
 
 ## The safety judge
 
-The safety judge is the model-based reviewer at the heart of `default` ([safety-judge.ts](../../src/domains/safety/safety-judge.ts), [safety-judge-host.ts](../../src/entry/safety-judge-host.ts)). Whatever would park for an operator approval in the main session at `default` is first reviewed against the operator's own words. It runs on every main-session surface: the TUI, ACP clients including the GUI, and headless `pancode run`. It never runs at `yolo`, where nothing asks. Under `fleet.permissions.mode: judge` it also answers dispatched workers' ordinary asks; see [Workers at each level](#workers-at-each-level).
+The safety judge is the model-based reviewer at the heart of `default` ([safety-judge.ts](../../src/domains/safety/safety-judge.ts), [safety-judge-host.ts](../../src/entry/safety-judge-host.ts)). Whatever would park for an operator approval in the main session at `default` is first reviewed against the operator's own words. It runs on every main-session surface: the TUI, ACP clients including the GUI, and headless `pancode run`. It also runs under contained `yolo` (where blocks and missing verdicts are refused without parking), and never runs under unconfined `yolo`. Under `fleet.permissions.mode: judge` it also answers dispatched workers' ordinary asks; see [Workers at each level](#workers-at-each-level).
 
 ### What the judge reads
 

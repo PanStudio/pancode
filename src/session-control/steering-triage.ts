@@ -20,11 +20,11 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import type { SteeringTriageSettings, ThinkingLevel } from "../core/defaults.js";
-import { routeOf } from "../core/route-layers.js";
 import type { SteerRelation, SteerUrgency } from "../core/steering-vocabulary.js";
 import { STEER_RELATIONS, STEER_URGENCIES } from "../core/steering-vocabulary.js";
-import { connectionImplementsDecide, type ProvidersContract, resolveSideRoute } from "../domains/providers/index.js";
+import type { ProvidersContract } from "../domains/providers/index.js";
 import type { SystemOne } from "../domains/system-one/index.js";
+import { resolveDecideRoutes } from "../domains/system-one/index.js";
 import type { TriagePick } from "../domains/system-one/points/index.js";
 import { triagePoint } from "../domains/system-one/points/index.js";
 import { budgetsResponsesOutput, reasoningRoomTokens } from "../engine/apis/output-budget.js";
@@ -228,7 +228,7 @@ function typedTriageVerdicts(picks: ReadonlyArray<TriagePick>, probabilities: bo
 
 /** The triage settings and the wire selected by the first target of role `triage`. */
 export type TriageSettingsView = SteeringTriageSettings & {
-	/** `"decide"` when the first target's runtime implements `decide`, `"chat"` for a chat runtime, `"none"` when off or unrouted. */
+	/** `"decide"` when the first target resolves to engine kind `"systemone"`, `"chat"` for `"llm"`, `"none"` when off or unrouted. */
 	wire: "decide" | "chat" | "none";
 };
 
@@ -236,17 +236,12 @@ export function triageSettingsView(
 	settings: Readonly<PancodeSettings>,
 	providers?: Partial<Pick<ProvidersContract, "list" | "getConnection" | "getRuntime">>,
 ): TriageSettingsView {
-	const resolution = providers
-		? resolveSideRoute(providers, settings, "triage", { announce: false })
-		: routeOf(settings, "triage");
-	const firstTarget = resolution.targets[0];
-	if (resolution.status !== "routed" || firstTarget === undefined) {
+	const { resolution, engines } = resolveDecideRoutes(settings, providers, "triage", { announce: false });
+	const firstEngine = engines[0];
+	if (resolution.status !== "routed" || firstEngine === undefined) {
 		return { ...settings.chat.steering.triage, wire: "none" };
 	}
-	const connectionId = "target" in firstTarget ? firstTarget.target.connection : firstTarget.connection;
-	const connection =
-		providers?.getConnection?.(connectionId) ?? settings.connections.find((entry) => entry.id === connectionId);
-	const wire = connection !== undefined && connectionImplementsDecide(providers, connection) ? "decide" : "chat";
+	const wire = firstEngine.engine.kind === "systemone" ? "decide" : "chat";
 	return { ...settings.chat.steering.triage, wire };
 }
 

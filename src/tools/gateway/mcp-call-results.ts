@@ -3,6 +3,7 @@
 
 import { performance } from "node:perf_hooks";
 import { neutralizeFraming } from "../../core/reminder-framing.js";
+import { errorText } from "../../core/type-guards.js";
 import type {
 	McpContentBlock,
 	McpElicitationOutcome,
@@ -166,10 +167,6 @@ export function mcpProgressReporter(
 	};
 }
 
-export function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * A failed call as its cause and the next step, for the model's tool result
  * and the operator's card. The cause is the client's message, which carries a
@@ -177,7 +174,7 @@ export function errorMessage(error: unknown): string {
  * stderr lines; `stopped` says whether PanCode ended the server over it.
  */
 export function mcpCallFailureText(declaration: GatewayMcpServer, error: unknown, stopped: boolean): string {
-	if (!(error instanceof McpError)) return errorMessage(error);
+	if (!(error instanceof McpError)) return errorText(error);
 	const { id } = declaration;
 	const restart = stopped ? "; PanCode stopped the server and the next call starts it again" : "";
 	switch (error.code) {

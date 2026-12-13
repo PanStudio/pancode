@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { homedir } from "node:os";
 import path from "node:path";
+import { expandHome } from "../../core/expand-home.js";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
 import { type ShellToken, scanShellLike } from "../../core/shell-scan.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
@@ -235,9 +236,7 @@ export function commandMoveBases(command: string, cwd: string): string[] | null 
 	const context = lineContext(newScriptReader("plain"), scanShellLike(command));
 	const read: ScriptLine = { data: false, context, expanded: command, bases: [cwd] };
 	const envMoves = extractCommandPathWalks(command).flatMap((walk) =>
-		walk.flatMap((event) =>
-			event.kind === "cd" && event.viaEnv === true ? [event.target.replace(/^~(?=\/|$)/u, home)] : [],
-		),
+		walk.flatMap((event) => (event.kind === "cd" && event.viaEnv === true ? [expandHome(event.target, home)] : [])),
 	);
 	const problem = moveShell(shell, read, steps, scanShellLikeDeep(command), envMoves);
 	return problem === null ? shell.cwds : null;
@@ -341,7 +340,7 @@ function assignmentOnly(tokens: ReadonlyArray<ShellToken>): Map<string, string> 
 function literalValue(value: string, shell: ScriptShell): string | null {
 	const home = shell.vars.get("HOME");
 	const expanded =
-		value === "~" || value.startsWith("~/") ? (home === undefined ? null : `${home}${value.slice(1)}`) : value;
+		value === "~" || value.startsWith("~/") ? (home === undefined ? null : expandHome(value, home)) : value;
 	if (expanded === null || expanded.startsWith("~")) return null;
 	return /^[\w./+:@%,=-]*$/u.test(expanded) ? expanded : null;
 }

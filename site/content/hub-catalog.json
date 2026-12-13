@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "e1fa456e261f991a5b06aa7dd6a6727bbfe7969803ea561b93b60d5692cc5edc",
+		"sha256": "894a107593e0717ceac0dc6f0878f29353a3fe4c30fc19e8254668d7a59ab9a8",
 		"rows": 50,
 		"revoked": 0
 	},
@@ -201,7 +201,7 @@
 			"kind": "skill",
 			"name": "extension-authoring",
 			"publisher": "pancode",
-			"version": "0.1.13",
+			"version": "0.1.14",
 			"description": "Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.",
 			"domain": "developer-tools",
 			"lineage": {
@@ -218,7 +218,7 @@
 					"name": "extension-authoring"
 				}
 			],
-			"sha256": "16a14066ee765f7cbca2bbbeec527a402b81284a9f9d6952731a59a929431de4",
+			"sha256": "ec5d1f104383a89b2dbda2636a4ae2cf7607228f18a1cf9ad5532a9ba66ff7bc",
 			"install": "pancode hub install skill:extension-authoring"
 		},
 		{
@@ -1672,7 +1672,7 @@
 			"kind": "skill",
 			"name": "panvoice",
 			"publisher": "pancode",
-			"version": "0.1.0",
+			"version": "0.1.1",
 			"description": "Puts a PanCode session on the operator's phone with PanVoice: installs the daemon, opens the phone line with /attach pair, and explains what a call can do, including which approvals a spoken yes may answer. Not for building a voice client; read references/attach-line.md for the attach wire.",
 			"domain": "communications",
 			"lineage": {
@@ -1689,7 +1689,7 @@
 					"name": "panvoice"
 				}
 			],
-			"sha256": "f780195a4dbc3ace13e835587a8c8cbc0cda10a5b0526ed2360ffef5c87d8aee",
+			"sha256": "de57a603fe64f5776e0908cdb0c50ec41d507b462f2be06acd9488955526fd10",
 			"install": "pancode hub install skill:panvoice"
 		},
 		{

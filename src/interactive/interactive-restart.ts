@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { folderMoveEntry } from "../core/folder-move.js";
 import { type RestartTarget, resolveRestartTarget, restartPreflight } from "../core/restart-handoff.js";
 import { restartIntentPath, writeRestartContinuation, writeRestartIntent } from "../core/restart-intent.js";
+import { errorText } from "../core/type-guards.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
 import type { SessionContract } from "../domains/session/contract.js";
@@ -59,10 +60,6 @@ export function interactiveRestartBusyReason(deps: {
 	return null;
 }
 
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 function canonicalPath(folder: string): string {
 	try {
 		return realpathSync(folder);
@@ -82,7 +79,7 @@ function resolveMoveTarget(
 		const target = realpathSync(expandFolderInput(raw, base, home));
 		return { ok: true, target, current: canonicalPath(base) };
 	} catch (error) {
-		return { ok: false, reason: errorMessage(error) };
+		return { ok: false, reason: errorText(error) };
 	}
 }
 
@@ -115,11 +112,11 @@ function rollbackFailedMove(
 	}
 	try {
 		session.switchBranch(oldId);
-		notify("error", `Move failed: ${errorMessage(error)}; you are still in ${collapseHomePath(oldCwd)}.`);
+		notify("error", `Move failed: ${errorText(error)}; you are still in ${collapseHomePath(oldCwd)}.`);
 	} catch (rollbackError) {
 		notify(
 			"error",
-			`Move failed: ${errorMessage(error)}. Could not switch back to session ${oldId}: ${errorMessage(rollbackError)}`,
+			`Move failed: ${errorText(error)}. Could not switch back to session ${oldId}: ${errorText(rollbackError)}`,
 		);
 	}
 }
@@ -157,7 +154,7 @@ async function runFolderMove(
 		try {
 			childId = session.fork(leaf, { cwd: target }).id;
 		} catch (error) {
-			deps.notify("error", `Move failed: ${errorMessage(error)}`);
+			deps.notify("error", `Move failed: ${errorText(error)}`);
 			return;
 		}
 	}
@@ -175,7 +172,7 @@ async function runFolderMove(
 		if (session && current && childId !== null) {
 			rollbackFailedMove(session, current.id, oldCwd, deps.stateDir, intentWritten, error, deps.notify);
 		} else {
-			deps.notify("error", `Move failed: ${errorMessage(error)}`);
+			deps.notify("error", `Move failed: ${errorText(error)}`);
 		}
 		return;
 	}
@@ -215,7 +212,7 @@ export function createInteractiveRestart(deps: InteractiveRestartDeps): {
 				deps.armHandoff(target);
 				await deps.shutdown();
 			} catch (error) {
-				deps.notify("error", `Restart failed: ${errorMessage(error)}`);
+				deps.notify("error", `Restart failed: ${errorText(error)}`);
 			} finally {
 				active = false;
 			}
@@ -253,7 +250,7 @@ export function createInteractiveRestart(deps: InteractiveRestartDeps): {
 			try {
 				await runFolderMove(deps, resolved.target, oldCwd, oldSessionId, buildTarget);
 			} catch (error) {
-				deps.notify("error", `Move failed: ${errorMessage(error)}`);
+				deps.notify("error", `Move failed: ${errorText(error)}`);
 			} finally {
 				active = false;
 			}

@@ -26,6 +26,7 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "usage",
 		rank: 1,
+		// Deliberate familiarity aliases for people coming from other agents, not compatibility code.
 		aliases: [{ name: "cost" }, { name: "status" }],
 		acp: false,
 		description: "Show quota, credits, session tokens and cost, workers, and health",
@@ -48,6 +49,7 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "context",
 		rank: 1,
+		// Deliberate familiarity alias for people coming from other agents, not compatibility code.
 		aliases: [{ name: "init", args: "init" }],
 		acp: {
 			subcommands: ["compact", "recall", "init", "refresh", "reset", "recover"],

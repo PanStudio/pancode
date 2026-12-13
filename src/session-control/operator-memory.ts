@@ -17,6 +17,7 @@ import { basename } from "node:path";
 import { timeoutAbortReason } from "../core/timeout-reason.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import {
+	applicableTo,
 	canonicalMemoryRepositoryIdentity,
 	classifyOperatorStatement,
 	type DurableOperatorScope,
@@ -197,11 +198,6 @@ function recordCandidateLabel(record: MemoryRecord): string {
 	return record.approved ? `${scope} lesson` : `${scope} note`;
 }
 
-function recordAppliesToWorkspace(record: MemoryRecord, repositoryKey: string | null): boolean {
-	if (record.scope === "global") return true;
-	return record.scope === "repo" && repositoryKey !== null && record.repository?.key === repositoryKey;
-}
-
 function formatRefusalList(outcome: ForgetOutcome): string {
 	return outcome.refused.map((item) => `${item.id}: ${item.why}`).join("; ");
 }
@@ -235,7 +231,7 @@ function resolveTextForgetCandidate(query: string, allCandidates: ReadonlyArray<
 	const applicable = allCandidates.filter(
 		(candidate) =>
 			candidate.kind !== "record" ||
-			(recordAppliesToWorkspace(candidate.record, repositoryKey) && !isMemoryRecordExpiredByField(candidate.record, now)),
+			(applicableTo(candidate.record, repositoryKey) && !isMemoryRecordExpiredByField(candidate.record, now)),
 	);
 	return resolveForgetCandidate(query, applicable);
 }

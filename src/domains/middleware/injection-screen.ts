@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { ToolNames } from "../../core/tool-names.js";
 import { INSTRUCTION_SHAPED_WARNING } from "../../core/untrusted-content.js";
 import type { MiddlewareRuleDefinition } from "./runtime.js";
+
+const INJECTION_SCREENED_TOOLS = [
+	ToolNames.WebFetch,
+	ToolNames.WebRead,
+	ToolNames.Read,
+	ToolNames.Grep,
+	ToolNames.Find,
+	ToolNames.Bash,
+	ToolNames.Dispatch,
+	ToolNames.Monitor,
+] as const;
 
 /** Raw-body marker detection is supplied by the registry before result shaping. */
 export const INJECTION_SCREEN_RULE: MiddlewareRuleDefinition = {
@@ -14,7 +26,7 @@ export const INJECTION_SCREEN_RULE: MiddlewareRuleDefinition = {
 		effectKinds: ["annotate_tool_result"],
 	},
 	evidence: "flag:untrustedInstructionMarkers@tool-result",
-	toolNames: ["web_fetch", "read", "grep", "find", "bash", "dispatch", "monitor"],
+	toolNames: [...INJECTION_SCREENED_TOOLS],
 	predicate: (input) => input.metadata?.untrustedInstructionMarkers === true,
 	effects: [
 		{

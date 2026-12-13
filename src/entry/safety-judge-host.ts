@@ -17,13 +17,11 @@ import {
 	assertSideTargetAvailable,
 	type ResolvedSideTarget,
 	resolveSideRoute,
-	type SideRouteSettingsView,
 	walkSideRouteChain,
 } from "../domains/providers/cold-route.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { modelEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
 import type { OneShotPort } from "../domains/providers/one-shot.js";
-import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
 import {
 	createEscapeScopeLedger,
@@ -224,10 +222,8 @@ export function createSafetyJudgeCompletion(deps: {
 		Partial<Pick<ProvidersContract, "getRuntime">>;
 	oneShot: () => OneShotPort;
 	flowRefusal: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
-	/** Live settings view; when provided, resolves role `judge` through `resolveSideRoute` and walks its full target chain. */
-	settings?: () => Readonly<PancodeSettings>;
-	/** Legacy fallback route for minimal unit test harnesses that omit `settings`. */
-	chatRoute?: () => { connectionId: string | null; model: string | null };
+	/** Live settings view; resolves role `judge` through `resolveSideRoute` and walks its full target chain. */
+	settings: () => Readonly<PancodeSettings>;
 	/** The session a cold slot's fallback is announced to, once; absent announces once for the process. */
 	sessionId?: () => string | null;
 }): SafetyJudgeCompletion {
@@ -261,29 +257,11 @@ export function createSafetyJudgeCompletion(deps: {
 			release();
 		}
 	};
-	const settingsFor = (request: Parameters<SafetyJudgeCompletion>[0]): SideRouteSettingsView => {
-		if (deps.settings) return deps.settings();
-		const chat = deps.chatRoute?.();
-		const connections = [
-			deps.providers.getConnection(request.connectionId),
-			chat?.connectionId && chat.connectionId !== request.connectionId
-				? deps.providers.getConnection(chat.connectionId)
-				: null,
-		].filter((entry): entry is ConnectionDescriptor => entry !== null);
-		const fmt = (conn: string, model: string | null | undefined) => (model ? `${conn}/${model}` : conn);
-		return {
-			connections,
-			routes: {
-				judge: fmt(request.connectionId, request.model),
-				...(chat?.connectionId ? { main: fmt(chat.connectionId, chat.model) } : {}),
-			},
-		};
-	};
 	return async (request) =>
 		walkSideRouteChain({
 			providers: deps.providers,
 			role: "judge",
-			resolution: resolveSideRoute(deps.providers, settingsFor(request), "judge"),
+			resolution: resolveSideRoute(deps.providers, deps.settings(), "judge"),
 			sessionId: deps.sessionId?.() ?? null,
 			...(request.signal ? { signal: request.signal } : {}),
 			run: (entry) => ask(request, entry),

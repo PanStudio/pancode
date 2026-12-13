@@ -56,18 +56,17 @@ test("another owner is blocked on write and edit, including a symlink alias; the
 	}
 });
 
-test("claims expire at the configured boundary and another owner can reclaim the path", async () => {
+test("claims expire at the lease boundary and another owner can reclaim the path", async () => {
 	const cwd = workspace();
 	const host = await createExtensionTestHost(ROOT, {
 		workspace: cwd,
 		sessionId: "new-owner",
-		options: { claimMinutes: 1 },
 	});
 	try {
 		await host.store.set("claims", { [path.join(cwd, "draft.txt")]: { owner: "previous-owner", at: 0 } });
 		const event = { point: "before_tool" as const, turnId: null, tool: "write", args: { path: "draft.txt" } };
 		assert.equal((await host.hook(event)).effects?.[0]?.kind, "block_tool");
-		await host.advance(60000);
+		await host.advance(10 * 60000);
 		assert.deepEqual(await host.hook(event), {});
 		assert.equal((await host.command("claims")).text, "No active claims.");
 		assert.match((await host.command("claim", "draft.txt")).text, /Claimed/);

@@ -117,7 +117,7 @@ export interface OverlayPermissionLifecycleDeps {
 	 * call and the turn continues (`safety.unattendedAfterMs`, #421). Read
 	 * once per request when it parks; settings-change cards and yolo cards
 	 * enforce the unattended floor and away latch even when this returns 0.
-	 * Worker escalations keep their own `fleet.permissions.escalate.timeoutMs`.
+	 * Worker escalations keep their own `fleet.permissions.escalation.timeoutMs`.
 	 */
 	getUnattendedWindowMs?(): number;
 	/** Monotonic timers for the countdowns; tests inject a manual clock. */

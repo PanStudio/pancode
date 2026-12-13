@@ -113,7 +113,7 @@ export function recordedLimitationsFromEntries(
  * cover, and the widened roots must still fit the boundary grammar.
  */
 export function resolveWriteRootRequest(
-	req: Pick<DispatchRequest, "cwd" | "writeRoots" | "intent" | "task" | "briefing">,
+	req: Pick<DispatchRequest, "cwd" | "intent" | "task" | "briefing">,
 	request: WriteRootRequest,
 ): WriteRootResolution {
 	if (request.paths.length === 0) return { ok: false, reason: "the request named no paths" };
@@ -140,7 +140,7 @@ export function resolveWriteRootRequest(
 	if (wanted.length === 0) {
 		return { ok: false, reason: `the write roots already cover ${request.paths.join(", ")}` };
 	}
-	const declared = req.intent?.writeRoots.length ?? req.writeRoots?.length ?? 0;
+	const declared = req.intent?.writeRoots.length ?? 0;
 	if (declared + wanted.length > PATH_BOUNDARY_MAX_ENTRIES) {
 		return {
 			ok: false,
@@ -150,23 +150,14 @@ export function resolveWriteRootRequest(
 	return { ok: true, request: { scope: request.scope, paths: wanted } };
 }
 
-/**
- * The request fields that carry the wider roots. Both the typed intent and the
- * top-level `writeRoots` field are widened together, so they keep naming the same tree.
- */
+/** The request fields that carry the wider roots in the typed intent. */
 function widenedWriteRootFields(
-	req: Pick<DispatchRequest, "cwd" | "writeRoots" | "intent">,
+	req: Pick<DispatchRequest, "intent">,
 	paths: ReadonlyArray<string>,
-): Pick<DispatchRequest, "writeRoots" | "intent"> {
-	const cwd = req.cwd ?? process.cwd();
-	return {
-		...(req.intent !== undefined
-			? { intent: withDispatchIntentWriteRoots(req.intent, [...req.intent.writeRoots, ...paths]) }
-			: {}),
-		...(req.writeRoots !== undefined
-			? { writeRoots: [...req.writeRoots, ...paths.map((path) => resolvePathBoundary(cwd, path))] }
-			: {}),
-	};
+): Pick<DispatchRequest, "intent"> {
+	return req.intent !== undefined
+		? { intent: withDispatchIntentWriteRoots(req.intent, [...req.intent.writeRoots, ...paths]) }
+		: {};
 }
 
 /** The note the continuation attempt reads after its parent's briefing. */
@@ -257,7 +248,7 @@ interface ParkableRun {
 	lineage: { rootRunId: string; attempt: number };
 }
 
-export type WriteRootContinuation = Pick<DispatchRequest, "writeRoots" | "intent" | "briefing">;
+export type WriteRootContinuation = Pick<DispatchRequest, "intent" | "briefing">;
 
 interface WriteRootParkDeps<Run extends ParkableRun, Receipt> {
 	broker: Pick<GrantBroker, "open" | "markExecution" | "revokeRun">;

@@ -14,7 +14,7 @@
 import type { TSchema } from "typebox";
 import { neutralizeFraming } from "../../core/reminder-framing.js";
 import { type DynamicToolName, MCP_RESOURCE_CAPABILITIES, mcpToolName } from "../../core/tool-names.js";
-import { isRecord } from "../../core/type-guards.js";
+import { errorText, isRecord } from "../../core/type-guards.js";
 import type {
 	McpCachedPrompt,
 	McpClient,
@@ -40,7 +40,6 @@ import { readMaxBytes } from "../read.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import {
 	boundedImageResult,
-	errorMessage,
 	imageBlocks,
 	MCP_RESULT_CONTEXT_BYTES,
 	mcpCallFailureText,
@@ -230,7 +229,7 @@ async function failureText(
 ): Promise<string> {
 	const stopped = client.state().status === "failed" || client.state().status === "closed";
 	if (stopped) {
-		state.failure = errorMessage(error);
+		state.failure = errorText(error);
 		await host.closeClient(state);
 	}
 	return `${name}: ${neutralizeFraming(mcpCallFailureText(state.declaration, error, stopped))}`;

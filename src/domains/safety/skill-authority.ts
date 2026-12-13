@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { homedir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import path from "node:path";
 import { devRootsHeldByOthers } from "../../core/dev-roots.js";
+import { expandHome as expandLeadingHome } from "../../core/expand-home.js";
 import { canonicalizeExistingPath, canonicalizeRawPath, type PathWalkMemo } from "../../core/path-canonical.js";
 import { isSameOrDescendantResolved } from "../../core/path-containment.js";
-import { pancodeProjectRoot } from "../../core/project-root.js";
+import { projectLookupDirs } from "../../core/project-root.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { extractCommandCdTargets } from "./command-path-walks.js";
 import type { PathPolicyOperation } from "./path-policy.js";
@@ -15,11 +16,15 @@ import type { PathPolicyOperation } from "./path-policy.js";
  * may install or replace a symlink after the session starts. Reads stay allowed.
  */
 export function activePancodeSkillRoots(cwd: string): string[] {
-	return ["skills", "plugins", "extensions"].flatMap((kind) => [
-		path.join(cwd, ".pancode", kind),
-		path.join(pancodeProjectRoot(cwd, kind), ".pancode", kind),
-		path.join(pancodeConfigDir(), kind),
-	]);
+	const dirs = projectLookupDirs(cwd);
+	return [
+		...new Set(
+			["skills", "plugins", "extensions"].flatMap((kind) => [
+				...dirs.map((dir) => path.join(dir, ".pancode", kind)),
+				path.join(pancodeConfigDir(), kind),
+			]),
+		),
+	];
 }
 
 /** Where one mutating path target can land, lexically and physically, from one possible working directory. */
@@ -155,9 +160,14 @@ export function foreignDevRootReason(candidates: ReadonlyArray<MutationCandidate
 	return null;
 }
 
+/**
+ * Expands `~`/`~/` via `expandHome` and also `~<ownUser>` against the passwd home so
+ * safety guards cannot be bypassed by spelling the running user's own account name.
+ */
 export function expandHome(value: string): string {
 	if (!value.startsWith("~")) return value;
-	if (value === "~" || value.startsWith("~/")) return path.join(homedir(), value.slice(1));
+	const expanded = expandLeadingHome(value);
+	if (expanded !== value) return expanded;
 	// `~name` for the running account is its passwd home, whatever HOME holds.
 	let account: { username: string; homedir: string } | null = null;
 	try {

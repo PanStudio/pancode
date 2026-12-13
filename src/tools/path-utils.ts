@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { accessSync, constants } from "node:fs";
-import { homedir } from "node:os";
 import { isAbsolute, sep } from "node:path";
+import { expandHome } from "../core/expand-home.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
 
 /**
@@ -64,10 +64,7 @@ export function runScriptCwd(cwd: unknown): string | undefined {
 }
 
 export function expandPath(filePath: string): string {
-	const normalized = normalizeToolPath(filePath);
-	if (normalized === "~") return homedir();
-	if (normalized.startsWith("~/")) return homedir() + normalized.slice(1);
-	return normalized;
+	return expandHome(normalizeToolPath(filePath));
 }
 
 /**

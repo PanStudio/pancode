@@ -53,7 +53,7 @@ function writerLanding(
 		role,
 		agent: request.agentId,
 		cwd: landingCwd(request.cwd),
-		writeRoots: readOnly ? [] : [...(request.writeRoots ?? request.intent?.writeRoots ?? [])],
+		writeRoots: readOnly ? [] : [...(request.intent?.writeRoots ?? [])],
 		writeBoundaries: readOnly ? [] : canonicalWriteRoots(request),
 		worktree,
 		readOnly,

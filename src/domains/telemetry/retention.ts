@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, lstatSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { lstat, readdir, readFile, rmdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
@@ -21,6 +21,7 @@ import {
 	telemetryRoot,
 	telemetryRunsDirectory,
 	telemetrySealMarkerPath,
+	telemetrySessionDirectory,
 	telemetrySessionsDirectory,
 } from "../../core/telemetry/paths.js";
 import { scanTelemetrySegment } from "../../core/telemetry/segment.js";
@@ -175,6 +176,19 @@ function journalLock(directory: string): string {
 function locked(directory: string): boolean {
 	const lock = journalLock(directory);
 	return existsSync(lock) && !stateLockIsAbandoned(lock);
+}
+
+/**
+ * Remove one deleted session's telemetry directory (`telemetry/sessions/<sessionId>`).
+ * Skips when the directory is absent, passes through a symlink outside the state root,
+ * or currently holds a live journal lock.
+ */
+export function removeSessionTelemetryDirectory(stateDir: string, sessionId: string): void {
+	if (!SAFE_ID.test(sessionId)) return;
+	const directory = telemetrySessionDirectory(stateDir, sessionId);
+	if (!unlinkedStateDirectory(stateDir, directory)) return;
+	if (locked(directory)) return;
+	rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
 }
 
 /** Whether the session's store records a live owner; an incomplete store scan or unreadable meta cannot rule one out. */

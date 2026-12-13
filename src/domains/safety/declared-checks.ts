@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { homedir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
+import { expandHome } from "../../core/expand-home.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { scanShellLike } from "../../core/shell-scan.js";
@@ -237,7 +237,7 @@ function packageScriptWords(words: ReadonlyArray<string>): ReadonlyArray<string>
 
 export function isPancodeConfigurationPath(path: string, workspaceRoot: string | undefined): boolean {
 	const root = resolve(workspaceRoot ?? ".");
-	const target = path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(root, path);
+	const target = resolve(root, expandHome(path));
 	const local = relative(root, target).split(sep).join("/");
 	return /^\.pancode\/(?:settings(?:\.local)?\.yaml|playbooks\/[^/]+\.md)$/u.test(local);
 }
@@ -245,7 +245,7 @@ export function isPancodeConfigurationPath(path: string, workspaceRoot: string |
 /** Relative targets resolve against the workspace; `~` and absolute paths are judged where they land. */
 export function isWithinWorkspace(path: string, workspaceRoot: string): boolean {
 	const root = resolve(workspaceRoot);
-	const target = path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(root, path);
+	const target = resolve(root, expandHome(path));
 	return isSameOrDescendant(target, root);
 }
 

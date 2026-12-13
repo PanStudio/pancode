@@ -132,7 +132,6 @@ export function scoutReadWorkspace(input: {
 	cwd?: string;
 	intent: unknown;
 	worktree: boolean;
-	writeRoots: unknown;
 }):
 	| { ok: true; cwd: string; intent: unknown; externalReadRoot?: string; extraReadRoots?: string[] }
 	| { ok: false; reason: string; message: string } {
@@ -150,7 +149,7 @@ export function scoutReadWorkspace(input: {
 		return refuse("intent_path_malformed", "An outside Scout workspace requires typed read-only intent.");
 	if (
 		input.worktree ||
-		[raw.write_roots, raw.expected_outputs, raw.verification, input.writeRoots].some(
+		[raw.write_roots, raw.expected_outputs, raw.verification].some(
 			(value) => value !== undefined && (!Array.isArray(value) || value.length > 0),
 		)
 	) {
@@ -176,7 +175,6 @@ const DECLARED_PATH_FIELDS = ["read_roots", "write_roots", "relevant_paths", "ex
 export function repositorySpanRefusal(input: {
 	cwd: string;
 	intent: unknown;
-	writeRoots: unknown;
 }): { ok: false; reason: string; message: string } | null {
 	const paths = [input.cwd];
 	const add = (value: unknown): void => {
@@ -189,7 +187,6 @@ export function repositorySpanRefusal(input: {
 		}
 	};
 	if (isRecord(input.intent)) for (const field of DECLARED_PATH_FIELDS) add(input.intent[field]);
-	add(input.writeRoots);
 	const owners = new Map<string, string>();
 	for (const target of paths) {
 		const root = repositoryRoot(target);

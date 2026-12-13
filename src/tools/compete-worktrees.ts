@@ -39,6 +39,7 @@ import { gitExecFileSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { errorText } from "../core/type-guards.js";
 import type { DispatchRequest, ResolvedVerificationCheck } from "../domains/dispatch/contract.js";
 import type { RunGateWorktreeProvenance, RunKind } from "../domains/dispatch/types.js";
 import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
@@ -124,10 +125,6 @@ const COMPETE_COMMIT_IDENTITY = "pancode-compete";
 const SAFE_GROUP = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const PROCESS_EXIT_GRACE_MS = 750;
 const PROCESS_POLL_MS = 25;
-
-function errorMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
-}
 
 function validRunLease(value: unknown): value is CompeteRunLease {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -1046,14 +1043,14 @@ async function recoverCompeteGroups(root: string, options: CompeteRecoveryOption
 			try {
 				ownership = markCompeteGroupCleanupReady(ownership);
 			} catch (err) {
-				failed.push({ group: entry.name, message: errorMessage(err) });
+				failed.push({ group: entry.name, message: errorText(err) });
 				continue;
 			}
 		}
 		try {
 			await cleanupCompeteGroup(ownership);
 		} catch (err) {
-			failed.push({ group: entry.name, message: errorMessage(err) });
+			failed.push({ group: entry.name, message: errorText(err) });
 		}
 	}
 	return { failed };

@@ -25,6 +25,7 @@ import type { SessionControlDenialCode } from "../../core/views/session-control.
 import {
 	ATTACH_PAGE_QUEUE_MAX,
 	ATTACH_PAGE_TTL_MS,
+	ATTACH_PROTOCOL_VERSION,
 	type AttachAnswer,
 	type AttachApprovalView,
 	type AttachBlock,
@@ -34,7 +35,6 @@ import {
 	type AttachLiveEvent,
 	type AttachPage,
 	type AttachPresenceEntry,
-	type AttachProtocolVersion,
 	type AttachQuestionAnswer,
 	type AttachQuestionView,
 	type AttachRole,
@@ -42,7 +42,6 @@ import {
 	type AttachTalkChannel,
 	type AttachTalkOutcome,
 	attachBlock,
-	attachEventReaches,
 	attachRoleAllows,
 	attachRoleCommands,
 	effectiveAttachRole,
@@ -153,7 +152,7 @@ export interface AttachSessionPort {
 	interrupt(by: AttachActor): AttachSayOutcome;
 	/** A short status written for the ear. */
 	brief(): string;
-	/** How a voice front-agent speaks for Panos in this session (the v2 manifest's instruction). */
+	/** How a voice front-agent speaks for Panos in this session (the manifest's instruction). */
 	instruction(): string;
 	/** The first ack of a queued page; later acks of it never reach here. */
 	onPageAcked?(page: AttachPage): void;
@@ -184,9 +183,9 @@ interface AttachHostDeps {
 export interface AttachHost {
 	connect(connection: AttachConnection): AttachChannel;
 	publish(event: AttachLiveEvent): void;
-	/** Broadcast each connected v2 client's current scoped `control` view. */
+	/** Broadcast each connected client's current scoped `control` view. */
 	broadcastControl(): void;
-	/** Send a page to every v2 pair or approver client and queue it until its first ack or its expiry. */
+	/** Send a page to every pair or approver client and queue it until its first ack or its expiry. */
 	page(request: AttachPageRequest): AttachPageReceipt;
 	presence(): AttachPresenceEntry[];
 	/** Whether a client that may `talk` is attached. */
@@ -206,8 +205,6 @@ interface Client {
 	id: string;
 	linkId: string | null;
 	connection: AttachConnection;
-	/** The version the client's hello was sent at; every event to it carries this `v`. */
-	version: AttachProtocolVersion;
 	asked: AttachRole | null;
 	role: AttachRole | null;
 	label?: string;
@@ -234,18 +231,17 @@ function denialToAttachError(code: SessionControlDenialCode): AttachErrorCode {
 }
 
 function attachLinkConfigFor(
-	client: Pick<Client, "id" | "label" | "version">,
+	client: Pick<Client, "id" | "label">,
 	role: AttachRole,
 	override?: Partial<SessionControlLinkConfig>,
 ): SessionControlLinkConfig {
 	const roleApprove = role === "approver" || role === "pair";
-	const roleEligible = client.version >= 2 && roleApprove;
 	return {
 		principalId: override?.principalId ?? `attach:${client.id}`,
 		principalKind: override?.principalKind ?? "human",
 		surface: override?.surface ?? "attach",
 		...(client.label !== undefined ? { label: client.label } : {}),
-		inputEligible: override?.inputEligible ?? roleEligible,
+		inputEligible: override?.inputEligible ?? roleApprove,
 		canApprove: override?.canApprove ?? roleApprove,
 		canAnswerOperatorOnly: override?.canAnswerOperatorOnly ?? false,
 		canRescueHeadless: override?.canRescueHeadless ?? false,
@@ -351,20 +347,6 @@ function who(client: Pick<Client, "id" | "label">): string {
 function oneLine(text: string): string {
 	const flat = text.replace(/\s+/gu, " ").trim();
 	return flat.length <= NOTICE_TEXT_MAX ? flat : `${flat.slice(0, NOTICE_TEXT_MAX - 1)}…`;
-}
-
-function encodeForClient(client: Pick<Client, "version">, event: AttachEventBody): AttachEventBody {
-	if (client.version >= 2) return event;
-	switch (event.type) {
-		case "replay":
-			return { type: "replay", blocks: event.blocks, omitted: event.omitted };
-		case "block":
-			return { type: "block", block: event.block };
-		case "status":
-			return { type: "status", status: { phase: event.status.phase } };
-		default:
-			return event;
-	}
 }
 
 function handleApprovalCommand(
@@ -723,9 +705,9 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		};
 	};
 	const send = (client: Client, event: AttachEventBody): void => {
-		if (client.gone || !attachEventReaches(event.type, client.version)) return;
+		if (client.gone) return;
 		try {
-			client.connection.send(JSON.stringify({ v: client.version, ...encodeForClient(client, event) }));
+			client.connection.send(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, ...event }));
 		} catch {
 			drop(client, null);
 		}
@@ -750,23 +732,21 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		});
 	};
 	const canTalk = (): boolean =>
-		[...clients.values()].some(
-			(client) => client.role !== null && client.version >= 2 && attachRoleAllows(client.role, "talk"),
-		);
+		[...clients.values()].some((client) => client.role !== null && attachRoleAllows(client.role, "talk"));
 	/** The unacked, unexpired pages: an expired page is never sent, replayed or acked. */
 	const livePages = (): AttachPage[] => {
 		pendingPages = pendingPages.filter((page) => page.expiresAt > now());
 		return pendingPages;
 	};
 	const receivesPages = (client: Client): boolean =>
-		!client.gone && client.version >= 2 && client.role !== null && attachRoleAllows(client.role, "page.ack");
+		!client.gone && client.role !== null && attachRoleAllows(client.role, "page.ack");
 	const replayPages = (client: Client): void => {
 		if (receivesPages(client)) for (const page of livePages()) send(client, { type: "page", ...page });
 	};
-	const manifest = (client: Client, role: AttachRole) =>
-		client.version >= 2
-			? { manifest: { commands: attachRoleCommands(role, client.version), instruction: deps.session.instruction() } }
-			: {};
+	const manifest = (role: AttachRole) => ({
+		commands: attachRoleCommands(role),
+		instruction: deps.session.instruction(),
+	});
 	const presence = (): AttachPresenceEntry[] =>
 		[...clients.values()].flatMap((client) =>
 			client.role === null
@@ -864,7 +844,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			...(client.linkId !== null ? { linkId: client.linkId } : {}),
 			sessionId: snap.sessionId,
 			role,
-			...manifest(client, role),
+			manifest: manifest(role),
 		});
 		replayPages(client);
 		send(
@@ -949,7 +929,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			refuse(client, parsed.code, parsed.message);
 			return;
 		}
-		const { version, command } = parsed.value;
+		const command = parsed.value;
 		if (command.type === "bye") {
 			drop(client, null);
 			return;
@@ -957,14 +937,8 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		// A talk refused here was never taken, so this error is its one terminal event and names it.
 		const talkId = command.type === "talk" ? command.id : undefined;
 		if (client.role === null) {
-			if (command.type === "hello") {
-				client.version = version;
-				hello(client, command);
-			} else refuse(client, "not-ready", "send hello first", command.type, talkId);
-			return;
-		}
-		if (version !== client.version) {
-			refuse(client, "unsupported-version", `this client said hello at v${client.version}`, command.type, talkId);
+			if (command.type === "hello") hello(client, command);
+			else refuse(client, "not-ready", "send hello first", command.type, talkId);
 			return;
 		}
 		if (command.type === "hello") {
@@ -1064,7 +1038,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				client.asking?.abort();
 				client.talking?.abort.abort();
 			}
-			send(client, { type: "role", role, ...manifest(client, role) });
+			send(client, { type: "role", role, manifest: manifest(role) });
 			// A client raised into pair or approver is the "next such client" the queue waits for.
 			if (!receivedPages) replayPages(client);
 			deps.notice("info", `${who(client)} is now ${role}`);
@@ -1080,8 +1054,6 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				id: newClientId(),
 				linkId: null,
 				connection,
-				// Until its hello says otherwise, a client is answered in the version every client reads.
-				version: 1,
 				asked: null,
 				role: null,
 				refusals: 0,
@@ -1092,7 +1064,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			if (closed) {
 				client.gone = true;
 				try {
-					connection.send(JSON.stringify({ v: 1, type: "bye", reason: "the host has stopped" }));
+					connection.send(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "bye", reason: "the host has stopped" }));
 					connection.close();
 				} catch {
 					// Nothing to release on a stream that is already gone.

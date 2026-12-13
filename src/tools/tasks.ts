@@ -3,6 +3,7 @@
 import { basename } from "node:path";
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
+import { errorText } from "../core/type-guards.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import {
 	type TaskBoardMutation,
@@ -191,10 +192,6 @@ const TASKS_KEY_HINTS: Readonly<Record<string, string>> = {
 	initial_status: "initialStatus",
 };
 
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 type BoardApplyResult = ReturnType<TaskBoardStore["apply"]>;
 
 type LinkedCompletion = { result: BoardApplyResult; operatorDone: boolean; task?: UserTask } | { error: ToolResult };
@@ -260,7 +257,7 @@ function completeLinkedRow(
 			return {
 				error: {
 					kind: "error",
-					message: `tasks: ${row.id} completed durably, but operator task ${row.userTaskId} could not be updated: ${errorMessage(error)}`,
+					message: `tasks: ${row.id} completed durably, but operator task ${row.userTaskId} could not be updated: ${errorText(error)}`,
 					details: boardDetails("done", applied.result.board),
 				},
 			};
@@ -268,7 +265,7 @@ function completeLinkedRow(
 		return {
 			error: {
 				kind: "error",
-				message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} could not be checked: ${errorMessage(error)}`,
+				message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} could not be checked: ${errorText(error)}`,
 			},
 		};
 	}
@@ -330,7 +327,7 @@ function blockLinkedRow(
 			return {
 				error: {
 					kind: "error",
-					message: `tasks: ${row.id} blocked durably, but operator task ${row.userTaskId} could not be updated: ${errorMessage(error)}`,
+					message: `tasks: ${row.id} blocked durably, but operator task ${row.userTaskId} could not be updated: ${errorText(error)}`,
 					details: boardDetails("block", applied.result.board),
 				},
 			};
@@ -338,7 +335,7 @@ function blockLinkedRow(
 		return {
 			error: {
 				kind: "error",
-				message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} could not be checked: ${errorMessage(error)}`,
+				message: `tasks: ${row.id} is unchanged; operator task ${row.userTaskId} could not be checked: ${errorText(error)}`,
 			},
 		};
 	}
@@ -393,12 +390,12 @@ function pickOperatorTask(
 			return {
 				error: {
 					kind: "error",
-					message: `tasks: ${picked.rowId} durably picked up ${id}, but the operator inbox update failed: ${errorMessage(error)}`,
+					message: `tasks: ${picked.rowId} durably picked up ${id}, but the operator inbox update failed: ${errorText(error)}`,
 					details: boardDetails("pick", picked.result.board),
 				},
 			};
 		}
-		return { error: { kind: "error", message: `tasks: could not pick operator task ${id}: ${errorMessage(error)}` } };
+		return { error: { kind: "error", message: `tasks: could not pick operator task ${id}: ${errorText(error)}` } };
 	}
 	if (picked.result === undefined) {
 		return { error: { kind: "error", message: `tasks: operator task ${id} was not checked; nothing was picked` } };
@@ -579,7 +576,7 @@ async function runThreadScope(
 	try {
 		first = await port.read();
 	} catch (error) {
-		return { kind: "error", message: `tasks: could not read the goal: ${errorMessage(error)}` };
+		return { kind: "error", message: `tasks: could not read the goal: ${errorText(error)}` };
 	}
 	if (!first) return { kind: "error", message: NO_GOAL };
 	if (action === "list") {
@@ -597,7 +594,7 @@ async function runThreadScope(
 		const busy = refusal(first);
 		if (busy) return busy;
 	} catch (error) {
-		return { kind: "error", message: `tasks: could not check the goal: ${errorMessage(error)}` };
+		return { kind: "error", message: `tasks: could not check the goal: ${errorText(error)}` };
 	}
 	if (!deps.interactive || !deps.askUser) {
 		return {
@@ -621,7 +618,7 @@ async function runThreadScope(
 	try {
 		answer = settleAnswer(await deps.askUser([question], options));
 	} catch (error) {
-		return { kind: "error", message: `tasks: the operator could not be asked: ${errorMessage(error)}; nothing changed` };
+		return { kind: "error", message: `tasks: the operator could not be asked: ${errorText(error)}; nothing changed` };
 	}
 	if (answer === "kept") return { kind: "ok", output: "the operator kept the goal open; nothing changed" };
 	if (answer !== "confirmed") {
@@ -646,7 +643,7 @@ async function runThreadScope(
 			details: threadDetails("done", settled, "Settled"),
 		};
 	} catch (error) {
-		return { kind: "error", message: `tasks: goal ${title} was not settled: ${errorMessage(error)}` };
+		return { kind: "error", message: `tasks: goal ${title} was not settled: ${errorText(error)}` };
 	}
 }
 
@@ -762,7 +759,7 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 			try {
 				userTasks = reconcileUserTasks();
 			} catch (error) {
-				return { kind: "error", message: `tasks: could not reconcile the operator task inbox: ${errorMessage(error)}` };
+				return { kind: "error", message: `tasks: could not reconcile the operator task inbox: ${errorText(error)}` };
 			}
 			const currentSessionId = deps.getSessionId?.() ?? null;
 			if (typedAction === "list") {
@@ -791,7 +788,7 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 				} catch (error) {
 					return {
 						kind: "error",
-						message: `tasks: ${id} was durably picked up, but the operator inbox could not be read back: ${errorMessage(error)}`,
+						message: `tasks: ${id} was durably picked up, but the operator inbox could not be read back: ${errorText(error)}`,
 						details: boardDetails("pick", result.board),
 					};
 				}

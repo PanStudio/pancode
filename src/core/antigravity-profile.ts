@@ -9,6 +9,7 @@ import { lstatSync, realpathSync, type Stats, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { DelegationAgentConfig } from "./defaults.js";
+import { expandHome } from "./expand-home.js";
 import { shellJoin } from "./shell-quote.js";
 
 const PATH_FLAGS = new Set(["--gemini-dir", "--gemini_dir", "--app-data-dir", "--app_data_dir"]);
@@ -55,11 +56,6 @@ export function isAntigravityAcp(agent: DelegationAgentConfig): boolean {
 	return name === "agy" && agent.args[0] === "acp";
 }
 
-function expandHome(value: string, home: string | undefined): string {
-	if (home === undefined) return value;
-	return value === "~" ? home : value.startsWith("~/") ? path.join(home, value.slice(2)) : value;
-}
-
 /** The last non-empty value given for one of `flags`, as `--flag value` or `--flag=value`; a consumed value is skipped. */
 function flagValue(args: ReadonlyArray<string>, flags: ReadonlySet<string>): string | undefined {
 	let value: string | undefined;
@@ -89,10 +85,11 @@ export function antigravityProfile(
 	cwd: string,
 ): AntigravityProfile {
 	const home = [childHome, process.env.HOME, homedir()].find((value) => value !== undefined && value.length > 0);
+	const expand = (value: string): string => (home === undefined ? value : expandHome(value, home));
 	const args = agent.args.map((arg, index) => {
 		const [flag, inline] = arg.split(/=(.*)/su, 2);
-		if (inline !== undefined && flag !== undefined && PATH_FLAGS.has(flag)) return `${flag}=${expandHome(inline, home)}`;
-		return PATH_FLAGS.has(agent.args[index - 1] ?? "") ? expandHome(arg, home) : arg;
+		if (inline !== undefined && flag !== undefined && PATH_FLAGS.has(flag)) return `${flag}=${expand(inline)}`;
+		return PATH_FLAGS.has(agent.args[index - 1] ?? "") ? expand(arg) : arg;
 	});
 	const geminiDir = path.resolve(
 		cwd,

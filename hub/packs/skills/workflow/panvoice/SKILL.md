@@ -13,7 +13,7 @@ metadata:
 
 # PanVoice
 
-PanVoice puts a PanCode session on the operator's phone over their tailnet. The phone app is an installed web app with an inbox of watched sessions, Web Push when the session needs a decision, and three actions: **Call** to talk with Panos, **Reply** to text him, and **Approve** to answer a card. PanVoice runs no language model. It turns speech into text for Panos and speaks his words back, so every answer the operator hears comes from this session.
+PanVoice puts a PanCode session on the operator's phone over their tailnet. The phone app is an installed web app with an inbox of watched sessions, Web Push when the session needs a decision, and three actions: **Call** to talk with Panos, **Reply** to text Panos, and **Approve** to answer a card. PanVoice runs no language model. It turns speech into text for Panos and speaks its words back, so every answer the operator hears comes from this session.
 
 Installing and starting PanVoice changes the operator's machine (a user service, a config file, a Tailscale serve rule). Propose the commands and let the operator run them or approve each one; never run them unasked.
 
@@ -45,7 +45,7 @@ Done when the session shows in the app as watched.
 
 ## 4. What a call can do
 
-- Ask a question or give an instruction. Panos answers in his own words; real work steers the running session the way a typed message does.
+- Ask a question or give an instruction. Panos answers in its own words; real work steers the running session the way a typed message does.
 - Say "stop" to interrupt a run, "yes" or "no" to an approval, or name an option to answer a question.
 - Text the same line with **Reply** in the app.
 - A page from Panos arrives as a push; tapping it calls back and the call opens with the page.

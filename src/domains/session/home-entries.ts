@@ -10,6 +10,7 @@
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
+import { expandHome } from "../../core/expand-home.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { isLauncherWindow } from "../../core/terminal-host.js";
 import { workspaceConcern } from "../../core/workspace-concern.js";
@@ -67,12 +68,7 @@ const MAX_SCAN_ENTRIES = 200;
 const MAX_SUGGESTED_PROJECTS = 8;
 
 export function expandFolderInput(raw: string, base: string, canonicalHome: string): string {
-	const trimmed = raw.trim();
-	if (trimmed === "~") return canonicalHome;
-	if (trimmed.startsWith("~/") || trimmed.startsWith(`~${path.sep}`)) {
-		return path.resolve(canonicalHome, trimmed.slice(2));
-	}
-	return path.resolve(base, trimmed);
+	return path.resolve(base, expandHome(raw.trim(), canonicalHome));
 }
 
 /** Canonicalizes a path that may not exist yet by resolving its nearest existing ancestor. */

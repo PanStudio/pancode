@@ -79,7 +79,7 @@ interface YamlPathTarget {
 }
 
 /**
- * Walk a validator path (`fleet.default.host`, `connections[0].foo`, `turnControl.hooks[0]`,
+ * Walk a validator path (`fleet.worktrees.root`, `connections[0].foo`, `turnControl.hooks[0]`,
  * `models.llama-3.1-8b.bad`) in a parsed YAML Document, returning the target value node plus,
  * for a map leaf, its owning map, index and Pair. Keys may contain dots, so every prefix
  * matching an actual map key is tried.

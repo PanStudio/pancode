@@ -1051,7 +1051,7 @@ test("the safety judge withholds a script excerpt barred by an information-flow 
 			settings: () => settings,
 			complete: createSafetyJudgeCompletion({
 				providers,
-				chatRoute: () => ({ connectionId, model }),
+				settings: () => settings,
 				oneShot: () => async (req) => {
 					prompts.push(req.user);
 					return { text: answer("block", "unclear", reason) };

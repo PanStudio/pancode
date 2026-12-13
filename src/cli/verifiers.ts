@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { readSettings } from "../core/config.js";
 import { parseDuration } from "../core/duration.js";
+import { pancodeProjectRoot } from "../core/project-root.js";
 import { resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../core/safe-exec.js";
 import { hostVerificationSandbox } from "../core/sandbox/host-verification-sandbox.js";
 import { DECLARED_CHECK_KINDS, type DeclaredCheckKind } from "../core/telemetry/session-vocabulary.js";
@@ -196,9 +197,10 @@ const BROWSER_OPTIONS = ["--url", "--ready", "--steps", "--assert"] as const;
 
 /** SHA-256 of a repository file, read in chunks so a large data file is never held whole. */
 function pinnedDigest(relative: string): string | Error {
+	const catalogRoot = pancodeProjectRoot(process.cwd(), "verifiers.yaml");
 	let resolved: string;
 	try {
-		resolved = resolveSafeCwd(relative, process.cwd());
+		resolved = resolveSafeCwd(relative, catalogRoot);
 	} catch (error) {
 		return new Error(`--input ${relative}: ${error instanceof Error ? error.message : String(error)}`);
 	}
@@ -576,7 +578,8 @@ async function baselineCommand(id: string | undefined, json: boolean): Promise<n
 		return code;
 	};
 	if (id === undefined) return fail("usage", "baseline requires a check ID", 2);
-	const loaded = loadProjectVerifierCatalog(process.cwd());
+	const catalogRoot = pancodeProjectRoot(process.cwd(), "verifiers.yaml");
+	const loaded = loadProjectVerifierCatalog(catalogRoot);
 	if (!loaded.ok) return fail("not_configured", `production catalog parser rejected ${loaded.reason}`, 1);
 	const check = loaded.source?.checks.find((candidate) => candidate.id === id);
 	if (check === undefined)
@@ -611,11 +614,13 @@ async function discoverCommand(json: boolean): Promise<number> {
 }
 
 function validateCommand(json: boolean): number {
-	const loaded = loadProjectVerifierCatalog(process.cwd());
+	const catalogRoot = pancodeProjectRoot(process.cwd(), "verifiers.yaml");
+	const loaded = loadProjectVerifierCatalog(catalogRoot);
 	if (json) {
 		// The verdict is the document (C19); the exit stays what the text form returns.
 		const path = PROJECT_VERIFIER_CATALOG_RELATIVE_PATH;
-		const discovery = loaded.ok && loaded.source !== null ? discoverDeclaredChecksAtRoot(process.cwd(), undefined) : null;
+		const discovery =
+			loaded.ok && loaded.source !== null ? discoverDeclaredChecksAtRoot(catalogRoot, undefined, catalogRoot) : null;
 		const document = !loaded.ok
 			? { ok: false, path, exists: true, reason: `production catalog parser rejected ${loaded.reason}` }
 			: loaded.source === null
@@ -637,7 +642,7 @@ function validateCommand(json: boolean): number {
 	// A catalog the parser accepts can still leave dispatch with no checks: production
 	// discovery merges it with package.json scripts and refuses the whole plane on a
 	// duplicate id. Report what dispatch will actually see, not only what parsed.
-	const discovery = discoverDeclaredChecksAtRoot(process.cwd(), undefined);
+	const discovery = discoverDeclaredChecksAtRoot(catalogRoot, undefined, catalogRoot);
 	if (!discovery.ok) {
 		printError(
 			`production catalog parser accepted ${PROJECT_VERIFIER_CATALOG_RELATIVE_PATH}, but check discovery is blocked: ${discovery.reason}`,

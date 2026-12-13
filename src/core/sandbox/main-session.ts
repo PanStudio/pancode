@@ -19,6 +19,7 @@ import path from "node:path";
 import type { YoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { workerSecretPaths } from "../../lib/secrets/secret-paths.js";
 import type { EgressSettings, HomeReadsSettings } from "../defaults.js";
+import { expandHome } from "../expand-home.js";
 import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
@@ -407,9 +408,8 @@ function gitConfigValue(raw: string): string {
 
 /** A config path value: `~/` is the home directory, a relative path is taken from `base`. */
 function gitConfigPath(value: string, base: string): string {
-	if (value === "~") return homedir();
-	if (value.startsWith("~/")) return path.join(homedir(), value.slice(2));
-	return path.resolve(base, value);
+	const expanded = expandHome(value);
+	return expanded !== value ? expanded : path.resolve(base, value);
 }
 
 /** Every core.hooksPath value in one config file and in the files it includes, conditionally or not. */

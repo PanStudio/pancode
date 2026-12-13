@@ -17,6 +17,7 @@ import {
 	responseFormatFor,
 	responseSchemaDialectFor,
 } from "../../../core/response-schema.js";
+import { errorText } from "../../../core/type-guards.js";
 import { type RouteProbeEvidence, translateThinkingOffForRoute } from "../../providers/index.js";
 import type { LlmRequestUsage, OneShotPort } from "../../providers/one-shot.js";
 import { LlmAdmissionRefused } from "../../providers/one-shot.js";
@@ -27,7 +28,7 @@ import type { LocalModelQuirks } from "../../providers/types/local-model-quirks.
 import type { RuntimeDescriptor } from "../../providers/types/runtime-descriptor.js";
 import type { Prompt } from "./llm-batch.js";
 import type { EngineHost } from "./shared.js";
-import { errorText, resolveToken } from "./shared.js";
+import { resolveToken } from "./shared.js";
 
 /** Ceiling for one HTTP request; the runner's deadline arrives as the abort signal and wins. */
 const HTTP_CEILING_MS = 120_000;

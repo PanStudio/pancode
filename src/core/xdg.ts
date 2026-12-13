@@ -175,6 +175,7 @@ const PANCODE_CACHE_ENTRIES: { names: ReadonlySet<string>; prefixes: ReadonlyArr
 		"sandbox-npmrc",
 		"v8-compile-cache",
 		"update-logs",
+		"browser",
 	]),
 	prefixes: ["fleet-install-", "update-"],
 };

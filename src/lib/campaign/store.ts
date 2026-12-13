@@ -11,18 +11,10 @@ import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { isValidRouteSetName } from "../../core/routes.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
 import { projectDataDir } from "../project-data-dir.js";
-
-const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
-const isValidRouteSetName = (name: string): boolean =>
-	ROUTE_SET_NAME_PATTERN.test(name) &&
-	name !== "use" &&
-	name !== "__proto__" &&
-	name !== "constructor" &&
-	name !== "prototype";
-
 import {
 	CAMPAIGN_SCHEMA_VERSION,
 	CAMPAIGN_THINKING_LEVELS,

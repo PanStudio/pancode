@@ -51,6 +51,14 @@ function firstLine(content: string): string {
 	return content.replace(/\s+/gu, " ").trim();
 }
 
+/** Whether `status` carries a retained-spend source, checked without invoking a lazy `spend` getter. */
+function hasSpendSource(status: TaskMemoryOperatorStatus): boolean {
+	const descriptor = Object.getOwnPropertyDescriptor(status, "spend");
+	if (descriptor === undefined) return "spend" in status;
+	if (typeof descriptor.get === "function") return true;
+	return descriptor.value !== null && descriptor.value !== undefined;
+}
+
 function lessonItems(
 	records: ReadonlyArray<MemoryRecord>,
 	eligible: ReadonlySet<string>,
@@ -437,15 +445,23 @@ class MemoryOverlayView implements Component, GrowableBody {
 	}
 
 	private diagnosticItems(status: TaskMemoryOperatorStatus): ListOverlayItem[] {
-		const row = (id: string, label: string, detail: string[]): ListOverlayItem => ({
+		const row = (id: string, label: string, detail: string[] | (() => string[])): ListOverlayItem => ({
 			id: `diagnostic:${id}`,
 			label,
 			group: "Background operation",
-			detail: () => detail,
+			detail: typeof detail === "function" ? detail : () => detail,
 		});
 		const observations = status.observations;
-		const spend = status.spend;
 		const retention = status.retention;
+		let cachedSpend: TaskMemoryOperatorStatus["spend"];
+		let spendLoaded = false;
+		const readSpend = (): TaskMemoryOperatorStatus["spend"] => {
+			if (!spendLoaded) {
+				cachedSpend = status.spend;
+				spendLoaded = true;
+			}
+			return cachedSpend;
+		};
 		return [
 			row(
 				"route",
@@ -504,17 +520,16 @@ class MemoryOverlayView implements Component, GrowableBody {
 						),
 					]
 				: []),
-			...(spend
+			...(hasSpendSource(status)
 				? [
-						row(
-							"spend",
-							spend.llmSteps === 0 ? "Memory model use: none yet" : `Memory model use: ${formatTaskMemorySpend(spend)}`,
-							[
+						row("spend", "Memory model use: retained telemetry", () => {
+							const spend = readSpend();
+							return [
 								"## Retained telemetry",
-								formatTaskMemorySpend(spend),
+								spend ? formatTaskMemorySpend(spend) : "Memory model use: none yet",
 								"Reminder counts measure recorded delivery, not causal usefulness.",
-							],
-						),
+							];
+						}),
 					]
 				: []),
 			...activityItems(status.activity, "Recent memory steps"),

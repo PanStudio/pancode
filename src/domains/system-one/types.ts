@@ -195,7 +195,7 @@ export interface Verdict<V> {
 }
 
 export interface RouteInfo {
-	/** The route name as `systemOne.use` names it. */
+	/** The route name as `routes.decide` names it. */
 	readonly name: string;
 	readonly kind?: EngineKind;
 	readonly profile?: ProfileId;

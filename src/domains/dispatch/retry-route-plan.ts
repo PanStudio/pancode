@@ -24,6 +24,8 @@ import type { Obligation } from "./obligation.js";
 import { type RouteResolutionSummary, routeResolutionSummary } from "./route-decision.js";
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "./validation.js";
 
+export const CONTEXT_OVERFLOW_RETRY = "context-overflow";
+
 /** One scheduled retry target carrying optional chain metadata from `nextChainTarget`. */
 export interface PlannedRetryRoute extends DispatchFailoverCandidate {
 	thinkingLevel?: ThinkingLevel;
@@ -43,7 +45,6 @@ interface RetryRouteScope {
 	samplesFor?: MeasuredRouteContext["samplesFor"] | undefined;
 	approvedRetryCandidates: (run: ActiveRun, decision: RetryDecision) => DispatchFailoverCandidate[];
 	memberRetryAttempt: (run: ActiveRun) => number;
-	CONTEXT_OVERFLOW_RETRY: string;
 }
 
 export interface ChainTargetChoice {
@@ -333,7 +334,6 @@ export function planObligationRetry(
  */
 export function planOverflowRetry(
 	{
-		CONTEXT_OVERFLOW_RETRY,
 		agents,
 		failoverModeFor,
 		getEffectiveSettings,
@@ -343,7 +343,6 @@ export function planOverflowRetry(
 		samplesFor,
 	}: Pick<
 		RetryRouteScope,
-		| "CONTEXT_OVERFLOW_RETRY"
 		| "agents"
 		| "failoverModeFor"
 		| "getEffectiveSettings"

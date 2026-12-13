@@ -12,6 +12,7 @@
 
 import { join } from "node:path";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
+import { errorText } from "../core/type-guards.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { isKeyRelease, matchesKey } from "../engine/tui.js";
 import {
@@ -238,10 +239,6 @@ function defaultFollow(deps: CollectivesOverlayDeps, sessionId: string, onUpdate
 	const service = createCollectivesViewService(deps.bus === undefined ? { root } : { hub: deps.bus, root });
 	const scope = resolveSessionCollectivesScope(deps.stateDir, sessionId);
 	return createCollectivesViewFollower(service, scope, { coalesceMs: COLLECTIVES_VIEW_COALESCE_MS, onUpdate });
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 export function openCollectivesOverlay(tui: TUI, deps: CollectivesOverlayDeps): OverlayHandle {

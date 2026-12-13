@@ -118,8 +118,9 @@ export const LONE_DELETE = /^(?:rm|rmdir|unlink)\s/u;
 /**
  * True for a call that runs a project command: bash, run_script, and a verify
  * call whose check resolves to an argv (`verifyCommand`). A verify call that
- * lists checks, names an unknown one or validates a frontend artifact runs no
- * project code.
+ * lists checks or names an unknown one runs no project code; `verify(check="frontend")`
+ * runs headless Chrome with network disabled and, where available, a read-only OS
+ * sandbox rather than a project command argv.
  */
 export function runsProjectCommand(call: ClassifierCall, verifyCommand: string | null): boolean {
 	if (call.tool === ToolNames.Bash || call.tool === ToolNames.RunScript) return true;

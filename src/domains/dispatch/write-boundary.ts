@@ -59,6 +59,7 @@ import {
 } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { errorText } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { isGitRepository } from "../../tools/compete-worktrees.js";
 
@@ -542,7 +543,7 @@ function rollbackPath(
 			rmSync(full, { force: true, recursive: false });
 		} catch (error) {
 			return {
-				unrecoverable: { path: change.path, reason: `could not remove: ${(error as Error).message}` },
+				unrecoverable: { path: change.path, reason: `could not remove: ${errorText(error)}` },
 			};
 		}
 		return {
@@ -566,7 +567,7 @@ function rollbackPath(
 		writeFileSync(full, content);
 	} catch (error) {
 		return {
-			unrecoverable: { path: change.path, reason: `could not restore from baseline: ${(error as Error).message}` },
+			unrecoverable: { path: change.path, reason: `could not restore from baseline: ${errorText(error)}` },
 		};
 	}
 	return { rolledBack: { path: change.path, action: "restored", restoredFrom: `${snapshot.head}:${change.path}` } };
@@ -811,7 +812,7 @@ export function assertWriteBoundaryVisibleToGit(root: string, allow: PathBoundar
 		const status = (error as { status?: number }).status;
 		if (status === 1) return;
 		throw new Error(
-			`write boundary: could not determine whether ${describePathBoundary(entries)} is ignored by git in ${absolute}: ${(error as Error).message}`,
+			`write boundary: could not determine whether ${describePathBoundary(entries)} is ignored by git in ${absolute}: ${errorText(error)}`,
 		);
 	}
 	const fields = raw.split("\0");

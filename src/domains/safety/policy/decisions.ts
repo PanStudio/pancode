@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { pancodeProjectRoot } from "../../../core/project-root.js";
 import { shellJoin } from "../../../core/shell-quote.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { resolveProjectVerifierExecutionCwd } from "../../../tools/verify/catalog.js";
@@ -29,9 +30,11 @@ export function resolveVerifyJudgment(
 	const verifyArgs = call.tool === ToolNames.Verify ? prepareVerifyArguments(call.args ?? {}) : null;
 	const verifyResolution = verifyArgs === null ? null : resolveVerifyCall(cwd, verifyArgs);
 	const resolvedCheckCwd =
-		verifyResolution?.kind === "catalog" || verifyResolution?.kind === "toolchain" || verifyResolution?.kind === "task"
-			? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, cwd)
-			: null;
+		verifyResolution?.kind === "catalog"
+			? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, pancodeProjectRoot(cwd, "verifiers.yaml"))
+			: verifyResolution?.kind === "toolchain" || verifyResolution?.kind === "task"
+				? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, cwd)
+				: null;
 	const verifyArgv =
 		verifyResolution === null || verifyArgs === null ? null : verifyResolutionArgv(verifyResolution, verifyArgs, cwd);
 	return {

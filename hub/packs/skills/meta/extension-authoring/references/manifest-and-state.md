@@ -53,7 +53,6 @@ not depend on repository-private imports or a bundler's import rewriting.
 | `access` | `prompt`, `tool-args`, `tool-results`, `assistant-text`; omitted content is stripped while metadata remains. | Exposure of typed prompts, tool input/output or assistant text. `turn_start` observations carry the typed line only with `prompt`. |
 | `permissions` | `fs.read`: `workspace`, `home`, absolute read roots or contained relative workspace roots; `fs.write`: `store` or contained relative workspace roots. Up to 16 each. `exec`/`net` booleans default false. | File visibility, writes, arbitrary child-program authority and network intent. Package/bootstrap files are readable independently. |
 | `state` | `{session: boolean, store: boolean}`, both default false; enables the corresponding context API. | Retained session or machine-local extension data. |
-| `config` | Up to 24 `{key, type, default, description, options?}`; string/number/boolean. String-only options up to 16; default must match type and options. | Author-selected behavior and its costs. At this head live `ctx.options` uses manifest defaults; the test kit can override them. No settings UI is promised. |
 
 A live runtime serves its `runtime.tools`: the model finds and calls one
 through the gateway, or directly when `promote` lists it, and a call with no
@@ -98,7 +97,7 @@ The consent digest includes command names, prompt takeovers, state flags when
 either is set, the embedding service, events/tick, watch, hooks, tool
 names/action classes, promoted tools, UI, workspace IDs/regions/board/keys,
 access and permissions. It does not include entrypoint, descriptions, skin
-path, `readOnly`/`idempotent` or config.
+path or `readOnly`/`idempotent`.
 Explain those costs too; do not mistake digest membership for complete review.
 The current growth comparison catches new timers but does not compare the
 frequency of an existing timer or changes to board placement. Ask the operator

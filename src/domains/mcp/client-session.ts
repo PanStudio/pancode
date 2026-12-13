@@ -111,10 +111,6 @@ interface ProgressRoute {
 	onProgress: (update: McpProgressUpdate) => void;
 }
 
-export function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 /** Text a server wrote, redacted and clipped before it enters an error the model and the operator read. */
 export function serverText(text: string): string {
 	return boundedExternalDiagnostic(text, SERVER_TEXT_BYTES);

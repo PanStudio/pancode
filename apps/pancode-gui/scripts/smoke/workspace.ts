@@ -236,8 +236,8 @@ export async function workspaceSteps(run: SmokeRun) {
 			.locator("main")
 			.getByRole("link", { name: /^Effective settings/ })
 			.click();
-		await page.getByLabel(/^Filter settings/).fill("chat.model");
-		await page.getByText("fixture-local-model", { exact: true }).waitFor();
+		await page.getByLabel(/^Filter settings/).fill("routes.main");
+		await page.getByText("fixture/fixture-local-model", { exact: true }).waitFor();
 		await check("settings-inspection");
 		if (width === 1600 || width === 390) await page.screenshot({ path: join(output, `settings-${width}.png`) });
 		await dark(true);

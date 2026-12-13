@@ -281,6 +281,7 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	...CANONICAL_SLASH_COMMANDS,
 	...(contextCommand
 		? [
+				// Deliberate familiarity alias for people coming from other agents, not compatibility code.
 				{
 					...contextCommand,
 					aliases: [],

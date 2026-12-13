@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { scanShellLike } from "../../core/shell-scan.js";
 import { isProjectVerifierCheckId, isVerificationScriptName } from "../../core/verification-scripts.js";
 import { PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "../../tools/verify/catalog.js";
@@ -246,7 +247,10 @@ function catalogCheckExecution(
 ): ValidationExecutionEvidence | undefined {
 	if (check.session || check.segments.length !== 1) return undefined;
 	return {
-		source: { kind: "project-catalog", path: resolve(workspaceRoot, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH) },
+		source: {
+			kind: "project-catalog",
+			path: resolve(pancodeProjectRoot(workspaceRoot, "verifiers.yaml"), PROJECT_VERIFIER_CATALOG_RELATIVE_PATH),
+		},
 		cwd: check.cwd,
 		argv: [...(check.segments[0] ?? [])],
 	};

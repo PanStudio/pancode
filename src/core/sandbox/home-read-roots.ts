@@ -3,6 +3,7 @@
 /** `safety.homeReads` roots and toolchain paths, pure so settings validation can load them. */
 import { homedir } from "node:os";
 import path from "node:path";
+import { expandHome } from "../expand-home.js";
 import { isSameOrDescendant } from "../path-containment.js";
 import type { HomeReadList, HomeReadMode, HomeReadToolchain } from "./types.js";
 
@@ -37,8 +38,8 @@ export function homeReadList(setting: HomeReadsSetting, caller: "main" | "worker
 
 /** A configured root as a path: `~/` means the home of the host the command runs on. */
 function expandHomeReadRoot(root: string, home: string = homedir()): string {
-	if (root === "~") return home;
-	return root.startsWith("~/") ? path.join(home, root.slice(2)) : path.resolve(root);
+	const expanded = expandHome(root, home);
+	return expanded !== root ? expanded : path.resolve(root);
 }
 
 /**

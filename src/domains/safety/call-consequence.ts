@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
+import { expandHome } from "../../core/expand-home.js";
 import { canonicalizePath, canonicalizeRawPath, createPathWalkMemo } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { storeReplacedBlob, storeWriteSet } from "../../core/store-paths.js";
@@ -334,7 +335,7 @@ function rootedWord(word: string): boolean {
 
 /** The directory a literal cd leaves the shell in. */
 function cdInto(cwd: string, target: string): string {
-	return target === "~" || target.startsWith("~/") ? join(homedir(), target.slice(1)) : resolve(cwd, target);
+	return resolve(cwd, expandHome(target));
 }
 
 /**

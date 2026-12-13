@@ -49,8 +49,8 @@ import { isReadOnlyReviewRecipe } from "./obligation.js";
 // Write roots
 
 /** A request's declared write roots, canonical and resolved against its cwd; empty when it declared none. */
-export function canonicalWriteRoots(request: Pick<DispatchRequest, "cwd" | "writeRoots" | "intent">): string[] {
-	return (request.writeRoots ?? request.intent?.writeRoots ?? []).map((root) =>
+export function canonicalWriteRoots(request: Pick<DispatchRequest, "cwd" | "intent">): string[] {
+	return (request.intent?.writeRoots ?? []).map((root) =>
 		canonicalizeExistingPath(resolve(request.cwd ?? process.cwd(), root)),
 	);
 }
@@ -73,7 +73,7 @@ function writeRootsOverlap(left: ReadonlyArray<string>, right: ReadonlyArray<str
  * overlapping roots can collide at merge time.
  */
 export function overlappingWriteRootsWarning(
-	requests: ReadonlyArray<Pick<DispatchRequest, "agentId" | "cwd" | "writeRoots" | "intent">>,
+	requests: ReadonlyArray<Pick<DispatchRequest, "agentId" | "cwd" | "intent">>,
 	positions?: ReadonlyArray<number>,
 ): string | null {
 	const roots = requests.map((request) => canonicalWriteRoots(request).filter((root) => !isStorePath(root)));
@@ -115,9 +115,7 @@ export function confineGrantOnlyWriters(requests: DispatchRequest[], specs: Read
 		const tags = request.storeTags ?? [];
 		if (!isWriter(request, specsById) || tags.length === 0 || canonicalWriteRoots(request).length > 0) return request;
 		const roots = storeGrantBoundaries(request.cwd ?? process.cwd(), tags);
-		return request.intent !== undefined
-			? { ...request, intent: withDispatchIntentWriteRoots(request.intent, roots) }
-			: { ...request, writeRoots: roots };
+		return { ...request, intent: withDispatchIntentWriteRoots(request.intent, roots) };
 	});
 	if (confined.every((request, index) => request === requests[index])) return false;
 	if (writerSetConflict(confined, specs) !== null) return false;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
-import { formatRouteTarget, parseRouteTarget } from "../../core/routes.js";
+import { formatRouteTarget, isValidRouteSetName, parseRouteTarget } from "../../core/routes.js";
 import { bindPlaybookTask } from "../../domains/agents/playbook-task.js";
 
 import { acceptanceFromTaskFlags } from "../../domains/dispatch/task-acceptance.js";
@@ -31,19 +31,6 @@ import type { BuiltinSlashCommand, SlashCommand, SlashCommandContext } from "../
 import type { ParsedArgs } from "../slash-spec.js";
 import { shareWorkerRun } from "./run.js";
 import { fromArgsOrUsage, usageError } from "./usage-error.js";
-
-const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
-
-/** A `--route-set` name a fleet run or a campaign may select: route-set key syntax, never a reserved key. */
-export function isValidRouteSetName(name: string): boolean {
-	return (
-		ROUTE_SET_NAME_PATTERN.test(name) &&
-		name !== "use" &&
-		name !== "__proto__" &&
-		name !== "constructor" &&
-		name !== "prototype"
-	);
-}
 
 export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{

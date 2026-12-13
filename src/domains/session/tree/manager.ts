@@ -21,6 +21,7 @@ import {
 } from "../../../engine/session.js";
 import { localSessionWriter } from "../../../lib/heartbeat/heartbeat.js";
 import { liveSessionOwner, registeredLiveOwner } from "../../../lib/heartbeat/live-owner.js";
+import { removeSessionTelemetryDirectory } from "../../telemetry/index.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
 import type { SessionMeta } from "../contract.js";
 import type { SessionEntry, SessionInfoEntry } from "../entries.js";
@@ -128,13 +129,15 @@ export function appendEntryToSessionFile(sessionId: string, entry: SessionEntry)
  */
 export function removeSessionDirectory(sessionId: string, closing?: PancodeSessionWriter): void {
 	const dir = tombstoneSession(sessionId, closing);
+	const stateDir = pancodeStateDir();
 	// The record is already gone under the claim lock; removal needs no lock.
 	rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
-	rmSync(join(pancodeStateDir(), "memory", "banks", `${sessionId}.json`), { force: true });
+	rmSync(join(stateDir, "memory", "banks", `${sessionId}.json`), { force: true });
+	removeSessionTelemetryDirectory(stateDir, sessionId);
 	forgetCachedListing(basename(dirname(dir)), sessionId);
-	forgetExtensionSessionState(pancodeStateDir(), sessionId);
+	forgetExtensionSessionState(stateDir, sessionId);
 	// An undeletable ledger stays; nothing reads it once no session descends from it.
-	void pruneSessionLedgers(pancodeStateDir(), sessionId).catch(() => {});
+	void pruneSessionLedgers(stateDir, sessionId).catch(() => {});
 	scheduleProviderCheckpointPrune();
 }
 

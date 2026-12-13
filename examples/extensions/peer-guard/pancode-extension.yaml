@@ -15,5 +15,3 @@ runtime:
   ui: [card]
   permissions: { fs: { read: [workspace], write: [] }, exec: false, net: false }
   state: { session: true, store: true }
-  config:
-    - { key: claimMinutes, type: number, default: 10, description: Lease age in minutes; runtime accepts 0.1 to 1440. }

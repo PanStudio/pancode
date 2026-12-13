@@ -447,9 +447,9 @@ entries:
       - add an extension hook
       - create an extension workspace
       - debug extension reload
-    version: 0.1.13
+    version: 0.1.14
     sourceUrl: packs/skills/meta/extension-authoring
-    sha256: 16a14066ee765f7cbca2bbbeec527a402b81284a9f9d6952731a59a929431de4
+    sha256: ec5d1f104383a89b2dbda2636a4ae2cf7607228f18a1cf9ad5532a9ba66ff7bc
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -824,9 +824,9 @@ entries:
       - voice line to this session
       - phone approvals
       - push notifications for approvals
-    version: 0.1.0
+    version: 0.1.1
     sourceUrl: packs/skills/workflow/panvoice
-    sha256: f780195a4dbc3ace13e835587a8c8cbc0cda10a5b0526ed2360ffef5c87d8aee
+    sha256: de57a603fe64f5776e0908cdb0c50ec41d507b462f2be06acd9488955526fd10
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

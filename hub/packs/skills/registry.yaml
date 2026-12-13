@@ -69,7 +69,7 @@ skills:
   # ── meta ──
   - name: extension-authoring
     path: meta/extension-authoring
-    version: 0.1.13
+    version: 0.1.14
     sha256: 98428e0f008e67b74bfb7217779983b2514c732f4b4104907d21db467f5ca109
   - name: find-skills
     path: meta/find-skills
@@ -132,8 +132,8 @@ skills:
     sha256: 71c0d0c6734b2f7c6b9ca72f4c288a9ef7fd43f2b1dc1bb6b4c7426f47332337
   - name: panvoice
     path: workflow/panvoice
-    version: 0.1.0
-    sha256: 67c17925eae8f5894d571d3d4001b2de75f59a752657ff90a6abe23232c5b496
+    version: 0.1.1
+    sha256: 0ff5a88c28d503fc6ea736d4b189e3287f369cb3f9f2fe0316a306af9fe37c28
   - name: plan-interview
     path: workflow/plan-interview
     version: 0.6.0

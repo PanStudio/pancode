@@ -13,8 +13,8 @@ import {
 	statSync,
 } from "node:fs";
 import { readdir, stat as statAsync } from "node:fs/promises";
-import { homedir } from "node:os";
 import path from "node:path";
+import { expandHome } from "../expand-home.js";
 import { sha256Hex } from "../hash.js";
 import { gitExecFileSync } from "../internal-git-run.js";
 import { isStrictDescendant } from "../path-containment.js";
@@ -423,7 +423,8 @@ function scopeOfOrigin(origin: string, file: string | null): string {
  */
 function includeTarget(value: string, file: string | null): string | null {
 	if (value === "" || value.startsWith("%(")) return null;
-	if (value === "~" || value.startsWith("~/")) return path.join(homedir(), value.slice(1));
+	const expanded = expandHome(value);
+	if (expanded !== value) return expanded;
 	if (path.isAbsolute(value)) return path.normalize(value);
 	return file === null ? null : path.resolve(path.dirname(file), value);
 }

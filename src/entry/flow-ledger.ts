@@ -35,10 +35,8 @@ import {
 	mergeFlowRestrictions,
 } from "../domains/safety/index.js";
 import type { SessionContract } from "../domains/session/index.js";
-import { parseSessionEntries } from "../domains/session/index.js";
+import { FLOW_RESTRICTION_ENTRY_TYPE, parseSessionEntries } from "../domains/session/index.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
-
-export const FLOW_RESTRICTION_ENTRY_TYPE = "pancode_flow_restrictions";
 
 interface FlowLedger {
 	/** The union carried by the current session, or null when nothing restricted has entered it. */

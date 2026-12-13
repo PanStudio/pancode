@@ -8,6 +8,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { expandHome } from "../core/expand-home.js";
 import { GLYPH } from "../core/glyphs.js";
 import { readUserLinkedFolders } from "../core/linked-folders.js";
 import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
@@ -38,10 +39,6 @@ function mentionPath(folder: string): string {
 	const rel = path.relative(home, folder);
 	const shown = rel === "" ? "~" : !rel.startsWith("..") && !path.isAbsolute(rel) ? `~/${rel}` : folder;
 	return `@${shown}/ `;
-}
-
-function expandHome(text: string): string {
-	return text === "~" ? homedir() : text.startsWith("~/") ? path.join(homedir(), text.slice(2)) : text;
 }
 
 export interface FolderSourceFactory {

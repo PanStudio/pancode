@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { appendFileSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { escapeRegExp } from "../../core/escape-regexp.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { canonicalCheckout, checkoutHead } from "../../core/project-root.js";
@@ -201,10 +202,6 @@ function pathLike(value: string): boolean {
 
 function checkPaths(claim: ClaimRecord): string[] {
 	return [...claim.keys.paths, ...claim.keys.command.filter(pathLike)];
-}
-
-function escapeRegExp(text: string): string {
-	return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
 /** Whether `token` appears in `text` as a whole token, not inside a longer word or path. */

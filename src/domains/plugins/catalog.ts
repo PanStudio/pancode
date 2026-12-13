@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
+import { expandHome } from "../../core/expand-home.js";
 import type { HubRevocation } from "../../core/hub-revocations.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
@@ -100,7 +101,7 @@ function hubSourceUrl(source: HubRowSource): string {
 }
 
 export function pluginLocalPath(source: string, cwd = process.cwd()): string {
-	return path.resolve(cwd, source.startsWith("~/") ? path.join(homedir(), source.slice(2)) : source);
+	return path.resolve(cwd, expandHome(source));
 }
 
 const GIT_OPTIONS = {

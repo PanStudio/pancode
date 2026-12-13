@@ -4,6 +4,7 @@
 import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { isStrictDescendant } from "../../core/path-containment.js";
+import { errorText } from "../../core/type-guards.js";
 import { GITLINK_MODE, parseRawDiff, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
 import {
 	headResetsInPlace,
@@ -15,10 +16,6 @@ import {
 } from "./pins.js";
 import { objectsCall, plumbingConfig, type Repository } from "./staging.js";
 import type { RewindKept, RewindOutcome, RewindPlan, WorkspaceSnapshotRecord } from "./store.js";
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
 
 /** True when anything, of any type, is at `rel` under `root`. */
 function occupied(root: string, rel: string): boolean {

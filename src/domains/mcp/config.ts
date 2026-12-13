@@ -32,10 +32,9 @@ import { isStrictDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { parseEgressAllowEntry } from "../../core/sandbox/egress/policy.js";
-import { isRecord } from "../../core/type-guards.js";
+import { errorText, isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { bundledPluginCatalog, listInstalledPlugins, pluginDataDir } from "../plugins/index.js";
-import { errorMessage } from "./client-session.js";
 import { isLoopbackHost } from "./files.js";
 import { parsePassedVariables } from "./passed-environment.js";
 import { mcpCredentialKeyRefusal, mcpDeclaredHeaderRefusal, mcpRemoteEndpoint, mcpWellKnownIssuer } from "./remote.js";
@@ -567,7 +566,7 @@ function realDirectory(candidate: string, location: string): string | Error {
 		if (!statSync(candidate).isDirectory()) return new Error(`${location} is not a directory: '${candidate}'`);
 		return realpathSync(candidate);
 	} catch (error) {
-		return new Error(`${location} cannot be resolved as a directory: '${candidate}' (${errorMessage(error)})`);
+		return new Error(`${location} cannot be resolved as a directory: '${candidate}' (${errorText(error)})`);
 	}
 }
 
@@ -753,7 +752,7 @@ function projectEntryScripts(
 				continue;
 			}
 			// Present but unstatable, e.g. a directory without search permission: fail closed if it sits in the project.
-			if (spelledInside) record({ path: path.relative(root, target), error: errorMessage(error) });
+			if (spelledInside) record({ path: path.relative(root, target), error: errorText(error) });
 			continue;
 		}
 		const realInside = isStrictDescendant(real, root);
@@ -1094,7 +1093,7 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 	try {
 		parsed = document.toJS({ maxAliasCount: 0 }) as unknown;
 	} catch (error) {
-		return diagnostic(`invalid YAML: ${errorMessage(error)}`);
+		return diagnostic(`invalid YAML: ${errorText(error)}`);
 	}
 	if (!isRecord(parsed)) return diagnostic("root must be an object with version and servers fields");
 	const rootUnknown = unknownFields(parsed, ROOT_FIELDS);
@@ -1195,7 +1194,7 @@ export function readBoundedFileText(filePath: string, maxBytes: number): Bounded
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
 			return { ok: false, reason: "missing", message: "file does not exist" };
 		}
-		return { ok: false, reason: "unreadable", message: `cannot read (${errorMessage(error)})` };
+		return { ok: false, reason: "unreadable", message: `cannot read (${errorText(error)})` };
 	}
 	try {
 		const stats = fstatSync(fd);
@@ -1215,7 +1214,7 @@ export function readBoundedFileText(filePath: string, maxBytes: number): Bounded
 		if (total > maxBytes) return { ok: false, reason: "oversized", message: `file exceeds the ${maxBytes}-byte cap` };
 		return { ok: true, text: buffer.toString("utf8", 0, total) };
 	} catch (error) {
-		return { ok: false, reason: "unreadable", message: `cannot read (${errorMessage(error)})` };
+		return { ok: false, reason: "unreadable", message: `cannot read (${errorText(error)})` };
 	} finally {
 		closeSync(fd);
 	}
@@ -1274,7 +1273,7 @@ export function loadPluginMcpFile(plugin: {
 	try {
 		parsed = JSON.parse(read.text) as unknown;
 	} catch (error) {
-		return fail(`invalid JSON: ${errorMessage(error)}`);
+		return fail(`invalid JSON: ${errorText(error)}`);
 	}
 	if (!isRecord(parsed) || !isRecord(parsed.mcpServers))
 		return fail("root must be an object with an mcpServers mapping");
@@ -1414,7 +1413,7 @@ export function pluginServerRevocation(plugin: McpServerPlugin, cwd: string): st
 		// A full listing would hash every installed plugin tree on every call.
 		installed = listInstalledPlugins(cwd, { id: plugin.id });
 	} catch (error) {
-		return `installed plugins cannot be read: ${errorMessage(error)}`;
+		return `installed plugins cannot be read: ${errorText(error)}`;
 	}
 	const item = installed.find((entry) => entry.id === plugin.id && entry.scope === plugin.scope);
 	if (item === undefined) return `plugin ${plugin.id} is no longer installed in ${plugin.scope} scope`;
@@ -1441,7 +1440,7 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
 	} catch (error) {
 		return {
 			servers,
-			diagnostics: [{ scope: "plugin", path: cwd, message: `installed plugins cannot be read: ${errorMessage(error)}` }],
+			diagnostics: [{ scope: "plugin", path: cwd, message: `installed plugins cannot be read: ${errorText(error)}` }],
 		};
 	}
 	const trustImports = trustProjectImports();

@@ -10,7 +10,6 @@
 
 import path from "node:path";
 import { THINKING_LEVELS, type ThinkingLevel } from "../../core/defaults.js";
-import { asDirectoryPathBoundary, resolvePathBoundary } from "../../core/path-boundary.js";
 import { cloneValidatedResponseSchema } from "../../core/response-schema.js";
 import { parseRouteTable, splitThinkingSuffix } from "../../core/routes.js";
 import { cloneDispatchBudgetRequest, type DispatchBudgetRequest } from "../../core/run-budget-envelope.js";
@@ -137,13 +136,6 @@ export interface JobSpec {
 	trustProjectCompatRoots?: boolean;
 	/** JSON Schema enforced by a supported native worker runtime for the final response. */
 	responseSchema?: Record<string, unknown>;
-	/**
-	 * Absolute directories write-class tool calls are confined to for this run.
-	 * Resolved against the job cwd at validation time. Enforced at the worker
-	 * safety seam; dispatch admission refuses it on runtimes that cannot mediate
-	 * per-tool calls (subprocess).
-	 */
-	writeRoots?: ReadonlyArray<string>;
 	/** Store tags this worker may put blobs into (M-31); admission checks each exists. */
 	storeTags?: ReadonlyArray<string>;
 	/** Normalized model-declared path, output, and host verification intent. */
@@ -224,7 +216,6 @@ const KNOWN_KEYS = new Set([
 	"skillPaths",
 	"trustProjectCompatRoots",
 	"responseSchema",
-	"writeRoots",
 	"storeTags",
 	"intent",
 	"requestOrigin",
@@ -560,15 +551,6 @@ export function validateJobSpec(spec: unknown): Validated {
 		}
 	}
 
-	if ("writeRoots" in spec && spec.writeRoots !== undefined) {
-		if (
-			!Array.isArray(spec.writeRoots) ||
-			spec.writeRoots.length === 0 ||
-			spec.writeRoots.some((root) => typeof root !== "string" || root.length === 0)
-		) {
-			errors.push("writeRoots must be a non-empty array of non-empty strings");
-		}
-	}
 	if ("storeTags" in spec && spec.storeTags !== undefined) {
 		if (!Array.isArray(spec.storeTags) || spec.storeTags.length === 0) {
 			errors.push("storeTags must be a non-empty array of tag names");
@@ -586,9 +568,7 @@ export function validateJobSpec(spec: unknown): Validated {
 	if ("intent" in spec) {
 		for (const refusal of classifyDispatchIntentCompatibility({
 			intent: spec.intent,
-			...(spec.writeRoots !== undefined ? { writeRoots: spec.writeRoots } : {}),
 			...(spec.readOnly !== undefined ? { readOnly: spec.readOnly } : {}),
-			...(typeof spec.cwd === "string" && spec.cwd.length > 0 ? { cwd: spec.cwd } : {}),
 		})) {
 			errors.push(refusal.message);
 		}
@@ -726,20 +706,6 @@ export function validateJobSpec(spec: unknown): Validated {
 	if (typeof spec.trustProjectCompatRoots === "boolean") out.trustProjectCompatRoots = spec.trustProjectCompatRoots;
 	if (responseSchema) out.responseSchema = responseSchema;
 	if (isDispatchIntent(spec.intent)) out.intent = structuredClone(spec.intent);
-	const effectiveWriteRoots =
-		Array.isArray(spec.writeRoots) &&
-		spec.writeRoots.length > 0 &&
-		spec.writeRoots.every((root) => typeof root === "string" && root.length > 0)
-			? spec.writeRoots
-			: isDispatchIntent(spec.intent) && spec.intent.writeRoots.length > 0
-				? spec.intent.writeRoots
-				: undefined;
-	if (effectiveWriteRoots !== undefined) {
-		const jobCwd = typeof spec.cwd === "string" && spec.cwd.length > 0 ? spec.cwd : process.cwd();
-		out.writeRoots = isDispatchIntent(spec.intent)
-			? effectiveWriteRoots.map((root) => resolvePathBoundary(jobCwd, String(root)))
-			: effectiveWriteRoots.map((root) => asDirectoryPathBoundary(path.resolve(jobCwd, String(root))));
-	}
 	if (Array.isArray(spec.storeTags) && spec.storeTags.length > 0) {
 		out.storeTags = [...new Set(spec.storeTags.map((tag) => String(tag)))];
 	}

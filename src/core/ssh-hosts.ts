@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { expandHome } from "./expand-home.js";
 import { isStrictDescendant } from "./path-containment.js";
 
 /** Read literal aliases only. Asking ssh to expand the config could run Match exec. */
@@ -35,7 +36,8 @@ export function sshHostAliases(home: string): string[] {
 					}
 					if (hosts.size >= 128) return;
 				} else if (!/[*?[\]%$]/u.test(value)) {
-					read(value.startsWith("~/") ? path.resolve(home, value.slice(2)) : path.resolve(root, value));
+					const expanded = expandHome(value, home);
+					read(expanded !== value ? path.resolve(expanded) : path.resolve(root, value));
 				}
 			}
 		}

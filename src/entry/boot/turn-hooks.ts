@@ -44,7 +44,7 @@ import { parseRigorOverride, resolveRigor, sessionChangesTree } from "../../doma
 import { createRunGitHelpersRelay } from "../../domains/safety/observed-checks.js";
 import type { SessionContract } from "../../domains/session/contract.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
-import { reconcilePendingProtectedArtifacts } from "../../domains/session/protected-artifact-journal.js";
+import { protectedArtifactEntriesForCurrentSession } from "../../domains/session/index.js";
 import { focusTask, type TaskBoardStore } from "../../domains/session/task-board.js";
 import type { TelemetryContract } from "../../domains/telemetry/contract.js";
 import { activeUserTaskAcceptance } from "../../domains/user-tasks/active-acceptance.js";
@@ -182,13 +182,8 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	});
 	termination.onDrain(() => unsubscribeResumedRoute());
 
-	const readCurrentSessionEntries = (): ReadonlyArray<SessionEntry> => {
-		if (session === undefined) return [];
-		const meta = session.current();
-		if (!meta) return [];
-		reconcilePendingProtectedArtifacts(session);
-		return session.readEntries();
-	};
+	const readCurrentSessionEntries = (): ReadonlyArray<SessionEntry> =>
+		session === undefined ? [] : protectedArtifactEntriesForCurrentSession(session);
 
 	const reseedUsage = (): void => {
 		const meta = session?.current();

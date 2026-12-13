@@ -14,8 +14,8 @@
  */
 
 import { realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, win32 } from "node:path";
+import { expandHome } from "../core/expand-home.js";
 import { formatLimit } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
@@ -239,7 +239,7 @@ function realPath(path: string, memo?: Map<string, string>): string {
 function rootInside(root: string, workspace: string, workspaceReal: string, memo: Map<string, string>): boolean {
 	// A drive or UNC root another platform's plan states never resolves under this workspace.
 	if (win32.isAbsolute(root) && !isAbsolute(root)) return false;
-	const expanded = root === "~" ? homedir() : root.startsWith("~/") ? join(homedir(), root.slice(2)) : root;
+	const expanded = expandHome(root);
 	return isSameOrDescendant(realPath(resolve(workspace, expanded), memo), workspaceReal);
 }
 

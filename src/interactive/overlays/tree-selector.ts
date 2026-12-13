@@ -732,7 +732,7 @@ class TreeOverlayView implements Component, RowBudgetedBody {
 				return;
 			}
 			try {
-				this.deps.session.editLabel(row.node.id, this.labelBuffer, row.sessionId);
+				this.deps.session.editLabel(row.node.id, this.labelBuffer);
 				this.keptLabels.delete(row.node.id);
 				this.setStatus(this.labelBuffer.trim() ? `Label saved on this turn.` : "Label removed from this turn.");
 			} catch (err) {

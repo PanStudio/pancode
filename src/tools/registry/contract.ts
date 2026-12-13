@@ -328,7 +328,7 @@ export interface ToolInvokeOptions {
 	abortCause?: () => string | null;
 	/** Main session only: cooperative wait-yield channel for pending unheld operator `steer` mail. */
 	operatorMail?: OperatorMailChannel;
-	/** Main session: `safety.limits.bashIdleSeconds` in ms. A foreground bash call idle this long ends as timed out. */
+	/** Main session: `safety.limits.bashIdleTimeoutMs` in ms. A foreground bash call idle this long ends as timed out. */
 	bashIdleMs?: number;
 	/** Main session: `safety.resources.main` ceilings for each command bash, run_script and verify start. */
 	resourceLimits?: ResourceLimits;

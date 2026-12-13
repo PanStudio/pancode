@@ -87,10 +87,16 @@ export {
 	withProviderCheckpointMeasurements,
 } from "./entries.js";
 export { runHeadlessCompaction } from "./headless-compact.js";
-export { isOperatorMessage, operatorMessageText } from "./history.js";
+export {
+	FLOW_RESTRICTION_ENTRY_TYPE,
+	isOperatorMessage,
+	MEMORY_OFF_ENTRY_TYPE,
+	operatorMessageText,
+} from "./history.js";
 export { sessionActivityAt } from "./home-entries.js";
 export { observationCheckpoint, observationSourceUnits } from "./memory-source.js";
 export { projectMessage } from "./message-projection.js";
+export { protectedArtifactEntriesForCurrentSession } from "./protected-artifact-recording.js";
 export type { RecallTelemetry } from "./recall-telemetry.js";
 export { foldRecallTelemetry, formatRecallTelemetry, hasRecallTelemetry } from "./recall-telemetry.js";
 export { firstTokenStallLimitMs } from "./retry.js";

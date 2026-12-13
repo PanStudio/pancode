@@ -20,7 +20,7 @@ import { createTelemetryForwarder } from "../core/telemetry/forwarder.js";
 import { sumFacts } from "../core/telemetry/pricing.js";
 import type { RunUsage } from "../core/telemetry/run-schemas.js";
 import { tokenUsageCounts } from "../core/token-split.js";
-import { isRecord } from "../core/type-guards.js";
+import { errorText, isRecord } from "../core/type-guards.js";
 import type { HeartbeatStamp } from "../domains/dispatch/heartbeat.js";
 import { isBuiltinClaudeAcp } from "../domains/providers/auth/index.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
@@ -334,10 +334,6 @@ function acpUsageSums(value: unknown, coverage: RunUsage["coverage"] = "complete
 			},
 		}),
 	);
-}
-
-function errorMessage(value: unknown): string {
-	return value instanceof Error ? value.message : String(value);
 }
 
 function cancelGraceMs(value: number | undefined): number {
@@ -1226,7 +1222,7 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 			// A pick made during the termination grace belongs to a dead run: answer parked questions cancelled first.
 			releaseParkedQuestions();
 			const termination = await beginForceTermination();
-			const baseMessage = `ACP delegation failed: ${modeFailure ?? authFailure ?? errorMessage(err)}`;
+			const baseMessage = `ACP delegation failed: ${modeFailure ?? authFailure ?? errorText(err)}`;
 			const message = termination.exited
 				? baseMessage
 				: `${baseMessage}; ACP ${termination.scope} exit was not observed within the force-termination bound`;

@@ -33,6 +33,7 @@ export {
 	rejectMemoryRecord,
 } from "./operations.js";
 export {
+	applicableTo,
 	classifyOperatorStatement,
 	type DurableOperatorScope,
 	detectOperatorMemoryIntent,

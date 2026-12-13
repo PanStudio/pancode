@@ -2502,22 +2502,6 @@ describe("session durability boundary", () => {
 		strictEqual(read.lines[1]?.kind, "event");
 		strictEqual(read.lines[1]?.seq, 2);
 	});
-
-	it("replaces a 150k-entry session without throwing a spread RangeError", async () => {
-		const { meta, writer } = createSession({ cwd: scratch.dir });
-		const count = 150_000;
-		const entries = Array.from({ length: count }, (_, i) => ({
-			kind: "message",
-			turnId: `t${i}`,
-			parentTurnId: i === 0 ? null : `t${i - 1}`,
-			timestamp: "2026-06-11T00:00:00.000Z",
-			role: "user",
-			payload: null,
-		}));
-		writer.replaceEntries(entries);
-		await writer.close();
-		strictEqual(openSession(meta.id).tree().length, count);
-	});
 });
 
 describe("session-integrity", () => {
@@ -2942,7 +2926,7 @@ describe("session-integrity", () => {
 			}
 		});
 
-		for (const operation of ["append", "replace", "off-current"] as const) {
+		for (const operation of ["append", "off-current"] as const) {
 			for (const mode of ["short", "zero", "throw"] as const) {
 				it(`${operation} handles ${mode} byte writes without losing a later record`, async () => {
 					const live = createSession({ cwd: scratch.dir });
@@ -2951,20 +2935,17 @@ describe("session-integrity", () => {
 					const before = fs.readFileSync(paths.current);
 					const write = () => {
 						if (operation === "append") live.writer.append(turn("attempt", "original"));
-						else if (operation === "replace") live.writer.replaceEntries([entry("attempt")]);
 						else appendSessionFileEntry(paths.current, entry("attempt"));
 					};
 					try {
-						withWriteFault(operation === "replace" ? `${paths.current}.tmp` : paths.current, mode, () => {
+						withWriteFault(paths.current, mode, () => {
 							if (mode === "short") write();
 							else throws(write, /no progress|injected write failure/u);
 						});
 						if (mode !== "short") {
 							deepStrictEqual(fs.readFileSync(paths.current), before);
-							if (operation === "replace") strictEqual(existsSync(`${paths.current}.tmp`), false);
 						}
-						const expected =
-							mode === "short" ? (operation === "replace" ? ["attempt"] : ["original", "attempt"]) : ["original"];
+						const expected = mode === "short" ? ["original", "attempt"] : ["original"];
 						live.writer.append(turn("continued", expected.at(-1)));
 						expected.push("continued");
 						await live.writer.close();
@@ -3102,38 +3083,6 @@ describe("session-integrity", () => {
 				deepStrictEqual(ids(active()), ["root", "a", "b"]);
 			} finally {
 				await current.close();
-			}
-		});
-
-		it("retains the original ledger and tree when temp publication fails", async () => {
-			const live = createSession({ cwd: scratch.dir });
-			live.writer.append(turn("original"));
-			const paths = sessionPaths(live.meta);
-			const before = fs.readFileSync(paths.current);
-			const original = fs.renameSync;
-			fs.renameSync = (source, target) => {
-				if (String(target) === paths.current) throw new Error("injected publication failure");
-				return original(source, target);
-			};
-			syncBuiltinESMExports();
-			try {
-				throws(() => live.writer.replaceEntries([entry("replacement")]), /injected publication failure/u);
-			} finally {
-				fs.renameSync = original;
-				syncBuiltinESMExports();
-			}
-			try {
-				deepStrictEqual(fs.readFileSync(paths.current), before);
-				live.writer.append(turn("continued", "original"));
-				await live.writer.close();
-				deepStrictEqual(
-					openSession(live.meta.id)
-						.tree()
-						.map((n) => n.id),
-					["original", "continued"],
-				);
-			} finally {
-				await live.writer.close();
 			}
 		});
 

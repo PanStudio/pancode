@@ -188,7 +188,6 @@ export interface AcpCommandFlagSpec {
 	repeatable?: boolean;
 	values?: string[];
 	valueName?: string;
-	completionSlot?: string;
 }
 
 export interface AcpCommandPositionalSpec {
@@ -196,7 +195,6 @@ export interface AcpCommandPositionalSpec {
 	required: boolean;
 	values?: string[];
 	rest?: boolean;
-	completionSlot?: string;
 }
 
 export interface AcpCommandArgsSpec {
@@ -589,7 +587,6 @@ const wireSteeringFlagSpec = Type.Object(
 		repeatable: Type.Optional(Type.Boolean()),
 		values: Type.Optional(Type.Array(wireSteeringName, { maxItems: 64 })),
 		valueName: Type.Optional(wireSteeringName),
-		completionSlot: Type.Optional(wireSteeringName),
 	},
 	closed,
 );
@@ -600,7 +597,6 @@ const wireSteeringPositionalSpec = Type.Object(
 		required: Type.Boolean(),
 		values: Type.Optional(Type.Array(wireSteeringName, { maxItems: 64 })),
 		rest: Type.Optional(Type.Boolean()),
-		completionSlot: Type.Optional(wireSteeringName),
 	},
 	closed,
 );

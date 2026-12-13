@@ -227,7 +227,6 @@ describe("worker check bypass hardening", () => {
 				workspaceRoot: workspace,
 				intent: { read_roots: [root] },
 				worktree: true,
-				writeRoots: undefined,
 			}).ok;
 
 		it("refuses system trees, HOME, workspace ancestors and credential directories", () => {

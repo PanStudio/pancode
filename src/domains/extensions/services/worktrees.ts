@@ -25,8 +25,8 @@ import { withoutRepositoryEnv } from "../../../core/internal-git.js";
 import { gitExecFile } from "../../../core/internal-git-run.js";
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
+import { ensureProjectIgnore } from "../../../core/project-root.js";
 import { taskWorktreeClaimParent } from "../../../core/task-worktree-claim.js";
-import { excludeProjectWorktreesFromStatus } from "../../../tools/task-worktree.js";
 import { hostCommitIdentity } from "../../../tools/worktree-commit.js";
 import type { ExtensionRequestScope } from "./scope.js";
 
@@ -352,7 +352,7 @@ export function createExtensionWorktreeService(deps: ExtensionWorktreeServiceDep
 			const keep = options.keep === true;
 			await pruneOrphans();
 			makeDirectorySync(parent);
-			await excludeProjectWorktreesFromStatus(root);
+			ensureProjectIgnore(root);
 			const id = `${keep ? "k" : "t"}-${randomBytes(8).toString("hex")}`;
 			const path = join(parent, id);
 			if (!keep) {

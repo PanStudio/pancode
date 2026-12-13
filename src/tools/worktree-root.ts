@@ -24,6 +24,7 @@ import { sha256Hex } from "../core/hash.js";
 import { gitExecFileAsync, gitExecFileSync } from "../core/internal-git-run.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { taskWorktreeClaimParent } from "../core/task-worktree-claim.js";
+import { errorText } from "../core/type-guards.js";
 
 export type WorktreeRootSetting = "auto" | "tmpfs" | "disk" | (string & {});
 
@@ -307,14 +308,14 @@ export function prepareWorktreeParent(resolved: ResolvedWorktreeRoot): string | 
 			mkdirSync(cursor, { mode: 0o700 });
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-				return `${cursor} could not be created: ${(error as Error).message}`;
+				return `${cursor} could not be created: ${errorText(error)}`;
 			}
 		}
 		let stats: ReturnType<typeof lstatSync>;
 		try {
 			stats = lstatSync(cursor);
 		} catch (error) {
-			return `${cursor} could not be inspected: ${(error as Error).message}`;
+			return `${cursor} could not be inspected: ${errorText(error)}`;
 		}
 		if (!stats.isDirectory()) return `${cursor} is not a plain directory`;
 		if (uid !== null && stats.uid !== uid) return `${cursor} belongs to another user`;

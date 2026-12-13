@@ -3,8 +3,8 @@
 import type { SpawnSyncReturns } from "node:child_process";
 import type { Dirent } from "node:fs";
 import { readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
+import { expandHome } from "../../core/expand-home.js";
 import { gitSpawnSync } from "../../core/internal-git-run.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSkippedSecretScanDirectory, SECRET_SCAN_LIMITS } from "../../core/sandbox/secret-files.js";
@@ -823,8 +823,7 @@ export function recursiveSearchHit(
 	cwd: string,
 ): BashZeroAccessHit | null {
 	for (const raw of search.roots) {
-		const expanded = raw === "~" ? homedir() : raw.startsWith("~/") ? path.join(homedir(), raw.slice(2)) : raw;
-		const root = path.resolve(cwd, expanded);
+		const root = path.resolve(cwd, expandHome(raw));
 		let isDirectory: boolean;
 		try {
 			isDirectory = statSync(root).isDirectory();

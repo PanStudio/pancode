@@ -7,6 +7,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { writeRootsCover } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { PROJECT_IGNORE } from "../../core/project-root.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { shellQuote } from "../../core/shell-quote.js";
@@ -46,9 +47,8 @@ try {
  if(input.op==='prepare'){
   if(git(w.root,'rev-parse','HEAD')!==w.base||git(w.root,'status','--porcelain','--untracked-files=all'))throw Error('remote source baseline or clean tree changed');
   safeParent();
-  const exclude=git(w.root,'rev-parse','--path-format=absolute','--git-path','info/exclude');
-  const rules=fs.existsSync(exclude)?fs.readFileSync(exclude,'utf8'):'';
-  if(!rules.split(String.fromCharCode(10)).includes('/.pancode/worktrees/'))fs.appendFileSync(exclude,(rules.endsWith(String.fromCharCode(10))?'':String.fromCharCode(10))+'/.pancode/worktrees/'+String.fromCharCode(10));
+  const ignoreDir=path.join(w.root,'.pancode'),ignoreFile=path.join(ignoreDir,'.gitignore');
+  if(!fs.existsSync(ignoreFile)){try{fs.mkdirSync(ignoreDir,{mode:448});}catch(e){if(e.code!=='EEXIST')throw e;}if(!fs.lstatSync(ignoreDir).isSymbolicLink()&&fs.statSync(ignoreDir).isDirectory()){try{fs.writeFileSync(ignoreFile,input.projectIgnore,{mode:384,flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;}}}
   fs.writeFileSync(owner,JSON.stringify(w),{mode:384,flag:'wx'});
   git(w.root,'worktree','add','-b',w.branch,w.path,w.base);
  }else{
@@ -119,7 +119,7 @@ function remoteCommitAttribution(
 }
 
 type RemoteRequest =
-	| { op: "prepare" }
+	| { op: "prepare"; projectIgnore: string }
 	| { op: "commit"; authored: string[] | null; listLimit: number; identity: RemoteCommitIdentity; message: string }
 	| { op: "cleanup"; commit: string; untracked: string };
 
@@ -181,7 +181,7 @@ export async function prepareFleetChangeReturn(
 	worktree: TaskWorktree,
 ): Promise<FleetChangeReturn> {
 	const input = { host, worktree };
-	await remote(input, { op: "prepare" });
+	await remote(input, { op: "prepare", projectIgnore: PROJECT_IGNORE });
 	return input;
 }
 

@@ -11,6 +11,7 @@
 import { type FSWatcher, statSync, watch } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, dirname } from "node:path";
+import { errorText } from "../../core/type-guards.js";
 import type { UserTask } from "./store.js";
 
 /** Backstop for filesystems that deliver no change events; the watcher is the fast path. */
@@ -57,10 +58,6 @@ function inboxKey(tasks: ReadonlyArray<UserTask>): string {
 			].join("\0"),
 		)
 		.join("\n");
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 function signatureOf(stats: { ino: number; size: number; mtimeMs: number }): string {

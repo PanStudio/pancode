@@ -22,6 +22,7 @@
  * path, and every discovery diagnostic stay host-side for the same reason.
  */
 
+import { pancodeProjectRoot } from "../core/project-root.js";
 import { isProjectVerifierCheckId } from "../core/verification-scripts.js";
 import { loadProjectVerifierCatalog, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "../tools/verify/catalog.js";
 import type { VerifierProposalAuthority, VerifierSignalKind } from "../tools/verify/toolchain.js";
@@ -286,14 +287,15 @@ function verifiersInspectSnapshot(
 	workspaceRoot: string = process.cwd(),
 ): VerifiersInspectSnapshot {
 	const generatedAt = new Date(now()).toISOString();
+	const catalogRoot = pancodeProjectRoot(workspaceRoot, "verifiers.yaml");
 	// The catalog is loaded on its own rather than inferred from discovery,
 	// because discovery also fails on an id collision between package.json and
 	// the catalog, and "your catalog is broken" and "two declarations claim the
 	// same id" are different operator states with different repairs.
-	const catalog = loadProjectVerifierCatalog(workspaceRoot);
+	const catalog = loadProjectVerifierCatalog(catalogRoot);
 	const catalogPresent = catalog.ok ? catalog.source !== null : true;
 	const classified = catalog.ok ? null : classifyRejection(catalog.reason);
-	const discovery = discoverVerifierAuthoring(workspaceRoot);
+	const discovery = discoverVerifierAuthoring(catalogRoot);
 	const base = {
 		version: 1,
 		generatedAt,

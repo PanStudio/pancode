@@ -4,6 +4,7 @@ import { globSync, lstatSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
+import { expandHome } from "../../core/expand-home.js";
 import {
 	canonicalizeExistingPath,
 	canonicalizePath,
@@ -81,7 +82,7 @@ interface NamedPattern {
 
 const GIT_DESTRUCTIVE_PATTERNS: ReadonlyArray<NamedPattern> = [
 	{ name: "git-push-force-long", re: /\bgit\s+push\s+--force(?![\w-])/i },
-	{ name: "git-push-force-short", re: /\bgit\s+push\s+-f\b/i },
+	{ name: "git-push-force-short", re: /\bgit\s+push\s+-f(?![\w-])/i },
 	{ name: "git-reset-hard", re: /\bgit\s+reset\s+--hard\b/i },
 	// Preview flags can follow force flags; the damage-control rule checks the whole clean command.
 	{ name: "git-checkout-dot", re: /\bgit\s+checkout\s+--\s+\./i },
@@ -387,8 +388,7 @@ function isDynamicShellPath(p: string): boolean {
 }
 
 function expandShellHome(p: string): string | null {
-	if (p === "~") return homedir();
-	if (p.startsWith("~/")) return path.join(homedir(), p.slice(2));
+	if (p === "~" || p.startsWith("~/")) return expandHome(p);
 	return p.startsWith("~") ? null : p;
 }
 

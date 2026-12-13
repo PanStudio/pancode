@@ -12,6 +12,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
+import { errorText } from "../../core/type-guards.js";
 import { createRedactionTally } from "../../lib/secrets/redact.js";
 import type { Formation, FormedRequest } from "./formation.js";
 import { formRequest } from "./formation.js";
@@ -104,10 +105,6 @@ const UNKNOWN_MODEL_RE = /\b400\b.*\bunknown model\b/isu;
 /** An abstention is a reply, so it must not read as a route that failed. The batch wire's `unsure` lands here. */
 const DID_NOT_DECIDE = "the engine answered but did not decide this";
 const DECIDED_NOTHING = "the engine answered but decided nothing it was asked, so the evidence may not settle it";
-
-function errorText(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
-}
 
 /** Question values redacted with the state's filters; ids and option keys stay exact, because answers come back under them. */
 function redactQuestion(question: Question): Question {

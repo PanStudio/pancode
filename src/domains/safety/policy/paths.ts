@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
+import { projectLookupDirs } from "../../../core/project-root.js";
 import { pancodeConfigDir } from "../../../core/xdg.js";
 import {
 	conditionalSecretPaths,
@@ -41,7 +42,18 @@ function zeroAccessOf(policy: CompiledPathPolicy): CompiledPathPolicy {
 export function createEnginePathPolicies(
 	projectPolicy: LoadedProjectSafetyPolicy,
 	projectPolicyRoot: string,
+	cwd: string = projectPolicyRoot,
 ): EnginePathPolicies {
+	// Guard `.pancode/` operator-authority files across every project lookup directory
+	// (e.g. both `repo/sub/.pancode/...` and `repo/.pancode/...`), even when no `safety.yaml` exists.
+	const operatorGuardRoots = [...new Set([...projectLookupDirs(cwd), path.resolve(projectPolicyRoot)])];
+	const operatorPancodeReadOnlyPaths = [
+		...new Set(
+			(OPERATOR_PATH_POLICY.readOnlyPaths ?? [])
+				.filter((entry) => entry.startsWith(".pancode/"))
+				.flatMap((entry) => operatorGuardRoots.map((dir) => path.join(dir, entry))),
+		),
+	];
 	const compileEnginePathPolicy = (defaults: PathPolicyInput): CompiledPathPolicy => {
 		const pathPolicyInput = projectPolicy.disableDefaultPathPolicy
 			? projectPolicy.pathPolicy
@@ -53,6 +65,7 @@ export function createEnginePathPolicies(
 		const expandedDefaults = mergePathPolicyInputs(mergePathPolicyInputs(pathPolicyInput, OPERATOR_PATH_POLICY), {
 			zeroAccessPaths: [...pancodeCredentialStorePaths(), ...pancodeControlPaths(), ...configSecrets],
 			readOnlyPaths: [
+				...operatorPancodeReadOnlyPaths,
 				...pancodeSkillsRootPaths(),
 				path.join(pancodeConfigDir(), "settings.yaml"),
 				workspaceTrustDirectory(),

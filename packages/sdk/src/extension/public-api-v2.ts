@@ -565,8 +565,6 @@ export interface ExtensionContextV2 {
 	readonly snapshot: Readonly<ExtensionRuntimeSnapshotV2>;
 	readonly requestId: string;
 	readonly signal: AbortSignal;
-	/** Values of the manifest's `config` fields, defaults filled in. */
-	readonly options: Readonly<Record<string, string | number | boolean>>;
 	/** This session. Survives a reload and a restart that resumes the session. */
 	readonly state: ExtensionKeyValue;
 	/** This extension, across sessions on this machine. */

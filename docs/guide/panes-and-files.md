@@ -274,7 +274,7 @@ Connect from another terminal (or over `ssh <host>`) with
 ```bash
 pancode session attach <id> --role observer
 pancode session attach <id> --role approver --label laptop
-pancode session attach <id> --role pair --json --protocol 2
+pancode session attach <id> --role pair --json
 ```
 
 A client holds the lower of `--role` (default `observer`) and the host's

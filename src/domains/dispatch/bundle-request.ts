@@ -3,7 +3,6 @@
 
 import { relative, resolve as resolvePath } from "node:path";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
-import { asDirectoryPathBoundary } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { currentThreadLayer } from "../../core/settings-layers.js";
 import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
@@ -317,13 +316,6 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			createdWorktree = taskWorktree;
 			const cwdRelative = relative(root, requestedCwd);
 			const workerCwd = resolvePath(taskWorktree.path, cwdRelative);
-			const writeRoots = req.writeRoots?.map((entry) => {
-				const rel = relative(root, entry);
-				if (relativePathEscapes(rel)) return entry;
-				// resolvePath drops the trailing slash that marks a directory root (D2).
-				const remapped = resolvePath(taskWorktree.path, rel);
-				return entry.endsWith("/") ? asDirectoryPathBoundary(remapped) : remapped;
-			});
 			const resolvedVerification = req.resolvedVerification?.map((check, index) => ({
 				...check,
 				argv: [...check.argv],
@@ -335,7 +327,6 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				taskWorktree,
 				cwd: workerCwd,
 				protectedArtifactRemap: { sourceRoot: root, workerRoot: taskWorktree.path },
-				...(writeRoots === undefined ? {} : { writeRoots }),
 				...(resolvedVerification === undefined ? {} : { resolvedVerification }),
 			};
 			// Seed the new worktree's cwd asynchronously so envelope-stage never forks git synchronously (265c).

@@ -21,15 +21,7 @@ import type { DispatchExecutionSnapshot, DispatchMode } from "./dispatch-types.j
  * host-selected from the parent conversation by the intent's scope paths, so
  * it may differ only once those paths are shown not to widen (WX3).
  */
-const JUDGED_REQUEST_FIELDS = new Set<string>([
-	"task",
-	"briefing",
-	"intent",
-	"writeRoots",
-	"readOnly",
-	"denyTools",
-	"contextSeed",
-]);
+const JUDGED_REQUEST_FIELDS = new Set<string>(["task", "briefing", "intent", "readOnly", "denyTools", "contextSeed"]);
 
 /**
  * Plan-view task fields the host re-renders from the narrowed intent. Every
@@ -52,13 +44,8 @@ function taskViewNarrows(original: DispatchPlanTaskView, rewritten: DispatchPlan
 	);
 }
 
-/**
- * The roots enforcement confines the worker to. With an intent that is
- * intent.writeRoots (path-scope.ts); request.writeRoots is an internal field
- * that can lag the intent, so only a request with no intent uses it (WX4).
- */
-const effectiveWriteRoots = (request: DispatchRequest): ReadonlyArray<string> =>
-	request.intent !== undefined ? request.intent.writeRoots : (request.writeRoots ?? []);
+/** The roots enforcement confines the worker to, from `intent.writeRoots` (path-scope.ts). */
+const effectiveWriteRoots = (request: DispatchRequest): ReadonlyArray<string> => request.intent?.writeRoots ?? [];
 
 /**
  * A write root where enforcement places it: resolved against the request cwd

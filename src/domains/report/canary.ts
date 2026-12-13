@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync } from "node:fs";
+import { escapeRegExp } from "../../core/escape-regexp.js";
 import { telemetryInstallPath, unpackTelemetryArchive } from "../telemetry/index.js";
 import type { RenderedReport } from "./body.js";
-import {
-	CANARY_MIN_LENGTH,
-	escapeRegExp,
-	type IdentityKind,
-	isReservedName,
-	type LocalIdentity,
-	scrubText,
-} from "./scrub.js";
+import { CANARY_MIN_LENGTH, type IdentityKind, isReservedName, type LocalIdentity, scrubText } from "./scrub.js";
 
 /**
  * The second, independent proof that a bundle carries none of this machine's identifiers (R-19). The projection

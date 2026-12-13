@@ -12,6 +12,7 @@ import { readPancodeVersion } from "../../core/package-root.js";
 import { resolveSafeCwd, runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import { type MainSandboxPolicy, mainSandboxWriteHint } from "../../core/sandbox/main-session.js";
 import type { ResourceLimits } from "../../core/sandbox/types.js";
+import { errorText } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { currentProcessLease, ownerIsAlive, type ProcessLease, validProcessLease } from "../process-lease.js";
 import { extractNumericPayloadText, type NumericReferenceProvenance, payloadSpread } from "./numeric.js";
@@ -134,10 +135,6 @@ interface ReproduceRunInput {
 	 * given, a reference whose text now differs fails the check before any run.
 	 */
 	referenceSha256?: string | null;
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 function git(cwd: string, args: ReadonlyArray<string>): Promise<string> {

@@ -101,7 +101,6 @@ export async function validateExtensionPackage(
 				activeWorkspace: null,
 				plugin: null,
 			},
-			options: Object.fromEntries(declaration.config.map((field) => [field.key, field.default])),
 			keyValue: createMemoryExtensionKeyValueHost(),
 			storeDir: join(scratch, "store"),
 			...(options.unixSockets !== undefined ? { unixSockets: options.unixSockets } : {}),

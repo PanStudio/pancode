@@ -263,7 +263,7 @@ interface OperatorStatementWrite {
 	previous: MemoryRecord | null;
 }
 
-function applicableTo(record: MemoryRecord, repositoryKey: string | null): boolean {
+export function applicableTo(record: MemoryRecord, repositoryKey: string | null): boolean {
 	if (record.scope === "global") return true;
 	return record.scope === "repo" && repositoryKey !== null && record.repository?.key === repositoryKey;
 }

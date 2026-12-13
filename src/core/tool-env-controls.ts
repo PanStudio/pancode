@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { chmodSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import {
 	autonomyRank,
@@ -73,8 +73,24 @@ const HOST_TERMINAL_ENV_KEYS = [
 
 let cachedTmuxDir: { stateDir: string; dir: string } | undefined;
 
+/**
+ * True when `dir` is a real directory owned by this user with no group or other bits, matching `ownSlotDir`
+ * (`src/domains/dispatch/verification-slot.ts`). On platforms without uids (Windows), only the directory check runs.
+ */
+function isOwnTmuxDir(dir: string): boolean {
+	try {
+		const info = lstatSync(dir);
+		if (info.isSymbolicLink() || !info.isDirectory()) return false;
+		const uid = process.getuid?.();
+		if (uid === undefined) return true;
+		return info.uid === uid && (info.mode & 0o077) === 0;
+	} catch {
+		return false;
+	}
+}
+
 /** The private socket directory a tool command's tmux uses so a bare `tmux` never reaches the host server. */
-function toolTmuxDir(): string {
+function toolTmuxDir(): string | null {
 	const removed = stateRootRemoved();
 	let stateDir: string;
 	let writable = !removed;
@@ -84,20 +100,23 @@ function toolTmuxDir(): string {
 		try {
 			stateDir = pancodeStateDir();
 		} catch {
-			// Unwritable state root: keep the private path so TMUX_TMPDIR still fails closed.
+			// Unwritable state root: cannot create the private socket directory.
 			stateDir = pancodeStatePath();
 			writable = false;
 		}
 	}
 	const dir = path.join(stateDir, "run", `pancode-tool-tmux-${process.getuid?.() ?? "user"}`);
-	if (!writable) return dir;
-	if (cachedTmuxDir?.stateDir === stateDir && existsSync(cachedTmuxDir.dir)) return cachedTmuxDir.dir;
-	try {
-		makeDirectorySync(dir, 0o700);
-		cachedTmuxDir = { stateDir, dir };
-	} catch {
-		// Unwritable run directory: keep the private path so TMUX_TMPDIR still fails closed.
+	if (cachedTmuxDir?.stateDir === stateDir && isOwnTmuxDir(cachedTmuxDir.dir)) return cachedTmuxDir.dir;
+	cachedTmuxDir = undefined;
+	if (writable) {
+		try {
+			makeDirectorySync(dir, 0o700);
+		} catch {
+			return null;
+		}
 	}
+	if (!isOwnTmuxDir(dir)) return null;
+	cachedTmuxDir = { stateDir, dir };
 	return dir;
 }
 
@@ -109,7 +128,9 @@ export function dropHostTerminalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	for (const key of Object.keys(env)) if (key.startsWith("HERDR_")) Reflect.deleteProperty(env, key);
 	for (const key of HOST_TERMINAL_ENV_KEYS) Reflect.deleteProperty(env, key);
 	if (process.env.TMUX !== undefined && process.env.TMUX !== "") {
-		env.TMUX_TMPDIR = toolTmuxDir();
+		const tmuxDir = toolTmuxDir();
+		if (tmuxDir !== null) env.TMUX_TMPDIR = tmuxDir;
+		else Reflect.deleteProperty(env, "TMUX_TMPDIR");
 	}
 	return env;
 }

@@ -6,6 +6,7 @@ import path from "node:path";
 import { isMap, isSeq, parseDocument, stringify, type YAMLMap } from "yaml";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { compareCodepoints } from "../core/ordering.js";
+import { pancodeProjectRoot } from "../core/project-root.js";
 import { resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../core/safe-exec.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import type { DeclaredCheckKind } from "../core/telemetry/session-vocabulary.js";
@@ -388,7 +389,8 @@ function validationContractProposals(workspaceRoot: string, diagnostics: string[
 			});
 		}
 	}
-	if (existsSync(path.join(workspaceRoot, VALIDATION_CONTRACT_MARKDOWN_PATH))) {
+	const markdownRoot = pancodeProjectRoot(workspaceRoot, "validation.md");
+	if (existsSync(path.join(markdownRoot, VALIDATION_CONTRACT_MARKDOWN_PATH))) {
 		diagnostics.push(
 			`${VALIDATION_CONTRACT_MARKDOWN_PATH} is advisory prose; enter an exact argv vector manually instead of inferring a command.`,
 		);
@@ -455,8 +457,9 @@ function deduplicatedRawProposals(proposals: RawProposal[], diagnostics: string[
 
 /** Inspect declared manifests/configuration without writing files or running commands. */
 export function discoverVerifierAuthoring(workspaceRoot = process.cwd()): VerifierAuthoringDiscoveryResult {
+	const catalogRoot = pancodeProjectRoot(workspaceRoot, "verifiers.yaml");
 	const manualEntry = manualEntryInstruction();
-	const productionDiscovery = discoverDeclaredChecksAtRoot(workspaceRoot, undefined);
+	const productionDiscovery = discoverDeclaredChecksAtRoot(catalogRoot, undefined, catalogRoot);
 	if (!productionDiscovery.ok) {
 		return {
 			ok: false,
@@ -468,7 +471,7 @@ export function discoverVerifierAuthoring(workspaceRoot = process.cwd()): Verifi
 	const existingChecks: AuthoringCheck[] = [];
 	for (const source of productionDiscovery.sources) {
 		for (const check of source.checks) {
-			const projected = projectedCheck(workspaceRoot, check);
+			const projected = projectedCheck(catalogRoot, check);
 			if (projected.state === "active") activeChecks.push(projected);
 			else existingChecks.push(projected);
 		}
@@ -479,11 +482,11 @@ export function discoverVerifierAuthoring(workspaceRoot = process.cwd()): Verifi
 	const diagnostics: string[] = [];
 	const raw = deduplicatedRawProposals(
 		[
-			...cargoProposals(workspaceRoot, diagnostics),
-			...cmakeProposals(workspaceRoot, diagnostics),
-			...pythonProposals(workspaceRoot, diagnostics),
-			...goProposals(workspaceRoot, diagnostics),
-			...validationContractProposals(workspaceRoot, diagnostics),
+			...cargoProposals(catalogRoot, diagnostics),
+			...cmakeProposals(catalogRoot, diagnostics),
+			...pythonProposals(catalogRoot, diagnostics),
+			...goProposals(catalogRoot, diagnostics),
+			...validationContractProposals(catalogRoot, diagnostics),
 		],
 		diagnostics,
 	);
@@ -525,16 +528,16 @@ export function discoverVerifierAuthoring(workspaceRoot = process.cwd()): Verifi
 			"No package verification script, supported toolchain declaration, or exact validation command was found.",
 		);
 	}
-	const catalogPath = path.join(workspaceRoot, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH);
-	const catalogText = regularFileText(catalogPath, workspaceRoot);
+	const catalogPath = path.join(catalogRoot, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH);
+	const catalogText = regularFileText(catalogPath, catalogRoot);
 	return {
 		ok: true,
-		workspaceRoot,
+		workspaceRoot: catalogRoot,
 		catalogPath,
 		activeChecks,
 		existingChecks,
 		proposals,
-		numericProposals: numericContractProposals(workspaceRoot, diagnostics),
+		numericProposals: numericContractProposals(catalogRoot, diagnostics),
 		diagnostics,
 		manualEntry,
 		...(typeof catalogText === "string" ? { catalogText } : {}),
@@ -652,7 +655,8 @@ function serializeVerifierDraft(draft: VerifierDraft): string {
 /** Validate with the same production parser used by verify(). */
 function validateVerifierDraft(draft: VerifierDraft): VerifierDraftValidation {
 	const text = serializeVerifierDraft(draft);
-	const parsed = parseProjectVerifierCatalogText(text, draft.workspaceRoot, draft.catalogPath);
+	const catalogRoot = pancodeProjectRoot(draft.workspaceRoot, "verifiers.yaml");
+	const parsed = parseProjectVerifierCatalogText(text, catalogRoot, draft.catalogPath);
 	if (!parsed.ok) return { ok: false, reason: parsed.reason, text };
 	const activeId = new Map(draft.activeChecks.map((check) => [check.id, check]));
 	for (const check of parsed.source?.checks ?? []) {
@@ -892,7 +896,7 @@ export function previewVerifierDraft(draft: VerifierDraft, options: VerifierPrev
 function writeValidatedDraft(draft: VerifierDraft, validation: Extract<VerifierDraftValidation, { ok: true }>): void {
 	const directory = path.dirname(draft.catalogPath);
 	makeDirectorySync(directory);
-	const realRoot = realpathSync(draft.workspaceRoot);
+	const realRoot = realpathSync(pancodeProjectRoot(draft.workspaceRoot, "verifiers.yaml"));
 	const realDirectory = realpathSync(directory);
 	resolveSafeCwd(realDirectory, realRoot);
 	const realCatalogPath = path.join(realDirectory, path.basename(draft.catalogPath));
@@ -906,7 +910,7 @@ function writeValidatedDraft(draft: VerifierDraft, validation: Extract<VerifierD
 export async function runVerifierAuthoringWorkflow(
 	options: VerifierAuthoringWorkflowOptions,
 ): Promise<VerifierAuthoringWorkflowResult> {
-	const workspaceRoot = options.workspaceRoot ?? process.cwd();
+	const workspaceRoot = pancodeProjectRoot(options.workspaceRoot ?? process.cwd(), "verifiers.yaml");
 	const discovery = discoverVerifierAuthoring(workspaceRoot);
 	if (!discovery.ok) return { status: "invalid", reason: discovery.reason, wrote: false };
 	let draft = createVerifierDraft(
@@ -948,7 +952,7 @@ export async function runVerifierAuthoringWorkflow(
 				preview: authorizedPreview,
 			};
 		}
-		const loaded = discoverDeclaredChecksAtRoot(workspaceRoot, undefined);
+		const loaded = discoverDeclaredChecksAtRoot(workspaceRoot, undefined, workspaceRoot);
 		if (!loaded.ok) {
 			return {
 				status: "invalid",

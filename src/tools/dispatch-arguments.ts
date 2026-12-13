@@ -393,12 +393,11 @@ function dispatchRequestFromArgs(
 		...(cwd ? { cwd } : {}),
 		intent: args.intent,
 		worktree: request.worktree === true,
-		writeRoots: undefined,
 	});
 	if (!workspace.ok) return workspace;
 	cwd = workspace.cwd;
 	request.cwd = cwd;
-	const span = repositorySpanRefusal({ cwd, intent: workspace.intent, writeRoots: undefined });
+	const span = repositorySpanRefusal({ cwd, intent: workspace.intent });
 	if (span !== null) return span;
 	let rawIntent = workspace.intent;
 	if (workspace.extraReadRoots !== undefined && workspace.extraReadRoots.length > 0) {
@@ -451,9 +450,6 @@ function dispatchRequestFromArgs(
 		if (!resolved.ok) return resolved;
 		request.intent = resolved.intent;
 		if (resolved.resolvedVerification.length > 0) request.resolvedVerification = resolved.resolvedVerification;
-		if (resolved.intent.writeRoots.length > 0) {
-			request.writeRoots = resolved.intent.writeRoots;
-		}
 	}
 	const resultSummary = resultSummaryArg(args, resultSummaryScope);
 	if (!resultSummary.ok) return resultSummary;
@@ -604,7 +600,6 @@ export function dispatchRequestsFromArgs(
 				...(parsed.request.cwd ? { cwd: parsed.request.cwd } : {}),
 				intent: sharedIntent,
 				worktree: parsed.request.worktree === true,
-				writeRoots: undefined,
 			});
 			const ceiling = sharedWorkspace.ok
 				? options.resolveIntent(sharedWorkspace.intent, parsed.request.cwd, parsed.request.externalReadRoot)

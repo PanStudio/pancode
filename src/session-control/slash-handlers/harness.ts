@@ -140,6 +140,7 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "quit",
 		rank: 1,
+		// Deliberate familiarity alias for people coming from other agents, not compatibility code.
 		aliases: [{ name: "exit" }],
 		acp: false,
 		description: "Exit PanCode",

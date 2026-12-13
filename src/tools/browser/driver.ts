@@ -11,7 +11,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { type ChildProcess, spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -513,13 +513,18 @@ function viewportTag(page: Any): string {
 async function takeShot(page: Any, name: string, options: { fullPage?: boolean } = {}): Promise<BrowserShot> {
 	if (!init) throw new Error("driver not initialised");
 	const dir = path.join(init.scratchDir, "shots");
-	makeDirectorySync(dir);
+	makeDirectorySync(dir, 0o700);
 	const tag = viewportTag(page);
 	const file = path.join(
 		dir,
 		`${String(++shotCount).padStart(3, "0")}-${String(name).replace(/[^\w.-]+/gu, "-")}-${tag}.png`,
 	);
 	await page.screenshot({ path: file, fullPage: options.fullPage === true });
+	try {
+		chmodSync(file, 0o600);
+	} catch {
+		// Non-POSIX filesystems may not support chmod; the parent directory is already owner-only.
+	}
 	return { path: file, viewport: tag };
 }
 
@@ -546,9 +551,9 @@ function capSnapshot(full: string, matches?: number): BrowserSnapshot {
 	}
 	let offloadPath: string | undefined;
 	if (init) {
-		makeDirectorySync(init.scratchDir);
+		makeDirectorySync(init.scratchDir, 0o700);
 		offloadPath = path.join(init.scratchDir, `snapshot-${++snapshotCount}.yml`);
-		writeFileSync(offloadPath, full);
+		writeFileSync(offloadPath, full, { encoding: "utf8", mode: 0o600 });
 	}
 	return {
 		text: shown.join("\n"),

@@ -21,10 +21,9 @@
 
 import { parseCouncilReport } from "../domains/agents/index.js";
 import type { SessionEntryInput, WorkerRunEntry } from "../domains/session/index.js";
-import type { WorkerAction } from "../domains/telemetry/worker-progress.js";
+import { boundSettledText, type WorkerAction } from "../domains/telemetry/worker-progress.js";
 import { COUNCIL_SEALED_REPORT_AGENT_ID, COUNCIL_SYNTHESIS_LABEL } from "../session-control/council.js";
 import {
-	boundSettledText,
 	type WorkerAttempt,
 	type WorkerEntryState,
 	type WorkerRunResultReader,

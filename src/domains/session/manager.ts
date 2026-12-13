@@ -3,10 +3,10 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { v7 as uuidv7 } from "uuid";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { stateRootRemoved } from "../../core/xdg.js";
 import {
-	atomicWrite,
 	createSession as engineCreateSession,
 	createSessionAsync as engineCreateSessionAsync,
 	reserveSession as engineReserveSession,
@@ -156,7 +156,7 @@ export function persistSessionMeta(state: SessionManagerState): void {
 	// the shutdown checkpoint did. See core/xdg.ts stateRootRemoved().
 	// A fenced writer lost the session to a forced release (#439); its meta is no longer ours to write.
 	if (stateRootRemoved() || state.writer.fenced) return;
-	atomicWrite(sessionPaths(state.meta).meta, JSON.stringify(state.meta, null, 2), SESSION_FILE_MODE);
+	safeResourceWrite(sessionPaths(state.meta).meta, JSON.stringify(state.meta, null, 2), { mode: SESSION_FILE_MODE });
 }
 
 export function resumeSessionState(sessionId: string): {

@@ -8,13 +8,11 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
-import { buildRouteLayer, overlayRouteLayer } from "../../core/route-layers.js";
 import { agentRole, type RoleWant, type RouteResolution, resolveRoute } from "../../core/routes.js";
 import type { FleetRegistry } from "../scheduling/cluster.js";
 import type { DispatchHostPlacement } from "./bundle-types.js";
 import { dispatchRouteLayers } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
-import { sessionFleetHost } from "./fleet-placement-preference.js";
 import type { FleetHostSandbox } from "./fleet-preflight.js";
 import { fleetHostSandbox, fleetPreflightVerdict, readFleetPreflightRecords } from "./fleet-preflight.js";
 import type { WorkerTransport } from "./transport.js";
@@ -73,34 +71,27 @@ function completedReroutes(
  * Ordered candidate host list for `req`:
  * 1. Explicit call `req.host` (single pin) or `req.hosts` (ordered list),
  * 2. Otherwise the route table (`routes.<agent>.host`, `routes.agents.<want>.host`, `routes.agents.host`) across
- *    scopes (session, thread, project.local, project, user, default),
- * 3. Plus legacy in-memory session fallback when no session route writer was registered.
+ *    scopes (session, thread, project.local, project, user, default).
  */
 export function resolveDispatchHosts(
 	req: Pick<DispatchRequest, "agentId" | "host" | "hosts" | "ownerSessionId">,
 	settings: Readonly<PancodeSettings> | undefined,
-	sessionId: string | null | undefined,
+	_sessionId?: string | null,
 	wants: RoleWant = "balanced",
 ): Pick<RouteResolution, "hosts" | "placedBy"> {
 	if (req.host !== undefined && req.host.trim().length > 0) return { hosts: [req.host.trim()], placedBy: null };
 	if (req.hosts !== undefined && req.hosts.length > 0) {
 		return { hosts: req.hosts.map((entry) => entry.trim()).filter((entry) => entry.length > 0), placedBy: null };
 	}
-	const fallbackSession = sessionFleetHost(req.ownerSessionId ?? sessionId, settings);
 	if (settings) {
-		let layers = dispatchRouteLayers({ agentId: req.agentId }, settings);
-		if (fallbackSession !== null && !layers.some((layer) => layer.scope === "session")) {
-			layers = overlayRouteLayer(layers, buildRouteLayer("session", { agents: { host: fallbackSession } }));
-		}
+		const layers = dispatchRouteLayers({ agentId: req.agentId }, settings);
 		const resolution = resolveRoute(agentRole(req.agentId, wants), {
 			layers,
 			unusable: () => null,
 		});
 		if (resolution.hosts.length > 0) return resolution;
 	}
-	return fallbackSession !== null
-		? { hosts: [fallbackSession], placedBy: { scope: "session", key: "agents" } }
-		: { hosts: [], placedBy: null };
+	return { hosts: [], placedBy: null };
 }
 
 /**

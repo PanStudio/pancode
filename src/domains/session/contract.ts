@@ -191,7 +191,7 @@ export interface SessionContract {
 	 * live writer to the current session's current.jsonl. Empty `label` clears
 	 * the marker.
 	 */
-	editLabel(turnId: string, label: string, sessionId?: string): void;
+	editLabel(turnId: string, label: string): void;
 	/**
 	 * Persist the session's display name as a session-wide SessionInfoEntry.
 	 * Empty or whitespace-only names clear the name when history is rebuilt.

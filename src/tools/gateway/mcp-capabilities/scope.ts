@@ -6,6 +6,7 @@ import path from "node:path";
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import { relativePathEscapes } from "../../../core/path-containment.js";
 import type { DynamicToolName } from "../../../core/tool-names.js";
+import { errorText } from "../../../core/type-guards.js";
 import { mcpToolActionClass } from "../../../domains/mcp/action-classes.js";
 import type {
 	McpCatalogIdentity,
@@ -22,7 +23,6 @@ import type {
 import { mcpFileModelSchema, mcpFileSchema, mcpOriginOf, resolveMcpServers } from "../../../domains/mcp/index.js";
 import type { openAuthStorage } from "../../../domains/providers/auth/index.js";
 import type { StoreBackend } from "../../../domains/store/index.js";
-import { errorMessage } from "../mcp-call-results.js";
 import type {
 	GatewayMcpServer,
 	McpCapabilitySourceOptions,
@@ -184,7 +184,7 @@ export function preparePluginDataDir(declaration: GatewayMcpServer): void {
 			cursor = next;
 		}
 	} catch (error) {
-		throw new Error(`the data directory of plugin ${id} cannot be created: ${errorMessage(error)}`);
+		throw new Error(`the data directory of plugin ${id} cannot be created: ${errorText(error)}`);
 	}
 }
 

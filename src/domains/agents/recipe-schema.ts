@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { errorText } from "../../core/type-guards.js";
 import { parseWorkerPermissionDeclaration } from "../safety/worker-permit.js";
 import { type AgentRecipe, type AgentToolRequirement, parseAgentBudget } from "./recipe.js";
 import { parseResultContract } from "./result-contract.js";
@@ -179,10 +180,6 @@ interface ParsedRecipeSchema {
 	/** The recipe when every field parsed; null when `issues` is non-empty. */
 	recipe: AgentRecipe | null;
 	issues: RecipeSchemaIssue[];
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /** Non-throwing twin of `requiredStringArray`: one issue per bad entry, then the duplicate check. */

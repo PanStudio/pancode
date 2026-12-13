@@ -15,9 +15,7 @@ import { readPiMonoVersion } from "./pi-mono-names.js";
  *     uses complete byte writes. fsync is debounced after appends and forced on
  *     checkpoint (`flushAppends`) and `close`. A torn last line from a crash
  *     is tolerated by the reader (skipped with a warning).
- *   - `replaceEntries` rewrites current.jsonl via `writeJsonlFileAtomic`
- *     (`.tmp` + fsync + rename) and reopens the append fd afterwards.
- *   - meta.json is written via `atomicWrite` (tmp + fsync + rename).
+ *   - meta.json is written via `safeResourceWrite` (tmp + fsync + rename).
  *
  * This module sits in `src/engine/` because it is the engine's artifact
  * contract with the session domain, but it imports no pi-mono packages.
@@ -158,8 +156,6 @@ export interface PancodeSessionWriter {
 	append(turn: PancodeTurnRecord): void;
 	/** Write a pre-composed structured session entry as a JSON line. */
 	appendEntry(entry: unknown, opts?: { onAppend?: (observation: SessionAppendObservation) => void }): void;
-	/** Atomically replace current.jsonl entries while preserving the session header. */
-	replaceEntries(entries: ReadonlyArray<unknown>): void;
 	/** Synchronously fsync append-only transcript bytes without rewriting meta. */
 	flushAppends(): void;
 	close(options?: { metaUpdates?: Record<string, unknown> }): Promise<void>;
@@ -223,13 +219,6 @@ export function sessionPaths(meta: PancodeSessionMeta): PancodeSessionFile {
 	// Transcripts hold every prompt and tool result: owner-only, like credentials.
 	makeDirectorySync(dir, 0o700);
 	return paths;
-}
-
-// meta.json rewrites delegate to the canonical writer. It is never recovered
-// from a leftover temp, so the randomized hidden temp name is safe here
-// (unlike current.jsonl, which promotes a deterministic `.tmp`).
-export function atomicWrite(targetPath: string, contents: string | Uint8Array, mode?: number): void {
-	safeResourceWrite(targetPath, contents, mode === undefined ? {} : { mode });
 }
 
 export interface SessionJsonlWarning {
@@ -960,9 +949,8 @@ function createWriter(
 	initial?: { paths: PancodeSessionFile },
 ): PancodeSessionWriter {
 	const paths = initial?.paths ?? sessionPaths(meta);
-	// replaceEntries needs only the header; retaining every appended payload
-	// would grow the writer with the whole transcript.
-	const header = currentSessionHeader(initialFileEntries, paths.current, meta.id);
+	// Validate the current-format header before any append or resume publication.
+	currentSessionHeader(initialFileEntries, paths.current, meta.id);
 	let closed = false;
 	let closing: Promise<void> | null = null;
 	let publishingClose = false;
@@ -1212,17 +1200,6 @@ function createWriter(
 			if (isFenced()) return;
 			const observation = appendLine(entry);
 			opts?.onAppend?.(observation);
-		},
-		replaceEntries(entries: ReadonlyArray<unknown>): void {
-			if (closed || closing !== null) throw new Error("session writer closed");
-			if (isFenced()) return;
-			// The rename below replaces the inode; the held fd would keep
-			// appending to the orphaned old file. Drop it, reopen lazily.
-			appendGeneration += 1;
-			closeAppendFd({ flush: false });
-			const body = entries.filter((entry) => !isSessionJsonlHeader(entry));
-			const nextEntries = [header, ...body];
-			writeJsonlFileAtomic(paths.current, nextEntries);
 		},
 		flushAppends(): void {
 			if (isFenced()) return;

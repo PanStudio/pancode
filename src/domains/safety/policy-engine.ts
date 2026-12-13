@@ -309,7 +309,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 	// construction. Building the array inside evaluate() re-allocated it on
 	// every admission for no behavioral gain.
 	const sourcedRules: SourcedRule[] = baseRules.rules.map((rule) => ({ rule, source: "damage-control:base" }));
-	const paths = createEnginePathPolicies(projectPolicy, projectPolicyRoot);
+	const paths = createEnginePathPolicies(projectPolicy, projectPolicyRoot, cwd);
 	const informationFlow = compileEngineInformationFlow(cwd, projectPolicy, projectPolicyRoot);
 	const { floorBlock } = createEngineFloor(cwd, ownedTrees, sourcedRules);
 	const { authorityBlock, ownedResourceBlock, operatorRuleBlock } = createEngineAuthority(

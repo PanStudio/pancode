@@ -45,7 +45,11 @@ const makeDirectorySync = (target, mode) => {
 			if (error && error.code === "ENOENT") {
 				if (allowParent) return false;
 			} else {
-				try { if (statSync(target).isDirectory()) return true; } catch {}
+				try {
+					if (statSync(target).isDirectory()) return true;
+				} catch {
+					// Ignore stat failure so the original mkdirSync error is rethrown below.
+				}
 			}
 			throw error;
 		}

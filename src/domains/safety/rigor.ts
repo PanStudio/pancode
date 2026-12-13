@@ -19,6 +19,7 @@
  * than from a filename or a global toggle.
  */
 
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { loadQualityPolicy, QUALITY_POLICY_PATH } from "../../tools/verify/quality-policy.js";
 import { describeValidationContract, loadValidationContract } from "./validation-contract.js";
 
@@ -70,7 +71,8 @@ export function rigorResolution(options: RigorOptions): RigorResolution {
 
 function repositoryRigor(options: RigorOptions): RigorResolution {
 	const cwd = options.cwd ?? process.cwd();
-	const quality = loadQualityPolicy(cwd);
+	const qualityRoot = pancodeProjectRoot(cwd, "quality.yaml");
+	const quality = loadQualityPolicy(qualityRoot);
 	if (quality.ok && quality.policy !== null)
 		return { rigor: "high", source: "quality-policy", contractPath: QUALITY_POLICY_PATH };
 	const loaded = loadValidationContract(cwd);

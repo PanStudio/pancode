@@ -377,17 +377,19 @@ async function loadFindGh(deps: ReportCliDeps): Promise<() => string | null> {
 	return () => resolveProgramBinary("gh").binaryPath;
 }
 
-async function identityFor(io: Io): Promise<LocalIdentity> {
-	let settings = io.deps.identitySettings;
-	if (settings === undefined) {
-		try {
-			const { readSettings } = await import("../core/config.js");
-			settings = { connections: readSettings().connections };
-		} catch {
-			// Unreadable settings mask no connection names; every other identity value still applies.
-			settings = {};
-		}
+async function identitySettingsFor(io: Io): Promise<IdentitySettings> {
+	if (io.deps.identitySettings !== undefined) return io.deps.identitySettings;
+	try {
+		const { readSettings } = await import("../core/config.js");
+		return { connections: readSettings().connections };
+	} catch {
+		// Unreadable settings mask no connection names; every other identity value still applies.
+		return {};
 	}
+}
+
+async function identityFor(io: Io): Promise<LocalIdentity> {
+	const settings = await identitySettingsFor(io);
 	return localIdentity(io.cwd, settings, {
 		...(io.deps.run !== undefined ? { run: io.deps.run } : {}),
 		env: io.env,
@@ -408,7 +410,11 @@ async function resolveSession(io: Io, target: string): Promise<{ id: string } | 
 async function sessionFor(
 	args: ComposeArgs,
 	io: Io,
-): Promise<{ id: string; observations: ReturnType<typeof observeSession>; facts: { model?: string } } | null | string> {
+): Promise<
+	| { id: string; observations: ReturnType<typeof observeSession>; facts: { model?: string; runtime?: string } }
+	| null
+	| string
+> {
 	if (!args.last && args.session === null) return null;
 	const { listSessionsForCwd } = await import("../domains/session/history.js");
 	const metas = listSessionsForCwd(io.cwd);
@@ -423,7 +429,17 @@ async function sessionFor(
 	const meta = metas.find((candidate) => candidate.id === id);
 	const observations = observeSession(io.stateDir, id);
 	if (observations.length === 0 && meta === undefined) return `no session ${id} in this directory`;
-	return { id, observations, facts: meta?.model ? { model: meta.model } : {} };
+	const runtime = meta?.connection
+		? (await identitySettingsFor(io)).connections?.find((c) => c.id === meta.connection)?.runtime
+		: undefined;
+	return {
+		id,
+		observations,
+		facts: {
+			...(meta?.model ? { model: meta.model } : {}),
+			...(runtime ? { runtime } : {}),
+		},
+	};
 }
 
 function editDraft(draft: ReportDraft, io: Io): ReportDraft | string {

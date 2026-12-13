@@ -10,8 +10,8 @@
  */
 
 import { realpathSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join, normalize, resolve } from "node:path";
+import { isAbsolute, normalize, resolve } from "node:path";
+import { expandHome } from "../core/expand-home.js";
 import { GLYPH } from "../core/glyphs.js";
 import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
 import type { SessionMeta } from "../domains/session/contract.js";
@@ -116,10 +116,8 @@ function modelWord(route: string | null | undefined): string | null {
 }
 
 function expandFolder(text: string, cwd: string): string {
-	const trimmed = text.trim();
-	if (trimmed === "~") return homedir();
-	if (trimmed.startsWith("~/")) return join(homedir(), trimmed.slice(2));
-	return isAbsolute(trimmed) ? trimmed : resolve(cwd, trimmed);
+	const expanded = expandHome(text.trim());
+	return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
 }
 
 function sessionKey(meta: SessionMeta | null): string | null {

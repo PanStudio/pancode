@@ -176,7 +176,7 @@ export interface RuntimeEnforcement {
 	cancellation: boolean;
 }
 
-/** A short `systemOne.use` route name a decision runtime answers to, which brings its own connection. */
+/** A short `routes.decide` route name a decision runtime answers to, which brings its own connection. */
 export interface DecisionAlias {
 	readonly name: string;
 	readonly defaultModel: string;

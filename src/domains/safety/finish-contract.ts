@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
+import { expandHome } from "../../core/expand-home.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { isNonSourcePath, isProsePath } from "../../core/test-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -423,7 +425,9 @@ function assessMutationFinishContract(input: FinishContractInput, scope: Assessm
 	const limitations = collectLimitationEvidence(window);
 	let quality: QualityFinding[] = [];
 	if (input.workspaceRoot) {
-		const loaded = loadQualityPolicy(input.workspaceRoot);
+		const workspaceDir = resolve(input.workspaceRoot);
+		const qualityRoot = pancodeProjectRoot(workspaceDir, "quality.yaml");
+		const loaded = loadQualityPolicy(qualityRoot);
 		if (!loaded.ok)
 			return {
 				kind: "engage",
@@ -433,8 +437,17 @@ function assessMutationFinishContract(input: FinishContractInput, scope: Assessm
 				mutatedPaths,
 				policyUnassessable: true,
 			};
-		if (loaded.policy)
-			quality = assessQualityPolicy(input.workspaceRoot, loaded.policy, mutatedPaths, capabilityEntries(window));
+		if (loaded.policy) {
+			const qualityPaths =
+				qualityRoot === workspaceDir
+					? mutatedPaths
+					: mutatedPaths.map((filename) =>
+							relative(qualityRoot, resolve(workspaceDir, expandHome(filename)))
+								.split(sep)
+								.join("/"),
+						);
+			quality = assessQualityPolicy(qualityRoot, loaded.policy, qualityPaths, capabilityEntries(window));
+		}
 		const outstanding = quality.filter((finding) => finding.state !== "passed" && finding.state !== "limited");
 		if (outstanding.length)
 			return {
