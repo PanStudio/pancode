@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read-only shell commands such as `git show HEAD@{0}`, `rg "TODO$" src`, `git branch --list`, `rg --pretty` and `git status && (git diff --stat)` count as reading again, so repeated identical reads are caught.
+- GNU `tar` commands whose bundled flags include `H` or `L` again name the right archive and directory to the safety checks.
 - A native background update records its result before restarting the idle desktop app, so a successful install is no longer lost, and a failed restart stays visible in `pancode doctor`.
 - A deferred update that cannot take its install lease, for example on a full disk quota, records the failure and keeps the manual upgrade command.
 - A missing Claude SDK under `PANCODE_CLAUDE_SDK_DIR` keeps its own remedy instead of suggesting `pancode programs install claude-sdk`.
