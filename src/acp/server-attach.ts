@@ -521,10 +521,15 @@ export function registerAcpServerAttach(scope: AcpServerScope): AcpAttachObserve
 			return { ok: false, code: "stale-link", reason: "attach watch is not active for this session" };
 		}
 		const outcome = await watch.sendCommand(payload);
-		return {
-			...outcome,
-			...(outcome.control !== undefined ? { control: toWireControlView(outcome.control) } : {}),
-		};
+		const control = outcome.control !== undefined ? { control: toWireControlView(outcome.control) } : {};
+		return outcome.ok
+			? {
+					ok: true,
+					detail: outcome.detail,
+					...(outcome.requestId !== undefined ? { requestId: outcome.requestId } : {}),
+					...control,
+				}
+			: { ok: false, code: outcome.code, reason: outcome.reason, ...control };
 	});
 
 	return {
