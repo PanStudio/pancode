@@ -82,7 +82,7 @@ export interface FleetHostSandbox {
 
 export interface FleetPreflightRecord {
 	hostId: string;
-	connectionHash?: string;
+	connectionHash: string;
 	project?: FleetProjectVerification;
 	host: string;
 	projectRoot: string;
@@ -92,22 +92,22 @@ export interface FleetPreflightRecord {
 	localVersion: string;
 	remoteVersion: string | null;
 	/** Local build at check time; a rebuild invalidates the record. */
-	localBuild?: FleetBuildIdentity;
-	remoteBuild?: FleetBuildIdentity | null;
+	localBuild: FleetBuildIdentity;
+	remoteBuild: FleetBuildIdentity | null;
 	/**
 	 * Salted hash of the host's machine id; null when the host did not report one.
 	 * Two host entries for one machine would double its worker capacity.
 	 */
-	machine?: string | null;
+	machine: string | null;
 	/** Worker spec versions this install wrote at check time; a different set invalidates the record. */
-	localWorkerSpecs?: number[];
+	localWorkerSpecs: number[];
 	/**
 	 * Spec versions the host's worker reported reading; null when it did not
 	 * report them, which counts as reading the hook-free version only.
 	 */
-	remoteWorkerSpecs?: number[] | null;
+	remoteWorkerSpecs: number[] | null;
 	detail: string | null;
-	/** What a passing host cannot run, such as hooked dispatches on a build that predates the spec report. */
+	/** What a passing host cannot run. */
 	note?: string;
 	checks: FleetPreflightChecks;
 	/**
@@ -133,8 +133,11 @@ function storePath(): string {
 
 function hasValidConnectionFacts(record: unknown): record is FleetPreflightRecord {
 	if (typeof record !== "object" || record === null) return false;
-	if (typeof (record as { hostId?: unknown }).hostId !== "string") return false;
-	const connections = (record as { connections?: unknown }).connections;
+	const candidate = record as Partial<Record<keyof FleetPreflightRecord, unknown>>;
+	if (typeof candidate.hostId !== "string" || typeof candidate.connectionHash !== "string") return false;
+	if (typeof candidate.localBuild !== "object" || candidate.localBuild === null) return false;
+	if (!Array.isArray(candidate.localWorkerSpecs)) return false;
+	const connections = candidate.connections;
 	return (
 		Array.isArray(connections) &&
 		connections.every(
@@ -218,7 +221,7 @@ export function fleetPreflightVerdict(
 		return deny(
 			`host '${host.id}' preflight was recorded for host '${record.host}' but the host now points at '${host.host}'; run 'pancode doctor --fix'`,
 		);
-	if (record.localWorkerSpecs?.join(" ") !== WORKER_SPEC_VERSIONS.join(" "))
+	if (record.localWorkerSpecs.join(" ") !== WORKER_SPEC_VERSIONS.join(" "))
 		return deny(
 			`host '${host.id}' preflight predates this build's worker spec versions (${WORKER_SPEC_VERSIONS.join(", ")}); run 'pancode doctor --fix'`,
 		);
@@ -226,7 +229,7 @@ export function fleetPreflightVerdict(
 		return deny(
 			`host '${host.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${readPancodeVersion()}); run 'pancode fleet hosts setup ${host.id} --yes'`,
 		);
-	if (record.localBuild !== undefined && sameFleetBuild(record.localBuild, localFleetBuild()) === false)
+	if (sameFleetBuild(record.localBuild, localFleetBuild()) === false)
 		return deny(
 			`host '${host.id}' preflight predates a local rebuild of ${record.localVersion}; run 'pancode fleet hosts setup ${host.id} --yes'`,
 		);
@@ -594,7 +597,7 @@ export async function runFleetHostPreflight(
 	// A checkout builds its next release under the last release's version, so the version alone cannot tell two
 	// builds apart; the host must run this exact build. A release's npm package and bundles share one build id.
 	let buildMismatch: string | null = null;
-	if (packageMatch && record.remoteBuild && record.localBuild) {
+	if (packageMatch && record.remoteBuild !== null) {
 		if (sameFleetBuild(record.localBuild, record.remoteBuild) === false) {
 			// One commit built twice from a dirty tree differs only by build id.
 			const sameCommit = record.localBuild.commit !== null && record.localBuild.commit === record.remoteBuild.commit;
