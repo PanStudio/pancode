@@ -148,29 +148,36 @@ export class Permissions {
 				timers: [],
 			};
 			this.pending = pending;
-			pending.timers.push(
-				setTimeout(() => {
-					if (this.pending !== pending) return;
-					pending.value = { ...pending.value, status: "escalated" };
-					this.publish("permission.escalated", pending.value);
-				}, this.timing.escalateMs),
-			);
-			pending.timers.push(
-				setTimeout(() => {
-					if (this.pending !== pending) return;
-					this.take(pending);
-					this.publish("permission.expired", { ...pending.value, status: "expired" });
-					// The agent has already denied the worker by now; only the main agent's own ask stops the turn.
-					if (workerWindow !== undefined) {
-						pending.resolve({ outcome: { outcome: "cancelled" } });
-						return;
-					}
-					// Cancellation crosses ACP before the parked request is released. No decision is invented.
-					void this.cancelTurn()
-						.finally(() => pending.resolve({ outcome: { outcome: "cancelled" } }))
-						.catch(() => undefined);
-				}, budgetMs),
-			);
+			const expire = () => {
+				if (this.pending !== pending) return;
+				this.take(pending);
+				this.publish("permission.expired", { ...pending.value, status: "expired" });
+				// The agent has already denied the worker by now; only the main agent's own ask stops the turn.
+				if (workerWindow !== undefined) {
+					pending.resolve({ outcome: { outcome: "cancelled" } });
+					return;
+				}
+				// Cancellation crosses ACP before the parked request is released. No decision is invented.
+				void this.cancelTurn()
+					.finally(() => pending.resolve({ outcome: { outcome: "cancelled" } }))
+					.catch(() => undefined);
+			};
+			// Chain expiration after escalation so an event-loop stall past budgetMs cannot fire both timers in the
+			// same tick and collapse the escalated state into expired before an observer sees it.
+			if (budgetMs > this.timing.escalateMs) {
+				const postEscalationMs = budgetMs - this.timing.escalateMs;
+				pending.timers.push(
+					setTimeout(() => {
+						if (this.pending !== pending) return;
+						pending.value = { ...pending.value, status: "escalated" };
+						this.publish("permission.escalated", pending.value);
+						if (this.pending !== pending) return;
+						pending.timers.push(setTimeout(expire, postEscalationMs));
+					}, this.timing.escalateMs),
+				);
+			} else {
+				pending.timers.push(setTimeout(expire, budgetMs));
+			}
 			this.publish("permission.requested", permission);
 		});
 	}
