@@ -9,7 +9,7 @@ rows:
       key is required for default searches.
     source:
       repo: https://github.com/PanStudio/pancite
-      commit: a8bb64b4bef1b19e725fd3ebb41deb810f32b5bd
+      commit: d5178dd9dd585bea3fa7609d980e5d84c8f7b1ea
       subdir: pancode
     sha256: a008377087601fb22dfa9f2cfdb00b324d0786c4fbc40cf945df68a313a35069
     license: Apache-2.0

@@ -6,7 +6,7 @@ rows:
     description: Portable, evidence-grounded academic research and writing workflows.
     source:
       repo: https://github.com/PanStudio/panwrite
-      commit: c8bffceb0334531f882b81c449fb4cfae50d8e3b
+      commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
       subdir: pancode/plugin
     sha256: 508a5ef195ca3c52baa2b39246bd1c571994cae06b4dfd243ff1599d69555457
     license: Apache-2.0
@@ -21,7 +21,7 @@ rows:
     description: The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.
     source:
       repo: https://github.com/PanStudio/panwrite
-      commit: c8bffceb0334531f882b81c449fb4cfae50d8e3b
+      commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
       subdir: pancode/extension
     sha256: c370ea903a5b05d066cd7fbc941ac3f362fb616d4b3f61b4712171b48ff7e7be
     license: Apache-2.0
