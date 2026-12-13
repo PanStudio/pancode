@@ -106,7 +106,9 @@ export function checkCommandShape(
 		// A declared wrapper is a program of the repository's that may write, so its step is never read-only (FX-44).
 		const declared = check && step.declared === true;
 		// A report, coverage directory or binary the check writes by its own options is judged as its logs are (SF-2).
-		if (check) writes.push(...checkReportTargets(checkArgv, directory));
+		if (check) {
+			for (const target of checkReportTargets(checkArgv, directory)) writes.push(target);
+		}
 		const readOnly =
 			!declared &&
 			(step.index === null ||
@@ -640,7 +642,9 @@ export function extractFilteredFindDeleteRoots(command: string): string[] {
 		if (commandIndex === null || basenameToken(segment[commandIndex]) !== "find" || !segment.includes("-delete"))
 			continue;
 		const args = segment.slice(commandIndex + 1);
-		if (findExpressionFilters(args)) roots.push(...findRoots(args));
+		if (findExpressionFilters(args)) {
+			for (const root of findRoots(args)) roots.push(root);
+		}
 	}
 	return roots.filter(isInterestingWriteTarget);
 }

@@ -692,6 +692,7 @@ export const bashTool: BuiltinToolSurface = {
 			const shell = backgroundWork.startShell({
 				sessionId: options.sessionId ?? null,
 				command,
+				...(typeof args.cwd === "string" && args.cwd.length > 0 ? { cwd: args.cwd } : {}),
 				abort: (why) => {
 					cause = why;
 					controller.abort();

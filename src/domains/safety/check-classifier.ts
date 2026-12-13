@@ -203,9 +203,20 @@ function gitPathOperands(command: string): string[] {
 		if (segment[0] !== "git") continue;
 		const git = readGitArgv(segment.slice(1));
 		if (git.subcommand === null || !GIT_PATH_MUTATIONS.has(git.subcommand)) continue;
+		let base = ".";
+		for (const dir of git.chdirs) {
+			base = dir.startsWith("/") ? dir : path.posix.join(base, dir);
+		}
+		let afterDashDash = false;
 		for (const token of git.rest) {
-			if (token.startsWith("-")) continue;
-			targets.push(token);
+			if (!afterDashDash) {
+				if (token === "--") {
+					afterDashDash = true;
+					continue;
+				}
+				if (token.startsWith("-")) continue;
+			}
+			targets.push(base === "." || token.startsWith("/") ? token : path.posix.join(base, token));
 		}
 	}
 	return targets;

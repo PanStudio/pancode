@@ -90,12 +90,14 @@ export function buildToolHookInput(
 	const validationCommand = detectedValidationCommand(call);
 	if (validationCommand !== null) {
 		metadata.validationCommand = validationCommand;
-		// After `pytest; echo done` the status is echo's: the check is named, its outcome stays unknown. After
-		// `pytest; echo "EXIT=$?"` the status the check printed is its own.
-		const echoed = result?.kind === "ok" ? echoedCheckExit(result.details) : null;
-		if (echoed !== null) metadata.validationExitCode = echoed;
-		else if (result?.kind === "ok" && shellExitSpeaksForCommand(commandArg(call.args) ?? ""))
-			metadata.validationExitCode = 0;
+		if (result?.details?.unresolved !== true) {
+			// After `pytest; echo done` the status is echo's: the check is named, its outcome stays unknown. After
+			// `pytest; echo "EXIT=$?"` the status the check printed is its own.
+			const echoed = result?.kind === "ok" ? echoedCheckExit(result.details) : null;
+			if (echoed !== null) metadata.validationExitCode = echoed;
+			else if (result?.kind === "ok" && shellExitSpeaksForCommand(commandArg(call.args) ?? ""))
+				metadata.validationExitCode = 0;
+		}
 	}
 	if (call.tool !== spec.name) metadata.requestedToolName = call.tool;
 	// The host files an MCP call names through its server's declared path and file arguments, resolved where the

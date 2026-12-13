@@ -145,7 +145,7 @@ export function advanceScriptShell(
 	if (read.data) return null;
 	const lineReading = readCommand(line);
 	const tokens = lineReading.tokens;
-	reader.heredocs.push(...hereDocumentEnds(tokens));
+	for (const end of hereDocumentEnds(tokens)) reader.heredocs.push(end);
 	const problem = trackFrames(reader, tokens);
 	if (problem !== null) return problem;
 	const expandedReading = read.expanded === line ? lineReading : readCommand(read.expanded);

@@ -100,6 +100,11 @@ export function collectValidationEvidence(
 				pushEvidence(evidence, seen, dispatchRunRecord);
 				continue;
 			}
+			const collectedShell = collectedShellEvidence(entry, pass, acceptanceChecks, workspaceRoot, declared);
+			if (collectedShell.length > 0) {
+				for (const item of collectedShell) pushEvidence(evidence, seen, item);
+				continue;
+			}
 			const candidate = toolCalls.get(resultId);
 			if (candidate !== undefined) {
 				pushEvidence(evidence, seen, validationEvidence(candidate, entry));
@@ -126,6 +131,59 @@ export function collectValidationEvidence(
 	}
 
 	return evidence;
+}
+
+function collectedShellEvidence(
+	entry: unknown,
+	pass: ObservedCheck,
+	acceptanceChecks: ReadonlySet<string>,
+	workspaceRoot: string | undefined,
+	declared: ReadonlyArray<DeclaredVerifierCommand>,
+): FinishContractEvidence[] {
+	const payload = asRecord(asRecord(entry)?.payload);
+	const toolName = payload === null ? null : stringFromFirst(payload, ["toolName", "name", "tool"]);
+	if (toolName !== null && toolName !== "monitor") return [];
+	const details = asRecord(asRecord(payload?.result)?.details);
+	if (
+		details?.mode !== "collect-shell" ||
+		details.complete !== true ||
+		details.shellCollected !== true ||
+		typeof details.command !== "string" ||
+		details.command.length === 0
+	)
+		return [];
+	const command = details.command;
+	const turnId = turnIdOf(entry);
+	const out: FinishContractEvidence[] = [];
+	const execution = workspaceValidationCommand(command, details.cwd, workspaceRoot);
+	if (execution !== null) {
+		const detected = acceptanceValidationCommand(execution.command, acceptanceChecks);
+		if (detected.kind === "validation") {
+			out.push({
+				kind: "validation_command",
+				summary: `validation command passed: ${detected.matched}`,
+				...validationCheckFields(detected.matched),
+				...packageCommandExecution(execution.command, execution.cwd, workspaceRoot),
+				...(turnId !== null ? { turnId } : {}),
+			});
+		}
+	}
+	if (declared.length > 0 && workspaceRoot !== undefined) {
+		for (const { check } of declaredCheckRuns(command, shellBase(workspaceRoot, details.cwd), declared)) {
+			const allowedRoot = !check.session && check.catalogRoot !== undefined ? check.catalogRoot : workspaceRoot;
+			const declaredExecution = workspaceValidationCommand(command, details.cwd, workspaceRoot, allowedRoot);
+			if (declaredExecution === null) continue;
+			out.push({
+				kind: "validation_command",
+				summary: `validation command passed: ${declaredExecution.command.trim()} (declared check ${check.id})`,
+				check: check.id,
+				...(catalogCheckExecution(check, workspaceRoot) ?? {}),
+				...(turnId !== null ? { turnId } : {}),
+			});
+		}
+	}
+	if (out.length === 0) out.push(observedCheckEvidence(pass, turnId));
+	return out;
 }
 
 function bashValidationCall(
