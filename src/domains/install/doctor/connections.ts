@@ -409,11 +409,15 @@ export async function runDoctorModelChecks(
 			runtimeEnforcement,
 			runtimeListsModelsLive,
 		},
+		{ discoverAgentRecipes, isUserVisibleAgent, normalizeAgentSpec },
+		{ loadSkills },
 	] = await Promise.all([
 		import("../../providers/registry.js"),
 		import("../../providers/runtimes/builtins.js"),
 		import("../../providers/plugins.js"),
 		import("../../providers/index.js"),
+		import("../../agents/index.js"),
+		import("../../hub/index.js"),
 	]);
 	const registry = getRuntimeRegistry();
 	// doctor never loads the providers domain, so the registry is empty here
@@ -704,6 +708,11 @@ export async function runDoctorModelChecks(
 	const plan = planRoutes({
 		settings: settings as RouteSettingsView & PancodeSettings,
 		statuses: doctorStatuses,
+		// The recipes `pancode routes` plans with, so the route rows below know each one's class (#42).
+		agents: discoverAgentRecipes(loadSkills, process.cwd())
+			.map(normalizeAgentSpec)
+			.filter(isUserVisibleAgent)
+			.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass })),
 		runtimeFor: (id) => registry.get(id),
 	});
 	const effectiveLayers = overlayRouteLayer(routeLayersOf(settings, { includeDefault: false }), {
