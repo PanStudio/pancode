@@ -320,6 +320,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		openMessagePicker: deps.openMessagePicker,
 		openHelp: deps.openHelp,
 		...(deps.openTour ? { openTour: deps.openTour } : {}),
+		...(deps.openWhatsNew ? { openWhatsNew: deps.openWhatsNew } : {}),
 		openExtensions: deps.openExtensions,
 		...(deps.reloadExtensions ? { reloadExtensions: deps.reloadExtensions } : {}),
 		...(deps.reloadPlugins ? { reloadPlugins: deps.reloadPlugins } : {}),

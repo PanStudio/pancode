@@ -264,6 +264,7 @@ export function createAppSlash(scope: ApplicationScope) {
 		openMessagePicker: (name) => scope.overlayLifecycle.openMessagePickerOverlayState(name),
 		openHelp: (query) => scope.overlayLifecycle.openHelpOverlayState(query),
 		openTour: () => scope.overlayLifecycle.openTourOverlayState(),
+		openWhatsNew: () => scope.overlayLifecycle.openWhatsNewOverlayState(),
 		openExtensions: () => scope.overlayLifecycle.openExtensionsOverlayState(),
 		openInterop: () => scope.overlayLifecycle.openInteropOverlayState(),
 		openContextReset: () => scope.overlayLifecycle.openContextResetOverlayState(),

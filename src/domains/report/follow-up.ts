@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { changelogSections } from "../../core/changelog.js";
-import { resolvePackageRoot } from "../../core/package-root.js";
+import { changelogSections, readPackagedChangelog } from "../../core/changelog.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { resolveProgramBinary } from "../../lib/programs/index.js";
 import { updateChecksDisabled } from "../install/index.js";
@@ -231,15 +230,6 @@ function fixedReports(
 			hits.push({ id, number: entry.number, version: transition.to });
 	}
 	return hits;
-}
-
-export function readPackagedChangelog(): string | null {
-	try {
-		return readFileSync(join(resolvePackageRoot(), "CHANGELOG.md"), "utf8");
-	} catch {
-		// An install without its changelog cannot say a fix is in it.
-		return null;
-	}
 }
 
 /** The once-only thank-you lines for an upgrade; each report is marked thanked so it is never shown again. */

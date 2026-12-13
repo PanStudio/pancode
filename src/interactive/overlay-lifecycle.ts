@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { readPackagedChangelog, type WhatsNewSection, whatsNewSections } from "../core/changelog.js";
+import { readPancodeVersion } from "../core/package-root.js";
 import { isUserVisibleAgent } from "../domains/agents/spec.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
 import type { OverlayAskUserLifecycle } from "./overlay-ask-user-lifecycle.js";
@@ -228,6 +230,11 @@ export interface OverlayLifecycleController {
 	openMessagePickerOverlayState(name?: string): void;
 	openHelpOverlayState(query?: string): void;
 	openTourOverlayState(options?: { readonly firstRun?: boolean }): boolean;
+	openWhatsNewOverlayState(options?: {
+		readonly startup?: boolean;
+		readonly sections?: ReadonlyArray<WhatsNewSection>;
+		readonly to?: string;
+	}): boolean;
 	openSkillsHubState(request?: HubOpenRequest): void;
 	openExtensionsOverlayState(): void;
 	openInteropOverlayState(): void;
@@ -427,6 +434,77 @@ function createTourOpener(
 	};
 }
 
+function createWhatsNewOpener(
+	deps: OverlayLifecycleRuntimeDeps,
+	transitions: ReturnType<typeof createOverlayTransitions>,
+	isBusy: () => boolean,
+) {
+	let opening = false;
+	return (options?: {
+		readonly startup?: boolean;
+		readonly sections?: ReadonlyArray<WhatsNewSection>;
+		readonly to?: string;
+	}): boolean => {
+		const startup = options?.startup === true;
+		const sections =
+			options?.sections ??
+			(() => {
+				const changelog = readPackagedChangelog();
+				return changelog !== null ? whatsNewSections(changelog) : [];
+			})();
+		if (sections.length === 0) {
+			if (!startup) {
+				const running = readPancodeVersion().replace(/^v/u, "");
+				deps
+					.getSlashContext()
+					.notice(
+						"info",
+						`This release has no What's new page. The full changelog is at https://github.com/PanStudio/pancode/releases/tag/v${running}.`,
+					);
+			}
+			return false;
+		}
+		// Reuse the tour's blocked() rule so startup never interrupts typing, a turn, or another overlay (#54).
+		const blocked = () =>
+			transitions.state !== "closed" ||
+			isBusy() ||
+			deps.app.toolRegistry?.hasParkedCalls() === true ||
+			(startup &&
+				(deps.editor.getText().length > 0 ||
+					deps.app.chat.isStreaming() ||
+					deps.app.chat.turnPreparation().phase !== "idle"));
+		if (opening || blocked()) {
+			if (!startup && !opening) {
+				deps.notify("info", "Close the open panel first, then run /whatsnew.", "whats-new:blocked");
+			}
+			return false;
+		}
+		const to = options?.to ?? sections[0]?.version ?? readPancodeVersion();
+		opening = true;
+		void import("./whats-new-overlay.js").then(
+			({ openWhatsNewOverlay }) => {
+				opening = false;
+				if (blocked()) return;
+				const handle = openWhatsNewOverlay(deps.tui, sections, {
+					to,
+					noticeSink: deps.busNoticeSink,
+					onClose: transitions.close,
+				});
+				if (!handle) return;
+				transitions.state = "whats-new";
+				transitions.handle = handle;
+				deps.tui.requestRender();
+			},
+			(error) => {
+				opening = false;
+				const message = error instanceof Error ? error.message : String(error);
+				if (!startup) deps.notify("error", `What's new could not load: ${message}`, "whats-new:load-failed");
+			},
+		);
+		return true;
+	};
+}
+
 function localAskUserControlCallbacks(
 	chat: Pick<OverlayLifecycleRuntimeDeps["app"]["chat"], "attach">,
 	getAskUser: () => OverlayAskUserLifecycle | null,
@@ -524,15 +602,17 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			overlayPermission?.retryPending();
 			deps.onOverlayClosed?.();
 		},
-		restorable: (state) => state !== "tour" && (state !== "queue-navigator" || deps.app.chat.queueEntries().length > 0),
+		restorable: (state) =>
+			state !== "tour" &&
+			state !== "whats-new" &&
+			(state !== "queue-navigator" || deps.app.chat.queueEntries().length > 0),
 	});
 	const closeOverlay = overlayTransitions.close;
 	let disposed = false;
-	const openTourOverlayState = createTourOpener(
-		deps,
-		overlayTransitions,
-		() => disposed || overlayAskUser?.isWaiting() === true || overlayPermission?.cardOnScreen() !== null,
-	);
+	const isOverlayBusy = () =>
+		disposed || overlayAskUser?.isWaiting() === true || overlayPermission?.cardOnScreen() !== null;
+	const openTourOverlayState = createTourOpener(deps, overlayTransitions, isOverlayBusy);
+	const openWhatsNewOverlayState = createWhatsNewOpener(deps, overlayTransitions, isOverlayBusy);
 
 	const overlayAuth = createOverlayAuthLifecycle({
 		tui,
@@ -822,6 +902,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openMessagePickerOverlayState: overlaySessions.openMessagePicker,
 		openHelpOverlayState: overlayResourceOpeners.openHelpOverlayState,
 		openTourOverlayState,
+		openWhatsNewOverlayState,
 		openSkillsHubState: overlayResourceOpeners.openSkillsHubState,
 		openExtensionsOverlayState: overlayResourceOpeners.openExtensionsOverlayState,
 		openExtensionViewPanelState: overlayResourceOpeners.openExtensionViewPanelState,

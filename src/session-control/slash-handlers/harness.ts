@@ -184,6 +184,20 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 	},
 	{
+		name: "whatsnew",
+		rank: 2,
+		acp: false,
+		description: "Show what is new in this release of PanCode",
+		group: "PanCode",
+		kinds: ["whats-new"],
+		args: {},
+		fromArgs: fromArgsOrUsage("whatsnew", { kind: "whats-new" }),
+		handle(_command, ctx) {
+			if (ctx.openWhatsNew) ctx.openWhatsNew();
+			else ctx.notice("warn", "/whatsnew is available only in an interactive terminal.");
+		},
+	},
+	{
 		name: "skill",
 		rank: 2,
 		acp: { injectsUserTurn: true },

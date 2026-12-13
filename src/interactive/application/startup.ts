@@ -268,6 +268,34 @@ export function createAppStartup(scope: ApplicationScope) {
 				}
 			});
 		}
+		// First interactive start after an upgrade: claim once, thank fixed reports, and open What's new (#54).
+		if (process.stdout.isTTY === true && deps.getSettings?.().interface.whatsNew !== false) {
+			afterPaint(() => {
+				if (startupAbort.signal.aborted || scope.arcade?.isOpen() === true) return;
+				void Promise.all([import("../../domains/install/index.js"), import("../../core/changelog.js")])
+					.then(([{ takeUpgradeNotice }, { readPackagedChangelog, whatsNewSections }]) => {
+						if (startupAbort.signal.aborted || scope.arcade?.isOpen() === true) return;
+						const transition = takeUpgradeNotice();
+						if (transition === null) return;
+						const changelog = readPackagedChangelog();
+						void import("../../domains/report/index.js")
+							.then(({ takeFixedReportNotices }) => {
+								if (startupAbort.signal.aborted) return;
+								for (const text of takeFixedReportNotices(deps.stateDir, transition, { changelog }))
+									appendNotice("info", text, busNoticeSink);
+							})
+							.catch(() => {
+								// Fixed-report thank-you lines are advisory; a failed load leaves the session unaffected (#54).
+							});
+						const sections = changelog !== null ? whatsNewSections(changelog, transition) : [];
+						if (sections.length > 0)
+							scope.overlayLifecycle.openWhatsNewOverlayState({ startup: true, sections, to: transition.to });
+					})
+					.catch(() => {
+						// What's new is advisory; a failed load leaves startup unaffected (#54).
+					});
+			});
+		}
 		// A second terminal in this folder gets its own session; say so when another
 		// one is live here, so a shared folder never reads as a shared session (#420).
 		afterPaint(() => {

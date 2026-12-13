@@ -13,6 +13,7 @@ export interface UserWindowSettings {
 	launchTarget: (typeof WINDOW_LAUNCH_TARGETS)[number];
 	windowStartState: (typeof WINDOW_START_STATES)[number];
 	openAtLogin: boolean;
+	whatsNew: boolean;
 }
 
 function pick<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -32,5 +33,6 @@ export function readUserWindowSettings(configDir: string = resolvePancodeDirs().
 		launchTarget: pick(ui?.launchTarget, WINDOW_LAUNCH_TARGETS, d.launchTarget),
 		windowStartState: pick(ui?.windowStartState, WINDOW_START_STATES, d.windowStartState),
 		openAtLogin: typeof ui?.openAtLogin === "boolean" ? ui.openAtLogin : d.openAtLogin,
+		whatsNew: typeof ui?.whatsNew === "boolean" ? ui.whatsNew : d.whatsNew,
 	};
 }

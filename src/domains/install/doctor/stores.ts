@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { accessSync, constants, type Dirent, existsSync, readdirSync, type Stats, statSync } from "node:fs";
 import { join } from "node:path";
+import { readPackagedChangelog } from "../../../core/changelog.js";
 import { readLayeredSettings } from "../../../core/settings-layers.js";
 import { shellQuote } from "../../../core/shell-quote.js";
 import type { CacheReportV1 } from "../../../core/telemetry/dto.js";
@@ -9,7 +10,7 @@ import { telemetryJournalFiles, telemetrySessionsDirectory } from "../../../core
 import { renderUpperBound, unreportedCacheReadWords } from "../../../core/telemetry/render.js";
 import { readSessionFileEntries, type SessionJsonlWarning } from "../../../engine/session.js";
 import { inspectMemoryStoreRepair, type MemoryStoreRepair } from "../../memory/index.js";
-import { readPackagedChangelog, reportsDoctorDetail } from "../../report/index.js";
+import { reportsDoctorDetail } from "../../report/index.js";
 import { workspaceTelemetryCapture } from "../../telemetry/consent.js";
 import { loadSessionTelemetrySource } from "../../telemetry/index.js";
 import { cacheReport } from "../../telemetry/read-model-cache.js";
