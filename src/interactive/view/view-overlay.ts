@@ -17,7 +17,7 @@ import {
 	VIEW_ARTIFACT_CATEGORIES,
 	viewArtifactDisplayText,
 } from "../../session-control/view-artifacts.js";
-import { clockLocal, relative } from "../format-time.js";
+import { clockLocal, relative } from "../../core/format-time.js";
 import { localKey } from "../keyboard-owner.js";
 import {
 	buildHint,

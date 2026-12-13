@@ -70,7 +70,7 @@ import {
 	sparkline,
 } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
-import { contributed, positiveDuration, sessionTokenQuantity } from "./turn-spend.js";
+import { contributed, nonZero, positiveDuration, sessionTokenQuantity } from "./turn-spend.js";
 import {
 	economyEvidence,
 	economyReceipt,
@@ -98,15 +98,6 @@ const ROLE_WORD: Readonly<Record<AgentRole, string>> = {
 };
 const NOT_AVAILABLE = "spend not available: this session has no telemetry read model";
 const NOT_STARTED = "nothing recorded yet: the session starts with its first prompt";
-
-/** Any contribution at all: a count of zero calls, or a sum over nothing, hides its row. */
-function nonZero(quantity: Quantity | null | undefined): quantity is Quantity {
-	if (!quantity) return false;
-	const fact = quantity.fact;
-	return "kind" in fact
-		? fact.kind === "unknown" || fact.kind === "estimated" || (fact.kind === "measured" && fact.value > 0)
-		: fact.unknownCount > 0 || factKnownValue(fact) > 0;
-}
 
 /** Session timing breakdown from already-recorded telemetry quantities: settle, first token, overhead parts, admission wait. */
 function sessionTimingRow(view: TelemetryView, session: ReturnType<TelemetryView["session"]>): FactRow | null {
@@ -692,7 +683,7 @@ interface SessionEconomy {
 	runtimeIds: readonly string[];
 }
 
-export interface OpenUsageOverlayOptions {
+interface OpenUsageOverlayOptions {
 	getDispatchRows?: () => ReadonlyArray<DispatchBoardRow>;
 	/** Session ledger, read on every render so newly settled and branched calls appear. */
 	getSessionEntries?: () => ReadonlyArray<SessionEntry>;

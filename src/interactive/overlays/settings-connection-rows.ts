@@ -14,7 +14,7 @@ import {
 } from "../../domains/providers/index.js";
 import type { FleetHostSnapshot } from "../../domains/scheduling/cluster.js";
 import { describeLocalCapacity } from "../../domains/scheduling/local-capacity.js";
-import { clockLocal } from "../format-time.js";
+import { clockLocal } from "../../core/format-time.js";
 import { GLYPH } from "../theme/index.js";
 import type { FleetHostSettingsUi } from "./fleet-host-settings.js";
 import { fleetHostSettingsSubmenu } from "./fleet-host-settings.js";

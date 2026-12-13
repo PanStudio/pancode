@@ -8,7 +8,7 @@ import { filterEntriesToActivePath } from "../../domains/session/tree/active-pat
 import { buildEntryPreviews } from "../../domains/session/tree/preview.js";
 import { openSession, sessionPaths } from "../../engine/session.js";
 import { type Component, matchesKey, type OverlayHandle, Text, type TUI, truncateToWidth } from "../../engine/tui.js";
-import { clockLocal, dateLocal, stampLocal } from "../format-time.js";
+import { clockLocal, dateLocal, stampLocal } from "../../core/format-time.js";
 import { buildResponsiveHint, FocusBox, type RowBudgetedBody, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	emptyState,

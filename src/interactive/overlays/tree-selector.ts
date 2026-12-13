@@ -14,7 +14,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../../engine/tui.js";
-import { clockLocal, dateLocal } from "../format-time.js";
+import { clockLocal, dateLocal } from "../../core/format-time.js";
 import { localKey } from "../keyboard-owner.js";
 import {
 	centeredWindow,

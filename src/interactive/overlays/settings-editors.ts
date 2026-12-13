@@ -13,7 +13,7 @@ import {
 } from "../../domains/providers/index.js";
 import type { Component } from "../../engine/tui.js";
 import { getKeybindings, Input, matchesKey, wrapTextWithAnsi } from "../../engine/tui.js";
-import { clockLocal } from "../format-time.js";
+import { clockLocal } from "../../core/format-time.js";
 import { localKey } from "../keyboard-owner.js";
 import { centeredWindow, type HintEntry, type RowBudgetedBody } from "../overlay-frame.js";
 import { closeWithEllipsis, emptyState, GLYPH, pancodeTheme, sectionRule, selectionRow } from "../theme/index.js";

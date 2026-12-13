@@ -166,7 +166,6 @@ export interface EditorSubmitDeps {
 export interface EditorSubmitController {
 	runEditorBash(text: string): boolean;
 	openExternalEditorForInput(text?: string): boolean;
-	handleEditorSteerMention(mention: { target: string; text: string }): boolean;
 	submitEditorText(text: string): void;
 	/** Admit an immutable boot record without reading or mutating the live draft. */
 	admitCapturedText(text: string, signal?: AbortSignal): Promise<void>;
@@ -306,11 +305,6 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 			`steer:${mention.target}`,
 		);
 		return "rejected";
-	};
-
-	const handleEditorSteerMention = (mention: { target: string; text: string }): boolean => {
-		submitEditorSteerMention(mention);
-		return true;
 	};
 
 	const restoreDraftIfEmpty = (literalText: string): void => {
@@ -518,7 +512,6 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 	return {
 		runEditorBash,
 		openExternalEditorForInput,
-		handleEditorSteerMention,
 		submitEditorText,
 		admitCapturedText,
 		interruptFromEditor,

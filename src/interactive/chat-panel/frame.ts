@@ -20,7 +20,7 @@ import {
 import type { ChatPanelRegions } from "../chat-panel.js";
 import { entryHasRunningTool, entryIsStable, type TranscriptEntry } from "../chat-transcript-model.js";
 import { isReceiptSettling } from "../chat-turn-receipt.js";
-import { dateLocal } from "../format-time.js";
+import { dateLocal } from "../../core/format-time.js";
 import { MOTION_BASE_MS } from "../motion.js";
 import { type TranscriptDetailPolicy, transcriptDetail } from "../transcript-detail.js";
 import {

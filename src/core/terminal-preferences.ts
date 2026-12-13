@@ -34,14 +34,17 @@ export function asciiOnly(env: NodeJS.ProcessEnv = process.env): boolean {
 	return locale === "C" || locale === "POSIX";
 }
 
+/** Screen-reader mode disables animations, rich welcome art, and glyph meters. */
+export function screenReaderMode(env: NodeJS.ProcessEnv = process.env): boolean {
+	return env.PANCODE_SCREEN_READER === "1";
+}
+
 /** Shared by every terminal animation; static labels still convey active work. */
 export function motionEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-	return (
-		env.PANCODE_REDUCE_MOTION !== "1" && env.PANCODE_SCREEN_READER !== "1" && !asciiOnly(env) && !colorDisabled(env)
-	);
+	return env.PANCODE_REDUCE_MOTION !== "1" && !screenReaderMode(env) && !asciiOnly(env) && !colorDisabled(env);
 }
 
 /** Font coverage cannot be inferred from TERM, SSH, or color support. */
 export function nerdFontEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-	return env.PANCODE_NERD_FONT === "1" && env.PANCODE_SCREEN_READER !== "1" && !asciiOnly(env);
+	return env.PANCODE_NERD_FONT === "1" && !screenReaderMode(env) && !asciiOnly(env);
 }

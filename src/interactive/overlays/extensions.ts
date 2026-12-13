@@ -17,7 +17,7 @@ import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { displaySafe } from "../display-safe.js";
-import { stampLocal, wallClockLocal } from "../format-time.js";
+import { stampLocal, wallClockLocal } from "../../core/format-time.js";
 import type { PancodeKeybindingManager } from "../keybinding-manager.js";
 import { settleExtensionKeys } from "../surfaces/extension-keys.js";
 import {

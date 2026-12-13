@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Token and call counts in the dispatch run table now format qualified and decimal figures the same way as the worker card and footer band.
 - Rail Copy path in the FOLDERS and HOME views now copies the literal path and reports `Copied path` instead of routing through the approval-command clipboard.
 - Terminal `/export` now writes default exports under the project root's `.pancode/exports/` with `.pancode/.gitignore` ensured and atomic `0600` writes, and size-capped HTML exports keep full detail, telemetry receipts, and continuity handoff blocks.
 - `/rewind` now reads and previews snapshots from the process working directory where snapshots are taken, so sessions resumed from another folder can rewind edits made here.

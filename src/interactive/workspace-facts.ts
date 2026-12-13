@@ -10,7 +10,7 @@ import {
 	probeWorkspaceAsync,
 } from "../domains/session/workspace/index.js";
 
-export interface WorkspaceFactsDeps {
+interface WorkspaceFactsDeps {
 	cwd: string;
 	getSessionWorkspace: () => WorkspaceSnapshot | null;
 	extensions?:
@@ -20,12 +20,11 @@ export interface WorkspaceFactsDeps {
 		| undefined;
 	now?: () => number;
 	probeWorkspace?: typeof probeWorkspaceAsync;
-	probeGitStatus?: typeof probeGitStatusAsync;
 	/** Called when an off-frame probe lands, so the layer that owns the frame can ask for one. */
 	onRefreshed?: () => void;
 }
 
-export interface ExtensionStats {
+interface ExtensionStats {
 	active: number;
 	installed: number;
 }
@@ -84,7 +83,6 @@ function resolveGitDir(cwd: string): string | null {
  */
 export function createWorkspaceFacts(deps: WorkspaceFactsDeps): WorkspaceFacts {
 	const workspaceProbe = deps.probeWorkspace ?? probeWorkspaceAsync;
-	const gitProbe = deps.probeGitStatus ?? probeGitStatusAsync;
 	const now = deps.now ?? Date.now;
 	let bootWorkspace = emptyWorkspaceSnapshot(deps.cwd);
 	let liveWorkspaceSnapshot = deps.getSessionWorkspace() ?? bootWorkspace;
@@ -166,7 +164,7 @@ export function createWorkspaceFacts(deps: WorkspaceFactsDeps): WorkspaceFacts {
 		const probeId = ++activeProbeId;
 		// Every refresh asks Git, a session that recorded no repository included: that record can be a probe that lost
 		// its answer, or a resumed session from before `git init`, and either would hold `no Git branch` for good.
-		const promise = gitProbe(probedCwd)
+		const promise = probeGitStatusAsync(probedCwd)
 			.then((git) => {
 				if (disposed) return;
 				const current = deps.getSessionWorkspace() ?? bootWorkspace;

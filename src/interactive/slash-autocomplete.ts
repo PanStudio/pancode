@@ -53,10 +53,9 @@ export interface CompletionValue {
 	label: string;
 	description: string;
 	disabledReason?: string;
-	sensitive?: boolean;
 }
 
-export interface CompletionSourceRequest {
+interface CompletionSourceRequest {
 	slot: CompletionSlotName;
 	prefix: string;
 	command: string;
@@ -79,7 +78,6 @@ export interface SlashCompletionItem extends AutocompleteItem {
 	disabledReason?: string;
 	completionSlot?: CompletionSlotName;
 	quote?: '"' | "'";
-	remainingGrammar?: string;
 	effectDescription?: string;
 	/** Breadcrumb shown in the detail panel, e.g. `/fleet › run`. Absent on file and path rows. */
 	path?: string;
@@ -448,13 +446,12 @@ function sourceRows(
 	prefix: string,
 ): Array<CompletionValue & { lettersOnly?: true }> {
 	const lower = prefix.toLowerCase();
-	const visible = values.filter((value) => !value.sensitive);
 	// The value typed in full leads, so the selected row never swaps it for a longer sibling.
-	const byPrefix = visible
+	const byPrefix = values
 		.filter((value) => value.value.toLowerCase().startsWith(lower))
 		.sort((a, b) => Number(b.value.toLowerCase() === lower) - Number(a.value.toLowerCase() === lower));
 	if (lower.length < 2) return byPrefix;
-	const byLetters = visible
+	const byLetters = values
 		.filter((value) => !byPrefix.includes(value) && lettersInOrder(lower, value.value.toLowerCase()))
 		.map((value) => ({ ...value, lettersOnly: true as const }));
 	return [...byPrefix, ...byLetters];
@@ -533,7 +530,6 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 				runsBare: !hint,
 			};
 			if (description) item.description = description;
-			if (hint) item.remainingGrammar = truncateToWidth(hint, ARGUMENT_HINT_BUDGET, GLYPH.ellipsis);
 			if (template.unavailable) item.disabledReason = template.unavailable;
 			items.push(item);
 		}
@@ -782,7 +778,6 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 			};
 			const description = compactDescription(effectDescription);
 			if (description) item.description = description;
-			if (completion.hint) item.remainingGrammar = completion.hint;
 			if (effectDescription) item.effectDescription = effectDescription;
 			if (result.submenu) item.submenu = { parent: ref.name, back: true };
 			if (result.quote) item.quote = result.quote;
@@ -846,7 +841,6 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 			const description = compactDescription(effect);
 			if (description) item.description = description;
 		} else {
-			const remainingGrammar = compactArgumentHint(ref.args);
 			const subcommands = Object.keys(ref.args?.subcommands ?? {});
 			const description = compactDescription(ref.description);
 			item = {
@@ -868,7 +862,6 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 				runsBare: (match.class === "exact" || match.class === "name") && runsBare(ref.name),
 			};
 			if (description) item.description = description;
-			if (remainingGrammar) item.remainingGrammar = remainingGrammar;
 			if (match.class === "description") item.describedOnly = true;
 		}
 		const unavailable = this.unavailable(ref.name);
