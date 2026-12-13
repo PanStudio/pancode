@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Extension packages declaring `runtime.config` load again, and extension commands always receive `ctx.options`.
+- Starting PanCode no longer stalls when the dev-extensions cache directory cannot be created, and `pancode extensions init` from a subdirectory scaffolds into the dev tree the session watches.
 - A queued `on_compaction` command hook checks project hook trust again right before it runs, and a hook skipped at shutdown leaves a skipped receipt.
 - A timed-out hook command's whole process group is still killed when its direct child exits first.
 - Asking to forget something like "port 80" no longer deletes a different memory such as "port 8080".

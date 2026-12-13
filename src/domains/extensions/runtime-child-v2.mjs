@@ -24,6 +24,7 @@ const calls = new Map();
 let identity;
 let snapshot;
 let declaration;
+let options = Object.freeze({});
 let registering = false;
 let active = false;
 let disposing = false;
@@ -313,6 +314,10 @@ async function initialize(message) {
 	identity = message.instance;
 	snapshot = Object.freeze(message.snapshot);
 	declaration = message.declaration;
+	options = Object.freeze({
+		...Object.fromEntries((declaration.config ?? []).map((field) => [field.key, field.default])),
+		...message.options,
+	});
 	limits = Object.freeze({ ...message.limits });
 	if (typeof message.storeDir === "string") storeDir = message.storeDir;
 	if (typeof message.projectDir === "string") projectDir = message.projectDir;
@@ -372,6 +377,7 @@ async function serve(message) {
 		snapshot,
 		requestId: message.id,
 		signal: controller.signal,
+		options,
 		state,
 		store,
 		...(declaration.services?.embedding
