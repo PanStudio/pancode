@@ -17,7 +17,7 @@ import { readSettings } from "../../core/config.js";
 import { getRuntimeRegistry } from "../providers/index.js";
 import type { QuotaCache } from "./cache.js";
 import { createQuotaCache, DEFAULT_QUOTA_CACHE_TTL_MS } from "./cache.js";
-import { anthropicStreamSnapshot, codexStreamSnapshots, withAnthropicStreamSnapshot } from "./observed.js";
+import { codexStreamSnapshots, withAnthropicStreamSnapshot } from "./observed.js";
 import { localQuotaSnapshot } from "./presentation.js";
 import { buildQuotaProviders } from "./registry.js";
 import { quotaSharedStatePath } from "./shared-state.js";
@@ -80,10 +80,6 @@ export function createQuotaService(options: QuotaServiceOptions = {}): QuotaServ
 			const settled = await Promise.all(
 				providers.map(async (provider) => {
 					try {
-						if (provider.id === "anthropic-max") {
-							const streamed = anthropicStreamSnapshot();
-							if (streamed !== null) return streamed;
-						}
 						return await cache.resolve(provider);
 					} catch (error) {
 						return {
