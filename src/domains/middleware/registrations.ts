@@ -60,7 +60,7 @@ export interface ReplaceRegistrationsReport {
  * throw, or call out. The caller checks `current()` on the same stack
  * immediately before publishing, then emits `conflicts` afterwards.
  */
-export interface MiddlewareRegistrationReplacement {
+interface MiddlewareRegistrationReplacement {
 	owner: MiddlewareRegistrationOwner;
 	generation: number;
 	dropped: ReadonlyArray<MiddlewareRegistrationConflict>;

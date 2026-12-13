@@ -1110,6 +1110,198 @@
 				}
 			}
 		},
+		"/api/hosts/candidates": {
+			"get": {
+				"operationId": "hostCandidates",
+				"summary": "List your own computers from Tailscale and SSH configuration without contacting them.",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["self", "phones", "tailscale", "reason", "candidates"],
+									"properties": {
+										"self": {
+											"anyOf": [
+												{
+													"type": "null"
+												},
+												{
+													"type": "object",
+													"required": ["dnsName", "os"],
+													"properties": {
+														"dnsName": {
+															"anyOf": [
+																{
+																	"type": "string"
+																},
+																{
+																	"type": "null"
+																}
+															]
+														},
+														"os": {
+															"anyOf": [
+																{
+																	"type": "string"
+																},
+																{
+																	"type": "null"
+																}
+															]
+														}
+													},
+													"additionalProperties": false
+												}
+											]
+										},
+										"phones": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"tailscale": {
+											"anyOf": [
+												{
+													"type": "string",
+													"const": "ok"
+												},
+												{
+													"type": "string",
+													"const": "missing"
+												},
+												{
+													"type": "string",
+													"const": "signed_out"
+												},
+												{
+													"type": "string",
+													"const": "unavailable"
+												},
+												{
+													"type": "string",
+													"const": "invalid"
+												}
+											]
+										},
+										"reason": {
+											"anyOf": [
+												{
+													"type": "string"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"candidates": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": ["name", "address", "os", "online", "source", "registeredAs", "note"],
+												"properties": {
+													"name": {
+														"type": "string"
+													},
+													"address": {
+														"type": "string"
+													},
+													"os": {
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"online": {
+														"anyOf": [
+															{
+																"type": "boolean"
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"source": {
+														"anyOf": [
+															{
+																"type": "string",
+																"const": "tailscale"
+															},
+															{
+																"type": "string",
+																"const": "ssh-config"
+															}
+														]
+													},
+													"registeredAs": {
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"note": {
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "null"
+															}
+														]
+													}
+												},
+												"additionalProperties": false
+											}
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
 		"/api/hosts/attachments": {
 			"get": {
 				"operationId": "hostAttachments",

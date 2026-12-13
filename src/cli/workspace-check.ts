@@ -3,10 +3,10 @@
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { makeDirectorySync } from "../core/make-directory.js";
+import { type WorkspaceConcern, workspaceConcern } from "../core/workspace-concern.js";
 import { discoverProjectFolders, expandFolderInput, validateFolderPath } from "../domains/session/home-entries.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { canSelect, promptSelect, promptText } from "./select.js";
-import { type WorkspaceConcern, workspaceConcern } from "./workspace-concern.js";
 
 export { discoverProjectFolders, expandFolderInput, validateFolderPath, workspaceConcern };
 

@@ -3,17 +3,17 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import {
-	isRefusedValidationWrapper,
-	validationWrapperProblem,
-} from "../../lib/validation-wrappers/validation-wrappers.js";
-import {
 	basenameToken,
 	commandTokenIndex,
 	NO_WRAPPERS,
 	pastTransparentWrapper,
 	TRANSPARENT_WRAPPERS,
-} from "./command-token.js";
-import { SHELL_REDIRECTIONS, scanShellLike, splitSegments } from "./shell-scan.js";
+} from "../../core/command-token.js";
+import { SHELL_REDIRECTIONS, scanShellLike, splitSegments } from "../../core/shell-scan.js";
+import {
+	isRefusedValidationWrapper,
+	validationWrapperProblem,
+} from "../../lib/validation-wrappers/validation-wrappers.js";
 import { checkStepMatch } from "./validation-check-match.js";
 
 /**

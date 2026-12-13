@@ -13,6 +13,7 @@ import {
 } from "../core/xdg.js";
 import { GUI_UNINSTALL_ADVICE, prepareGuiUninstall } from "./gui.js";
 import { createInstallPresenter, type InstallItem, measurePath } from "./install-presenter.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { CliUsageError } from "./lib/usage-error.js";
 import { type RemovalFailure, refuseForOpenSessions, removePath, reportRemovalFailures } from "./removal.js";
@@ -71,60 +72,35 @@ interface ParsedResetArgs {
 const RESET_PATH = ["reset"] as const;
 
 function parseResetArgs(argv: ReadonlyArray<string>): ParsedResetArgs {
-	const parsed: ParsedResetArgs = {
-		state: false,
-		data: false,
-		cache: false,
-		auth: false,
-		settings: false,
-		all: false,
-		yes: false,
-		dryRun: false,
-		json: false,
-		help: false,
-	};
-	for (const arg of argv) {
-		switch (arg) {
-			case "--state":
-				parsed.state = true;
-				break;
-			case "--data":
-				parsed.data = true;
-				break;
-			case "--cache":
-				parsed.cache = true;
-				break;
-			case "--auth":
-				parsed.auth = true;
-				break;
-			case "--settings":
-				parsed.settings = true;
-				break;
-			case "--all":
-				parsed.all = true;
-				break;
-			case "--yes":
-			case "-y":
-				parsed.yes = true;
-				break;
-			case "--dry-run":
-				parsed.dryRun = true;
-				break;
-			case "--json":
-				parsed.json = true;
-				break;
-			case "--help":
-			case "-h":
-				parsed.help = true;
-				break;
-			default:
-				throw new CliUsageError(
-					RESET_PATH,
-					arg.startsWith("-") ? "unknown_flag" : "usage",
-					arg.startsWith("-") ? `unknown flag: ${arg}` : `unexpected argument: ${arg}`,
-				);
-		}
+	const result = parseCommandFlags(argv, {
+		state: { kind: "boolean" },
+		data: { kind: "boolean" },
+		cache: { kind: "boolean" },
+		auth: { kind: "boolean" },
+		settings: { kind: "boolean" },
+		all: { kind: "boolean" },
+		yes: { kind: "boolean", short: "y" },
+		"dry-run": { kind: "boolean" },
+		json: { kind: "boolean" },
+		help: { kind: "boolean", short: "h" },
+	});
+	if (!result.ok) throw new CliUsageError(RESET_PATH, result.slug, result.message);
+	if (result.positional.length > 0) {
+		throw new CliUsageError(RESET_PATH, "usage", `unexpected argument: ${result.positional[0]}`);
 	}
+	const { flags } = result;
+	const parsed: ParsedResetArgs = {
+		state: flags.state === true,
+		data: flags.data === true,
+		cache: flags.cache === true,
+		auth: flags.auth === true,
+		settings: flags.settings === true,
+		all: flags.all === true,
+		yes: flags.yes === true,
+		dryRun: flags["dry-run"] === true,
+		json: flags.json === true,
+		help: flags.help === true,
+	};
 	const levels = [parsed.state, parsed.data, parsed.cache, parsed.auth, parsed.settings];
 	if (!parsed.help && parsed.all && levels.some(Boolean)) {
 		throw new CliUsageError(

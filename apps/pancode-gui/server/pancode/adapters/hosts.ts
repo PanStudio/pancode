@@ -5,7 +5,7 @@ import { Value } from "typebox/value";
 import { readSettings } from "../../../../../src/core/config.js";
 import { readStrictLayeredSettings } from "../../../../../src/core/settings-layers.js";
 import type { HostMutation } from "../../../contracts/hosts.js";
-import { Host, HostId } from "../../../contracts/hosts.js";
+import { Host, HostCandidates, HostId } from "../../../contracts/hosts.js";
 import { CliRunner } from "../../services/cli-runner.js";
 import { fingerprint } from "../../services/operations.js";
 import { AppProblem } from "../../services/problem.js";
@@ -53,6 +53,13 @@ export async function readHosts(cwd: string): Promise<Host[]> {
 			throw new AppProblem("unavailable", "PanCode returned an invalid machine projection.");
 		return projected;
 	});
+}
+
+export async function readCandidates(cwd: string): Promise<HostCandidates> {
+	const raw = await runner.run({ kind: "hosts.discover" }, cwd);
+	if (!Value.Check(HostCandidates, raw) || raw.candidates.length > 10_000)
+		throw new AppProblem("unavailable", "PanCode returned an invalid machine discovery report.");
+	return raw;
 }
 
 const nullableText = Type.Union([Type.String(), Type.Null()]);

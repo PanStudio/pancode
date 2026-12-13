@@ -29,6 +29,7 @@ import {
 import { CONTENT_SUBJECTS, readTelemetryObjectSync } from "../domains/telemetry/objects.js";
 import { loadRepoTelemetrySources } from "../domains/telemetry/telemetry-source.js";
 import { printError } from "./argv.js";
+import { parseCommandFlags } from "./lib/flags.js";
 
 export const INSIGHTS_HELP = `pancode telemetry insights [--project [<dir>]] [--json]
 
@@ -183,23 +184,41 @@ function printProject(project: ProjectInsights): string {
 }
 
 export async function runTelemetryInsights(argv: ReadonlyArray<string>): Promise<number> {
-	let json = false;
-	let project: string | null = null;
+	// `--project` takes an optional `<dir>` (default: cwd); expand a bare `--project` before parsing.
+	const normalized: string[] = [];
 	for (let index = 0; index < argv.length; index += 1) {
 		const arg = argv[index] as string;
-		if (arg === "--json") json = true;
-		else if (arg === "--project" && project === null) {
+		if (arg === "--") {
+			normalized.push(...argv.slice(index));
+			break;
+		}
+		normalized.push(arg);
+		if (arg === "--project") {
 			const next = argv[index + 1];
-			if (next !== undefined && !next.startsWith("--")) {
-				project = resolve(next);
-				index += 1;
-			} else project = process.cwd();
-		} else {
-			printError(`unknown insights argument: ${arg}`);
-			process.stderr.write(INSIGHTS_HELP);
-			return 2;
+			if (next === undefined || (next.startsWith("-") && next !== "-")) normalized.push(process.cwd());
 		}
 	}
+	const parsed = parseCommandFlags(normalized, {
+		json: { kind: "boolean" },
+		project: { kind: "value" },
+	});
+	if (!parsed.ok) {
+		printError(parsed.message);
+		process.stderr.write(INSIGHTS_HELP);
+		return 2;
+	}
+	if (parsed.positional.length > 0) {
+		printError(`unexpected argument: ${parsed.positional[0]}`);
+		process.stderr.write(INSIGHTS_HELP);
+		return 2;
+	}
+	if (parsed.flags.project === "") {
+		printError("--project requires a directory");
+		process.stderr.write(INSIGHTS_HELP);
+		return 2;
+	}
+	const json = parsed.flags.json === true;
+	const project = parsed.flags.project !== undefined ? resolve(parsed.flags.project) : null;
 	const stateDir = pancodeStateDir();
 	let buckets: string[];
 	if (project !== null) buckets = [cwdHash(project)];

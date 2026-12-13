@@ -21,7 +21,7 @@ type AuthProviders = Pick<ProvidersContract, "getRuntime" | "probeConnection"> &
 		auth: Pick<ProvidersContract["auth"], "statusForConnection" | "setApiKey" | "login" | "damageReason">;
 	};
 
-export interface OverlayAuthLifecycleDeps {
+interface OverlayAuthLifecycleDeps {
 	tui: TUI;
 	providers: AuthProviders;
 	getSettings?: () => Readonly<PancodeSettings> | undefined;
@@ -37,12 +37,12 @@ export interface OverlayAuthLifecycleDeps {
 	openAuthDialog?: (tui: TUI, title: string, onCancel: () => void) => AuthDialogHandle;
 }
 
-export interface ConnectFlowOptions {
+interface ConnectFlowOptions {
 	/** Ask for a new API key even when a stored one has not been refused. */
 	replaceKey?: boolean;
 }
 
-export interface OverlayAuthLifecycle {
+interface OverlayAuthLifecycle {
 	finish(dismiss: boolean): void;
 	openConnectFlow(reference: string, options?: ConnectFlowOptions): Promise<void>;
 }

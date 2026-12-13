@@ -15,7 +15,7 @@ type SessionOwner = Pick<SessionContract, "create" | "current" | "readEntries">;
 type SessionChat = Pick<ChatLoop, "resetForSession">;
 type RoutingSettings = Pick<PancodeSettings, "connections" | "routes" | "routeSets">;
 
-export interface SessionTranscriptDeps {
+interface SessionTranscriptDeps {
 	session?: SessionOwner;
 	getSessionId?: () => string | null;
 	getSettings?: () => Readonly<RoutingSettings>;

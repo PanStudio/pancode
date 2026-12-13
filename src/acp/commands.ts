@@ -146,7 +146,6 @@ const COMMAND_REQUIREMENTS: Record<string, ReadonlyArray<keyof AcpCommandHost>> 
 	// Advertised only where the session can switch: a listing alone would offer a switch that cannot happen.
 	routes: ["getRouting", "applyPreset"],
 	doctor: ["runDoctor"],
-	share: ["listWorkerRuns", "submitOperatorNote"],
 	fleet: ["listWorkerRuns", "submitOperatorNote"],
 	archive: ["exportShareArchive", "importShareArchive"],
 	oracle: ["oracleBriefing", "submitOperatorNote"],

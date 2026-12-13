@@ -8,6 +8,7 @@
  */
 
 import { formatWaitClock } from "../../core/format-time.js";
+import { escapeTerminalControls } from "../../core/terminal-controls.js";
 import {
 	type ApplicationInputTui,
 	isKeyRelease,
@@ -54,8 +55,6 @@ export interface OpenHandoffReviewOverlayOptions {
 	/** The document to review, or null while the extraction that draws it is still running. */
 	document: string | null;
 	goal: string;
-	/** Live terminal width, so the box tracks the window it opened in. */
-	columns: number;
 	/**
 	 * Hand the current document to `$EDITOR` and return what came back, or null
 	 * when the edit was cancelled or no editor is configured. The caller owns
@@ -155,7 +154,7 @@ export function openHandoffReviewOverlay(
 				text,
 				width: inner,
 				epoch,
-				lines: new Markdown(text, 0, 0, markdownTheme(theme))
+				lines: new Markdown(escapeTerminalControls(text), 0, 0, markdownTheme(theme))
 					.render(inner)
 					.map((line) => theme.base("decisionExplanation", line)),
 			};

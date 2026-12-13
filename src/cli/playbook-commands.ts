@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { makeDirectorySync } from "../core/make-directory.js";
-import { pancodeProjectRoot } from "../core/project-root.js";
+import { playbookCommandsPath } from "../domains/agents/index.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import { discoverDeclaredProjectCommands } from "./verifier-authoring.js";
 
@@ -24,12 +24,7 @@ export function runPlaybookCommands(argv: ReadonlyArray<string>): number {
 		});
 		return 2;
 	}
-	const destination = join(
-		pancodeProjectRoot(process.cwd(), join("playbooks", "commands.yaml")),
-		".pancode",
-		"playbooks",
-		"commands.yaml",
-	);
+	const destination = playbookCommandsPath(process.cwd());
 	if (existsSync(destination)) {
 		writeCliFailure({
 			path: ["playbook", "commands", "init"],

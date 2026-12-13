@@ -15,7 +15,7 @@ export const PROJECT_TRUST_CARD_SURFACES: ReadonlyArray<ProjectTrustSurface> = [
 	"plugins",
 ];
 
-export interface ProjectTrustPrecheck {
+interface ProjectTrustPrecheck {
 	hasUntrustedSurface: boolean;
 	hasTrustedProjectConnections: boolean;
 }

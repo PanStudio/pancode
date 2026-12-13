@@ -7,6 +7,7 @@ import { COST_NOT_MEASURED } from "../core/telemetry/render.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { usageReportWindow } from "../domains/telemetry/usage-window.js";
 import { printError } from "./argv.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { economyLines } from "./telemetry-read.js";
 
 const HELP = `pancode usage [report] [--repo <path>] [--days <n>] [--json]
@@ -30,42 +31,31 @@ interface ParsedArgs {
 }
 
 function parseArgs(argv: ReadonlyArray<string>): ParsedArgs {
-	const out: ParsedArgs = { days: DEFAULT_WINDOW_DAYS, json: false, help: false };
-	for (let i = 0; i < argv.length; i += 1) {
-		const arg = argv[i];
-		if (arg === undefined) continue;
-		if (!out.command && !arg.startsWith("-")) {
-			out.command = arg;
-			continue;
-		}
-		switch (arg) {
-			case "--json":
-				out.json = true;
-				break;
-			case "--help":
-			case "-h":
-				out.help = true;
-				break;
-			case "--repo": {
-				const value = argv[i + 1];
-				if (!value || value.startsWith("-")) throw new Error("--repo requires a path");
-				out.repo = value;
-				i += 1;
-				break;
-			}
-			case "--days": {
-				const value = argv[i + 1];
-				const days = value === undefined ? Number.NaN : Number.parseInt(value, 10);
-				if (!Number.isInteger(days) || days <= 0) throw new Error("--days requires a positive integer");
-				out.days = days;
-				i += 1;
-				break;
-			}
-			default:
-				throw new Error(`unknown flag: ${arg}`);
-		}
+	const parsed = parseCommandFlags(argv, {
+		json: { kind: "boolean" },
+		help: { kind: "boolean", short: "h" },
+		repo: { kind: "value" },
+		days: { kind: "value" },
+	});
+	if (!parsed.ok) throw new Error(parsed.message);
+	const [command, extra] = parsed.positional;
+	if (extra !== undefined) throw new Error(`unexpected argument: ${extra}`);
+	const repo = parsed.flags.repo;
+	if (repo !== undefined && (repo.length === 0 || repo.startsWith("-"))) throw new Error("--repo requires a path");
+	let days = DEFAULT_WINDOW_DAYS;
+	if (parsed.flags.days !== undefined) {
+		const value = parsed.flags.days;
+		const n = /^\d+$/.test(value) ? Number.parseInt(value, 10) : Number.NaN;
+		if (!Number.isSafeInteger(n) || n <= 0) throw new Error("--days requires a positive integer");
+		days = n;
 	}
-	return out;
+	return {
+		...(command !== undefined ? { command } : {}),
+		...(repo !== undefined ? { repo } : {}),
+		days,
+		json: parsed.flags.json === true,
+		help: parsed.flags.help === true,
+	};
 }
 
 export async function runUsageCommand(argv: ReadonlyArray<string>): Promise<number> {

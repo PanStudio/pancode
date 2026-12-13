@@ -20,10 +20,10 @@
  */
 
 import { lstatSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 
 /** How long a check waits for the slot before it runs without it. */
 const VERIFICATION_SLOT_WAIT_MS = 30 * 60_000;
@@ -38,22 +38,16 @@ export interface VerificationSlotEvents {
 }
 
 /**
- * The machine-level directory holding the slot, shared across PanCode homes:
- * `PANCODE_VERIFICATION_SLOT_DIR` when set to an absolute path, else
- * `$XDG_RUNTIME_DIR/pancode`, else a per-user directory in the OS temp dir.
+ * The directory holding the slot: `PANCODE_VERIFICATION_SLOT_DIR` when set
+ * to an absolute path, else `$XDG_RUNTIME_DIR/pancode`, else
+ * `<state>/verification-slot`.
  */
 function verificationSlotDir(env: NodeJS.ProcessEnv = process.env): string {
 	const override = env.PANCODE_VERIFICATION_SLOT_DIR;
 	if (override !== undefined && isAbsolute(override)) return override;
 	const runtime = env.XDG_RUNTIME_DIR;
 	if (runtime !== undefined && isAbsolute(runtime)) return join(runtime, "pancode");
-	let user: string;
-	try {
-		user = String(userInfo().uid >= 0 ? userInfo().uid : userInfo().username);
-	} catch {
-		user = "user";
-	}
-	return join(tmpdir(), `pancode-${user}`);
+	return join(pancodeStateDir(), "verification-slot");
 }
 
 /**

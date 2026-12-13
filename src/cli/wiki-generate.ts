@@ -74,7 +74,7 @@ const PAGE_ESTIMATE_MS = 6 * 60 * 1000;
 const PLAN_ESTIMATE_MS = 8 * 60 * 1000;
 const RUN_ESTIMATE_MS = 60 * 60 * 1000;
 
-export interface WikiModelRoute {
+interface WikiModelRoute {
 	connection?: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { workerData } from "node:worker_threads";
 import { restrictNetwork } from "../network-policy.js";
-import { closeHosts, readHostEndpoints, readHosts } from "../pancode/adapters/hosts.js";
+import { closeHosts, readCandidates, readHostEndpoints, readHosts } from "../pancode/adapters/hosts.js";
 import { programsAdapter } from "../pancode/adapters/programs.js";
 import { runtimeInfo } from "../pancode/adapters/runtime.js";
 import { listSessionHistory, readStoredTranscript, sessionWorkspaces } from "../pancode/adapters/sessions.js";
@@ -22,6 +22,7 @@ const adapter = programsAdapter(fixture?.fixtureOptions(settings));
 const traces = new TraceAdapter();
 serveWorker(async (call) => {
 	if (call.method === "hosts.list") return readHosts(call.params.cwd);
+	if (call.method === "hosts.candidates") return readCandidates(call.params.cwd);
 	if (call.method === "hosts.endpoints") return readHostEndpoints(call.params.cwd);
 	if (call.method === "runtime.info" && process.env.NODE_ENV === "test") return runtimeInfo(import.meta.url);
 	if (call.method === "system.read" || call.method === "interop.read") {

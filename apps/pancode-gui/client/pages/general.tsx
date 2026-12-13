@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, emptyInput } from "../api/client.js";
@@ -16,6 +17,7 @@ import { problemReportRowView } from "../report/report-row-model.js";
 import { useShell } from "../shell/shell-context.js";
 import { settingsDestination } from "../shell/shell-model.js";
 import { setThemeChoice, type ThemeChoice, useTheme } from "../shell/theme.js";
+import { phoneSignInQr } from "./general-model.js";
 import { useWorkspaceSelection } from "./workspace-selection.js";
 import "./general.css";
 import { metaQuery } from "../api/queries.js";
@@ -59,6 +61,26 @@ export function GeneralPage({ client }: { client: Client }) {
 			void queries.invalidateQueries({ queryKey: ["auth-devices"] });
 		},
 	});
+	const [phoneTicket, setPhoneTicket] = useState<string | null>(null);
+	const mintPhoneTicket = useMutation({
+		meta: { errorSurface: "inline" },
+		mutationFn: () => client.call(routes.authLaunchTicket, { params: {}, query: {}, body: { network: true } }),
+		onSuccess: (response) => {
+			setPhoneTicket(response.ticket);
+		},
+		retry: false,
+	});
+	const tailnetOrigin = meta.data?.tailnetOrigin ?? null;
+	const resetMintPhoneTicket = mintPhoneTicket.reset;
+	useEffect(() => {
+		if (tailnetOrigin !== null) return;
+		setPhoneTicket(null);
+		resetMintPhoneTicket();
+	}, [tailnetOrigin, resetMintPhoneTicket]);
+	const phoneQr = useMemo(
+		() => (tailnetOrigin && phoneTicket ? phoneSignInQr(tailnetOrigin, phoneTicket) : null),
+		[tailnetOrigin, phoneTicket],
+	);
 	// The selection reads "" until the project list loads; an empty id would request /workspaces//reports.
 	const workspaceId = selection.id || shell?.activeWorkspaceId || null;
 	const reports = useQuery({
@@ -237,10 +259,62 @@ export function GeneralPage({ client }: { client: Client }) {
 						</p>
 					</div>
 					<div className="general__control">
-						{meta.data?.tailnetOrigin ? (
-							<p>
-								Tailscale address: <code>{meta.data.tailnetOrigin}</code>
-							</p>
+						{tailnetOrigin ? (
+							<>
+								<p>
+									Tailscale address: <code>{tailnetOrigin}</code>
+								</p>
+								{phoneQr ? (
+									<div className="general__phone-qr">
+										<div className="general__qr-frame">
+											<svg
+												className="general__qr-svg"
+												viewBox={`0 0 ${phoneQr.size} ${phoneQr.size}`}
+												role="img"
+												aria-label="Phone sign-in QR code"
+											>
+												<path d={phoneQr.d} />
+											</svg>
+										</div>
+										<p className="general__qr-url">
+											<code>{phoneQr.url}</code>
+										</p>
+										<p>Works once, within 10 minutes.</p>
+										<div className="general__actions">
+											<button
+												type="button"
+												disabled={!client.signedIn || mintPhoneTicket.isPending}
+												onClick={() => mintPhoneTicket.mutate()}
+											>
+												{mintPhoneTicket.isPending ? "Creating code…" : "New code"}
+											</button>
+											<button
+												type="button"
+												disabled={mintPhoneTicket.isPending}
+												onClick={() => {
+													setPhoneTicket(null);
+													mintPhoneTicket.reset();
+												}}
+											>
+												Hide code
+											</button>
+										</div>
+									</div>
+								) : (
+									<div className="general__actions">
+										<button
+											type="button"
+											disabled={!client.signedIn || mintPhoneTicket.isPending}
+											onClick={() => mintPhoneTicket.mutate()}
+										>
+											{mintPhoneTicket.isPending ? "Creating code…" : "Add a phone"}
+										</button>
+									</div>
+								)}
+								{mintPhoneTicket.error ? (
+									<p role="alert">Could not create a phone sign-in code: {mintPhoneTicket.error.message}</p>
+								) : null}
+							</>
 						) : null}
 						{devices.isPending ? <p role="status">Reading signed-in devices…</p> : null}
 						{devices.error ? (

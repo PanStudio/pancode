@@ -518,6 +518,7 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 	private isClosed = false;
 	private inputEnded = false;
 	private childHandlesClosed = false;
+	private exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
 	private forceTermination: Promise<AcpForceTerminationResult> | null = null;
 	private readonly terminationGraceMs: number;
 	private readonly terminationWaitMs: number;
@@ -566,23 +567,26 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 			this.closeChannel(new AcpProcessError(`ACP process error: ${errorMessage(err)}`));
 		});
 		this.child.on("exit", (code, signal) => {
-			this.isClosed = true;
-			if (this.pending.size === 0) return;
-			const reason = new AcpProcessError(
-				`ACP process exited before replying (code=${code ?? "null"}, signal=${signal ?? "null"})`,
-			);
-			this.failAll(reason);
+			this.exitInfo = { code, signal };
 		});
-		this.child.on("close", () => {
+		this.child.on("close", (code, signal) => {
 			this.childHandlesClosed = true;
 			this.isClosed = true;
+			if (this.pending.size > 0) {
+				const finalCode = this.exitInfo !== null ? this.exitInfo.code : code;
+				const finalSignal = this.exitInfo !== null ? this.exitInfo.signal : signal;
+				const reason = new AcpProcessError(
+					`ACP process exited before replying (code=${finalCode ?? "null"}, signal=${finalSignal ?? "null"})`,
+				);
+				this.failAll(reason);
+			}
 			this.resolveChildClose?.();
 			this.resolveChildClose = null;
 		});
 		// Closing stdin during termination can race a peer exit. Consume the
 		// resulting EPIPE instead of letting an unhandled stream error escape.
 		this.child.stdin.on("error", (err) => {
-			if (!this.isClosed) this.closeChannel(new AcpProcessError(`ACP stdin error: ${errorMessage(err)}`));
+			if (!this.closed) this.closeChannel(new AcpProcessError(`ACP stdin error: ${errorMessage(err)}`));
 		});
 	}
 

@@ -49,7 +49,7 @@ export interface AttemptView {
 	end?: Omit<BodyOf<"attempt.end">, "kind" | "member" | "attempt"> & { entry: string };
 }
 
-export interface MemberView {
+interface MemberView {
 	id: string;
 	join?: Omit<BodyOf<"member.join">, "kind" | "member" | "attempt">;
 	attempts: string[];
@@ -64,24 +64,24 @@ interface Posted {
 	task?: string;
 }
 
-export interface ClaimView extends Posted {
+interface ClaimView extends Posted {
 	scope: string[];
 	intent: string;
 	/** Not released, and its member still has a live attempt. */
 	active: boolean;
 	released?: string;
 }
-export interface FindingView extends Posted {
+interface FindingView extends Posted {
 	claim: string;
 	path?: string;
 	line?: number;
 }
-export interface ReviewView extends Posted {
+interface ReviewView extends Posted {
 	target: string;
 	passed: boolean;
 	evidence: string;
 }
-export interface MessageView extends Posted {
+interface MessageView extends Posted {
 	text: string;
 	to?: string[];
 	refs?: string[];
@@ -94,12 +94,12 @@ export interface GraphProposalView extends Posted {
 }
 export type SubmissionView = SubmissionRecord & { at: string; task?: string };
 
-export interface VerdictView extends Omit<BodyOf<"verdict">, "kind"> {
+interface VerdictView extends Omit<BodyOf<"verdict">, "kind"> {
 	id: string;
 	task?: string;
 	decisions: { id: string; act: BodyOf<"decision">["act"] }[];
 }
-export interface DirectiveView extends Omit<BodyOf<"directive">, "kind"> {
+interface DirectiveView extends Omit<BodyOf<"directive">, "kind"> {
 	id: string;
 	status: "recorded" | "applied" | "rejected";
 	reason?: string;
@@ -107,7 +107,7 @@ export interface DirectiveView extends Omit<BodyOf<"directive">, "kind"> {
 export interface GrantView extends Omit<BodyOf<"grant">, "kind"> {
 	entry: string;
 }
-export interface StopView {
+interface StopView {
 	id: string;
 	author: LedgerAuthor;
 	target: string;

@@ -15,7 +15,6 @@
  * that answer it, then lays every step out as a fact table under its own rule.
  */
 
-import { homedir } from "node:os";
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines } from "../../domains/extensions/envelope-review.js";
 import {
@@ -66,6 +65,7 @@ import {
 	sectionRule,
 	statusChip,
 } from "../theme/index.js";
+import { collapseHomePath } from "../theme/labels.js";
 import { refWords } from "./hub-words.js";
 
 /** Rows the body shows while the frame has not said how many it has. */
@@ -222,9 +222,9 @@ function stepFacts(step: HubPlanStep, review: HubStepReview | undefined, detail:
 	facts.push({ label: "Recovery", value: step.recovery, tone: "muted" });
 	facts.push(...reviewFacts(step, review));
 	if (detail) {
-		facts.push({ label: "Destination", value: shortenHomePath(step.destination), tone: "muted" });
+		facts.push({ label: "Destination", value: collapseHomePath(step.destination), tone: "muted" });
 		if (step.source) {
-			facts.push({ label: "Source", value: shortenHomePath(step.source.sourceUrl), tone: "muted" });
+			facts.push({ label: "Source", value: collapseHomePath(step.source.sourceUrl), tone: "muted" });
 			if (step.source.commit) facts.push({ label: "Commit", value: step.source.commit, tone: "muted" });
 			facts.push({ label: "sha256", value: step.source.sha256, tone: "muted" });
 		}
@@ -481,12 +481,6 @@ function resourceSummary(items: ReadonlyArray<{ kind: string; name: string }>, d
 		.join("; ");
 }
 
-/** A path under the home folder as ~/…, the way the footer and the setup screens print it. */
-function shortenHomePath(target: string): string {
-	const home = homedir();
-	return target === home || target.startsWith(`${home}/`) ? `~${target.slice(home.length)}` : target;
-}
-
 /** Disk state in words; the common pairs read as one fact, anything else names both parts. */
 function diskText(verification: HubStepVerification): string {
 	if (verification.tree === "present" && verification.record === "recorded") return "files and install record written";
@@ -520,7 +514,7 @@ function outcomeFacts(outcome: HubStepOutcome, refresh: HubRefreshResult): Fact[
 		facts.push({
 			label: "On disk",
 			value: outcome.destination
-				? `${diskText(verification)} ${GLYPH.sep} ${shortenHomePath(outcome.destination)}`
+				? `${diskText(verification)} ${GLYPH.sep} ${collapseHomePath(outcome.destination)}`
 				: diskText(verification),
 			tone: "muted",
 		});
@@ -661,12 +655,12 @@ function formatHubImportReview(rawPlan: HubImportPlan, width: number, options: {
 	const facts: Fact[] = [
 		{
 			label: "Source",
-			value: `${shortenHomePath(plan.source.input)}${plan.source.transport === "local" ? "" : ` (${plan.source.transport})`}`,
+			value: `${collapseHomePath(plan.source.input)}${plan.source.transport === "local" ? "" : ` (${plan.source.transport})`}`,
 		},
 		...(plan.format ? [{ label: "Format", value: importFormatWords(plan.format) }] : []),
 		// A bare skill folder carries no version of its own; the 0.0.0 the packager gives it says nothing.
 		...(plan.version && plan.version !== "0.0.0" ? [{ label: "Version", value: plan.version }] : []),
-		...(plan.destination ? [{ label: "Destination", value: shortenHomePath(plan.destination) }] : []),
+		...(plan.destination ? [{ label: "Destination", value: collapseHomePath(plan.destination) }] : []),
 		{
 			label: "Adds",
 			value:
@@ -831,7 +825,6 @@ class ReviewFocusBox extends FocusBox implements RowBudgetedBody {
 interface ReviewOverlaySpec {
 	title: string;
 	verb: string;
-	columns: number;
 	applicable: boolean;
 	review: (width: number, detail: boolean) => string[];
 	/** Apply, and return the applied result for the outcome half. Called only after Enter. */
@@ -957,7 +950,6 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 
 interface OpenHubReviewOptions {
 	plan: HubActionPlan;
-	columns: number;
 	/** Apply the reviewed plan. Called only after the operator accepts. */
 	commit: (plan: HubActionPlan, egress?: HubEgressApproval) => HubApplyResult;
 	/** Refresh only, for a failed or skipped session refresh. */
@@ -974,7 +966,6 @@ export function openHubReviewOverlay(tui: TUI, options: OpenHubReviewOptions): O
 	return openReviewOverlay(tui, {
 		title: `Hub ${options.plan.request.operation}`,
 		verb: options.plan.request.operation,
-		columns: options.columns,
 		applicable: options.plan.applicable,
 		review: (width, detail) => formatHubPlanReview(options.plan, width, { detail }),
 		commit: () => options.commit(options.plan, hasEgressChoice ? "approve" : undefined),
@@ -995,7 +986,6 @@ export function openHubReviewOverlay(tui: TUI, options: OpenHubReviewOptions): O
 
 interface OpenHubImportOptions {
 	plan: HubImportPlan;
-	columns: number;
 	/** Apply the reviewed import. Called only after the operator accepts. */
 	commit: (plan: HubImportPlan) => HubImportApplyResult;
 	/** Project the applied import into the shared outcome shape. */
@@ -1016,7 +1006,6 @@ export function openHubImportOverlay(tui: TUI, options: OpenHubImportOptions): O
 	return openReviewOverlay(tui, {
 		title: "Hub import",
 		verb: "import",
-		columns: options.columns,
 		applicable: options.plan.action === "install",
 		review: (width, detail) => formatHubImportReview(options.plan, width, { detail }),
 		commit: () => options.outcome(options.plan, options.commit(options.plan)),

@@ -59,7 +59,7 @@ import { keepFleetTaskWorktree, openFleetTaskWorktree } from "./fleet-task-workt
 import { taskWorktreeCommitMessage } from "./merge-gate.js";
 import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
-import { type FleetRunRecord, writeFleetRun, writeFleetRunSync } from "./state.js";
+import { type FleetRunRecord, writeFleetRun } from "./state.js";
 import type { RunResult } from "./types.js";
 import type { WriteBoundaryAttribution } from "./write-boundary.js";
 import { createWriteBoundaryEnforcer } from "./write-boundary-enforcer.js";
@@ -381,11 +381,11 @@ async function runFleetHoldingWorkspace(
 	// The digest of the last root record bytes this run wrote, which the final
 	// journal line names.
 	let sealed = false;
-	let manifestDigest = sha256Hex(await writeFleetRun(fleetRunRecord));
+	let manifestDigest = sha256Hex(writeFleetRun(fleetRunRecord));
 	if (place.taskWorktree !== undefined) place.taskWorktree.recordWritten = true;
-	const writeManifest = async (): Promise<string> => {
+	const writeManifest = (): string => {
 		if (sealed) return manifestDigest;
-		const digest = sha256Hex(await writeFleetRun(fleetRunRecord));
+		const digest = sha256Hex(writeFleetRun(fleetRunRecord));
 		manifestDigest = digest;
 		return digest;
 	};
@@ -424,7 +424,7 @@ async function runFleetHoldingWorkspace(
 		if (sealed) return;
 		try {
 			fleetRunRecord.endedAt = new Date().toISOString();
-			manifestDigest = sha256Hex(writeFleetRunSync(fleetRunRecord));
+			manifestDigest = sha256Hex(writeFleetRun(fleetRunRecord));
 		} finally {
 			sealEvents("aborted", true);
 		}
@@ -433,11 +433,11 @@ async function runFleetHoldingWorkspace(
 	 * Stamp the run's end and write the final record. A write that throws puts
 	 * `endedAt` back, so the seal never names an end that no record on disk carries.
 	 */
-	const writeEndedManifest = async (): Promise<void> => {
+	const writeEndedManifest = (): void => {
 		if (sealed) return;
 		fleetRunRecord.endedAt = new Date().toISOString();
 		try {
-			await writeManifest();
+			writeManifest();
 		} catch (error) {
 			fleetRunRecord.endedAt = null;
 			throw error;
@@ -732,7 +732,7 @@ async function runFleetHoldingWorkspace(
 		settledResults = result.results;
 	} catch (error) {
 		try {
-			await writeEndedManifest();
+			writeEndedManifest();
 		} finally {
 			sealEvents(input.signal?.aborted === true ? "aborted" : "failed");
 		}
@@ -769,7 +769,7 @@ async function runFleetHoldingWorkspace(
 		succeededStepCount === required.length;
 	let recordWritten = false;
 	try {
-		await writeEndedManifest();
+		writeEndedManifest();
 		recordWritten = true;
 	} finally {
 		// A fleet with a red or skipped step, or whose final record could not be written, never seals as a success.

@@ -125,3 +125,34 @@ export const HostAttachment = Type.Object(
 export type HostAttachment = Static<typeof HostAttachment>;
 export const HostAttachments = Type.Object({ attachments: Type.Array(HostAttachment) }, closed);
 export type HostAttachments = Static<typeof HostAttachments>;
+
+export const HostCandidate = Type.Object(
+	{
+		name: Type.String(),
+		address: Type.String(),
+		os: nullableText,
+		online: Type.Union([Type.Boolean(), Type.Null()]),
+		source: Type.Union([Type.Literal("tailscale"), Type.Literal("ssh-config")]),
+		registeredAs: nullableText,
+		note: nullableText,
+	},
+	closed,
+);
+export type HostCandidate = Static<typeof HostCandidate>;
+export const HostCandidates = Type.Object(
+	{
+		self: Type.Union([Type.Null(), Type.Object({ dnsName: nullableText, os: nullableText }, closed)]),
+		phones: Type.Integer({ minimum: 0 }),
+		tailscale: Type.Union([
+			Type.Literal("ok"),
+			Type.Literal("missing"),
+			Type.Literal("signed_out"),
+			Type.Literal("unavailable"),
+			Type.Literal("invalid"),
+		]),
+		reason: nullableText,
+		candidates: Type.Array(HostCandidate),
+	},
+	closed,
+);
+export type HostCandidates = Static<typeof HostCandidates>;

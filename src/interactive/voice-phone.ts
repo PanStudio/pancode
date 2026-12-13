@@ -10,7 +10,7 @@
 import { runCommandVector } from "../core/safe-exec.js";
 import { isRecord } from "../core/type-guards.js";
 import { findExecutableOnPath } from "../lib/programs/resolve.js";
-import type { AskUserHandler, AskUserQuestion } from "../tools/ask-user.js";
+import { askVoiceQuestion, type VoicePanelHost } from "./voice-models.js";
 
 const CONTROL_SCHEMA_VERSION = 1;
 const QUERY_TIMEOUT_MS = 15_000;
@@ -73,15 +73,12 @@ type LiveAttachSnapshot =
 	| { readonly state: "unavailable"; readonly label: string };
 
 /** Structural view of `AttachController`; narrows `admit` to `"observer"` only at the type level. */
-export interface VoicePhoneAttachHost {
+interface VoicePhoneAttachHost {
 	admit?(role: "observer"): Promise<{ level: "info" | "warn" | "error"; text: string }>;
 	status?(): string;
 }
 
-export interface VoicePhoneHost {
-	readonly ask: AskUserHandler;
-	readonly notify: (level: "info" | "warning", text: string) => void;
-	readonly isDisposed: () => boolean;
+interface VoicePhoneHost extends VoicePanelHost {
 	readonly signal: AbortSignal;
 	readonly attach: VoicePhoneAttachHost | undefined;
 	readonly currentSessionId: () => string | null;
@@ -263,7 +260,7 @@ function inspectLiveAttach(attach: VoicePhoneAttachHost | undefined): LiveAttach
 		return { state: "unavailable", label: "unavailable in this terminal" };
 	}
 	const raw = attach.status();
-	if (raw.startsWith("attach is off.")) {
+	if (raw.startsWith("attach is off")) {
 		return { state: "off", label: "off (not listening)" };
 	}
 	const armed = /^attach admits up to (observer|approver|pair)\b/u.exec(raw);
@@ -275,7 +272,9 @@ function inspectLiveAttach(attach: VoicePhoneAttachHost | undefined): LiveAttach
 			label: `armed (${armedRole}, opens after first message); /attach off stops it`,
 		};
 	}
-	const open = /^attach open \(\/attach (observe|approve|pair)\) at [^:]+: (.+?)\. Join with:/u.exec(raw);
+	const open = /^attach open \(\/attach (observe|approve|pair)\) at [^:]+: (.+?)\. (?:control: .*?\. )?Join with:/u.exec(
+		raw,
+	);
 	const openRole = open?.[1] !== undefined ? LIVE_ROLE_NAMES[open[1]] : undefined;
 	if (openRole !== undefined && open?.[2] !== undefined) {
 		return {
@@ -300,20 +299,7 @@ function formatWatchedSummary(watched: readonly PanVoiceWatch[], currentSessionW
 	return lines;
 }
 
-async function askOne(
-	host: VoicePhoneHost,
-	question: AskUserQuestion,
-): Promise<{ status: "ok"; option?: string } | { status: "cancelled" | "unavailable" }> {
-	const result = await host.ask([{ ...question, operator_only: true }]);
-	if (host.isDisposed()) return { status: "cancelled" };
-	if (result.unavailable === true) {
-		host.notify("info", "Close the active dialog before opening Voice phone.");
-		return { status: "unavailable" };
-	}
-	if (result.cancelled === true || result.answers.length === 0) return { status: "cancelled" };
-	const option = result.answers[0]?.options?.[0];
-	return { status: "ok", ...(option !== undefined ? { option } : {}) };
-}
+const VOICE_PHONE_BUSY_TEXT = "Close the active dialog before opening Voice phone.";
 
 async function showRedactedLogs(host: VoicePhoneHost, bin: string): Promise<void> {
 	const res = await runPanVoiceControl(host, bin, "logs", "Could not read PanVoice logs.", parsePanVoiceLogs);
@@ -332,12 +318,16 @@ async function showRedactedLogs(host: VoicePhoneHost, bin: string): Promise<void
 						: `Redacted lifecycle logs (${tail.length}):`,
 					...tail,
 				].join("\n");
-	await askOne(host, {
-		header: "PanVoice logs (redacted)",
-		question: body,
-		fixedChoices: true,
-		options: [{ label: "Close", description: "Dismiss redacted log view" }],
-	});
+	await askVoiceQuestion(
+		host,
+		{
+			header: "PanVoice logs (redacted)",
+			question: body,
+			fixedChoices: true,
+			options: [{ label: "Close", description: "Dismiss redacted log view" }],
+		},
+		VOICE_PHONE_BUSY_TEXT,
+	);
 }
 
 function buildWatchRestoreGuardLines(
@@ -366,19 +356,23 @@ async function runOptInInstall(
 	liveAttach: LiveAttachSnapshot,
 	currentSessionWatched: boolean,
 ): Promise<void> {
-	const confirm = await askOne(host, {
-		header: "Set up PanVoice",
-		question: [
-			"Run `panvoice install --json` to write PanVoice's user env and systemd unit, start `panvoice.service`, and configure Tailscale Serve HTTPS?",
-			"This does not open this PanCode session's attach line.",
-			...buildWatchRestoreGuardLines(st, liveAttach, currentSessionWatched),
-		].join("\n"),
-		fixedChoices: true,
-		options: [
-			{ label: "Cancel", description: "Leave PanVoice unconfigured" },
-			{ label: "Set up PanVoice", description: "Install and start the PanVoice user service" },
-		],
-	});
+	const confirm = await askVoiceQuestion(
+		host,
+		{
+			header: "Set up PanVoice",
+			question: [
+				"Run `panvoice install --json` to write PanVoice's user env and systemd unit, start `panvoice.service`, and configure Tailscale Serve HTTPS?",
+				"This does not open this PanCode session's attach line.",
+				...buildWatchRestoreGuardLines(st, liveAttach, currentSessionWatched),
+			].join("\n"),
+			fixedChoices: true,
+			options: [
+				{ label: "Cancel", description: "Leave PanVoice unconfigured" },
+				{ label: "Set up PanVoice", description: "Install and start the PanVoice user service" },
+			],
+		},
+		VOICE_PHONE_BUSY_TEXT,
+	);
 	if (confirm.status !== "ok" || confirm.option !== "Set up PanVoice") return;
 	const res = await runPanVoiceControl(host, bin, "install", "PanVoice setup failed.", (env) => ({
 		ok: true,
@@ -408,20 +402,24 @@ async function runOptInRestart(
 	liveAttach: LiveAttachSnapshot,
 	currentSessionWatched: boolean,
 ): Promise<void> {
-	const confirm = await askOne(host, {
-		header: "Restart PanVoice",
-		question: [
-			"Run `panvoice restart --json` to restart `panvoice.service`?",
-			...(st.watched.length === 0
-				? ["Restarting reloads PanVoice's daemon; any saved watches reconnect only to sessions with an open /attach line."]
-				: buildWatchRestoreGuardLines(st, liveAttach, currentSessionWatched)),
-		].join("\n"),
-		fixedChoices: true,
-		options: [
-			{ label: "Cancel", description: "Leave PanVoice running as it is" },
-			{ label: "Restart PanVoice", description: "Restart panvoice.service now" },
-		],
-	});
+	const confirm = await askVoiceQuestion(
+		host,
+		{
+			header: "Restart PanVoice",
+			question: [
+				"Run `panvoice restart --json` to restart `panvoice.service`?",
+				...(st.watched.length === 0
+					? ["Restarting reloads PanVoice's daemon; any saved watches reconnect only to sessions with an open /attach line."]
+					: buildWatchRestoreGuardLines(st, liveAttach, currentSessionWatched)),
+			].join("\n"),
+			fixedChoices: true,
+			options: [
+				{ label: "Cancel", description: "Leave PanVoice running as it is" },
+				{ label: "Restart PanVoice", description: "Restart panvoice.service now" },
+			],
+		},
+		VOICE_PHONE_BUSY_TEXT,
+	);
 	if (confirm.status !== "ok" || confirm.option !== "Restart PanVoice") return;
 	const res = await runPanVoiceControl(host, bin, "restart", "PanVoice restart failed.", () => ({
 		ok: true,
@@ -441,26 +439,30 @@ async function runOpenObserverLine(
 	currentSessionWatched: boolean,
 ): Promise<void> {
 	if (!host.attach?.admit) return;
-	const confirm = await askOne(host, {
-		header: "Open read-only phone line",
-		question: [
-			"Open this terminal's `/attach` line in read-only observer mode?",
-			"Observer clients can view transcript, status, and sanitized cards, and request brief summaries.",
-			"The phone cannot approve, deny, reply to questions, steer, interrupt, or act by voice.",
-			...(st.url ? [`Verified URL: ${st.url}`] : []),
-			...(currentSessionWatched
-				? [
-						"This session is in PanVoice's saved watches: PanVoice's rewatcher asks for pair, which PanCode caps strictly to observer.",
-					]
-				: []),
-			"Run `/attach off` at any time to close the line.",
-		].join("\n"),
-		fixedChoices: true,
-		options: [
-			{ label: "Cancel", description: "Keep this terminal's attach line off" },
-			{ label: "Open observer line", description: "Open read-only observer attach from off" },
-		],
-	});
+	const confirm = await askVoiceQuestion(
+		host,
+		{
+			header: "Open read-only phone line",
+			question: [
+				"Open this terminal's `/attach` line in read-only observer mode?",
+				"Observer clients can view transcript, status, and sanitized cards, and request brief summaries.",
+				"The phone cannot approve, deny, reply to questions, steer, interrupt, or act by voice.",
+				...(st.url ? [`Verified URL: ${st.url}`] : []),
+				...(currentSessionWatched
+					? [
+							"This session is in PanVoice's saved watches: PanVoice's rewatcher asks for pair, which PanCode caps strictly to observer.",
+						]
+					: []),
+				"Run `/attach off` at any time to close the line.",
+			].join("\n"),
+			fixedChoices: true,
+			options: [
+				{ label: "Cancel", description: "Keep this terminal's attach line off" },
+				{ label: "Open observer line", description: "Open read-only observer attach from off" },
+			],
+		},
+		VOICE_PHONE_BUSY_TEXT,
+	);
 	if (confirm.status !== "ok" || confirm.option !== "Open observer line") return;
 	// Re-check live state right before admitting so any line opened concurrently is preserved unchanged.
 	if (inspectLiveAttach(host.attach).state !== "off") {
@@ -478,32 +480,40 @@ export async function openVoicePhonePanel(host: VoicePhoneHost): Promise<void> {
 	const liveAttach = inspectLiveAttach(host.attach);
 	const bin = findExecutableOnPath("panvoice");
 	if (!bin) {
-		await askOne(host, {
-			header: "Voice phone (PanVoice)",
-			question: [
-				"PanVoice CLI: not found on PATH.",
-				`Live session line: ${liveAttach.label}`,
-				"Install the `panvoice` CLI on PATH, then reopen /voice phone to inspect status or opt in to setup.",
-			].join("\n"),
-			fixedChoices: true,
-			options: [{ label: "Close", description: "Dismiss without changing anything" }],
-		});
+		await askVoiceQuestion(
+			host,
+			{
+				header: "Voice phone (PanVoice)",
+				question: [
+					"PanVoice CLI: not found on PATH.",
+					`Live session line: ${liveAttach.label}`,
+					"Install the `panvoice` CLI on PATH, then reopen /voice phone to inspect status or opt in to setup.",
+				].join("\n"),
+				fixedChoices: true,
+				options: [{ label: "Close", description: "Dismiss without changing anything" }],
+			},
+			VOICE_PHONE_BUSY_TEXT,
+		);
 		return;
 	}
 
 	const statusRes = await runPanVoiceControl(host, bin, "status", "PanVoice status failed.", parsePanVoiceStatus);
 	if (statusRes === null) return;
 	if (!statusRes.ok) {
-		await askOne(host, {
-			header: "Voice phone (PanVoice)",
-			question: [
-				`PanVoice status error: ${statusRes.error}`,
-				`Live session line: ${liveAttach.label}`,
-				"No daemon actions were run.",
-			].join("\n"),
-			fixedChoices: true,
-			options: [{ label: "Close", description: "Dismiss without changing anything" }],
-		});
+		await askVoiceQuestion(
+			host,
+			{
+				header: "Voice phone (PanVoice)",
+				question: [
+					`PanVoice status error: ${statusRes.error}`,
+					`Live session line: ${liveAttach.label}`,
+					"No daemon actions were run.",
+				].join("\n"),
+				fixedChoices: true,
+				options: [{ label: "Close", description: "Dismiss without changing anything" }],
+			},
+			VOICE_PHONE_BUSY_TEXT,
+		);
 		return;
 	}
 
@@ -551,12 +561,16 @@ export async function openVoicePhonePanel(host: VoicePhoneHost): Promise<void> {
 	}
 	options.push({ label: "Close", description: "Dismiss without changing PanVoice or attach state" });
 
-	const reply = await askOne(host, {
-		header: "Voice phone (PanVoice)",
-		question: lines.join("\n"),
-		fixedChoices: true,
-		options,
-	});
+	const reply = await askVoiceQuestion(
+		host,
+		{
+			header: "Voice phone (PanVoice)",
+			question: lines.join("\n"),
+			fixedChoices: true,
+			options,
+		},
+		VOICE_PHONE_BUSY_TEXT,
+	);
 	if (reply.status !== "ok" || reply.option === undefined || reply.option === "Close") return;
 	if (reply.option === "Open read-only line (observer)") {
 		await runOpenObserverLine(host, st, currentSessionWatched);

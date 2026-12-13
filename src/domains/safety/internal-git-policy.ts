@@ -186,12 +186,17 @@ function neutralizingConfig(key: string): string[] | null {
 			return configWord(key, "checkout");
 		// Read only by commands PanCode never runs itself: aliases, patch output
 		// (internal reads carry --no-ext-diff and --no-textconv), interactive
-		// add, difftool, mergetool and commit trailers.
+		// add, difftool, mergetool, web--browse, help, gui, send-email and
+		// commit trailers.
 		case "alias":
 		case "diff":
 		case "interactive":
 		case "difftool":
 		case "mergetool":
+		case "browser":
+		case "man":
+		case "guitool":
+		case "sendemail":
 		case "trailer":
 			return [];
 		default:

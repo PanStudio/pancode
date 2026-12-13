@@ -13,6 +13,8 @@ import {
 	renderHubImportPlan,
 } from "../domains/interop/index.js";
 import { printError } from "./argv.js";
+import { parseCommandFlags } from "./lib/flags.js";
+import { helpRequested } from "./lib/help.js";
 
 const HELP = `pancode hub import <path|github-tree-url> [--user|--project] [--format claude|codex] [--dry-run] [--json] [--yes]
 
@@ -36,36 +38,48 @@ interface Parsed {
 	dryRun: boolean;
 	json: boolean;
 	yes: boolean;
-	help: boolean;
 }
 
 function parse(args: ReadonlyArray<string>): Parsed {
-	const out: Parsed = { dryRun: false, json: false, yes: false, help: false };
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		if (!arg) continue;
-		if (arg === "--help" || arg === "-h") out.help = true;
-		else if (arg === "--json") out.json = true;
-		else if (arg === "--yes") out.yes = true;
-		else if (arg === "--dry-run") out.dryRun = true;
-		else if (arg === "--user" || arg === "--project") {
-			const scope = arg === "--user" ? "user" : "project";
-			if (out.scope && out.scope !== scope) throw new Error("--user and --project are mutually exclusive");
-			out.scope = scope;
-		} else if (arg === "--format") {
-			const value = args[++i];
-			const format =
-				value === "claude" || value === "claude-code" ? "claude-code" : value === "codex" ? "codex" : undefined;
-			if (!format) throw new Error("--format requires claude or codex");
-			out.format = format;
-		} else if (arg.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-		else if (out.source) throw new Error("hub import takes exactly one path or GitHub tree URL");
-		else out.source = arg;
+	const parsed = parseCommandFlags(args, {
+		json: { kind: "boolean" },
+		yes: { kind: "boolean" },
+		"dry-run": { kind: "boolean" },
+		user: { kind: "boolean" },
+		project: { kind: "boolean" },
+		format: { kind: "value" },
+	});
+	if (!parsed.ok) throw new Error(parsed.message);
+	const { flags, positional } = parsed;
+	if (flags.user && flags.project) throw new Error("--user and --project are mutually exclusive");
+	const scope = flags.user ? "user" : flags.project ? "project" : undefined;
+	let format: "claude-code" | "codex" | undefined;
+	if (flags.format !== undefined) {
+		format =
+			flags.format === "claude" || flags.format === "claude-code"
+				? "claude-code"
+				: flags.format === "codex"
+					? "codex"
+					: undefined;
+		if (!format) throw new Error("--format requires claude or codex");
 	}
-	return out;
+	const sources = positional.filter((arg) => arg.length > 0);
+	if (sources.length > 1) throw new Error("hub import takes exactly one path or GitHub tree URL");
+	return {
+		...(sources[0] !== undefined ? { source: sources[0] } : {}),
+		...(scope !== undefined ? { scope } : {}),
+		...(format !== undefined ? { format } : {}),
+		dryRun: flags["dry-run"] === true,
+		json: flags.json === true,
+		yes: flags.yes === true,
+	};
 }
 
 export async function runHubImport(args: ReadonlyArray<string>): Promise<number> {
+	if (helpRequested(args)) {
+		process.stdout.write(HELP);
+		return 0;
+	}
 	let parsed: Parsed;
 	try {
 		parsed = parse(args);
@@ -73,9 +87,9 @@ export async function runHubImport(args: ReadonlyArray<string>): Promise<number>
 		printError(error instanceof Error ? error.message : String(error));
 		return 2;
 	}
-	if (parsed.help || !parsed.source) {
+	if (!parsed.source) {
 		process.stdout.write(HELP);
-		return parsed.help ? 0 : 2;
+		return 2;
 	}
 	const emit = (value: unknown): void => {
 		process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);

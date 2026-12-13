@@ -91,7 +91,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 		"",
 		"fleet hosts add <id> --host <SSH alias or address> [--user <name>] [--port <number>] [--identity-file <path>] [--entry <worker command>] [--version-command <command>] [--labels <comma-separated labels>] [--max-workers <number>] [--test] [--record]",
 	],
-	["fleet hosts discover", "list Tailscale peers and which ones are registered hosts", "fleet hosts discover [--json]"],
+	["fleet hosts discover", "list your own computers from Tailscale and SSH config", "fleet hosts discover [--json]"],
 	[
 		"fleet hosts install",
 		"preview a user-level install of this exact client; --yes executes",
@@ -148,7 +148,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	[
 		"gui background install",
 		"",
-		"gui background install [--handover] [--open] [--port <1-65535>] [--listen <ip>] [--directory <dir>] [--prefix <dir>] [--json]",
+		"gui background install [--handover] [--open] [--port <1-65535>] [--listen <ip>] [--tailnet] [--directory <dir>] [--prefix <dir>] [--json]",
 	],
 	[
 		"gui background status",
@@ -248,7 +248,11 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	],
 	["semantic status", "", "semantic status [--json]"],
 	["session artifacts", "", "session artifacts <session> [read <id>] [--all-projects] [--json]"],
-	["session attach", "", "session attach <id> [--role observer|approver|pair] [--label <name>] [--json]"],
+	[
+		"session attach",
+		"",
+		"session attach <id> [--role observer|approver|pair] [--label <name>] [--json [--protocol 1|2]]",
+	],
 	["session compact", "", "session compact <session> [--instructions <text>] [--json]"],
 	["session export", "", "session export <session> [--format md|html|jsonl] [--out <path>] [--all-projects] [--json]"],
 	["session fork", "", "session fork <session> [--at <turnId>] [--name <name>] [--json]"],
@@ -401,7 +405,7 @@ export const TOP_LEVEL_USAGE: Readonly<Record<string, string>> = {
 	connections: "connections [--json] [--probe [--reasoning] [--tools [--tools-timeout <duration>]]] [--connection <id>]",
 	routes: "routes [--why <role>] [--json]",
 	doctor: "doctor [--fix [--yes]] [--json] [--verbose] [--deep [--tools-timeout <duration>]]",
-	gui: "gui [--path </app/path>] [--open | --no-open] [--foreground | --reuse-background] [--port <0-65535>] [--listen <ip>] [--idle-exit <duration>] [--log-file <file>] [--token-stdin]",
+	gui: "gui [--path </app/path>] [--open | --no-open] [--foreground | --reuse-background] [--port <0-65535>] [--listen <ip>] [--tailnet] [--idle-exit <duration>] [--log-file <file>] [--token-stdin]",
 	models: "models [<search>] [--connection <id>] [--json] [--offline]",
 	paths: "paths [--json]",
 	help: "help [<command> [<subcommand>...]] [--all] [--json] [--topics]",

@@ -54,6 +54,7 @@ import {
 	type TerminateRequest,
 	terminateRequestPath,
 } from "../lib/heartbeat/heartbeat.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { jsonFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import type { SessionHistoryVerb } from "./session-history.js";
@@ -290,28 +291,25 @@ function runUnifiedList(options: { canonicalCwd: string | null; staleOnly: boole
 }
 
 function runList(args: ReadonlyArray<string>): number {
-	let json = false;
-	let staleOnly = false;
-	let includeSaved = false;
-	let all = false;
-	let cwdArg: string | undefined;
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index];
-		if (arg === "--json") json = true;
-		else if (arg === "--stale") staleOnly = true;
-		else if (arg === "--include-saved") includeSaved = true;
-		else if (arg === "--all") all = true;
-		else if (arg === "--cwd") {
-			const value = args[index + 1];
-			if (value === undefined || value.startsWith("-")) {
-				return listFailure(args.includes("--json"), "usage", "--cwd requires a directory path", 2, USAGE);
-			}
-			cwdArg = value;
-			index += 1;
-		} else {
-			return listFailure(args.includes("--json"), "usage", `unexpected argument: ${arg}`, 2, USAGE);
-		}
+	const parsed = parseCommandFlags(args, {
+		json: { kind: "boolean" },
+		stale: { kind: "boolean" },
+		"include-saved": { kind: "boolean" },
+		all: { kind: "boolean" },
+		cwd: { kind: "value" },
+	});
+	if (!parsed.ok) return listFailure(args.includes("--json"), parsed.slug, parsed.message, 2, USAGE);
+	const json = parsed.flags.json === true;
+	if (parsed.positional.length > 0) {
+		return listFailure(json, "usage", `unexpected argument: ${parsed.positional[0]}`, 2, USAGE);
 	}
+	const cwdArg = parsed.flags.cwd;
+	if (cwdArg !== undefined && (cwdArg.length === 0 || cwdArg.startsWith("-"))) {
+		return listFailure(json, "usage", "--cwd requires a directory path", 2, USAGE);
+	}
+	const staleOnly = parsed.flags.stale === true;
+	const includeSaved = parsed.flags["include-saved"] === true;
+	const all = parsed.flags.all === true;
 	let canonicalCwd: string | null = null;
 	if (cwdArg !== undefined) {
 		const dir = canonicalExistingDir(cwdArg);
@@ -403,24 +401,27 @@ function startFailure(json: boolean, slug: ErrorSlug, message: string, code: num
 }
 
 async function runStart(args: ReadonlyArray<string>): Promise<number> {
-	let cwd: string | undefined;
-	let resume: string | undefined;
-	let requestId: string | undefined;
-	let json = false;
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index];
-		if (arg === "--json") json = true;
-		else if (arg === "--cwd" || arg === "--resume" || arg === "--request-id") {
-			const value = args[index + 1];
-			if (value === undefined || value.startsWith("-")) {
-				return startFailure(args.includes("--json"), "usage", `${arg} requires a value`, 2, USAGE);
-			}
-			if (arg === "--cwd") cwd = value;
-			else if (arg === "--resume") resume = value;
-			else requestId = value;
-			index += 1;
-		} else {
-			return startFailure(args.includes("--json"), "usage", `unexpected argument: ${arg}`, 2, USAGE);
+	const parsed = parseCommandFlags(args, {
+		json: { kind: "boolean" },
+		cwd: { kind: "value" },
+		resume: { kind: "value" },
+		"request-id": { kind: "value" },
+	});
+	if (!parsed.ok) return startFailure(args.includes("--json"), parsed.slug, parsed.message, 2, USAGE);
+	const json = parsed.flags.json === true;
+	if (parsed.positional.length > 0) {
+		return startFailure(json, "usage", `unexpected argument: ${parsed.positional[0]}`, 2, USAGE);
+	}
+	const cwd = parsed.flags.cwd;
+	const resume = parsed.flags.resume;
+	const requestId = parsed.flags["request-id"];
+	for (const [flag, value] of [
+		["--cwd", cwd],
+		["--resume", resume],
+		["--request-id", requestId],
+	] as const) {
+		if (value !== undefined && (value.length === 0 || value.startsWith("-"))) {
+			return startFailure(json, "usage", `${flag} requires a value`, 2, USAGE);
 		}
 	}
 	if (cwd === undefined) {
@@ -447,18 +448,14 @@ interface InspectArgs {
 	json: boolean;
 }
 
-function parseInspect(args: ReadonlyArray<string>): InspectArgs | string {
-	let id: string | undefined;
-	let json = false;
-	for (const arg of args) {
-		if (arg === "--json") json = true;
-		else if (arg.startsWith("-")) return `unknown flag: ${arg}`;
-		else if (id === undefined) id = arg;
-		else return `unexpected argument: ${arg}`;
-	}
-	if (id === undefined) return "missing <id>";
-	if (id.trim().length === 0) return "<id> is empty";
-	return { id, json };
+function parseInspect(args: ReadonlyArray<string>): InspectArgs | { slug: ErrorSlug; message: string } {
+	const parsed = parseCommandFlags(args, { json: { kind: "boolean" } });
+	if (!parsed.ok) return { slug: parsed.slug, message: parsed.message };
+	const [id, extra] = parsed.positional;
+	if (extra !== undefined) return { slug: "usage", message: `unexpected argument: ${extra}` };
+	if (id === undefined) return { slug: "usage", message: "missing <id>" };
+	if (id.trim().length === 0) return { slug: "usage", message: "<id> is empty" };
+	return { id, json: parsed.flags.json === true };
 }
 
 function inspectFailure(json: boolean, slug: ErrorSlug, message: string, code: number, usage = ""): number {
@@ -497,9 +494,8 @@ function resolveLiveInspectTarget(
 
 function runInspect(args: ReadonlyArray<string>): number {
 	const parsed = parseInspect(args);
-	if (typeof parsed === "string") {
-		const slug: ErrorSlug = parsed.startsWith("unknown flag") ? "unknown_flag" : "usage";
-		return inspectFailure(args.includes("--json"), slug, parsed, 2, USAGE);
+	if ("slug" in parsed) {
+		return inspectFailure(args.includes("--json"), parsed.slug, parsed.message, 2, USAGE);
 	}
 	const { id, json } = parsed;
 	const listed = listLiveSessions();
@@ -620,28 +616,23 @@ interface TerminateArgs {
 	json: boolean;
 }
 
-function parseTerminate(args: ReadonlyArray<string>): TerminateArgs | string {
-	let id: string | undefined;
-	let force = false;
-	let json = false;
+function parseTerminate(args: ReadonlyArray<string>): TerminateArgs | { slug: ErrorSlug; message: string } {
+	const parsed = parseCommandFlags(args, {
+		force: { kind: "boolean" },
+		json: { kind: "boolean" },
+		reason: { kind: "value" },
+	});
+	if (!parsed.ok) return { slug: parsed.slug, message: parsed.message };
+	const [id, extra] = parsed.positional;
+	if (extra !== undefined) return { slug: "usage", message: `unexpected argument: ${extra}` };
+	if (id === undefined) return { slug: "usage", message: "missing <id>" };
+	if (id.trim().length === 0) return { slug: "usage", message: "<id> is empty" };
 	let reason: string | null = null;
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index];
-		if (arg === "--force") force = true;
-		else if (arg === "--json") json = true;
-		else if (arg === "--reason") {
-			const value = args[index + 1];
-			if (value === undefined || value.trim().length === 0) return "--reason needs a value";
-			reason = printable(value);
-			index += 1;
-		} else if (arg?.startsWith("--reason=")) reason = printable(arg.slice("--reason=".length));
-		else if (arg?.startsWith("-")) return `unknown flag: ${arg}`;
-		else if (id === undefined && arg !== undefined) id = arg;
-		else return `unexpected argument: ${arg}`;
+	if (parsed.flags.reason !== undefined) {
+		if (parsed.flags.reason.trim().length === 0) return { slug: "usage", message: "--reason needs a value" };
+		reason = printable(parsed.flags.reason);
 	}
-	if (id === undefined) return "missing <id>";
-	if (id.trim().length === 0) return "<id> is empty";
-	return { id, force, reason, json };
+	return { id, force: parsed.flags.force === true, reason, json: parsed.flags.json === true };
 }
 
 interface TerminateReport {
@@ -670,9 +661,8 @@ function terminateFailure(json: boolean, slug: ErrorSlug, message: string, code:
 
 async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 	const parsed = parseTerminate(args);
-	if (typeof parsed === "string") {
-		const slug = parsed.startsWith("unknown flag") ? "unknown_flag" : "usage";
-		return terminateFailure(args.includes("--json"), slug, parsed, 2, USAGE);
+	if ("slug" in parsed) {
+		return terminateFailure(args.includes("--json"), parsed.slug, parsed.message, 2, USAGE);
 	}
 	const { id, force, reason, json } = parsed;
 	try {

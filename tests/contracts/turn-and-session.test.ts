@@ -38,7 +38,7 @@ import {
 	telemetryRunsDirectory,
 	telemetrySessionDirectory,
 } from "../../src/core/telemetry/paths.js";
-import { templateToolConstraints, turnScopeGuidance } from "../../src/core/turn-constraints.js";
+import { templateTurnConstraints, turnScopeGuidance } from "../../src/core/turn-constraints.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { foldWorkingSet } from "../../src/domains/context/working-set/fold.js";
 import { resolveRecall, resolveRecallByPath } from "../../src/domains/context/working-set/recall.js";
@@ -1307,7 +1307,7 @@ describe("turn-recovery-lifecycle", () => {
 describe("turn-scope-shell-note", () => {
 	test("a narrowed scope that keeps bash beside the file tools says what the file tools are for", () => {
 		const guidance = turnScopeGuidance(
-			templateToolConstraints({ name: "desk:advance", allowedTools: ["read", "grep", "find", "ls", "bash", "write"] }),
+			templateTurnConstraints({ name: "desk:advance", allowedTools: ["read", "grep", "find", "ls", "bash", "write"] }),
 		);
 		ok(
 			guidance.includes(
@@ -1316,7 +1316,7 @@ describe("turn-scope-shell-note", () => {
 			guidance,
 		);
 		strictEqual(
-			turnScopeGuidance(templateToolConstraints({ name: "x", allowedTools: ["bash", "write"] })).includes("admitted for"),
+			turnScopeGuidance(templateTurnConstraints({ name: "x", allowedTools: ["bash", "write"] })).includes("admitted for"),
 			false,
 		);
 	});

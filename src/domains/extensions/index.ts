@@ -47,9 +47,7 @@ export {
 	repairExtensionInstallRecords,
 } from "./state.js";
 export {
-	type ExtensionReloadCandidate,
 	type ExtensionReloadCommitted,
-	type ExtensionReloadPrepareResult,
 	type ExtensionReloadRejection,
 	type ExtensionScope,
 	type ExtensionSnapshot,

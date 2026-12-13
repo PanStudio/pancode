@@ -50,12 +50,9 @@
  * Every other event passes through byte-identical.
  */
 
+import { isRecord } from "../core/type-guards.js";
 import type { AgentEvent } from "../engine/types.js";
 import type { PancodeWorkerEvent } from "../engine/worker-events.js";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null;
-}
 
 /** A message whose content is only its thinking text, without the signature. */
 function withoutContent(message: unknown): unknown {

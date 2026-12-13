@@ -106,6 +106,15 @@ function workerApprovalRequestView(
 	};
 }
 
+type WorkerWithdrawCause =
+	| "timeout"
+	| "terminal"
+	| "revoked"
+	| "answered"
+	| "answered-main"
+	| "answered-judge"
+	| "answered-other";
+
 export interface WorkerEscalations {
 	maybeOpen(): void;
 	refusalOf(entry: WorkerEscalationEntry): string | null;
@@ -113,7 +122,7 @@ export interface WorkerEscalations {
 	announceExpiry(
 		entry: WorkerEscalationEntry,
 		fallback: "deny" | "fail",
-		cause: "timeout" | "terminal" | "late-answer" | "revoked" | "answered",
+		cause: WorkerWithdrawCause | "late-answer",
 	): void;
 	requeue(entry: WorkerEscalationEntry): void;
 	/** The asks waiting behind the card on screen, as their cards would show them. */
@@ -286,7 +295,7 @@ export function createWorkerEscalations(
 	const announceExpiry = (
 		entry: WorkerEscalationEntry,
 		fallback: "deny" | "fail",
-		cause: "timeout" | "terminal" | "late-answer" | "revoked" | "answered",
+		cause: WorkerWithdrawCause | "late-answer",
 	): void => {
 		const heldFor = heldWorkerCeilings.get(entry.requestId);
 		dropCountdown(entry.requestId);
@@ -306,7 +315,13 @@ export function createWorkerEscalations(
 						? `${call} no longer needs an answer: the ask was withdrawn, and the call did not run.`
 						: cause === "answered"
 							? `${call} was answered in another PanCode session.`
-							: `Your answer to ${call} came too late. It did not run, ${after}.`;
+							: cause === "answered-main"
+								? `${call} was decided by the main agent.`
+								: cause === "answered-judge"
+									? `${call} was decided by the safety judge.`
+									: cause === "answered-other"
+										? `${call} was already answered.`
+										: `Your answer to ${call} came too late. It did not run, ${after}.`;
 		deps.appendNotice("warn", `${what} /views dispatch:${entry.runId}`);
 	};
 
@@ -323,7 +338,7 @@ export function createWorkerEscalations(
 
 	const withdrawWorkers = (
 		matches: (entry: WorkerEscalationEntry) => boolean,
-		cause: "timeout" | "terminal" | "revoked" | "answered",
+		cause: WorkerWithdrawCause,
 		fallback?: "deny" | "fail",
 	): void => {
 		const active = state.pendingWorker !== null && matches(state.pendingWorker) ? state.pendingWorker : null;
@@ -370,9 +385,19 @@ export function createWorkerEscalations(
 		}
 		const { requestId, status, decidedBy } = change.resolved;
 		if (typeof requestId !== "string") return;
+		const cause: WorkerWithdrawCause =
+			status === "expired" || decidedBy === "timeout"
+				? "timeout"
+				: decidedBy === "revoked"
+					? "revoked"
+					: decidedBy === "main"
+						? "answered-main"
+						: decidedBy === "safety-judge"
+							? "answered-judge"
+							: "answered";
 		withdrawWorkers(
 			(entry) => entry.requestId === requestId,
-			status === "expired" || decidedBy === "timeout" ? "timeout" : decidedBy === "revoked" ? "revoked" : "answered",
+			cause,
 			change.resolved.fallback === "fail" ? "fail" : undefined,
 		);
 	});
@@ -380,25 +405,33 @@ export function createWorkerEscalations(
 	const unsubscribeSessionCreated = deps.bus.subscribe("session.created", reconsiderWorkerOwnership);
 	const unsubscribeWorkerResolution = deps.bus.subscribe("approval.resolved", (payload) => {
 		if (typeof payload.requestId !== "string") return;
+		const { requestId, status, decidedBy } = payload;
 		// A brokered request the owner revoked (turn cancel, session end) leaves
 		// the card the same way an expired one does.
-		if (payload.decidedBy !== "timeout" && payload.decidedBy !== "revoked" && payload.status !== "expired") {
-			// A held ask its owner answered leaves silently; this session never showed it.
-			if (foreignWorkers.delete(payload.requestId)) dropCountdown(payload.requestId);
-			// Answered by another PanCode process on this state directory through the run's grant records: a card still open
-			// for it here leaves and says so.
-			if (payload.decidedBy === "operator:another-process") {
-				const requestId = payload.requestId;
-				withdrawWorkers((entry) => entry.requestId === requestId, "answered");
-			}
+		if (decidedBy === "timeout" || decidedBy === "revoked" || status === "expired") {
+			const fallback = payload.fallback === "fail" ? "fail" : "deny";
+			withdrawWorkers((entry) => entry.requestId === requestId, decidedBy === "revoked" ? "revoked" : "timeout", fallback);
 			return;
 		}
-		const fallback = payload.fallback === "fail" ? "fail" : "deny";
-		withdrawWorkers(
-			(entry) => entry.requestId === payload.requestId,
-			payload.decidedBy === "revoked" ? "revoked" : "timeout",
-			fallback,
-		);
+		// A held ask its owner answered leaves silently; this session never showed it.
+		if (foreignWorkers.delete(requestId)) dropCountdown(requestId);
+		// Answers applied locally on this terminal already closed their own card.
+		if (
+			decidedBy === "operator" ||
+			decidedBy === "operator:forwarded-by-main" ||
+			(typeof decidedBy === "string" && decidedBy.startsWith("attach:"))
+		) {
+			return;
+		}
+		const cause: WorkerWithdrawCause =
+			decidedBy === "main"
+				? "answered-main"
+				: decidedBy === "safety-judge"
+					? "answered-judge"
+					: decidedBy === "operator:another-process"
+						? "answered"
+						: "answered-other";
+		withdrawWorkers((entry) => entry.requestId === requestId, cause);
 	});
 	const withdrawTerminalRun = (payload: { runId?: unknown }): void => {
 		if (typeof payload.runId !== "string") return;

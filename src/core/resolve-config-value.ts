@@ -4,7 +4,8 @@ import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 
-const commandResultCache = new Map<string, string | undefined>();
+const COMMAND_RESULT_TTL_MS = 5 * 60_000;
+const commandResultCache = new Map<string, { value: string; expiresAt: number }>();
 
 interface ConfigValueWarning {
 	code: "dynamic-command-in-static-resolution";
@@ -38,9 +39,14 @@ function shellCommand(command: string): string | undefined {
 }
 
 function executeCommand(commandConfig: string): string | undefined {
-	if (commandResultCache.has(commandConfig)) return commandResultCache.get(commandConfig);
+	const cached = commandResultCache.get(commandConfig);
+	if (cached !== undefined && performance.now() < cached.expiresAt) return cached.value;
 	const value = shellCommand(commandConfig.slice(1));
-	commandResultCache.set(commandConfig, value);
+	if (value === undefined) {
+		commandResultCache.delete(commandConfig);
+		return undefined;
+	}
+	commandResultCache.set(commandConfig, { value, expiresAt: performance.now() + COMMAND_RESULT_TTL_MS });
 	return value;
 }
 

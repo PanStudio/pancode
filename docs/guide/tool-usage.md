@@ -895,7 +895,7 @@ verify(check="frontend", path="site/index.html", browser="off")
 
 ## git: typed inspection, staging and commits
 
-Runs git through a fixed argv, never a shell, and accepts no free-form command string. Sources: [safe-exec.ts](../../src/tools/safe-exec.ts), [git-inspect.ts](../../src/tools/git-inspect.ts), [git-exec.ts](../../src/tools/git-exec.ts). Gateway capability. Read class and sequential: the inspection ops are reads, and `add` and `commit` are judged as the equivalent bash commands.
+Runs git through a fixed argv, never a shell, and accepts no free-form command string. Sources: [safe-exec.ts](../../src/tools/safe-exec.ts), [git-inspect.ts](../../src/core/git-inspect.ts), [git-exec.ts](../../src/tools/git-exec.ts). Gateway capability. Read class and sequential: the inspection ops are reads, and `add` and `commit` are judged as the equivalent bash commands.
 
 | Argument | Contract |
 | --- | --- |
@@ -932,7 +932,7 @@ The loop guard identifies a git call by the argv it will run and the cwd, so two
 ```text
 gateway(op="call", capability="git", args={op: "status"})
 gateway(op="call", capability="git", args={op: "diff", stat: true})
-gateway(op="call", capability="git", args={op: "diff", rev: "HEAD~1..HEAD", path: "src/tools/git-inspect.ts"})
+gateway(op="call", capability="git", args={op: "diff", rev: "HEAD~1..HEAD", path: "src/core/git-inspect.ts"})
 gateway(op="call", capability="git", args={op: "log", rev: "main", limit: 5, stat: true})
 gateway(op="call", capability="git", args={op: "show", rev: "HEAD~1"})
 gateway(op="call", capability="git", args={op: "add", paths: ["src/index.ts"]})

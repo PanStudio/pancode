@@ -17,6 +17,7 @@ import { makeDirectorySync } from "../core/make-directory.js";
 import { isLauncherWindow } from "../core/terminal-host.js";
 import { colorDepth } from "../core/terminal-preferences.js";
 import { type PaletteColor, paletteProjection } from "../core/theme-token-hex.js";
+import { workspaceConcern } from "../core/workspace-concern.js";
 import { validateReadableSessionForHome } from "../domains/session/history.js";
 import {
 	buildHomeEntries,
@@ -28,7 +29,6 @@ import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { promptSelect, promptText, type SelectChoice } from "./select.js";
 import { displayWidth, terminalColumns, truncate } from "./text-layout.js";
 import { expandFolderInput, validateFolderPath } from "./workspace-check.js";
-import { workspaceConcern } from "./workspace-concern.js";
 
 const ESC = "\u001B";
 const BEL = "\u0007";

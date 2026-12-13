@@ -7,7 +7,15 @@ import {
 	isEnvAssignment,
 	isRelativeCommandPath,
 	SHELL_RESERVED_PREFIXES,
-} from "./command-token.js";
+} from "../../core/command-token.js";
+import type { ShellToken } from "../../core/shell-scan.js";
+import {
+	COMMAND_SEPARATORS,
+	scanShellLike,
+	shellCommandArguments,
+	shellCommandWords,
+	splitSegments,
+} from "../../core/shell-scan.js";
 import {
 	collectInPlaceEditTargets,
 	collectInvokedWriteTargets,
@@ -20,14 +28,6 @@ import {
 import type { HeredocReader } from "./heredoc-bodies.js";
 import { removeHeredocBodies, withoutHeredocBodies } from "./heredoc-bodies.js";
 import { heredocDataTrusted, mayRunHeredocOutputs } from "./heredoc-scan.js";
-import type { ShellToken } from "./shell-scan.js";
-import {
-	COMMAND_SEPARATORS,
-	scanShellLike,
-	shellCommandArguments,
-	shellCommandWords,
-	splitSegments,
-} from "./shell-scan.js";
 import {
 	expandedShellSegments,
 	hasStandardInputRedirect,

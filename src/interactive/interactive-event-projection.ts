@@ -16,12 +16,7 @@ import { effectiveToolCall, gatewayChainReceipts } from "../core/tool-surface.js
 import type { NoticeLevel, NotificationLevel } from "../core/views/notice-words.js";
 import type { ChatCancelOptions, ChatLoopEvent, QueuedChatMessage } from "../session-control/chat-loop.js";
 import { COMPACTION_LINE_LEAD } from "../session-control/compaction-lines.js";
-import {
-	loopBlockedAuditReason,
-	loopBlockedStopReason,
-	toolBudgetAuditReason,
-	toolBudgetStopReason,
-} from "../session-control/loop-guard-interrupt.js";
+import { subscribeLoopGuardStop } from "../session-control/loop-guard-interrupt.js";
 import type { NoticeSource } from "../session-control/notice-source.js";
 import { subscribeSessionNotices } from "../session-control/session-notices.js";
 import { chainStepToolCallId, displayToolCall, gatewayChainSteps } from "../tools/gateway-display.js";
@@ -329,23 +324,18 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 			deps.appendTranscriptNotice(notice.level === "info" ? "info" : "warn", notice.message, "fleet");
 			deps.requestRender();
 		}),
+		subscribeLoopGuardStop(deps.bus, deps.chat),
 		deps.bus.subscribe("safety.loop_blocked", (payload) => {
 			const event = payload as LoopBlockedPayload | null | undefined;
 			if (!event || typeof event !== "object" || typeof event.tool !== "string" || typeof event.repeatCount !== "number") {
 				return;
 			}
-			if (event.disposition === "stop") {
-				deps.chat.cancel({
-					reason: loopBlockedStopReason(event),
-					source: "loop_guard",
-					auditReason: loopBlockedAuditReason(event),
-				});
-			} else if (event.disposition === "lockout") {
+			if (event.disposition === "lockout") {
 				deps.appendTranscriptNotice(
 					"warn",
 					`[loop-guard] ${event.tool} looped ${event.repeatCount}x; tools disabled for the rest of this turn, so the model answers from what it gathered.`,
 				);
-			} else {
+			} else if (event.disposition !== "stop") {
 				deps.appendTranscriptNotice(
 					"warn",
 					`[loop-guard] blocked ${event.tool}: identical call repeated ${event.repeatCount}x in window (block ${event.blocksThisTurn}/${event.budget} this turn).`,
@@ -364,15 +354,14 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 				return;
 			}
 			if (event.interrupted) {
-				deps.chat.cancel({
-					reason: toolBudgetStopReason(event),
-					source: "loop_guard",
-					auditReason: toolBudgetAuditReason(event),
-				});
-			} else if (event.rolled === true) {
+				deps.requestRender();
+				return;
+			}
+			if (event.rolled === true) {
 				// A silent roll (XR-6): the turn's closing record is its one transcript notice.
 				return;
-			} else if (typeof event.stepTool === "string") {
+			}
+			if (typeof event.stepTool === "string") {
 				deps.appendTranscriptNotice(
 					"info",
 					`[turn-policy] ${event.template ? `prompt template ${event.template}` : "this template"} runs one step per turn: ${event.stepTool} already ran its step, so the turn ends with a state summary.`,

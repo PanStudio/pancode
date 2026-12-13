@@ -143,16 +143,14 @@ export function createFlowLedger(deps: {
 				pending.delete(null);
 			}
 		}
-		if (id !== loadedFor) {
-			// A different session: its ledger is the only authority for what it
-			// carries. Entries still pending for the old session stay queued under
-			// its id and are written when it is current again.
-			writeFailure = null;
-			carried = mergeFlowRestrictions(
-				id === null ? null : known.get(id),
-				...(pending.get(id) ?? []).map((item) => item.set),
-			);
-		}
+		// A different session: its ledger is the only authority for what it
+		// carries. Entries still pending for the old session stay queued under
+		// its id and are written when it is current again.
+		writeFailure = null;
+		carried = mergeFlowRestrictions(
+			id === null ? null : known.get(id),
+			...(pending.get(id) ?? []).map((item) => item.set),
+		);
 		loadedFor = id;
 		if (id === null) {
 			readFailure = null;

@@ -542,7 +542,7 @@ export function commitCandidateWork(
 		authoredPaths,
 		...(mergeRoots !== undefined && mergeRoots.length > 0 ? { mergeRoots } : {}),
 		...(agentId !== undefined ? { agentId } : {}),
-		excludedPaths: [".pancode/codemap.json", ".pancode/codewiki.json", ".pancode/state.json"],
+		excludedPaths: [".pancode/codemap.json", ".pancode/state.json"],
 	});
 }
 

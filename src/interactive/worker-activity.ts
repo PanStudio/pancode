@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { formatCountdown, formatWaitClock } from "../core/format-time.js";
+import { formatCount, formatCountdown, formatWaitClock } from "../core/format-time.js";
 import { UNICODE_GLYPH } from "../core/glyphs.js";
 import type { RunCell, RunIntegrity } from "../core/run-row.js";
 import type { CompletedRunCaveat } from "../domains/dispatch/failure-headline.js";
@@ -215,6 +215,18 @@ export function compactQuantity(display: string): string | null {
 }
 
 /**
+ * A read-model count in the shared row form, its qualifier kept: `≥10,810` reads `≥10.8k`. A wholly unknown figure is
+ * null, because `unknown tokens` tells a reader nothing they can act on.
+ */
+export function countFigure(display: string): string | null {
+	const figure = compactQuantity(display);
+	if (figure === null) return null;
+	const match = /^(≥|≈|~|>=)?\s*(\d[\d,]*(?:\.\d+)?)$/u.exec(figure);
+	const value = Number(match?.[2]?.replaceAll(",", ""));
+	return match === null || !Number.isFinite(value) ? figure : `${match[1] ?? ""}${formatCount(value)}`;
+}
+
+/**
  * The descriptor vocabulary's progressive verbs in the past tense. A verb that
  * names a tool rather than an act (`context`, `tasks`) reads the same either way.
  * A check that ran is `checked`, because `verified` would read as a pass on a
@@ -266,7 +278,7 @@ const TOOLS_THE_VERB_NAMES: ReadonlySet<string> = new Set([
  */
 const WAITING_FOR_APPROVAL = "needs approval";
 
-export interface WorkerActionParts {
+interface WorkerActionParts {
 	verb: string;
 	/** What the call acts on, marked when the safety layer cut it. Empty when nothing safe is known. */
 	object: string;

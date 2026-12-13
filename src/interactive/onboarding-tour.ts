@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** First-run and `/tour` walkthrough built on `PancodeOverlayFrame` and `MouseRegion`. */
 
-import { asciiOnly } from "../core/terminal-preferences.js";
+import { asciiOnly, screenReaderMode } from "../core/terminal-preferences.js";
 import { markWelcomeSeen } from "../core/welcome-seen.js";
 import {
 	type Component,
@@ -88,7 +88,7 @@ export function launchOnboardingTour(
 	markWelcomeSeen();
 	const hasRail = isSidebarRailEligible(tui.mode);
 	const steps = STEPS.filter(([, , , gate]) => !gate || (hasRail && (gate === "rail" || isPantermControlAvailable())));
-	if (asciiOnly() || process.env.PANCODE_SCREEN_READER === "1") {
+	if (asciiOnly() || screenReaderMode()) {
 		const overview = `${steps.map(([title, , body], i) => `${i + 1}. ${title}: ${body}`).join("\n")}\nTry asking Panos: "${STARTER_PROMPT}".`;
 		appendNotice("info", options.firstRun ? ACCESSIBLE_NOTICE : overview, options.noticeSink);
 		tui.requestRender();

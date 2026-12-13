@@ -19,18 +19,12 @@ import type { OverlayTransitions } from "../overlay-transitions.js";
 import type { PermissionInspectionHint } from "../permission-hint.js";
 import type { PermissionOverlayBodyHandle } from "../permission-overlay.js";
 import { createPermissionOverlayBody } from "../permission-overlay.js";
-import {
-	permissionOverlayHint,
-	permissionOverlayTone,
-	permissionRailTitle,
-	permissionReviewHint,
-} from "../permission-overlay-model.js";
+import { permissionOverlayHint, permissionRailTitle, permissionReviewHint } from "../permission-overlay-model.js";
 import { bindDockedWorkerApproval } from "../worker-activity.js";
 
 export interface WirePermissionOverlayContext {
 	app: Pick<InteractiveDeps, "bus" | "chat" | "dispatch" | "getSettings" | "session" | "toolRegistry">;
 	tui: ApplicationInputTui;
-	editor: { getText(): string };
 	busNoticeSink: Parameters<typeof appendNotice>[2];
 	chatRenderer: { applyEvent(event: ToolApprovalStateEvent): void };
 	showOverlayFrame: typeof showPancodeOverlayFrame;
@@ -95,7 +89,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 						room: context?.room ?? Number.POSITIVE_INFINITY,
 						waiting: overlayPermission.waitingViews(),
 					}),
-				tone: permissionOverlayTone(view),
+				tone: "pendingAnswer",
 				footerHint: (innerWidth) => {
 					const stopVerb = view.origin.kind === "worker" && !app.chat.isStreaming() ? null : undefined;
 					if (body.isReviewing()) return permissionReviewHint(innerWidth, stopVerb);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { formatCount, formatElapsed } from "../core/format-time.js";
+import { formatElapsed } from "../core/format-time.js";
 /** The run table: columns by tier and width, the status and activity cells, and the table rows. */
 import { type BoardColumn, tierPolicy } from "../core/presentation-tier.js";
 import { USAGE_NOT_MEASURED } from "../core/views/usage-words.js";
@@ -42,7 +42,13 @@ import {
 	toneRole,
 	widthClass,
 } from "./theme/index.js";
-import { approvalWaitWords, compactQuantity, completedRunMark, workerActivityWords } from "./worker-activity.js";
+import {
+	approvalWaitWords,
+	compactQuantity,
+	completedRunMark,
+	countFigure,
+	workerActivityWords,
+} from "./worker-activity.js";
 
 export interface RunTableOptions {
 	/** The run under the cursor; when given, every row reserves the cursor column. */
@@ -67,11 +73,8 @@ const NO_VALUE = GLYPH.none;
  * read model's coverage clause is longer than the column; the run's facts and record carry it.
  */
 function tableFigure(display: string): string {
-	const figure = compactQuantity(display);
-	if (figure === null) return NO_VALUE;
-	const match = /^(≥|≈|~|>=)?([\d,]+)$/u.exec(figure);
-	if (match?.[2] === undefined) return boundMark(figure);
-	return boundMark(`${match[1] ?? ""}${formatCount(Number(match[2].replaceAll(",", "")))}`);
+	const figure = countFigure(display);
+	return figure === null ? NO_VALUE : boundMark(figure);
 }
 
 function firstLine(text: string): string {

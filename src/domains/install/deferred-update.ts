@@ -22,7 +22,6 @@ import {
 	realpathSync,
 	rmSync,
 	statSync,
-	unlinkSync,
 	writeSync,
 } from "node:fs";
 import * as os from "node:os";
@@ -31,6 +30,7 @@ import * as path from "node:path";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { PACKAGE_NAME } from "../../core/package-root.js";
+import { isSameOrDescendant } from "../../core/path-containment.js";
 import { processBirthToken } from "../../core/process-identity.js";
 import { packageManagerLaunch } from "../../core/self-update.js";
 import type { Installation } from "./install-method.js";
@@ -96,15 +96,14 @@ function real(path: string): string | null {
 	}
 }
 
-/** Owned by this (non-root) user and accepts a new file, tested without sudo. */
+/** Owned by this (non-root) user and writable without sudo, checked without creating files. */
 function userWritable(dir: string): boolean {
 	const uid = process.getuid?.();
 	if (uid === undefined || uid === 0) return false;
 	try {
-		if (statSync(dir).uid !== uid) return false;
-		const probe = join(dir, `.pancode-write-${process.pid}`);
-		closeSync(openSync(probe, "wx", 0o600));
-		unlinkSync(probe);
+		const stats = statSync(dir);
+		if (!stats.isDirectory() || stats.uid !== uid) return false;
+		fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
 		return true;
 	} catch {
 		return false;
@@ -114,7 +113,7 @@ function userWritable(dir: string): boolean {
 /** True when `bin/pancode` is the launcher of this very package root. */
 function launcherOf(bin: string, root: string): boolean {
 	const target = real(join(bin, "pancode"));
-	return target !== null && (target === root || target.startsWith(root + sep));
+	return target !== null && isSameOrDescendant(target, root);
 }
 
 function onPath(name: string): string | null {

@@ -6,7 +6,8 @@ import { pancodeStateDir } from "../core/xdg.js";
 import type { SealVerdict } from "../domains/telemetry/seal.js";
 import { describeSealMismatch, readTelemetryScopeFiles, verifyTelemetryScope } from "../domains/telemetry/seal.js";
 import { printError } from "./argv.js";
-import { resolveTelemetryTarget } from "./telemetry-target.js";
+import { parseCommandFlags } from "./lib/flags.js";
+import { resolveSessionSelector, resolveTelemetryTarget } from "./telemetry-target.js";
 
 const HELP = `pancode telemetry verify <session | scope-dir | archive> [--imported <install-id>] [--json]
 pancode telemetry verify --run <run-id> [--imported <install-id>] [--json]
@@ -40,63 +41,66 @@ async function verifyArchive(path: string, json: boolean): Promise<number> {
 	return check.failure === null ? 0 : 1;
 }
 
-/** Exit 0 verified, 1 failed or unsealed, 2 on usage errors (#434). */
+const VERIFY_FLAGS = {
+	json: { kind: "boolean" },
+	run: { kind: "value" },
+	imported: { kind: "value" },
+} as const;
+
+/** Exit 0 verified, 1 failed, unsealed or missing/unreadable scope, 2 on usage errors (#434). */
 export async function runTelemetryVerify(argv: ReadonlyArray<string>): Promise<number> {
 	if (argv.includes("--help") || argv.includes("-h")) {
 		process.stdout.write(HELP);
 		return 0;
 	}
-	let json = false;
-	let target: string | undefined;
-	const values = new Map<string, string>();
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index] as string;
-		if (arg === "--json") json = true;
-		else if (
-			(arg === "--run" || arg === "--imported") &&
-			!values.has(arg) &&
-			argv[index + 1] !== undefined &&
-			!argv[index + 1]?.startsWith("-")
-		) {
-			values.set(arg, argv[index + 1] as string);
-			index += 1;
-		} else if (!arg.startsWith("-") && target === undefined) target = arg;
-		else {
-			process.stderr.write(HELP);
-			return 2;
-		}
+	const parsed = parseCommandFlags(argv, VERIFY_FLAGS);
+	if (!parsed.ok) {
+		printError(parsed.message);
+		process.stderr.write(HELP);
+		return 2;
 	}
-	const runId = values.get("--run");
-	if ((target === undefined) === (runId === undefined)) {
+	const json = parsed.flags.json === true;
+	const runId = parsed.flags.run;
+	const target = parsed.positional[0];
+	if (parsed.positional.length > 1 || (target === undefined) === (runId === undefined)) {
 		process.stderr.write(HELP);
 		return 2;
 	}
 	let path: string;
 	try {
-		const imported = values.get("--imported");
+		const imported = parsed.flags.imported;
 		const stateDir = imported === undefined ? pancodeStateDir() : telemetryImportedStateDir(pancodeStateDir(), imported);
-		const resolved = resolveTelemetryTarget(
-			stateDir,
-			(runId ?? target) as string,
-			runId === undefined ? "session" : "run",
-			{ allowBareArchive: true },
-		);
+		let selector = (runId ?? target) as string;
+		if (runId === undefined && target !== undefined && !target.includes("/") && !target.includes("\\")) {
+			const selected = resolveSessionSelector(stateDir, target);
+			if ("id" in selected) {
+				selector = selected.id;
+			} else {
+				const bare = resolveTelemetryTarget(stateDir, target, "session", { allowBareArchive: true });
+				if (bare.kind === "archive") return await verifyArchive(bare.path, json);
+				printError(selected.miss);
+				return 1;
+			}
+		}
+		const resolved = resolveTelemetryTarget(stateDir, selector, runId === undefined ? "session" : "run", {
+			allowBareArchive: true,
+		});
 		path = resolved.path;
 		if (resolved.kind === "archive") return await verifyArchive(path, json);
 		if (!resolved.exists) {
-			printError(`no telemetry scope for ${runId ?? target} at ${path}`);
-			return 2;
+			printError(`no telemetry scope for ${selector} at ${path}`);
+			return 1;
 		}
 	} catch (error) {
 		printError(`cannot read telemetry ${runId ?? target}: ${error instanceof Error ? error.message : String(error)}`);
-		return 2;
+		return 1;
 	}
 	let verdict: SealVerdict;
 	try {
 		verdict = verifyTelemetryScope(await readTelemetryScopeFiles(path));
 	} catch (error) {
 		printError(`cannot read telemetry scope ${path}: ${error instanceof Error ? error.message : String(error)}`);
-		return 2;
+		return 1;
 	}
 	process.stdout.write(json ? `${JSON.stringify({ path, ...verdict }, null, 2)}\n` : `${describe(path, verdict)}\n`);
 	return verdict.status === "verified" ? 0 : 1;

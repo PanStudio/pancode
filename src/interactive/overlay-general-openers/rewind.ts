@@ -19,7 +19,6 @@ export function createRewindOpener(
 		| "notify"
 		| "transitions"
 		| "tui"
-		| "terminal"
 		| "closeOverlay"
 		| "dismissNotification"
 		| "getSlashNotice"
@@ -27,7 +26,6 @@ export function createRewindOpener(
 		| "requestRender"
 		| "getSessionId"
 		| "stateDir"
-		| "getSessionMeta"
 	>,
 ): () => void {
 	/** Files are only written while no turn runs: a turn in flight is about to change them again. */
@@ -57,7 +55,6 @@ export function createRewindOpener(
 					deps.transitions.handle = openRewindConfirmOverlay(deps.tui, {
 						record,
 						plan: preview.plan,
-						columns: deps.terminal.columns,
 						// The preview is a layer over the snapshot list, so Esc goes back to the list with nothing changed.
 						onCancel: () => {
 							deps.closeOverlay();
@@ -117,7 +114,7 @@ export function createRewindOpener(
 		const snapshots = createWorkspaceSnapshots({
 			stateDir: deps.stateDir,
 			sessionId,
-			cwd: deps.getSessionMeta()?.cwd ?? process.cwd(),
+			cwd: process.cwd(),
 		});
 		const records = snapshots.list();
 		deps.transitions.state = "rewind";

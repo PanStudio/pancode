@@ -6,7 +6,7 @@ import type { CollectivesReadRequest } from "../../contracts/collectives.js";
 import type { Problem } from "../../contracts/common.js";
 import type { EvidenceRequest } from "../../contracts/evidence.js";
 import type { FleetRequest } from "../../contracts/fleet.js";
-import type { Host, HostMutation } from "../../contracts/hosts.js";
+import type { Host, HostCandidates, HostMutation } from "../../contracts/hosts.js";
 import type { HubPlanRequest } from "../../contracts/hub.js";
 import type {
 	ProblemReportBundleRequest,
@@ -44,6 +44,7 @@ export type HostEndpoint = {
 export type RuntimeInfo = { entry: string; packageRoot: string; execArgv: string[]; threadId: number };
 export interface Methods {
 	"hosts.list": { params: { cwd: string }; result: Host[] };
+	"hosts.candidates": { params: { cwd: string }; result: HostCandidates };
 	"hosts.endpoints": { params: { cwd?: string }; result: HostEndpoint[] };
 	"hosts.mutate": { params: { cwd: string; mutation: HostMutation }; result: { id: string; message: string } };
 	"setup.status": { params: { cwd?: string }; result: unknown };

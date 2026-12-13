@@ -93,7 +93,7 @@ function endingWords(next: AgentStatus, nextModel: string, wait: SilentWait): st
 	return "then the wait ended";
 }
 
-export interface SilenceTranscriptRow {
+interface SilenceTranscriptRow {
 	/** Called once a second with the current status; appends or settles the row as the wait requires. */
 	observe(status: AgentStatus, now: number): void;
 }

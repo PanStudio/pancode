@@ -403,6 +403,7 @@ export async function runDoctorModelChecks(
 		{
 			findSingleModelSwapWarnings,
 			listKnownModelsForRuntime,
+			ollamaModelIds,
 			planRoutes,
 			readConnectionModelSnapshot,
 			routeUnusableForInventory,
@@ -419,6 +420,8 @@ export async function runDoctorModelChecks(
 		import("../../agents/index.js"),
 		import("../../hub/index.js"),
 	]);
+	const modelListed = (model: string, listed: readonly string[], runtimeId: string): boolean =>
+		runtimeId === "ollama" ? ollamaModelIds(model).some((alias) => listed.includes(alias)) : listed.includes(model);
 	const registry = getRuntimeRegistry();
 	// doctor never loads the providers domain, so the registry is empty here
 	// unless another command in this process filled it.
@@ -600,7 +603,7 @@ export async function runDoctorModelChecks(
 					...cache,
 				];
 			}
-			const missing = roles.filter((entry) => !advertised.includes(entry.model));
+			const missing = roles.filter((entry) => !modelListed(entry.model, advertised, runtime.id));
 			if (missing.length === 0) {
 				return [
 					connectionFinding,
@@ -616,7 +619,7 @@ export async function runDoctorModelChecks(
 			// The Copilot runtime serves models its listing omits (gemini-3.8-flash), so an unlisted id is sent
 			// as typed and the provider answers for it; proposing a repair would rewrite a working route.
 			if (runtime.servesUnlistedModels) {
-				const listed = roles.filter((entry) => advertised.includes(entry.model));
+				const listed = roles.filter((entry) => modelListed(entry.model, advertised, runtime.id));
 				const pronoun = missing.length === 1 ? "it" : "them";
 				return [
 					connectionFinding,

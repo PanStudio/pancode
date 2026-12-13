@@ -12,9 +12,10 @@ import {
 	type ReadStreakClassifiers,
 	type ReadStreakObserver,
 } from "../../middleware/index.js";
-import { dispatchMutatedParentWorkspace } from "../workspace-mutation.js";
 import {
+	changedWorkspace,
 	createReadOnlyExplorationNudgeRegistration,
+	EXPLORATION_NUDGE_TURN_LIMIT,
 	isReadOnlyExplorationCall,
 	workspaceRelativeTarget,
 } from "./dispatch-nudge.js";
@@ -45,7 +46,6 @@ export const SCOUT_NUDGE_REGISTRATION_ID = "nudge.scout-survey";
 const SCOUT_NUDGE_READ_THRESHOLD = 10;
 const SCOUT_NUDGE_AREA_THRESHOLD = 3;
 
-const SCOUT_NUDGE_TURN_LIMIT = 32;
 const AREAS_NAMED = 6;
 const NONE: ReadonlyArray<MiddlewareEffect> = [];
 
@@ -86,23 +86,15 @@ function topLevelArea(within: string, workspaceRoot: string): string | null {
 	}
 }
 
-/** A succeeded typed change inside the workspace: the same signals the read-only exploration advisory resets on. */
-function changedWorkspace(input: MiddlewareHookInput, workspaceRoot: string): boolean {
-	if (input.hook !== "after_tool" || input.metadata?.resultKind !== "ok") return false;
-	if (input.toolName === ToolNames.Dispatch) return dispatchMutatedParentWorkspace(input.toolResultDetails);
-	return (
-		(input.toolName === ToolNames.Edit || input.toolName === ToolNames.Write || input.toolName === "apply_patch") &&
-		workspaceRelativeTarget(input, workspaceRoot) !== null
-	);
-}
-
 /** Strict: a host that did not report the turn's capabilities gets no nudge. */
 function turnReportsDispatch(input: MiddlewareHookInput): boolean {
 	const names = metadataString(input, "activeCapabilityNames") ?? metadataString(input, "activeToolNames");
 	return names?.split(",").some((name) => name.trim() === ToolNames.Dispatch) === true;
 }
 
-function createScoutNudgeRegistration(deps: { workspaceRoot?: () => string } = {}): MiddlewareHookRegistration {
+function createScoutNudgeRegistration(
+	deps: { workspaceRoot?: () => string; scoutAdvisedTurns?: Set<string> } = {},
+): MiddlewareHookRegistration {
 	const byTurn = new Map<string, ScoutSurveyTurn>();
 	// Workspace-relative roots of skills loaded this session: reading a skill's own files is not surveying hub/.
 	const skillRoots = new Set<string>();
@@ -122,7 +114,7 @@ function createScoutNudgeRegistration(deps: { workspaceRoot?: () => string } = {
 					existing.canDispatch = turnReportsDispatch(input);
 					return NONE;
 				}
-				if (byTurn.size >= SCOUT_NUDGE_TURN_LIMIT) {
+				if (byTurn.size >= EXPLORATION_NUDGE_TURN_LIMIT) {
 					const oldest = byTurn.keys().next().value;
 					if (oldest !== undefined) byTurn.delete(oldest);
 				}
@@ -170,6 +162,13 @@ function createScoutNudgeRegistration(deps: { workspaceRoot?: () => string } = {
 			if (area !== null && !inSkill) turn.areas.add(area);
 			if (turn.reads < SCOUT_NUDGE_READ_THRESHOLD || turn.areas.size < SCOUT_NUDGE_AREA_THRESHOLD) return NONE;
 			turn.advised = true;
+			if (deps.scoutAdvisedTurns !== undefined) {
+				if (deps.scoutAdvisedTurns.size >= EXPLORATION_NUDGE_TURN_LIMIT && !deps.scoutAdvisedTurns.has(input.turnId)) {
+					const oldest = deps.scoutAdvisedTurns.values().next().value;
+					if (oldest !== undefined) deps.scoutAdvisedTurns.delete(oldest);
+				}
+				deps.scoutAdvisedTurns.add(input.turnId);
+			}
 			return [
 				{ kind: "inject_reminder", message: buildScoutNudgeMessage([...turn.areas]), severity: "info", audience: "model" },
 			];
@@ -192,9 +191,10 @@ export function createExplorationNudgeRegistrations(
 	} = {},
 ): ReadonlyArray<MiddlewareHookRegistration> {
 	const { readStreak, readStreakObserver, readStreakStall, ...shared } = deps;
+	const scoutAdvisedTurns = new Set<string>();
 	return [
-		createReadOnlyExplorationNudgeRegistration(shared).registration,
-		createScoutNudgeRegistration(shared),
+		createReadOnlyExplorationNudgeRegistration({ ...shared, scoutAdvisedTurns }).registration,
+		createScoutNudgeRegistration({ ...shared, scoutAdvisedTurns }),
 		...(readStreak !== undefined
 			? [
 					createReadStreakRegistration({

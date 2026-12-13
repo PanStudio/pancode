@@ -15,6 +15,8 @@ import {
 import { ProvidersDomainModule } from "../domains/providers/module.js";
 import type { CapabilityFlags } from "../domains/providers/types/capability-flags.js";
 import { printError } from "./argv.js";
+import { parseCommandFlags } from "./lib/flags.js";
+import { helpRequested } from "./lib/help.js";
 
 interface ModelRow {
 	connectionId: string;
@@ -49,41 +51,32 @@ interface ModelArgs {
 	offline: boolean;
 	connection?: string;
 	search?: string;
-	help: boolean;
 }
 
 function parseModelArgs(args: ReadonlyArray<string>): ModelArgs {
-	const parsed: ModelArgs = { json: false, offline: false, help: false };
-	for (let i = 0; i < args.length; i += 1) {
-		const arg = args[i];
-		if (arg === undefined) continue;
-		if (arg === "--help" || arg === "-h") {
-			parsed.help = true;
-			continue;
-		}
-		if (arg === "--json") {
-			parsed.json = true;
-			continue;
-		}
-		if (arg === "--offline") {
-			parsed.offline = true;
-			continue;
-		}
-		if (arg === "--connection") {
-			const value = args[i + 1];
-			if (!value) throw new Error("--connection requires a value");
-			parsed.connection = value;
-			i += 1;
-			continue;
-		}
-		if (arg?.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-		if (parsed.search) throw new Error("models accepts at most one search term");
-		parsed.search = arg;
+	const parsed = parseCommandFlags(args, {
+		json: { kind: "boolean" },
+		offline: { kind: "boolean" },
+		connection: { kind: "value" },
+	});
+	if (!parsed.ok) throw new Error(parsed.message);
+	if (parsed.flags.connection !== undefined && parsed.flags.connection.length === 0) {
+		throw new Error("--connection requires a value");
 	}
-	return parsed;
+	if (parsed.positional.length > 1) throw new Error("models accepts at most one search term");
+	return {
+		json: parsed.flags.json === true,
+		offline: parsed.flags.offline === true,
+		...(parsed.flags.connection !== undefined ? { connection: parsed.flags.connection } : {}),
+		...(parsed.positional[0] !== undefined ? { search: parsed.positional[0] } : {}),
+	};
 }
 
 export async function runModelsCommand(args: ReadonlyArray<string>): Promise<number> {
+	if (helpRequested(args)) {
+		process.stdout.write(HELP);
+		return 0;
+	}
 	let parsed: ModelArgs;
 	try {
 		parsed = parseModelArgs(args);
@@ -91,10 +84,6 @@ export async function runModelsCommand(args: ReadonlyArray<string>): Promise<num
 		printError(error instanceof Error ? error.message : String(error));
 		process.stderr.write(HELP);
 		return 2;
-	}
-	if (parsed.help) {
-		process.stdout.write(HELP);
-		return 0;
 	}
 
 	ensurePancodeState();

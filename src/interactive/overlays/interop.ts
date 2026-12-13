@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createTwoFilesPatch } from "diff";
 import { readSettings } from "../../core/config.js";
+import { dateLocal } from "../../core/format-time.js";
 import { mainRoute } from "../../core/route-layers.js";
 import {
 	ADOPTION_KINDS,
@@ -25,7 +26,6 @@ import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { displaySafe } from "../display-safe.js";
-import { dateLocal } from "../format-time.js";
 import { chipRow, commandBlock, pancodeTheme, titleRow, wrapPaths } from "../theme/index.js";
 import { type ListOverlayHandle, openListOverlay } from "./list-overlay.js";
 import { detailWithHead, groupedByBestMatch, type ListOverlayItem } from "./list-overlay-model.js";

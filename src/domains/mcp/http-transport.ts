@@ -81,8 +81,14 @@ interface McpHttpTransportOptions {
 	fetch?: typeof fetch;
 }
 
-/** The era each origin answered in, so a reconnect to a legacy origin skips the probe (basic/versioning). */
-const eraByOrigin = new Map<string, "modern" | "legacy">();
+/** The era each endpoint answered in, so a reconnect to a legacy endpoint skips the probe (basic/versioning). */
+const eraByEndpoint = new Map<string, "modern" | "legacy">();
+
+function eraCacheKey(endpoint: URL): string {
+	const key = new URL(endpoint.href);
+	key.hash = "";
+	return key.href;
+}
 
 export function createMcpHttpTransport(
 	spec: McpHttpServerSpec,
@@ -91,6 +97,7 @@ export function createMcpHttpTransport(
 ): McpTransport {
 	const endpoint = new URL(spec.url);
 	const origin = mcpOriginOf(endpoint);
+	const eraKey = eraCacheKey(endpoint);
 	const doFetch = options.fetch ?? globalThis.fetch;
 	const retryDelays = DEFAULT_RETRY_DELAYS_MS;
 	const credentialHeaders = Object.entries(spec.headers ?? {});
@@ -313,13 +320,13 @@ export function createMcpHttpTransport(
 	};
 
 	const http: McpHttpBinding = {
-		cachedEra: () => eraByOrigin.get(origin) ?? null,
+		cachedEra: () => eraByEndpoint.get(eraKey) ?? null,
 		settleEra: (era, protocolVersion) => {
 			settled = { era, protocolVersion };
-			eraByOrigin.set(origin, era);
+			eraByEndpoint.set(eraKey, era);
 		},
 		forgetEra: () => {
-			eraByOrigin.delete(origin);
+			eraByEndpoint.delete(eraKey);
 		},
 		address: () => new URL(address.href),
 		credentialOrigin: () => (authorizer !== undefined ? new URL(authorizer.resource()).origin : address.origin),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { GIT_GLOBAL_VALUE_OPTIONS } from "../../core/internal-git.js";
-import { scanShellLike } from "./shell-scan.js";
+import { scanShellLike, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
 import { segmentShellScript } from "./shell-segments.js";
 
 /**
@@ -71,12 +71,25 @@ export function isGitExecutable(word: string): boolean {
 	return /^git(?:\.exe)?$/iu.test(word.split(/[\\/]/u).pop() ?? "");
 }
 
-/** Index of the command word once shell wrappers and assignments are stripped. */
+/** Shell control-flow prefix words that can immediately precede a command in one segment. */
+const SHELL_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
+	"if",
+	"then",
+	"elif",
+	"else",
+	"do",
+	"while",
+	"until",
+	"!",
+	"{",
+]);
+
+/** Index of the command word once shell keywords, wrappers and assignments are stripped. */
 function commandWordIndex(words: ReadonlyArray<string>): number {
 	let index = 0;
 	while (index < words.length) {
 		const word = words[index] ?? "";
-		if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(word)) {
+		if (SHELL_PREFIX_KEYWORDS.has(word) || /^[A-Za-z_][A-Za-z0-9_]*=/u.test(word)) {
 			index++;
 			continue;
 		}
@@ -126,6 +139,7 @@ const GIT_NORMALIZED_SUBCOMMANDS = new Set([
 	"reset",
 	"push",
 	"checkout",
+	"switch",
 	"restore",
 	"branch",
 	"stash",
@@ -318,15 +332,19 @@ function parseGitSegment(
 	return { subcommandIndex: index, subcommand, aliasTarget: aliases.get(subcommand.toLowerCase()) };
 }
 
-function someShellSegment(command: string, visit: (words: string[]) => boolean): boolean {
-	let words: string[] = [];
-	for (const token of scanShellLike(command.replace(/\\\r?\n/gu, ""))) {
-		if (token.operator) {
-			if (visit(words)) return true;
-			words = [];
-		} else words.push(token.value);
+function someShellSegment(
+	command: string,
+	visit: (words: string[], substitutions: ReadonlyArray<string>) => boolean,
+): boolean {
+	const tokens = scanShellLike(command.replace(/\\\r?\n/gu, ""));
+	for (const segment of splitSegments(tokens)) {
+		const substitutions: string[] = [];
+		for (const token of segment) {
+			if (token.substitutions !== undefined) substitutions.push(...token.substitutions);
+		}
+		if (visit(shellCommandArguments(segment), substitutions)) return true;
 	}
-	return visit(words);
+	return false;
 }
 
 function gitShellAliasBody(words: ReadonlyArray<string>, subcommandIndex: number, trimmedAlias: string): string {
@@ -384,10 +402,15 @@ export function exceedsGitShellNestingDepth(command: string, depth = 0): boolean
 	});
 }
 
-/** Canonical Git scans cover alternate spellings, inline `-c alias.*` definitions, and nested `sh/bash -c` scripts. */
+/** Canonical Git scans cover alternate spellings, inline `-c alias.*` definitions, command substitutions, and nested `sh/bash -c` scripts. */
 export function normalizedGitCommands(command: string, depth = 0): string[] {
 	const candidates: string[] = [];
-	someShellSegment(command, (words) => {
+	someShellSegment(command, (words, substitutions) => {
+		if (depth < MAX_NESTED_GIT_SHELL_DEPTH) {
+			for (const sub of substitutions) {
+				if (sub.trim().length > 0) candidates.push(...normalizedGitCommands(sub, depth + 1));
+			}
+		}
 		const start = commandWordIndex(words);
 		const commandWords = words.slice(start);
 		if (depth < MAX_NESTED_GIT_SHELL_DEPTH) {
@@ -422,9 +445,108 @@ export function normalizedGitCommands(command: string, depth = 0): string[] {
 	return candidates;
 }
 
+const SWITCH_LONG_OPTIONS: ReadonlyArray<string> = [
+	"--create",
+	"--no-create",
+	"--force-create",
+	"--no-force-create",
+	"--guess",
+	"--no-guess",
+	"--discard-changes",
+	"--no-discard-changes",
+	"--quiet",
+	"--no-quiet",
+	"--recurse-submodules",
+	"--no-recurse-submodules",
+	"--progress",
+	"--no-progress",
+	"--merge",
+	"--no-merge",
+	"--conflict",
+	"--no-conflict",
+	"--detach",
+	"--no-detach",
+	"--track",
+	"--no-track",
+	"--force",
+	"--no-force",
+	"--orphan",
+	"--no-orphan",
+	"--overwrite-ignore",
+	"--no-overwrite-ignore",
+	"--ignore-other-worktrees",
+	"--no-ignore-other-worktrees",
+];
+
+const SWITCH_VALUE_LONG_OPTIONS: ReadonlySet<string> = new Set([
+	"--create",
+	"--force-create",
+	"--orphan",
+	"--conflict",
+]);
+
+/** Keep a single argv value/operand intact as one whitespace-free token when joined into a canonical string. */
+function singleArgToken(word: string): string {
+	return /\s/u.test(word) ? word.replace(/\s+/gu, "_") : word;
+}
+
+/** Normalize `git switch` short clusters and unique long-option prefixes without touching branch values or operands after `--`. */
+function normalizeSwitchFlags(words: string[]): string[] {
+	const result: string[] = [words[0] ?? "switch"];
+	let operands = false;
+	let skipNextValue = false;
+	for (let index = 1; index < words.length; index++) {
+		const word = words[index] ?? "";
+		if (operands) {
+			result.push(singleArgToken(word));
+			continue;
+		}
+		if (skipNextValue) {
+			skipNextValue = false;
+			result.push(singleArgToken(word));
+			continue;
+		}
+		if (word === "--") {
+			operands = true;
+			result.push(word);
+			continue;
+		}
+		if (word.startsWith("--")) {
+			const [name = "", ...value] = word.split("=");
+			let canonical = name;
+			if (!SWITCH_LONG_OPTIONS.includes(name)) {
+				const matches = SWITCH_LONG_OPTIONS.filter((option) => option.startsWith(name));
+				if (matches.length === 1 && matches[0] !== undefined) canonical = matches[0];
+			}
+			result.push(singleArgToken(`${canonical}${value.length > 0 ? `=${value.join("=")}` : ""}`));
+			if (value.length === 0 && SWITCH_VALUE_LONG_OPTIONS.has(canonical)) skipNextValue = true;
+			continue;
+		}
+		if (word.startsWith("-") && word.length >= 2) {
+			for (let j = 1; j < word.length; j++) {
+				const flag = word[j] ?? "";
+				if (flag === "c" || flag === "C") {
+					if (j < word.length - 1) {
+						result.push(singleArgToken(`-${word.slice(j)}`));
+					} else {
+						result.push(`-${flag}`);
+						skipNextValue = true;
+					}
+					break;
+				}
+				result.push(`-${flag}`);
+			}
+			continue;
+		}
+		result.push(singleArgToken(word));
+	}
+	return result;
+}
+
 /** Git parses combined flags and unique long-option prefixes before acting. */
 function normalizeGitFlags(words: string[]): string[] {
 	const subcommand = words[0] ?? "";
+	if (subcommand === "switch") return normalizeSwitchFlags(words);
 	// Clean and checkout each have one --f... option, so Git accepts its force prefixes.
 	const options =
 		subcommand === "reset"

@@ -47,8 +47,8 @@ function usageProject(cwd: string): string {
 
 /**
  * The window `usage report` folds: the project's sessions and its task worktrees' (every bucket's without a project),
- * and the runs no session references that the run ledger attributes to it by cwd. `telemetry explain` rebuilds a
- * `repo:` reference's window through it, ending at its own now (#434 §11.4).
+ * and the runs no session references that the run ledger or their retained run objects attribute to it by cwd.
+ * `telemetry explain` rebuilds a `repo:` reference's window through it, ending at its own now (#434 §11.4).
  */
 export async function usageWindow(
 	stateDir: string,
@@ -60,20 +60,21 @@ export async function usageWindow(
 	const windowStart = now - days * 24 * 60 * 60 * 1000;
 	const ledger = await readLedgerRows(stateDir, diagnostics);
 	const owns = (cwd: string) => cwdHash(cwd) === projectHash || cwdHash(usageProject(cwd)) === projectHash;
-	const repoRunIds =
-		projectHash === null
-			? null
-			: new Set([...ledger].flatMap(([id, row]) => (row.cwd !== null && owns(row.cwd) ? [id] : [])));
-	const telemetry = loadRepoTelemetrySources(stateDir, {
+	const { sessions, runs, unattributedStandaloneRuns } = loadRepoTelemetrySources(stateDir, {
 		cwdHash: projectHash,
-		...(projectHash === null ? {} : { owns }),
+		...(projectHash === null ? {} : { owns, runLedger: ledger }),
 		from: windowStart,
 		to: now + USAGE_WINDOW_FUTURE_SKEW_MS,
-		standaloneRuns: repoRunIds ?? "all",
+		standaloneRuns: projectHash === null ? "all" : "by-workspace",
 	});
+	if (unattributedStandaloneRuns !== undefined && unattributedStandaloneRuns > 0) {
+		diagnostics.notes.push(
+			`${unattributedStandaloneRuns} standalone ${unattributedStandaloneRuns === 1 ? "run" : "runs"} in window missing from the run ledger had no recorded workspace and could not be attributed to this --repo`,
+		);
+	}
 
 	return {
-		repo: { owner: repoOwner(projectHash, days), ...telemetry },
+		repo: { owner: repoOwner(projectHash, days), sessions, runs },
 	};
 }
 
@@ -110,10 +111,10 @@ async function readLedgerRows(
 			});
 		}
 	} catch (error) {
-		// No ledger is no run filter; a ledger that does not parse says so.
+		// No ledger falls back to retained run objects; a ledger that does not parse says so.
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT")
 			diagnostics.notes.push(
-				`run ledger unreadable, --repo run filter skipped: ${error instanceof Error ? error.message : String(error)}`,
+				`run ledger unreadable, falling back to retained run objects for --repo attribution: ${error instanceof Error ? error.message : String(error)}`,
 			);
 	}
 	return rows;

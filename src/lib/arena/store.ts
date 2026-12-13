@@ -15,19 +15,17 @@ import {
 	readdirSync,
 	readFileSync,
 	readSync,
-	renameSync,
 	rmSync,
 	statSync,
-	writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
-import { withoutRepositoryEnv } from "../../core/internal-git.js";
-import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { join } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
-import { canonicalizeExistingPath } from "../../core/path-canonical.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
 import type { PricingSum } from "../../core/telemetry/pricing.js";
 import { renderCompactCount, renderUsdSum } from "../../core/telemetry/render.js";
+import { isRecord } from "../../core/type-guards.js";
+import { projectDataDir } from "../project-data-dir.js";
 import {
 	ARENA_LABELS,
 	ARENA_SCHEMA_VERSION,
@@ -180,26 +178,9 @@ function foldArenaLiveLine(state: ArenaLiveCacheEntry, line: string): void {
 
 type Frame = Record<string, unknown>;
 
-function isRecord(value: unknown): value is Frame {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Resolve `<git-toplevel-or-workspace>/.pancode/data/arena`, matching `extensionProjectDir(workspace, "arena")`. */
+/** Resolve `<repo-root-or-workspace>/.pancode/data/arena`. */
 export function arenaDataDir(workspace: string): string {
-	const home = canonicalizeExistingPath(workspace);
-	let root = home;
-	try {
-		const top = gitExecFileSync(["-C", home, "rev-parse", "--show-toplevel"], {
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-			timeout: 5_000,
-			env: withoutRepositoryEnv(),
-		}).trim();
-		if (top.length > 0) root = canonicalizeExistingPath(top);
-	} catch {
-		// Outside Git, matches live under the workspace's own `.pancode/data/arena`.
-	}
-	return join(root, ".pancode", "data", "arena");
+	return projectDataDir(workspace, "arena");
 }
 
 function mulberry32(seed: number): () => number {
@@ -277,22 +258,6 @@ export function contenderDiffPath(dir: string, index: number): string {
 	return join(dir, `contender-${index + 1}.diff`);
 }
 
-function writeFileAtomic(filePath: string, text: string): void {
-	makeDirectorySync(dirname(filePath));
-	const temporary = `${filePath}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
-	try {
-		writeFileSync(temporary, text, { flag: "wx" });
-		renameSync(temporary, filePath);
-	} catch (error) {
-		rmSync(temporary, { force: true });
-		throw error;
-	}
-}
-
-function writeJson(filePath: string, value: unknown): void {
-	writeFileAtomic(filePath, `${JSON.stringify(value, null, 2)}\n`);
-}
-
 function readJson(filePath: string): unknown {
 	try {
 		return JSON.parse(readFileSync(filePath, "utf8"));
@@ -302,7 +267,9 @@ function readJson(filePath: string): unknown {
 }
 
 export function writeMatch(root: string, match: ArenaMatch): void {
-	writeJson(join(matchDir(root, match.id), "match.json"), match);
+	safeResourceWrite(join(matchDir(root, match.id), "match.json"), `${JSON.stringify(match, null, 2)}\n`, {
+		encoding: "utf8",
+	});
 }
 
 function isMatch(value: unknown): value is ArenaMatch {
@@ -417,7 +384,7 @@ export async function recordVote(
 		};
 		makeDirectorySync(root);
 		appendFileSync(join(root, "votes.jsonl"), `${JSON.stringify(vote)}\n`);
-		writeJson(votePath, vote);
+		safeResourceWrite(votePath, `${JSON.stringify(vote, null, 2)}\n`, { encoding: "utf8" });
 		return vote;
 	});
 }

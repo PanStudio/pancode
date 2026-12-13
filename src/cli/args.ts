@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import path from "node:path";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/defaults.js";
 import { parseDuration } from "../core/duration.js";
+import { relativePathEscapes } from "../core/path-containment.js";
 import { parseRouteFlag } from "../core/route-layers.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../core/tool-limit-flags.js";
@@ -129,7 +131,10 @@ export interface RunCliArgs {
 	outputSchema?: string | InlineOutputSchema;
 	/** `--task-file <path|->`: the task envelope (SPEC 6.3); `-` reads it from stdin. Set, the run never reads stdin for task text. */
 	taskFile?: string;
-	/** `--trust-task-file`: accept envelope keys that widen what the host does (`verify`, yolo, `cwd`). */
+	/**
+	 * `--trust-task-file`: accept envelope keys that widen what the host does (`verify`, yolo, `cwd`,
+	 * `output.lastMessage`, `steerChannel`, and `attachments` outside the run directory).
+	 */
 	trustTaskFile?: boolean;
 	fileArgs: string[];
 	messages: string[];
@@ -147,7 +152,7 @@ const VALID_THINKING: ReadonlyArray<ThinkingLevel> = THINKING_LEVELS;
 const IMAGE_ATTACHMENT = /\.(?:png|jpe?g|gif|webp)$/i;
 
 /** The fleet dispatch flags a run without `--agent` was given, named in the refusal, or null when there are none. */
-export function dispatchOnlyFlagConflict(parsed: RunCliArgs): string | null {
+function dispatchOnlyFlagConflict(parsed: RunCliArgs): string | null {
 	const flags = [
 		parsed.record === true ? "--record" : null,
 		parsed.agentRuntime !== undefined ? "--runtime" : null,
@@ -243,9 +248,10 @@ function runModeMatrixErrors(parsed: RunCliArgs): CliArgDiagnostic[] {
 /**
  * The `--trust-task-file` gate (SPEC 6.3, review H06). A task envelope is data a
  * supervisor may have got from elsewhere; `verify` (host bash outside the agent's
- * permissions and sandbox), `permissions.autonomy: "yolo"` and `cwd` widen what
- * the host does. Returns the refusal (exit 2 `task_authority`) when the envelope
- * carries any of them untrusted, else undefined. The same for a file and stdin.
+ * permissions and sandbox), `permissions.autonomy: "yolo"`, `cwd`, `output.lastMessage`,
+ * `steerChannel`, and `attachments` outside the run directory widen what the host does.
+ * Returns the refusal (exit 2 `task_authority`) when the envelope carries any of them
+ * untrusted, else undefined. The same for a file and stdin.
  */
 export function taskFileAuthorityRefusal(
 	envelope: Readonly<Record<string, unknown>>,
@@ -257,10 +263,26 @@ export function taskFileAuthorityRefusal(
 		typeof permissions === "object" &&
 		permissions !== null &&
 		(permissions as Record<string, unknown>).autonomy === "yolo";
+	const output = envelope.output;
+	const outputLastMessage =
+		typeof output === "object" &&
+		output !== null &&
+		(output as Record<string, unknown>).lastMessage !== undefined &&
+		(output as Record<string, unknown>).lastMessage !== null;
+	const attachments =
+		Array.isArray(envelope.attachments) &&
+		envelope.attachments.some((entry) => {
+			if (typeof entry !== "object" || entry === null) return false;
+			const target = (entry as Record<string, unknown>).path;
+			return typeof target === "string" && (path.isAbsolute(target) || relativePathEscapes(path.normalize(target)));
+		});
 	const widening = [
 		...(envelope.verify !== undefined ? ["verify"] : []),
 		...(yolo ? ["permissions.autonomy yolo"] : []),
 		...(envelope.cwd !== undefined ? ["cwd"] : []),
+		...(outputLastMessage ? ["output.lastMessage"] : []),
+		...(envelope.steerChannel !== undefined && envelope.steerChannel !== null ? ["steerChannel"] : []),
+		...(attachments ? ["attachments"] : []),
 	];
 	if (widening.length === 0) return undefined;
 	return `task file carries ${widening.join(", ")}, which widen what the host does; pass --trust-task-file to accept ${widening.length === 1 ? "it" : "them"}`;

@@ -3,7 +3,7 @@
 import type { OverlayHandle } from "../engine/tui.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 
-export interface OverlayTransitionsDeps {
+interface OverlayTransitionsDeps {
 	stopDispatchBoardTicker: () => void;
 	renderContextIsland: () => void;
 	renderTaskIsland: () => void;

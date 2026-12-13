@@ -47,11 +47,6 @@ export interface PricingBasisSource {
 	freeRule?: FreeRule | undefined;
 }
 
-/** A basis from a bare `pricedBy` or a source that carries one, keeping a free rule only beside `free`. */
-export function pricingBasis(value: PricingBasis["pricedBy"] | PricingBasisSource): PricingBasis {
-	return pricingBasisFields(typeof value === "string" ? { pricedBy: value } : value);
-}
-
 /** The basis fields of a resolved pricing without its rates, for a record that carries who priced it. */
 export function pricingBasisFields(pricing: PricingBasisSource): PricingBasis {
 	return pricing.freeRule !== undefined && pricing.pricedBy === "free"

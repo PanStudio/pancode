@@ -323,7 +323,13 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 				if (remoteAttestation === null) return;
 				remoteCleanup = killRemoteWorkerGroup(host, remoteAttestation.pid, remoteAttestation.processGroupId, sshBinary);
 			};
-			const { cwd: _consumedCwd, onAnnounce, onForcedKill, onChannelFailure, ...forwarded } = spawnOpts ?? {};
+			const {
+				cwd: _consumedCwd,
+				onAnnounce,
+				onForcedKill: _ignoredForcedKill,
+				onChannelFailure,
+				...forwarded
+			} = spawnOpts ?? {};
 			const baseSpawnOpts = {
 				...(opts?.shutdownGraceMs !== undefined ? { shutdownGraceMs: opts.shutdownGraceMs } : {}),
 				...forwarded,
@@ -344,7 +350,6 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 				onForcedKill: () => {
 					abortedByHost = true;
 					killRemote();
-					onForcedKill?.();
 				},
 				onChannelFailure: (fact) => {
 					if (!fact.afterExit) {

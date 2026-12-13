@@ -29,6 +29,25 @@ export const COMPETE_MAX_TEAM = 4;
 const COMPETE_MAX_TOTAL_WORKERS = 8;
 const COUNCIL_LABEL = /^[a-z][a-z0-9_-]{0,31}$/u;
 
+function judgeSettingsFromArgs(
+	raw: Record<string, unknown>,
+): { ok: true; judge: NonNullable<DispatchCompeteSettings["judge"]> } | { ok: false; message: string } {
+	const parsedRoute = parseDispatchRouteArg(raw.route);
+	if (!parsedRoute.ok) return { ok: false, message: `dispatch: judge.${parsedRoute.message}` };
+	const parsedHost = parseDispatchHostArg(raw.host);
+	if (!parsedHost.ok) return { ok: false, message: `dispatch: judge.${parsedHost.message}` };
+	const agent = stringArg(raw, "agent");
+	return {
+		ok: true,
+		judge: {
+			...(agent !== undefined ? { agent } : {}),
+			...(parsedRoute.value !== undefined ? { route: parsedRoute.value } : {}),
+			...(parsedHost.host !== undefined ? { host: parsedHost.host } : {}),
+			...(parsedHost.hosts !== undefined ? { hosts: parsedHost.hosts } : {}),
+		},
+	};
+}
+
 export function councilSettingsFromArgs(
 	args: Record<string, unknown>,
 	deps: DispatchToolDeps,
@@ -122,17 +141,9 @@ export function councilSettingsFromArgs(
 	}
 	let judge: DispatchCouncilSettings["judge"];
 	if (isRecord(args.judge)) {
-		const parsedRoute = parseDispatchRouteArg(args.judge.route);
-		if (!parsedRoute.ok) return { ok: false, message: `dispatch: judge.${parsedRoute.message}` };
-		const parsedHost = parseDispatchHostArg(args.judge.host);
-		if (!parsedHost.ok) return { ok: false, message: `dispatch: judge.${parsedHost.message}` };
-		const agent = stringArg(args.judge, "agent");
-		judge = {
-			...(agent !== undefined ? { agent } : {}),
-			...(parsedRoute.value !== undefined ? { route: parsedRoute.value } : {}),
-			...(parsedHost.host !== undefined ? { host: parsedHost.host } : {}),
-			...(parsedHost.hosts !== undefined ? { hosts: parsedHost.hosts } : {}),
-		};
+		const parsedJudge = judgeSettingsFromArgs(args.judge);
+		if (!parsedJudge.ok) return parsedJudge;
+		judge = parsedJudge.judge;
 	}
 	return {
 		ok: true,
@@ -298,18 +309,9 @@ export function competeSettingsFromArgs(
 	const teamField = team > 1 ? { team } : {};
 	const select = selectResult.select !== undefined ? { select: selectResult.select } : {};
 	if (!isRecord(args.judge)) return { ok: true, compete: { candidates, ...teamField, ...routes, ...select } };
-	const parsedRoute = parseDispatchRouteArg(args.judge.route);
-	if (!parsedRoute.ok) return { ok: false, message: `dispatch: judge.${parsedRoute.message}` };
-	const parsedHost = parseDispatchHostArg(args.judge.host);
-	if (!parsedHost.ok) return { ok: false, message: `dispatch: judge.${parsedHost.message}` };
-	const agent = stringArg(args.judge, "agent");
-	const judge: NonNullable<DispatchCompeteSettings["judge"]> = {
-		...(agent !== undefined ? { agent } : {}),
-		...(parsedRoute.value !== undefined ? { route: parsedRoute.value } : {}),
-		...(parsedHost.host !== undefined ? { host: parsedHost.host } : {}),
-		...(parsedHost.hosts !== undefined ? { hosts: parsedHost.hosts } : {}),
-	};
-	return { ok: true, compete: { candidates, ...teamField, ...routes, ...select, judge } };
+	const parsedJudge = judgeSettingsFromArgs(args.judge);
+	if (!parsedJudge.ok) return parsedJudge;
+	return { ok: true, compete: { candidates, ...teamField, ...routes, ...select, judge: parsedJudge.judge } };
 }
 
 /** Dispatch calls already warned about overlapping write roots, so preview and run warn once. */

@@ -31,12 +31,7 @@ import {
 import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { createProcessInteractiveShell } from "./interactive-shell.js";
 import { APPLICATION_DOUBLE_TAP_MS } from "./interrupt-window.js";
-import {
-	actionKeyLabel,
-	createKeybindingManager,
-	formatKeyLabel,
-	type PancodeKeybindingManager,
-} from "./keybinding-manager.js";
+import { createKeybindingManager, formatKeyLabel, type PancodeKeybindingManager } from "./keybinding-manager.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
 import { terminalReportKind } from "./terminal-reports.js";
@@ -111,7 +106,7 @@ export interface TerminalLease {
 	fail(): Promise<void>;
 }
 
-export interface CreateProcessTerminalLeaseOptions {
+interface CreateProcessTerminalLeaseOptions {
 	settings: Readonly<PancodeSettings>;
 	onStage0Commit?: (frameId: number) => void;
 	shutdown?: (code: number) => void | Promise<void>;
@@ -238,12 +233,9 @@ function stageZeroRoot(
 	editor: PancodeEditor,
 	pending: Component,
 	shutdownArmed: () => boolean,
-	keybindings: PancodeKeybindingManager,
 ): Component {
 	const theme = pancodeTheme();
-	const heading = createBootWelcome(settings, submitKeyLabel, (action) =>
-		keybindings.isDisabled(action) ? null : actionKeyLabel(action),
-	);
+	const heading = createBootWelcome(settings, submitKeyLabel);
 	const footer: Component = {
 		render: (width) =>
 			shutdownArmed()
@@ -358,7 +350,6 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		editor,
 		pendingPanel,
 		() => shutdownArmed,
-		keybindings,
 	);
 	const host: RootHost =
 		settings.interface.mode === "fullscreen" ? new FlexRootHost(stage0) : new DirectRootHost(stage0);

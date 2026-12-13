@@ -26,11 +26,11 @@ import type { MiddlewareEffect, MiddlewareHookInput } from "./types.js";
 const GUIDANCE_REGISTRATION_ID = "observer.guidance";
 
 /** A lesson retires after this many showings across all sessions. */
-export const LESSON_LIFETIME_SHOWS = 2;
+const LESSON_LIFETIME_SHOWS = 2;
 /** Tips per session. A second one inside a working session is noise, so a session gets one. */
-export const SESSION_TIP_BUDGET = 1;
+const SESSION_TIP_BUDGET = 1;
 /** A newcomer, who has seen fewer lessons than this across all sessions, gets one more tip per session. */
-export const NEWCOMER_LESSONS = 6;
+const NEWCOMER_LESSONS = 6;
 /** Substantive turns between tips, unless a lesson answers the prompt directly. */
 const TURNS_BETWEEN_TIPS = 3;
 /** A lesson at or above this score answers the prompt itself and may skip the spacing. */
@@ -140,7 +140,7 @@ function withKey(context: GuidanceContext, actionId: string, render: (key: strin
 	return key === null ? null : render(key);
 }
 
-export const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
+const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
 	{
 		id: "settings-change",
 		feature: "configure",

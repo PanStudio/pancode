@@ -69,18 +69,16 @@ export const GLOBAL_ACTION_ORDER = [
 	"pancode.exit",
 ] as const satisfies ReadonlyArray<PancodeKeybinding>;
 
-type CtrlCAction = "cancel-stream" | "close-overlay" | "arm-shutdown" | "shutdown" | "protect-queue";
+type CtrlCAction = "cancel-stream" | "arm-shutdown" | "shutdown" | "protect-queue";
 
 interface CtrlCActionState {
-	overlayState: OverlayState;
 	streaming: boolean;
 	lastCtrlCAt: number;
 	now: number;
-	hasQueuedMessages?: boolean;
+	hasQueuedMessages: boolean;
 }
 
 function resolveApplicationCtrlCAction(state: CtrlCActionState): CtrlCAction {
-	if (state.overlayState !== "closed") return "close-overlay";
 	if (state.streaming) return "cancel-stream";
 	if (state.hasQueuedMessages) return "protect-queue";
 	if (state.lastCtrlCAt > 0 && state.now - state.lastCtrlCAt <= APPLICATION_DOUBLE_TAP_MS) return "shutdown";
@@ -116,31 +114,31 @@ export interface ApplicationControllerDeps {
 	intervals: ApplicationIntervalCoordinator;
 	intervalsToClear: ReadonlyArray<ApplicationIntervalHandle>;
 	leaderKeys: LeaderKeyController;
-	isSearchFocused?: () => boolean;
-	closeSearch?: () => void;
+	isSearchFocused: () => boolean;
+	closeSearch: () => void;
 	/** Run a pointer report through the fullscreen text selection only, past a modal overlay. */
-	selectPastOverlay?: (data: string) => void;
+	selectPastOverlay: (data: string) => void;
 	/** Allow a pointer report through to the TUI layout while an internal panel is open (side rail clicks). */
-	allowOverlayPointer?: (data: string) => boolean;
+	allowOverlayPointer: (data: string) => boolean;
 	/** True while direct panel switching (`Alt+1..5`) is permitted from the active overlay. */
-	canSwitchPanel?: () => boolean;
-	forwardFocusedInput?: (data: string) => void;
-	cancelFocusedOwner?: () => void;
+	canSwitchPanel: () => boolean;
+	forwardFocusedInput: (data: string) => void;
+	cancelFocusedOwner: () => void;
 	/** The rail holding the keyboard beside the composer, or null (keys spec row F). */
-	focusedRail?: () => Pick<RailFocusOwner, "handleFocusKey"> | null;
-	isAutocompleteVisible?: () => boolean;
-	matchesRepeatableInput?: (data: string) => boolean;
-	routeComposerKey?: (data: string) => boolean;
+	focusedRail: () => Pick<RailFocusOwner, "handleFocusKey"> | null;
+	isAutocompleteVisible: () => boolean;
+	matchesRepeatableInput: (data: string) => boolean;
+	routeComposerKey: (data: string) => boolean;
 	/** A global key an installed extension holds; true when it took the press. */
 	extensionKey?: (data: string) => boolean;
 	/** True while local dictation is preparing, listening, or stopping so its trigger stops from any surface. */
 	isDictationActive?: () => boolean;
 	/** Esc with composer focus cancels active dictation ahead of steer or run cancellation. */
 	cancelDictation?: () => boolean;
-	hasQueuedMessages?: () => boolean;
-	explainProtectedExit?: () => void;
+	hasQueuedMessages: () => boolean;
+	explainProtectedExit: () => void;
 	/** An Esc was absorbed because it followed one that closed a surface; the run is still going. */
-	explainEscapeGuard?: () => void;
+	explainEscapeGuard: () => void;
 	/** Esc while the draft addresses a worker backs out of the steer and keeps the text. */
 	cancelSteerDraft?: () => boolean;
 	/**
@@ -148,7 +146,7 @@ export interface ApplicationControllerDeps {
 	 * closes it, so the key does only that: an Esc used to reach the run under it
 	 * first and cancel the run, leaving the card on screen.
 	 */
-	closeGlance?: () => boolean;
+	closeGlance: () => boolean;
 	getOverlayState: () => OverlayState;
 	routeOverlayKey: (data: string) => boolean;
 	/** Let pi-tui's focused Editor own dedicated prompt-history actions before app bindings. */
@@ -171,8 +169,7 @@ export interface ApplicationControllerDeps {
 	 * rides beside it. While armed it fires again each second with the time left,
 	 * and says whether an unsent draft is staying in the composer.
 	 */
-	onShutdownArmedChange?: (armed: boolean, detail?: ShutdownArmDetail) => void;
-	closeOverlay: () => void;
+	onShutdownArmedChange: (armed: boolean, detail?: ShutdownArmDetail) => void;
 	listNotifications: () => ReadonlyArray<{ id: string }>;
 	dismissNotification: (id: string) => void;
 	dismissAllNotifications: () => void;
@@ -204,7 +201,7 @@ export interface ApplicationControllerDeps {
 	 * hidden, the last private-mode sequence on the wire being `?25l`, where
 	 * `/quit` on the same build ended with `?25h`.
 	 */
-	registerTerminalTeardown?: (teardown: () => void | Promise<void>) => void;
+	registerTerminalTeardown: (teardown: () => void | Promise<void>) => void;
 }
 
 export interface ShutdownArmDetail {
@@ -263,7 +260,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		if (armed) {
 			let ticksLeft = Math.ceil(APPLICATION_DOUBLE_TAP_MS / ARMED_TICK_MS);
 			const announce = (): void =>
-				deps.onShutdownArmedChange?.(true, {
+				deps.onShutdownArmedChange(true, {
 					secondsLeft: Math.ceil((ticksLeft * ARMED_TICK_MS) / 1000),
 					draftKept: deps.getEditorText().length > 0,
 				});
@@ -279,7 +276,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			armedIndicator.unref?.();
 			announce();
 		} else {
-			deps.onShutdownArmedChange?.(false);
+			deps.onShutdownArmedChange(false);
 		}
 		deps.requestRender();
 	};
@@ -377,20 +374,20 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			setShutdownArmed(false);
 			return;
 		}
-		if (deps.isSearchFocused?.()) {
-			deps.closeSearch?.();
+		if (deps.isSearchFocused()) {
+			deps.closeSearch();
 			lastCtrlCAt = 0;
 			setShutdownArmed(false);
 			return;
 		}
 		// At a focused rail Ctrl+C is its Esc: it backs out of a row menu, then returns to the composer.
-		const rail = deps.getOverlayState() === "closed" ? deps.focusedRail?.() : null;
+		const rail = deps.getOverlayState() === "closed" ? deps.focusedRail() : null;
 		if (rail?.handleFocusKey("\x1b")) {
 			lastCtrlCAt = 0;
 			setShutdownArmed(false);
 			return;
 		}
-		if (deps.getOverlayState() !== "closed" && deps.cancelFocusedOwner) {
+		if (deps.getOverlayState() !== "closed") {
 			// Ctrl+C is Esc in every overlay: whatever Esc does there, one layer at a time. The permission card keeps
 			// its own layered handling, where the router's Esc would deny outright.
 			if (deps.getOverlayState() !== "permission-confirm" && deps.routeOverlayKey("\x1b")) deps.requestRender();
@@ -399,17 +396,16 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			setShutdownArmed(false);
 			return;
 		}
-		if (deps.getOverlayState() === "closed" && deps.cancelActiveEditorBash()) {
+		if (deps.cancelActiveEditorBash()) {
 			lastCtrlCAt = 0;
 			setShutdownArmed(false);
 			return;
 		}
 		const action = resolveApplicationCtrlCAction({
-			overlayState: deps.getOverlayState(),
 			streaming: deps.isStreaming(),
 			lastCtrlCAt,
 			now: deps.clock.now(),
-			hasQueuedMessages: deps.hasQueuedMessages?.() ?? false,
+			hasQueuedMessages: deps.hasQueuedMessages(),
 		});
 		if (action === "shutdown") {
 			lastCtrlCAt = 0;
@@ -433,16 +429,10 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			deps.cancelActiveRun();
 			return;
 		}
-		if (action === "close-overlay") {
-			lastCtrlCAt = 0;
-			setShutdownArmed(false);
-			deps.closeOverlay();
-			return;
-		}
 		if (action === "protect-queue") {
 			lastCtrlCAt = 0;
 			setShutdownArmed(false);
-			deps.explainProtectedExit?.();
+			deps.explainProtectedExit();
 			return;
 		}
 		// arm-shutdown, with or without a draft. A first press used to clear the
@@ -465,7 +455,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 	const handleInput = (data: string): ApplicationInputResult => {
 		if (!isEscapeKey(data) || isKeyRelease(data)) return routeInput(data);
 		const before = deps.getOverlayState();
-		const closesSuggestions = before === "closed" && (deps.isAutocompleteVisible?.() ?? false);
+		const closesSuggestions = before === "closed" && deps.isAutocompleteVisible();
 		// The leader menu is a surface too: a second Esc right after the one that closed it must not reach the run.
 		const closesLeader = deps.leaderKeys.isPending();
 		const result = routeInput(data);
@@ -485,11 +475,11 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		if (report === "focus") return undefined;
 		if (report === "pointer") {
 			if (!overlayOwnsInput(deps.getOverlayState())) return undefined;
-			if (deps.allowOverlayPointer?.(data) === true) return undefined;
-			deps.selectPastOverlay?.(data);
+			if (deps.allowOverlayPointer(data)) return undefined;
+			deps.selectPastOverlay(data);
 			return { consume: true };
 		}
-		if (isKeyRepeat(data) && !(deps.matchesRepeatableInput?.(data) ?? false)) return { consume: true };
+		if (isKeyRepeat(data) && !deps.matchesRepeatableInput(data)) return { consume: true };
 		if (matchesKey(data, "ctrl+c")) {
 			handleCtrlC();
 			return { consume: true };
@@ -513,29 +503,26 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		// Suspend (#413) and the tier cycle (FX-13) escape every modal owner before it routes the key. The
 		// side-question, context view, cards and dispatch board consume every key they see, and transcript search
 		// forwards everything to its box, so checking after them swallowed the key.
-		if (deps.isSearchFocused?.() || overlayOwnsInput(deps.getOverlayState())) {
+		if (deps.isSearchFocused() || overlayOwnsInput(deps.getOverlayState())) {
 			for (const id of SURFACE_ACTION_ORDER) {
 				if (deps.matchesAction(data, id) && deps.dispatchAction(id)) return { consume: true };
 			}
 		}
-		if (!deps.isSearchFocused?.() && overlayOwnsInput(deps.getOverlayState()) && deps.canSwitchPanel?.() === true) {
+		if (!deps.isSearchFocused() && overlayOwnsInput(deps.getOverlayState()) && deps.canSwitchPanel()) {
 			for (const id of [...PANEL_ACTION_ORDER, "pancode.sidebar.toggle" as const]) {
 				if (deps.matchesAction(data, id) && deps.dispatchAction(id)) return { consume: true };
 			}
 		}
-		if (deps.isSearchFocused?.()) {
-			deps.forwardFocusedInput?.(data);
+		if (deps.isSearchFocused()) {
+			deps.forwardFocusedInput(data);
 			return { consume: true };
 		}
 		if (deps.routeOverlayKey(data)) return { consume: true };
 		if (overlayOwnsInput(deps.getOverlayState())) {
-			if (deps.forwardFocusedInput) {
-				deps.forwardFocusedInput(data);
-				return { consume: true };
-			}
-			return undefined;
+			deps.forwardFocusedInput(data);
+			return { consume: true };
 		}
-		const rail = deps.getOverlayState() === "closed" ? deps.focusedRail?.() : null;
+		const rail = deps.getOverlayState() === "closed" ? deps.focusedRail() : null;
 		if (rail) {
 			if (rail.handleFocusKey(data)) {
 				// Leaving the rail is a surface closing: the same Esc gesture must not go on to stop the run.
@@ -547,8 +534,8 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 				return { consume: true };
 			}
 		}
-		if (isEscapeKey(data) && deps.isAutocompleteVisible?.()) return undefined;
-		if (deps.getOverlayState() === "closed" && deps.closeGlance?.()) {
+		if (isEscapeKey(data) && deps.isAutocompleteVisible()) return undefined;
+		if (deps.getOverlayState() === "closed" && deps.closeGlance()) {
 			if (isEscapeKey(data)) lastOwnerEscapeAt = deps.clock.now();
 			deps.requestRender();
 			return { consume: true };
@@ -569,7 +556,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		) {
 			// Each absorbed press restarts the window, so a run of presses cannot walk through it.
 			lastOwnerEscapeAt = deps.clock.now();
-			deps.explainEscapeGuard?.();
+			deps.explainEscapeGuard();
 			return { consume: true };
 		}
 		if (isEscapeKey(data) && deps.cancelActiveEditorBash()) return { consume: true };
@@ -597,7 +584,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			return undefined;
 		}
 		if (!isKeyRelease(data) && deps.extensionKey?.(data)) return { consume: true };
-		if (deps.routeComposerKey?.(data)) return { consume: true };
+		if (deps.routeComposerKey(data)) return { consume: true };
 		return undefined;
 	};
 
@@ -611,7 +598,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 	// Every exit gives the terminal back, including the ones that never reach
 	// this controller. Stopping an already-stopped terminal is a no-op, so the
 	// ordinary path running both is harmless.
-	deps.registerTerminalTeardown?.(async () => {
+	deps.registerTerminalTeardown(async () => {
 		if (deps.beforeStopUi) {
 			try {
 				await deps.beforeStopUi();

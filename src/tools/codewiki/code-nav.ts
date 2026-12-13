@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join, normalize, resolve } from "node:path";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { loadPancodeNavIndex } from "../../domains/context/codewiki/coordinator.js";
+import { checkWikiStaleness, loadPancodeNavIndex } from "../../domains/context/codewiki/coordinator.js";
 import { missingGrammarNote } from "../../domains/context/codewiki/fetched-grammars.js";
 import {
 	indexSingleFile,
@@ -20,7 +20,7 @@ import { computeFingerprint } from "../../domains/context/fingerprint.js";
 import { readWikiPage } from "../../domains/context/wiki/frontmatter.js";
 import { listWikiPages } from "../../domains/context/wiki/layout.js";
 import { readWikiMeta } from "../../domains/context/wiki/meta.js";
-import { wikiCompletenessFromMeta, wikiStaleness } from "../../domains/context/wiki/staleness.js";
+import { wikiCompletenessFromMeta } from "../../domains/context/wiki/staleness.js";
 import { compileGlobRegex, emptySearchText } from "../ignore-policy.js";
 import {
 	commitObservationReservation,
@@ -41,7 +41,7 @@ import {
 	CODE_NAV_DEFAULT_RELATED_LIMIT as DEFAULT_RELATED_LIMIT,
 	CODE_NAV_MAX_LIMIT as MAX_LIMIT,
 } from "./code-nav-surface.js";
-import { loadNavIndexForTool, renderJson } from "./shared.js";
+import { loadNavIndexForTool } from "./shared.js";
 
 const REGEX_SYNTAX_HINTS = /\.\*|\.\+|\^|\$|\\[dDwWsSbB]|\(\?:|\(\?=|\(\?!/;
 const PANCODE_CODEWIKI_RELATIVE_PATH = join("dist", "assets", "codemap.json.gz");
@@ -863,7 +863,7 @@ async function runWiki(cwd: string, query: string): Promise<NavPayload | ToolRes
 	// it, not a competing page list to fall back to.
 	const onDiskPages = listWikiPages(cwd);
 	const pages = onDiskPages;
-	const staleness = wikiStaleness(cwd);
+	const staleness = await checkWikiStaleness(cwd);
 	const messages: string[] = [];
 	if (staleness.state !== "fresh") {
 		messages.push(`Wiki pages may be outdated; wiki regeneration is operator-only: run \`${WIKI_UPDATE_COMMAND}\`.`);
@@ -973,19 +973,19 @@ export const codeNavTool: ToolSpec = {
 				return { payload: grammarNote !== undefined ? { ...noted, grammarNote } : noted, next };
 			};
 			// Builders shrink to the payload as returned, grammar note and source prefix included.
-			const fits: NavFits = (nav) => byteLength(renderJson(present(nav).payload)) <= reservation.callCapBytes;
+			const fits: NavFits = (nav) => byteLength(JSON.stringify(present(nav).payload)) <= reservation.callCapBytes;
 			// The offload is named by its text's digest, so finalize, given the same text, records this very path.
 			const fit: NavFit = {
 				fits,
 				offload: (nav) => {
-					const text = renderJson(present(nav).payload);
+					const text = JSON.stringify(present(nav).payload);
 					return { text, path: writeToolOffload(text, options) };
 				},
 			};
 			const close = (nav: NavPayload | ToolResult): ToolResult => {
 				if ("kind" in nav) return nav;
 				const { payload, next } = present(nav);
-				const output = renderJson(payload);
+				const output = JSON.stringify(payload);
 				const observedLines =
 					byteLength(output) <= reservation.callCapBytes ? observedNavLines(payload, process.cwd()) : undefined;
 				return finalizeObservation({

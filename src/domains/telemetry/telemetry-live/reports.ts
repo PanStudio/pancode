@@ -15,24 +15,15 @@ import { quotaReadingFingerprint, quotaReadingFromSnapshot } from "../../quota/r
 import { openCallJournalHealth } from "../call-journal.js";
 import { TELEMETRY_FOLD_VERSION } from "../folds.js";
 import type { AccountQuota } from "../read-model-quota.js";
-import { quotaAccount, quotaAccountDetails, reconcileQuotaAccounts } from "../read-model-quota.js";
+import { quotaAccountDetails, reconcileQuotaAccounts } from "../read-model-quota.js";
 
 type QuotaRow = QuotaStateV1["providers"][number];
 type QuotaReadRecord = Extract<TelemetryRecord, { k: "quota.read" }>;
 
 /** True when a failed reading says exactly what its account's newest held reading said (#434). */
-export function repeatsNewestReading(held: Iterable<TelemetryRecord>, record: QuotaReadRecord): boolean {
-	if (record.data.status === "ok") return false;
-	const account = quotaAccount(record.data);
-	let newest: QuotaReadRecord | undefined;
-	for (const candidate of held)
-		if (
-			candidate.k === "quota.read" &&
-			quotaAccount(candidate.data) === account &&
-			(newest === undefined || candidate.data.observedAt >= newest.data.observedAt)
-		)
-			newest = candidate;
-	return newest !== undefined && quotaReadingFingerprint(newest.data) === quotaReadingFingerprint(record.data);
+export function repeatsNewestReading(newest: QuotaReadRecord | undefined, record: QuotaReadRecord): boolean {
+	if (record.data.status === "ok" || newest === undefined) return false;
+	return quotaReadingFingerprint(newest.data) === quotaReadingFingerprint(record.data);
 }
 
 const utc = (value: string | null | undefined): string | null => {

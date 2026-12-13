@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { checkWordOf } from "./check-prefix.js";
-import { basenameToken, commandTokenIndex } from "./command-token.js";
-import { withoutHeredocBodies } from "./heredoc-bodies.js";
-import type { ShellToken } from "./shell-scan.js";
+
+import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
+import type { ShellToken } from "../../core/shell-scan.js";
 import {
 	BARE_WRAPPER_SHELLS,
 	COMMAND_SEPARATORS,
@@ -12,7 +11,9 @@ import {
 	shellCommandArguments,
 	shellCommandWords,
 	splitSegments,
-} from "./shell-scan.js";
+} from "../../core/shell-scan.js";
+import { checkWordOf } from "./check-prefix.js";
+import { withoutHeredocBodies } from "./heredoc-bodies.js";
 import { checkStepMatch } from "./validation-check-match.js";
 
 /** Shells whose `-c` argument is a script this scanner has to read as a command line. */

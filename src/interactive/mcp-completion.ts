@@ -6,21 +6,13 @@
  * values from servers that offer completion.
  */
 
-import { type McpSubmitReader, mcpPromptSlashRows } from "../domains/hub/submit-expansion.js";
+import type { McpSubmitReader } from "../domains/hub/submit-expansion.js";
 import { parseCommandArgs } from "../engine/prompt-templates.js";
 import type { FileReferenceCompletionSource, FileReferenceCompletionValue } from "./file-reference-completion.js";
-import type { PromptArgumentSource, PromptCommandTemplate } from "./slash-autocomplete.js";
+import type { PromptArgumentSource } from "./slash-autocomplete.js";
 
 const MENTION_ROWS = 50;
 const MENTION_QUERY = /^([a-z0-9][a-z0-9_-]*):(.*)$/su;
-
-/** MCP prompts as slash rows; a template of the same name keeps its row. */
-export function mcpPromptTemplates(
-	reader: McpSubmitReader,
-	templates: ReadonlyArray<{ name: string }>,
-): PromptCommandTemplate[] {
-	return mcpPromptSlashRows(reader, templates);
-}
 
 function mentionValue(serverId: string, uri: string, label: string, description: string): FileReferenceCompletionValue {
 	return {

@@ -36,6 +36,8 @@ import {
 	connectAttachSocket,
 } from "../domains/attach/socket.js";
 import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
+import { parseCommandFlags } from "./lib/flags.js";
+import { helpRequested } from "./lib/help.js";
 
 /** Bounded backoff schedule for transient link drops while the session owner stays alive. */
 const RECONNECT_DELAYS_MS = [200, 400, 800, 1_200, 1_600, 2_000] as const;
@@ -69,28 +71,26 @@ interface AttachArgs {
 
 /** The command line, or the problem with it. */
 function parseAttachArgs(args: ReadonlyArray<string>): AttachArgs | string {
-	let id: string | undefined;
-	let role: AttachRole = "observer";
-	let label: string | undefined;
-	let json = false;
-	let protocol: string | undefined;
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index] ?? "";
-		if (arg === "--json") json = true;
-		else if (arg === "--role" || arg === "--label" || arg === "--protocol") {
-			const value = args[index + 1];
-			if (value === undefined) return `${arg} needs a value`;
-			index += 1;
-			if (arg === "--label") label = value;
-			else if (arg === "--protocol") protocol = value;
-			else if ((ATTACH_ROLES as readonly string[]).includes(value)) role = value as AttachRole;
-			else return `--role is one of ${ATTACH_ROLES.join(", ")}`;
-		} else if (arg.startsWith("-")) return `unexpected flag: ${arg}`;
-		else if (id === undefined) id = arg;
-		else return `unexpected argument: ${arg}`;
-	}
+	const parsed = parseCommandFlags(args, {
+		json: { kind: "boolean" },
+		role: { kind: "value" },
+		label: { kind: "value" },
+		protocol: { kind: "value" },
+	});
+	if (!parsed.ok) return parsed.message;
+	const [id, extra] = parsed.positional;
+	if (extra !== undefined) return `unexpected argument: ${extra}`;
 	if (id === undefined || id.trim().length === 0)
 		return "name the session to attach to; pancode session list shows open sessions";
+	const json = parsed.flags.json === true;
+	const rawRole = parsed.flags.role;
+	let role: AttachRole = "observer";
+	if (rawRole !== undefined) {
+		if ((ATTACH_ROLES as readonly string[]).includes(rawRole)) role = rawRole as AttachRole;
+		else return `--role is one of ${ATTACH_ROLES.join(", ")}`;
+	}
+	const label = parsed.flags.label;
+	const protocol = parsed.flags.protocol;
 	// A --json consumer reads the wire itself, so it stays on v1 until it names v2; this terminal renders v2 itself.
 	if (protocol !== undefined && protocol !== "1" && protocol !== "2") return "--protocol is 1 or 2";
 	if (protocol !== undefined && !json) return "--protocol applies to --json";
@@ -99,7 +99,7 @@ function parseAttachArgs(args: ReadonlyArray<string>): AttachArgs | string {
 }
 
 export async function runSessionAttach(args: ReadonlyArray<string>): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
+	if (helpRequested(args)) {
 		process.stdout.write(USAGE);
 		return 0;
 	}

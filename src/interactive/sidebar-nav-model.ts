@@ -27,9 +27,9 @@ import type { RailMark } from "./theme/glyphs.js";
 const SIDEBAR_INSPECT_RUN_LABEL = "Inspect run";
 
 /** Goal verbs offered on a goal row's menu; each persists through the goal store after its confirmation. */
-export type SidebarGoalEdit = "rename" | "settle" | "reopen" | "park" | "archive" | "restore";
+type SidebarGoalEdit = "rename" | "settle" | "reopen" | "park" | "archive" | "restore";
 /** Evidence a goal can be linked to: a fleet plan root, a local branch, or a forge PR or issue. */
-export type SidebarGoalLink = "plan" | "local" | "forge";
+type SidebarGoalLink = "plan" | "local" | "forge";
 /** Folder filter of the goal list. View-local: never a settings key, never a cwd change. */
 export type SidebarGoalScope = "current" | "all";
 
@@ -59,7 +59,7 @@ export type SidebarMenuAction =
 	/** An agent row's verb on `address` (`session:<id>` or `worker:<runId>`), which the row shows as `name`. */
 	| { kind: "agent"; op: SidebarAgentOp; address: string; name: string; cwd?: string };
 
-export type SidebarAgentOp = "message" | "focus" | "open" | "close";
+type SidebarAgentOp = "message" | "focus" | "open" | "close";
 
 /** One PanCode-owned menu entry attached to a run row or the app rail. */
 export interface SidebarMenuItem {
@@ -71,7 +71,7 @@ export interface SidebarMenuItem {
 }
 
 /** One session of an expanded goal, already sanitized to one terminal-safe line. */
-export interface SidebarGoalMember {
+interface SidebarGoalMember {
 	sessionId: string;
 	label: string;
 	/** Basename of the recorded workspace. */
@@ -147,7 +147,7 @@ export interface SidebarAgentsInput {
 	hasTabControl: boolean;
 }
 
-export interface SidebarNavSnapshotInput {
+interface SidebarNavSnapshotInput {
 	/** Canonical current session workspace path. */
 	currentCwd: string;
 	/** Whether PanCode's Settings overlay can open in this session. */
@@ -157,8 +157,6 @@ export interface SidebarNavSnapshotInput {
 	/** Live worker runs and plans from the dispatch board store. */
 	rows: ReadonlyArray<DispatchBoardRow>;
 	currentSession?: SessionMeta | null;
-	/** Optional extra run ids awaiting operator input. */
-	needsInputRunIds?: ReadonlySet<string>;
 	/**
 	 * Projected goals, unfiltered, with each goal's header and links. `openIdle`: a member is open in another process
 	 * and idle there by its heartbeat, so a goal with nothing else going reads idle rather than parked.
@@ -212,14 +210,9 @@ const NO_RUN_SELECTION_REASON = "Direct run selection is unavailable on the Flee
 
 /**
  * True only when a running worker is parked on an operator-owned approval/input
- * request (never a worker's quiet `waiting` model/inter-tool phase) or explicitly
- * flagged in `needsInputRunIds`.
+ * request (never a worker's quiet `waiting` model/inter-tool phase).
  */
-export function rowNeedsInput(
-	row: Pick<DispatchBoardRow, "status" | "progress" | "runId">,
-	needsInputRunIds?: ReadonlySet<string>,
-): boolean {
-	if (needsInputRunIds?.has(row.runId) === true) return true;
+export function rowNeedsInput(row: Pick<DispatchBoardRow, "status" | "progress">): boolean {
 	if (row.status !== "running") return false;
 	if (row.progress?.awaitingApproval !== true) return false;
 	const window = row.progress.approvalWindow;
@@ -503,7 +496,7 @@ function runNode(
 	hasTabControl: boolean,
 	currentId: string | undefined,
 ): AgentNode {
-	const needsInput = rowNeedsInput(row, input.needsInputRunIds);
+	const needsInput = rowNeedsInput(row);
 	const label =
 		sanitizeCallTargetText(row.plan?.name ?? row.taskSummary ?? row.phase?.stepId ?? "") ||
 		sanitizeCallTargetText(row.agentId) ||

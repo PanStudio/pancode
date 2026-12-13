@@ -3,7 +3,14 @@
 import { readFileSync } from "node:fs";
 import { telemetryInstallPath, unpackTelemetryArchive } from "../telemetry/index.js";
 import type { RenderedReport } from "./body.js";
-import { CANARY_MIN_LENGTH, type IdentityKind, isReservedName, type LocalIdentity, scrubText } from "./scrub.js";
+import {
+	CANARY_MIN_LENGTH,
+	escapeRegExp,
+	type IdentityKind,
+	isReservedName,
+	type LocalIdentity,
+	scrubText,
+} from "./scrub.js";
 
 /**
  * The second, independent proof that a bundle carries none of this machine's identifiers (R-19). The projection
@@ -23,7 +30,7 @@ interface CanaryMember {
 	bytes: Buffer;
 }
 
-export interface CanaryHit {
+interface CanaryHit {
 	/** The member, and for a member inside a nested archive `<archive>/<member>`. */
 	member: string;
 	kind: CanaryKind;
@@ -31,10 +38,6 @@ export interface CanaryHit {
 	event: string | null;
 	/** The JSON path of the string or key that holds it, relative to the record or document; null for raw text. */
 	path: string | null;
-}
-
-function escapeRegExp(value: string): string {
-	return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
 function installCanaries(stateDir: string): Canary[] {
@@ -231,24 +234,6 @@ export function canaryRefusal(
 	if (options.modelsKept === true && hits.every((each) => each.path !== null && MODEL_FIELD.test(each.path)))
 		return `${what}: a model id contains this machine's ${hit.kind} name, in ${canaryLocation(hit)}${more}; build it again with --anonymize-models.`;
 	return `${what}: a ${hit.kind} appears in ${canaryLocation(hit)}${more}. This is a PanCode bug; \`/report\` it without a bundle.`;
-}
-
-/**
- * The identifiers a rendered issue still carries once every mask is applied again. The reporter's unmasked values are
- * expected in the text, and re-scrubbing with nothing unmasked removes exactly those, so any hit left is one the
- * scrubber missed and blocks Send.
- */
-export function issueCanaryHits(
-	rendered: Pick<RenderedReport, "title" | "body">,
-	identity: LocalIdentity,
-): CanaryHit[] {
-	return canaryScan(
-		[
-			{ name: "title", bytes: Buffer.from(scrubText(rendered.title, identity).text) },
-			{ name: "body", bytes: Buffer.from(scrubText(rendered.body, identity).text) },
-		],
-		identity,
-	);
 }
 
 interface IssueCanaryFinding {
