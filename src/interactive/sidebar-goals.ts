@@ -308,7 +308,8 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 				const view = liveViews.get(meta.id);
 				const state = otherProcessSessionState(view, meta, self);
 				if (state !== null) {
-					const host = view?.record.host ?? meta.owner?.host;
+					const metaHost = typeof meta.owner?.host === "string" ? meta.owner.host : undefined;
+					const host = view?.record.host ?? metaHost;
 					liveMembers.set(meta.id, { state, ...(host ? { host } : {}) });
 				}
 				if (state === "waiting") waitingHere.add(meta.id);
