@@ -191,7 +191,7 @@ function updateRepositoryCursors(
 				if (next === null) return null;
 				const bounded = boundCursors(next);
 				file.repositories[repositoryKey] = bounded;
-				safeResourceWrite(path, `${JSON.stringify(file)}\n`);
+				safeResourceWrite(path, `${JSON.stringify(file)}\n`, { encoding: "utf8", mode: 0o600 });
 				return bounded;
 			},
 			{ timeoutMs: 100 },
