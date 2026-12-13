@@ -253,10 +253,15 @@ function describeAdmissionFailure(input: {
 			" The budget went to work before admission, not to a busy fleet.",
 		].join("");
 	}
+	// An SSH host's own cap is its maxWorkers; the local host and the global cap follow fleet.concurrency.
+	const setting =
+		hostLimit !== undefined && hostActive >= hostLimit && input.hostId !== "local"
+			? `maxWorkers for host '${input.hostId}' in fleet.hosts`
+			: "fleet.concurrency";
 	return [
 		`dispatch: admission timed out after ${Math.round(input.waitedMs)}ms waiting for a worker slot`,
 		` (${where}${queued}).`,
-		" Wait for running work to settle, dispatch fewer runs at once, or raise budget.concurrency.",
+		` Wait for running work to settle, dispatch fewer runs at once, or raise ${setting}.`,
 	].join("");
 }
 
@@ -826,10 +831,17 @@ export function createCapacityAdmissionController(options: {
 			// The fault is about leases this process holds; with none left there
 			// is nothing to vouch for.
 			if (leases.size === 0) renewalFault = null;
-			const released = releaseCapacityLease(leaseId);
 			if (assignmentId !== undefined) queue.complete(assignmentId);
-			pumpNow();
-			return released;
+			try {
+				return releaseCapacityLease(leaseId);
+			} catch (error) {
+				// Failed durable release waits in pendingReleases for the heartbeat to retry (#428).
+				pendingReleases.add(leaseId);
+				reportReleaseError(leaseId, error);
+				return false;
+			} finally {
+				pumpNow();
+			}
 		},
 		releaseAssignment(assignmentId) {
 			const lease = [...leases.values()].find((entry) => entry.assignmentId === assignmentId);

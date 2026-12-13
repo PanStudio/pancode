@@ -375,7 +375,7 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 			} else {
 				const message = errorText(settledRun.error);
 				causes.push({ code: started && !refusedBeforeStep ? "run_failed" : "not_started", message });
-				exitCode = settledRun.error instanceof WriterSetBusyError ? 1 : 2;
+				exitCode = settledRun.error instanceof WriterSetBusyError ? EXIT_CODES.failed : EXIT_CODES.notStarted;
 			}
 			const document = fleetEndDocument(
 				{
