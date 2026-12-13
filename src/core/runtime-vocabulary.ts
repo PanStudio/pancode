@@ -9,11 +9,11 @@ export const RUNTIME_KINDS = ["http", "sdk", "subprocess", "acp"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 
 /**
- * Why an ACP agent connection cannot be the fleet default: it serves only workspace-edit recipes, so it is assigned
- * to agents through a preset slot and its agents map.
+ * Why an ACP agent connection cannot be the fleet default: it serves only workspace-edit and read-only recipes, so
+ * each agent it serves gets its own route.
  */
 export function acpFleetDefaultRefusal(connectionId: string): string {
-	return `Connection ${connectionId} runs its own agent over ACP and serves only workspace-edit workers, so it cannot be the fleet default; pin the agents it serves to a preset slot with that preset's agents map.`;
+	return `Connection ${connectionId} runs its own agent over ACP and serves only workspace-edit and read-only workers, so it cannot be the fleet default; route each agent it serves by name, for example \`pancode routes set coder ${connectionId}\`.`;
 }
 
 export const RUNTIME_API_FAMILIES = [
