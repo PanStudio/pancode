@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { canonicalCheckout, checkoutHead } from "../core/project-root.js";
+import { safeResourceWrite } from "../core/safe-resource-write.js";
 import {
 	CLAIMS_LOG_MAX_CLAIMS,
 	type ClaimDisputeRecord,
@@ -410,8 +411,14 @@ async function runExport(operands: string[], json: boolean): Promise<number> {
 	const text = `${JSON.stringify(bundle, null, 2)}\n`;
 	if (out === undefined) process.stdout.write(text);
 	else {
-		writeFileSync(resolve(out), text, { mode: 0o600 });
-		console.log(`exported ${bundle.claims.length} claim${bundle.claims.length === 1 ? "" : "s"} to ${resolve(out)}`);
+		const outPath = resolve(out);
+		try {
+			safeResourceWrite(outPath, text, { encoding: "utf8", mode: 0o600 });
+		} catch (error) {
+			printError(`claims export: ${error instanceof Error ? error.message : String(error)}`);
+			return 1;
+		}
+		console.log(`exported ${bundle.claims.length} claim${bundle.claims.length === 1 ? "" : "s"} to ${outPath}`);
 	}
 	return 0;
 }

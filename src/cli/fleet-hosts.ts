@@ -41,6 +41,8 @@ with shared files or a matching clean checkout. Setup previews what is missing.
 Opening the GUI needs a compatible build, not a copy of your project.
 `;
 
+class HostsUsageError extends Error {}
+
 function parse(
 	args: ReadonlyArray<string>,
 	flags: ReadonlyArray<string>,
@@ -52,9 +54,9 @@ function parse(
 		if (flags.includes(arg)) result.flags.add(arg);
 		else if (values.includes(arg)) {
 			const value = args[++i];
-			if (!value || value.startsWith("--")) throw new Error(`${arg} needs a value`);
+			if (!value || value.startsWith("--")) throw new HostsUsageError(`${arg} needs a value`);
 			result.values.set(arg, value);
-		} else if (arg.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
+		} else if (arg.startsWith("-")) throw new HostsUsageError(`unknown flag: ${arg}`);
 		else result.positional.push(arg);
 	}
 	return result;
@@ -131,7 +133,7 @@ function registeredHostFor(
 
 function positiveInteger(value: string, field: string): number {
 	if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1)
-		throw new Error(`${field} needs a positive integer`);
+		throw new HostsUsageError(`${field} needs a positive integer`);
 	return Number(value);
 }
 
@@ -144,7 +146,7 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 		const sub = args[0];
 		if (sub === "list") {
 			const parsed = parse(args.slice(1), ["--json"], []);
-			if (parsed.positional.length) throw new Error("list takes no host id");
+			if (parsed.positional.length) throw new HostsUsageError("list takes no host id");
 			const leaseHosts = readActiveLeaseHosts();
 			const hosts = inspectFleetHosts(process.cwd(), leaseHosts);
 			if (parsed.flags.has("--json")) process.stdout.write(`${JSON.stringify({ hosts }, null, 2)}\n`);
@@ -171,7 +173,7 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 		}
 		if (sub === "remove") {
 			const parsed = parse(args.slice(1), [], []);
-			if (parsed.positional.length !== 1) throw new Error("remove requires one host id");
+			if (parsed.positional.length !== 1) throw new HostsUsageError("remove requires one host id");
 			const id = parsed.positional[0] as string;
 			const running = readActiveLeaseHosts()[id] ?? 0;
 			removeFleetHost(id);
@@ -186,7 +188,7 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 			const parsed = parse(args.slice(1), ["--test", "--record"], ADD_VALUE_FLAGS);
 			const sshHost = parsed.values.get("--host");
 			if (parsed.positional.length !== 1 || !sshHost)
-				throw new Error("add requires one host id and --host <SSH alias or address>");
+				throw new HostsUsageError("add requires one host id and --host <SSH alias or address>");
 			const host = hostFromFlags(parsed.positional[0] as string, sshHost, parsed.values);
 			addFleetHost(host);
 			process.stdout.write(`Added ${host.id} (${host.host}).\n`);
@@ -199,7 +201,7 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 			const parsed = parse(args.slice(1), ["--yes", "--all"], ADD_VALUE_FLAGS);
 			const all = parsed.flags.has("--all");
 			if (all ? parsed.positional.length > 0 || parsed.values.size > 0 : parsed.positional.length !== 1)
-				throw new Error("setup requires one host id, or --all without host flags");
+				throw new HostsUsageError("setup requires one host id, or --all without host flags");
 			const known = new Set(readSettings().fleet.hosts.map((host) => host.id));
 			const ids = all ? [...known] : [parsed.positional[0] as string];
 			let added = false;
@@ -207,7 +209,8 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 				const id = ids[0] as string;
 				const sshHost = parsed.values.get("--host");
 				if (!known.has(id)) {
-					if (!sshHost) throw new Error(`unknown fleet host '${id}'; give --host <SSH alias or address> to add it`);
+					if (!sshHost)
+						throw new HostsUsageError(`unknown fleet host '${id}'; give --host <SSH alias or address> to add it`);
 					addFleetHost(hostFromFlags(id, sshHost, parsed.values));
 					process.stdout.write(`Added ${id} (${sshHost}).\n`);
 					added = true;
@@ -234,7 +237,8 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 		}
 		if (sub === "discover") {
 			const parsed = parse(args.slice(1), ["--json"], []);
-			if (parsed.positional.length) throw new Error("discover takes no host id; select a candidate with hosts add");
+			if (parsed.positional.length)
+				throw new HostsUsageError("discover takes no host id; select a candidate with hosts add");
 			const { discoverTailscaleHosts } = await import("../domains/dispatch/fleet-host-discovery.js");
 			const hosts = readSettings().fleet.hosts;
 			const candidates = (await discoverTailscaleHosts()).map((peer) => ({
@@ -259,7 +263,7 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 		}
 		if (sub === "install") {
 			const parsed = parse(args.slice(1), ["--yes"], []);
-			if (parsed.positional.length !== 1) throw new Error("install requires one host id");
+			if (parsed.positional.length !== 1) throw new HostsUsageError("install requires one host id");
 			const { prepareFleetHostInstall, describeFleetHostInstall, executeFleetHostInstall } = await import(
 				"../domains/dispatch/fleet-host-install.js"
 			);
@@ -281,10 +285,11 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 			const { prepareFleetToolInstall, describeFleetToolInstall, executeFleetToolInstall, FLEET_TOOLS, isFleetTool } =
 				await import("../domains/dispatch/index.js");
 			const usage = `programs install requires <host-id> and one of ${FLEET_TOOLS.join(", ")}`;
-			if (args[1] !== "install") throw new Error(usage);
+			if (args[1] !== "install") throw new HostsUsageError(usage);
 			const parsed = parse(args.slice(2), ["--yes"], []);
 			const program = parsed.positional[1];
-			if (parsed.positional.length !== 2 || program === undefined || !isFleetTool(program)) throw new Error(usage);
+			if (parsed.positional.length !== 2 || program === undefined || !isFleetTool(program))
+				throw new HostsUsageError(usage);
 			const plan = prepareFleetToolInstall(parsed.positional[0] as string, program);
 			process.stdout.write(`${describeFleetToolInstall(plan)}\n`);
 			if (!parsed.flags.has("--yes")) {
@@ -297,7 +302,7 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 		}
 		if (sub === "test") {
 			const parsed = parse(args.slice(1), ["--record", "--json"], []);
-			if (parsed.positional.length !== 1) throw new Error("test requires one host id");
+			if (parsed.positional.length !== 1) throw new HostsUsageError("test requires one host id");
 			const record = await testFleetHost(parsed.positional[0] as string, process.cwd(), {
 				record: parsed.flags.has("--record"),
 			});
@@ -309,9 +314,14 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 			}
 			return record.ok ? 0 : 1;
 		}
-		throw new Error(`unknown host command '${sub ?? ""}'`);
+		throw new HostsUsageError(`unknown host command '${sub ?? ""}'`);
 	} catch (error) {
-		process.stderr.write(`pancode fleet hosts: ${error instanceof Error ? error.message : String(error)}\n${HELP}`);
-		return 2;
+		const message = error instanceof Error ? error.message : String(error);
+		if (error instanceof HostsUsageError) {
+			process.stderr.write(`pancode fleet hosts: ${message}\n${HELP}`);
+			return 2;
+		}
+		process.stderr.write(`pancode fleet hosts: ${message}\n`);
+		return 1;
 	}
 }
