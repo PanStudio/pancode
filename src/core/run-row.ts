@@ -485,7 +485,9 @@ export function runRow(facts: RunFacts, options: RunRowOptions): RunRowLayout {
 	let continuation: RunCell[] | null = null;
 	if (room > 0) {
 		const { units, tail } = textUnits(facts, state, room, measure);
-		const reason = units[0]?.slot === "reason" ? units[0].text : undefined;
+		const reasonUnit = units[0]?.slot === "reason" ? units[0] : undefined;
+		const reason = reasonUnit?.text;
+		const reasonRole = reasonUnit?.role ?? "error";
 		const broken =
 			options.continueReason === true && reason !== undefined && measure(reason) > room
 				? breakReason(reason, room, measure)
@@ -493,17 +495,17 @@ export function runRow(facts: RunFacts, options: RunRowOptions): RunRowLayout {
 		const text =
 			broken === null
 				? fitWithTail(units, tail, room, measure)
-				: fitWithTail([{ slot: "reason", text: broken.head, role: "error" }], undefined, room, measure);
+				: fitWithTail([{ slot: "reason", text: broken.head, role: reasonRole }], undefined, room, measure);
 		if (text.length > 0) {
 			const first = text[0] as RunCell;
 			text[0] = { ...first, lead: textLead + first.lead };
 			cells.push(...text);
 		}
 		if (broken !== null) {
-			const lead = subLineLead(options.rail ?? true, true);
+			const lead = subLineLead(options.rail ?? true, state.kind === "error");
 			const reference = facts.runId === undefined ? undefined : `/views dispatch:${facts.runId}`;
 			const rest = fitWithTail(
-				[{ slot: "reason", text: broken.rest, role: "error" }],
+				[{ slot: "reason", text: broken.rest, role: reasonRole }],
 				reference === undefined ? undefined : { slot: "reference", text: reference, role: "metadata" },
 				width - cellsWidth(lead, measure),
 				measure,

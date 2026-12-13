@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A cancelled worker card whose reason wraps onto a second line now keeps muted cancelled styling and gutter rail instead of turning red like a failed run.
 - Mutating shell commands and `git` tool writes (such as `sed -i`, `find -delete`, `cat > file`, `ls; rm ...`, and `git commit` or `git add`) now count as turn progress instead of being classified as read-only exploration.
 - Tailscale status and serve checks now run with the allowlisted tool environment instead of forwarding the full process environment to the `tailscale` binary.
 - Two sessions running `/restart` at the same time, or a resumed session opening while another restarts, no longer overwrite each other's restart handoff or drop a carried task.
