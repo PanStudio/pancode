@@ -89,7 +89,7 @@ interface SubmitRunInput {
 	runtimePromptText: string;
 	images: ImageContent[] | undefined;
 	/** Appends and draws the turn; synchronous unless the append created the session (see `SubmitCommitter`). */
-	commit: () => SubmitCommit | Promise<SubmitCommit>;
+	commit: () => SubmitCommit | null | Promise<SubmitCommit | null>;
 }
 
 /**
@@ -155,12 +155,15 @@ export async function runSubmittedTurn(
 			if (commit instanceof Promise)
 				// Only a submit whose append created the session waits here, for that session's writer (#434).
 				return commit.then((landed) => {
+					if (landed === null) return undefined;
 					committed = true;
 					return admissionCurrent() ? startPrompt(landed.userTurnId) : undefined;
 				});
+			if (commit === null) return Promise.resolve();
 			committed = true;
 			return startPrompt(commit.userTurnId);
 		});
+		if (!committed) return;
 		state.routeMoveSeat = false;
 		if (
 			admissionCurrent() &&

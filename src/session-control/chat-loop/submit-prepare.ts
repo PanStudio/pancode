@@ -51,6 +51,7 @@ interface SubmitPrepareInput {
 	text: string;
 	owner: AbortController;
 	generation: number;
+	ticketSeq: number | undefined;
 	admissionCurrent: () => boolean;
 	submittedAt: number;
 }
@@ -190,9 +191,13 @@ export async function prepareSubmittedTurn(
 		turnRuntime,
 		visionModelOptions,
 	} = loop;
-	const { options, owner, generation, admissionCurrent, submittedAt } = input;
+	const { options, owner, generation, ticketSeq, admissionCurrent, submittedAt } = input;
 	let { text } = input;
-	await state.sessionResetSettlement;
+	// If `resetForSession` snapshotted `state.activeSubmit` after this submit already joined it (e.g. while awaiting
+	// `pendingCreate`), `state.sessionResetSettlement` includes this submit itself; await only prior submits instead.
+	await (ticketSeq !== undefined && state.sessionResetAtSeq >= ticketSeq
+		? (options.priorSubmitAtTicket ?? Promise.resolve())
+		: state.sessionResetSettlement);
 	if (!admissionCurrent()) return null;
 	// The turn holds its session's writer open from submit to settle, so the records it makes outside a model
 	// call (middleware at turn start, tools, snapshots) reach the journal after an idle close (#434).

@@ -13,7 +13,7 @@ import { prepareSubmittedTurn } from "./submit-prepare.js";
 import { runSubmittedTurn } from "./submit-run.js";
 import { settleSubmittedTurn } from "./submit-settle.js";
 import { submitWhileStreaming } from "./submit-streaming.js";
-import type { SubmitTurn } from "./submit-turn.js";
+import { readSubmitTicketMeta, type SubmitTurn } from "./submit-turn.js";
 
 /** The chat loop's `submit`: runs one submitted turn from admission to settlement. */
 export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitState): ChatLoop["submit"] {
@@ -22,12 +22,20 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 		// An operator stop that lands while this submit waits (behind the public FIFO gate, or an interrupt awaiting the
 		// prior run) refuses it: the serial is the one read when the public submit took its ticket.
 		const stopSerialAtStart = options.operatorStopSerialAtTicket ?? state.operatorStopSerial;
+		const ticketMeta = readSubmitTicketMeta(options);
+		const ticketSeq = ticketMeta?.ticketSeq;
+		const submitGenerationAtTicket = ticketMeta?.submitGenerationAtTicket;
 		const pendingCreate = deps.session?.pendingCreate();
-		if (pendingCreate) await pendingCreate.catch(() => undefined);
+		if (
+			pendingCreate &&
+			(submitGenerationAtTicket === undefined || submitGenerationAtTicket === state.submitGeneration)
+		) {
+			await pendingCreate.catch(() => undefined);
+		}
 		let owner: AbortController | null = null;
 		// Until the prompt runs there is no foreground stream to release.
 		const turn: SubmitTurn = { promptStarted: false, releaseForeground: () => {}, turnLease: undefined };
-		const generation = state.submitGeneration;
+		const generation = submitGenerationAtTicket ?? state.submitGeneration;
 		// A queued batch belongs to the session it was typed in: another session never admits its mail or its files.
 		// The generation alone cannot say so, since a same-session tree move bumps it too.
 		const batch = options.queuedBatch;
@@ -150,6 +158,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 				text,
 				owner,
 				generation,
+				ticketSeq,
 				admissionCurrent,
 				submittedAt,
 			});
@@ -244,7 +253,9 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 					images,
 					commit: () => {
 						const committed = committer.commit();
-						return committed instanceof Promise ? committed.then(recordCommit) : recordCommit(committed);
+						return committed instanceof Promise
+							? committed.then((value) => (value === null ? null : recordCommit(value)))
+							: recordCommit(committed);
 					},
 				});
 			} finally {

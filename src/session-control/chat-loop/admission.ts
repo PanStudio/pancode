@@ -1,28 +1,37 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
-import type { ChatLoop } from "../chat-loop.js";
+import type { ChatLoop, ChatSubmitOptions } from "../chat-loop.js";
 import type { ChatLoopAdmissionState } from "../turn-state.js";
 import type { ChatLoopScope } from "./scope.js";
+import { attachSubmitTicketMeta } from "./submit-turn.js";
 
 /**
  * The submit admission: a tracked submit that records every run still going, behind a FIFO gate that admits one
  * submit at a time and opens the preparation window from the keystroke.
  */
 export function createChatLoopAdmission(
-	loop: Pick<ChatLoopScope, "enterPreparation" | "hostRunContext" | "keepalive" | "leavePreparation" | "prewarm">,
+	loop: Pick<
+		ChatLoopScope,
+		"deps" | "enterPreparation" | "hostRunContext" | "keepalive" | "leavePreparation" | "prewarm"
+	>,
 	state: ChatLoopAdmissionState,
 	submitInner: ChatLoop["submit"],
 	isStreaming: () => boolean,
 ): { submitTracked: ChatLoop["submit"]; submit: ChatLoop["submit"] } {
-	const { enterPreparation, hostRunContext, keepalive, leavePreparation, prewarm } = loop;
+	const { deps, enterPreparation, hostRunContext, keepalive, leavePreparation, prewarm } = loop;
 	// A steer or follow-up during a run is a submit that returns at once; the run stays active until the last tracked
 	// submit settles, so the keepalive keeps the cached prefix warm while the run waits on its tools.
 	let submitsInFlight = 0;
-	const submitTracked: ChatLoop["submit"] = (text, options) => {
+	const runTracked = (
+		text: string,
+		options: ChatSubmitOptions | undefined,
+		submitGenerationAtTicket: number | undefined,
+	): Promise<void> => {
 		// A public submit carries the serial it read at its ticket; an internal one is current from here.
 		const operatorStopSerialAtTicket = options?.operatorStopSerialAtTicket ?? state.operatorStopSerial;
 		const priorSubmit = state.activeSubmit;
+		const ticketSeq = ++state.submitSeq;
 		const preparationToken = options?.machineTurn?.preparationToken;
 		state.machinePreparation = preparationToken === undefined ? null : { token: preparationToken, runtime: null };
 		// The flag brackets the whole submit, including the early returns an
@@ -30,21 +39,27 @@ export function createChatLoopAdmission(
 		// believing a turn is still running.
 		state.turnActive = true;
 		submitsInFlight += 1;
-		const run = submitInner(text, { ...options, operatorStopSerialAtTicket, priorSubmitAtTicket: priorSubmit }).finally(
-			() => {
-				if (state.machinePreparation?.token === preparationToken) state.machinePreparation = null;
-				submitsInFlight -= 1;
-				if (submitsInFlight > 0) return;
-				state.turnActive = false;
-				keepalive.cancel();
+		const innerOptions = attachSubmitTicketMeta(
+			{ ...options, operatorStopSerialAtTicket, priorSubmitAtTicket: priorSubmit },
+			{
+				ticketSeq,
+				...(submitGenerationAtTicket === undefined ? {} : { submitGenerationAtTicket }),
 			},
 		);
+		const run = submitInner(text, innerOptions).finally(() => {
+			if (state.machinePreparation?.token === preparationToken) state.machinePreparation = null;
+			submitsInFlight -= 1;
+			if (submitsInFlight > 0) return;
+			state.turnActive = false;
+			keepalive.cancel();
+		});
 		// A steer during a run is a submit that returns at once. Replacing the record with it forgot the
 		// live run, so an interrupt's wait for the cancel to settle returned early and shutdown could stop the writer
 		// under a persisting turn. The record covers every submit still going.
 		state.activeSubmit = Promise.all([priorSubmit, run.catch(() => {})]).then(() => {});
 		return run;
 	};
+	const submitTracked: ChatLoop["submit"] = (text, options) => runTracked(text, options, undefined);
 
 	// FIFO admission gate. Between entry and `state.streaming = true` a fresh
 	// submit awaits the connection probe, auto-compaction, and the session prompt
@@ -59,8 +74,12 @@ export function createChatLoopAdmission(
 	let admissionTail: Promise<void> | null = null;
 	const submit: ChatLoop["submit"] = (text, options = {}) => {
 		// Read at the ticket, before preparation or the gate can await: an Esc while this submit waits behind the gate
-		// refuses its admission, and a detached queued batch goes back held.
+		// refuses its admission, and a detached queued batch goes back held. Pin `submitGeneration` when no `/new`
+		// creation is in flight so a session switch during preparation or the FIFO wait cannot admit this prompt into
+		// the new session; when `pendingCreate` is already running, let the prompt run in the session being created.
 		const stopSerialAtTicket = state.operatorStopSerial;
+		const hadPendingCreateAtTicket = (deps.session?.pendingCreate() ?? null) !== null;
+		const submitGenerationAtTicket = hadPendingCreateAtTicket ? undefined : state.submitGeneration;
 		const constraints = snapshotTurnConstraints(options.constraints);
 		options = { ...options, ...(constraints === undefined ? {} : { constraints }) };
 		// Capture before admission can await. Internal resubmits inherit the
@@ -104,21 +123,30 @@ export function createChatLoopAdmission(
 				// A presentation observer cannot refuse a turn after the editor has
 				// consumed it. The ordinary render path can recover on its next tick.
 			}
-			if (options.isAdmissionCurrent?.() === false && options.queuedBatch === undefined && options.queued === undefined) {
+			if (
+				(options.isAdmissionCurrent?.() === false ||
+					(submitGenerationAtTicket !== undefined && state.submitGeneration !== submitGenerationAtTicket)) &&
+				options.queuedBatch === undefined &&
+				options.queued === undefined
+			) {
 				releaseTicket();
 				return;
 			}
 			return hostRunContext
 				.run(hostRun, () =>
-					submitTracked(text, {
-						...submitOptions,
-						operatorStopSerialAtTicket: stopSerialAtTicket,
-						onAdmitted: () => {
-							releaseTicket();
-							leaveOnce();
-							options.onAdmitted?.();
+					runTracked(
+						text,
+						{
+							...submitOptions,
+							operatorStopSerialAtTicket: stopSerialAtTicket,
+							onAdmitted: () => {
+								releaseTicket();
+								leaveOnce();
+								options.onAdmitted?.();
+							},
 						},
-					}),
+						submitGenerationAtTicket,
+					),
 				)
 				.finally(releaseTicket);
 		};
