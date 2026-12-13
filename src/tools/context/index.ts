@@ -1217,8 +1217,7 @@ async function peekReviewQuotaSnapshots(): Promise<UsageSnapshot[]> {
 		if (entry === undefined) continue;
 		const elapsed = nowMs - entry.storedAtMs;
 		if (elapsed < 0 || elapsed >= DEFAULT_QUOTA_CACHE_TTL_MS) continue;
-		const scope =
-			provider.credentialScope === undefined ? undefined : await provider.credentialScope().catch(() => null);
+		const scope = provider.credentialScope === undefined ? undefined : await provider.credentialScope().catch(() => null);
 		if (scope !== null && scope !== undefined && entry.scope === scope) {
 			sharedSnapshots.push(entry.snapshot);
 		}
