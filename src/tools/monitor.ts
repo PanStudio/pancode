@@ -494,11 +494,23 @@ function settledRunRecord(
 	return { run, record, settled: record.settled };
 }
 
-/** The sealed answer text alone, the rest a compact dispatch result, collect or record cut at the run's budget (M3). */
-function runAnswer(deps: MonitorToolDeps, runId: string, ownership: DispatchOwnership): ToolResult {
+/** The sealed answer text alone, paged by UTF-8 byte offset within RECORD_MAX_BYTES per page (M3). */
+function runAnswer(
+	deps: MonitorToolDeps,
+	runId: string,
+	ownership: DispatchOwnership,
+	rawOffset?: unknown,
+): ToolResult {
+	let requestedOffset = 0;
+	if (rawOffset !== undefined) {
+		if (typeof rawOffset !== "number" || !Number.isSafeInteger(rawOffset) || rawOffset < 0) {
+			return { kind: "error", message: "monitor: offset must be an integer >= 0" };
+		}
+		requestedOffset = rawOffset;
+	}
 	const settled = settledRunRecord(deps, runId, ownership);
 	if ("error" in settled) return settled.error;
-	const { run, record } = settled;
+	const { record } = settled;
 	const inspection = inspectRunTrustStatus(record);
 	// The deliverable is shown only under a seal that verifies; an open or failed seal vouches for none of it.
 	const answer =
@@ -509,15 +521,39 @@ function runAnswer(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 			message: `monitor: run '${runId}' has no sealed answer to show (seal ${inspection.integrity.state}); mode="record" shows what it recorded`,
 		};
 	}
-	const text = truncateUtf8(
-		answer.text,
-		RECORD_MAX_BYTES,
-		`\n[answer cut at ${RECORD_MAX_BYTES} bytes; the whole text is output.text in ${durableRunEvidence(run).resultPath ?? "the run's result object"}]`,
-	);
+	const buf = Buffer.from(answer.text, "utf8");
+	const total = buf.byteLength;
+	if ((total === 0 && requestedOffset > 0) || (total > 0 && requestedOffset >= total)) {
+		return {
+			kind: "error",
+			message: `monitor: offset ${requestedOffset} is past the end of run '${runId}' answer (${total} bytes)`,
+		};
+	}
+	// Snap backward off UTF-8 continuation bytes so an offset never splits or skips a code point.
+	let start = requestedOffset;
+	while (start > 0 && ((buf[start] ?? 0) & 0xc0) === 0x80) start -= 1;
+	let end = Math.min(total, start + RECORD_MAX_BYTES);
+	while (end > start && end < total && ((buf[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+	const chunk = buf.subarray(start, end).toString("utf8");
+	const hasMore = end < total;
+	const parts = [`answer bytes ${start}-${end} of ${total}`];
+	if (chunk.length > 0) parts.push(chunk);
+	if (answer.truncated) parts.push(`[stored truncated; the run's full text was ${answer.bytes} bytes]`);
+	if (hasMore) parts.push(`more remains: monitor(mode="answer", run_id=${JSON.stringify(runId)}, offset=${end})`);
 	return {
 		kind: "ok",
-		output: answer.truncated ? `${text}\n[stored truncated; the run's full text was ${answer.bytes} bytes]` : text,
-		details: { mode: "answer", runId, bytes: answer.bytes, state: answer.state },
+		output: parts.join("\n"),
+		details: {
+			mode: "answer",
+			runId,
+			bytes: answer.bytes,
+			state: answer.state,
+			offset: start,
+			end,
+			totalBytes: total,
+			hasMore,
+			...(hasMore ? { nextOffset: end } : {}),
+		},
 	};
 }
 
@@ -868,7 +904,7 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolSpec {
 			if (mode === "status") return runStatus(deps, runId, ownership);
 			if (mode === "peek") return runPeek(deps, runId, ownership);
 			if (mode === "tools") return runTools(deps, runId, ownership);
-			if (mode === "answer") return runAnswer(deps, runId, ownership);
+			if (mode === "answer") return runAnswer(deps, runId, ownership, args.offset);
 			return runRecord(deps, runId, ownership);
 		},
 	};
