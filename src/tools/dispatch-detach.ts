@@ -495,11 +495,12 @@ export function registerBackgroundControl(
 	toolCallId: string | undefined,
 	plan: { label: string; refusal: string | null; fire: () => void },
 ): () => void {
-	const registry = deps.background;
+	const registry = deps.backgroundWork;
 	if (registry === undefined || toolCallId === undefined || toolCallId.length === 0) return () => {};
 	let release = (): void => {};
 	release = registry.register({
 		toolCallId,
+		level: "dispatch",
 		label: plan.label,
 		convert: () => {
 			if (plan.refusal !== null) {

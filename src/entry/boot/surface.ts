@@ -68,8 +68,8 @@ import type { RunIo } from "../../session-control/slash-command-types.js";
 import type { parseSlashCommand } from "../../session-control/slash-commands.js";
 import type { TerminalHost } from "../../session-control/terminal-host.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
+import type { BackgroundWork } from "../../tools/background-work.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
-import type { DispatchBackgroundRegistry } from "../../tools/dispatch-background.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";
 import type { BootOptions } from "../boot-options.js";
 import type { ExtensionReloadOutcome } from "../extension-reload.js";
@@ -106,6 +106,7 @@ export interface BootSurfaceInput {
 	applySettingsBlob: SessionSettingsView["applySettingsBlob"];
 	askUserBridge: AskUserHandler;
 	autonomyWindow: AutonomyWindow;
+	backgroundWork: BackgroundWork;
 	beforeShellEntryRecorded: () => void;
 	beginChatSettlement: () => Promise<void>;
 	bindAcpHandoff: (deps: HandoffServiceDeps) => AcpHandoffControl;
@@ -127,7 +128,6 @@ export interface BootSurfaceInput {
 	routedSessionInput: SessionSettingsView["routedSessionInput"];
 	decisionBoard: DecisionBoardStore;
 	dispatch: DispatchContract;
-	dispatchBackground: DispatchBackgroundRegistry;
 	extensions: ExtensionsContract | undefined;
 	flowLedger: ReturnType<typeof createFlowLedger>;
 	getCurrentSettings: SessionSettingsView["getCurrentSettings"];

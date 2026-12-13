@@ -21,7 +21,9 @@ export const monitorToolSurface = {
 					"Defaults to status with run_id and list without. answer returns a run's whole sealed answer. tools lists a run's tool calls with outcomes and per-tool totals.",
 			}),
 		),
-		batch_id: Type.Optional(Type.String({ description: "Detached batch id (mode=collect)." })),
+		batch_id: Type.Optional(
+			Type.String({ description: "Detached batch id, or a background command id sh-<n> (mode=collect)." }),
+		),
 		run_ids: Type.Optional(Type.Array(Type.String(), { description: "Run ids to collect (mode=collect)." })),
 		timeout_ms: Type.Optional(
 			Type.Number({
