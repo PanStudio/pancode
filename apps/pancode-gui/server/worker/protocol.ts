@@ -39,7 +39,6 @@ export type HostEndpoint = {
 	user: string | null;
 	port: number | null;
 	identityFile: string | null;
-	connectTimeoutSec: number | null;
 	pancodeEntry: string | null;
 };
 export type RuntimeInfo = { entry: string; packageRoot: string; execArgv: string[]; threadId: number };
