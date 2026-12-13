@@ -3,6 +3,8 @@
 import type { Dirent } from "node:fs";
 import { lstatSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import type { ShellToken } from "../../core/shell-scan.js";
+import { scanShellLike } from "../../core/shell-scan.js";
 import type { ReadScopeInputs } from "./policy-read-only-inspectors.js";
 import {
 	expandOperandGlob,
@@ -10,8 +12,6 @@ import {
 	operandStaysInWorkspace,
 	readOnlyInspectionRule,
 } from "./policy-read-only-inspectors.js";
-import type { ShellToken } from "./shell-scan.js";
-import { scanShellLike } from "./shell-scan.js";
 
 export const READ_ONLY_LOOP_RULE_ID = "builtin:read-only-loop";
 

@@ -6,6 +6,7 @@ import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
 import type { PathWalkMemo } from "../../core/path-canonical.js";
 import { createPathWalkMemo } from "../../core/path-canonical.js";
+import { COMMAND_SEPARATORS, scanShellLike } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import type { ClassifierCall } from "./action-classifier.js";
@@ -22,7 +23,6 @@ import type { BashWriteOperand, BashZeroAccessHit } from "./policy-operand-roles
 import { bashOperandRoles, recursiveSearchHit } from "./policy-operand-roles.js";
 import { maskPrintedExitStatus } from "./policy-read-only-inspectors.js";
 import { readScopeSpellings } from "./read-scope.js";
-import { COMMAND_SEPARATORS, scanShellLike } from "./shell-scan.js";
 import { hasUnparsedShellScript, inlineShellScript } from "./shell-segments.js";
 
 /** Absolute path of PanCode's user skills, when resolvable. */

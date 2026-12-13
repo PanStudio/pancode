@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { awkOnlyPrints, commandName, sedOnlyPrints, wrappedCommand } from "./command-words.js";
+import { gitCallIdentity } from "./git-inspect.js";
+import {
+	COMMAND_SEPARATORS,
+	SHELL_WRITE_REDIRECTIONS,
+	type ShellToken,
+	scanShellLike,
+	shellCommandWords,
+	splitSegments,
+} from "./shell-scan.js";
 import { ToolNames } from "./tool-names.js";
 import { asRecord } from "./type-guards.js";
 
@@ -14,25 +23,27 @@ export const EXPLORATION_TOOL_NAMES = new Set<string>([
 	ToolNames.Context,
 	ToolNames.Git,
 ]);
-export const READ_ONLY_SHELL_COMMAND_PATTERN = /^\s*(?:awk|cat|fd|find|git|grep|head|jq|ls|rg|sed|tail|tree|wc)\b/;
 
-const READ_ONLY_SHELL_PROGRAMS = new Set([
-	"awk",
-	"cat",
-	"fd",
-	"find",
-	"grep",
-	"head",
-	"jq",
-	"ls",
-	"rg",
-	"sed",
-	"tail",
-	"tree",
-	"wc",
-]);
-const GIT_TOOL_INSPECT_OPS = new Set(["status", "diff", "log", "show"]);
-const GIT_CLI_INSPECTIONS = new Set([
+/**
+ * Programs that only inspect state unless given a writing option listed in {@link READ_PROGRAM_WRITES}.
+ * `env` reads only bare; with words it runs a command (Astra r2-4).
+ */
+const READ_ONLY_SHELL_PROGRAMS: ReadonlySet<string> = new Set(
+	"awk cat fd find grep head jq ls rg sed tail tree wc pwd whoami id uname date which stat file du df echo printenv test [ realpath readlink basename dirname".split(
+		" ",
+	),
+);
+/** Read-list programs with an option that writes a file or runs a command. */
+const READ_PROGRAM_WRITES: Readonly<Record<string, (args: ReadonlyArray<string>) => boolean>> = {
+	find: (args) => args.some((word) => /^-(?:delete|exec(?:dir)?|ok(?:dir)?|fprint\w*|fls)$/.test(word)),
+	fd: (args) => args.some((word) => /^(?:-[A-Za-z]*[xX]|--exec(?:-batch)?)(?:=|$)/.test(word)),
+	rg: (args) => args.some((word) => /^--(?:pre|hostname-bin)/.test(word)),
+	tree: (args) => args.some((word) => word.startsWith("-o")),
+	sed: (args) => !sedOnlyPrints(args),
+	awk: (args) => !awkOnlyPrints(args),
+};
+/** Git subcommands that only print, whatever their arguments, save `--output`. */
+const GIT_INSPECTIONS = new Set([
 	"status",
 	"log",
 	"diff",
@@ -53,158 +64,10 @@ const GIT_CLI_INSPECTIONS = new Set([
 	"count-objects",
 ]);
 const GIT_BRANCH_LIST_FLAGS = new Set(["-a", "-r", "-v", "-vv", "--all", "--remotes", "--verbose", "--show-current"]);
-const READ_PROGRAM_WRITES: Readonly<Record<string, (args: ReadonlyArray<string>) => boolean>> = {
-	find: (args) => args.some((word) => /^-(?:delete|exec(?:dir)?|ok(?:dir)?|fprint\w*|fls)$/.test(word)),
-	fd: (args) => args.some((word) => /^(?:-[A-Za-z]*[xX]|--exec(?:-batch)?)(?:=|$)/.test(word)),
-	rg: (args) => args.some((word) => /^--(?:pre|hostname-bin)/.test(word)),
-	tree: (args) => args.some((word) => word.startsWith("-o")),
-	sed: (args) => !sedOnlyPrints(args),
-	awk: (args) => !awkOnlyPrints(args),
-};
+/** Wrappers whose runtime arguments or privilege boundary cannot be proved read-only from static words alone. */
+const INPUT_OR_PRIVILEGE_WRAPPERS = new Set(["xargs", "sudo", "doas"]);
 
-interface ShellToken {
-	readonly value: string;
-	readonly kind: "word" | "sep" | "read-redir" | "write-redir" | "dup-write-redir";
-}
-
-function tokenizeReadOnlyShell(command: string): ShellToken[] | null {
-	if (command.trim().length === 0 || command.includes("\n") || command.includes("\r")) return null;
-	const tokens: ShellToken[] = [];
-	let word = "";
-	let started = false;
-	let quoted = false;
-	let quote: "single" | "double" | null = null;
-	const flushWord = (): void => {
-		if (!started) return;
-		tokens.push({ value: word, kind: "word" });
-		word = "";
-		started = false;
-		quoted = false;
-	};
-	const consumeFdPrefix = (): void => {
-		if (started && !quoted && /^\d+$/u.test(word)) {
-			word = "";
-			started = false;
-		} else {
-			flushWord();
-		}
-	};
-	for (let i = 0; i < command.length; i += 1) {
-		const ch = command[i] ?? "";
-		if (quote === "single") {
-			if (ch === "'") quote = null;
-			else word += ch;
-			started = true;
-			continue;
-		}
-		if (quote === "double") {
-			if (ch === '"') {
-				quote = null;
-				continue;
-			}
-			if (ch === "\\") {
-				const next = command[i + 1];
-				if (next === undefined) return null;
-				word += next;
-				i += 1;
-			} else if (ch === "$" || ch === "`") {
-				return null;
-			} else {
-				word += ch;
-			}
-			started = true;
-			continue;
-		}
-		if (/\s/u.test(ch)) {
-			flushWord();
-			continue;
-		}
-		if (ch === "'") {
-			quote = "single";
-			started = true;
-			quoted = true;
-			continue;
-		}
-		if (ch === '"') {
-			quote = "double";
-			started = true;
-			quoted = true;
-			continue;
-		}
-		if (ch === "\\") {
-			const next = command[i + 1];
-			if (next === undefined) return null;
-			word += next;
-			started = true;
-			quoted = true;
-			i += 1;
-			continue;
-		}
-		if (ch === "#" && !started) return null;
-		if ("$`(){}".includes(ch)) return null;
-		const next = command[i + 1] ?? "";
-		if (ch === "|") {
-			flushWord();
-			if (next === "|") i += 1;
-			tokens.push({ value: next === "|" ? "||" : "|", kind: "sep" });
-			continue;
-		}
-		if (ch === ";") {
-			flushWord();
-			if (next === ";") return null;
-			tokens.push({ value: ";", kind: "sep" });
-			continue;
-		}
-		if (ch === "&") {
-			if (next === "&") {
-				flushWord();
-				i += 1;
-				tokens.push({ value: "&&", kind: "sep" });
-				continue;
-			}
-			if (next === ">") {
-				flushWord();
-				i += command[i + 2] === ">" ? 2 : 1;
-				tokens.push({ value: "&>", kind: "write-redir" });
-				continue;
-			}
-			return null;
-		}
-		if (ch === "<") {
-			if (next === "<") return null;
-			consumeFdPrefix();
-			if (next === ">") {
-				i += 1;
-				tokens.push({ value: "<>", kind: "write-redir" });
-			} else if (next === "&") {
-				i += 1;
-				tokens.push({ value: "<&", kind: "read-redir" });
-			} else {
-				tokens.push({ value: "<", kind: "read-redir" });
-			}
-			continue;
-		}
-		if (ch === ">") {
-			consumeFdPrefix();
-			if (next === "&") {
-				i += 1;
-				tokens.push({ value: ">&", kind: "dup-write-redir" });
-			} else if (next === ">" || next === "|") {
-				i += 1;
-				tokens.push({ value: `>${next}`, kind: "write-redir" });
-			} else {
-				tokens.push({ value: ">", kind: "write-redir" });
-			}
-			continue;
-		}
-		word += ch;
-		started = true;
-	}
-	if (quote !== null) return null;
-	flushWord();
-	return tokens;
-}
-
+/** Whether `git config` with these words only reads: a get or list action, or one key name with no value. */
 function gitConfigOnlyReads(words: ReadonlyArray<string>): boolean {
 	const operands: string[] = [];
 	let read = false;
@@ -222,6 +85,11 @@ function gitConfigOnlyReads(words: ReadonlyArray<string>): boolean {
 	return read || operands.length === 1;
 }
 
+/**
+ * Whether a git segment only reads: its subcommand, past the global options, is an inspection or the list form of
+ * branch, tag, remote, stash or worktree. Every other subcommand, and a `-c` that can configure what runs, may change
+ * state (Astra r2-4).
+ */
 function gitSegmentOnlyReads(words: ReadonlyArray<string>): boolean {
 	let index = 1;
 	while (index < words.length && words[index]?.startsWith("-")) {
@@ -232,7 +100,7 @@ function gitSegmentOnlyReads(words: ReadonlyArray<string>): boolean {
 	const sub = words[index] ?? "";
 	const rest = words.slice(index + 1);
 	if (rest.some((word) => word.startsWith("--output"))) return false;
-	if (GIT_CLI_INSPECTIONS.has(sub)) return true;
+	if (GIT_INSPECTIONS.has(sub)) return true;
 	if (sub === "config") return gitConfigOnlyReads(rest);
 	if (sub === "branch") return rest.every((word) => GIT_BRANCH_LIST_FLAGS.has(word));
 	if (sub === "tag") return rest.length === 0 || rest[0] === "-l" || rest[0] === "--list";
@@ -245,10 +113,12 @@ function gitSegmentOnlyReads(words: ReadonlyArray<string>): boolean {
 	return sub === "worktree" && rest[0] === "list";
 }
 
-const INPUT_OR_PRIVILEGE_WRAPPERS = new Set(["xargs", "sudo", "doas"]);
-
+/**
+ * Whether one simple command only reads, read from its words after the shell split them: leading assignments and
+ * wrappers are looked through, a program named by path is judged by its name, and a read-list program is judged by
+ * its options (Astra r2-4, SF-4).
+ */
 function segmentOnlyReads(input: ReadonlyArray<string>): boolean {
-	if (input.length === 0) return false;
 	const cd = input[0] === "cd" ? 1 : (input[0] === "builtin" || input[0] === "command") && input[1] === "cd" ? 2 : 0;
 	if (cd > 0) {
 		const operand = input[cd] ?? "-";
@@ -261,7 +131,7 @@ function segmentOnlyReads(input: ReadonlyArray<string>): boolean {
 		const inner = wrappedCommand(words);
 		if (inner === undefined) break;
 		if (inner === null) return false;
-		if (inner.length === 0) return false;
+		if (inner.length === 0) return words.length === 1 && commandName(words[0] ?? "") === "env";
 		words = inner;
 	}
 	const program = commandName(words[0] ?? "");
@@ -270,55 +140,71 @@ function segmentOnlyReads(input: ReadonlyArray<string>): boolean {
 	return READ_ONLY_SHELL_PROGRAMS.has(program) && READ_PROGRAM_WRITES[program]?.(args) !== true;
 }
 
-function bashCommandOnlyReads(command: unknown): boolean {
-	if (typeof command !== "string") return false;
-	const tokens = tokenizeReadOnlyShell(command);
-	if (tokens === null || tokens.length === 0) return false;
-	let words: string[] = [];
-	let segmentCount = 0;
-	let lastSep: string | null = null;
+function hasActiveParameterExpansion(token: ShellToken): boolean {
+	if (token.operator) return false;
+	if (token.spans !== undefined) return token.spans.some((span) => span.kind !== "literal" && span.text.includes("$"));
+	return token.value.includes("$");
+}
+
+function hasInvalidSeparators(tokens: ReadonlyArray<ShellToken>): boolean {
+	let expectingCommand = true;
 	for (let i = 0; i < tokens.length; i += 1) {
 		const token = tokens[i];
 		if (token === undefined) continue;
-		if (token.kind === "sep") {
-			if (!segmentOnlyReads(words)) return false;
-			segmentCount += 1;
-			lastSep = token.value;
-			words = [];
-			continue;
+		const isSep = token.operator && COMMAND_SEPARATORS.has(token.value);
+		if (isSep) {
+			if (expectingCommand) return true;
+			if (i === tokens.length - 1 && token.value !== ";") return true;
+			expectingCommand = true;
+		} else {
+			expectingCommand = false;
 		}
-		if (token.kind === "word") {
-			words.push(token.value);
-			continue;
-		}
-		const target = tokens[i + 1];
-		if (target === undefined || target.kind !== "word") return false;
-		if (token.kind === "write-redir" && target.value !== "/dev/null") return false;
-		if (token.kind === "dup-write-redir" && target.value !== "/dev/null" && !/^(?:\d+|-)$/u.test(target.value))
-			return false;
-		i += 1;
-	}
-	if (words.length === 0) return segmentCount > 0 && lastSep === ";";
-	return segmentOnlyReads(words);
-}
-
-function gitToolCallOnlyReads(args: Readonly<Record<string, unknown>> | undefined): boolean {
-	if (args === undefined) return false;
-	const ops = (["op", "mode", "action"] as const)
-		.map((key) => args[key])
-		.filter((value): value is string => typeof value === "string");
-	if (ops.length > 0) return ops.every((op) => op === ops[0] && GIT_TOOL_INSPECT_OPS.has(op));
-	if (Array.isArray(args.args) && args.args.every((item) => typeof item === "string")) {
-		const first = args.args[0];
-		return typeof first === "string" && GIT_TOOL_INSPECT_OPS.has(first);
 	}
 	return false;
 }
 
+/**
+ * Whether a bash command can only read: every simple command in it reads, by the words the shell would pass it, so an
+ * operator inside quotes splits nothing, and no redirection writes a file. A substitution, an unquoted brace
+ * expansion, an active parameter expansion, a here-document or a line the scanner cannot bound may have changed what a
+ * later identical read returns.
+ */
+export function shellCommandOnlyReads(command: unknown): boolean {
+	if (typeof command !== "string" || command.trim().length === 0 || command.includes("\n") || command.includes("\r"))
+		return false;
+	const tokens = scanShellLike(command);
+	if (
+		tokens.some(
+			(token) =>
+				token.unterminated ||
+				token.hiddenContent ||
+				token.substitutions !== undefined ||
+				token.unquotedBrace === true ||
+				hasActiveParameterExpansion(token) ||
+				(token.operator && token.value === "&"),
+		) ||
+		hasInvalidSeparators(tokens)
+	)
+		return false;
+	const segments = splitSegments(tokens);
+	if (segments.length === 0) return false;
+	return segments.every((segment) => {
+		for (const [index, token] of segment.entries()) {
+			if (!token.operator) continue;
+			if (token.value.startsWith("<<")) return false;
+			if (!SHELL_WRITE_REDIRECTIONS.has(token.value)) continue;
+			const target = segment[index + 1];
+			if (target === undefined || target.operator) return false;
+			if (target.value !== "/dev/null" && !(token.value === ">&" && /^(?:\d+|-)$/.test(target.value))) return false;
+		}
+		return segmentOnlyReads(shellCommandWords(segment).map((token) => token.value));
+	});
+}
+
 export function isReadOnlyCall(toolName: string, args: Readonly<Record<string, unknown>> | undefined): boolean {
-	if (toolName === ToolNames.Git) return gitToolCallOnlyReads(args);
+	if (toolName === ToolNames.Git) return args !== undefined && gitCallIdentity(args) !== null;
 	if (EXPLORATION_TOOL_NAMES.has(toolName)) return true;
-	return toolName === ToolNames.Bash && bashCommandOnlyReads(args?.command);
+	return toolName === ToolNames.Bash && shellCommandOnlyReads(args?.command);
 }
 
 function stringValue(value: unknown): string | null {

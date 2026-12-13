@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { scanShellLike } from "../../core/shell-scan.js";
 import { hidesShellContent } from "./policy-bash-paths.js";
 import { hasCommandSubstitution, hasSequencingOperators, isUnderOrSame } from "./policy-call-args.js";
 import { GIT_INSPECT_RULE_ID, isGitInspection, recognizeCommandChain } from "./policy-command-chain.js";
@@ -19,7 +21,6 @@ import { decodedAnsiCCommand, projectScriptPreview } from "./policy-damage-scans
 import type { SafetyPolicyDecision } from "./policy-engine.js";
 import type { ReadScopeInputs } from "./policy-read-only-inspectors.js";
 import type { LoadedProjectSafetyPolicy } from "./project-policy.js";
-import { scanShellLike } from "./shell-scan.js";
 import { bareInlineShellScript } from "./shell-segments.js";
 import { commandArgumentSegments } from "./validation-check-match.js";
 
