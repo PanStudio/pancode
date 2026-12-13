@@ -14,7 +14,6 @@ import {
 	type BuiltBundle,
 	buildBundle,
 	composeReportDraft,
-	detectTransport,
 	forgetReport,
 	type IdentitySettings,
 	type LocalIdentity,
@@ -45,6 +44,7 @@ import {
 	setReplyCheck,
 	updateOutbox,
 } from "../domains/report/index.js";
+import { detectHostReportTransport } from "../domains/report/plan.js";
 import type { TUI } from "../engine/tui.js";
 import type { SlashReportRequest } from "../session-control/slash-command-types.js";
 import type { OverlayTransitions } from "./overlay-transitions.js";
@@ -179,9 +179,7 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 			let detected: ReportTransport | null = null;
 			let detection: Promise<ReportTransport> | null = null;
 			const prepare = async (): Promise<boolean> => {
-				detection ??= (deps.detect ?? ((e) => detectTransport(e, { findGh: () => gh })))(env).catch(
-					(): ReportTransport => ({ kind: "file" }),
-				);
+				detection ??= detectHostReportTransport(deps, env, gh);
 				const transport = await detection;
 				const planned = shown.kind;
 				detected = transport;

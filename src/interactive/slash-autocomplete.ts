@@ -24,7 +24,6 @@ import {
 } from "../session-control/slash-reference.js";
 import {
 	type ArgCompletion,
-	COMPLETION_SLOT_NAMES,
 	type CommandArgsSpec,
 	type CompletionSlotName,
 	completeArgs,
@@ -66,9 +65,68 @@ interface CompletionSourceRequest {
 	signal: AbortSignal;
 }
 
+const COMPLETION_SLOT_ENTRIES = {
+	"run:pos:agent": "agents",
+	"run:flag:--route": "connections",
+	"research/start:flag:--connection": "connections",
+	"research/start:flag:--model": "models",
+	"council:flag:--roster": "rosters",
+	"skill:pos:name": "skills",
+	"fleet/share:pos:run-id": "shareable-runs",
+	"fleet/run:pos:playbook": "playbooks",
+	"campaign/run:flag:--routes": "presets",
+	"tasks/hand:pos:id": "tasks",
+	"tasks/edit:pos:id": "tasks",
+	"tasks/reorder:pos:id": "tasks",
+	"tasks/reorder:flag:--before": "tasks",
+	"tasks/reorder:flag:--after": "tasks",
+	"tasks/block:pos:id": "tasks",
+	"tasks/unblock:pos:id": "tasks",
+	"tasks/done:pos:id": "tasks",
+	"tasks/remove:pos:id": "tasks",
+	"views/verify:pos:runId": "runs",
+	"model:pos:pattern": "models",
+	"routes/use:pos:name": "presets",
+	"thinking:pos:level": "thinking-levels",
+	"hub/import:pos:path-or-url": "paths",
+	"archive/export:pos:path": "paths",
+	"archive/import:pos:path": "paths",
+	"export:pos:path": "paths",
+} as const satisfies Readonly<Record<string, CompletionSlotName>>;
+
+type AttachedCompletionSlot = (typeof COMPLETION_SLOT_ENTRIES)[keyof typeof COMPLETION_SLOT_ENTRIES];
+
+/** Explicit attachment manifest: grammar owns positions, providers only own values. */
+const COMPLETION_SLOT_MANIFEST: Readonly<Record<string, AttachedCompletionSlot>> = COMPLETION_SLOT_ENTRIES;
+
+function collectGrammarSlots(spec: CommandArgsSpec, path: string, slots: Set<string>): void {
+	for (const flag of spec.flags ?? []) {
+		if (flag.takesValue) slots.add(`${path}:flag:${flag.name}`);
+	}
+	for (const pos of spec.positionals ?? []) {
+		slots.add(`${path}:pos:${pos.name}`);
+	}
+	for (const [name, child] of Object.entries(spec.subcommands ?? {})) {
+		collectGrammarSlots(child, `${path}/${name}`, slots);
+	}
+}
+
+function assertCompletionSlotManifest(): void {
+	const grammarSlots = new Set<string>();
+	for (const ref of commandReference({ includeHidden: true })) {
+		if (ref.args) collectGrammarSlots(ref.args, ref.name, grammarSlots);
+	}
+	const dead = Object.keys(COMPLETION_SLOT_MANIFEST).filter((key) => !grammarSlots.has(key));
+	if (dead.length > 0) {
+		throw new Error(`COMPLETION_SLOT_MANIFEST contains unmatched grammar slot(s): ${dead.join(", ")}`);
+	}
+}
+
+assertCompletionSlotManifest();
+
 type CompletionSource = (request: CompletionSourceRequest) => Promise<ReadonlyArray<CompletionValue>>;
-/** Every declared slot needs a source, so a slot added without one fails typecheck. */
-type CompletionSources = Record<CompletionSlotName, CompletionSource>;
+/** Every attached slot needs a source, so a slot added without one fails typecheck. */
+type CompletionSources = Record<AttachedCompletionSlot, CompletionSource>;
 
 export interface SlashCompletionItem extends AutocompleteItem {
 	id: string;
@@ -179,8 +237,8 @@ const REFUSED_DURING_TURN_REASON = `a turn is running ${GLYPH.sep} Esc stops it 
 
 /** No dynamic values for any slot; the default when a caller supplies no sources. */
 function emptyCompletionSources(): CompletionSources {
-	const sources = {} as Record<CompletionSlotName, CompletionSource>;
-	for (const slot of COMPLETION_SLOT_NAMES) sources[slot] = async () => [];
+	const sources = {} as Record<AttachedCompletionSlot, CompletionSource>;
+	for (const slot of Object.values(COMPLETION_SLOT_MANIFEST)) sources[slot] = async () => [];
 	return sources;
 }
 
@@ -212,34 +270,6 @@ export function compactArgumentHint(args: CommandArgsSpec | undefined): string |
 	const hint = `${flags}${flags ? tail : positionalTail}`.trim();
 	return hint || undefined;
 }
-
-/** Explicit attachment manifest: grammar owns positions, providers only own values. */
-const COMPLETION_SLOT_MANIFEST: Readonly<Record<string, CompletionSlotName>> = {
-	"run:pos:agent": "agents",
-	"run:flag:--connection": "connections",
-	"run:flag:--model": "models",
-	"council:flag:--roster": "rosters",
-	"skill:pos:name": "skills",
-	"fleet/share:pos:run-id": "shareable-runs",
-	"fleet/run:pos:playbook": "playbooks",
-	"tasks/hand:pos:id": "tasks",
-	"tasks/edit:pos:id": "tasks",
-	"tasks/reorder:pos:id": "tasks",
-	"tasks/reorder:flag:--before": "tasks",
-	"tasks/reorder:flag:--after": "tasks",
-	"tasks/block:pos:id": "tasks",
-	"tasks/unblock:pos:id": "tasks",
-	"tasks/done:pos:id": "tasks",
-	"tasks/remove:pos:id": "tasks",
-	"view/verify:pos:runId": "runs",
-	"model:pos:pattern": "models",
-	"routes/use:pos:name": "presets",
-	"thinking:pos:level": "thinking-levels",
-	"hub/import:pos:path-or-url": "paths",
-	"archive/export:pos:path": "paths",
-	"archive/import:pos:path": "paths",
-	"export:pos:path": "paths",
-};
 
 const HUB_SELECTOR_DESCRIPTIONS: Readonly<Record<string, string>> = {
 	skills: "Browse installable skill packages by domain",
@@ -461,7 +491,7 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 	readonly triggerCharacters = ["/", "@"];
 	private readonly files: CombinedAutocompleteProvider;
 	private readonly fileReferences: FileReferenceCompletionSource;
-	private readonly sourceBySlot: Record<CompletionSlotName, CompletionSource>;
+	private readonly sourceBySlot: Partial<Record<CompletionSlotName, CompletionSource>>;
 	private readonly promptTemplates: () => ReadonlyArray<PromptCommandTemplate>;
 	private generation = 0;
 	private recentMentions: string[] = [];
@@ -728,16 +758,19 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 		const items: SlashCompletionItem[] = [];
 		for (const completion of result.completions) {
 			if (completion.completionSlot) {
-				const values = await this.sourceBySlot[completion.completionSlot]({
-					slot: completion.completionSlot,
-					prefix: beforeCursor,
-					command: ref.name,
-					...(selectedSubcommand ? { subcommand: selectedSubcommand } : {}),
-					line: context.line,
-					cursor: cursorCol,
-					generation,
-					signal: options.signal,
-				});
+				const source = this.sourceBySlot[completion.completionSlot];
+				const values = source
+					? await source({
+							slot: completion.completionSlot,
+							prefix: beforeCursor,
+							command: ref.name,
+							...(selectedSubcommand ? { subcommand: selectedSubcommand } : {}),
+							line: context.line,
+							cursor: cursorCol,
+							generation,
+							signal: options.signal,
+						})
+					: [];
 				if (generation !== this.generation || options.signal.aborted) return null;
 				for (const value of sourceRows(values, beforeCursor)) {
 					items.push(

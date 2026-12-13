@@ -310,12 +310,19 @@ export function memoryTaskDetail(entry: TaskMemoryEntry): string[] {
 	].filter((line, index, lines) => line !== "" || lines[index - 1] !== "");
 }
 
-/** Every displayed field participates, including changed text, applicability, feedback and decisions. */
+/**
+ * Every displayed field participates, including changed text, applicability, feedback and decisions.
+ * Skips the lazy `status.spend` getter so polling sync never rescans telemetry journals.
+ */
 export function memoryViewSignature(
 	status: TaskMemoryOperatorStatus,
 	records: readonly MemoryRecord[],
 	eligibility: unknown,
 	decisions: readonly MemoryDecision[] = [],
 ): string {
-	return JSON.stringify([status, records, eligibility, decisions]);
+	const statusWithoutSpend: Record<string, unknown> = {};
+	for (const key of Object.keys(status)) {
+		if (key !== "spend") statusWithoutSpend[key] = (status as unknown as Record<string, unknown>)[key];
+	}
+	return JSON.stringify([statusWithoutSpend, records, eligibility, decisions]);
 }

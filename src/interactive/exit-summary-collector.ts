@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { homedir } from "node:os";
 import { relative, resolve } from "node:path";
+import { expandHome } from "../core/expand-home.js";
 import { GLYPH } from "../core/glyphs.js";
 import { relativePathEscapes, relativeWithin } from "../core/path-containment.js";
 import type { Quantity } from "../core/telemetry/dto-quantities.js";
@@ -576,8 +576,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 	const noteModel = (connection: string, model: string): void => {
 		if (connection && model) models.set(`${connection}\0${model}`, { connection, model });
 	};
-	const absolutePath = (path: string, cwd: string): string =>
-		resolve(cwd, path.startsWith("~/") ? resolve(homedir(), path.slice(2)) : path);
+	const absolutePath = (path: string, cwd: string): string => resolve(cwd, expandHome(path));
 	const fileName = (abs: string, root?: string): string => {
 		const within = root === undefined ? null : relativeWithin(abs, root);
 		if (within !== null) return within || ".";

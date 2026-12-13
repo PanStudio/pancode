@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { open, readdir, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { expandHome } from "../core/expand-home.js";
 import { gitExecFile } from "../core/internal-git-run.js";
 import { lettersInOrder } from "../core/views/slash-words.js";
 import { enumerateWorkspaceFilesAsync, WORKSPACE_EXCLUDED_DIRS } from "../core/workspace-files.js";
@@ -367,9 +367,7 @@ function explicitPathQuery(query: string): boolean {
 }
 
 function resolveDisplayBase(basePath: string, displayBase: string): string {
-	if (displayBase.startsWith("~/")) return resolve(homedir(), displayBase.slice(2));
-	if (displayBase.startsWith("/")) return resolve(displayBase);
-	return resolve(basePath, displayBase);
+	return resolve(basePath, expandHome(displayBase));
 }
 
 function workspaceRelative(basePath: string, absolutePath: string): string | null {
