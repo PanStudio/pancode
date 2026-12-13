@@ -275,7 +275,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 						: {}),
 					...(capturedGrant !== null
 						? {
-								isAdmissionCurrent: () => scope.guards.isInputGrantCurrent(capturedGrant, "message"),
+								isAdmissionCurrent: () => admitted || scope.guards.isInputGrantCurrent(capturedGrant, "message"),
 								onAdmitted: () => {
 									admitted = true;
 								},
@@ -328,7 +328,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 						...(expansion.constraints ? { constraints: expansion.constraints } : {}),
 						...(capturedGrant !== null
 							? {
-									isAdmissionCurrent: () => scope.guards.isInputGrantCurrent(capturedGrant, "message"),
+									isAdmissionCurrent: () => admitted || scope.guards.isInputGrantCurrent(capturedGrant, "message"),
 									onAdmitted: () => {
 										admitted = true;
 									},
