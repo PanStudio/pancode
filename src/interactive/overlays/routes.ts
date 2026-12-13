@@ -199,10 +199,16 @@ class RoutesOverlayView implements Component {
 		if (this.rows.length === 0) return [summary, "", ...emptyState(theme, "No routes configured.", width)];
 
 		const current = this.selectedRow();
+		// Include the data class on the selected-row detail so it stays visible when narrow widths drop the Data column (#50).
+		const detailTarget = current
+			? [current.explanation[0] ?? "", ...(current.dataClass !== undefined ? [dataClassWord(current.dataClass)] : [])]
+					.filter(Boolean)
+					.join(` ${GLYPH.sep} `)
+			: "";
 		const detailLines = current
 			? [
 					"",
-					...wrapTextWithAnsi(theme.fg("annotation", current.explanation[0] ?? ""), width),
+					...wrapTextWithAnsi(theme.fg("annotation", detailTarget), width),
 					...(current.fallbacks.length > 0
 						? wrapTextWithAnsi(theme.fg("annotation", `Fallbacks: ${current.fallbacks.join(" -> ")}`), width)
 						: []),
@@ -215,17 +221,19 @@ class RoutesOverlayView implements Component {
 			{
 				header: true,
 				gap: 2,
+				// Keep Data in its own lower-priority column so long targets keep their width and Data drops whole on narrow terminals (#50).
 				columns: [
-					{ label: "Role", min: 10, max: 20, priority: 4 },
-					{ label: "Target", min: 14, priority: 3 },
-					{ label: "Source", min: 10, priority: 2 },
+					{ label: "Role", min: 10, max: 20, priority: 5 },
+					{ label: "Target", min: 14, priority: 4 },
+					{ label: "Data", min: 6, priority: 2 },
+					{ label: "Source", min: 10, priority: 3 },
 					{ label: "State", min: 6, max: 12, priority: 1 },
 				],
 				rows: win.window.map((row, offset) => {
 					const selected = win.start + offset === this.selectedIndex;
 					const cursor = selected ? theme.fg("accent", `${GLYPH.cursor} `) : "  ";
 					const targetText = formatRowTarget(row);
-					const baseTargetCell =
+					const targetCell =
 						row.status === "unrouted"
 							? theme.fg("warning", targetText)
 							: row.status === "off"
@@ -233,13 +241,11 @@ class RoutesOverlayView implements Component {
 								: selected
 									? theme.style("activeModelIdentity", targetText, { bold: true })
 									: theme.fg("body", targetText);
-					const targetCell =
-						row.dataClass !== undefined
-							? `${baseTargetCell} ${theme.fg("annotation", `${GLYPH.sep} ${dataClassWord(row.dataClass)}`)}`
-							: baseTargetCell;
+					const dataCell = row.dataClass !== undefined ? theme.fg("annotation", dataClassWord(row.dataClass)) : "";
 					return [
 						`${cursor}${selected ? theme.style("accent", row.role, { bold: true }) : theme.fg("body", row.role)}`,
 						targetCell,
+						dataCell,
 						theme.fg(row.origin?.scope === "session" ? "accent" : "annotation", formatRowOrigin(row)),
 						row.state ? theme.fg(STATE_TOKEN[row.state], row.state) : "",
 					];

@@ -448,10 +448,11 @@ function renderModelSegment(
 	const dataWord = state.session.dataClassWord ? clean(state.session.dataClassWord) : null;
 	const dataMark = dataWord ? `${theme.fg("separator", ` ${GLYPH.sep} `)}${theme.fg("annotation", dataWord)}` : "";
 	const sessionMark = state.session.hasSessionRoute === true ? theme.fg("accent", " [session]") : "";
+	// Session marker precedes the data class so narrow-width truncation drops the class first (#50).
 	if (includeConnection && model !== null && connection) {
-		return `${theme.fg("footerIdentity", connection)}${theme.fg("separator", ` ${GLYPH.sep} `)}${paintedModel}${dataMark}${sessionMark}`;
+		return `${theme.fg("footerIdentity", connection)}${theme.fg("separator", ` ${GLYPH.sep} `)}${paintedModel}${sessionMark}${dataMark}`;
 	}
-	return `${paintedModel}${dataMark}${sessionMark}`;
+	return `${paintedModel}${sessionMark}${dataMark}`;
 }
 
 /** One step of the status bar's progressive shedding. */

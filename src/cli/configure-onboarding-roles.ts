@@ -109,7 +109,8 @@ export async function offerRoleMapAssignment(
 				chalk.bold(`Route suggestion for ${proposal.role}`),
 				`  ${proposal.role} -> ${targetText}`,
 				`  ${proposal.reason}`,
-				"  PanCode never routes to a metered or Hosted provider on its own. Saying no remembers your choice.",
+				"  PanCode never pins a metered provider, or background memory on another Hosted provider, on its own.",
+				"  Saying no remembers your choice.",
 			],
 			[
 				{ value: true, label: `Pin ${proposal.role} to ${targetText}`, hint: "writes user routes" },

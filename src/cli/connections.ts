@@ -526,13 +526,54 @@ function connectionDataClass(status: ConnectionStatus): DataClassFact {
 	return dataClassOf(status.connection, status.connection.defaultModel ?? null, status.runtime?.tier);
 }
 
-/** True when a connection is classified Hosted yet priced free, so the no-charge reminder applies (#50). */
-function isFreeHostedConnection(status: ConnectionStatus, fact: DataClassFact): boolean {
-	if (fact.class !== "hosted") return false;
+/** True when models on `status` can belong to different data classes (#50). */
+function hasPerModelDataClass(status: ConnectionStatus): boolean {
+	return (
+		status.connection.modelRouter === true ||
+		isModelRoutedRuntime(status.connection.runtime) ||
+		(status.connection.data !== undefined && typeof status.connection.data === "object")
+	);
+}
+
+/** Every configured and discovered model id the listing knows for `status`, deduplicated in order (#50). */
+function knownModelsForStatus(status: ConnectionStatus): string[] {
+	const listed = new Set<string>();
+	if (status.connection.defaultModel) listed.add(status.connection.defaultModel);
+	for (const model of status.connection.wireModels ?? []) {
+		if (model) listed.add(model);
+	}
+	if (status.connection.data !== undefined && typeof status.connection.data === "object") {
+		for (const model of Object.keys(status.connection.data)) {
+			if (model) listed.add(model);
+		}
+	}
+	for (const model of status.discoveredModels) {
+		if (model) listed.add(model);
+	}
+	if (status.discoveredModelStates) {
+		for (const model of Object.keys(status.discoveredModelStates)) {
+			if (model) listed.add(model);
+		}
+	}
+	return [...listed];
+}
+
+/** True when `model` on `status` is priced free by connection pricing or catalog pricing (#50). */
+function isFreePricedModel(status: ConnectionStatus, model: string): boolean {
 	if (status.connection.pricing === "free") return true;
 	if (!status.runtime) return false;
-	return (
-		resolveEffectivePricing(status.connection, status.runtime, status.connection.defaultModel ?? "").pricedBy === "free"
+	return resolveEffectivePricing(status.connection, status.runtime, model).pricedBy === "free";
+}
+
+/** True when any listed model (or the default-model classification when none is listed) is Hosted yet priced free, so the no-charge reminder applies (#50). */
+function isFreeHostedConnection(status: ConnectionStatus, fact: DataClassFact): boolean {
+	const models = knownModelsForStatus(status);
+	if (models.length === 0) {
+		return fact.class === "hosted" && isFreePricedModel(status, status.connection.defaultModel ?? "");
+	}
+	return models.some(
+		(model) =>
+			dataClassOf(status.connection, model, status.runtime?.tier).class === "hosted" && isFreePricedModel(status, model),
 	);
 }
 
@@ -569,13 +610,15 @@ function connectionTableRow(
 	status: ConnectionStatus,
 	dataFact: DataClassFact,
 ): ConnectionTableRow {
+	const word = dataClassWord(dataFact);
 	return {
 		id: status.connection.id,
 		runtime: status.runtime ? status.runtime.id : status.connection.runtime,
 		auth: formatAuth(providers, status),
 		url: formatUrl(status),
 		model: status.connection.defaultModel ?? "-",
-		data: dataClassWord(dataFact),
+		// Qualify routers and per-model data maps so the single cell never appears to cover sibling models (#50).
+		data: hasPerModelDataClass(status) ? `${word} (default model)` : word,
 		health: status.health.status,
 		caps: capabilityBadges(status.capabilities),
 		notes: formatNotes(status),
@@ -688,18 +731,11 @@ function unmediatedConnectionNote(status: ConnectionStatus): string | null {
 }
 
 function routerModelDataSummary(status: ConnectionStatus): string | null {
-	const isRouter = status.connection.modelRouter === true || isModelRoutedRuntime(status.connection.runtime);
-	const declared =
-		status.connection.data !== undefined && typeof status.connection.data === "object"
-			? Object.keys(status.connection.data)
-			: [];
-	if (!isRouter && declared.length === 0) return null;
-	const listed = new Set<string>(declared);
-	if (isRouter) {
-		for (const model of status.connection.wireModels ?? []) listed.add(model);
-	}
-	if (listed.size === 0) return null;
-	const entries = [...listed].map(
+	if (!hasPerModelDataClass(status)) return null;
+	// List every configured and discovered model so no sibling hides behind the default model's class (#50).
+	const listed = knownModelsForStatus(status);
+	if (listed.length === 0) return null;
+	const entries = listed.map(
 		(model) => `${model}: ${dataClassWord(dataClassOf(status.connection, model, status.runtime?.tier))}`,
 	);
 	return `model data: ${entries.join(", ")}`;

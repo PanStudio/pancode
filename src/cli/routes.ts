@@ -229,27 +229,45 @@ function formatTable(
 	activeSet: string | null,
 	isTty = process.stdout.isTTY === true,
 ): string {
-	const targetWithData = (r: RouteRow): string => {
-		const target = formatRowTarget(r);
-		return r.dataClass !== undefined ? `${target} · ${dataClassWord(r.dataClass)}` : target;
-	};
+	const dataText = (r: RouteRow): string => (r.dataClass !== undefined ? dataClassWord(r.dataClass) : "");
 	const roleW = Math.max(8, ...rows.map((r) => displayWidth(r.role))) + 2;
+	const dataW = Math.max(4, ...rows.map((r) => displayWidth(dataText(r)))) + 2;
 	let targetW: number;
 	let originW: number;
+	let showData: boolean;
 	if (isTty) {
 		const remaining = Math.max(30, terminalColumns() - roleW - 12);
-		targetW = Math.max(20, Math.floor(remaining * 0.52));
-		originW = Math.max(14, remaining - targetW);
+		const baseTargetW = Math.max(20, Math.floor(remaining * 0.52));
+		const naturalTargetW = Math.max(6, ...rows.map((r) => displayWidth(formatRowTarget(r)))) + 2;
+		const minTargetW = Math.max(20, Math.min(baseTargetW, naturalTargetW));
+		if (remaining - dataW >= minTargetW + 14) {
+			showData = true;
+			const afterData = remaining - dataW;
+			targetW = Math.max(minTargetW, Math.min(baseTargetW, afterData - 14));
+			originW = Math.max(14, afterData - targetW);
+		} else {
+			// Drop the DATA column whole on narrow terminals so TARGET keeps its width and class words are never clipped mid-word (#50).
+			showData = false;
+			targetW = baseTargetW;
+			originW = Math.max(14, remaining - targetW);
+		}
 	} else {
-		// Redirected or piped output keeps full target and source text without 80-column truncation.
-		targetW = Math.max(6, ...rows.map((r) => displayWidth(targetWithData(r)))) + 2;
+		// Redirected or piped output keeps full target, data, and source text without 80-column truncation.
+		showData = true;
+		targetW = Math.max(6, ...rows.map((r) => displayWidth(formatRowTarget(r)))) + 2;
 		originW = Math.max(6, ...rows.map((r) => displayWidth(formatRowOrigin(r)))) + 2;
 	}
+	const header = showData
+		? `${column("ROLE", roleW - 2)}  ${column("TARGET", targetW - 2)}  ${column("DATA", dataW - 2)}  ${column("SOURCE", originW - 2)}  STATE`
+		: `${column("ROLE", roleW - 2)}  ${column("TARGET", targetW - 2)}  ${column("SOURCE", originW - 2)}  STATE`;
 	return `${[
 		...(activeSet !== null ? [`Active route set: ${activeSet}`] : []),
-		`${column("ROLE", roleW - 2)}  ${column("TARGET", targetW - 2)}  ${column("SOURCE", originW - 2)}  STATE`,
+		header,
 		...rows.map((r) =>
-			`${column(r.role, roleW - 2)}  ${column(targetWithData(r), targetW - 2)}  ${column(formatRowOrigin(r), originW - 2)}  ${r.state ?? ""}`.trimEnd(),
+			(showData
+				? `${column(r.role, roleW - 2)}  ${column(formatRowTarget(r), targetW - 2)}  ${column(dataText(r), dataW - 2)}  ${column(formatRowOrigin(r), originW - 2)}  ${r.state ?? ""}`
+				: `${column(r.role, roleW - 2)}  ${column(formatRowTarget(r), targetW - 2)}  ${column(formatRowOrigin(r), originW - 2)}  ${r.state ?? ""}`
+			).trimEnd(),
 		),
 	].join("\n")}\n`;
 }

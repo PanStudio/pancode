@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { dataClassWord } from "../../../../src/core/views/data-class-words.js";
 import type { CliConnections } from "../../contracts/connections-cli.js";
 import type { Operation } from "../../contracts/operations.js";
 import { terminalOperation } from "../api/operation-request-model.js";
@@ -60,4 +61,20 @@ export function connectionAvailability(connection: Pick<CliConnection, "health" 
 
 export function connectionEndpoint(connection: Pick<CliConnection, "url" | "builtIn">): string {
 	return connection.url ?? (connection.builtIn ? "Built-in endpoint" : "Endpoint not reported");
+}
+
+/** Runtimes whose models route to separate backends, matching `MODEL_ROUTED_RUNTIMES` in `src/domains/providers/model-routed-provider.ts` (#50). */
+const MODEL_ROUTED_RUNTIMES: ReadonlySet<string> = new Set(["litellm", "openrouter"]);
+
+/**
+ * Single data-class label for a connection card (#50).
+ *
+ * `CliConnections` carries one `DataClassFact` computed for the default model and does not carry
+ * `modelRouter` or per-model data maps, so known router runtimes qualify the word as the default
+ * model's rather than appearing to cover sibling models.
+ */
+export function connectionDataLabel(connection: Pick<CliConnection, "runtime" | "data">): string | null {
+	if (!connection.data) return null;
+	const word = dataClassWord(connection.data);
+	return MODEL_ROUTED_RUNTIMES.has(connection.runtime) ? `${word} (default model)` : word;
 }
