@@ -8,7 +8,8 @@ import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-ar
 import { SETTINGS_AREAS as SETTINGS_SECTIONS, settingsPlacementForRow } from "../../core/settings-areas.js";
 /** The settings center's row, section and item types, its layout constants, and the per-setting scope and default reads. */
 import { settingsPathForRow } from "../../core/settings-controls.js";
-import type { SETTINGS_LABELS_BY_ID } from "../../core/settings-copy.js";
+import type { SettingsCopyRowId } from "../../core/settings-copy.js";
+import type { SettingsLeafPath } from "../../core/settings-schema.js";
 import { settingsChangeKind } from "../../core/settings-schema.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import type { InteropProposal } from "../../domains/interop/index.js";
@@ -66,7 +67,7 @@ export type EntrySettingId =
 	| `connections.${string}`
 	| `fleet.hosts.${string}`
 	| `fleet.endpoints.${string}`;
-export type EditableSettingId = keyof typeof SETTINGS_LABELS_BY_ID | EntrySettingId;
+export type EditableSettingId = SettingsLeafPath | SettingsCopyRowId | EntrySettingId;
 export type GroupHeaderId = `settings.group.${string}`;
 type ConnectionsCtaId = "connections.add-cta" | "connections.url-cta";
 export type SettingsCenterRowId =
@@ -124,7 +125,7 @@ export interface SettingsCenterItem extends SettingItem {
 		failureReason: string;
 	};
 	help?: string;
-	valueHelp?: Record<string, string>;
+	valueHelp?: Readonly<Record<string, string>>;
 	defaultValue?: string;
 	/**
 	 * What a free-text editor opens with when it differs from the rendered

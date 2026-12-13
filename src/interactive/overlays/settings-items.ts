@@ -7,12 +7,11 @@ import { getAtPath } from "../../core/session-routing.js";
 import {
 	formatControlValue,
 	hasRedactedControlCredentials,
-	OFF_MENU_HAND_ROWS,
 	SETTING_CONTROLS,
 	settingControl,
 	settingInactiveNote,
 } from "../../core/settings-controls.js";
-import { WORKER_PERMISSION_MODES } from "../../core/settings-schema.js";
+import { settingsLeaf } from "../../core/settings-schema.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { fleetHostSettingsSubmenu } from "./fleet-host-settings.js";
 import type { BuildSettingItemsOptions, SettingsCenterItem } from "./settings-center-model.js";
@@ -50,35 +49,23 @@ export function buildSettingItems(
 	const keybindingCount = Object.keys(settings.interface.keybindings ?? {}).length;
 	const items: SettingsCenterItem[] = [
 		...maintenanceRows(),
-		settingItem("safety.autonomy", settings.safety.autonomy, {
-			values: ["default", "yolo"],
-		}),
-		settingItem("fleet.permissions.mode", settings.fleet.permissions.mode, {
-			values: WORKER_PERMISSION_MODES,
-		}),
+		settingItem("safety.autonomy", settings.safety.autonomy, {}),
+		settingItem("fleet.permissions.mode", settings.fleet.permissions.mode, {}),
 		settingItem("fleet.permissions.escalation.timeoutMs", String(escalation.timeoutMs), {
 			affordance: "free text",
 		}),
-		settingItem("fleet.permissions.escalation.fallback", escalation.fallback, {
-			values: ["deny", "fail"],
-		}),
+		settingItem("fleet.permissions.escalation.fallback", escalation.fallback, {}),
 		settingItem(
 			"integrations.externalAgents.defaults.toolGovernance",
 			settings.integrations.externalAgents.defaults.toolGovernance,
-			{
-				values: ["pancode-policy", "agent-managed", "deny-all"],
-			},
+			{},
 		),
-		settingItem("integrations.hub.trustProjectImports", String(settings.integrations.hub.trustProjectImports), {
-			values: ["false", "true"],
-		}),
+		settingItem("integrations.hub.trustProjectImports", String(settings.integrations.hub.trustProjectImports), {}),
 		settingItem("safetyNet", "always on", {
 			affordance: "tuned in .pancode/safety.yaml",
 			readOnly: true,
 		}),
-		settingItem("context.memory.enabled", String(settings.context.memory.enabled), {
-			values: ["true", "false"],
-		}),
+		settingItem("context.memory.enabled", String(settings.context.memory.enabled), {}),
 		settingItem("context.memory.cadenceToolCalls", String(settings.context.memory.cadenceToolCalls), {
 			values: ["5", "10", "20", "30"],
 		}),
@@ -91,13 +78,11 @@ export function buildSettingItems(
 		settingItem("context.memory.timeoutMs", String(settings.context.memory.timeoutMs), {
 			values: ["5000", "10000", "20000", "30000", "60000"],
 		}),
-		settingItem("chat.prewarm", String(settings.chat.prewarm), {
-			values: ["true", "false"],
-		}),
+		settingItem("chat.prewarm", String(settings.chat.prewarm), {}),
 		settingItem("fleet.retry.maxRetries", String(settings.fleet.retry.maxRetries), {
 			values: ["0", "1", "2", "3", "5", "8"],
 		}),
-		settingItem("fleet.staggerSharedPrefix", String(settings.fleet.staggerSharedPrefix), { values: ["true", "false"] }),
+		settingItem("fleet.staggerSharedPrefix", String(settings.fleet.staggerSharedPrefix), {}),
 		settingItem("fleet.retry.routeCooldownMs", String(settings.fleet.retry.routeCooldownMs), {
 			affordance: "free text",
 		}),
@@ -114,7 +99,7 @@ export function buildSettingItems(
 		),
 		...fleetHostActionRows(settings, options),
 		...fleetEndpointRows(options?.providers),
-		settingItem("fleet.history.journal", String(settings.fleet.history.journal), { values: ["true", "false"] }),
+		settingItem("fleet.history.journal", String(settings.fleet.history.journal), {}),
 		settingItem("connections", "", {
 			description: "Live inference connection inventory and routing roles.",
 			affordance: "column heading",
@@ -181,9 +166,7 @@ export function buildSettingItems(
 				values: ["enabled", "disabled"],
 			},
 		),
-		settingItem("integrations.git.commitAuthor", settings.integrations.git.commitAuthor, {
-			values: ["auto", "human"],
-		}),
+		settingItem("integrations.git.commitAuthor", settings.integrations.git.commitAuthor, {}),
 		settingItem("context.compaction.systemPrompt", compaction.systemPrompt ?? "(built-in)", {
 			submenu: editTextSubmenu("Summary instructions", undefined, "Use built-in instructions"),
 			editValue: compaction.systemPrompt ?? "",
@@ -230,9 +213,7 @@ export function buildSettingItems(
 			affordance: "set by `pancode hub` on confirmation",
 			readOnly: true,
 		}),
-		settingItem("integrations.hub.sync", String(hub.sync), {
-			values: ["true", "false"],
-		}),
+		settingItem("integrations.hub.sync", String(hub.sync), {}),
 	];
 	return finalizeSettingItems(items, settings, live);
 }
@@ -290,27 +271,17 @@ function contextAndRetryRows(settings: Readonly<PancodeSettings>): SettingsCente
 	const workingSet = settings.context.workingSet;
 	const retry = settings.chat.retry;
 	return [
-		settingItem("context.compaction.auto", String(compaction.auto), {
-			values: ["true", "false"],
-		}),
+		settingItem("context.compaction.auto", String(compaction.auto), {}),
 		settingItem("context.compaction.threshold", formatThreshold(compaction.threshold), {
 			values: ["0.7", "0.8", "0.85", "0.9"],
 		}),
 		settingItem("context.compaction.maxTokens", String(compaction.maxTokens ?? ""), {
 			affordance: "free text",
 		}),
-		settingItem("context.compaction.provider", compaction.provider ?? "off", {
-			values: ["off", "native"],
-		}),
-		settingItem("context.workingSet.enabled", String(workingSet.enabled), {
-			values: ["true", "false"],
-		}),
-		settingItem("context.workingSet.policy", workingSet.policy, {
-			values: ["structural-v1", "structural-v2", "age-horizon"],
-		}),
-		settingItem("context.workingSet.profile", workingSet.profile, {
-			values: ["default", "data-analysis", "web-design"],
-		}),
+		settingItem("context.compaction.provider", compaction.provider ?? "off", {}),
+		settingItem("context.workingSet.enabled", String(workingSet.enabled), {}),
+		settingItem("context.workingSet.policy", workingSet.policy, {}),
+		settingItem("context.workingSet.profile", workingSet.profile, {}),
 		settingItem("context.workingSet.target", formatThreshold(workingSet.target, "0.6"), {
 			values: ["0.4", "0.5", "0.6", "0.7"],
 		}),
@@ -326,9 +297,7 @@ function contextAndRetryRows(settings: Readonly<PancodeSettings>): SettingsCente
 		settingItem("context.workingSet.rearmFraction", formatThreshold(workingSet.rearmFraction, "0.1"), {
 			values: ["0", "0.02", "0.05", "0.1"],
 		}),
-		settingItem("chat.retry.enabled", String(retry.enabled), {
-			values: ["true", "false"],
-		}),
+		settingItem("chat.retry.enabled", String(retry.enabled), {}),
 		settingItem("chat.retry.maxRetries", String(retry.maxRetries), {
 			values: ["0", "1", "2", "3", "5", "8"],
 		}),
@@ -351,33 +320,17 @@ function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): Sett
 	const terminal = settings.interface;
 	const watchdog = settings.safety.review;
 	return [
-		settingItem("interface.terminalProgress", String(terminal.terminalProgress), {
-			values: ["false", "true"],
-		}),
-		settingItem("interface.outputDetail", terminal.outputDetail, {
-			values: ["compact", "standard", "detailed"],
-		}),
-		settingItem("interface.mode", terminal.mode, {
-			values: ["regular", "fullscreen"],
-		}),
+		settingItem("interface.terminalProgress", String(terminal.terminalProgress), {}),
+		settingItem("interface.outputDetail", terminal.outputDetail, {}),
+		settingItem("interface.mode", terminal.mode, {}),
 		settingItem("interface.frameRate", String(terminal.frameRate), {
 			affordance: "free text",
 		}),
-		settingItem("interface.fullscreenScrollbar", terminal.fullscreenScrollbar, {
-			values: ["hidden", "auto", "always"],
-		}),
-		settingItem("interface.smoothStreaming", terminal.smoothStreaming, {
-			values: ["off", "auto", "on"],
-		}),
-		settingItem("interface.desktopNotifications", String(terminal.desktopNotifications), {
-			values: ["false", "true"],
-		}),
-		settingItem("interface.home", terminal.home, {
-			values: ["auto", "off"],
-		}),
-		settingItem("safety.review.enabled", String(watchdog.enabled), {
-			values: ["false", "true"],
-		}),
+		settingItem("interface.fullscreenScrollbar", terminal.fullscreenScrollbar, {}),
+		settingItem("interface.smoothStreaming", terminal.smoothStreaming, {}),
+		settingItem("interface.desktopNotifications", String(terminal.desktopNotifications), {}),
+		settingItem("interface.home", terminal.home, {}),
+		settingItem("safety.review.enabled", String(watchdog.enabled), {}),
 		// An unset cadence renders its absence: the watchdog fires at turn end only. Submitting an empty value clears it.
 		settingItem(
 			"safety.review.cadenceToolCalls",
@@ -427,7 +380,7 @@ function finalizeSettingItems(
 			}
 		}
 	}
-	const listed = items.filter((item) => !OFF_MENU_HAND_ROWS.has(item.configPath));
+	const listed = items.filter((item) => !settingsLeaf(item.configPath)?.flags?.includes("offMenu"));
 	const paths = new Set(items.map((item) => item.configPath));
 	return [
 		...listed,

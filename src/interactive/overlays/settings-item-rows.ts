@@ -14,14 +14,11 @@ import {
 	formatControlValue,
 	settingsPathForRow,
 } from "../../core/settings-controls.js";
-import {
-	SETTINGS_DESCRIPTIONS_BY_ID,
-	SETTINGS_HELP_BY_ID,
-	SETTINGS_LABELS_BY_ID,
-	SETTINGS_VALUE_HELP_BY_ID,
-} from "../../core/settings-copy.js";
+import type { SettingsCopyRowId } from "../../core/settings-copy.js";
+import { SETTINGS_COPY } from "../../core/settings-copy.js";
 import { SettingsValidationError } from "../../core/settings-issues.js";
-import { settingsChangeKind } from "../../core/settings-schema.js";
+import type { SettingsLeafPath } from "../../core/settings-schema.js";
+import { settingsChangeKind, settingsLeaf } from "../../core/settings-schema.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { Input } from "../../engine/tui.js";
 import {
@@ -55,12 +52,20 @@ interface SettingItemOptions {
 	editValue?: string;
 }
 
-function hasSettingMetadata(id: EditableSettingId): id is keyof typeof SETTINGS_LABELS_BY_ID {
-	return Object.hasOwn(SETTINGS_LABELS_BY_ID, id);
+function hasSettingMetadata(id: EditableSettingId): id is SettingsLeafPath | SettingsCopyRowId {
+	return Object.hasOwn(SETTINGS_COPY, id);
+}
+
+function leafValues(id: EditableSettingId): readonly string[] | undefined {
+	const leaf = settingsLeaf(id);
+	if (!leaf) return undefined;
+	if (leaf.check.type === "enum") return leaf.shown ?? leaf.check.choices;
+	if (leaf.check.type === "bool") return leaf.shown ?? ["true", "false"];
+	return undefined;
 }
 
 export function settingItem(
-	id: keyof typeof SETTINGS_LABELS_BY_ID,
+	id: SettingsLeafPath | SettingsCopyRowId,
 	currentValue: string,
 	options: SettingItemOptions,
 ): SettingsCenterItem;
@@ -74,12 +79,17 @@ export function settingItem(
 	currentValue: string,
 	options: SettingItemOptions,
 ): SettingsCenterItem {
-	const catalogId = hasSettingMetadata(id) ? id : null;
+	const copy = hasSettingMetadata(id) ? SETTINGS_COPY[id] : undefined;
+	const values =
+		options.values ??
+		(options.affordance === undefined && options.submenu === undefined && !options.readOnly
+			? leafValues(id)
+			: undefined);
 	const item: SettingsCenterItem = {
 		id,
-		label: options.label ?? (catalogId === null ? id : SETTINGS_LABELS_BY_ID[catalogId]),
+		label: options.label ?? copy?.row?.label ?? copy?.label ?? id,
 		currentValue,
-		description: options.description ?? (catalogId === null ? "" : SETTINGS_DESCRIPTIONS_BY_ID[catalogId]),
+		description: options.description ?? copy?.row?.description ?? copy?.description ?? "",
 		section: sectionForSetting(id),
 		configPath: settingsPathForRow(id),
 		affordance:
@@ -87,20 +97,20 @@ export function settingItem(
 				? "Enter to edit"
 				: options.affordance === "opens picker" || options.affordance?.startsWith("free text from ")
 					? "Enter to choose"
-					: (options.affordance ?? (options.values ? cycleAffordance() : "Enter to edit")),
+					: (options.affordance ?? (values ? cycleAffordance() : "Enter to edit")),
 		scope: scopeForId(id),
 		readOnly: options.readOnly ?? false,
 		presentationKind: options.presentationKind ?? (options.readOnly ? "read-only-fact" : "setting"),
 		valueSegments: options.valueSegments ?? [{ text: currentValue, tone: "neutral" }],
 	};
-	const help = options.help ?? SETTINGS_HELP_BY_ID[id];
+	const help = options.help ?? copy?.help;
 	if (help) item.help = help;
 	if (options.editValue !== undefined) item.editValue = options.editValue;
-	const valueHelp = SETTINGS_VALUE_HELP_BY_ID[id];
+	const valueHelp = copy?.values;
 	if (valueHelp) item.valueHelp = valueHelp;
 	const def = defaultValueFor(id);
 	if (def !== undefined) item.defaultValue = def;
-	if (options.values) item.values = [...options.values];
+	if (values) item.values = [...values];
 	if (options.submenu) item.submenu = options.submenu;
 	return item;
 }

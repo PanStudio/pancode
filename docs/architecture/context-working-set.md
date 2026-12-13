@@ -219,7 +219,7 @@ context:
 | `context.workingSet.rearmFraction` | `0.1` | number ≥ 0 and < 1 | Required projected growth as a fraction of the window before another automatic reduction. |
 | `context.workingSet.minEvictableTokens` | `200` | integer ≥ 0 | Results below this body estimate are never evicted. The default protects low-yield bodies; marker break-even is enforced separately. |
 
-Changes to any `context.workingSet.*` key apply on the next turn (`src/core/settings-change-kind.ts`, via `src/domains/config/classify.ts`). Working-set protection uses `context.workingSet.protectLastTurns`. Settings validation is strict, so an unknown key under this block fails startup with its exact path.
+Changes to any `context.workingSet.*` key apply on the next turn (`src/core/settings-schema.ts`, via `src/domains/config/classify.ts`). Working-set protection uses `context.workingSet.protectLastTurns`. Settings validation is strict, so an unknown key under this block fails startup with its exact path.
 
 ## What the operator sees
 

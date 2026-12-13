@@ -8,7 +8,7 @@ Source defines the complete key, flag, and argument contracts; use the linked fi
 
 `pancode configure --settings`, GUI Settings and TUI `/settings` share seven areas: **Models → Chat and display → Workers → Context and memory → Safety and limits → Workspace → Advanced** ([`settings-areas.ts`](../../src/core/settings-areas.ts)); the TUI adds Everyday settings, with your pins and recent changes, in front. Names describe what the settings change; YAML paths remain the version-2 schema below. For example, Models manages `connections`, Chat and display manages most of `interface.*`, and Safety and limits includes `fleet.permissions.*` and external-agent tool governance. See the [Settings Center walkthrough](configuration-and-connections.md#settings-center) for navigation, model inheritance, and save scopes.
 
-Area names and ownership come from [`settings-areas.ts`](../../src/core/settings-areas.ts). Control labels, descriptions, and ordering come from [`settings-controls.ts`](../../src/core/settings-controls.ts). UI adapters should consume these catalogs instead of deriving headings from schema roots or maintaining a separate list of names.
+Area names and groups come from [`settings-areas.ts`](../../src/core/settings-areas.ts). The schema ([`settings-schema.ts`](../../src/core/settings-schema.ts)) states each setting's default, check, choices, timing and placement, [`settings-copy.ts`](../../src/core/settings-copy.ts) states its labels and descriptions, and [`settings-controls.ts`](../../src/core/settings-controls.ts) builds the catalog from them. UI adapters should consume these catalogs instead of deriving headings from schema roots or maintaining a separate list of names.
 
 Settings use one strict version-2 schema. Unknown keys and invalid values are errors; omitted keys take compiled defaults. Objects merge by key, while arrays and scalar values replace the lower layer.
 
@@ -16,7 +16,7 @@ The table lists every leaf in `DEFAULT_SETTINGS` in schema order, with its compi
 
 ### Effect timing
 
-[`settingsChangeKind`](../../src/core/settings-change-kind.ts) sorts every settings path into one of three buckets. Settings editors, the file watcher and `configure_pancode` all read the same classifier.
+[`settingsChangeKind`](../../src/core/settings-schema.ts) sorts every settings path into one of three buckets. Settings editors, the file watcher and `configure_pancode` all read the same classifier.
 
 | Effect | Meaning |
 | --- | --- |
@@ -237,14 +237,14 @@ These schema keys are absent from `DEFAULT_SETTINGS` because an unset value sele
 | Session controls | `/settings`, `/routes`, `/model`, and `/thinking` change the active session where supported. `/config` opens `/settings models`. |
 | CLI options | Run-specific values such as `--route`, `--routes`, `--model`, `--thinking`, and turn constraints. |
 
-Validation is in [`src/core/settings-validate.ts`](../../src/core/settings-validate.ts), with `connections[]` in [`src/core/settings-validate-connection.ts`](../../src/core/settings-validate-connection.ts) and routes, agents, hosts, keybindings and the `systemOne`, `telemetry`, `prompts`, `models`, `report` and `store` sections in [`src/core/settings-validate-sections.ts`](../../src/core/settings-validate-sections.ts); issue wording is in [`src/core/settings-issues.ts`](../../src/core/settings-issues.ts). Reading and writing the file and the user settings path are in [`src/core/config.ts`](../../src/core/config.ts). Layering and project-file merge behavior are in [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts). Settings control groups are defined in [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts) and [`src/core/settings-areas.ts`](../../src/core/settings-areas.ts).
+Validation is in [`src/core/settings-validate.ts`](../../src/core/settings-validate.ts), with `connections[]` in [`src/core/settings-validate-connection.ts`](../../src/core/settings-validate-connection.ts) and routes, agents, hosts, keybindings and the `systemOne`, `telemetry`, `prompts`, `models`, `report` and `store` sections in [`src/core/settings-validate-sections.ts`](../../src/core/settings-validate-sections.ts); issue wording is in [`src/core/settings-issues.ts`](../../src/core/settings-issues.ts). Reading and writing the file and the user settings path are in [`src/core/config.ts`](../../src/core/config.ts). Layering and project-file merge behavior are in [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts). Each setting's default, check, choices, timing and placement live in [`src/core/settings-schema.ts`](../../src/core/settings-schema.ts), its labels and descriptions in [`src/core/settings-copy.ts`](../../src/core/settings-copy.ts), area groups in [`src/core/settings-areas.ts`](../../src/core/settings-areas.ts), and the catalog built from them in [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts).
 
 | Need to inspect | Source of truth |
 | --- | --- |
-| Setting names, types, defaults, enums | [`src/core/defaults.ts`](../../src/core/defaults.ts) and [`src/core/settings-validate.ts`](../../src/core/settings-validate.ts) |
-| Effect timing | [`src/core/settings-change-kind.ts`](../../src/core/settings-change-kind.ts) |
+| Setting names, types, defaults, enums | [`src/core/settings-schema.ts`](../../src/core/settings-schema.ts), [`src/core/defaults.ts`](../../src/core/defaults.ts) and [`src/core/settings-validate.ts`](../../src/core/settings-validate.ts) |
+| Effect timing | [`src/core/settings-schema.ts`](../../src/core/settings-schema.ts) |
 | Project settings precedence and secret filtering | [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts) |
-| Settings UI areas and editable controls | [`src/core/settings-areas.ts`](../../src/core/settings-areas.ts), [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts) |
+| Settings UI areas and editable controls | [`src/core/settings-schema.ts`](../../src/core/settings-schema.ts), [`src/core/settings-copy.ts`](../../src/core/settings-copy.ts), [`src/core/settings-areas.ts`](../../src/core/settings-areas.ts), [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts) |
 | Connection and provider settings | [`src/domains/providers/`](../../src/domains/providers/registry.ts) |
 | CLI flags and accepted values | [`src/cli/args.ts`](../../src/cli/args.ts), then `pancode <command> --help` |
 | Environment variables | [Environment variable reference](environment-variables.md) and their cited read sites |

@@ -5,7 +5,7 @@ import { parseReplyLanguage } from "../../core/reply-language.js";
 import { isRoutingPath } from "../../core/session-routing.js";
 import { settingControl } from "../../core/settings-controls.js";
 import type { SettingsOrigin } from "../../core/settings-layers.js";
-import { settingsChangeKind } from "../../core/settings-schema.js";
+import { settingsChangeKind, settingsLeaf } from "../../core/settings-schema.js";
 import { renderUsdLimit } from "../../core/telemetry/render.js";
 import type { HostSettingOrigin } from "../../core/terminal-host.js";
 import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -41,39 +41,6 @@ import type { SettingsCenterItem, SettingsValueSegment } from "./settings-center
  */
 export type SettingValueOrigin = SettingsOrigin | "session" | HostSettingOrigin;
 
-const SETTINGS_CHOICE_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-	"safety.autonomy": { default: "Ask when needed", yolo: "YOLO (no approval prompts)" },
-	"fleet.permissions.mode": {
-		judge: "Safety judge",
-		deny: "Deny the tool",
-		fail: "Stop the worker",
-		escalate: "Ask me",
-	},
-	"fleet.permissions.escalation.fallback": { deny: "Deny the tool", fail: "Stop the worker" },
-	"integrations.externalAgents.defaults.toolGovernance": {
-		"pancode-policy": "PanCode permissions",
-		"agent-managed": "Agent permissions",
-		"deny-all": "Deny all tools",
-	},
-	"context.workingSet.policy": {
-		"structural-v1": "Structure (classic)",
-		"structural-v2": "Structure (current)",
-		"age-horizon": "Age only",
-	},
-	"context.workingSet.profile": {
-		default: "Default",
-		"data-analysis": "Data analysis",
-		"web-design": "Web design",
-	},
-	"interface.outputDetail": { compact: "Compact", standard: "Standard", detailed: "Detailed" },
-	"interface.mode": { regular: "Scrollback", fullscreen: "Full screen" },
-	"interface.fullscreenScrollbar": { hidden: "Hidden", auto: "Automatic", always: "Always" },
-	"interface.smoothStreaming": { off: "Off", auto: "Automatic", on: "On" },
-	"interface.exitSummary": { on: "On", off: "Off" },
-	"fleet.worktrees.root": { disk: "Disk", tmpfs: "Memory", auto: "Automatic" },
-	"integrations.git.commitAuthor": { auto: "Automatic", human: "Always me" },
-};
-
 export function formatSettingsValue(path: string, value: string): string {
 	if (path === "chat.replyLanguage") {
 		if (value === "" || value === "(automatic)") return "Match my language";
@@ -82,7 +49,7 @@ export function formatSettingsValue(path: string, value: string): string {
 	}
 	if (path === "safety.review.cadenceToolCalls" && (value === "" || value === "(automatic)")) return "At turn end";
 	const control = settingControl(path);
-	const named = SETTINGS_CHOICE_LABELS[path]?.[value];
+	const named = settingsLeaf(path)?.labels?.[value];
 	if (named) return named;
 	if (control?.kind === "boolean" && value === "true") return "On";
 	if (control?.kind === "boolean" && value === "false") return "Off";

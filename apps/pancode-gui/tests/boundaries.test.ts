@@ -151,7 +151,7 @@ const adapters = new Set([
 	"src/core/config.ts",
 	"src/core/settings-issues.ts",
 	"src/core/settings-validate.ts",
-	"src/core/settings-change-kind.ts",
+	"src/core/settings-schema.ts",
 	"src/core/settings-copy.ts",
 	"src/domains/providers/index.ts",
 	"src/domains/providers/registry.ts",
