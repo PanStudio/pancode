@@ -136,6 +136,8 @@ export async function runSequential(
 					: request;
 			const handle = await deps.dispatch.dispatch(stageRequest);
 			activeRunId = handle.runId;
+			// A cancel or timeout that landed during spawn missed activeRunId, so adopt aborts the run now.
+			abortGuard.adopt(handle.runId);
 			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
 			const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
 			const grantYield = watchGrantYield(deps.dispatch, () => [handle.runId]);
@@ -290,6 +292,8 @@ export async function runPipeline(
 					: { ...stageBase, pipelineInput: { fromRunId: previous.runId, position: index + 1, text: previous.text } };
 			const handle = await deps.dispatch.dispatch(request);
 			activeRunId = handle.runId;
+			// A cancel or timeout that landed during spawn missed activeRunId, so adopt aborts the run now.
+			abortGuard.adopt(handle.runId);
 			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
 			const { receipt, summary } = await registered.completion;
 			activeRunId = null;

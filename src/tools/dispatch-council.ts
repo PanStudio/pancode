@@ -230,7 +230,7 @@ export async function runCouncil(
 	type CouncilRoundControl = {
 		active: Set<string>;
 		isFailed: () => boolean;
-		isAborted: (runId: string) => boolean;
+		claimAbort: (runId: string) => boolean;
 		abortRun: (runId: string) => void;
 	};
 	const runMember = async (
@@ -243,18 +243,23 @@ export async function runCouncil(
 		round?.active.add(handle.runId);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let runAborted = false;
-		const isRunAborted = (): boolean => runAborted || (round?.isAborted(handle.runId) ?? false);
-		const abort = (): void => {
-			if (runAborted) return;
+		const claimAbort = (): boolean => {
+			if (round !== undefined) return round.claimAbort(handle.runId);
+			if (runAborted) return false;
 			runAborted = true;
+			return true;
+		};
+		const abort = (): void => {
 			if (round !== undefined) round.abortRun(handle.runId);
-			else deps.dispatch.abort(handle.runId, PARENT_CANCEL);
+			else if (claimAbort()) deps.dispatch.abort(handle.runId, PARENT_CANCEL);
 		};
 		let settled = false;
 		const finalSettled = handle.finalPromise.finally(() => {
 			settled = true;
 			round?.active.delete(handle.runId);
 		});
+		// Handle finalSettled's rejection even if setup throws before Promise.all awaits it or catch rethrows early.
+		finalSettled.catch(() => {});
 		try {
 			if (briefing !== undefined && briefing.clips.length > 0 && request.council !== undefined) {
 				(deps.bus ?? telemetryHub()).emit(
@@ -277,7 +282,7 @@ export async function runCouncil(
 			const limit = deadline !== undefined && (timeoutMs === undefined || deadline < timeoutMs) ? deadline : timeoutMs;
 			if (limit !== undefined) {
 				timer = setTimeout(() => {
-					if (isRunAborted()) return;
+					if (!claimAbort()) return;
 					if (limit === deadline && request.council !== undefined) timedOut.add(request.council.label);
 					deps.dispatch.abort(handle.runId, {
 						cause: "timeout",
@@ -298,9 +303,8 @@ export async function runCouncil(
 			return completed;
 		} catch (error) {
 			if (!settled) {
-				// Stop a still-live run and wait for it to finish so the round does not close the board under it.
+				// No wait on finalPromise: a dispatch abort only ends the event stream, so waiting could hang the round.
 				abort();
-				await finalSettled.catch(() => {});
 			}
 			throw error;
 		} finally {
@@ -315,9 +319,13 @@ export async function runCouncil(
 			const abortedRoundRuns = new Set<string>();
 			let roundFailed = false;
 			let firstRejection: unknown;
-			const abortRoundRun = (runId: string): void => {
-				if (abortedRoundRuns.has(runId)) return;
+			const claimRoundAbort = (runId: string): boolean => {
+				if (abortedRoundRuns.has(runId)) return false;
 				abortedRoundRuns.add(runId);
+				return true;
+			};
+			const abortRoundRun = (runId: string): void => {
+				if (!claimRoundAbort(runId)) return;
 				deps.dispatch.abort(runId, PARENT_CANCEL);
 			};
 			const abortRoundRuns = (): void => {
@@ -326,7 +334,7 @@ export async function runCouncil(
 			const roundControl: CouncilRoundControl = {
 				active: roundActiveRuns,
 				isFailed: () => roundFailed,
-				isAborted: (runId) => abortedRoundRuns.has(runId),
+				claimAbort: claimRoundAbort,
 				abortRun: abortRoundRun,
 			};
 			const roundResults = await Promise.allSettled(
