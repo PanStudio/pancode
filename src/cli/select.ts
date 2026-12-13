@@ -176,6 +176,27 @@ function legendRows(parts: ReadonlyArray<string>, room: number): string[] {
 	return rows;
 }
 
+// A Windows console whose raw mode is switched off and back on between prompts can stop delivering input after an
+// Esc: Esc, another key, then Esc in three prompts left every later key unread, so configure looked frozen in
+// PowerShell (#53). There the first prompt keeps raw mode on until the process exits or a child takes the terminal.
+const HOLD_RAW_MODE = process.platform === "win32";
+let heldRawInput: NodeJS.ReadStream | null = null;
+let restoreOnExit = false;
+
+function holdRawMode(input: NodeJS.ReadStream): void {
+	heldRawInput = input;
+	if (restoreOnExit) return;
+	restoreOnExit = true;
+	process.once("exit", releaseRawMode);
+}
+
+/** Give the terminal back in line mode, for a child that reads it or for exit. A no-op unless a prompt held raw mode. */
+export function releaseRawMode(): void {
+	const input = heldRawInput;
+	heldRawInput = null;
+	if (input?.isTTY === true && input.isRaw === true) input.setRawMode(false);
+}
+
 /**
  * Hold the terminal in raw mode for one prompt, resolving on whatever the key
  * handler decides.
@@ -236,7 +257,10 @@ async function readKeys<R>(
 	} finally {
 		if (focusOn) output.write(FOCUS_REPORT_OFF);
 		if (hideCursor) output.write(CURSOR_SHOW);
-		if (!wasRaw) input.setRawMode(false);
+		if (!wasRaw) {
+			if (HOLD_RAW_MODE) holdRawMode(input);
+			else input.setRawMode(false);
+		}
 		input.pause();
 	}
 }
