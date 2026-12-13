@@ -316,7 +316,8 @@ export class SessionControls {
 					canAnswerOperatorOnly: false,
 					canStop: false,
 				};
-		const job = (async (): Promise<OwnedLinkBinding> => {
+		let job!: Promise<OwnedLinkBinding>;
+		job = (async (): Promise<OwnedLinkBinding> => {
 			const raw = await child.request<unknown>(ACP_CONTROL_LINK_OPEN_METHOD, openParams);
 			const opened = parseControl(
 				AcpControlLinkOpenResultSchema,

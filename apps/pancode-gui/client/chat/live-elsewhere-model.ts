@@ -8,7 +8,6 @@ import type {
 	AcpAttachBlock,
 	AcpAttachJoinResult,
 	AcpAttachKeyedBlock,
-	AcpAttachOwner,
 	AcpAttachQuestion,
 	AcpAttachStatus,
 	AcpAttachUpdateNotification,
@@ -43,7 +42,7 @@ export interface LiveObserveState {
 	readonly watchId: string | null;
 	readonly clientId: string | null;
 	readonly linkId: string | null;
-	readonly owner: AcpAttachOwner | null;
+	readonly owner: AcpAttachJoinResult["owner"] | null;
 	readonly control: AcpSessionControlView | null;
 	readonly blocks: ReadonlyArray<AcpAttachKeyedBlock>;
 	readonly omitted: number;

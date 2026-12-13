@@ -20,7 +20,6 @@ import {
 	AcpAttachActionResultSchema,
 	type AcpAttachJoinResult,
 	AcpAttachJoinResultSchema,
-	type AcpAttachOwner,
 	AcpAttachUpdateNotificationSchema,
 	AcpControlActionResultSchema,
 	type AcpSessionControlView,
@@ -55,7 +54,7 @@ export interface ObserveSubscription {
 	readonly watchId: string;
 	readonly linkId: string | null;
 	readonly role: AcpAttachJoinResult["role"];
-	readonly owner: AcpAttachOwner;
+	readonly owner: AcpAttachJoinResult["owner"];
 	control: AcpSessionControlView | null;
 	readonly acpClient: AcpClient;
 	disposed: boolean;
