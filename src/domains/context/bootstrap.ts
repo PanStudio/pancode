@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ContextOperationFact } from "../../core/context-operation.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -511,7 +511,7 @@ function writePancodeMdProposal(
 	sourceHash: string | null,
 	absorb: AbsorbReport | undefined,
 ): string {
-	return writeProposalFile(cwd, now, serializeBootstrapOutput(output), join(cwd, "PANCODE.md"), sourceHash, {
+	return writeProposalFile(cwd, now, serializeBootstrapOutput(output), resolve(cwd, "PANCODE.md"), sourceHash, {
 		generation: durableGenerationTelemetry(generation),
 		...(absorb ? { absorb } : {}),
 	});
