@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Connections bound to a detected funding pool now resolve with live local evidence in route defaults and the scheduled-job spend ceiling, matching how the economy ledger settles them.
+
 - Compete runs in a directory other than the session's working directory now record their repository root on durable decision artifacts so crash reconciliation preserves their judged winner.
 - Omitted path-scoped handbook rules packed for dispatched workers now carry their path base so workers in subdirectories receive rules matching their paths.
 - After `/cwd` or Fork here into another folder, the model is told once that the conversation moved, so it does not reuse relative paths from the old folder.

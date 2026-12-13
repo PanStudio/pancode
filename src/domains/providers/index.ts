@@ -65,6 +65,7 @@ export {
 	routerEndpointKey,
 } from "./endpoint-capacity.js";
 export { endpointThroughput, recordEndpointThroughput } from "./endpoint-throughput.js";
+export { connectionFundingEvidence } from "./funding-evidence.js";
 export {
 	acceptsImageInput,
 	supportsVisionSidecarRuntime,
