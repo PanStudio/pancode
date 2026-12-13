@@ -47,6 +47,7 @@
 - `/voice phone` notices when `/attach` is off and offers to open a read-only observer line.
 - `/login` masks pasted authorization codes and redirect URLs.
 - The Provider compaction setting (`context.compaction.provider`) in `/settings` applies and saves when switched to `native`.
+- Every setting value in `/settings` and the web app's Settings opens as a short list of presets with plain-English meanings, the current value marked, durations and sizes written for people (with `0` named when it means no limit), a value you typed earlier shown as your own, and "Enter my own value…" as the last entry.
 - `pancode configure` and the web app's Settings explain what `on` and `off` mean for the session summary on exit. `interface.outputDetail` and `interface.exitSummary` report a bad value with the usual "expected one of ..., got ..." wording, and `exitSummary: off` written as a YAML boolean loads as `off` (`pancode doctor --fix` rewrites it).
 - Approval cards for worker escalations close when the main agent or the safety judge settles them, the status rail stays on waiting-for-operator while other approvals are pending, mutation previews wrap by display width so wide CJK and emoji lines stay inside the frame, and wrapped diff lines keep their addition or removal color.
 - Text a model writes into ask-user option details, `/decisions`, `/btw`, `/draft`, handoff review and live session wait records has terminal control sequences removed before it is drawn.
@@ -88,6 +89,7 @@
 
 - Drag the side rail's right edge to widen it. The width is kept across tabs and restarts, a double-click on the edge restores the default, and the hovered or selected row shows the part of a clipped thread, session or folder name.
 - A remote tab removes control characters from the remote host's text before printing it.
+- End and Manage orphans work on a remote tab that is open: End closes the view and stops the remote session, Manage orphans leaves the view and lists the host's sessions, and an End is never kept for a later reattach.
 
 ### Models and connections
 

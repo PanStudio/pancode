@@ -212,6 +212,11 @@ function readRetrySnapshot(
 	return retrying;
 }
 
+/** A run that starts, ends or is cancelled no longer waits on a capacity limit, whatever the next snapshot says (B4). */
+function leaveQueue(summary: TelemetryRunSummary): void {
+	delete summary.capacityWait;
+}
+
 interface RunningSnapshotFacts {
 	spend: RunUsageFacts;
 	outcomePhase: string;
@@ -460,6 +465,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			else delete entry.capacityWait;
 			if (live.outcomePhase === "aborting" && entry.status !== "completed" && entry.status !== "aborted") {
 				entry.status = "cancelling";
+				leaveQueue(entry);
 				delete entry.retry;
 			}
 			changed = true;
@@ -473,6 +479,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 	 */
 	function endRun(summary: RunEntry, event: RunLifecycleEvent | null, reason: unknown): void {
 		if (event === null) return;
+		leaveQueue(summary);
 		const lifecycle = reduceRunLifecycle(summary.lifecycle, event);
 		summary.lifecycle = lifecycle;
 		if (lifecycle.view === "done") summary.status = "completed";
@@ -505,6 +512,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		summary.lifecycle = reduceRunLifecycle(summary.lifecycle, { kind: "started", runId, outcome: null });
 		applyIdentity(summary, payload as Partial<DispatchRunIdentity>, context);
 		summary.status = summary.lifecycle.phase === "cancelling" ? "cancelling" : "running";
+		leaveQueue(summary);
 		if (typeof payload.assignmentId === "string" && payload.assignmentId.length > 0) {
 			summary.assignmentId = payload.assignmentId;
 		}
@@ -548,6 +556,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			}
 			summary.lifecycle = reduceRunLifecycle(summary.lifecycle, { kind: "started", runId, outcome: null });
 			summary.status = "running";
+			leaveQueue(summary);
 			summary.finishedAtMs = null;
 			summary.durationMs = null;
 			summary.progressFold.restart();
@@ -707,6 +716,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 					});
 				summary.status = "cancelling";
 			}
+			leaveQueue(summary);
 			summary.outcomeDetail = typeof raw.reason === "string" ? raw.reason : (summary.outcomeDetail ?? null);
 			markChanged();
 		}),

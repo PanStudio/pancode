@@ -36,6 +36,7 @@ import {
 import type {
 	PantermAttachmentActivity,
 	PantermAttachmentState,
+	PantermRemoteActionResult,
 	PantermSshWorkspaceTarget,
 } from "../lib/panterm/control-types.js";
 import {
@@ -82,6 +83,14 @@ const BRIDGE_RECOVERY_INITIAL_DELAY_MS = 500;
 const BRIDGE_RECOVERY_MAX_DELAY_MS = 5_000;
 const BRIDGE_RECOVERY_BUDGET_MS = 30_000;
 const BRIDGE_RECOVERY_HEALTHY_MS = 10_000;
+/** How often a running launcher reads the End or Manage orphans a person picked in the tab menu meanwhile. */
+const TAB_ACTION_POLL_MS = 2_000;
+const ESC = "\u001b";
+/**
+ * A viewer stopped by the launcher never lets the remote program restore this terminal: leave the alternate
+ * screen, show the cursor and turn off mouse, bracketed paste and keyboard modes before the tab prints again.
+ */
+const VIEWER_TERMINAL_RESET = `${ESC}[0m${ESC}[?1049l${ESC}[?25h${ESC}[?1000l${ESC}[?1002l${ESC}[?1003l${ESC}[?1006l${ESC}[?2004l${ESC}[<u`;
 
 interface RemoteTabLauncherOptions {
 	/** Consumed 128-bit lowercase hex capability from `PANTERM_REMOTE`, or null if malformed. */
@@ -845,6 +854,149 @@ async function openOrInspectRemoteTabSession(
 	};
 }
 
+interface HostActionContext {
+	readonly endpoint: RemoteTabSshEndpoint;
+	readonly verifiedPeer: VerifiedRemoteTabPeer;
+	readonly env: NodeJS.ProcessEnv;
+	readonly target: PantermSshWorkspaceTarget;
+	readonly paneId: string;
+	readonly capability: string;
+	readonly nextSeq: () => number;
+	readonly pushAttachmentState: (state: PantermAttachmentState, activity: PantermAttachmentActivity) => Promise<void>;
+	readonly fail: (message: string, code?: number) => number;
+}
+
+interface HostSessionRef {
+	readonly ref: string;
+	readonly cwd: string;
+	readonly member: string;
+}
+
+/**
+ * The one End path, for an End picked before the launcher started and one picked while its viewer ran:
+ * stop the verified remote host owner (history is saved) and mark the tab ended.
+ */
+async function endHostSession(ctx: HostActionContext, session: HostSessionRef): Promise<number> {
+	const { endpoint, verifiedPeer, env, target } = ctx;
+	if (!isSafeRemoteTabRef(session.ref)) {
+		await ctx.pushAttachmentState("disconnected", "failed");
+		return ctx.fail("cannot stop remote session: no valid bound host ref on this tab", REMOTE_TAB_EXIT_CODES.usage);
+	}
+	const beforeEnd = await runSshJsonControl(endpoint, verifiedPeer, { kind: "status", ref: session.ref }, env);
+	const discoveredMember =
+		beforeEnd.ok && typeof beforeEnd.data.memberId === "string" && beforeEnd.data.memberId.length > 0
+			? beforeEnd.data.memberId
+			: session.member;
+	const ended = await runSshJsonControl(endpoint, verifiedPeer, { kind: "end", ref: session.ref }, env);
+	if (!ended.ok || ended.data.ok !== true || parseLifecycleState(ended.data.status) !== "ended") {
+		const remoteError = !ended.ok
+			? sanitizeCallTargetText(ended.error)
+			: typeof ended.data.error === "string"
+				? sanitizeCallTargetText(ended.data.error)
+				: "";
+		const msg = remoteError.length > 0 ? remoteError : `remote host did not confirm end of '${session.ref}'`;
+		await ctx.pushAttachmentState("disconnected", "failed");
+		return ctx.fail(msg, REMOTE_TAB_EXIT_CODES.failed);
+	}
+	if (discoveredMember.length > 0 && discoveredMember !== session.member) {
+		await bindPantermSshWorkspace(
+			{
+				paneId: ctx.paneId,
+				capability: ctx.capability,
+				generation: target.generation,
+				seq: ctx.nextSeq(),
+				hostId: target.hostId,
+				peer: verifiedPeer.peer,
+				ref: session.ref,
+				cwd: session.cwd,
+				member: discoveredMember,
+			},
+			{ env },
+		);
+	}
+	await ctx.pushAttachmentState("ended", "done");
+	process.stdout.write(`Stopped remote session ${session.ref} on ${target.hostId}.\n`);
+	return REMOTE_TAB_EXIT_CODES.ended;
+}
+
+/** The one Manage orphans path: list the PanCode-managed sessions on the remote host. */
+async function listHostSessions(ctx: HostActionContext): Promise<number> {
+	const listed = await runSshJsonControl(ctx.endpoint, ctx.verifiedPeer, { kind: "list" }, ctx.env);
+	if (!listed.ok) {
+		return ctx.fail(sanitizeCallTargetText(listed.error) || "remote session list failed", REMOTE_TAB_EXIT_CODES.failed);
+	}
+	const entries = Array.isArray(listed.data.entries) ? listed.data.entries : [];
+	if (entries.length === 0) {
+		process.stdout.write(`No managed PanCode sessions found on ${ctx.target.hostId}.\n`);
+	} else {
+		for (const entry of entries) {
+			const rec = asRecord(entry);
+			if (rec === null) continue;
+			const refStr = typeof rec.ref === "string" ? sanitizeCallTargetText(rec.ref) || "?" : "?";
+			const stStr = typeof rec.status === "string" ? sanitizeCallTargetText(rec.status) || "unknown" : "unknown";
+			const cwdStr = typeof rec.cwd === "string" ? sanitizeCallTargetText(rec.cwd) : "";
+			process.stdout.write(`${refStr}  ${stStr}  ${cwdStr}\n`);
+		}
+	}
+	return REMOTE_TAB_EXIT_CODES.ok;
+}
+
+type AttachedTabAction = "end" | "orphans";
+
+/**
+ * PanTerm queues End and Manage orphans on a tab whose launcher still runs, and reading the action clears it.
+ * Read it every TAB_ACTION_POLL_MS while the viewer runs, and once more when `finish` is called after the
+ * viewer stopped, so an End picked now is carried out now and never stays queued for a later launch of the tab.
+ */
+function watchTabAction(
+	read: () => Promise<PantermRemoteActionResult>,
+	onPicked: (action: AttachedTabAction) => void,
+): { finish(): Promise<AttachedTabAction | null> } {
+	const stop = new AbortController();
+	const watching = (async (): Promise<AttachedTabAction | null> => {
+		for (;;) {
+			let lastRead = false;
+			try {
+				await sleep(TAB_ACTION_POLL_MS, undefined, { signal: stop.signal });
+			} catch {
+				lastRead = true;
+			}
+			const polled = await read();
+			if (polled.ok && (polled.action === "end" || polled.action === "orphans")) {
+				if (!lastRead) onPicked(polled.action);
+				return polled.action;
+			}
+			if (lastRead) return null;
+		}
+	})();
+	return {
+		finish: () => {
+			stop.abort();
+			return watching;
+		},
+	};
+}
+
+/** Carry out an End or Manage orphans picked while the viewer was attached, after the launcher stopped the viewer. */
+async function carryOutAttachedTabAction(
+	ctx: HostActionContext,
+	action: AttachedTabAction,
+	session: HostSessionRef,
+): Promise<number> {
+	if (process.stdout.isTTY) process.stdout.write(VIEWER_TERMINAL_RESET);
+	if (action === "end") {
+		process.stdout.write(`End picked in the tab menu; stopping remote session ${session.ref}.\n`);
+		return endHostSession(ctx, session);
+	}
+	// The list cannot be drawn over the remote screen, so the tab leaves the viewer first; the session keeps running.
+	process.stdout.write(
+		`Left remote session ${session.ref} to list the sessions on ${ctx.target.hostId}; it keeps running.\n`,
+	);
+	const listedCode = await listHostSessions(ctx);
+	process.stdout.write("Pick Reattach in this tab's menu to return to it.\n");
+	return listedCode;
+}
+
 /**
  * Entry point for marked remote-tab panes. Always fails closed (never falls back to local) when the capability,
  * window target, user fleet registration, peer verification, or build parity fails.
@@ -959,68 +1111,23 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 	// Execute one-shot explicit host actions queued by the PanTerm window tab menu or recovery card
 	// (`end` stops the verified remote host owner and saves history; `orphans` lists managed host refs;
 	// `detach` and `reattach` need no extra branch here because the default attach/reconnect path handles them).
+	// Reading the action clears it; while the viewer runs, the poll below reads the actions picked meanwhile.
 	const pendingAction = await queryPantermRemoteAction(paneId, capability, target.generation, controlOpts);
+	const hostActions: HostActionContext = {
+		endpoint,
+		verifiedPeer,
+		env,
+		target,
+		paneId,
+		capability,
+		nextSeq,
+		pushAttachmentState,
+		fail,
+	};
 	if (pendingAction.ok && pendingAction.action === "end") {
-		if (!isSafeRemoteTabRef(target.ref)) {
-			await pushAttachmentState("disconnected", "failed");
-			return fail("cannot stop remote session: no valid bound host ref on this tab", REMOTE_TAB_EXIT_CODES.usage);
-		}
-		const beforeEnd = await runSshJsonControl(endpoint, verifiedPeer, { kind: "status", ref: target.ref }, env);
-		const discoveredMember =
-			beforeEnd.ok && typeof beforeEnd.data.memberId === "string" && beforeEnd.data.memberId.length > 0
-				? beforeEnd.data.memberId
-				: target.member;
-		const ended = await runSshJsonControl(endpoint, verifiedPeer, { kind: "end", ref: target.ref }, env);
-		if (!ended.ok || ended.data.ok !== true || parseLifecycleState(ended.data.status) !== "ended") {
-			const remoteError = !ended.ok
-				? sanitizeCallTargetText(ended.error)
-				: typeof ended.data.error === "string"
-					? sanitizeCallTargetText(ended.data.error)
-					: "";
-			const msg = remoteError.length > 0 ? remoteError : `remote host did not confirm end of '${target.ref}'`;
-			await pushAttachmentState("disconnected", "failed");
-			return fail(msg, REMOTE_TAB_EXIT_CODES.failed);
-		}
-		if (discoveredMember.length > 0 && discoveredMember !== target.member) {
-			await bindPantermSshWorkspace(
-				{
-					paneId,
-					capability,
-					generation: target.generation,
-					seq: nextSeq(),
-					hostId: target.hostId,
-					peer: verifiedPeer.peer,
-					ref: target.ref,
-					cwd: target.cwd,
-					member: discoveredMember,
-				},
-				controlOpts,
-			);
-		}
-		await pushAttachmentState("ended", "done");
-		process.stdout.write(`Stopped remote session ${target.ref} on ${target.hostId}.\n`);
-		return REMOTE_TAB_EXIT_CODES.ended;
+		return endHostSession(hostActions, { ref: target.ref, cwd: target.cwd, member: target.member });
 	}
-	if (pendingAction.ok && pendingAction.action === "orphans") {
-		const listed = await runSshJsonControl(endpoint, verifiedPeer, { kind: "list" }, env);
-		if (!listed.ok) {
-			return fail(sanitizeCallTargetText(listed.error) || "remote session list failed", REMOTE_TAB_EXIT_CODES.failed);
-		}
-		const entries = Array.isArray(listed.data.entries) ? listed.data.entries : [];
-		if (entries.length === 0) {
-			process.stdout.write(`No managed PanCode sessions found on ${target.hostId}.\n`);
-		} else {
-			for (const entry of entries) {
-				const rec = asRecord(entry);
-				if (rec === null) continue;
-				const refStr = typeof rec.ref === "string" ? sanitizeCallTargetText(rec.ref) || "?" : "?";
-				const stStr = typeof rec.status === "string" ? sanitizeCallTargetText(rec.status) || "unknown" : "unknown";
-				const cwdStr = typeof rec.cwd === "string" ? sanitizeCallTargetText(rec.cwd) : "";
-				process.stdout.write(`${refStr}  ${stStr}  ${cwdStr}\n`);
-			}
-		}
-		return REMOTE_TAB_EXIT_CODES.ok;
-	}
+	if (pendingAction.ok && pendingAction.action === "orphans") return listHostSessions(hostActions);
 
 	const resolvedSession = await openOrInspectRemoteTabSession(target, endpoint, verifiedPeer, env);
 	if (!resolvedSession.ok) {
@@ -1233,6 +1340,12 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 	ensureFreshLaneBridge(verifiedPeer);
 	const initialViewerSpawnSpec = viewerSpawnSpecFor(verifiedPeer);
 
+	// Read End and Manage orphans picked while the viewer runs, and once more when it stops (see watchTabAction).
+	const tabActions = watchTabAction(
+		() => queryPantermRemoteAction(paneId, capability, target.generation, controlOpts),
+		(action) => stopAll(`${action === "end" ? "End" : "Manage orphans"} picked in the tab menu`),
+	);
+
 	try {
 		const loopResult = await runRemoteTabViewerLoop({
 			ref: activeRef,
@@ -1321,13 +1434,22 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 				void pushAttachmentState(mapped.state, mapped.activity);
 			},
 		});
+		const picked = await tabActions.finish();
 		if (fatalError !== null) return fail(fatalError, REMOTE_TAB_EXIT_CODES.failed);
+		if (picked !== null) {
+			return await carryOutAttachedTabAction(hostActions, picked, {
+				ref: activeRef,
+				cwd: boundCwd,
+				member: boundMember,
+			});
+		}
 		if (loopResult.outcome === "unknown") return REMOTE_TAB_EXIT_CODES.unknown;
 		if (loopResult.outcome === "ended") return REMOTE_TAB_EXIT_CODES.ended;
 		if (loopResult.outcome === "busy") return REMOTE_TAB_EXIT_CODES.busy;
 		if (loopResult.outcome === "disconnected") return REMOTE_TAB_EXIT_CODES.viewerDropped;
 		return REMOTE_TAB_EXIT_CODES.ok;
 	} finally {
+		void tabActions.finish();
 		process.off("SIGTERM", onSignal);
 		process.off("SIGINT", onSignal);
 		stopAll("remote tab viewer ended");

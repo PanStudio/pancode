@@ -13,10 +13,8 @@ import {
 	REDACTED_PROXY_PATH,
 	settingControl,
 } from "../../../../../src/core/settings-controls.js";
-import { SETTINGS_COPY } from "../../../../../src/core/settings-copy.js";
 import { SettingsValidationError } from "../../../../../src/core/settings-issues.js";
 import { readLayeredSettings, updateLayeredSettings } from "../../../../../src/core/settings-layers.js";
-import type { SettingsLeafPath } from "../../../../../src/core/settings-schema.js";
 import { settingsChangeKind, settingsLeaf } from "../../../../../src/core/settings-schema.js";
 import { validateSettings } from "../../../../../src/core/settings-validate.js";
 import { getRuntimeRegistry } from "../../../../../src/domains/providers/registry.js";
@@ -91,8 +89,6 @@ const readOnlyReason = (control: RootControl): string | undefined => {
 	if (control.kind === "json" && !Object.hasOwn(STRUCTURED_SETTINGS, control.path)) return STRUCTURED_REASON;
 	return settingsLeaf(control.path)?.flags?.includes("guiReadOnly") ? READ_ONLY_REASONS[control.path] : undefined;
 };
-const valueHelp = (path: string): Record<string, string> =>
-	Object.hasOwn(SETTINGS_COPY, path) ? { ...(SETTINGS_COPY[path as SettingsLeafPath]?.values ?? {}) } : {};
 
 function at(root: unknown, path: string): unknown {
 	let cursor = root;
@@ -196,7 +192,11 @@ export function readSettingsControls(cwd: string | null): SettingsControls {
 			const reason = readOnlyReason(control) ?? overridden ?? oversized;
 			const valueConfirm = CONFIRM_VALUE[control.path];
 			const suggestions =
-				control.path.endsWith(".connection") || control.path === "fleet.rosters" ? connections : undefined;
+				control.path.endsWith(".connection") || control.path === "fleet.rosters"
+					? connections
+					: control.presets
+						? [...control.presets]
+						: undefined;
 			const placement = settingsPlacementForPath(control.path);
 			return {
 				path: control.path,
@@ -205,7 +205,7 @@ export function readSettingsControls(cwd: string | null): SettingsControls {
 				label: control.label,
 				description: control.description,
 				...(control.help ? { help: control.help } : {}),
-				valueHelp: valueHelp(control.path),
+				valueHelp: control.valueHelp ? { ...control.valueHelp } : {},
 				kind: control.kind,
 				...(control.choices ? { choices: [...control.choices] } : {}),
 				...(suggestions ? { suggestions } : {}),

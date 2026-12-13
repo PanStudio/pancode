@@ -51,9 +51,7 @@ export function buildSettingItems(
 		...maintenanceRows(),
 		settingItem("safety.autonomy", settings.safety.autonomy, {}),
 		settingItem("fleet.permissions.mode", settings.fleet.permissions.mode, {}),
-		settingItem("fleet.permissions.escalation.timeoutMs", String(escalation.timeoutMs), {
-			affordance: "free text",
-		}),
+		settingItem("fleet.permissions.escalation.timeoutMs", String(escalation.timeoutMs), {}),
 		settingItem("fleet.permissions.escalation.fallback", escalation.fallback, {}),
 		settingItem(
 			"integrations.externalAgents.defaults.toolGovernance",
@@ -66,26 +64,14 @@ export function buildSettingItems(
 			readOnly: true,
 		}),
 		settingItem("context.memory.enabled", String(settings.context.memory.enabled), {}),
-		settingItem("context.memory.cadenceToolCalls", String(settings.context.memory.cadenceToolCalls), {
-			values: ["5", "10", "20", "30"],
-		}),
-		settingItem("context.memory.trajectorySteps", String(settings.context.memory.trajectorySteps), {
-			values: ["4", "8", "12", "20"],
-		}),
-		settingItem("context.memory.maxOutputTokens", String(settings.context.memory.maxOutputTokens), {
-			values: ["100", "200", "400", "800"],
-		}),
-		settingItem("context.memory.timeoutMs", String(settings.context.memory.timeoutMs), {
-			values: ["5000", "10000", "20000", "30000", "60000"],
-		}),
+		settingItem("context.memory.cadenceToolCalls", String(settings.context.memory.cadenceToolCalls), {}),
+		settingItem("context.memory.trajectorySteps", String(settings.context.memory.trajectorySteps), {}),
+		settingItem("context.memory.maxOutputTokens", String(settings.context.memory.maxOutputTokens), {}),
+		settingItem("context.memory.timeoutMs", String(settings.context.memory.timeoutMs), {}),
 		settingItem("chat.prewarm", String(settings.chat.prewarm), {}),
-		settingItem("fleet.retry.maxRetries", String(settings.fleet.retry.maxRetries), {
-			values: ["0", "1", "2", "3", "5", "8"],
-		}),
+		settingItem("fleet.retry.maxRetries", String(settings.fleet.retry.maxRetries), {}),
 		settingItem("fleet.staggerSharedPrefix", String(settings.fleet.staggerSharedPrefix), {}),
-		settingItem("fleet.retry.routeCooldownMs", String(settings.fleet.retry.routeCooldownMs), {
-			affordance: "free text",
-		}),
+		settingItem("fleet.retry.routeCooldownMs", String(settings.fleet.retry.routeCooldownMs), {}),
 		...fleetHostRows(
 			options?.getFleetHosts?.() ?? [],
 			options?.onFleetSettingsChanged
@@ -114,40 +100,18 @@ export function buildSettingItems(
 			submenu: scopedModelsSubmenu(scopeList, options?.providers),
 			affordance: "opens provider-backed checklist",
 		}),
-		settingItem("chat.modelPicker.recentLimit", String(settings.chat.modelPicker.recentLimit), {
-			values: ["6", "12", "20", "50"],
-		}),
+		settingItem("chat.modelPicker.recentLimit", String(settings.chat.modelPicker.recentLimit), {}),
 		settingItem("chat.modelPicker.favorites", favorites.length > 0 ? `${favorites.length} pinned` : "(none)", {}),
-		settingItem("safety.limits.sessionCostUsd", String(settings.safety.limits.sessionCostUsd), {
-			affordance: "free text",
-		}),
-		settingItem("chat.maxOutputTokens", String(settings.chat.maxOutputTokens), {
-			values: ["0", "4096", "8192", "16384", "32768", "65536", "131072"],
-		}),
-		settingItem("context.toolResultMaxBytes", String(settings.context.toolResultMaxBytes), {
-			values: ["4096", "8192", "16384", "32768", "65536", "131072"],
-		}),
-		settingItem("fleet.concurrency", String(settings.fleet.concurrency), {
-			values: ["auto", "1", "2", "4", "8"],
-		}),
-		settingItem("safety.limits.chatToolCallsPerTurn", String(safetyLimits.chatToolCallsPerTurn), {
-			affordance: "free text",
-		}),
-		settingItem("fleet.limits.toolCallsPerRun", String(fleetLimits.toolCallsPerRun), {
-			affordance: "free text",
-		}),
-		settingItem("fleet.history.maxRuns", String(settings.fleet.history.maxRuns), {
-			affordance: "free text",
-		}),
-		settingItem("safety.limits.readBytesPerCall", String(safetyLimits.readBytesPerCall), {
-			affordance: "free text",
-		}),
-		settingItem("safety.limits.observationBytesPerTurn", String(safetyLimits.observationBytesPerTurn), {
-			affordance: "free text",
-		}),
-		settingItem("fleet.limits.internalRunTimeoutMs", String(fleetLimits.internalRunTimeoutMs), {
-			affordance: "free text",
-		}),
+		settingItem("safety.limits.sessionCostUsd", String(settings.safety.limits.sessionCostUsd), {}),
+		settingItem("chat.maxOutputTokens", String(settings.chat.maxOutputTokens), {}),
+		settingItem("context.toolResultMaxBytes", String(settings.context.toolResultMaxBytes), {}),
+		settingItem("fleet.concurrency", String(settings.fleet.concurrency), {}),
+		settingItem("safety.limits.chatToolCallsPerTurn", String(safetyLimits.chatToolCallsPerTurn), {}),
+		settingItem("fleet.limits.toolCallsPerRun", String(fleetLimits.toolCallsPerRun), {}),
+		settingItem("fleet.history.maxRuns", String(settings.fleet.history.maxRuns), {}),
+		settingItem("safety.limits.readBytesPerCall", String(safetyLimits.readBytesPerCall), {}),
+		settingItem("safety.limits.observationBytesPerTurn", String(safetyLimits.observationBytesPerTurn), {}),
+		settingItem("fleet.limits.internalRunTimeoutMs", String(fleetLimits.internalRunTimeoutMs), {}),
 		...contextAndRetryRows(settings),
 		...interfaceAndSafetyReviewRows(settings),
 		settingItem(
@@ -175,23 +139,17 @@ export function buildSettingItems(
 		settingItem(
 			"integrations.externalAgents.defaults.connectTimeoutMs",
 			String(settings.integrations.externalAgents.defaults.connectTimeoutMs),
-			{
-				affordance: "free text",
-			},
+			{},
 		),
 		settingItem(
 			"integrations.externalAgents.defaults.turnTimeoutMs",
 			String(settings.integrations.externalAgents.defaults.turnTimeoutMs),
-			{
-				affordance: "free text",
-			},
+			{},
 		),
 		settingItem(
 			"integrations.externalAgents.defaults.permissionTimeoutMs",
 			String(settings.integrations.externalAgents.defaults.permissionTimeoutMs),
-			{
-				affordance: "free text",
-			},
+			{},
 		),
 		settingItem("interface.keybindings", keybindingCount > 0 ? `${keybindingCount} override(s)` : "(defaults)", {}),
 		settingItem("integrations.externalAgents.entries", agents.length > 0 ? `${agents.length} agent(s)` : "(none)", {
@@ -272,47 +230,23 @@ function contextAndRetryRows(settings: Readonly<PancodeSettings>): SettingsCente
 	const retry = settings.chat.retry;
 	return [
 		settingItem("context.compaction.auto", String(compaction.auto), {}),
-		settingItem("context.compaction.threshold", formatThreshold(compaction.threshold), {
-			values: ["0.7", "0.8", "0.85", "0.9"],
-		}),
-		settingItem("context.compaction.maxTokens", String(compaction.maxTokens ?? ""), {
-			affordance: "free text",
-		}),
+		settingItem("context.compaction.threshold", formatThreshold(compaction.threshold), {}),
+		settingItem("context.compaction.maxTokens", String(compaction.maxTokens ?? ""), {}),
 		settingItem("context.compaction.provider", compaction.provider ?? "off", {}),
 		settingItem("context.workingSet.enabled", String(workingSet.enabled), {}),
 		settingItem("context.workingSet.policy", workingSet.policy, {}),
 		settingItem("context.workingSet.profile", workingSet.profile, {}),
-		settingItem("context.workingSet.target", formatThreshold(workingSet.target, "0.6"), {
-			values: ["0.4", "0.5", "0.6", "0.7"],
-		}),
-		settingItem("context.workingSet.protectLastTurns", String(workingSet.protectLastTurns), {
-			values: ["3", "6", "10", "15"],
-		}),
-		settingItem("context.workingSet.protectLastSteps", String(workingSet.protectLastSteps), {
-			values: ["4", "8", "12", "20"],
-		}),
-		settingItem("context.workingSet.minEvictableTokens", String(workingSet.minEvictableTokens), {
-			values: ["0", "100", "200", "500", "1000"],
-		}),
-		settingItem("context.workingSet.rearmFraction", formatThreshold(workingSet.rearmFraction, "0.1"), {
-			values: ["0", "0.02", "0.05", "0.1"],
-		}),
+		settingItem("context.workingSet.target", formatThreshold(workingSet.target, "0.6"), {}),
+		settingItem("context.workingSet.protectLastTurns", String(workingSet.protectLastTurns), {}),
+		settingItem("context.workingSet.protectLastSteps", String(workingSet.protectLastSteps), {}),
+		settingItem("context.workingSet.minEvictableTokens", String(workingSet.minEvictableTokens), {}),
+		settingItem("context.workingSet.rearmFraction", formatThreshold(workingSet.rearmFraction, "0.1"), {}),
 		settingItem("chat.retry.enabled", String(retry.enabled), {}),
-		settingItem("chat.retry.maxRetries", String(retry.maxRetries), {
-			values: ["0", "1", "2", "3", "5", "8"],
-		}),
-		settingItem("chat.retry.baseDelayMs", String(retry.baseDelayMs), {
-			values: ["500", "1000", "2000", "5000", "10000"],
-		}),
-		settingItem("chat.retry.maxDelayMs", String(retry.maxDelayMs), {
-			values: ["10000", "30000", "60000", "120000", "300000"],
-		}),
-		settingItem("chat.retry.streamStallMs", String(retry.streamStallMs), {
-			values: ["60000", "120000", "180000", "300000", "600000"],
-		}),
-		settingItem("chat.retry.firstTokenStallMs", String(retry.firstTokenStallMs), {
-			values: ["180000", "300000", "600000", "900000", "1800000"],
-		}),
+		settingItem("chat.retry.maxRetries", String(retry.maxRetries), {}),
+		settingItem("chat.retry.baseDelayMs", String(retry.baseDelayMs), {}),
+		settingItem("chat.retry.maxDelayMs", String(retry.maxDelayMs), {}),
+		settingItem("chat.retry.streamStallMs", String(retry.streamStallMs), {}),
+		settingItem("chat.retry.firstTokenStallMs", String(retry.firstTokenStallMs), {}),
 	];
 }
 
@@ -323,9 +257,7 @@ function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): Sett
 		settingItem("interface.terminalProgress", String(terminal.terminalProgress), {}),
 		settingItem("interface.outputDetail", terminal.outputDetail, {}),
 		settingItem("interface.mode", terminal.mode, {}),
-		settingItem("interface.frameRate", String(terminal.frameRate), {
-			affordance: "free text",
-		}),
+		settingItem("interface.frameRate", String(terminal.frameRate), {}),
 		settingItem("interface.fullscreenScrollbar", terminal.fullscreenScrollbar, {}),
 		settingItem("interface.smoothStreaming", terminal.smoothStreaming, {}),
 		settingItem("interface.desktopNotifications", String(terminal.desktopNotifications), {}),
@@ -336,7 +268,6 @@ function interfaceAndSafetyReviewRows(settings: Readonly<PancodeSettings>): Sett
 			"safety.review.cadenceToolCalls",
 			watchdog.cadenceToolCalls === undefined ? "(turn end only)" : String(watchdog.cadenceToolCalls),
 			{
-				affordance: "free text",
 				editValue: watchdog.cadenceToolCalls === undefined ? "" : String(watchdog.cadenceToolCalls),
 			},
 		),
@@ -360,7 +291,7 @@ function finalizeSettingItems(
 			["chat.modelPicker.favorites", "interface.keybindings"].includes(item.id)
 		) {
 			if (control) {
-				const replacement = commonControlItem(control, live, item.values);
+				const replacement = commonControlItem(control, live);
 				const value = getAtPath(settings, control.path);
 				Object.assign(item, replacement, {
 					id: item.id,
