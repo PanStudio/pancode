@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Updated the startup banner tagline, switched `pancode session` `--json` success documents to compact `version: 1` JSON, and hid sessions whose local owner process has exited from plain `pancode session list`.
 - Removed `pancode version --worker-specs` and the `workerSpecs` field from `pancode version --json`, collapsing the worker specification wire contract to version 12.
 - Removed `pancode context replay`; the working-set replay bench is now a checkout-only script at `scripts/evals/working-set-replay/run.ts`.
 - Accepting a discovered model server during setup or in Settings now saves it under a new connection id when the proposed one is already taken instead of replacing that connection, IPv6-only Tailscale computers are probed at a valid address, and the phone sign-in QR code in terminal Settings grows the panel to show the whole code or says the terminal is too short instead of drawing a clipped code.
