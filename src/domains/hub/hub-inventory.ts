@@ -562,6 +562,61 @@ export function copyAvailableUpdate(
 	return { version: bundled, reason: fromCatalog ? "newer-version" : "behind-bundled" };
 }
 
+function normalizeRepoUrl(repo: string): string {
+	return repo.trim().replace(/\/+$/u, "").replace(/\.git$/iu, "").toLowerCase();
+}
+
+function normalizeSubdir(subdir: string): string {
+	return subdir.replace(/^\/+|\/+$/gu, "");
+}
+
+function catalogEntryGithubSource(entry: HubPackEntry): { repo: string; subdir: string } | undefined {
+	if (entry.source) {
+		return { repo: normalizeRepoUrl(entry.source.repo), subdir: normalizeSubdir(entry.source.subdir) };
+	}
+	const parsed = parsePluginGithubSource(entry.sourceUrl);
+	if (!parsed) return undefined;
+	return { repo: normalizeRepoUrl(parsed.url), subdir: normalizeSubdir(parsed.subdir) };
+}
+
+/**
+ * Plain notice when a catalog-installed copy's row has left the discovered hub index.
+ * Returns undefined for non-catalog installs, operator `--from` indexes, empty/unreadable
+ * catalogs, or copies whose catalog row is still present.
+ */
+export function delistedHubCopyNotice(
+	copy: Pick<HubCopy, "ref" | "kind" | "name" | "scope">,
+	record: Pick<PluginInstallRecord, "origin"> | undefined,
+	catalogEntries: Iterable<HubPackEntry>,
+): string | undefined {
+	if (!record || record.origin.kind !== "catalog") return undefined;
+	if (record.origin.index !== "bundled" && record.origin.index !== "remote") return undefined;
+	const catalog: HubPackEntry[] = [];
+	for (const entry of catalogEntries) {
+		if (entry.origin === "installed") continue;
+		if (entry.kind === copy.kind && entry.name === copy.name) return undefined;
+		catalog.push(entry);
+	}
+	if (catalog.length === 0) return undefined;
+	const installedSource = parsePluginGithubSource(record.origin.source);
+	let replacement: HubPackEntry | undefined;
+	if (installedSource) {
+		const targetRepo = normalizeRepoUrl(installedSource.url);
+		const targetSubdir = normalizeSubdir(installedSource.subdir);
+		replacement = catalog.find((entry) => {
+			if (entry.kind !== copy.kind) return false;
+			const source = catalogEntryGithubSource(entry);
+			return source !== undefined && source.repo === targetRepo && source.subdir === targetSubdir;
+		});
+	}
+	const base = `${copy.ref} is no longer in the hub index, so it gets no updates; the installed copy keeps loading. Remove it with pancode hub remove ${copy.ref} --${copy.scope}`;
+	if (replacement) {
+		const replacementRef: HubRequirementRef = `${replacement.kind}:${replacement.name}`;
+		return `${base}; the same source now ships ${replacementRef}: pancode hub install ${replacementRef} --${copy.scope}`;
+	}
+	return `${base}; pancode hub search finds a replacement`;
+}
+
 const INACTIVE_COPY_STATES: ReadonlySet<HubCopyState> = new Set([
 	"damaged",
 	"invalid",
@@ -1132,6 +1187,16 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 			// discoverHub already sorts by ref; selection is applied before the cap.
 			if (packageMatches(record, options, selection, entry.triggers) && !packages.push(record)) break;
 		}
+		const catalogEntries = discovery.entries.filter((entry) => entry.origin !== "installed");
+		if (catalogEntries.length > 0) {
+			const catalogRefs = new Set(catalogEntries.map((entry) => `${entry.kind}:${entry.name}`));
+			for (const copy of copies) {
+				if (!catalogInstalled.has(`${copy.ref}@${copy.scope}`) || catalogRefs.has(copy.ref)) continue;
+				const record = ledgers?.record(copy.scope, copy.kind, copy.name);
+				const delisted = delistedHubCopyNotice(copy, record, catalogEntries);
+				if (delisted && !copy.diagnostics.includes(delisted)) copy.diagnostics.push(delisted);
+			}
+		}
 	}
 
 	const resources = new Bounded<HubComponent>(HUB_INVENTORY_LIMITS.resources);
@@ -1295,6 +1360,7 @@ export function inspectHubCopy(
 		pack?: HubInstalledPack;
 		record?: PluginInstallRecord;
 		catalogEntry?: HubPackEntry | undefined;
+		catalogEntries?: ReadonlyArray<HubPackEntry>;
 	} = {},
 ): HubCopyInspection {
 	const cwd = path.resolve(options.cwd ?? process.cwd());
@@ -1314,16 +1380,29 @@ export function inspectHubCopy(
 		}
 	}
 	const copy = projectHubCopyBase(plugin, record);
+	let catalogEntries = options.catalogEntries;
+	const loadCatalog = (): ReadonlyArray<HubPackEntry> => {
+		catalogEntries ??= discoverHub({
+			cwd,
+			...(options.catalog ? { catalog: options.catalog } : {}),
+			includeInstalled: false,
+		}).entries;
+		return catalogEntries;
+	};
 	const catalogEntry =
 		"catalogEntry" in options
 			? options.catalogEntry
-			: discoverHub({
-					cwd,
-					...(options.catalog ? { catalog: options.catalog } : {}),
-					includeInstalled: false,
-				}).entries.find((item) => item.kind === copy.kind && item.name === copy.name);
+			: loadCatalog().find((item) => item.kind === copy.kind && item.name === copy.name);
 	const update = copyAvailableUpdate(copy, catalogEntry, record?.origin.kind === "catalog");
 	if (update) copy.update = update;
+	if (
+		catalogEntry === undefined &&
+		record?.origin.kind === "catalog" &&
+		(record.origin.index === "bundled" || record.origin.index === "remote")
+	) {
+		const delisted = delistedHubCopyNotice(copy, record, loadCatalog());
+		if (delisted && !copy.diagnostics.includes(delisted)) copy.diagnostics.push(delisted);
+	}
 	if (!existsSync(plugin.rootPath))
 		return { copy, valid: false, resources: [], ancillary: [], prerequisites: [], diagnostics: ["pack root is missing"] };
 	const result = validateHubPack(plugin.rootPath, { cwd });

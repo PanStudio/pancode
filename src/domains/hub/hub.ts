@@ -48,7 +48,7 @@ import {
 	readPluginInstallRecord,
 } from "../plugins/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "./hub-digests.js";
-import { classifyHubOrigin, hubQueryMatches } from "./hub-inventory.js";
+import { classifyHubOrigin, delistedHubCopyNotice, hubQueryMatches } from "./hub-inventory.js";
 import {
 	extensionHubCopy,
 	hubPackBaseDir,
@@ -154,6 +154,8 @@ export function searchHubCatalog(options: {
 		...(options.catalog ? { catalog: options.catalog } : {}),
 		includeInstalled: false,
 	});
+	const query = options.query ?? "";
+	const diagnostics = [...discovery.diagnostics];
 	const catalogByRef = new Map(discovery.entries.map((entry) => [hubEntryRef(entry), entry]));
 	const copiesByRef = new Map<string, OperatorHubCopy[]>();
 	for (const copy of listOperatorCopies({
@@ -163,6 +165,16 @@ export function searchHubCatalog(options: {
 		catalogByRef,
 	})) {
 		copiesByRef.set(copy.ref, [...(copiesByRef.get(copy.ref) ?? []), copy]);
+		if (
+			(!options.kind || copy.kind === options.kind) &&
+			!options.domain &&
+			!options.lineage &&
+			!options.provides &&
+			(!query || hubQueryMatches(query, copy.name, copy.ref, copy.description))
+		) {
+			const delisted = delistedHubCopyNotice(copy, copy.record, discovery.entries);
+			if (delisted && !diagnostics.includes(delisted)) diagnostics.push(delisted);
+		}
 	}
 	const haystack = (entry: HubEntry) => [
 		entry.description,
@@ -176,7 +188,6 @@ export function searchHubCatalog(options: {
 		...(entry.provides ?? []).map((hint) => hint.name),
 		...(entry.triggers ?? []),
 	];
-	const query = options.query ?? "";
 	const entries = discovery.entries.flatMap((entry) => {
 		if (options.kind && entry.kind !== options.kind) return [];
 		if (options.domain && entry.category !== options.domain) return [];
@@ -211,7 +222,7 @@ export function searchHubCatalog(options: {
 		const score = (entry: HubEntry) => discoveryScore(query, entry.name, haystack(entry).filter(Boolean).join(" "));
 		entries.sort((left, right) => score(right) - score(left));
 	}
-	return { entries, diagnostics: discovery.diagnostics };
+	return { entries, diagnostics };
 }
 
 export function discoverHub(
@@ -755,8 +766,14 @@ export function planHubUpdate(
 		? discovery.entries.find((entry) => entry.kind === kind && entry.name === plugin.id && entry.origin !== "installed")
 		: undefined;
 	if (catalogOrigin && !catalog) {
+		const delisted = delistedHubCopyNotice(
+			{ ref: `${kind}:${plugin.id}`, kind, name: plugin.id, scope: plugin.scope },
+			record,
+			discovery.entries,
+		);
 		throw new Error(
-			`plugin catalog source unavailable: ${id}; restore its pinned catalog entry or explicitly install a new source`,
+			delisted ??
+				`plugin catalog source unavailable: ${id}; restore its pinned catalog entry or explicitly install a new source`,
 		);
 	}
 	const entry = catalog ?? (record?.source ? resolveHubPack(record.source, options) : undefined);
