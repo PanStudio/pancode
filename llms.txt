@@ -10,7 +10,7 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - Install on native Windows in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 22.19 or newer): `npm install -g @panstudio/pancode`
 - Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
-- Current release: v0.9.9 (release candidate). Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Current release: v0.9.10. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
 
 ## Start
 
@@ -93,6 +93,7 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - [Search by meaning and record worker runs](https://pancode.dev/tutorials/semantic-context-and-recordings.html): Find code and past runs with a local embedding model. Save a redacted terminal recording when you need to revisit a worker's session.
 - [Keep artifacts outside Git in PanStore](https://pancode.dev/tutorials/keep-results-in-the-project-store.html): Save a result outside Git with a name your scripts and workers can use. Check whether the file has changed and grant a worker one output tag.
 - [Run a metric campaign and blind model arena](https://pancode.dev/tutorials/run-a-research-campaign-and-a-blind-arena.html): Keep a measured improvement only when the correctness checks pass. Compare model answers in a separate blind vote before you reveal their names.
+- [From a spreadsheet to a chart and a short report](https://pancode.dev/tutorials/spreadsheet-to-chart-and-report.html): Turn an Excel workbook into a reconciled chart and a short plain-English report using the data tool and the data-analytics pack.
 
 ## Research
 
