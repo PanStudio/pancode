@@ -249,7 +249,7 @@ function collectStartupHints(
 	}
 	if (!state) return hints;
 	if (suggest && state.contextSources !== undefined) {
-		const changed = adoptionSourcesChanged(state.contextSources, { cwd });
+		const changed = adoptionSourcesChanged(state.contextSources, { recordedOnly: true });
 		if (changed) {
 			hints.push({
 				level: "warning",

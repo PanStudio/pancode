@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Session startup in projects with adopted agent context now re-reads only recorded source paths instead of scanning the full workspace tree on the main thread.
 - Workers dispatched from a repository subdirectory now receive path-scoped rules from an ancestor `PANCODE.md` whose globs match their working paths.
 - A failing `/context init --accept` now releases the context operation lock so later context commands keep working in the same session.
 - `context init --accept` resolves proposal targets against the project directory and refuses linked handbook files or parent directories that resolve outside the project.
