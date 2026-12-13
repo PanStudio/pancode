@@ -22,11 +22,11 @@
 
 ## The question
 
-Does review or competition complete more checked work per token than one agent?
+Does a separate reviewer deliver more checked work per token than one agent that repairs its own patch?
 
 ## What is known so far
 
-Native workers, Claude SDK and mediated ACP share policy. Other CLIs get their nearest flags; OpenCode cannot enforce read-only. Reviewer independence is recorded, not required. Compete accepts two to four candidates, with model pins or shared-model stances. Claim-to-check matching is textual. Measured route ordering (`order: measured`) defaults off. No comparative result exists.
+Native workers, Claude SDK and mediated ACP share policy. Other CLIs get their nearest flags; OpenCode cannot enforce read-only. Reviewer independence is recorded, not required. Compete accepts two to four candidates, with model pins or shared-model stances. Claim-to-check matching is textual. Measured route ordering (`order: measured`) defaults off. No comparative result is published.
 
 ## Use PanCode on it today
 
@@ -44,7 +44,7 @@ pancode config set fleet.retry.maxRetries 0
 
 Planned, not yet run.
 
-We intend to evaluate single-agent runs, reviewed builders, and judged competition against standalone coding agents on shared task suites with independent checks, measuring passes, false completion claims, and token cost per passing patch. Results will be published here once those runs complete.
+We intend to compare a single agent, a builder with one check-and-repair pass, and a reviewed builder on public bug reports with independent tests, with one standalone coding agent as an outside reference, measuring delivered passing patches, elapsed time, and token cost per accepted patch. Results will be published here once those runs complete.
 
 ## Open questions
 
