@@ -210,7 +210,7 @@ export interface InteractiveDeps {
 		source?: ConfigChangeSource,
 	) => void;
 	/** Write handler the /settings overlay uses to persist cycled values. */
-	writeSettings?: (next: PancodeSettings) => void;
+	writeSettings?: (next: PancodeSettings, previous?: PancodeSettings) => void;
 	/**
 	 * Scoped commit for a single /settings edit. `id` is the config-path id, `next`
 	 * the effective view with that one leaf changed. scope "session" applies live
@@ -220,6 +220,16 @@ export interface InteractiveDeps {
 	 */
 	commitSetting?: (
 		id: string,
+		next: PancodeSettings,
+		scope: "session" | "project" | "global",
+		source?: ConfigChangeSource,
+	) => unknown;
+	/**
+	 * Atomic scoped commit for a multi-leaf /settings edit so a failure on a later
+	 * leaf never leaves an earlier leaf persisted on disk.
+	 */
+	commitSettings?: (
+		ids: ReadonlyArray<string>,
 		next: PancodeSettings,
 		scope: "session" | "project" | "global",
 		source?: ConfigChangeSource,

@@ -42,8 +42,13 @@ interface OverlayModelSelectorsDeps {
 	notify: (level: NotificationLevel, text: string, key?: string) => void;
 	closeOverlay: () => void;
 	getSettings?: () => Readonly<PancodeSettings>;
-	writeSettings?: (next: PancodeSettings) => void;
+	writeSettings?: (next: PancodeSettings, previous?: PancodeSettings) => void;
 	commitSetting?: (id: string, next: PancodeSettings, scope: "session" | "project" | "global") => unknown;
+	commitSettings?: (
+		ids: ReadonlyArray<string>,
+		next: PancodeSettings,
+		scope: "session" | "project" | "global",
+	) => unknown;
 	/** Settings shows which layer set each value when the host can say. */
 	settingOrigin?: (path: string) => SettingValueOrigin;
 	onSelectModel?: (ref: { connection: string; model: string }, scope: "session" | "project" | "global") => void;
@@ -487,14 +492,27 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			...(deps.connectConnection ? { connectConnection: deps.connectConnection } : {}),
 			...(deps.getInteropProposals ? { getInteropProposals: deps.getInteropProposals } : {}),
 			...(deps.settingOrigin ? { settingOrigin: deps.settingOrigin } : {}),
-			writeSettings: (next) => {
-				deps.writeSettings?.(next);
+			writeSettings: (next, previous) => {
+				deps.writeSettings?.(next, previous);
 				deps.refreshFooter();
 			},
 			...(deps.commitSetting
 				? {
 						commitSetting: (id: string, next: PancodeSettings, scope: "session" | "project" | "global") => {
 							const applied = deps.commitSetting?.(id, next, scope);
+							deps.refreshFooter();
+							return applied;
+						},
+					}
+				: {}),
+			...(deps.commitSettings
+				? {
+						commitSettings: (
+							ids: ReadonlyArray<string>,
+							next: PancodeSettings,
+							scope: "session" | "project" | "global",
+						) => {
+							const applied = deps.commitSettings?.(ids, next, scope);
 							deps.refreshFooter();
 							return applied;
 						},
