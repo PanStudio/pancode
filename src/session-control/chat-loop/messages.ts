@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { replySegment } from "../../core/answer-segments.js";
+import { replySegment, userTurnStartIndex } from "../../core/answer-segments.js";
 import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
 import { sha256Hex } from "../../core/hash.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
@@ -477,31 +477,6 @@ function ranRealTool(message: AgentMessage): boolean {
 	);
 }
 
-// Standalone host inserts such as FINISH_DECLARATION_REMINDER and no-answer reprompts also use single-line
-// <system-reminder>...</system-reminder>, so this stays separate from the strict composed-prompt parser in reminder-framing.ts.
-const HOST_REMINDER_ONLY_BLOCK = /^<system-reminder>\n?[\s\S]*?\n?<\/system-reminder>(?:\n\n|$)/u;
-
-function isHostReminderOnlyText(text: string): boolean {
-	let rest = text.trim();
-	if (rest.length === 0) return false;
-	let matched = false;
-	for (let match = HOST_REMINDER_ONLY_BLOCK.exec(rest); match; match = HOST_REMINDER_ONLY_BLOCK.exec(rest)) {
-		matched = true;
-		rest = rest.slice(match[0].length);
-	}
-	return matched && rest.length === 0;
-}
-
-/** True when a user message carries only host-framed `<system-reminder>` blocks (e.g. a pinned finish reminder). */
-function isHostReminderUserMessage(message: AgentMessage): boolean {
-	if (message.role !== "user") return false;
-	const text =
-		typeof message.content === "string"
-			? message.content
-			: message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
-	return isHostReminderOnlyText(text);
-}
-
 /** Whether `message`'s only structured tool call is `finish` (direct or via gateway). */
 function finishOnlyToolCall(message: AgentMessage): boolean {
 	if (!("content" in message) || !Array.isArray(message.content)) return false;
@@ -593,16 +568,6 @@ export function proseBeforeWrittenCalls(message: unknown, text: string): string 
 /** One written call by name, several by count, for a fact on a receipt. */
 export function writtenCallsFact(tools: ReadonlyArray<string>): string {
 	return tools.length === 1 ? `written ${tools[0]} call did not run` : `${tools.length} written calls did not run`;
-}
-
-/** Index of the first message in the user turn containing `beforeIndex`, crossing host-only `<system-reminder>` inserts. */
-function userTurnStartIndex(messages: ReadonlyArray<AgentMessage>, beforeIndex: number): number {
-	for (let index = beforeIndex - 1; index >= 0; index -= 1) {
-		const candidate = messages[index];
-		// Cross host-inserted `<system-reminder>` tails (such as FINISH_DECLARATION_REMINDER); stop at the operator's message.
-		if (candidate?.role === "user" && !isHostReminderUserMessage(candidate)) return index;
-	}
-	return 0;
 }
 
 export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnEnding | null {

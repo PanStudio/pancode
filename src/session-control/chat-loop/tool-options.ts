@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { AsyncLocalStorage } from "node:async_hooks";
-import { replySegment } from "../../core/answer-segments.js";
+import { finishReplyStands } from "../../core/answer-segments.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { continuationCountsAgainstCap, TURN_CONTINUATION_CAP } from "../../core/job-types.js";
 import { mainRoute } from "../../core/route-layers.js";
@@ -114,14 +114,14 @@ export function toolInvokeOptions(
 	toolCallId?: string,
 ): Partial<ToolInvokeOptions> {
 	const { deps, requestBudgetRoll, hostRunContext, headlessObservation } = loop;
-	const messages = state.runtime?.agent.state.messages ?? [];
+	const messages: ReadonlyArray<unknown> = state.runtime?.agent.state.messages ?? [];
 	const callMatch = findToolCallMessage(messages, toolCallId);
 	const options: Partial<ToolInvokeOptions> = {
 		toolResultMaxBytes: deps.getSettings().context.toolResultMaxBytes,
 		abortCause: () => state.activeInterruptReason ?? state.toolProseAbortReason,
 		operatorMail: loop.queues.operatorMail,
 		...(callMatch?.toolCall.name === ToolNames.Finish
-			? { finishReplied: state.turnReplied || replySegment(callMatch.message) !== null }
+			? { finishReplied: finishReplyStands(messages, messages.lastIndexOf(callMatch.message)) }
 			: {}),
 		...toolLimitOptions(deps.getSettings().safety),
 		...observedToolCallOrigin(messages, toolCallId),
