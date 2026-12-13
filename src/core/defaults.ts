@@ -260,6 +260,8 @@ export type ExitSummaryStyle = "on" | "off";
 
 interface InterfaceSettings {
 	exitSummary: ExitSummaryStyle;
+	/** Open the What's new page on the first interactive start after an upgrade (#54). */
+	whatsNew: boolean;
 	terminalProgress: boolean;
 	/** Compact, standard, or detailed presentation across terminal surfaces; never changes model reasoning. */
 	outputDetail: OutputStyle;

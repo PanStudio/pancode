@@ -26,7 +26,6 @@ export {
 export type { ReportSessionFacts } from "./environment.js";
 export { reportFingerprint } from "./fingerprint.js";
 export {
-	readPackagedChangelog,
 	refreshReportStatus,
 	reportsDoctorDetail,
 	runReplyCheck,

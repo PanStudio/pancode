@@ -3,7 +3,7 @@
 import { Type } from "typebox";
 import { AcpConnection } from "./wire.js";
 
-export { AcpConnectionProbe as ConnectionProbe } from "./wire.js";
+export { AcpConnectionProbe as ConnectionProbe, AcpModelsListResult as SessionModels } from "./wire.js";
 
 export const SessionConnections = Type.Object(
 	{

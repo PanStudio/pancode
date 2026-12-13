@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The web app shows the same What's new page once per browser after an upgrade (unless `interface.whatsNew` is off), and Help has a What's new button.
+- The web app's route picker is now the same model list as the terminal's, in the same order, with the filter, `Tab` for every model and the thinking level chosen on the row, and it no longer probes the connection or changes while open.
+- The first terminal start after an upgrade opens a short "What's new" page covering every release you skipped, written as a `### What's new` block at the top of each CHANGELOG section; `/whatsnew` reopens it, `interface.whatsNew: false` stops it, and the one-line "upgraded X to Y" notice is gone.
+- In the PanCode window, drag the side rail's right edge to widen it (the width is kept across tabs and restarts, double-click the edge for the default), and the hovered or selected row shows the part of a clipped thread, session or folder name.
+- The model picker (`/model`, `Alt+M`) opens on rows that are already built and no longer moves or redraws while open: favourites, recents, the active model and each connection's default come first, `Tab` shows every model grouped by connection and keeps your filter and row, each row shows its price or funding, context, capabilities and data class, and `Left`/`Right` choose the thinking level before `Enter`.
+- `/help` marks each key that does not arrive in this terminal and names the `Ctrl+G` route that does, `Ctrl+G R` reclaims a lost ask-user prompt where `Alt+R` cannot arrive, `Ctrl+Delete` deletes the next word, and headless runs no longer print the keyboard notice to stderr.
 - `pancode configure` and the graphical app's Settings now explain what `on` and `off` mean for the session summary on exit, as terminal `/settings` already did.
 - `interface.outputDetail` and `interface.exitSummary` now report a bad value with the same "expected one of ..., got ..." wording as every other choice setting, and `exitSummary: off` written by a YAML 1.1 tool as a boolean loads as `off` (and `pancode doctor --fix` rewrites it) instead of failing validation.
 - Updated the startup banner tagline, switched `pancode session` `--json` success documents to compact `version: 1` JSON, and hid sessions whose local owner process has exited from plain `pancode session list`.

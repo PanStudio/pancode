@@ -27,7 +27,7 @@ interface StateInfo {
 	nodeVersion: string;
 }
 
-export interface UpgradeTransition {
+interface UpgradeTransition {
 	from: string;
 	to: string;
 }

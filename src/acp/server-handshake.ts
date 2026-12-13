@@ -496,6 +496,7 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 						[ACP_CONNECTIONS_META_KEY]: {
 							list: features.providers,
 							probe: features.providers,
+							models: features.providers,
 						},
 						[ACP_TRUST_META_KEY]: ACP_TRUST_CAPABILITY,
 						[ACP_BUDGET_META_KEY]: ACP_BUDGET_CAPABILITY,

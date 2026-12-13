@@ -3,6 +3,7 @@
 import { Link } from "react-router";
 import { Icon } from "../design/icons.js";
 import { useShell } from "../shell/shell-context.js";
+import { requestWhatsNew } from "../shell/whats-new-query.js";
 import { PUBLIC_HELP, publicGuideUrl } from "./public-help.js";
 import "./help.css";
 
@@ -45,6 +46,10 @@ export function HelpLanding() {
 				<button type="button" className="primary" onClick={() => shell?.openHelp()}>
 					<Icon name="docs" />
 					In-app help and shortcuts
+				</button>
+				<button type="button" onClick={(event) => requestWhatsNew(event.currentTarget)}>
+					<Icon name="artifacts" />
+					What's new
 				</button>
 				<a href={PUBLIC_HELP} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
 					Browse documentation <Icon name="external" />

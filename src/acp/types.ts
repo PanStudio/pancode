@@ -191,6 +191,8 @@ export const ACP_ROUTES_SET_METHOD = "_pancode/routes/set";
 export const ACP_CONNECTIONS_META_KEY = "pancode/connections";
 export const ACP_CONNECTIONS_LIST_METHOD = "_pancode/connections/list";
 export const ACP_CONNECTIONS_PROBE_METHOD = "_pancode/connections/probe";
+/** Shared ordered model picker rows for every surface (#61). */
+export const ACP_MODELS_LIST_METHOD = "_pancode/models/list";
 export const ACP_STEERING_META_KEY = "pancode/steering";
 export const ACP_SESSION_STEER_METHOD = "_pancode/session/steer";
 export const ACP_SESSION_QUEUE_METHOD = "_pancode/session/queue";
@@ -270,9 +272,10 @@ export const ACP_TELEMETRY_METHODS = {
 /** A coalesced `telemetry_update` notice, at most 10 Hz and never per token; a client re-reads the topics it shows. */
 export const ACP_TELEMETRY_UPDATE_NOTIFICATION = "_pancode/telemetry/update";
 
-/** Wire bounds on `_pancode/connections/list`: connections per response and model ids per connection. */
+/** Wire bounds on `_pancode/connections/list` and `_pancode/models/list`: connections, models and picker rows. */
 export const ACP_MAX_CONNECTIONS = 64;
 export const ACP_CONNECTION_MODEL_LIMIT = 64;
+export const ACP_MAX_MODEL_PICKER_ROWS = 4096;
 export const ACP_MAX_CONNECTION_ID_BYTES = 128;
 export const ACP_MAX_MODEL_ID_BYTES = 256;
 
