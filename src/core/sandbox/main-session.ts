@@ -9,6 +9,7 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	type Stats,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -2083,10 +2084,13 @@ function sweepMainSandboxGitFiles(absent: ReadonlyArray<string>): string[] {
 	return planted;
 }
 
-/** A writable linked worktree admin dir and the `commondir` it held when the launch was planned. */
+/** The git control files of a linked worktree admin dir that decide which config and hooks git reads there. */
+const WORKTREE_CONTROL_FILES = ["commondir", "config", "config.worktree"] as const;
+
+/** A writable linked worktree admin dir and what its control files held at launch: text, or null when absent. */
 interface RemovableWorktreeSnapshot {
 	dir: string;
-	commondir: string | null;
+	files: ReadonlyArray<{ file: string; held: string | null }>;
 }
 
 function readRegularFile(file: string): string | null {
@@ -2097,36 +2101,67 @@ function readRegularFile(file: string): string | null {
 	}
 }
 
+/** A control file's text, null when absent, undefined when it is something else or cannot be read. */
+function controlFileState(file: string): string | null | undefined {
+	try {
+		const stat = lstatSync(file, { throwIfNoEntry: false });
+		if (stat === undefined) return null;
+		return stat.isFile() ? readFileSync(file, "utf8") : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Taken at launch, not when the policy was resolved, so a config added or a
+ * worktree removed between two runs of one policy is what the repair keeps.
+ * An entry without a commondir now is gone or broken and is not repaired.
+ */
 function snapshotRemovableWorktrees(dirs: ReadonlyArray<string>): RemovableWorktreeSnapshot[] {
-	return dirs.map((dir) => ({ dir, commondir: readRegularFile(path.join(dir, "commondir")) }));
+	const snapshots: RemovableWorktreeSnapshot[] = [];
+	for (const dir of dirs) {
+		const files: Array<{ file: string; held: string | null }> = [];
+		for (const name of WORKTREE_CONTROL_FILES) {
+			const file = path.join(dir, name);
+			const held = controlFileState(file);
+			if (held !== undefined) files.push({ file, held });
+		}
+		if (typeof files.find(({ file }) => path.basename(file) === "commondir")?.held === "string") {
+			snapshots.push({ dir, files });
+		}
+	}
+	return snapshots;
 }
 
 /**
  * A removable worktree admin dir stays writable so `git worktree remove` works
- * inside the sandbox (#78), and its `commondir`, `config` and `config.worktree`
- * decide which config and hooks the host's next git runs in that checkout. Once
- * the command has exited: an entry gone is left gone, one replaced by a link or
- * a file is removed (its checkout then needs `git worktree repair`), a created
- * `config` or `config.worktree` is removed and a changed `commondir` gets its
- * planned contents back, written fresh so a planted link is never followed.
+ * inside the sandbox (#78), and its control files decide which config and
+ * hooks the host's next git runs in that checkout. Once the command has
+ * exited: an entry gone is left gone, one replaced by a link or a file is
+ * removed (its checkout then needs `git worktree repair`), and each control
+ * file that differs from launch gets its launch state back, written fresh so
+ * a planted link is never followed. Best effort: a file whose repair fails
+ * stays as the command left it, and the other files are still repaired.
  */
 function repairRemovableWorktrees(snapshots: ReadonlyArray<RemovableWorktreeSnapshot>): void {
-	for (const { dir, commondir } of snapshots) {
+	for (const { dir, files } of snapshots) {
+		let stat: Stats | undefined;
 		try {
-			const stat = lstatSync(dir, { throwIfNoEntry: false });
-			if (stat === undefined) continue;
-			if (!stat.isDirectory()) {
-				rmSync(dir, { force: true });
-				continue;
-			}
-			for (const name of ["config", "config.worktree"]) rmSync(path.join(dir, name), { recursive: true, force: true });
-			const file = path.join(dir, "commondir");
-			if (commondir !== null && readRegularFile(file) === commondir) continue;
-			rmSync(file, { recursive: true, force: true });
-			if (commondir !== null) writeFileSync(file, commondir, { flag: "wx" });
+			stat = lstatSync(dir, { throwIfNoEntry: false });
+			if (stat !== undefined && !stat.isDirectory()) rmSync(dir, { force: true });
 		} catch {
-			// Runs from a child's exit listener, where a throw would take the session down; an entry left
-			// with a foreign commondir or its own config is bound read-only from the next run on.
+			// Runs from a child's exit listener, where a throw would take the session down.
+			continue;
+		}
+		if (stat === undefined || !stat.isDirectory()) continue;
+		for (const { file, held } of files) {
+			if (controlFileState(file) === held) continue;
+			try {
+				rmSync(file, { recursive: true, force: true });
+				if (held !== null) writeFileSync(file, held, { flag: "wx" });
+			} catch {
+				// Same exit listener; each file is repaired on its own so one failure leaves the rest repaired.
+			}
 		}
 	}
 }
