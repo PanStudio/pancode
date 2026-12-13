@@ -10,12 +10,52 @@ import {
 	telemetryRunsDirectory,
 	telemetrySessionsDirectory,
 } from "../../core/telemetry/paths.js";
+import { sumFactSums } from "../../core/telemetry/pricing.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { readCallJournalSync } from "./call-journal.js";
 import type { TaskMemorySpendSummary } from "./read-model-side-surfaces.js";
-import { foldSideSurfaces } from "./read-model-side-surfaces.js";
+import { emptyTaskMemorySpendSummary, foldSideSurfaces } from "./read-model-side-surfaces.js";
+
+interface DirectoryMemorySpendEntry {
+	fingerprint: string;
+	summary: TaskMemorySpendSummary;
+	readableFiles: number;
+	invalidRows: number;
+}
 
 const cache = new Map<string, { fingerprint: string; summary: TaskMemorySpendSummary }>();
+const directoryCaches = new Map<string, Map<string, DirectoryMemorySpendEntry>>();
+
+function combineMemorySpendSummaries(
+	entries: readonly DirectoryMemorySpendEntry[],
+	unreadableFiles: number,
+): TaskMemorySpendSummary {
+	const combined = emptyTaskMemorySpendSummary();
+	let unresolvedCalls = 0;
+	for (const entry of entries) {
+		const part = entry.summary;
+		combined.llmSteps += part.llmSteps;
+		combined.injections += part.injections;
+		combined.timeouts += part.timeouts;
+		combined.endpointBusySkips += part.endpointBusySkips;
+		combined.modelMs += part.modelMs;
+		combined.slowestStepMs = Math.max(combined.slowestStepMs, part.slowestStepMs);
+		if (part.firstAt !== null && (combined.firstAt === null || part.firstAt < combined.firstAt))
+			combined.firstAt = part.firstAt;
+		if (part.lastAt !== null && (combined.lastAt === null || part.lastAt > combined.lastAt))
+			combined.lastAt = part.lastAt;
+		combined.readableFiles += entry.readableFiles;
+		combined.invalidRows += entry.invalidRows;
+		unresolvedCalls += part.unresolvedCalls ?? 0;
+	}
+	combined.inputTokens = sumFactSums(entries.map((entry) => entry.summary.inputTokens));
+	combined.outputTokens = sumFactSums(entries.map((entry) => entry.summary.outputTokens));
+	combined.totalTokens = sumFactSums(entries.map((entry) => entry.summary.totalTokens));
+	combined.unreadableFiles = unreadableFiles;
+	combined.hitRate = combined.llmSteps === 0 ? 0 : combined.injections / combined.llmSteps;
+	if (unresolvedCalls > 0) combined.unresolvedCalls = unresolvedCalls;
+	return combined;
+}
 
 /** Retained memory facts live in the session, run and process journals, including every rotated segment (#434). */
 export function readTaskMemorySpendSummary(stateDir: string = pancodeStateDir()): TaskMemorySpendSummary {
@@ -38,38 +78,84 @@ export function readTaskMemorySpendSummary(stateDir: string = pancodeStateDir())
 		}
 	}
 	directories.sort();
+	const perDirectory = directoryCaches.get(stateDir) ?? new Map<string, DirectoryMemorySpendEntry>();
+	if (perDirectory.size > 0) {
+		const present = new Set(directories);
+		for (const cachedDirectory of perDirectory.keys())
+			if (!present.has(cachedDirectory)) perDirectory.delete(cachedDirectory);
+		if (perDirectory.size === 0) directoryCaches.delete(stateDir);
+	}
+	const directoryFingerprints: Array<{ directory: string; fingerprint: string | null }> = [];
 	const stamps: string[] = [];
 	for (const directory of directories) {
 		try {
+			const dirStamps: string[] = [];
 			for (const name of readdirSync(directory).filter(isTelemetryJournalFile).sort()) {
 				const path = join(directory, name);
 				const stat = statSync(path);
-				stamps.push(`${path}:${stat.dev}:${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`);
+				const stamp = `${path}:${stat.dev}:${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
+				dirStamps.push(stamp);
+				stamps.push(stamp);
 			}
+			directoryFingerprints.push({ directory, fingerprint: dirStamps.join("|") });
 		} catch {
 			unreadableFiles += 1;
+			perDirectory.delete(directory);
+			directoryFingerprints.push({ directory, fingerprint: null });
 		} // A partial retained scope cannot establish zero spend (#434).
 	}
 	const fingerprint = stamps.join("|");
 	const prior = cache.get(stateDir);
 	if (unreadableFiles === 0 && prior?.fingerprint === fingerprint) return prior.summary;
-	const records: TelemetryRecord[] = [];
-	let readableFiles = 0;
-	let invalidRows = 0;
-	for (const directory of directories) {
+	const scanUnreadableFiles = unreadableFiles;
+	const entries: DirectoryMemorySpendEntry[] = [];
+	for (const { directory, fingerprint: dirFingerprint } of directoryFingerprints) {
+		const cached = dirFingerprint === null ? undefined : perDirectory.get(directory);
+		if (cached && cached.fingerprint === dirFingerprint) {
+			entries.push(cached);
+			continue;
+		}
 		try {
 			const read = readCallJournalSync(directory);
-			records.push(...read.records.map(({ record }) => record));
-			readableFiles += readdirSync(directory).filter(isTelemetryJournalFile).length;
-			invalidRows += read.skipped + read.damaged;
+			const entry: DirectoryMemorySpendEntry = {
+				fingerprint: dirFingerprint ?? "",
+				summary: foldSideSurfaces(read.records.map(({ record }) => record)).memory,
+				readableFiles: readdirSync(directory).filter(isTelemetryJournalFile).length,
+				invalidRows: read.skipped + read.damaged,
+			};
+			if (dirFingerprint !== null) perDirectory.set(directory, entry);
+			entries.push(entry);
 		} catch {
 			unreadableFiles += 1;
+			perDirectory.delete(directory);
 		} // Keep other scopes' known subtotal and retry failed reads (#434).
 	}
-	const summary = foldSideSurfaces(records).memory;
-	summary.readableFiles = readableFiles;
-	summary.unreadableFiles = unreadableFiles;
-	summary.invalidRows = invalidRows;
+	let summary: TaskMemorySpendSummary;
+	if (entries.some((entry) => (entry.summary.unresolvedCalls ?? 0) > 0)) {
+		unreadableFiles = scanUnreadableFiles;
+		const allRecords: TelemetryRecord[] = [];
+		let readableFiles = 0;
+		let invalidRows = 0;
+		for (const directory of directories) {
+			try {
+				const read = readCallJournalSync(directory);
+				allRecords.push(...read.records.map(({ record }) => record));
+				readableFiles += readdirSync(directory).filter(isTelemetryJournalFile).length;
+				invalidRows += read.skipped + read.damaged;
+			} catch {
+				unreadableFiles += 1;
+				perDirectory.delete(directory);
+			} // Keep other scopes' known subtotal and retry failed reads (#434).
+		}
+		summary = foldSideSurfaces(allRecords).memory;
+		summary.readableFiles = readableFiles;
+		summary.unreadableFiles = unreadableFiles;
+		summary.invalidRows = invalidRows;
+	} else {
+		summary = combineMemorySpendSummaries(entries, unreadableFiles);
+	}
+	if (perDirectory.size > 0) directoryCaches.set(stateDir, perDirectory);
+	else directoryCaches.delete(stateDir);
 	if (unreadableFiles === 0) cache.set(stateDir, { fingerprint, summary });
 	else cache.delete(stateDir);
 	return summary;

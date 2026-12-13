@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `pancode usage --repo` now attributes standalone runs evicted from the 1000-row run ledger using the workspace recorded in their retained run objects and notes how many could not be attributed when none was recorded, and the memory spend summary now caches unchanged telemetry scopes instead of rescanning the whole state directory on every journal write.
 - A transient failure opening the live session's telemetry journal now retries on the next call instead of stopping journaling for the rest of the session, and long-lived hosts bound memory for cold session views and quota history.
 - Telemetry from removed sessions is now pruned under the normal retention budget instead of being held forever, and a daily retention sweep interrupted while planning retries on the next run instead of skipping the day.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
