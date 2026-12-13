@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.10 - 2026-12-13
 
 ### On your phone and in the browser
 
