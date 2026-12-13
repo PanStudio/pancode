@@ -62,7 +62,7 @@ export interface SubmitCommit {
  * the append and before the rest of the commit (#434); such a first turn never carries a queued batch.
  */
 export interface SubmitCommitter {
-	commit(): SubmitCommit | Promise<SubmitCommit>;
+	commit(): SubmitCommit | Promise<SubmitCommit | null>;
 }
 
 /**
@@ -109,7 +109,7 @@ function commitSubmittedTurn(
 	turn: SubmitTurn,
 	input: SubmitCommitInput,
 	leaseAttempted: boolean,
-): SubmitCommit | Promise<SubmitCommit> {
+): SubmitCommit | Promise<SubmitCommit | null> {
 	const { deps } = loop;
 	const appended = appendSubmittedTurn(loop, state, input);
 	// The first submit creates its session after capture; open its writer before session events land (#434).
@@ -121,6 +121,14 @@ function commitSubmittedTurn(
 				turn.turnLease = await telemetry.acquireTelemetrySession?.(landedSession, mainAgent(landedSession.id));
 			} catch {
 				// The writer reports its own failure; telemetry cannot abort a submitted turn (#434).
+			}
+			if (!input.admissionCurrent()) {
+				try {
+					await turn.turnLease?.release();
+				} finally {
+					turn.turnLease = undefined;
+				}
+				return null;
 			}
 			return finishSubmittedTurn(loop, state, turn, input, appended);
 		})();

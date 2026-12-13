@@ -286,6 +286,17 @@ function readSavedDocument(): unknown {
 	}
 }
 
+function indexKeyedRecords(items: ReadonlyArray<unknown>): Map<string, Record<string, unknown>> | null {
+	const byId = new Map<string, Record<string, unknown>>();
+	for (const item of items) {
+		if (!isRecord(item) || typeof item.id !== "string" || item.id.length === 0 || byId.has(item.id)) {
+			return null;
+		}
+		byId.set(item.id, item);
+	}
+	return byId;
+}
+
 /**
  * Write the `before` → `after` delta of two normalized settings blobs onto the
  * raw saved document. Keys the mutation did not change keep their saved form
@@ -293,6 +304,20 @@ function readSavedDocument(): unknown {
  * never leak into a file that never had them.
  */
 export function applySettingsDelta(saved: unknown, before: unknown, after: unknown): unknown {
+	if (Array.isArray(saved) && Array.isArray(before) && Array.isArray(after)) {
+		const savedById = indexKeyedRecords(saved);
+		const beforeById = indexKeyedRecords(before);
+		const afterById = indexKeyedRecords(after);
+		if (savedById !== null && beforeById !== null && afterById !== null) {
+			return [...afterById.entries()].map(([id, afterItem]) => {
+				const savedItem = savedById.get(id);
+				const beforeItem = beforeById.get(id);
+				return savedItem !== undefined && beforeItem !== undefined
+					? applySettingsDelta(savedItem, beforeItem, afterItem)
+					: structuredClone(afterItem);
+			});
+		}
+	}
 	if (!isRecord(before) || !isRecord(after)) return structuredClone(after);
 	const out: Record<string, unknown> = isRecord(saved) ? { ...saved } : {};
 	for (const [key, next] of Object.entries(after)) {

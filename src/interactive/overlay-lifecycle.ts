@@ -35,6 +35,7 @@ type OverlayLifecycleApplicationDeps = Pick<
 	| "bus"
 	| "chat"
 	| "commitSetting"
+	| "commitSettings"
 	| "dataDir"
 	| "dispatch"
 	| "getFleetHosts"
@@ -697,6 +698,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.getSettings ? { getSettings: deps.app.getSettings } : {}),
 		...(deps.app.writeSettings ? { writeSettings: deps.app.writeSettings } : {}),
 		...(deps.app.commitSetting ? { commitSetting: deps.app.commitSetting } : {}),
+		...(deps.app.commitSettings ? { commitSettings: deps.app.commitSettings } : {}),
 		...(deps.app.settingOrigin ? { settingOrigin: deps.app.settingOrigin } : {}),
 		...(deps.app.onSelectModel ? { onSelectModel: deps.app.onSelectModel } : {}),
 		isTurnInFlight: () => deps.app.chat.isStreaming(),

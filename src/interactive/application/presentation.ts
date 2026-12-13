@@ -310,6 +310,21 @@ export function createAppPresentation(scope: ApplicationScope) {
 					}),
 				}
 			: {}),
+		...(deps.commitSettings
+			? {
+					commitSettings: withSettingFeedback((...args: Parameters<NonNullable<typeof deps.commitSettings>>) => {
+						const committed = deps.commitSettings?.(...args);
+						const [ids, next, settingScope] = args;
+						if (committed !== false && settingScope === "session") {
+							if (ids.includes("interface.keybindings"))
+								keybindings.reload(deps.getSettings?.().interface.keybindings ?? next.interface.keybindings ?? {});
+							if (ids.includes("interface.smoothStreaming"))
+								chatRenderer.setSmoothStreamingMode(next.interface.smoothStreaming);
+						}
+						return committed;
+					}),
+				}
+			: {}),
 		...(deps.writeSettings ? { writeSettings: withSettingFeedback(deps.writeSettings) } : {}),
 		...(deps.onSetThinkingLevel ? { onSetThinkingLevel: withSettingFeedback(deps.onSetThinkingLevel) } : {}),
 		...(deps.onSelectModel ? { onSelectModel: withSettingFeedback(deps.onSelectModel) } : {}),

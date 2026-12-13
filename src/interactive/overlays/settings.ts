@@ -1446,7 +1446,7 @@ export class SettingsCenter implements Component, RowBudgetedBody, GrowableBody 
 export interface OpenSettingsOverlayDeps {
 	getSettings: () => Readonly<PancodeSettings>;
 	providers?: ProvidersContract;
-	writeSettings: (next: PancodeSettings) => void;
+	writeSettings: (next: PancodeSettings, previous?: PancodeSettings) => void;
 	/**
 	 * Scoped commit for a single edit. When present, the overlay routes session
 	 * and global saves through it; when absent it falls back to writeSettings
@@ -1454,6 +1454,16 @@ export interface OpenSettingsOverlayDeps {
 	 * gate held the change instead of applying it (the yolo acceptance card).
 	 */
 	commitSetting?: (id: string, next: PancodeSettings, scope: "session" | "project" | "global") => unknown;
+	/**
+	 * Atomic scoped commit for a multi-leaf edit. When present and no leaf is
+	 * yolo-gated, the overlay commits all leaves in one write so a failure on a
+	 * later leaf never leaves an earlier leaf persisted.
+	 */
+	commitSettings?: (
+		ids: ReadonlyArray<string>,
+		next: PancodeSettings,
+		scope: "session" | "project" | "global",
+	) => unknown;
 	notice?: (level: NotificationLevel, text: string, key?: string) => void;
 	onClose: () => void;
 	/** Open focused on this section (deep link from `/settings <section>`). */
@@ -1598,7 +1608,21 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		...(deps.settingOrigin ? { originFor: (item) => deps.settingOrigin?.(item.configPath) ?? null } : {}),
 		settingsFileFor: settingsFileResolver(process.cwd()),
 		onApply: (plan, scope) => {
-			if (deps.commitSetting) {
+			const hasYoloGatedLeaf = plan.leaves.some(
+				(leaf) => leaf.path === "safety.autonomy" || leaf.path === "safety.yoloConfinement",
+			);
+			if (plan.leaves.length > 1 && deps.commitSettings && !hasYoloGatedLeaf) {
+				if (
+					deps.commitSettings(
+						plan.leaves.map((leaf) => leaf.path),
+						plan.proposed as PancodeSettings,
+						scope,
+					) === false
+				) {
+					refreshRows();
+					return;
+				}
+			} else if (deps.commitSetting) {
 				let held = false;
 				for (const leaf of plan.leaves) {
 					if (deps.commitSetting(leaf.path, plan.proposed as PancodeSettings, scope) === false) held = true;
@@ -1609,7 +1633,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 					refreshRows();
 					return;
 				}
-			} else deps.writeSettings(plan.proposed as PancodeSettings);
+			} else deps.writeSettings(plan.proposed as PancodeSettings, plan.original as PancodeSettings);
 			// Only a committed edit counts: a canceled or refused one never reaches this line.
 			if (isShortcutRow(items.find((entry) => entry.id === plan.rowId)))
 				center.setShortcuts(rememberChangedSetting(plan.rowId));

@@ -528,6 +528,9 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			rows.push(projected);
 			budgetBytes += separatorBytes + rowBytes;
 		}
+		if (session !== undefined && projection(session) !== notified.get(session)) {
+			notifyConfigOptions(session);
+		}
 		return { rows, truncated };
 	});
 

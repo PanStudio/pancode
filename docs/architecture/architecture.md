@@ -11,7 +11,7 @@ src/
 ├── acp/             # ACP server, wire types, stdio transport, delegation client for ACP peers
 ├── cli/             # pancode subcommands, argument parsing, headless run modes
 ├── core/            # config/state paths, event bus, defaults, domain loader, shared primitives
-├── domains/         # 31 feature-domain directories, loaded through manifests or imported as libraries
+├── domains/         # 31 feature-domain directories, loaded as domain modules or imported as libraries
 ├── engine/          # agent loop, runtime adapters, worker runtime, pi-ai/pi-tui library boundary
 ├── entry/           # orchestrator bootstrap wiring (bootOrchestrator) and its boot stages under entry/boot
 ├── interactive/     # TUI panels, overlays, key routing, dashboard
@@ -36,7 +36,7 @@ tests/
 
 ## Domains
 
-`src/domains/` holds 31 directories. Not every one is a loaded `DomainModule`. `loadBootDomains` in [domains.ts](../../src/entry/boot/domains.ts) loads config, safety, extensions, plugins, agents, hub, providers, telemetry, session, context, middleware, interop, prompts, scheduling, dispatch, and memory. Each of those has a `module.ts` whose module carries the domain's `name`. Memory's module object is declared inline in `domains.ts`: it wraps the composition root's `MemoryRuntime`, publishes that runtime's contract and disposes it on stop. The plugins domain publishes no contract; it stays loaded so teardown drops cached plugin snapshots.
+`src/domains/` holds 31 directories. Not every one is a loaded `DomainModule`. `loadBootDomains` in [domains.ts](../../src/entry/boot/domains.ts) loads config, safety, extensions, plugins, agents, hub, providers, telemetry, session, context, middleware, interop, prompts, scheduling, dispatch, and memory. Each of those except memory has a `module.ts` whose module carries the domain's `name`; memory's module object is declared inline in `domains.ts`: it wraps the composition root's `MemoryRuntime`, publishes that runtime's contract and disposes it on stop. The plugins domain publishes no contract; it stays loaded so teardown drops cached plugin snapshots.
 
 System One is not a loaded domain. The boot pipeline builds it with `createSystemOne` in `buildBootSystemOne` ([system-one.ts](../../src/entry/boot/system-one.ts)) and hands it to the callers that ask it: the `consult` tool, the safety judge and the chat loop's steering triage. The remaining directories, which are agentives, attach, board-facts, claims, evidence, install, mcp, quota, report, semantic, share, store, system-one, user-tasks, and workspace-snapshots, are libraries or CLI-owned feature areas whose module functions callers import directly. Memory's own files are also imported as a library beside its loaded contract. Of the libraries, `user-tasks` has no domain-level `index.ts`, so callers import its files.
 
