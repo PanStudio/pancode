@@ -334,7 +334,8 @@ async function readFileReferenceAsync(fileArg: string, options: FileReferenceOpt
 			return result(errorText, [{ type: "error", message: `not a file: ${filePath}`, path: filePath }]);
 		}
 		statSize = stat.size;
-		if (statSize === 0) return result(renderTextFile(filePath, ""), [], [], [filePath]);
+		if (statSize === 0)
+			return result(options.missing === "leave" ? renderTextFile(filePath, "") : "", [], [], [filePath]);
 		// Classify from the first bytes, so a large file is not read into memory just to be named (#438).
 		signature = await readSignatureFromHandle(handle, statSize);
 		kind = detectDocumentKind(filePath, signature);
