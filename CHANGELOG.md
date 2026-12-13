@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Under tmux, the private socket directory PanCode gives tool commands now lives under `run/` in the state directory instead of the system temp directory.
 - Lock contention errors on synchronous state-file locks (such as user-task updates) now include the holder's note alongside its pid and host.
 - A cancelled worker card whose reason wraps onto a second line now keeps muted cancelled styling and gutter rail instead of turning red like a failed run.
 - Mutating shell commands and `git` tool writes (such as `sed -i`, `find -delete`, `cat > file`, `ls; rm ...`, and `git commit` or `git add`) now count as turn progress instead of being classified as read-only exploration.
