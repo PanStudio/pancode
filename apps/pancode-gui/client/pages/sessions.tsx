@@ -30,7 +30,6 @@ import { foldFleetRuns, isLiveRun } from "../chat/fleet-facts.js";
 import type { HealthRow } from "../chat/health.js";
 import { compactionRows, summarizeHealth } from "../chat/health.js";
 import { LiveJobs } from "../chat/JobStrip.js";
-import { LiveElsewhereSession } from "../chat/LiveElsewhereSession.js";
 import { MemoryCaptureChip } from "../chat/MemoryCaptureChip.js";
 import { OutputDetailPicker } from "../chat/OutputDetailPicker.js";
 import { FilePreviewDialog } from "../chat/on-demand-panels.js";
@@ -75,6 +74,9 @@ import "../chat/conversation.css";
 const RewindHost = lazy(() => import("../chat/RewindDialog.js").then((module) => ({ default: module.RewindHost })));
 const Interview = lazy(() => import("../chat/Interview.js").then((module) => ({ default: module.Interview })));
 const Elicitation = lazy(() => import("../chat/Elicitation.js").then((module) => ({ default: module.Elicitation })));
+const LiveElsewhereSession = lazy(() =>
+	import("../chat/LiveElsewhereSession.js").then((module) => ({ default: module.LiveElsewhereSession })),
+);
 
 export function Session({ client }: { client: Client }) {
 	const { id = "" } = useParams();
@@ -364,13 +366,15 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 			return (
 				<>
 					<TopBar />
-					<LiveElsewhereSession
-						client={client}
-						sessionId={id}
-						workspaceId={found.id}
-						live={live}
-						onRecheck={() => void located.refetch()}
-					/>
+					<Suspense fallback={null}>
+						<LiveElsewhereSession
+							client={client}
+							sessionId={id}
+							workspaceId={found.id}
+							live={live}
+							onRecheck={() => void located.refetch()}
+						/>
+					</Suspense>
 				</>
 			);
 		return (
