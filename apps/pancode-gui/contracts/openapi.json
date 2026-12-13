@@ -17751,6 +17751,69 @@
 											},
 											"additionalProperties": false
 										},
+										"control": {
+											"type": "object",
+											"required": [
+												"version",
+												"state",
+												"linkOpen",
+												"linkClose",
+												"handover",
+												"reclaim",
+												"stop",
+												"decidePermission",
+												"answerInterview",
+												"answerElicitation",
+												"notification"
+											],
+											"properties": {
+												"version": {
+													"type": "number",
+													"const": 1
+												},
+												"state": {
+													"type": "string",
+													"const": "_pancode/control/state"
+												},
+												"linkOpen": {
+													"type": "string",
+													"const": "_pancode/control/link/open"
+												},
+												"linkClose": {
+													"type": "string",
+													"const": "_pancode/control/link/close"
+												},
+												"handover": {
+													"type": "string",
+													"const": "_pancode/control/handover"
+												},
+												"reclaim": {
+													"type": "string",
+													"const": "_pancode/control/reclaim"
+												},
+												"stop": {
+													"type": "string",
+													"const": "_pancode/control/stop"
+												},
+												"decidePermission": {
+													"type": "string",
+													"const": "_pancode/control/decision/decide"
+												},
+												"answerInterview": {
+													"type": "string",
+													"const": "_pancode/control/interview/answer"
+												},
+												"answerElicitation": {
+													"type": "string",
+													"const": "_pancode/control/elicitation/answer"
+												},
+												"notification": {
+													"type": "string",
+													"const": "_pancode/control/update"
+												}
+											},
+											"additionalProperties": false
+										},
 										"artifacts": {
 											"type": "object",
 											"required": ["version", "list", "read", "categories", "perCategory"],
@@ -26177,7 +26240,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_846b6dcf"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_696a1c70"
 								}
 							}
 						},
@@ -27270,7 +27333,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_846b6dcf"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_696a1c70"
 								}
 							}
 						},
@@ -27539,7 +27602,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_846b6dcf"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_696a1c70"
 								}
 							}
 						},
@@ -27656,7 +27719,7 @@
 		"/api/workspaces/{id}/sessions/{sessionId}/observe": {
 			"get": {
 				"operationId": "observeSession",
-				"summary": "Read-only live observer stream for a session held open by another local process",
+				"summary": "Live observer stream for a session held open by another local process (defaults to passive observer)",
 				"security": [
 					{
 						"bearer": []
@@ -27691,6 +27754,27 @@
 						"schema": {
 							"type": "string",
 							"maxLength": 64
+						}
+					},
+					{
+						"name": "role",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"anyOf": [
+								{
+									"type": "string",
+									"const": "observer"
+								},
+								{
+									"type": "string",
+									"const": "approver"
+								},
+								{
+									"type": "string",
+									"const": "pair"
+								}
+							]
 						}
 					},
 					{
@@ -27741,6 +27825,550 @@
 				}
 			}
 		},
+		"/api/workspaces/{id}/sessions/{sessionId}/observe/action": {
+			"post": {
+				"operationId": "observeSessionAction",
+				"summary": "Forward a host-adjudicated control or input action over an existing live observe subscription using its original grant",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "sessionId",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 128
+						}
+					},
+					{
+						"name": "X-Pancode-Epoch",
+						"in": "header",
+						"required": false,
+						"schema": {
+							"type": "string"
+						},
+						"description": "Expected server epoch. A mismatch refuses the command before admission; refresh server state before retrying."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"anyOf": [
+									{
+										"type": "object",
+										"required": ["subscriptionId", "linkId", "action", "targetLinkId", "grantId"],
+										"properties": {
+											"subscriptionId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"linkId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"action": {
+												"type": "string",
+												"const": "handover"
+											},
+											"targetLinkId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"grantId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											}
+										},
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"required": ["subscriptionId", "linkId", "action"],
+										"properties": {
+											"subscriptionId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"linkId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"action": {
+												"type": "string",
+												"const": "reclaim"
+											}
+										},
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"required": ["subscriptionId", "linkId", "action", "grantId", "text"],
+										"properties": {
+											"subscriptionId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"linkId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"action": {
+												"type": "string",
+												"const": "say"
+											},
+											"grantId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"text": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 8192
+											}
+										},
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"required": ["subscriptionId", "linkId", "action", "grantId"],
+										"properties": {
+											"subscriptionId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"linkId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"action": {
+												"type": "string",
+												"const": "interrupt"
+											},
+											"grantId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											}
+										},
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"required": ["subscriptionId", "linkId", "action", "grantId", "requestId", "answers"],
+										"properties": {
+											"subscriptionId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"linkId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"action": {
+												"type": "string",
+												"const": "reply"
+											},
+											"grantId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"requestId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"answers": {
+												"type": "array",
+												"items": {
+													"type": "object",
+													"properties": {
+														"options": {
+															"type": "array",
+															"items": {
+																"type": "string",
+																"minLength": 1,
+																"maxLength": 512
+															},
+															"maxItems": 32
+														},
+														"text": {
+															"type": "string",
+															"minLength": 1,
+															"maxLength": 8192
+														}
+													},
+													"additionalProperties": false
+												},
+												"minItems": 1,
+												"maxItems": 16
+											}
+										},
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"required": ["subscriptionId", "linkId", "action", "grantId", "requestId"],
+										"properties": {
+											"subscriptionId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"linkId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"action": {
+												"type": "string",
+												"const": "approve"
+											},
+											"grantId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"requestId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											}
+										},
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"required": ["subscriptionId", "linkId", "action", "grantId", "requestId"],
+										"properties": {
+											"subscriptionId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"linkId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"action": {
+												"type": "string",
+												"const": "deny"
+											},
+											"grantId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"requestId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											}
+										},
+										"additionalProperties": false
+									},
+									{
+										"type": "object",
+										"required": ["subscriptionId", "linkId", "action", "grantId"],
+										"properties": {
+											"subscriptionId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"linkId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"action": {
+												"type": "string",
+												"const": "stop"
+											},
+											"grantId": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
+											},
+											"reason": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 256
+											}
+										},
+										"additionalProperties": false
+									}
+								]
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["ok", "subscriptionId", "linkId"],
+									"properties": {
+										"ok": {
+											"type": "boolean",
+											"const": true
+										},
+										"subscriptionId": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 128
+										},
+										"linkId": {
+											"$ref": "#/components/schemas/Union_82090872"
+										},
+										"detail": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"requestId": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 128
+										},
+										"control": {
+											"type": "object",
+											"required": [
+												"seq",
+												"sessionId",
+												"mode",
+												"work",
+												"grantState",
+												"holder",
+												"lostHolderPrincipalId",
+												"you",
+												"links",
+												"transferTargets",
+												"permitted"
+											],
+											"properties": {
+												"seq": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"sessionId": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 128
+												},
+												"mode": {
+													"anyOf": [
+														{
+															"type": "string",
+															"const": "interactive"
+														},
+														{
+															"type": "string",
+															"const": "headless"
+														},
+														{
+															"type": "string",
+															"const": "ended"
+														}
+													]
+												},
+												"work": {
+													"anyOf": [
+														{
+															"type": "string",
+															"const": "idle"
+														},
+														{
+															"type": "string",
+															"const": "running"
+														},
+														{
+															"type": "string",
+															"const": "waiting-decision"
+														}
+													]
+												},
+												"grantState": {
+													"anyOf": [
+														{
+															"type": "string",
+															"const": "held"
+														},
+														{
+															"type": "string",
+															"const": "reserved"
+														},
+														{
+															"type": "string",
+															"const": "ended"
+														}
+													]
+												},
+												"holder": {
+													"anyOf": [
+														{
+															"$ref": "#/components/schemas/Object_canAnswerOperatorOnly_canApprove_canRescueHeadless_9fc72594"
+														},
+														{
+															"type": "null"
+														}
+													]
+												},
+												"lostHolderPrincipalId": {
+													"$ref": "#/components/schemas/Union_82090872"
+												},
+												"you": {
+													"anyOf": [
+														{
+															"$ref": "#/components/schemas/Object_canAnswerOperatorOnly_canApprove_canRescueHeadless_9fc72594"
+														},
+														{
+															"type": "null"
+														}
+													]
+												},
+												"yourGrantId": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 128
+												},
+												"links": {
+													"type": "array",
+													"items": {
+														"$ref": "#/components/schemas/Object_canAnswerOperatorOnly_canApprove_canRescueHeadless_9fc72594"
+													},
+													"maxItems": 64
+												},
+												"transferTargets": {
+													"type": "array",
+													"items": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 128
+													},
+													"maxItems": 64
+												},
+												"permitted": {
+													"type": "object",
+													"required": [
+														"input",
+														"steer",
+														"interrupt",
+														"answerQuestion",
+														"approve",
+														"handover",
+														"reclaim",
+														"rescueHeadless",
+														"stop"
+													],
+													"properties": {
+														"input": {
+															"type": "boolean"
+														},
+														"steer": {
+															"type": "boolean"
+														},
+														"interrupt": {
+															"type": "boolean"
+														},
+														"answerQuestion": {
+															"type": "boolean"
+														},
+														"approve": {
+															"type": "boolean"
+														},
+														"handover": {
+															"type": "boolean"
+														},
+														"reclaim": {
+															"type": "boolean"
+														},
+														"rescueHeadless": {
+															"type": "boolean"
+														},
+														"stop": {
+															"type": "boolean"
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"additionalProperties": false
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
 		"/api/sessions": {
 			"get": {
 				"operationId": "sessions",
@@ -27759,7 +28387,7 @@
 								"schema": {
 									"type": "array",
 									"items": {
-										"$ref": "#/components/schemas/Object_config_contextWork_fleet_846b6dcf"
+										"$ref": "#/components/schemas/Object_config_contextWork_fleet_696a1c70"
 									}
 								}
 							}
@@ -28335,7 +28963,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_846b6dcf"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_696a1c70"
 								}
 							}
 						},
@@ -28487,11 +29115,31 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["sessionId", "state", "controller", "owner", "grantId", "watchers", "canReclaim", "you"],
+									"required": [
+										"sessionId",
+										"seq",
+										"state",
+										"holder",
+										"controller",
+										"linkId",
+										"grantId",
+										"targets",
+										"canReclaim",
+										"canHandover",
+										"canAnswerQuestion",
+										"canAnswerOperatorOnly",
+										"canAnswerElicitation",
+										"canApprove",
+										"you"
+									],
 									"properties": {
 										"sessionId": {
 											"type": "string",
 											"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+										},
+										"seq": {
+											"type": "integer",
+											"minimum": 0
 										},
 										"state": {
 											"anyOf": [
@@ -28506,34 +29154,55 @@
 												{
 													"type": "string",
 													"const": "reserved"
+												},
+												{
+													"type": "string",
+													"const": "ended"
 												}
 											]
 										},
-										"controller": {
-											"$ref": "#/components/schemas/Union_e7b69f9a"
-										},
-										"owner": {
-											"$ref": "#/components/schemas/Union_e7b69f9a"
-										},
-										"grantId": {
+										"holder": {
 											"anyOf": [
 												{
-													"type": "integer",
-													"minimum": 1
+													"$ref": "#/components/schemas/Object_isOwner_label_linkId_8da58037"
 												},
 												{
 													"type": "null"
 												}
 											]
 										},
-										"watchers": {
+										"controller": {
+											"$ref": "#/components/schemas/Union_e7b69f9a"
+										},
+										"linkId": {
+											"$ref": "#/components/schemas/Union_82090872"
+										},
+										"grantId": {
+											"$ref": "#/components/schemas/Union_82090872"
+										},
+										"targets": {
 											"type": "array",
 											"items": {
-												"$ref": "#/components/schemas/Object_clientId_label_4ff410fa"
+												"$ref": "#/components/schemas/Object_isOwner_label_linkId_8da58037"
 											},
 											"maxItems": 64
 										},
 										"canReclaim": {
+											"type": "boolean"
+										},
+										"canHandover": {
+											"type": "boolean"
+										},
+										"canAnswerQuestion": {
+											"type": "boolean"
+										},
+										"canAnswerOperatorOnly": {
+											"type": "boolean"
+										},
+										"canAnswerElicitation": {
+											"type": "boolean"
+										},
+										"canApprove": {
 											"type": "boolean"
 										},
 										"you": {
@@ -28617,19 +29286,21 @@
 								"anyOf": [
 									{
 										"type": "object",
-										"required": ["action", "targetClientId"],
+										"required": ["action", "targetLinkId", "grantId"],
 										"properties": {
 											"action": {
 												"type": "string",
 												"const": "handover"
 											},
-											"targetClientId": {
+											"targetLinkId": {
 												"type": "string",
-												"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+												"minLength": 1,
+												"maxLength": 128
 											},
 											"grantId": {
-												"type": "integer",
-												"minimum": 1
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 128
 											}
 										},
 										"additionalProperties": false
@@ -28657,11 +29328,31 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["sessionId", "state", "controller", "owner", "grantId", "watchers", "canReclaim", "you"],
+									"required": [
+										"sessionId",
+										"seq",
+										"state",
+										"holder",
+										"controller",
+										"linkId",
+										"grantId",
+										"targets",
+										"canReclaim",
+										"canHandover",
+										"canAnswerQuestion",
+										"canAnswerOperatorOnly",
+										"canAnswerElicitation",
+										"canApprove",
+										"you"
+									],
 									"properties": {
 										"sessionId": {
 											"type": "string",
 											"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+										},
+										"seq": {
+											"type": "integer",
+											"minimum": 0
 										},
 										"state": {
 											"anyOf": [
@@ -28676,34 +29367,55 @@
 												{
 													"type": "string",
 													"const": "reserved"
+												},
+												{
+													"type": "string",
+													"const": "ended"
 												}
 											]
 										},
-										"controller": {
-											"$ref": "#/components/schemas/Union_e7b69f9a"
-										},
-										"owner": {
-											"$ref": "#/components/schemas/Union_e7b69f9a"
-										},
-										"grantId": {
+										"holder": {
 											"anyOf": [
 												{
-													"type": "integer",
-													"minimum": 1
+													"$ref": "#/components/schemas/Object_isOwner_label_linkId_8da58037"
 												},
 												{
 													"type": "null"
 												}
 											]
 										},
-										"watchers": {
+										"controller": {
+											"$ref": "#/components/schemas/Union_e7b69f9a"
+										},
+										"linkId": {
+											"$ref": "#/components/schemas/Union_82090872"
+										},
+										"grantId": {
+											"$ref": "#/components/schemas/Union_82090872"
+										},
+										"targets": {
 											"type": "array",
 											"items": {
-												"$ref": "#/components/schemas/Object_clientId_label_4ff410fa"
+												"$ref": "#/components/schemas/Object_isOwner_label_linkId_8da58037"
 											},
 											"maxItems": 64
 										},
 										"canReclaim": {
+											"type": "boolean"
+										},
+										"canHandover": {
+											"type": "boolean"
+										},
+										"canAnswerQuestion": {
+											"type": "boolean"
+										},
+										"canAnswerOperatorOnly": {
+											"type": "boolean"
+										},
+										"canAnswerElicitation": {
+											"type": "boolean"
+										},
+										"canApprove": {
 											"type": "boolean"
 										},
 										"you": {
@@ -31589,7 +32301,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Union_d991c4b8"
+									"$ref": "#/components/schemas/Union_1fa8a92f"
 								}
 							}
 						},
@@ -31684,7 +32396,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Union_d991c4b8"
+									"$ref": "#/components/schemas/Union_1fa8a92f"
 								}
 							}
 						},
@@ -33017,6 +33729,12 @@
 				},
 				"maxItems": 256
 			},
+			"Array_2fca8ef8": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_details_files_finishedAt_44d25381"
+				}
+			},
 			"Array_3260a5ab": {
 				"type": "array",
 				"items": {
@@ -33330,12 +34048,6 @@
 					"maxLength": 512
 				},
 				"maxItems": 9
-			},
-			"Array_93501967": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_details_files_finishedAt_2cd08e22"
-				}
 			},
 			"Array_972d2468": {
 				"type": "array",
@@ -35027,7 +35739,7 @@
 										"minimum": 1
 									},
 									"turn": {
-										"$ref": "#/components/schemas/Object_details_files_finishedAt_2cd08e22"
+										"$ref": "#/components/schemas/Object_details_files_finishedAt_44d25381"
 									}
 								},
 								"additionalProperties": false
@@ -35257,7 +35969,7 @@
 										"$ref": "#/components/schemas/Object_connection_model_noAnswer_c7a76ef3"
 									},
 									"problem": {
-										"$ref": "#/components/schemas/Union_f5761a29"
+										"$ref": "#/components/schemas/Union_1990fd36"
 									},
 									"finishedAt": {
 										"anyOf": [
@@ -36162,7 +36874,7 @@
 										"type": "string"
 									},
 									"operation": {
-										"$ref": "#/components/schemas/Union_d991c4b8"
+										"$ref": "#/components/schemas/Union_1fa8a92f"
 									}
 								}
 							}
@@ -38987,6 +39699,66 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_canAnswerOperatorOnly_canApprove_canRescueHeadless_9fc72594": {
+				"type": "object",
+				"required": [
+					"linkId",
+					"principalId",
+					"principalKind",
+					"surface",
+					"isOwner",
+					"inputEligible",
+					"canApprove",
+					"canAnswerOperatorOnly",
+					"canRescueHeadless",
+					"canStop",
+					"holdsInput"
+				],
+				"properties": {
+					"linkId": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 128
+					},
+					"principalId": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 128
+					},
+					"principalKind": {
+						"$ref": "#/components/schemas/Union_81e0c9ab"
+					},
+					"surface": {
+						"$ref": "#/components/schemas/Union_fa24f22f"
+					},
+					"label": {
+						"type": "string",
+						"maxLength": 80
+					},
+					"isOwner": {
+						"type": "boolean"
+					},
+					"inputEligible": {
+						"type": "boolean"
+					},
+					"canApprove": {
+						"type": "boolean"
+					},
+					"canAnswerOperatorOnly": {
+						"type": "boolean"
+					},
+					"canRescueHeadless": {
+						"type": "boolean"
+					},
+					"canStop": {
+						"type": "boolean"
+					},
+					"holdsInput": {
+						"type": "boolean"
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_canStopTurn_decision_escalateAt_218c36a6": {
 				"type": "object",
 				"required": [
@@ -39046,11 +39818,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_cancellable_finishedAt_id_848d82d7": {
+			"Object_cancellable_finishedAt_id_c4db359e": {
 				"type": "object",
 				"required": ["id", "kind", "revision", "cancellable", "startedAt", "progress", "status", "finishedAt", "problem"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_a01173e8"
+					"$ref": "#/components/schemas/Shape_2b67a27d"
 				},
 				"additionalProperties": false
 			},
@@ -39615,7 +40387,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_config_contextWork_fleet_846b6dcf": {
+			"Object_config_contextWork_fleet_696a1c70": {
 				"type": "object",
 				"required": [
 					"id",
@@ -39632,7 +40404,7 @@
 					"health"
 				],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_c63f9b87"
+					"$ref": "#/components/schemas/Shape_4ef38f68"
 				},
 				"additionalProperties": false
 			},
@@ -40277,11 +41049,11 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_details_files_finishedAt_2cd08e22": {
+			"Object_details_files_finishedAt_44d25381": {
 				"type": "object",
 				"required": ["id", "prompt", "origin", "status", "startedAt", "finishedAt", "stopReason", "usage", "problem"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_da38f746"
+					"$ref": "#/components/schemas/Shape_4c100c05"
 				},
 				"additionalProperties": false
 			},
@@ -41213,6 +41985,28 @@
 						"type": "integer",
 						"minimum": 0,
 						"maximum": 9007199254740991
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_isOwner_label_linkId_8da58037": {
+				"type": "object",
+				"required": ["linkId", "label", "surface", "isOwner"],
+				"properties": {
+					"linkId": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 128
+					},
+					"label": {
+						"type": "string",
+						"maxLength": 80
+					},
+					"surface": {
+						"$ref": "#/components/schemas/Union_fa24f22f"
+					},
+					"isOwner": {
+						"type": "boolean"
 					}
 				},
 				"additionalProperties": false
@@ -42682,7 +43476,7 @@
 				"type": "object",
 				"required": ["type", "title", "status", "detail", "code", "instance"],
 				"properties": {
-					"$ref": "#/components/schemas/Shape_ae9e0d84"
+					"$ref": "#/components/schemas/Shape_4a8816b1"
 				},
 				"additionalProperties": false
 			},
@@ -44373,6 +45167,38 @@
 					"$ref": "#/components/schemas/Object_cache_free_groups_608bad03"
 				}
 			},
+			"Shape_2b67a27d": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"kind": {
+					"type": "string"
+				},
+				"revision": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"cancellable": {
+					"type": "boolean"
+				},
+				"startedAt": {
+					"type": "string"
+				},
+				"progress": {
+					"$ref": "#/components/schemas/Array_62d9e6ab"
+				},
+				"status": {
+					"type": "string",
+					"const": "failed"
+				},
+				"finishedAt": {
+					"type": "string"
+				},
+				"problem": {
+					"$ref": "#/components/schemas/Problem"
+				}
+			},
 			"Shape_2b980831": {
 				"jobId": {
 					"type": "string",
@@ -45010,6 +45836,103 @@
 					"$ref": "#/components/schemas/Object_canonicalization_function_id_9126948f"
 				}
 			},
+			"Shape_4a8816b1": {
+				"type": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"status": {
+					"type": "integer"
+				},
+				"detail": {
+					"type": "string"
+				},
+				"code": {
+					"$ref": "#/components/schemas/Union_b7eeb5b0"
+				},
+				"instance": {
+					"type": "string"
+				},
+				"modelSelection": {
+					"$ref": "#/components/schemas/Object_availableModels_code_connectionId_350b41be"
+				},
+				"control": {
+					"$ref": "#/components/schemas/Object_controller_sessionId_ad59bd8d"
+				},
+				"controlRefusal": {
+					"type": "boolean"
+				}
+			},
+			"Shape_4c100c05": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"prompt": {
+					"type": "string"
+				},
+				"origin": {
+					"$ref": "#/components/schemas/Union_e60bfcab"
+				},
+				"status": {
+					"$ref": "#/components/schemas/Union_8f1f29d6"
+				},
+				"startedAt": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"finishedAt": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"stopReason": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"usage": {
+					"$ref": "#/components/schemas/Union_47e6786f"
+				},
+				"details": {
+					"$ref": "#/components/schemas/Object_connection_model_noAnswer_c7a76ef3"
+				},
+				"problem": {
+					"$ref": "#/components/schemas/Union_1990fd36"
+				},
+				"images": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 4
+				},
+				"files": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 4
+				},
+				"queued": {
+					"type": "boolean",
+					"const": true
+				}
+			},
 			"Shape_4cbcf9e3": {
 				"version": {
 					"type": "number",
@@ -45077,6 +46000,66 @@
 				},
 				"truncated": {
 					"type": "boolean"
+				}
+			},
+			"Shape_4ef38f68": {
+				"id": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"workspaceId": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+				},
+				"state": {
+					"$ref": "#/components/schemas/Union_5f624b4c"
+				},
+				"revision": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"timeline": {
+					"$ref": "#/components/schemas/Array_3884a116"
+				},
+				"timelineTruncated": {
+					"type": "boolean"
+				},
+				"turns": {
+					"$ref": "#/components/schemas/Array_2fca8ef8"
+				},
+				"recoveredOrphan": {
+					"type": "boolean"
+				},
+				"label": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"config": {
+					"$ref": "#/components/schemas/Object_connection_options_e6e8e548"
+				},
+				"telemetry": {
+					"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_892a19a9"
+				},
+				"contextWork": {
+					"$ref": "#/components/schemas/Object_active_latest_version_957fa474"
+				},
+				"permissions": {
+					"$ref": "#/components/schemas/Array_cbfac080"
+				},
+				"fleet": {
+					"$ref": "#/components/schemas/Array_3260a5ab"
+				},
+				"health": {
+					"$ref": "#/components/schemas/Array_b2602db8"
+				},
+				"jobs": {
+					"$ref": "#/components/schemas/Array_9ab3cd63"
 				}
 			},
 			"Shape_4f20278d": {
@@ -45975,38 +46958,6 @@
 					"$ref": "#/components/schemas/Object_warning_a8b9b759"
 				}
 			},
-			"Shape_a01173e8": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"kind": {
-					"type": "string"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 1
-				},
-				"cancellable": {
-					"type": "boolean"
-				},
-				"startedAt": {
-					"type": "string"
-				},
-				"progress": {
-					"$ref": "#/components/schemas/Array_62d9e6ab"
-				},
-				"status": {
-					"type": "string",
-					"const": "failed"
-				},
-				"finishedAt": {
-					"type": "string"
-				},
-				"problem": {
-					"$ref": "#/components/schemas/Problem"
-				}
-			},
 			"Shape_a1c30395": {
 				"kind": {
 					"type": "string",
@@ -46208,32 +47159,6 @@
 				},
 				"audience": {
 					"$ref": "#/components/schemas/Union_f872c97d"
-				}
-			},
-			"Shape_ae9e0d84": {
-				"type": {
-					"type": "string"
-				},
-				"title": {
-					"type": "string"
-				},
-				"status": {
-					"type": "integer"
-				},
-				"detail": {
-					"type": "string"
-				},
-				"code": {
-					"$ref": "#/components/schemas/Union_b7eeb5b0"
-				},
-				"instance": {
-					"type": "string"
-				},
-				"modelSelection": {
-					"$ref": "#/components/schemas/Object_availableModels_code_connectionId_350b41be"
-				},
-				"control": {
-					"$ref": "#/components/schemas/Object_controller_sessionId_ad59bd8d"
 				}
 			},
 			"Shape_b14a7fa6": {
@@ -46956,66 +47881,6 @@
 					"maxLength": 1024
 				}
 			},
-			"Shape_c63f9b87": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"workspaceId": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"state": {
-					"$ref": "#/components/schemas/Union_5f624b4c"
-				},
-				"revision": {
-					"type": "integer",
-					"minimum": 0
-				},
-				"timeline": {
-					"$ref": "#/components/schemas/Array_3884a116"
-				},
-				"timelineTruncated": {
-					"type": "boolean"
-				},
-				"turns": {
-					"$ref": "#/components/schemas/Array_93501967"
-				},
-				"recoveredOrphan": {
-					"type": "boolean"
-				},
-				"label": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"config": {
-					"$ref": "#/components/schemas/Object_connection_options_e6e8e548"
-				},
-				"telemetry": {
-					"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_892a19a9"
-				},
-				"contextWork": {
-					"$ref": "#/components/schemas/Object_active_latest_version_957fa474"
-				},
-				"permissions": {
-					"$ref": "#/components/schemas/Array_cbfac080"
-				},
-				"fleet": {
-					"$ref": "#/components/schemas/Array_3260a5ab"
-				},
-				"health": {
-					"$ref": "#/components/schemas/Array_b2602db8"
-				},
-				"jobs": {
-					"$ref": "#/components/schemas/Array_9ab3cd63"
-				}
-			},
 			"Shape_c6e8ae72": {
 				"sessionId": {
 					"type": "string",
@@ -47169,74 +48034,6 @@
 				},
 				"settings": {
 					"$ref": "#/components/schemas/Object_issues_keyboard_layers_5352217a"
-				}
-			},
-			"Shape_da38f746": {
-				"id": {
-					"type": "string",
-					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-				},
-				"prompt": {
-					"type": "string"
-				},
-				"origin": {
-					"$ref": "#/components/schemas/Union_e60bfcab"
-				},
-				"status": {
-					"$ref": "#/components/schemas/Union_8f1f29d6"
-				},
-				"startedAt": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"finishedAt": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"stopReason": {
-					"anyOf": [
-						{
-							"type": "string"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"usage": {
-					"$ref": "#/components/schemas/Union_47e6786f"
-				},
-				"details": {
-					"$ref": "#/components/schemas/Object_connection_model_noAnswer_c7a76ef3"
-				},
-				"problem": {
-					"$ref": "#/components/schemas/Union_f5761a29"
-				},
-				"images": {
-					"type": "integer",
-					"minimum": 1,
-					"maximum": 4
-				},
-				"files": {
-					"type": "integer",
-					"minimum": 1,
-					"maximum": 4
-				},
-				"queued": {
-					"type": "boolean",
-					"const": true
 				}
 			},
 			"Shape_dac12039": {
@@ -49155,6 +49952,16 @@
 					}
 				]
 			},
+			"Union_1990fd36": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Problem"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
 			"Union_19fa529e": {
 				"anyOf": [
 					{
@@ -49178,6 +49985,22 @@
 					{
 						"type": "string",
 						"const": "warning"
+					}
+				]
+			},
+			"Union_1fa8a92f": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_cancellable_id_kind_c46729e0"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_d54a0814"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_c4db359e"
+					},
+					{
+						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_7631365d"
 					}
 				]
 			},
@@ -50492,6 +51315,22 @@
 					}
 				]
 			},
+			"Union_81e0c9ab": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "human"
+					},
+					{
+						"type": "string",
+						"const": "panos-agent"
+					},
+					{
+						"type": "string",
+						"const": "headless-job"
+					}
+				]
+			},
 			"Union_82090872": {
 				"anyOf": [
 					{
@@ -51511,22 +52350,6 @@
 					}
 				]
 			},
-			"Union_d991c4b8": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_cancellable_id_kind_c46729e0"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_d54a0814"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_848d82d7"
-					},
-					{
-						"$ref": "#/components/schemas/Object_cancellable_finishedAt_id_7631365d"
-					}
-				]
-			},
 			"Union_d99d9842": {
 				"anyOf": [
 					{
@@ -51855,16 +52678,6 @@
 					}
 				]
 			},
-			"Union_f5761a29": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Problem"
-					},
-					{
-						"type": "null"
-					}
-				]
-			},
 			"Union_f6453495": {
 				"anyOf": [
 					{
@@ -51922,6 +52735,34 @@
 					{
 						"type": "string",
 						"const": "global"
+					}
+				]
+			},
+			"Union_fa24f22f": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "tui"
+					},
+					{
+						"type": "string",
+						"const": "attach"
+					},
+					{
+						"type": "string",
+						"const": "acp"
+					},
+					{
+						"type": "string",
+						"const": "gui"
+					},
+					{
+						"type": "string",
+						"const": "headless"
+					},
+					{
+						"type": "string",
+						"const": "voice"
 					}
 				]
 			},
