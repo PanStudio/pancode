@@ -216,22 +216,18 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		return { linkId: check.linkId, grantId: check.grantId };
 	};
 
-	const isInputGrantCurrent = (
-		captured: { readonly linkId: string; readonly grantId: string } | null,
-		kind: "message" | "steer" | "interrupt",
-	): boolean => {
+	// A captured grant is rechecked by holder identity only. Work state is judged once, when the request arrives:
+	// the chat loop's own turn preparation reads as running work, so a work-state recheck would refuse the very
+	// turn it guards.
+	const isInputGrantCurrent = (captured: { readonly linkId: string; readonly grantId: string } | null): boolean => {
 		const attach = options.chat.attach;
-		if (attach === undefined || captured === null) return true;
-		return attach.authorizeInput({ linkId: captured.linkId, grantId: captured.grantId, kind }).ok;
+		return attach === undefined || captured === null || attach.checkInputGrant(captured.linkId, captured.grantId).ok;
 	};
 
-	const recheckInputGrant = (
-		captured: { readonly linkId: string; readonly grantId: string } | null,
-		kind: "message" | "steer" | "interrupt",
-	): void => {
+	const recheckInputGrant = (captured: { readonly linkId: string; readonly grantId: string } | null): void => {
 		const attach = options.chat.attach;
 		if (attach === undefined || captured === null) return;
-		const check = attach.authorizeInput({ linkId: captured.linkId, grantId: captured.grantId, kind });
+		const check = attach.checkInputGrant(captured.linkId, captured.grantId);
 		if (!check.ok) {
 			throw new AcpRequestError(-32002, check.reason, { code: check.code });
 		}

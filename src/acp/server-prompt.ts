@@ -264,7 +264,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 			} else if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(plainText))) {
 				active.sawTurnEnd = true;
 			} else if (options.expandPrompt === undefined) {
-				scope.guards.recheckInputGrant(capturedGrant, "message");
+				scope.guards.recheckInputGrant(capturedGrant);
 				let admitted = false;
 				await options.chat.submit(withResources(sentText, resources), {
 					...(resources.names.length > 0
@@ -275,7 +275,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 						: {}),
 					...(capturedGrant !== null
 						? {
-								isAdmissionCurrent: () => admitted || scope.guards.isInputGrantCurrent(capturedGrant, "message"),
+								isAdmissionCurrent: () => admitted || scope.guards.isInputGrantCurrent(capturedGrant),
 								onAdmitted: () => {
 									admitted = true;
 								},
@@ -283,7 +283,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 						: {}),
 				});
 				if (capturedGrant !== null && !admitted && !active.cancelled) {
-					scope.guards.recheckInputGrant(capturedGrant, "message");
+					scope.guards.recheckInputGrant(capturedGrant);
 				}
 			} else {
 				let expansion: AcpPromptExpansion | undefined;
@@ -318,7 +318,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 							},
 						};
 					}
-					scope.guards.recheckInputGrant(capturedGrant, "message");
+					scope.guards.recheckInputGrant(capturedGrant);
 					let admitted = false;
 					await options.chat.submit(expansion.text, {
 						...(expansion.images.length > 0 ? { images: expansion.images } : {}),
@@ -328,7 +328,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 						...(expansion.constraints ? { constraints: expansion.constraints } : {}),
 						...(capturedGrant !== null
 							? {
-									isAdmissionCurrent: () => admitted || scope.guards.isInputGrantCurrent(capturedGrant, "message"),
+									isAdmissionCurrent: () => admitted || scope.guards.isInputGrantCurrent(capturedGrant),
 									onAdmitted: () => {
 										admitted = true;
 									},
@@ -336,7 +336,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 							: {}),
 					});
 					if (capturedGrant !== null && !admitted && !active.cancelled) {
-						scope.guards.recheckInputGrant(capturedGrant, "message");
+						scope.guards.recheckInputGrant(capturedGrant);
 					}
 				}
 			}

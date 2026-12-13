@@ -517,7 +517,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		if (refusal !== null) return { accepted: false, queue, refusal };
 		if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(text)))
 			return { accepted: true, queue };
-		scope.guards.recheckInputGrant(capturedGrant, "steer");
+		scope.guards.recheckInputGrant(capturedGrant);
 		// The engine's own admission is the last word: it refuses a steer whose
 		// run stopped streaming between the check above and this call.
 		if (!enqueue.call(options.chat, text)) {
