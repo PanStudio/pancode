@@ -4,7 +4,7 @@
 
 - On Windows with no `VISUAL` or `EDITOR` set, PanCode picks an editor only among the file types `PATHEXT` names, so it no longer hands an extensionless script such as Git's `vi` to the command shell.
 - On Linux, quitting PanCode stops a process group a finished command left running only while a process that command started still holds it, so a group number the system has since handed to another program is left alone.
-- Drafts you open in your external editor, `pancode configure editor` included, go to `editor-drafts/` in the state directory instead of the system temp directory, so a killed editor no longer leaves your settings there.
+- Drafts you open in your external editor, such as with `pancode configure --edit` or the prompt and handoff editors, go to `editor-drafts/` in the state directory instead of the system temp directory, so a draft PanCode could not remove no longer stays behind there.
 - A dev extension folder held by a session on another host that shares the state directory, or in another pid namespace, stays held, so a second session no longer loads and writes the same folder.
 - On hosts without `/bin/bash`, such as NixOS, the bash tool, `!` shell lines and `--verify` checks run the first `bash` on `PATH`.
 - Local times render when `TZ` is empty or is not a zone name, such as `TZ=:/etc/localtime`. PanCode falls back to the system zone where the clock, receipts and the local-time reminder used to fail.

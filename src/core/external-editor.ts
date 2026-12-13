@@ -9,7 +9,7 @@ import { vscodeCliCandidates } from "./editor-opener.js";
 import { detectEditorTerminal } from "./editor-terminal.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { shellQuote } from "./shell-quote.js";
-import { pancodeStateDir } from "./xdg.js";
+import { pancodeStateDir, stateRootRemoved } from "./xdg.js";
 
 type ExternalEditorProbe = (candidates: ReadonlyArray<string>) => string | null;
 
@@ -77,7 +77,13 @@ export function editTextExternally(
 	directory: string = join(pancodeStateDir(), "editor-drafts"),
 ): ExternalEditResult {
 	if (!command) return { ok: false, error: "no external editor configured; set VISUAL or EDITOR" };
-	makeDirectorySync(directory, 0o700);
+	// A draft must not bring back a state root that was removed while this process ran.
+	if (stateRootRemoved()) return { ok: false, error: "the PanCode state directory was removed; restart PanCode" };
+	try {
+		makeDirectorySync(directory, 0o700);
+	} catch (err) {
+		return { ok: false, error: `cannot create ${directory}: ${err instanceof Error ? err.message : String(err)}` };
+	}
 	const tmpFile = join(directory, `pancode-editor-${process.pid}-${randomUUID()}${extension}`);
 	try {
 		writeFileSync(tmpFile, initialText, { encoding: "utf8", mode: 0o600, flag: "wx" });
