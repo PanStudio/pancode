@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `pancode configure` and the graphical app's Settings now explain what `on` and `off` mean for the session summary on exit, as terminal `/settings` already did.
+- `interface.outputDetail` and `interface.exitSummary` now report a bad value with the same "expected one of ..., got ..." wording as every other choice setting, and `exitSummary: off` written by a YAML 1.1 tool as a boolean loads as `off` (and `pancode doctor --fix` rewrites it) instead of failing validation.
 - Updated the startup banner tagline, switched `pancode session` `--json` success documents to compact `version: 1` JSON, and hid sessions whose local owner process has exited from plain `pancode session list`.
 - Removed `pancode version --worker-specs` and the `workerSpecs` field from `pancode version --json`, collapsing the worker specification wire contract to version 12.
 - Removed `pancode context replay`; the working-set replay bench is now a checkout-only script at `scripts/evals/working-set-replay/run.ts`.

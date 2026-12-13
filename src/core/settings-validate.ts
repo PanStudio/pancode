@@ -1,43 +1,25 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * There is exactly one schema: the file on disk and the in-memory shape use
- * the same version-2 key names (`connections`, `routes.chat`, ...). Validation is
- * strict: unknown keys and type violations are errors carrying the exact key
- * path. Missing keys take DEFAULT_SETTINGS values.
+ * There is exactly one schema (`settings-schema.ts`): the file on disk and the in-memory shape use the same
+ * version-2 key names. Validation walks it strictly: unknown keys and type violations are errors carrying the exact
+ * key path, in the order the schema visits them. Missing keys take DEFAULT_SETTINGS values.
  */
 
 import { isAbsolute } from "node:path";
-import { AUTONOMY_LEVELS, YOLO_CONFINEMENTS } from "../lib/autonomy/autonomy.js";
 import { scratchRootProblem } from "../lib/scratch-roots/scratch-roots.js";
 import { validationWrapperProblem } from "../lib/validation-wrappers/validation-wrappers.js";
-import type { PancodeSettings } from "./config.js";
 import {
 	COUNCIL_MEMBER_LABEL_PATTERN,
 	DEFAULT_SETTINGS,
-	MEMORY_DELIVERY_MODES,
-	MEMORY_LESSONS_MODES,
-	normalizeExitSummaryStyle,
-	normalizeOutputStyle,
-	SEMANTIC_MODALITIES,
+	type PancodeSettings,
 	THEME_NAMED_COLORS,
-	WORKER_PERMISSION_MODES,
-	WORKING_SET_PROFILE_IDS,
-	WORKSPACE_SNAPSHOT_MODES,
 } from "./defaults.js";
-import { MAX_FRAME_RATE, MIN_FRAME_RATE } from "./frame-clock.js";
 import { FUNDING_ID_PATTERN } from "./funding-config.js";
 import { parseReplyLanguage } from "./reply-language.js";
 import { parseRouteTable } from "./routes.js";
 import { LIVE_CHECK_LOGIN_RUNTIMES } from "./sandbox/env-scrub.js";
 import { confineEntryProblem } from "./sandbox/host-launch.js";
-import {
-	RESOURCE_LIMIT_KEYS,
-	RESOURCE_LIMIT_MAX,
-	SANDBOX_MODES,
-	UNIX_SOCKET_MODES,
-	WORKER_ISOLATION_MODES,
-} from "./sandbox/types.js";
 import {
 	describe,
 	expectBoolean,
@@ -51,11 +33,15 @@ import {
 	type SettingsIssue,
 } from "./settings-issues.js";
 import {
-	fundingMap,
-	TOOL_GOVERNANCE,
-	validateConnection,
-	validateFundingPool,
-} from "./settings-validate-connection.js";
+	SEMANTIC_MODALITIES,
+	SETTINGS_SCHEMA,
+	type SettingsCustomCheckId,
+	type SettingsLeafNode,
+	type SettingsMapNode,
+	type SettingsNode,
+	type SettingsSectionValidatorId,
+} from "./settings-schema.js";
+import { fundingMap, validateConnection, validateFundingPool } from "./settings-validate-connection.js";
 import type { ExternalAgent, FleetHostConfig } from "./settings-validate-sections.js";
 import {
 	normalizeCycleSet,
@@ -66,116 +52,13 @@ import {
 	validateHomeReads,
 	validateKeybindings,
 	validateModels,
-	validatePrompts,
-	validateReport,
 	validateRouteSets,
 	validateRoutes,
 	validateStore,
 	validateSystemOne,
-	validateTelemetry,
 } from "./settings-validate-sections.js";
 import { MAX_TIMER_DELAY_MS } from "./timers.js";
 import { isRecord } from "./type-guards.js";
-import { OPTION_AS_ALT_VALUES } from "./views/keyboard-actions.js";
-import { WINDOW_LAUNCH_TARGETS, WINDOW_START_STATES } from "./window-settings.js";
-
-const TOP_LEVEL_KEYS = [
-	"version",
-	"connections",
-	"funding",
-	"routes",
-	"routeSets",
-	"chat",
-	"fleet",
-	"context",
-	"systemOne",
-	"safety",
-	"interface",
-	"integrations",
-	"telemetry",
-	"report",
-	"prompts",
-	"models",
-	"store",
-] as const;
-
-function readSandboxOptions(issues: Issues, safety: Record<string, unknown>, settings: PancodeSettings): void {
-	if ("sandbox" in safety) {
-		const parsed = expectEnum(issues, "safety.sandbox", safety.sandbox, SANDBOX_MODES);
-		if (parsed !== undefined) settings.safety.sandbox = parsed;
-	}
-	if ("egress" in safety) validateEgress(issues, safety.egress, settings);
-	if ("homeReads" in safety) validateHomeReads(issues, safety.homeReads, settings);
-	if ("confine" in safety) {
-		const parsed = expectStringArray(issues, "safety.confine", safety.confine);
-		if (parsed !== undefined) {
-			settings.safety.confine = [
-				...new Set(
-					parsed.filter((entry) => {
-						const problem = confineEntryProblem(entry);
-						if (problem !== null) issues.add("safety.confine", `${JSON.stringify(entry)}: ${problem}`);
-						return problem === null;
-					}),
-				),
-			];
-		}
-	}
-	if ("sandboxUnconfinedLocalWorkers" in safety) {
-		const parsed = expectBoolean(issues, "safety.sandboxUnconfinedLocalWorkers", safety.sandboxUnconfinedLocalWorkers);
-		if (parsed !== undefined) settings.safety.sandboxUnconfinedLocalWorkers = parsed;
-	}
-	if ("sandboxUnixSockets" in safety) {
-		const parsed = expectEnum(issues, "safety.sandboxUnixSockets", safety.sandboxUnixSockets, UNIX_SOCKET_MODES);
-		if (parsed !== undefined) settings.safety.sandboxUnixSockets = parsed;
-	}
-	if ("workerIsolation" in safety) {
-		const parsed = expectEnum(issues, "safety.workerIsolation", safety.workerIsolation, WORKER_ISOLATION_MODES);
-		if (parsed !== undefined) settings.safety.workerIsolation = parsed;
-	}
-}
-
-function validateSafetyResources(issues: Issues, raw: unknown, settings: PancodeSettings): void {
-	if (!isRecord(raw)) {
-		issues.add("safety.resources", `expected a map, got ${describe(raw)}`);
-		return;
-	}
-	issues.unknownKeys("safety.resources", raw, ["main", "workers"]);
-	for (const scope of ["main", "workers"] as const) {
-		if (!(scope in raw)) continue;
-		const block = raw[scope];
-		const path = `safety.resources.${scope}`;
-		if (!isRecord(block)) {
-			issues.add(path, `expected a map, got ${describe(block)}`);
-			continue;
-		}
-		issues.unknownKeys(path, block, RESOURCE_LIMIT_KEYS);
-		for (const key of RESOURCE_LIMIT_KEYS) {
-			if (!(key in block)) continue;
-			if (block[key] === null) {
-				settings.safety.resources[scope][key] = null;
-				continue;
-			}
-			const parsed = expectInteger(issues, `${path}.${key}`, block[key], { min: 1, max: RESOURCE_LIMIT_MAX[key] });
-			if (parsed !== undefined) settings.safety.resources[scope][key] = parsed;
-		}
-	}
-}
-
-function validateSafetyReview(issues: Issues, review: unknown, settings: PancodeSettings): void {
-	if (!isRecord(review)) {
-		issues.add("safety.review", `expected a map, got ${describe(review)}`);
-		return;
-	}
-	issues.unknownKeys("safety.review", review, ["enabled", "cadenceToolCalls"]);
-	if ("enabled" in review) {
-		const parsed = expectBoolean(issues, "safety.review.enabled", review.enabled);
-		if (parsed !== undefined) settings.safety.review.enabled = parsed;
-	}
-	if ("cadenceToolCalls" in review && review.cadenceToolCalls !== null) {
-		const parsed = expectInteger(issues, "safety.review.cadenceToolCalls", review.cadenceToolCalls, { min: 1 });
-		if (parsed !== undefined) settings.safety.review.cadenceToolCalls = parsed;
-	}
-}
 
 export interface SettingsValidationResult {
 	settings: PancodeSettings;
@@ -195,1042 +78,419 @@ export interface ValidateSettingsOptions {
 	knownAgents?: ReadonlySet<string>;
 }
 
+interface Walk {
+	issues: Issues;
+	settings: PancodeSettings;
+	options: ValidateSettingsOptions;
+}
+
+/** A bespoke leaf check: the value to store, or undefined to keep what is there (it may store the value itself). */
+type CustomCheck = (walk: Walk, path: string, value: unknown) => unknown;
+type SectionValidator = (walk: Walk, value: unknown) => void;
+
 export function validateSettings(raw: unknown, options: ValidateSettingsOptions = {}): SettingsValidationResult {
-	const issues = new Issues();
-	const settings = structuredClone(DEFAULT_SETTINGS);
-	if (!isRecord(raw)) {
-		issues.add("(root)", `expected a map, got ${describe(raw)}`);
-		return { settings, issues: issues.list, coercions: issues.coercions };
-	}
-	issues.unknownKeys("", raw, TOP_LEVEL_KEYS);
-	if ("version" in raw && raw.version !== 2) {
-		issues.add(
-			"version",
-			`expected 2, got ${describe(raw.version)}; only version 2 is read: move settings.yaml aside and the next pancode run writes a version-2 file with the defaults`,
-		);
-	}
-
-	if ("funding" in raw) {
-		const definitions = fundingMap(issues, "funding", raw.funding);
-		if (definitions) {
-			for (const [id, value] of Object.entries(definitions)) {
-				const path = `funding.${id}`;
-				if (!FUNDING_ID_PATTERN.test(id) || Object.hasOwn(Object.prototype, id)) {
-					issues.add(
-						path,
-						"expected a pool identifier of up to 48 letters, digits, hyphens or underscores, starting with a letter",
-					);
-					continue;
-				}
-				const pool = validateFundingPool(issues, path, value);
-				if (pool !== undefined) settings.funding[id] = pool;
-			}
-		}
-	}
-	if ("connections" in raw) {
-		if (!Array.isArray(raw.connections)) issues.add("connections", `expected a list, got ${describe(raw.connections)}`);
-		else {
-			const seen = new Set<string>();
-			const connections: PancodeSettings["connections"] = [];
-			for (let index = 0; index < raw.connections.length; index += 1) {
-				const connection = validateConnection(issues, `connections[${index}]`, raw.connections[index], settings.funding);
-				if (!connection) continue;
-				if (seen.has(connection.id)) {
-					issues.add(`connections[${index}].id`, `duplicate connection id '${connection.id}'`);
-					continue;
-				}
-				seen.add(connection.id);
-				connections.push(connection);
-			}
-			settings.connections = connections;
-		}
-	}
-
-	if ("chat" in raw) validateChat(issues, raw.chat, settings);
-	if ("integrations" in raw) validateIntegrations(issues, raw.integrations, settings);
-	if ("fleet" in raw) validateFleet(issues, raw.fleet, settings);
-	if ("context" in raw) validateContext(issues, raw.context, settings);
-	if ("systemOne" in raw) validateSystemOne(issues, raw.systemOne, settings);
-	if ("safety" in raw) validateSafety(issues, raw.safety, settings);
-	if ("interface" in raw) validateInterface(issues, raw.interface, settings);
-	if ("routeSets" in raw) validateRouteSets(issues, raw.routeSets, settings, options.knownAgents);
-	if ("routes" in raw) validateRoutes(issues, raw.routes, settings, options.knownAgents);
-	if ("telemetry" in raw) validateTelemetry(issues, raw.telemetry, settings);
-	if ("report" in raw) validateReport(issues, raw.report, settings);
-	if ("prompts" in raw) validatePrompts(issues, raw.prompts, settings);
-	if ("models" in raw) validateModels(issues, raw.models, settings);
-	if ("store" in raw) validateStore(issues, raw.store, settings);
-
-	return { settings, issues: issues.list, coercions: issues.coercions };
+	const walk: Walk = { issues: new Issues(), settings: structuredClone(DEFAULT_SETTINGS), options };
+	if (!isRecord(raw)) walk.issues.add("(root)", `expected a map, got ${describe(raw)}`);
+	else visitFields(walk, SETTINGS_SCHEMA, "", raw, walk.settings as unknown as Record<string, unknown>);
+	return { settings: walk.settings, issues: walk.issues.list, coercions: walk.issues.coercions };
 }
 
-/** The `chat` section of validateSettings. */
-function validateChat(issues: Issues, value: unknown, settings: PancodeSettings): void {
-	if (!isRecord(value)) issues.add("chat", `expected a map, got ${describe(value)}`);
-	else {
-		const chat = value;
-		issues.unknownKeys("chat", chat, [
-			"modelPicker",
-			"maxOutputTokens",
-			"prewarm",
-			"cacheKeepalive",
-			"loopsUntilStopped",
-			"replyLanguage",
-			"retry",
-			"steering",
-		]);
-		if ("modelPicker" in chat) {
-			if (!isRecord(chat.modelPicker)) issues.add("chat.modelPicker", `expected a map, got ${describe(chat.modelPicker)}`);
-			else {
-				issues.unknownKeys("chat.modelPicker", chat.modelPicker, ["cycleSet", "favorites", "recentLimit"]);
-				if ("cycleSet" in chat.modelPicker) {
-					const parsed = expectStringArray(issues, "chat.modelPicker.cycleSet", chat.modelPicker.cycleSet);
-					if (parsed !== undefined) settings.chat.modelPicker.cycleSet = normalizeCycleSet(parsed);
-				}
-				if ("favorites" in chat.modelPicker) {
-					const parsed = expectStringArray(issues, "chat.modelPicker.favorites", chat.modelPicker.favorites);
-					if (parsed !== undefined) settings.chat.modelPicker.favorites = normalizeModelRefs(parsed, settings.connections);
-				}
-				if ("recentLimit" in chat.modelPicker) {
-					const parsed = expectInteger(issues, "chat.modelPicker.recentLimit", chat.modelPicker.recentLimit, { min: 1 });
-					if (parsed !== undefined) settings.chat.modelPicker.recentLimit = parsed;
-				}
-			}
-		}
-		if ("maxOutputTokens" in chat) {
-			const parsed = expectInteger(issues, "chat.maxOutputTokens", chat.maxOutputTokens, { min: 0 });
-			if (parsed !== undefined) settings.chat.maxOutputTokens = parsed;
-		}
-		if ("prewarm" in chat) {
-			const parsed = expectBoolean(issues, "chat.prewarm", chat.prewarm);
-			if (parsed !== undefined) settings.chat.prewarm = parsed;
-		}
-		if ("cacheKeepalive" in chat) {
-			const parsed = expectBoolean(issues, "chat.cacheKeepalive", chat.cacheKeepalive);
-			if (parsed !== undefined) settings.chat.cacheKeepalive = parsed;
-		}
-		if ("loopsUntilStopped" in chat) {
-			const parsed = expectBoolean(issues, "chat.loopsUntilStopped", chat.loopsUntilStopped);
-			if (parsed !== undefined) settings.chat.loopsUntilStopped = parsed;
-		}
-		if ("replyLanguage" in chat) {
-			if (chat.replyLanguage === null) settings.chat.replyLanguage = null;
-			else if (typeof chat.replyLanguage !== "string") {
-				issues.add("chat.replyLanguage", `expected a BCP 47 language tag or null, got ${describe(chat.replyLanguage)}`);
-			} else {
-				const parsed = parseReplyLanguage(chat.replyLanguage);
-				if (parsed.ok) settings.chat.replyLanguage = parsed.tag;
-				else issues.add("chat.replyLanguage", parsed.reason);
-			}
-		}
-		if ("retry" in chat) {
-			if (!isRecord(chat.retry)) issues.add("chat.retry", `expected a map, got ${describe(chat.retry)}`);
-			else {
-				issues.unknownKeys("chat.retry", chat.retry, [
-					"enabled",
-					"maxRetries",
-					"baseDelayMs",
-					"maxDelayMs",
-					"streamStallMs",
-					"firstTokenStallMs",
-				]);
-				if ("enabled" in chat.retry) {
-					const parsed = expectBoolean(issues, "chat.retry.enabled", chat.retry.enabled);
-					if (parsed !== undefined) settings.chat.retry.enabled = parsed;
-				}
-				for (const key of ["maxRetries", "baseDelayMs", "maxDelayMs", "streamStallMs", "firstTokenStallMs"] as const) {
-					if (!(key in chat.retry)) continue;
-					const parsed = expectInteger(issues, `chat.retry.${key}`, chat.retry[key], { min: 0 });
-					if (parsed !== undefined) settings.chat.retry[key] = parsed;
-				}
-			}
-		}
-		if ("steering" in chat) {
-			if (!isRecord(chat.steering)) issues.add("chat.steering", `expected a map, got ${describe(chat.steering)}`);
-			else {
-				issues.unknownKeys("chat.steering", chat.steering, ["triage"]);
-				if ("triage" in chat.steering) {
-					const triage = chat.steering.triage;
-					if (!isRecord(triage)) issues.add("chat.steering.triage", `expected a map, got ${describe(triage)}`);
-					else {
-						const path = "chat.steering.triage";
-						const target = settings.chat.steering.triage;
-						issues.unknownKeys(path, triage, ["enabled", "minQueued", "timeoutMs", "autoInterrupt"]);
-						for (const key of ["enabled", "autoInterrupt"] as const) {
-							if (!(key in triage)) continue;
-							const parsed = expectBoolean(issues, `${path}.${key}`, triage[key]);
-							if (parsed !== undefined) target[key] = parsed;
-						}
-						for (const [key, min] of [
-							["minQueued", 1],
-							["timeoutMs", 1],
-						] as const) {
-							if (!(key in triage)) continue;
-							const parsed = expectInteger(issues, `${path}.${key}`, triage[key], { min });
-							if (parsed !== undefined) target[key] = parsed;
-						}
-					}
-				}
-			}
+function visitFields(
+	walk: Walk,
+	node: SettingsMapNode,
+	path: string,
+	raw: Record<string, unknown>,
+	target: Record<string, unknown>,
+): void {
+	const keys = node.order ?? Object.keys(node.fields);
+	walk.issues.unknownKeys(path, raw, keys);
+	for (const key of keys) {
+		if (!(key in raw)) continue;
+		const child = node.fields[key] as SettingsNode;
+		const childPath = path ? `${path}.${key}` : key;
+		if ("fields" in child) visitMap(walk, child, childPath, raw[key], target[key] as Record<string, unknown>);
+		else {
+			const parsed = checkLeaf(walk, child, childPath, raw[key]);
+			if (parsed !== undefined) target[key] = parsed;
 		}
 	}
 }
 
-/** The `fleet` section of validateSettings. */
-function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings): void {
-	let rawFleet: Record<string, unknown> | null = null;
-	if (!isRecord(value)) issues.add("fleet", `expected a map, got ${describe(value)}`);
-	else {
-		rawFleet = value;
-		issues.unknownKeys("fleet", rawFleet, [
-			"rosters",
-			"hosts",
-			"permissions",
-			"concurrency",
-			"staggerSharedPrefix",
-			"keepPeerInstructionFiles",
-			"worktrees",
-			"retry",
-			"limits",
-			"history",
-		]);
+function visitMap(
+	walk: Walk,
+	node: SettingsMapNode,
+	path: string,
+	value: unknown,
+	target: Record<string, unknown>,
+): void {
+	if (node.validate !== undefined) SECTION_VALIDATORS[node.validate](walk, value);
+	else if (!isRecord(value)) walk.issues.add(path, `expected a map, got ${describe(value)}`);
+	else visitFields(walk, node, path, value, target);
+}
+
+function checkLeaf(walk: Walk, node: SettingsLeafNode, path: string, value: unknown): unknown {
+	const { issues } = walk;
+	if (value === null && node.nullable) return node.optional ? undefined : null;
+	const check = node.check;
+	switch (check.type) {
+		case "bool":
+			return expectBoolean(issues, path, value);
+		case "int":
+			return expectInteger(issues, path, value, check);
+		case "num":
+			return expectNumber(issues, path, value, check);
+		case "enum":
+			return expectEnum(issues, path, value, check.choices);
+		case "string":
+			return expectString(issues, path, value);
+		case "strings":
+			return expectStringArray(issues, path, value);
+		case "custom":
+			return CUSTOM_CHECKS[check.id](walk, path, value);
+		case "section":
+			return undefined;
 	}
-	if (rawFleet && "hosts" in rawFleet) {
-		if (!Array.isArray(rawFleet.hosts)) issues.add("fleet.hosts", `expected a list, got ${describe(rawFleet.hosts)}`);
-		else {
-			const seen = new Set<string>();
-			settings.fleet.hosts = rawFleet.hosts
-				.map((entry, index) => validateFleetHost(issues, `fleet.hosts[${index}]`, entry, seen))
-				.filter((entry): entry is FleetHostConfig => entry !== null);
-		}
+}
+
+/** Keeps the entries of a string list that `problem` accepts, reporting each refused one on the list's path. */
+function filteredList(
+	walk: Walk,
+	path: string,
+	value: unknown,
+	problem: (entry: string) => string | null,
+	quote = false,
+): string[] | undefined {
+	return expectStringArray(walk.issues, path, value)?.filter((entry) => {
+		const reason = problem(entry);
+		if (reason !== null) walk.issues.add(path, `${quote ? JSON.stringify(entry) : entry}: ${reason}`);
+		return reason === null;
+	});
+}
+
+/** A fraction that must stay below 1, with `low` as its exclusive or inclusive floor. */
+function fraction(walk: Walk, path: string, value: unknown, floor: ">" | ">="): number | undefined {
+	const parsed = expectNumber(walk.issues, path, value);
+	if (parsed === undefined) return undefined;
+	if ((floor === ">" ? parsed <= 0 : parsed < 0) || parsed >= 1) {
+		walk.issues.add(path, `expected a number ${floor} 0 and < 1, got ${parsed}`);
+		return undefined;
 	}
-	if (rawFleet) {
-		if ("rosters" in rawFleet) {
-			if (!isRecord(rawFleet.rosters)) issues.add("fleet.rosters", `expected a map, got ${describe(rawFleet.rosters)}`);
-			else {
-				const rosters: PancodeSettings["fleet"]["rosters"] = {};
-				for (const [rawName, rawRoster] of Object.entries(rawFleet.rosters)) {
-					const name = rawName.trim();
-					const path = `fleet.rosters.${name}`;
-					if (!name) {
-						issues.add("fleet.rosters", "empty roster name");
-						continue;
-					}
-					if (!isRecord(rawRoster)) {
-						issues.add(path, `expected a map, got ${describe(rawRoster)}`);
-						continue;
-					}
-					issues.unknownKeys(path, rawRoster, ["members"]);
-					if (!Array.isArray(rawRoster.members)) {
-						issues.add(`${path}.members`, "expected a list");
-						continue;
-					}
-					if (rawRoster.members.length < 2 || rawRoster.members.length > 5)
-						issues.add(`${path}.members`, "expected 2 to 5 members");
-					const members: PancodeSettings["fleet"]["rosters"][string]["members"] = [];
-					const labels = new Set<string>();
-					for (const [index, rawMember] of rawRoster.members.entries()) {
-						const memberPath = `${path}.members[${index}]`;
-						if (!isRecord(rawMember)) {
-							issues.add(memberPath, `expected a map, got ${describe(rawMember)}`);
-							continue;
-						}
-						issues.unknownKeys(memberPath, rawMember, ["label", "route", "color", "agent"]);
-						const label = expectString(issues, `${memberPath}.label`, rawMember.label);
-						if (label !== undefined && !COUNCIL_MEMBER_LABEL_PATTERN.test(label))
-							issues.add(`${memberPath}.label`, "expected [a-z][a-z0-9_-]{0,31}");
-						if (label !== undefined && labels.has(label)) issues.add(`${memberPath}.label`, "duplicate label");
-						if (label !== undefined) labels.add(label);
-						const rawRoute = rawMember.route;
-						let route: string | string[] | undefined;
-						const validRouteShape =
-							typeof rawRoute === "string" || (Array.isArray(rawRoute) && rawRoute.every((item) => typeof item === "string"));
-						if (!validRouteShape) {
-							issues.add(`${memberPath}.route`, `expected a route target or list of targets, got ${describe(rawRoute)}`);
-						} else {
-							const parsedRoute = parseRouteTable({ seat: rawRoute });
-							const parsedTargets = parsedRoute.table.routes.seat?.to ?? [];
-							if (parsedRoute.issues.length > 0 || parsedTargets.length === 0) {
-								issues.add(`${memberPath}.route`, parsedRoute.issues[0]?.message ?? "expected a route target");
-							} else {
-								route = typeof rawRoute === "string" ? rawRoute.trim() : rawRoute.map((item) => item.trim());
-								const externalIds = new Set(settings.integrations.externalAgents.entries.map((entry) => entry.id));
-								for (const target of parsedTargets) {
-									if (target === "main") continue;
-									if (target.connection.startsWith("acp:")) {
-										const peerId = target.connection.slice("acp:".length);
-										if (!peerId || !externalIds.has(peerId)) {
-											issues.add(`${memberPath}.route`, `unknown external agent '${peerId}'`);
-										}
-									} else if (!settings.connections.some((entry) => entry.id === target.connection)) {
-										issues.add(`${memberPath}.route`, `unknown connection '${target.connection}'`);
-									}
-								}
-							}
-						}
-						const color =
-							rawMember.color === undefined ? undefined : expectString(issues, `${memberPath}.color`, rawMember.color);
-						if (color !== undefined && !THEME_NAMED_COLORS.includes(color as never) && !/^#[0-9a-fA-F]{6}$/u.test(color)) {
-							issues.add(`${memberPath}.color`, "expected a theme named color or 6-digit hex color");
-						}
-						const agent =
-							rawMember.agent === undefined ? undefined : expectString(issues, `${memberPath}.agent`, rawMember.agent);
-						if (agent === "auto") issues.add(`${memberPath}.agent`, "'auto' is not a council member agent");
-						if (label === undefined || route === undefined) continue;
-						members.push({
-							label,
-							route,
-							...(color ? { color } : {}),
-							...(agent && agent !== "auto" ? { agent } : {}),
-						});
-					}
-					if (rawRoster.members.length >= 2 && rawRoster.members.length <= 5 && members.length === rawRoster.members.length)
-						rosters[name] = { members };
-				}
-				settings.fleet.rosters = rosters;
-			}
-		}
-		if ("permissions" in rawFleet) {
-			if (!isRecord(rawFleet.permissions))
-				issues.add("fleet.permissions", `expected a map, got ${describe(rawFleet.permissions)}`);
-			else {
-				issues.unknownKeys("fleet.permissions", rawFleet.permissions, ["mode", "escalation"]);
-				if ("mode" in rawFleet.permissions) {
-					const parsed = expectEnum(issues, "fleet.permissions.mode", rawFleet.permissions.mode, WORKER_PERMISSION_MODES);
-					if (parsed !== undefined) settings.fleet.permissions.mode = parsed;
-				}
-				if ("escalation" in rawFleet.permissions) {
-					if (!isRecord(rawFleet.permissions.escalation))
-						issues.add("fleet.permissions.escalation", `expected a map, got ${describe(rawFleet.permissions.escalation)}`);
-					else {
-						const escalation = rawFleet.permissions.escalation;
-						issues.unknownKeys("fleet.permissions.escalation", escalation, ["timeoutMs", "fallback"]);
-						if ("timeoutMs" in escalation) {
-							// The escalation deadline is armed as a timer; past MAX_TIMER_DELAY_MS Node fires it at once, so clamp
-							// integers above the timer ceiling rather than failing the whole settings file.
-							const parsed = expectInteger(issues, "fleet.permissions.escalation.timeoutMs", escalation.timeoutMs, {
-								min: 1,
-							});
-							if (parsed !== undefined) settings.fleet.permissions.escalation.timeoutMs = Math.min(MAX_TIMER_DELAY_MS, parsed);
-						}
-						if ("fallback" in escalation) {
-							const parsed = expectEnum(issues, "fleet.permissions.escalation.fallback", escalation.fallback, [
-								"deny",
-								"fail",
-							] as const);
-							if (parsed !== undefined) settings.fleet.permissions.escalation.fallback = parsed;
-						}
-					}
-				}
-			}
-		}
-		if ("concurrency" in rawFleet) {
-			if (rawFleet.concurrency === "auto") settings.fleet.concurrency = "auto";
-			else {
-				const parsed = expectInteger(issues, "fleet.concurrency", rawFleet.concurrency, { min: 1 });
-				if (parsed !== undefined) settings.fleet.concurrency = parsed;
-			}
-		}
-		if ("staggerSharedPrefix" in rawFleet) {
-			const parsed = expectBoolean(issues, "fleet.staggerSharedPrefix", rawFleet.staggerSharedPrefix);
-			if (parsed !== undefined) settings.fleet.staggerSharedPrefix = parsed;
-		}
-		if ("keepPeerInstructionFiles" in rawFleet) {
-			const parsed = expectStringArray(issues, "fleet.keepPeerInstructionFiles", rawFleet.keepPeerInstructionFiles);
-			if (parsed !== undefined) settings.fleet.keepPeerInstructionFiles = parsed;
-		}
-		if ("worktrees" in rawFleet) {
-			const rawWorktrees = rawFleet.worktrees;
-			if (!isRecord(rawWorktrees)) {
-				issues.add("fleet.worktrees", `expected a mapping, got ${describe(rawWorktrees)}`);
-			} else {
-				issues.unknownKeys("fleet.worktrees", rawWorktrees, ["root"]);
-				if ("root" in rawWorktrees) {
-					const root = rawWorktrees.root;
-					if (
-						typeof root === "string" &&
-						(root === "auto" || root === "tmpfs" || root === "disk" || (isAbsolute(root) && !root.includes("\0")))
-					) {
-						settings.fleet.worktrees.root = root;
-					} else {
-						issues.add(
-							"fleet.worktrees.root",
-							`expected auto, tmpfs, disk, or an absolute path, got ${describe(rawWorktrees.root)}`,
-						);
-					}
-				}
-			}
-		}
-		for (const [blockName, fields] of [
-			[
-				"retry",
-				[
-					["maxRetries", 0],
-					["routeCooldownMs", 0],
-					["breakerThreshold", 1],
-				],
-			],
-			[
-				"limits",
-				[
-					["toolCallsPerRun", 1],
-					["runTimeoutMs", 1],
-					["internalRunTimeoutMs", 1],
-				],
-			],
-			["history", [["maxRuns", 1]]],
-		] as const) {
-			if (!(blockName in rawFleet)) continue;
-			const block = rawFleet[blockName];
-			if (!isRecord(block)) {
-				issues.add(`fleet.${blockName}`, `expected a map, got ${describe(block)}`);
+	return parsed;
+}
+
+const CUSTOM_CHECKS: Readonly<Record<SettingsCustomCheckId, CustomCheck>> = {
+	version: ({ issues }, path, value) => {
+		if (value !== 2)
+			issues.add(
+				path,
+				`expected 2, got ${describe(value)}; only version 2 is read: move settings.yaml aside and the next pancode run writes a version-2 file with the defaults`,
+			);
+		return undefined;
+	},
+	funding: ({ issues }, path, value) => {
+		const definitions = fundingMap(issues, path, value);
+		if (!definitions) return undefined;
+		const out: PancodeSettings["funding"] = {};
+		for (const [id, entry] of Object.entries(definitions)) {
+			const poolPath = `${path}.${id}`;
+			if (!FUNDING_ID_PATTERN.test(id) || Object.hasOwn(Object.prototype, id)) {
+				issues.add(
+					poolPath,
+					"expected a pool identifier of up to 48 letters, digits, hyphens or underscores, starting with a letter",
+				);
 				continue;
 			}
-			const known = fields.map(([key]) => key);
-			if (blockName === "history") known.push("journal" as never);
-			issues.unknownKeys(`fleet.${blockName}`, block, known);
-			for (const [key, min] of fields) {
-				if (!(key in block)) continue;
-				const parsed = expectInteger(issues, `fleet.${blockName}.${key}`, block[key], { min });
-				if (parsed !== undefined) (settings.fleet[blockName] as unknown as Record<string, unknown>)[key] = parsed;
-			}
-			if (blockName === "history" && "journal" in block) {
-				const parsed = expectBoolean(issues, "fleet.history.journal", block.journal);
-				if (parsed !== undefined) settings.fleet.history.journal = parsed;
-			}
+			const pool = validateFundingPool(issues, poolPath, entry);
+			if (pool !== undefined) out[id] = pool;
 		}
+		return out;
+	},
+	connections: ({ issues, settings }, path, value) => {
+		if (!Array.isArray(value)) {
+			issues.add(path, `expected a list, got ${describe(value)}`);
+			return undefined;
+		}
+		const seen = new Set<string>();
+		const connections: PancodeSettings["connections"] = [];
+		for (let index = 0; index < value.length; index += 1) {
+			const connection = validateConnection(issues, `${path}[${index}]`, value[index], settings.funding);
+			if (!connection) continue;
+			if (seen.has(connection.id)) {
+				issues.add(`${path}[${index}].id`, `duplicate connection id '${connection.id}'`);
+				continue;
+			}
+			seen.add(connection.id);
+			connections.push(connection);
+		}
+		return connections;
+	},
+	cycleSet: ({ issues }, path, value) => {
+		const parsed = expectStringArray(issues, path, value);
+		return parsed === undefined ? undefined : normalizeCycleSet(parsed);
+	},
+	favorites: ({ issues, settings }, path, value) => {
+		const parsed = expectStringArray(issues, path, value);
+		return parsed === undefined ? undefined : normalizeModelRefs(parsed, settings.connections);
+	},
+	replyLanguage: ({ issues }, path, value) => {
+		if (value === null) return null;
+		if (typeof value !== "string") {
+			issues.add(path, `expected a BCP 47 language tag or null, got ${describe(value)}`);
+			return undefined;
+		}
+		const parsed = parseReplyLanguage(value);
+		if (parsed.ok) return parsed.tag;
+		issues.add(path, parsed.reason);
+		return undefined;
+	},
+	rosters: readRosters,
+	fleetHosts: ({ issues }, path, value) => {
+		if (!Array.isArray(value)) {
+			issues.add(path, `expected a list, got ${describe(value)}`);
+			return undefined;
+		}
+		const seen = new Set<string>();
+		return value
+			.map((entry, index) => validateFleetHost(issues, `${path}[${index}]`, entry, seen))
+			.filter((entry): entry is FleetHostConfig => entry !== null);
+	},
+	concurrency: ({ issues }, path, value) => (value === "auto" ? "auto" : expectInteger(issues, path, value, { min: 1 })),
+	// The escalation deadline is armed as a timer; past MAX_TIMER_DELAY_MS Node fires it at once, so clamp integers
+	// above the timer ceiling rather than failing the whole settings file.
+	escalationTimeout: ({ issues }, path, value) => {
+		const parsed = expectInteger(issues, path, value, { min: 1 });
+		return parsed === undefined ? undefined : Math.min(MAX_TIMER_DELAY_MS, parsed);
+	},
+	worktreeRoot: ({ issues }, path, root) => {
+		if (
+			typeof root === "string" &&
+			(root === "auto" || root === "tmpfs" || root === "disk" || (isAbsolute(root) && !root.includes("\0")))
+		)
+			return root;
+		issues.add(path, `expected auto, tmpfs, disk, or an absolute path, got ${describe(root)}`);
+		return undefined;
+	},
+	fractionAboveZero: (walk, path, value) => fraction(walk, path, value, ">"),
+	fractionFromZero: (walk, path, value) => fraction(walk, path, value, ">="),
+	modalities: ({ issues }, path, value) => {
+		if (!Array.isArray(value) || value.length === 0) {
+			issues.add(path, "expected a nonempty list");
+			return undefined;
+		}
+		const modalities = value.map((entry, index) => expectEnum(issues, `${path}[${index}]`, entry, SEMANTIC_MODALITIES));
+		if (
+			modalities.every((entry) => entry !== undefined) &&
+			new Set(modalities).size === modalities.length &&
+			modalities.includes("text")
+		)
+			return modalities;
+		issues.add(path, "expected unique modalities including text");
+		return undefined;
+	},
+	inboxes: readInboxes,
+	scratchRoots: (walk, path, value) => filteredList(walk, path, value, scratchRootProblem),
+	liveCheckConnections: (walk, path, value) => {
+		const kept = filteredList(walk, path, value, (id) => {
+			const connection = walk.settings.connections.find((candidate) => candidate.id === id);
+			if (connection === undefined) return "no connection with this id";
+			return LIVE_CHECK_LOGIN_RUNTIMES.has(connection.runtime)
+				? null
+				: `runtime ${connection.runtime} has no login file PanCode can reveal (only ${[...LIVE_CHECK_LOGIN_RUNTIMES].join(", ")})`;
+		});
+		return kept === undefined ? undefined : [...new Set(kept)];
+	},
+	sandboxPassEnv: (walk, path, value) =>
+		filteredList(walk, path, value, (name) =>
+			/^[A-Za-z_][A-Za-z0-9_]*$/u.test(name) ? null : "not an environment variable name",
+		),
+	validationWrappers: (walk, path, value) => filteredList(walk, path, value, validationWrapperProblem, true),
+	confine: (walk, path, value) => {
+		const kept = filteredList(walk, path, value, confineEntryProblem, true);
+		return kept === undefined ? undefined : [...new Set(kept)];
+	},
+	linkedFolders: ({ issues }, path, value) => {
+		const parsed = expectStringArray(issues, path, value);
+		if (!parsed?.some((folder) => !isAbsolute(folder))) return parsed;
+		issues.add(path, "expected absolute folder paths");
+		return undefined;
+	},
+	keybindings: ({ issues }, path, value) => validateKeybindings(issues, path, value),
+	hubReference: ({ issues }, path, value) => {
+		if (value === null || typeof value === "string") return value;
+		issues.add(path, `expected a string or null, got ${describe(value)}`);
+		return undefined;
+	},
+	hubIndex: ({ issues }, path, value) => {
+		if (typeof value === "string") return value.trim();
+		issues.add(path, `expected a string, got ${describe(value)}`);
+		return undefined;
+	},
+	externalAgents: ({ issues, settings }, path, value) => {
+		if (!Array.isArray(value)) {
+			issues.add(path, `expected a list, got ${describe(value)}`);
+			return undefined;
+		}
+		const seen = new Set<string>();
+		return value
+			.map((entry, index) =>
+				validateExternalAgent(issues, `${path}[${index}]`, entry, settings.integrations.externalAgents.defaults, seen),
+			)
+			.filter((entry): entry is ExternalAgent => entry !== null);
+	},
+	routeSets: ({ issues, settings, options }, _path, value) => {
+		validateRouteSets(issues, value, settings, options.knownAgents);
+		return undefined;
+	},
+	routes: ({ issues, settings, options }, _path, value) => {
+		validateRoutes(issues, value, settings, options.knownAgents);
+		return undefined;
+	},
+	models: ({ issues, settings }, _path, value) => {
+		validateModels(issues, value, settings);
+		return undefined;
+	},
+};
+
+const SECTION_VALIDATORS: Readonly<Record<SettingsSectionValidatorId, SectionValidator>> = {
+	fleetWorktrees: (walk, value) => {
+		if (!isRecord(value)) {
+			walk.issues.add("fleet.worktrees", `expected a mapping, got ${describe(value)}`);
+			return;
+		}
+		visitFields(
+			walk,
+			SETTINGS_SCHEMA.fields.fleet.fields.worktrees,
+			"fleet.worktrees",
+			value,
+			walk.settings.fleet.worktrees as unknown as Record<string, unknown>,
+		);
+	},
+	systemOne: ({ issues, settings }, value) => validateSystemOne(issues, value, settings),
+	egress: ({ issues, settings }, value) => validateEgress(issues, value, settings),
+	homeReads: ({ issues, settings }, value) => validateHomeReads(issues, value, settings),
+	store: ({ issues, settings }, value) => validateStore(issues, value, settings),
+};
+
+/** `fleet.rosters`: named council teams of 2 to 5 members, each a label and a route to a known connection or agent. */
+function readRosters(walk: Walk, rostersPath: string, value: unknown): PancodeSettings["fleet"]["rosters"] | undefined {
+	const { issues } = walk;
+	if (!isRecord(value)) {
+		issues.add(rostersPath, `expected a map, got ${describe(value)}`);
+		return undefined;
 	}
+	const rosters: PancodeSettings["fleet"]["rosters"] = {};
+	for (const [rawName, rawRoster] of Object.entries(value)) {
+		const name = rawName.trim();
+		const path = `${rostersPath}.${name}`;
+		if (!name) {
+			issues.add(rostersPath, "empty roster name");
+			continue;
+		}
+		if (!isRecord(rawRoster)) {
+			issues.add(path, `expected a map, got ${describe(rawRoster)}`);
+			continue;
+		}
+		issues.unknownKeys(path, rawRoster, ["members"]);
+		if (!Array.isArray(rawRoster.members)) {
+			issues.add(`${path}.members`, "expected a list");
+			continue;
+		}
+		if (rawRoster.members.length < 2 || rawRoster.members.length > 5)
+			issues.add(`${path}.members`, "expected 2 to 5 members");
+		const members: PancodeSettings["fleet"]["rosters"][string]["members"] = [];
+		const labels = new Set<string>();
+		for (const [index, rawMember] of rawRoster.members.entries()) {
+			const memberPath = `${path}.members[${index}]`;
+			if (!isRecord(rawMember)) {
+				issues.add(memberPath, `expected a map, got ${describe(rawMember)}`);
+				continue;
+			}
+			issues.unknownKeys(memberPath, rawMember, ["label", "route", "color", "agent"]);
+			const label = expectString(issues, `${memberPath}.label`, rawMember.label);
+			if (label !== undefined && !COUNCIL_MEMBER_LABEL_PATTERN.test(label))
+				issues.add(`${memberPath}.label`, "expected [a-z][a-z0-9_-]{0,31}");
+			if (label !== undefined && labels.has(label)) issues.add(`${memberPath}.label`, "duplicate label");
+			if (label !== undefined) labels.add(label);
+			const route = rosterRoute(walk, `${memberPath}.route`, rawMember.route);
+			const color =
+				rawMember.color === undefined ? undefined : expectString(issues, `${memberPath}.color`, rawMember.color);
+			if (color !== undefined && !THEME_NAMED_COLORS.includes(color as never) && !/^#[0-9a-fA-F]{6}$/u.test(color))
+				issues.add(`${memberPath}.color`, "expected a theme named color or 6-digit hex color");
+			const agent =
+				rawMember.agent === undefined ? undefined : expectString(issues, `${memberPath}.agent`, rawMember.agent);
+			if (agent === "auto") issues.add(`${memberPath}.agent`, "'auto' is not a council member agent");
+			if (label === undefined || route === undefined) continue;
+			members.push({ label, route, ...(color ? { color } : {}), ...(agent && agent !== "auto" ? { agent } : {}) });
+		}
+		if (rawRoster.members.length >= 2 && rawRoster.members.length <= 5 && members.length === rawRoster.members.length)
+			rosters[name] = { members };
+	}
+	return rosters;
 }
 
-/** The `context` section of validateSettings. */
-function validateContext(issues: Issues, value: unknown, settings: PancodeSettings): void {
-	if (!isRecord(value)) issues.add("context", `expected a map, got ${describe(value)}`);
-	else {
-		const context = value;
-		issues.unknownKeys("context", context, ["toolResultMaxBytes", "workingSet", "compaction", "memory", "semantic"]);
-		if ("toolResultMaxBytes" in context) {
-			const parsed = expectInteger(issues, "context.toolResultMaxBytes", context.toolResultMaxBytes, { min: 4096 });
-			if (parsed !== undefined) settings.context.toolResultMaxBytes = parsed;
-		}
-		if ("workingSet" in context) {
-			if (!isRecord(context.workingSet))
-				issues.add("context.workingSet", `expected a map, got ${describe(context.workingSet)}`);
-			else {
-				const workingSet = context.workingSet;
-				issues.unknownKeys("context.workingSet", workingSet, [
-					"enabled",
-					"policy",
-					"profile",
-					"target",
-					"protectLastTurns",
-					"protectLastSteps",
-					"minEvictableTokens",
-					"rearmFraction",
-				]);
-				if ("enabled" in workingSet) {
-					const parsed = expectBoolean(issues, "context.workingSet.enabled", workingSet.enabled);
-					if (parsed !== undefined) settings.context.workingSet.enabled = parsed;
-				}
-				if ("policy" in workingSet) {
-					const parsed = expectEnum(issues, "context.workingSet.policy", workingSet.policy, [
-						"age-horizon",
-						"structural-v1",
-						"structural-v2",
-					] as const);
-					if (parsed !== undefined) settings.context.workingSet.policy = parsed;
-				}
-				if ("profile" in workingSet) {
-					const parsed = expectEnum(issues, "context.workingSet.profile", workingSet.profile, WORKING_SET_PROFILE_IDS);
-					if (parsed !== undefined) settings.context.workingSet.profile = parsed;
-				}
-				if ("target" in workingSet) {
-					const parsed = expectNumber(issues, "context.workingSet.target", workingSet.target);
-					if (parsed !== undefined && (parsed <= 0 || parsed >= 1))
-						issues.add("context.workingSet.target", `expected a number > 0 and < 1, got ${parsed}`);
-					else if (parsed !== undefined) settings.context.workingSet.target = parsed;
-				}
-				for (const [key, min] of [
-					["protectLastTurns", 1],
-					["protectLastSteps", 1],
-					["minEvictableTokens", 0],
-				] as const) {
-					if (!(key in workingSet)) continue;
-					const parsed = expectInteger(issues, `context.workingSet.${key}`, workingSet[key], { min });
-					if (parsed !== undefined) settings.context.workingSet[key] = parsed;
-				}
-				if ("rearmFraction" in workingSet) {
-					const parsed = expectNumber(issues, "context.workingSet.rearmFraction", workingSet.rearmFraction);
-					if (parsed !== undefined && (parsed < 0 || parsed >= 1))
-						issues.add("context.workingSet.rearmFraction", `expected a number >= 0 and < 1, got ${parsed}`);
-					else if (parsed !== undefined) settings.context.workingSet.rearmFraction = parsed;
-				}
-			}
-		}
-		if ("compaction" in context) {
-			if (!isRecord(context.compaction))
-				issues.add("context.compaction", `expected a map, got ${describe(context.compaction)}`);
-			else {
-				const compaction = context.compaction;
-				issues.unknownKeys("context.compaction", compaction, [
-					"provider",
-					"maxTokens",
-					"auto",
-					"threshold",
-					"systemPrompt",
-				]);
-				if ("auto" in compaction) {
-					const parsed = expectBoolean(issues, "context.compaction.auto", compaction.auto);
-					if (parsed !== undefined) settings.context.compaction.auto = parsed;
-				}
-				if ("threshold" in compaction) {
-					const parsed = expectNumber(issues, "context.compaction.threshold", compaction.threshold, { min: 0, max: 1 });
-					if (parsed !== undefined) settings.context.compaction.threshold = parsed;
-				}
-				if ("provider" in compaction) {
-					const parsed = expectEnum(issues, "context.compaction.provider", compaction.provider, ["off", "native"] as const);
-					if (parsed !== undefined) settings.context.compaction.provider = parsed;
-				}
-				if ("maxTokens" in compaction) {
-					const parsed = expectInteger(issues, "context.compaction.maxTokens", compaction.maxTokens, { min: 1 });
-					if (parsed !== undefined) settings.context.compaction.maxTokens = parsed;
-				}
-				if ("systemPrompt" in compaction) {
-					const parsed = expectString(issues, "context.compaction.systemPrompt", compaction.systemPrompt);
-					if (parsed !== undefined) settings.context.compaction.systemPrompt = parsed;
-				}
-			}
-		}
-		if ("memory" in context) {
-			if (!isRecord(context.memory)) issues.add("context.memory", `expected a map, got ${describe(context.memory)}`);
-			else {
-				const memory = context.memory;
-				issues.unknownKeys("context.memory", memory, [
-					"enabled",
-					"sideShare",
-					"surfaces",
-					"cadenceToolCalls",
-					"trajectorySteps",
-					"maxOutputTokens",
-					"timeoutMs",
-				]);
-				if ("enabled" in memory) {
-					const parsed = expectBoolean(issues, "context.memory.enabled", memory.enabled);
-					if (parsed !== undefined) settings.context.memory.enabled = parsed;
-				}
-				if ("sideShare" in memory) {
-					const parsed = expectNumber(issues, "context.memory.sideShare", memory.sideShare, { min: 0 });
-					if (parsed !== undefined) settings.context.memory.sideShare = parsed;
-				}
-				if ("surfaces" in memory) {
-					if (!isRecord(memory.surfaces))
-						issues.add("context.memory.surfaces", `expected a map, got ${describe(memory.surfaces)}`);
-					else {
-						issues.unknownKeys("context.memory.surfaces", memory.surfaces, [
-							"observe",
-							"delivery",
-							"lessons",
-							"correct",
-							"bank",
-							"history",
-						]);
-						if ("observe" in memory.surfaces) {
-							const parsed = expectEnum(issues, "context.memory.surfaces.observe", memory.surfaces.observe, [
-								"off",
-								"on",
-							] as const);
-							if (parsed !== undefined) settings.context.memory.surfaces.observe = parsed;
-						}
-						if ("delivery" in memory.surfaces) {
-							const parsed = expectEnum(
-								issues,
-								"context.memory.surfaces.delivery",
-								memory.surfaces.delivery,
-								MEMORY_DELIVERY_MODES,
-							);
-							if (parsed !== undefined) settings.context.memory.surfaces.delivery = parsed;
-						}
-						if ("lessons" in memory.surfaces) {
-							const parsed = expectEnum(
-								issues,
-								"context.memory.surfaces.lessons",
-								memory.surfaces.lessons,
-								MEMORY_LESSONS_MODES,
-							);
-							if (parsed !== undefined) settings.context.memory.surfaces.lessons = parsed;
-						}
-						for (const key of ["correct", "bank"] as const) {
-							if (!(key in memory.surfaces)) continue;
-							const parsed = expectEnum(issues, `context.memory.surfaces.${key}`, memory.surfaces[key], [
-								"rules",
-								"model",
-							] as const);
-							if (parsed !== undefined) settings.context.memory.surfaces[key] = parsed;
-						}
-						if ("history" in memory.surfaces) {
-							const parsed = expectEnum(issues, "context.memory.surfaces.history", memory.surfaces.history, [
-								"off",
-								"on",
-							] as const);
-							if (parsed !== undefined) settings.context.memory.surfaces.history = parsed;
-						}
-					}
-				}
-				for (const [key, min] of [
-					["cadenceToolCalls", 2],
-					["trajectorySteps", 1],
-					["maxOutputTokens", 1],
-					["timeoutMs", 1],
-				] as const) {
-					if (!(key in memory)) continue;
-					const parsed = expectInteger(issues, `context.memory.${key}`, memory[key], { min });
-					if (parsed !== undefined) settings.context.memory[key] = parsed;
-				}
-			}
-		}
-		if ("semantic" in context) {
-			if (!isRecord(context.semantic)) issues.add("context.semantic", `expected a map, got ${describe(context.semantic)}`);
-			else {
-				const semantic = context.semantic;
-				issues.unknownKeys("context.semantic", semantic, [
-					"enabled",
-					"assetIdentity",
-					"projectorIdentity",
-					"canaryFingerprint",
-					"modalities",
-					"background",
-					"inboxes",
-				]);
-				for (const key of ["enabled", "background"] as const) {
-					if (!(key in semantic)) continue;
-					const parsed = expectBoolean(issues, `context.semantic.${key}`, semantic[key]);
-					if (parsed !== undefined) settings.context.semantic[key] = parsed;
-				}
-				for (const key of ["assetIdentity", "projectorIdentity", "canaryFingerprint"] as const) {
-					if (!(key in semantic)) continue;
-					if (semantic[key] === null) settings.context.semantic[key] = null;
-					else {
-						const parsed = expectString(issues, `context.semantic.${key}`, semantic[key]);
-						if (parsed !== undefined) settings.context.semantic[key] = parsed;
-					}
-				}
-				if ("modalities" in semantic) {
-					if (!Array.isArray(semantic.modalities) || semantic.modalities.length === 0) {
-						issues.add("context.semantic.modalities", "expected a nonempty list");
-					} else {
-						const modalities = semantic.modalities.map((value, index) =>
-							expectEnum(issues, `context.semantic.modalities[${index}]`, value, SEMANTIC_MODALITIES),
-						);
-						if (
-							modalities.every((value) => value !== undefined) &&
-							new Set(modalities).size === modalities.length &&
-							modalities.includes("text")
-						)
-							settings.context.semantic.modalities = modalities as typeof settings.context.semantic.modalities;
-						else issues.add("context.semantic.modalities", "expected unique modalities including text");
-					}
-				}
-				if ("inboxes" in semantic) {
-					if (!Array.isArray(semantic.inboxes)) issues.add("context.semantic.inboxes", "expected a list");
-					else {
-						const inboxes: typeof settings.context.semantic.inboxes = [];
-						const seen = new Set<string>();
-						for (const [index, value] of semantic.inboxes.entries()) {
-							const path = `context.semantic.inboxes[${index}]`;
-							if (!isRecord(value)) {
-								issues.add(path, "expected a map");
-								continue;
-							}
-							issues.unknownKeys(path, value, ["id", "root", "scope", "project"]);
-							const id = expectString(issues, `${path}.id`, value.id);
-							const root = expectString(issues, `${path}.root`, value.root);
-							const scope = expectEnum(issues, `${path}.scope`, value.scope, ["project", "global"] as const);
-							const project = value.project === null ? null : expectString(issues, `${path}.project`, value.project);
-							if (id !== undefined && (!/^[a-z][a-z0-9_-]{0,31}$/u.test(id) || seen.has(id)))
-								issues.add(`${path}.id`, "expected a unique lowercase id up to 32 characters");
-							if (root !== undefined && (!isAbsolute(root) || root.includes("\0")))
-								issues.add(`${path}.root`, "expected an absolute path without NUL");
-							if (scope === "project" && (project === undefined || project === null || !isAbsolute(project)))
-								issues.add(`${path}.project`, "project inbox requires an absolute project path");
-							if (scope === "global" && project !== null) issues.add(`${path}.project`, "global inbox requires null project");
-							if (id !== undefined && root !== undefined && scope !== undefined && project !== undefined) {
-								seen.add(id);
-								inboxes.push({ id, root, scope, project });
-							}
-						}
-						settings.context.semantic.inboxes = inboxes;
-					}
-				}
-			}
+/** One roster member's route: a target or target list whose connections and external agents exist. */
+function rosterRoute(walk: Walk, path: string, rawRoute: unknown): string | string[] | undefined {
+	const { issues, settings } = walk;
+	if (
+		!(typeof rawRoute === "string" || (Array.isArray(rawRoute) && rawRoute.every((item) => typeof item === "string")))
+	) {
+		issues.add(path, `expected a route target or list of targets, got ${describe(rawRoute)}`);
+		return undefined;
+	}
+	const parsedRoute = parseRouteTable({ seat: rawRoute });
+	const parsedTargets = parsedRoute.table.routes.seat?.to ?? [];
+	if (parsedRoute.issues.length > 0 || parsedTargets.length === 0) {
+		issues.add(path, parsedRoute.issues[0]?.message ?? "expected a route target");
+		return undefined;
+	}
+	const externalIds = new Set(settings.integrations.externalAgents.entries.map((entry) => entry.id));
+	for (const target of parsedTargets) {
+		if (target === "main") continue;
+		if (target.connection.startsWith("acp:")) {
+			const peerId = target.connection.slice("acp:".length);
+			if (!peerId || !externalIds.has(peerId)) issues.add(path, `unknown external agent '${peerId}'`);
+		} else if (!settings.connections.some((entry) => entry.id === target.connection)) {
+			issues.add(path, `unknown connection '${target.connection}'`);
 		}
 	}
+	return typeof rawRoute === "string" ? rawRoute.trim() : rawRoute.map((item: string) => item.trim());
 }
 
-/** The `safety` section of validateSettings. */
-function validateSafety(issues: Issues, value: unknown, settings: PancodeSettings): void {
-	if (!isRecord(value)) issues.add("safety", `expected a map, got ${describe(value)}`);
-	else {
-		const safety = value;
-		issues.unknownKeys("safety", safety, [
-			"autonomy",
-			"limits",
-			"review",
-			"resources",
-			"sandbox",
-			"egress",
-			"scratchRoots",
-			"sandboxPassEnv",
-			"liveCheckConnections",
-			"sandboxUnixSockets",
-			"sandboxUnconfinedLocalWorkers",
-			"workerIsolation",
-			"sandboxCacheMaxGiB",
-			"confine",
-			"homeReads",
-			"snapshots",
-			"validationWrappers",
-			"unattendedAfterMs",
-			"yoloAccepted",
-			"yoloConfinement",
-			"yoloUnconfinedAccepted",
-			"judge",
-		]);
-		if ("autonomy" in safety) {
-			const parsed = expectEnum(issues, "safety.autonomy", safety.autonomy, AUTONOMY_LEVELS);
-			if (parsed !== undefined) settings.safety.autonomy = parsed;
-		}
-		readSandboxOptions(issues, safety, settings);
-		if ("snapshots" in safety) {
-			const parsed = expectEnum(issues, "safety.snapshots", safety.snapshots, WORKSPACE_SNAPSHOT_MODES);
-			if (parsed !== undefined) settings.safety.snapshots = parsed;
-		}
-		if ("scratchRoots" in safety) {
-			const parsed = expectStringArray(issues, "safety.scratchRoots", safety.scratchRoots);
-			if (parsed !== undefined) {
-				settings.safety.scratchRoots = parsed.filter((root) => {
-					const problem = scratchRootProblem(root);
-					if (problem !== null) issues.add("safety.scratchRoots", `${root}: ${problem}`);
-					return problem === null;
-				});
-			}
-		}
-		if ("liveCheckConnections" in safety) {
-			const parsed = expectStringArray(issues, "safety.liveCheckConnections", safety.liveCheckConnections);
-			if (parsed !== undefined) {
-				settings.safety.liveCheckConnections = [
-					...new Set(
-						parsed.filter((id) => {
-							const connection = settings.connections.find((candidate) => candidate.id === id);
-							const problem =
-								connection === undefined
-									? "no connection with this id"
-									: LIVE_CHECK_LOGIN_RUNTIMES.has(connection.runtime)
-										? null
-										: `runtime ${connection.runtime} has no login file PanCode can reveal (only ${[...LIVE_CHECK_LOGIN_RUNTIMES].join(", ")})`;
-							if (problem !== null) issues.add("safety.liveCheckConnections", `${id}: ${problem}`);
-							return problem === null;
-						}),
-					),
-				];
-			}
-		}
-		if ("sandboxPassEnv" in safety) {
-			const parsed = expectStringArray(issues, "safety.sandboxPassEnv", safety.sandboxPassEnv);
-			if (parsed !== undefined) {
-				settings.safety.sandboxPassEnv = parsed.filter((name) => {
-					const valid = /^[A-Za-z_][A-Za-z0-9_]*$/u.test(name);
-					if (!valid) issues.add("safety.sandboxPassEnv", `${name}: not an environment variable name`);
-					return valid;
-				});
-			}
-		}
-		if ("validationWrappers" in safety) {
-			const parsed = expectStringArray(issues, "safety.validationWrappers", safety.validationWrappers);
-			if (parsed !== undefined) {
-				settings.safety.validationWrappers = parsed.filter((entry) => {
-					const problem = validationWrapperProblem(entry);
-					if (problem !== null) issues.add("safety.validationWrappers", `${JSON.stringify(entry)}: ${problem}`);
-					return problem === null;
-				});
-			}
-		}
-		if ("sandboxCacheMaxGiB" in safety) {
-			const parsed = expectNumber(issues, "safety.sandboxCacheMaxGiB", safety.sandboxCacheMaxGiB, { min: 0 });
-			if (parsed !== undefined) settings.safety.sandboxCacheMaxGiB = parsed;
-		}
-		if ("yoloAccepted" in safety) {
-			const parsed = expectBoolean(issues, "safety.yoloAccepted", safety.yoloAccepted);
-			if (parsed !== undefined) settings.safety.yoloAccepted = parsed;
-		}
-		if ("yoloConfinement" in safety) {
-			const parsed = expectEnum(issues, "safety.yoloConfinement", safety.yoloConfinement, YOLO_CONFINEMENTS);
-			if (parsed !== undefined) settings.safety.yoloConfinement = parsed;
-		}
-		if ("yoloUnconfinedAccepted" in safety) {
-			const parsed = expectBoolean(issues, "safety.yoloUnconfinedAccepted", safety.yoloUnconfinedAccepted);
-			if (parsed !== undefined) settings.safety.yoloUnconfinedAccepted = parsed;
-		}
-		if ("unattendedAfterMs" in safety) {
-			const parsed = expectInteger(issues, "safety.unattendedAfterMs", safety.unattendedAfterMs, { min: 0 });
-			if (parsed !== undefined) settings.safety.unattendedAfterMs = parsed;
-		}
-		if ("judge" in safety) {
-			if (!isRecord(safety.judge)) issues.add("safety.judge", `expected a map, got ${describe(safety.judge)}`);
-			else {
-				const judge = safety.judge;
-				issues.unknownKeys("safety.judge", judge, ["enabled", "environment", "allow", "deny"]);
-				if ("enabled" in judge) {
-					const parsed = expectBoolean(issues, "safety.judge.enabled", judge.enabled);
-					if (parsed !== undefined) settings.safety.judge.enabled = parsed;
-				}
-				for (const key of ["environment", "allow", "deny"] as const) {
-					if (!(key in judge)) continue;
-					const parsed = expectStringArray(issues, `safety.judge.${key}`, judge[key]);
-					if (parsed !== undefined) settings.safety.judge[key] = parsed;
-				}
-			}
-		}
-		if ("limits" in safety) {
-			if (!isRecord(safety.limits)) issues.add("safety.limits", `expected a map, got ${describe(safety.limits)}`);
-			else {
-				const limits = safety.limits;
-				issues.unknownKeys("safety.limits", limits, [
-					"sessionCostUsd",
-					"chatToolCallsPerTurn",
-					"readBytesPerCall",
-					"observationBytesPerTurn",
-					"templateToolCallsPerTurnMax",
-					"templateObservationBytesPerTurnMax",
-					"workerResponseTimeoutMs",
-					"autonomousToolCalls",
-					"autonomousMinutes",
-					"autonomousTokens",
-					"bashIdleTimeoutMs",
-				]);
-				if ("sessionCostUsd" in limits) {
-					const parsed = expectNumber(issues, "safety.limits.sessionCostUsd", limits.sessionCostUsd, { min: 0 });
-					if (parsed !== undefined) settings.safety.limits.sessionCostUsd = parsed;
-				}
-				for (const key of [
-					"chatToolCallsPerTurn",
-					"readBytesPerCall",
-					"observationBytesPerTurn",
-					"workerResponseTimeoutMs",
-				] as const) {
-					if (!(key in limits)) continue;
-					const parsed = expectInteger(issues, `safety.limits.${key}`, limits[key], { min: 1 });
-					if (parsed !== undefined) settings.safety.limits[key] = parsed;
-				}
-				for (const key of ["autonomousToolCalls", "autonomousMinutes", "autonomousTokens", "bashIdleTimeoutMs"] as const) {
-					if (!(key in limits)) continue;
-					const parsed = expectInteger(issues, `safety.limits.${key}`, limits[key], { min: 0 });
-					if (parsed !== undefined) settings.safety.limits[key] = parsed;
-				}
-				for (const key of ["templateToolCallsPerTurnMax", "templateObservationBytesPerTurnMax"] as const) {
-					if (!(key in limits)) continue;
-					if (limits[key] === null) {
-						settings.safety.limits[key] = null;
-						continue;
-					}
-					const parsed = expectInteger(issues, `safety.limits.${key}`, limits[key], { min: 1 });
-					if (parsed !== undefined) settings.safety.limits[key] = parsed;
-				}
-			}
-		}
-		if ("resources" in safety) validateSafetyResources(issues, safety.resources, settings);
-		if ("review" in safety) validateSafetyReview(issues, safety.review, settings);
+/** `context.semantic.inboxes`: registered source folders, each a unique id, an absolute root and its scope. */
+function readInboxes(
+	walk: Walk,
+	inboxesPath: string,
+	value: unknown,
+): PancodeSettings["context"]["semantic"]["inboxes"] | undefined {
+	const { issues } = walk;
+	if (!Array.isArray(value)) {
+		issues.add(inboxesPath, "expected a list");
+		return undefined;
 	}
-}
-
-/** The `interface` section of validateSettings. */
-function validateInterface(issues: Issues, value: unknown, settings: PancodeSettings): void {
-	if (!isRecord(value)) issues.add("interface", `expected a map, got ${describe(value)}`);
-	else {
-		const ui = value;
-		issues.unknownKeys("interface", ui, [
-			"exitSummary",
-			"outputDetail",
-			"smoothStreaming",
-			"mode",
-			"frameRate",
-			"fullscreenScrollbar",
-			"terminalProgress",
-			"desktopNotifications",
-			"autoUpdate",
-			"guiTurnCapacity",
-			"home",
-			"keybindings",
-			"optionAsAlt",
-			"linkedFolders",
-			"launchTarget",
-			"windowStartState",
-			"openAtLogin",
-		]);
-		if ("frameRate" in ui) {
-			const parsed = expectInteger(issues, "interface.frameRate", ui.frameRate, {
-				min: MIN_FRAME_RATE,
-				max: MAX_FRAME_RATE,
-			});
-			if (parsed !== undefined) settings.interface.frameRate = parsed;
+	const inboxes: PancodeSettings["context"]["semantic"]["inboxes"] = [];
+	const seen = new Set<string>();
+	for (const [index, entry] of value.entries()) {
+		const path = `${inboxesPath}[${index}]`;
+		if (!isRecord(entry)) {
+			issues.add(path, "expected a map");
+			continue;
 		}
-		if ("guiTurnCapacity" in ui) {
-			const parsed = expectInteger(issues, "interface.guiTurnCapacity", ui.guiTurnCapacity, { min: 1, max: 16 });
-			if (parsed !== undefined) settings.interface.guiTurnCapacity = parsed;
-		}
-		for (const key of ["terminalProgress", "desktopNotifications", "autoUpdate", "openAtLogin"] as const) {
-			if (!(key in ui)) continue;
-			const parsed = expectBoolean(issues, `interface.${key}`, ui[key]);
-			if (parsed !== undefined) (settings.interface as unknown as Record<string, unknown>)[key] = parsed;
-		}
-		if ("outputDetail" in ui) {
-			const style = normalizeOutputStyle(ui.outputDetail);
-			if (style) settings.interface.outputDetail = style;
-			else issues.add("interface.outputDetail", "expected compact, standard, or detailed");
-		}
-		if ("exitSummary" in ui) {
-			const style = normalizeExitSummaryStyle(ui.exitSummary);
-			if (style) settings.interface.exitSummary = style;
-			else issues.add("interface.exitSummary", "expected on or off");
-		}
-		for (const [key, allowed] of [
-			["smoothStreaming", ["off", "auto", "on"]],
-			["mode", ["regular", "fullscreen"]],
-			["fullscreenScrollbar", ["hidden", "auto", "always"]],
-			["home", ["auto", "off"]],
-			["optionAsAlt", OPTION_AS_ALT_VALUES],
-			["launchTarget", WINDOW_LAUNCH_TARGETS],
-			["windowStartState", WINDOW_START_STATES],
-		] as const) {
-			if (!(key in ui)) continue;
-			const parsed = expectEnum(issues, `interface.${key}`, ui[key], allowed);
-			if (parsed !== undefined) (settings.interface as unknown as Record<string, unknown>)[key] = parsed;
-		}
-		if ("linkedFolders" in ui) {
-			const parsed = expectStringArray(issues, "interface.linkedFolders", ui.linkedFolders);
-			if (parsed?.some((folder) => !isAbsolute(folder)))
-				issues.add("interface.linkedFolders", "expected absolute folder paths");
-			else if (parsed !== undefined) settings.interface.linkedFolders = parsed;
-		}
-		if ("keybindings" in ui)
-			settings.interface.keybindings = validateKeybindings(issues, "interface.keybindings", ui.keybindings);
-	}
-}
-
-/** The `integrations` section of validateSettings. */
-function validateIntegrations(issues: Issues, value: unknown, settings: PancodeSettings): void {
-	if (!isRecord(value)) issues.add("integrations", `expected a map, got ${describe(value)}`);
-	else {
-		const integrations = value;
-		issues.unknownKeys("integrations", integrations, ["externalAgents", "providerPackages", "hub", "git"]);
-		if ("providerPackages" in integrations) {
-			const parsed = expectStringArray(issues, "integrations.providerPackages", integrations.providerPackages);
-			if (parsed !== undefined) settings.integrations.providerPackages = parsed;
-		}
-		if ("hub" in integrations) {
-			if (!isRecord(integrations.hub)) issues.add("integrations.hub", `expected a map, got ${describe(integrations.hub)}`);
-			else {
-				const hub = integrations.hub;
-				issues.unknownKeys("integrations.hub", hub, [
-					"catalog",
-					"remote",
-					"confirmedRemote",
-					"sync",
-					"index",
-					"trustProjectImports",
-				]);
-				for (const key of ["catalog", "remote", "confirmedRemote"] as const) {
-					if (!(key in hub)) continue;
-					const value = hub[key];
-					if (value !== null && typeof value !== "string")
-						issues.add(`integrations.hub.${key}`, `expected a string or null, got ${describe(value)}`);
-					else settings.integrations.hub[key] = value as string | null;
-				}
-				if ("sync" in hub) {
-					const parsed = expectBoolean(issues, "integrations.hub.sync", hub.sync);
-					if (parsed !== undefined) settings.integrations.hub.sync = parsed;
-				}
-				if ("index" in hub) {
-					if (typeof hub.index !== "string")
-						issues.add("integrations.hub.index", `expected a string, got ${describe(hub.index)}`);
-					else settings.integrations.hub.index = hub.index.trim();
-				}
-				if ("trustProjectImports" in hub) {
-					const parsed = expectBoolean(issues, "integrations.hub.trustProjectImports", hub.trustProjectImports);
-					if (parsed !== undefined) settings.integrations.hub.trustProjectImports = parsed;
-				}
-			}
-		}
-		if ("git" in integrations) {
-			if (!isRecord(integrations.git)) issues.add("integrations.git", `expected a map, got ${describe(integrations.git)}`);
-			else {
-				issues.unknownKeys("integrations.git", integrations.git, ["commitAttribution", "commitAuthor"]);
-				if ("commitAttribution" in integrations.git) {
-					const parsed = expectBoolean(issues, "integrations.git.commitAttribution", integrations.git.commitAttribution);
-					if (parsed !== undefined) settings.integrations.git.commitAttribution = parsed;
-				}
-				if ("commitAuthor" in integrations.git) {
-					const parsed = expectEnum(issues, "integrations.git.commitAuthor", integrations.git.commitAuthor, [
-						"auto",
-						"human",
-					] as const);
-					if (parsed !== undefined) settings.integrations.git.commitAuthor = parsed;
-				}
-			}
-		}
-		if ("externalAgents" in integrations) {
-			if (!isRecord(integrations.externalAgents))
-				issues.add("integrations.externalAgents", `expected a map, got ${describe(integrations.externalAgents)}`);
-			else {
-				const external = integrations.externalAgents;
-				issues.unknownKeys("integrations.externalAgents", external, ["entries", "defaults"]);
-				if ("defaults" in external) {
-					if (!isRecord(external.defaults))
-						issues.add("integrations.externalAgents.defaults", `expected a map, got ${describe(external.defaults)}`);
-					else {
-						const defaults = external.defaults;
-						issues.unknownKeys("integrations.externalAgents.defaults", defaults, [
-							"connectTimeoutMs",
-							"turnTimeoutMs",
-							"permissionTimeoutMs",
-							"toolGovernance",
-						]);
-						for (const key of ["connectTimeoutMs", "turnTimeoutMs", "permissionTimeoutMs"] as const) {
-							if (!(key in defaults)) continue;
-							const parsed = expectInteger(issues, `integrations.externalAgents.defaults.${key}`, defaults[key], {
-								min: key === "turnTimeoutMs" ? 0 : 1,
-								max: MAX_TIMER_DELAY_MS,
-							});
-							if (parsed !== undefined) settings.integrations.externalAgents.defaults[key] = parsed;
-						}
-						if ("toolGovernance" in defaults) {
-							const parsed = expectEnum(
-								issues,
-								"integrations.externalAgents.defaults.toolGovernance",
-								defaults.toolGovernance,
-								TOOL_GOVERNANCE,
-							);
-							if (parsed !== undefined) settings.integrations.externalAgents.defaults.toolGovernance = parsed;
-						}
-					}
-				}
-				if ("entries" in external) {
-					if (!Array.isArray(external.entries))
-						issues.add("integrations.externalAgents.entries", `expected a list, got ${describe(external.entries)}`);
-					else {
-						const seen = new Set<string>();
-						settings.integrations.externalAgents.entries = external.entries
-							.map((entry, index) =>
-								validateExternalAgent(
-									issues,
-									`integrations.externalAgents.entries[${index}]`,
-									entry,
-									settings.integrations.externalAgents.defaults,
-									seen,
-								),
-							)
-							.filter((entry): entry is ExternalAgent => entry !== null);
-					}
-				}
-			}
+		issues.unknownKeys(path, entry, ["id", "root", "scope", "project"]);
+		const id = expectString(issues, `${path}.id`, entry.id);
+		const root = expectString(issues, `${path}.root`, entry.root);
+		const scope = expectEnum(issues, `${path}.scope`, entry.scope, ["project", "global"] as const);
+		const project = entry.project === null ? null : expectString(issues, `${path}.project`, entry.project);
+		if (id !== undefined && (!/^[a-z][a-z0-9_-]{0,31}$/u.test(id) || seen.has(id)))
+			issues.add(`${path}.id`, "expected a unique lowercase id up to 32 characters");
+		if (root !== undefined && (!isAbsolute(root) || root.includes("\0")))
+			issues.add(`${path}.root`, "expected an absolute path without NUL");
+		if (scope === "project" && (project === undefined || project === null || !isAbsolute(project)))
+			issues.add(`${path}.project`, "project inbox requires an absolute project path");
+		if (scope === "global" && project !== null) issues.add(`${path}.project`, "global inbox requires null project");
+		if (id !== undefined && root !== undefined && scope !== undefined && project !== undefined) {
+			seen.add(id);
+			inboxes.push({ id, root, scope, project });
 		}
 	}
+	return inboxes;
 }

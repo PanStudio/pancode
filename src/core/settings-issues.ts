@@ -3,7 +3,6 @@
 /** Settings issues: the collector the validators fill, its scalar checks and repairs, and the text an operator reads. */
 
 import { join } from "node:path";
-import type { SettingsFieldName } from "./settings-fields.js";
 import { isRecord } from "./type-guards.js";
 import { resolvePancodeDirs } from "./xdg.js";
 
@@ -229,7 +228,7 @@ export class Issues {
 		this.coercions.push(coercion);
 	}
 
-	unknownKeys(path: string, raw: Record<string, unknown>, known: ReadonlyArray<SettingsFieldName>): void {
+	unknownKeys(path: string, raw: Record<string, unknown>, known: ReadonlyArray<string>): void {
 		const knownSet = new Set<string>(known);
 		for (const key of Object.keys(raw)) {
 			if (!knownSet.has(key)) {
@@ -363,7 +362,7 @@ export function expectMap(
 	issues: Issues,
 	path: string,
 	value: unknown,
-	known?: ReadonlyArray<SettingsFieldName>,
+	known?: ReadonlyArray<string>,
 ): Record<string, unknown> | undefined {
 	if (!isRecord(value)) {
 		issues.add(path, `expected a map, got ${describe(value)}`);

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { settingsChangeKind } from "../core/settings-change-kind.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
+import { settingsChangeKind } from "../core/settings-schema.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { diffSettings } from "../domains/config/classify.js";
 import type { ConfigContract } from "../domains/config/contract.js";

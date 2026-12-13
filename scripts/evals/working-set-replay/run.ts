@@ -2,13 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import {
-	DEFAULT_WORKING_SET_SETTINGS,
-	WORKING_SET_PROFILE_IDS,
-	type WorkingSetProfileId,
-} from "../../../src/core/defaults.js";
+import { DEFAULT_WORKING_SET_SETTINGS, type WorkingSetProfileId } from "../../../src/core/defaults.js";
 import { gitExecFileSync } from "../../../src/core/internal-git-run.js";
 import { makeDirectory } from "../../../src/core/make-directory.js";
+import { WORKING_SET_PROFILE_IDS } from "../../../src/core/settings-schema.js";
 import { buildPathIndex } from "../../../src/domains/context/working-set/path-index.js";
 import { DEFAULT_KEEP_RECENT_TOKENS } from "../../../src/domains/session/compaction/defaults.js";
 import { makeOraclePolicy, makeRandomPolicy, nonePolicy, resolveReplayPolicy } from "./controls.js";

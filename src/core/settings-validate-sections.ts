@@ -12,7 +12,7 @@ import {
 	validateStoreRoots,
 } from "@pancode/store/paths";
 import type { PancodeSettings } from "./config.js";
-import { PROFILE_IDS, STORE_BACKEND_KINDS, type StoreS3Setting, type StoreSharedSetting } from "./defaults.js";
+import { PROFILE_IDS, type StoreS3Setting, type StoreSharedSetting } from "./defaults.js";
 import { MODEL_TIERS } from "./model-tier.js";
 import { formatRouteEntry, type RouteSetRaw, type RouteSetsRaw, type RouteTableRaw } from "./route-layers.js";
 import {
@@ -39,7 +39,7 @@ import {
 	fieldReader,
 	type Issues,
 } from "./settings-issues.js";
-import { TOOL_GOVERNANCE } from "./settings-validate-connection.js";
+import { STORE_BACKEND_KINDS, TOOL_GOVERNANCE } from "./settings-schema.js";
 import { MAX_TIMER_DELAY_MS } from "./timers.js";
 import { isRecord } from "./type-guards.js";
 
@@ -471,18 +471,6 @@ export function validateSystemOne(issues: Issues, rawValue: unknown, settings: P
 	}
 }
 
-const TELEMETRY_CAPTURE_FLAGS = ["content", "deltas", "providerHeaders", "busTrace"] as const;
-
-export function validateTelemetry(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
-	const raw = expectMap(issues, "telemetry", rawValue, ["mode", "research"]);
-	if (!raw) return;
-	const next = settings.telemetry;
-	fieldReader(issues, "telemetry", raw, next).oneOf("mode", ["standard", "research"] as const);
-	if (!("research" in raw)) return;
-	const research = expectMap(issues, "telemetry.research", raw.research, TELEMETRY_CAPTURE_FLAGS);
-	if (research) fieldReader(issues, "telemetry.research", research, next.research).bool(...TELEMETRY_CAPTURE_FLAGS);
-}
-
 function validateRouteEntries(
 	issues: Issues,
 	prefix: string,
@@ -609,11 +597,6 @@ export function validateRoutes(
 	settings.routes = out;
 }
 
-export function validatePrompts(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
-	const raw = expectMap(issues, "prompts", rawValue, ["profile"]);
-	if (raw) fieldReader(issues, "prompts", raw, settings.prompts).oneOf("profile", ["v1", "v2"] as const);
-}
-
 export function validateModels(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
 	const raw = expectMap(issues, "models", rawValue);
 	if (!raw) return;
@@ -630,11 +613,6 @@ export function validateModels(issues: Issues, rawValue: unknown, settings: Panc
 		if (tier !== undefined) models[modelId] = { tier };
 	}
 	settings.models = models;
-}
-
-export function validateReport(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
-	const raw = expectMap(issues, "report", rawValue, ["offers"]);
-	if (raw) fieldReader(issues, "report", raw, settings.report).oneOf("offers", ["ask", "off"] as const);
 }
 
 function validateStoreS3(issues: Issues, rawValue: unknown): StoreS3Setting | null {

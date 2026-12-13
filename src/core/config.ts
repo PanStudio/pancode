@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { validateStoreProjectId } from "@pancode/store/paths";
 import { parse as parseYaml } from "yaml";
-import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE } from "./defaults.js";
+import { DEFAULT_SETTINGS, type PancodeSettings, SETTINGS_FILE_MODE } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
 import { keepConnectionOrigins, markUserConnections } from "./project-connection-urls.js";
 import {
@@ -42,7 +42,7 @@ import { captureProjectSurface } from "./workspace-trust.js";
 import { pancodeConfigDir, pancodeConfigPath, resolvePancodeDirs } from "./xdg.js";
 import { renderYamlPreservingLayout } from "./yaml-preserve.js";
 
-export type PancodeSettings = typeof DEFAULT_SETTINGS;
+export type { PancodeSettings };
 
 export function semanticEmbedTarget(
 	settings: Pick<PancodeSettings, "connections" | "routes" | "routeSets"> | undefined,

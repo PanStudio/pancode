@@ -5,11 +5,9 @@
 import { join } from "node:path";
 import { DEFAULT_SETTINGS } from "./defaults.js";
 import { parseSettingsText, readSettingsText } from "./settings-document.js";
+import { WINDOW_LAUNCH_TARGETS, WINDOW_START_STATES } from "./settings-schema.js";
 import { isRecord } from "./type-guards.js";
 import { resolvePancodeDirs } from "./xdg.js";
-
-export const WINDOW_LAUNCH_TARGETS = ["home", "last-project"] as const;
-export const WINDOW_START_STATES = ["remembered", "maximized"] as const;
 
 export interface UserWindowSettings {
 	launchTarget: (typeof WINDOW_LAUNCH_TARGETS)[number];

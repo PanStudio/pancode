@@ -4,13 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import { readSettings, settingsPath, updateSettings } from "../core/config.js";
-import {
-	type OutputStyle,
-	type SmoothStreaming,
-	type TuiMode,
-	WORKER_PERMISSION_MODES,
-	type WorkerPermissionMode,
-} from "../core/defaults.js";
+import type { OutputStyle, SmoothStreaming, TuiMode, WorkerPermissionMode } from "../core/defaults.js";
 import type { FundingBinding, FundingPool } from "../core/funding-config.js";
 import { FUNDING_ID_PATTERN, FUNDING_PAYERS, FUNDING_PERIODS, isInstitutionalPool } from "../core/funding-config.js";
 import { resolvePackageRoot } from "../core/package-root.js";
@@ -18,6 +12,8 @@ import { agentsRoute, mainRoute, routeOf, targetWithDefaultModel } from "../core
 import { getAtPath } from "../core/session-routing.js";
 import { SHARED_SETTINGS_AREAS, type SharedSettingsAreaId, settingsPlacementForPath } from "../core/settings-areas.js";
 import { formatControlValue, orderSettingsEntries, type SettingControl } from "../core/settings-controls.js";
+import type { SettingsLeafPath } from "../core/settings-schema.js";
+import { settingsLeaf } from "../core/settings-schema.js";
 import { renderUsdLimit } from "../core/telemetry/render.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { getVersionInfo } from "../domains/install/version.js";
@@ -118,6 +114,11 @@ async function askInteger(
 	const value = parsed;
 	apply(value);
 	io.ok(`${label} set to ${value}`);
+}
+
+function leafChoices(path: SettingsLeafPath): readonly string[] {
+	const leaf = settingsLeaf(path);
+	return leaf?.check.type === "enum" ? (leaf.shown ?? leaf.check.choices) : [];
 }
 
 /** Read one of a fixed set of words, leaving the setting alone otherwise. */
@@ -503,7 +504,7 @@ const CONTENT_PARTS = {
 					io.out.write(
 						"  default edits the workspace and runs recognized checks; unfamiliar commands ask.\n  yolo never asks; it keeps default's sandbox and safety judge and refuses what would need your approval.\n  Unconfined yolo (safety.yoloConfinement, accepted once) blocks only on the yolo floor and approved safety.yaml rules.\n",
 					);
-					await askChoice(io, "Autonomy level", ["default", "yolo"], readSettings().safety.autonomy, (value) => {
+					await askChoice(io, "Autonomy level", leafChoices("safety.autonomy"), readSettings().safety.autonomy, (value) => {
 						updateSettings((draft) => {
 							draft.safety.autonomy = autonomyFromUserInput(value) ?? draft.safety.autonomy;
 						});
@@ -513,12 +514,12 @@ const CONTENT_PARTS = {
 			{
 				label: "Worker permission mode",
 				controlPath: "fleet.permissions.mode",
-				hint: WORKER_PERMISSION_MODES.join(" | "),
+				hint: leafChoices("fleet.permissions.mode").join(" | "),
 				run: async (io) => {
 					await askChoice(
 						io,
 						"Worker permission mode",
-						WORKER_PERMISSION_MODES,
+						leafChoices("fleet.permissions.mode"),
 						readSettings().fleet.permissions.mode,
 						(value) => {
 							updateSettings((draft) => {
@@ -601,7 +602,7 @@ const CONTENT_PARTS = {
 					await askChoice(
 						io,
 						"Smooth streaming",
-						["off", "auto", "on"],
+						leafChoices("interface.smoothStreaming"),
 						readSettings().interface.smoothStreaming,
 						(value) => {
 							updateSettings((draft) => {
@@ -629,7 +630,7 @@ const CONTENT_PARTS = {
 				controlPath: "interface.mode",
 				hint: "regular | fullscreen",
 				run: async (io) => {
-					await askChoice(io, "TUI mode", ["regular", "fullscreen"], readSettings().interface.mode, (value) => {
+					await askChoice(io, "TUI mode", leafChoices("interface.mode"), readSettings().interface.mode, (value) => {
 						updateSettings((draft) => {
 							draft.interface.mode = value as TuiMode;
 						});
@@ -644,7 +645,7 @@ const CONTENT_PARTS = {
 					await askChoice(
 						io,
 						"Output style",
-						["compact", "standard", "detailed"],
+						leafChoices("interface.outputDetail"),
 						readSettings().interface.outputDetail,
 						(value) => {
 							updateSettings((draft) => {

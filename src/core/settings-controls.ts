@@ -3,13 +3,6 @@
 import type { PancodeSettings } from "./config.js";
 import { semanticUsable } from "./config.js";
 import { DATA_CLASSES, dataClassOf } from "./data-class.js";
-import {
-	DEFAULT_SETTINGS,
-	MEMORY_DELIVERY_MODES,
-	MEMORY_LESSONS_MODES,
-	STORE_BACKEND_KINDS,
-	WORKER_PERMISSION_MODES,
-} from "./defaults.js";
 import { parseReplyLanguage } from "./reply-language.js";
 import { detachRouteLayers, mainRoute } from "./route-layers.js";
 import { parseRouteTable } from "./routes.js";
@@ -22,15 +15,15 @@ import {
 	settingsPlacementForPath,
 	settingsPlacementForRow,
 } from "./settings-areas.js";
-import { settingsChangeKind } from "./settings-change-kind.js";
-import {
-	EXTRA_HELP,
-	SETTINGS_DESCRIPTIONS_BY_ID,
-	SETTINGS_HELP_BY_ID,
-	SETTINGS_LABELS_BY_ID,
-	SETTINGS_VALUE_HELP_BY_ID,
-} from "./settings-copy.js";
+import { SETTINGS_COPY } from "./settings-copy.js";
 import { SettingsValidationError } from "./settings-issues.js";
+import {
+	SETTINGS_LEAVES,
+	type SettingsLeafNode,
+	type SettingsLeafPath,
+	settingsChangeKind,
+	settingsLeaf,
+} from "./settings-schema.js";
 import { validateSettings } from "./settings-validate.js";
 import { dataClassWord } from "./views/data-class-words.js";
 
@@ -86,178 +79,43 @@ export interface SettingControl {
 	menu?: true;
 }
 
-/**
- * Leaves that earn a generated `/settings` row. Every other leaf without a
- * hand-written row stays valid in settings.yaml, `config inspect` and
- * `configure`, and is reached through "Edit settings file".
- */
-const MENU_ROWS = new Set([
-	"chat.cacheKeepalive",
-	"chat.loopsUntilStopped",
-	"chat.replyLanguage",
-	"chat.steering.triage.enabled",
-	"fleet.worktrees.root",
-	"context.memory.surfaces.observe",
-	"context.memory.surfaces.delivery",
-	"context.memory.surfaces.lessons",
-	"context.memory.surfaces.correct",
-	"context.memory.surfaces.bank",
-	"context.memory.sideShare",
-	"context.memory.surfaces.history",
-	"context.semantic.enabled",
-	"context.semantic.background",
-	"safety.limits.workerResponseTimeoutMs",
-	"safety.limits.autonomousToolCalls",
-	"safety.limits.autonomousMinutes",
-	"safety.limits.autonomousTokens",
-	"safety.limits.bashIdleTimeoutMs",
-	"fleet.limits.runTimeoutMs",
-	"safety.sandbox",
-	"safety.egress.main.mode",
-	"safety.egress.workers.mode",
-	"safety.scratchRoots",
-	"safety.sandboxCacheMaxGiB",
-	"safety.homeReads.main",
-	"safety.homeReads.workers",
-	"safety.snapshots",
-	"safety.unattendedAfterMs",
-	"safety.yoloConfinement",
-	"safety.judge.enabled",
-	"interface.exitSummary",
-	"interface.autoUpdate",
-	"telemetry.mode",
-	"report.offers",
-	"prompts.profile",
-]);
-
-/** Hand-written rows that left the menu; their leaves stay valid in the file. */
-export const OFF_MENU_HAND_ROWS: ReadonlySet<string> = new Set([
-	"context.memory.trajectorySteps",
-	"context.memory.maxOutputTokens",
-	"context.memory.timeoutMs",
-	"context.workingSet.policy",
-	"context.workingSet.protectLastSteps",
-	"context.workingSet.minEvictableTokens",
-	"context.workingSet.rearmFraction",
-	"fleet.retry.routeCooldownMs",
-	"chat.modelPicker.favorites",
-	"integrations.hub.confirmedRemote",
-]);
-
-const CHOICES: Record<string, readonly string[]> = {
-	"integrations.git.commitAuthor": ["auto", "human"],
-	"interface.exitSummary": ["on", "off"],
-	"interface.home": ["auto", "off"],
-	"interface.optionAsAlt": ["auto", "both", "left"],
-	"interface.launchTarget": ["home", "last-project"],
-	"interface.windowStartState": ["remembered", "maximized"],
-	"telemetry.mode": ["standard", "research"],
-	"report.offers": ["ask", "off"],
-	"prompts.profile": ["v1", "v2"],
-	"safety.autonomy": ["default", "yolo"],
-	"safety.yoloConfinement": ["contained", "unconfined"],
-	"safety.sandbox": ["auto", "required", "off"],
-	"safety.egress.main.mode": ["proxied", "off", "open"],
-	"safety.egress.workers.mode": ["off", "proxied", "open"],
-	"safety.sandboxUnixSockets": ["block", "owned", "allow"],
-	"safety.workerIsolation": ["children", "process"],
-	"safety.homeReads.main": ["open", "listed"],
-	"safety.homeReads.workers": ["open", "listed"],
-	"safety.snapshots": ["auto", "off"],
-	"context.memory.surfaces.observe": ["off", "on"],
-	"context.memory.surfaces.delivery": MEMORY_DELIVERY_MODES,
-	"context.memory.surfaces.lessons": MEMORY_LESSONS_MODES,
-	"context.memory.surfaces.correct": ["rules", "model"],
-	"context.memory.surfaces.bank": ["rules", "model"],
-	"context.memory.surfaces.history": ["off", "on"],
-	"fleet.permissions.mode": WORKER_PERMISSION_MODES,
-	"fleet.permissions.escalation.fallback": ["deny", "fail"],
-	"interface.mode": ["regular", "fullscreen"],
-	"interface.outputDetail": ["compact", "standard", "detailed"],
-	"interface.fullscreenScrollbar": ["hidden", "auto", "always"],
-	"interface.smoothStreaming": ["off", "auto", "on"],
-	"context.compaction.provider": ["off", "native"],
-	"context.workingSet.policy": ["structural-v1", "structural-v2", "age-horizon"],
-	"context.workingSet.profile": ["default", "data-analysis", "web-design"],
-	"integrations.externalAgents.defaults.toolGovernance": ["pancode-policy", "agent-managed", "deny-all"],
-	"store.backend": [...STORE_BACKEND_KINDS],
-	"connections[].data": DATA_CLASSES,
-};
-const STRUCTURED = new Set([
-	"funding",
-	"models",
-	"routes",
-	"routeSets",
-	"context.semantic.inboxes",
-	"fleet.rosters",
-	"fleet.hosts",
-	"store.shared",
-	"store.s3",
-	"store.roots",
-	"store.placement.byTag",
-	"store.placement.byClass",
-	"interface.keybindings",
-	"integrations.externalAgents.entries",
-]);
-const OPTIONAL_NUMBERS = new Set(["safety.review.cadenceToolCalls"]);
-const NULLABLE_NUMBERS = new Set<string>([
-	"safety.limits.templateToolCallsPerTurnMax",
-	"safety.limits.templateObservationBytesPerTurnMax",
-	"safety.resources.main.memoryMiB",
-	"safety.resources.main.tasks",
-	"safety.resources.main.cpuPercent",
-	"safety.resources.workers.memoryMiB",
-	"safety.resources.workers.tasks",
-	"safety.resources.workers.cpuPercent",
-]);
-const OPTIONAL_STRINGS = new Set(["context.compaction.systemPrompt", "store.projectId"]);
-
-function collectControlPaths(value: unknown, prefix = ""): string[] {
-	if (prefix && (STRUCTURED.has(prefix) || value === null || typeof value !== "object" || Array.isArray(value)))
-		return [prefix];
-	return Object.entries(value as Record<string, unknown>).flatMap(([key, child]) =>
-		collectControlPaths(child, prefix ? `${prefix}.${key}` : key),
-	);
+function controlFor(path: SettingsLeafPath, node: SettingsLeafNode): SettingControl {
+	const copy = SETTINGS_COPY[path];
+	const flags = node.flags ?? [];
+	const raw = node.default;
+	const kind: SettingControl["kind"] = flags.includes("structured")
+		? "json"
+		: Array.isArray(raw)
+			? "list"
+			: node.check.type === "int" || node.check.type === "num" || typeof raw === "number"
+				? "number"
+				: typeof raw === "boolean"
+					? "boolean"
+					: "string";
+	return {
+		path,
+		label: copy?.label ?? path,
+		description: copy?.description ?? `Configure ${path}. Changes are validated against PanCode's settings schema.`,
+		help: copy?.help,
+		choices: node.check.type === "enum" ? (node.shown ?? node.check.choices) : undefined,
+		kind,
+		optional: raw === null || node.optional === true,
+		readOnly: flags.includes("readOnly"),
+		...(flags.includes("menu") ? { menu: true as const } : {}),
+	};
 }
 
-/** The shared UI catalog uses the existing settings schema; it creates no new persisted keys. */
-export const SETTING_CONTROLS: readonly SettingControl[] = (() => {
-	const metadata = new Map(
-		Object.keys(SETTINGS_LABELS_BY_ID).map((id) => [settingsPathForRow(id), id as keyof typeof SETTINGS_LABELS_BY_ID]),
-	);
-	const paths = new Set([...collectControlPaths(DEFAULT_SETTINGS), ...OPTIONAL_NUMBERS, ...OPTIONAL_STRINGS]);
-	return [...paths]
-		.filter((path) => path !== "version" && path !== "connections")
-		.map((path) => {
-			const id = metadata.get(path);
-			const raw = getAtPath(DEFAULT_SETTINGS, path);
-			const extra = EXTRA_HELP[path];
-			const kind: SettingControl["kind"] = STRUCTURED.has(path)
-				? "json"
-				: Array.isArray(raw)
-					? "list"
-					: OPTIONAL_NUMBERS.has(path) || NULLABLE_NUMBERS.has(path) || typeof raw === "number"
-						? "number"
-						: typeof raw === "boolean"
-							? "boolean"
-							: "string";
-			return {
-				path,
-				label: extra?.[0] ?? (id ? SETTINGS_LABELS_BY_ID[id] : path),
-				description:
-					extra?.[1] ??
-					(id
-						? SETTINGS_DESCRIPTIONS_BY_ID[id]
-						: `Configure ${path}. Changes are validated against PanCode's settings schema.`),
-				help: id ? SETTINGS_HELP_BY_ID[id] : undefined,
-				choices: CHOICES[path],
-				kind,
-				optional: raw === null || OPTIONAL_STRINGS.has(path) || OPTIONAL_NUMBERS.has(path),
-				readOnly: path === "integrations.hub.confirmedRemote",
-				...(MENU_ROWS.has(path) || (id !== undefined && !OFF_MENU_HAND_ROWS.has(path)) ? { menu: true as const } : {}),
-			};
-		});
-})();
+/**
+ * The shared UI catalog, one control per schema leaf in schema order with optional leaves last; it creates no new
+ * persisted keys. A leaf without the `menu` flag stays valid in settings.yaml, `config inspect` and `configure`,
+ * and is reached in /settings through "Edit settings file".
+ */
+export const SETTING_CONTROLS: readonly SettingControl[] = [
+	...SETTINGS_LEAVES.filter(({ node }) => node.optional !== true),
+	...SETTINGS_LEAVES.filter(({ node }) => node.optional === true),
+]
+	.filter(({ node }) => !node.flags?.includes("noControl"))
+	.map(({ path, node }) => controlFor(path, node));
 
 /** One area's complete control catalog, in its group order and then catalog order, as configure and the GUI list it. */
 export function orderedAreaControls(area: SettingsAreaId): Array<{ group: string; control: SettingControl }> {
@@ -392,7 +250,8 @@ export function settingControl(path: string): SettingControl | undefined {
 		return {
 			path,
 			label: `${connDataId} data class`,
-			description: EXTRA_HELP["connections[].data"]?.[1] ?? "Where conversation bytes sent to this connection go.",
+			description:
+				SETTINGS_COPY["connections[].data"]?.description ?? "Where conversation bytes sent to this connection go.",
 			kind: "string",
 			optional: true,
 			readOnly: false,
@@ -430,8 +289,7 @@ function parseControlValue(control: SettingControl, text: string): unknown {
 			throw new Error(`Choose one of: ${DATA_CLASSES.join(", ")}, or a JSON map of model id to data class.`);
 		return input;
 	}
-	if (!input && control.optional)
-		return OPTIONAL_STRINGS.has(control.path) || OPTIONAL_NUMBERS.has(control.path) ? undefined : null;
+	if (!input && control.optional) return settingsLeaf(control.path)?.optional ? undefined : null;
 	if (control.choices && !control.choices.includes(input))
 		throw new Error(`Choose one of: ${control.choices.join(", ")}.`);
 	if (control.kind === "boolean") {
@@ -537,11 +395,9 @@ export function controlInstructions(control: SettingControl, surface: "configure
 	return [
 		control.description,
 		control.help,
-		...Object.entries(
-			SETTINGS_VALUE_HELP_BY_ID[
-				Object.keys(SETTINGS_LABELS_BY_ID).find((id) => settingsPathForRow(id) === control.path) ?? ""
-			] ?? {},
-		).map(([value, help]) => `${value}: ${help}`),
+		...Object.entries(SETTINGS_COPY[control.path as SettingsLeafPath]?.values ?? {}).map(
+			([value, help]) => `${value}: ${help}`,
+		),
 		settingsChangeKind(control.path) === "restartRequired"
 			? "Takes effect in the next session."
 			: settingsChangeKind(control.path) === "hotReload"
