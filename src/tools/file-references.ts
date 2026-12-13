@@ -296,6 +296,7 @@ export async function prepareBoundedImage(bytes: Buffer, maxBytes: number): Prom
 async function readFileReferenceAsync(fileArg: string, options: FileReferenceOptions): Promise<FileReferenceResult> {
 	options.signal?.throwIfAborted();
 	const filePath = expandConfigPath(fileArg, options.cwd === undefined ? undefined : { cwd: options.cwd });
+	const errorText = options.missing === "leave" ? `@${fileArg}` : "";
 	let handle: FileHandle;
 	try {
 		handle = await open(filePath, nonBlockingReadFlags(false));
@@ -306,10 +307,10 @@ async function readFileReferenceAsync(fileArg: string, options: FileReferenceOpt
 			return result("", [{ type: "error", message: `file not found: ${filePath}`, path: filePath }]);
 		}
 		if (code === "EISDIR") {
-			return result("", [{ type: "error", message: `not a file: ${filePath}`, path: filePath }]);
+			return result(errorText, [{ type: "error", message: `not a file: ${filePath}`, path: filePath }]);
 		}
 		const reason = err instanceof Error ? err.message : String(err);
-		return result("", [{ type: "error", message: `file could not be stat'ed: ${reason}`, path: filePath }]);
+		return result(errorText, [{ type: "error", message: `file could not be stat'ed: ${reason}`, path: filePath }]);
 	}
 	let isPdf = path.extname(filePath).toLowerCase() === ".pdf";
 	let statSize = 0;
@@ -327,13 +328,13 @@ async function readFileReferenceAsync(fileArg: string, options: FileReferenceOpt
 			stat = await handle.stat();
 		} catch (err) {
 			const reason = err instanceof Error ? err.message : String(err);
-			return result("", [{ type: "error", message: `file could not be stat'ed: ${reason}`, path: filePath }]);
+			return result(errorText, [{ type: "error", message: `file could not be stat'ed: ${reason}`, path: filePath }]);
 		}
 		if (!stat.isFile()) {
-			return result("", [{ type: "error", message: `not a file: ${filePath}`, path: filePath }]);
+			return result(errorText, [{ type: "error", message: `not a file: ${filePath}`, path: filePath }]);
 		}
 		statSize = stat.size;
-		if (statSize === 0) return result("", [], [], [filePath]);
+		if (statSize === 0) return result(renderTextFile(filePath, ""), [], [], [filePath]);
 		// Classify from the first bytes, so a large file is not read into memory just to be named (#438).
 		signature = await readSignatureFromHandle(handle, statSize);
 		kind = detectDocumentKind(filePath, signature);
@@ -464,7 +465,7 @@ async function readFileReferenceAsync(fileArg: string, options: FileReferenceOpt
 		options.signal?.throwIfAborted();
 		const reason = err instanceof Error ? err.message : String(err);
 		if (isPdf) throw new FileReferenceError(`PDF attachment ${filePath} could not be extracted: ${reason}`);
-		return result("", [{ type: "error", message: `file could not be read: ${reason}`, path: filePath }]);
+		return result(errorText, [{ type: "error", message: `file could not be read: ${reason}`, path: filePath }]);
 	} finally {
 		await closeHandle();
 	}
@@ -532,6 +533,7 @@ export async function expandInlineFileReferencesAsync(
 			? { fileArg: reference.fileArg, suffix: "" }
 			: splitTrailingPunctuation(reference.fileArg);
 		if (fileArg === reference.fileArg) {
+			diagnostics.push(...direct.diagnostics);
 			text += reference.raw;
 			lastIndex = reference.end;
 			continue;
@@ -543,6 +545,7 @@ export async function expandInlineFileReferencesAsync(
 			includeImages: options.includeImages === true,
 		});
 		if (stripped.text === `@${fileArg}`) {
+			diagnostics.push(...(stripped.diagnostics.length > 0 ? stripped.diagnostics : direct.diagnostics));
 			text += reference.raw;
 			lastIndex = reference.end;
 			continue;
