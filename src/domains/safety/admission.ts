@@ -156,7 +156,7 @@ interface AdmissionInput {
 	constraints?: AdmissionConstraints;
 	/** A tool-level confirmation rail required at every autonomy level. */
 	confirmationRuleId?: string;
-	/** What the confirmation rail tells the operator and a denied model; absent keeps the Slurm wording. */
+	/** What the confirmation rail tells the operator and a denied model; absent uses the generic confirmation wording. */
 	confirmationText?: {
 		detail: string;
 		hints: ReadonlyArray<string>;
@@ -683,9 +683,7 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			...(input.confirmationText?.mcpSkill !== undefined ? { mcpSkill: input.confirmationText.mcpSkill } : {}),
 			rejection: {
 				short: `${call.tool} needs operator confirmation`,
-				detail:
-					input.confirmationText?.detail ??
-					`${call.tool} changes a Slurm allocation and requires approval before it reaches the scheduler.`,
+				detail: input.confirmationText?.detail ?? `${call.tool} needs operator confirmation before it runs.`,
 				hints: ["Approving resumes only this call.", ...(input.confirmationText?.hints ?? [])],
 			},
 			...(decision.policy !== undefined ? { policy: decision.policy } : {}),
