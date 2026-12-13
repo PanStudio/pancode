@@ -153,8 +153,10 @@ async function pickEntry(
 		const hint = typeof entry.hint === "function" ? entry.hint() : entry.hint;
 		out.write(`${rail}${index + 1}. ${entry.label}${hint === undefined ? "" : `  (${hint})`}\n`);
 	});
-	out.write(`${rail}b. ${backLabel}\n${rail}q. Quit\n`);
-	const answer = await ask(rl, "\nSelection", "b");
+	// At the top level going back is quitting, so the menu lists one way out instead of two (#53).
+	const topLevel = backLabel === "quit";
+	out.write(topLevel ? `${rail}q. Quit\n` : `${rail}b. ${backLabel}\n${rail}q. Quit\n`);
+	const answer = await ask(rl, "\nSelection", topLevel ? "q" : "b");
 	if (answer === null) return { kind: "quit" };
 	const trimmed = answer.trim().toLowerCase();
 	if (trimmed === "b" || trimmed === "back" || trimmed.length === 0) return { kind: "back" };
