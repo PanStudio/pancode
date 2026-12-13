@@ -67,7 +67,7 @@ const h = await harness(
 );
 await seedSettings(h.home.path, h.home.env, "fixture");
 await seedFleet(h.home.path, h.home.env);
-await seedEvidence(h.home.path, h.home.env);
+await seedEvidence(h.home.path);
 await seedReports(h.home.path, h.home.env);
 await seedHub(h.home.path, h.home.env);
 await traceFixture(join(h.home.path, "state"));

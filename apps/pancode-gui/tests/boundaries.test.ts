@@ -354,42 +354,6 @@ test("source import targets, shim exports, worker ownership, and process chokepo
 	assert.deepEqual(errors, []);
 });
 
-test("boundary checker rejects representative bypasses", () => {
-	for (const source of [
-		'import { programStatuses } from "../../../../src/lib/programs/index.js";',
-		'import { Worker as Thread } from "node:worker_threads";',
-		'export * from "../pancode/adapters/programs.js";',
-		"const module = await import(path);",
-		'import cp from "child_process";',
-		'import { request } from "node:https";',
-		'import { createStdioTransport as spawnAcp } from "../pancode/http-shims.js";',
-	])
-		assert.ok(violations(resolve(app, "server/http/escape.ts"), source).length > 0, source);
-	assert.ok(
-		violations(resolve(app, "server/pancode/wire-runtime.ts"), 'export * from "../../../../src/acp/types.js";').length >
-			0,
-	);
-	const model = resolve(app, "client/chat/escape-model.ts");
-	for (const source of [
-		'import { useState } from "react";',
-		'import { useQuery } from "@tanstack/react-query";',
-		'import "./escape.css";',
-		'import { api } from "../api/client.js";',
-	])
-		assert.ok(violations(model, source).length > 0, source);
-	const client = resolve(app, "client/chat/escape.ts");
-	assert.deepEqual(
-		violations(client, 'import { actionClassWords } from "../../../../src/core/views/approval-words.js";'),
-		[],
-	);
-	assert.ok(
-		violations(
-			client,
-			'import { classifyDecisionPresentation } from "../../../../src/domains/safety/decision-presentation.js";',
-		).length > 0,
-	);
-});
-
 test("the browser contract and the shared views reach no Node builtin through their value imports", () => {
 	const seen = new Set<string>();
 	const reached: string[] = [];

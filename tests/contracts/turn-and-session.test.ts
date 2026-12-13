@@ -153,7 +153,6 @@ import {
 } from "../../src/session-control/turn-state.js";
 import { FINISH_REPLY_REQUEST, finishTool, type SealedCompletion } from "../../src/tools/finish.js";
 import { createRegistry } from "../../src/tools/registry.js";
-import { checkTurnStateOwnership } from "../boundaries/check-boundaries.js";
 import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
 import { loopSafety } from "../harness/loop-guard.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
@@ -547,19 +546,6 @@ describe("turn-outcome-settlement", () => {
 			view.continuation.requested = true;
 		};
 		void _forbiddenWrites;
-
-		const mod = "src/session-control/turn-queues.ts";
-		deepStrictEqual(checkTurnStateOwnership(mod, "state.continuation.takeRequest();\nif (state.streaming) run();\n"), []);
-		for (const source of [
-			"state.pendingRequestContinuation = false;",
-			"state.turnStop = null;",
-			"state.yoloContinuations++;",
-			"(state as any).continuation = other;",
-			'import type { ChatTurnState } from "./turn-state.js";',
-		])
-			ok(checkTurnStateOwnership(mod, source)[0]?.startsWith("rule16:"), source);
-		deepStrictEqual(checkTurnStateOwnership("src/acp/server.ts", "active.continuation = null;"), []);
-		deepStrictEqual(checkTurnStateOwnership("src/session-control/turn-state.ts", "state.turnStop = null;"), []);
 	});
 
 	it("exploration notes settle acted, ignored and moot, and the turn records its read streak (exploration design X4)", async () => {

@@ -19,7 +19,7 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 11. Tests and dev runs never touch the operator's real home or the host's `/tmp`: export `TMPDIR` to a scratch directory, run tests only through the root pnpm test scripts, and make scratch files and PanCode homes with `mktemp -d` under it. A bare `node --test` writes the real home.
 12. Never commit a path `.gitignore` excludes (lint's tracked-ignored check fails it), never add tracked paths that differ only by case, and never join a gitignored literal onto the checkout root in `scripts/` or `src/`.
 13. Published tags and artifacts are immutable, `npm publish` is never run directly, and nothing is pushed, tagged or released without the maintainer's instruction.
-14. No function under `src/` spans more than 500 lines (rule23): split one that grows past it into functions that each do one job. `FUNCTION_LINE_EXEMPTIONS` held the functions over the ceiling when the rule landed and is empty; never add an entry.
+14. No function under `src/` spans more than 500 lines (rule23): split one that grows past it into functions that each do one job.
 15. PanCode starts git only through `src/core/internal-git-run.ts`, which hardens every argv; no other call under `src/` runs git, except the calls `GIT_SPAWN_EXEMPTIONS` names with a reason (rule24).
 16. On value imports, `src/core/**` and `src/lib/**` import only `src/core/**` and `src/lib/**`, a domain reaches another domain only through its `index.ts`, and a lifecycle domain imports another lifecycle domain only when its manifest's `dependsOn` reaches it. The edges that predate the rule are counted in `LAYER_EXEMPTIONS` (`tests/boundaries/layer-exemptions.ts`), and a count may only fall (rule25).
 

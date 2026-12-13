@@ -82,7 +82,7 @@ describe("HTTP artifact window enforcement", () => {
 
 	before(async () => {
 		h = await harness({}, { lanes: "reads", autoClose: false });
-		seeded = await seedEvidence(h.home.path, h.home.env, 15);
+		seeded = await seedEvidence(h.home.path, 15);
 		// The source worker imports the evidence adapter through tsx on its first call, which
 		// under a parallel tier with a cold transform cache outlasts the 10 s read deadline.
 		// Pay that import here on its own budget so every asserted read keeps the shipped deadline.

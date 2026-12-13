@@ -1448,6 +1448,24 @@ if (action === "activate") {
 			return { dataDir, ptDir, installRoot, launcher, binDir, installation };
 		};
 
+		const withScratchOsHome = async <T>(homeDir: string, fn: () => Promise<T>): Promise<T> => {
+			const keys = ["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "ZDOTDIR"] as const;
+			const saved = new Map(keys.map((key) => [key, process.env[key]]));
+			process.env.HOME = homeDir;
+			process.env.USERPROFILE = homeDir;
+			process.env.XDG_CONFIG_HOME = join(homeDir, ".config");
+			process.env.XDG_DATA_HOME = join(homeDir, ".local", "share");
+			Reflect.deleteProperty(process.env, "ZDOTDIR");
+			try {
+				return await fn();
+			} finally {
+				for (const [key, value] of saved) {
+					if (value === undefined) Reflect.deleteProperty(process.env, key);
+					else process.env[key] = value;
+				}
+			}
+		};
+
 		// 1. Pure Linux (non-WSL): --dry-run touches nothing, --keep-data preserves vendored PanTerm, full uninstall
 		// removes it, and user-facing output contains zero internal terminal branding.
 		{
@@ -1455,27 +1473,31 @@ if (action === "activate") {
 			try {
 				const seeded = seedHome(scope.dir, "linux");
 				const dryOut = captureStream();
-				const dryCode = await runUninstallCommand(["--dry-run"], {
-					platform: "linux",
-					env: {},
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: dryOut.stream,
-				});
+				const dryCode = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--dry-run"], {
+						platform: "linux",
+						env: {},
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: dryOut.stream,
+					}),
+				);
 				strictEqual(dryCode, 0);
 				ok(existsSync(join(seeded.ptDir, "panterm")), "--dry-run preserves vendored PanTerm");
 				strictEqual(/panterm|herdr|\brio\b/iu.test(dryOut.text()), false, dryOut.text());
 
 				const keepOut = captureStream();
-				const keepCode = await runUninstallCommand(["--keep-data", "--yes"], {
-					platform: "linux",
-					env: {},
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: keepOut.stream,
-				});
+				const keepCode = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--keep-data", "--yes"], {
+						platform: "linux",
+						env: {},
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: keepOut.stream,
+					}),
+				);
 				strictEqual(keepCode, 0, keepOut.text());
 				ok(existsSync(join(seeded.ptDir, "panterm")), "--keep-data preserves vendored PanTerm");
 				ok(existsSync(join(seeded.dataDir, "memory", "records.json")), "--keep-data preserves data root");
@@ -1492,14 +1514,16 @@ if (action === "activate") {
 			try {
 				const seeded = seedHome(scope.dir, "linux");
 				const fullOut = captureStream();
-				const fullCode = await runUninstallCommand(["--yes"], {
-					platform: "linux",
-					env: {},
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: fullOut.stream,
-				});
+				const fullCode = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--yes"], {
+						platform: "linux",
+						env: {},
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: fullOut.stream,
+					}),
+				);
 				strictEqual(fullCode, 0, fullOut.text());
 				strictEqual(existsSync(seeded.ptDir), false, "full uninstall removes vendored PanTerm");
 				strictEqual(existsSync(seeded.dataDir), false, "full uninstall removes data root");
@@ -1535,25 +1559,27 @@ if (action === "activate") {
 					dataCleanup: DeferredDataCleanup | null;
 				}> = [];
 				const out = captureStream();
-				const code = await runUninstallCommand(["--yes"], {
-					platform: "win32",
-					env: {},
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: out.stream,
-					removeTree: (target) => {
-						if (target === seeded.ptDir) {
-							throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${target}'`), {
-								code: "EBUSY",
-							});
-						}
-						rmSync(target, { recursive: true, force: true });
-					},
-					scheduleRemovalAfterExit: (paths, emptyRoot, dataCleanup = null) => {
-						scheduled.push({ paths: [...paths], emptyRoot, dataCleanup });
-					},
-				});
+				const code = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--yes"], {
+						platform: "win32",
+						env: {},
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: out.stream,
+						removeTree: (target) => {
+							if (target === seeded.ptDir) {
+								throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${target}'`), {
+									code: "EBUSY",
+								});
+							}
+							rmSync(target, { recursive: true, force: true });
+						},
+						scheduleRemovalAfterExit: (paths, emptyRoot, dataCleanup = null) => {
+							scheduled.push({ paths: [...paths], emptyRoot, dataCleanup });
+						},
+					}),
+				);
 				strictEqual(code, 0, out.text());
 				strictEqual(existsSync(join(seeded.dataDir, "memory")), false, "unlocked memory removed synchronously");
 				strictEqual(existsSync(join(seeded.dataDir, "tools", "herdr")), false, "unlocked sibling tool removed");
@@ -1588,24 +1614,26 @@ if (action === "activate") {
 				let attempts = 0;
 				let scheduledCalls = 0;
 				const out = captureStream();
-				const code = await runUninstallCommand(["--keep-binary", "--yes"], {
-					platform: "win32",
-					env: {},
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: out.stream,
-					removeTree: (target) => {
-						attempts += 1;
-						if (attempts === 1) {
-							throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${target}'`), { code: "EPERM" });
-						}
-						rmSync(target, { recursive: true, force: true });
-					},
-					scheduleRemovalAfterExit: () => {
-						scheduledCalls += 1;
-					},
-				});
+				const code = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--keep-binary", "--yes"], {
+						platform: "win32",
+						env: {},
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: out.stream,
+						removeTree: (target) => {
+							attempts += 1;
+							if (attempts === 1) {
+								throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${target}'`), { code: "EPERM" });
+							}
+							rmSync(target, { recursive: true, force: true });
+						},
+						scheduleRemovalAfterExit: () => {
+							scheduledCalls += 1;
+						},
+					}),
+				);
 				strictEqual(code, 0, out.text());
 				strictEqual(attempts, 2, "EPERM must retry once before treating as lock");
 				strictEqual(scheduledCalls, 0, "successful EPERM retry must not defer cleanup");
@@ -1627,21 +1655,23 @@ if (action === "activate") {
 					dataCleanup: DeferredDataCleanup | null;
 				}> = [];
 				const out = captureStream();
-				const code = await runUninstallCommand(["--keep-binary", "--yes"], {
-					platform: "win32",
-					env: {},
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: out.stream,
-					removeTree: (target) => {
-						attempts += 1;
-						throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${target}'`), { code: "EPERM" });
-					},
-					scheduleRemovalAfterExit: (paths, emptyRoot, dataCleanup = null) => {
-						scheduled.push({ paths: [...paths], emptyRoot, dataCleanup });
-					},
-				});
+				const code = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--keep-binary", "--yes"], {
+						platform: "win32",
+						env: {},
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: out.stream,
+						removeTree: (target) => {
+							attempts += 1;
+							throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${target}'`), { code: "EPERM" });
+						},
+						scheduleRemovalAfterExit: (paths, emptyRoot, dataCleanup = null) => {
+							scheduled.push({ paths: [...paths], emptyRoot, dataCleanup });
+						},
+					}),
+				);
 				strictEqual(code, 0, out.text());
 				strictEqual(attempts, 2, "persistent EPERM must retry once before deferring");
 				strictEqual(scheduled.length, 1);
@@ -1667,17 +1697,19 @@ if (action === "activate") {
 				const seeded = seedHome(scope.dir, "win32");
 				const scheduled: Array<{ dataCleanup: DeferredDataCleanup | null }> = [];
 				const out = captureStream();
-				const code = await runUninstallCommand(["--yes"], {
-					platform: "win32",
-					env: {},
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: out.stream,
-					scheduleRemovalAfterExit: (_paths, _emptyRoot, dataCleanup = null) => {
-						scheduled.push({ dataCleanup });
-					},
-				});
+				const code = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--yes"], {
+						platform: "win32",
+						env: {},
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: out.stream,
+						scheduleRemovalAfterExit: (_paths, _emptyRoot, dataCleanup = null) => {
+							scheduled.push({ dataCleanup });
+						},
+					}),
+				);
 				strictEqual(code, 0, out.text());
 				strictEqual(existsSync(seeded.dataDir), false, "unlocked Windows data root removed synchronously");
 				deepStrictEqual(scheduled, [{ dataCleanup: null }]);
@@ -1693,26 +1725,28 @@ if (action === "activate") {
 				let scheduledCalls = 0;
 				const out = captureStream();
 				const errOut = captureStream();
-				const code = await runUninstallCommand(["--yes"], {
-					platform: "win32",
-					env: {},
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: out.stream,
-					errorStream: errOut.stream,
-					removeTree: () => {
-						throw Object.assign(
-							new Error(
-								`EIO: disk read error (priority 1), unlink 'C:\\Users\\Jane Doe\\AppData\\Roaming\\pancode\\data\\tools\\panterm\\0.5.32-1\\panterm.exe'`,
-							),
-							{ code: "EIO" },
-						);
-					},
-					scheduleRemovalAfterExit: () => {
-						scheduledCalls += 1;
-					},
-				});
+				const code = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--yes"], {
+						platform: "win32",
+						env: {},
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: out.stream,
+						errorStream: errOut.stream,
+						removeTree: () => {
+							throw Object.assign(
+								new Error(
+									`EIO: disk read error (priority 1), unlink 'C:\\Users\\Jane Doe\\AppData\\Roaming\\pancode\\data\\tools\\panterm\\0.5.32-1\\panterm.exe'`,
+								),
+								{ code: "EIO" },
+							);
+						},
+						scheduleRemovalAfterExit: () => {
+							scheduledCalls += 1;
+						},
+					}),
+				);
 				strictEqual(code, 1);
 				strictEqual(scheduledCalls, 0, "non-lock failure must not schedule self-deletion of launcher/runtime");
 				strictEqual(existsSync(join(seeded.installRoot, ".install-lock")), false, "install lock released for rerun");
@@ -1964,14 +1998,16 @@ if (action === "activate") {
 
 				const dryOut = captureStream();
 				strictEqual(
-					await runUninstallCommand(["--dry-run"], {
-						platform: "linux",
-						env: wslEnv,
-						inspectInstallation: () => seeded.installation,
-						prepareGuiUninstall: noopGui,
-						startedUnderPancodeAgent: () => false,
-						stream: dryOut.stream,
-					}),
+					await withScratchOsHome(scope.dir, () =>
+						runUninstallCommand(["--dry-run"], {
+							platform: "linux",
+							env: wslEnv,
+							inspectInstallation: () => seeded.installation,
+							prepareGuiUninstall: noopGui,
+							startedUnderPancodeAgent: () => false,
+							stream: dryOut.stream,
+						}),
+					),
 					0,
 				);
 				ok(existsSync(winPtDir), "WSL --dry-run leaves Windows copy intact");
@@ -1979,14 +2015,16 @@ if (action === "activate") {
 
 				const keepOut = captureStream();
 				strictEqual(
-					await runUninstallCommand(["--keep-data", "--yes"], {
-						platform: "linux",
-						env: wslEnv,
-						inspectInstallation: () => seeded.installation,
-						prepareGuiUninstall: noopGui,
-						startedUnderPancodeAgent: () => false,
-						stream: keepOut.stream,
-					}),
+					await withScratchOsHome(scope.dir, () =>
+						runUninstallCommand(["--keep-data", "--yes"], {
+							platform: "linux",
+							env: wslEnv,
+							inspectInstallation: () => seeded.installation,
+							prepareGuiUninstall: noopGui,
+							startedUnderPancodeAgent: () => false,
+							stream: keepOut.stream,
+						}),
+					),
 					0,
 				);
 				ok(existsSync(join(winPtDir, "panterm.exe")), "WSL --keep-data preserves Windows-side copy");
@@ -2009,14 +2047,16 @@ if (action === "activate") {
 				const wslEnv = { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test", LOCALAPPDATA: winLocal };
 
 				const fullOut = captureStream();
-				const fullCode = await runUninstallCommand(["--yes"], {
-					platform: "linux",
-					env: wslEnv,
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: fullOut.stream,
-				});
+				const fullCode = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--yes"], {
+						platform: "linux",
+						env: wslEnv,
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: fullOut.stream,
+					}),
+				);
 				strictEqual(fullCode, 0, fullOut.text());
 				strictEqual(existsSync(winPtDir), false, "WSL uninstall removes Windows-side PanTerm dir");
 				strictEqual(existsSync(panCodeDir), false, "WSL uninstall removes empty PanCode parent dir");
@@ -2036,40 +2076,42 @@ if (action === "activate") {
 				const { winPtDir } = seedWslWinCopy(winLocal);
 				const calls: Array<{ file: string; args: ReadonlyArray<string>; timeoutMs?: number }> = [];
 				const out = captureStream();
-				const code = await runUninstallCommand(["--yes"], {
-					platform: "linux",
-					env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test" },
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: out.stream,
-					findWslPowerShell: () => "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
-					runCommand: async (file, args, options) => {
-						calls.push({
-							file,
-							args: [...args],
-							...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-						});
-						const base = {
-							file,
-							args: [...args],
-							cwd: scope.dir,
-							stderr: "",
-							signal: null,
-							aborted: false,
-							timedOut: false,
-							outputCapped: false,
-							durationMs: 1,
-						};
-						if (file.endsWith("powershell.exe")) {
-							return { ...base, exitCode: 0, stdout: "C:\\Users\\alice\\AppData\\Local\r\n" };
-						}
-						if (file === "wslpath" && args[0] === "-u") {
-							return { ...base, exitCode: 0, stdout: `${winLocal}\n` };
-						}
-						return { ...base, exitCode: 1, stdout: "" };
-					},
-				});
+				const code = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--yes"], {
+						platform: "linux",
+						env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test" },
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: out.stream,
+						findWslPowerShell: () => "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+						runCommand: async (file, args, options) => {
+							calls.push({
+								file,
+								args: [...args],
+								...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+							});
+							const base = {
+								file,
+								args: [...args],
+								cwd: scope.dir,
+								stderr: "",
+								signal: null,
+								aborted: false,
+								timedOut: false,
+								outputCapped: false,
+								durationMs: 1,
+							};
+							if (file.endsWith("powershell.exe")) {
+								return { ...base, exitCode: 0, stdout: "C:\\Users\\alice\\AppData\\Local\r\n" };
+							}
+							if (file === "wslpath" && args[0] === "-u") {
+								return { ...base, exitCode: 0, stdout: `${winLocal}\n` };
+							}
+							return { ...base, exitCode: 1, stdout: "" };
+						},
+					}),
+				);
 				strictEqual(code, 0, out.text());
 				strictEqual(existsSync(winPtDir), false, "WSL powershell.exe + wslpath fallback removes Windows copy");
 				ok(
@@ -2094,14 +2136,16 @@ if (action === "activate") {
 				const winLocal = join(scope.dir, "win-local-other-distro");
 				const { winPtDir } = seedWslWinCopy(winLocal, "pancode", "Debian");
 				const out = captureStream();
-				const code = await runUninstallCommand(["--yes"], {
-					platform: "linux",
-					env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test", LOCALAPPDATA: winLocal },
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: out.stream,
-				});
+				const code = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--yes"], {
+						platform: "linux",
+						env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test", LOCALAPPDATA: winLocal },
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: out.stream,
+					}),
+				);
 				strictEqual(code, 0, out.text());
 				ok(existsSync(join(winPtDir, "panterm.exe")), "another WSL distro's Windows copy preserved");
 				match(out.text(), /owned by another WSL distribution/u);
@@ -2118,14 +2162,16 @@ if (action === "activate") {
 				const winLocal = join(scope.dir, "win-local-no-distro");
 				const { winPtDir } = seedWslWinCopy(winLocal, "pancode", null);
 				const out = captureStream();
-				const code = await runUninstallCommand(["--yes"], {
-					platform: "linux",
-					env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test", LOCALAPPDATA: winLocal },
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: out.stream,
-				});
+				const code = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--yes"], {
+						platform: "linux",
+						env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test", LOCALAPPDATA: winLocal },
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: out.stream,
+					}),
+				);
 				strictEqual(code, 0, out.text());
 				ok(existsSync(join(winPtDir, "panterm.exe")), "receipt missing distro field preserved");
 				match(out.text(), /not owned by PanCode/u);
@@ -2142,14 +2188,16 @@ if (action === "activate") {
 				const winLocal = join(scope.dir, "win-local-unowned");
 				const { winPtDir } = seedWslWinCopy(winLocal, "someone-else");
 				const out = captureStream();
-				const code = await runUninstallCommand(["--yes"], {
-					platform: "linux",
-					env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test", LOCALAPPDATA: winLocal },
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: out.stream,
-				});
+				const code = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--yes"], {
+						platform: "linux",
+						env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test", LOCALAPPDATA: winLocal },
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: out.stream,
+					}),
+				);
 				strictEqual(code, 0, out.text());
 				ok(existsSync(join(winPtDir, "panterm.exe")), "unowned Windows copy preserved");
 				match(out.text(), /not owned by PanCode/u);
@@ -2175,14 +2223,16 @@ if (action === "activate") {
 				symlinkSync(realOutside, join(winLocal, "PanCode", "PanTerm"));
 
 				const out = captureStream();
-				const code = await runUninstallCommand(["--yes"], {
-					platform: "linux",
-					env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test", LOCALAPPDATA: winLocal },
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: out.stream,
-				});
+				const code = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--yes"], {
+						platform: "linux",
+						env: { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/test", LOCALAPPDATA: winLocal },
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: out.stream,
+					}),
+				);
 				strictEqual(code, 0, out.text());
 				ok(existsSync(join(realOutside, "panterm.exe")), "symlink/junction target never followed or deleted");
 				match(out.text(), /not owned by PanCode/u);
@@ -2198,15 +2248,17 @@ if (action === "activate") {
 			try {
 				const seeded = seedHome(scope.dir, "linux");
 				const out = captureStream();
-				const code = await runUninstallCommand(["--yes"], {
-					platform: "linux",
-					env: { WSL_DISTRO_NAME: "Ubuntu-24.04" },
-					inspectInstallation: () => seeded.installation,
-					prepareGuiUninstall: noopGui,
-					startedUnderPancodeAgent: () => false,
-					stream: out.stream,
-					findWslPowerShell: () => null,
-				});
+				const code = await withScratchOsHome(scope.dir, () =>
+					runUninstallCommand(["--yes"], {
+						platform: "linux",
+						env: { WSL_DISTRO_NAME: "Ubuntu-24.04" },
+						inspectInstallation: () => seeded.installation,
+						prepareGuiUninstall: noopGui,
+						startedUnderPancodeAgent: () => false,
+						stream: out.stream,
+						findWslPowerShell: () => null,
+					}),
+				);
 				strictEqual(code, 0, out.text());
 				strictEqual(existsSync(seeded.dataDir), false, "Linux data root still removed when interop is off");
 				match(out.text(), /Windows interop unavailable/u);

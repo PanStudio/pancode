@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { RunResultObject } from "../../src/core/telemetry/run-schemas.js";
 import type { RunIntegrity } from "../../src/domains/evidence/trust-status.js";
 import { adaptRunTrustStatus } from "../../src/domains/evidence/trust-status.js";
-import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
 import { fixtureEnvelope } from "./receipt.js";
 /**
  * Write a finished run the way dispatch records one (#434): a sealed run scope whose journal holds run.settled and
@@ -89,10 +87,4 @@ export function settledRunTrust(
 		usage: undefined,
 	});
 	return adaptRunTrustStatus({ ...settlement.facts, runId: draft.runId, digest: null }, integrity);
-}
-
-/** A sealed fixture must resolve the result object named by its settled record (#434). */
-export function resolvedRunResult(run: SettledRunRecord): RunResultObject {
-	if (run.result?.state !== "resolved") throw new Error(`run ${run.row.runId} has no resolved result object`);
-	return run.result.value;
 }

@@ -147,11 +147,15 @@ describe("worker RPC", { concurrency: 4 }, () => {
 		});
 		await Promise.all([worker.call("programs.list", {}), worker.call("programs.list", {})]);
 		assert.equal(worker.laneCount, 2);
-		const start = performance.now();
-		await Promise.all([worker.call("programs.list", {}), worker.call("programs.list", {})]);
-		const elapsed = performance.now() - start;
-		// Serialized reads take at least 300 ms; two warm lanes overlap them near 150 ms.
-		assert.ok(elapsed < 280, `Two warm lanes must overlap two 150 ms reads; observed ${elapsed} ms`);
+		const firstCall = worker.call("programs.list", {});
+		const secondCall = worker.call("programs.list", {});
+		assert.equal(worker.pendingCount, 2);
+		const [first, second] = await Promise.all([firstCall, secondCall]);
+		assert.notEqual(
+			first.threadId,
+			second.threadId,
+			"Two warm lanes must overlap concurrent reads on distinct worker threads",
+		);
 	});
 
 	test("HTTP read deadline returns an unavailable problem while the adapter completes", async (t) => {
