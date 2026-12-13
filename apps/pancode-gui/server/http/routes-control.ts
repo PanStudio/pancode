@@ -72,7 +72,8 @@ export function controlGuard(
 		try {
 			const sessionId = decodeRequestPath(rawSessionId);
 			const owned = resolveOwned(sessionId);
-			if (!owned) return next();
+			// A runtime that does not offer host control has no holder to check against; the session takes the request.
+			if (!owned?.client.capabilities.control) return next();
 			const capturedGrantId = parseGrantHeader(context.req.header("x-pancode-grant-id"));
 			const grant = await controls.admitOwned(
 				sessionId,

@@ -399,9 +399,6 @@ export class SessionControls {
 		capturedGrantId: string | undefined,
 		options?: { readonly requireApprove?: boolean },
 	): Promise<BoundHostGrant> {
-		if (!child.capabilities.control) {
-			throw new AppProblem("unsupported", "This PanCode runtime does not support host session control.");
-		}
 		const binding = this.resolveBinding(sessionId, workspaceId, clientId, child);
 		if (!binding) {
 			throw new AppProblem(
@@ -508,7 +505,6 @@ export class SessionControls {
 		child: AcpClient,
 		grant: BoundHostGrant,
 	): Promise<void> {
-		if (!child.capabilities.control) return;
 		const binding = this.resolveBinding(sessionId, workspaceId, clientId, child);
 		if (binding?.linkId !== grant.linkId) {
 			throw new AppProblem("conflict", "This window does not hold an active host control link for this session.");
