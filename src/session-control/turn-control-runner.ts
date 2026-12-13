@@ -161,28 +161,32 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 						}
 					}
 				}
-				let collectedShellCount = 0;
+				const collectedShellIds: string[] = [];
 				let skippedShellCount = 0;
 				if (backgroundShells !== undefined && readyShellViews.length > 0) {
 					const shellsById = new Map(backgroundShells.list().map((shell) => [shell.id, shell]));
+					const truncationMarker = "\n[background shell output truncated to batch budget]";
+					const truncationMarkerBytes = Buffer.byteLength(truncationMarker);
 					for (const view of readyShellViews) {
 						if (input.signal.aborted) return empty;
-						if (resultBytes >= BATCH_RESULT_BYTES) break;
+						const remaining = Math.max(0, BATCH_RESULT_BYTES - resultBytes);
+						if (remaining === 0) break;
 						const shell = shellsById.get(view.id);
-						if (shell === undefined) {
+						if (shell === undefined || shell.state !== "finished" || shell.result === undefined) {
 							skippedShellCount++;
 							continue;
 						}
-						// Shell ids live in memory only (#58): collect is the commit, and they stay out of `delivery.batchIds`
-						// so process-local `sh-<n>` ids never land in the durable session ledger or trigger ledger marks.
-						const result = backgroundShells.collect(view.id);
-						if (result === null) {
-							skippedShellCount++;
-							continue;
-						}
-						const output = renderBackgroundShellResult(shell, result);
+						// Shell ids live in memory only (#58): read the settled result during preparation and mark it
+						// collected only in `acknowledge()` once the turn commits, keeping `sh-<n>` out of `delivery.batchIds`.
+						const rawOutput = renderBackgroundShellResult(shell, shell.result);
+						const output =
+							Buffer.byteLength(rawOutput) <= remaining
+								? rawOutput
+								: remaining > truncationMarkerBytes
+									? truncateUtf8(rawOutput, remaining - truncationMarkerBytes, truncationMarker)
+									: truncateUtf8(rawOutput, remaining, "");
 						rendered.push(output);
-						collectedShellCount++;
+						collectedShellIds.push(view.id);
 						resultBytes += Buffer.byteLength(output) + 2; // include the join separator
 					}
 				}
@@ -201,7 +205,7 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 					if (count) blocks.push(block);
 				}
 				if (!blocks.length) return empty;
-				const totalCollected = delivery.batchIds.length + collectedShellCount;
+				const totalCollected = delivery.batchIds.length + collectedShellIds.length;
 				const hasDelivery = delivery.batchIds.length > 0 || delivery.notices.length > 0;
 				return {
 					block: blocks.join("\n\n"),
@@ -211,6 +215,7 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 						if (totalCollected > 0) deps.emitNotice(`[Collected] ${totalCollected} batch(es)`);
 						for (const id of delivery.batchIds) await acknowledge(id, false);
 						for (const id of delivery.notices) await acknowledge(id, true);
+						for (const id of collectedShellIds) backgroundShells?.collect(id);
 					},
 				};
 			} catch (error) {

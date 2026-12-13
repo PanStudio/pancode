@@ -229,6 +229,7 @@ function wireBackgroundShellLifecycle(deps: {
 				deps.bootStderr(`Stopping background commands: ${items}\n`);
 			}
 		}
+		deps.backgroundWork.abortAll("PanCode exiting");
 		killLiveCommandGroups();
 	};
 	// Detached shell command groups outlive PanCode unless reaped before exit when drain times out or force-exits.

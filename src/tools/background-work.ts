@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DetachedBatchNudgeView } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import type { ToolResult } from "./tool-spec.js";
+import { byteLength, truncateUtf8 } from "./truncate-utf8.js";
 
 /**
  * Work the operator or the agent can move out of the turn, at two levels (#58): the main agent's own `bash` call
@@ -73,12 +74,39 @@ export interface BackgroundWork {
 	subscribe(listener: (shell: BackgroundShell, change: BackgroundShellChange) => void): () => void;
 	/** Stop a session's running shells and drop all its records; returns the shells that were still running. */
 	retire(sessionId: string, why: string): ReadonlyArray<BackgroundShell>;
+	/** Abort every still-running background shell (for example on process exit, including Windows child trees). */
+	abortAll(why: string): void;
 }
 
 /** Shell id prefix; `monitor` routes a `batch_id` with it to this store. */
 export const BACKGROUND_SHELL_PREFIX = "sh-";
 
 const COMMAND_LABEL_CHARS = 48;
+const BACKGROUND_SHELL_MAX_OUTPUT_BYTES = 64 * 1024;
+const BACKGROUND_SHELL_MAX_COLLECTED = 20;
+const BACKGROUND_SHELL_TRUNCATION_MARKER = "\n[background shell output truncated at 64 KiB]";
+
+function capShellText(text: string): string {
+	if (byteLength(text) <= BACKGROUND_SHELL_MAX_OUTPUT_BYTES) return text;
+	const markerBytes = byteLength(BACKGROUND_SHELL_TRUNCATION_MARKER);
+	return truncateUtf8(
+		text,
+		Math.max(0, BACKGROUND_SHELL_MAX_OUTPUT_BYTES - markerBytes),
+		BACKGROUND_SHELL_TRUNCATION_MARKER,
+	);
+}
+
+function capShellResult(result: ToolResult): ToolResult {
+	const modelContext = result.modelContext === undefined ? undefined : capShellText(result.modelContext);
+	if (result.kind === "ok") {
+		const output = capShellText(result.output);
+		if (output === result.output && modelContext === result.modelContext) return result;
+		return { ...result, output, ...(modelContext === undefined ? {} : { modelContext }) };
+	}
+	const message = capShellText(result.message);
+	if (message === result.message && modelContext === result.modelContext) return result;
+	return { ...result, message, ...(modelContext === undefined ? {} : { modelContext }) };
+}
 
 /** `bash "pnpm test"`: the shell label, with a long command cut so the notice stays one line. */
 export function backgroundShellLabel(command: string): string {
@@ -102,7 +130,7 @@ export function backgroundShellOutcome(shell: BackgroundShell): string {
 
 /** A collected shell as text for the model: a header naming id, command and exit, then the stored output. */
 export function renderBackgroundShellResult(shell: BackgroundShell, result: ToolResult): string {
-	const body = result.kind === "ok" ? result.output : result.message;
+	const body = result.modelContext ?? (result.kind === "ok" ? result.output : result.message);
 	return `${backgroundShellOutcome({ ...shell, state: "finished", result })} (${backgroundShellLabel(shell.command)})\n${body}`;
 }
 
@@ -114,6 +142,7 @@ export function createBackgroundWork(): BackgroundWork {
 	const aborts = new Map<string, (why: string) => void>();
 	const waiters = new Map<string, Set<() => void>>();
 	const listeners = new Set<(shell: BackgroundShell, change: BackgroundShellChange) => void>();
+	const collectedOrder: string[] = [];
 	let nextShell = 1;
 
 	const innermost = (): BackgroundControl | undefined => {
@@ -180,7 +209,7 @@ export function createBackgroundWork(): BackgroundWork {
 			if (shell === undefined || shell.state !== "running") return;
 			aborts.delete(id);
 			shell.state = "finished";
-			shell.result = result;
+			shell.result = capShellResult(result);
 			emit(shell, "finished");
 			wakeWaiters(id);
 		},
@@ -198,6 +227,13 @@ export function createBackgroundWork(): BackgroundWork {
 			if (shell === undefined || shell.state === "running" || shell.result === undefined) return null;
 			if (shell.state === "finished") {
 				shell.state = "collected";
+				collectedOrder.push(shell.id);
+				while (collectedOrder.length > BACKGROUND_SHELL_MAX_COLLECTED) {
+					const oldestId = collectedOrder.shift();
+					if (oldestId !== undefined && shells.get(oldestId)?.state === "collected") {
+						shells.delete(oldestId);
+					}
+				}
 				emit(shell, "collected");
 			}
 			return shell.result;
@@ -228,9 +264,11 @@ export function createBackgroundWork(): BackgroundWork {
 		},
 		retire(sessionId, why) {
 			const stopped: BackgroundShell[] = [];
+			const retiredIds = new Set<string>();
 			for (const shell of [...shells.values()]) {
 				if (shell.sessionId !== sessionId) continue;
 				shells.delete(shell.id);
+				retiredIds.add(shell.id);
 				if (shell.state === "running") {
 					stopped.push(shell);
 					const abort = aborts.get(shell.id);
@@ -244,7 +282,24 @@ export function createBackgroundWork(): BackgroundWork {
 				}
 				wakeWaiters(shell.id);
 			}
+			if (retiredIds.size > 0) {
+				for (let index = collectedOrder.length - 1; index >= 0; index -= 1) {
+					const entry = collectedOrder[index];
+					if (entry !== undefined && retiredIds.has(entry)) collectedOrder.splice(index, 1);
+				}
+			}
 			return stopped;
+		},
+		abortAll(why) {
+			const entries = [...aborts.entries()];
+			aborts.clear();
+			for (const [, abort] of entries) {
+				try {
+					abort(why);
+				} catch {
+					// Best-effort shutdown; live POSIX command groups are also reaped on exit.
+				}
+			}
 		},
 	};
 }

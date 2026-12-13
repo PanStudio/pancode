@@ -776,12 +776,15 @@ export function renderDeckDrawer(
 
 	// 8. STANDING / BOARD / LAST TURN / SESSION / TRACE ROWS — strictly bounded by TierPolicy (one labeled period per row)
 	const workerExpansion = activeWorkers.length > 0 && policy.dockRuns > 0 ? Math.min(2, activeWorkers.length) : 0;
-	const maxRows = Math.max(2, policy.dashboardRows + workerExpansion);
+	const baseMaxRows = Math.max(2, policy.dashboardRows + workerExpansion);
+	const shellSlot = activeShells.length > 0 ? 1 : 0;
+	const maxRows =
+		shellSlot > 0 ? Math.max(baseMaxRows, rows.length + shellSlot + (policy.provenance ? 1 : 0)) : baseMaxRows;
 	const preTraceLimit = policy.provenance ? Math.max(2, maxRows - 1) : maxRows;
 
 	// 7b. LOOP, SHELL and YOLO rows follow BUDGET, so the row under the header never moves with them.
 	const activeLoops = loops.filter((job) => job.state !== "terminal");
-	if (activeLoops.length > 0 && rows.length < preTraceLimit) {
+	if (activeLoops.length > 0 && rows.length + shellSlot < preTraceLimit) {
 		const loopRow = formatLoopRow(theme, activeLoops, state.now);
 		rows.push(taggedRow(theme, "LOOP", loopRow.tone, loopRow.body, loopRow.right, innerW));
 	}

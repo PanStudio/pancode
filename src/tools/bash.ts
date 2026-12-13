@@ -32,7 +32,7 @@ import {
 	type ToolResultContextDisposition,
 	type ToolResultDisposition,
 } from "./result-disposition.js";
-import { writeToolOffloadWithError } from "./result-shaping.js";
+import { shapeToolResult, writeToolOffloadWithError } from "./result-shaping.js";
 import { shellExitSpeaksForCommand } from "./shell-exit-scope.js";
 import type { ToolResult, ToolResultDetails, ToolSpec } from "./tool-spec.js";
 import { DEFAULT_MAX_LINES, truncateTailAtToken } from "./truncate.js";
@@ -432,7 +432,7 @@ function backgroundedBashResult(id: string, command: string): ToolResult {
 	return {
 		kind: "ok",
 		output: `bash: running in the background as ${id} (${command}); PanCode names it when it ends; monitor(mode="collect", batch_id="${id}") returns its exit code and output.`,
-		details: { backgroundId: id, outcome: "backgrounded" },
+		details: { backgroundId: id, outcome: "backgrounded", unresolved: true },
 	};
 }
 
@@ -666,7 +666,9 @@ export const bashTool: ToolSpec = {
 		let cause: string | null = null;
 		const controller = new AbortController();
 		const parentSignal = options.signal;
+		let release = (): void => {};
 		const forwardAbort = (): void => {
+			release();
 			controller.abort();
 		};
 		if (parentSignal !== undefined) {
@@ -697,7 +699,10 @@ export const bashTool: ToolSpec = {
 				},
 			});
 			void settle.then((result) => {
-				backgroundWork.settleShell(shell.id, result);
+				backgroundWork.settleShell(
+					shell.id,
+					shapeToolResult(bashTool, result, childOptions, resolveBashResultDisposition(args)),
+				);
 			});
 			return shell;
 		};
@@ -717,19 +722,24 @@ export const bashTool: ToolSpec = {
 			resolveMoved = resolve;
 		});
 		const label = backgroundShellLabel(command);
-		let release = (): void => {};
-		release = backgroundWork.register({
-			toolCallId: options.toolCallId,
-			level: "shell",
-			label,
-			convert: () => {
-				// Drop the control before moving so a second press reaches whatever sits behind this shell (#58).
-				release();
-				const shell = moveToBackground();
-				resolveMoved(backgroundedBashResult(shell.id, command));
-				return { ok: true, message: `${label} moved to the background as ${shell.id}` };
-			},
-		});
+		if (!controller.signal.aborted && !parentSignal?.aborted) {
+			release = backgroundWork.register({
+				toolCallId: options.toolCallId,
+				level: "shell",
+				label,
+				convert: () => {
+					if (controller.signal.aborted || parentSignal?.aborted) {
+						release();
+						return { ok: false, message: `${label} is already cancelling` };
+					}
+					// Drop the control before moving so a second press reaches whatever sits behind this shell (#58).
+					release();
+					const shell = moveToBackground();
+					resolveMoved(backgroundedBashResult(shell.id, command));
+					return { ok: true, message: `${label} moved to the background as ${shell.id}` };
+				},
+			});
+		}
 		try {
 			return await Promise.race([settle, movedPromise]);
 		} finally {

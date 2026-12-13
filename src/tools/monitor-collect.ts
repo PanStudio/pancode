@@ -312,7 +312,7 @@ export async function collectBackgroundShell(
 				kind: "ok",
 				output: `${batchId} is still running (${backgroundShellLabel(shell.command)}).\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
 				details: {
-					mode: "collect",
+					mode: "collect-shell",
 					batchId,
 					complete: false,
 					timedOut: false,
@@ -325,7 +325,7 @@ export async function collectBackgroundShell(
 			kind: "ok",
 			output: `${batchId} is still running (${backgroundShellLabel(shell.command)}); collect again later.`,
 			details: {
-				mode: "collect",
+				mode: "collect-shell",
 				batchId,
 				complete: false,
 				timedOut: true,
@@ -341,10 +341,10 @@ export async function collectBackgroundShell(
 		kind: "ok",
 		output: renderBackgroundShellResult(shell, result),
 		details: {
-			mode: "collect",
+			mode: "collect-shell",
 			batchId,
 			complete: true,
-			collected: true,
+			shellCollected: true,
 			timedOut: false,
 			waitedMs,
 			command: shell.command,
@@ -559,7 +559,8 @@ export async function collectRuns(
 			...(board !== null ? { agentLedgerBoard: board } : {}),
 			complete: true,
 			runCount: rows.length,
-			failedCount: failed.length,
+			failedCount: failed.length - partial.length,
+			partialCount: partial.length,
 			...(recoveredCount > 0 ? { recoveredCount, failedAttempts } : {}),
 			runs: collectedRows.map((row) => {
 				const evidenceRun = row.evidence.run;
