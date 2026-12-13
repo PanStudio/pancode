@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Value } from "typebox/value";
 import type { HostMutation } from "../../contracts/hosts.js";
-import { Hosts } from "../../contracts/hosts.js";
+import { HostCandidates, Hosts } from "../../contracts/hosts.js";
 import type { WorkerHost } from "../worker/host.js";
 import type { OperationRegistry } from "./operations.js";
 import { fingerprint } from "./operations.js";
@@ -49,6 +49,13 @@ export class HostsService {
 					: machines,
 		};
 		if (!Value.Check(Hosts, result)) throw new AppProblem("unavailable", "Invalid host inventory.");
+		return result;
+	}
+
+	async candidates(): Promise<HostCandidates> {
+		const cwd = await this.workspaces.installationPath();
+		const result = await this.reads.call("hosts.candidates", { cwd }, { deadlineMs: 20_000 });
+		if (!Value.Check(HostCandidates, result)) throw new AppProblem("unavailable", "Invalid machine discovery report.");
 		return result;
 	}
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The web app's Hosts page now includes a "Find my machines" action that lists your own Tailscale computers and SSH config aliases on demand and prefills the Add host dialog.
 - Browser tool sessions now remove their temporary scratch directory on close, restart, exit, or failed startup, and treat a browser driver whose initialization fails or times out as failed to start instead of keeping it open.
 - Parallel `context` tool calls now commit their observation pool reservation up front and release it on error, and `context(scope="review")` now reads fresh, credential-scoped shared quota readings polled by other PanCode processes.
 - Parallel dispatches with external read roots now accept `review: false` instead of rejecting the call as requesting a review gate.
