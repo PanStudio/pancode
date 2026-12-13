@@ -74,17 +74,19 @@ export function editTextExternally(
 	initialText: string,
 	command: string | null,
 	extension = ".md",
-	directory: string = join(pancodeStateDir(), "editor-drafts"),
+	directory?: string,
 ): ExternalEditResult {
 	if (!command) return { ok: false, error: "no external editor configured; set VISUAL or EDITOR" };
 	// A draft must not bring back a state root that was removed while this process ran.
 	if (stateRootRemoved()) return { ok: false, error: "the PanCode state directory was removed; restart PanCode" };
+	let draftDirectory: string;
 	try {
-		makeDirectorySync(directory, 0o700);
+		draftDirectory = directory ?? join(pancodeStateDir(), "editor-drafts");
+		makeDirectorySync(draftDirectory, 0o700);
 	} catch (err) {
-		return { ok: false, error: `cannot create ${directory}: ${err instanceof Error ? err.message : String(err)}` };
+		return { ok: false, error: `cannot create the draft folder: ${err instanceof Error ? err.message : String(err)}` };
 	}
-	const tmpFile = join(directory, `pancode-editor-${process.pid}-${randomUUID()}${extension}`);
+	const tmpFile = join(draftDirectory, `pancode-editor-${process.pid}-${randomUUID()}${extension}`);
 	try {
 		writeFileSync(tmpFile, initialText, { encoding: "utf8", mode: 0o600, flag: "wx" });
 		const result = runEditor(command, tmpFile);
