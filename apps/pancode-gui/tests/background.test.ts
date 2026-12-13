@@ -19,7 +19,6 @@ import {
 	restartBackground,
 	restartBackgroundIfIdle,
 	rotateBackgroundToken,
-	startBackground,
 	startCurrentBackground,
 	stopBackground,
 	ticketUrl,
@@ -113,7 +112,6 @@ test("background setup preserves its stable identity, starts explicitly, and rem
 	assert.equal(state.ready, true);
 	assert.equal(state.desktop, "installed");
 	assert.ok(!JSON.stringify(state).includes(config.token));
-	assert.equal(await startBackground(directory, control, ready), `http://127.0.0.1:4317/`);
 	assert.equal(await tryStartBackground(directory, config.packageRoot, control, ready), `http://127.0.0.1:4317/`);
 	const beforeForeign = calls.length;
 	await assert.rejects(tryStartBackground(directory, root, control, ready), /another installation/);
@@ -958,7 +956,7 @@ test("every start of the background app draws a new launch token, so an earlier 
 	const unit = await stat(files.unitFile);
 	const seen = [config.token];
 	for (const open of [
-		() => startBackground(directory, control),
+		async () => (await startCurrentBackground(directory, launch, control)).url,
 		async () => (await restartBackground(directory, control)).url,
 	]) {
 		// The launcher finds the app with no operator step although the app replaced the token it read.

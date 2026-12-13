@@ -16,7 +16,7 @@
 // content/captures.json that no scenario re-records.
 //
 // --pancode names the build to record: a repository checkout with dist/ built, or a
-// prefix from `npm install -g --prefix <dir> @panstudio/pancode@beta` (or a packed
+// prefix from `npm install -g --prefix <dir> @panstudio/pancode@latest` (or a packed
 // candidate), which doctor reports as an npm global install. --build-note says
 // where a build that is not a release came from.
 // A scenario with `profile: "configured"` has one connection, spec.copilot (a

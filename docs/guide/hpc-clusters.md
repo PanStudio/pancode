@@ -311,10 +311,10 @@ A site that mirrors the releases points the installer at the mirror:
 
 | Variable | Purpose |
 | --- | --- |
-| `PANCODE_RELEASE_MIRROR` | Base URL of the mirror, laid out as `<base>/channel/<latest\|beta>` (one line naming a version) and `<base>/v<version>/<release asset>` (`SHA256SUMS` and the bundles). `https://`, `http://` and `file://` all work for the installer, so a mirror on a shared filesystem needs no web server. |
+| `PANCODE_RELEASE_MIRROR` | Base URL of the mirror, laid out as `<base>/channel/latest` (one line naming a version) and `<base>/v<version>/<release asset>` (`SHA256SUMS` and the bundles). `https://`, `http://` and `file://` all work for the installer, so a mirror on a shared filesystem needs no web server. |
 | `PANCODE_BUNDLE` | One bundle by path, as `--bundle` |
 
-The update check of an installed PanCode reads `<base>/channel/<channel>` from
+The update check of an installed PanCode reads `<base>/channel/latest` from
 the same variable when it names an `http` or `https` mirror.
 
 The script fails closed on a checksum mismatch, so a mirror that
@@ -330,12 +330,12 @@ the `data` tool names the file to pre-seed; see
 
 | Option | Effect |
 | --- | --- |
-| `--version 0.9.0` or `PANCODE_VERSION` | Install that PanCode version, or `latest` or `beta` |
-| `--channel beta` or `PANCODE_CHANNEL` | Follow a release channel (`latest` or `beta`) |
+| `--version 0.9.0` or `PANCODE_VERSION` | Install that PanCode version, or `latest` |
+| `--channel latest` or `PANCODE_CHANNEL` | Follow the `latest` release channel |
 | `--rollback` | Point the launcher back at the previous installed version |
 
 An exact version such as `--version 0.9.0` pins the install: `pancode upgrade`
-and background updates leave it there, and `--version latest` (or `beta`)
+and background updates leave it there, and `--version latest`
 releases the pin. A channel that resolves to a version older than the installed
 one is refused before anything is installed. `pancode upgrade --channel latest`
 still leaves a pre-release for the stable release, and a direct run of the

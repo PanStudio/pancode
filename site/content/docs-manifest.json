@@ -18,7 +18,7 @@
     {
       "path": "guide/hpc-clusters.md",
       "source": "docs/guide/hpc-clusters.md",
-      "sha256": "fa8d206b220d7ce43e88c654e8e343470ac5dace9060be0c7388e77fb4b82899",
+      "sha256": "74da8c68c1513ad83559d01ca90f9976ea25b688897da0f5d44900bd68ca06f2",
       "sourceSha256": "6fdc1328ace2c7dc7692e0fc2c54547a24e8dbe482eebdc1485f126c5f0c6847"
     },
     {
@@ -108,7 +108,7 @@
     {
       "path": "guide/harness-extensions.md",
       "source": "docs/guide/harness-extensions.md",
-      "sha256": "02c26f5db2f80d6ca7bed125b4d76d3ddf4b3e90ca7eef5d40d3e87d682e1458",
+      "sha256": "59d0fb2a4d651b6d9df524e31a36bdd1f2769c02e01b288ebc557b9a333f46fc",
       "sourceSha256": "957f447f90a92b7aa8caf1e9938404c33fc6057125098fd77be4fdea7d860cba"
     },
     {

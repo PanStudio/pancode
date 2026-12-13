@@ -6,10 +6,10 @@
  *
  *   1. GitHub: the tag and a Latest release holding every asset
  *   2. main: fast-forwarded to the released commit
- *   3. gh-pages: the website and both channel files (`channel/latest` and `channel/beta`)
+ *   3. gh-pages: the website and the channel file (`channel/latest`)
  *   4. npm: the tarball under `latest`
  *
- * Every publishable release (`x.y.z` and `x.y.z-rc.N`) publishes to all four places. The channel files move
+ * Every publishable release (`x.y.z` and `x.y.z-rc.N`) publishes to all four places. The channel file moves
  * after the release holds its bundles, so no installer or update check is told about a version before its
  * bundle can be downloaded. npm comes last and nothing waits for it: it accepts a version in seconds and
  * serves it 13 to 16 minutes later (0.9.0, 0.9.1, 0.9.10), and installer downloads never come from npm.
@@ -178,9 +178,9 @@ function promoteMain(release, remote) {
 }
 
 /**
- * gh-pages holds the website, `channel/<latest|beta>` (one line each naming a version) and `hub-index/`
+ * gh-pages holds the website, `channel/latest` (one line naming a version) and `hub-index/`
  * (the signed hub index hub-index.yml publishes). Every release replaces the site, keeps `hub-index/`
- * and moves both channels.
+ * and moves `channel/latest`.
  */
 function deployPages(release, directory, remote) {
 	const scratch = mkdtempSync(join(tmpdir(), "pancode-pages-"));
@@ -195,7 +195,7 @@ function deployPages(release, directory, remote) {
 			if (name !== ".git" && name !== "hub-index") rmSync(join(scratch, name), { recursive: true, force: true });
 		cpSync(join(directory, "site"), scratch, { recursive: true });
 		mkdirSync(join(scratch, "channel"), { recursive: true });
-		for (const channel of ["latest", "beta"]) writeFileSync(join(scratch, "channel", channel), `${release.version}\n`);
+		writeFileSync(join(scratch, "channel", "latest"), `${release.version}\n`);
 		git("add", "--all");
 		if (!git("status", "--porcelain")) return console.log("gh-pages: already serves this release");
 		git(
@@ -209,7 +209,7 @@ function deployPages(release, directory, remote) {
 			`deploy: PanCode ${release.version} from ${release.commit.slice(0, 12)}`,
 		);
 		execFileSync("git", ["-C", scratch, "push", "--quiet", remote, "HEAD:refs/heads/gh-pages"], { stdio: "inherit" });
-		console.log(`gh-pages: deployed the website and moved channel latest and beta to ${release.version}`);
+		console.log(`gh-pages: deployed the website and moved channel latest to ${release.version}`);
 	} finally {
 		rmSync(scratch, { recursive: true, force: true });
 	}

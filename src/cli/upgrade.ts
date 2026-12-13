@@ -47,10 +47,10 @@ import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
-const CHANNELS = ["latest", "beta"] as const;
+const CHANNELS = ["latest"] as const;
 type Channel = (typeof CHANNELS)[number];
 
-const HELP = `pancode upgrade [--dry-run] [--channel=<latest|beta>]
+const HELP = `pancode upgrade [--dry-run] [--channel=latest]
                    [--post-install] [--rollback] [--restart] [--json]
 
 Upgrade PanCode. An npm-installed
@@ -62,7 +62,7 @@ their installation method.
 
 Flags:
   --dry-run             print planned actions without changing anything
-  --channel=<chan>      release channel to install (latest|beta). npm and install.sh installs.
+  --channel=<chan>      release channel to install (latest). npm and install.sh installs.
   --post-install        apply local checks after a package-manager update; skip reinstall
   --rollback            native installs: restore the previous working version; when background updates are
                         enabled, they skip the replaced one
@@ -110,7 +110,7 @@ function parseUpgradeArgs(argv: ReadonlyArray<string>): UpgradeOptions | { slug:
 		if (!(CHANNELS as ReadonlyArray<string>).includes(parsed.flags.channel)) {
 			return {
 				slug: "usage",
-				message: `--channel must be one of ${CHANNELS.join("|")}, got '${parsed.flags.channel}'`,
+				message: `--channel must be ${CHANNELS.join("|")}, got '${parsed.flags.channel}'`,
 			};
 		}
 		channel = parsed.flags.channel as Channel;
@@ -768,8 +768,6 @@ export async function runUpgradeCommand(
 	// An installer upgrade moves the entry to a new prefix; the relaunch and the
 	// background restart must use the new one.
 	let activeInstallation = installation;
-	if (!opts.channelExplicit && installation.installer && CHANNELS.includes(installation.installer.channel as Channel))
-		opts.channel = installation.installer.channel as Channel;
 	const method = installation.kind;
 	const backgroundOwner = join(stateDir, "gui/background/owner.json");
 	if (opts.rollback) return runUpgradeRollback(installation, opts, deps, presenter, before, stateDir);
@@ -783,14 +781,6 @@ export async function runUpgradeCommand(
 					: method;
 
 	const updateCommand = installationCommand(installation, "upgrade", opts.channel);
-	// A hand-run registry command on the beta channel names the exact version that channel resolves to, the newer
-	// of the beta and latest tags.
-	const handRunCommand = async (resolved: string | null): Promise<string> => {
-		if (opts.channel !== "beta" || !["npm", "pnpm", "bun"].includes(installation.kind)) return updateCommand;
-		const lookup = resolved === null ? await deps.lookUpAvailableVersion("beta", installation.kind) : null;
-		const version = resolved ?? (lookup?.asked ? lookup.version : null);
-		return version === null ? updateCommand : installationCommand(installation, "upgrade", version);
-	};
 	const sourceAdvice = () =>
 		presenter.commandAdvice("To update the checkout itself (choose a release tag after fetching):", updateCommand);
 	const finish = async (): Promise<number> => {
@@ -892,7 +882,7 @@ export async function runUpgradeCommand(
 		if (newer)
 			presenter.commandAdvice(
 				"Update with the original package manager and its original global directory:",
-				await handRunCommand(available),
+				updateCommand,
 			);
 		else if (method === "local" || method === "unknown")
 			presenter.commandAdvice("Ask the package manager that installed it for any newer release:", updateCommand);
@@ -902,15 +892,6 @@ export async function runUpgradeCommand(
 				installationCommand(installation, "check", opts.channel),
 			);
 			presenter.commandAdvice(`If it names a version newer than ${before}, this updates the package:`, updateCommand);
-		} else if (opts.channel === "beta") {
-			presenter.commandAdvice(
-				"See the versions the latest and beta tags name; this changes nothing:",
-				installationCommand(installation, "check", opts.channel),
-			);
-			presenter.commandAdvice(
-				`If the newer of the two is newer than ${before}, put it in place of <version>; this replaces the installed package with it, from its original global directory:`,
-				installationCommand(installation, "upgrade", "<version>"),
-			);
 		} else {
 			presenter.commandAdvice(
 				"See which version the original package manager would install; this changes nothing:",
@@ -990,10 +971,7 @@ export async function runUpgradeCommand(
 		parseReleaseVersion(availableVersion)?.pre.length === 0 &&
 		comparison !== 0;
 	const channelSelectionNeeded =
-		opts.channelExplicit &&
-		method === "installer" &&
-		comparison === 0 &&
-		(installation.installer?.channel !== opts.channel || Boolean(installation.installer?.versionPin));
+		opts.channelExplicit && method === "installer" && comparison === 0 && Boolean(installation.installer?.versionPin);
 	const versionIsCurrent =
 		!leavingPrerelease &&
 		!channelSelectionNeeded &&
@@ -1103,10 +1081,7 @@ export async function runUpgradeCommand(
 				method === "installer" ? "install.sh failed" : "npm install failed",
 				err instanceof Error ? err.message : String(err),
 			);
-			presenter.commandAdvice(
-				"To upgrade by hand, run:",
-				`${await handRunCommand(availableVersion)}\npancode upgrade --post-install`,
-			);
+			presenter.commandAdvice("To upgrade by hand, run:", `${updateCommand}\npancode upgrade --post-install`);
 			presenter.finish();
 			return 1;
 		}

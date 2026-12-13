@@ -880,17 +880,6 @@ export async function showBackgroundPage(
 	return state.status === "installed" ? showPage(port, state.config.token, path) : "unknown";
 }
 const publicStart = ({ url, running }: Awaited<ReturnType<typeof startOwned>>) => ({ url, running });
-export async function startBackground(
-	directory: string,
-	control: Control = controlService,
-	ready: Ready = waitForLocalServer,
-	platform: NodeJS.Platform = process.platform,
-) {
-	const state = await owned(directory, true, platform);
-	if (state.status !== "installed")
-		throw new Error("Background service is not installed. Run pancode gui background install first.");
-	return (await startOwned(state, control, ready)).url;
-}
 export async function restartBackground(
 	directory: string,
 	control: Control = controlService,

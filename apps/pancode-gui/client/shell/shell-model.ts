@@ -234,7 +234,11 @@ export function taskRows(
 					open: false,
 					state: "idle",
 					at: row.lastActivityAt ?? row.createdAt,
-					renameBlocked: unreadable ? "Unreadable sessions cannot be renamed." : null,
+					renameBlocked: unreadable
+						? "Unreadable sessions cannot be renamed."
+						: row.liveElsewhere
+							? "This session is open in another PanCode; rename it there."
+							: null,
 					deletable: Boolean((row.endedAt || unreadable) && !row.liveElsewhere),
 					...(row.liveElsewhere ? { liveElsewhere: row.liveElsewhere } : {}),
 					unreadable,

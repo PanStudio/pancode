@@ -6,7 +6,7 @@ import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join as joinPath, posix, win32 } from "node:path";
 import type { FileCompletion, PathCompletion } from "../../contracts/sessions.js";
-import { wslMountRoot } from "../launcher/windows.js";
+import { wslMountRoot } from "../process-policy.js";
 
 /**
  * Where the server runs decides which typed paths mean something. A WSL host also understands the

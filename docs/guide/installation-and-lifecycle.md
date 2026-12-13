@@ -93,8 +93,8 @@ signature on Node's own checksum list is verified when that pin is written, by
 [pin-node.mjs](https://github.com/PanStudio/pancode/blob/main/scripts/release/pin-node.mjs), so the installer needs no
 OpenPGP tools.
 
-The installer finds the version to install in a channel file: one line at
-`https://pancode.dev/channel/latest` or `https://pancode.dev/channel/beta`. An
+The installer finds the version to install in the channel file: one line at
+`https://pancode.dev/channel/latest`. An
 exact `--version` skips the channel file.
 
 ### npm install-scripts warning
@@ -112,25 +112,12 @@ or for every global install with
 
 ### Try a pre-release
 
-The `latest` channel contains stable releases. `beta` contains release candidates
-such as `0.9.1-rc.1`. Checkout versions ending in `-dev` remain unpublished and
-display as unreleased.
-
-```bash
-curl -fsSL https://pancode.dev/install.sh | sh -s -- --channel beta
-pancode upgrade --channel beta
-```
-
-```powershell
-& ([scriptblock]::Create((irm https://pancode.dev/install.ps1))) -Channel beta
-```
-
-`pancode upgrade` resolves `beta` to the newest of `beta` and `latest` by SemVer
-precedence. The installers read one channel file: a stable release moves `channel/beta` as well as
-`channel/latest`, so `beta` always names the newest release of either kind. The npm registry
-carries `latest` only; with a package manager, install `@panstudio/pancode` or an exact version.
-A bare upgrade follows the installer install's recorded channel, or uses `latest` for a
-package-manager installation.
+Every published release, including release candidates such as `0.9.1-rc.1`, ships
+on the `latest` channel (`channel/latest` and the npm `latest` dist-tag).
+Checkout versions ending in `-dev` remain unpublished and display as unreleased.
+To install a specific version instead of `latest`, pass `--version <version>`
+(`-Version <version>` in PowerShell), or install `@panstudio/pancode@<version>`
+with a package manager. A bare upgrade follows `latest`.
 
 A channel that resolves to a version older than the active one is refused before
 anything is downloaded. The one exception is leaving a pre-release for the
@@ -155,9 +142,8 @@ sh install.sh --channel latest --leave-prerelease
 
 Without the flag the installer refuses and names it:
 `the latest channel resolved to <stable>, older than the active <version>; the installation was left unchanged. To leave the pre-release for stable <stable>, pass --leave-prerelease; to return to the previous install, use --rollback.`
-The flag applies to the `latest` channel only. A stable install, another
-channel, a recorded channel, background updates and a plain `pancode upgrade`
-keep the refusal.
+The flag applies to the `latest` channel only. A stable install, an exact
+version, background updates and a plain `pancode upgrade` keep the refusal.
 
 The script at `https://pancode.dev/install.sh` is the newest stable release's
 installer, and every release carries its own `install.sh`, `install.ps1` and
@@ -224,8 +210,8 @@ lock, which exits 75. `--help` exits 0.
 
 | Flag | Environment | Effect |
 | --- | --- | --- |
-| `--version <spec>` | `PANCODE_VERSION` | An exact version such as `0.9.0` (a leading `v` is dropped), or `latest` or `beta`. Anything else is refused. An exact version pins the install. Default: the channel. |
-| `--channel <name>` | `PANCODE_CHANNEL` | `latest` (default) or `beta`. |
+| `--version <spec>` | `PANCODE_VERSION` | An exact version such as `0.9.0` (a leading `v` is dropped), or `latest`. Anything else is refused. An exact version pins the install. Default: the channel. |
+| `--channel <name>` | `PANCODE_CHANNEL` | `latest` (default). |
 | `--bundle <file>` | `PANCODE_BUNDLE` | Install a bundle you already downloaded, `pancode-<version>-<target>.tar.gz`, and fetch nothing: the route for a host without network access. This pins the install. The post-install restores no SDK component a configured connection needs from npm; it names each missing one and the command to run when online. `--include-claude-sdk` is refused with it. |
 | `--leave-prerelease` | none | With the `latest` channel, move from an active pre-release to the stable release even when stable is older. Without it a channel that resolves below the active version is refused. With any other channel or version the run stops with `--leave-prerelease only moves to the latest channel, not <name>`. `pancode upgrade --channel latest` passes it when you leave a pre-release. |
 | `--install-dir <dir>` | `PANCODE_INSTALL_DIR` | The install root. Defaults: `$XDG_DATA_HOME/pancode-install` on Linux, `~/Library/Application Support/pancode/install` on macOS, `$PANCODE_HOME/install` when `PANCODE_HOME` is set. |
@@ -249,7 +235,7 @@ lock, which exits 75. `--help` exits 0.
 | Parameter | Environment | Effect |
 | --- | --- | --- |
 | `-Version` | `PANCODE_VERSION` | Same grammar as `--version`. |
-| `-Channel` | `PANCODE_CHANNEL` | `latest` (default) or `beta`. |
+| `-Channel` | `PANCODE_CHANNEL` | `latest` (default). |
 | `-Bundle` | `PANCODE_BUNDLE` | A downloaded `pancode-<version>-win-<arch>.tar.gz`. |
 | `-InstallDir` | `PANCODE_INSTALL_DIR` | The install root. Defaults: `$PANCODE_HOME\install`, else `%LOCALAPPDATA%\pancode\install`. |
 | `-BinDir` | `PANCODE_BIN_DIR` | Where `pancode.exe` goes. Default `%USERPROFILE%\.local\bin`. |
@@ -291,7 +277,7 @@ inputs preserves the recorded choice.
 | `PANCODE_HOME` | `install.sh`, `install.ps1` | Selects `$PANCODE_HOME/install` as the install root when no directory is given. |
 | `PANCODE_INSTALL_GUI` | `install.sh`, `install.ps1` | `1` or `0`, as `--gui`/`-Gui` and `--no-gui`/`-NoGui`; unset sets up the graphical app on an interactive desktop session and skips otherwise. Any other value stops the run with `PANCODE_INSTALL_GUI must be 1 or 0, got '<value>'`. |
 | `PANCODE_INSTALL_ALLOW_SUDO` | `install.sh` | Any non-empty value lets root install when `SUDO_USER` is set. Without it the installer refuses to run under `sudo`, because it installs into the invoking home directory. |
-| `PANCODE_RELEASE_MIRROR` | both | Base URL of a mirror of the releases, laid out as `<base>/channel/<latest\|beta>` and `<base>/v<version>/<release asset>`. Both installers take `https://`, `http://` and `file://`. With it set, the channel file and every download come from the mirror. |
+| `PANCODE_RELEASE_MIRROR` | both | Base URL of a mirror of the releases, laid out as `<base>/channel/latest` and `<base>/v<version>/<release asset>`. Both installers take `https://`, `http://` and `file://`. With it set, the channel file and every download come from the mirror. |
 | `PANCODE_TARGET` | `install.sh` | Force a bundle: `linux-x64` or `darwin-arm64`. |
 | `PANCODE_INSTALL_MANAGER` | `native-install.cjs` | Records a wrapping package manager such as `winget` in the manifest. |
 | `https_proxy`, `http_proxy` | `curl`, `wget` | Proxies for the downloads. |
@@ -646,13 +632,12 @@ Runs a series of health sweeps across the environment:
 ### B. Upgrades (`pancode upgrade`)
 Replaces the package, refreshes state metadata and runs the installation checks.
 ```bash
-pancode upgrade [--dry-run] [--channel=<latest|beta>] [--restart] [--json]
-pancode upgrade --post-install [--dry-run] [--channel=<latest|beta>] [--json]
+pancode upgrade [--dry-run] [--channel=latest] [--restart] [--json]
+pancode upgrade --post-install [--dry-run] [--channel=latest] [--json]
 pancode upgrade --rollback [--dry-run]
 ```
-`--channel` also takes a separate value (`--channel beta`). Without it an installer
-install uses the channel recorded in its manifest and every other layout uses
-`latest`. An unknown argument, a bad channel, an unsafe directory layout and the
+`--channel` also takes a separate value (`--channel latest`). Every layout
+uses `latest`. An unknown argument, a bad channel, an unsafe directory layout and the
 flag conflicts below exit 2; a failed install or integrity check exits 1;
 an install held by other processes exits 75;
 a completed run, a dry run and a run that is already current exit 0. `--json` emits
@@ -677,7 +662,7 @@ session quits, and exits 75. A held lease also stops a second `upgrade` from sta
 in parallel, and SIGINT or SIGTERM stops npm before it releases the lease.
 
 For an installer install, `upgrade` reads the channel file at
-`https://pancode.dev/channel/<channel>` and runs the installer that shipped with the
+`https://pancode.dev/channel/latest` and runs the installer that shipped with the
 running package against the same install root and launcher directory. The
 installer downloads the new version's bundle, verifies it and unpacks it into a
 new directory beside the old ones. The new version carries its own Node and must
@@ -695,10 +680,10 @@ restore any SDK component a configured connection uses
 ([SDK components configured connections need](#sdk-components-configured-connections-need)).
 
 A bare `upgrade` honors a version pin from an exact installer `--version` or a
-`--bundle` file. An explicit `pancode upgrade --channel latest|beta`
-clears that pin and follows the selected channel. Rerunning the installer with
-no exact version or bundle file also follows its channel and clears the pin;
-`--version latest|beta` is an explicit way to do so. Add `--auto-update`
+`--bundle` file. An explicit `pancode upgrade --channel latest`
+clears that pin and follows `latest`. Rerunning the installer with
+no exact version or bundle file also follows `latest` and clears the pin;
+`--version latest` is an explicit way to do so. Add `--auto-update`
 (`-AutoUpdate`) to turn background updates back on when they were disabled.
 Source: `src/cli/upgrade.ts` and `scripts/install.sh`.
 
@@ -737,7 +722,7 @@ an npm-global install it can replace, and an after-quit update for a user-writab
 npm, pnpm, Bun or Volta install on Linux or macOS. It first checks that
 the session is idle, then shows the current and available versions, package
 prefix, preserved user data, and post-install checks. For an installer install it
-follows the channel the install recorded (`beta`, otherwise `latest`), and
+follows `latest`, and
 the approval text says the new version installs beside the current one under the
 install root, the launcher switches, and the current version stays for rollback. For
 an npm install it says the replacement touches only the npm package in the prefix.
@@ -799,14 +784,11 @@ channel's version. When the installed version is that one or newer, the run prin
 `Already on <version>. Nothing to do.` and exits 0. When the registry names a newer
 version, a real run prints the owning manager's command and exits 1 with
 `This installation needs a package-manager update; no package was replaced.` The
-commands are `pnpm add -g @panstudio/pancode@<channel>` and
-`bun add -g @panstudio/pancode@<channel>`; on the `beta` channel they name the version
-`beta` resolves to, not the dist-tag. On `beta` the version is known only when both
-tags answer, or the registry confirms `beta` unpublished (404); a `beta` request that
-fails counts as no version. When the registry gives no version, a real run
+commands are `pnpm add -g @panstudio/pancode@latest` and
+`bun add -g @panstudio/pancode@latest`. When the registry gives no version, a real run
 prints a check that changes nothing (`pnpm view @panstudio/pancode@latest version`, or
-`pnpm view @panstudio/pancode dist-tags` on `beta`; `bun info` for Bun), then the
-command to run if that version is newer (on `beta`, with `<version>` to fill in), and
+`bun info @panstudio/pancode@latest version` for Bun), then the
+command to run if that version is newer, and
 exits 1 with `PanCode could not tell whether a newer release is out; no package was replaced.`
 Homebrew and WinGet publish on their own schedule, so the registry is not asked: a
 real run prints `brew outdated pancode` or `winget show --id PanCode.PanCode --exact`
@@ -879,14 +861,14 @@ Interactive sessions start an update monitor after the first full frame and a
 five-second delay. Version requests have a 2.5-second timeout and are cached for
 24 hours, including failed attempts, so an offline session stays quiet. An
 installer install reads the channel file the installer reads,
-`https://pancode.dev/channel/<channel>` or `<PANCODE_RELEASE_MIRROR>/channel/<channel>`
-when that variable names an `http` or `https` mirror, for the channel it recorded.
+`https://pancode.dev/channel/latest` or `<PANCODE_RELEASE_MIRROR>/channel/latest`
+when that variable names an `http` or `https` mirror.
 Every other install asks the npm registry for `@panstudio/pancode`: the registry named by
 `npm_config_registry` or `NPM_CONFIG_REGISTRY` when it is an
 `http` or `https` URL, so a mirror announces the version its own `npm install`
 fetches, and `registry.npmjs.org` otherwise. npm,
 pnpm, Bun, Homebrew and winget installs, and a source checkout at a release
-version, check the `latest` tag, and a release candidate also reads `beta`.
+version, check the `latest` tag.
 A source checkout on a `-dev` version, local or npx copies, unknown layouts and pinned
 installer installs skip the check. A source checkout's notice reads
 `v<version> available · pancode upgrade prints the git steps`, because it updates

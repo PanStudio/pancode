@@ -56,7 +56,7 @@ use system `/tmp` or commit run output under `scripts/`.
 - `build/build-codewiki-asset.ts`: writes the package's own code map, `dist/assets/codemap.json.gz`.
 - `build/build-preparsed-yaml.ts`: writes `dist/assets/preparsed-yaml.json` so startup skips parsing package-owned YAML.
 - `build/build-windows-launcher.mjs`: builds and checks the native Windows launchers under `assets/windows-launcher/`.
-- `build/build-egress-setup.mjs` (+ `.d.mts`): builds and checks the native Linux egress setup helpers under `assets/egress-setup/`; `scripts/release/build.mjs` stops on a binary that misses its pin, CI's build job rebuilds them with `--check`, and `release/check-release.mjs` requires them executable in the tarball.
+- `build/build-egress-setup.mjs`: builds and checks the native Linux egress setup helpers under `assets/egress-setup/`; `scripts/release/build.mjs` stops on a binary that misses its pin, CI's build job rebuilds them with `--check`, and `release/check-release.mjs` requires them executable in the tarball.
 - `build/pinned-zig.mjs`: the zig release both native builds use, pinned by SHA-256 per build host; the archive is kept in `$TMPDIR/pancode-zig-cache` (cached by CI) and checked on every use.
 - `build/package-files.ts`: decides whether a repository path ships, from the `package.json` `files` list.
 - `build/packed-license.mjs`: checks the packed LICENSE and NOTICE against the committed files.
@@ -99,7 +99,7 @@ use system `/tmp` or commit run output under `scripts/`.
 `evals/` (benchmarks and prompt evaluations):
 
 - `evals/bench-tui.ts`: provider-free terminal UI render benchmarks (see `docs/architecture/tui-design.md`).
-- `evals/handbook-bench.mjs` (+ `.d.mts`): scores a handbook by what it does for the agents that read it.
+- `evals/handbook-bench.mjs`: scores a handbook by what it does for the agents that read it.
 - `evals/eval-onboarding.ts`: `pnpm run eval:onboarding`.
 - `evals/prompt-eval/`: `pnpm run eval:prompts`; see its README.
 

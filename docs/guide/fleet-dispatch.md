@@ -424,7 +424,7 @@ pancode fleet hosts setup host-b --host host-b.example-tailnet.ts.net
 `fleet hosts discover` (and **Find my machines** in **Settings → Workers**) lists your own computers from
 `tailscale status --json` and literal SSH config aliases; Tailscale is optional.
 From Tailscale it keeps only peers owned by the same signed-in user, filters out
-other users' peers, tagged or shared peers and phones (reporting a phone count
+other users' peers, tagged or shared peers and phones (the CLI reports a phone count
 separately), notes that Windows computers can send work but cannot run workers,
 and shows each computer's online or offline status without checking SSH or worker
 readiness. The CLI marks a computer whose name, MagicDNS name or address already

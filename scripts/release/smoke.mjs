@@ -147,7 +147,6 @@ const pantermFiles = readdirSync(assets)
 for (const name of [bundleFile, ...pantermFiles, "SHA256SUMS"])
 	cpSync(join(assets, name), join(mirror, `v${version}`, name));
 writeFileSync(join(mirror, "channel", "latest"), `${version}\n`);
-writeFileSync(join(mirror, "channel", "beta"), `${version}\n`);
 const next = nextRelease(join(assets, bundleFile), version, target, scratch, mirror, assets, pantermFiles);
 const server = await serve(mirror);
 
