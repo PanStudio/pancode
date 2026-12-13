@@ -240,10 +240,31 @@ type Detected = {
 };
 
 /**
+ * Every launch with masks, which is every main-session and worker launch, passes `--json-status-fd`
+ * (bwrap.ts), which bubblewrap gained in 0.3.2; the probes below pass no mask, so they would pass on an older
+ * one whose every real launch then fails. Its usage text names its options. Null when it names this one, or
+ * when `--help` says nothing usable and the probes decide.
+ */
+function bwrapLacksLaunchOptions(bwrap: string): string | null {
+	const help = probeSpawn(bwrap, ["--help"], {
+		stdio: ["ignore", "pipe", "pipe"],
+		timeout: PROBE_TIMEOUT_MS,
+		encoding: "utf8",
+	});
+	const text = `${help.stdout ?? ""}${help.stderr ?? ""}`;
+	if (help.error !== undefined || !text.includes("--ro-bind")) return null;
+	return text.includes("--json-status-fd")
+		? null
+		: "bubblewrap is too old: it has no --json-status-fd, which every PanCode launch passes; install bubblewrap 0.3.2 or newer";
+}
+
+/**
  * Combined bwrap shortcut: probes namespaces, seccomp and network isolation in one launch on working hosts;
  * any failure or timeout falls back to the base probe (with retry) and seccomp probe so verdicts stay identical.
  */
 function bwrapVerdict(bwrap: string): Detected {
+	const tooOld = bwrapLacksLaunchOptions(bwrap);
+	if (tooOld !== null) return unavailable(tooOld, { found: bwrap });
 	const combined = seccompProbe(bwrap, false);
 	if (combined !== null && probeOnce(combined.invocation, combined.program).failure === null)
 		return { availability: fullBackend("bwrap", bwrap), timedOut: false, networkIsolation: null };
@@ -341,12 +362,14 @@ export function sandboxAvailability(
 	const early = prewarmed;
 	prewarmed = null;
 	// The prewarm probed the binary the trusted lookup took then; it answers only while the lookup still takes it.
+	// Its probe passes no mask, so the launch-option check runs here too.
 	if (early !== null) {
 		const found = findBwrap(env);
 		if ("path" in found && found.path === early.executable) {
-			cached = early;
-			cachedNetIsolation = null;
-			return early;
+			const tooOld = bwrapLacksLaunchOptions(found.path);
+			cached = tooOld === null ? early : unavailable(tooOld, { found: found.path }).availability;
+			if (tooOld === null) cachedNetIsolation = null;
+			return cached;
 		}
 	}
 	const detected = detect(platform, env);

@@ -264,7 +264,7 @@ export interface LeafForkSource {
 	readonly expectation: LeafCloneExpectation;
 }
 
-export interface LeafForkPlan {
+interface LeafForkPlan {
 	readonly source: LeafForkSource | null;
 	readonly releasePin: () => void;
 }
@@ -579,7 +579,7 @@ export function plan(
 	return { conversation: valid ? best : null };
 }
 
-export interface HostSummaryAdmissionInput {
+interface HostSummaryAdmissionInput {
 	key: string;
 	modelId: string;
 	reasoningEffort: string | undefined;

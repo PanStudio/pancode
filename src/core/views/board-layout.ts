@@ -15,7 +15,7 @@ import type {
 	BoardViewDocument,
 } from "./board-view.js";
 
-export interface BoardSpan {
+interface BoardSpan {
 	text: string;
 	role: SemanticRole;
 }
@@ -45,7 +45,7 @@ export interface BoardGlyphs {
 	ellipsis: string;
 }
 
-export interface BoardTextMeasure {
+interface BoardTextMeasure {
 	/** Terminal cells the plain text takes. */
 	cells(text: string): number;
 	/** The text cut to at most `cells`, ending a cut with the ellipsis. */

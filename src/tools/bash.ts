@@ -66,7 +66,7 @@ function bashContextDisposition(policy: BashOutputPolicy): ToolResultContextDisp
 /** Canonical default attached by the builtin catalog and reused by direct registries. */
 export const BASH_DEFAULT_RESULT_DISPOSITION: ToolResultDisposition = {
 	presentation: {
-		...toolPresentationPolicy(ToolNames.Bash, undefined),
+		...toolPresentationPolicy(ToolNames.Bash),
 		maxBytes: BASH_DISPLAY_MAX_BYTES,
 		overflow: "tail",
 	},
@@ -325,7 +325,7 @@ function observeToolsNudge(command: string, sessionId: string | undefined): stri
 }
 
 const PANCODE_ISSUE_COMMAND = /\bgh\s+(?:issue\s+create\b|api\s+\S*\/issues\b)/u;
-export const PANCODE_REPORT_NUDGE =
+const PANCODE_REPORT_NUDGE =
 	"PanCode has /report, which checks for duplicates, shows the operator the exact text and attaches versions.";
 
 const NO_TERMINAL_FAILURE =

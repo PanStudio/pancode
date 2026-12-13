@@ -8,6 +8,10 @@ import type { ConnectionDescriptor } from "../../types/connection-descriptor.js"
 import { type ContextWindowSlots, formatContextWindowSlots } from "../../types/context-window-slots.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
 
+export function trimTrailingSlash(value: string): string {
+	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
+}
+
 export function probeWithModelListing(
 	probe: (connection: ConnectionDescriptor, ctx: ProbeContext) => Promise<ProbeResult>,
 ): Pick<RuntimeDescriptor, "probe" | "probeModels"> {

@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export {
 	anthropicQuotaNotice,
-	codexStreamSnapshots,
 	noteAnthropicStreamQuota,
 	noteCodexStreamQuota,
 	observedAnthropicQuota,

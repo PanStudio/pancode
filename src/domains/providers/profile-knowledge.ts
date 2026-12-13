@@ -2,7 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isRecord } from "../../core/type-guards.js";
-import { ModelCatalogOverlays, resolveModelCatalogOverlayRoots, substringCatalogLookup } from "./catalog-overlays.js";
+import {
+	ModelCatalogOverlays,
+	resolveModelCatalogOverlayRoots,
+	substringCatalogLookup,
+	untrustedProjectModelCatalog,
+} from "./catalog-overlays.js";
 import {
 	loadModelProfiles,
 	loadPackagedModelProfiles,
@@ -99,7 +104,13 @@ export function createProfileKnowledgeBase(options: ProfileKnowledgeBaseOptions 
 	const onError = options.onError ?? (() => undefined);
 	let overlays: ModelCatalogOverlays | null = null;
 	try {
-		overlays = new ModelCatalogOverlays(options.overlayRoots ?? resolveModelCatalogOverlayRoots());
+		overlays = new ModelCatalogOverlays(options.overlayRoots ?? (() => resolveModelCatalogOverlayRoots()));
+		const untrusted = options.overlayRoots === undefined ? untrustedProjectModelCatalog() : null;
+		if (untrusted !== null) {
+			onError(
+				`model catalog overlay skipped: ${untrusted}: it applies only beside project settings you trusted (.pancode/settings.yaml through the trust card); to use it without them, list the directory in PANCODE_MODEL_CATALOG_DIRS`,
+			);
+		}
 		// One line per skipped file; `pancode doctor` shows the whole message.
 		for (const { path, message } of overlays.problems()) {
 			const first = (message.split("\n", 1)[0] ?? "").trim().replace(/:$/u, "");

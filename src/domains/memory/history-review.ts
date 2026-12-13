@@ -191,7 +191,7 @@ function updateRepositoryCursors(
 				if (next === null) return null;
 				const bounded = boundCursors(next);
 				file.repositories[repositoryKey] = bounded;
-				safeResourceWrite(path, `${JSON.stringify(file)}\n`);
+				safeResourceWrite(path, `${JSON.stringify(file)}\n`, { encoding: "utf8", mode: 0o600 });
 				return bounded;
 			},
 			{ timeoutMs: 100 },
@@ -270,7 +270,7 @@ export interface HistoryReviewSlice {
 	readonly advance: { key: string; cursor: SessionCursor; seenCalls: string[] };
 }
 
-export interface HistorySliceRequest {
+interface HistorySliceRequest {
 	/** Only sessions written within this many milliseconds; Infinity reads all. */
 	horizonMs: number;
 	/** Excerpt character budget. */

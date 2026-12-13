@@ -5,10 +5,10 @@
  * each delivered member is labelled in the transcript and on replay. Browser-safe: no imports.
  */
 
-export type SteeringSlot = "steer" | "follow-up";
+type SteeringSlot = "steer" | "follow-up";
 
 /** Structural subset of the stored triage verdict the frame and badges read (Slice 3 fills it). */
-export interface SteeringTriageTagInput {
+interface SteeringTriageTagInput {
 	relation: string;
 	routedKind: SteeringSlot;
 	probabilities: boolean;
@@ -25,7 +25,7 @@ export interface FramedEntryInput {
 	triage?: SteeringTriageTagInput;
 }
 
-export type FramedTombstoneInput =
+type FramedTombstoneInput =
 	| { shortId: number; enqueuedAt: number; status: "withdrawn" }
 	| { shortId: number; enqueuedAt: number; status: "replaced"; replacedByShortId: number };
 

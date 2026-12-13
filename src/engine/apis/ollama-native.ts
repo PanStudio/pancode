@@ -43,7 +43,12 @@ import { createSentinelStripper } from "../strip-tokenizer-sentinels.js";
 import { zeroUsage } from "../types.js";
 import { createDegradedInferenceStream } from "./degraded-inference.js";
 import { ollamaJson, streamOllamaChat } from "./ollama-http.js";
-import { estimateReasoningTokens, remainingContextMaxTokens } from "./output-budget.js";
+import {
+	estimateReasoningTokens,
+	pancodeQuirks,
+	remainingContextMaxTokens,
+	thinkingLevelFromSimple,
+} from "./output-budget.js";
 import { withProxyConnectionNote } from "./proxy-connection-error.js";
 import {
 	EXIT_RELEASE_MS,
@@ -77,10 +82,6 @@ interface PancodeRuntimeMetadata {
 		quirks?: LocalModelQuirks;
 		ollama?: { numCtx?: number };
 	};
-}
-
-function pancodeQuirks(model: Model<"ollama-native">): LocalModelQuirks | undefined {
-	return (model as Model<"ollama-native"> & PancodeRuntimeMetadata).pancode?.quirks;
 }
 
 function ollamaConnectionId(model: Model<"ollama-native">): string {
@@ -157,12 +158,6 @@ function ollamaThinkValue(applied: AppliedThinking): ChatRequest["think"] | unde
 
 function fallbackThinkingLevel(model: Model<"ollama-native">): ThinkingLevel {
 	return model.reasoning === true ? "medium" : "off";
-}
-
-function thinkingLevelFromSimple(options: SimpleStreamOptions | undefined): ThinkingLevel {
-	const reasoning = options?.reasoning;
-	if (reasoning === undefined) return "off";
-	return reasoning as ThinkingLevel;
 }
 
 function toolToOllama(tool: Tool): OllamaTool {

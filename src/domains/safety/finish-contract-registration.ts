@@ -55,7 +55,7 @@ export const FINISH_CONTRACT_REGISTRATION_ID = "assessor.finish-contract";
  * `limitation` receipt before claiming done. The command hint mirrors the
  * vocabulary `detectValidationCommand` and `isVerificationScriptName` accept.
  */
-export const HIGH_RIGOR_REVALIDATION_MESSAGE =
+const HIGH_RIGOR_REVALIDATION_MESSAGE =
 	`[PanCode] High-rigor finish gate: this completion claim has no validation evidence. ` +
 	`Before claiming done, run a verification command (the ${VERIFICATION_SCRIPT_FAMILY_HINT} family, ` +
 	`e.g. "npm run test", "npm run lint", "npm run build") or call the limitation tool with the scope ` +

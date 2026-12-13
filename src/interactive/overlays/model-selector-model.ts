@@ -7,10 +7,12 @@
  */
 
 import type { PancodeSettings } from "../../core/config.js";
+import { type DataClassFact, dataClassOf } from "../../core/data-class.js";
 import { formatCount } from "../../core/format-time.js";
 import { listRecentModels } from "../../core/recent-models.js";
 import { mainRoute } from "../../core/route-layers.js";
 import type { RouteTarget } from "../../core/routes.js";
+import { dataClassWord } from "../../core/views/data-class-words.js";
 import type {
 	CapabilityFlags,
 	ConnectionStatus,
@@ -29,6 +31,7 @@ import {
 	modelListNoteForStatus,
 	modelResidencyForStatus,
 	newerModelNotice,
+	resolveEffectivePricing,
 	resolveRuntimeConnection,
 	supportsAgentRoleTools,
 	thinkingEffectNote,
@@ -74,7 +77,6 @@ function maxTokensDecisionLabel(decisions: RuntimeCapabilityDecision): string {
 }
 
 export type ModelSource = ProviderModelSource | "missing";
-type ModelBucket = "local" | "cloud";
 export type ModelRefreshScope = "selected" | "all";
 
 export interface ModelRow {
@@ -86,7 +88,12 @@ export interface ModelRow {
 	runtimeShortName: string;
 	runtimeId: string;
 	apiFamily: string;
-	bucket: ModelBucket;
+	/** Human-readable data-class word from `dataClassWord` (#50). */
+	bucket: string;
+	/** Structured data-class fact for summary counts and tone (#50). */
+	dataClass?: DataClassFact;
+	/** True when classified Hosted while priced free, so the detail shows the no-charge note (#50). */
+	freeHosted?: boolean;
 	source: ModelSource;
 	/** Present when the connection's list is not the provider's live answer: what it is instead, and why. */
 	sourceNote?: string;
@@ -124,8 +131,9 @@ export interface ModelRow {
 export interface ModelOverlaySummary {
 	totalModels: number;
 	connections: number;
-	localModels: number;
-	cloudModels: number;
+	yoursModels: number;
+	hostedModels: number;
+	noRetentionModels?: number;
 	activeRef: string;
 	focusedModels?: number;
 	newerModelNotice?: string;
@@ -133,13 +141,20 @@ export interface ModelOverlaySummary {
 
 export type ModelResidencyWord = "resident" | "loading" | "unloaded" | "failed" | "unknown";
 
+/** Residency applies to every runtime whose tier is not `cloud` or `subscription` (#50). */
+function runtimeHasResidency(status: ConnectionStatus): boolean {
+	const tier = status.runtime?.tier;
+	return tier !== "cloud" && tier !== "subscription";
+}
+
 /**
- * Residency as the runtime reported it on its last live answer (J2-F15). A hosted cloud API always serves, so it has
- * none; a gateway or a runtime that does not report it reads `unknown` rather than a guess, and so does a model list
- * that is not the provider's live answer, because a cached state says nothing about what is loaded now.
+ * Residency as the runtime reported it on its last live answer (J2-F15). A hosted cloud or subscription API always
+ * serves, so it has none; a gateway or a runtime that does not report it reads `unknown` rather than a guess, and so
+ * does a model list that is not the provider's live answer, because a cached state says nothing about what is loaded
+ * now.
  */
 export function modelResidencyWord(status: ConnectionStatus, modelId: string): ModelResidencyWord | null {
-	if (modelBucket(status) === "cloud") return null;
+	if (!runtimeHasResidency(status)) return null;
 	if (!hasLiveModelCatalog(status) || modelId.length === 0) return "unknown";
 	if (status.discoveredModelStates?.[modelId]?.state === "failed") return "failed";
 	switch (modelResidencyForStatus(status, modelId)) {
@@ -268,17 +283,11 @@ function resolveOverlayRuntimeConnection(input: {
 	};
 }
 
-function modelBucket(status: ConnectionStatus): ModelBucket {
-	const tier = status.runtime?.tier;
-	if (
-		tier === "protocol" ||
-		tier === "local-native" ||
-		status.connection.url?.includes("127.0.0.1") ||
-		status.connection.url?.includes("localhost")
-	) {
-		return "local";
-	}
-	return "cloud";
+function isFreeHostedRow(status: ConnectionStatus, modelId: string, fact: DataClassFact): boolean {
+	if (fact.class !== "hosted") return false;
+	if (status.connection.pricing === "free") return true;
+	if (status.runtime === null) return false;
+	return resolveEffectivePricing(status.connection, status.runtime, modelId).pricedBy === "free";
 }
 
 function shortRuntimeName(name: string): string {
@@ -316,18 +325,22 @@ function statusPriority(status: ConnectionStatus): number {
 }
 
 function buildSummary(rows: ReadonlyArray<ModelRow>, connections: number, activeRef: string): ModelOverlaySummary {
-	let localModels = 0;
-	let cloudModels = 0;
+	let yoursModels = 0;
+	let noRetentionModels = 0;
+	let hostedModels = 0;
 	for (const row of rows) {
 		if (!row.selectable) continue;
-		if (row.bucket === "local") localModels++;
-		else cloudModels++;
+		const kind = row.dataClass?.class;
+		if (kind === "yours") yoursModels++;
+		else if (kind === "no-retention") noRetentionModels++;
+		else hostedModels++;
 	}
 	return {
-		totalModels: localModels + cloudModels,
+		totalModels: yoursModels + noRetentionModels + hostedModels,
 		connections,
-		localModels,
-		cloudModels,
+		yoursModels,
+		hostedModels,
+		...(noRetentionModels > 0 ? { noRetentionModels } : {}),
 		activeRef,
 		focusedModels: rows.filter((row) => row.selectable && row.visibleByDefault !== false).length,
 	};
@@ -380,10 +393,11 @@ export function buildModelItems(deps: {
 		const candidates = chatModelCandidatesForStatus(status);
 		const sourceNote = modelListNoteForStatus(status);
 		const authText = authLabel({ providers: deps.providers, status });
-		const bucket = modelBucket(status);
 		const singleConnection = list.length === 1;
 		if (candidates.length === 0) {
 			const fallbackModel = connection.defaultModel?.trim() ?? "";
+			const dataClass = dataClassOf(connection, fallbackModel.length > 0 ? fallbackModel : null, status.runtime?.tier);
+			const freeHosted = isFreeHostedRow(status, fallbackModel, dataClass);
 			const resolution =
 				fallbackModel.length > 0
 					? resolveOverlayRuntimeConnection({
@@ -403,9 +417,11 @@ export function buildModelItems(deps: {
 				runtimeShortName,
 				runtimeId: status.runtime?.id ?? connection.runtime,
 				apiFamily: status.runtime?.apiFamily ?? "unknown",
-				bucket,
+				bucket: dataClassWord(dataClass),
+				dataClass,
+				...(freeHosted ? { freeHosted } : {}),
 				source: "missing",
-				residency: modelBucket(status) === "cloud" ? null : "unknown",
+				residency: runtimeHasResidency(status) ? "unknown" : null,
 				authText,
 				available: status.available,
 				reason: status.reason,
@@ -459,6 +475,8 @@ export function buildModelItems(deps: {
 			const defaultModel = wireModel === connection.defaultModel;
 			const connectionScopedFocus = connectionScopeHit && (active || defaultModel);
 			const focusPinned = singleConnection && candidate.source === "configured";
+			const dataClass = dataClassOf(connection, wireModel, status.runtime?.tier);
+			const freeHosted = isFreeHostedRow(status, wireModel, dataClass);
 			const row: ModelRow = {
 				value: rowRef,
 				connection: connection.id,
@@ -468,7 +486,9 @@ export function buildModelItems(deps: {
 				runtimeShortName,
 				runtimeId: status.runtime?.id ?? connection.runtime,
 				apiFamily: status.runtime?.apiFamily ?? "unknown",
-				bucket,
+				bucket: dataClassWord(dataClass),
+				dataClass,
+				...(freeHosted ? { freeHosted } : {}),
 				source: candidate.source,
 				...(sourceNote ? { sourceNote } : {}),
 				...(candidate.loadState ? { loadState: candidate.loadState } : {}),

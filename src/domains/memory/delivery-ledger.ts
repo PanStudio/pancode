@@ -15,6 +15,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { MemoryGateOutcome } from "./guardian-gate.js";
+import { statStamp } from "./store.js";
 
 /** Delivering sessions in a row with no verdict that return a lesson to the note layer. */
 export const MEMORY_UNSETTLED_SESSIONS_MAX = 3;
@@ -115,14 +116,11 @@ function fileStat(path: string): BigIntStats | null {
 	}
 }
 
-const statStamp = (info: BigIntStats | null): string =>
-	info === null ? "missing" : `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
-
 let cachedLedger: { path: string; stamp: string; value: MemoryDeliveryLedgerFile } | null = null;
 
 function readDiskLedger(path: string): { path: string; stamp: string; value: MemoryDeliveryLedgerFile } {
 	const info = fileStat(path);
-	const stamp = statStamp(info);
+	const stamp = info === null ? "missing" : statStamp(info);
 	if (cachedLedger?.path === path && cachedLedger.stamp === stamp) return cachedLedger;
 	const value = info === null ? emptyLedger() : parseLedger(path, info.size);
 	cachedLedger = { path, stamp, value };
@@ -142,7 +140,8 @@ async function updateLedger(
 			const next = fold(parseLedger(path));
 			if (next !== null) {
 				safeResourceWrite(path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-				cachedLedger = { path, stamp: statStamp(fileStat(path)), value: next };
+				const info = fileStat(path);
+				cachedLedger = { path, stamp: info === null ? "missing" : statStamp(info), value: next };
 			}
 			onCommitted?.();
 		},

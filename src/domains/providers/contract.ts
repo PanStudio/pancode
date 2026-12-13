@@ -55,9 +55,9 @@ export interface ConnectionStatus {
 	 */
 	contextWindowProvenance?: ContextWindowProvenance;
 	/** Probe-only capabilities preserved separately for per-model synthesis in the UI. */
-	probeCapabilities?: Partial<CapabilityFlags> | null;
+	probeCapabilities: Partial<CapabilityFlags> | null;
 	/** Probe-only capabilities keyed by wire model id for selected-model resolution. */
-	probeModelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>> | null;
+	probeModelCapabilities: Readonly<Record<string, Partial<CapabilityFlags>>> | null;
 	/** Canonical upstream endpoint identity per wire model id for gateway runtimes like LiteLLM. */
 	discoveredModelEndpoints?: Readonly<Record<string, string>> | null;
 	/** Probe-only per-model context windows by tier, when a runtime lists context tiers (e.g. copilot-sdk). */
@@ -206,7 +206,6 @@ export interface ProvidersContract {
 		 * one-shot run can authenticate without persisting credentials.
 		 */
 		setRuntimeOverrideForConnection(connection: ConnectionDescriptor, runtime: RuntimeDescriptor, key: string): void;
-		clearRuntimeOverrideForConnection(connection: ConnectionDescriptor, runtime: RuntimeDescriptor): void;
 	};
 
 	/**

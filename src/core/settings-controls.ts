@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "./config.js";
 import { semanticUsable } from "./config.js";
+import { DATA_CLASSES } from "./data-class.js";
 import {
 	DEFAULT_SETTINGS,
 	MEMORY_DELIVERY_MODES,
@@ -177,6 +178,7 @@ const CHOICES: Record<string, readonly string[]> = {
 	"context.workingSet.profile": ["default", "data-analysis", "web-design"],
 	"integrations.externalAgents.defaults.toolGovernance": ["pancode-policy", "agent-managed", "deny-all"],
 	"store.backend": [...STORE_BACKEND_KINDS],
+	"connections[].data": DATA_CLASSES,
 };
 const STRUCTURED = new Set([
 	"funding",

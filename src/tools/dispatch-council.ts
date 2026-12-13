@@ -227,52 +227,86 @@ export async function runCouncil(
 		scopeIntent ??= councilScopeIntent(base);
 		return scopeIntent;
 	};
-	const runMember = async (request: DispatchRequest, briefing?: BuiltBriefing): Promise<CompletedRun> => {
-		if (signal?.aborted) throw new Error("council dispatch aborted");
+	type CouncilRoundControl = {
+		active: Set<string>;
+		isFailed: () => boolean;
+		claimAbort: (runId: string) => boolean;
+		abortRun: (runId: string) => void;
+	};
+	const runMember = async (
+		request: DispatchRequest,
+		briefing?: BuiltBriefing,
+		round?: CouncilRoundControl,
+	): Promise<CompletedRun> => {
+		if (signal?.aborted || round?.isFailed()) throw new Error("council dispatch aborted");
 		const handle = await deps.dispatch.dispatch(request);
-		if (briefing !== undefined && briefing.clips.length > 0 && request.council !== undefined) {
-			(deps.bus ?? telemetryHub()).emit(
-				"context.briefing_clipped",
-				{
-					runId: handle.runId,
-					role: request.gate?.role === "synthesis" ? "synthesis" : "member",
-					group,
-					round: request.council.round ?? 1,
-					capBytes: COUNCIL_BRIEFING_MAX_BYTES,
-					bytes: briefing.bytes,
-					parts: briefing.clips.map((clip) => ({ ...clip })),
-				},
-				clipTelemetry,
-			);
-		}
+		round?.active.add(handle.runId);
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		// A member deadline ends one slow voice, not the council: the others'
-		// answers come back and the report names who was cut off.
-		const deadline = request.gate?.role === "member" ? council.memberDeadlineMs : undefined;
-		const limit = deadline !== undefined && (timeoutMs === undefined || deadline < timeoutMs) ? deadline : timeoutMs;
-		if (limit !== undefined) {
-			timer = setTimeout(() => {
-				if (limit === deadline && request.council !== undefined) timedOut.add(request.council.label);
-				deps.dispatch.abort(handle.runId, {
-					cause: "timeout",
-					detail: limit === deadline ? `member deadline of ${limit}ms passed` : `timed out after ${limit}ms`,
-				});
-			}, limit);
-		}
-		const abort = (): void => {
-			deps.dispatch.abort(handle.runId, PARENT_CANCEL);
+		let runAborted = false;
+		const claimAbort = (): boolean => {
+			if (round !== undefined) return round.claimAbort(handle.runId);
+			if (runAborted) return false;
+			runAborted = true;
+			return true;
 		};
-		signal?.addEventListener("abort", abort, { once: true });
+		const abort = (): void => {
+			if (round !== undefined) round.abortRun(handle.runId);
+			else if (claimAbort()) deps.dispatch.abort(handle.runId, PARENT_CANCEL);
+		};
+		let settled = false;
+		const finalSettled = handle.finalPromise.finally(() => {
+			settled = true;
+			round?.active.delete(handle.runId);
+		});
+		// Handle finalSettled's rejection even if setup throws before Promise.all awaits it or catch rethrows early.
+		finalSettled.catch(() => {});
 		try {
+			if (briefing !== undefined && briefing.clips.length > 0 && request.council !== undefined) {
+				(deps.bus ?? telemetryHub()).emit(
+					"context.briefing_clipped",
+					{
+						runId: handle.runId,
+						role: request.gate?.role === "synthesis" ? "synthesis" : "member",
+						group,
+						round: request.council.round ?? 1,
+						capBytes: COUNCIL_BRIEFING_MAX_BYTES,
+						bytes: briefing.bytes,
+						parts: briefing.clips.map((clip) => ({ ...clip })),
+					},
+					clipTelemetry,
+				);
+			}
+			// A member deadline ends one slow voice, not the council: the others'
+			// answers come back and the report names who was cut off.
+			const deadline = request.gate?.role === "member" ? council.memberDeadlineMs : undefined;
+			const limit = deadline !== undefined && (timeoutMs === undefined || deadline < timeoutMs) ? deadline : timeoutMs;
+			if (limit !== undefined) {
+				timer = setTimeout(() => {
+					if (!claimAbort()) return;
+					if (limit === deadline && request.council !== undefined) timedOut.add(request.council.label);
+					deps.dispatch.abort(handle.runId, {
+						cause: "timeout",
+						detail: limit === deadline ? `member deadline of ${limit}ms passed` : `timed out after ${limit}ms`,
+					});
+				}, limit);
+			}
+			signal?.addEventListener("abort", abort, { once: true });
+			if (signal?.aborted || round?.isFailed()) abort();
 			const [summary, receipt] = await Promise.all([
 				consumeGateSensitiveDispatchEvents(deps, handle.runId, request.agentId, handle.events),
-				handle.finalPromise,
+				finalSettled,
 			]);
 			const completed = completeRun(deps, receipt, summary);
 			// A deadline that fires while a finished member winds down did not cut it off.
 			if (request.council !== undefined && !isPipelineStepFailure(completed.receipt))
 				timedOut.delete(request.council.label);
 			return completed;
+		} catch (error) {
+			if (!settled) {
+				// No wait on finalPromise: a dispatch abort only ends the event stream, so waiting could hang the round.
+				abort();
+			}
+			throw error;
 		} finally {
 			if (timer !== undefined) clearTimeout(timer);
 			signal?.removeEventListener("abort", abort);
@@ -281,116 +315,162 @@ export async function runCouncil(
 
 	try {
 		for (let round = 1; round <= council.rounds; round += 1) {
-			const settled = await Promise.all(
+			const roundActiveRuns = new Set<string>();
+			const abortedRoundRuns = new Set<string>();
+			let roundFailed = false;
+			let firstRejection: unknown;
+			const claimRoundAbort = (runId: string): boolean => {
+				if (abortedRoundRuns.has(runId)) return false;
+				abortedRoundRuns.add(runId);
+				return true;
+			};
+			const abortRoundRun = (runId: string): void => {
+				if (!claimRoundAbort(runId)) return;
+				deps.dispatch.abort(runId, PARENT_CANCEL);
+			};
+			const abortRoundRuns = (): void => {
+				for (const runId of roundActiveRuns) abortRoundRun(runId);
+			};
+			const roundControl: CouncilRoundControl = {
+				active: roundActiveRuns,
+				isFailed: () => roundFailed,
+				claimAbort: claimRoundAbort,
+				abortRun: abortRoundRun,
+			};
+			const roundResults = await Promise.allSettled(
 				council.members.map(async (member, index) => {
-					if (down.has(member.label)) return [member.label, null] as const;
-					// A seated coder or architect argues from its perspective; it must not try to edit and fail.
-					// The original briefing counts against the seat's cap; each peer keeps its label or failure status.
-					const peerParts: BriefingPart[] = [{ kind: "framing", lead: COUNCIL_MEMBER_FRAMING }];
-					// Round 1 has no peers to tell the original briefing from, so its text stays what it always was.
-					if (base.briefing !== undefined)
-						peerParts.push({ kind: "task", lead: round > 1 ? "[original briefing] " : "", body: base.briefing });
-					if (round > 1) {
-						for (const peer of council.members) {
-							if (peer.label === member.label) continue;
-							const previous = prior.get(peer.label);
-							const downReason = down.get(peer.label);
-							if (previous === undefined && downReason !== undefined) {
-								peerParts.push({
-									kind: "evidence",
-									lead: `[${peer.label}] failed in prior round; no answer contributed. Reason: `,
-									body: downReason,
-								});
-							} else if (previous === undefined) {
-								peerParts.push({ kind: "evidence", lead: `[${peer.label}] failed in prior round; no answer contributed.` });
-							} else if (isPipelineStepFailure(previous.receipt)) {
-								peerParts.push({
-									kind: "evidence",
-									lead: `[${peer.label}] failed in prior round; no answer contributed. Reason: `,
-									body: councilFailureCause(previous.receipt),
-								});
-							} else {
-								peerParts.push({
-									kind: "evidence",
-									lead: `[${peer.label}] `,
-									body: normalizedAssistantText(previous.summary),
-									notice: councilExcerptNotice(previous.receipt),
-								});
+					try {
+						if (down.has(member.label)) return [member.label, null] as const;
+						// A seated coder or architect argues from its perspective; it must not try to edit and fail.
+						// The original briefing counts against the seat's cap; each peer keeps its label or failure status.
+						const peerParts: BriefingPart[] = [{ kind: "framing", lead: COUNCIL_MEMBER_FRAMING }];
+						// Round 1 has no peers to tell the original briefing from, so its text stays what it always was.
+						if (base.briefing !== undefined)
+							peerParts.push({ kind: "task", lead: round > 1 ? "[original briefing] " : "", body: base.briefing });
+						if (round > 1) {
+							for (const peer of council.members) {
+								if (peer.label === member.label) continue;
+								const previous = prior.get(peer.label);
+								const downReason = down.get(peer.label);
+								if (previous === undefined && downReason !== undefined) {
+									peerParts.push({
+										kind: "evidence",
+										lead: `[${peer.label}] failed in prior round; no answer contributed. Reason: `,
+										body: downReason,
+									});
+								} else if (previous === undefined) {
+									peerParts.push({
+										kind: "evidence",
+										lead: `[${peer.label}] failed in prior round; no answer contributed.`,
+									});
+								} else if (isPipelineStepFailure(previous.receipt)) {
+									peerParts.push({
+										kind: "evidence",
+										lead: `[${peer.label}] failed in prior round; no answer contributed. Reason: `,
+										body: councilFailureCause(previous.receipt),
+									});
+								} else {
+									peerParts.push({
+										kind: "evidence",
+										lead: `[${peer.label}] `,
+										body: normalizedAssistantText(previous.summary),
+										notice: councilExcerptNotice(previous.receipt),
+									});
+								}
 							}
 						}
-					}
-					// Round 1 is bounded by the same builder and cap as later rounds; it simply has no peers yet.
-					const peerBriefing = boundedCouncilBriefing(peerParts);
-					const position = (round - 1) * council.members.length + index + 1;
-					const pinned = council.resolvedTasks?.find((task) => task.role === "member" && task.position === position);
-					let voteTask = base.task;
-					if (council.synthesis === "vote") {
-						if (pinned !== undefined) voteTask = pinned.task;
-						else if (council.resolvedTasks !== undefined)
-							throw new Error(`dispatch: resolved council plan has no member task at position ${position}`);
-						else voteTask = renderCouncilVoteMemberTask(base.task);
-					}
-					const { resolvedVerification: _councilChecks, ...seatBase } = base;
-					const request: DispatchRequest = {
-						...seatBase,
-						...(member.agent !== undefined ? { agentId: member.agent } : {}),
-						executionRole: "seat",
-						readOnly: true,
-						toolProfile: "council-read-only",
-						// Admission already demoted the caller's declared write roots to
-						// read roots for every planned member, and the resolved-plan pin
-						// below carries that narrowed intent in. Repeat it here so the
-						// no-plan fallback path lands on the same request: a member spread
-						// from `base` would otherwise inherit a write scope its read-only
-						// autonomy cannot grant, and the two paths would disagree. A later
-						// round declares its scope even for an undeclared call, so the host
-						// text in its briefing is never inferred as scope (bt-47 CF-b).
-						...(round > 1 || base.intent !== undefined ? { intent: councilIntent() } : {}),
-						// A vote is a majority over the members' verdict fields, so a vote
-						// council asks each member for one and seals the ballot it asked
-						// for. The seated recipe is untouched: the ask is a task suffix and
-						// the postcondition is an override, so the member is still the
-						// agent the operator seated, and any recipe can be voted with.
-						// Admission already composed the suffix into each resolved member
-						// task, so reuse its exact bytes. The fallback supports dispatch
-						// contracts that have no resolved admission artifact.
-						...(council.synthesis === "vote"
-							? {
-									task: voteTask,
-									resultContractOverride: councilBallotContract(base.task),
-									...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
-								}
-							: {}),
-						...(member.route !== undefined ? { route: member.route } : {}),
-						gate: {
-							role: "member",
-							group,
-							cycle: round,
-							...(round > 1
+						// Round 1 is bounded by the same builder and cap as later rounds; it simply has no peers yet.
+						const peerBriefing = boundedCouncilBriefing(peerParts);
+						const position = (round - 1) * council.members.length + index + 1;
+						const pinned = council.resolvedTasks?.find((task) => task.role === "member" && task.position === position);
+						let voteTask = base.task;
+						if (council.synthesis === "vote") {
+							if (pinned !== undefined) voteTask = pinned.task;
+							else if (council.resolvedTasks !== undefined)
+								throw new Error(`dispatch: resolved council plan has no member task at position ${position}`);
+							else voteTask = renderCouncilVoteMemberTask(base.task);
+						}
+						const { resolvedVerification: _councilChecks, ...seatBase } = base;
+						const request: DispatchRequest = {
+							...seatBase,
+							...(member.agent !== undefined ? { agentId: member.agent } : {}),
+							executionRole: "seat",
+							readOnly: true,
+							toolProfile: "council-read-only",
+							// Admission already demoted the caller's declared write roots to
+							// read roots for every planned member, and the resolved-plan pin
+							// below carries that narrowed intent in. Repeat it here so the
+							// no-plan fallback path lands on the same request: a member spread
+							// from `base` would otherwise inherit a write scope its read-only
+							// autonomy cannot grant, and the two paths would disagree. A later
+							// round declares its scope even for an undeclared call, so the host
+							// text in its briefing is never inferred as scope (bt-47 CF-b).
+							...(round > 1 || base.intent !== undefined ? { intent: councilIntent() } : {}),
+							// A vote is a majority over the members' verdict fields, so a vote
+							// council asks each member for one and seals the ballot it asked
+							// for. The seated recipe is untouched: the ask is a task suffix and
+							// the postcondition is an override, so the member is still the
+							// agent the operator seated, and any recipe can be voted with.
+							// Admission already composed the suffix into each resolved member
+							// task, so reuse its exact bytes. The fallback supports dispatch
+							// contracts that have no resolved admission artifact.
+							...(council.synthesis === "vote"
 								? {
-										subjects: [...prior.entries()]
-											.filter(([label]) => label !== member.label)
-											.map(([, run]) => subjectRef(run.receipt)),
+										task: voteTask,
+										resultContractOverride: councilBallotContract(base.task),
+										...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
 									}
 								: {}),
-						},
-						council: { group, label: member.label, ...(member.color ? { color: member.color } : {}), round },
-						briefing: peerBriefing.text,
-					};
-					try {
-						return [
-							member.label,
-							await runMember(withResolvedPlanTaskPin(request, pinned, { pinTask: false, pinBriefing: false }), peerBriefing),
-						] as const;
+							...(member.route !== undefined ? { route: member.route } : {}),
+							gate: {
+								role: "member",
+								group,
+								cycle: round,
+								...(round > 1
+									? {
+											subjects: [...prior.entries()]
+												.filter(([label]) => label !== member.label)
+												.map(([, run]) => subjectRef(run.receipt)),
+										}
+									: {}),
+							},
+							council: { group, label: member.label, ...(member.color ? { color: member.color } : {}), round },
+							briefing: peerBriefing.text,
+						};
+						try {
+							return [
+								member.label,
+								await runMember(
+									withResolvedPlanTaskPin(request, pinned, { pinTask: false, pinBriefing: false }),
+									peerBriefing,
+									roundControl,
+								),
+							] as const;
+						} catch (error) {
+							// Admission refused this seat's connection as down: it sits as a failed seat, not a refused council.
+							const reason = councilSeatDownReason(error);
+							if (reason === null) throw error;
+							down.set(member.label, reason);
+							return [member.label, null] as const;
+						}
 					} catch (error) {
-						// Admission refused this seat's connection as down: it sits as a failed seat, not a refused council.
-						const reason = councilSeatDownReason(error);
-						if (reason === null) throw error;
-						down.set(member.label, reason);
-						return [member.label, null] as const;
+						if (!roundFailed) {
+							roundFailed = true;
+							firstRejection = error;
+						}
+						abortRoundRuns();
+						throw error;
 					}
 				}),
 			);
+			const settled: Array<readonly [string, CompletedRun | null]> = [];
+			for (const entry of roundResults) {
+				if (entry.status === "rejected") {
+					abortRoundRuns();
+					throw roundFailed ? firstRejection : entry.reason;
+				}
+				settled.push(entry.value);
+			}
 			if (round === 1 && council.members.length - down.size < COUNCIL_MIN_MEMBERS) {
 				throw new Error(
 					councilTooFewLiveSeats(
@@ -537,7 +617,6 @@ export async function runCouncil(
 			runs.push(
 				completeRun(deps, receipt, {
 					count: 0,
-					types: [],
 					lastAssistantText: text,
 					terminalAttemptRunId: receipt.runId,
 				}),

@@ -28,7 +28,6 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import os from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import type { ExtensionRunCommandResult, ExtensionRunEnd, ExtensionWorkPlace } from "@pancode/sdk/extension";
 import { makeDirectorySync } from "../core/make-directory.js";
@@ -38,16 +37,8 @@ import { relativePathEscapes } from "../core/path-containment.js";
 import { mainRoute } from "../core/route-layers.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 
-const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
-const isValidRouteSetName = (name: string): boolean =>
-	ROUTE_SET_NAME_PATTERN.test(name) &&
-	name !== "use" &&
-	name !== "__proto__" &&
-	name !== "constructor" &&
-	name !== "prototype";
-
 import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
-import { pancodeConfigDir } from "../core/xdg.js";
+import { pancodeConfigDir, pancodeStateDir } from "../core/xdg.js";
 import {
 	type PancodeLaunch,
 	type RunEnvPolicy,
@@ -92,6 +83,7 @@ import {
 	type CampaignUnscriptedQuestion,
 } from "../lib/campaign/types.js";
 import { OPERATOR_PROGRAMS_ENV, operatorProgramsRoot } from "../lib/programs/paths.js";
+import { isValidRouteSetName } from "./slash-handlers/fleet.js";
 
 const RUN_END_SCHEMA_VERSION = 3;
 const RUN_TIMEOUT_EXIT = 124;
@@ -702,7 +694,8 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 				const resolved = resolveRunPlace(place);
 				return { cwd: resolved.cwd, root: resolved.workspaceRoot };
 			};
-			const tempRoot = join(os.tmpdir(), "pancode-tui-campaign");
+			// Scripted answers stay in PanCode's own per-user state root, never a fixed directory under the shared temp root.
+			const tempRoot = join(pancodeStateDir(), "run-answers");
 			makeDirectorySync(tempRoot, 0o700);
 			const runs = createExtensionRunService({
 				ceilings: {

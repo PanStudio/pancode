@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { isTimeoutError, timeoutAbortReason } from "../../core/timeout-reason.js";
 import { isRecord } from "../../core/type-guards.js";
-import { explicitAgentHome, interopDisabled, isPancodeHomeRelocated } from "../../core/xdg.js";
+import { explicitAgentHome, interopUserHome, isPancodeHomeRelocated } from "../../core/xdg.js";
 import {
 	credentialFingerprint,
 	parseRetryAfterSeconds,
@@ -30,7 +29,9 @@ export function sortUsageWindows(windows: UsageWindow[]): UsageWindow[] {
 export function interopCredentialsPath(envVar: string, homeDirName: string, fileName: string): string | null {
 	const home = explicitAgentHome(envVar);
 	if (home) return join(home, fileName);
-	return isPancodeHomeRelocated() || interopDisabled() ? null : join(homedir(), homeDirName, fileName);
+	if (isPancodeHomeRelocated()) return null;
+	const userHome = interopUserHome();
+	return userHome === null ? null : join(userHome, homeDirName, fileName);
 }
 
 /** Shared `credentialScope` and `detect` methods for OAuth token-based quota providers. */

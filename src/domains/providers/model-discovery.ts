@@ -20,7 +20,7 @@ interface ProviderModelCandidate {
 	loadStateDetail?: string;
 }
 
-function uniqueModels(ids: ReadonlyArray<string | undefined>): string[] {
+export function uniqueModels(ids: ReadonlyArray<string | undefined>): string[] {
 	const seen = new Set<string>();
 	const out: string[] = [];
 	for (const id of ids) {
@@ -81,6 +81,17 @@ export function modelResidencyForStatus(status: DiscoveryStatus | null | undefin
 
 export function hasLiveModelCatalog(status: ConnectionStatus): boolean {
 	return status.discoveredModelsSource === "probe";
+}
+
+/**
+ * Whether the live list names this model the way the request path resolves it: the exact id, a key of the state map
+ * (LM Studio lists a loaded model under its instance id and keeps the model key there), or a snapshot that offers a
+ * floating alias. An `unknown` offer is not a listing, so a local engine still refuses an id it never listed.
+ */
+export function liveCatalogListsModel(status: ConnectionStatus, modelId: string): boolean {
+	if (status.discoveredModels.includes(modelId)) return true;
+	if (Object.hasOwn(status.discoveredModelStates ?? {}, modelId)) return true;
+	return modelOfferForStatus(status, modelId).kind === "offered";
 }
 
 /**

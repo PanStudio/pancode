@@ -8,6 +8,8 @@
  * strictly data-only.
  */
 
+import { dataClassOf } from "../../core/data-class.js";
+import { dataClassWord } from "../../core/views/data-class-words.js";
 import { copilotContextTierLabel } from "../../domains/providers/index.js";
 import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
 import type {
@@ -121,6 +123,12 @@ export function projectFooterRenderState(
 		abbreviate: false,
 	});
 	const connection = tierLabel ? `${routeLabel} ${GLYPH.sep} ${tierLabel}` : routeLabel;
+	const routeDataClassWord =
+		route.connectionStatus?.connection !== undefined
+			? dataClassWord(
+					dataClassOf(route.connectionStatus.connection, route.effectiveModelId ?? null, route.runtimeTier ?? undefined),
+				)
+			: undefined;
 	const spend = footerTelemetry(telemetry.view);
 	const silenceNotes = activity.hasStatusProducer
 		? silenceNoteForms(
@@ -157,6 +165,7 @@ export function projectFooterRenderState(
 			...(autonomy.window ? { autonomyWindow: autonomy.window } : {}),
 			connectionId: route.connectionId,
 			modelId: route.modelId,
+			...(routeDataClassWord !== undefined ? { dataClassWord: routeDataClassWord } : {}),
 			hasSessionRoute: route.hasSessionRoute,
 			leaderArmed: notices.leaderArmed,
 			shutdownArmed: notices.shutdownArmed,

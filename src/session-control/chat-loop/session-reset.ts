@@ -56,6 +56,8 @@ export function createChatLoopSessionReset(
 			turnRuntime.cancelRunWatchdog();
 			loop.sessionResetSettlement = loop.activeSubmit;
 			state.streaming = false;
+			// The reset ends the run outside its settlement, so its last request is no prefix the next turn extends.
+			loop.keepalive.cancel();
 			loop.pendingPreTurnRead?.abort();
 			context.cancelCompaction();
 			for (const listener of sessionResetListeners) {

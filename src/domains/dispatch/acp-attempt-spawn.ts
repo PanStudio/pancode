@@ -207,7 +207,7 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 				requestId,
 				...(req.ownerSessionId ? { sessionId: req.ownerSessionId } : {}),
 				origin,
-				requestedBy: delegation.runIdForPermissionAudit ?? undefined,
+				...(delegation.runIdForPermissionAudit !== null ? { requestedBy: delegation.runIdForPermissionAudit } : {}),
 				rejection: { short: reason, detail: reason, hints: [] },
 			});
 			emitApproval(context.bus, "approval.resolved", {

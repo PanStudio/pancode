@@ -9,26 +9,23 @@ import type { AgentMessage } from "../types.js";
 import { assistantMessageText } from "../worker-assistant-reply.js";
 import { finalOnlyContractRepairs } from "../worker-result-contract.js";
 import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput } from "../worker-run-types.js";
-import { SUBPROCESS_WORKER_CAPABILITIES, type WorkerAdapterCapabilities } from "../worker-runtime-capabilities.js";
 import { startJsonlCliRun } from "./jsonl-runner.js";
 import { OPENCODE_CLI_CONNECTOR } from "./opencode.js";
 import { startPiCliWorkerRun } from "./pi.js";
 
 interface ExternalCliConnector {
 	runtimeId: string;
-	readonly capabilities: Readonly<WorkerAdapterCapabilities>;
 	start(input: WorkerRunInput, emit: WorkerEventEmit): WorkerRunHandle;
 }
 
 const CONNECTORS: ReadonlyArray<ExternalCliConnector> = [
-	{ runtimeId: "claude-code", capabilities: SUBPROCESS_WORKER_CAPABILITIES, start: startClaudeCodeWorkerRun },
-	{ runtimeId: "codex-cli", capabilities: SUBPROCESS_WORKER_CAPABILITIES, start: startCodexCliWorkerRun },
+	{ runtimeId: "claude-code", start: startClaudeCodeWorkerRun },
+	{ runtimeId: "codex-cli", start: startCodexCliWorkerRun },
 	{
 		runtimeId: "opencode-cli",
-		capabilities: SUBPROCESS_WORKER_CAPABILITIES,
 		start: (input, emit) => startJsonlCliRun(OPENCODE_CLI_CONNECTOR, input, emit),
 	},
-	{ runtimeId: "pi-cli", capabilities: SUBPROCESS_WORKER_CAPABILITIES, start: startPiCliWorkerRun },
+	{ runtimeId: "pi-cli", start: startPiCliWorkerRun },
 ];
 
 const BY_RUNTIME = new Map(CONNECTORS.map((connector) => [connector.runtimeId, connector]));

@@ -41,7 +41,7 @@ export function saveTaskBankSnapshot(stateDir: string, sessionId: string, snapsh
 		return false;
 	}
 	const dir = taskBankSnapshotDir(stateDir);
-	safeResourceWrite(join(dir, `${sessionId}.json`), `${JSON.stringify(snapshot)}\n`, { encoding: "utf8" });
+	safeResourceWrite(join(dir, `${sessionId}.json`), `${JSON.stringify(snapshot)}\n`, { encoding: "utf8", mode: 0o600 });
 	pruneSnapshots(dir);
 	return true;
 }

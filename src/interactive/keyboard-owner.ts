@@ -60,6 +60,12 @@ export interface RailFocusOwner {
 	/** Its arrows, Enter and Esc while focused; false for any other key. */
 	handleFocusKey(data: string): boolean;
 	focusHint(): RailFocusHint;
+	/**
+	 * A button press is about to be delivered. The returned check, run once it has been, gives the keyboard back when the
+	 * press landed anywhere but this owner, so one click in the chat returns to the composer (#44). The side rail tracks
+	 * the pointer itself and has none.
+	 */
+	watchPress?(): () => void;
 }
 
 /** Internal focus contract for PanCode's existing components and frame wrappers. */

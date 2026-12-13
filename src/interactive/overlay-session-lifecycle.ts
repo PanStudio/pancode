@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { hostname } from "node:os";
 import { editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
+import { folderMoveEntry } from "../core/folder-move.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { resolveSessionCwd } from "../domains/session/cwd-fallback.js";
@@ -243,6 +244,28 @@ function goalResume(
 			resume(sessionId, member ? { ...listed, sessions: [...listed.sessions, member] } : listed);
 		},
 	};
+}
+
+/**
+ * Append a folder-move ledger entry after a cross-folder fork so the next turn tells the model
+ * about earlier relative paths (#31). Failures warn and leave the created fork standing.
+ */
+function recordFolderMoveForFork(
+	session: SessionContract,
+	oldCwd: string,
+	cwd: string,
+	notice: SlashCommandContext["notice"],
+): void {
+	try {
+		session.appendEntry(folderMoveEntry(oldCwd, cwd, session.leafId() ?? null));
+	} catch (error) {
+		emitCommandNotice(
+			notice,
+			"warn",
+			"fork",
+			`Fork created, but the folder-move note could not be recorded: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
 }
 
 export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps): OverlaySessionLifecycle {
@@ -503,8 +526,10 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		parentTurnId: string,
 		name?: string,
 		cwd?: string,
+		fromCwd?: string,
 	): void {
 		try {
+			const oldCwd = fromCwd ?? session.current()?.cwd ?? "";
 			const forkInput = cwd !== undefined ? { cwd } : undefined;
 			if (deps.onForkSession) deps.onForkSession(parentTurnId, forkInput);
 			else session.fork(parentTurnId, forkInput);
@@ -515,6 +540,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 				emitCommandNotice(deps.getSlashNotice(), "error", "fork", `fork failed; staying on ${preForkSessionId}`);
 				return;
 			}
+			if (cwd !== undefined) recordFolderMoveForFork(session, oldCwd, cwd, deps.getSlashNotice());
 			deps.resetTranscript();
 			replayFork(forkedSessionId, parentTurnId, session);
 			if (name) {
@@ -587,7 +613,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			onContinue: continueHere,
 			...(resumedSessionId !== null && leafTurnId !== null
 				? {
-						onFork: () => forkSession(session, resumedSessionId, leafTurnId, undefined, currentCwd),
+						onFork: () => forkSession(session, resumedSessionId, leafTurnId, undefined, currentCwd, args.sessionCwd),
 					}
 				: {}),
 			onCancel: () => {

@@ -457,6 +457,9 @@ function useDetectedChatRoute(
 			runtimeFor: (id) => registry.get(id),
 		});
 		for (const [role, entry] of Object.entries(planned.table.routes)) {
+			// `side` stays in the computed default layer: a saved side route counts as the person's choice when background
+			// memory decides where a conversation may go, and nobody chose this one (#50).
+			if (role === "side") continue;
 			if (draft.routes[role] === undefined) draft.routes[role] = formatRouteEntry(entry);
 		}
 	};

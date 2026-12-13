@@ -93,10 +93,7 @@ export async function approveMemoryRecord(
 	});
 }
 
-/**
- * The regressions an operator re-approval cleared from one record. Backed by
- * `D/memory/decisions.jsonl` (D3), which replaced `regressions-cleared.jsonl`.
- */
+/** The regressions an operator re-approval cleared from one record. Backed by `D/memory/decisions.jsonl` (D3). */
 export interface ClearedMemoryRegressions {
 	id: string;
 	at: string;

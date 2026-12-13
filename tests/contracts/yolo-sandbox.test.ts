@@ -84,7 +84,6 @@ import {
 	CONTAINED_YOLO_CHECK_WAIVER,
 	createFinishContractRegistration,
 } from "../../src/domains/safety/finish-contract-registration.js";
-import { pancodeFloorReachesRoot } from "../../src/domains/safety/pancode-tree-floor.js";
 import {
 	createSafetyPolicyEngine,
 	type OperatorScope,
@@ -121,7 +120,7 @@ import type { MachineTurnResult } from "../../src/session-control/job-turn-types
 import { subscribeLoopGuardStop } from "../../src/session-control/loop-guard-interrupt.js";
 import { createTurnMiddleware } from "../../src/session-control/turn-middleware.js";
 import { type AgentRuntime, createTurnState } from "../../src/session-control/turn-state.js";
-import { invokeRegisteredTool, type ToolFinishEvent } from "../../src/tools/agent-tools.js";
+import { resolveAgentTools, type ToolFinishEvent } from "../../src/tools/agent-tools.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
 import type {
@@ -276,7 +275,12 @@ describe("true yolo", () => {
 			const events: ToolFinishEvent[] = [];
 			const invoke = (registry: ToolRegistry, tool: ToolName, args: Record<string, unknown>) => {
 				events.length = 0;
-				return invokeRegisteredTool(registry, tool, args, { telemetry: { onFinish: (event) => events.push(event) } });
+				const agentTool = resolveAgentTools({
+					registry,
+					telemetry: { onFinish: (event) => events.push(event) },
+				}).find((entry) => entry.name === tool);
+				if (agentTool === undefined) throw new Error(`${tool} is not on the resolved tool surface`);
+				return agentTool.execute("", args);
 			};
 			return { events, invoke };
 		}
@@ -2840,23 +2844,6 @@ describe("true yolo", () => {
 			`cd ${cfg} && X='$''(cat c''redentials.yaml)' && echo "\${X@P}"`,
 			'./echo "$PANCODE_CONFIG_DIR"',
 		]);
-	});
-
-	test("pancodeFloorReachesRoot matches Windows drive and UNC roots identically to POSIX roots (282)", () => {
-		const driveRoot = "C:\\Users\\x\\.config\\pancode";
-		const uncBackslashRoot = "\\\\server\\share\\.config\\pancode";
-		const uncForwardRoot = "//server/share/.config/pancode";
-		strictEqual(pancodeFloorReachesRoot(driveRoot, "write", [driveRoot]), true);
-		strictEqual(pancodeFloorReachesRoot(driveRoot.toLowerCase(), "write", [driveRoot]), true);
-		strictEqual(pancodeFloorReachesRoot(driveRoot, "delete", [driveRoot]), true);
-		strictEqual(pancodeFloorReachesRoot("C:\\Users\\x\\.config\\other", "write", [driveRoot]), false);
-		strictEqual(pancodeFloorReachesRoot(uncBackslashRoot, "write", [uncBackslashRoot]), true);
-		strictEqual(pancodeFloorReachesRoot(uncBackslashRoot.toUpperCase(), "delete", [uncBackslashRoot]), true);
-		strictEqual(pancodeFloorReachesRoot("\\\\server\\share\\.config\\other", "write", [uncBackslashRoot]), false);
-		strictEqual(pancodeFloorReachesRoot(uncForwardRoot, "write", [uncForwardRoot]), true);
-		strictEqual(pancodeFloorReachesRoot(`${uncForwardRoot}/state`, "write", [uncForwardRoot]), true);
-		strictEqual(pancodeFloorReachesRoot("//server/share", "delete", [uncForwardRoot]), true);
-		strictEqual(pancodeFloorReachesRoot("//server/share", "write", [uncForwardRoot]), false);
 	});
 
 	test("yolo delete floor checks exact home match across all home forms before ancestry (282)", async (t) => {

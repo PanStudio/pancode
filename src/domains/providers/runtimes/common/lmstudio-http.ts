@@ -236,12 +236,21 @@ export function invalidateLmStudioCatalog(connection: ConnectionDescriptor): voi
 	catalogsByHost.delete(lmStudioRootUrl(connection.url ?? ""));
 }
 
-function peerConnectionsFor(connection: ConnectionDescriptor, instanceId: string): string[] {
+/**
+ * Other LM Studio connections that list this same loaded instance, as LM Link shows one device's instance on every
+ * linked host. The listing names no device, so only an identifier the operator chose is evidence: LM Studio names an
+ * instance after its model key by default, and independent servers with the same model loaded share that name.
+ */
+function peerConnectionsFor(connection: ConnectionDescriptor, instanceId: string, modelKey: string): string[] {
+	if (instanceId === modelKey) return [];
 	const rootUrl = lmStudioRootUrl(connection.url ?? "");
 	const peers: string[] = [];
 	for (const catalog of catalogsByHost.values()) {
 		if (catalog.rootUrl === rootUrl) continue;
-		if (catalog.models.some((model) => model.loadedInstances.some((instance) => instance.id === instanceId))) {
+		const listed = catalog.models.some(
+			(model) => model.key === modelKey && model.loadedInstances.some((instance) => instance.id === instanceId),
+		);
+		if (listed) {
 			peers.push(catalog.connectionId);
 		}
 	}
@@ -263,7 +272,7 @@ export function resolveLmStudioInstance(
 				wireModelId: explicit.id,
 				model,
 				instance: explicit,
-				peerConnections: peerConnectionsFor(connection, explicit.id),
+				peerConnections: peerConnectionsFor(connection, explicit.id, model.key),
 				state: "instance",
 			};
 		}
@@ -274,7 +283,9 @@ export function resolveLmStudioInstance(
 		const preferred = configuredDefault
 			? model.loadedInstances.find((instance) => instance.id === configuredDefault)
 			: undefined;
-		const local = model.loadedInstances.find((instance) => peerConnectionsFor(connection, instance.id).length === 0);
+		const local = model.loadedInstances.find(
+			(instance) => peerConnectionsFor(connection, instance.id, model.key).length === 0,
+		);
 		const instance = preferred ?? local ?? model.loadedInstances[0];
 		if (!instance) return { requestedId, wireModelId: requestedId, model, peerConnections: [], state: "jit" };
 		return {
@@ -282,7 +293,7 @@ export function resolveLmStudioInstance(
 			wireModelId: instance.id,
 			model,
 			instance,
-			peerConnections: peerConnectionsFor(connection, instance.id),
+			peerConnections: peerConnectionsFor(connection, instance.id, model.key),
 			state: "instance",
 		};
 	}

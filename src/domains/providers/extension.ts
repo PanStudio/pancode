@@ -31,6 +31,7 @@ import {
 import { credentialsPresent } from "./credentials.js";
 import { recordEndpointSlotsFromStatus } from "./endpoint-capacity.js";
 import { probeCapabilitiesForModel, withholdUnreportedServingWindow } from "./model-capabilities.js";
+import { uniqueModels } from "./model-discovery.js";
 import { compareConfiguredModelProfiles } from "./model-profiles.js";
 import { isModelRoutedRuntime } from "./model-routed-provider.js";
 import { loadPluginRuntimes } from "./plugins.js";
@@ -39,8 +40,10 @@ import { createProfileKnowledgeBase } from "./profile-knowledge.js";
 import { getRuntimeRegistry } from "./registry.js";
 import { planRoutes as computeRoutePlan, type RoutePlan } from "./route-defaults.js";
 import { runtimeNotRegistered } from "./runtime-not-registered.js";
-import { resolveRuntimeConnection } from "./runtime-resolution.js";
+import { positiveWindow, resolveRuntimeConnection } from "./runtime-resolution.js";
 import { registerBuiltinRuntimes } from "./runtimes/builtins.js";
+// The key a turn sends to a connection that needs none, so the tool probe's request is the turn's.
+import { LOCAL_API_KEY_FALLBACK } from "./side-call-auth.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import { EMPTY_CAPABILITIES } from "./types/capability-flags.js";
 import type { ConnectionDescriptor, CopilotModelContextWindows } from "./types/connection-descriptor.js";
@@ -49,8 +52,6 @@ import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "./types/runti
 
 /** The tool probe generates, so it can pay for a cold load of a large local model. */
 const DEFAULT_TOOL_PROBE_TIMEOUT_MS = 120_000;
-/** The key a turn sends to a connection that needs none, matched so the probe request is the turn's. */
-const LOCAL_API_KEY_FALLBACK = "pancode-local-connection";
 
 /** Only some runtimes flag a refused credential; the rest report the bare status of the shared HTTP probe. */
 const REFUSED_CREDENTIAL = /\bHTTP (?:401|403)\b/u;
@@ -89,10 +90,6 @@ function availabilityFor(
 interface MergedCapabilities {
 	capabilities: CapabilityFlags;
 	contextWindowProvenance: ContextWindowProvenance;
-}
-
-function positiveWindow(value: unknown): number | undefined {
-	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 /**
@@ -138,18 +135,6 @@ function contextWindowProvenanceOf(
 	if (positiveWindow(probeCaps?.contextWindow) !== undefined) return "discovered";
 	if (positiveWindow(catalogModel?.contextWindow) !== undefined) return "catalog";
 	return "runtime-default";
-}
-
-function uniqueModels(ids: ReadonlyArray<string>): string[] {
-	const seen = new Set<string>();
-	const out: string[] = [];
-	for (const id of ids) {
-		const trimmed = id.trim();
-		if (trimmed.length === 0 || seen.has(trimmed)) continue;
-		seen.add(trimmed);
-		out.push(trimmed);
-	}
-	return out;
 }
 
 function discoveredModelsSource(
@@ -673,9 +658,6 @@ function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
 		setRuntimeOverrideForConnection(connection, _runtime, key) {
 			authStore.setRuntimeOverride(connection.id, key);
 		},
-		clearRuntimeOverrideForConnection(connection, _runtime) {
-			authStore.clearRuntimeOverride(connection.id);
-		},
 	};
 }
 
@@ -762,6 +744,8 @@ export function createProvidersBundle(
 		if (!live || typeof probeRuntime !== "function") {
 			const status = buildStatus(connection, desc, null, previous);
 			statuses.set(connection.id, status);
+			// A runtime with nothing to probe still answers whether the connection is reachable (its credential, say).
+			releaseResidentColdRoutes(status);
 			return status;
 		}
 		let probeCtx: ProbeContext;

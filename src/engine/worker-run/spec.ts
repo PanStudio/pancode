@@ -66,6 +66,30 @@ export function decodeWorkerSpec(input: WorkerRunInput) {
 	return { mutationResult, helperSchema };
 }
 
+/** Shared safety contract options for native and Claude SDK worker runs so both enforce one policy. */
+export function workerSafetyOptions(input: WorkerRunInput) {
+	return {
+		...(input.readOnly !== true &&
+		input.resultContract?.kind === "architect-plan" &&
+		input.allowedTools.includes(ToolNames.Artifact)
+			? { requiredArtifactPath: input.resultContract.path }
+			: {}),
+		...(input.flowPolicy !== undefined ? { flowPolicy: input.flowPolicy } : {}),
+		...(input.taskGit?.taskWorktree !== undefined ? { taskWorktreeRoot: input.taskGit.taskWorktree.path } : {}),
+		cwd: process.cwd(),
+		...(input.writeRoots !== undefined ? { writeRoots: input.writeRoots } : {}),
+		// The host decided once whether the run's commands are bound to its roots: an OS sandbox, or its own
+		// worktree whose merge-back takes only the roots (fleet M7). The worker does not probe it again.
+		...(input.writeRoots !== undefined && input.writeRootsCommandsBounded === true ? { writeRootsOsConfined: true } : {}),
+		// Its bash meets main bash's contained verdict for hidden content inside that sandbox (row 371).
+		...(workerSandboxConfinesWrites() ? { sandboxConfinesWrites: true } : {}),
+		readExemptRoots: [...new Set([...workerSandboxReadableRoots(), ...(input.extraReadRoots ?? [])])],
+		...(input.protectedArtifactState !== undefined
+			? { protectedArtifactState: { artifacts: [...input.protectedArtifactState.artifacts] } }
+			: {}),
+	};
+}
+
 /** Install the fresh worker process's provider, settings and safety state, and synthesize the run's model. */
 export function prepareNativeWorker(input: WorkerRunInput) {
 	// pi-ai is process-local. The orchestrator registers PanCode API providers in
@@ -110,25 +134,6 @@ export function prepareNativeWorker(input: WorkerRunInput) {
 	// The loop guard rides on the registry's middleware contract as a
 	// before_tool registration (engine/loop-guard.ts), so admission and
 	// repetition detection share one seam; there is no agent-loop hook anymore.
-	const safety = createWorkerSafety({
-		...(input.readOnly !== true &&
-		input.resultContract?.kind === "architect-plan" &&
-		input.allowedTools.includes(ToolNames.Artifact)
-			? { requiredArtifactPath: input.resultContract.path }
-			: {}),
-		...(input.flowPolicy !== undefined ? { flowPolicy: input.flowPolicy } : {}),
-		...(input.taskGit?.taskWorktree !== undefined ? { taskWorktreeRoot: input.taskGit.taskWorktree.path } : {}),
-		cwd: process.cwd(),
-		...(input.writeRoots !== undefined ? { writeRoots: input.writeRoots } : {}),
-		// The host decided once whether the run's commands are bound to its roots: an OS sandbox, or its own
-		// worktree whose merge-back takes only the roots (fleet M7). The worker does not probe it again.
-		...(input.writeRoots !== undefined && input.writeRootsCommandsBounded === true ? { writeRootsOsConfined: true } : {}),
-		// Its bash meets main bash's contained verdict for hidden content inside that sandbox (row 371).
-		...(workerSandboxConfinesWrites() ? { sandboxConfinesWrites: true } : {}),
-		readExemptRoots: [...new Set([...workerSandboxReadableRoots(), ...(input.extraReadRoots ?? [])])],
-		...(input.protectedArtifactState !== undefined
-			? { protectedArtifactState: { artifacts: [...input.protectedArtifactState.artifacts] } }
-			: {}),
-	});
+	const safety = createWorkerSafety(workerSafetyOptions(input));
 	return { workerSettings, agentSkillPolicy, activeWorkerTools, model, safety };
 }

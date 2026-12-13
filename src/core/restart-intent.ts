@@ -18,8 +18,9 @@ export function restartIntentPath(stateDir: string, pid: number = process.pid): 
 	return join(stateDir, `restart-intent-${pid}.json`);
 }
 
-export function writeRestartIntent(stateDir: string, sessionId: string): void {
-	const intent: RestartIntent = { sessionId, cwd: process.cwd(), createdAt: new Date().toISOString(), pid: process.pid };
+// Accept an explicit target folder so a folder move can record the destination before chdir (#31).
+export function writeRestartIntent(stateDir: string, sessionId: string, cwd = process.cwd()): void {
+	const intent: RestartIntent = { sessionId, cwd, createdAt: new Date().toISOString(), pid: process.pid };
 	safeResourceWrite(restartIntentPath(stateDir, process.pid), `${JSON.stringify(intent)}\n`, { mode: 0o600 });
 }
 

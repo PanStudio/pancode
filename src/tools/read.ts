@@ -54,7 +54,7 @@ import { truncateUtf8 } from "./truncate-utf8.js";
 // value lives at safety.limits.readBytesPerCall.
 const DEFAULT_READ_MAX_BYTES = GUARDRAIL_DEFAULTS.readMaxBytes;
 const MIN_READ_CAP_BYTES = 1024;
-export const DEFAULT_DOCS_HEAD_LINES = 80;
+const DEFAULT_DOCS_HEAD_LINES = 80;
 
 async function isBundledDoc(filePath: string): Promise<boolean> {
 	if (extname(filePath).toLowerCase() !== ".md") return false;
@@ -131,7 +131,7 @@ export const READ_SCAN_CHUNK_BYTES = 64 * 1024;
  * report `totalCount: null`, which the envelope renders as `N+`, together with
  * their byte size, so a call on a multi-gigabyte log stays O(window).
  */
-export const READ_LINE_COUNT_BUDGET_BYTES = 32 * 1024 * 1024;
+const READ_LINE_COUNT_BUDGET_BYTES = 32 * 1024 * 1024;
 
 /**
  * Images are decoded whole because the encoder needs every byte, so they keep
@@ -148,18 +148,7 @@ const IMAGE_MAX_BYTES = 20_000_000;
  * part of the joined text, so with cap+1 bytes a cut first line could fit
  * exactly at the cap and be shown as complete.
  */
-export const READ_WINDOW_SLACK_BYTES = 5;
-
-/**
- * Test-only seams; production code never sets them. `afterIdentity` runs once
- * the descriptor's identity is recorded and before any window read, so a test
- * can change the file in flight deterministically. `beforeChunk` runs before
- * every scan chunk with its byte position, so a test can abort mid-scan.
- */
-export const readTestSeams: {
-	afterIdentity?: ((file: ReadFileIdentity, path: string) => Promise<void> | void) | undefined;
-	beforeChunk?: ((position: number) => void) | undefined;
-} = {};
+const READ_WINDOW_SLACK_BYTES = 5;
 
 const NON_TEXT_HINT =
 	"For CSV, TSV, JSON, JSONL, or SQLite use the data capability through the gateway; for binary or other encodings use run_script with a suitable library. Do not edit it as text.";
@@ -227,9 +216,8 @@ class ReadCanceled extends Error {
 	}
 }
 
-/** Every scan calls this once per chunk: the seam sees the position, then an aborted signal stops the scan. */
+/** Every scan calls this once per chunk so an aborted signal stops the scan promptly. */
 function chunkBoundary(signal: AbortSignal | undefined, position: number): void {
-	readTestSeams.beforeChunk?.(position);
 	if (signal?.aborted) throw new ReadCanceled(position);
 }
 
@@ -1028,7 +1016,6 @@ export const readTool: ToolSpec = {
 			// A file that grew between the stat and the open (or a link retargeted) holds what the opened file can return.
 			const grown = opened.size > entry.size ? readReservationBytes(pathArg, request, opened.size) : undefined;
 			if (grown !== undefined) widenObservationReservation(reservation, grown);
-			await readTestSeams.afterIdentity?.(file, filePath);
 			const first = await readExact(handle, 0, Math.min(file.bytes, READ_SCAN_CHUNK_BYTES));
 			if (detectSupportedImageMimeType(first) !== null) {
 				widenObservationReservation(reservation, callCap);

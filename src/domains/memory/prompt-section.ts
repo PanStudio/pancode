@@ -17,6 +17,7 @@ import type {
 	MemoryRuntimeIdentity,
 	MemoryScope,
 } from "./types.js";
+import { collapseWhitespace } from "./util.js";
 
 export const MEMORY_PROMPT_DEFAULT_TOKEN_BUDGET = 400;
 const MEMORY_PROMPT_DEFAULT_MAX_ITEMS = 5;
@@ -179,15 +180,16 @@ export function renderMemoryPromptSection(records: ReadonlyArray<MemoryRecord>):
 		"",
 	];
 	for (const record of records) {
-		const lesson = record.lesson.replace(/\s+/g, " ").trim();
+		const lesson = collapseWhitespace(record.lesson);
 		const evidence = record.evidenceRefs.join(", ");
 		const standing =
 			record.provenance?.sourceKind === "operator-stated"
 				? `operator-stated ${record.provenance.statedKind ?? "fact"}`
 				: keptLessonLabel(projectKeptLesson(record));
 		lines.push(`- [${record.id}] (${renderApplicability(record)}; ${standing}) ${lesson} Evidence: ${evidence}.`);
-		if (record.appliesWhen.length > 0) lines.push(`  Applies when: ${record.appliesWhen.map(compactText).join("; ")}.`);
-		if (record.avoidWhen.length > 0) lines.push(`  Avoid when: ${record.avoidWhen.map(compactText).join("; ")}.`);
+		if (record.appliesWhen.length > 0)
+			lines.push(`  Applies when: ${record.appliesWhen.map(collapseWhitespace).join("; ")}.`);
+		if (record.avoidWhen.length > 0) lines.push(`  Avoid when: ${record.avoidWhen.map(collapseWhitespace).join("; ")}.`);
 	}
 	return lines.join("\n");
 }
@@ -223,7 +225,7 @@ export function withOperatorSessionNotes(section: string, notes: ReadonlyArray<O
 	if (notes.length === 0) return section;
 	const lines = notes.map(
 		(note) =>
-			`- [${note.id}] (scope=session; operator-stated ${note.kind}) ${compactText(note.text)} Evidence: operator, this session.`,
+			`- [${note.id}] (scope=session; operator-stated ${note.kind}) ${collapseWhitespace(note.text)} Evidence: operator, this session.`,
 	);
 	if (section.length > 0) return [section, ...lines].join("\n");
 	return [
@@ -318,10 +320,6 @@ export function memorySectionDelta(
 		...fresh.map((block) => block.text),
 		...withdrawn,
 	].join("\n");
-}
-
-function compactText(value: string): string {
-	return value.replace(/\s+/g, " ").trim();
 }
 
 function renderApplicability(record: MemoryRecord): string {

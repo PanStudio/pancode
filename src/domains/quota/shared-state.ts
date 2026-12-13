@@ -5,8 +5,7 @@
  *
  * Every TUI, headless run and ACP server built its own in-memory quota cache, so each fresh process polled every
  * provider again and knew nothing of the 429 another process had just drawn. The file carries each provider's last
- * good reading and the failed reads being held, each scoped by a fingerprint of the credential that made it, plus
- * clear stamps so a reading or hold that was superseded is never written back.
+ * good reading and the failed reads being held, each scoped by a fingerprint of the credential that made it.
  *
  * It is advisory. A missing, unreadable or corrupt file reads as empty, which means poll. Read-merge-write runs under
  * the state file lock, and a write that finds the lock busy is skipped: losing one costs a poll, never a stale hold.
@@ -33,7 +32,7 @@ export interface CacheEntry {
 }
 
 /** A read that did not return usage: what resolve answered, how long to keep answering it, and for which credential. */
-export interface MissEntry {
+interface MissEntry {
 	answer: UsageSnapshot;
 	status: UsageSnapshot["status"];
 	storedAtMs: number;
@@ -44,8 +43,6 @@ export interface MissEntry {
 export interface SharedQuotaState {
 	entries: Map<string, CacheEntry>;
 	misses: Map<string, MissEntry>;
-	/** Per provider, the instant its reading and hold were last cleared; anything stamped at or before it is dead. */
-	cleared: Map<string, number>;
 }
 
 const VERSION = 2;
@@ -96,36 +93,27 @@ export function readSharedQuotaState(path: string, nowMs: number): SharedQuotaSt
 			scope,
 		});
 	}
-	if (isRecord(raw.cleared)) {
-		for (const [id, value] of Object.entries(raw.cleared)) {
-			const at = stamp(value);
-			if (at !== null) state.cleared.set(id, at);
-		}
-	}
 	return state;
 }
 
 /**
- * Merge two views by stamp: the newer reading and the newer hold of each provider win, a clear stamp kills anything
- * at or before it, and a hold older than the provider's newest reading is dropped, since that reading answered it.
+ * Merge two views by stamp: the newer reading and the newer hold of each provider win, and a hold older than the
+ * provider's newest reading is dropped, since that reading answered it.
  */
 export function mergeSharedQuotaState(left: SharedQuotaState, right: SharedQuotaState): SharedQuotaState {
-	const cleared = new Map(left.cleared);
-	for (const [id, at] of right.cleared) if (at > (cleared.get(id) ?? Number.NEGATIVE_INFINITY)) cleared.set(id, at);
-	const alive = (id: string, at: number): boolean => at > (cleared.get(id) ?? Number.NEGATIVE_INFINITY);
 	const entries = new Map<string, CacheEntry>();
 	for (const id of new Set([...left.entries.keys(), ...right.entries.keys()])) {
 		const entry = newer(left.entries.get(id), right.entries.get(id));
-		if (entry !== undefined && alive(id, entry.storedAtMs)) entries.set(id, entry);
+		if (entry !== undefined) entries.set(id, entry);
 	}
 	const misses = new Map<string, MissEntry>();
 	for (const id of new Set([...left.misses.keys(), ...right.misses.keys()])) {
 		const miss = newer(left.misses.get(id), right.misses.get(id));
-		if (miss === undefined || !alive(id, miss.storedAtMs)) continue;
+		if (miss === undefined) continue;
 		if (miss.storedAtMs <= (entries.get(id)?.storedAtMs ?? Number.NEGATIVE_INFINITY)) continue;
 		misses.set(id, miss);
 	}
-	return { entries, misses, cleared };
+	return { entries, misses };
 }
 
 /**
@@ -147,10 +135,10 @@ export function updateSharedQuotaState(path: string, local: SharedQuotaState, no
 }
 
 export function emptySharedQuotaState(): SharedQuotaState {
-	return { entries: new Map(), misses: new Map(), cleared: new Map() };
+	return { entries: new Map(), misses: new Map() };
 }
 
-/** Only credential-scoped items are written, holds still in force, clear stamps young enough to matter, redacted. */
+/** Only credential-scoped items are written, holds still in force, redacted. */
 function writeShared(path: string, state: SharedQuotaState, nowMs: number): void {
 	const entries: Record<string, CacheEntry> = {};
 	for (const [id, entry] of state.entries) {
@@ -161,9 +149,7 @@ function writeShared(path: string, state: SharedQuotaState, nowMs: number): void
 		if (miss.scope === undefined || nowMs - miss.storedAtMs >= miss.holdMs) continue;
 		misses[id] = { ...miss, answer: redactSnapshot(miss.answer) };
 	}
-	const cleared: Record<string, number> = {};
-	for (const [id, at] of state.cleared) if (nowMs - at < QUOTA_HOLD_CAP_MS) cleared[id] = at;
-	safeResourceWrite(path, `${JSON.stringify({ version: VERSION, entries, misses, cleared })}\n`, {
+	safeResourceWrite(path, `${JSON.stringify({ version: VERSION, entries, misses })}\n`, {
 		mode: 0o600,
 		durable: false,
 	});

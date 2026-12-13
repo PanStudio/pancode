@@ -10,7 +10,6 @@
  */
 
 import { sha256Hex } from "../../core/hash.js";
-import { createRedactionTally, redactSecretsPreservingMarkers } from "../../lib/secrets/redact.js";
 import {
 	type CommandSegment,
 	diagnosticInvocation,
@@ -23,6 +22,7 @@ import { canonicalMemoryRepositoryIdentity } from "./operations.js";
 import { claimCommand, claimNote, claimPathRefusal } from "./promotion.js";
 import { insertMemoryRecordIfAbsent } from "./store.js";
 import { AGENT_NOTE_EVIDENCE_PREFIX, type MemoryClaim, type MemoryRecord } from "./types.js";
+import { collapseWhitespace, redactedNoteText } from "./util.js";
 import { assertValidMemoryRecord } from "./validate.js";
 
 /** Longest note text kept; the tool's schema states the same bound. */
@@ -62,11 +62,6 @@ export function exercisesWork(segment: CommandSegment): boolean {
 
 function standingOf(record: MemoryRecord): MemoryNoteWritten["standing"] {
 	return record.approved ? "lesson" : "note";
-}
-
-/** A note's free text, redacted as every stored lesson is and with its whitespace collapsed. */
-function redactedNoteText(text: string): string {
-	return redactSecretsPreservingMarkers(text, createRedactionTally()).replace(/\s+/gu, " ").trim();
 }
 
 /**
@@ -126,7 +121,7 @@ export async function writeAgentNote(
 ): Promise<MemoryNoteWritten> {
 	const repository = canonicalMemoryRepositoryIdentity(input.cwd);
 	if (repository === null) throw new Error("a note needs the session's workspace to be a usable repository path");
-	const words = input.args.note.replace(/\s+/gu, " ").trim();
+	const words = collapseWhitespace(input.args.note);
 	if (words.length === 0) throw new Error("note is required");
 	if (words.length > MEMORY_NOTE_MAX_CHARS) throw new Error(`note is longer than ${MEMORY_NOTE_MAX_CHARS} characters`);
 	// Every free-text field is redacted as the lesson is, on every path, before it is hashed or stored.

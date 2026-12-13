@@ -36,7 +36,7 @@ const TOOL_CALL_START = "<tool_call|>";
 const TOOL_CALL_END = "<|tool_call|>";
 const LOOKAHEAD_BYTES = 64;
 
-export interface GemmaChannelSegment {
+interface GemmaChannelSegment {
 	kind: "text" | "thinking";
 	content: string;
 }

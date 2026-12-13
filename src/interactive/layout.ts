@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Component, ScrollViewScrollbar, TUI, TuiMode } from "../engine/tui.js";
+import type {
+	Component,
+	ScrollViewScrollbar,
+	TUI,
+	TuiMode,
+	TuiMouseEvent,
+	TuiMouseEventResult,
+} from "../engine/tui.js";
 import { HStack, ScrollView, TuiAltScreen, truncateToWidth, VStack, visibleWidth } from "../engine/tui.js";
 import { type BottomRegionManager, type BottomRegionSlot, createBottomRegionManager } from "./bottom-region.js";
 import { afterCanvasImage, isGraphicsRow } from "./canvas-image-boundary.js";
@@ -58,6 +65,7 @@ export interface TranscriptSide {
 	invalidate(): void;
 	shown(): boolean;
 	onShownChange(listener: () => void): void;
+	handleMouse?(event: TuiMouseEvent): TuiMouseEventResult | undefined;
 }
 
 const FILL = { basis: 0, grow: 1, shrink: 1, minSize: 1 } as const;
@@ -75,6 +83,7 @@ function transcriptRow(transcript: ScrollView, side: TranscriptSide | undefined)
 	const panel: Component = {
 		render: (width) => side.render(width, transcript.viewportHeight),
 		invalidate: () => side.invalidate(),
+		handleMouse: (event) => side.handleMouse?.(event),
 	};
 	split.addChild(panel, { basis: "auto", grow: 0, shrink: 0, minSize: 0 });
 	// A measuring parent, the PanTerm rail's columns, reads this row's height through render(). HStack's own render

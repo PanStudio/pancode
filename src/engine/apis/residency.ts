@@ -54,7 +54,7 @@ import type {
 import { withResidencyLock } from "./residency-lock.js";
 import { type ResidentModelInfo, residentMatchesKeep } from "./resident-models.js";
 
-export type ResidencyNotice = RuntimeNoticePayload;
+type ResidencyNotice = RuntimeNoticePayload;
 
 // --- notice sink -----------------------------------------------------------
 
@@ -220,7 +220,7 @@ function isWorkerLoaded(connectionKey: string, entry: ResidentModelInfo): boolea
 }
 
 /** One model a request loaded and pinned, as a runtime reports it. */
-export interface PancodeModelLoad {
+interface PancodeModelLoad {
 	runtimeId: string;
 	connectionId: string;
 	modelId: string;

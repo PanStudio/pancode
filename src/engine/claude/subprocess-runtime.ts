@@ -24,8 +24,8 @@ const READ_ONLY_CLAUDE_TOOLS = ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSe
 
 /** Official CLI binary, resolved from the operator's PATH. */
 const CLAUDE_BINARY = "claude";
-export const CLAUDE_MAX_STREAM_LINE_BYTES = 1024 * 1024;
-export const CLAUDE_MAX_STREAM_BYTES = 8 * 1024 * 1024;
+const CLAUDE_MAX_STREAM_LINE_BYTES = 1024 * 1024;
+const CLAUDE_MAX_STREAM_BYTES = 8 * 1024 * 1024;
 
 type ClaudeChildProcess = ChildProcessByStdio<Writable, Readable, Readable>;
 
@@ -213,21 +213,15 @@ function buildAssistantMessage(input: {
 	});
 }
 
-function emitTextDelta(
+export function emitClaudeTextDelta(
 	emit: WorkerEventEmit,
 	state: { started: boolean; text: string; model: string },
 	delta: string,
+	build: (model: string, text: string) => AgentMessage,
 ): void {
 	if (delta.length === 0) return;
 	state.text += delta;
-	const message = buildAssistantMessage({
-		model: state.model,
-		text: state.text,
-		result: null,
-		exitCode: 0,
-		aborted: false,
-		stderr: "",
-	});
+	const message = build(state.model, state.text);
 	if (!state.started) {
 		state.started = true;
 		emit({ type: "message_start", message } as AgentEvent);
@@ -277,7 +271,9 @@ async function readJsonLines(
 			continue;
 		}
 		const payload = record.type === "stream_event" ? (asRecord(record.event) ?? record) : record;
-		emitTextDelta(emit, state, extractDelta(payload));
+		emitClaudeTextDelta(emit, state, extractDelta(payload), (model, text) =>
+			buildAssistantMessage({ model, text, result: null, exitCode: 0, aborted: false, stderr: "" }),
+		);
 	}
 }
 

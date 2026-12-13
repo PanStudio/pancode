@@ -73,12 +73,8 @@ export function dependencyPlanAuthorityGranted(
 	);
 }
 
-/**
- * The route a step's live preview must still resolve to: the shared resolver's selection for a Scout successor, the
- * task's own approved route for a model-authored dependency plan.
- */
+/** Live preview must still resolve to the task's approved host (id, kind, sshHost), agent, connection and model. */
 function approvedRouteHolds(
-	_artifact: ResolvedDispatchPlanArtifact,
 	task: ResolvedDispatchPlanArtifact["tasks"][number],
 	resolution: DispatchPlanTaskResolution,
 ): boolean {
@@ -159,7 +155,7 @@ export async function runDependencyPlan<T, S>(input: {
 				if (bound?.request === undefined) throw new Error(`plan step '${step.id}' has no trusted request`);
 				const resolution = input.dispatch.preview?.(bound.request);
 				if (resolution === undefined) throw new Error(`plan step '${step.id}' cannot be preflighted`);
-				if (bound.task !== null && !approvedRouteHolds(input.artifact, bound.task, resolution)) {
+				if (bound.task !== null && !approvedRouteHolds(bound.task, resolution)) {
 					throw new Error(`plan step '${step.id}' drifted from its approved route`);
 				}
 				resolutionByStep.set(step.id, resolution);

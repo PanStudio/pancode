@@ -12,20 +12,10 @@ import { CLAUDE_SDK_BRIDGED_TOOLS } from "./claude/tool-safety.js";
 export const WORKER_RUNTIME_MEDIATES_PANCODE_DISPATCH = false;
 
 /** Honest agentives capability row for a worker runtime adapter (spec 6.3). */
-export type WorkerAdapterCapabilities = BodyOf<"member.join">["capabilities"];
-
-/** Honest row for Claude SDK (`claude-sdk`): bridges `ledger`, steers live, no turn-boundary peerData hook. */
-export const CLAUDE_SDK_WORKER_CAPABILITIES: Readonly<WorkerAdapterCapabilities> = Object.freeze({
-	hostFacts: true,
-	readBoard: CLAUDE_SDK_BRIDGED_TOOLS.has(ToolNames.Ledger),
-	propose: CLAUDE_SDK_BRIDGED_TOOLS.has(ToolNames.Ledger),
-	peerData: false,
-	directive: true,
-	abort: true,
-});
+type WorkerAdapterCapabilities = BodyOf<"member.join">["capabilities"];
 
 /** Honest row for single-shot subprocess runtimes (`codex-cli`, `claude-code`, `opencode-cli`, `pi-cli`). */
-export const SUBPROCESS_WORKER_CAPABILITIES: Readonly<WorkerAdapterCapabilities> = Object.freeze({
+const SUBPROCESS_WORKER_CAPABILITIES: Readonly<WorkerAdapterCapabilities> = Object.freeze({
 	hostFacts: true,
 	readBoard: false,
 	propose: false,
@@ -39,8 +29,6 @@ interface WorkerRuntimeCapabilitiesOptions {
 	readonly ledgerAdmitted?: boolean;
 	/** False when live steering is disabled on this run. */
 	readonly steeringEnabled?: boolean;
-	/** False when turn-boundary peer-data injection is disabled on this run. */
-	readonly peerDataEnabled?: boolean;
 }
 
 /**
@@ -58,13 +46,13 @@ export function workerRuntimeCapabilities(
 			hostFacts: true,
 			readBoard: ledger,
 			propose: ledger,
-			peerData: options.peerDataEnabled ?? ledger,
+			peerData: ledger,
 			directive: options.steeringEnabled ?? true,
 			abort: true,
 		};
 	}
 	if (runtime.kind === "sdk" && runtime.id === "claude-sdk") {
-		const ledger = CLAUDE_SDK_WORKER_CAPABILITIES.propose && (options.ledgerAdmitted ?? true);
+		const ledger = CLAUDE_SDK_BRIDGED_TOOLS.has(ToolNames.Ledger) && (options.ledgerAdmitted ?? true);
 		return {
 			hostFacts: true,
 			readBoard: ledger,

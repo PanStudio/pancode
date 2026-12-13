@@ -55,6 +55,7 @@ import { runScriptToolSurface } from "./run-script-surface.js";
 import { createGitTool } from "./safe-exec.js";
 import { prepareStoreAdmissionArguments, storeToolSurface } from "./store/surface.js";
 import { createTasksTool, type TasksThreadPort } from "./tasks.js";
+import type { ToolSpec } from "./tool-spec.js";
 import { verifyToolSurface } from "./verify/surface.js";
 import { createVisionTool } from "./vision.js";
 import type { VisionSidecar } from "./vision-sidecar.js";
@@ -219,7 +220,6 @@ export interface CoreToolBootstrapDeps {
 
 interface CoreToolRegistration {
 	includeNetworkTools: boolean;
-	includeSessionTools: boolean;
 	includeInteractiveTools: boolean;
 	/** True only when a worker bound its dispatch's agent-ledger port; the session never does. */
 	includeLedgerTools: boolean;
@@ -401,22 +401,7 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 				},
 			),
 		});
-		registry.register({
-			...builtin(
-				createConfigurePancodeTool({
-					interactive,
-					getCwd,
-					...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}),
-					...(deps.getSavedSettings ? { getSavedSettings: deps.getSavedSettings } : {}),
-					...(deps.updateSavedSettings ? { updateSavedSettings: deps.updateSavedSettings } : {}),
-					...(deps.updateProjectSettings ? { updateProjectSettings: deps.updateProjectSettings } : {}),
-				}),
-				{
-					path: "src/tools/configure-pancode.ts",
-					scope: "core",
-				},
-			),
-		});
+		registry.register(configurePancodeBuiltin(deps, interactive, getCwd));
 		// Offered only in PanCode's own source tree when an operator is attached and this session runs from its build.
 		const cwd = deps.session?.current()?.cwd ?? process.cwd();
 		if (interactive && restartSessionWorkspaceRefusal(cwd) === null) {
@@ -604,11 +589,31 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 	});
 	return {
 		includeNetworkTools,
-		includeSessionTools: Boolean(session),
 		includeInteractiveTools: Boolean(deps.askUser),
 		includeLedgerTools,
 		includeShellTool,
 	};
+}
+
+export function configurePancodeBuiltin(
+	deps: Pick<
+		CoreToolBootstrapDeps,
+		"getAutonomy" | "getSavedSettings" | "updateSavedSettings" | "updateProjectSettings"
+	>,
+	interactive: boolean,
+	getCwd: () => string,
+): ToolSpec {
+	return builtin(
+		createConfigurePancodeTool({
+			interactive,
+			getCwd,
+			...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}),
+			...(deps.getSavedSettings ? { getSavedSettings: deps.getSavedSettings } : {}),
+			...(deps.updateSavedSettings ? { updateSavedSettings: deps.updateSavedSettings } : {}),
+			...(deps.updateProjectSettings ? { updateProjectSettings: deps.updateProjectSettings } : {}),
+		}),
+		{ path: "src/tools/configure-pancode.ts", scope: "core" },
+	);
 }
 
 export function assertRegisteredBuiltinTools(

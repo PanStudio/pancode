@@ -19,6 +19,7 @@ import { type FileHandle, lstat, open } from "node:fs/promises";
 import { dirname } from "node:path";
 import { makeDirectory, makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
+import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 
 const APPEND_FLAGS = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW;
 const FILE_MODE = 0o600;
@@ -212,7 +213,9 @@ async function appendHandle(path: string, pending: Extract<Pending, { kind: "app
 
 async function writePending(path: string, pending: Pending): Promise<void> {
 	if (pending.kind === "record") {
-		if (pending.plainDirectories !== undefined && !(await directoriesArePlainAsync(pending.plainDirectories))) return;
+		if (pending.plainDirectories !== undefined && !(await directoriesArePlainAsync(pending.plainDirectories))) {
+			throw new Error("run state directory is not a regular directory");
+		}
 		await safeResourceWriteAsync(path, pending.contents, { encoding: "utf8", mode: FILE_MODE });
 		return;
 	}
@@ -228,7 +231,9 @@ async function writePending(path: string, pending: Pending): Promise<void> {
 
 function writePendingSync(path: string, pending: Pending): void {
 	if (pending.kind === "record") {
-		if (pending.plainDirectories !== undefined && !directoriesArePlainSync(pending.plainDirectories)) return;
+		if (pending.plainDirectories !== undefined && !directoriesArePlainSync(pending.plainDirectories)) {
+			throw new Error("run state directory is not a regular directory");
+		}
 		safeResourceWrite(path, pending.contents, { encoding: "utf8", mode: FILE_MODE });
 		return;
 	}
@@ -269,6 +274,7 @@ function land(path: string): Promise<void> {
 			await writePending(path, pending);
 		} catch (error: unknown) {
 			if (pending.kind === "append") pending.onError?.(error);
+			else reportDispatchDiagnostic(`run record ${path} not written`, error);
 		} finally {
 			if (retiredHandles.delete(path)) {
 				const handle = handles.get(path);
@@ -309,6 +315,7 @@ export function drainDeferredWritesSync(paths?: Iterable<string>): void {
 			writePendingSync(path, pending);
 		} catch (error) {
 			if (pending.kind === "append") pending.onError?.(error);
+			else reportDispatchDiagnostic(`run record ${path} not written`, error);
 		}
 	}
 	if (queued.size === 0 && scheduled !== undefined) {

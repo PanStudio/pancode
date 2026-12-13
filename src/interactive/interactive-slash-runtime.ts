@@ -116,6 +116,7 @@ export interface InteractiveSlashRuntimeDeps {
 	mcpStatuses?: SlashCommandContext["mcpStatuses"];
 	reloadClasses?: SlashCommandContext["reloadClasses"];
 	restart?: SlashCommandContext["restart"];
+	moveFolder?: SlashCommandContext["moveFolder"];
 	openProjectTrust?: SlashCommandContext["openProjectTrust"];
 	interop?: SlashCommandContext["interop"];
 	agents?: SlashAgents;

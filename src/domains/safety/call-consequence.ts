@@ -175,8 +175,12 @@ const SCRIPT_INTERPRETERS: ReadonlySet<string> = new Set([
 	"perl",
 	"ruby",
 ]);
+/** Interpreters that accept a `run` subcommand before the script file. */
+const RUN_SUBCOMMAND_INTERPRETERS: ReadonlySet<string> = new Set(["bun", "deno"]);
 /** Flags after which an interpreter runs inline code or a module, not a file. */
 const INLINE_FLAGS: ReadonlySet<string> = new Set(["-c", "-e", "-p", "-m", "--eval", "--print"]);
+/** Long options before the script operand that run inline code or preload a module, bare or `=`-attached. */
+const LONG_CODE_FLAGS = /^--(?:eval|print|require|import|loader|experimental-loader|preload)(?:=|$)/u;
 /** How much of a script the judge reads, and the largest script it opens. */
 export const SCRIPT_HEAD_BYTES = 4096;
 const SCRIPT_MAX_BYTES = 1024 * 1024;
@@ -184,21 +188,36 @@ const SCRIPTS_READ = 2;
 
 /**
  * The script file one shell step executes, as spelled: the command word when it names a file by path, or
- * an interpreter's first operand (`node probe.mjs`, `bun run x.ts`). Undefined for any other step, an
- * inline `-c` script included.
+ * an interpreter's first operand (`node probe.mjs`, `bun run x.ts`). Non-strict mode (for judge excerpts)
+ * returns undefined for inline flags or long code-loading options before the script; `strict` mode (for
+ * session grants) returns undefined when any flag precedes the script.
  */
-export function stepScriptOperand(step: ShellCommandStep): string | undefined {
+export function stepScriptOperand(step: ShellCommandStep, strict = false): string | undefined {
 	if (step.commandPath !== undefined) return step.commandPath;
-	if (!SCRIPT_INTERPRETERS.has(basename(step.executable))) return undefined;
+	const executable = basename(step.executable);
+	if (!SCRIPT_INTERPRETERS.has(executable)) return undefined;
+	const acceptsRun = RUN_SUBCOMMAND_INTERPRETERS.has(executable);
+	if (strict) {
+		const first = step.args[0];
+		if (first === undefined || first.startsWith("-")) return undefined;
+		const operand = acceptsRun && first === "run" ? step.args[1] : first;
+		return operand === undefined || operand.startsWith("-") ? undefined : operand;
+	}
 	if (step.args.some((word) => INLINE_FLAGS.has(word))) return undefined;
 	const operands = step.args.filter((word) => !word.startsWith("-"));
-	return operands[0] === "run" ? operands[1] : operands[0];
+	const hasRun = acceptsRun && operands[0] === "run";
+	const operand = hasRun ? operands[1] : operands[0];
+	if (operand === undefined) return undefined;
+	const operandIndex = hasRun ? step.args.indexOf(operand, step.args.indexOf("run") + 1) : step.args.indexOf(operand);
+	if (step.args.slice(0, operandIndex).some((word) => LONG_CODE_FLAGS.test(word))) return undefined;
+	return operand;
 }
 
 /**
  * The script files a bash or run_script call executes, read where they lie inside `roots` (the workspace and
  * scratch roots), so approving a directory of scripts is not approving an unread file (M-5). A file outside them,
- * a link out of them, a binary or an inline `-c` script is not read. Each head is raw: the reader redacts it.
+ * a link out of them, or a binary is not read, and an inline flag or a long code-loading option before the script
+ * names no script file. Each head is raw: the reader redacts it.
  */
 export function scriptFilesRun(
 	call: ClassifierCall,

@@ -38,7 +38,7 @@ import { MEMORY_REVISIONS_MAX, type MemoryObservation, type MemoryRecord, type M
 
 type MemoryConsolidationAction = "merged" | "demoted" | "withheld" | "expired" | "dropped";
 
-export interface MemoryConsolidationItem {
+interface MemoryConsolidationItem {
 	id: string;
 	action: MemoryConsolidationAction;
 	/** The record a merged one was folded into. */
@@ -247,7 +247,10 @@ function foldInto(survivor: MemoryRecord, other: MemoryRecord): void {
 		const seen = verdicts.get(key);
 		if (seen === undefined || item.at < seen.at) verdicts.set(key, { ...item });
 	}
-	const joined = boundedVerdicts([...verdicts.values()].sort((left, right) => left.at.localeCompare(right.at)));
+	const joined = boundedVerdicts(
+		[...verdicts.values()].sort((left, right) => left.at.localeCompare(right.at)),
+		survivor,
+	);
 	const lastDelivered = latest(survivor.lastDeliveredAt, other.lastDeliveredAt);
 	if (joined.length > 0) survivor.observations = joined;
 	else Reflect.deleteProperty(survivor, "observations");

@@ -117,6 +117,7 @@ type SlashCommandVariant =
 	| { kind: "quit" }
 	| { kind: "reload"; target: ReloadTarget }
 	| { kind: "restart"; continuation?: string }
+	| { kind: "cwd"; folder?: string }
 	| { kind: "trust" }
 	| { kind: "help"; query?: string }
 	| { kind: "tour" }
@@ -152,15 +153,6 @@ type SlashCommandVariant =
 	| ReportCommandVariant
 	/** `source` is the line the operator typed, echoed above the run's transcript block. */
 	| { kind: "run"; agentId: string; task: string; options: RunCommandOptions; source: string }
-	/** `/run <external-id>`: hand a task to an external ACP agent. */
-	| {
-			kind: "delegate";
-			agentId: string;
-			task: string;
-			source: string;
-			share?: boolean;
-			readOnly?: boolean;
-	  }
 	| { kind: "btw"; question: string }
 	| { kind: "draft"; request: string; count: number }
 	/** `/oracle <question>`: one read-only advisory run briefed on the record, never on the transcript. */
@@ -454,6 +446,7 @@ interface SessionCommandContext {
 	shutdown?: () => void;
 	reloadClasses?: (target: ReloadTarget) => void;
 	restart?: (continuation?: string) => void;
+	moveFolder?: (folder?: string) => void;
 	/** Open the project trust card for this workspace's untrusted configuration. */
 	openProjectTrust?: () => void;
 	runInit: (options: InitCommandOptions) => void;

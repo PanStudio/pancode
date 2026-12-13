@@ -38,7 +38,7 @@ import { EMPTY_WORKING_SET_VIEW, type PolicyInput } from "../../src/domains/cont
 import { planEviction } from "../../src/domains/context/working-set/engine.js";
 import { foldWorkingSet } from "../../src/domains/context/working-set/fold.js";
 import type { PathIndex } from "../../src/domains/context/working-set/path-index.js";
-import { structuralV2Policy } from "../../src/domains/context/working-set/policies/index.js";
+import { structuralV2Policy } from "../../src/domains/context/working-set/policies/structural.js";
 import { projectWorkingSet } from "../../src/domains/context/working-set/project.js";
 import { isProtected } from "../../src/domains/context/working-set/protect.js";
 import {
@@ -80,7 +80,8 @@ import {
 } from "../../src/domains/telemetry/share.js";
 import { createEngineAgent, type EngineAgentHandle } from "../../src/engine/agent.js";
 import { engineStreamSimple } from "../../src/engine/api-registry.js";
-import { openAICompletionsApiProvider, registerPancodeApiProviders } from "../../src/engine/apis/index.js";
+import { registerPancodeApiProviders } from "../../src/engine/apis/index.js";
+import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
 import { callRepeatsAsRead } from "../../src/engine/loop-guard.js";
 import { effectiveCallIdentity } from "../../src/engine/loop-guard-repeat.js";
 import { lockedSynthesisFallbackText } from "../../src/engine/loop-guard-synthesis.js";
@@ -2924,6 +2925,7 @@ describe("context harness self-awareness scopes", () => {
 								endpoint: "http://node-a",
 								singleModelEndpoint: false,
 								residency: "loaded" as const,
+								dataClass: "hosted" as const,
 							},
 							{
 								id: "other-m",
@@ -2935,6 +2937,7 @@ describe("context harness self-awareness scopes", () => {
 								endpoint: "http://node-b",
 								singleModelEndpoint: false,
 								residency: "loaded" as const,
+								dataClass: "hosted" as const,
 							},
 							{
 								id: "planned-m",
@@ -2946,6 +2949,7 @@ describe("context harness self-awareness scopes", () => {
 								endpoint: "http://node-b",
 								singleModelEndpoint: false,
 								residency: "loaded" as const,
+								dataClass: "hosted" as const,
 							},
 						],
 					},

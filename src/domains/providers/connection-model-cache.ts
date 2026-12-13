@@ -98,7 +98,7 @@ function connectionCacheKey(connectionId: string): string {
 	return sha256Hex(connectionId).slice(0, 24);
 }
 
-export function connectionModelSnapshotPath(connectionId: string, cacheDir = pancodeCachePath()): string {
+function connectionModelSnapshotPath(connectionId: string, cacheDir = pancodeCachePath()): string {
 	return join(cacheDir, "provider-connection-models", `${connectionCacheKey(connectionId)}.json`);
 }
 

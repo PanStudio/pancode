@@ -500,7 +500,7 @@ export function mergeHandoffDecisions(
 	for (const decision of extracted) {
 		const key = decisionMatchKey(decision.summary);
 		if (seen.has(key)) continue;
-		if (keys.some((claim) => key.includes(claim))) continue;
+		if (keys.some((claim) => ` ${key} `.includes(` ${claim} `))) continue;
 		seen.add(key);
 		merged.push({ ...decision, settled: false });
 	}
@@ -511,8 +511,8 @@ export function mergeHandoffDecisions(
 // Document
 // ---------------------------------------------------------------------------
 
-/** Exact heading the dropped paths appear under. Asserted by contract. */
-export const HANDOFF_DROPPED_HEADING = "dropped (not in this session's read ledger)";
+/** Exact heading the dropped paths appear under. */
+const HANDOFF_DROPPED_HEADING = "dropped (not in this session's read ledger)";
 
 interface HandoffDocumentInput {
 	goal: string;

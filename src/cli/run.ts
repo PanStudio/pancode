@@ -879,6 +879,7 @@ async function runDispatch(
 	// The dispatch graph loads after the usage checks above, in the order these were once static imports.
 	const { readDispatchScopeNotice } = await import("../core/dispatch-scope-notice.js");
 	const { setShutdownTextWrapper } = await import("../core/termination.js");
+	const { durableAssistantTextFromEvent } = await import("../core/worker-output.js");
 	const { wrapTextWithAnsi } = await import("../engine/text-wrap.js");
 	setShutdownTextWrapper(wrapTextWithAnsi);
 	const { audienceRefusalStandIn } = await import("../domains/agents/spec.js");
@@ -887,7 +888,6 @@ async function runDispatch(
 	const { buildDispatchMemorySection } = await import("../domains/memory/index.js");
 	const { resolveEffectivePricing } = await import("../domains/providers/catalog.js");
 	const { bootDispatchHost } = await import("../entry/boot/dispatch-host.js");
-	const { assistantTextFromEvent } = await import("../tools/dispatch-event-text.js");
 	const { createJsonCredentialScrub, projectDispatchJsonEvent } = await import("./modes/json-stream.js");
 	const { agentRunCompletion, dispatchAnswerText, formatDispatchHumanOutput, verifierVerdict } = await import(
 		"./run-output.js"
@@ -1180,7 +1180,7 @@ async function runDispatch(
 			if (e.type === "text_delta" && typeof e.text === "string") {
 				accumulatedText += e.text;
 			}
-			const assistantText = assistantTextFromEvent(event);
+			const assistantText = durableAssistantTextFromEvent(event).trim();
 			if (assistantText.length > 0) lastAssistantText = assistantText;
 		}
 

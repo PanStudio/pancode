@@ -22,8 +22,12 @@ export function createChatLoopAdmission(
 		| "turnActive"
 	>,
 	submitInner: ChatLoop["submit"],
+	isStreaming: () => boolean,
 ): { submitTracked: ChatLoop["submit"]; submit: ChatLoop["submit"] } {
 	const { enterPreparation, hostRunContext, keepalive, leavePreparation, prewarm } = loop;
+	// A steer or follow-up during a run is a submit that returns at once; the run stays active until the last tracked
+	// submit settles, so the keepalive keeps the cached prefix warm while the run waits on its tools.
+	let submitsInFlight = 0;
 	const submitTracked: ChatLoop["submit"] = (text, options) => {
 		// A public submit carries the serial it read at its ticket; an internal one is current from here.
 		const operatorStopSerialAtTicket = options?.operatorStopSerialAtTicket ?? loop.operatorStopSerial;
@@ -34,9 +38,12 @@ export function createChatLoopAdmission(
 		// admission failure takes, so a refused turn does not leave the pre-warm
 		// believing a turn is still running.
 		loop.turnActive = true;
+		submitsInFlight += 1;
 		const run = submitInner(text, { ...options, operatorStopSerialAtTicket, priorSubmitAtTicket: priorSubmit }).finally(
 			() => {
 				if (loop.machinePreparation?.token === preparationToken) loop.machinePreparation = null;
+				submitsInFlight -= 1;
+				if (submitsInFlight > 0) return;
 				loop.turnActive = false;
 				keepalive.cancel();
 			},
@@ -73,7 +80,8 @@ export function createChatLoopAdmission(
 		// aborting here costs nothing and stops the real turn from queueing behind
 		// a request nobody is waiting on.
 		prewarm.cancel();
-		keepalive.cancel();
+		// While a run streams this text becomes its steer or follow-up, and the run's keepalive stays its own.
+		if (!isStreaming()) keepalive.cancel();
 		const previous = admissionTail;
 		let release: () => void = () => {};
 		const ticket = new Promise<void>((resolve) => {

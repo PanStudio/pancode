@@ -3,6 +3,7 @@
 // Types only. `@anthropic-ai/claude-agent-sdk` is an optional dependency, so
 // nothing here may reach it at module scope; the one value this runtime calls
 // (`query`) comes from the lazy loader in ./sdk-module.js at run time.
+import { resolve as resolvePath } from "node:path";
 import type {
 	CanUseTool,
 	EffortLevel,
@@ -45,12 +46,13 @@ import {
 	workerRefusalLimitReason,
 } from "../worker-refusals.js";
 import { finalOnlyContractRepairs } from "../worker-result-contract.js";
+import { workerSafetyOptions } from "../worker-run/spec.js";
 import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput, WorkerRunResult } from "../worker-run-types.js";
 import { createWorkerSafety } from "../worker-tools.js";
 import { claudeSdkBridgedTools, createPancodeToolBridge } from "./pancode-tool-bridge.js";
 import { loadClaudeAgentSdk } from "./sdk-module.js";
 import { isClaudeCodeSessionId } from "./session-id.js";
-import { buildClaudeCodePrompt, normalizeClaudeUsage } from "./subprocess-runtime.js";
+import { buildClaudeCodePrompt, emitClaudeTextDelta, normalizeClaudeUsage } from "./subprocess-runtime.js";
 import {
 	CLAUDE_SDK_PANCODE_SERVER,
 	type ClaudeToolPermissionDecision,
@@ -338,30 +340,6 @@ function buildAssistantMessage(input: {
 	});
 }
 
-function emitTextDelta(
-	emit: WorkerEventEmit,
-	state: { started: boolean; text: string; model: string },
-	delta: string,
-): void {
-	if (delta.length === 0) return;
-	state.text += delta;
-	const message = buildAssistantMessage({ model: state.model, text: state.text, result: null, aborted: false });
-	if (!state.started) {
-		state.started = true;
-		emit({ type: "message_start", message } as AgentEvent);
-	}
-	emit({
-		type: "message_update",
-		message,
-		assistantMessageEvent: {
-			type: "text_delta",
-			contentIndex: 0,
-			delta,
-			partial: message,
-		},
-	} as AgentEvent);
-}
-
 interface PermissionGateInput {
 	telemetryContext?: WorkerTelemetryContext;
 	workerExecuteAutonomy?: "yolo";
@@ -381,6 +359,8 @@ interface PermissionGateInput {
 	handledToolDecisions: Map<string, ClaudeToolPermissionDecision>;
 	/** Execute refusals so far in this run; the shared decision appends to it once per tool use. */
 	executeRefusals: WorkerRefusal[];
+	/** Sealed per-run execute refusal limit (`limits.refusals`), defaulting to `WORKER_REFUSAL_LIMIT`. */
+	refusalLimit?: number;
 	/** Admitted tool surface (PanCode builtin names) narrowed by any tool_profile. */
 	allowedTools: ReadonlySet<string>;
 	budgetGate?: ClaudeWorkerBudgetGate;
@@ -506,6 +486,7 @@ function decideToolUse(
 			...(input.mainGrantsUnavailable === true ? { mainGrantsUnavailable: true } : {}),
 			emit: input.emit,
 			executeRefusals: input.executeRefusals,
+			...(input.refusalLimit !== undefined ? { refusalLimit: input.refusalLimit } : {}),
 			allowedTools: input.allowedTools,
 			...(input.budgetGate ? { budgetGate: input.budgetGate } : {}),
 			...(input.pendingSkillPolicy ? { pendingSkillPolicy: input.pendingSkillPolicy } : {}),
@@ -717,23 +698,8 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 		else input.signal.addEventListener("abort", abort, { once: true });
 	}
 
-	const safety = createWorkerSafety({
-		// The bridged artifact tool writes the admitted architect plan, as on a native worker.
-		...(input.readOnly !== true &&
-		input.resultContract?.kind === "architect-plan" &&
-		input.allowedTools.includes(ToolNames.Artifact)
-			? { requiredArtifactPath: input.resultContract.path }
-			: {}),
-		...(input.flowPolicy !== undefined ? { flowPolicy: input.flowPolicy } : {}),
-		...(input.taskGit?.taskWorktree !== undefined ? { taskWorktreeRoot: input.taskGit.taskWorktree.path } : {}),
-		cwd: process.cwd(),
-		...(input.writeRoots !== undefined ? { writeRoots: input.writeRoots } : {}),
-		// The run's own worktree binds its commands to the roots at merge-back (fleet M7), as the native worker reads it.
-		...(input.writeRoots !== undefined && input.writeRootsCommandsBounded === true ? { writeRootsOsConfined: true } : {}),
-		...(input.protectedArtifactState !== undefined
-			? { protectedArtifactState: { artifacts: [...input.protectedArtifactState.artifacts] } }
-			: {}),
-	});
+	const safetyOptions = workerSafetyOptions(input);
+	const safety = createWorkerSafety(safetyOptions);
 	// Escalate was refused above, so only deny and fail reach the gate.
 	const onPermission: "deny" | "fail" = input.onPermission === "fail" ? "fail" : "deny";
 	// The admitted surface (already narrowed by any tool_profile) is the
@@ -770,6 +736,7 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 		emit,
 		handledToolDecisions: new Map<string, ClaudeToolPermissionDecision>(),
 		executeRefusals: [],
+		...(input.limits?.refusals !== undefined ? { refusalLimit: input.limits.refusals } : {}),
 		onPermissionFailure() {
 			permissionFailure = true;
 			abort();
@@ -832,6 +799,8 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 		settingSources: [],
 		env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `pancode/${readPancodeVersion()}` },
 	};
+	const additionalDirectories = safetyOptions.readExemptRoots.map((root) => resolvePath(process.cwd(), root));
+	if (additionalDirectories.length > 0) options.additionalDirectories = additionalDirectories;
 	const disallowedTools = claudeToolsOutsideProfile(allowedToolSet);
 	if (disallowedTools.length > 0) options.disallowedTools = disallowedTools;
 	const { thinking, effort } = thinkingOptionsForInput(input);
@@ -994,7 +963,9 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 					if (event.type === "message_delta" && currentCall)
 						captureCall({ id: currentCall, usage: event.usage, stop_reason: coerceToolInput(event.delta).stop_reason });
 					if (event.type === "message_stop" && currentCall) captureCall({ id: currentCall, complete: true });
-					emitTextDelta(emit, streamState, extractStreamDelta(sdkMessage));
+					emitClaudeTextDelta(emit, streamState, extractStreamDelta(sdkMessage), (model, text) =>
+						buildAssistantMessage({ model, text, result: null, aborted: false }),
+					);
 					continue;
 				}
 				if (sdkMessage.type === "assistant") {

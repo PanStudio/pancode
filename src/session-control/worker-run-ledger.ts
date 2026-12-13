@@ -40,14 +40,35 @@ export function followWorkerRuns(
 		if (change === null) return;
 		// A Map keeps first-insertion order, which is the order the runs started.
 		states.set(change.entry.assignmentId, change.entry);
-		while (states.size > MAX_TRACKED_RUNS) {
-			const oldest = states.keys().next().value;
-			if (oldest === undefined) break;
-			states.delete(oldest);
+		if (states.size <= MAX_TRACKED_RUNS) return;
+		// Only settled runs leave: a run still going keeps its routing so its settlement still lands and can be shared.
+		for (const [assignmentId, entry] of states) {
+			if (states.size <= MAX_TRACKED_RUNS) break;
+			if (entry.pending) continue;
+			states.delete(assignmentId);
+			// The stream holds the run's progress fold and output tail; an evicted run must leave it too.
+			stream.forget(assignmentId);
 		}
 	};
+	// `/share` picks from this session's runs: one ACP process serves `session/new` and resumes, and a run of the
+	// session it left must not be shared into the next one.
+	let currentSessionId: string | null = null;
+	const sessionChanged = (sessionId: string | null): void => {
+		currentSessionId = sessionId;
+		stream.reset();
+		states.clear();
+	};
 	const unsubscribers = [
-		bus.subscribe("run.started", (payload) => keep(stream.started(payload))),
+		bus.subscribe("session.created", ({ sessionId }) => sessionChanged(sessionId)),
+		bus.subscribe("session.reattached", ({ sessionId }) => sessionChanged(sessionId)),
+		bus.subscribe("session.parked", () => sessionChanged(null)),
+		bus.subscribe("run.started", (payload, context) => {
+			// A run queued in a session the host has left can still start after it; it is that session's, not this one's.
+			// Before any session event the host has not named its session, and every run is kept as before.
+			const owner = payload.sessionId ?? context?.sessionId;
+			if (owner != null && currentSessionId !== null && owner !== currentSessionId) return;
+			keep(stream.started(payload));
+		}),
 		bus.subscribe("run.progressed", (payload) => keep(stream.progress(payload))),
 		bus.subscribe("run.completed", (payload) => keep(stream.completed(payload))),
 		bus.subscribe("run.failed", (payload) => keep(stream.failed(payload))),

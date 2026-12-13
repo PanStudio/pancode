@@ -9,6 +9,8 @@ Subcommands:
   hosts setup|add|discover|install|programs|list|remove|test
                                 manage SSH worker hosts and project verification
   land [<run>] [options]        list, preview or land task branches finished runs kept
+  transfer <from> <to> [--json] copy a file or directory between this machine and a host, or host to
+                                host directly with rsync over SSH (<host>:<path>; a bare path is local)
   run <playbook> [task] [--var k=v ...]
                                 preflight and execute a playbook; a task argument fills its {{task}}
        [--resume <runId>]        replay a completed prefix from a prior run of the same plan
@@ -75,8 +77,6 @@ Notes:
   stop asks a fleet root's owning process to stop admitting new steps and cancel
   its running steps so the root seals stopped and stays resumable with
   fleet run --resume; it exits 75 while the request is still pending.
-  transfer <from> <to> [--json] copy a file or directory between this machine and a host, or host to
-  host directly with rsync over SSH (<host>:<path>; a bare path is local)
   fleet run exits 0 when every required step succeeded and every loop converged,
   1 otherwise, and the signal's code when interrupted. With --output-format it
   exits 141 once the fleet has sealed if stdout's reader went away; the fleet is
@@ -140,7 +140,7 @@ Exit codes: 0 sealed (now or already), 75 cancel accepted but still settling,
 
 /**
  * Answer the fleet group's own help without loading src/cli/fleet.ts and its domain graph, the way run-help.ts
- * answers `run --help`. The checks mirror runFleetCommand's, in its order: `view` and `events` own their help, so
+ * answers `run --help`. src/cli/index.ts asks it before loading fleet.ts: `view` and `events` own their help, so
  * they return null; `admission`, `wait` and `cancel` print their own usage on stdout (exit 0); otherwise `help` or
  * `--help`/`-h` anywhere prints the group help on stdout (exit 0), and no verb prints it on stderr (exit 2). Returns
  * null when the arguments ask for a fleet verb.

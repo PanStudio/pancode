@@ -408,7 +408,7 @@ function normalizedArtifacts(artifacts: ReadonlyArray<ProtectedArtifact>): Norma
 	return out;
 }
 
-function cloneArtifact(artifact: ProtectedArtifact): ProtectedArtifact {
+export function cloneArtifact(artifact: ProtectedArtifact): ProtectedArtifact {
 	const cloned: ProtectedArtifact = {
 		path: artifact.path,
 		protectedAt: artifact.protectedAt,

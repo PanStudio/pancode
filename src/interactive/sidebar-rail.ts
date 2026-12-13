@@ -64,6 +64,14 @@ const EXPANDED_RAIL_MAX_WIDTH = 28;
 const MIN_EXPANDED_MAIN_COLUMN_WIDTH = 72;
 /** Minimum terminal columns required to render the rail expanded without cramping the main column. */
 const MIN_EXPANDED_RAIL_TERMINAL_WIDTH = EXPANDED_RAIL_MIN_WIDTH + MIN_EXPANDED_MAIN_COLUMN_WIDTH;
+/** What expanding the rail reports when the terminal is too narrow for it. */
+const RAIL_TOO_NARROW: SidebarActionResult = {
+	kind: "workspace",
+	outcome: {
+		status: "blocked",
+		reason: `Widen the terminal to at least ${MIN_EXPANDED_RAIL_TERMINAL_WIDTH} columns to expand the side rail.`,
+	},
+};
 /** Minimum total columns required before the rail renders at all. */
 export const MIN_SIDEBAR_RAIL_TERMINAL_WIDTH = 30;
 /** The footer: a blank row, `new … menu`, the rule and `«`. */
@@ -151,7 +159,8 @@ export interface SidebarRail extends RailFocusOwner {
 	revealFolder(folder: string): boolean;
 	/**
 	 * Every raw terminal report: pointer motion past the rail's right edge ends its hover, since the layout offers the
-	 * rail only the events inside it.
+	 * rail only the events inside it. A button press past that edge also closes the rail's menus and gives the keyboard
+	 * back, so one click in the chat returns to the composer (#44).
 	 */
 	trackPointer(data: string): void;
 	dispose(): void;
@@ -1186,14 +1195,22 @@ function threadsKey(data: string, ctx: ThreadsKeyContext): boolean {
 
 const ESC = String.fromCharCode(27);
 const FOCUS_OUT = `${ESC}[O`;
-const SGR_MOUSE = new RegExp(`${ESC}\\[<\\d+;(\\d+);\\d+[Mm]`, "gu");
+const PASTE_START = `${ESC}[200~`;
+const SGR_MOUSE = new RegExp(`${ESC}\\[<(\\d+);(\\d+);\\d+([Mm])`, "gu");
 
-/** True when `data` ends with an SGR pointer report outside `width` cells, or a focus-out report. */
-function pointerLeftRail(data: string, width: number): boolean {
-	if (data.includes(FOCUS_OUT)) return true;
+/**
+ * `pressed` when `data` holds a button press past `width` cells: the wheel, motion and a release never count (#44).
+ * Otherwise `moved` when it ends with a pointer report past `width` cells or holds a focus-out report. Pasted text
+ * is never a report, whatever bytes it carries.
+ */
+function pointerOutsideRail(data: string, width: number): "moved" | "pressed" | null {
+	if (data.startsWith(PASTE_START)) return null;
 	let lastColumn: number | null = null;
-	for (const match of data.matchAll(SGR_MOUSE)) lastColumn = Number(match[1]);
-	return lastColumn !== null && lastColumn > width;
+	for (const match of data.matchAll(SGR_MOUSE)) {
+		lastColumn = Number(match[2]);
+		if (match[3] === "M" && (Number(match[1]) & 96) === 0 && lastColumn > width) return "pressed";
+	}
+	return data.includes(FOCUS_OUT) || (lastColumn !== null && lastColumn > width) ? "moved" : null;
 }
 
 interface RailCacheEntry {
@@ -1628,13 +1645,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 				: options.canInteract();
 		if (disposed || !allowed) return false;
 		if (!canExpand()) {
-			options.onActionOutcome?.({
-				kind: "workspace",
-				outcome: {
-					status: "blocked",
-					reason: `Widen the terminal to at least ${MIN_EXPANDED_RAIL_TERMINAL_WIDTH} columns to expand the side rail.`,
-				},
-			});
+			options.onActionOutcome?.(RAIL_TOO_NARROW);
 			return false;
 		}
 		setExpanded(!expanded);
@@ -1965,7 +1976,13 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		scheduleRefresh: data.scheduleRefresh,
 		revealFolder: (folder) => revealFolder(folder),
 		trackPointer(input: string): void {
-			if (!disposed && pointerLeftRail(input, renderedWidth) && hover(null, null, null)) options.requestRender();
+			const outside = disposed ? null : pointerOutsideRail(input, renderedWidth);
+			if (outside === null) return;
+			if (hover(null, null, null)) options.requestRender();
+			if (outside !== "pressed") return;
+			closeMenu();
+			data.folders()?.closeMenu();
+			setFocused(false);
 		},
 		dispose(): void {
 			disposed = true;

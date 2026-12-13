@@ -27,7 +27,7 @@ import type { ConnectionDescriptor } from "../../types/connection-descriptor.js"
 import type { CompletionChunk, DecideOptions, DecideResult, InfillOptions } from "../../types/inference.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { probeWithModelListing } from "../common/probe-helpers.js";
+import { probeWithModelListing, trimTrailingSlash } from "../common/probe-helpers.js";
 import { postTypedDecisions } from "../common/systemone-wire.js";
 
 const INCEPTION_BASE_URL = "https://api.inceptionlabs.ai/v1";
@@ -77,10 +77,6 @@ function decisionsOnly(row: NonNullable<InceptionModelsResponse["data"]>[number]
 interface RawTextCompletionChunk {
 	choices?: Array<{ text?: unknown; finish_reason?: unknown }>;
 	usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
-}
-
-function trimTrailingSlash(value: string): string {
-	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
 }
 
 function connectionBaseUrl(connection: ConnectionDescriptor): string {

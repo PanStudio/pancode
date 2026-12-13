@@ -47,8 +47,6 @@ import { buildCompeteJudgePacket, renderCompeteJudgeTask } from "./compete-judge
 import {
 	type CandidateWorktree,
 	type CompeteGroupOwnership,
-	candidateDiff,
-	candidateDiffStat,
 	candidateVerification,
 	claimCompeteGroup,
 	cleanupCompeteGroup,
@@ -61,7 +59,6 @@ import {
 	markCompeteGroupWinnerPreserved,
 	mergeWinnerBranch,
 	parseCompeteBranch,
-	protectedPathsChangedByCompeteBranch,
 	recoverCleanupReadyCompeteGroups,
 	registerCompeteGroupRun,
 	removeCandidateWorktree,
@@ -93,7 +90,12 @@ import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import type { measureDeclaredCheck } from "./verify/measure.js";
 import { measureCommitInCleanCheckout } from "./verify/measure-commit.js";
 import { runResultPath } from "./worker-evidence.js";
-import { leftUncommittedReport } from "./worktree-branch-diff.js";
+import {
+	leftUncommittedReport,
+	protectedPathsChangedByWorktreeBranch,
+	worktreeBranchDiff,
+	worktreeBranchDiffStat,
+} from "./worktree-branch-diff.js";
 import { git } from "./worktree-git.js";
 
 /**
@@ -193,7 +195,7 @@ function candidateGateFailure(
 	}
 	const host = run.receipt.hostVerification;
 	if (host !== undefined && host.status !== "verified") return `declared host checks did not pass (${host.status})`;
-	const protectedChanges = protectedPathsChangedByCompeteBranch(root, worktree.branch, protectedPaths);
+	const protectedChanges = protectedPathsChangedByWorktreeBranch(root, worktree.branch, protectedPaths);
 	if (protectedChanges.length > 0) return `changes protected artifact(s): ${protectedChanges.join(", ")}`;
 	return null;
 }
@@ -693,7 +695,7 @@ async function captureCompeteCandidates(input: {
 				outsideNote = `; ${label}: ${formatOutsideRootsSummary(committed.outsideRoots)}`;
 			}
 		}
-		const diffStat = candidateDiffStat(root, worktree.branch);
+		const diffStat = worktreeBranchDiffStat(root, worktree.branch);
 		stats.push(failed ? `builder failed (${diffStat}${outsideNote})` : `${diffStat}${outsideNote}`);
 	}
 	const candidateEvidence = candidateRuns.map((run, index) => {
@@ -701,7 +703,7 @@ async function captureCompeteCandidates(input: {
 		return {
 			receipt: run.receipt,
 			resultPath: runResultPath(run.receipt),
-			diff: worktree === undefined ? null : candidateDiff(root, worktree.branch),
+			diff: worktree === undefined ? null : worktreeBranchDiff(root, worktree.branch),
 		};
 	});
 	const preservedDiffs: PreservedCandidateDiff[] = [];
@@ -755,9 +757,10 @@ export async function runCompete(
 	}
 	const protectedPaths = deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? [];
 	// Startup recovery intentionally sweeps only groups that another lifecycle
-	// durably marked cleanup-ready after all of its workers settled. Active,
-	// preserved, and malformed crash leftovers remain untouched.
-	await recoverCleanupReadyCompeteGroups(requestedRoot);
+	// durably marked cleanup-ready after all of its workers settled. Active groups
+	// (one may hold a judged winner recorded under another root), preserved and
+	// malformed crash leftovers remain untouched; boot recovery sweeps the rest.
+	await recoverCleanupReadyCompeteGroups(requestedRoot, { preserveAllActive: true });
 	const group = newGateGroupId("compete");
 	// G1: open a slot-audience `competitors` collective so candidate entries are
 	// isolated per seat and attempt previews are stripped. The judge receives no
@@ -1266,7 +1269,8 @@ export async function runApplyWinner(
 	if (!isGitRepository(root)) {
 		return { kind: "error", message: `dispatch: apply_winner requires a git repository at ${root}` };
 	}
-	await recoverCleanupReadyCompeteGroups(root);
+	// Active groups stay, as in runCompete: the group this call applies may be one.
+	await recoverCleanupReadyCompeteGroups(root, { preserveAllActive: true });
 	const ownership = loadCompeteGroup(root, group);
 	if (ownership === null) {
 		return {
@@ -1305,7 +1309,7 @@ export async function runApplyWinner(
 		};
 	}
 	const winnerRef = winnerDecision.artifact.winner;
-	const protectedChanges = protectedPathsChangedByCompeteBranch(root, branch, protectedPaths);
+	const protectedChanges = protectedPathsChangedByWorktreeBranch(root, branch, protectedPaths);
 	if (protectedChanges.length > 0) {
 		return {
 			kind: "error",

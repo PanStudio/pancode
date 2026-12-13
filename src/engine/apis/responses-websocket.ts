@@ -148,7 +148,7 @@ export function resetResponsesWebSocketSession(flavor: ResponsesWebSocketFlavor,
 	health.delete(healthKey(flavor, session));
 }
 
-/** Close every socket this process holds and forget every cooldown; for tests and process shutdown. */
+/** Close every socket this process holds and forget every cooldown; for tests. */
 export function closeResponsesWebSockets(): void {
 	for (const [key, lane] of lanes) retire(key, lane, "closed");
 	health.clear();

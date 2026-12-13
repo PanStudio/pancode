@@ -10,8 +10,7 @@
 
 import type { ModelTier } from "../../core/model-tier.js";
 
-/** Date the shipped vendor subscription tables below were verified against public vendor documentation. */
-export const SUBSCRIPTION_MODEL_INDEX_DATE = "2026-12-02";
+// The shipped vendor subscription tables below were verified against public vendor documentation on 2026-12-02.
 
 export const SUBSCRIPTION_VENDORS = ["claude", "codex", "copilot", "antigravity"] as const;
 export type SubscriptionVendor = (typeof SUBSCRIPTION_VENDORS)[number];

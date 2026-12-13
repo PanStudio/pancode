@@ -535,6 +535,8 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	const listeners: Array<() => void> = [];
 	const motionId = "context-board";
 	let focused = false;
+	/** A press reached the board since `watchPress` last asked (#44). */
+	let pressLanded = false;
 	/** Index into `stopRows`; 0 is the summary. */
 	let selected = 0;
 	/** The drawn rows Up and Down walk: the summary, legend, used and session facts; never the well or a heading. */
@@ -792,6 +794,17 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			return true;
 		},
 		blur: () => setFocused(false),
+		// Undefined, so a press on the board still starts a text selection as it did.
+		handleMouse(event): undefined {
+			if (event.type === "press") pressLanded = true;
+			return undefined;
+		},
+		watchPress(): () => void {
+			pressLanded = false;
+			return () => {
+				if (!pressLanded) setFocused(false);
+			};
+		},
 		handleFocusKey(data: string): boolean {
 			if (!focused || !shown) return false;
 			if (matchesKey(data, "escape")) setFocused(false);

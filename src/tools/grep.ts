@@ -497,10 +497,15 @@ async function fallbackGrep(input: FallbackSearchInput): Promise<ToolResult> {
 		const lines = buffer.toString("utf8").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
 		const rel = formatPath(filePath, input.searchPath, input.isDirectory);
 		let fileMatches = 0;
+		const contentMatchLines: number[] = [];
+		let contentMaxLine = lines.length;
 		for (let i = 0; i < lines.length; i += 1) {
 			if (i % 1024 === 0) {
 				await yieldToLoop();
-				if (signal?.aborted) return;
+				if (signal?.aborted) {
+					contentMaxLine = i;
+					break;
+				}
 			}
 			const lineText = lines[i] ?? "";
 			regex.lastIndex = 0;
@@ -518,19 +523,32 @@ async function fallbackGrep(input: FallbackSearchInput): Promise<ToolResult> {
 			if (input.mode === "content") {
 				if (matchCount >= input.limit) {
 					limitHit = true;
-					return;
+					contentMaxLine = i;
+					break;
 				}
-				const start = input.context > 0 ? Math.max(1, i + 1 - input.context) : i + 1;
-				const end = input.context > 0 ? Math.min(lines.length, i + 1 + input.context) : i + 1;
-				for (let current = start; current <= end; current += 1) {
-					const text = lines[current - 1] ?? "";
-					const location = { file: path.resolve(filePath), line: current };
-					if (current === i + 1) pushLine(`${rel}:${current}: ${text}`, true, location);
-					else pushLine(`${rel}-${current}- ${text}`, false, location);
-				}
+				contentMatchLines.push(i + 1);
 				matchCount += 1;
 			}
 		}
+		if (input.mode === "content" && contentMatchLines.length > 0) {
+			const matchLineSet = new Set(contentMatchLines);
+			const resolvedFile = path.resolve(filePath);
+			let lastEmitted = 0;
+			for (const matchLine of contentMatchLines) {
+				const start = input.context > 0 ? Math.max(1, matchLine - input.context) : matchLine;
+				const end = input.context > 0 ? Math.min(contentMaxLine, matchLine + input.context) : matchLine;
+				const from = Math.max(start, lastEmitted + 1);
+				for (let current = from; current <= end; current += 1) {
+					const text = lines[current - 1] ?? "";
+					const location = { file: resolvedFile, line: current };
+					if (matchLineSet.has(current)) pushLine(`${rel}:${current}: ${text}`, true, location);
+					else pushLine(`${rel}-${current}- ${text}`, false, location);
+				}
+				if (from <= end) lastEmitted = end;
+			}
+			return;
+		}
+		if (signal?.aborted) return;
 		if (input.mode === "count" && fileMatches > 0) {
 			if (matchCount >= input.limit) {
 				limitHit = true;

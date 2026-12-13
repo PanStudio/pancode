@@ -249,3 +249,32 @@ export function writePancodeState(cwd: string, state: PancodeProjectState, codew
 	ensureProjectIgnore(cwd);
 	safeResourceWrite(statePath(cwd), `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf8", durable: false });
 }
+
+type PancodeStatePatch = Partial<Omit<PancodeProjectState, "version">>;
+
+/**
+ * Rewrite `state.json`, carrying forward every unmentioned field from the
+ * existing state. `patch` may be a plain object or a function receiving the
+ * previous state (or null); a `fingerprint` is required when no previous state
+ * exists.
+ */
+export function updatePancodeState(
+	cwd: string,
+	patch: PancodeStatePatch | ((prev: PancodeProjectState | null) => PancodeStatePatch),
+	codewiki?: Codewiki,
+): void {
+	const prev = readPancodeState(cwd);
+	const resolved = typeof patch === "function" ? patch(prev) : patch;
+	const fingerprint = resolved.fingerprint ?? prev?.fingerprint;
+	if (!fingerprint) throw new Error("updatePancodeState requires a fingerprint when no previous state exists");
+	writePancodeState(
+		cwd,
+		{
+			...(prev ?? {}),
+			...resolved,
+			version: 1,
+			fingerprint,
+		},
+		codewiki,
+	);
+}

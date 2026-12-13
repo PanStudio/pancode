@@ -10,15 +10,12 @@ import { probeJson } from "../../probe/http.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { DecideOptions, DecideResult, DecisionAnswer, DecisionQuestion } from "../../types/inference.js";
 import type { ProbeContext } from "../../types/runtime-descriptor.js";
+import { trimTrailingSlash } from "./probe-helpers.js";
 
 interface SystemOneResponse {
 	model?: unknown;
 	answers?: Record<string, unknown>;
 	usage?: { input_tokens?: unknown; output_tokens?: unknown };
-}
-
-function trimTrailingSlash(value: string): string {
-	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
 }
 
 /**

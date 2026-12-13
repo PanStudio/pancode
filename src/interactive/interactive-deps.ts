@@ -96,7 +96,7 @@ export interface InteractiveDeps {
 	reloadPlugins?: SlashCommandContext["reloadPlugins"];
 	mcpStatuses?: SlashCommandContext["mcpStatuses"];
 	reloadClasses?: ReloadClassesController;
-	armRestartHandoff?: (target?: RestartTarget) => void;
+	armRestartHandoff?: (target?: RestartTarget, cwd?: string) => void;
 	interop?: InteropContract;
 	share?: ShareArchiver;
 	/**

@@ -9,6 +9,18 @@ import type { ToolResult, ToolSpec } from "./tool-spec.js";
 const DETAIL_PAGE_BYTES = 12_000;
 
 /**
+ * Ends a page on a UTF-8 character boundary so multibyte sequences are never
+ * split across pages, while still advancing when no boundary fits in the page.
+ */
+function utf8PageEnd(bytes: Buffer, offset: number, maxBytes: number): number {
+	const limit = Math.min(offset + maxBytes, bytes.length);
+	if (limit >= bytes.length) return bytes.length;
+	let end = limit;
+	while (end > offset && ((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+	return end > offset ? end : limit;
+}
+
+/**
  * Stored tool-result detail lookup by ref (WTF-P 0.8.3 C3; agentives X2 / D10).
  *
  * The store belongs to the session, so a `detail_ref` resolves after compaction
@@ -48,8 +60,9 @@ export function createDetailTool(): ToolSpec {
 					message: `detail: offset ${offset} is past the end of ${ref} (${bytes.length} bytes)`,
 				};
 			}
-			const page = bytes.subarray(offset, offset + DETAIL_PAGE_BYTES).toString("utf8");
-			const end = offset + Buffer.byteLength(page, "utf8");
+			const slice = bytes.subarray(offset, utf8PageEnd(bytes, offset, DETAIL_PAGE_BYTES));
+			const page = slice.toString("utf8");
+			const end = offset + slice.length;
 			const more =
 				end < bytes.length
 					? `; next page: gateway(op="call", capability="detail", args={ref:"${ref}", offset:${end}})`

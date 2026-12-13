@@ -109,6 +109,13 @@ export interface DispatchEnvelopeSummary {
 	endedBy?: "deadline" | "tokens" | "runs";
 }
 
+/** Gate settings as admission resolves them; the snapshot keeps only the ones that are set. */
+export interface DispatchSnapshotGateInput {
+	readonly review?: DispatchReviewSettings | undefined;
+	readonly compete?: DispatchCompeteSettings | undefined;
+	readonly council?: DispatchCouncilSettings | undefined;
+}
+
 /** Immutable execution authority captured before an ordinary call can be parked. */
 interface DispatchRunExecutionSnapshot {
 	readonly kind: "dispatch";
@@ -119,12 +126,12 @@ interface DispatchRunExecutionSnapshot {
 	/** One line per shape the normalize stage rewrote; dispatch puts them in front of the result text. */
 	readonly notices?: ReadonlyArray<string>;
 	readonly mode: DispatchMode;
-	readonly writers: 1 | undefined;
+	readonly writers?: 1;
 	readonly envelope?: DispatchEnvelopeSettings;
 	readonly select?: DispatchSelectRule;
-	readonly review: DispatchReviewSettings | undefined;
-	readonly compete: DispatchCompeteSettings | undefined;
-	readonly council: DispatchCouncilSettings | undefined;
+	readonly review?: DispatchReviewSettings;
+	readonly compete?: DispatchCompeteSettings;
+	readonly council?: DispatchCouncilSettings;
 	readonly detach: boolean;
 	readonly timeoutMs: number | undefined;
 	readonly maxOutputBytes: number;

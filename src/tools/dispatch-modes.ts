@@ -136,6 +136,8 @@ export async function runSequential(
 					: request;
 			const handle = await deps.dispatch.dispatch(stageRequest);
 			activeRunId = handle.runId;
+			// A cancel or timeout that landed during spawn missed activeRunId, so adopt aborts the run now.
+			abortGuard.adopt(handle.runId);
 			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
 			const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
 			const grantYield = watchGrantYield(deps.dispatch, () => [handle.runId]);
@@ -290,6 +292,8 @@ export async function runPipeline(
 					: { ...stageBase, pipelineInput: { fromRunId: previous.runId, position: index + 1, text: previous.text } };
 			const handle = await deps.dispatch.dispatch(request);
 			activeRunId = handle.runId;
+			// A cancel or timeout that landed during spawn missed activeRunId, so adopt aborts the run now.
+			abortGuard.adopt(handle.runId);
 			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
 			const { receipt, summary } = await registered.completion;
 			activeRunId = null;
@@ -314,7 +318,7 @@ export async function runPipeline(
 					const rawText = appendHostHandoffNotes(receipt);
 					previous = {
 						runId: receipt.runId,
-						text: `[partial upstream result: step ${index + 1}/${requests.length} (${request.agentId}, run ${receipt.runId}) ended worker_partial_work — ${detail}]\n\n${rawText}`,
+						text: `[partial upstream result: step ${index + 1}/${requests.length} (${request.agentId}, run ${receipt.runId}) ended worker_partial_work: ${detail}]\n\n${rawText}`,
 					};
 					continue;
 				}
@@ -622,7 +626,6 @@ export async function runBatch(
 				receipt,
 				summaries.get(receipt.runId) ?? {
 					count: 0,
-					types: [],
 					lastAssistantText: "",
 					terminalAttemptRunId: receipt.runId,
 				},
@@ -671,11 +674,14 @@ export async function runWriterLimitedBatch(
 	const board = { ledger: collective.ledger, collective: collective.collective };
 	const activeIds = new Set<string>();
 	const completed = new Map<DispatchRequest, CompletedRun>();
+	const abortGuard = createDispatchAbortGuard(deps.dispatch, () => activeIds, timeoutMs, signal);
 	const start = async (request: DispatchRequest): Promise<CompletedRun> => {
 		const ledgered = seated.get(request) ?? request;
 		const handle = await deps.dispatch.dispatch(ledgered);
 		activeIds.add(handle.runId);
 		try {
+			// A cancel or timeout that landed during spawn missed activeIds, so adopt aborts the run now.
+			abortGuard.adopt(handle.runId);
 			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
 			const value = await registered.completion;
 			const run = completeRun(deps, value.receipt, value.summary);
@@ -685,7 +691,6 @@ export async function runWriterLimitedBatch(
 			activeIds.delete(handle.runId);
 		}
 	};
-	const abortGuard = createDispatchAbortGuard(deps.dispatch, () => activeIds, timeoutMs, signal);
 	const readerSettled = Promise.allSettled(readers.map((request) => start(request)));
 	try {
 		let writerError: unknown;

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { arch, platform, release } from "node:os";
 import { performance } from "node:perf_hooks";
+import { codexAccountId } from "../../../../core/codex-account.js";
 import { readPancodeVersion } from "../../../../core/package-root.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
@@ -63,22 +64,6 @@ function codexModelsUrl(baseUrl: string | undefined): string {
 	if (base.endsWith("/codex/responses")) base = base.slice(0, -"/responses".length);
 	if (!base.endsWith("/codex")) base = `${base}/codex`;
 	return `${base}/models?client_version=${CODEX_BACKEND_CLIENT_VERSION}`;
-}
-
-/** The ChatGPT account id the access token carries, which the backend requires as a header. */
-function chatgptAccountId(token: string): string | null {
-	try {
-		const payload = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as unknown;
-		const claim = (payload as { "https://api.openai.com/auth"?: { chatgpt_account_id?: unknown } } | null)?.[
-			"https://api.openai.com/auth"
-		];
-		return typeof claim?.chatgpt_account_id === "string" && claim.chatgpt_account_id.length > 0
-			? claim.chatgpt_account_id
-			: null;
-	} catch {
-		// A token that is not a JWT has no account claim; the caller reports the missing id.
-		return null;
-	}
 }
 
 function positiveInteger(value: unknown): number | undefined {
@@ -163,7 +148,7 @@ function createCodexServingWindowReader(
 	return async (connection, ctx) => {
 		const token = ctx.authToken;
 		if (!token) return { ok: false, error: "no OpenAI Codex login; run pancode auth login openai-codex" };
-		const accountId = chatgptAccountId(token);
+		const accountId = codexAccountId(token);
 		if (!accountId) return { ok: false, error: "the OpenAI Codex login carries no ChatGPT account id" };
 		const url = codexModelsUrl(connection.url);
 		const key = `${url}\0${accountId}`;

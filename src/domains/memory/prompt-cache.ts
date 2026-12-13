@@ -18,10 +18,6 @@ import { MEMORY_RELEVANCE_VERSION } from "./relevance.js";
 import { readMemoryStoreSnapshot } from "./store.js";
 import type { MemoryRecord, MemoryScope } from "./types.js";
 
-/**
- * Key-sorted entries, so two passes that scored the same records the same way
- * hit the cache regardless of the order the answers came back in.
- */
 /** Host-owned attempt identity, distinct from the ledger ID allocated after preflight. */
 export interface MemoryPromptRequest {
 	readonly turnId: string | null;

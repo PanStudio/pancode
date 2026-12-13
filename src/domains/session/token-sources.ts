@@ -13,7 +13,14 @@ import { collectSessionEntries } from "./compaction/session-entries.js";
 import { estimateTokens } from "./compaction/tokens.js";
 import type { MessageEntry, SessionEntry } from "./entries.js";
 import { stripInjectedPreamble } from "./history.js";
-import { contentBlocks, messageText, payloadObject, toolCallArguments, toolResultValue } from "./message-projection.js";
+import {
+	contentBlocks,
+	messageText,
+	payloadObject,
+	toolCallArguments,
+	toolResultText,
+	toolResultValue,
+} from "./message-projection.js";
 import { filterEntriesToActivePath } from "./tree/active-path.js";
 
 /**
@@ -194,19 +201,11 @@ function userSegments(entry: MessageEntry): Segment[] {
 	].filter((segment) => segment.tokens > 0) as Segment[];
 }
 
-function resultText(result: unknown): string {
-	if (typeof result === "string") return result;
-	return contentBlocks(result)
-		.filter((block) => block.type === "text" && typeof block.text === "string")
-		.map((block) => block.text as string)
-		.join("\n");
-}
-
 function toolResultSegments(entry: MessageEntry, callArgs: ReadonlyMap<string, unknown>): Segment[] {
 	const payload = payloadObject(entry.payload);
 	if (payload === null) return [];
 	const result = toolResultValue(payload);
-	const text = resultText(result);
+	const text = toolResultText(result) ?? "";
 	const notes = recordedToolResultNotes(payloadObject(result)?.details).filter((note) => text.includes(note));
 	const noteChars = notes.reduce((sum, note) => sum + note.length + 1, 0);
 	const toolName = typeof payload.toolName === "string" ? payload.toolName : "unknown";
