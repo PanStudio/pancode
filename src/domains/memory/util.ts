@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Small helpers shared by the memory modules; each was copied file by file before. */
 
+import type { RedactionTally } from "../../lib/secrets/redact.js";
+import { createRedactionTally, redactSecretsPreservingMarkers } from "../../lib/secrets/redact.js";
+
 export function hasExactKeys(value: Record<string, unknown>, keys: ReadonlyArray<string>): boolean {
 	const actual = Object.keys(value).sort();
 	const expected = [...keys].sort();
@@ -18,6 +21,11 @@ export function positiveInteger(value: number | undefined, fallback: number): nu
 
 export function collapseWhitespace(value: string): string {
 	return value.replace(/\s+/gu, " ").trim();
+}
+
+/** Free text redacted as every stored lesson is, with whitespace collapsed. */
+export function redactedNoteText(text: string, tally: RedactionTally = createRedactionTally()): string {
+	return collapseWhitespace(redactSecretsPreservingMarkers(text, tally));
 }
 
 /** Whitespace collapsed, then cut to `maxChars` with an ellipsis. */

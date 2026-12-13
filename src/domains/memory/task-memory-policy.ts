@@ -25,7 +25,7 @@ import {
 	type TaskMemoryRenderableClass,
 } from "./task-bank.js";
 import { rejectReminder, rejectStoredContent, stripBoundaryControlTokens } from "./task-memory-output.js";
-import { hasExactKeys, nonEmptyString, positiveInteger } from "./util.js";
+import { collapseWhitespace, hasExactKeys, nonEmptyString, positiveInteger } from "./util.js";
 
 const TASK_MEMORY_POLICY_MAX_OPERATIONS = 8;
 
@@ -815,7 +815,7 @@ function readContext(tail: string, reference: string): ReadContextResult {
 	const closesAt = body.indexOf(CONTEXT_CLOSE);
 	if (closesAt === -1) return { context: null, rejection: "no closing tag, so the completion was cut off" };
 	const raw = body.slice(0, closesAt);
-	const context = stripTagShapes(raw).replace(/\s+/gu, " ").trim();
+	const context = collapseWhitespace(stripTagShapes(raw));
 	if (context.length === 0) return none;
 	const rejection = rejectReminder(raw, context, reference);
 	return rejection === null ? { context, rejection: null } : { context: null, rejection };
@@ -1073,7 +1073,7 @@ function withMemoryPrefix(content: string, maxTokens: number): string {
 
 function boundedContent(value: unknown): string | null {
 	if (typeof value !== "string") return null;
-	const normalized = value.replace(/\s+/gu, " ").trim();
+	const normalized = collapseWhitespace(value);
 	return normalized.length > 0 && normalized.length <= TASK_MEMORY_CONTENT_MAX_CHARS ? normalized : null;
 }
 

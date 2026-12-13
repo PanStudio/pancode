@@ -7,6 +7,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeDataDir } from "../../core/xdg.js";
+import { isEvidenceRef } from "./command-evidence.js";
 import {
 	appendMemoryDecisionUnlocked,
 	decisionItemForRecord,
@@ -66,7 +67,7 @@ const EMPTY_MEMORY_SNAPSHOT: MemoryStoreSnapshot = Object.freeze({
 	records: Object.freeze([]),
 });
 
-function statStamp(info: BigIntStats): string {
+export function statStamp(info: BigIntStats): string {
 	return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
 }
 
@@ -74,7 +75,7 @@ function memoryStoreStatStamp(path: string): string | null {
 	try {
 		return statStamp(statSync(path, { bigint: true }));
 	} catch (error) {
-		if (isErrorWithCode(error) && error.code === "ENOENT") return "missing";
+		if (isEnoent(error)) return "missing";
 		return null;
 	}
 }
@@ -114,7 +115,7 @@ export function readMemoryStoreSnapshot(dataDir: string): MemoryStoreSnapshot {
 	try {
 		fd = openSync(path, "r");
 	} catch (error) {
-		if (isErrorWithCode(error) && error.code === "ENOENT") {
+		if (isEnoent(error)) {
 			cacheMemoryStoreSnapshot(path, `missing|${decStamp}`, EMPTY_MEMORY_SNAPSHOT);
 			return EMPTY_MEMORY_SNAPSHOT;
 		}
@@ -184,7 +185,7 @@ export async function loadMemoryStore(dataDir: string): Promise<ParsedMemoryStor
 	try {
 		raw = await readFile(memoryStorePath(dataDir), "utf8");
 	} catch (error) {
-		if (isErrorWithCode(error) && error.code === "ENOENT") return { records: [], invalid: [] };
+		if (isEnoent(error)) return { records: [], invalid: [] };
 		throw error;
 	}
 	const parsed = parseAndValidate(raw, memoryStorePath(dataDir));
@@ -205,7 +206,7 @@ function readParsedStoreRawSync(dataDir: string): ParsedMemoryStore {
 	try {
 		raw = readFileSync(memoryStorePath(dataDir), "utf8");
 	} catch (error) {
-		if (isErrorWithCode(error) && error.code === "ENOENT") return { records: [], invalid: [] };
+		if (isEnoent(error)) return { records: [], invalid: [] };
 		throw error;
 	}
 	return parseAndValidate(raw, memoryStorePath(dataDir));
@@ -269,7 +270,7 @@ function planMemoryStoreRepair(dataDir: string): { repair: MemoryStoreRepair; re
 	try {
 		raw = readFileSync(path, "utf8");
 	} catch (error) {
-		if (!isErrorWithCode(error) || error.code !== "ENOENT") throw error;
+		if (!isEnoent(error)) throw error;
 	}
 	if (raw !== null) {
 		let parsed: unknown;
@@ -344,7 +345,7 @@ function evictForRoom(
 		.filter((record) => storedIds.has(record.id) && !record.approved && record.approval?.by !== "operator")
 		.sort(
 			(left, right) =>
-				Number(hasEvidenceRef(left)) - Number(hasEvidenceRef(right)) ||
+				Number(hasNoteEvidence(left)) - Number(hasNoteEvidence(right)) ||
 				lastObservedAt(left).localeCompare(lastObservedAt(right)) ||
 				left.id.localeCompare(right.id),
 		);
@@ -363,9 +364,9 @@ export function lastObservedAt(record: MemoryRecord): string {
 	return latest;
 }
 
-function hasEvidenceRef(record: MemoryRecord): boolean {
+export function hasNoteEvidence(record: MemoryRecord): boolean {
 	return (
-		record.evidenceRefs.some((ref) => /^(?:command|source):/u.test(ref)) ||
+		record.evidenceRefs.some(isEvidenceRef) ||
 		record.provenance?.evidenceId?.startsWith(AGENT_NOTE_EVIDENCE_PREFIX) === true
 	);
 }
@@ -502,6 +503,8 @@ function parseJson(raw: string, source: string): unknown {
 	}
 }
 
-function isErrorWithCode(error: unknown): error is NodeJS.ErrnoException {
-	return typeof error === "object" && error !== null && "code" in error;
+export function isEnoent(error: unknown): boolean {
+	return (
+		typeof error === "object" && error !== null && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT"
+	);
 }

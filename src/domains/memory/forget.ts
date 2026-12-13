@@ -11,6 +11,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
+import { isEvidenceRef } from "./command-evidence.js";
 import { commandRefKeys } from "./lesson-evidence.js";
 import { cloneMemoryRecord } from "./operations.js";
 import {
@@ -21,11 +22,13 @@ import {
 } from "./operator-statement.js";
 import { memoryClaimKey, memoryRevision } from "./promotion.js";
 import {
+	isEnoent,
 	lastObservedAt,
 	type MemoryMutationOptions,
 	type MemoryMutationResult,
 	memoryRoot,
 	mutateMemoryRecords,
+	statStamp,
 } from "./store.js";
 import {
 	MEMORY_DISTILLED_FROM_MAX,
@@ -34,6 +37,7 @@ import {
 	type MemorySupersedesRef,
 	type OperatorStatedKind,
 } from "./types.js";
+import { collapseWhitespace } from "./util.js";
 import { assertValidMemoryRecord } from "./validate.js";
 
 export const MEMORY_DECISIONS_VERSION = 1;
@@ -240,8 +244,7 @@ export function isMemoryRecordExpired(record: MemoryRecord, now: Date = new Date
 
 export function decisionsStatStamp(dataDir: string): string {
 	try {
-		const info = statSync(resolve(memoryDecisionsPath(dataDir)), { bigint: true });
-		return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+		return statStamp(statSync(resolve(memoryDecisionsPath(dataDir)), { bigint: true }));
 	} catch (error) {
 		return isEnoent(error) ? "missing" : "error";
 	}
@@ -594,7 +597,7 @@ export function applyDistillUnlocked(
 	if (input.by.actor !== "operator") {
 		return refusedOutcome(uniqueIds.map((id) => ({ id, why: "distillation requires operator confirmation" })));
 	}
-	const lesson = input.target.lesson.replace(/\s+/gu, " ").trim();
+	const lesson = collapseWhitespace(input.target.lesson);
 	if (lesson.length === 0) throw new Error("distilled lesson text is required");
 	if (lesson.length > OPERATOR_STATEMENT_MAX_CHARS) {
 		throw new Error(`distilled lesson exceeds ${OPERATOR_STATEMENT_MAX_CHARS} characters`);
@@ -903,7 +906,7 @@ function isDroppableAutomaticNote(record: MemoryRecord): boolean {
 		!record.approved &&
 		record.approval?.by !== "operator" &&
 		record.provenance?.sourceKind === "task-bank-entry" &&
-		!record.evidenceRefs.some((ref) => /^(?:command|source):/u.test(ref)) &&
+		!record.evidenceRefs.some(isEvidenceRef) &&
 		(record.observations ?? []).length === 0 &&
 		(record.deliveredCount ?? 0) === 0
 	);
@@ -1060,5 +1063,3 @@ const isPastIso = (value: string, now: Date): boolean => {
 	const ms = Date.parse(value);
 	return Number.isFinite(ms) && now.getTime() >= ms;
 };
-const isEnoent = (error: unknown): boolean =>
-	typeof error === "object" && error !== null && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT";

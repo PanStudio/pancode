@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ceilChars } from "../session/context-accounting.js";
 import type { TaskMemoryEntry, TaskMemorySnapshot } from "./task-bank.js";
-import { statesWholeWords } from "./util.js";
+import { collapseWhitespace, statesWholeWords } from "./util.js";
 
 export interface MemoryRestorationInput {
 	readonly bank: {
@@ -55,7 +55,7 @@ export function renderMemoryRestoration(input: MemoryRestorationInput): MemoryRe
 	});
 	const groups = new Map<string, { ids: string[]; kinds: Set<TaskMemoryEntry["kind"]>; content: string }>();
 	for (const entry of source) {
-		const content = entry.content.replace(/\s+/gu, " ").trim();
+		const content = collapseWhitespace(entry.content);
 		const group = groups.get(content);
 		if (group) {
 			if (!group.ids.includes(entry.id)) group.ids.push(entry.id);
@@ -64,7 +64,7 @@ export function renderMemoryRestoration(input: MemoryRestorationInput): MemoryRe
 	}
 	const lines: string[] = [];
 	const cited: string[] = [];
-	const represented = hasCurrentState ? normalize(input.currentState?.text ?? "") : "";
+	const represented = hasCurrentState ? collapseWhitespace(input.currentState?.text ?? "") : "";
 	const validBudget = Number.isFinite(input.maxTokens) && input.maxTokens > 0;
 	for (const [content, group] of groups) {
 		const kinds = [...group.kinds]
@@ -93,8 +93,4 @@ export function renderMemoryRestoration(input: MemoryRestorationInput): MemoryRe
 		citedEntryIds: Object.freeze(cited),
 		omittedEntryIds: Object.freeze(omitted),
 	});
-}
-
-function normalize(text: string): string {
-	return text.replace(/\s+/gu, " ").trim();
 }

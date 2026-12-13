@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { canonicalizeExistingPath, canonicalizePath } from "../../core/path-canonical.js";
 import { isStrictDescendant } from "../../core/path-containment.js";
 import { repositoryRoot as enclosingRepository } from "../../core/project-root.js";
 import { createRedactionTally, redactSecretsPreservingMarkers } from "../../lib/secrets/redact.js";
@@ -29,7 +29,7 @@ import type {
 	MemoryRepositoryIdentity,
 	MemoryRuntimeIdentity,
 } from "./types.js";
-import { compareCodeUnits } from "./util.js";
+import { collapseWhitespace, compareCodeUnits, redactedNoteText } from "./util.js";
 import { assertValidMemoryRecord, validNamedIdentityKey, validSourceValue } from "./validate.js";
 
 export type MemoryScopeSelection =
@@ -135,7 +135,7 @@ export function memoryRecordFromPromotion(
 		agentIds: source.agentIds ?? [],
 	});
 	const tally = createRedactionTally();
-	const lesson = redactSecretsPreservingMarkers(source.entry.content, tally).replace(/\s+/gu, " ").trim();
+	const lesson = redactedNoteText(source.entry.content, tally);
 	const sourceFields = new Set(source.redaction?.sourceFields ?? []);
 	if (lesson !== source.entry.content) sourceFields.add("content");
 	const replacementCount = (source.redaction?.replacementCount ?? 0) + tally.count;
@@ -297,7 +297,7 @@ function gatingRef(ref: string): boolean {
  */
 export function memoryRevision(record: Pick<MemoryRecord, "lesson" | "evidenceRefs">): string {
 	const refs = [...new Set(record.evidenceRefs.filter(gatingRef))].sort();
-	return sha256Hex(JSON.stringify([record.lesson.replace(/\s+/gu, " ").trim(), refs])).slice(0, 16);
+	return sha256Hex(JSON.stringify([collapseWhitespace(record.lesson), refs])).slice(0, 16);
 }
 
 /** The session that wrote a record's current wording: the reviser of its last revision, else the record's author. */
@@ -324,9 +324,13 @@ export function claimPathRefusal(
 }
 
 function pathRefusal(claim: MemoryClaim, repositoryRoot: string, scratchRoots: ReadonlyArray<string>): string | null {
-	const root = landedPath(repositoryRoot);
-	const worktrees = (relatedRepositoryRoots(root)?.roots ?? []).map(landedPath).filter((other) => other !== root);
-	const scratch = [...new Set(scratchRoots.filter((dir) => isAbsolute(dir)))].map(landedPath);
+	const root = canonicalizeExistingPath(repositoryRoot);
+	const worktrees = (relatedRepositoryRoots(root)?.roots ?? [])
+		.map((dir) => canonicalizeExistingPath(dir))
+		.filter((other) => other !== root);
+	const scratch = [...new Set(scratchRoots.filter((dir) => isAbsolute(dir)))].map((dir) =>
+		canonicalizeExistingPath(dir),
+	);
 	const within = (path: string, dir: string) => path === dir || isStrictDescendant(path, dir);
 	const inWorktree = (target: string) => worktrees.some((other) => within(target, other));
 	const inRepository = (target: string) =>
@@ -335,7 +339,8 @@ function pathRefusal(claim: MemoryClaim, repositoryRoot: string, scratchRoots: R
 		!scratch.some((dir) => isStrictDescendant(dir, root) && within(target, dir));
 	const underScratch = (target: string) => scratch.some((dir) => within(target, dir));
 	const refused = ({ path, use }: { path: string; use: "word" | "program" | "scratch" }): boolean => {
-		const target = landedPath(resolve(root, path));
+		const target = canonicalizePath(resolve(root, path));
+		if (target === null) return true;
 		if (use === "scratch") return within(target, root) || inWorktree(target) || !underScratch(target);
 		if (inRepository(target)) return false;
 		if (use === "word") return true;
@@ -367,21 +372,6 @@ function pathRefusal(claim: MemoryClaim, repositoryRoot: string, scratchRoots: R
 		: `memory note binds a path outside its repository checkout: ${bad.path}`;
 }
 
-/** Where a path lands: the real path of its nearest existing ancestor, with the rest unchanged. */
-function landedPath(path: string): string {
-	const rest: string[] = [];
-	for (let current = resolve(path); ; ) {
-		try {
-			return join(realpathSync(current), ...rest.reverse());
-		} catch {
-			const parent = dirname(current);
-			if (parent === current) return resolve(path);
-			rest.push(basename(current));
-			current = parent;
-		}
-	}
-}
-
 /**
  * A note composed from a session's receipts: unapproved, at repository scope, authored by that session, its id
  * derived from its claim identity so every session filing the claim names the same record. Its evidence ref is the
@@ -397,7 +387,7 @@ export function claimNote(input: {
 	/** Conditions the claim holds under beyond its repository; they are part of its identity. */
 	appliesWhen?: ReadonlyArray<string>;
 }): MemoryRecord {
-	const lesson = redactSecretsPreservingMarkers(input.lesson, createRedactionTally()).replace(/\s+/gu, " ").trim();
+	const lesson = redactedNoteText(input.lesson);
 	const claimText = JSON.stringify(input.claim);
 	if (redactSecretsPreservingMarkers(claimText, createRedactionTally()) !== claimText)
 		throw new Error("a memory note cannot bind a secret");
@@ -415,11 +405,7 @@ export function claimNote(input: {
 		appliesWhen: [
 			`repository:${input.repository.kind}:${input.repository.key}`,
 			// A condition is the note's words too, so it is redacted exactly as the lesson is.
-			...new Set(
-				(input.appliesWhen ?? [])
-					.map((item) => redactSecretsPreservingMarkers(item, createRedactionTally()).replace(/\s+/gu, " ").trim())
-					.filter((item) => item.length > 0),
-			),
+			...new Set((input.appliesWhen ?? []).map((item) => redactedNoteText(item)).filter((item) => item.length > 0)),
 		],
 		avoidWhen: [],
 		confidence: 0.6,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ceilChars } from "../session/context-accounting.js";
-import { positiveInteger } from "./util.js";
+import { collapseWhitespace, positiveInteger } from "./util.js";
 
 export const TASK_MEMORY_VERSION = 1;
 export const TASK_MEMORY_DEFAULT_KNOWLEDGE_CAP = 20;
@@ -289,7 +289,7 @@ export function renderTaskMemoryEntries(entries: ReadonlyArray<TaskMemoryEntry>)
 }
 
 function normalizeContent(content: string): string {
-	const normalized = content.replace(/\s+/gu, " ").trim();
+	const normalized = collapseWhitespace(content);
 	if (normalized.length === 0) throw new Error("task memory content must not be empty");
 	return normalized.slice(0, TASK_MEMORY_CONTENT_MAX_CHARS).trimEnd();
 }

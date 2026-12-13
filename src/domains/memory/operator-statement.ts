@@ -22,7 +22,7 @@ import { memoryRevision } from "./promotion.js";
 import { loadMemoryRecords, mutateMemoryRecords } from "./store.js";
 import type { TaskMemoryModelClient } from "./task-memory-policy.js";
 import { type MemoryRecord, OPERATOR_STATED_KINDS, type OperatorStatedKind } from "./types.js";
-import { statesWholeWords } from "./util.js";
+import { collapseWhitespace, statesWholeWords } from "./util.js";
 
 /** Where a stated memory lives: pinned to this session, this project's memory, or the operator's own everywhere. */
 const OPERATOR_MEMORY_SCOPES = ["session", "project", "global"] as const;
@@ -415,7 +415,7 @@ export function resolveForgetCandidate<T extends ForgetCandidate>(
 		.filter((item) => (first.score >= 2 ? item.score === first.score : first.score - item.score < FUZZY_CLEAR_LEAD))
 		.slice(0, AMBIGUOUS_CANDIDATE_MAX);
 	const listed = competing
-		.map((item, index) => `${index + 1}. [${item.candidate.id}] ${item.candidate.text.replace(/\s+/gu, " ").trim()}`)
+		.map((item, index) => `${index + 1}. [${item.candidate.id}] ${collapseWhitespace(item.candidate.text)}`)
 		.join("\n");
 	return {
 		status: "ambiguous",
