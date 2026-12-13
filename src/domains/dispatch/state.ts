@@ -26,6 +26,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import { resolveGuardrail } from "../../core/guardrails.js";
+import { ownerIdentity, processBirthToken } from "../../core/process-identity.js";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import { spendSumsOf, unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
@@ -474,17 +475,38 @@ function fileStamp(path: string): string | null {
 }
 
 export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
-	let runs: RunEnvelope[] = readRuns(runsPath(), opts?.agentRoles);
+	let syncedPath = runsPath();
+	let syncedStamp = fileStamp(syncedPath);
+	let runs: RunEnvelope[] = readRuns(syncedPath, opts?.agentRoles);
 	// Ids this process has written since the last successful persist. See
 	// mergeRunsById: this is what separates our writes from a sibling's rows we
 	// merely read at open time.
 	const dirty = new Set<string>();
+	// Original birth token per (runId, pid) so restoring a saved worker pid after an operator wait keeps the original token.
+	const capturedPidTokens = new Map<string, Map<number, string | null>>();
 	/**
 	 * The rows this ledger last wrote and the file's stamp right after, taken under the lock. While the file still
 	 * carries that stamp no other writer replaced it, so the next persist merges onto these rows instead of reading
 	 * and parsing the whole file back.
 	 */
 	let lastWrite: { path: string; stamp: string; rows: RunEnvelope[] } | null = null;
+	let persisting = false;
+
+	function syncFromDisk(): void {
+		if (persisting) return;
+		const target = runsPath();
+		const stamp = fileStamp(target);
+		if (stamp === null || (target === syncedPath && stamp === syncedStamp)) return;
+		try {
+			const diskRuns = readRuns(target, opts?.agentRoles);
+			// Do not cap in memory: a dirty terminal update must survive until persist() writes it to disk.
+			runs = dirty.size === 0 ? diskRuns : mergeRunsById(diskRuns, runs, dirty);
+			syncedPath = target;
+			syncedStamp = stamp;
+		} catch {
+			// Atomic rename race or transient unreadable file: keep current in-memory mirror until next read.
+		}
+	}
 
 	function findIndex(id: string): number {
 		return runs.findIndex((r) => r.id === id);
@@ -517,6 +539,7 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 				startedAt: new Date().toISOString(),
 				endedAt: null,
 				status: "queued",
+				owner: ownerIdentity(),
 				exitCode: null,
 				pid: null,
 				heartbeatAt: null,
@@ -539,13 +562,35 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 			if (idx === -1) return null;
 			const current = runs[idx];
 			if (!current) return null;
-			const next = applyPatch(current, patch);
+			let effectivePatch: Partial<RunEnvelope> = patch;
+			if (patch.pid !== undefined && patch.pid !== current.pid && patch.pidBirthToken === undefined) {
+				let pidBirthToken: string | null;
+				if (patch.pid === null) {
+					pidBirthToken = null;
+				} else {
+					let byPid = capturedPidTokens.get(id);
+					if (byPid === undefined) {
+						byPid = new Map();
+						capturedPidTokens.set(id, byPid);
+					}
+					if (byPid.has(patch.pid)) {
+						pidBirthToken = byPid.get(patch.pid) ?? null;
+					} else {
+						pidBirthToken = processBirthToken(patch.pid);
+						byPid.set(patch.pid, pidBirthToken);
+					}
+				}
+				effectivePatch = { ...patch, pidBirthToken };
+			}
+			if (patch.endedAt !== undefined && patch.endedAt !== null) capturedPidTokens.delete(id);
+			const next = applyPatch(current, effectivePatch);
 			runs[idx] = next;
 			dirty.add(id);
 			return structuredClone(next);
 		},
 
 		get(id: string): RunEnvelope | null {
+			syncFromDisk();
 			const idx = findIndex(id);
 			if (idx === -1) return null;
 			const envelope = runs[idx];
@@ -553,6 +598,7 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 		},
 
 		peek(id: string): Readonly<RunEnvelope> | null {
+			syncFromDisk();
 			return runs.find((r) => r.id === id) ?? null;
 		},
 
@@ -561,6 +607,7 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 			limit?: number;
 			where?: (run: Readonly<RunEnvelope>) => boolean;
 		}): ReadonlyArray<RunEnvelope> {
+			syncFromDisk();
 			let filtered: RunEnvelope[] = runs;
 			if (opts?.status) {
 				const want = opts.status;
@@ -592,60 +639,72 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 			const target = runsPath();
 			await withRunsLock(target, async () => {
 				if (stateRootRemoved()) return;
-				const unchanged = lastWrite !== null && lastWrite.path === target && lastWrite.stamp === fileStamp(target);
-				const diskRuns = unchanged && lastWrite !== null ? lastWrite.rows : readRuns(runsPath(), opts?.agentRoles);
-				const merged = mergeRunsById(diskRuns, runs, dirty);
-				const capped = capRuns(merged, resolveMaxRuns(opts?.maxRuns));
-				runs = capped;
-				const written = new Map(capped.map((run) => [run.id, run]));
-				const writtenRows = [...capped];
-				const contents = JSON.stringify(capped, null, 2);
-				lastWrite = null;
-				for (let attempt = 0; ; attempt += 1) {
-					if (stateRootRemoved()) return;
-					let skipped = false;
-					try {
-						await safeResourceWriteAsync(target, contents, {
-							mode: 0o600,
-							// The awaited fsync is a window an uninstall can land in (#428).
-							withRename: (commit) => {
-								if (stateRootRemoved()) skipped = true;
-								else commit();
-							},
-						});
-						const stamp = fileStamp(target);
-						if (stamp !== null) lastWrite = { path: target, stamp, rows: writtenRows };
-						break;
-					} catch (error) {
-						if (skipped) return;
-						const code = (error as NodeJS.ErrnoException).code;
-						if (process.platform !== "win32" || attempt >= 20 || !["EPERM", "EACCES", "EBUSY"].includes(code ?? "")) {
-							throw error;
+				persisting = true;
+				try {
+					const unchanged = lastWrite !== null && lastWrite.path === target && lastWrite.stamp === fileStamp(target);
+					const diskRuns = unchanged && lastWrite !== null ? lastWrite.rows : readRuns(runsPath(), opts?.agentRoles);
+					const merged = mergeRunsById(diskRuns, runs, dirty);
+					const capped = capRuns(merged, resolveMaxRuns(opts?.maxRuns));
+					runs = capped;
+					const written = new Map(capped.map((run) => [run.id, run]));
+					const writtenRows = [...capped];
+					const contents = JSON.stringify(capped, null, 2);
+					lastWrite = null;
+					for (let attempt = 0; ; attempt += 1) {
+						if (stateRootRemoved()) return;
+						let skipped = false;
+						try {
+							await safeResourceWriteAsync(target, contents, {
+								mode: 0o600,
+								// The awaited fsync is a window an uninstall can land in (#428).
+								withRename: (commit) => {
+									if (stateRootRemoved()) skipped = true;
+									else commit();
+								},
+							});
+							const stamp = fileStamp(target);
+							if (stamp !== null) {
+								lastWrite = { path: target, stamp, rows: writtenRows };
+								syncedPath = target;
+								syncedStamp = stamp;
+							}
+							break;
+						} catch (error) {
+							if (skipped) return;
+							const code = (error as NodeJS.ErrnoException).code;
+							if (process.platform !== "win32" || attempt >= 20 || !["EPERM", "EACCES", "EBUSY"].includes(code ?? "")) {
+								throw error;
+							}
+							// Let pending close callbacks release Windows rename-blocking handles.
+							await sleep(50);
 						}
-						// Let pending close callbacks release Windows rename-blocking handles.
-						await sleep(50);
 					}
-				}
-				// Bound display feeds with the ledger. Telemetry journals may still be referenced by retained sessions
-				// and belong to the separate reference-aware telemetry prune policy.
-				if (merged.length > capped.length) {
-					const kept = new Set(capped.map((run) => run.id));
-					const evicted = merged.filter((run) => !kept.has(run.id)).map((run) => run.id);
-					if (!stateRootRemoved()) {
-						removeRunFeeds(pancodeStateDir(), evicted);
+					// Bound display feeds with the ledger. Telemetry journals may still be referenced by retained sessions
+					// and belong to the separate reference-aware telemetry prune policy.
+					if (merged.length > capped.length) {
+						const kept = new Set(capped.map((run) => run.id));
+						const evicted = merged.filter((run) => !kept.has(run.id)).map((run) => run.id);
+						if (!stateRootRemoved()) {
+							removeRunFeeds(pancodeStateDir(), evicted);
+						}
 					}
-				}
-				// Keep updates made while a Windows rename retry yielded; clear only
-				// the rows written so an old snapshot cannot overwrite a sibling later.
-				const current = new Map(runs.map((run) => [run.id, run]));
-				for (const id of dirty) {
-					if (current.get(id) === written.get(id)) dirty.delete(id);
+					// Keep updates made while a Windows rename retry yielded; clear only
+					// the rows written so an old snapshot cannot overwrite a sibling later.
+					const current = new Map(runs.map((run) => [run.id, run]));
+					for (const id of dirty) {
+						if (current.get(id) === written.get(id)) dirty.delete(id);
+					}
+				} finally {
+					persisting = false;
 				}
 			});
 		},
 
 		reload(): void {
-			runs = readRuns(runsPath(), opts?.agentRoles);
+			const target = runsPath();
+			syncedPath = target;
+			syncedStamp = fileStamp(target);
+			runs = readRuns(target, opts?.agentRoles);
 			// The mirror was just replaced wholesale, so any unpersisted claim is gone.
 			dirty.clear();
 		},

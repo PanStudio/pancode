@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Opening a second PanCode session no longer marks another live session's queued, prefix-held or ACP-delegated worker run as stalled during startup recovery, and on Linux recovery checks process birth tokens so a reused pid is no longer treated as a live worker.
 - Live edits that revise or rewire a writing fleet step by its ledger task id or with surrounding whitespace now require operator plan approval or yolo autonomy, matching edits that name the step id directly.
 - When a fleet step with a declared write scope runs a shell command or other untracked tool, checking its write scope still fails on unexpected edits outside that scope, but no longer deletes or overwrites files that no step recorded writing.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
