@@ -131,6 +131,15 @@ function registeredHostFor(
 	return host?.id ?? null;
 }
 
+/** Registration only checks the requested id, address and flags, so a refusal is a usage error, not a failed step. */
+function registerHost(host: FleetHostSettings): void {
+	try {
+		addFleetHost(host);
+	} catch (error) {
+		throw new HostsUsageError(error instanceof Error ? error.message : String(error));
+	}
+}
+
 function positiveInteger(value: string, field: string): number {
 	if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1)
 		throw new HostsUsageError(`${field} needs a positive integer`);
@@ -190,7 +199,7 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 			if (parsed.positional.length !== 1 || !sshHost)
 				throw new HostsUsageError("add requires one host id and --host <SSH alias or address>");
 			const host = hostFromFlags(parsed.positional[0] as string, sshHost, parsed.values);
-			addFleetHost(host);
+			registerHost(host);
 			process.stdout.write(`Added ${host.id} (${host.host}).\n`);
 			if (parsed.flags.has("--test") || parsed.flags.has("--record"))
 				return runFleetHosts(["test", host.id, ...(parsed.flags.has("--record") ? ["--record"] : [])]);
@@ -211,11 +220,11 @@ export async function runFleetHosts(args: ReadonlyArray<string>): Promise<number
 				if (!known.has(id)) {
 					if (!sshHost)
 						throw new HostsUsageError(`unknown fleet host '${id}'; give --host <SSH alias or address> to add it`);
-					addFleetHost(hostFromFlags(id, sshHost, parsed.values));
+					registerHost(hostFromFlags(id, sshHost, parsed.values));
 					process.stdout.write(`Added ${id} (${sshHost}).\n`);
 					added = true;
 				} else if (parsed.values.size > 0) {
-					throw new Error(`host '${id}' already exists; change its connection with remove and add`);
+					throw new HostsUsageError(`host '${id}' already exists; change its connection with remove and add`);
 				}
 			}
 			if (ids.length === 0) {
