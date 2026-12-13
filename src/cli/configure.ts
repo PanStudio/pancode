@@ -276,11 +276,15 @@ async function runConfigLauncher(rl: ConfigurePrompts, streams: ConfigureStreams
 		if (choice.kind !== "index") return exitCode();
 		selected = choice.index;
 		if (selected === 0) {
-			const outcome = await runConnectionWizard(rl, streams, {
-				mode: readSettings().connections.length === 0 ? "first" : "add",
-				verify,
-			});
-			if (outcome.kind === "saved") return 0;
+			try {
+				const mode = readSettings().connections.length === 0 ? "first" : "add";
+				if ((await runConnectionWizard(rl, streams, { mode, verify })).kind === "saved") return 0;
+			} catch (error) {
+				// A quit leaves like the launcher's own quit, by main route and without a second cancel note,
+				// and Esc at the failure notice comes back here (#53).
+				if (!(error instanceof ConfigureNavigation)) throw error;
+				if (error.kind === "quit") return exitCode();
+			}
 		} else if (selected === 1) {
 			const result = await runQuickConnect(rl);
 			if (result === "connected") return 0;
