@@ -945,8 +945,7 @@ function trimExpiredDecisionBeforeImagesUnlocked(dataDir: string, now: Date): nu
 	let trimmed = 0;
 	const nextChunks: Buffer[] = [];
 	const newline = Buffer.from("\n");
-	for (let index = 0; index < rawLines.length; index += 1) {
-		const lineBytes = rawLines[index]!;
+	for (const [index, lineBytes] of rawLines.entries()) {
 		const isLast = index === rawLines.length - 1;
 		const parsed = parseRawDecisionRecord(lineBytes.toString("utf8"));
 		const atMs = parsed === null ? Number.NaN : Date.parse(parsed.at);
