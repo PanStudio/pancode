@@ -60,7 +60,7 @@ import { checkWritesTree, commandArgumentSegments } from "./validation-check-mat
  *   `--`, a tool this process has no registration for). It neither settles nor clears a recorded outcome; the
  *   recorder lists it so a receipt can say it ran after a standing check.
  */
-export type CallVerdict = CommandVerdict;
+type CallVerdict = CommandVerdict;
 
 /** Where a check's output may land without changing the tree it judged (x4-2, x5-4); see `checkOutputReader`. */
 export interface CheckOutputReader {

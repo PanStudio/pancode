@@ -48,8 +48,9 @@ import {
 	OPEN_DECISION_LIMIT,
 } from "../../src/domains/safety/autonomy-window.js";
 import type { SafetyDecision } from "../../src/domains/safety/contract.js";
-import { AUTONOMOUS_CAP_REASON, BUDGET_ROLL_REASON, callChangesTree } from "../../src/domains/safety/index.js";
+import { AUTONOMOUS_CAP_REASON, BUDGET_ROLL_REASON } from "../../src/domains/safety/index.js";
 import { hashToolCall } from "../../src/domains/safety/loop-detector.js";
+import { callChangesTree } from "../../src/domains/safety/run-effects.js";
 import type { SafetyJudgeNote } from "../../src/domains/safety/safety-judge.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
