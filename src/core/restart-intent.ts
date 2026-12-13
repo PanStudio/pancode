@@ -12,13 +12,15 @@ interface RestartIntent {
 	pid: number;
 }
 
-export function restartIntentPath(stateDir: string): string {
-	return join(stateDir, "restart-intent.json");
+const SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/u;
+
+export function restartIntentPath(stateDir: string, pid: number = process.pid): string {
+	return join(stateDir, `restart-intent-${pid}.json`);
 }
 
 export function writeRestartIntent(stateDir: string, sessionId: string): void {
 	const intent: RestartIntent = { sessionId, cwd: process.cwd(), createdAt: new Date().toISOString(), pid: process.pid };
-	safeResourceWrite(restartIntentPath(stateDir), `${JSON.stringify(intent)}\n`, { mode: 0o600 });
+	safeResourceWrite(restartIntentPath(stateDir, process.pid), `${JSON.stringify(intent)}\n`, { mode: 0o600 });
 }
 
 /** Set by an exec restart: the new image keeps the writer's pid instead of being its child. */
@@ -42,7 +44,7 @@ function parseRestartIntent(raw: string): RestartIntent | null {
 		typeof intent === "object" &&
 		!Array.isArray(intent) &&
 		typeof intent.sessionId === "string" &&
-		/^[a-zA-Z0-9_-]{1,128}$/u.test(intent.sessionId) &&
+		SESSION_ID_PATTERN.test(intent.sessionId) &&
 		typeof intent.cwd === "string" &&
 		typeof intent.createdAt === "string" &&
 		/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(intent.createdAt) &&
@@ -62,7 +64,8 @@ export function hasPendingRestartIntent(
 	now = Date.now(),
 	expectedParentPid = restartWriterPid(),
 ): boolean {
-	const file = restartIntentPath(stateDir);
+	if (!Number.isSafeInteger(expectedParentPid) || expectedParentPid <= 0) return false;
+	const file = restartIntentPath(stateDir, expectedParentPid);
 	let raw: string;
 	try {
 		raw = readFileSync(file, "utf8");
@@ -83,7 +86,8 @@ export function consumeRestartIntent(
 	now = Date.now(),
 	expectedParentPid = restartWriterPid(),
 ): string | undefined {
-	const file = restartIntentPath(stateDir);
+	if (!Number.isSafeInteger(expectedParentPid) || expectedParentPid <= 0) return undefined;
+	const file = restartIntentPath(stateDir, expectedParentPid);
 	let raw: string;
 	try {
 		raw = readFileSync(file, "utf8");
@@ -115,34 +119,43 @@ export function restartContinuationMessage(text: string, buildId: string | null,
 /** Longest task text `/restart <text>` carries into the restarted session. */
 export const RESTART_CONTINUATION_MAX = 2000;
 
-function restartContinuationPath(stateDir: string): string {
-	return join(stateDir, "restart-continuation.json");
+function restartContinuationPath(stateDir: string, sessionId: string): string {
+	return join(stateDir, `restart-continuation-${sessionId}.json`);
 }
 
 /** Stores the text the restarted session submits as its first turn. */
 export function writeRestartContinuation(stateDir: string, sessionId: string, text: string, chain = 0): void {
+	if (!SESSION_ID_PATTERN.test(sessionId)) throw new Error("invalid session id for restart continuation");
 	const record = {
 		sessionId,
 		text: text.slice(0, RESTART_CONTINUATION_MAX),
 		createdAt: new Date().toISOString(),
 		...(chain > 0 ? { chain } : {}),
 	};
-	safeResourceWrite(restartContinuationPath(stateDir), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+	safeResourceWrite(restartContinuationPath(stateDir, sessionId), `${JSON.stringify(record)}\n`, { mode: 0o600 });
 }
 
 /** Returns and deletes the continuation for `sessionId` when it is under a minute old. */
 export function consumeRestartContinuation(stateDir: string, sessionId: string, now = Date.now()): string | undefined {
-	const file = restartContinuationPath(stateDir);
+	if (!SESSION_ID_PATTERN.test(sessionId)) return undefined;
+	const file = restartContinuationPath(stateDir, sessionId);
+	let raw: string;
+	try {
+		raw = readFileSync(file, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw error;
+	}
 	let record: { sessionId?: unknown; text?: unknown; createdAt?: unknown; chain?: unknown } | null = null;
 	try {
-		record = JSON.parse(readFileSync(file, "utf8"));
+		record = JSON.parse(raw);
 	} catch {
-		// Absent or malformed: nothing to continue.
+		// Malformed continuation JSON is discarded on consume.
 	}
-	rmSync(file, { force: true });
-	if (!record || record.sessionId !== sessionId || typeof record.text !== "string") return undefined;
-	const age = now - (typeof record.createdAt === "string" ? Date.parse(record.createdAt) : Number.NaN);
-	if (!(age >= 0 && age < 60_000)) return undefined;
+	const age = now - (typeof record?.createdAt === "string" ? Date.parse(record.createdAt) : Number.NaN);
+	const expired = !(age >= 0 && age < 60_000);
+	if (!record || record.sessionId === sessionId || expired) rmSync(file, { force: true });
+	if (!record || record.sessionId !== sessionId || typeof record.text !== "string" || expired) return undefined;
 	noteRestartChain(typeof record.chain === "number" ? record.chain : 0);
 	const text = record.text.trim().slice(0, RESTART_CONTINUATION_MAX);
 	return text.length > 0 ? text : undefined;
