@@ -14,19 +14,23 @@
 import { randomBytes } from "node:crypto";
 import type { Stats } from "node:fs";
 import { existsSync, lstatSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Value } from "typebox/value";
 import { sha256Hex } from "../../core/hash.js";
 import { parseJsonObjectPayload } from "../../core/json-payload.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
-import { fsyncDirectory } from "../../core/safe-resource-write.js";
-import { listStateDirectorySync, readStateFileSync } from "../../core/state-boundary.js";
+import { fsyncDirectory, safeResourceWrite } from "../../core/safe-resource-write.js";
+import {
+	listStateDirectorySync,
+	readStateFileSync,
+	unlinkedStateDirectory,
+	withinStateRoot,
+} from "../../core/state-boundary.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { TelemetryContextSchema, telemetryContext } from "../../core/telemetry/context.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { atomicWrite } from "../../engine/session.js";
 import { parseGateCites, parseReviewVerdict, parseVerifierResult } from "../agents/result-contract-gate.js";
 import type { ResultContract, VerifierCheck, VerifierResult } from "../agents/result-contract-types.js";
 import { publishGateDecision } from "../telemetry/index.js";
@@ -607,21 +611,7 @@ function pendingDecisionPath(id: string, stateDir = pancodeStateDir()): string {
 function decisionPayload(decision: Omit<GateDecisionArtifact, "integrity">): Record<string, unknown> {
 	return {
 		contract: "pancode.gateDecision.integrity",
-		version: decision.version,
-		id: decision.id,
-		group: decision.group,
-		topology: decision.topology,
-		cycle: decision.cycle,
-		outcome: decision.outcome,
-		subjects: decision.subjects.map(cloneSubjectRef),
-		...(decision.decider !== undefined ? { decider: cloneSubjectRef(decision.decider) } : {}),
-		...(decision.correlation !== undefined ? { correlation: { ...decision.correlation } } : {}),
-		...(decision.winner !== undefined ? { winner: cloneWinner(decision.winner) } : {}),
-		...(decision.confirmation !== undefined
-			? { confirmation: { id: decision.confirmation.id, digest: decision.confirmation.digest } }
-			: {}),
-		...(decision.detail !== undefined ? { detail: decision.detail } : {}),
-		createdAt: decision.createdAt,
+		...artifactWithoutIntegrity(decision),
 	};
 }
 
@@ -629,8 +619,10 @@ function decisionDigest(decision: Omit<GateDecisionArtifact, "integrity">): stri
 	return sha256Hex(JSON.stringify(decisionPayload(decision)));
 }
 
-function artifactWithoutIntegrity(artifact: GateDecisionArtifact): Omit<GateDecisionArtifact, "integrity"> {
-	const result: Omit<GateDecisionArtifact, "integrity"> = {
+function artifactWithoutIntegrity(
+	artifact: Omit<GateDecisionArtifact, "integrity">,
+): Omit<GateDecisionArtifact, "integrity"> {
+	return {
 		version: artifact.version,
 		id: artifact.id,
 		group: artifact.group,
@@ -638,14 +630,15 @@ function artifactWithoutIntegrity(artifact: GateDecisionArtifact): Omit<GateDeci
 		cycle: artifact.cycle,
 		outcome: artifact.outcome,
 		subjects: artifact.subjects.map(cloneSubjectRef),
+		...(artifact.decider !== undefined ? { decider: cloneSubjectRef(artifact.decider) } : {}),
+		...(artifact.correlation !== undefined ? { correlation: { ...artifact.correlation } } : {}),
+		...(artifact.winner !== undefined ? { winner: cloneWinner(artifact.winner) } : {}),
+		...(artifact.confirmation !== undefined
+			? { confirmation: { id: artifact.confirmation.id, digest: artifact.confirmation.digest } }
+			: {}),
+		...(artifact.detail !== undefined ? { detail: artifact.detail } : {}),
 		createdAt: artifact.createdAt,
 	};
-	if (artifact.decider !== undefined) result.decider = cloneSubjectRef(artifact.decider);
-	if (artifact.correlation !== undefined) result.correlation = { ...artifact.correlation };
-	if (artifact.winner !== undefined) result.winner = cloneWinner(artifact.winner);
-	if (artifact.confirmation !== undefined) result.confirmation = { ...artifact.confirmation };
-	if (artifact.detail !== undefined) result.detail = artifact.detail;
-	return result;
 }
 
 export function verifyGateDecisionArtifact(artifact: GateDecisionArtifact): GateDecisionVerification {
@@ -668,21 +661,21 @@ function buildGateDecisionArtifact(
 		throw new Error("gate decision cycle must be a positive integer");
 	if (draft.subjects.length === 0 && (draft.topology !== "review" || draft.decider === undefined))
 		throw new Error("gate decision requires at least one subject run");
-	const withoutIntegrity: Omit<GateDecisionArtifact, "integrity"> = {
+	const withoutIntegrity = artifactWithoutIntegrity({
 		version: 2,
 		id,
 		group: draft.group,
 		topology: draft.topology,
 		cycle: draft.cycle,
 		outcome: draft.outcome,
-		subjects: draft.subjects.map(cloneSubjectRef),
+		subjects: draft.subjects,
+		...(draft.decider !== undefined ? { decider: draft.decider } : {}),
+		...(draft.correlation !== undefined ? { correlation: draft.correlation } : {}),
+		...(draft.winner !== undefined ? { winner: draft.winner } : {}),
+		...(draft.confirmation !== undefined ? { confirmation: draft.confirmation } : {}),
+		...(draft.detail !== undefined ? { detail: draft.detail } : {}),
 		createdAt,
-	};
-	if (draft.decider !== undefined) withoutIntegrity.decider = cloneSubjectRef(draft.decider);
-	if (draft.correlation !== undefined) withoutIntegrity.correlation = { ...draft.correlation };
-	if (draft.winner !== undefined) withoutIntegrity.winner = cloneWinner(draft.winner);
-	if (draft.confirmation !== undefined) withoutIntegrity.confirmation = { ...draft.confirmation };
-	if (draft.detail !== undefined) withoutIntegrity.detail = draft.detail;
+	});
 	const artifact: GateDecisionArtifact = {
 		...withoutIntegrity,
 		integrity: { algorithm: "sha256", digest: decisionDigest(withoutIntegrity) },
@@ -733,7 +726,7 @@ function persistGateDecisionArtifact(
 		}
 		throw new Error(`gate decision artifact collision: ${artifact.id}`);
 	}
-	atomicWrite(path, JSON.stringify(artifact, null, 2));
+	safeResourceWrite(path, JSON.stringify(artifact, null, 2));
 	return { artifact, path };
 }
 
@@ -793,26 +786,20 @@ function pendingOutputWithoutIntegrity(
 }
 
 function pendingRecordPayload(record: PendingGateRecordWithoutIntegrity): Record<string, unknown> {
-	if (record.kind === "output") {
+	const base = pendingRecordWithoutIntegrity(record);
+	if (base.kind === "output") {
 		return {
 			contract: "pancode.gateDecision.pending",
-			...pendingOutputWithoutIntegrity(record),
+			...base,
 		};
 	}
-	const decisionWithoutIntegrity = artifactWithoutIntegrity(record.decision);
 	return {
 		contract: "pancode.gateDecision.pending",
-		version: record.version,
-		telemetry: { ...record.telemetry },
-		kind: record.kind,
-		id: record.id,
+		...base,
 		decision: {
-			...decisionPayload(decisionWithoutIntegrity),
-			integrity: { ...record.decision.integrity },
+			...decisionPayload(artifactWithoutIntegrity(base.decision)),
+			integrity: { ...base.decision.integrity },
 		},
-		...(record.finalOutput !== undefined ? { finalOutput: record.finalOutput } : {}),
-		...(record.resourceRoot !== undefined ? { resourceRoot: record.resourceRoot } : {}),
-		createdAt: record.createdAt,
 	};
 }
 
@@ -820,7 +807,7 @@ function pendingRecordDigest(record: PendingGateRecordWithoutIntegrity): string 
 	return sha256Hex(JSON.stringify(pendingRecordPayload(record)));
 }
 
-function pendingRecordWithoutIntegrity(record: PendingGateDecisionRecord): PendingGateRecordWithoutIntegrity {
+function pendingRecordWithoutIntegrity(record: PendingGateRecordWithoutIntegrity): PendingGateRecordWithoutIntegrity {
 	if (record.kind === "output") return pendingOutputWithoutIntegrity(record);
 	return {
 		version: record.version,
@@ -946,7 +933,7 @@ function persistPendingGateDecision(
 	const path = pendingDecisionPath(record.id, stateDir);
 	makeDirectorySync(dirname(path));
 	if (!allowReplace && existsSync(path)) throw new Error(`pending gate decision collision: ${record.id}`);
-	atomicWrite(path, JSON.stringify(record, null, 2));
+	safeResourceWrite(path, JSON.stringify(record, null, 2));
 	return pendingHandle(record, stateDir);
 }
 
@@ -1297,23 +1284,17 @@ function artifactCacheFor(stateDir: string): Map<string, CachedArtifact> {
 	return cache;
 }
 
-/**
- * Integrity-valid decision artifacts, optionally of one group, in file name order. One directory listing and one
- * lstat per file serve an unchanged archive; a new or changed file is read and verified again. The artifacts are
- * frozen and shared across calls.
- */
-export function readGateDecisionArtifacts(
-	group?: string,
-	stateDir = pancodeStateDir(),
-): Array<{ artifact: GateDecisionArtifact; path: string }> {
-	const directory = gateDecisionsDirectory(stateDir);
-	const names = listGateDirectory(stateDir, directory)
-		.filter((entry) => entry.endsWith(".json"))
-		.sort();
+function scanCachedGateDecisionArtifacts(
+	stateDir: string,
+	directory: string,
+	rawNames: readonly string[],
+): { artifacts: Array<{ artifact: GateDecisionArtifact; path: string }>; unverifiable: number } {
+	const names = rawNames.filter((entry) => entry.endsWith(".json")).sort();
 	const cache = artifactCacheFor(stateDir);
 	const present = new Set(names);
 	for (const name of cache.keys()) if (!present.has(name)) cache.delete(name);
-	const out: Array<{ artifact: GateDecisionArtifact; path: string }> = [];
+	const artifacts: Array<{ artifact: GateDecisionArtifact; path: string }> = [];
+	let unverifiable = 0;
 	for (const name of names) {
 		const path = join(directory, name);
 		let stats: Stats;
@@ -1345,9 +1326,151 @@ export function readGateDecisionArtifacts(
 				cache.delete(stale);
 			}
 		}
-		if (entry.artifact === null) continue;
-		if (group !== undefined && entry.artifact.group !== group) continue;
-		out.push({ artifact: entry.artifact, path });
+		if (entry.artifact === null) {
+			unverifiable += 1;
+			continue;
+		}
+		artifacts.push({ artifact: entry.artifact, path });
 	}
-	return out;
+	return { artifacts, unverifiable };
+}
+
+/**
+ * Scan every integrity-valid decision artifact in file name order, counting regular `.json` files that fail to read
+ * or verify. Shares the stat-keyed cache with {@link readGateDecisionArtifacts}, so unchanged files are not re-read
+ * or re-verified.
+ */
+export function scanGateDecisionArtifacts(stateDir = pancodeStateDir()): {
+	present: boolean;
+	artifacts: Array<{ artifact: GateDecisionArtifact; path: string }>;
+	unverifiable: number;
+} {
+	const directory = gateDecisionsDirectory(stateDir);
+	// A store that is symlinked or resolves outside the state root is not this host's and reads as absent (#434).
+	if (!withinStateRoot(stateDir, directory)) {
+		artifactCache.delete(resolve(stateDir));
+		return { present: false, artifacts: [], unverifiable: 0 };
+	}
+	let rawNames: string[];
+	try {
+		rawNames = listStateDirectorySync(stateDir, directory);
+	} catch {
+		// The directory is there and unreadable, which is not the same as absent.
+		return { present: true, artifacts: [], unverifiable: 0 };
+	}
+	return { present: true, ...scanCachedGateDecisionArtifacts(stateDir, directory, rawNames) };
+}
+
+/**
+ * Integrity-valid decision artifacts, optionally of one group, in file name order. One directory listing and one
+ * lstat per file serve an unchanged archive; a new or changed file is read and verified again. The artifacts are
+ * frozen and shared across calls.
+ */
+export function readGateDecisionArtifacts(
+	group?: string,
+	stateDir = pancodeStateDir(),
+): Array<{ artifact: GateDecisionArtifact; path: string }> {
+	const directory = gateDecisionsDirectory(stateDir);
+	const { artifacts } = scanCachedGateDecisionArtifacts(stateDir, directory, listGateDirectory(stateDir, directory));
+	return group === undefined ? artifacts : artifacts.filter((entry) => entry.artifact.group === group);
+}
+
+function artifactReferencesKeptRun(artifact: GateDecisionArtifact, keptRunIds: ReadonlySet<string>): boolean {
+	return (
+		artifact.subjects.some((subject) => keptRunIds.has(subject.runId)) ||
+		(artifact.decider !== undefined && keptRunIds.has(artifact.decider.runId))
+	);
+}
+
+/**
+ * Remove verified gate decision artifacts whose runs have left the ledger ring, keeping compete groups that are still
+ * awaiting confirmation, referenced by pending records, or still tied to a kept run. Best-effort and never throws.
+ */
+export function pruneGateDecisionArtifacts(stateDir: string, keptRunIds: ReadonlySet<string>): number {
+	try {
+		const directory = gateDecisionsDirectory(stateDir);
+		if (!unlinkedStateDirectory(stateDir, directory)) return 0;
+		const scanned = scanGateDecisionArtifacts(stateDir);
+		if (!scanned.present || scanned.artifacts.length === 0) return 0;
+
+		const protectedCompeteGroups = new Set<string>();
+		let pending: PendingGateDecisionReadResult;
+		try {
+			pending = readPendingGateDecisions(stateDir);
+		} catch {
+			return 0;
+		}
+		if (pending.errors.length > 0) return 0;
+		for (const handle of pending.records) {
+			const group = handle.record.kind === "output" ? handle.record.group : handle.record.decision.group;
+			protectedCompeteGroups.add(group);
+		}
+
+		const confirmedCompeteGroups = new Set<string>();
+		for (const { artifact } of scanned.artifacts) {
+			if (
+				artifact.topology === "compete" &&
+				(artifact.outcome === "operator-confirmed" || artifact.outcome === "yolo-applied")
+			) {
+				confirmedCompeteGroups.add(artifact.group);
+			}
+		}
+
+		for (const { artifact } of scanned.artifacts) {
+			if (artifact.topology !== "compete") continue;
+			if (artifact.outcome === "winner" && !confirmedCompeteGroups.has(artifact.group)) {
+				protectedCompeteGroups.add(artifact.group);
+			}
+			if (artifactReferencesKeptRun(artifact, keptRunIds)) {
+				protectedCompeteGroups.add(artifact.group);
+			}
+		}
+
+		const candidates = scanned.artifacts.filter(
+			({ artifact }) =>
+				!(artifact.topology === "compete" && protectedCompeteGroups.has(artifact.group)) &&
+				!artifactReferencesKeptRun(artifact, keptRunIds),
+		);
+		// Unlink winners before their confirmation records so a transient failure on a winner never leaves it looking unconfirmed.
+		const confirmations: typeof candidates = [];
+		const primary: typeof candidates = [];
+		for (const entry of candidates) {
+			if (
+				entry.artifact.topology === "compete" &&
+				(entry.artifact.outcome === "operator-confirmed" || entry.artifact.outcome === "yolo-applied")
+			) {
+				confirmations.push(entry);
+			} else {
+				primary.push(entry);
+			}
+		}
+
+		const cache = artifactCacheFor(stateDir);
+		const failedWinnerGroups = new Set<string>();
+		let removed = 0;
+		const unlinkEntry = (entry: (typeof candidates)[number]): boolean => {
+			if (!unlinkedStateDirectory(stateDir, directory)) return false;
+			try {
+				rmSync(entry.path, { force: true });
+				cache.delete(basename(entry.path));
+				removed += 1;
+				return true;
+			} catch {
+				// Ignore individual unlink failures so one race or permission issue does not abort pruning.
+				return false;
+			}
+		};
+		for (const entry of primary) {
+			if (!unlinkEntry(entry) && entry.artifact.topology === "compete" && entry.artifact.outcome === "winner") {
+				failedWinnerGroups.add(entry.artifact.group);
+			}
+		}
+		for (const entry of confirmations) {
+			if (failedWinnerGroups.has(entry.artifact.group)) continue;
+			unlinkEntry(entry);
+		}
+		return removed;
+	} catch {
+		return 0;
+	}
 }

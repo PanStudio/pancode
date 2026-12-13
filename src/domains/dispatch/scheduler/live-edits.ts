@@ -68,7 +68,16 @@ function editRequiresApproval(edit: LiveGraphEditRequest): boolean {
 	return (edit.add?.length ?? 0) > 0 || (edit.revise?.length ?? 0) > 0 || (edit.rewire?.length ?? 0) > 0;
 }
 
-function approvalSufficient(edit: LiveGraphEditRequest, liveSteps: ReadonlyMap<string, ExecutionPlanStep>): boolean {
+function approvalSufficient(
+	edit: LiveGraphEditRequest,
+	liveSteps: ReadonlyMap<string, ExecutionPlanStep>,
+	resolvedRevise: ReadonlyArray<{
+		readonly stepId: string;
+		readonly change: NonNullable<LiveGraphEditRequest["revise"]>[number];
+		readonly nextWrites: ReadonlyArray<string>;
+	}>,
+	resolvedRewire: ReadonlyArray<{ readonly stepId: string }>,
+): boolean {
 	if (!editRequiresApproval(edit)) return true;
 	const approval = edit.approval;
 	if (approval === undefined) return false;
@@ -76,14 +85,14 @@ function approvalSufficient(edit: LiveGraphEditRequest, liveSteps: ReadonlyMap<s
 	for (const item of edit.add ?? []) {
 		if (item.step.scope !== "readonly" || (item.step.writes?.length ?? 0) > 0) return false;
 	}
-	for (const change of edit.revise ?? []) {
-		if ((change.writes?.length ?? 0) > 0) return false;
-		const existing = liveSteps.get(change.stepId);
-		if (existing !== undefined && existing.scope !== "readonly") return false;
+	for (const item of resolvedRevise) {
+		if ((item.change.writes?.length ?? 0) > 0 || item.nextWrites.length > 0) return false;
+		const existing = liveSteps.get(item.stepId);
+		if (existing === undefined || existing.scope !== "readonly" || (existing.writes?.length ?? 0) > 0) return false;
 	}
-	for (const change of edit.rewire ?? []) {
-		const existing = liveSteps.get(change.stepId);
-		if (existing !== undefined && existing.scope !== "readonly") return false;
+	for (const item of resolvedRewire) {
+		const existing = liveSteps.get(item.stepId);
+		if (existing === undefined || existing.scope !== "readonly" || (existing.writes?.length ?? 0) > 0) return false;
 	}
 	return true;
 }
@@ -126,12 +135,6 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 		const rawCancel = edit.cancel ?? [];
 		if (rawAdd.length === 0 && rawRevise.length === 0 && rawRewire.length === 0 && rawCancel.length === 0) {
 			return { ok: false, reason: "graph edit must include at least one add, revise, rewire, or cancel operation" };
-		}
-		if (!approvalSufficient(edit, liveSteps)) {
-			return {
-				ok: false,
-				reason: "graph edit changes approved work and requires operator plan approval or yolo autonomy",
-			};
 		}
 
 		// Resolve all step ids and ledger task ids up front.
@@ -234,6 +237,13 @@ export function createLiveCollectiveController(ctx: LiveCollectiveControllerCont
 			if (taskId === undefined) return { ok: false, reason: `${change.stepId} does not exist` };
 			const resolvedDeps = change.dependencies.map((dep) => resolveStepId(dep) ?? dep);
 			resolvedRewire.push({ stepId, taskId, baseRev: change.baseRev, resolvedDeps });
+		}
+
+		if (!approvalSufficient(edit, liveSteps, resolvedRevise, resolvedRewire)) {
+			return {
+				ok: false,
+				reason: "graph edit changes approved work and requires operator plan approval or yolo autonomy",
+			};
 		}
 
 		// Normalize added steps' dependencies (allow citing either step id or ledger task id).

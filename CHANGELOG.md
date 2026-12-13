@@ -10,6 +10,16 @@
 - A tool result carrying an information-flow label no longer drops its instruction-shaped content warning.
 - A git hook file written after a safety-judge approval no longer joins the hook baseline, so the next git command still asks the operator before running it outside the sandbox.
 - `verify(check="frontend")` now passes network-blocking flags to its headless browser on every platform and, in main sessions where bubblewrap with network isolation is available, runs it inside a read-only, network-disabled OS sandbox while keeping the browser's own renderer sandbox on other hosts.
+- Dispatch duplicate guard now checks the full dispatch arguments including `tasks`, `route`, `host`, `intent` and `worktree` and records completed runs from `runs[].exitCode`, so repeated identical dispatches in one turn are blocked while calls on a different route or scope proceed.
+- Code-step report excerpts and handoff outputs now redact secrets the same way `<step>.log` does, while host verification still evaluates the raw command capture before masking output tails.
+- When `XDG_RUNTIME_DIR` and `PANCODE_VERIFICATION_SLOT_DIR` are unset, the host-verification slot lock now falls back to `<state>/verification-slot` inside the PanCode state directory instead of the system temp directory.
+- Gate decision artifacts are now pruned when their runs leave the run ledger ring, while compete winners still awaiting confirmation are kept.
+- Fleet root records under `fleet-runs/` are now always created with owner-only `0600` permissions.
+- `pancode fleet decisions` now sorts across all recorded gate decisions before taking the newest window instead of sampling the first 128 filenames in directory order.
+- `fleet_transfer` now passes `--` and `--protect-args` where supported to `rsync`, prefixes relative local operands with `./`, refuses paths containing control characters or host paths starting with `-`, and refuses remote paths with spaces or shell characters when either side's `rsync` lacks `--protect-args`.
+- Opening a second PanCode session no longer marks another live session's queued, prefix-held or ACP-delegated worker run as stalled during startup recovery, and on Linux recovery checks process birth tokens so a reused pid is no longer treated as a live worker.
+- Live edits that revise or rewire a writing fleet step by its ledger task id or with surrounding whitespace now require operator plan approval or yolo autonomy, matching edits that name the step id directly.
+- When a fleet step with a declared write scope runs a shell command or other untracked tool, checking its write scope still fails on unexpected edits outside that scope, but no longer deletes or overwrites files that no step recorded writing.
 - `pancode telemetry consent --revoke` run inside a subdirectory covered by a parent workspace's consent now reports the covering workspace and exits 1 instead of saying no consent is recorded while capture continues.
 - Evicted and quarantined claims audit logs (`<digest>.evicted.jsonl` and `<digest>.quarantine.jsonl`) are now bounded to the newest 4 MiB per project instead of growing without bound.
 - `pancode report forget` and outbox pruning now remove `<id>.comment.md` files, and local bundles saved with offline `written` reports age out after 30 days.

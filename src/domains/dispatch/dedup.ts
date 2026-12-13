@@ -19,7 +19,8 @@ const DISPATCH_DEDUP_REGISTRATION_ID = "guard.dispatch-dedup";
 
 /** Bounded turn-id memory, matching the loop guard's policy. */
 const DISPATCH_GUARD_TURN_LIMIT = 32;
-const DISPATCH_DEFAULT_AGENT_ID = "coder";
+/** Standalone dispatch operation keys skipped by the duplicate guard (mirrors dispatch-arguments.ts). */
+const STANDALONE_DISPATCH_KEYS = ["playbook", "from_scout", "apply_winner", "land", "discard"] as const;
 
 export function createDispatchDedupRegistration(): { registration: MiddlewareHookRegistration } {
 	const successfulDispatchesByTurn = new Map<string, Set<string>>();
@@ -102,7 +103,11 @@ export function createDispatchDedupRegistration(): { registration: MiddlewareHoo
 					];
 				}
 				if (input.metadata?.resultKind !== "ok") return [];
-				if (input.toolResultDetails?.exitCode !== 0) return [];
+				if (input.toolResultDetails?.detached === true) return [];
+				const runs = input.toolResultDetails?.runs;
+				if (!Array.isArray(runs) || runs.length === 0 || !runs.every((run) => asRecord(run)?.exitCode === 0)) {
+					return [];
+				}
 				remember(input.turnId, fingerprint);
 				return [];
 			},
@@ -110,50 +115,40 @@ export function createDispatchDedupRegistration(): { registration: MiddlewareHoo
 	};
 }
 
+function isStandaloneDispatch(record: Record<string, unknown>): boolean {
+	if (record.list === true || record.detach === true) return true;
+	return STANDALONE_DISPATCH_KEYS.some((key) => record[key] !== undefined);
+}
+
 function dispatchFingerprint(args: MiddlewareHookInput["toolArgs"]): string | null {
 	const record = asRecord(args);
-	if (record === null) return null;
-	const task = stringValue(record.task);
-	if (task === null) return null;
-	const normalized = {
-		agentId:
-			stringValue(record.agent_id) ??
-			stringValue(record.agentId) ??
-			stringValue(record.agent) ??
-			DISPATCH_DEFAULT_AGENT_ID,
-		task,
-		target: stringValue(record.target) ?? "",
-		model: stringValue(record.model) ?? "",
-		slot: stringValue(record.slot) ?? "",
-		runtime:
-			stringValue(record.agent_runtime) ?? stringValue(record.worker_runtime) ?? stringValue(record.workerRuntime) ?? "",
-		toolProfile: stringValue(record.tool_profile) ?? stringValue(record.toolProfile) ?? "",
-		thinkingLevel: stringValue(record.thinking_level) ?? stringValue(record.thinkingLevel) ?? "",
-		cwd: stringValue(record.cwd) ?? "",
-		memorySection: stringValue(record.memory_section) ?? stringValue(record.memorySection) ?? "",
-		requiredCapabilities: stringArrayValue(record.required_capabilities ?? record.requiredCapabilities).sort(),
-	};
-	return canonicalJson(normalized);
+	if (record === null || isStandaloneDispatch(record)) return null;
+	const hasTask = stringValue(record.task) !== null;
+	const hasTasks = Array.isArray(record.tasks) && record.tasks.length > 0;
+	if (!hasTask && !hasTasks) return null;
+	return canonicalJson(record);
 }
 
 function formatDispatchDuplicateSummary(args: MiddlewareHookInput["toolArgs"]): string {
 	const record = asRecord(args);
 	if (record === null) return "that dispatch";
-	const agentId =
-		stringValue(record.agent_id) ?? stringValue(record.agentId) ?? stringValue(record.agent) ?? DISPATCH_DEFAULT_AGENT_ID;
+	if (Array.isArray(record.tasks) && record.tasks.length > 0) {
+		if (record.tasks.length > 1) return `${record.tasks.length} tasks`;
+		const first = record.tasks[0];
+		const firstRecord = asRecord(first);
+		const agent = stringValue(firstRecord?.agent) ?? stringValue(record.agent) ?? "default";
+		const task = stringValue(firstRecord !== null ? firstRecord.task : first) ?? "";
+		return `agent=${agent} task=${JSON.stringify(truncateTaskSummary(task))}`;
+	}
+	const agent = stringValue(record.agent) ?? "default";
 	const task = stringValue(record.task) ?? "";
-	const taskSummary = task.length > 80 ? `${task.slice(0, 77)}...` : task;
-	return `agent=${agentId} task=${JSON.stringify(taskSummary)}`;
+	return `agent=${agent} task=${JSON.stringify(truncateTaskSummary(task))}`;
+}
+
+function truncateTaskSummary(task: string): string {
+	return task.length > 80 ? `${task.slice(0, 77)}...` : task;
 }
 
 function stringValue(value: unknown): string | null {
 	return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
-
-function stringArrayValue(value: unknown): string[] {
-	if (!Array.isArray(value)) return [];
-	return value
-		.filter((item): item is string => typeof item === "string")
-		.map((item) => item.trim())
-		.filter(Boolean);
 }

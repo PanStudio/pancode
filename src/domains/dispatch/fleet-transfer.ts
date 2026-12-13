@@ -37,6 +37,36 @@ interface Side {
 	path: string;
 }
 
+const CONTROL_CHARS = /\p{Cc}/u;
+const RSYNC_PROTECT_VERSION = /version [3-9]\./u;
+const REMOTE_SHELL_UNSAFE = /[\s'"`$\\;&|<>(){}[\]*?!#~]/u;
+
+function sideLabel(id: string): string {
+	return id === LOCAL_HOST_ID ? "this machine" : id;
+}
+
+function validatePath(
+	label: "source" | "destination",
+	host: FleetHostSettings | null,
+	rawPath: string,
+	resolvedPath: string,
+): void {
+	if (CONTROL_CHARS.test(rawPath) || CONTROL_CHARS.test(resolvedPath))
+		throw new FleetTransferRefused(`${label} path cannot contain control characters`);
+	if (host !== null && resolvedPath.startsWith("-"))
+		throw new FleetTransferRefused(`${label} path on ${host.id} cannot start with '-' (use './${resolvedPath}')`);
+}
+
+/** Prefix a non-remote relative rsync operand with `./` so a `:` inside it is never read as a host prefix. */
+function localRsyncOperand(path: string): string {
+	return path.startsWith("/") || path.startsWith("./") ? path : `./${path}`;
+}
+
+/** Prefix a remote path beginning with `:` with `./` so `host::path` is never read as rsync daemon syntax. */
+function remoteRsyncOperand(host: string, path: string): string {
+	return `${host}:${path.startsWith(":") ? `./${path}` : path}`;
+}
+
 /** Host paths travel relative to the SSH user's home, so `~/x` becomes `x` and needs no remote tilde expansion. */
 function sidePath(host: FleetHostSettings | null, path: string): string {
 	if (host === null)
@@ -72,9 +102,9 @@ function rsyncShell(host: FleetHostSettings, withIdentity: boolean): string {
 const KIND_PROBE = (path: string) =>
 	`if [ -d ${shellQuote(path)} ]; then echo directory; elif [ -e ${shellQuote(path)} ]; then echo file; else echo missing; fi`;
 
-/** What is at `path`, then whether this host has rsync: two lines. */
+/** What is at `path`, then whether this host has rsync (and rsync 3+ `--protect-args`): two lines. */
 const PROBE = (path: string) =>
-	`${KIND_PROBE(path)}; if command -v rsync >/dev/null 2>&1; then echo rsync=yes; else echo rsync=no; fi`;
+	`${KIND_PROBE(path)}; if command -v rsync >/dev/null 2>&1; then if rsync --version 2>/dev/null | head -n 1 | grep -Eq 'version [3-9]\\.'; then echo rsync=protect; else echo rsync=yes; fi; else echo rsync=no; fi`;
 
 /**
  * Regular files under `path` and their total bytes as `<files> <bytes>`, with only POSIX find, sh, wc and awk so GNU
@@ -122,12 +152,16 @@ function isKind(value: string | undefined): value is Kind {
 interface Probe {
 	kind: Kind;
 	rsync: boolean;
+	protectArgs: boolean;
 }
 
 /** A PROBE answer's two lines, or null when the output is not one. */
 function readProbe(kindLine: string | undefined, rsyncLine: string | undefined): Probe | null {
-	if (!isKind(kindLine) || (rsyncLine !== "rsync=yes" && rsyncLine !== "rsync=no")) return null;
-	return { kind: kindLine, rsync: rsyncLine === "rsync=yes" };
+	if (!isKind(kindLine)) return null;
+	if (rsyncLine === "rsync=protect") return { kind: kindLine, rsync: true, protectArgs: true };
+	if (rsyncLine === "rsync=yes") return { kind: kindLine, rsync: true, protectArgs: false };
+	if (rsyncLine === "rsync=no") return { kind: kindLine, rsync: false, protectArgs: false };
+	return null;
 }
 
 function unreachable(host: FleetHostSettings, result: SafeCommandResult): FleetTransferRefused {
@@ -147,8 +181,17 @@ async function remoteProbe(host: FleetHostSettings, path: string, signal?: Abort
 	return probe;
 }
 
-function localProbe(path: string): Probe {
-	return { kind: localKind(path), rsync: findExecutableOnPath("rsync") !== null };
+async function localProbe(path: string, signal?: AbortSignal): Promise<Probe> {
+	const kind = localKind(path);
+	if (findExecutableOnPath("rsync") === null) return { kind, rsync: false, protectArgs: false };
+	const version = await runCommandVector("rsync", ["--version"], {
+		timeoutMs: 10_000,
+		maxOutputBytes: 4096,
+		baseEnv: process.env,
+		...(signal !== undefined ? { signal } : {}),
+	});
+	const firstLine = version.stdout.split("\n", 1)[0] ?? "";
+	return { kind, rsync: true, protectArgs: version.exitCode === 0 && RSYNC_PROTECT_VERSION.test(firstLine) };
 }
 
 /** What landed at `path` and its regular files' count and bytes. */
@@ -242,6 +285,10 @@ export async function transferFleetPath(
 	toEndpoint: FleetTransferEndpoint,
 	options: { signal?: AbortSignal } = {},
 ): Promise<FleetTransferResult> {
+	if (CONTROL_CHARS.test(fromEndpoint.path))
+		throw new FleetTransferRefused("source path cannot contain control characters");
+	if (CONTROL_CHARS.test(toEndpoint.path))
+		throw new FleetTransferRefused("destination path cannot contain control characters");
 	if (!fromEndpoint.path.trim()) throw new FleetTransferRefused("give the source path");
 	const from = side(fromEndpoint);
 	const to = side({ host: toEndpoint.host, path: toEndpoint.path.trim() ? toEndpoint.path : fromEndpoint.path });
@@ -251,6 +298,8 @@ export async function transferFleetPath(
 		);
 	const sourcePath = sidePath(from.host, from.path);
 	const destPath = sidePath(to.host, to.path);
+	validatePath("source", from.host, from.path, sourcePath);
+	validatePath("destination", to.host, to.path, destPath);
 	const { signal } = options;
 
 	let source: Probe;
@@ -263,8 +312,8 @@ export async function transferFleetPath(
 			signal,
 		));
 	} else {
-		source = from.host === null ? localProbe(sourcePath) : await remoteProbe(from.host, sourcePath, signal);
-		destination = to.host === null ? localProbe(destPath) : await remoteProbe(to.host, destPath, signal);
+		source = from.host === null ? await localProbe(sourcePath, signal) : await remoteProbe(from.host, sourcePath, signal);
+		destination = to.host === null ? await localProbe(destPath, signal) : await remoteProbe(to.host, destPath, signal);
 	}
 	if (source.kind === "missing") throw new FleetTransferRefused(`${from.id} has nothing at ${from.path}`);
 	// Both ends need rsync: one side runs it and the other runs it as its server over SSH.
@@ -279,8 +328,22 @@ export async function transferFleetPath(
 	// A trailing slash copies a directory's contents onto the exact final path rather than nesting it once more.
 	const src = source.kind === "directory" ? `${sourcePath.replace(/\/+$/u, "")}/` : sourcePath;
 	const dst = source.kind === "directory" ? `${finalPath}/` : finalPath;
-	// Options every rsync takes, including the 2.6.9 and openrsync macOS ships: no --mkpath, so the parent is made here.
-	const rsyncArgs = ["-a", "--stats"];
+	// Base options every rsync takes, including the 2.6.9 and openrsync macOS ships: no --mkpath, so the parent is made
+	// here. Add --protect-args when both sides run rsync 3+ so the remote side receives paths without shell expansion.
+	const protectArgs = source.protectArgs && destination.protectArgs;
+	if (!protectArgs) {
+		const remoteOperand = from.host !== null && to.host === null ? src : to.host !== null ? dst : null;
+		if (remoteOperand !== null && REMOTE_SHELL_UNSAFE.test(remoteOperand)) {
+			const lacking = [
+				...(!source.protectArgs ? [sideLabel(from.id)] : []),
+				...(!destination.protectArgs ? [sideLabel(to.id)] : []),
+			].join(" and ");
+			throw new FleetTransferRefused(
+				`rsync on ${lacking} does not support --protect-args, so remote paths with spaces or shell characters cannot be transferred (${remoteOperand}); upgrade rsync to 3.x or use a path without spaces or shell characters`,
+			);
+		}
+	}
+	const rsyncArgs = protectArgs ? ["-a", "--stats", "--protect-args"] : ["-a", "--stats"];
 	const parent = dirname(finalPath);
 	const makeParent = `mkdir -p -- ${shellQuote(parent)}`;
 
@@ -292,7 +355,15 @@ export async function transferFleetPath(
 		const destShell = rsyncShell(to.host, false);
 		const command = [
 			`${destShell} -T ${shellQuote(to.host.host)} -- ${shellQuote(makeParent)}`,
-			shellJoin(["rsync", ...rsyncArgs, "-e", destShell, src, `${to.host.host}:${dst}`]),
+			shellJoin([
+				"rsync",
+				...rsyncArgs,
+				"-e",
+				destShell,
+				"--",
+				localRsyncOperand(src),
+				remoteRsyncOperand(to.host.host, dst),
+			]),
 		].join(" && ");
 		result = await ssh(from.host, command, 0, signal);
 	} else {
@@ -308,8 +379,9 @@ export async function transferFleetPath(
 			...rsyncArgs,
 			"-e",
 			rsyncShell(remote, true),
-			from.host !== null ? `${remote.host}:${src}` : src,
-			to.host !== null ? `${remote.host}:${dst}` : dst,
+			"--",
+			from.host !== null ? remoteRsyncOperand(remote.host, src) : localRsyncOperand(src),
+			to.host !== null ? remoteRsyncOperand(remote.host, dst) : localRsyncOperand(dst),
 		];
 		result = await runCommandVector("rsync", args, {
 			timeoutMs: 0,
