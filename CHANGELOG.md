@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A failing `/context init --accept` now releases the context operation lock so later context commands keep working in the same session.
 - `context init --accept` resolves proposal targets against the project directory and refuses linked handbook files or parent directories that resolve outside the project.
 
 - The first prompt in a new terminal session is sent to the model again; since 0.9.10 it was recorded and nothing answered until a second prompt.

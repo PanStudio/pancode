@@ -211,7 +211,10 @@ export function acceptHandbookProposal(cwd: string, ref?: string): AcceptProposa
 	let sidecar: { sourceHash?: unknown; proposalHash?: unknown; handbookPath?: unknown; generation?: unknown };
 	let bytes: Buffer;
 	try {
-		sidecar = JSON.parse(readFileSync(`${proposalPath}.json`, "utf8")) as typeof sidecar;
+		const parsed: unknown = JSON.parse(readFileSync(`${proposalPath}.json`, "utf8"));
+		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+			return { ok: false, proposalPath, reason: "the proposal or its .json sidecar cannot be read" };
+		sidecar = parsed as typeof sidecar;
 		bytes = readFileSync(proposalPath);
 	} catch {
 		return { ok: false, proposalPath, reason: "the proposal or its .json sidecar cannot be read" };

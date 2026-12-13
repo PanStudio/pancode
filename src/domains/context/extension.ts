@@ -589,26 +589,31 @@ export function createContextBundle(
 		acceptProposal(input) {
 			const cwd = input?.cwd ?? process.cwd();
 			const operation = beginOperation("context-init", cwd);
-			const result = acceptHandbookProposal(cwd, input?.ref);
-			const shown = (path: string): string => relative(cwd, path) || path;
-			if (result.ok) {
-				contextState.invalidate(cwd);
-				_context.bus.emit("context.sources_changed", { cwd: resolve(cwd) });
-				if (cwd === lastCwd) startupHints = collectStartupHints(cwd, options);
-				operation.finish("completed", "Proposal accepted", {
-					facts: [
-						{ kind: "updated", unit: "paths", count: 1, paths: [shown(result.handbookPath)] },
-						{ kind: "read", unit: "paths", count: 1, paths: [shown(result.proposalPath)] },
-					],
-				});
-			} else {
-				operation.finish("failed", `context init --accept refused: ${result.reason}`, {
-					...(result.proposalPath
-						? { facts: [{ kind: "preserved", unit: "paths", count: 1, paths: [shown(result.proposalPath)] }] }
-						: {}),
-				});
+			try {
+				const result = acceptHandbookProposal(cwd, input?.ref);
+				const shown = (path: string): string => relative(cwd, path) || path;
+				if (result.ok) {
+					contextState.invalidate(cwd);
+					_context.bus.emit("context.sources_changed", { cwd: resolve(cwd) });
+					if (cwd === lastCwd) startupHints = collectStartupHints(cwd, options);
+					operation.finish("completed", "Proposal accepted", {
+						facts: [
+							{ kind: "updated", unit: "paths", count: 1, paths: [shown(result.handbookPath)] },
+							{ kind: "read", unit: "paths", count: 1, paths: [shown(result.proposalPath)] },
+						],
+					});
+				} else {
+					operation.finish("failed", `context init --accept refused: ${result.reason}`, {
+						...(result.proposalPath
+							? { facts: [{ kind: "preserved", unit: "paths", count: 1, paths: [shown(result.proposalPath)] }] }
+							: {}),
+					});
+				}
+				return result;
+			} catch (err) {
+				operation.finish("failed", err instanceof Error ? err.message : String(err));
+				throw err;
 			}
-			return result;
 		},
 		runContextClear(input) {
 			return runTrackedOperation(input, {
