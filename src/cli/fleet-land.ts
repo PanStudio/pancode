@@ -3,6 +3,7 @@
 import { readSettings } from "../core/config.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
 import { releaseKeptRemoteTaskWorktree } from "../domains/dispatch/fleet-change-return.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { cleanupCompeteGroup } from "../tools/compete-worktrees.js";
 import {
 	discardTaskLandResult,
@@ -14,6 +15,7 @@ import {
 } from "../tools/task-land.js";
 import { taskWorktreeRemote } from "../tools/task-worktree.js";
 import { allowedWorktreeParents } from "../tools/worktree-root.js";
+import { DETAIL_MAX_WIDTH, sanitizeBounded } from "./fleet-view-model.js";
 
 const HELP = `pancode fleet land [<run id or pancode/task/<run id> branch>] [options]
 
@@ -80,7 +82,7 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 			else {
 				for (const task of tasks)
 					process.stdout.write(
-						`${task.runId}  ${task.state}  ${task.commits ?? "?"} commit(s)  worktree ${task.worktreePresent ? "present" : "gone"}  ${task.reason}\n`,
+						`${sanitizeCallTargetText(task.runId)}  ${sanitizeCallTargetText(task.state)}  ${task.commits ?? "?"} commit(s)  worktree ${task.worktreePresent ? "present" : "gone"}  ${sanitizeBounded(task.reason, DETAIL_MAX_WIDTH)}\n`,
 					);
 				process.stdout.write("Preview one: pancode fleet land <run id>; drop one: pancode fleet land <run id> --discard\n");
 			}
@@ -103,22 +105,26 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 					: plan.fastForward
 						? "fast-forward"
 						: "merge commit";
-			process.stdout.write(`${plan.branch} onto ${plan.destination} (${how}), plan ${plan.planId}\n`);
-			for (const line of plan.commits) process.stdout.write(`  ${line}\n`);
+			process.stdout.write(
+				`${sanitizeCallTargetText(plan.branch)} onto ${sanitizeCallTargetText(plan.destination)} (${how}), plan ${plan.planId}\n`,
+			);
+			for (const line of plan.commits) process.stdout.write(`  ${sanitizeBounded(line, DETAIL_MAX_WIDTH)}\n`);
 			if (plan.uncommitted > 0)
-				process.stdout.write(`  plus ${plan.uncommitted} uncommitted path(s) in ${plan.worktree?.path}\n`);
+				process.stdout.write(
+					`  plus ${plan.uncommitted} uncommitted path(s) in ${plan.worktree !== null ? sanitizeCallTargetText(plan.worktree.path) : ""}\n`,
+				);
 			if (plan.leftOut.size > 0)
 				process.stdout.write(
 					`  ${plan.leftOut.size} file(s) the run's commit left out do not land and go with the worktree\n`,
 				);
 			process.stdout.write(`  changes: ${plan.changed}\n`);
-			if (plan.refusal !== null) process.stdout.write(`  cannot land: ${plan.refusal}\n`);
+			if (plan.refusal !== null) process.stdout.write(`  cannot land: ${sanitizeCallTargetText(plan.refusal)}\n`);
 		}
 		if (plan.refusal !== null) return 1;
 		const expected = values.get("--plan");
 		if (expected !== undefined && expected !== plan.planId) {
 			process.stderr.write(
-				`pancode fleet land: the landing changed since plan ${expected} (now ${plan.planId}); preview it again\n`,
+				`pancode fleet land: the landing changed since plan ${sanitizeCallTargetText(expected)} (now ${plan.planId}); preview it again\n`,
 			);
 			return 1;
 		}
@@ -138,15 +144,18 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 			...(message !== undefined ? { message } : {}),
 			keep: flags.has("--keep"),
 		});
+		const destination = sanitizeCallTargetText(plan.destination);
 		notes.write(
-			`${result.landed !== null ? `Landed ${result.landed.slice(0, 9)} on ${plan.destination}` : `Nothing new to land on ${plan.destination}`}; ${result.detail}.\n`,
+			`${result.landed !== null ? `Landed ${result.landed.slice(0, 9)} on ${destination}` : `Nothing new to land on ${destination}`}; ${sanitizeCallTargetText(result.detail)}.\n`,
 		);
 		// --keep keeps the task's worktrees for more work, the one on its host included.
 		const stayed = flags.has("--keep") ? null : await releaseKeptRemoteTaskWorktree(plan.worktree, remote);
-		if (stayed !== null) notes.write(`Note: ${stayed}.\n`);
+		if (stayed !== null) notes.write(`Note: ${sanitizeCallTargetText(stayed)}.\n`);
 		return 0;
 	} catch (error) {
-		process.stderr.write(`pancode fleet land: ${error instanceof Error ? error.message : String(error)}\n`);
+		process.stderr.write(
+			`pancode fleet land: ${sanitizeCallTargetText(error instanceof Error ? error.message : String(error))}\n`,
+		);
 		return 1;
 	}
 }
@@ -157,54 +166,63 @@ async function discard(ref: string, confirmed: boolean, expected: string | undef
 		const target = planDiscardTarget(root, ref, parentsFor(root));
 		if (target.kind === "compete") {
 			const { plan: compete } = target;
-			const refsText = compete.archiveRefs.length > 0 ? compete.archiveRefs.join(", ") : "refs/pancode/compete/";
+			const refsText =
+				compete.archiveRefs.length > 0
+					? compete.archiveRefs.map(sanitizeCallTargetText).join(", ")
+					: "refs/pancode/compete/";
+			const group = sanitizeCallTargetText(compete.group);
 			if (!confirmed) {
+				const branches = compete.branches.map(sanitizeCallTargetText).join(", ") || "no branches";
 				process.stdout.write(
-					`discard compete group ${compete.group} without landing (${compete.branches.join(", ") || "no branches"}); code will be archived under ${refsText}\n`,
+					`discard compete group ${group} without landing (${branches}); code will be archived under ${refsText}\n`,
 				);
-				process.stdout.write(`  worktree dir ${compete.ownership.directory}\n`);
-				process.stdout.write(`Discard it: pancode fleet land ${compete.group} --discard --yes\n`);
+				process.stdout.write(`  worktree dir ${sanitizeCallTargetText(compete.ownership.directory)}\n`);
+				process.stdout.write(`Discard it: pancode fleet land ${group} --discard --yes\n`);
 				return 0;
 			}
 			await cleanupCompeteGroup(compete.ownership);
 			process.stdout.write(
-				`Discarded compete group ${compete.group} (archived under ${refsText}); branch and worktree removed.\n`,
+				`Discarded compete group ${group} (archived under ${refsText}); branch and worktree removed.\n`,
 			);
 			return 0;
 		}
 		const { plan } = target;
 		if (!confirmed) {
-			process.stdout.write(`discard ${plan.branch} without landing it, plan ${plan.planId}\n`);
-			for (const line of plan.commits) process.stdout.write(`  ${line}\n`);
+			process.stdout.write(`discard ${sanitizeCallTargetText(plan.branch)} without landing it, plan ${plan.planId}\n`);
+			for (const line of plan.commits) process.stdout.write(`  ${sanitizeBounded(line, DETAIL_MAX_WIDTH)}\n`);
 			if (plan.worktree !== null)
 				process.stdout.write(
-					`  worktree ${plan.worktree.path}${plan.uncommitted > 0 ? ` with ${plan.uncommitted} uncommitted path(s)` : ""}\n`,
+					`  worktree ${sanitizeCallTargetText(plan.worktree.path)}${plan.uncommitted > 0 ? ` with ${plan.uncommitted} uncommitted path(s)` : ""}\n`,
 				);
 			if (target.ignoredPaths.length > 0)
-				process.stdout.write(`  gitignored paths that will be deleted: ${target.ignoredPaths.join(", ")}\n`);
+				process.stdout.write(
+					`  gitignored paths that will be deleted: ${target.ignoredPaths.map((entry) => sanitizeBounded(entry, 120)).join(", ")}\n`,
+				);
 			process.stdout.write(`Discard it: pancode fleet land ${plan.runId} --discard --yes --plan ${plan.planId}\n`);
 			return 0;
 		}
 		if (expected !== undefined && expected !== plan.planId) {
 			process.stderr.write(
-				`pancode fleet land: the task changed since plan ${expected} (now ${plan.planId}); preview it again\n`,
+				`pancode fleet land: the task changed since plan ${sanitizeCallTargetText(expected)} (now ${plan.planId}); preview it again\n`,
 			);
 			return 1;
 		}
 		const remote = taskWorktreeRemote(plan.root, plan.runId);
 		const discarded = discardTaskLandResult(plan);
 		if (!discarded.ok) throw new Error(discarded.reason);
-		process.stdout.write(`Discarded ${plan.runId}: ${discarded.summary}.\n`);
+		process.stdout.write(`Discarded ${plan.runId}: ${sanitizeCallTargetText(discarded.summary)}.\n`);
 		const stayed = await releaseKeptRemoteTaskWorktree(plan.worktree, remote);
-		if (stayed !== null) process.stdout.write(`Note: ${stayed}.\n`);
+		if (stayed !== null) process.stdout.write(`Note: ${sanitizeCallTargetText(stayed)}.\n`);
 		return 0;
 	} catch (error) {
-		process.stderr.write(`pancode fleet land: ${error instanceof Error ? error.message : String(error)}\n`);
+		process.stderr.write(
+			`pancode fleet land: ${sanitizeCallTargetText(error instanceof Error ? error.message : String(error))}\n`,
+		);
 		return 1;
 	}
 }
 
 function usage(message: string): number {
-	process.stderr.write(`pancode fleet land: ${message}\n${HELP}`);
+	process.stderr.write(`pancode fleet land: ${sanitizeCallTargetText(message)}\n${HELP}`);
 	return 2;
 }

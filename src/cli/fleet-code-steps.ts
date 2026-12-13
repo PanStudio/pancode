@@ -15,6 +15,8 @@ import { codeStepDir } from "../domains/dispatch/code-step.js";
 import { readCodeStepCommands } from "../domains/dispatch/code-step-commands.js";
 import { type CodeStepRowV1, codeStepsReport } from "../domains/telemetry/read-model-runs.js";
 import { loadRunTelemetrySource } from "../domains/telemetry/telemetry-source.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { sanitizeBounded } from "./fleet-view-model.js";
 
 const USAGE = "usage: pancode fleet code-steps <rootId> [--json]";
 
@@ -28,11 +30,11 @@ export function runFleetCodeSteps(args: readonly string[]): number {
 	for (const arg of args) {
 		if (arg === "--json") json = true;
 		else if (arg.startsWith("-")) {
-			process.stderr.write(`pancode fleet code-steps: unknown flag: ${arg}\n${USAGE}\n`);
+			process.stderr.write(`pancode fleet code-steps: unknown flag: ${sanitizeCallTargetText(arg)}\n${USAGE}\n`);
 			return 2;
 		} else if (rootId === undefined) rootId = arg;
 		else {
-			process.stderr.write(`pancode fleet code-steps: unexpected argument: ${arg}\n${USAGE}\n`);
+			process.stderr.write(`pancode fleet code-steps: unexpected argument: ${sanitizeCallTargetText(arg)}\n${USAGE}\n`);
 			return 2;
 		}
 	}
@@ -44,7 +46,9 @@ export function runFleetCodeSteps(args: readonly string[]): number {
 	try {
 		records = codeStepsReport(loadRunTelemetrySource(pancodeStateDir(), rootId));
 	} catch (error) {
-		process.stderr.write(`code-step records: ${error instanceof Error ? error.message : String(error)}\n`);
+		process.stderr.write(
+			`code-step records: ${sanitizeCallTargetText(error instanceof Error ? error.message : String(error))}\n`,
+		);
 		return 1;
 	}
 	if (json) {
@@ -59,15 +63,19 @@ export function runFleetCodeSteps(args: readonly string[]): number {
 	}
 	if (records.length === 0) {
 		process.stdout.write(
-			`no code steps settled in the journal of fleet root ${rootId}. one is recorded when a fleet plan runs a deterministic code step.\n`,
+			`no code steps settled in the journal of fleet root ${sanitizeCallTargetText(rootId)}. one is recorded when a fleet plan runs a deterministic code step.\n`,
 		);
 		return 0;
 	}
 	process.stdout.write("EXIT    DURATION STARTED                  STEP                 COMMAND              RUN\n");
 	for (const record of records) {
-		const exit = record.timedOut ? "timeout" : record.signal !== null ? `sig:${record.signal}` : String(record.exitCode);
+		const exit = record.timedOut
+			? "timeout"
+			: record.signal !== null
+				? `sig:${sanitizeBounded(record.signal, 16)}`
+				: String(record.exitCode);
 		process.stdout.write(
-			`${exit.padEnd(7)} ${`${record.durationMs}ms`.padStart(8)} ${record.startedAt.padEnd(24)} ${record.stepId.slice(0, 20).padEnd(20)} ${record.commandId.slice(0, 20).padEnd(20)} ${record.runId}\n`,
+			`${exit.padEnd(7)} ${`${record.durationMs}ms`.padStart(8)} ${sanitizeCallTargetText(record.startedAt).padEnd(24)} ${sanitizeBounded(record.stepId, 20).padEnd(20)} ${sanitizeBounded(record.commandId, 20).padEnd(20)} ${sanitizeCallTargetText(record.runId)}\n`,
 		);
 	}
 	return 0;

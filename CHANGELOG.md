@@ -9,6 +9,7 @@
 - The installer now covers three systems: Linux x64 with glibc 2.28 or newer (WSL included), Apple Silicon Macs and Windows x64. On Linux with an older glibc or musl, Linux on ARM, Intel Macs and Windows on ARM, the installer stops in one line and names the route that still works there: `npm install -g @panstudio/pancode`.
 - Releases reach you sooner: the Mac window is compiled for Apple Silicon only, an unchanged window is not compiled again, and a changed one recompiles only what changed.
 - `pancode config inspect`, `config get` and `config set` show the upstream proxy with its credentials hidden, and `config inspect` shows a connection's auth header values as `[hidden]`. In `pancode configure --settings`, pressing Enter on a proxy that carries credentials keeps it instead of clearing it; type `none` to clear it.
+- `pancode fleet land`, `fleet events` and `fleet code-steps` print worker-written text (commit subjects, step ids, failure reasons, paths) with terminal control sequences removed, so a commit subject cannot rewrite the landing preview, retitle the terminal or set the clipboard. `--json` output is unchanged.
 
 ## 0.9.10 - 2026-12-13
 
