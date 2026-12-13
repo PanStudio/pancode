@@ -4,13 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import { readSettings, settingsPath, updateSettings } from "../core/config.js";
-import {
-	type OutputStyle,
-	type SmoothStreaming,
-	type TuiMode,
-	WORKER_PERMISSION_MODES,
-	type WorkerPermissionMode,
-} from "../core/defaults.js";
+import { type OutputStyle, type SmoothStreaming, type TuiMode, type WorkerPermissionMode } from "../core/defaults.js";
 import type { FundingBinding, FundingPool } from "../core/funding-config.js";
 import { FUNDING_ID_PATTERN, FUNDING_PAYERS, FUNDING_PERIODS, isInstitutionalPool } from "../core/funding-config.js";
 import { resolvePackageRoot } from "../core/package-root.js";
@@ -18,6 +12,7 @@ import { agentsRoute, mainRoute, routeOf, targetWithDefaultModel } from "../core
 import { getAtPath } from "../core/session-routing.js";
 import { SHARED_SETTINGS_AREAS, type SharedSettingsAreaId, settingsPlacementForPath } from "../core/settings-areas.js";
 import { formatControlValue, orderSettingsEntries, type SettingControl } from "../core/settings-controls.js";
+import { WORKER_PERMISSION_MODES } from "../core/settings-schema.js";
 import { renderUsdLimit } from "../core/telemetry/render.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { getVersionInfo } from "../domains/install/version.js";

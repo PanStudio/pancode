@@ -3,13 +3,7 @@
 import type { PancodeSettings } from "./config.js";
 import { semanticUsable } from "./config.js";
 import { DATA_CLASSES, dataClassOf } from "./data-class.js";
-import {
-	DEFAULT_SETTINGS,
-	MEMORY_DELIVERY_MODES,
-	MEMORY_LESSONS_MODES,
-	STORE_BACKEND_KINDS,
-	WORKER_PERMISSION_MODES,
-} from "./defaults.js";
+import { DEFAULT_SETTINGS } from "./defaults.js";
 import { parseReplyLanguage } from "./reply-language.js";
 import { detachRouteLayers, mainRoute } from "./route-layers.js";
 import { parseRouteTable } from "./routes.js";
@@ -22,7 +16,6 @@ import {
 	settingsPlacementForPath,
 	settingsPlacementForRow,
 } from "./settings-areas.js";
-import { settingsChangeKind } from "./settings-change-kind.js";
 import {
 	EXTRA_HELP,
 	SETTINGS_DESCRIPTIONS_BY_ID,
@@ -31,6 +24,13 @@ import {
 	SETTINGS_VALUE_HELP_BY_ID,
 } from "./settings-copy.js";
 import { SettingsValidationError } from "./settings-issues.js";
+import {
+	MEMORY_DELIVERY_MODES,
+	MEMORY_LESSONS_MODES,
+	STORE_BACKEND_KINDS,
+	settingsChangeKind,
+	WORKER_PERMISSION_MODES,
+} from "./settings-schema.js";
 import { validateSettings } from "./settings-validate.js";
 import { dataClassWord } from "./views/data-class-words.js";
 

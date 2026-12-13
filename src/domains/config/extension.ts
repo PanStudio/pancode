@@ -14,7 +14,6 @@ import { configureGuardrails, guardrailValuesFromSettings } from "../../core/gua
 import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
 import { attachRouteLayers, keepRouteLayers, routeLayersOf } from "../../core/route-layers.js";
 import { pinRunSettings } from "../../core/run-overrides.js";
-import type { ChangeKind } from "../../core/settings-change-kind.js";
 import { formatSettingsLayerWarning } from "../../core/settings-layer-diagnostics.js";
 import {
 	readLayeredSettings,
@@ -24,6 +23,7 @@ import {
 	updateLayeredSettings,
 	updateProjectLocalSettings,
 } from "../../core/settings-layers.js";
+import type { ChangeKind } from "../../core/settings-schema.js";
 import {
 	filterSnapshotKnownAgentRoutes,
 	type SnapshotRouteBaseline,

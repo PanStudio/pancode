@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../../core/config.js";
-import { WORKER_PERMISSION_MODES } from "../../core/defaults.js";
 import { getAtPath } from "../../core/session-routing.js";
 /** buildSettingItems: every row the settings center lists, with the routes and System 1 rows. */
 import {
@@ -13,6 +12,7 @@ import {
 	settingControl,
 	settingInactiveNote,
 } from "../../core/settings-controls.js";
+import { WORKER_PERMISSION_MODES } from "../../core/settings-schema.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { fleetHostSettingsSubmenu } from "./fleet-host-settings.js";
 import type { BuildSettingItemsOptions, SettingsCenterItem } from "./settings-center-model.js";

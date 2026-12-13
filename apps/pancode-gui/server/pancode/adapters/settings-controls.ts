@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { SHARED_SETTINGS_AREAS, settingsPlacementForPath } from "../../../../../src/core/settings-areas.js";
-import { settingsChangeKind } from "../../../../../src/core/settings-change-kind.js";
+import { settingsChangeKind } from "../../../../../src/core/settings-schema.js";
 import type { SettingControl as RootControl } from "../../../../../src/core/settings-controls.js";
 import {
 	applyControlValue,

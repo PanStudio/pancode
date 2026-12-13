@@ -3,9 +3,9 @@
 import type { PickerDetail } from "../../core/presentation-tier.js";
 import { parseReplyLanguage } from "../../core/reply-language.js";
 import { isRoutingPath } from "../../core/session-routing.js";
-import { settingsChangeKind } from "../../core/settings-change-kind.js";
 import { settingControl } from "../../core/settings-controls.js";
 import type { SettingsOrigin } from "../../core/settings-layers.js";
+import { settingsChangeKind } from "../../core/settings-schema.js";
 import { renderUsdLimit } from "../../core/telemetry/render.js";
 import type { HostSettingOrigin } from "../../core/terminal-host.js";
 import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";

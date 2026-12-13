@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { DEFAULT_WORKING_SET_SETTINGS, WORKING_SET_PROFILE_IDS, type WorkingSetProfileId } from "../core/defaults.js";
+import { DEFAULT_WORKING_SET_SETTINGS, type WorkingSetProfileId } from "../core/defaults.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { makeDirectory } from "../core/make-directory.js";
 import { assertSafeId } from "../core/safe-id.js";
+import { WORKING_SET_PROFILE_IDS } from "../core/settings-schema.js";
 import { pancodeStatePath } from "../core/xdg.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import { buildPathIndex } from "../domains/context/working-set/path-index.js";
