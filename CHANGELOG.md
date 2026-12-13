@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Over ACP, `/fleet share` with no run id picks only from the current session's runs, and a long-lived ACP host no longer keeps every finished worker run's output in memory.
 - A steer or follow-up typed while a run waits on its tools no longer turns off the prompt cache keepalive for the rest of that run.
 - Agent mail that waits on a paused YOLO run or a deferred ACP turn no longer keeps a CPU core busy; it retries once a second.
 - An agent you route by name to an Antigravity connection, such as `coder`, `tester` or `documenter`, now shows as routed in `pancode routes`, the route views, `pancode doctor` and what Panos reads about your settings, where it used to say `cannot serve agent`. A recipe Antigravity cannot run, such as `reviewer`, now says why and to route it to another connection, and an Antigravity connection set as the `agents` default says it cannot be one and to route agents to it by name.

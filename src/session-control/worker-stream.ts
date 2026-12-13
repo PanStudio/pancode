@@ -210,6 +210,8 @@ export interface WorkerStream {
 	 * worker runs keeps streaming into that card and settles it. Undefined when this stream holds no such run.
 	 */
 	adopt(runId: string): WorkerEntryState | undefined;
+	/** Drop one settled assignment and every attempt's routing, for a host that keeps a bounded list of runs. */
+	forget(assignmentId: string): void;
 }
 
 function nonEmptyString(value: unknown): string | undefined {
@@ -520,6 +522,18 @@ export function createWorkerStream(options: WorkerStreamOptions = {}): WorkerStr
 			for (const step of entry.attempts) assignmentByRun.set(step.runId, entry.assignmentId);
 			if (fold !== undefined) progressByAssignment.set(entry.assignmentId, fold);
 			return entry;
+		},
+
+		forget(assignmentId): void {
+			const entry = byAssignment.get(assignmentId);
+			if (entry === undefined) return;
+			byAssignment.delete(assignmentId);
+			attemptByAssignment.delete(assignmentId);
+			progressByAssignment.delete(assignmentId);
+			for (const step of entry.attempts) {
+				if (assignmentByRun.get(step.runId) === assignmentId) assignmentByRun.delete(step.runId);
+				lifecycles.delete(step.runId);
+			}
 		},
 	};
 }
