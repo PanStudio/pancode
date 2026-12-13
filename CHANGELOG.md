@@ -10,6 +10,16 @@
 - `pancode usage --repo` now attributes standalone runs evicted from the 1000-row run ledger using the workspace recorded in their retained run objects and notes how many could not be attributed when none was recorded, and the memory spend summary now caches unchanged telemetry scopes instead of rescanning the whole state directory on every journal write.
 - A transient failure opening the live session's telemetry journal now retries on the next call instead of stopping journaling for the rest of the session, and long-lived hosts bound memory for cold session views and quota history.
 - Telemetry from removed sessions is now pruned under the normal retention budget instead of being held forever, and a daily retention sweep interrupted while planning retries on the next run instead of skipping the day.
+- Removed the unreachable `PANCODE_SKILL_MARKETPLACE_INDEX` override and legacy local skill marketplace branch; `PANCODE_SKILL_CATALOG_DIR` now applies only to the skill provenance pin check.
+- Project MCP trust records written before entry-script binding now get the ordinary stale-declaration reason instead of a dedicated legacy message.
+- `pancode doctor` and update checks on package-manager installs no longer create and delete temporary probe files inside the npm, pnpm or Bun prefix to test writability.
+- Setup status and ACP now identify a missing Claude SDK component when `PANCODE_CLAUDE_SDK_DIR` points to an unprovisioned prefix instead of reporting a generic failure.
+- Remote MCP HTTP servers that share a host under different endpoint paths no longer share a cached protocol era, so a legacy server on one path does not skip discovery for a modern server on another.
+- `pancode hub` run from a subdirectory of a project now classifies shadowed project skills, prompts and their loader diagnostics under `project` instead of `unknown-project` or `compat`.
+- `/upgrade` on a package-manager install running a pre-release version now checks the `beta` channel alongside `latest`, matching the footer update notice instead of reporting the install as current.
+- Sessions using a `shared` or `s3` store now periodically refresh the project tag listing in the background, so tags created by another process or host become visible on later turns.
+- A declined, cancelled or failed Claude SDK or Copilot SDK component install is no longer cached for the rest of the session, so a later attempt asks and installs again without restarting PanCode.
+- Concurrent PanCode sessions no longer overwrite each other's writes in an extension's shared `ctx.store`, and `ifVersion` compare-and-set checks are now serialized across processes.
 - Under tmux, the private socket directory PanCode gives tool commands now lives under `run/` in the state directory instead of the system temp directory.
 - Lock contention errors on synchronous state-file locks (such as user-task updates) now include the holder's note alongside its pid and host.
 - A cancelled worker card whose reason wraps onto a second line now keeps muted cancelled styling and gutter rail instead of turning red like a failed run.
