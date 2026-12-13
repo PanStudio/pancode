@@ -10,6 +10,7 @@
 - Releases reach you sooner: the Mac window is compiled for Apple Silicon only, an unchanged window is not compiled again, and a changed one recompiles only what changed.
 - `pancode config inspect`, `config get` and `config set` show the upstream proxy with its credentials hidden, and `config inspect` shows a connection's auth header values as `[hidden]`. In `pancode configure --settings`, pressing Enter on a proxy that carries credentials keeps it instead of clearing it; type `none` to clear it.
 - `pancode fleet land`, `fleet events` and `fleet code-steps` print worker-written text (commit subjects, step ids, failure reasons, paths) with terminal control sequences removed, so a commit subject cannot rewrite the landing preview, retitle the terminal or set the clipboard. `--json` output is unchanged.
+- `pancode configure --import` refuses a setup file that points a sign-in profile or an OAuth runtime at its own `url`, and a connection with its own `url` must name its key variable in `auth.apiKeyEnvVar`. Such a connection gets a credential slot of its own, so your stored login, stored key or default key variable for that provider is never sent to an address the file chose.
 
 ## 0.9.10 - 2026-12-13
 
