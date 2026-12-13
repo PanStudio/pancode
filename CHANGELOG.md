@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Telemetry pruning keeps a run while a session that cites it is still alive, even when that session came back to life during the prune.
+- The claims audit log trim keeps the newest whole lines as one contiguous tail again.
+- Live quota views keep each account's baseline reading in the reset window, so they report the same consumption as the stored history.
 - Extension packages declaring `runtime.config` load again, and extension commands always receive `ctx.options`.
 - Starting PanCode no longer stalls when the dev-extensions cache directory cannot be created, and `pancode extensions init` from a subdirectory scaffolds into the dev tree the session watches.
 - A queued `on_compaction` command hook checks project hook trust again right before it runs, and a hook skipped at shutdown leaves a skipped receipt.
@@ -24,7 +27,7 @@
 - `pancode session attach --json` now speaks attach protocol v2 unconditionally (removing protocol v1 and `--protocol`), and `/archive import` writes only `PANCODE.md` at the project root while reporting `AGENTS.md`, `CLAUDE.md`, `CODEX.md` and `GEMINI.md` as diagnostics to copy by hand.
 - Terminal slash completion now completes `/views verify <runId>`, `/run --route`, `/research start --connection` and `--model`, and `/campaign run --routes`, and `/memory` defers reading retained telemetry spend until the diagnostics row is opened.
 - In the desktop app, typing `/research` navigates to Research, the System One Settings note names `routes.decide`, run traces label permission windows, peer questions, steer refusals and other worker events instead of showing "Other worker event" or duplicate model-call rows, and `tasks` tool calls render with the tasks chip.
-- `pancode report` now populates the Runtime field from the session connection's runtime, deleting a session removes its telemetry directory when unlocked, `web_read` results now pass through the instruction-shaped content screen, steering triage honors the declared `systemOne.engines` kind, and native updates record any post-update GUI restart error in the update status file.
+- `pancode report` now populates the Runtime field from the session connection's runtime, `web_read` results now pass through the instruction-shaped content screen, steering triage honors the declared `systemOne.engines` kind, and native updates record any post-update GUI restart error in the update status file.
 - The `beta` update channel is gone: `install.sh`, `install.ps1`, `pancode upgrade` and the update check follow `latest` only, `--channel`, `-Channel`, `PANCODE_CHANNEL` and `--version` accept `latest` (or an exact version), and release candidates are reached with `--version <version>`.
 - The desktop app's Models settings page now provides a data-class control for each configured connection (`connections[].data`).
 - Multi-word search in the desktop app's Settings, Hub, Programs, System health, External coding agents, Effective settings and setup wizard now matches separate terms in any order across fields.
