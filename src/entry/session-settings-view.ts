@@ -153,6 +153,83 @@ function routesPatchEditsMain(
 	);
 }
 
+const TOP_LEVEL_SKIP_KEYS: ReadonlySet<string> = new Set(["routes"]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const proto = Object.getPrototypeOf(value);
+	return proto === Object.prototype || proto === null;
+}
+
+function settingsDeepEqual(a: unknown, b: unknown): boolean {
+	if (a === b) return true;
+	if (Number.isNaN(a) && Number.isNaN(b)) return true;
+	if (Array.isArray(a) || Array.isArray(b)) {
+		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+		return a.every((entry, idx) => settingsDeepEqual(entry, b[idx]));
+	}
+	if (!isPlainObject(a) || !isPlainObject(b)) return false;
+	const aKeys = Object.keys(a).filter((key) => a[key] !== undefined);
+	const bKeys = Object.keys(b).filter((key) => b[key] !== undefined);
+	if (aKeys.length !== bKeys.length) return false;
+	return aKeys.every((key) => Object.hasOwn(b, key) && settingsDeepEqual(a[key], b[key]));
+}
+
+/**
+ * Apply only the fields that changed between `current` and `next` onto `target`
+ * (cloned from `fresh`), leaving untouched leaves (including values inherited
+ * from project, host, or concurrent user layers) at `fresh`'s values.
+ */
+function patchSettingsDelta(
+	target: Record<string, unknown>,
+	current: Record<string, unknown>,
+	next: Record<string, unknown>,
+	skipKeys?: ReadonlySet<string>,
+): void {
+	const keys = new Set([...Object.keys(current), ...Object.keys(next)]);
+	for (const key of keys) {
+		if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+		if (skipKeys?.has(key)) continue;
+		const prevVal = current[key];
+		const nextVal = next[key];
+		if (settingsDeepEqual(prevVal, nextVal)) continue;
+		if (nextVal === undefined) {
+			delete target[key];
+			continue;
+		}
+		const targetVal = target[key];
+		// A group the saved settings lack is written whole, so a required sibling is never left out.
+		if (isPlainObject(prevVal) && isPlainObject(nextVal) && isPlainObject(targetVal)) {
+			patchSettingsDelta(targetVal, prevVal, nextVal);
+			continue;
+		}
+		target[key] = structuredClone(nextVal);
+	}
+}
+
+function mergeChangedSettingsBlob(
+	fresh: PancodeSettings,
+	current: PancodeSettings,
+	next: PancodeSettings,
+	scopeChanged: boolean,
+	overridePaths: ReadonlyArray<string>,
+): PancodeSettings {
+	const persisted = structuredClone(fresh);
+	patchSettingsDelta(
+		persisted as unknown as Record<string, unknown>,
+		current as unknown as Record<string, unknown>,
+		next as unknown as Record<string, unknown>,
+		TOP_LEVEL_SKIP_KEYS,
+	);
+	persisted.chat.modelPicker.cycleSet = scopeChanged
+		? [...next.chat.modelPicker.cycleSet]
+		: [...fresh.chat.modelPicker.cycleSet];
+	for (const path of overridePaths) {
+		setAtPath(persisted, path, structuredClone(getAtPath(fresh, path)));
+	}
+	return persisted;
+}
+
 export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	const { config, providers, session, bus, startupOverrides, sessionRouting } = deps;
 	const conversationOverrides = new Map<string, SessionOverrides>();
@@ -498,25 +575,17 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	};
 	const applySettingsBlob = (next: PancodeSettings, source: ConfigChangeSource): void => {
 		const current = getCurrentSettings();
-		const scopeChanged =
-			current.chat.modelPicker.cycleSet.length !== next.chat.modelPicker.cycleSet.length ||
-			current.chat.modelPicker.cycleSet.some((entry, idx) => entry !== next.chat.modelPicker.cycleSet[idx]);
+		const scopeChanged = !settingsDeepEqual(current.chat.modelPicker.cycleSet, next.chat.modelPicker.cycleSet);
 		const patch: RoutingPatch = scopeChanged ? { scope: [...next.chat.modelPicker.cycleSet] } : {};
+		const overridePaths = [...startupOverrides.keys(), ...sessionOverrides.keys()];
 		commitRoutingPatch(
 			sessionRouting,
 			patch,
 			() =>
-				persistSavedMutation((fresh) => {
-					const persisted = structuredClone(next);
-					persisted.routes = structuredClone(fresh.routes);
-					persisted.chat.modelPicker.cycleSet = scopeChanged
-						? [...next.chat.modelPicker.cycleSet]
-						: [...fresh.chat.modelPicker.cycleSet];
-					for (const path of [...startupOverrides.keys(), ...sessionOverrides.keys()]) {
-						setAtPath(persisted, path, getAtPath(fresh, path));
-					}
-					return persisted;
-				}, source),
+				persistSavedMutation(
+					(fresh) => mergeChangedSettingsBlob(fresh, current, next, scopeChanged, overridePaths),
+					source,
+				),
 			bumpSessionState,
 		);
 		persistCurrentThinkingLevel();
