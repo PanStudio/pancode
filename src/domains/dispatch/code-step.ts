@@ -180,6 +180,8 @@ interface CodeStepOutcome {
 	record: CodeStepRecord;
 	/** Stdout retained within the shared capture cap, for structured command judgments. */
 	stdout: string;
+	/** Raw captured output before secret redaction, kept in memory only for host verification judgment. */
+	rawOutput: string;
 	/** Canonical JSON of the report; this is the text that crosses plan edges. */
 	output: string;
 	/** Whether the command's process started: false when the step refused before launch or the spawn itself failed. */
@@ -796,7 +798,8 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		(testFiles.notes.length + testFiles.refusals.length + unavailableLines.length === 0
 			? ""
 			: `\n${[...testFiles.refusals, ...unavailableLines, ...testFiles.notes].join("\n")}\n`);
-	const printed = Buffer.from(capturedText, "utf8");
+	const safeText = redactCommandOutputSecrets(capturedText);
+	const printed = Buffer.from(safeText, "utf8");
 	const excerpt = tailUtf8(printed, CODE_STEP_EXCERPT_MAX_BYTES, CODE_STEP_TRUNCATION_MARKER);
 	const rendered = argv.join(" ");
 	const passed = spawned.exitCode === 0;
@@ -816,7 +819,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 				`timed_out: ${spawned.timedOut}`,
 				...(input.notes ?? []).map((note) => `note: ${note}`),
 				"",
-				redactCommandOutputSecrets(capturedText),
+				safeText,
 			].join("\n"),
 			{ mode: 0o600 },
 		);
@@ -850,7 +853,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		timedOut: spawned.timedOut,
 		outputBytes: spawned.outputBytes,
 		outputTruncated: spawned.outputBytes > spawned.captured.length || excerpt.truncated,
-		outputDigest: sha256Hex(capturedText),
+		outputDigest: sha256Hex(safeText),
 		artifactPaths,
 		reportDigest: codeReportDigest(report),
 	};
@@ -859,6 +862,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		report,
 		record,
 		stdout: spawned.stdout.toString("utf8"),
+		rawOutput: capturedText,
 		output: canonicalCodeReport(report),
 		launched,
 		...(unrepairable ? { unrepairable: true as const } : {}),

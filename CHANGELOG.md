@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Dispatch duplicate guard now checks the full dispatch arguments including `tasks`, `route`, `host`, `intent` and `worktree` and records completed runs from `runs[].exitCode`, so repeated identical dispatches in one turn are blocked while calls on a different route or scope proceed.
+- Code-step report excerpts and handoff outputs now redact secrets the same way `<step>.log` does, while host verification still evaluates the raw command capture before masking output tails.
+- When `XDG_RUNTIME_DIR` and `PANCODE_VERIFICATION_SLOT_DIR` are unset, the host-verification slot lock now falls back to `<state>/verification-slot` inside the PanCode state directory instead of the system temp directory.
 - Gate decision artifacts are now pruned when their runs leave the run ledger ring, while compete winners still awaiting confirmation are kept.
 - Fleet root records under `fleet-runs/` are now always created with owner-only `0600` permissions.
 - `pancode fleet decisions` now sorts across all recorded gate decisions before taking the newest window instead of sampling the first 128 filenames in directory order.
