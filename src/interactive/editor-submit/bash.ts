@@ -8,12 +8,16 @@
 
 import { combineLiveBashOutput } from "../../core/bash-exec.js";
 import { combineSafeOutput } from "../../core/safe-exec.js";
+import { SUDO_PASSWORD_FAILURE } from "../../core/sudo-password.js";
 import type { SessionEntry } from "../../domains/session/index.js";
 import { runOperatorShellLine } from "../../domains/session/operator-shell.js";
 import { parseEditorBashCommand } from "../editor-bash.js";
 import type { BashTranscriptExecution } from "../renderers/tool-execution.js";
 import { renderBashTranscriptExecution } from "../renderers/tool-execution.js";
 import type { EditorSubmitScope } from "./scope.js";
+
+const SUDO_PASSWORD_NOTICE =
+	"[bash] this command needs your password (sudo or polkit), which a ! command cannot read. Press Ctrl+Z to suspend PanCode, run it as `sudo <command>` in your shell, then type fg to come back.\n";
 
 export function createEditorBash(scope: EditorSubmitScope) {
 	const { deps } = scope;
@@ -117,6 +121,16 @@ export function createEditorBash(scope: EditorSubmitScope) {
 					execution.totalBytes = entry.truncated
 						? Math.max(execution.totalBytes ?? 0, Buffer.byteLength(combineSafeOutput(result), "utf8"))
 						: Buffer.byteLength(entry.output, "utf8");
+					if (
+						process.platform !== "win32" &&
+						result.exitCode !== null &&
+						result.exitCode !== 0 &&
+						!result.aborted &&
+						!result.timedOut &&
+						SUDO_PASSWORD_FAILURE.test(entry.output)
+					) {
+						deps.io.stderr(SUDO_PASSWORD_NOTICE);
+					}
 				}
 				// `parentTurnId` was the leaf when the command started and stays the
 				// entry's anchor. The chat leaf is a different question: a prompt
