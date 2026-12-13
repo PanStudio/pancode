@@ -60,7 +60,7 @@ function statusGlyph(status: StatusKind): string {
 function selectionStateWords(row: ModelRow): string {
 	const tags: string[] = [];
 	if (row.mark === "active") tags.push("in use");
-	if (row.mark === "default" || row.defaultModel) tags.push("its connection's default");
+	if (row.defaultModel) tags.push("its connection's default");
 	if (row.scoped) tags.push("in the model cycle");
 	if (row.mark === "favorite" || row.favorite) tags.push("favorite");
 	if (row.mark === "recent") tags.push("used recently");
@@ -131,12 +131,16 @@ function priceFactValue(row: ModelRow): string {
 	return row.price.length > 0 ? `${row.price} ${GLYPH.sep} ${row.funding}` : row.funding;
 }
 
-/** Thinking control for the selected row: `<level> ‹ › of <levels>` when levels exist (#61). */
-function thinkingFactValue(row: ModelRow, selectedThinkingLevel?: ThinkingLevel): string {
-	const note = row.thinkingNote ? `; ${row.thinkingNote}, your setting is kept` : "";
-	if (row.thinkingLevels.length > 0) {
+/** Thinking control for the selected row: `<level> ‹ › of <levels>` when multiple levels exist (#61). */
+function thinkingFactValue(row: ModelRow, selectedThinkingLevel?: ThinkingLevel, thinkingChosen?: boolean): string {
+	const note = !thinkingChosen && row.thinkingNote ? `; ${row.thinkingNote}, your setting is kept` : "";
+	if (row.thinkingLevels.length > 1) {
 		const level = selectedThinkingLevel ?? row.thinkingLevels[0];
 		return `${level} ‹ › of ${row.thinkingLevels.join(", ")}${note}`;
+	}
+	if (row.thinkingLevels.length === 1) {
+		const level = selectedThinkingLevel ?? row.thinkingLevels[0];
+		return `${level}${note}`;
 	}
 	return `${row.thinking ?? "not reported"}${note}`;
 }
@@ -156,6 +160,7 @@ export function formatModelDetail(
 	switchCost: string | null | undefined,
 	detail: PickerDetail,
 	selectedThinkingLevel?: ThinkingLevel,
+	thinkingChosen?: boolean,
 ): string[] {
 	const theme = pancodeTheme();
 	const status = selectionStatusRows(row, width);
@@ -212,7 +217,7 @@ export function formatModelDetail(
 								: "unknown",
 							tone: contextNote ? "warning" : "muted",
 						},
-				{ label: "thinking", value: thinkingFactValue(row, selectedThinkingLevel) },
+				{ label: "thinking", value: thinkingFactValue(row, selectedThinkingLevel, thinkingChosen) },
 			]
 		: [];
 	const paneFacts: Fact[] =
