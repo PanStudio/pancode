@@ -242,6 +242,7 @@ export function buildBootGuards(input: BootGuardsInput) {
 		middlewareRegistrar.registerHook(
 			createFolderMoveReminderRegistration({
 				sessionId: () => session.current()?.id,
+				sessionCwd: () => session.current()?.cwd,
 				readEntries: () => session.readEntries(),
 			}),
 		);
