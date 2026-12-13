@@ -410,7 +410,7 @@ export const TOP_LEVEL_USAGE: Readonly<Record<string, string>> = {
 		"uninstall [--keep-binary] [--keep-package] [--keep-config] [--keep-data] [--inactive] [--dry-run] [--yes] [--json]",
 	upgrade: "upgrade [--dry-run] [--channel=latest] [--post-install] [--rollback] [--restart] [--json]",
 	usage: "usage [report] [--repo <path>] [--days <n>] [--json]",
-	version: "version [--worker-specs | --build | --sandbox | --json]",
+	version: "version [--build | --sandbox | --json]",
 };
 
 /** How a flag carries its value in `help --json`: a switch, free text, a number, a duration (C11) or one of a set. */

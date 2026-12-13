@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Removed `pancode version --worker-specs` and the `workerSpecs` field from `pancode version --json`, collapsing the worker specification wire contract to version 12.
 - Removed `pancode context replay`; the working-set replay bench is now a checkout-only script at `scripts/evals/working-set-replay/run.ts`.
 - Accepting a discovered model server during setup or in Settings now saves it under a new connection id when the proposed one is already taken instead of replacing that connection, IPv6-only Tailscale computers are probed at a valid address, and the phone sign-in QR code in terminal Settings grows the panel to show the whole code or says the terminal is too short instead of drawing a clipped code.
 - `pancode session start --request-id` no longer sweeps the receipt of a session that is still running, `pancode run --review` checks a relative `--steer-channel` in the review worktree it opens, `pancode session terminate --reason` accepts a reason that starts with `--`, `pancode hub update --all` again refuses a package reference given beside it, `pancode verifiers` reads package scripts from the working directory as the verify tool does, and `pancode report` takes the Runtime field from the connection list the session used.
