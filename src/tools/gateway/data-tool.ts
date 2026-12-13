@@ -17,6 +17,7 @@ import {
 } from "@pancode/scidata";
 import { collectHostLaunches } from "../../core/sandbox/host-launch-record.js";
 import type { SandboxLaunchRecord } from "../../core/sandbox/launch-record.js";
+import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import { inspectData, selectData, statsData, validateData } from "../data/runtime.js";
 import {
 	commitObservationReservation,
@@ -28,7 +29,7 @@ import {
 } from "../observation.js";
 import { resolveToCwd } from "../path-utils.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
-import type { ToolResult, ToolSpec } from "../tool-spec.js";
+import type { ToolResult } from "../tool-spec.js";
 import { DATA_OBSERVATION_SELF_CAP_BYTES } from "./caps.js";
 import {
 	DATA_OPS,
@@ -135,7 +136,7 @@ function refusalResult(op: DataOp, refusal: DataRefusal): ToolResult {
 	};
 }
 
-export function createDataTool(deps: DataToolDeps = {}): ToolSpec {
+export function createDataTool(deps: DataToolDeps = {}): BuiltinToolSurface {
 	const getCwd = deps.getCwd ?? (() => process.cwd());
 	return {
 		...dataToolSurface,

@@ -32,6 +32,7 @@ import { ToolNames } from "../core/tool-names.js";
 import { gitArgvCommand } from "../domains/safety/git-policy.js";
 import { StringEnum } from "../engine/ai.js";
 import { effectiveScratchRoots } from "../lib/scratch-roots/scratch-roots.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import {
 	gitConfigBool,
 	gitConfigValue,
@@ -42,7 +43,7 @@ import {
 	typedGitMutationArgv,
 } from "./git-exec.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
-import type { ToolResult, ToolResultDetails, ToolSpec } from "./tool-spec.js";
+import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import { byteLength, truncateUtf8, utf8Prefix, utf8Suffix } from "./truncate-utf8.js";
 import { COMMIT_IDENTITY } from "./worktree-commit.js";
 
@@ -300,7 +301,7 @@ async function runTypedGitMutation(
 	});
 }
 
-export function createGitTool(deps: { getSettings?: () => Readonly<PancodeSettings> } = {}): ToolSpec {
+export function createGitTool(deps: { getSettings?: () => Readonly<PancodeSettings> } = {}): BuiltinToolSurface {
 	return {
 		name: ToolNames.Git,
 		description:
@@ -335,9 +336,6 @@ export function createGitTool(deps: { getSettings?: () => Readonly<PancodeSettin
 			timeout_ms: Type.Optional(Type.Number({ description: "Timeout in ms (default 120000)." })),
 			max_output_bytes: Type.Optional(Type.Number({ description: "Output cap in bytes (default 600000)." })),
 		}),
-		baseActionClass: "read",
-		// add and commit write the index and the task branch; two in one batch must not race.
-		executionMode: "sequential",
 		/**
 		 * add and commit are Git mutations, so the safety net and the Git
 		 * classifier judge the exact argv they run, spelled as the bash command a

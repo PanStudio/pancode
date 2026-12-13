@@ -19,7 +19,7 @@ import type { TerminalHost } from "../session-control/terminal-host.js";
 import { agentsToolSurface } from "./agents-surface.js";
 import type { BrowserTool } from "./browser/index.js";
 import { browserToolSurface } from "./browser/surface.js";
-import { builtin } from "./builtin-tool-catalog.js";
+import { type BuiltinToolSurface, builtin } from "./builtin-tool-catalog.js";
 import {
 	assertRegisteredBuiltinTools,
 	type CoreToolBootstrapDeps,
@@ -50,7 +50,6 @@ import { reportToolSurface } from "./report-surface.js";
 import { createSelfCompactTool, type RequestSelfCompact } from "./self-compact.js";
 import { steerToolSurface } from "./steer-surface.js";
 import { createTerminalAdmissionHooks, terminalToolSurface } from "./terminal-surface.js";
-import type { ToolSpec } from "./tool-spec.js";
 
 interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities"> {
 	requestSelfCompact?: RequestSelfCompact;
@@ -60,7 +59,7 @@ interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities
 	memoryNote?: MemoryNoteDeps;
 	captureWorkerContext?: () => WorkerContextSnapshot | null;
 	dispatch?: DispatchContract;
-	jobTool?: ToolSpec;
+	jobTool?: BuiltinToolSurface;
 	jobs?: JobOperations;
 	bus?: TelemetryHub;
 	termination?: Pick<ReturnType<typeof getTerminationCoordinator>, "onTerminate">;

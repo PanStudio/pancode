@@ -16,7 +16,7 @@ import {
 } from "../../core/quota-exhaustion.js";
 import { modelRouteRefusalOf } from "../../core/response-model-id.js";
 import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
-import { type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
+import { BUILTIN_TOOLS, type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts, isRefusedToolError } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { settledVerifyCall, verifyCallStart } from "../../domains/dispatch/run-findings.js";
@@ -39,7 +39,6 @@ import {
 } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { closingCompletion, completionOfToolResult } from "../../tools/finish.js";
-import { TOOL_PLANES } from "../../tools/policy.js";
 import type { HeadlessMainAgentResult, HeadlessMainAgentRunStats } from "./headless-run-types.js";
 import {
 	currentPlacementChangedPaths,
@@ -480,8 +479,8 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 		if (!terminating && !isArtifact && !reads && tool !== ToolNames.Verify && MAIN_MUTATING_CLASSES.has(action))
 			stats.mutatingSucceeded = true;
 		const plane =
-			typeof capability === "string" && Object.hasOwn(TOOL_PLANES, capability)
-				? TOOL_PLANES[capability as BuiltinToolName].plane
+			typeof capability === "string" && Object.hasOwn(BUILTIN_TOOLS, capability)
+				? BUILTIN_TOOLS[capability as BuiltinToolName].plane
 				: undefined;
 		// A later alternate read/command (including an extension tool) can recover its blocked action class.
 		// Bookkeeping, discovery, limitation, and artifact reports cannot.

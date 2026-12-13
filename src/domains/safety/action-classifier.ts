@@ -21,7 +21,7 @@ import {
 	storeS3WriteTarget,
 	storeWriteTarget,
 } from "../../core/store-paths.js";
-import { isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
+import { BUILTIN_TOOLS, type BuiltinToolName, isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { expandPath, normalizeToolPath, runScriptCwd } from "../../tools/path-utils.js";
 import type { CommandPathEvent } from "./command-path-walks.js";
@@ -174,96 +174,8 @@ function harnessReadRoots(): string[] {
 export const STEER_CANCEL_REASON = "steer:cancel-run";
 
 function baseClassify(tool: string): ActionClass | null {
-	switch (tool) {
-		case ToolNames.Evidence:
-		case ToolNames.Read:
-		case ToolNames.Grep:
-		case ToolNames.Find:
-		case ToolNames.Ls:
-		case ToolNames.Count:
-		// web_read is the GET-only half of the web split: no method, headers,
-		// or body can make it outward, so it is read class unconditionally.
-		case ToolNames.WebRead:
-		case ToolNames.WebFetch:
-		case ToolNames.Git:
-		case ToolNames.CodeNav:
-		case ToolNames.SelfCompact:
-		case ToolNames.Context:
-		// pancode_docs and pancode_hub read PanCode's bundled documentation and the
-		// recipe catalog; data streams structured files. None writes.
-		case ToolNames.PancodeDocs:
-		case ToolNames.PancodeHub:
-		case ToolNames.Data:
-		// store's intrinsic base class is read; classify() still intercepts Store before baseClassify to judge write/remove ops.
-		case ToolNames.Store:
-		// memory_recall reads the task bank and the durable store; it never writes.
-		case ToolNames.MemoryRecall:
-		// memory_note writes one unverified note to PanCode's own memory store, never a workspace file.
-		case ToolNames.MemoryNote:
-		// gateway lists and describes capabilities on its own; a call carries
-		// the capability's own class through a nested admission, so the outer
-		// call stays read class.
-		case ToolNames.Gateway:
-		case ToolNames.Monitor:
-		case ToolNames.AskUser:
-		case ToolNames.PageOperator:
-		case ToolNames.Report:
-		case ToolNames.CredentialPresent:
-		// tasks pick mutates only PanCode-owned session-ledger and project-local
-		// .pancode runtime state, never source-workspace files. By intentional
-		// policy it stays read class and ungated; the tool itself still requires
-		// a durable operator task id before it can mutate either store.
-		case ToolNames.Tasks:
-		// ledger posts a typed contribution to a coordination board and reads a
-		// local mirror. Neither touches the workspace, so it is never gated
-		// behind a confirmation.
-		case ToolNames.Ledger:
-		// terminal arranges PanTerm tabs and panes. A command it starts or keys it
-		// types are judged through its safetyCall projection as unsandboxed bash,
-		// and a surface the session did not open asks through its confirmation.
-		case ToolNames.Terminal:
-		// detail reads a stored compact tool result from this session's store.
-		case ToolNames.Detail:
-		// limitation appends a typed receipt to the session ledger and touches
-		// nothing else, so it is never gated behind a confirmation.
-		case ToolNames.Limitation:
-		// finish declares how the turn ended; the ledger pair is its whole effect.
-		case ToolNames.Finish:
-		// decide appends the model's own design decision to the session
-		// decision board. One ledger append, no workspace effect, never gated.
-		case ToolNames.Decide:
-		// consult sends text the model wrote, plus redacted heads of workspace
-		// files and offloaded output the read tool could already return, to the
-		// System One engine the operator bound, and changes nothing anywhere.
-		case ToolNames.Consult:
-		case ToolNames.Vision:
-			return "read";
-		case ToolNames.Write:
-		case ToolNames.Edit:
-		case ToolNames.Artifact:
-		case ToolNames.ConfigurePancode:
-		case ToolNames.RestartSession:
-			return "write";
-		case ToolNames.Bash:
-		case ToolNames.Verify:
-		// run_script runs an interpreter over a workspace script; its
-		// safetyCall projects the exact argv to a bash command so the policy
-		// engine applies the shell rules to it.
-		case ToolNames.RunScript:
-		// browser drives a sandboxed session worker; safetyCall projects each op to the driver command as bash.
-		case ToolNames.Browser:
-		// fleet_transfer runs rsync over SSH; safetyCall projects the copy to that command as bash.
-		case ToolNames.FleetTransfer:
-			return "execute";
-		case ToolNames.Dispatch:
-		case ToolNames.Job:
-		case ToolNames.Steer:
-		// agents sends mail and tasks to sessions and workers this session owns; its list and task reads are read class.
-		case ToolNames.Agents:
-			return "dispatch";
-		default:
-			return isHarnessExtensionToolName(tool) ? "execute" : null;
-	}
+	if (Object.hasOwn(BUILTIN_TOOLS, tool)) return BUILTIN_TOOLS[tool as BuiltinToolName].actionClass;
+	return isHarnessExtensionToolName(tool) ? "execute" : null;
 }
 
 /**

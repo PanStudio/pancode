@@ -8,6 +8,7 @@ import type { SandboxLaunchRecord } from "../core/sandbox/launch-record.js";
 import { packedSourceDirectory, packedSourcePathsUnder } from "../core/source-pack.js";
 import { ToolNames } from "../core/tool-names.js";
 import { StringEnum } from "../engine/ai.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { resolveFdBinary } from "./executables.js";
 import {
 	compileGlobRegex,
@@ -42,7 +43,7 @@ import {
 	validateSearchPatternSize,
 } from "./spawn-hygiene.js";
 import { hookLandingRefusal } from "./tool-landing.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 import { truncateHead } from "./truncate.js";
 
 const DEFAULT_LIMIT = 500;
@@ -371,7 +372,7 @@ function renderFindResult(input: {
 	});
 }
 
-export const findTool: ToolSpec = {
+export const findTool: BuiltinToolSurface = {
 	name: ToolNames.Find,
 	description:
 		"Find files and directories by glob pattern (*, **, ?, [abc]); returns paths relative to the search directory. Respects .gitignore and skips generated dirs (node_modules, dist, build, ...) unless include_ignored=true. Symlinked directories are never followed. Only the fallback counts skipped symlinked directories; native fd leaves that count not measured, as indicated by details.symlinkDirectories.counted=false. Without fd, the fallback skips generated dirs but does not apply .gitignore. order=path (default) returns fd's native order; order=mtime returns newest first from a bounded candidate set. A truncated result says how to continue.",
@@ -382,8 +383,6 @@ export const findTool: ToolSpec = {
 		limit: Type.Optional(Type.Number({ description: "Max results (default 500)." })),
 		include_ignored: Type.Optional(Type.Boolean({ description: "Also search gitignored and generated paths." })),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 	async run(args, options): Promise<ToolResult> {
 		const pattern = typeof args.pattern === "string" && args.pattern.length > 0 ? args.pattern : null;
 		if (!pattern) return { kind: "error", message: "find: missing pattern argument" };

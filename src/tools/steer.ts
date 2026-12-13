@@ -17,9 +17,10 @@ import {
 } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf, dispatchOwnership, owningSessionPhrase } from "../domains/dispatch/ownership.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import { steerToolSurface } from "./steer-surface.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /**
  * The steer tool: control a running dispatched worker. action=guide injects a
@@ -596,7 +597,7 @@ async function refuseCollectiveProposal(
 	};
 }
 
-export function createSteerTool(deps: SteerToolDeps): ToolSpec {
+export function createSteerTool(deps: SteerToolDeps): BuiltinToolSurface {
 	return {
 		...steerToolSurface,
 		async run(args, options): Promise<ToolResult> {

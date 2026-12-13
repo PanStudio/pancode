@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { incompleteInstallationAdvice } from "../core/incomplete-installation.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import type { ToolResult } from "./tool-spec.js";
 
-export type ToolSurface = Omit<ToolSpec, "run">;
-type ToolLoader = () => Promise<ToolSpec>;
+export type ToolSurface = Omit<BuiltinToolSurface, "run">;
+type ToolLoader = () => Promise<BuiltinToolSurface>;
 
-function surfaceSnapshot(spec: ToolSurface | ToolSpec): string {
+function surfaceSnapshot(spec: ToolSurface | BuiltinToolSurface): string {
 	return JSON.stringify({
 		name: spec.name,
 		description: spec.description,
 		parameters: spec.parameters,
-		baseActionClass: spec.baseActionClass,
-		executionMode: spec.executionMode,
 		prepareArguments: Boolean(spec.prepareArguments),
 		prepareAdmissionArguments: Boolean(spec.prepareAdmissionArguments),
 		disposeAdmissionArguments: Boolean(spec.disposeAdmissionArguments),
@@ -33,14 +32,14 @@ function lazyLoadFailure(name: string, error: unknown): ToolResult {
 /**
  * Register a complete immutable tool surface while deferring only its runner.
  * One promise owns first-use loading so parallel calls never evaluate a chunk
- * twice. A mismatched implementation is rejected before it can run: schemas,
- * action class, execution mode, and admission-hook posture may not drift from
- * the surface the model and policy engine already observed.
+ * twice. A mismatched implementation is rejected before it can run: schemas and
+ * admission-hook posture may not drift from the surface the model and policy
+ * engine already observed.
  */
-export function lazyTool(surface: ToolSurface, load: ToolLoader): ToolSpec {
+export function lazyTool(surface: ToolSurface, load: ToolLoader): BuiltinToolSurface {
 	const expected = surfaceSnapshot(surface);
-	let loaded: Promise<ToolSpec> | null = null;
-	const resolveImplementation = (): Promise<ToolSpec> => {
+	let loaded: Promise<BuiltinToolSurface> | null = null;
+	const resolveImplementation = (): Promise<BuiltinToolSurface> => {
 		loaded ??= load().then((spec) => {
 			if (surfaceSnapshot(spec) !== expected) {
 				throw new Error(`lazy tool surface drift for ${surface.name}`);
@@ -52,7 +51,7 @@ export function lazyTool(surface: ToolSurface, load: ToolLoader): ToolSpec {
 	return {
 		...surface,
 		async run(args, options): Promise<ToolResult> {
-			let implementation: ToolSpec;
+			let implementation: BuiltinToolSurface;
 			try {
 				implementation = await resolveImplementation();
 			} catch (error) {

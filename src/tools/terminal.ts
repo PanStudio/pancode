@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import type { TerminalFailure } from "../session-control/terminal-host.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { TERMINAL_OWNED_CAP, type TerminalEntry, type TerminalSnapshot } from "./terminal-registry.js";
 import {
 	admittedTerminalCall,
@@ -10,7 +11,7 @@ import {
 	type TerminalToolDeps,
 	terminalToolSurface,
 } from "./terminal-surface.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /**
  * The `terminal` tool's body. Admission (`terminal-surface.ts`) resolved every name to a surface and the operator
@@ -69,7 +70,7 @@ function listOutput(snapshot: TerminalSnapshot): ToolResult {
 	};
 }
 
-export function createTerminalTool(deps: TerminalToolDeps): ToolSpec {
+export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 	const { host } = deps;
 	return {
 		...terminalToolSurface,

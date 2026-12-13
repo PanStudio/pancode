@@ -1120,9 +1120,10 @@ describe("the limitation tool", () => {
 	});
 
 	it("is read class, parallel, and agrees with the classifier and plane table", () => {
-		strictEqual(limitationTool.baseActionClass, "read");
-		strictEqual(limitationTool.executionMode, "parallel");
-		const errors = validateBuiltinToolPolicy([builtin(limitationTool, SOURCE)]).filter((error: string) =>
+		const registered = builtin(limitationTool, SOURCE);
+		strictEqual(registered.baseActionClass, "read");
+		strictEqual(registered.executionMode, "parallel");
+		const errors = validateBuiltinToolPolicy([registered]).filter((error: string) =>
 			error.includes(ToolNames.Limitation),
 		);
 		deepStrictEqual(errors, []);

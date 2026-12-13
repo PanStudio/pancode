@@ -22,6 +22,7 @@ import { echoedCheckStatus } from "../domains/safety/check-command-shape.js";
 import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { CumulativeOutputMask } from "../lib/output-mask/output-mask.js";
 import { bashObservedLines } from "./bash-observed-lines.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { expandPath } from "./path-utils.js";
 import { toolPresentationPolicy } from "./presentation.js";
 import {
@@ -32,7 +33,7 @@ import {
 } from "./result-disposition.js";
 import { writeToolOffloadWithError } from "./result-shaping.js";
 import { shellExitSpeaksForCommand } from "./shell-exit-scope.js";
-import type { ToolResult, ToolResultDetails, ToolSpec } from "./tool-spec.js";
+import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
 import { DEFAULT_MAX_LINES, truncateTailAtToken } from "./truncate.js";
 import { byteLength, truncateUtf8 } from "./truncate-utf8.js";
 
@@ -426,7 +427,7 @@ function bashAbortStatus(elapsedMs: number, timeoutMs: number, cause: string | n
 		: `bash: command aborted ${span}. The host ended the run: ${cause}`;
 }
 
-export const bashTool: ToolSpec = {
+export const bashTool: BuiltinToolSurface = {
 	name: ToolNames.Bash,
 	description:
 		"Run bash in a fresh child at the workspace root (or cwd); shell state does not persist. Not for what verify, grep, find, git, run_script or data cover. Output has a 16 MiB hard cap that stops the child; run_script streams unbounded output. Default timeout 300s; use panes for long-lived processes or an explicit timeout_ms. Networking follows the host and OS isolation; disabling web_fetch does not isolate bash networking. At autonomy default it runs unasked in an OS sandbox when available (workspace and scratch roots writable, secrets hidden); otherwise read-only inspection runs and other commands are reviewed.",
@@ -452,8 +453,6 @@ export const bashTool: ToolSpec = {
 			}),
 		),
 	}),
-	baseActionClass: "execute",
-	executionMode: "sequential",
 	prepareArguments: normalizeBashArguments,
 	resolveResultDisposition: resolveBashResultDisposition,
 	async run(args, options): Promise<ToolResult> {

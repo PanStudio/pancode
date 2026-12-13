@@ -8,8 +8,9 @@ import { StringEnum } from "../engine/ai.js";
 import type { LedgerProposal, ProposedBody } from "../lib/worker-wire/agentives.js";
 import { LEDGER_POSTS_PER_ATTEMPT, parseLedgerProposal } from "../lib/worker-wire/agentives.js";
 import type { AgentLedgerPort } from "../lib/worker-wire/protocol.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { FLOW_RESTRICTIONS_DETAIL } from "./registry/verdicts.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /**
  * The ledger tool: the agent ledger, which is the coordination surface the
@@ -190,7 +191,7 @@ function boardOutput(port: AgentLedgerPort, kinds: ReadonlyArray<string>, since:
 	})}\n\nboard as of sequence ${board.watermark} (${board.open ? "open" : "closed"}; delivered snapshot)`;
 }
 
-export function createLedgerTool(deps: LedgerToolDeps): ToolSpec {
+export function createLedgerTool(deps: LedgerToolDeps): BuiltinToolSurface {
 	return {
 		name: ToolNames.Ledger,
 		description:
@@ -262,12 +263,6 @@ export function createLedgerTool(deps: LedgerToolDeps): ToolSpec {
 			kinds: Type.Optional(Type.Array(Type.String(), { description: "Narrow a read to these kinds." })),
 			since: Type.Optional(Type.Number({ description: "Only entries after this sequence (read)." })),
 		}),
-		// Read class on purpose. A post reaches a coordination board over a
-		// one-way lane and touches no workspace, and reviewers and judges run
-		// pinned to a read-only dispatch restriction, where a write class would block
-		// the peer review this design depends on.
-		baseActionClass: "read",
-		executionMode: "sequential",
 		prepareArguments(args) {
 			const prepared = { ...args };
 			// Weak-model shapes: a bare entry number becomes "eN", a JSON-string

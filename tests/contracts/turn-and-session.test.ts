@@ -151,6 +151,7 @@ import {
 	createTurnState,
 	type TurnQueuesState,
 } from "../../src/session-control/turn-state.js";
+import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { FINISH_REPLY_REQUEST, finishTool, type SealedCompletion } from "../../src/tools/finish.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
@@ -1324,7 +1325,7 @@ describe("continuation-last-tool-call", () => {
 		const gates: string[] = [];
 		const toolChoice = createMiddlewareToolChoiceControl();
 		const toolRegistry = createRegistry({ safety: createWorkerSafety() });
-		toolRegistry.register(finishTool);
+		toolRegistry.register(builtin(finishTool, { path: "src/tools/finish.ts", scope: "core" }));
 		let prompts = 0;
 		const fx = createSessionLoopFixture({
 			session: { id: "continuation-session", cwd: dir, cwdHash: "continuation-repo" },
@@ -1718,7 +1719,7 @@ describe("continuation-last-tool-call", () => {
 				});
 				const middleware = createMiddlewareBundle({ registrations: [guard] }).contract;
 				const toolRegistry = createRegistry({ safety: createWorkerSafety(), middleware });
-				toolRegistry.register(finishTool);
+				toolRegistry.register(builtin(finishTool, { path: "src/tools/finish.ts", scope: "core" }));
 
 				const settledTurns: Array<{ bareFinishRefusals?: number; noAnswer?: string; terminal?: { cause?: string } }> = [];
 				const unsub = telemetryHub().subscribe("turn.settled", (payload: unknown) => {

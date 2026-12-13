@@ -86,6 +86,4 @@ export const steerToolSurface = {
 			),
 		),
 	}),
-	baseActionClass: "dispatch",
-	executionMode: "sequential",
 } satisfies ToolSurface;

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ToolNames } from "../../core/tool-names.js";
 import type { LoadSkillsInput } from "../../domains/hub/index.js";
+import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import { runDocsScope } from "../context/index.js";
 import {
 	commitObservationReservation,
@@ -10,7 +11,7 @@ import {
 	releaseObservation,
 	reserveObservation,
 } from "../observation.js";
-import type { ToolResult, ToolSpec } from "../tool-spec.js";
+import type { ToolResult } from "../tool-spec.js";
 import { pancodeDocsToolSurface, pancodeHubToolSurface } from "./pancode-context-surface.js";
 
 /**
@@ -21,7 +22,7 @@ import { pancodeDocsToolSurface, pancodeHubToolSurface } from "./pancode-context
  * context(scope="docs"|"hub") returned.
  */
 
-export function createPancodeDocsTool(): ToolSpec {
+export function createPancodeDocsTool(): BuiltinToolSurface {
 	return {
 		...pancodeDocsToolSurface,
 		async run(args, options): Promise<ToolResult> {
@@ -50,7 +51,7 @@ interface PancodeHubToolDeps {
 	>;
 }
 
-export function createPancodeHubTool(deps: PancodeHubToolDeps = {}): ToolSpec {
+export function createPancodeHubTool(deps: PancodeHubToolDeps = {}): BuiltinToolSurface {
 	return {
 		...pancodeHubToolSurface,
 		async run(args, options): Promise<ToolResult> {

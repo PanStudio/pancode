@@ -23,6 +23,7 @@ import { classify } from "../../src/domains/safety/action-classifier.js";
 import { compilePathPolicy, evaluatePathPolicy } from "../../src/domains/safety/path-policy.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { publishFileAtomically, withFileMutationQueue } from "../../src/tools/file-mutation-queue.js";
 import { resolveReadPath, resolveToCwd } from "../../src/tools/path-utils.js";
 import { readTool } from "../../src/tools/read.js";
@@ -96,7 +97,7 @@ describe("symlink escape admission", () => {
 		strictEqual(decision.actionClass, "system_modify");
 		strictEqual(decision.kind, "ask");
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => "default" });
-		registry.register(writeTool);
+		registry.register(builtin(writeTool, { path: "src/tools/write.ts", scope: "core" }));
 		registry.onPermissionRequired((_call, _decision, meta) => {
 			registry.cancelParkedCall(meta.requestId, "contract: denied");
 		});
@@ -212,7 +213,7 @@ describe("symlink escape admission", () => {
 		symlinkSync("../other", join(root, "allowed", "link"));
 		const safety = createWorkerSafety({ cwd: root, writeRoots: ["allowed"] });
 		const registry = createRegistry({ safety, autonomy: () => "default" });
-		registry.register(writeTool);
+		registry.register(builtin(writeTool, { path: "src/tools/write.ts", scope: "core" }));
 		const escaped = await registry.invoke({
 			tool: ToolNames.Write,
 			args: { path: "allowed/link/probe.txt", content: "x" },
@@ -323,7 +324,7 @@ describe("park without a permission listener", () => {
 
 	function defaultRegistry() {
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => "default" });
-		registry.register(writeTool);
+		registry.register(builtin(writeTool, { path: "src/tools/write.ts", scope: "core" }));
 		return registry;
 	}
 
@@ -421,7 +422,7 @@ describe("physical `..` through a symlink", () => {
 	/** A write tool call at default whose park, if any, the operator approves. */
 	async function approvedWrite(path: string, content: string) {
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => "default" });
-		registry.register(writeTool);
+		registry.register(builtin(writeTool, { path: "src/tools/write.ts", scope: "core" }));
 		registry.onPermissionRequired((_call, decision, meta) => {
 			setImmediate(() => {
 				void registry.resumeParkedCalls({
@@ -487,7 +488,7 @@ describe("physical `..` through a symlink", () => {
 		const path = "data/deeplink/../../../y.txt";
 		deepStrictEqual(writeClass(path), { actionClass: "write", reasons: [] });
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => "default" });
-		registry.register(writeTool);
+		registry.register(builtin(writeTool, { path: "src/tools/write.ts", scope: "core" }));
 		const verdict = await registry.invoke({ tool: ToolNames.Write, args: { path, content: "inside\n" } });
 		strictEqual(verdict.kind, "ok");
 		strictEqual(readFileSync(join(root, "y.txt"), "utf8"), "inside\n");
@@ -505,7 +506,7 @@ describe("physical `..` through a symlink", () => {
 		strictEqual(evaluatePathPolicy(lexical, "read", path).kind, "allow");
 		// Outside the workspace, so the read runs unattended only at yolo.
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => "yolo" });
-		registry.register(readTool);
+		registry.register(builtin(readTool, { path: "src/tools/read.ts", scope: "core" }));
 		const verdict = await registry.invoke({ tool: ToolNames.Read, args: { path } });
 		strictEqual(verdict.kind, "ok");
 		ok(verdict.kind === "ok" && verdict.result.kind === "ok" && verdict.result.output.includes("outside notes"));

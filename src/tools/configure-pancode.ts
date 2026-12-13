@@ -17,8 +17,9 @@ import {
 import { StringEnum } from "../engine/ai.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { lazyTool, type ToolSurface } from "./lazy-tool.js";
-import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
+import type { ToolConfirmation } from "./tool-spec.js";
 
 export const CONFIGURE_PANCODE_SCOPES = ["session", "thread", "project", "user"] as const;
 export type ConfigurePancodeScope = (typeof CONFIGURE_PANCODE_SCOPES)[number];
@@ -343,7 +344,7 @@ function liveRouteRequests(args: Record<string, unknown>): Array<{ path: string;
  * card and the stale-value check unambiguous. It never accepts credentials,
  * safety, autonomy, confinement, sandbox or trust settings, or arbitrary paths.
  */
-export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec {
+export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): BuiltinToolSurface {
 	const state: ConfigurePancodeState = { pending: null, pendingRollback: null };
 	const surface: ToolSurface = {
 		name: ToolNames.ConfigurePancode,
@@ -366,8 +367,6 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 			proposalId: Type.Optional(Type.String()),
 			changeId: Type.Optional(Type.String()),
 		}),
-		baseActionClass: "write",
-		executionMode: "sequential",
 		confirmationFor(args): ToolConfirmation | undefined {
 			if (
 				configurePancodeApplyRefusal({ autonomy: deps.getAutonomy?.(), interactive: deps.interactive, readOnly: false }) !==

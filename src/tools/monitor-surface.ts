@@ -29,6 +29,4 @@ export const monitorToolSurface = {
 			}),
 		),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 } satisfies ToolSurface;

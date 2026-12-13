@@ -17,8 +17,9 @@ import type { Evidence, MemberRef, Thread, ThreadRow } from "../domains/session/
 import { type UserTask, type UserTasksStore, UserTasksStoreError } from "../domains/user-tasks/store.js";
 import { StringEnum } from "../engine/ai.js";
 import type { AskUserHandler, AskUserQuestion, AskUserResult } from "./ask-user.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /**
  * The tasks tool: the session task board. The agent declares what it is
@@ -647,7 +648,7 @@ async function runThreadScope(
 	}
 }
 
-export function createTasksTool(deps: TasksToolDeps): ToolSpec {
+export function createTasksTool(deps: TasksToolDeps): BuiltinToolSurface {
 	const reconcileUserTasks = (): ReadonlyArray<UserTask> => {
 		if (!deps.userTasks) return [];
 		const sessionId = deps.getSessionId?.();
@@ -661,7 +662,7 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 		return deps.userTasks.reconcile(links, sessionId);
 	};
 
-	const spec: ToolSpec = {
+	const spec: BuiltinToolSurface = {
 		name: ToolNames.Tasks,
 		description:
 			"Live session task board for three or more authorized steps or any dispatched work. plan replaces the board; " +
@@ -699,8 +700,6 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 				}),
 			),
 		}),
-		baseActionClass: "read",
-		executionMode: "sequential",
 		prepareArguments(args) {
 			const prepared = { ...args };
 			if (prepared.scope === "thread") return prepared;

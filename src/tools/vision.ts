@@ -4,9 +4,10 @@ import { realpath } from "node:fs/promises";
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import type { ImageContent } from "../engine/types.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { prepareBoundedImage, readBoundedRegularFile } from "./file-references.js";
 import { resolveReadPath } from "./path-utils.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 import { VISION_LIMITS, type VisionSidecar } from "./vision-sidecar.js";
 
 const MAX_SOURCE_IMAGE_BYTES = 20_000_000;
@@ -14,7 +15,7 @@ const MAX_SOURCE_IMAGE_BYTES = 20_000_000;
 export function createVisionTool(
 	sidecar: VisionSidecar,
 	deps: { getRecentImages?: () => ReadonlyArray<ImageContent> } = {},
-): ToolSpec {
+): BuiltinToolSurface {
 	return {
 		name: ToolNames.Vision,
 		description:
@@ -23,8 +24,6 @@ export function createVisionTool(
 			path: Type.Optional(Type.String({ description: "Image file path. Omit to use the latest attached image." })),
 			question: Type.String({ description: "A specific question the vision model should answer from the image." }),
 		}),
-		baseActionClass: "read",
-		executionMode: "parallel",
 		available: () => sidecar.configured(),
 		async run(args, options): Promise<ToolResult> {
 			const path = typeof args.path === "string" ? args.path.trim() : "";
