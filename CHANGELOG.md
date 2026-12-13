@@ -9,6 +9,8 @@
 - Narrow phone screens keep headers, approval marks, composer buttons and keyboard navigation usable.
 - An idle browser window reloads by itself after an upgrade, and waits while a turn is running or you have unsent text or attachments.
 - Saved screenshots and images now open right inside the session's Artifacts panel.
+- Starting a session from your phone or the browser works when the service runs with a bare environment, and a failed start is reported in one short sentence. Ending the session also removes its private terminal host.
+- A terminal, the browser and an ACP client can join and leave the same running session. Each one joins from a single snapshot, without repeated messages or decisions.
 
 ### Start screen, window and launchers
 
@@ -17,6 +19,7 @@
 - In split panes, the mouse wheel scrolls the pane under your pointer, zoom-in works with shifted `=`, and focus stays where you put it across tab and split changes.
 - The Windows Start Menu entry now opens the PanCode installation it was installed with. Opening folders from WSL or a Linux desktop launcher keeps your home folder and handles spaces in Windows paths.
 - On first start, import the skills you use in one step. Each hook, server and instruction file needs your approval. If you have both Windows and WSL installs, choose once which one the Start Menu opens.
+- The PanCode window (0.5.32-13) opens tabs on another machine over SSH. After a dropped connection it reconnects to the same remote session, and `pancode remote-tab` exits with code 4 once that session has ended.
 
 ### Work that no longer gets lost
 
@@ -32,6 +35,8 @@
 - The data-analytics pack now checks table grain directly on Excel workbooks without exporting a CSV first.
 - `pancode analytics` adds an opt-in choice for usage counts. It starts off and sends nothing in this release.
 - Use `/voice` to dictate into your draft without sending it. Save corrections and phrase expansions with `/voice words`.
+- On a cold start, routes that name an agent PanCode has not registered yet are checked again once agents register, and each notice names the settings file the route came from.
+- Remote dispatch over SSH passes `--` before the host, so a host name is never read as an `ssh` option.
 
 ## 0.9.9-rc.2 - 2026-12-11
 
