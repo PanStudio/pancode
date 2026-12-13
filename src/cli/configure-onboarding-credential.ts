@@ -133,7 +133,9 @@ export const CREDENTIAL_STEP: Step = {
 	run: async (wizard, answers) => {
 		const runtime = answers.runtime;
 		if (!runtime) return "back";
-		const stored = describeAuthStatus(runtime, answers.existing);
+		// An edit can switch runtimes; the old connection's credential belongs to the old provider.
+		const sameRuntime = answers.existing?.runtime === runtime.id;
+		const stored = describeAuthStatus(runtime, sameRuntime ? answers.existing : undefined);
 		const hasStored = stored !== "none stored";
 		// A sign-in the operator stops with Esc asks this question again, so the loop.
 		while (runtime.auth === "oauth") {
@@ -180,8 +182,7 @@ export const CREDENTIAL_STEP: Step = {
 				return "next";
 			}
 			if (result.value === "oauth-connect") {
-				// An edit can switch runtimes; the old connection's profile belongs to the old provider.
-				const profile = answers.existing?.runtime === runtime.id ? answers.existing.auth?.oauthProfile : undefined;
+				const profile = sameRuntime ? answers.existing?.auth?.oauthProfile : undefined;
 				const connected = await connectOAuth(wizard, runtime, profile);
 				if (connected === "stopped") continue;
 				if (connected === "failed") {

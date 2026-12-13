@@ -138,7 +138,13 @@ export const REVIEW_STEP: Step = {
 							: answers.credential === "keep"
 								? ["Keep the saved credential."]
 								: answers.runtime?.auth === "oauth"
-									? ["Browser sign-in is saved immediately.", describeAuthStatus(answers.runtime, answers.existing)]
+									? [
+											"Browser sign-in is saved immediately.",
+											describeAuthStatus(
+												answers.runtime,
+												answers.existing?.runtime === answers.runtime.id ? answers.existing : undefined,
+											),
+										]
 									: ["No API key selected.", "SDK/app sessions are not inspected."]),
 					"No generation checked key validity.",
 				],
