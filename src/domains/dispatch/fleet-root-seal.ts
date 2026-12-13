@@ -85,13 +85,14 @@ export function inspectFleetRootSeal(rootId: string): FleetRootSeal | null {
 	): FleetRootSeal => ({ ...base, state, reason, detail });
 	if (journal?.broken != null) return verdict("failed", "chain-mismatch", `event journal ${journal.broken}`);
 	if (sealLine === null) {
-		if (record.endedAt === null) {
-			const ownerRecord = readFleetRootRecord(rootId);
-			if (ownerRecord !== null && fleetRootState(ownerRecord, readFleetResult(rootId) !== null) === "orphaned") {
-				return verdict("unsealed", "unsealed", "the owning process exited before the root sealed");
-			}
+		const ownerRecord = record.endedAt === null ? readFleetRootRecord(rootId) : null;
+		const ownerState =
+			ownerRecord === null ? null : fleetRootState(ownerRecord, readFleetResult(rootId) !== null);
+		if (ownerState === "orphaned")
+			return verdict("unsealed", "unsealed", "the owning process exited before the root sealed");
+		// A saved result, including the owner_gone one startup recovery writes, ends the root as surely as endedAt.
+		if (record.endedAt === null && ownerState !== "sealed" && ownerState !== "result_not_saved")
 			return verdict("pending");
-		}
 		return verdict("unsealed", "unsealed", "the root ended without a fleet_sealed journal line");
 	}
 	if (sha256Hex(readFileSync(fleetRunPath(rootId))) !== sealLine.manifestDigest)

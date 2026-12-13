@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `pancode fleet verify` now reports a fleet root whose owning process died before the root sealed as unsealed, as `fleet list` already showed it orphaned. It used to answer pending, and `--exit-code` returned 75 on every call, so a script waiting for it to settle never ended.
+- `pancode fleet verify` now reports a fleet root whose owning process died before the root sealed as unavailable with reason `unsealed`, and `--exit-code` exits 1, also after startup recovery has recorded the dead owner. It used to answer pending, and `--exit-code` returned 75 on every call, so a script waiting for it to settle never ended.
 - When a dispatch's capacity slot cannot be handed back to the shared admission store, PanCode retries the release on its next heartbeat and reports it. It used to keep the slot taken until the process exited, and a run whose finish had already failed could end without its failed event.
 - An agent you route by name to an Antigravity connection, such as `coder`, `tester` or `documenter`, now shows as routed in `pancode routes`, the route views, `pancode doctor` and what Panos reads about your settings, where it used to say `cannot serve agent`. A recipe Antigravity cannot run, such as `reviewer`, now says why and to route it to another connection, and an Antigravity connection set as the `agents` default says it cannot be one and to route agents to it by name.
 - A file written by the write, edit or artifact tool lands in the directory that was checked, even when that directory is moved or replaced by a link during the write. On Linux, a directory that cannot be opened for reading no longer takes such a write.
