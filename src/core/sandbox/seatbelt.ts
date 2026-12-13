@@ -9,12 +9,12 @@ import type { SandboxInvocation, SandboxInvocationSpec } from "./types.js";
 export const SEATBELT_EXECUTABLE = "/usr/bin/sandbox-exec";
 
 /**
- * UNVERIFIED: no macOS host was available when this was written. The profile
- * follows the shape of Codex CLI's workspace-write seatbelt policy, and
+ * The profile follows the shape of Codex CLI's workspace-write seatbelt policy, and
  * `sandboxAvailability()` only selects it after `sandbox-exec` accepts it on a
  * trivial command, so a profile the kernel rejects degrades `auto` to
- * unsandboxed instead of breaking every worker command. Nothing here has been
- * exercised against a real build, test run, or network probe on macOS.
+ * unsandboxed instead of breaking every worker command. The network rules ran on
+ * a macOS runner with curl, npm, pip and git (#32); a real build or test run and
+ * the rules marked UNVERIFIED below have not.
  *
  * Semantics mirror the bubblewrap builder: read everything except masked
  * secrets, write only the writable roots, the Git paths the run may write and
@@ -38,8 +38,8 @@ const SEATBELT_BASE_POLICY = [
 ];
 
 /**
- * UNVERIFIED: starting Mach service allowlist for network-off and proxied
- * launches (#32); the macOS proof job's sandbox denial log refines it.
+ * Mach services a network-off or proxied launch may look up (#32): enough for
+ * curl, npm, pip and git on a macOS runner; another tool may need one more.
  * Unrestricted `(allow mach-lookup)` lets tools such as `open` ask
  * LaunchServices to fetch outside socket rules, so LaunchServices
  * (`com.apple.coreservices.launchservicesd`, `com.apple.lsd.*`),
@@ -71,7 +71,7 @@ const SEATBELT_RESTRICTED_MACH_RULE = `(allow mach-lookup ${SEATBELT_RESTRICTED_
 ).join(" ")})`;
 
 /**
- * UNVERIFIED like the rest of this profile. A granted network otherwise lets
+ * UNVERIFIED on a Mac. A granted network otherwise lets
  * a contained command connect to any Unix-domain socket it can see, such as a
  * terminal multiplexer's or a daemon's control socket, which runs commands
  * outside the sandbox. They come after `(allow network*)` because a later
@@ -188,8 +188,7 @@ export function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: st
 	if (revealedRead > 0) lines.push(`(allow file-read* ${paramRule("REVEAL_READ", revealedRead)})`);
 	if (revealedWrite > 0) lines.push(`(allow file-write* ${paramRule("REVEAL_WRITE", revealedWrite)})`);
 	if (maskedFiles > 0) lines.push(`(deny file-read* file-write* ${literalRule("MASKED_FILE", maskedFiles)})`);
-	// UNVERIFIED until the macOS proof job runs (#32): without open network,
-	// `(deny default)` refuses every socket, and a loopback egress bridge
+	// Without open network (#32), `(deny default)` refuses every socket, and a loopback egress bridge
 	// re-opens only outbound IP to the launch's proxy port with no
 	// mDNSResponder rule so direct name lookups fail and the proxy resolves them.
 	lines.push(spec.network ? "(allow mach-lookup)" : SEATBELT_RESTRICTED_MACH_RULE);

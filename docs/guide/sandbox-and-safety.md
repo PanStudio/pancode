@@ -375,8 +375,8 @@ with `unsandboxed: true`. On macOS, `proxied` commands reach the network only
 through PanCode's proxy on a per-launch loopback port with a per-launch
 password that other users' programs do not have; other loopback services and
 direct name lookups are unreachable, so a test server a command starts cannot
-be called by its own client. This macOS egress path has not yet been proven on
-a Mac.
+be called by its own client. `safety.egress.main.mode: open` in your user
+settings allows it, with the network unmonitored.
 
 ## Workers
 
