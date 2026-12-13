@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A transient failure opening the live session's telemetry journal now retries on the next call instead of stopping journaling for the rest of the session, and long-lived hosts bound memory for cold session views and quota history.
 - Telemetry from removed sessions is now pruned under the normal retention budget instead of being held forever, and a daily retention sweep interrupted while planning retries on the next run instead of skipping the day.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
