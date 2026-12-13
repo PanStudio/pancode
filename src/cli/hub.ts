@@ -73,6 +73,7 @@ import {
 	refreshRemoteIndex,
 } from "../domains/hub/hub-trust.js";
 import { type HubPackValidationResult, validateHubPack } from "../domains/hub/hub-validation.js";
+import { delistedHubCopyNotice } from "../domains/hub/index.js";
 import { bareSkillRemedy, isBareSkillDirectory, packageBareSkill } from "../domains/hub/skills/bare-skill.js";
 import { knownSkillNames } from "../domains/hub/skills/marketplace.js";
 import { HUB_VERIFIED_LICENSES, pluginLocalPath } from "../domains/plugins/catalog.js";
@@ -651,12 +652,17 @@ async function updateEveryCopy(
 	emit: (value: unknown) => void,
 ): Promise<number> {
 	const catalog = readCommandCatalog(options);
-	const copies = listOperatorCopies({
+	const allCopies = listOperatorCopies({
 		cwd: options.cwd,
 		...(parsed.scope ? { scope: parsed.scope } : {}),
 		all: true,
 		catalogByRef: catalog.byRef,
-	}).filter((copy) => copy.update && copy.update.reason !== "behind-bundled");
+	});
+	const copies = allCopies.filter((copy) => copy.update && copy.update.reason !== "behind-bundled");
+	const delisted = allCopies.flatMap((copy) => {
+		const message = delistedHubCopyNotice(copy, copy.record, catalog.entries);
+		return message ? [{ ref: copy.ref, scope: copy.scope, message }] : [];
+	});
 	const outdated = copies.filter((copy) => copy.kind !== "extension");
 	const extensions = copies.filter((copy) => copy.kind === "extension");
 	const results: Array<{
@@ -681,14 +687,21 @@ async function updateEveryCopy(
 	}
 	const ok = results.every((result) => result.ok);
 	if (parsed.json)
-		emit({ ok, results, skipped: extensions.map((copy) => ({ ref: copy.ref, scope: copy.scope, reason: "extension" })) });
+		emit({
+			ok,
+			results,
+			skipped: extensions.map((copy) => ({ ref: copy.ref, scope: copy.scope, reason: "extension" })),
+			delisted,
+		});
 	else {
 		if (last) printRefreshNote(last, options.cwd);
 		for (const copy of extensions)
 			process.stdout.write(
 				`skipped ${copy.ref} (${copy.scope}): update it on its own with pancode hub update ${copy.ref} --${copy.scope}\n`,
 			);
-		if (copies.length === 0) process.stdout.write("every installed package matches its catalog\n");
+		for (const entry of delisted) process.stdout.write(`${entry.message}\n`);
+		if (copies.length === 0 && delisted.length === 0)
+			process.stdout.write("every installed package matches its catalog\n");
 	}
 	return ok ? 0 : 1;
 }
@@ -956,6 +969,7 @@ function runHubInspect(
 			pack: installed.pack,
 			...(installed.record ? { record: installed.record } : {}),
 			catalogEntry,
+			catalogEntries: catalog.entries,
 		});
 		const copy = inspection.copy;
 		const ok = installed.valid && inspection.valid;

@@ -159,7 +159,7 @@ function missingCapabilityRemedy(names: ReadonlyArray<string>): string {
 
 /**
  * A JSON-RPC error answer, for every method. A server explains a refusal in
- * `data.detail` or a string `data` (AutoTLDR names the refused path there), and
+ * `data.detail` or a string `data` (PanTLDR names the refused path there), and
  * the bare message alone ("Invalid params") left the model guessing, so the
  * explanation follows the code. The whole error object stays on `data`.
  */

@@ -373,10 +373,12 @@ so another command in the same call can reach it on `localhost`, but your
 browser cannot; start a dev server you want to open from your own shell, or
 with `unsandboxed: true`. On macOS, `proxied` commands reach the network only
 through PanCode's proxy on a per-launch loopback port with a per-launch
-password that other users' programs do not have; other loopback services and
-direct name lookups are unreachable, so a test server a command starts cannot
-be called by its own client. `safety.egress.main.mode: open` in your user
-settings allows it, with the network unmonitored.
+password that other users' programs do not have, and direct name lookups fail.
+A Mac has one `localhost` for every program, so a command can call a test
+server it started, and it can also call every other service on this Mac's
+`localhost`, databases and Docker included, without asking. A server
+that listens on every address also answers on this Mac's network address, so
+bind a test server to `127.0.0.1`. `off` closes `localhost` too.
 
 ## Workers
 

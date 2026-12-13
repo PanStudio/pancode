@@ -2,13 +2,13 @@ rows:
   - kind: plugin
     publisher: panstudio
     name: panwrite
-    version: 1.2.0
+    version: 1.4.0
     description: Portable, evidence-grounded academic research and writing workflows.
     source:
       repo: https://github.com/PanStudio/panwrite
-      commit: 92114d4d060c2f4eb0cb6482d3f63fc25dd24a95
+      commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
       subdir: pancode/plugin
-    sha256: ed40607b531b437754238b3e3bf6ec109a108d7de3e1bf14bec93bb3af75804c
+    sha256: 508a5ef195ca3c52baa2b39246bd1c571994cae06b4dfd243ff1599d69555457
     license: Apache-2.0
     tier: verified
     category: papers-and-writing
@@ -17,13 +17,13 @@ rows:
   - kind: extension
     publisher: panstudio
     name: panwrite
-    version: 1.2.0
+    version: 1.4.0
     description: The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.
     source:
       repo: https://github.com/PanStudio/panwrite
-      commit: 92114d4d060c2f4eb0cb6482d3f63fc25dd24a95
+      commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
       subdir: pancode/extension
-    sha256: ad233fae22a5c21ebc02dfb12a6f98ea7abcba8b40719cffc5bd9752c1364486
+    sha256: c370ea903a5b05d066cd7fbc941ac3f362fb616d4b3f61b4712171b48ff7e7be
     license: Apache-2.0
     tier: verified
     plugin: panwrite

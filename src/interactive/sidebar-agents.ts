@@ -13,6 +13,7 @@ import { mailHost } from "../domains/agentives/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { HEARTBEAT_INTERVAL_MS } from "../lib/heartbeat/heartbeat.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
+import { confirmAndStopLiveSession } from "./session-stop-action.js";
 import { askOne } from "./sidebar-goals.js";
 import type { SidebarGoalActionResult } from "./sidebar-nav.js";
 import type { SidebarAgentsInput, SidebarMenuAction } from "./sidebar-nav-model.js";
@@ -198,6 +199,24 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 				return { status: "blocked", reason: `${name} has already ended.` };
 		}
 		if (action.op === "message") return message(action.address, name);
+		if (action.op === "stop") {
+			if (isWorker || !action.address.startsWith("session:")) {
+				return { status: "blocked", reason: "Stop session applies to sessions, not worker runs." };
+			}
+			const sessionId = action.address.slice("session:".length);
+			const outcome = await confirmAndStopLiveSession({
+				ask: deps.ask,
+				sessionId,
+				label: clipPlain(sanitizeCallTargetText(action.name), NAME_CELLS),
+				reason: "agents rail stop",
+			});
+			if (disposed || outcome.status === "cancelled") return { status: "cancelled" };
+			listed = null;
+			deps.refresh(true);
+			if (!outcome.ok) return { status: "blocked", reason: outcome.text };
+			deps.notify(outcome.text);
+			return { status: "done" };
+		}
 		const cwd = listing?.cwd ?? action.cwd;
 		const why = await deps.tabs?.[action.op]({
 			address: action.address,

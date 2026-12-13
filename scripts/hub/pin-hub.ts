@@ -574,7 +574,7 @@ const BUNDLED_CATALOG_ASSIGNMENTS: Readonly<Record<HubRequirementRef, { category
 	"plugin:hpc": { category: "science-and-data", lineage: NATIVE },
 	"plugin:life-science": { category: "science-and-data", lineage: NATIVE },
 
-	// Documents and knowledge (2 bundled; autotldr and keepindex are external)
+	// Documents and knowledge (2 bundled; pantldr and keepindex are external)
 	"skill:report-writing": {
 		category: "documents-and-knowledge",
 		lineage: synthesized("Synthesized cross-model narrative report drafting workflow tailored for PanCode."),

@@ -28,6 +28,7 @@ import {
 } from "../lib/herdr/remote-tab-host.js";
 import {
 	bindPantermSshWorkspace,
+	queryPantermRemoteAction,
 	queryPantermSshWorkspaceTarget,
 	reportPantermAttachmentState,
 } from "../lib/panterm/control.js";
@@ -952,6 +953,69 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 	if (preflightIdentityError !== null) {
 		await pushAttachmentState("disconnected", "failed");
 		return fail(preflightIdentityError, REMOTE_TAB_EXIT_CODES.failed);
+	}
+
+	// Execute one-shot explicit host actions queued by the PanTerm window tab menu or recovery card
+	// (`end` stops the verified remote host owner and saves history; `orphans` lists managed host refs;
+	// `detach` and `reattach` need no extra branch here because the default attach/reconnect path handles them).
+	const pendingAction = await queryPantermRemoteAction(paneId, capability, target.generation, controlOpts);
+	if (pendingAction.ok && pendingAction.action === "end") {
+		if (!isSafeRemoteTabRef(target.ref)) {
+			await pushAttachmentState("disconnected", "failed");
+			return fail("cannot stop remote session: no valid bound host ref on this tab", REMOTE_TAB_EXIT_CODES.usage);
+		}
+		const beforeEnd = await runSshJsonControl(endpoint, verifiedPeer, { kind: "status", ref: target.ref }, env);
+		const discoveredMember =
+			beforeEnd.ok && typeof beforeEnd.data.memberId === "string" && beforeEnd.data.memberId.length > 0
+				? beforeEnd.data.memberId
+				: target.member;
+		const ended = await runSshJsonControl(endpoint, verifiedPeer, { kind: "end", ref: target.ref }, env);
+		if (!ended.ok || ended.data.ok !== true || parseLifecycleState(ended.data.status) !== "ended") {
+			const msg = !ended.ok
+				? ended.error
+				: typeof ended.data.error === "string"
+					? ended.data.error
+					: `remote host did not confirm end of '${target.ref}'`;
+			await pushAttachmentState("disconnected", "failed");
+			return fail(msg, REMOTE_TAB_EXIT_CODES.failed);
+		}
+		if (discoveredMember.length > 0 && discoveredMember !== target.member) {
+			await bindPantermSshWorkspace(
+				{
+					paneId,
+					capability,
+					generation: target.generation,
+					seq: nextSeq(),
+					hostId: target.hostId,
+					peer: verifiedPeer.peer,
+					ref: target.ref,
+					cwd: target.cwd,
+					member: discoveredMember,
+				},
+				controlOpts,
+			);
+		}
+		await pushAttachmentState("ended", "done");
+		process.stdout.write(`Stopped remote session ${target.ref} on ${target.hostId}.\n`);
+		return REMOTE_TAB_EXIT_CODES.ended;
+	}
+	if (pendingAction.ok && pendingAction.action === "orphans") {
+		const listed = await runSshJsonControl(endpoint, verifiedPeer, { kind: "list" }, env);
+		if (!listed.ok) return fail(listed.error, REMOTE_TAB_EXIT_CODES.failed);
+		const entries = Array.isArray(listed.data.entries) ? listed.data.entries : [];
+		if (entries.length === 0) {
+			process.stdout.write(`No managed PanCode sessions found on ${target.hostId}.\n`);
+		} else {
+			for (const entry of entries) {
+				const rec = asRecord(entry);
+				if (rec === null) continue;
+				const refStr = typeof rec.ref === "string" ? rec.ref : "?";
+				const stStr = typeof rec.status === "string" ? rec.status : "unknown";
+				const cwdStr = typeof rec.cwd === "string" ? rec.cwd : "";
+				process.stdout.write(`${refStr}  ${stStr}  ${cwdStr}\n`);
+			}
+		}
+		return REMOTE_TAB_EXIT_CODES.ok;
 	}
 
 	const resolvedSession = await openOrInspectRemoteTabSession(target, endpoint, verifiedPeer, env);
