@@ -78,6 +78,9 @@ export interface DockEntry {
 	island?: boolean;
 }
 
+/** The fullscreen editor reserves at least the two rails and one input row. */
+export const MIN_EDITOR_ROWS = 3;
+
 /** Every open menu shares this body height while the terminal has room. */
 export const DOCK_BODY_ROWS_MAX = 16;
 /** Two editor rails, the transcript's trailing spacer and two rows of conversation, in addition to the live footer. */
@@ -170,7 +173,7 @@ function terminalRows(tui: object): number {
 
 /** A page fills the remaining space, down to one body row on a short terminal. */
 export function dockCanvasRows(tui: object): number {
-	return Math.max(1, terminalRows(tui) - DOCK_RESERVED_ROWS - (footerHeights.get(tui) ?? 2));
+	return Math.max(1, terminalRows(tui) - DOCK_RESERVED_ROWS - dockFooterRows(tui));
 }
 
 /** Body rows the dock draws on this terminal. */
@@ -212,6 +215,11 @@ export function dockGrowthRows(tui: object, fill = false): number {
 export function dockAdaptiveRows(tui: object, wanted: number, fill = false): number {
 	const ceiling = dockGrowthRows(tui, fill);
 	return Math.max(Math.min(DOCK_COMPACT_ROWS, ceiling), Math.min(ceiling, Math.floor(wanted)));
+}
+
+/** Height of the footer below the editor, for translating pointer reports over a modal dock. */
+export function dockFooterRows(tui: object): number {
+	return footerHeights.get(tui) ?? 2;
 }
 
 export function setDockFooterRows(tui: object, rows: number): boolean {

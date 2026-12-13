@@ -202,6 +202,7 @@ export interface InteractiveInputRuntimeDeps {
 		markSteerTarget?(run: { runId: string; agentId: string }): void;
 		dropSteerTarget?(): string | null;
 		isShowingAutocomplete?(): boolean;
+		dockLatestAt?(x: number, y: number): boolean;
 	};
 	editorSubmit: {
 		openExternalEditorForInput(): void;
@@ -381,12 +382,13 @@ function buildOverlayKeyDeps(
 const SGR_POINTER = new RegExp(`^${String.fromCharCode(27)}\\[<(\\d+);(\\d+);(\\d+)([Mm])$`);
 
 /**
- * Allow unmodified clicks on the mounted fullscreen `sideRail` column through
+ * Allow unmodified clicks on the side rail and the dock's return marker through
  * internal panel overlays while keeping drag-selection over the panel body intact.
  */
 function createChromePointerGate(
 	tui: ApplicationInputTui | undefined,
 	canSwitchPanel: () => boolean,
+	dockLatestAt: (x: number, y: number) => boolean,
 	getSideRailWidth?: () => number,
 ): { track(data: string): void; allowOverlay(data: string): boolean } {
 	let active = false;
@@ -404,7 +406,7 @@ function createChromePointerGate(
 			const col = Number(match[2]);
 			const buttonKind = button & 3;
 			const railWidth = (buttonKind === 0 || buttonKind === 2) && canSwitchPanel() ? (getSideRailWidth?.() ?? 0) : 0;
-			active = col >= 1 && col <= railWidth;
+			active = (col >= 1 && col <= railWidth) || (buttonKind === 0 && dockLatestAt(col - 1, Number(match[3]) - 1));
 		},
 		allowOverlay(data: string): boolean {
 			if (!(tui instanceof TuiAltScreen)) return false;
@@ -706,6 +708,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 	const chromePointer = createChromePointerGate(
 		deps.tui,
 		() => !search() && !leaderKeys.isPending() && canSwitchPanel(),
+		(x, y) => deps.editor.dockLatestAt?.(x, y) ?? false,
 		deps.actions.getSideRailWidth,
 	);
 	const removeReload = deps.keybindings.onReload?.(() => leaderKeys.reset());

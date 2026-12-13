@@ -14,6 +14,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
+import type * as LatestRail from "./composer-latest.js";
 import {
 	type DockEntry,
 	type DockSpringController,
@@ -81,6 +82,9 @@ function sanitizeDictationText(text: string): string {
 	return out.replace(/\s+/gu, " ").trim();
 }
 
+/** Loaded after boot: the first frame follows the live edge and never draws the marker. */
+let latestRail: typeof LatestRail | undefined;
+
 export class PancodeEditor extends Editor {
 	private pastedBangOffsets = new Set<number>();
 	private pasteExpansion: { revision: number; visible: string; text: string } | null = null;
@@ -88,9 +92,11 @@ export class PancodeEditor extends Editor {
 	private revision = 0;
 	private renderedSkinEpoch = skinEpoch();
 	private readonly surfacePainters = new Map<string, (line: string) => string>();
+	private showLatest = false;
+	private dockLatest: "top" | "bottom" | null = null;
 	private renderedTopHidden = 0;
 	private renderedBottomHidden = 0;
-	private topBorderCache: { key: string; line: string } | null = null;
+	private topBorderCache: { key: string; line: string; latest: boolean } | null = null;
 	private bottomBorderCache: { key: string; line: string } | null = null;
 	private surfaceCache: { key: string; lines: string[] } | null = null;
 	/** Right opened the `@` viewer; it stays open while the list does and shows whichever file row is selected. */
@@ -323,6 +329,16 @@ export class PancodeEditor extends Editor {
 		super(tui, editorTheme(pancodeTheme()), { autocompleteMaxVisible: PancodeEditor.suggestionListRows(tui) });
 		this.dockHost = tui;
 		this.dockSpring = dockSpringFor(tui);
+		if (latestRail === undefined) {
+			void import("./composer-latest.js").then(
+				(rail) => {
+					latestRail = rail;
+				},
+				() => {
+					// Without the module the rail shows no marker; End and the wheel still return to the live edge.
+				},
+			);
+		}
 	}
 
 	/** Keep a one-shot clock ticking until `duration` passes, unless a newer motion replaced the one started at `startedAt`. */
@@ -645,7 +661,7 @@ export class PancodeEditor extends Editor {
 			loops: eligible ? loops : [],
 			loopNow,
 			bottomMotion: railMotion ?? (eligible ? sweep : undefined),
-			topKey: `${base}|${draftOp}|${note}|${queuedCount}|${queueKey}${this.railMotionKey(voiceSweep)}`,
+			topKey: `${base}|${draftOp}|${note}|${queuedCount}|${queueKey}|${this.showLatest}${this.railMotionKey(voiceSweep)}`,
 			bottomKey: `${base}|${inspection}|${terms}|${shellLearned}|${loopKey}${this.railMotionKey(sweep)}`,
 		};
 	}
@@ -684,13 +700,21 @@ export class PancodeEditor extends Editor {
 			left = [draftLabel, note ? theme.style("draftState", note, { bold: true }) : ""].filter(Boolean).join(separator);
 		}
 		const modeLabel = yolo ? theme.fg("yoloLabel", "YOLO") : "";
-		let right = [position, this.queuedSummary(width, theme, queuedCount, queueKey), modeLabel]
-			.filter(Boolean)
-			.join(separator);
+		const protectedLabel = mode === "CONFIRM" || (steer && (!steer.live || steer.queued));
+		const reserved = protectedLabel ? visibleWidth(left) : 1;
+		const latest = this.showLatest ? (latestRail?.composerLatest(theme, width, reserved, yolo) ?? "") : "";
+		const rightLabel = (compact: boolean) =>
+			[position, this.queuedSummary(width, theme, queuedCount, compact ? "" : queueKey), modeLabel, latest]
+				.filter(Boolean)
+				.join(separator);
+		let right = rightLabel(false);
 		const bothChrome = left && right ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE;
 		if (right && visibleWidth(left) + visibleWidth(right) + bothChrome > width) {
-			right = [position, this.queuedSummary(width, theme, queuedCount), modeLabel].filter(Boolean).join(separator);
-			if (modeLabel && visibleWidth(right) + bothChrome > width) right = modeLabel;
+			right = rightLabel(true);
+			// Keep the return target intact. Review keys yield first, then counts, before a decision is cut.
+			if ((latest || modeLabel) && visibleWidth(right) + bothChrome + (latest ? reserved : 0) > width) {
+				right = [modeLabel, latest].filter(Boolean).join(separator);
+			}
 		}
 		if (left) {
 			const room = Math.max(1, width - (right ? visibleWidth(right) + OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE));
@@ -709,7 +733,7 @@ export class PancodeEditor extends Editor {
 			},
 			rail,
 		);
-		this.topBorderCache = { key: cacheKey, line };
+		this.topBorderCache = { key: cacheKey, line, latest: latest !== "" };
 		return line;
 	}
 
@@ -866,6 +890,26 @@ export class PancodeEditor extends Editor {
 		return line;
 	}
 
+	/** Cards and menus own their rails. Add the marker only in spare space after their decision and key hints. */
+	private dockRight(width: number, left: string, right: string, rail: "top" | "bottom"): string {
+		const marker = latestRail;
+		const label = marker?.scrolledBack(this.dockHost) ? marker.withDockLatest(pancodeTheme(), width, left, right) : null;
+		if (label === null) return right;
+		this.dockLatest = rail;
+		return label;
+	}
+
+	private latestRow(): number {
+		if (this.dockLatest === "bottom") return (this.autocompleteRowMap?.length ?? 0) - 1;
+		return this.dockLatest === "top" || (this.showLatest && this.topBorderCache?.latest) ? 0 : -1;
+	}
+
+	/** The modal gate sees screen coordinates. The editor checks the local cell again after layout dispatch. */
+	dockLatestAt(x: number, y: number): boolean {
+		if (!this.dockLatest || !latestRail) return false;
+		return latestRail.latestAtScreen(this.dockHost, this.autocompleteRowMap?.length ?? 0, this.latestRow(), x, y);
+	}
+
 	/**
 	 * The top rule of a focused surface: its own title at the left (`━ Models ━`) and, when the surface itself waits on
 	 * the operator (approval card or interview question), its own pending state at the right. Status Row 1 directly
@@ -878,6 +922,7 @@ export class PancodeEditor extends Editor {
 		rail: EditorRailState,
 		title: { plain: (room: number) => string; paint: (text: string) => string },
 		pending: RuleUnit | null,
+		hasTopRail: boolean,
 	): string {
 		const separator = theme.fg("separator", ` ${GLYPH.sep} `);
 		const yolo = rail.yolo ? { text: "YOLO", paint: (text: string) => theme.fg("yoloLabel", text) } : null;
@@ -901,7 +946,8 @@ export class PancodeEditor extends Editor {
 			title: room > 0 ? truncateToWidth(title.plain(room), room, GLYPH.ellipsis, false) : "",
 			units: required,
 		};
-		const right = shown.units.map((unit) => unit.paint(unit.text)).join(separator);
+		const units = shown.units.map((unit) => unit.paint(unit.text)).join(separator);
+		const right = hasTopRail ? this.dockRight(width, shown.title, units, "top") : units;
 		return renderEditorRail(
 			theme,
 			width,
@@ -981,11 +1027,13 @@ export class PancodeEditor extends Editor {
 				paint: (text) => theme.style(tone, text, { bold: true }),
 			},
 			pending,
+			!entry.island,
 		);
 		const paddedBody = body.map((row) => padAnsi(`${pad}${row}${pad}`, width));
 		// The dock's keys get the hint role like every other rail; unpainted, they took the terminal's own
 		// foreground, which a light scheme such as Solarized sets below 4.5:1.
-		const bottomRail = this.bottomRail(width, theme, rail, right, room);
+		const bottom = entry.island ? this.dockRight(width, "", right, "bottom") : right;
+		const bottomRail = this.bottomRail(width, theme, rail, bottom, entry.island ? width - OVERLAY_RULE_BARE : room);
 		if (springs) this.dockSpring.captureFrame(entry, { topRail, body: paddedBody, bottomRail, width });
 		const lines = [topRail, ...paddedBody.slice(0, visibleRows), bottomRail];
 		// The run's state rides on the top rule, so nothing joins the dock under its key rail. An island is its own frame
@@ -1047,6 +1095,12 @@ export class PancodeEditor extends Editor {
 		const keys = [down, hint.trim().length ? theme.base("keyboardHint", hint) : ""]
 			.filter(Boolean)
 			.join(theme.fg("separator", ` ${GLYPH.sep} `));
+		const right = this.dockRight(
+			width,
+			left,
+			truncateToWidth(keys, keysRoom + downRoom, GLYPH.ellipsis, false),
+			"bottom",
+		);
 		// Draft rows hidden above the two shown are the divider's own position.
 		const up = draft.hiddenAbove > 0 ? `${GLYPH.up}${draft.hiddenAbove}` : "";
 		// While explicit steer owns focus, dim the island frame, verdict and buttons so focus reads clearly on the steer.
@@ -1081,7 +1135,8 @@ export class PancodeEditor extends Editor {
 					width,
 					{
 						...(left ? { left, leftRaw: true, leftLead: 1 } : {}),
-						...(keys ? { right: truncateToWidth(keys, keysRoom + downRoom, GLYPH.ellipsis, false), rightRaw: true } : {}),
+						right,
+						rightRaw: true,
 					},
 					rail,
 				),
@@ -1275,6 +1330,17 @@ export class PancodeEditor extends Editor {
 	}
 
 	override handleMouse(event: Parameters<Editor["handleMouse"]>[0]): ReturnType<Editor["handleMouse"]> {
+		const marker = latestRail;
+		if (
+			marker &&
+			event.y === this.latestRow() &&
+			marker.onLatestColumn(event.x, event.width) &&
+			event.button === "left" &&
+			event.type === "press" &&
+			marker.returnToLatest(this.dockHost)
+		) {
+			return { handled: true, render: false };
+		}
 		this.surfaceCache = null;
 		const rowMap = this.autocompleteRowMap;
 		if (rowMap === null) return super.handleMouse(event);
@@ -1358,6 +1424,15 @@ export class PancodeEditor extends Editor {
 		this.autocompleteRowMap = null;
 		this.paintedList = null;
 		const docked = dockTop(this.dockHost);
+		this.dockLatest = null;
+		const latest = docked === null && latestRail?.scrolledBack(this.dockHost) === true;
+		if (latest !== this.showLatest) {
+			// A closing dock can otherwise replay a snapshot from the other side of the live edge.
+			if (docked === null) this.dockSpring.reset();
+			this.showLatest = latest;
+			this.topBorderCache = null;
+			this.surfaceCache = null;
+		}
 		const completing = this.isShowingAutocomplete();
 		if (!completing) {
 			this.armingList = null;
