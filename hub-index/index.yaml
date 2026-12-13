@@ -160,7 +160,7 @@ entries:
     description: Proves merged work on the canonical base, inspects and removes
       associated worktrees through Git, deletes local branches safely, and
       audits surviving repository refs. Not for creating worktrees; use
-      worktree-create. Not for integrating branches; use worktree-merge.
+      worktree-create. Not for integrating branches; use team-lead.
     category: developer-tools
     lineage:
       kind: synthesized
@@ -174,9 +174,9 @@ entries:
       - remove merged worktree
       - closeout branch
       - branch-closeout
-    version: 0.2.0
+    version: 0.2.1
     sourceUrl: packs/skills/git/branch-closeout
-    sha256: d4622939d2482c30b10f1067ce54aea70b132657bea0443048d969ace0873e43
+    sha256: ffa0a06f87dffb1a8d9353fbe0feca13af4fd42e10ea29b9660c7d72f85e3c2a
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -298,12 +298,12 @@ entries:
       notebook."
     category: science-and-data
     lineage: *a1
-    version: 0.2.2
+    version: 0.2.3
     sourceUrl: packs/plugins/data-analytics
-    sha256: bbbba6cac9a0a488d0a7c99b4aa5c2e93aeaa840a359db99dff962d5545e6777
+    sha256: 3e83d20fec509f88e2a1282184bf75457d7c2c9af192646ee488d8e9cbaf2366
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 51417a125c6ba124363a07a91f9bfa871ce76ad8425d856c68865d5e9997930c
+    mcpDigest: dabf7858e8e1e448e6d00256273ea780d45589b09cf4ab383808e1b2ba2cf591
     provides:
       - kind: agent
         name: dashboard-builder
@@ -478,9 +478,9 @@ entries:
       - log this bug
       - ticket this behavior
       - create a tracker issue
-    version: 0.4.0
+    version: 0.4.1
     sourceUrl: packs/skills/git/file-ticket
-    sha256: b4ac7249f7047137657544e35b167dd17251bd2e791313d451e29d9f3ff56369
+    sha256: 6ad4ea80586d871483ada95d1b2ddfdefbcab740f6fc5871b4e7658b29240aba
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -519,9 +519,10 @@ entries:
     publisher: pancode
     name: fix-issue
     description: "Resolves a tracker issue end to end: fetches it, diagnoses only
-      when the issue does not name the code, fixes test-first, and self-reviews
-      against the acceptance criteria, leaving a verified uncommitted change.
-      Not for filing; use file-ticket. Not for committing or PRs; use ship."
+      when the issue does not name the code, reproduces it, fixes it and proves
+      the fix against the acceptance criteria, ending with one local commit on a
+      topic branch. Not for filing; use file-ticket. Not for pushing or PRs; use
+      ship."
     category: developer-tools
     lineage:
       kind: synthesized
@@ -535,9 +536,9 @@ entries:
       - resolve the bug in issue
       - implement this tracker issue
       - fix a GitHub issue end to end
-    version: 0.4.0
+    version: 0.5.0
     sourceUrl: packs/skills/git/fix-issue
-    sha256: 421ded80d1b0a02c207e2a1b2fceff9b46389286f5344e3bb931c9d6e88359f8
+    sha256: c344043478cae638dc6b89aee94af94fec25a69e6c727f7758a4a3b15bffa524
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1272,7 +1273,7 @@ entries:
     description: Resolves a merge, rebase, or cherry-pick stopped on conflicts by
       reconstructing both sides' intent, validating with the project's own
       checks, and completing the operation. Not for integrating many branches;
-      use worktree-merge.
+      use team-lead.
     category: developer-tools
     lineage:
       kind: synthesized
@@ -1286,9 +1287,9 @@ entries:
       - finish the merge
       - finish the rebase
       - resolve conflict markers
-    version: 0.5.0
+    version: 0.5.1
     sourceUrl: packs/skills/git/resolve-merge-conflicts
-    sha256: a8cd385e117180ac8dd2ce82b27604e91fa1cb355e4ae29992f0be6f8d6f0b58
+    sha256: 3be3895528084ad9c26606d27cef52c040b000a4a44e153d87476f3c24977e83
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1335,9 +1336,9 @@ entries:
       - commit and open the PR
       - push and open a pull request
       - get this up for review
-    version: 0.6.1
+    version: 0.6.2
     sourceUrl: packs/skills/git/ship
-    sha256: 26ba4754477c4305bf75f1bca56f2d7c98bdeb47494209f9067d42a3366573a0
+    sha256: 646298643b0ac466786a5bba16c87a29bcd630919e18b5dbde4fdb56093ddd98
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1477,9 +1478,9 @@ entries:
       - lead a multi-lane effort
       - coordinate peer sessions in worktrees
       - orchestrate implement and review lanes
-    version: 0.1.1
+    version: 0.1.2
     sourceUrl: packs/skills/workflow/team-lead
-    sha256: f6300cfb72edcac79b65e7177a861962e06cccb277d75e0cb2789da8ea07765d
+    sha256: 89b563621f4d91f73e798d10136150481209ae344e7d61936c47f03fecb49570
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1597,8 +1598,8 @@ entries:
     name: worktree-create
     description: Stands up one or more git worktrees for parallel work, each on its
       own branch with gitignored config copied in, dependencies installed, and a
-      verified health check. Not for merging finished worktrees; use
-      worktree-merge. Not for closeout; use branch-closeout.
+      verified health check. Not for merging finished worktrees; use team-lead.
+      Not for closeout; use branch-closeout.
     category: developer-tools
     lineage:
       kind: synthesized
@@ -1611,42 +1612,14 @@ entries:
       - set up worktrees for these branches
       - spin up parallel branches
       - prepare parallel worktrees
-    version: 0.7.0
+    version: 0.7.1
     sourceUrl: packs/skills/git/worktree-create
-    sha256: e2af15e1777b293fd7ab444b4c2934aad8a5039b73f18b00d99c934112f1c766
+    sha256: 438eb60cc1d2994ca82e49837f61a03f12c82d7183c44aa9943f733b7ad79b00
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
       - kind: skill
         name: worktree-create
-  - kind: skill
-    publisher: pancode
-    name: worktree-merge
-    description: Integrates finished worktree branches through one throwaway
-      integration branch, testing after each merge and running the full suite
-      before the main line moves, with exact rollback on failure. Not for
-      creating worktrees; use worktree-create. Not for closeout; use
-      branch-closeout.
-    category: developer-tools
-    lineage:
-      kind: synthesized
-      upstreams: []
-      contribution: Synthesized cross-model Git worktree integration and verification
-        workflow for PanCode.
-    audit: pass
-    triggers:
-      - merge my worktrees
-      - integrate these worktree branches
-      - combine parallel branches
-      - land finished worktrees
-    version: 0.7.0
-    sourceUrl: packs/skills/git/worktree-merge
-    sha256: e7922c53a4ec480fd7569b621367e1e7f2183ef2f2e9d636a5edd7eced2b3e56
-    license: LicenseRef-PanCode-1.0
-    tier: core
-    provides:
-      - kind: skill
-        name: worktree-merge
   - kind: plugin
     publisher: panstudio
     name: zulipchat
