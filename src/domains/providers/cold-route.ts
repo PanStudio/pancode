@@ -44,7 +44,7 @@ import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catal
 import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { acceptsImageInput, supportsVisionSidecarRuntime, visionSidecarRuntimeRefusal } from "./image-input.js";
 import { resolveModelCapabilities } from "./model-capabilities.js";
-import { hasLiveModelCatalog, modelResidencyForStatus } from "./model-discovery.js";
+import { hasLiveModelCatalog, liveCatalogListsModel, modelResidencyForStatus } from "./model-discovery.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
@@ -67,11 +67,15 @@ interface StoppedSlot {
 	runtimeId: string;
 	modelId: string;
 	cause: string;
+	/** Stopped because the connection was unavailable or down, so a probe that finds it reachable releases it. */
+	releasesWhenReachable: boolean;
 	/** The roles stopped on this slot, each announced once. */
 	roles: Set<SideRoleId>;
 }
 
 const stoppedSlots = new Map<string, StoppedSlot>();
+/** Refusals `assertSideTargetAvailable` made because the connection was unavailable or down, not the model cold. */
+const unreachableRefusals = new WeakSet<object>();
 /** `connection\0model\0session\0role\0target` for each fallback already announced. */
 const announcedFallbacks = new Set<string>();
 /** Last inactive (`off` / `unrouted`) explanation announced per role, so each change prints once. */
@@ -85,7 +89,9 @@ const emitColdRouteNotice = declareRuntimeNoticeProducer("cold-route", [
 ]);
 
 type ColdRouteProviders = Pick<ProvidersContract, "list" | "probeConnection">;
-type SideRouteProviders = Partial<Pick<ProvidersContract, "list" | "getConnection" | "getRuntime" | "knowledgeBase">>;
+type SideRouteProviders = Partial<
+	Pick<ProvidersContract, "list" | "getConnection" | "getRuntime" | "knowledgeBase" | "probeConnection">
+>;
 
 const slotKey = (connectionId: string, modelId: string): string => `${connectionId}\u0000${modelId}`;
 const runtimeIdFor = (providers: Pick<ProvidersContract, "list">, connectionId: string): string =>
@@ -170,6 +176,13 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 			null;
 		if (connection === null) return `connection ${target.connection} is not configured`;
 		const status = statusById.get(target.connection);
+		if (status !== undefined && (!status.available || status.health?.status === "down")) {
+			// A role stopped on this connection is skipped here before `refuseStoppedSlot` can ask for the probe that
+			// releases it, so ask from here.
+			if (providers?.probeConnection !== undefined && hasStoppedSlot(target.connection)) {
+				reprobe({ probeConnection: providers.probeConnection }, target.connection);
+			}
+		}
 		if (status !== undefined) {
 			if (!status.available) {
 				return status.reason
@@ -366,9 +379,26 @@ export function connectionImplementsDecide(
 	);
 }
 
+/** A cold failure for a connection that could not be reached, which a reachable probe releases (`releaseResidentColdRoutes`). */
+function unreachable(message: string): Error {
+	const error = markColdRouteFailure(new Error(message));
+	unreachableRefusals.add(error);
+	return error;
+}
+
+/** Whether a role is stopped on any slot of this connection. */
+function hasStoppedSlot(connectionId: string): boolean {
+	for (const stopped of stoppedSlots.values()) {
+		if (stopped.connectionId === connectionId) return true;
+	}
+	return false;
+}
+
 /**
  * Throw a cold-route failure when the connection's live status shows it unavailable, down, or missing `wireModelId`
- * from its live catalog, so the chain walker can advance or stop loudly before sending a request.
+ * from its live catalog, so the chain walker can advance or stop loudly before sending a request. A slot stopped on an
+ * unavailable or down connection resumes on the first probe that finds the connection reachable, since most runtimes
+ * never report the residency that releases a cold model.
  */
 export function assertSideTargetAvailable(
 	providers: Pick<ProvidersContract, "list">,
@@ -377,11 +407,10 @@ export function assertSideTargetAvailable(
 ): void {
 	const status = providers.list().find((entry) => entry.connection.id === connectionId);
 	if (!status) return;
-	if (!status.available)
-		throw markColdRouteFailure(new Error(status.reason || `connection '${connectionId}' is unavailable`));
+	if (!status.available) throw unreachable(status.reason || `connection '${connectionId}' is unavailable`);
 	if (status.health?.status === "down")
-		throw markColdRouteFailure(new Error(status.health.lastError || `connection '${connectionId}' is down`));
-	if (hasLiveModelCatalog(status) && !status.discoveredModels.includes(wireModelId)) {
+		throw unreachable(status.health.lastError || `connection '${connectionId}' is down`);
+	if (hasLiveModelCatalog(status) && !liveCatalogListsModel(status, wireModelId)) {
 		throw markColdRouteFailure(new Error(`unknown model: ${wireModelId}`));
 	}
 }
@@ -416,7 +445,7 @@ function coldCause(error: unknown): string {
 }
 
 /** Re-read the connection in the background, metadata only and one read at a time, so a model loaded since is seen. */
-function reprobe(providers: ColdRouteProviders, connectionId: string): void {
+function reprobe(providers: Pick<ProvidersContract, "probeConnection">, connectionId: string): void {
 	if (reprobing.has(connectionId)) return;
 	reprobing.add(connectionId);
 	void providers
@@ -434,7 +463,10 @@ export function refuseStoppedSlot(providers: ColdRouteProviders, connectionId: s
 	const stopped = stoppedSlots.get(slotKey(connectionId, modelId));
 	if (stopped === undefined) return;
 	reprobe(providers, connectionId);
-	throw markColdRouteFailure(new Error(stopped.cause));
+	// A probe that settles at once (a runtime with nothing to ask) may already have released the stop.
+	if (stoppedSlots.get(slotKey(connectionId, modelId)) !== stopped) return;
+	// The refusal carries the stop's own kind, so a role joining it never turns a reachability stop into a residency one.
+	throw stopped.releasesWhenReachable ? unreachable(stopped.cause) : markColdRouteFailure(new Error(stopped.cause));
 }
 
 /** Announce once, per slot, session, role and next target, that `role` moves on from a slot that failed it. */
@@ -511,17 +543,32 @@ export function coldRouteDecision(input: {
 		return "fallback";
 	}
 	let stopped = stoppedSlots.get(key);
+	const unreachableError =
+		typeof input.error === "object" && input.error !== null && unreachableRefusals.has(input.error);
 	if (stopped === undefined) {
-		stopped = { connectionId, runtimeId, modelId, cause, roles: new Set() };
+		stopped = {
+			connectionId,
+			runtimeId,
+			modelId,
+			cause,
+			releasesWhenReachable: unreachableError,
+			roles: new Set(),
+		};
 		stoppedSlots.set(key, stopped);
+	} else if (!unreachableError) {
+		// A cold model joining an unreachable stop needs residency evidence too.
+		stopped.releasesWhenReachable = false;
 	}
 	if (!stopped.roles.has(role)) {
 		stopped.roles.add(role);
+		const resumes = stopped.releasesWhenReachable
+			? `a probe of ${connectionId} finds it reachable`
+			: `a residency probe of ${connectionId} reports the model loaded`;
 		emitColdRouteNotice(
 			{
 				kind: "route-stopped",
 				level: "error",
-				message: `${name} stopped on ${slot}: ${stopped.cause}. ${name} sends nothing to that slot and does not fall back to the chat route; it resumes once a residency probe of ${connectionId} reports the model loaded, and each skipped ${role} step asks for one.`,
+				message: `${name} stopped on ${slot}: ${stopped.cause}. ${name} sends nothing to that slot and does not fall back to the chat route; it resumes once ${resumes}, and each skipped ${role} step asks for one.`,
 				connectionId,
 				runtimeId,
 				model: modelId,
@@ -642,19 +689,24 @@ export async function walkSideRouteChain<T>(options: WalkSideRouteOptions<T>): P
 
 /**
  * Release what a live probe of a connection reports resident: the roles stopped on each such slot resume with one notice,
- * and a fallback onto another target is announced again if the slot goes cold again.
+ * and a fallback onto another target is announced again if the slot goes cold again. A slot stopped because the
+ * connection was unreachable resumes as soon as the probe finds it available and not down.
  */
 export function releaseResidentColdRoutes(
-	status: Pick<ConnectionStatus, "connection" | "discoveredModelStates">,
+	status: Pick<ConnectionStatus, "connection" | "discoveredModelStates" | "available" | "health">,
 ): void {
 	const connectionId = status.connection.id;
 	const resident = (modelId: string): boolean => modelResidencyForStatus(status, modelId) === "resident";
+	const reachable = status.available && status.health?.status !== "down";
 	for (const announced of announcedFallbacks) {
 		const [connection, modelId] = announced.split("\u0000");
 		if (connection === connectionId && modelId !== undefined && resident(modelId)) announcedFallbacks.delete(announced);
 	}
 	for (const [key, stopped] of stoppedSlots) {
-		if (stopped.connectionId !== connectionId || !resident(stopped.modelId)) continue;
+		if (stopped.connectionId !== connectionId) continue;
+		const released = resident(stopped.modelId) ? "is resident again" : null;
+		const back = released ?? (stopped.releasesWhenReachable && reachable ? "is reachable again" : null);
+		if (back === null) continue;
 		stoppedSlots.delete(key);
 		const names = [...stopped.roles].map((role, index) =>
 			index === 0 ? ROLE_NAMES[role] : ROLE_NAMES[role].toLowerCase(),
@@ -662,7 +714,7 @@ export function releaseResidentColdRoutes(
 		emitColdRouteNotice({
 			kind: "route-resumed",
 			level: "info",
-			message: `${names.join(" and ")} resumed: ${connectionId}/${stopped.modelId} is resident again.`,
+			message: `${names.join(" and ")} resumed: ${connectionId}/${stopped.modelId} ${back}.`,
 			connectionId,
 			runtimeId: stopped.runtimeId,
 			model: stopped.modelId,

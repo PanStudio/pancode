@@ -762,6 +762,8 @@ export function createProvidersBundle(
 		if (!live || typeof probeRuntime !== "function") {
 			const status = buildStatus(connection, desc, null, previous);
 			statuses.set(connection.id, status);
+			// A runtime with nothing to probe still answers whether the connection is reachable (its credential, say).
+			releaseResidentColdRoutes(status);
 			return status;
 		}
 		let probeCtx: ProbeContext;

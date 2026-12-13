@@ -84,6 +84,17 @@ export function hasLiveModelCatalog(status: ConnectionStatus): boolean {
 }
 
 /**
+ * Whether the live list names this model the way the request path resolves it: the exact id, a key of the state map
+ * (LM Studio lists a loaded model under its instance id and keeps the model key there), or a snapshot that offers a
+ * floating alias. An `unknown` offer is not a listing, so a local engine still refuses an id it never listed.
+ */
+export function liveCatalogListsModel(status: ConnectionStatus, modelId: string): boolean {
+	if (status.discoveredModels.includes(modelId)) return true;
+	if (Object.hasOwn(status.discoveredModelStates ?? {}, modelId)) return true;
+	return modelOfferForStatus(status, modelId).kind === "offered";
+}
+
+/**
  * Whether the runtime can ask its provider which models exist right now. When
  * it can and the provider answers, that answer is the model list and the static
  * catalog is only the fallback for when no answer comes. A runtime that cannot

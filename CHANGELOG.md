@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Memory, title, triage, the judge and steering no longer stay off for the rest of the session after they stop on a connection that was down or unavailable: they resume as soon as a probe of that connection finds it reachable. They also accept a model the chat route accepts, such as an LM Studio model loaded under another identifier or a model alias the provider lists only by dated snapshot, and the `model-not-in-catalog` warning no longer fires for those.
 - An agent you route by name to an Antigravity connection, such as `coder`, `tester` or `documenter`, now shows as routed in `pancode routes`, the route views, `pancode doctor` and what Panos reads about your settings, where it used to say `cannot serve agent`. A recipe Antigravity cannot run, such as `reviewer`, now says why and to route it to another connection, and an Antigravity connection set as the `agents` default says it cannot be one and to route agents to it by name.
 - A file written by the write, edit or artifact tool lands in the directory that was checked, even when that directory is moved or replaced by a link during the write. On Linux, a directory that cannot be opened for reading no longer takes such a write.
 - A release is live on GitHub and pancode.dev about a minute after it is approved. npm follows a few minutes later and carries `latest` only; the `beta` label on npm is gone, while `--channel beta` keeps working for installer installs.

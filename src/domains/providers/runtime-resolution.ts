@@ -14,7 +14,12 @@ import {
 	probeCapabilitiesForModel,
 	resolveModelCapabilities,
 } from "./model-capabilities.js";
-import { contextSlotsForModel, hasLiveModelCatalog, loadedContextWindowForModel } from "./model-discovery.js";
+import {
+	contextSlotsForModel,
+	hasLiveModelCatalog,
+	liveCatalogListsModel,
+	loadedContextWindowForModel,
+} from "./model-discovery.js";
 import {
 	type ReasoningClass,
 	type ResolvedModelRuntimeCapabilities,
@@ -395,7 +400,7 @@ function unknownModelDiagnostic(
 	const probed = hasLiveModelCatalog(status);
 	const live = probed ? status.discoveredModels : null;
 	if (configured.length === 0 && live === null) return null;
-	if (configured.includes(wireModelId) || (live?.includes(wireModelId) ?? false)) return null;
+	if (configured.includes(wireModelId) || (probed && liveCatalogListsModel(status, wireModelId))) return null;
 	const sources = [
 		...(configured.length > 0 ? ["configured wireModels"] : []),
 		...(live !== null && live.length > 0 ? ["live model catalog"] : []),
