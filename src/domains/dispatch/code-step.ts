@@ -796,7 +796,8 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		(testFiles.notes.length + testFiles.refusals.length + unavailableLines.length === 0
 			? ""
 			: `\n${[...testFiles.refusals, ...unavailableLines, ...testFiles.notes].join("\n")}\n`);
-	const printed = Buffer.from(capturedText, "utf8");
+	const safeText = redactCommandOutputSecrets(capturedText);
+	const printed = Buffer.from(safeText, "utf8");
 	const excerpt = tailUtf8(printed, CODE_STEP_EXCERPT_MAX_BYTES, CODE_STEP_TRUNCATION_MARKER);
 	const rendered = argv.join(" ");
 	const passed = spawned.exitCode === 0;
@@ -816,7 +817,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 				`timed_out: ${spawned.timedOut}`,
 				...(input.notes ?? []).map((note) => `note: ${note}`),
 				"",
-				redactCommandOutputSecrets(capturedText),
+				safeText,
 			].join("\n"),
 			{ mode: 0o600 },
 		);
@@ -850,7 +851,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		timedOut: spawned.timedOut,
 		outputBytes: spawned.outputBytes,
 		outputTruncated: spawned.outputBytes > spawned.captured.length || excerpt.truncated,
-		outputDigest: sha256Hex(capturedText),
+		outputDigest: sha256Hex(safeText),
 		artifactPaths,
 		reportDigest: codeReportDigest(report),
 	};
