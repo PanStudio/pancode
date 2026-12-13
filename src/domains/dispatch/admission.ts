@@ -7,6 +7,7 @@ import { tryWithStateFileLockSync, withStateFileLockSection } from "../../core/s
 import { endpointLabel, maxConcurrentRequestsRemedy } from "../providers/endpoint-capacity.js";
 import type { ActionClass } from "../safety/action-classifier.js";
 import type { ScopeSpec } from "../safety/scope.js";
+import type { CapacityRefusal } from "./admission-error.js";
 import { AdmissionCanceledError, AdmissionTimedOutError, CapacityReachedError } from "./admission-error.js";
 import { type AdmissionQueue, createAdmissionQueue } from "./admission-queue.js";
 import {
@@ -87,6 +88,8 @@ export interface CapacityAdmissionController {
 	activePlanCount(planId: string): number;
 	/** Requests currently waiting in this process's admission queue (including fleet members). */
 	queuedCount(): number;
+	/** Latest capacity refusal recorded while this assignment waited in the queue, or null before any refusal. */
+	queuedRefusal?(assignmentId: string): CapacityRefusal | null;
 	/**
 	 * The loss detail once a renewal found this lease gone from the shared store
 	 * and the owner was told, null otherwise. A run that starts after that
@@ -295,6 +298,7 @@ type QueuedAdmission = {
 	operatorStarted?: boolean;
 	foregroundChecked: boolean;
 	usage: AdmissionUsage | null;
+	refusal: CapacityRefusal | null;
 };
 
 /**
@@ -417,6 +421,23 @@ function failCandidates(
 		queue.fail(request.requestId, failure);
 		return false;
 	});
+}
+
+/** Keep a saturation refusal on the queued request so its row can name the limit it waits for (B4); never admits. */
+function recordCapacityRefusal(queued: QueuedAdmission | undefined, error: CapacityReachedError): false {
+	if (queued !== undefined && error.refusal !== undefined) queued.refusal = error.refusal;
+	return false;
+}
+
+/** The newest refusal any of an assignment's queued requests recorded, or null before one. */
+function latestQueuedRefusal(
+	pending: ReadonlyMap<string, ReadonlySet<string>>,
+	requests: ReadonlyMap<string, QueuedAdmission>,
+	assignmentId: string,
+): CapacityRefusal | null {
+	let latest: CapacityRefusal | null = null;
+	for (const requestId of pending.get(assignmentId) ?? []) latest = requests.get(requestId)?.refusal ?? latest;
+	return latest === null ? null : { ...latest };
 }
 
 export function createCapacityAdmissionController(options: {
@@ -571,7 +592,7 @@ export function createCapacityAdmissionController(options: {
 					// Saturation at any capacity dimension is transient and keeps its
 					// assignment in the one bounded admission queue. Unavailable capacity,
 					// draining, corrupt state, and every other error still fail immediately.
-					if (error instanceof CapacityReachedError) return false;
+					if (error instanceof CapacityReachedError) return recordCapacityRefusal(requests.get(request.requestId), error);
 					queue.fail(request.requestId, error instanceof Error ? error : new Error(String(error)));
 					return false;
 				}
@@ -748,6 +769,7 @@ export function createCapacityAdmissionController(options: {
 				...(input.operatorStarted === true ? { operatorStarted: true } : {}),
 				foregroundChecked: false,
 				usage: null,
+				refusal: null,
 			});
 			try {
 				const outcomePromise = queue.enqueue({
@@ -889,6 +911,7 @@ export function createCapacityAdmissionController(options: {
 		queuedCount() {
 			return queue.size();
 		},
+		queuedRefusal: (assignmentId) => latestQueuedRefusal(pending, requests, assignmentId),
 		lostLeaseDetail(leaseId) {
 			return lostNotified.get(leaseId) ?? null;
 		},

@@ -74,6 +74,8 @@ export interface TelemetryRunSummary {
 	/** Who asked for the work a failover attempt continues. Display only. */
 	rootRequestOrigin?: DispatchRequestOrigin;
 	endpoint?: { key: string; label: string; limit: number };
+	/** The capacity limit a queued run last waited on, from the dispatch snapshot; absent once admitted. */
+	capacityWait?: NonNullable<DispatchSnapshot["running"][number]["capacityWait"]>;
 	taskSummary?: string;
 	budget?: RunToolBudgetEnvelope;
 	host?: string;

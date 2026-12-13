@@ -212,10 +212,15 @@ function readRetrySnapshot(
 	return retrying;
 }
 
-function readRunningSnapshot(
-	snapshot: DispatchSnapshot,
-): Map<string, { spend: RunUsageFacts; outcomePhase: string; budget?: RunToolBudgetEnvelope }> {
-	const running = new Map<string, { spend: RunUsageFacts; outcomePhase: string; budget?: RunToolBudgetEnvelope }>();
+interface RunningSnapshotFacts {
+	spend: RunUsageFacts;
+	outcomePhase: string;
+	budget?: RunToolBudgetEnvelope;
+	capacityWait?: NonNullable<DispatchSnapshot["running"][number]["capacityWait"]>;
+}
+
+function readRunningSnapshot(snapshot: DispatchSnapshot): Map<string, RunningSnapshotFacts> {
+	const running = new Map<string, RunningSnapshotFacts>();
 	try {
 		for (const value of snapshot.running) {
 			const runId = asRunId(value.runId);
@@ -225,6 +230,7 @@ function readRunningSnapshot(
 				spend: structuredClone(value.spend),
 				outcomePhase: value.outcomePhase,
 				...(budget !== undefined ? { budget } : {}),
+				...(value.capacityWait !== undefined ? { capacityWait: { ...value.capacityWait } } : {}),
 			});
 		}
 	} catch {
@@ -449,6 +455,9 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			if (!entry || (isTerminal(entry.status) && live.outcomePhase !== "aborting")) continue;
 			entry.spend = live.spend;
 			if (live.budget !== undefined) entry.budget = live.budget;
+			// Only a queued run waits on a limit; the snapshot drops the fact once the run is admitted (B4).
+			if (live.capacityWait !== undefined && entry.status === "enqueued") entry.capacityWait = live.capacityWait;
+			else delete entry.capacityWait;
 			if (live.outcomePhase === "aborting" && entry.status !== "completed" && entry.status !== "aborted") {
 				entry.status = "cancelling";
 				delete entry.retry;
