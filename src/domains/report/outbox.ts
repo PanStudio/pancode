@@ -131,8 +131,7 @@ export function updateOutbox(
 		for (const key of pruned) {
 			if (!REPORT_ID.test(key)) continue;
 			deleteReportDraft(stateDir, key);
-			const bundle = reportBundlePath(stateDir, key);
-			for (const file of [bundle, bundle.replace(/\.tar\.gz$/u, ".box")]) rmSync(file, { force: true });
+			rmSync(reportBundlePath(stateDir, key), { force: true });
 		}
 		return entry;
 	});

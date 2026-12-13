@@ -139,7 +139,8 @@ function argsHoldSecret(args: unknown): boolean {
  * The files that hold a secret now, as zero-access path entries, by the rules the sandbox masks them on: PanCode's
  * settings.yaml and the copies beside it (`settingsFileMasks()`) when a connection authenticates with `auth.headers`, and
  * any one of those copies that still holds such a connection after the live file stopped (a `.bak` the configure editor
- * kept); mcp.yaml when a server declares an `env` map or passes a credential in its `args`; and the build-tool
+ * kept); mcp.yaml when a server declares an `env` or `headers` map, passes a credential in its `args`, or carries a
+ * credential in its `url`; and the build-tool
  * settings `buildToolSecretPaths()` names. Otherwise all stay readable. A listing of the config directory and a stat
  * call per file and use; the files are read again only when one changes.
  */
@@ -176,10 +177,15 @@ export function conditionalSecretPaths(): string[] {
 		}
 		const serverSecret = (document: unknown) =>
 			yamlEntries(document, "servers").some((server) => {
-				const entry = server as { env?: unknown; args?: unknown } | null;
-				return nonEmptyMap(entry?.env) || argsHoldSecret(entry?.args);
+				const entry = server as { env?: unknown; args?: unknown; headers?: unknown; url?: unknown } | null;
+				return (
+					nonEmptyMap(entry?.env) ||
+					nonEmptyMap(entry?.headers) ||
+					argsHoldSecret(entry?.args) ||
+					(typeof entry?.url === "string" && redactSecretString(entry.url) !== entry.url)
+				);
 			});
-		const namesServerSecret = (text: string) => /\benv\s*:/u.test(text) || redactSecretString(text) !== text;
+		const namesServerSecret = (text: string) => /\b(?:env|headers)\s*:/u.test(text) || redactSecretString(text) !== text;
 		if (configFileHoldsSecret(mcp, namesServerSecret, serverSecret)) paths.push(mcp);
 	}
 	paths.push(...buildToolSecretPaths(home));

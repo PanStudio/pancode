@@ -286,7 +286,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 	};
 	const fleetBand: FleetBand = createFleetBand({
 		facts: harnessFacts,
-		isDeckOpen: () => scope.footer?.isExpanded() === true,
 		isDockOpen: () =>
 			dockTop(deps.tui) !== null || (deps.getOverlayState !== undefined && deps.getOverlayState() !== "closed"),
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",

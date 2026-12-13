@@ -12,7 +12,6 @@ import { timingSafeEqual } from "node:crypto";
 import {
 	chmodSync,
 	closeSync,
-	existsSync,
 	constants as fsConstants,
 	fstatSync,
 	lstatSync,
@@ -67,8 +66,6 @@ export interface WorkerDetachSpool {
 	isAttachLive(): boolean;
 	startInboxTail(onLine: (line: string) => void): void;
 	finish(exitCode: number, keepForAttach: boolean): void;
-	/** After finishing with `keepForAttach`, hold until `--attach` removes the spool on ack or `waitMs` elapses, then delete it. */
-	waitForAttachOrExpire(waitMs: number, signal?: AbortSignal): Promise<void>;
 }
 
 function spoolPaths(runId: string, stateDir: string = pancodeStateDir()) {
@@ -147,9 +144,14 @@ function readMeta(metaPath: string): SpoolMeta | null {
 }
 
 /** Incremental UTF-8 line tailer preserving multibyte characters split across chunk reads. */
-function createLineTail(path: string, onLine: (line: string) => void): (flushEnd?: boolean) => void {
+function createLineTail(
+	path: string,
+	onLine: (line: string) => void,
+	onError?: (error: unknown) => void,
+): (flushEnd?: boolean) => void {
 	let offset = 0;
 	let remainder = "";
+	let reportedError = false;
 	const decoder = new StringDecoder("utf8");
 	return (flushEnd = false): void => {
 		let chunk: Buffer | null = null;
@@ -160,7 +162,13 @@ function createLineTail(path: string, onLine: (line: string) => void): (flushEnd
 				const buf = Buffer.allocUnsafe(size - offset);
 				return buf.subarray(0, readSync(fd, buf, 0, buf.length, offset));
 			});
-		} catch {}
+		} catch (error) {
+			// ENOENT or transient rotation/removal between polls is expected while tailing spool files.
+			if ((error as NodeJS.ErrnoException)?.code !== "ENOENT" && !reportedError) {
+				reportedError = true;
+				onError?.(error);
+			}
+		}
 		if (chunk !== null && chunk.length > 0) {
 			offset += chunk.length;
 			const parts = (remainder + decoder.write(chunk)).split("\n");
@@ -263,7 +271,14 @@ export function openWorkerDetachSpool(opts: {
 		},
 		startInboxTail(onLine: (line: string) => void): void {
 			if (inboxTimer !== null) return;
-			inboxTimer = setInterval(createLineTail(paths.inbox, onLine), TAIL_POLL_MS).unref();
+			inboxTimer = setInterval(
+				createLineTail(paths.inbox, onLine, (error) => {
+					process.stderr.write(
+						`[worker] detach spool inbox tail failed: ${error instanceof Error ? error.message : String(error)}\n`,
+					);
+				}),
+				TAIL_POLL_MS,
+			).unref();
 		},
 		finish(exitCode: number, keepForAttach: boolean): void {
 			clearInterval(inboxTimer ?? undefined);
@@ -271,17 +286,6 @@ export function openWorkerDetachSpool(opts: {
 			closeFds();
 			if (keepForAttach) writeMetaAtomic(paths.meta, { ...meta, state: "exited", exitCode });
 			else rmSync(paths.dir, { recursive: true, force: true });
-		},
-		async waitForAttachOrExpire(waitMs: number, signal?: AbortSignal): Promise<void> {
-			const deadline = performance.now() + Math.max(0, waitMs);
-			while (existsSync(paths.dir) && performance.now() < deadline && !signal?.aborted) {
-				await sleep(
-					Math.min(TAIL_POLL_MS, Math.max(1, deadline - performance.now())),
-					undefined,
-					signal ? { signal } : undefined,
-				).catch(() => undefined);
-			}
-			rmSync(paths.dir, { recursive: true, force: true });
 		},
 	};
 }

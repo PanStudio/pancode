@@ -19,7 +19,7 @@ import type { PancodeEditor } from "./pancode-editor.js";
 
 export type { HubBrowseRequest as HubOpenRequest } from "../session-control/slash-command-types.js";
 
-export interface OverlayResourceOpenersDeps {
+interface OverlayResourceOpenersDeps {
 	tui: TUI;
 	transitions: Pick<OverlayTransitions, "state" | "handle">;
 	keybindings: PancodeKeybindingManager;

@@ -3,6 +3,8 @@
 import { homedir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
+import { scanShellLike } from "../../core/shell-scan.js";
 import {
 	loadProjectVerifierCatalog,
 	PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
@@ -13,7 +15,6 @@ import type { FinishContractEvidence, SessionVerifier } from "./finish-contract.
 import { validationCheckId } from "./finish-entries.js";
 import type { CommandStep } from "./shell-command-verdict.js";
 import { commandSteps } from "./shell-command-verdict.js";
-import { scanShellLike } from "./shell-scan.js";
 
 /** A declared check as the `&&` segments a shell run must contain, in the cwd it must run from. */
 export interface DeclaredVerifierCommand {
@@ -43,10 +44,11 @@ export function declaredVerifierCommands(
 		if (segments !== null) declared.push({ id: verifier.id, segments, cwd: root, session: true });
 	}
 	try {
+		const catalogRoot = pancodeProjectRoot(root, "verifiers.yaml");
 		const loaded = loadProjectVerifierCatalog(root);
 		for (const check of loaded.ok ? (loaded.source?.checks ?? []) : []) {
 			if (check.kind !== "command" || check.runs !== undefined) continue;
-			const cwd = resolveProjectVerifierExecutionCwd(check.cwd, root);
+			const cwd = resolveProjectVerifierExecutionCwd(check.cwd, catalogRoot);
 			if (cwd instanceof Error) continue;
 			declared.push({ id: check.id, segments: [check.command], cwd: resolve(cwd), session: false });
 		}
@@ -257,7 +259,9 @@ export function acceptanceCheckPassed(
 	if (evidence.durationMs !== undefined && evidence.durationMs > required.timeoutMs) return false;
 	const root = resolve(workspaceRoot);
 	if (evidence.source.kind === "project-catalog")
-		return evidence.source.path === resolve(root, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH);
+		return (
+			evidence.source.path === resolve(pancodeProjectRoot(root, "verifiers.yaml"), PROJECT_VERIFIER_CATALOG_RELATIVE_PATH)
+		);
 	return (
 		evidence.source.path === resolve(root, "package.json") &&
 		evidence.cwd === root &&

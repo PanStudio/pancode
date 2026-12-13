@@ -7,11 +7,12 @@ import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-lay
 import { terminalHost as detectTerminalHost, outerHerdrCoords } from "../../core/terminal-host.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { onHostLedgerAppend } from "../../domains/agentives/index.js";
-import { readTaskMemorySpendSummary, taskMemoryBankSize } from "../../domains/memory/index.js";
+import { taskMemoryBankSize } from "../../domains/memory/index.js";
 import { MEMORY_INTERVENTION_ACTIVITY_LIMIT } from "../../domains/memory/intervention/telemetry.js";
 import { projectTaskMemoryActivity } from "../../domains/memory/task-memory-status.js";
 import { pluginSnapshotFor } from "../../domains/plugins/index.js";
 import { createShareArchiver } from "../../domains/share/index.js";
+import { readTaskMemorySpendSummary } from "../../domains/telemetry/index.js";
 import { watchUserTasksInbox } from "../../domains/user-tasks/watch.js";
 import type { BootInteractivity } from "../../interactive/terminal-lease.js";
 import type { RunIo } from "../../session-control/slash-command-types.js";
@@ -289,7 +290,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 				guardian: guardianState.current(),
 				observations: memoryOwner.contract.observationStatus(),
 				retention: memoryOwner.contract.retentionStatus(),
-				promptSelection: memoryOwner.contract.promptSelection?.() ?? null,
+				promptSelection: memoryOwner.contract.promptSelection(),
 				// Fold retained memory decisions and call facts across the telemetry journals (#434).
 				// Lazy because the footer composes this status on every refresh and never reads
 				// spend: any journal write misses the fold's fingerprint, so an eager read rescanned

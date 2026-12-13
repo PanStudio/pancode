@@ -7,7 +7,7 @@
  * from recipe files so class-routed agents match dispatch even offline.
  */
 import { setDefaultRouteLayer } from "../../../../../src/core/route-layers.js";
-import { buildRouteTableSnapshot } from "../../../../../src/core/route-rows.js";
+import { buildRouteTableSnapshot, routeConnectionLookup } from "../../../../../src/core/route-rows.js";
 import { readLayeredSettings } from "../../../../../src/core/settings-layers.js";
 import {
 	discoverAgentRecipes,
@@ -34,6 +34,7 @@ export function readRouting(cwd: string | null): AcpRoutesGetResult {
 	setDefaultRouteLayer(planRoutes({ settings, agents }).table);
 	return buildRouteTableSnapshot(settings, {
 		...routeTableOptions({ settings, agents }),
+		connectionFor: routeConnectionLookup(settings.connections, (id) => registry.get(id)?.tier),
 		orderMeasured: createMeasuredRouteOrderer(),
 	});
 }

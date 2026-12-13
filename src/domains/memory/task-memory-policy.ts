@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
 import type { CallFailureRecord } from "../../core/call-failure.js";
+import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import type { BackgroundSurfaceId, MemorySurfaceId } from "../../core/side-surfaces.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import type { CallMessageObserver } from "../../core/telemetry/producer.js";
@@ -24,19 +25,9 @@ import {
 	type TaskMemoryRenderableClass,
 } from "./task-bank.js";
 import { rejectReminder, rejectStoredContent, stripBoundaryControlTokens } from "./task-memory-output.js";
-import { hasExactKeys, nonEmptyString, positiveInteger } from "./util.js";
+import { collapseWhitespace, hasExactKeys, nonEmptyString, positiveInteger } from "./util.js";
 
 const TASK_MEMORY_POLICY_MAX_OPERATIONS = 8;
-/**
- * Fallback deadline for a caller that supplies no timeout, which is the
- * middleware constructed without settings and `runTaskMemoryPolicy` called
- * directly.
- *
- * This must equal the settings default in `src/core/defaults.ts`; a contract
- * test pins the pair. Two numbers for one setting means any path that misses
- * the settings object silently gets the one nobody chose.
- */
-export const TASK_MEMORY_POLICY_DEFAULT_TIMEOUT_MS = 60_000;
 
 export interface TaskMemoryTrajectoryStep {
 	step: number;
@@ -267,7 +258,7 @@ export interface TaskMemoryEnvelope {
 	error: string | null;
 }
 
-export interface TaskMemoryPolicyInput {
+interface TaskMemoryPolicyInput {
 	/** The memory surface this step is for, passed to the client's request. */
 	purpose: MemorySurfaceId;
 	/** Content authority, checked after inference and before any bank write. */
@@ -406,7 +397,7 @@ export async function runTaskMemoryPolicy(
 ): Promise<TaskMemoryPolicyResult> {
 	const controller = new AbortController();
 	const timeoutMs =
-		positiveInteger(input.timeoutMs, TASK_MEMORY_POLICY_DEFAULT_TIMEOUT_MS) + (client.loadAllowanceMs?.() ?? 0);
+		positiveInteger(input.timeoutMs, DEFAULT_SETTINGS.context.memory.timeoutMs) + (client.loadAllowanceMs?.() ?? 0);
 	const timeoutMarker = Symbol("task-memory-timeout");
 	let timer: NodeJS.Timeout | undefined;
 	const cancelledMarker = Symbol("task-memory-cancelled");
@@ -824,7 +815,7 @@ function readContext(tail: string, reference: string): ReadContextResult {
 	const closesAt = body.indexOf(CONTEXT_CLOSE);
 	if (closesAt === -1) return { context: null, rejection: "no closing tag, so the completion was cut off" };
 	const raw = body.slice(0, closesAt);
-	const context = stripTagShapes(raw).replace(/\s+/gu, " ").trim();
+	const context = collapseWhitespace(stripTagShapes(raw));
 	if (context.length === 0) return none;
 	const rejection = rejectReminder(raw, context, reference);
 	return rejection === null ? { context, rejection: null } : { context: null, rejection };
@@ -1082,7 +1073,7 @@ function withMemoryPrefix(content: string, maxTokens: number): string {
 
 function boundedContent(value: unknown): string | null {
 	if (typeof value !== "string") return null;
-	const normalized = value.replace(/\s+/gu, " ").trim();
+	const normalized = collapseWhitespace(value);
 	return normalized.length > 0 && normalized.length <= TASK_MEMORY_CONTENT_MAX_CHARS ? normalized : null;
 }
 

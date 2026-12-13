@@ -3,6 +3,7 @@
 
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
+import { short } from "./capture.js";
 import {
 	CLAIM_RECORD_VERSION,
 	type ClaimEdgeRecordV1,
@@ -105,10 +106,6 @@ function claimConditionsKey(claim: ClaimRecord): string | null {
 	return pins === null ? null : sha256Hex(canonicalJson({ kind: claim.kind, check: claim.keys.check, pins }));
 }
 
-function short(value: string): string {
-	return value.slice(0, 12);
-}
-
 /** A numeric-compare claim's working-tree state as its channel recorded it. */
 function treeState(claim: ClaimRecord): string | null {
 	const conditions = claim.conditions;
@@ -176,30 +173,6 @@ function edge(kind: ClaimEdgeRecordV1["kind"], from: ClaimRecord, to: { id: stri
 	return { ...body, id: claimLogRecordId(body) };
 }
 
-/**
- * The edges each incoming claim adds against the log, in order; an incoming claim also counts as history for the
- * ones after it.
- *
- * - `contradicts` the latest earlier claim with equal pinned conditions (`pinnedConditions`) when its verdict differs.
- *   Only a flip adds one, so a run of agreeing claims followed by a disagreeing one adds one edge, not one per
- *   agreement. Not scoped to a line of work: equal pins mean the same command judged the same commit.
- * - `supersedes` every earlier claim of the same check, run, kind and line of work (`worktree`) whose pinned
- *   conditions differ, unless already superseded. Each claim is superseded at most once, so these edges never
- *   outnumber claims.
- */
-export function deriveClaimEdges(
-	history: { claims: ReadonlyArray<ClaimRecord>; edges: ReadonlyArray<ClaimEdgeRecordV1> },
-	incoming: ReadonlyArray<ClaimRecord>,
-): ClaimEdgeRecordV1[] {
-	const subjects = history.claims.map(claimEdgeSubject);
-	const state: ClaimEdgeState = {
-		subjects,
-		superseded: new Set(history.edges.filter((item) => item.kind === "supersedes").map((item) => item.to)),
-		known: new Set(subjects.map((subject) => subject.id)),
-	};
-	return deriveClaimEdgesFrom(state, incoming);
-}
-
 /** The state edge derivation runs against: the log's claims as subjects and the superseded set. */
 export interface ClaimEdgeState {
 	subjects: ClaimEdgeSubject[];
@@ -209,8 +182,16 @@ export interface ClaimEdgeState {
 }
 
 /**
- * `deriveClaimEdges` over a prepared state, which it advances: each incoming claim joins the subjects, its supersede
- * targets join the superseded set. The index-backed append calls this directly.
+ * The edges each incoming claim adds against a prepared state, which it advances: each incoming claim joins the
+ * subjects, its supersede targets join the superseded set, and an incoming claim also counts as history for the ones
+ * after it.
+ *
+ * - `contradicts` the latest earlier claim with equal pinned conditions (`pinnedConditions`) when its verdict differs.
+ *   Only a flip adds one, so a run of agreeing claims followed by a disagreeing one adds one edge, not one per
+ *   agreement. Not scoped to a line of work: equal pins mean the same command judged the same commit.
+ * - `supersedes` every earlier claim of the same check, run, kind and line of work (`worktree`) whose pinned
+ *   conditions differ, unless already superseded. Each claim is superseded at most once, so these edges never
+ *   outnumber claims.
  */
 export function deriveClaimEdgesFrom(state: ClaimEdgeState, incoming: ReadonlyArray<ClaimRecord>): ClaimEdgeRecordV1[] {
 	const added: ClaimEdgeRecordV1[] = [];

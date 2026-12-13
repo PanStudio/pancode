@@ -20,11 +20,11 @@
  * one.
  */
 
-import { realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { commandName, wrappedCommand } from "../../core/command-words.js";
 import { sha256Hex } from "../../core/hash.js";
 import { sameDirectory, withoutLeadingCdTo } from "../../core/leading-cd.js";
+import { canonicalizePath } from "../../core/path-canonical.js";
 import { isStrictDescendant } from "../../core/path-containment.js";
 import { shellLikeChain, shellLikeInvocation } from "../../core/shell-argv.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -312,27 +312,10 @@ export function receiptVouches(
 
 function strictlyInside(path: string, root: string): boolean {
 	if (!isAbsolute(path) || !isAbsolute(root)) return false;
-	const canonicalRoot = canonicalPath(root);
-	return isStrictDescendant(canonicalPath(path), canonicalRoot);
-}
-
-/**
- * A path with symlinks resolved as far as it exists: the real path of its nearest existing ancestor and the rest
- * unchanged, so `<root>/link/new` under a link out of the root is judged where it lands.
- */
-function canonicalPath(path: string): string {
-	const absolute = resolve(path);
-	const rest: string[] = [];
-	for (let current = absolute; ; ) {
-		try {
-			return join(realpathSync(current), ...rest.reverse());
-		} catch {
-			const parent = dirname(current);
-			if (parent === current) return absolute;
-			rest.push(basename(current));
-			current = parent;
-		}
-	}
+	const canonicalRoot = canonicalizePath(root);
+	const canonicalTarget = canonicalizePath(path);
+	if (canonicalRoot === null || canonicalTarget === null) return false;
+	return isStrictDescendant(canonicalTarget, canonicalRoot);
 }
 
 const DIAGNOSTIC_FLAGS: ReadonlySet<string> = new Set(["--help", "-h", "-?", "--version", "-V", "--usage"]);
@@ -444,6 +427,11 @@ export function sourceEvidenceRef(path: string, quote: string): string {
 export function parseSourceEvidenceRef(ref: string): SourceEvidence | null {
 	const match = /^source:(.+)#([0-9a-f]{64})$/u.exec(ref);
 	return match === null ? null : { path: match[1] ?? "", spanHash: match[2] ?? "" };
+}
+
+/** Whether a ref is a durable command or quoted-source evidence ref (not a session or claim-only ref). */
+export function isEvidenceRef(ref: string): boolean {
+	return /^(?:command|source):/u.test(ref);
 }
 
 /** One argv word as the shell reads it back: bare when it holds nothing the shell interprets, else single-quoted. */

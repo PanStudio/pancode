@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, rmSync, writeSync } from "node:fs";
+import { existsSync, rmSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
 import { type TurnAnswerEntry, turnAnswer } from "../core/answer-segments.js";
 import { readPancodeVersion } from "../core/package-root.js";
@@ -44,7 +44,6 @@ import {
 } from "./modes/run-json-schema-v2.js";
 import { flushRawStdout, isStdoutDead, writeRawStdout } from "./output-guard.js";
 import type { RecordedScriptedAnswer } from "./run-answers.js";
-import { steerChannelRefusal } from "./steer-channel.js";
 
 /**
  * The C17 slugs a refusal before any work names as its own v2 cause (SPEC C17, 6.2-6.9); any other slug, `usage`
@@ -63,7 +62,7 @@ const RUN_REFUSAL_SLUGS = [
 	"io",
 ] as const satisfies ReadonlyArray<ErrorSlug & RunCauseCode>;
 
-export type RunRefusalSlug = (typeof RUN_REFUSAL_SLUGS)[number];
+type RunRefusalSlug = (typeof RUN_REFUSAL_SLUGS)[number];
 
 /** A refusal before work as its producer states it: the C17 slug and the diagnostic text. */
 export interface RunRefusal {
@@ -200,13 +199,30 @@ function resolveRunPath(target: string, cwd?: string): string {
 	return path.resolve(cwd !== undefined ? path.resolve(cwd) : process.cwd(), target);
 }
 
-/** SPEC 6.6: a stale `-o` file is removed at preflight; false (refusal written) when its directory does not exist. */
+/** SPEC 6.6: a stale `-o` file is removed at preflight; false (refusal written) when its directory does not exist or it is a directory. */
 function prepareOutputTarget(resolved: string): boolean {
 	if (!existsSync(path.dirname(resolved))) {
 		writeRunDiagnostic(`pancode run: --output-last-message directory does not exist: ${path.dirname(resolved)}\n`);
 		return false;
 	}
-	rmSync(resolved, { force: true });
+	try {
+		if (statSync(resolved).isDirectory()) {
+			writeRunDiagnostic(`pancode run: --output-last-message is a directory: ${resolved}\n`, "io");
+			return false;
+		}
+	} catch {
+		// Absent path or broken symlink: rmSync below handles it.
+	}
+	try {
+		rmSync(resolved, { force: true });
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code === "EISDIR" || code === "ERR_FS_EISDIR") {
+			writeRunDiagnostic(`pancode run: --output-last-message is a directory: ${resolved}\n`, "io");
+			return false;
+		}
+		throw error;
+	}
 	return true;
 }
 
@@ -319,7 +335,7 @@ function dispatchedRunUsage(run: RunDispatchedRunV2, request: RunResultV2Request
 	return { ...run, usage: compactScopeUsage(run.usage) };
 }
 
-/** Hand the v2 writer the superseded dispatched failures; a no-op for v1 runs. */
+/** Hand the v2 writer the superseded dispatched failures; a no-op in text mode. */
 export function noteDispatchSupersededV2(runs: ReadonlyArray<RunJsonDispatchedRunOutcome>): void {
 	if (v2Started === null) return;
 	supersededRuns = runs.map((run) => dispatchedRunV2(run));
@@ -327,7 +343,7 @@ export function noteDispatchSupersededV2(runs: ReadonlyArray<RunJsonDispatchedRu
 
 /**
  * Hand the v2 writer every run the main agent dispatched, as they settled, each with the sealed envelope its journal
- * recorded (M-18) and its own calls' usage; a no-op for v1 runs.
+ * recorded (M-18) and its own calls' usage; a no-op in text mode.
  */
 export function noteDispatchRunsV2(
 	runs: ReadonlyArray<RunJsonDispatchedRunOutcome>,
@@ -340,7 +356,7 @@ export function noteDispatchRunsV2(
 /** `--dry-run`: the plan the v2 envelope carries with outcome `previewed` (CLI-L4). */
 let runPlan: Readonly<Record<string, unknown>> | undefined;
 
-/** Hand the v2 writer a `--dry-run` plan; a no-op for v1 runs. */
+/** Hand the v2 writer a `--dry-run` plan; a no-op in text mode. */
 export function noteRunPlan(plan: object): void {
 	if (v2Started !== null) runPlan = { ...plan };
 }
@@ -367,24 +383,23 @@ let localAnswer: string | undefined;
 
 /**
  * Write an answer PanCode gave locally the way the run's format writes an
- * answer: text mode prints it (and `-o` holds it), schema v2 carries it as
- * `result.text` (WTF-P F08), and v1 JSON keeps stdout for frames, so it goes to stderr.
+ * answer: text mode prints it (and `-o` holds it), and schema v2 carries it as
+ * `result.text` (WTF-P F08).
  */
-export function writeLocalAnswer(text: string, json: boolean): void {
+export function writeLocalAnswer(text: string): void {
 	if (v2Started !== null) localAnswer = text;
-	else if (json) process.stderr.write(`${text}\n`);
 	else {
 		process.stdout.write(`${text}\n`);
 		noteTextAnswer(text);
 	}
 }
 
-/** The settled `run --agent` run hands over the answer text mode prints; a no-op for v1 runs. */
+/** The settled `run --agent` run hands over the answer text mode prints; a no-op in text mode. */
 export function noteAgentAnswer(text: string): void {
 	if (v2Started !== null) agentAnswer = text;
 }
 
-/** The settled `run --agent` run hands over its completion; a no-op for v1 runs. */
+/** The settled `run --agent` run hands over its completion; a no-op in text mode. */
 export function noteAgentRunCompletion(completion: RunCompletionV2): void {
 	if (v2Started !== null) agentCompletion = completion;
 }
@@ -419,12 +434,12 @@ export function runLimitsV2(
 	};
 }
 
-/** True while a `--output-format json|stream-json` run is being written, so v1 runs pay for nothing v2 reads. */
+/** True while a `--output-format json|stream-json` run is being written, so text mode pays for nothing v2 reads. */
 export function runResultV2Active(): boolean {
 	return v2Started !== null;
 }
 
-/** Hand the v2 writer the run id, the folded usage or the moment the session was ready; a no-op for v1 runs. */
+/** Hand the v2 writer the run id, the folded usage or the moment the session was ready; a no-op in text mode. */
 export function noteMainRunV2(
 	note: Omit<MainRunNoteV2, "sessionReadyMs" | "scriptedAnswers"> & {
 		sessionReady?: true;
@@ -461,8 +476,6 @@ interface RunResultV2Request {
 	agentId?: string;
 	verify: ReadonlyArray<string>;
 	outputLastMessage?: string;
-	/** `--steer-channel`: refused before boot when it cannot be opened (SPEC 6.6). */
-	steerChannel?: string;
 	cwd?: string;
 	timeoutSeconds?: number;
 	/** The limits the run was given (SPEC 6.9); the envelope carries them as `limits` when any is set. */
@@ -757,7 +770,9 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 	let outputTarget: string | undefined;
 	const envelopeLines = (code: number, extra: RunExitFact[] = []): { lines: string; exitCode: number } => {
 		const skipReason = code === 124 ? "deadline" : signalForExitCode(code) !== null ? "interrupted" : "turn_failed";
-		const resolution = resolveRunExit([...exitFacts(code, seen, state, request), ...extra]);
+		const resolution = resolveRunExit([...exitFacts(code, seen, state, request), ...extra], {
+			displayed: localAnswer !== undefined,
+		});
 		const previewed = runPlan !== undefined && resolution.causes.length === 0;
 		const keepStructured =
 			resolution.exitCode === 0 || (resolution.causes.length === 1 && resolution.causes[0]?.code === "incomplete");
@@ -894,14 +909,6 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			const resolved = resolveRunPath(request.outputLastMessage, request.cwd);
 			if (!prepareOutputTarget(resolved)) return finish(2);
 			outputTarget = resolved;
-		}
-		if (request.steerChannel !== undefined) {
-			const channel = resolveRunPath(request.steerChannel, request.cwd);
-			const refusal = steerChannelRefusal(channel);
-			if (refusal !== undefined) {
-				writeRunDiagnostic(`pancode run: --steer-channel cannot be opened: ${channel}: ${refusal}\n`, "io");
-				return finish(2);
-			}
 		}
 		setFrameProjector((frame) => projectV1Frame(frame, seen, request.format));
 		process.once("exit", onExit);

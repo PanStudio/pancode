@@ -7,25 +7,75 @@ import type { EventPayload } from "../../../core/telemetry/events.js";
 import { subscribePersistedTelemetry } from "../call-journal.js";
 import { telemetryProcessId } from "../process-journal.js";
 import type { AccountQuota } from "../read-model-quota.js";
-import { foldAccountQuota } from "../read-model-quota.js";
+import { foldAccountQuota, quotaAccount } from "../read-model-quota.js";
 import type { QuotaWindowScan } from "../read-model-sources.js";
 import { sessionAccountQuotaWindow } from "../read-model-sources.js";
 import { repeatsNewestReading } from "./reports.js";
+
+type QuotaReadRecord = Extract<TelemetryRecord, { k: "quota.read" }>;
+
+/**
+ * Two newest readings per identity preserve foldAccountQuota's newest + previous delta; the per-account cap bounds
+ * memory under identity churn.
+ */
+const MAX_READINGS_PER_IDENTITY = 2;
+const MAX_READINGS_PER_ACCOUNT = 16;
+
+const compareString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+const compareQuotaRecord = (a: QuotaReadRecord, b: QuotaReadRecord): number =>
+	compareString(a.data.observedAt, b.data.observedAt) || compareString(a.t, b.t) || compareString(a.id, b.id);
+
+const quotaIdentityKey = (record: QuotaReadRecord): string => {
+	const pseudonym = record.data.accountPseudonym ?? "";
+	return `${pseudonym.length}:${pseudonym}:${record.data.account ?? ""}`;
+};
 
 /** The newest health window this process journaled, while a reader follows its process journal (#434 §14). */
 interface ProcessFollowState {
 	off: () => void;
 	health: { at: string; data: EventPayload<"health.sampled"> } | null;
-	/** Quota readings by record id: this host's process journals as the seed read them, then this process's appends. */
-	quota: Map<string, TelemetryRecord>;
-	accounts: { size: number; folded: Map<string, AccountQuota> } | null;
+	/** Bounded per-account quota readings, sorted oldest-to-newest by observedAt, t, and id (#434). */
+	quotaByAccount: Map<string, QuotaReadRecord[]>;
+	/** Monotonic revision incremented whenever a quota reading is admitted. */
+	quotaVersion: number;
+	accounts: { version: number; folded: Map<string, AccountQuota> } | null;
 	/** Whether the host's earlier process journals were asked for; only a quota reader needs them. */
 	hostSeeded: boolean;
 }
 
+function admitQuotaReading(follow: ProcessFollowState, record: QuotaReadRecord): boolean {
+	const account = quotaAccount(record.data);
+	const existing = follow.quotaByAccount.get(account);
+	if (existing?.some((held) => held.id === record.id)) return false;
+	const candidates = existing ? [...existing, record] : [record];
+	candidates.sort(compareQuotaRecord);
+	const perIdentity = new Map<string, number>();
+	const kept: QuotaReadRecord[] = [];
+	for (let index = candidates.length - 1; index >= 0 && kept.length < MAX_READINGS_PER_ACCOUNT; index -= 1) {
+		const candidate = candidates[index] as QuotaReadRecord;
+		const identity = quotaIdentityKey(candidate);
+		const count = perIdentity.get(identity) ?? 0;
+		if (count >= MAX_READINGS_PER_IDENTITY) continue;
+		perIdentity.set(identity, count + 1);
+		kept.push(candidate);
+	}
+	if (!kept.includes(record)) return false;
+	kept.reverse();
+	follow.quotaByAccount.set(account, kept);
+	follow.quotaVersion += 1;
+	return true;
+}
+
+function retainedQuota(follow: ProcessFollowState): QuotaReadRecord[] {
+	const records: QuotaReadRecord[] = [];
+	for (const group of follow.quotaByAccount.values()) records.push(...group);
+	return records;
+}
+
 interface ProcessFollowDeps {
 	loadHostQuotaRecords: () => Promise<TelemetryRecord[] | undefined>;
-	onQuotaUpdated: () => void;
+	onQuotaUpdated: (records?: Iterable<TelemetryRecord>) => void;
 	markDirty: (topics: Iterable<TelemetryTopic>) => void;
 }
 
@@ -45,7 +95,8 @@ export function createProcessFollower(deps: ProcessFollowDeps): ProcessFollower 
 		const follow: ProcessFollowState = {
 			off: () => {},
 			health: null,
-			quota: new Map(),
+			quotaByAccount: new Map(),
+			quotaVersion: 0,
 			accounts: null,
 			hostSeeded: false,
 		};
@@ -55,10 +106,11 @@ export function createProcessFollower(deps: ProcessFollowDeps): ProcessFollower 
 				if (record.k === "quota.read") {
 					// A failed poll that repeats its account's newest reading changes no view; admitting it marked the
 					// session dirty, and a surface that re-reads quota on that update polled in a closed loop.
-					if (repeatsNewestReading(follow.quota.values(), record)) continue;
-					follow.quota.set(record.id, record);
-					deps.onQuotaUpdated();
-					deps.markDirty(["quota"]);
+					const account = quotaAccount(record.data);
+					if (repeatsNewestReading(follow.quotaByAccount.get(account)?.at(-1), record)) continue;
+					const admitted = admitQuotaReading(follow, record);
+					deps.onQuotaUpdated([record]);
+					if (admitted) deps.markDirty(["quota"]);
 				} else if (record.k === "health.sampled") {
 					if (!follow.health || record.t >= follow.health.at) follow.health = { at: record.t, data: record.data };
 					deps.markDirty(["health"]);
@@ -82,7 +134,11 @@ export function createProcessFollower(deps: ProcessFollowDeps): ProcessFollower 
 			.loadHostQuotaRecords()
 			.then((records) => {
 				if (current !== follow || !records) return;
-				for (const record of records) follow.quota.set(record.id, record);
+				let admitted = false;
+				for (const record of records) {
+					if (record.k === "quota.read" && admitQuotaReading(follow, record)) admitted = true;
+				}
+				if (!admitted) return;
 				deps.onQuotaUpdated();
 				deps.markDirty(["quota"]);
 			})
@@ -96,14 +152,14 @@ export function createProcessFollower(deps: ProcessFollowDeps): ProcessFollower 
 			followProcess();
 		},
 		quotaValues() {
-			return current?.quota.values() ?? [];
+			return current ? retainedQuota(current) : [];
 		},
 		/** Each account's newest journaled reading and its window deltas, refolded only when a reading arrived. */
 		journaledAccounts() {
 			const follow = followProcess();
 			seedHostQuota(follow);
-			if (follow.accounts?.size !== follow.quota.size)
-				follow.accounts = { size: follow.quota.size, folded: foldAccountQuota([...follow.quota.values()]) };
+			if (follow.accounts?.version !== follow.quotaVersion)
+				follow.accounts = { version: follow.quotaVersion, folded: foldAccountQuota(retainedQuota(follow)) };
 			return follow.accounts.folded;
 		},
 		loopLag() {

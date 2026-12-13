@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { codemapPath, structuralCodewikiHash } from "../domains/context/codewiki/artifact.js";
 import { coordinateCodewikiWrite } from "../domains/context/codewiki/coordinator.js";
-import { readPancodeState, statePath, writePancodeState } from "../domains/context/state.js";
+import { statePath, updatePancodeState } from "../domains/context/state.js";
 import { detectProjectProfile } from "../domains/session/workspace/project-type.js";
 
 const HELP = `Usage:
@@ -45,22 +45,15 @@ export async function runContextIndexCommand(args: string[]): Promise<number> {
 	const profile = detectProjectProfile(cwd);
 	const coordinated = await coordinateCodewikiWrite(cwd, () => ({ kind: "build", cwd, language: profile.projectType }), {
 		afterCommit: ({ codewiki, fingerprint }, workspace) => {
-			const prev = readPancodeState(workspace);
-			writePancodeState(
+			updatePancodeState(
 				workspace,
-				{
-					version: 1,
+				(prev) => ({
 					projectType: profile.projectType,
 					fingerprint,
 					codewikiVersion: codewiki.version,
-					...(prev?.contextSources ? { contextSources: prev.contextSources } : {}),
-					...(prev?.contextSourceHash ? { contextSourceHash: prev.contextSourceHash } : {}),
-					...(prev?.lastBootstrap ? { lastBootstrap: prev.lastBootstrap } : {}),
-					...(prev?.bootstrapFingerprint ? { bootstrapFingerprint: prev.bootstrapFingerprint } : {}),
-					...(prev?.lastInitAt ? { lastInitAt: prev.lastInitAt } : {}),
 					lastSessionAt: prev?.lastSessionAt ?? now,
 					lastIndexedAt: now,
-				},
+				}),
 				codewiki,
 			);
 		},

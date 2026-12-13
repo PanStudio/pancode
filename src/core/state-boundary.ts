@@ -23,7 +23,7 @@ import { isStrictDescendant } from "./path-containment.js";
  * opened without following a final symlink and must be regular files. Every reader of those paths opens them here.
  */
 
-const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 /**
  * Whether `path` exists, is not a symlink, and resolves beneath the state root. Both paths resolve through the
@@ -77,7 +77,7 @@ function outside(path: string): NodeJS.ErrnoException {
 
 /** A regular file, opened without following a final symlink. The caller has bounded its directory. */
 export function readRegularFileSync(path: string): Buffer {
-	const fd = openSync(path, constants.O_RDONLY | NOFOLLOW);
+	const fd = openSync(path, READ_FLAGS);
 	try {
 		if (!fstatSync(fd).isFile()) throw new Error(`${path} is not a regular file`);
 		return readFileSync(fd);
@@ -94,7 +94,7 @@ export function readRegularFileFromSync(
 	path: string,
 	startFor: (stats: Stats) => number,
 ): { bytes: Buffer; start: number; stats: Stats } {
-	const fd = openSync(path, constants.O_RDONLY | NOFOLLOW);
+	const fd = openSync(path, READ_FLAGS);
 	try {
 		const stats = fstatSync(fd);
 		if (!stats.isFile()) throw new Error(`${path} is not a regular file`);
@@ -116,7 +116,7 @@ export function readRegularFileFromSync(
 }
 
 export async function readRegularFile(path: string): Promise<Buffer> {
-	const handle = await open(path, constants.O_RDONLY | NOFOLLOW);
+	const handle = await open(path, READ_FLAGS);
 	try {
 		if (!(await handle.stat()).isFile()) throw new Error(`${path} is not a regular file`);
 		return await handle.readFile();

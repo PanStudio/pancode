@@ -18,7 +18,7 @@ export const STORE_TOOL_NAME = ToolNames.Store;
 export const STORE_OPS = ["tags", "create", "list", "stat", "get", "put", "note", "remove"] as const;
 export type StoreOp = (typeof STORE_OPS)[number];
 
-const STORE_TAG_CLASSES = ["input", "output", "cache", "archive"] as const;
+export const STORE_TAG_CLASSES = ["input", "output", "cache", "archive"] as const;
 
 const DESCRIPTION =
 	"A tag is a named container of blobs and a blob is a named byte sequence. " +
@@ -87,7 +87,7 @@ export interface StoreAccess {
 
 const STORE_WRITE_OPS: ReadonlySet<string> = new Set(["create", "put", "note", "remove"]);
 const STORE_GRANTABLE_OPS: ReadonlySet<string> = new Set(["put", "note"]);
-const READ_ONLY_REFUSAL =
+export const READ_ONLY_REFUSAL =
 	"store: this session can read the store but not write to it; the dispatching session puts results";
 
 /** The refusal for a write this session may not make, or null when it may. */

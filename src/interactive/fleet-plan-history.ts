@@ -9,6 +9,7 @@ import { dispatchOwnership } from "../domains/dispatch/ownership.js";
 import type { FleetRunRecord, RunRegistry } from "../domains/dispatch/state.js";
 import { listFleetRuns, openRunRegistry } from "../domains/dispatch/state.js";
 import type { FleetPlanRunView, FleetPlanStepView } from "./fleet-plan-runs.js";
+import { idleTurn } from "./fleet-run-history.js";
 
 /** Plans a restarted board shows. The record directory holds every root the machine ever ran. */
 const DURABLE_PLAN_LIMIT = 12;
@@ -180,11 +181,6 @@ export function readDurableFleetPlans(cwd: string, worktreeRoot?: string): Fleet
 		}
 	}
 	return plans;
-}
-
-async function idleTurn(): Promise<void> {
-	await new Promise<void>((resolve) => setImmediate(resolve).unref());
-	await new Promise<void>((resolve) => setImmediate(resolve).unref());
 }
 
 let primedPlans: {

@@ -92,7 +92,7 @@ function validateJobCondition(condition: JobCondition): JobCondition {
 	};
 }
 /** A main turn does real work, so its clock must outlast a slow build or a long external wait (#445). */
-export const JOB_MAIN_TIMEOUT_DEFAULT_MS = 3_600_000;
+const JOB_MAIN_TIMEOUT_DEFAULT_MS = 3_600_000;
 const JOB_COMMAND_TIMEOUT_DEFAULT_MS = 60_000;
 
 /**

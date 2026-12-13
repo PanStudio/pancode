@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../../core/config.js";
-import type { WorkerEscalationSettings } from "../../core/defaults.js";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
 import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-areas.js";
@@ -36,16 +35,6 @@ export const ULTRAWIDE_LAYOUT_MIN_WIDTH = 112;
  * divider + rows ~47) while anything narrower stays stacked.
  */
 export const WIDE_LAYOUT_MIN_WIDTH = 72;
-/**
- * `workers.escalation` and `workers.resilienceCooldownMs` are optional keys, so
- * the row that shows them and the mutation that writes them both need a
- * definite shipped value to fall back to.
- */
-export const SHIPPED_ESCALATION: WorkerEscalationSettings = DEFAULT_SETTINGS.fleet.permissions.escalation ?? {
-	timeoutMs: 120_000,
-	fallback: "deny",
-};
-export const SHIPPED_RESILIENCE_COOLDOWN_MS = DEFAULT_SETTINGS.fleet.retry.routeCooldownMs ?? 15_000;
 /**
  * The product's cut marker, as the help center and every list overlay use it.
  *
@@ -216,5 +205,3 @@ export function defaultValueFor(id: EditableSettingId): string | undefined {
 	if (id === "integrations.git.commitAttribution") return raw === true ? "enabled" : "disabled";
 	return String(raw);
 }
-
-export const SITE_OFF_CHOICE = "(off)";

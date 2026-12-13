@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { RefObject } from "react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router";
-import type { Host, HostAdd, HostAttachment, HostMutation } from "../../contracts/hosts.js";
+import type { Host, HostAdd, HostAttachment, HostCandidate, HostMutation } from "../../contracts/hosts.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { Client } from "../api/client.js";
 import { emptyInput } from "../api/client.js";
@@ -19,6 +19,8 @@ import { liveSearchWith, searchWith, useSearchDraft } from "../shell/use-search-
 import type { HostDraft, HostRequest, HostView } from "./hosts-model.js";
 import {
 	acceptHostRequest,
+	candidateStatusLabel,
+	draftFromCandidate,
 	emptyHostDraft,
 	filterHosts,
 	HOST_FILTERS,
@@ -468,6 +470,11 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 		refetchInterval: (query) => (pollsHostOperation(query.state.data, epochChanged) ? 1000 : false),
 		retry: false,
 	});
+	const discover = useMutation({
+		meta: { errorSurface: "inline" },
+		mutationFn: () => client.call(routes.hostCandidates, emptyInput),
+		retry: false,
+	});
 	useEffect(() => {
 		if (adding) return;
 		const target = saved.error
@@ -568,6 +575,14 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 			settled: false,
 		});
 	};
+	const addCandidate = (candidate: HostCandidate) => {
+		const takenIds = new Set(machines.map((machine) => machine.id));
+		store.update((current) => ({
+			...current,
+			adding: true,
+			draft: draftFromCandidate(candidate, takenIds),
+		}));
+	};
 	return (
 		<section className="machines-page">
 			<header className="machines-heading">
@@ -580,15 +595,20 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 							: `These are the hosts registered in the PanCode on ${client.machine}, for its own projects. The host menu lists the hosts registered where this address is served.`}
 					</p>
 				</div>
-				<button
-					type="button"
-					className="machines-primary"
-					disabled={!resolved || busy}
-					aria-expanded={adding}
-					onClick={() => setAdding(!adding)}
-				>
-					<Icon name="plus" /> Add host
-				</button>
+				<div className="machines-actions">
+					<button type="button" disabled={!resolved || discover.isPending} onClick={() => discover.mutate()}>
+						<Icon name="search" /> {discover.isPending ? "Finding machines…" : "Find my machines"}
+					</button>
+					<button
+						type="button"
+						className="machines-primary"
+						disabled={!resolved || busy}
+						aria-expanded={adding}
+						onClick={() => setAdding(!adding)}
+					>
+						<Icon name="plus" /> Add host
+					</button>
+				</div>
 			</header>
 			<div className="machines-scope">
 				<WorkspacePicker selection={selection} />
@@ -723,6 +743,79 @@ export function HostsPage({ client, local }: { client: Client; local: Client }) 
 						</p>
 					)}
 				</div>
+			)}
+			{(discover.isPending || discover.error || discover.data) && (
+				<section className="machines-candidates" aria-label="Discovered machines">
+					<div className="machines-section-heading">
+						<div>
+							<span className="machines-kicker">Tailscale and SSH configuration</span>
+							<h2>Other computers</h2>
+						</div>
+						<div className="machines-actions">
+							<button type="button" disabled={discover.isPending} onClick={() => discover.mutate()}>
+								{discover.isPending ? "Finding…" : "Refresh"}
+							</button>
+							<button type="button" disabled={discover.isPending} onClick={() => discover.reset()}>
+								Hide
+							</button>
+						</div>
+					</div>
+					{discover.isPending ? <p role="status">Finding your computers from Tailscale and SSH configuration…</p> : null}
+					{discover.error ? (
+						<div className="machines-operation" role="alert">
+							<p>Could not find your machines. {discover.error.message}</p>
+							<button type="button" disabled={discover.isPending} onClick={() => discover.mutate()}>
+								Retry
+							</button>
+						</div>
+					) : null}
+					{discover.data ? (
+						<>
+							{discover.data.self !== null ? (
+								<p className="machines-caption">
+									This computer: <code>{discover.data.self.dnsName ?? "local"}</code>
+									{discover.data.self.os ? ` (${discover.data.self.os})` : ""}
+									{discover.data.phones > 0
+										? ` · ${discover.data.phones} ${discover.data.phones === 1 ? "phone" : "phones"} on your tailnet`
+										: ""}
+								</p>
+							) : null}
+							{discover.data.reason ? <p className="machines-reason">{discover.data.reason}</p> : null}
+							{discover.data.candidates.length === 0 ? (
+								<p className="machines-caption">
+									No other computers found. You can still add an SSH alias or address directly.
+								</p>
+							) : (
+								<>
+									<p className="machines-caption">SSH access and worker readiness are not checked automatically.</p>
+									<ul className="machines-candidates-list" aria-label="Machine candidates">
+										{discover.data.candidates.map((candidate) => (
+											<li key={`${candidate.source}:${candidate.address}:${candidate.name}`} className="machines-candidate">
+												<div className="machines-candidate-main">
+													<div className="machines-candidate-heading">
+														<strong>{candidate.name}</strong>
+														<span className="machines-candidate-status">{candidateStatusLabel(candidate)}</span>
+													</div>
+													<code className="machines-candidate-address">{candidate.address}</code>
+													{candidate.note ? <p className="machines-caption">{candidate.note}</p> : null}
+												</div>
+												<div className="machines-candidate-action">
+													{candidate.registeredAs !== null ? (
+														<span className="machines-candidate-badge">Registered as {candidate.registeredAs}</span>
+													) : (
+														<button type="button" disabled={busy} onClick={() => addCandidate(candidate)}>
+															<Icon name="plus" /> Add
+														</button>
+													)}
+												</div>
+											</li>
+										))}
+									</ul>
+								</>
+							)}
+						</>
+					) : null}
+				</section>
 			)}
 			{adding && (
 				<Dialog

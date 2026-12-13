@@ -88,6 +88,7 @@ export {
 } from "./entries.js";
 export { runHeadlessCompaction } from "./headless-compact.js";
 export { isOperatorMessage, operatorMessageText } from "./history.js";
+export { sessionActivityAt } from "./home-entries.js";
 export { observationCheckpoint, observationSourceUnits } from "./memory-source.js";
 export { projectMessage } from "./message-projection.js";
 export type { RecallTelemetry } from "./recall-telemetry.js";
@@ -114,7 +115,6 @@ export {
 	attachToMemberGoal,
 	editMemberGoal,
 	effectiveThreadId,
-	GoalChangedError,
 	listGoalMembers,
 	moveGoalMember,
 	threadFolders,

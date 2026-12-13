@@ -13,6 +13,7 @@ import path from "node:path";
 import { relative } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
 import { makeDirectorySync } from "../core/make-directory.js";
+import { realpathOrNull } from "../core/path-canonical.js";
 import { shellJoin } from "../core/shell-quote.js";
 import { workspaceConcern } from "../core/workspace-concern.js";
 import { validateReadableSessionForHome } from "../domains/session/history.js";
@@ -89,12 +90,7 @@ export interface HomeActionDeps {
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function canonicalOrResolved(dir: string): string {
-	try {
-		return realpathSync(dir);
-	} catch {
-		// Fall back when the directory does not exist yet or cannot be canonicalized.
-		return path.resolve(dir);
-	}
+	return realpathOrNull(dir) ?? path.resolve(dir);
 }
 
 export function sameCanonicalDir(a: string, b: string): boolean {

@@ -3,6 +3,7 @@
 import { join, resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
+import { redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
 import {
 	describeRepeat,
 	extractNumericPayloadText,
@@ -423,8 +424,8 @@ async function spawnResolvedCheck(
 		!outcome.record.timedOut &&
 		!outcome.record.outputTruncated &&
 		outcome.record.commandRuns === undefined &&
-		!CODE_STEP_CLEANUP_FAILURES.some((failure) => outcome.report.outputExcerpt.includes(failure)) &&
-		collectedNoTests(outcome.record.argv, judgement.exitCode, outcome.report.outputExcerpt);
+		!CODE_STEP_CLEANUP_FAILURES.some((failure) => outcome.rawOutput.includes(failure)) &&
+		collectedNoTests(outcome.record.argv, judgement.exitCode, outcome.rawOutput);
 	if (judgement.report?.kind === "numeric-compare") {
 		if (numeric?.inputs !== undefined || numeric?.provenance !== undefined) {
 			judgement.report.provenance = { inputs: inputsBefore, probes };
@@ -433,6 +434,8 @@ async function spawnResolvedCheck(
 		judgement.report.repeat = repeat;
 		judgement.outputTail = outputTail(`${judgement.report.summary}\nrepeat: ${describeRepeat(repeat)}`);
 	}
+	const redactedJudgementTail =
+		judgement.outputTail === undefined ? undefined : outputTail(redactCommandOutputSecrets(judgement.outputTail));
 	const check: RunHostVerificationCheck = {
 		check: resolvedCheck.check,
 		argv: [...outcome.record.argv],
@@ -444,9 +447,9 @@ async function spawnResolvedCheck(
 		...(noTests ? { notRun: "no-tests" as const } : {}),
 		outputTail: noTests
 			? outputTail(
-					`not run: no tests collected (exit ${judgement.exitCode})\n${judgement.outputTail ?? outcome.report.outputExcerpt}`,
+					`not run: no tests collected (exit ${judgement.exitCode})\n${redactedJudgementTail ?? outcome.report.outputExcerpt}`,
 				)
-			: (judgement.outputTail ?? outputTail(outcome.report.outputExcerpt)),
+			: (redactedJudgementTail ?? outputTail(outcome.report.outputExcerpt)),
 		...(artifactPath !== undefined ? { artifactPath } : {}),
 		...(judgement.report !== undefined ? { report: judgement.report } : {}),
 		...(tree !== undefined ? { tree } : {}),

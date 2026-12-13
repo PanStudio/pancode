@@ -58,7 +58,7 @@ import {
 } from "../domains/report/index.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
-import { canSelect, promptSelect } from "./select.js";
+import { canSelect, promptSelect, releaseRawMode } from "./select.js";
 
 const REPORT_HELP = `pancode report [bug|feature|question] [--title <t>] [--body-file <f> | -] [--session <id> | --last]
                   [--bundle none|mechanics [--consent debug|dataset] [--transcript [N]] [--with-tool-output]
@@ -110,7 +110,7 @@ likely duplicate or a newer release stopped it and the draft was saved.
 `;
 
 /** Everything that reaches outside the process, injectable so a test never runs `gh` or opens a browser. */
-export interface ReportCliDeps {
+interface ReportCliDeps {
 	run?: ReportCommandRunner;
 	findGh?: () => string | null;
 	browserAvailable?: (env: NodeJS.ProcessEnv) => boolean;
@@ -427,6 +427,8 @@ async function sessionFor(
 }
 
 function editDraft(draft: ReportDraft, io: Io): ReportDraft | string {
+	// The editor reads this terminal in its own mode, not the raw mode a Windows prompt held (#53).
+	releaseRawMode();
 	const edited = editTextExternally(
 		reportEditTemplate(draft),
 		resolveExternalEditor(io.env),

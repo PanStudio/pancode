@@ -51,11 +51,20 @@ interface BrowserCallOptions {
 	timeoutMs: number;
 }
 
+function removeScratchDir(scratchDir: string): void {
+	try {
+		rmSync(scratchDir, { recursive: true, force: true });
+	} catch {
+		// Best-effort cleanup of the session scratch directory.
+	}
+}
+
 class BrowserWorker {
 	private nextId = 1;
 	private readonly pending = new Map<number, Pending>();
 	private stderrTail = "";
 	private exited = false;
+	private scratchCleaned = false;
 	private idleTimer: NodeJS.Timeout | undefined;
 	/** Process groups of the servers `serve` started, signalled at teardown when no PID namespace ends them. */
 	private readonly serverGroups = new Set<number>();
@@ -79,7 +88,7 @@ class BrowserWorker {
 			for (const waiter of this.pending.values()) waiter.reject(new Error(reason));
 			this.pending.clear();
 			this.killServerGroups();
-			rmSync(path.join(this.scratchDir, "profile"), { recursive: true, force: true });
+			this.cleanupScratch();
 			this.onGone();
 		});
 		child.once("error", (error) => {
@@ -100,33 +109,47 @@ class BrowserWorker {
 		if (sandbox === undefined && workerSandboxConfigured()) {
 			throw new Error("the browser driver cannot start uncontained inside a sandboxed worker");
 		}
-		makeDirectorySync(scratchDir);
 		const argv = browserDriverArgv();
 		const plan = sandbox !== undefined ? planMainSandboxSpawn(sandbox, { argv }, workspace) : null;
 		if (plan?.kind === "refused") throw new Error(plan.message);
-		const child = spawn(plan ? plan.file : (argv[0] as string), plan ? plan.args : argv.slice(1), {
-			cwd: workspace,
-			env: buildSafeToolEnv({ TMPDIR: scratchDir }),
-			detached: process.platform !== "win32",
-			stdio: ["pipe", "pipe", "pipe"],
-		});
+		let child: ChildProcessWithoutNullStreams;
+		try {
+			makeDirectorySync(scratchDir);
+			child = spawn(plan ? plan.file : (argv[0] as string), plan ? plan.args : argv.slice(1), {
+				cwd: workspace,
+				env: buildSafeToolEnv({ TMPDIR: scratchDir }),
+				detached: process.platform !== "win32",
+				stdio: ["pipe", "pipe", "pipe"],
+			});
+		} catch (error) {
+			plan?.afterExit?.();
+			removeScratchDir(scratchDir);
+			throw error;
+		}
 		if (plan?.afterExit) child.once("exit", plan.afterExit);
 		const worker = new BrowserWorker(child, key, scratchDir, hermetic, sandbox !== undefined, onGone);
-		await worker.request(
-			{
-				op: "init",
-				playwrightEntry: component.playwrightEntry,
-				browsersPath: component.browsersPath,
-				...(component.channel ? { channel: component.channel } : {}),
-				scratchDir,
-				workspace,
-				viewport: DEFAULT_VIEWPORT,
-				grantedHosts: hermetic ? [] : [...grantedHosts],
-				hermetic,
-			},
-			{ timeoutMs: START_TIMEOUT_MS },
-		);
-		return worker;
+		try {
+			const reply = await worker.request(
+				{
+					op: "init",
+					playwrightEntry: component.playwrightEntry,
+					browsersPath: component.browsersPath,
+					...(component.channel ? { channel: component.channel } : {}),
+					scratchDir,
+					workspace,
+					viewport: DEFAULT_VIEWPORT,
+					grantedHosts: hermetic ? [] : [...grantedHosts],
+					hermetic,
+				},
+				{ timeoutMs: START_TIMEOUT_MS },
+			);
+			if (!reply.ok) throw new Error(reply.error || "browser driver did not initialize");
+			return worker;
+		} catch (error) {
+			await worker.close();
+			removeScratchDir(scratchDir);
+			throw error;
+		}
 	}
 
 	get alive(): boolean {
@@ -241,18 +264,30 @@ class BrowserWorker {
 		}
 	}
 
+	private cleanupScratch(): void {
+		if (this.scratchCleaned) return;
+		this.scratchCleaned = true;
+		removeScratchDir(this.scratchDir);
+	}
+
 	async close(): Promise<void> {
-		if (this.exited) return;
-		const gone = new Promise<void>((resolve) => this.child.once("exit", () => resolve()));
-		const waitGrace = () =>
-			Promise.race([gone, new Promise<void>((resolve) => setTimeout(resolve, KILL_GRACE_MS).unref())]);
-		this.child.stdin?.end();
-		await waitGrace();
-		if (!this.exited) {
-			this.signalGroup("SIGTERM");
+		clearTimeout(this.idleTimer);
+		if (!this.exited && this.child.pid !== undefined) {
+			const gone = new Promise<void>((resolve) => this.child.once("exit", () => resolve()));
+			const waitGrace = () =>
+				Promise.race([gone, new Promise<void>((resolve) => setTimeout(resolve, KILL_GRACE_MS).unref())]);
+			this.child.stdin?.end();
 			await waitGrace();
+			if (!this.exited) {
+				this.signalGroup("SIGTERM");
+				await waitGrace();
+			}
+			if (!this.exited) {
+				this.signalGroup("SIGKILL");
+				await waitGrace();
+			}
 		}
-		if (!this.exited) this.signalGroup("SIGKILL");
+		this.cleanupScratch();
 	}
 }
 

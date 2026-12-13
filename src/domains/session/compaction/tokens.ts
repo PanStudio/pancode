@@ -13,9 +13,10 @@
  *     swap for a later phase.
  */
 
+import { ceilChars } from "../../../core/token-split.js";
 import { asRecord } from "../../../core/type-guards.js";
 import type { AgentMessage, Usage } from "../../../engine/types.js";
-import { ceilChars, estimateAgentMessageTokens } from "../context-accounting.js";
+import { estimateAgentMessageTokens } from "../context-accounting.js";
 import type {
 	BashExecutionEntry,
 	BranchSummaryEntry,

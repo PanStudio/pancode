@@ -9,7 +9,7 @@ export const spec = defineCommandSpec({
 	hidden: false,
 });
 
-export const leafSpecs = [
+export const leaves = [
 	defineCommandSpec({ path: ["config", "inspect"], summary: "print the effective-customization graph", hidden: false }),
 	defineCommandSpec({
 		path: ["config", "get"],

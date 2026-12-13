@@ -21,7 +21,7 @@ import { atomicWrite } from "../../engine/session.js";
 import type { ProtectedArtifact } from "../safety/protected-artifacts.js";
 import type { ProtectedArtifactProtectEvent } from "../safety/protected-artifacts-registration.js";
 import type { SessionContract } from "./contract.js";
-import { protectedArtifactEntryFromArtifact } from "./protected-artifacts.js";
+import { artifactSnapshot, protectedArtifactEntryFromArtifact } from "./protected-artifacts.js";
 
 interface PendingProtectedArtifactRecord {
 	version: 1;
@@ -53,24 +53,13 @@ function journalDirectory(sessionId: string): string {
 	return join(pancodeStateDir(), "protected-artifact-pending", sha256Hex(sessionId));
 }
 
-function artifactPayload(artifact: ProtectedArtifact): Record<string, unknown> {
-	return {
-		path: artifact.path,
-		protectedAt: artifact.protectedAt,
-		reason: artifact.reason,
-		source: artifact.source,
-		...(artifact.validationCommand !== undefined ? { validationCommand: artifact.validationCommand } : {}),
-		...(artifact.validationExitCode !== undefined ? { validationExitCode: artifact.validationExitCode } : {}),
-	};
-}
-
 function recordPayload(record: Omit<PendingProtectedArtifactRecord, "integrity">): Record<string, unknown> {
 	return {
 		contract: "pancode.protectedArtifact.pending",
 		version: record.version,
 		id: record.id,
 		sessionId: record.sessionId,
-		artifact: artifactPayload(record.artifact),
+		artifact: artifactSnapshot(record.artifact),
 		context: {
 			parentTurnId: record.context.parentTurnId,
 			toolName: record.context.toolName,
@@ -216,17 +205,7 @@ export function reconcilePendingProtectedArtifacts(session: SessionContract): nu
 		);
 	}
 	for (const handle of pending.records) {
-		session.appendEntry(
-			protectedArtifactEntryFromArtifact(handle.record.artifact, {
-				parentTurnId: handle.record.context.parentTurnId,
-				toolName: handle.record.context.toolName,
-				...(handle.record.context.toolCallId !== undefined ? { toolCallId: handle.record.context.toolCallId } : {}),
-				...(handle.record.context.runId !== undefined ? { runId: handle.record.context.runId } : {}),
-				...(handle.record.context.correlationId !== undefined
-					? { correlationId: handle.record.context.correlationId }
-					: {}),
-			}),
-		);
+		session.appendEntry(protectedArtifactEntryFromArtifact(handle.record.artifact, handle.record.context));
 		if (session.flushAppends === undefined) {
 			throw new Error("session does not expose the durable append flush required by protection reconciliation");
 		}

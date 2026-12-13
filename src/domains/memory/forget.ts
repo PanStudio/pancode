@@ -5,12 +5,13 @@
  * cross-process undo for durable memory records (design sections 4 and 6.1).
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, fsyncSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, fsyncSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
+import { isEvidenceRef } from "./command-evidence.js";
 import { commandRefKeys } from "./lesson-evidence.js";
 import { cloneMemoryRecord } from "./operations.js";
 import {
@@ -21,11 +22,13 @@ import {
 } from "./operator-statement.js";
 import { memoryClaimKey, memoryRevision } from "./promotion.js";
 import {
+	isEnoent,
 	lastObservedAt,
 	type MemoryMutationOptions,
 	type MemoryMutationResult,
 	memoryRoot,
 	mutateMemoryRecords,
+	statStamp,
 } from "./store.js";
 import {
 	MEMORY_DISTILLED_FROM_MAX,
@@ -34,6 +37,7 @@ import {
 	type MemorySupersedesRef,
 	type OperatorStatedKind,
 } from "./types.js";
+import { collapseWhitespace } from "./util.js";
 import { assertValidMemoryRecord } from "./validate.js";
 
 export const MEMORY_DECISIONS_VERSION = 1;
@@ -149,7 +153,7 @@ export interface MemoryDecision {
 	intoRevision?: string;
 }
 
-export type MemoryDecisionDraft = Omit<MemoryDecision, "v" | "id"> & { id?: string };
+type MemoryDecisionDraft = Omit<MemoryDecision, "v" | "id"> & { id?: string };
 
 export interface MemoryTombstone {
 	key: string;
@@ -224,7 +228,7 @@ export function isMemoryRecordExpiredByField(record: MemoryRecord, now: Date = n
 }
 
 /** Effective expiry timestamp for a record, or null for an operator-decided record without explicit `expiresAt`. */
-export function memoryRecordExpiresAt(record: MemoryRecord): string | null {
+function memoryRecordExpiresAt(record: MemoryRecord): string | null {
 	if (record.expiresAt !== undefined) return record.expiresAt;
 	if (record.approval?.by === "operator") return null;
 	const base = Date.parse(record.approved ? (record.lastVerifiedAt ?? record.createdAt) : lastObservedAt(record));
@@ -240,8 +244,7 @@ export function isMemoryRecordExpired(record: MemoryRecord, now: Date = new Date
 
 export function decisionsStatStamp(dataDir: string): string {
 	try {
-		const info = statSync(resolve(memoryDecisionsPath(dataDir)), { bigint: true });
-		return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+		return statStamp(statSync(resolve(memoryDecisionsPath(dataDir)), { bigint: true }));
 	} catch (error) {
 		return isEnoent(error) ? "missing" : "error";
 	}
@@ -252,9 +255,15 @@ export function appendMemoryDecisionUnlocked(dataDir: string, draft: MemoryDecis
 	const decision: MemoryDecision = { v: MEMORY_DECISIONS_VERSION, ...draft, id: draft.id ?? newDecisionId() };
 	const path = resolve(memoryDecisionsPath(dataDir));
 	makeDirectorySync(dirname(path));
-	const fd = openSync(path, "a", 0o600);
+	const fd = openSync(path, "a+", 0o600);
 	try {
-		writeFileSync(fd, `${JSON.stringify(decision)}\n`, "utf8");
+		const { size } = fstatSync(fd);
+		let prefix = "";
+		if (size > 0) {
+			const lastByte = Buffer.alloc(1);
+			if (readSync(fd, lastByte, 0, 1, size - 1) === 1 && lastByte[0] !== 0x0a) prefix = "\n";
+		}
+		writeFileSync(fd, `${prefix}${JSON.stringify(decision)}\n`, "utf8");
 		fsyncSync(fd);
 	} finally {
 		closeSync(fd);
@@ -263,7 +272,6 @@ export function appendMemoryDecisionUnlocked(dataDir: string, draft: MemoryDecis
 	return decision.id;
 }
 
-/** Read journaled memory decisions oldest-first; missing files yield `[]` and malformed lines are skipped. */
 /** Ids of the decisions an `undo` already reversed. */
 export function undoneDecisionIds(decisions: ReadonlyArray<MemoryDecision>): Set<string> {
 	return new Set(decisions.flatMap((decision) => (decision.op === "undo" && decision.undoes ? [decision.undoes] : [])));
@@ -292,6 +300,7 @@ export function latestOperatorUndoable(decisions: ReadonlyArray<MemoryDecision>)
 	return null;
 }
 
+/** Read journaled memory decisions oldest-first; missing files yield `[]` and malformed lines are skipped. */
 export function readMemoryDecisions(dataDir: string, filter?: MemoryDecisionFilter): MemoryDecision[] {
 	let text: string;
 	try {
@@ -338,11 +347,6 @@ export function readJournalFold(dataDir: string, uncached = false): MemoryJourna
 /** Read the folded active tombstone table for `dataDir`. */
 export function readMemoryTombstones(dataDir: string): ReadonlyMap<string, MemoryTombstone> {
 	return readJournalFold(dataDir).tombstones;
-}
-
-/** Timestamp when `key` was tombstoned, or null when not tombstoned or after a lift/undo. */
-export function forgottenAt(dataDir: string, key: string): string | null {
-	return readMemoryTombstones(dataDir).get(key)?.at ?? null;
 }
 
 /** Whether a record still sitting in `records.json` was already dropped in `decisions.jsonl` (crash recovery). */
@@ -588,7 +592,7 @@ export function applyDistillUnlocked(
 	if (input.by.actor !== "operator") {
 		return refusedOutcome(uniqueIds.map((id) => ({ id, why: "distillation requires operator confirmation" })));
 	}
-	const lesson = input.target.lesson.replace(/\s+/gu, " ").trim();
+	const lesson = collapseWhitespace(input.target.lesson);
 	if (lesson.length === 0) throw new Error("distilled lesson text is required");
 	if (lesson.length > OPERATOR_STATEMENT_MAX_CHARS) {
 		throw new Error(`distilled lesson exceeds ${OPERATOR_STATEMENT_MAX_CHARS} characters`);
@@ -897,29 +901,72 @@ function isDroppableAutomaticNote(record: MemoryRecord): boolean {
 		!record.approved &&
 		record.approval?.by !== "operator" &&
 		record.provenance?.sourceKind === "task-bank-entry" &&
-		!record.evidenceRefs.some((ref) => /^(?:command|source):/u.test(ref)) &&
+		!record.evidenceRefs.some(isEvidenceRef) &&
 		(record.observations ?? []).length === 0 &&
 		(record.deliveredCount ?? 0) === 0
 	);
 }
 
+function isDecisionItemRecord(item: unknown): item is Record<string, unknown> & { id: string; key: string } {
+	return isRecord(item) && typeof item.id === "string" && typeof item.key === "string";
+}
+
+function splitBufferLines(raw: Buffer): Buffer[] {
+	const lines: Buffer[] = [];
+	const end = raw.length > 0 && raw[raw.length - 1] === 0x0a ? raw.length - 1 : raw.length;
+	let start = 0;
+	while (start <= end) {
+		const nl = raw.indexOf(0x0a, start);
+		if (nl === -1 || nl >= end) {
+			lines.push(raw.subarray(start, end));
+			break;
+		}
+		lines.push(raw.subarray(start, nl));
+		start = nl + 1;
+	}
+	return lines;
+}
+
 function trimExpiredDecisionBeforeImagesUnlocked(dataDir: string, now: Date): number {
-	const decisions = readMemoryDecisions(dataDir);
-	if (decisions.length === 0) return 0;
+	const path = resolve(memoryDecisionsPath(dataDir));
+	let raw: Buffer;
+	try {
+		raw = readFileSync(path);
+	} catch (error) {
+		if (isEnoent(error)) return 0;
+		throw error;
+	}
+	if (raw.length === 0) return 0;
+	const hasTrailingNewline = raw[raw.length - 1] === 0x0a;
+	const rawLines = splitBufferLines(raw);
 	const cutoffMs = now.getTime() - MEMORY_BEFORE_RETENTION_DAYS * DAY_MS;
 	let trimmed = 0;
-	const next = decisions.map((decision) => {
-		const atMs = Date.parse(decision.at);
-		if (!Number.isFinite(atMs) || atMs > cutoffMs || !decision.items.some((item) => item.before !== undefined)) {
-			return decision;
+	const nextChunks: Buffer[] = [];
+	const newline = Buffer.from("\n");
+	for (const [index, lineBytes] of rawLines.entries()) {
+		const isLast = index === rawLines.length - 1;
+		const parsed = parseRawDecisionRecord(lineBytes.toString("utf8"));
+		const atMs = parsed === null ? Number.NaN : Date.parse(parsed.at);
+		if (
+			parsed === null ||
+			!Number.isFinite(atMs) ||
+			atMs > cutoffMs ||
+			!parsed.items.some((item) => isDecisionItemRecord(item) && item.before !== undefined)
+		) {
+			nextChunks.push(lineBytes);
+		} else {
+			trimmed += 1;
+			const nextItems = parsed.items.map((item) => {
+				if (!isDecisionItemRecord(item) || item.before === undefined) return item;
+				const { before: _dropped, ...rest } = item;
+				return rest;
+			});
+			nextChunks.push(Buffer.from(JSON.stringify({ ...parsed, items: nextItems }), "utf8"));
 		}
-		trimmed += 1;
-		return { ...decision, items: decision.items.map(({ before: _dropped, ...rest }) => rest) };
-	});
+		if (!isLast || hasTrailingNewline) nextChunks.push(newline);
+	}
 	if (trimmed === 0) return 0;
-	const path = resolve(memoryDecisionsPath(dataDir));
-	safeResourceWrite(path, `${next.map((decision) => JSON.stringify(decision)).join("\n")}\n`, {
-		encoding: "utf8",
+	safeResourceWrite(path, Buffer.concat(nextChunks), {
 		mode: 0o600,
 	});
 	foldCache.delete(path);
@@ -977,7 +1024,7 @@ function setBounded<V>(map: Map<string, V>, key: string, value: V, max: number):
 	}
 }
 
-function parseDecisionLine(line: string): MemoryDecision | null {
+function parseRawDecisionRecord(line: string): (Record<string, unknown> & { at: string; items: unknown[] }) | null {
 	if (line.trim().length === 0) return null;
 	let parsed: unknown;
 	try {
@@ -996,9 +1043,13 @@ function parseDecisionLine(line: string): MemoryDecision | null {
 	) {
 		return null;
 	}
-	parsed.items = parsed.items.filter(
-		(raw): raw is MemoryDecisionItem => isRecord(raw) && typeof raw.id === "string" && typeof raw.key === "string",
-	);
+	return parsed as Record<string, unknown> & { at: string; items: unknown[] };
+}
+
+function parseDecisionLine(line: string): MemoryDecision | null {
+	const parsed = parseRawDecisionRecord(line);
+	if (parsed === null) return null;
+	parsed.items = parsed.items.filter((raw): raw is MemoryDecisionItem => isDecisionItemRecord(raw));
 	return parsed as unknown as MemoryDecision;
 }
 
@@ -1007,5 +1058,3 @@ const isPastIso = (value: string, now: Date): boolean => {
 	const ms = Date.parse(value);
 	return Number.isFinite(ms) && now.getTime() >= ms;
 };
-const isEnoent = (error: unknown): boolean =>
-	typeof error === "object" && error !== null && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT";

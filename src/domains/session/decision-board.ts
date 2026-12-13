@@ -158,7 +158,7 @@ function finalizedInterviewEntryFields(policy: AskUserToolPolicy): DecisionLedge
 }
 
 /** Most decision refs one dispatch request, envelope, or receipt carries. */
-export const DECISION_REFS_CAP = 32;
+const DECISION_REFS_CAP = 32;
 
 /**
  * Refs of every active decision on a board snapshot, sorted and capped at

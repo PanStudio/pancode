@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { basenameToken, commandTokenIndex } from "./command-token.js";
-import { gitCommitReadsStdinAsMessage } from "./heredoc-data.js";
-import type { ShellToken } from "./shell-scan.js";
+import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
+import type { ShellToken } from "../../core/shell-scan.js";
 import {
 	COMMAND_SEPARATORS,
 	heredocFeedsShell,
@@ -11,7 +10,8 @@ import {
 	SHELL_WRITE_REDIRECTIONS,
 	scanShellLike,
 	shellCommandArguments,
-} from "./shell-scan.js";
+} from "../../core/shell-scan.js";
+import { gitCommitReadsStdinAsMessage } from "./heredoc-data.js";
 import { pathArgs } from "./validation-check-match.js";
 
 /** Commands that copy a here-document to their output as text and run none of it. */

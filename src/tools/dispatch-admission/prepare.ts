@@ -436,7 +436,7 @@ export function prepareStrippedArguments(
 	};
 	if (
 		parsed.requests.some((request) => request.externalReadRoot !== undefined) &&
-		(mode !== "parallel" || args.review !== undefined)
+		(mode !== "parallel" || reviewResult.review !== undefined)
 	)
 		return shapeRejection(
 			args,

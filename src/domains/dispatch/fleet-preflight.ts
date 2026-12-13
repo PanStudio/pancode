@@ -542,7 +542,14 @@ export async function runFleetHostPreflight(
 		maxOutputBytes: 128_000,
 	});
 	if (result.exitCode !== 0 || !result.stdout.split("\n").some((line) => line.trim() === PREFLIGHT_MARKER)) {
-		const stderr = result.stderr.trim().split("\n").slice(-1)[0] ?? "";
+		const stderr = result.stderr
+			.trim()
+			.split(/\r?\n/u)
+			.map((line) => line.trim())
+			.filter(Boolean)
+			.slice(-3)
+			.join(" ")
+			.replace(/(login\.tailscale\.com\/a\/)\S+/giu, "$1...");
 		record.detail = `unreachable (ssh exit ${result.exitCode}${stderr.length > 0 ? `: ${stderr}` : ""})`;
 		return record;
 	}

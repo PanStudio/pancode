@@ -8,10 +8,10 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
-import { listSessionLedgerRefs, parseSessionEntries } from "../../src/domains/session/archive-readers.js";
+import { parseSessionEntries } from "../../src/domains/session/archive-readers.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 
 import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
@@ -32,9 +32,25 @@ export function readRunJournal(stateDir: string): RunJournal | null {
 
 /** Every entry of every session ledger under `stateDir`, in ledger order. */
 export async function readSessionLedgerEntries(stateDir: string): Promise<SessionEntry[]> {
+	const root = join(stateDir, "sessions");
+	let cwdHashes: string[];
+	try {
+		cwdHashes = await readdir(root);
+	} catch {
+		return [];
+	}
 	const entries: SessionEntry[] = [];
-	for (const ref of await listSessionLedgerRefs(stateDir)) {
-		entries.push(...parseSessionEntries(await readFile(ref.path, "utf8"), ref.path).entries);
+	for (const cwdHash of cwdHashes.sort((a, b) => a.localeCompare(b))) {
+		let sessionIds: string[];
+		try {
+			sessionIds = await readdir(join(root, cwdHash));
+		} catch {
+			continue;
+		}
+		for (const sessionId of sessionIds.sort((a, b) => a.localeCompare(b))) {
+			const ledgerPath = join(root, cwdHash, sessionId, "current.jsonl");
+			entries.push(...parseSessionEntries(await readFile(ledgerPath, "utf8"), ledgerPath).entries);
+		}
 	}
 	return entries;
 }

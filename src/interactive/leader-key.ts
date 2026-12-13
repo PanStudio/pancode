@@ -69,7 +69,7 @@ function routeMenuKey(
 	return IDLE_LEADER_STATE;
 }
 
-export interface LeaderKeyControllerDeps {
+interface LeaderKeyControllerDeps {
 	matchesLeader(data: string): boolean;
 	leaderTargets(): ReadonlyArray<LeaderTarget>;
 	dispatchAction(id: Keybinding): boolean;

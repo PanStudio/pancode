@@ -23,7 +23,7 @@ import { primeDurableFleetPlans, readDurableFleetPlans } from "../fleet-plan-his
 import { readDurableWorkerRuns, recordedRunUsage } from "../fleet-run-history.js";
 import type { ToolTallySnapshot } from "../footer/widgets.js";
 import { getActiveRenderTrace } from "../interactive-shell.js";
-import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
+import { formatKeyLabel } from "../keybinding-manager.js";
 import { motionClockFor } from "../motion.js";
 import { humanWaitTotalMs } from "../status/index.js";
 import { GLYPH } from "../theme/index.js";
@@ -117,7 +117,6 @@ export function createPresentationPanels(scope: PresentationScope) {
 			return null;
 		},
 		getSubmitKeyLabel: () => effectiveSubmitKeyLabel(),
-		getKeyLabel: (action) => (keybindings.isDisabled(action) ? null : actionKeyLabel(action)),
 		onFactsRefreshed: requestRender,
 		// Subscription usage is read lazily off the render path and cached, so the
 		// banner reads a string and never awaits a provider.

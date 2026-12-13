@@ -10,7 +10,11 @@ import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifes
 import { type ResolvedDecideEngine, resolveDecideRoutes } from "./selection.js";
 
 export interface RuntimeLookup {
-	get(id: string): { readonly id: string; readonly decide?: unknown } | null;
+	get(id: string): {
+		readonly id: string;
+		readonly decide?: unknown;
+		readonly defaultCapabilities?: { readonly chat?: boolean };
+	} | null;
 }
 
 interface StatusInput {
@@ -31,7 +35,7 @@ interface SystemOneStatus {
 }
 
 /** A bound route reaches past the tool, so every surface that says it is on says this too. */
-export const SYSTEM_ONE_REACH =
+const SYSTEM_ONE_REACH =
 	"A route that declares real probabilities also reads web and MCP results when the safety judge reviews a call, and a route answers steering triage when chat.steering.triage is on. On a hosted route, that text and consult's evidence leave the machine";
 
 function costNote(resolved: ResolvedDecideEngine): string | null {
@@ -45,7 +49,22 @@ function routeReading(input: StatusInput, resolved: ResolvedDecideEngine): { act
 	const refusal = input.refusedEngines?.get(resolved.name);
 	if (refusal !== undefined) return { problem: refusal };
 	const runtimeId = resolved.connection.runtime;
-	const required = findBuiltinRuntimeBootMetadata(runtimeId)?.credentialsEnvVar;
+	const bootMeta = findBuiltinRuntimeBootMetadata(runtimeId);
+	const runtime = input.runtimes?.get(runtimeId);
+	if (input.runtimes !== undefined && runtime === null) {
+		return { problem: `runtime '${runtimeId}' is not registered` };
+	}
+	if (resolved.engine.kind === "systemone") {
+		const decides = runtime !== undefined && runtime !== null ? runtime.decide !== undefined : bootMeta?.decides === true;
+		if (!decides) return { problem: `runtime '${runtimeId}' does not answer typed decisions` };
+	} else {
+		const runtimeHasChat =
+			runtime?.defaultCapabilities?.chat !== undefined ? runtime.defaultCapabilities.chat : bootMeta?.chat !== false;
+		if (!runtimeHasChat && resolved.connection.capabilities?.chat !== true) {
+			return { problem: `runtime '${runtimeId}' has no chat wire` };
+		}
+	}
+	const required = bootMeta?.credentialsEnvVar;
 	if (required !== undefined && input.hasCredential?.(runtimeId, required) === false) {
 		return { problem: `${required} is not set` };
 	}

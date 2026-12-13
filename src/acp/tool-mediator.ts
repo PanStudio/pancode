@@ -6,6 +6,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import type { DelegationToolGovernance } from "../core/defaults.js";
 import { canonicalizeExistingPath } from "../core/path-canonical.js";
+import { shellJoin } from "../core/shell-quote.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import type { DelegationToolCallLogEntry } from "../domains/dispatch/types.js";
@@ -166,9 +167,54 @@ function responseFor(decision: "approved" | "denied" | "cancelled", options: Rea
 	return { outcome: { outcome: "selected" as const, optionId } };
 }
 
-function commandArgs(rawInput: Record<string, unknown>, cwd: string): Record<string, unknown> {
-	const command = stringField(rawInput, "command", "cmd", "shell", "input", "description") ?? "";
-	return { command, cwd };
+const COMMAND_KEYS = ["command", "cmd", "shell"] as const;
+
+function isCommandShapeValue(value: unknown): boolean {
+	if (typeof value === "string") return value.trim().length > 0;
+	return Array.isArray(value) && value.length > 0;
+}
+
+function extractCommandField(value: unknown): { command?: string; error?: string } {
+	if (typeof value === "string") {
+		const trimmed = value.trim();
+		return trimmed.length > 0 ? { command: trimmed } : { error: "command must not be empty" };
+	}
+	if (Array.isArray(value)) {
+		if (value.length === 0) return { error: "command array must not be empty" };
+		if (!value.every((item): item is string => typeof item === "string")) {
+			return { error: "command array must contain only strings" };
+		}
+		const first = value[0];
+		if (first === undefined || first.trim().length === 0) {
+			return { error: "command executable must not be empty" };
+		}
+		return { command: shellJoin(value) };
+	}
+	return { error: "command must be a string or string array" };
+}
+
+function commandArgs(
+	rawInput: Record<string, unknown>,
+	cwd: string,
+): { args: Record<string, unknown>; error?: string } {
+	const errors: string[] = [];
+	const commands: string[] = [];
+	for (const key of COMMAND_KEYS) {
+		if (!hasOwn(rawInput, key) || rawInput[key] === undefined) continue;
+		const extracted = extractCommandField(rawInput[key]);
+		if (extracted.command !== undefined) {
+			if (!commands.includes(extracted.command)) commands.push(extracted.command);
+		} else if (extracted.error !== undefined) {
+			errors.push(`rawInput.${key} ${extracted.error}`);
+		}
+	}
+	if (commands.length > 1) errors.push("rawInput contains conflicting command fields");
+	const command = commands[0] ?? "";
+	if (command.length === 0 && errors.length === 0) errors.push("command is missing");
+	return {
+		args: { command, cwd },
+		...(errors.length > 0 ? { error: errors.join("; ") } : {}),
+	};
 }
 
 function hasOwn(record: Record<string, unknown>, key: string): boolean {
@@ -462,11 +508,11 @@ export function mapAcpToolCall(toolCall: AcpToolCallUpdate | undefined, cwd: str
 	const rawInput = isRecord(toolCall?.rawInput) ? toolCall.rawInput : {};
 	const rawTool = stringField(rawInput, "tool", "toolName", "tool_name", "name");
 	const title = typeof toolCall?.title === "string" ? toolCall.title : undefined;
-	const displayTool = rawTool ?? kind ?? title ?? "unknown";
+	const displayTool = rawTool ?? (kind || undefined) ?? title ?? "unknown";
 	const mutationShape =
 		MUTATION_MARKERS.some((key) => hasOwn(rawInput, key)) &&
 		hasRawMutationTarget(rawInput, toolCall?.locations !== undefined);
-	const commandShape = stringField(rawInput, "command", "cmd", "shell") !== undefined;
+	const commandShape = COMMAND_KEYS.some((key) => isCommandShapeValue(rawInput[key]));
 	const mappedMutation = mutationKind(kind, rawTool, mutationShape);
 	if (mappedMutation !== null) {
 		return mapMutationToolCall(
@@ -483,12 +529,14 @@ export function mapAcpToolCall(toolCall: AcpToolCallUpdate | undefined, cwd: str
 		);
 	}
 	if (rawTool === ToolNames.Bash || kind === "execute" || commandShape) {
-		const args = commandArgs(rawInput, cwd);
-		const validationError = commandShape ? commandMetadataConflict(kind, rawTool) : undefined;
+		const extracted = commandArgs(rawInput, cwd);
+		const metadataError = commandShape ? commandMetadataConflict(kind, rawTool) : undefined;
+		const validationError =
+			[metadataError, extracted.error].filter((value): value is string => value !== undefined).join("; ") || undefined;
 		return {
 			tool: ToolNames.Bash,
-			args,
-			evaluations: [{ tool: ToolNames.Bash, args }],
+			args: extracted.args,
+			evaluations: [{ tool: ToolNames.Bash, args: extracted.args }],
 			known: true,
 			displayTool,
 			...(validationError !== undefined ? { validationError } : {}),

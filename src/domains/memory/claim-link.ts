@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { sha256Hex } from "../../core/hash.js";
+import { createRedactionTally, redactSecretsPreservingMarkers } from "../../lib/secrets/redact.js";
 import { canonicalMemoryRepositoryIdentity, cloneMemoryRecord } from "./operations.js";
 import { insertMemoryRecordIfAbsent, mutateMemoryRecords } from "./store.js";
 import type { MemoryProposalResult, MemoryRecord } from "./types.js";
@@ -71,14 +72,17 @@ function memoryIdFromClaim(claimId: string): string {
 function memoryRecordFromClaim(source: ClaimMemorySource): MemoryRecord {
 	const repository = canonicalMemoryRepositoryIdentity(source.project);
 	if (repository === null) throw new Error(`claim project ${source.project} is not a usable repository path`);
-	const lesson = `Recorded claim: ${source.text}`;
+	const tally = createRedactionTally();
+	const text = redactSecretsPreservingMarkers(source.text, tally);
+	const check = redactSecretsPreservingMarkers(source.check, tally);
+	const lesson = `Recorded claim: ${text}`;
 	const record: MemoryRecord = {
 		id: memoryIdFromClaim(source.claimId),
 		scope: "repo",
 		key: `claim:${source.claimId}`,
 		lesson: lesson.length <= LESSON_MAX_CHARS ? lesson : `${lesson.slice(0, LESSON_MAX_CHARS - 3)}...`,
 		evidenceRefs: [`claim:${source.claimId}`],
-		appliesWhen: [`work touching check '${source.check}' under the claim's recorded conditions`],
+		appliesWhen: [`work touching check '${check}' under the claim's recorded conditions`],
 		avoidWhen: ["the check's commit, inputs, reference or tolerance differ from the cited claim"],
 		// Memory requires a number; it is displayed, never used for selection. The claim states agreement, not truth.
 		confidence: 0.5,

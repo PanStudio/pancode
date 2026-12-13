@@ -49,7 +49,7 @@ import type { TranscriptDetailPolicy } from "../transcript-detail.js";
 import { transcriptDetail } from "../transcript-detail.js";
 import {
 	approvalWaitWords,
-	compactQuantity,
+	countFigure,
 	dockedWorkerApprovalRun,
 	finishedActionFault,
 	paintRunCells,
@@ -607,24 +607,12 @@ function elapsedMs(entry: WorkerEntryState): number | undefined {
 	return fact !== undefined && (fact.kind === "measured" || fact.kind === "estimated") ? fact.value : undefined;
 }
 
-/**
- * A read-model count in the shared row form, its qualifier kept: `≥10,810` reads `≥10.8k`. A wholly unknown figure is
- * null, because `unknown tokens` tells a reader nothing they can act on.
- */
-function countFigure(display: string | undefined): string | null {
-	if (display === undefined) return null;
-	const figure = compactQuantity(display);
-	if (figure === null) return null;
-	const match = /^(≥|≈|~|>=)?\s*(\d[\d,]*(?:\.\d+)?)$/u.exec(figure);
-	const value = Number(match?.[2]?.replaceAll(",", ""));
-	return match === null || !Number.isFinite(value) ? figure : `${match[1] ?? ""}${formatCount(value)}`;
-}
-
 function tokensWords(entry: WorkerEntryState): string | undefined {
 	const telemetry = entry.telemetry;
 	const split = telemetry ? freshCachedTokens(telemetry.row.tokens.fact, telemetry.tokens.cacheRead.fact) : null;
 	if (split !== null) return `${formatCount(split.fresh)} fresh + ${formatCount(split.cached)} cached tokens`;
-	const figure = countFigure(telemetry?.row.tokens.display);
+	const display = telemetry?.row.tokens.display;
+	const figure = display === undefined ? null : countFigure(display);
 	return figure === null ? undefined : `${figure} tokens`;
 }
 

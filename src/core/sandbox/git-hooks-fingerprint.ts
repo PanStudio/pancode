@@ -179,7 +179,15 @@ function gitConfigValueRuns(key: string, value: string): boolean {
 			return sub !== null && name === "update" && trimmed.startsWith("!");
 		case "difftool":
 		case "mergetool":
+		case "browser":
+		case "man":
+			// `git difftool`, `git mergetool`, `git web--browse` (`git help -w`) and `git help` run a tool's cmd or path.
+			return sub !== null && (name === "cmd" || name === "path");
+		case "guitool":
 			return sub !== null && name === "cmd";
+		case "sendemail":
+			// `git send-email` runs sendmailCmd, and an smtpServer that is an absolute path as a sendmail program.
+			return name === "sendmailcmd" || (name === "smtpserver" && trimmed.startsWith("/"));
 		case "interactive":
 			return sub === null && name === "difffilter";
 		case "lfs":

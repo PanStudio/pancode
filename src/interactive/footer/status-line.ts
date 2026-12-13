@@ -445,11 +445,14 @@ function renderModelSegment(
 	const rawId = model ?? clean(state.session.connection ?? "not configured");
 	const fittedModel = elideModelId(rawId, maxModelCells);
 	const paintedModel = theme.style("activeModelIdentity", fittedModel, { bold: true });
+	const dataWord = state.session.dataClassWord ? clean(state.session.dataClassWord) : null;
+	const dataMark = dataWord ? `${theme.fg("separator", ` ${GLYPH.sep} `)}${theme.fg("annotation", dataWord)}` : "";
 	const sessionMark = state.session.hasSessionRoute === true ? theme.fg("accent", " [session]") : "";
+	// Session marker precedes the data class so narrow-width truncation drops the class first (#50).
 	if (includeConnection && model !== null && connection) {
-		return `${theme.fg("footerIdentity", connection)}${theme.fg("separator", ` ${GLYPH.sep} `)}${paintedModel}${sessionMark}`;
+		return `${theme.fg("footerIdentity", connection)}${theme.fg("separator", ` ${GLYPH.sep} `)}${paintedModel}${sessionMark}${dataMark}`;
 	}
-	return `${paintedModel}${sessionMark}`;
+	return `${paintedModel}${sessionMark}${dataMark}`;
 }
 
 /** One step of the status bar's progressive shedding. */
@@ -1315,18 +1318,4 @@ export function renderStatusLineParts(
 		lastMemo = { key: memoKey, baseKey, alertRows, feedback, row2: cachedRow2, parts };
 	}
 	return parts;
-}
-
-/**
- * Render the Hybrid B->A status line region (alert row if live, status bar, and key/whisper row).
- * Memoized by width x tier x facts revision when `state.factsRevision` is supplied.
- */
-export function renderStatusLine(
-	state: FooterDashboardRenderState,
-	width: number,
-	terminalRows = Number.POSITIVE_INFINITY,
-	themeOverride?: PancodeTheme,
-): string[] {
-	const { alertRows, bodyRows } = renderStatusLineParts(state, width, terminalRows, themeOverride);
-	return [...alertRows, ...bodyRows];
 }

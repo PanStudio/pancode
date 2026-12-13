@@ -98,13 +98,12 @@ function renderUnknown(reason: Extract<Fact<unknown>, { kind: "unknown" }>["reas
  * estimates say so (L5); a sum nobody priced has no claim and reads as not measured, never `$0.00`.
  */
 /**
- * A free amount names the rule that made it free. Only `local-native` renders `$0.00 local`; a connection that declared
- * itself free or declared all-zero rates may be a cloud endpoint. `$0.00 free (mixed)` renders only when the parts
- * carry two or more different recorded rules; a free amount without a recorded rule renders `$0.00 free`, never
- * `$0.00 local`.
+ * A free amount names the rule that made it free: `local-native`, `declared` or `zero-rates` each render
+ * `$0.00 free (<rule>)` so zero cost never claims where data went (#50). `$0.00 free (mixed)` renders only when the
+ * parts carry two or more different recorded rules; a free amount without a recorded rule renders `$0.00 free`.
  */
 function renderFreeUsd(freeRule: FreeRule | undefined, mixed = false): string {
-	if (freeRule === "local-native") return "$0.00 local";
+	if (freeRule === "local-native") return "$0.00 free (local-native)";
 	if (freeRule === "declared") return "$0.00 free (declared)";
 	if (freeRule === "zero-rates") return "$0.00 free (zero-rates)";
 	return mixed ? "$0.00 free (mixed)" : "$0.00 free";

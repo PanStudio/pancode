@@ -93,6 +93,7 @@ export {
 } from "./model-discovery.js";
 export { modelLineage } from "./model-lineage.js";
 export { newerModelNotice } from "./model-recency.js";
+export { isModelRoutedRuntime } from "./model-routed-provider.js";
 export {
 	type AppliedThinking,
 	type ResolvedThinkingCapability,
@@ -141,6 +142,7 @@ export {
 	runtimeResolutionWarningsBesideThinkingNotice,
 	synthesizeConnectionModel,
 } from "./runtime-resolution.js";
+export { ollamaModelIds } from "./runtimes/common/ollama-model-ids.js";
 export { isCopilotTransientFailure } from "./runtimes/copilot/transient-failure.js";
 export { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "./side-call-auth.js";
 export {

@@ -72,7 +72,6 @@ export interface HubOverlayDeps {
 	readInventory?: (options: HubInventoryOptions) => HubInventory;
 	inspectCopy?: (ref: string, options: { cwd?: string; scope?: PluginScope }) => HubCopyInspection;
 	openReview?: typeof openHubReviewOverlay;
-	columns?: () => number;
 	openImportReview?: typeof openHubImportOverlay;
 	openList?: typeof openListOverlay;
 	planImport?: typeof planHubImport;
@@ -149,7 +148,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	const cwd = deps.cwd ?? process.cwd();
 	const read = deps.readInventory ?? readHubInventory;
 	const inspect = deps.inspectCopy ?? inspectHubCopy;
-	const columns = deps.columns ?? (() => (typeof process.stdout.columns === "number" ? process.stdout.columns : 100));
 
 	const view: HubView = {
 		mode: deps.initialMode ?? "browse",
@@ -265,7 +263,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		view,
 		lifecycle: deps.lifecycle,
 		notice: deps.notice,
-		columns,
 		...(deps.openReview ? { openReview: deps.openReview } : {}),
 		...(deps.openImportReview ? { openImportReview: deps.openImportReview } : {}),
 		...(deps.openList ? { openList: deps.openList } : {}),

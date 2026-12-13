@@ -66,8 +66,6 @@ export interface FooterDashboardDeps {
 	facts?: HarnessFactsSource;
 	/** Suppress idle teaching when the welcome already owns it. */
 	getWelcomeVisible?: () => boolean;
-	/** The last slash command the operator typed, so a tip can name its key. */
-	getLastCommand?: () => string | null;
 	getQuotaSnapshots?: () => QuotaProviders;
 	getConnections?: () => { mcp: string[]; plugins: string[] };
 	/** Live extension status facts for row 2 and the Alt+U deck. */

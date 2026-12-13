@@ -10,7 +10,7 @@
  * return the original session without creating duplicates.
  */
 
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -21,7 +21,7 @@ import { processAlive, processBirthToken } from "../core/process-identity.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { assertSafeId } from "../core/safe-id.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
-import { withStateFileLock } from "../core/state-file-lock.js";
+import { clearAbandonedStateLock, withStateFileLock } from "../core/state-file-lock.js";
 import { asRecord } from "../core/type-guards.js";
 import { attachSocketReady } from "../domains/attach/socket.js";
 import { canonicalDirOrResolve, listSessionListing } from "../domains/session/history.js";
@@ -34,6 +34,7 @@ import {
 	ownerOnThisHost,
 } from "../lib/heartbeat/heartbeat.js";
 import { liveSessionRefusal, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
+import { hasControlChars } from "../lib/herdr/remote-tab-host.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
 const MAX_CWD_BYTES = 4096;
@@ -42,15 +43,17 @@ const REQUEST_ID_RE = /^[\x21-\x7e]{1,128}$/u;
 const REMOTE_TAB_CLI_TIMEOUT_MS = 20_000;
 const STARTUP_BIND_TIMEOUT_MS = 15_000;
 const STARTUP_POLL_INTERVAL_MS = 75;
+const START_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const START_RECEIPT_FILE_RE = /^req-[0-9a-f]{24}\.start\.json$/u;
 
-export interface HostSessionControl {
+interface HostSessionControl {
 	readonly surface: "tui" | "run" | "acp" | "process";
 	readonly host: string;
 	readonly pid: number;
 	readonly owner: "alive" | "gone" | "foreign";
 }
 
-export interface HostSessionStartRecord {
+interface HostSessionStartRecord {
 	readonly id: string;
 	readonly host: string;
 	readonly cwd: string;
@@ -63,7 +66,7 @@ export interface HostSessionStartRecord {
 	readonly control: HostSessionControl | null;
 }
 
-export type HostStartResult =
+type HostStartResult =
 	| { readonly ok: true; readonly deduplicated: boolean; readonly session: HostSessionStartRecord }
 	| { readonly ok: false; readonly slug: ErrorSlug; readonly message: string; readonly exitCode: number };
 
@@ -78,14 +81,6 @@ interface StartReceipt {
 	readonly pid: number;
 	readonly surface: "tui" | "run" | "acp";
 	readonly startedAt: string;
-}
-
-function hasControlChars(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
-	}
-	return false;
 }
 
 /** Validate and canonicalize an existing directory path from CLI flags. */
@@ -137,6 +132,39 @@ function isDescendantOf(pid: number, ancestorPid: number): boolean {
 function receiptPathFor(requestId: string): string {
 	// Three dot-separated segments (`req-<hash>.start.json`) stay inside `live/` and are ignored by `listLiveSessions()`.
 	return join(liveSessionsDir(), `req-${sha256Hex(requestId).slice(0, 24)}.start.json`);
+}
+
+function removeReceiptBestEffort(path: string): void {
+	try {
+		rmSync(path, { force: true });
+	} catch {
+		// Best-effort receipt removal ignores vanished or unwritable files.
+	}
+}
+
+function sweepExpiredStartReceipts(activeReceiptPath: string): void {
+	const dir = liveSessionsDir();
+	let entries: string[];
+	try {
+		entries = readdirSync(dir);
+	} catch {
+		// Missing or unreadable live directory has nothing to sweep.
+		return;
+	}
+	const cutoff = Date.now() - START_RECEIPT_MAX_AGE_MS;
+	for (const name of entries) {
+		if (!START_RECEIPT_FILE_RE.test(name)) continue;
+		const filePath = join(dir, name);
+		if (filePath === activeReceiptPath) continue;
+		try {
+			if (statSync(filePath).mtimeMs < cutoff) {
+				rmSync(filePath, { force: true });
+				clearAbandonedStateLock(`${filePath}.lock`);
+			}
+		} catch {
+			// Best-effort sweep ignores vanished or unreadable receipt files.
+		}
+	}
 }
 
 function readStartReceipt(path: string, requestId: string): StartReceipt | null {
@@ -273,21 +301,24 @@ async function performHostStart(input: {
 			if (live !== null && ownerOnThisHost(live) !== "gone") {
 				return { ok: true, deduplicated: true, session: buildStartedRecord(live, existing.hostRef) };
 			}
+			const endedSession: HostSessionStartRecord = {
+				id: existing.sessionId,
+				host: existing.host,
+				cwd: existing.cwd,
+				pid: existing.pid,
+				surface: existing.surface,
+				state: "ended",
+				startedAt: existing.startedAt,
+				attachAvailable: false,
+				hostRef: existing.hostRef,
+				control: null,
+			};
+			// The owning lock is released by `withStateFileLock` on return; remove the ended receipt now.
+			removeReceiptBestEffort(receiptPath);
 			return {
 				ok: true,
 				deduplicated: true,
-				session: {
-					id: existing.sessionId,
-					host: existing.host,
-					cwd: existing.cwd,
-					pid: existing.pid,
-					surface: existing.surface,
-					state: "ended",
-					startedAt: existing.startedAt,
-					attachAvailable: false,
-					hostRef: existing.hostRef,
-					control: null,
-				},
+				session: endedSession,
 			};
 		}
 	}
@@ -391,6 +422,7 @@ async function performHostStart(input: {
 
 	const started = buildStartedRecord(bound, ref);
 	if (requestId !== null && receiptPath !== null) {
+		sweepExpiredStartReceipts(receiptPath);
 		const receipt: StartReceipt = {
 			schema: 1,
 			requestId,

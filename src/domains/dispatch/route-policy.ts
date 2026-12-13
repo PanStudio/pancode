@@ -12,7 +12,7 @@ import type { RouteQualityLabel } from "./route-quality.js";
 export const MINIMUM_QUALITY_LABELED_OUTCOMES = 6;
 
 export const ROUTE_ORDER_FLOORS = { qualityLowerBound: 0.6, reliability: 0.6 } as const;
-export const ROUTE_ORDER_WEIGHTS = { quality: 0.6, cost: 0.2, latency: 0.2 } as const;
+const ROUTE_ORDER_WEIGHTS = { quality: 0.6, cost: 0.2, latency: 0.2 } as const;
 
 export interface RouteEstimate {
 	/** Quality denominators contain pass/fail labels only; unmeasured work is excluded. */
@@ -43,7 +43,7 @@ export interface RoutePrior {
 	queueWaitMs: number;
 }
 
-export const DEFAULT_ROUTE_PRIOR: RoutePrior = {
+const DEFAULT_ROUTE_PRIOR: RoutePrior = {
 	qualityMean: 0.5,
 	firstPassSuccessProbability: 0.5,
 	costUpperBoundUsd: 1,

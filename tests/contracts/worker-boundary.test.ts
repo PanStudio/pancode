@@ -209,9 +209,9 @@ describe("worker boundary", () => {
 			approved,
 		);
 		strictEqual(schemaDrift.ok, false);
-		// A peer from before the schema field announces names only and is still admitted on the name check.
+		// A peer omitting the schema digest is refused instead of admitted on tool names alone.
 		const { toolSchemaSignature: _omitted, ...namesOnly } = attestation;
-		deepStrictEqual(verifyWorkerAttestation(namesOnly as never, approved), { ok: true });
+		strictEqual(verifyWorkerAttestation(namesOnly as never, approved).ok, false);
 	});
 
 	it("emits canonical hash domains", () => {
@@ -1164,13 +1164,6 @@ describe("worker channel facts", () => {
 			strictEqual(await runReap(), 0);
 			strictEqual(processAlive(otherWorker.pid), false, "live worker with fresh meta.json must be reaped");
 			strictEqual(existsSync(reusedSpool.dir), false);
-
-			// 4. Unattached exited spool expires and removes itself after waitForAttachOrExpire.
-			const expiredSpool = openWorkerDetachSpool({ runId: "expire-1", token, pid: process.pid, stateDir: remoteState });
-			expiredSpool.finish(0, true);
-			ok(existsSync(expiredSpool.dir));
-			await expiredSpool.waitForAttachOrExpire(60);
-			strictEqual(existsSync(expiredSpool.dir), false, "unattached exited spool must expire and remove itself");
 		} finally {
 			try {
 				if (otherWorker.pid) process.kill(-otherWorker.pid, "SIGKILL");

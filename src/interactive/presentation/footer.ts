@@ -34,7 +34,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 		getHistorySessionId: scope.sessionId,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		getWelcomeVisible: () => banner.isLaunchpadVisible?.() === true,
-		...(deps.getLastCommand ? { getLastCommand: deps.getLastCommand } : {}),
 		...(deps.workspaceSurfaces
 			? {
 					getExtensionFacts: () => deps.workspaceSurfaces?.statusFacts() ?? [],

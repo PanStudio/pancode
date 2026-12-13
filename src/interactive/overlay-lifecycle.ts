@@ -26,7 +26,7 @@ import { reviewAutonomyRaise } from "./yolo-activation.js";
 
 // Runtime lifecycle construction lives beside the pure modal key router so the
 // application composition root does not own the mutable overlay state.
-export type OverlayLifecycleApplicationDeps = Pick<
+type OverlayLifecycleApplicationDeps = Pick<
 	import("./interactive-deps.js").InteractiveDeps,
 	| "agents"
 	| "fleetRuns"
@@ -80,7 +80,7 @@ function interopProposalsFor(
 	};
 }
 
-export interface OverlayLifecycleRuntimeDeps {
+interface OverlayLifecycleRuntimeDeps {
 	onOverlayClosed?: () => void;
 	/** Goal rows for `/resume`; the picker lists sessions flat when this is absent or throws. */
 	goalRows?: OverlaySessionLifecycleDeps["goalRows"];
@@ -557,7 +557,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 	overlayPermission = wirePermissionOverlay({
 		app: deps.app,
 		tui,
-		editor,
 		busNoticeSink,
 		chatRenderer,
 		showOverlayFrame,

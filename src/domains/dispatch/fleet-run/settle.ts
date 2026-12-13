@@ -114,7 +114,7 @@ export async function onFleetStepSettled(
 	const entry = { stepId: step.id, result: stepResult };
 	fleetRunRecord.steps.push(entry);
 	const manifestStepCount = fleetRunRecord.steps.length;
-	const writtenDigest = await writeManifest();
+	const writtenDigest = writeManifest();
 	// Each settled step checkpoints the manifest just written. Later settles
 	// rewrite the file, so the entry digest and its position are what a
 	// reader can still check against any later version of the record.

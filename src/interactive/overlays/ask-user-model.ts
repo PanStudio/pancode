@@ -143,7 +143,7 @@ export function optionItems(question: AskUserQuestion, selected: ReadonlySet<num
 			value: isExplicitOther ? "other" : `option:${index}`,
 			label,
 		};
-		if (option.description) item.description = option.description;
+		if (option.description) item.description = escapeTerminalControls(option.description);
 		else if (!fixed && optionAsksForText(option.label)) item.description = TEXT_ASKING_DESCRIPTION;
 		items.push(item);
 	}
@@ -155,7 +155,9 @@ export function optionItems(question: AskUserQuestion, selected: ReadonlySet<num
 			label: question.multi_select === true ? "[ ] Other" : "Other",
 			// A draft left with Esc waits here, and the row says so, so backing out of the field reads as keeping it.
 			description:
-				draft.trim().length > 0 ? `your draft, kept: ${draft.trim().replace(/\s+/gu, " ")}` : "type your answer",
+				draft.trim().length > 0
+					? `your draft, kept: ${escapeTerminalControls(draft.trim().replace(/\s+/gu, " "))}`
+					: "type your answer",
 		});
 	}
 	return items;

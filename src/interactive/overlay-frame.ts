@@ -48,7 +48,7 @@ interface InputTarget {
 	handleInput?: (data: string) => void;
 }
 
-export interface FocusBoxOptions {
+interface FocusBoxOptions {
 	x?: number;
 	y?: number;
 	inputTarget?: InputTarget | null;
@@ -156,7 +156,7 @@ export class FocusBox extends Box {
  * more panel. A tone is the one signal that separates the two classes; the
  * overlays that carry one say so, and everything else stays on the frame token.
  */
-export type OverlayTone = PancodeToken | (() => PancodeToken | undefined);
+type OverlayTone = PancodeToken | (() => PancodeToken | undefined);
 
 function resolveTone(tone: OverlayTone | undefined): PancodeToken | undefined {
 	return typeof tone === "function" ? tone() : tone;
@@ -309,7 +309,7 @@ export function windowRows<T>(
  * document, the decisions board re-read its ledger. This memoizes the rows on
  * (width, rows, revision, skin) so an idle open dialog costs the frame nothing.
  */
-export interface CachedBody extends Component, RowBudgetedBody {
+interface CachedBody extends Component, RowBudgetedBody {
 	/** The state the rows depend on changed; the next render rebuilds them. */
 	touch(): void;
 	/** Rows the frame last granted, or zero while unknown. */
@@ -424,14 +424,14 @@ export class ScrollingBody implements Component, RowBudgetedBody {
 	}
 }
 
-export interface ChoiceListItem {
+interface ChoiceListItem {
 	value: string;
 	label: string;
 	/** What choosing this does, under the label on every row, so the decision reads whole. */
 	description?: string;
 }
 
-export interface ChoiceListOptions {
+interface ChoiceListOptions {
 	items: ReadonlyArray<ChoiceListItem>;
 	onSelect: (item: ChoiceListItem) => void;
 	onCancel: () => void;
@@ -441,7 +441,7 @@ export interface ChoiceListOptions {
 	initialIndex?: number;
 }
 
-export interface ChoiceList extends Component, RowBudgetedBody {
+interface ChoiceList extends Component, RowBudgetedBody {
 	/** The lead changed; the next render rebuilds it. */
 	touch(): void;
 	selected(): ChoiceListItem | null;
@@ -802,7 +802,7 @@ export function diagnosticSeverityToken(severity: RuntimeResolutionDiagnostic["s
 	return severity === "error" ? "error" : severity === "warning" ? "warning" : "body";
 }
 
-export type FrameAlign = "left" | "center" | "right";
+type FrameAlign = "left" | "center" | "right";
 
 /**
  * Trim a body to the rows the box has, keeping the count of what was dropped.

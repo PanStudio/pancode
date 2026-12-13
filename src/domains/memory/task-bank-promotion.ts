@@ -20,6 +20,7 @@
 import {
 	commandClaimRef,
 	commandEvidenceRef,
+	isEvidenceRef,
 	parseSourceEvidenceRef,
 	simpleInvocation,
 	sourceEvidenceRef,
@@ -135,7 +136,7 @@ export async function proposeInjectedTaskMemory(
 				// session demonstrated, and a lesson keeps the words and evidence it was promoted on. A newer quote of a
 				// file replaces the older quote of that same file rather than sitting beside it.
 				if (existing && !record.approved && input.observation === "held") {
-					const incoming = item.record.evidenceRefs.filter((ref) => /^(?:command|source):/u.test(ref));
+					const incoming = item.record.evidenceRefs.filter(isEvidenceRef);
 					const requoted = new Set(incoming.flatMap((ref) => parseSourceEvidenceRef(ref)?.path ?? []));
 					const kept = record.evidenceRefs.filter((ref) => {
 						const source = parseSourceEvidenceRef(ref);

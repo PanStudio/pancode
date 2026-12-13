@@ -87,6 +87,7 @@ import type { PluginScope } from "../domains/plugins/index.js";
 import { createProcessJournal } from "../domains/telemetry/process-journal.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { helpRequested } from "./lib/help.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import { leaves as hubLeaves } from "./specs/hub.js";
@@ -184,53 +185,74 @@ interface Parsed {
 	dryRun: boolean;
 }
 function parse(args: ReadonlyArray<string>): Parsed {
-	const out: Parsed = { positional: [], all: false, force: false, json: false, help: false, dryRun: false };
-	const take = (flag: string, value: string | undefined, ok: boolean, message: string): string => {
-		if (!value || !ok) throw new Error(`${flag} ${message}`);
-		return value;
-	};
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		if (!arg) continue;
-		if (!out.command && !arg.startsWith("-")) out.command = arg;
-		else if (arg === "--help" || arg === "-h") out.help = true;
-		else if (arg === "--json") out.json = true;
-		else if (arg === "--all") out.all = true;
-		else if (arg === "--force" || arg === "-f") out.force = true;
-		else if (arg === "--dry-run") out.dryRun = true;
-		else if (arg === "--kind") out.kind = take(arg, args[++i], !args[i]?.startsWith("-"), "requires a value");
-		else if (arg === "--domain")
-			out.domain = take(arg, args[++i], isHubDomain(args[i]), `requires ${HUB_DOMAINS.join(", ")}`) as HubDomain;
-		else if (arg === "--lineage")
-			out.lineage = take(
-				arg,
-				args[++i],
-				(HUB_LINEAGE_KINDS as readonly string[]).includes(args[i] ?? ""),
-				`requires ${HUB_LINEAGE_KINDS.join(", ")}`,
-			) as HubLineageKind;
-		else if (arg === "--provides")
-			out.provides = take(
-				arg,
-				args[++i],
-				isHubComponentKind(args[i]) || args[i] === "mcp",
-				"requires skill, agent, prompt, playbook, or mcp",
-			) as ProvidesFilter;
-		else if (arg === "--source")
-			out.source = take(
-				arg,
-				args[++i],
-				["core", "package", "user", "project", "compat"].includes(args[i] ?? ""),
-				"requires core, package, user, project, or compat",
-			) as HubComponentSourceClass;
-		else if (arg === "--from") out.from = take(arg, args[++i], !args[i]?.startsWith("-"), "requires an index path");
-		else if (arg === "--user" || arg === "--project") {
-			const scope = arg === "--user" ? "user" : "project";
-			if (out.scope && out.scope !== scope) throw new Error("--user and --project are mutually exclusive");
-			out.scope = scope;
-		} else if (arg.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-		else out.positional.push(arg);
+	const parsed = parseCommandFlags(args, {
+		help: { kind: "boolean", short: "h" },
+		json: { kind: "boolean" },
+		all: { kind: "boolean" },
+		force: { kind: "boolean", short: "f" },
+		"dry-run": { kind: "boolean" },
+		user: { kind: "boolean" },
+		project: { kind: "boolean" },
+		kind: { kind: "value" },
+		domain: { kind: "value" },
+		lineage: { kind: "value" },
+		provides: { kind: "value" },
+		source: { kind: "value" },
+		from: { kind: "value" },
+	});
+	if (!parsed.ok) throw new Error(parsed.message);
+	const { flags } = parsed;
+	const [command, ...positional] = parsed.positional;
+	if (flags.user && flags.project) throw new Error("--user and --project are mutually exclusive");
+	const scope: PluginScope | undefined = flags.user ? "user" : flags.project ? "project" : undefined;
+	if (flags.kind !== undefined && (flags.kind.length === 0 || flags.kind.startsWith("-"))) {
+		throw new Error("--kind requires a value");
 	}
-	return out;
+	let domain: HubDomain | undefined;
+	if (flags.domain !== undefined) {
+		if (!isHubDomain(flags.domain)) throw new Error(`--domain requires ${HUB_DOMAINS.join(", ")}`);
+		domain = flags.domain;
+	}
+	let lineage: HubLineageKind | undefined;
+	if (flags.lineage !== undefined) {
+		if (!(HUB_LINEAGE_KINDS as readonly string[]).includes(flags.lineage)) {
+			throw new Error(`--lineage requires ${HUB_LINEAGE_KINDS.join(", ")}`);
+		}
+		lineage = flags.lineage as HubLineageKind;
+	}
+	let provides: ProvidesFilter | undefined;
+	if (flags.provides !== undefined) {
+		if (!isHubComponentKind(flags.provides) && flags.provides !== "mcp") {
+			throw new Error("--provides requires skill, agent, prompt, playbook, or mcp");
+		}
+		provides = flags.provides as ProvidesFilter;
+	}
+	let source: HubComponentSourceClass | undefined;
+	if (flags.source !== undefined) {
+		if (!["core", "package", "user", "project", "compat"].includes(flags.source)) {
+			throw new Error("--source requires core, package, user, project, or compat");
+		}
+		source = flags.source as HubComponentSourceClass;
+	}
+	if (flags.from !== undefined && (flags.from.length === 0 || flags.from.startsWith("-"))) {
+		throw new Error("--from requires an index path");
+	}
+	return {
+		...(command !== undefined ? { command } : {}),
+		positional,
+		...(scope !== undefined ? { scope } : {}),
+		...(flags.kind !== undefined ? { kind: flags.kind } : {}),
+		...(domain !== undefined ? { domain } : {}),
+		...(lineage !== undefined ? { lineage } : {}),
+		...(provides !== undefined ? { provides } : {}),
+		...(source !== undefined ? { source } : {}),
+		...(flags.from !== undefined ? { from: flags.from } : {}),
+		all: flags.all === true,
+		force: flags.force === true,
+		json: flags.json === true,
+		help: flags.help === true,
+		dryRun: flags["dry-run"] === true,
+	};
 }
 
 function validateParsed(p: Parsed, c: string): void {

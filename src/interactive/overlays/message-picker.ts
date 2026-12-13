@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { clockLocal, dateLocal, stampLocal } from "../../core/format-time.js";
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { collectSessionEntries } from "../../domains/session/compaction/session-entries.js";
 import type { SessionContract } from "../../domains/session/contract.js";
@@ -8,7 +10,6 @@ import { filterEntriesToActivePath } from "../../domains/session/tree/active-pat
 import { buildEntryPreviews } from "../../domains/session/tree/preview.js";
 import { openSession, sessionPaths } from "../../engine/session.js";
 import { type Component, matchesKey, type OverlayHandle, Text, type TUI, truncateToWidth } from "../../engine/tui.js";
-import { clockLocal, dateLocal, stampLocal } from "../format-time.js";
 import { buildResponsiveHint, FocusBox, type RowBudgetedBody, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	emptyState,

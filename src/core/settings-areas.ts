@@ -115,6 +115,7 @@ const place = (area: SettingsAreaId, group = ""): SettingsPlacement => ({ area, 
  */
 export function settingsPlacementForRow(id: string, path: string): SettingsPlacement {
 	if (path === "connections[].funding") return place("models", "Funding");
+	if (path === "connections[].data") return place("models", "Connections");
 	if (id === "connections" || id === "connections.add-cta" || under(path, "connections"))
 		return place("models", "Connections");
 	if (id.startsWith("maintenance.")) return place("advanced", "Maintenance");

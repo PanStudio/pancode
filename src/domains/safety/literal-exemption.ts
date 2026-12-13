@@ -7,11 +7,11 @@ import {
 	sedOnlyPrints,
 	wrappedCommand,
 } from "../../core/command-words.js";
+import type { ShellToken } from "../../core/shell-scan.js";
+import { SHELL_REDIRECTIONS, scanShellLike, shellCommandWords, splitSegments } from "../../core/shell-scan.js";
 import { extractCommandWriteTargets } from "./command-path-walks.js";
 import { isGitExecutable } from "./git-command-normalization.js";
 import { withoutHeredocBodies } from "./heredoc-bodies.js";
-import type { ShellToken } from "./shell-scan.js";
-import { SHELL_REDIRECTIONS, scanShellLike, shellCommandWords, splitSegments } from "./shell-scan.js";
 
 const EXECUTORS = new Set(
 	"sh bash zsh dash ksh mksh fish busybox env command builtin sudo doas su ssh xargs find timeout nohup nice exec watch script trap source . python python3 node perl ruby php psql mysql sqlite3 eval".split(

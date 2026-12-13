@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { clockLocal } from "../format-time.js";
+import { clockLocal } from "../../core/format-time.js";
 import { escapeHtml } from "./ansi-to-html.js";
 import { htmlTemplate } from "./template.js";
 import { renderTranscriptHtml, transcriptHtmlBlocks } from "./tool-renderer.js";

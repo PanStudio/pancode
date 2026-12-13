@@ -274,7 +274,7 @@ Project configuration lives under `.pancode/`. The owning loader or validator is
 | `mcp.yaml` | Project MCP declarations; [trust rules below](#mcp-configuration-and-trust), [config.ts](../../src/domains/mcp/config.ts) |
 | `verifiers.yaml` | Declared verification checks; [catalog.ts](../../src/tools/verify/catalog.ts) |
 | `hooks.yaml`, `hooks.local.yaml` | Project and local middleware hooks; [hooks-io.ts](../../src/domains/middleware/hooks-io.ts) |
-| `profile.yaml` | Project operator profile; [operator-profile.ts](../../src/domains/context/operator-profile.ts) |
+| `profile.yaml` | Project operator profile; [operator-profile.ts](../../src/domains/context/operator-profile.ts). Its `localOnlyPaths` is advice to the agent only; [`informationFlow` source rules](information-flow.md) are what PanCode enforces. |
 | `agents/`, `playbooks/` | Agents and playbooks; `src/domains/agents/` |
 | `prompts/`, `skills/` | Prompt templates and skills; `src/domains/hub/prompts/` and `src/domains/hub/skills/` |
 | `rules/` | Path-scoped project rules; [project-rules.ts](../../src/domains/context/project-rules.ts) |

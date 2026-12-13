@@ -113,10 +113,8 @@ const MAIL_BODIES = {
 } as const;
 
 export type MailKind = keyof typeof MAIL_BODIES;
-export const MAIL_KINDS = Object.keys(MAIL_BODIES) as MailKind[];
 export type MailBody<K extends MailKind> = Static<(typeof MAIL_BODIES)[K]>;
 export type TaskAssign = MailBody<"task.assign">;
-export type TaskStatus = MailBody<"task.status">;
 
 const EnvelopeSchema = Type.Object(
 	{

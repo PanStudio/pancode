@@ -47,12 +47,12 @@ const READ_ONLY_EXPLORATION_NUDGE_REGISTRATION_ID = "nudge.read-only-exploration
 const READ_ONLY_EXPLORATION_NUDGE_CALL_THRESHOLD = 9;
 const UNBACKED_WORKER_CLAIM_REGISTRATION_ID = "rail.unbacked-worker-claim";
 
-const EXPLORATION_NUDGE_TURN_LIMIT = 32;
+export const EXPLORATION_NUDGE_TURN_LIMIT = 32;
 const NO_TURN = "no-turn";
 // A short follow-up may reuse exploration; five idle minutes end that scope.
 // The stale advice in #431 survived 45 minutes and crossed into a new task.
-const EXPLORATION_ADVISORY_IDLE_MS = 5 * 60_000;
-const EXPLORATION_FOLLOW_UP = /^(?:continue|go on|keep going|carry on|proceed)(?:[.!]|\s+please[.!]?)?$/iu;
+export const FOLLOW_UP_IDLE_MS = 5 * 60_000;
+export const SHORT_FOLLOW_UP = /^(?:continue|go on|keep going|carry on|proceed)(?:[.!]|\s+please[.!]?)?$/iu;
 
 interface ExplorationTurnState {
 	readOnlyCalls: number;
@@ -97,6 +97,16 @@ export function workspaceRelativeTarget(input: MiddlewareHookInput, workspaceRoo
 	return relativeWithin(target, root);
 }
 
+/** A succeeded typed change inside the workspace: the same signals the read-only exploration advisory resets on. */
+export function changedWorkspace(input: MiddlewareHookInput, workspaceRoot: string): boolean {
+	if (input.hook !== "after_tool" || input.metadata?.resultKind !== "ok") return false;
+	if (input.toolName === ToolNames.Dispatch) return dispatchMutatedParentWorkspace(input.toolResultDetails);
+	return (
+		(input.toolName === ToolNames.Edit || input.toolName === ToolNames.Write || input.toolName === "apply_patch") &&
+		isWorkspaceCall(input, workspaceRoot)
+	);
+}
+
 function hasActiveTool(input: MiddlewareHookInput, toolName: string): boolean {
 	const activeToolNames = input.metadata?.activeCapabilityNames ?? input.metadata?.activeToolNames;
 	return (
@@ -131,7 +141,9 @@ function turnKey(input: MiddlewareHookInput): string {
 	return (typeof userTurnId === "string" && userTurnId.length > 0 ? userTurnId : input.turnId) ?? input.runId ?? NO_TURN;
 }
 
-export function createReadOnlyExplorationNudgeRegistration(deps: { workspaceRoot?: () => string } = {}): {
+export function createReadOnlyExplorationNudgeRegistration(
+	deps: { workspaceRoot?: () => string; scoutAdvisedTurns?: ReadonlySet<string> } = {},
+): {
 	registration: MiddlewareHookRegistration;
 } {
 	let pending: { at: number; sessionId: string | undefined } | null = null;
@@ -173,8 +185,8 @@ export function createReadOnlyExplorationNudgeRegistration(deps: { workspaceRoot
 					if (
 						advice === null ||
 						advice.sessionId !== input.sessionId ||
-						performance.now() - advice.at >= EXPLORATION_ADVISORY_IDLE_MS ||
-						(input.metadata?.requestContinuation !== true && !EXPLORATION_FOLLOW_UP.test(input.text?.trim() ?? "")) ||
+						performance.now() - advice.at >= FOLLOW_UP_IDLE_MS ||
+						(input.metadata?.requestContinuation !== true && !SHORT_FOLLOW_UP.test(input.text?.trim() ?? "")) ||
 						!turnCanCallTool(input, ToolNames.Dispatch)
 					)
 						return [];
@@ -187,14 +199,9 @@ export function createReadOnlyExplorationNudgeRegistration(deps: { workspaceRoot
 				const key = turnKey(input);
 				if (input.hook === "before_tool" || input.hook === "after_tool") {
 					if (input.metadata?.origin === "harness") return [];
+					const root = deps.workspaceRoot?.() ?? process.cwd();
 					const state = stateForTool(key);
-					if (
-						input.hook === "after_tool" &&
-						input.metadata?.resultKind === "ok" &&
-						(((input.toolName === ToolNames.Edit || input.toolName === ToolNames.Write || input.toolName === "apply_patch") &&
-							isWorkspaceCall(input, deps.workspaceRoot?.() ?? process.cwd())) ||
-							(input.toolName === ToolNames.Dispatch && dispatchMutatedParentWorkspace(input.toolResultDetails)))
-					) {
+					if (changedWorkspace(input, root)) {
 						state.mutated = true;
 						state.readOnlyCalls = 0;
 					}
@@ -204,8 +211,7 @@ export function createReadOnlyExplorationNudgeRegistration(deps: { workspaceRoot
 						}
 						return [];
 					}
-					if (input.hook === "after_tool" || !isReadOnlyExplorationCall(input, deps.workspaceRoot?.() ?? process.cwd()))
-						return [];
+					if (input.hook === "after_tool" || !isReadOnlyExplorationCall(input, root)) return [];
 					state.readOnlyCalls += 1;
 					return [];
 				}
@@ -214,9 +220,13 @@ export function createReadOnlyExplorationNudgeRegistration(deps: { workspaceRoot
 				const stopReason = input.metadata?.stopReason;
 				if (stopReason !== undefined && stopReason !== "stop") return [];
 				if (!hasActiveTool(input, ToolNames.Dispatch)) return [];
+				const scoutAdvised =
+					deps.scoutAdvisedTurns?.has(key) === true ||
+					(input.turnId !== undefined && deps.scoutAdvisedTurns?.has(input.turnId) === true);
 				if (
 					!state ||
 					state.advised ||
+					scoutAdvised ||
 					state.mutated ||
 					state.scoutSucceeded ||
 					state.readOnlyCalls < READ_ONLY_EXPLORATION_NUDGE_CALL_THRESHOLD

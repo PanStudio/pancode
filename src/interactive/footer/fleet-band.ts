@@ -8,8 +8,7 @@
  * worker counts on its 2-row ceiling), or under H1 (< 20 terminal rows).
  */
 
-import { formatCount, formatElapsed } from "../../core/format-time.js";
-import type { JobRecord } from "../../core/job-types.js";
+import { formatElapsed } from "../../core/format-time.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import {
 	compareRuns,
@@ -38,7 +37,7 @@ import { GLYPH, pancodeTheme } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import {
 	approvalWaitWords,
-	compactQuantity,
+	countFigure,
 	dockedWorkerApprovalRun,
 	paintRunCells,
 	runIntegrityOf,
@@ -56,9 +55,6 @@ export interface FleetBandDeps {
 	facts?: Pick<HarnessFactsSource, "work" | "currentRevision"> &
 		Partial<Pick<HarnessFactsSource, "liveDispatchRows" | "settledWorkerRows" | "lastCleanTurnSettledAt">>;
 	getRows?: () => ReadonlyArray<DispatchBoardRow>;
-	getLoops?: () => ReadonlyArray<JobRecord>;
-	/** True while the Alt+U deck drawer is open. Kept for callers; loops no longer ride the band. */
-	isDeckOpen?: () => boolean;
 	/** True while any modal overlay or dock owns the surface; band folds to 0 rows. */
 	isDockOpen?: () => boolean;
 	/** True while the `/fleet` overlay owns the surface, so the band folds. */
@@ -255,14 +251,11 @@ function originOf(row: DispatchBoardRow): RunOrigin {
 
 function compactTokenCount(row: DispatchBoardRow): string | null {
 	const display = row.telemetry?.row.tokens.display ?? (row.usage.kind === "ready" ? row.usage.total.display : null);
-	const figure = display === null ? null : compactQuantity(display);
-	if (figure === null) return null;
-	const match = /^(≥|≈|~|>=)?\s*(\d[\d,]*(?:\.\d+)?)$/u.exec(figure);
-	const value = Number(match?.[2]?.replaceAll(",", ""));
-	if (match === null || !Number.isFinite(value)) return figure;
+	const figure = display === null ? null : countFigure(display);
+	if (figure === null || /^(?:≥|≈|~|>=)?0$/u.test(figure)) return null;
 	// Nothing counted yet says nothing; a count says what it counts, as the deck's `tok` does, so no bare number
 	// hangs at the row's right edge (tui-verify 5).
-	return value === 0 ? null : `${match[1] ?? ""}${formatCount(value)} tok`;
+	return /^(?:≥|≈|~|>=)?\d/u.test(figure) ? `${figure} tok` : figure;
 }
 
 function approvalOf(row: DispatchBoardRow, now: number): RunApprovalFacts | undefined {

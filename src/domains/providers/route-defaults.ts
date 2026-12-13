@@ -7,6 +7,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { type DataClass, dataClassOf, isSessionModel } from "../../core/data-class.js";
 import {
 	type FundingDefinitions,
 	isLocalFundedRoute,
@@ -63,6 +64,7 @@ import {
 	servesFleetWorkersOnly,
 	subscriptionVendorForRuntime,
 } from "./model-role-map.js";
+import { isModelRoutedRuntime } from "./model-routed-provider.js";
 import { getRuntimeRegistry } from "./registry.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
@@ -83,12 +85,14 @@ export interface RouteInventoryModel {
 	readonly endpoint: string | null;
 	readonly singleModelEndpoint: boolean;
 	readonly residency: RouteModelResidency;
+	readonly dataClass: DataClass;
 }
 
 export interface RouteInventoryConnection {
 	readonly id: string;
 	readonly runtimeId: string;
 	readonly runtimeTier: RuntimeTier | "unknown";
+	readonly modelRouter?: boolean;
 	readonly pricing: RoutePricingKind;
 	readonly chatEligible: boolean;
 	readonly agentEligible: boolean;
@@ -249,7 +253,7 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 	const mainEndpoint = mainModel?.endpoint ?? mainConn?.models[0]?.endpoint ?? null;
 	const mainLineage = mainModel?.lineage ?? modelLineage(main?.model);
 	const mainSub = main?.model ? classifyModelId(main.model) : null;
-	const mainIsLocal = mainConn?.runtimeTier === "local-native" || mainConn?.runtimeTier === "protocol";
+	const mainOnModelServer = mainConn?.runtimeTier === "local-native" || mainConn?.runtimeTier === "protocol";
 
 	const isMainModel = (c: Candidate): boolean =>
 		main !== null && c.conn.id === main.connection && (main.model === null || c.model.id === main.model);
@@ -330,7 +334,7 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 			return (
 				Number(isMainModel(a)) - Number(isMainModel(b)) ||
 				Number(isOlderSameLine(a)) - Number(isOlderSameLine(b)) ||
-				(mainIsLocal || (a.model.singleModelEndpoint && b.model.singleModelEndpoint)
+				(mainOnModelServer || (a.model.singleModelEndpoint && b.model.singleModelEndpoint)
 					? ep || loaded || tier
 					: tier || ep || loaded) ||
 				(a.sub && b.sub ? b.sub.rank - a.sub.rank : 0) ||
@@ -367,9 +371,27 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 	};
 
 	// Side group (`side`, wants `fast`) and `vision` (inherits `side` when `side` already accepts images).
+	// Auto-pick only candidates the background gate admits by default; propose a better Hosted candidate (#50).
 	const chatPool = collapsed.filter((c) => c.conn.chatEligible && c.model.verbs.includes("chat"));
-	const side = pick(chatPool, "fast");
+	const sideAllowed = (c: Candidate): boolean =>
+		isSessionModel(
+			{ connectionId: c.conn.id, model: c.model.id },
+			main,
+			Boolean(c.conn.modelRouter) || isModelRoutedRuntime(c.conn.runtimeId),
+		) ||
+		c.model.dataClass === "yours" ||
+		c.model.dataClass === "no-retention";
+	const bestSide = pick(chatPool, "fast");
+	if (bestSide !== null && !sideAllowed(bestSide)) {
+		proposals.push({
+			role: "side",
+			target: targetOf(bestSide),
+			reason: `${bestSide.conn.id} is Hosted; proposed for confirmation`,
+		});
+	}
+	const side = pick(chatPool.filter(sideAllowed), "fast");
 	if (side) set("side", targetOf(side), reasonFor("side", "fast", side));
+	else if (main !== null) set("side", main, "session's own model; other candidates are Hosted");
 	else unrouted.push({ role: "side", reason: "no available chat-capable model in auto-eligible connections" });
 
 	// `comms` speaks as Panos, so it follows `main` until the operator routes it.
@@ -655,7 +677,8 @@ function connectionPricing(
 	defs?: Readonly<FundingDefinitions>,
 	model?: string,
 ): RoutePricingKind {
-	if (rt?.tier === "local-native" || conn.pricing === "free") return "flat-rate";
+	// Price comes from declared pricing, funding or resolved rates, never from runtime tier alone (#50).
+	if (conn.pricing === "free") return "flat-rate";
 	const observation =
 		defs && conn.funding && Object.hasOwn(defs, conn.funding.pool) && defs[conn.funding.pool]?.scheme === "detected"
 			? connectionFundingEvidence(conn, rt ?? undefined).observation
@@ -757,6 +780,7 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 				endpoint,
 				singleModelEndpoint,
 				residency: modelState?.state === "loaded" ? "loaded" : modelState?.state === "unloaded" ? "unloaded" : "unknown",
+				dataClass: dataClassOf(conn, modelId, rt?.tier).class,
 			};
 		});
 
@@ -764,6 +788,7 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 			id: conn.id,
 			runtimeId: conn.runtime,
 			runtimeTier: rt?.tier ?? "unknown",
+			...(conn.modelRouter !== undefined ? { modelRouter: conn.modelRouter } : {}),
 			pricing: connectionPricing(conn, rt, options.settings.funding, modelIds[0]),
 			chatEligible: rt !== null && isOrchestratorEligibleRuntime(rt) && !workerOnly,
 			agentEligible: rt !== null && isFleetDefaultEligibleRuntime(rt) && !workerOnly,

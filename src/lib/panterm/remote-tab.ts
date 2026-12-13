@@ -22,9 +22,6 @@ import {
 	type RemoteTabLifecycleState,
 } from "../herdr/remote-tab-host.js";
 
-const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 10;
-const DEFAULT_SSH_SERVER_ALIVE_INTERVAL_SEC = 15;
-const DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX = 3;
 const DEFAULT_RECONNECT_MAX_ATTEMPTS = 5;
 const DEFAULT_RECONNECT_INITIAL_DELAY_MS = 500;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 5_000;
@@ -154,47 +151,11 @@ function remotePancodeBinary(endpoint: RemoteTabSshEndpoint): string {
 }
 
 /**
- * Fixed shell-quoted remote command string for one `pancode remote-tab` verb, shared by Phase 1's SSH builder and
- * Phase 2's trust-constrained SSH builder (`buildConstrainedRemoteTabSshArgs`).
+ * Fixed shell-quoted remote command string for one `pancode remote-tab` verb, used by the trust-constrained SSH
+ * builder (`buildConstrainedRemoteTabSshArgs`).
  */
 export function buildRemoteTabHostCommand(endpoint: RemoteTabSshEndpoint, action: RemoteTabHostAction): string {
 	return shellJoin([remotePancodeBinary(endpoint), ...buildRemoteTabHostArgv(action)]);
-}
-
-/**
- * Safe OpenSSH argv for Phase 2 control (`-T`) or PTY viewer (`-tt`) legs.
- * Uses strict batch mode, no forwarding, no local env forwarding, and fixed
- * `pancode remote-tab` verbs only.
- */
-export function buildRemoteTabSshArgs(endpoint: RemoteTabSshEndpoint, action: RemoteTabHostAction): string[] {
-	if (endpoint.host.trim().length === 0 || hasControlChars(endpoint.host) || /\s/u.test(endpoint.host)) {
-		throw new Error("ssh endpoint host must be non-empty without control characters or whitespace");
-	}
-	const connectTimeout = endpoint.connectTimeoutSec ?? DEFAULT_SSH_CONNECT_TIMEOUT_SEC;
-	const args: string[] = [
-		"-o",
-		"BatchMode=yes",
-		"-o",
-		`ConnectTimeout=${connectTimeout}`,
-		"-o",
-		`ServerAliveInterval=${DEFAULT_SSH_SERVER_ALIVE_INTERVAL_SEC}`,
-		"-o",
-		`ServerAliveCountMax=${DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX}`,
-		"-o",
-		"ClearAllForwardings=yes",
-		"-o",
-		"ForwardAgent=no",
-		"-o",
-		"ForwardX11=no",
-		action.kind === "attach" ? "-tt" : "-T",
-	];
-	if (endpoint.port !== undefined) args.push("-p", String(endpoint.port));
-	if (endpoint.identityFile) args.push("-i", endpoint.identityFile);
-	if (endpoint.user) args.push("-l", endpoint.user);
-	const remoteCommand = buildRemoteTabHostCommand(endpoint, action);
-	// Terminate OpenSSH options before destination so host cannot be parsed as a flag and `--` is not sent to remote sh.
-	args.push("--", endpoint.host, remoteCommand);
-	return args;
 }
 
 interface TtyInputDiscarder {

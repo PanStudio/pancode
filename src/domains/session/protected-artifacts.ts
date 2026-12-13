@@ -33,7 +33,7 @@ export function protectedArtifactEntryFromArtifact(
 	return entry;
 }
 
-function artifactSnapshot(artifact: ProtectedArtifact): ProtectedArtifactEntryArtifact {
+export function artifactSnapshot(artifact: ProtectedArtifact): ProtectedArtifactEntryArtifact {
 	const snapshot: ProtectedArtifactEntryArtifact = {
 		path: artifact.path,
 		protectedAt: artifact.protectedAt,

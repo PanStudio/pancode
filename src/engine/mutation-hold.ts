@@ -9,14 +9,15 @@
  * Shared by the native agent loop (`./loop.ts`) and the Claude SDK worker runtime/bridge (`./claude/sdk-runtime.ts`,
  * `./claude/pancode-tool-bridge.ts`). Copilot SDK parks every declared tool back into `loop.ts`.
  */
+
+import { checkGitFields, isGitInspectOp } from "../core/git-inspect.js";
+import { shellCommandOnlyReads } from "../core/read-only-calls.js";
 import { isMcpResourceCapability, isMcpToolName, ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
 import { classify, STEER_CANCEL_REASON } from "../domains/safety/action-classifier.js";
 import { isPureCheckCommand } from "../domains/safety/check-command-shape.js";
 import { shellCommandVerdict } from "../domains/safety/shell-command-verdict.js";
-import { checkGitFields, isGitInspectOp } from "../tools/git-inspect.js";
-import { shellCommandOnlyReads } from "./loop-guard-repeat.js";
 import type { AgentToolResult } from "./types.js";
 
 /** Exact error text returned for a mutating tool call held after an earlier failure in the same response. */

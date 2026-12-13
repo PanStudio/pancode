@@ -3,6 +3,7 @@
 
 /** Connection, fleet host and endpoint rows, with the route breaker words and health segments. */
 import type { PancodeSettings } from "../../core/config.js";
+import { clockLocal } from "../../core/format-time.js";
 import { agentsRoute, mainRoute, routeOf } from "../../core/route-layers.js";
 import { capacityLeaseUsage } from "../../domains/dispatch/capacity-lease.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
@@ -14,7 +15,6 @@ import {
 } from "../../domains/providers/index.js";
 import type { FleetHostSnapshot } from "../../domains/scheduling/cluster.js";
 import { describeLocalCapacity } from "../../domains/scheduling/local-capacity.js";
-import { clockLocal } from "../format-time.js";
 import { GLYPH } from "../theme/index.js";
 import type { FleetHostSettingsUi } from "./fleet-host-settings.js";
 import { fleetHostSettingsSubmenu } from "./fleet-host-settings.js";

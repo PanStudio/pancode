@@ -33,14 +33,6 @@ function records(value: unknown): Record<string, unknown>[] {
 }
 
 /**
- * A verifier's or reviewer's own verdict and the checks it found failing; the run settles succeeded and only the
- * process exit status says the gate failed.
- */
-export function verifierVerdict(receipt: RunResult): { verdict: string; failedChecks: string[] } | null {
-	return gateVerdict(receipt);
-}
-
-/**
  * Checks that ran and failed, which print under Failed checks rather than as unverified: a code step's checks that
  * ran, and a mutation report's failed validations, since its contract lists only executed checks there and names the
  * ones it did not run under declaredChecks (CLI-6).
@@ -247,7 +239,7 @@ export function formatDispatchHumanOutput(
 ): string {
 	const answer = dispatchAnswerText(streamedAnswer, receipt);
 	const limitations = sealedResultLimitations(receipt);
-	const verifier = verifierVerdict(receipt);
+	const verifier = gateVerdict(receipt);
 	const executed = [...(verifier?.failedChecks ?? []), ...executedCodeFailures(receipt)];
 	const failedBlock =
 		executed.length > 0 ? `\nFailed checks:\n${executed.map((item) => `- ${limitationLine(item)}`).join("\n")}\n` : "";

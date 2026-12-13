@@ -354,6 +354,59 @@ export function overlayOwnsInput(overlayState: OverlayState): boolean {
 	return overlayState !== "closed";
 }
 
+type OverlayKeyRoute =
+	| "closed"
+	| "permission"
+	| "dispatch-board"
+	| "read-only"
+	| "read-only-scroll"
+	| "read-only-swallow"
+	| "focus-owner";
+
+/** Every OverlayState must be classified here; adding a state fails to compile until routed. */
+const OVERLAY_KEY_ROUTE: Record<OverlayState, OverlayKeyRoute> = {
+	closed: "closed",
+	"permission-confirm": "permission",
+	"dispatch-board": "dispatch-board",
+	usage: "read-only",
+	"message-picker": "read-only",
+	"context-view": "read-only-scroll",
+	"side-question": "read-only-swallow",
+	collectives: "focus-owner",
+	arena: "focus-owner",
+	campaign: "focus-owner",
+	research: "focus-owner",
+	auth: "focus-owner",
+	"context-reset": "focus-owner",
+	"thinking-level": "focus-owner",
+	tasks: "focus-owner",
+	decisions: "focus-owner",
+	memory: "focus-owner",
+	board: "focus-owner",
+	view: "focus-owner",
+	model: "focus-owner",
+	"model-scope": "focus-owner",
+	routes: "focus-owner",
+	settings: "focus-owner",
+	resume: "focus-owner",
+	tree: "focus-owner",
+	rewind: "focus-owner",
+	"cwd-fallback": "focus-owner",
+	"ask-user": "focus-owner",
+	help: "focus-owner",
+	extensions: "focus-owner",
+	interop: "focus-owner",
+	"project-trust": "focus-owner",
+	"skills-hub": "focus-owner",
+	draft: "focus-owner",
+	"handoff-review": "focus-owner",
+	"report-review": "focus-owner",
+	"report-status": "focus-owner",
+	"fleet-run-approval": "focus-owner",
+	"queue-navigator": "focus-owner",
+	tour: "focus-owner",
+};
+
 export function routeOverlayKey(
 	data: string,
 	overlayState: OverlayState,
@@ -391,83 +444,35 @@ export function routeOverlayKey(
 		deps.closeOverlay();
 		return true;
 	}
-	if (overlayState === "permission-confirm") {
-		routePermissionOverlayKey(data, deps, matches, matchesKeyId);
-		return true;
+	const route = OVERLAY_KEY_ROUTE[overlayState];
+	switch (route) {
+		case "closed":
+			return false;
+		case "permission":
+			routePermissionOverlayKey(data, deps, matches, matchesKeyId);
+			return true;
+		case "dispatch-board":
+			routeDispatchBoardOverlayKey(data, deps);
+			return true;
+		case "read-only":
+			return routeReadOnlyOverlayKey(data, deps);
+		case "read-only-scroll":
+			// The page is taller than a narrow terminal, so its scroll keys reach the
+			// body. Everything else stays swallowed, as it always was here.
+			if (isScrollKey(data)) return false;
+			routeReadOnlyOverlayKey(data, deps);
+			return true;
+		case "read-only-swallow":
+			// Esc is the only key the side-question overlay answers: it aborts a round
+			// that is still streaming and closes one that has settled. Everything else is
+			// swallowed so a keystroke cannot reach the composer behind it.
+			routeReadOnlyOverlayKey(data, deps);
+			return true;
+		case "focus-owner":
+			return false;
+		default:
+			// At runtime an invalid cast still fails closed by swallowing the modal input.
+			route satisfies never;
+			return true;
 	}
-	// Auth overlays own their Esc: the dialog backs out of a typed field before it cancels the sign-in, so the key goes
-	// to the dialog like every other key.
-	if (overlayState === "auth") return false;
-	if (overlayState === "usage") return routeReadOnlyOverlayKey(data, deps);
-	// The page is taller than a narrow terminal, so its scroll keys reach the
-	// body. Everything else stays swallowed, as it always was here.
-	if (overlayState === "context-view") {
-		if (isScrollKey(data)) return false;
-		routeReadOnlyOverlayKey(data, deps);
-		return true;
-	}
-	// Esc is the only key the side-question overlay answers: it aborts a round
-	// that is still streaming and closes one that has settled. Everything else is
-	// swallowed so a keystroke cannot reach the composer behind it.
-	if (overlayState === "side-question") {
-		routeReadOnlyOverlayKey(data, deps);
-		return true;
-	}
-	// The draft overlay owns the arrows, the number keys, and Esc itself.
-	if (overlayState === "draft") return false;
-	// The handoff review overlay owns Enter, `e`, the arrows, and Esc itself, so
-	// every key goes to its own focus box rather than through the router.
-	if (overlayState === "handoff-review") return false;
-	// The report review owns Enter, its letter keys, the arrows and Esc; the status list is a list overlay.
-	if (overlayState === "report-review" || overlayState === "report-status") return false;
-	// The fleet-run approval overlay owns Enter, the arrows, and Esc itself, so
-	// every key goes to its own focus box rather than through the router.
-	if (overlayState === "fleet-run-approval") return false;
-	// The queue navigator owns its arrows, letters, Enter and Esc.
-	if (overlayState === "queue-navigator") return false;
-	if (overlayState === "context-reset") return false;
-	if (overlayState === "thinking-level") return false;
-	if (overlayState === "tasks") return false;
-	if (overlayState === "decisions") return false;
-	if (overlayState === "memory") return false;
-	if (overlayState === "board") return false;
-	if (overlayState === "view") return false;
-	if (overlayState === "model") return false;
-	// The scope dialog owns Esc itself: cancelling it must leave the model where
-	// it was, and a router-level close cannot say that to the caller waiting on it.
-	if (overlayState === "model-scope") return false;
-	if (overlayState === "routes") return false;
-	// Settings owns Esc itself: its stack is sections → rows → detail, and a
-	// router-level close made every Esc leave the overlay from wherever the
-	// operator was, so a cancelled picker and a finished visit looked the same.
-	if (overlayState === "settings") return false;
-	if (overlayState === "resume") return false;
-	if (overlayState === "tree") return false;
-	// The snapshot list and its confirmation own their keys and Esc.
-	if (overlayState === "rewind") return false;
-	if (overlayState === "message-picker") return routeReadOnlyOverlayKey(data, deps);
-	if (overlayState === "cwd-fallback") return false;
-	if (overlayState === "ask-user") return false;
-	if (
-		overlayState === "help" ||
-		overlayState === "tour" ||
-		overlayState === "extensions" ||
-		overlayState === "interop" ||
-		overlayState === "project-trust" ||
-		overlayState === "skills-hub" ||
-		overlayState === "collectives" ||
-		overlayState === "arena" ||
-		overlayState === "campaign" ||
-		overlayState === "research"
-	) {
-		return false;
-	}
-	if (overlayState === "dispatch-board") {
-		routeDispatchBoardOverlayKey(data, deps);
-		return true;
-	}
-	// Adding an OverlayState without an explicit route is a compile error. At
-	// runtime an invalid cast still fails closed by swallowing the modal input.
-	overlayState satisfies never;
-	return true;
 }

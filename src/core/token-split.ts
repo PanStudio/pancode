@@ -9,9 +9,8 @@ export function ceilChars(chars: number): number {
 
 /** A usage record's counts under PanCode's field names, read from any alias a provider or peer uses; absent stays undefined. */
 export function tokenUsageCounts(raw: Record<string, unknown>) {
-	const first = (...values: unknown[]): number | undefined =>
+	const count = (...values: unknown[]): number | undefined =>
 		values.find((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0);
-	const count = first;
 	const input = count(raw.input, raw.inputTokens, raw.input_tokens, raw.prompt_tokens);
 	const output = count(raw.output, raw.outputTokens, raw.output_tokens, raw.completion_tokens);
 	const cacheRead = count(raw.cacheRead, raw.cacheReadTokens, raw.cache_read_tokens);
@@ -35,7 +34,7 @@ export function tokenUsageCounts(raw: Record<string, unknown>) {
 				: [],
 		),
 	);
-	return { input, output, cacheRead, cacheWrite, reasoning, totalTokens: first(raw.totalTokens, raw.total_tokens) };
+	return { input, output, cacheRead, cacheWrite, reasoning, totalTokens: count(raw.totalTokens, raw.total_tokens) };
 }
 
 /** Count-field presence includes reported zero; observed retains its historical positive-usage semantics (#434). */

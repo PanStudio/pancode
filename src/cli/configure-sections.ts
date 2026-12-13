@@ -31,7 +31,7 @@ import {
 import { autonomyFromUserInput } from "../lib/autonomy/autonomy.js";
 import { ask, askYesNo } from "./ask.js";
 import { emptyArgs } from "./configure-args.js";
-import { describeConnectionFunding } from "./configure-connection.js";
+import { describeConnectionFunding, railPrefix } from "./configure-connection.js";
 import {
 	pickRuntimeViaCategory,
 	runConnectionRemove,
@@ -43,7 +43,7 @@ import { editSettings } from "./configure-editor.js";
 import { runInteropReview } from "./configure-interop.js";
 import { canRunOnboarding, runOnboardingWizard } from "./configure-onboarding.js";
 import { ConfigureNavigation, type ConfigurePrompts } from "./configure-prompts.js";
-import { shortenPath } from "./install-presenter.js";
+import { createInstallPresenter, shortenPath } from "./install-presenter.js";
 
 /**
  * The runtime configuration screens.
@@ -723,6 +723,31 @@ const CONTENT_PARTS = {
 				label: "Import from coding agents and set up computers",
 				hint: "look again and choose what to bring into PanCode",
 				run: async (io) => (await import("./configure-onboarding-interop.js")).runWorkspaceInteropImport(io),
+			},
+			{
+				label: "Use PanCode from a phone",
+				hint: "turn on the Tailscale address and show a sign-in code",
+				run: async (io) => {
+					if (!io.rl.interactive) {
+						io.warn("Phone setup requires an interactive terminal.");
+						return;
+					}
+					const [{ offerPhone }, { promptSelect }] = await Promise.all([
+						import("./discover-machine.js"),
+						import("./select.js"),
+					]);
+					io.rl.clearScreen();
+					const presenter = createInstallPresenter({ stream: io.out });
+					const wizard = {
+						select: promptSelect,
+						presenter,
+						rail: railPrefix(presenter.isPlain()),
+						input: io.streams.in as NodeJS.ReadStream,
+						output: io.streams.out as NodeJS.WriteStream,
+					};
+					await offerPhone(wizard, "asked");
+					await io.rl.text("Press Enter to return");
+				},
 			},
 			{
 				label: "Hub remote sync",

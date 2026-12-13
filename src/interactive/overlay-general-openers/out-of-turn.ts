@@ -17,7 +17,6 @@ export function createOutOfTurnOpeners(
 		| "draftCandidates"
 		| "notify"
 		| "tui"
-		| "terminal"
 		| "isTurnInFlight"
 		| "telemetry"
 		| "composer"
@@ -45,7 +44,6 @@ export function createOutOfTurnOpeners(
 		deps.transitions.state = "side-question";
 		const session = openSideQuestionOverlayFactory(deps.tui, {
 			question,
-			columns: deps.terminal.columns,
 			onClose: () => controller.abort(),
 			// Live as the rail reads it: a streaming turn, or a worker the board has not settled.
 			isRunLive: () =>
@@ -94,7 +92,6 @@ export function createOutOfTurnOpeners(
 		const session = (deps.openDraftOverlay ?? openDraftOverlay)(deps.tui, {
 			request,
 			count,
-			columns: deps.terminal.columns,
 			rows: process.stdout.rows ?? 40,
 			onEscape: () => deps.closeOverlay(),
 			...(composer

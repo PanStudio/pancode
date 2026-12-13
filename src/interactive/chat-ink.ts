@@ -17,7 +17,6 @@ export const REASON_INK = () => fgSequence("gutter");
 export const RED_CRIT = () => fgSequence("error");
 export const GREEN_OK = () => fgSequence("success");
 export const AMBER_WARN = () => fgSequence("warning");
-export const AGENT_GLYPH = GLYPH.agent;
 export const USER_BAR = GLYPH.userBar;
 
 export const PROSE_GUTTER = "  ";

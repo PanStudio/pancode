@@ -20,14 +20,10 @@ export {
 	type ReadStreakObserver,
 	type ReadStreakStep,
 } from "./read-streak.js";
-export type {
-	MiddlewareRegistrationConflict,
-	MiddlewareRegistrationReplacement,
-	PrepareRegistrationReplacementResult,
-} from "./registrations.js";
-export type { MiddlewareDiagnostic, MiddlewareHookEvaluationContext, MiddlewareHookRegistration } from "./runtime.js";
+export type { MiddlewareRegistrationConflict } from "./registrations.js";
+export type { MiddlewareHookEvaluationContext, MiddlewareHookRegistration } from "./runtime.js";
 export { formatRegistrationConflict, writeMiddlewareDiagnosticToStderr } from "./runtime.js";
-export { createSignOffCueRegistration, isBareSignOff } from "./sign-off-cue.js";
+export { createSignOffCueRegistration } from "./sign-off-cue.js";
 export { createSkillsReminderRegistration } from "./skills-reminder.js";
 export { createMiddlewareToolChoiceControl, type MiddlewareToolChoiceControl } from "./tool-choice-control.js";
 export { createTurnPlanCueRegistration } from "./turn-plan-cue.js";

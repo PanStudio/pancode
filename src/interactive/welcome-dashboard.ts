@@ -5,20 +5,20 @@ import { performance } from "node:perf_hooks";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import type { PancodeSettings } from "../core/config.js";
 import type { OutputStyle } from "../core/defaults.js";
+import { relative } from "../core/format-time.js";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { mainRoute } from "../core/route-layers.js";
 import type { YoloShellState } from "../core/sandbox/main-session.js";
 import type { SandboxOutcome } from "../core/sandbox/status.js";
-import { asciiOnly } from "../core/terminal-preferences.js";
+import { asciiOnly, screenReaderMode } from "../core/terminal-preferences.js";
 import { markWelcomeSeen, welcomeSeen } from "../core/welcome-seen.js";
 import type { ContextState } from "../domains/context/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/index.js";
 import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
-import { type Component, type Keybinding, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
+import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { relative } from "./format-time.js";
 import { MOTION_ENTER_MS, type MotionClock, tuiMotionAllowed } from "./motion.js";
 import {
 	brandMark,
@@ -42,7 +42,7 @@ import {
 
 /** Reduced terminals and screen readers get a one-row identity header. */
 function richWelcomeEnabled(): boolean {
-	return !asciiOnly() && process.env.PANCODE_SCREEN_READER !== "1";
+	return !asciiOnly() && !screenReaderMode();
 }
 
 const PRODUCT_TAGLINE = "Systems software for coding agents";
@@ -73,7 +73,7 @@ const SESSION_TAGLINE = WELCOME_TAGLINES[Math.floor(Math.random() * WELCOME_TAGL
  * without any probe (see `authStatusFor` in domains/providers/extension.ts), so
  * it is reported as unavailable immediately.
  */
-export type WelcomeRouteState = "checking" | "ready" | "degraded" | "unavailable" | "unset";
+type WelcomeRouteState = "checking" | "ready" | "degraded" | "unavailable" | "unset";
 
 /**
  * Project-context state, mirroring `ContextState["pancodeMd"]` plus the honest
@@ -81,9 +81,9 @@ export type WelcomeRouteState = "checking" | "ready" | "degraded" | "unavailable
  * carried through rather than folded into `ok`, because a stale PANCODE.md
  * has a different next step than a current one.
  */
-export type WelcomeProjectContextState = "checking" | "ok" | "stale" | "none" | "malformed";
+type WelcomeProjectContextState = "checking" | "ok" | "stale" | "none" | "malformed";
 
-export interface WelcomeDashboardDeps {
+interface WelcomeDashboardDeps {
 	providers: Pick<ProvidersContract, "list">;
 	/** Terminal height, which decides whether the launchpad can afford its art. */
 	getTerminalRows?: () => number | undefined;
@@ -101,8 +101,6 @@ export interface WelcomeDashboardDeps {
 	getProjectPreload?: (cwd: string) => string | null;
 	/** Effective label for the submit binding; null when unbound or disabled. */
 	getSubmitKeyLabel?: () => string | null;
-	/** Effective shortcut labels; null hides an unbound action. */
-	getKeyLabel?: (action: Keybinding) => string | null;
 	/**
 	 * Connected subscription quota, already summarized, or null when nothing is
 	 * connected yet. Read synchronously on every frame, so the supplier must
@@ -137,7 +135,7 @@ export interface WelcomeDashboardDeps {
 	now?: () => number;
 }
 
-export interface WelcomeDashboardStats {
+interface WelcomeDashboardStats {
 	outputStyle?: OutputStyle;
 	cwd: string;
 	workspace: WorkspaceSnapshot | null;
@@ -176,14 +174,14 @@ export interface WelcomeDashboardStats {
 }
 
 /** The earlier session the `last here` row quotes. */
-export interface WelcomeLastSession {
+interface WelcomeLastSession {
 	lastActiveAt: string;
 	/** The first operator words, or null when the session withheld them. */
 	preview: string | null;
 	name: string | null;
 }
 
-export type WelcomeDashboardMode = "launchpad" | "session";
+type WelcomeDashboardMode = "launchpad" | "session";
 
 export interface WelcomeDashboardComponent extends Component {
 	collapseToSessionHeader(): boolean;
@@ -681,7 +679,6 @@ function buildWelcomeDashboardLines(
 	versionLabel: string,
 	width: number,
 	mode: WelcomeDashboardMode,
-	_getKeyLabel?: WelcomeDashboardDeps["getKeyLabel"],
 	tagline?: string,
 	terminalRows?: number,
 	sweepProgress?: number,
@@ -896,17 +893,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		const signature = `${skinEpoch()}\0${tierRevision()}\0${mode}\0${statsSignature(stats)}\0${terminalRows}${sweepBucket}\0${markImage}`;
 		const cached = this.cachedRender;
 		if (cached !== null && cached.width === width && cached.signature === signature) return cached.lines;
-		const lines = buildWelcomeDashboardLines(
-			stats,
-			this.version,
-			width,
-			mode,
-			this.deps.getKeyLabel,
-			undefined,
-			terminalRows,
-			sweep,
-			markImage,
-		);
+		const lines = buildWelcomeDashboardLines(stats, this.version, width, mode, undefined, terminalRows, sweep, markImage);
 		this.cachedRender = { width, signature, lines };
 		if (mode === "launchpad") noteLaunchpadPainted();
 		return lines;
@@ -1163,11 +1150,7 @@ export function createWelcomeDashboard(deps: WelcomeDashboardDeps): WelcomeDashb
 }
 
 /** Same welcome geometry before hydration, using only the settings already read. */
-export function createBootWelcome(
-	settings: Readonly<PancodeSettings>,
-	submitKeyLabel: string | null,
-	getKeyLabel?: WelcomeDashboardDeps["getKeyLabel"],
-): Component {
+export function createBootWelcome(settings: Readonly<PancodeSettings>, submitKeyLabel: string | null): Component {
 	const main = mainRoute(settings);
 	const connection = settings.connections.find((entry) => entry.id === main?.connection);
 	const model = main?.model ?? connection?.defaultModel ?? null;
@@ -1199,7 +1182,7 @@ export function createBootWelcome(
 		render: (width) => {
 			const rows = process.stdout.rows;
 			if (cached?.width === width && cached.rows === rows && cached.epoch === skinEpoch()) return cached.lines;
-			const lines = buildWelcomeDashboardLines(stats, version, width, mode, getKeyLabel, undefined, rows);
+			const lines = buildWelcomeDashboardLines(stats, version, width, mode, undefined, rows);
 			cached = { width, rows, epoch: skinEpoch(), lines };
 			if (mode === "launchpad") noteLaunchpadPainted();
 			return lines;

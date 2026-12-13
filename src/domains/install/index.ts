@@ -3,5 +3,6 @@
 export { inspectInstallation } from "./install-method.js";
 export { inspectRuntimeComponent } from "./runtime-components.js";
 export { claimComponentRestore, ensurePancodeState, takeContainedYoloNotice, takeUpgradeNotice } from "./state.js";
+export { updateChecksDisabled } from "./update-check.js";
 export { describeUpgradeNotice } from "./upgrade-notice.js";
 export { getVersionInfo } from "./version.js";

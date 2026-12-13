@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
+import { readSettings } from "../core/config.js";
 import { isLoopbackUrl } from "../core/project-connection-urls.js";
+import { routeOf } from "../core/route-layers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { backgroundPackageRoot } from "../domains/install/install-plan.js";
 import { authStoragePath } from "../domains/providers/auth/index.js";
@@ -63,6 +65,9 @@ export const REVIEW_STEP: Step = {
 		// The dock has 16 body rows and may be only 40 columns wide. Keep the
 		// summary compact; detailed observations are reachable before Save.
 		for (;;) {
+			// An added connection takes chat while chat has no route (#53), so the review must not say routes stay. Read on
+			// each draw: another window can route chat while this screen waits.
+			const addTakesChat = chatEligible && answers.mode === "add" && routeOf(readSettings(), "main").status === "unrouted";
 			const result = await wizard.select({
 				heading: [
 					"",
@@ -85,7 +90,9 @@ export const REVIEW_STEP: Step = {
 						? chatEligible
 							? "Save sets the chat and fleet model."
 							: "Save registers this worker connection for fleet dispatch."
-						: "Existing routes stay in place.",
+						: addTakesChat
+							? "Save sets the chat model; other routes stay in place."
+							: "Existing routes stay in place.",
 				],
 				choices: [
 					{ value: "save", label: "Save connection" },
@@ -230,7 +237,8 @@ async function testBeforeSave(wizard: Wizard, answers: Answers, send: SendChatTe
 				{ value: "cancel", label: "Cancel setup" },
 			],
 			railPrefix: wizard.rail,
-			backLabel: "review",
+			// Esc goes back a step like everywhere else in the wizard; the review is the details entry (#53).
+			backLabel: "back",
 			clearOnExit: true,
 			input: wizard.input,
 			output: wizard.output,

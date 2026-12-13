@@ -10,14 +10,12 @@ import { ToolNames } from "../../../core/tool-names.js";
 import { turnCanCallTool } from "../../../core/turn-constraints.js";
 import type { MiddlewareHookRegistration } from "../../middleware/index.js";
 import { dispatchMutatedParentWorkspace } from "../workspace-mutation.js";
+import { FOLLOW_UP_IDLE_MS, SHORT_FOLLOW_UP } from "./dispatch-nudge.js";
 
 // A full 128K request is too expensive to repeat solely for a closing card (#431).
 const PLAN_CLOSE_CONTEXT_THRESHOLD = 128_000;
-// Match the exploration advisory's short follow-up scope; a new task drops the close (#431).
-const PLAN_CLOSE_REMINDER_IDLE_MS = 5 * 60_000;
 // "Interview me first, then give me the plan": the plan waits on the operator's answers.
 const INTERVIEW_FIRST_REQUEST = /\binterview\s+me\b|\bask\s+me\s+(?:first|about|some|a\s+few|questions)\b/iu;
-const PLAN_CLOSE_FOLLOW_UP = /^(?:continue|go on|keep going|carry on|proceed)(?:[.!]|\s+please[.!]?)?$/iu;
 
 /**
  * Close a requested plan through ask_user once. Proposal mode arms it, and so
@@ -52,8 +50,8 @@ export function createPlanCloseRegistration(deps: { canAsk: () => boolean }): Mi
 				if (
 					reminder !== null &&
 					reminder.sessionId === input.sessionId &&
-					performance.now() - reminder.at < PLAN_CLOSE_REMINDER_IDLE_MS &&
-					(input.metadata?.requestContinuation === true || PLAN_CLOSE_FOLLOW_UP.test(input.text?.trim() ?? ""))
+					performance.now() - reminder.at < FOLLOW_UP_IDLE_MS &&
+					(input.metadata?.requestContinuation === true || SHORT_FOLLOW_UP.test(input.text?.trim() ?? ""))
 				) {
 					context?.evidence?.(
 						input.metadata?.requestContinuation === true

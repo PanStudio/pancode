@@ -20,13 +20,13 @@ interface SteerReceipt {
 	state: SteerState;
 }
 
-export interface SteerReceiptsDeps {
+interface SteerReceiptsDeps {
 	bus: Pick<TelemetryHub, "subscribe">;
 	append(render: (width: number) => string[], isLive: () => boolean): void;
 	requestRender(): void;
 }
 
-export interface SteerReceipts {
+interface SteerReceipts {
 	sent(run: RunningDispatchRef, text: string): void;
 	dispose(): void;
 }

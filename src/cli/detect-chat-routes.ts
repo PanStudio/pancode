@@ -69,13 +69,13 @@ const LOOPBACK_BODY_LIMIT = 1024 * 1024;
 const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 /**
- * One loopback GET, parsed as JSON; a redirect, any other non-2xx reply, or a body over 1 MiB rejects.
+ * One model-list GET, parsed as JSON; a redirect, any other non-2xx reply, or a body over 1 MiB rejects.
  * node:http destroys a socket that is still connecting when the signal aborts.
  * fetch keeps it until undici's 10 s connect timeout, so on a host where a
  * closed loopback port never answers (WSL2) a cancelled configure sat for
  * 10 s after its last line before the process could exit.
  */
-function readLoopbackJson(url: string, signal: AbortSignal): Promise<unknown> {
+function readModelListJson(url: string, signal: AbortSignal): Promise<unknown> {
 	return new Promise((resolve, reject) => {
 		get(url, { signal }, (response) => {
 			const status = response.statusCode ?? 0;
@@ -107,19 +107,23 @@ function readLoopbackJson(url: string, signal: AbortSignal): Promise<unknown> {
 	});
 }
 
-/** Passive discovery only: one deadline, fixed loopback addresses, no redirects or credentials. */
-async function localModels(readJson: typeof readLoopbackJson): Promise<Map<string, string>> {
+/** Passive discovery only: one deadline, fixed origins, no redirects or credentials. */
+async function localModels(
+	readJson: typeof readModelListJson,
+	origins: ReadonlyArray<{ runtimeId: string; url: string }>,
+	timeoutMs: number,
+): Promise<Map<string, string>> {
 	const models = new Map<string, string>();
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<void>((resolve) => {
 		timer = setTimeout(() => {
-			controller.abort(timeoutAbortReason("local route discovery", 400));
+			controller.abort(timeoutAbortReason("local route discovery", timeoutMs));
 			resolve();
-		}, 400);
+		}, timeoutMs);
 	});
 	const urls = new Set(
-		Object.keys(DEFAULT_PORTS).map((id) => `${defaultUrlFor(id)}${id === "ollama" ? "/api/tags" : "/v1/models"}`),
+		origins.map((origin) => `${origin.url}${origin.runtimeId === "ollama" ? "/api/tags" : "/v1/models"}`),
 	);
 	try {
 		await Promise.race([
@@ -142,7 +146,7 @@ async function localModels(readJson: typeof readLoopbackJson): Promise<Map<strin
 							models.set(new URL(url).origin, model);
 						}
 					} catch {
-						// An absent, slow, or incompatible local server is not a route.
+						// An absent, slow, or incompatible model server is not a route.
 					}
 				}),
 			),
@@ -154,9 +158,85 @@ async function localModels(readJson: typeof readLoopbackJson): Promise<Map<strin
 	return models;
 }
 
+/** One row per address: several runtimes share a default port, and a server answers as one of them. */
+function routesFromServedModels(
+	runtimes: ReadonlyArray<RuntimeDescriptor>,
+	origins: ReadonlyArray<{ runtimeId: string; url: string }>,
+	served: ReadonlyMap<string, string>,
+	existingConnections: ReadonlyArray<ConnectionDescriptor>,
+	idPrefix: (runtime: RuntimeDescriptor) => string,
+	skipOrigins?: ReadonlySet<string>,
+): DetectedChatRoute[] {
+	const byOrigin = new Map<string, { url: string; runtimes: RuntimeDescriptor[] }>();
+	for (const origin of origins) {
+		const runtime = runtimes.find((entry) => entry.id === origin.runtimeId);
+		if (!runtime) continue;
+		let key: string;
+		try {
+			key = new URL(origin.url).origin;
+		} catch {
+			continue;
+		}
+		if (skipOrigins?.has(key) || !served.has(key)) continue;
+		const bucket = byOrigin.get(key);
+		if (bucket) bucket.runtimes.push(runtime);
+		else byOrigin.set(key, { url: origin.url, runtimes: [runtime] });
+	}
+	const routes: DetectedChatRoute[] = [];
+	for (const [key, { url, runtimes: sharing }] of byOrigin) {
+		const model = served.get(key);
+		const runtime =
+			sharing.length > 1 ? (sharing.find((entry) => entry.id === "openai-compat") ?? sharing[0]) : sharing[0];
+		if (!runtime || !model) continue;
+		const id = deriveConnectionId(idPrefix(runtime), [
+			...existingConnections,
+			...routes.map((route) => route.connection),
+		]);
+		const connection = buildDescriptor(runtime, id, { url, model });
+		routes.push({ source: url, runtime, connection, model });
+	}
+	return routes;
+}
+
+export async function findHostModelServers(
+	settings: Readonly<PancodeSettings>,
+	host: { id: string; dnsName: string },
+	options?: { readJson?: typeof readModelListJson; timeoutMs?: number },
+): Promise<DetectedChatRoute[]> {
+	const registry = getRuntimeRegistry();
+	registerBuiltinRuntimes(registry);
+	const runtimes = registry
+		.list()
+		.filter((runtime) => isOrchestratorEligibleRuntime(runtime) && runtime.defaultCapabilities.chat);
+	const dnsName = host.dnsName.replace(/\.$/u, "");
+	if (!dnsName) return [];
+	const origins = Object.entries(DEFAULT_PORTS).map(([runtimeId, port]) => ({
+		runtimeId,
+		url: `http://${dnsName}:${port}`,
+	}));
+	const served = await localModels(options?.readJson ?? readModelListJson, origins, options?.timeoutMs ?? 1500);
+	const savedOrigins = new Set<string>();
+	for (const connection of settings.connections) {
+		if (!connection.url) continue;
+		try {
+			savedOrigins.add(new URL(connection.url).origin);
+		} catch {
+			// Ignore invalid saved URLs.
+		}
+	}
+	return routesFromServedModels(
+		runtimes,
+		origins,
+		served,
+		settings.connections,
+		(runtime) => `${runtime.id}-${host.id}`,
+		savedOrigins,
+	);
+}
+
 interface RouteDiscovery {
 	headless?: boolean;
-	readJson?: typeof readLoopbackJson;
+	readJson?: typeof readModelListJson;
 	env?: NodeJS.ProcessEnv;
 	inspectComponent?: typeof inspectRuntimeComponent;
 }
@@ -164,7 +244,7 @@ interface RouteDiscovery {
 async function detectChatRoutes(
 	settings: Readonly<PancodeSettings>,
 	{
-		readJson = readLoopbackJson,
+		readJson = readModelListJson,
 		headless = false,
 		env,
 		inspectComponent,
@@ -224,7 +304,11 @@ async function detectChatRoutes(
 	}
 	// Headless keeps the Copilot keychain closed and must not send prompts to whoever owns a loopback port.
 	if (headless) return routes;
-	const local = localModels(readJson);
+	const loopbackOrigins = Object.keys(DEFAULT_PORTS).map((runtimeId) => ({
+		runtimeId,
+		url: defaultUrlFor(runtimeId),
+	}));
+	const local = localModels(readJson, loopbackOrigins, 400);
 	const copilot = runtimes.find((entry) => entry.id === "copilot-sdk");
 	if (
 		!interopDisabled(env) &&
@@ -255,22 +339,9 @@ async function detectChatRoutes(
 		}
 	}
 	const served = await local;
-	// One row per address: several runtimes share a default port, and a server answers as one of them.
-	const byOrigin = new Map<string, RuntimeDescriptor[]>();
-	for (const id of Object.keys(DEFAULT_PORTS)) {
-		const runtime = runtimes.find((entry) => entry.id === id);
-		const url = defaultUrlFor(id);
-		if (!runtime || !served.has(url)) continue;
-		byOrigin.set(url, [...(byOrigin.get(url) ?? []), runtime]);
-	}
-	for (const [url, sharing] of byOrigin) {
-		const model = served.get(url);
-		const runtime =
-			sharing.length > 1 ? (sharing.find((entry) => entry.id === "openai-compat") ?? sharing[0]) : sharing[0];
-		if (!runtime || !model) continue;
-		const connection = buildDescriptor(runtime, deriveConnectionId(runtime.id, settings.connections), { url, model });
-		routes.push({ source: url, runtime, connection, model });
-	}
+	routes.push(
+		...routesFromServedModels(runtimes, loopbackOrigins, served, settings.connections, (runtime) => runtime.id),
+	);
 	return routes;
 }
 
@@ -395,7 +466,7 @@ async function rankChatRoutes(
  */
 export async function collectSetupCandidates(
 	settings: Readonly<PancodeSettings>,
-	options: { headless?: boolean; readJson?: typeof readLoopbackJson } = {},
+	options: { headless?: boolean; readJson?: typeof readModelListJson } = {},
 ): Promise<Candidate<ConnectionDescriptor>[]> {
 	const ranked = await rankChatRoutes(settings, options, "hint");
 	return ranked.map((route) => ({
@@ -457,6 +528,9 @@ function useDetectedChatRoute(
 			runtimeFor: (id) => registry.get(id),
 		});
 		for (const [role, entry] of Object.entries(planned.table.routes)) {
+			// `side` stays in the computed default layer: a saved side route counts as the person's choice when background
+			// memory decides where a conversation may go, and nobody chose this one (#50).
+			if (role === "side") continue;
 			if (draft.routes[role] === undefined) draft.routes[role] = formatRouteEntry(entry);
 		}
 	};
