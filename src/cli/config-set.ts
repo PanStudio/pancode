@@ -16,8 +16,14 @@ import { readSettings, settingsPath, updateSavedSettingsDocument, updateSettings
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { redactedUpstreamProxy } from "../core/sandbox/egress/policy.js";
 import { getAtPath } from "../core/session-routing.js";
-import { applyControlValue, type SettingControl, settingControl } from "../core/settings-controls.js";
+import {
+	applyControlValue,
+	REDACTED_PROXY_PATH,
+	type SettingControl,
+	settingControl,
+} from "../core/settings-controls.js";
 import { type SettingsIssue, SettingsValidationError } from "../core/settings-issues.js";
 import {
 	readLayeredSettings,
@@ -297,6 +303,11 @@ function unsetProject(path: string, cwd: string): string {
 	});
 }
 
+/** The proxy's credentials are never printed; every other surface shows it through the same redaction. */
+function redactSettingValue(path: string, value: unknown): unknown {
+	return path === REDACTED_PROXY_PATH && typeof value === "string" ? redactedUpstreamProxy(value) : value;
+}
+
 function renderValue(value: unknown): string {
 	return JSON.stringify(value);
 }
@@ -347,11 +358,12 @@ export async function runConfigSettingCommand(
 		if (verb === "get") {
 			const reading =
 				scope === "user" ? getUser(path) : scope === "project" ? getProject(path, cwd) : getEffective(path, cwd);
-			if (json) writeJson(process.stdout, jsonDocument(reading));
+			const redacted: Reading = { ...reading, value: redactSettingValue(path, reading.value) };
+			if (json) writeJson(process.stdout, jsonDocument(redacted));
 			else {
-				const where = reading.file !== undefined ? `${reading.source}: ${reading.file}` : reading.source;
-				const untrusted = reading.trusted === false ? ", untrusted and not applied" : "";
-				process.stdout.write(`${path} = ${renderValue(reading.value)}  [${where}${untrusted}]\n`);
+				const where = redacted.file !== undefined ? `${redacted.source}: ${redacted.file}` : redacted.source;
+				const untrusted = redacted.trusted === false ? ", untrusted and not applied" : "";
+				process.stdout.write(`${path} = ${renderValue(redacted.value)}  [${where}${untrusted}]\n`);
 			}
 			return EXIT_CODES.success;
 		}
@@ -374,7 +386,10 @@ export async function runConfigSettingCommand(
 		if (verb === "set") {
 			const text = valueText(control, parsed.positional[1] as string);
 			const file = scope === "project" ? setProject(path, text, cwd) : setUser(path, text);
-			const value = getAtPath(scope === "project" ? readLayeredSettings(cwd).settings : readSettings(), path) ?? null;
+			const value = redactSettingValue(
+				path,
+				getAtPath(scope === "project" ? readLayeredSettings(cwd).settings : readSettings(), path) ?? null,
+			);
 			return emit({ path, scope, value, file }, `Saved ${path} = ${renderValue(value)} in ${file}.`, await syncWindow());
 		}
 		const file = scope === "project" ? unsetProject(path, cwd) : unsetUser(path);

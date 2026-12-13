@@ -79,9 +79,16 @@ export async function editSettingControl(
 		return false;
 	}
 	const values = control.choices ?? (control.kind === "boolean" ? ["true", "false"] : undefined);
-	const value = values
+	const redactedCredentials = hasRedactedControlCredentials(control.path, current);
+	// A credentialed value prefills empty so the secret is never shown, so empty keeps it and `none` clears it.
+	const promptLabel = redactedCredentials
+		? "New value (leave empty to keep current value, or enter none to clear)"
+		: "New value";
+	const rawValue = values
 		? await prompts.choose("New value", values, String(current))
-		: await prompts.text("New value", prompts.interactive ? editText(control, current) : "");
+		: await prompts.text(promptLabel, prompts.interactive ? editText(control, current) : "");
+	if (redactedCredentials && rawValue.trim() === "") return false;
+	const value = redactedCredentials && rawValue === "none" ? "" : rawValue;
 	const proposed = readSettings();
 	applyControlValue(proposed, control.path, value, settingsRuntimeFacts());
 	if ((await prompts.choose(`Save ${control.label} globally?`, ["Save", "Cancel"], "Save")) !== "Save") return false;

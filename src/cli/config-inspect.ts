@@ -18,6 +18,8 @@ import { basename, join } from "node:path";
 import { cwdHash } from "../core/cwd-hash.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { pancodeProjectRoot, shadowedProjectRoots } from "../core/project-root.js";
+import { redactedUpstreamProxy } from "../core/sandbox/egress/policy.js";
+import { REDACTED_PROXY_PATH } from "../core/settings-controls.js";
 import { formatSettingsLayerIssue } from "../core/settings-layer-diagnostics.js";
 import type { SettingsOrigin } from "../core/settings-layers.js";
 import { readLayeredSettings, settingsSourceFor, settingsValueFor } from "../core/settings-layers.js";
@@ -94,6 +96,23 @@ function shortHash(text: string): string {
 	return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+const HIDDEN_HEADER_VALUE = "[hidden]";
+
+function redactConnections(connections: ReadonlyArray<unknown>): unknown[] {
+	return connections.map((entry) => {
+		if (!isRecord(entry) || !isRecord(entry.auth) || !isRecord(entry.auth.headers)) return entry;
+		const headers: Record<string, string> = {};
+		for (const name of Object.keys(entry.auth.headers)) headers[name] = HIDDEN_HEADER_VALUE;
+		return { ...entry, auth: { ...entry.auth, headers } };
+	});
+}
+
+function redactSettingValue(key: string, value: unknown): unknown {
+	if (key === REDACTED_PROXY_PATH && typeof value === "string") return redactedUpstreamProxy(value);
+	if (key === "connections" && Array.isArray(value)) return redactConnections(value);
+	return value;
+}
+
 function inspectSettings(cwd: string, graph: CustomizationGraph): void {
 	try {
 		const layered = readLayeredSettings(cwd);
@@ -107,7 +126,7 @@ function inspectSettings(cwd: string, graph: CustomizationGraph): void {
 			if (isRecord(value)) continue;
 			graph.settings.push({
 				key,
-				value,
+				value: redactSettingValue(key, value),
 				source: settingsSourceFor(layered.sources, key),
 			});
 		}
