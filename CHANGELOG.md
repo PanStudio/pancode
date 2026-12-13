@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Share archive export and import now resolve the project root from subdirectories, import project agents and playbooks into `.pancode/`, skip broken symlinks without dropping an exported tree, and stage extension packages in the PanCode cache directory instead of the system temp directory.
 - Share archive import now accepts only the settings leaves that archive export writes and lists each changed settings leaf in the import plan even when `--force` is passed.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.

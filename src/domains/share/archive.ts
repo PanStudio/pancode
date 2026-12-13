@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, type Stats, statSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { canonicalJson } from "../../core/canonical-json.js";
@@ -19,6 +18,7 @@ import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import {
 	type SafeResourceWriteResult,
 	safeResourceBackupPath,
@@ -26,7 +26,7 @@ import {
 } from "../../core/safe-resource-write.js";
 import { validateSettings } from "../../core/settings-validate.js";
 import { isRecord } from "../../core/type-guards.js";
-import { pancodeConfigDir, resolvePancodeDirs } from "../../core/xdg.js";
+import { pancodeCacheDir, pancodeConfigDir, resolvePancodeDirs } from "../../core/xdg.js";
 import { parseFrontmatter } from "../agents/frontmatter.js";
 import { assertAgentSpecPolicy, normalizeAgentSpec, parseAgentRecipeSchema, parsePlaybook } from "../agents/index.js";
 import { loadManifestFromRoot } from "../extensions/discovery.js";
@@ -127,20 +127,19 @@ function isErrorWithCode(value: unknown): value is NodeJS.ErrnoException {
 	return value instanceof Error && "code" in value;
 }
 
-function readDirRecursive(root: string): Array<{ fullPath: string; relativePath: string; stat: Stats }> {
+function readDirRecursive(root: string): Array<{ fullPath: string; relativePath: string }> {
 	if (!existsSync(root)) return [];
-	const out: Array<{ fullPath: string; relativePath: string; stat: Stats }> = [];
+	const out: Array<{ fullPath: string; relativePath: string }> = [];
 	const walk = (dir: string): void => {
 		for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
 			if (entry.name === ".DS_Store") continue;
 			const fullPath = path.join(dir, entry.name);
 			const relativePath = path.relative(root, fullPath).split(path.sep).join("/");
-			const stat = statSync(fullPath);
 			if (entry.isDirectory()) {
 				walk(fullPath);
 				continue;
 			}
-			if (entry.isFile()) out.push({ fullPath, relativePath, stat });
+			if (entry.isFile()) out.push({ fullPath, relativePath });
 		}
 	};
 	try {
@@ -446,23 +445,29 @@ export function createShareArchive(options: ShareExportOptions = {}): PancodeSha
 		}
 	}
 
-	const treeEntries: ReadonlyArray<readonly [boolean, ShareEntryType, string]> = [
+	const treeEntries: ReadonlyArray<readonly [boolean, ShareEntryType, string, ((relativePath: string) => boolean)?]> = [
 		[includes.includePrompts, "prompt", "prompts"],
 		[includes.includeSkills, "skill", "skills"],
 		[includes.includeAgents, "agent", "agents"],
-		[includes.includePlaybooks, "playbook", "playbooks"],
+		[
+			includes.includePlaybooks,
+			"playbook",
+			"playbooks",
+			// `playbook.ts` only loads top-level `.md` files; `.pancode/playbooks/commands.yaml` is the command registry, not a playbook.
+			(relativePath) => !relativePath.includes("/") && relativePath.endsWith(".md"),
+		],
 	];
-	for (const [enabled, type, dir] of treeEntries) {
+	for (const [enabled, type, dir, filter] of treeEntries) {
 		if (!enabled) continue;
 		for (const scope of scopes) {
-			const root = scope === "user" ? path.join(pancodeConfigDir(), dir) : path.join(cwd, ".pancode", dir);
-			addTree(files, type, scope, root, `${scope}/${dir}`);
+			const root =
+				scope === "user" ? path.join(pancodeConfigDir(), dir) : path.join(pancodeProjectRoot(cwd, dir), ".pancode", dir);
+			addTree(files, type, scope, root, `${scope}/${dir}`, filter);
 		}
 	}
 	if (includes.includeExtensions) {
 		for (const scope of scopes) {
-			const root =
-				scope === "user" ? path.join(pancodeConfigDir(), "extensions") : path.join(cwd, ".pancode", "extensions");
+			const root = extensionBaseDir(scope, cwd);
 			addTree(
 				files,
 				"extension",
@@ -532,11 +537,6 @@ function parseArchive(raw: unknown): PancodeShareArchive {
 		},
 		files: raw.files as ShareArchiveFile[],
 	};
-	// A released archive is immutable history: one exported before playbooks says
-	// entry type `fleet`. It reads as `playbook`; new archives only write `playbook`.
-	for (const entry of [...(Array.isArray(raw.manifest.files) ? raw.manifest.files : []), ...archive.files]) {
-		if (isRecord(entry) && entry.type === "fleet") entry.type = "playbook";
-	}
 	const allowedTypes = new Set<ShareEntryType>([
 		"project-context",
 		"prompt",
@@ -550,6 +550,7 @@ function parseArchive(raw: unknown): PancodeShareArchive {
 		if (
 			!isRecord(file) ||
 			!allowedTypes.has(file.type as ShareEntryType) ||
+			(file.scope !== "project" && file.scope !== "user") ||
 			typeof file.archivePath !== "string" ||
 			typeof file.relativePath !== "string" ||
 			typeof file.sha256 !== "string" ||
@@ -628,25 +629,37 @@ function targetRootForFile(entry: ShareArchiveFile, options: ShareImportOptions)
 	const cwd = path.resolve(options.cwd ?? process.cwd());
 	const config = configDirPath();
 	const scope = options.scope ?? entry.scope;
+	const projectTarget = (dir: string): ShareImportTargetRoot => {
+		const projectRoot = pancodeProjectRoot(cwd, dir);
+		return { root: path.join(projectRoot, ".pancode", dir), containmentRoot: projectRoot, scope };
+	};
 	switch (entry.type) {
 		case "project-context":
 			return { root: cwd, containmentRoot: cwd, scope: "project" };
 		case "prompt":
 			return scope === "user"
 				? { root: path.join(config, "prompts"), containmentRoot: config, scope }
-				: { root: path.join(cwd, ".pancode", "prompts"), containmentRoot: cwd, scope };
+				: projectTarget("prompts");
 		case "skill":
 			return scope === "user"
 				? { root: path.join(config, "skills"), containmentRoot: config, scope }
-				: { root: path.join(cwd, ".pancode", "skills"), containmentRoot: cwd, scope };
+				: projectTarget("skills");
 		case "agent":
-			return { root: path.join(config, "agents"), containmentRoot: config, scope: "user" };
-		case "playbook":
-			return { root: path.join(config, "playbooks"), containmentRoot: config, scope: "user" };
-		case "extension":
 			return scope === "user"
-				? { root: path.join(config, "extensions"), containmentRoot: config, scope }
-				: { root: path.join(cwd, ".pancode", "extensions"), containmentRoot: cwd, scope };
+				? { root: path.join(config, "agents"), containmentRoot: config, scope }
+				: projectTarget("agents");
+		case "playbook":
+			return scope === "user"
+				? { root: path.join(config, "playbooks"), containmentRoot: config, scope }
+				: projectTarget("playbooks");
+		case "extension": {
+			const root = path.resolve(extensionBaseDir(scope, cwd));
+			return {
+				root,
+				containmentRoot: scope === "user" ? path.dirname(root) : path.dirname(path.dirname(root)),
+				scope,
+			};
+		}
 		case "settings":
 			return { root: config, containmentRoot: config, scope };
 	}
@@ -788,7 +801,9 @@ function withStagedExtensionPackage<T>(
 	input: { id: string; files: ReadonlyArray<{ relativePath: string; buffer: Buffer }> },
 	fn: (root: string) => T,
 ): T {
-	const stagingParent = mkdtempSync(path.join(tmpdir(), "pancode-share-extension-"));
+	const cacheDir = pancodeCacheDir();
+	makeDirectorySync(cacheDir, 0o700);
+	const stagingParent = mkdtempSync(path.join(cacheDir, "share-extension-"));
 	const root = path.join(stagingParent, input.id);
 	try {
 		makeDirectorySync(root);
@@ -960,7 +975,14 @@ function prepareShareImport(filePath: string, options: ShareImportOptions = {}):
 				const parsed = parseFrontmatter(buffer.toString("utf8"), target);
 				const id = path.basename(target, ".md");
 				assertAgentSpecPolicy(
-					normalizeAgentSpec(parseAgentRecipeSchema({ id, source: "user", filepath: target, ...parsed })),
+					normalizeAgentSpec(
+						parseAgentRecipeSchema({
+							id,
+							source: scope === "project" ? "project" : "user",
+							filepath: target,
+							...parsed,
+						}),
+					),
 				);
 			} catch (error) {
 				diagnostics.push({ type: "error", message: error instanceof Error ? error.message : String(error), path: target });
