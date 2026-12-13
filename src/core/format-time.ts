@@ -77,10 +77,12 @@ interface ZoneFormatters {
 let built: ZoneFormatters | null = null;
 
 function zoneFormatter(kind: ZoneFormatterKind): Intl.DateTimeFormat {
-	const zoneName = process.env.TZ || undefined;
+	// The raw value keys the cache: an empty TZ can mean UTC to Intl's default zone and the system zone once unset.
+	const rawZone = process.env.TZ;
+	const zoneName = rawZone || undefined;
 	const locale = localeEnv();
-	if (built === null || built.zone !== zoneName || built.locale !== locale) {
-		built = { zone: zoneName, locale, formatters: {} };
+	if (built === null || built.zone !== rawZone || built.locale !== locale) {
+		built = { zone: rawZone, locale, formatters: {} };
 	}
 	const cached = built.formatters[kind];
 	if (cached !== undefined) return cached;
