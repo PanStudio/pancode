@@ -14,7 +14,7 @@ import {
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import type { ToolResult } from "../tool-spec.js";
 
-export type ContextSemanticRequest = Pick<SemanticFilters, "kinds" | "runId" | "mediaType" | "after" | "before"> & {
+type ContextSemanticRequest = Pick<SemanticFilters, "kinds" | "runId" | "mediaType" | "after" | "before"> & {
 	query: string;
 	limit: number;
 };

@@ -35,6 +35,7 @@ import { signalSandboxPayload } from "../../core/sandbox/signal.js";
 import type { SandboxLaunchOutcome } from "../../core/sandbox/types.js";
 import { planSandboxedSpawn } from "../../core/sandbox/worker-process.js";
 import { sleep } from "../../core/timers.js";
+import { errorMessage } from "./client-session.js";
 import { createLineFramer, encodeJsonRpcMessage, McpError } from "./protocol.js";
 import type {
 	McpOutboundMessage,
@@ -112,10 +113,6 @@ interface OutboundEntry {
  * knows whether that pid has been reaped, so they carry no such risk.
  */
 type GroupPhase = "unspawned" | "live" | "cleaning" | "released";
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * The canonical directory the server starts in, or why there is none. The cwd

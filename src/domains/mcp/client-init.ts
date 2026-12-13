@@ -246,7 +246,7 @@ export function createMcpInitialization(session: McpSession, subscribe: McpClien
 				// basic/transports/streamable-http, Backward Compatibility: the modern
 				// request is answered before anything else is sent, and only an answer
 				// that is not a recognized modern one sends the client to initialize.
-				// An origin already found legacy in this process is not probed again.
+				// An endpoint already found legacy in this process is not probed again.
 				const cachedLegacy = http.cachedEra() === "legacy";
 				const discovered = cachedLegacy ? null : await discoverEra(signal);
 				if (discovered !== null) return becomeModern(discovered);

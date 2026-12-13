@@ -18,12 +18,11 @@ import { afterEach, describe, it } from "node:test";
 import {
 	mcpPassedEnvironment,
 	mcpToolActionClass,
-	mcpTrustPath,
-	readMcpTrustState,
 	resolveMcpServers,
 	trustMcpServer,
 	untrustMcpServer,
 } from "../../src/domains/mcp/index.js";
+import { mcpTrustPath, readMcpTrustState } from "../../src/domains/mcp/trust.js";
 
 describe("mcp config trust", () => {
 	const roots: string[] = [];

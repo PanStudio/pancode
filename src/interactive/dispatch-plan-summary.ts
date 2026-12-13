@@ -387,30 +387,3 @@ export function planLimits(summary: PlanSummary): { shared: string | null; perTa
 	const first = perTask[0] ?? null;
 	return { shared: first !== null && perTask.every((value) => value === first) ? first : null, perTask };
 }
-
-/** Label and value pairs for the card's plan section, member by member. */
-export function planFacts(summary: PlanSummary): Array<{ label: string; value: string }> {
-	const route = planRoute;
-	// Bounds every worker shares are stated once under the members; differing ones follow their worker.
-	const firstLimits = summary.members[0]?.limits ?? null;
-	const sharedLimits =
-		firstLimits !== null && summary.members.every((member) => member.limits === firstLimits) ? firstLimits : null;
-	return [
-		...(summary.sharedTask !== null && !headlineNamesTask(summary) ? [{ label: "task", value: summary.sharedTask }] : []),
-		...summary.members.flatMap((member, index) => [
-			{
-				label: member.label ?? `#${index + 1}`,
-				value: [
-					`${member.agent}${route(member).length > 0 ? ` on ${route(member)}` : ""}`,
-					...(summary.sharedTask === null && member.task !== null ? [member.task] : []),
-				].join(": "),
-			},
-			...(sharedLimits === null && member.limits !== null ? [{ label: "limits", value: member.limits }] : []),
-			// Each route's forecast stays beside the worker it was made for, as the plan prints it.
-			...member.forecasts.map((value) => ({ label: "forecast", value })),
-		]),
-		...(sharedLimits !== null ? [{ label: "limits", value: sharedLimits }] : []),
-		...(summary.cost !== null ? [{ label: "cost", value: summary.cost }] : []),
-		...(summary.deadline !== null ? [{ label: "deadline", value: summary.deadline }] : []),
-	];
-}

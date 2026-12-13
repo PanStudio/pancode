@@ -68,10 +68,10 @@ export type PermissionAdvisoryReader = () => string;
 export type PermissionCountdownReader = () => PermissionCountdown;
 export type WorkerWindowReader = () => WorkerWindowCountdown | null;
 /** A worker card's stop ends a main turn only if one runs. */
-export type PermissionMainTurnReader = () => boolean;
+type PermissionMainTurnReader = () => boolean;
 /** Whole window from configured main wait, worker arrival window, or held worker ceiling; null when none runs. */
 export type PermissionWindowReader = () => number | null;
-export type PermissionSettlingReader = () => boolean;
+type PermissionSettlingReader = () => boolean;
 
 export interface PermissionOverlayBodyHandle extends Component, RowBudgetedBody {
 	canInspect(): boolean;

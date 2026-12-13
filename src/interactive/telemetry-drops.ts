@@ -7,9 +7,9 @@ import { renderCount } from "../core/telemetry/render.js";
  * Journal drop alerts (#434 §14). A journal that drops, rejects or fails to write records leaves every total it
  * feeds partial, so the operator hears of it, once per owner per minute; `/usage health` carries the counts.
  */
-export const DROP_ALERT_WINDOW_MS = 60_000;
+const DROP_ALERT_WINDOW_MS = 60_000;
 
-export interface DropAlert {
+interface DropAlert {
 	owner: string;
 	/** Notification key: a later alert for the same owner replaces the earlier one. */
 	key: string;
@@ -36,7 +36,7 @@ function describe(owner: string, rise: Losses): string {
 	return `Telemetry journal ${owner.replace(":", " ")}: ${parts.join(", ")}. Totals it feeds are partial; /usage health has the detail.`;
 }
 
-export interface DropAlerts {
+interface DropAlerts {
 	/** Alerts for the owners whose losses rose since their last alert, outside that owner's window. */
 	observe(health: HealthV1, nowMs: number): DropAlert[];
 	/** When a rise held back by its owner's window becomes due, or null when none is held. */

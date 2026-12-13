@@ -16,13 +16,14 @@ import { managedHerdrRef } from "../../core/terminal-host.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { immediateSequence } from "../../core/timers.js";
 import { welcomeSeen } from "../../core/welcome-seen.js";
+import { updateChecksDisabled } from "../../domains/install/index.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
 import { projectShadowNotice } from "../project-shadow-notice.js";
 import { registerReportDraftReview } from "../report-draft-review.js";
 import { REPORT_OFFER_AWAY_MS, REPORT_OFFER_NOTICE_KEY, REPORT_OFFER_TTL_MS } from "./overlays.js";
-import type { ApplicationScope } from "./scope.js";
+import { type ApplicationScope, operatorIdle } from "./scope.js";
 
 export function createAppStartup(scope: ApplicationScope) {
 	const { deps, tui, terminal, shell, lease } = scope;
@@ -172,7 +173,9 @@ export function createAppStartup(scope: ApplicationScope) {
 						},
 					}),
 				)
-				.catch(() => {});
+				.catch(() => {
+					// Background worker prewarm is optional; foreground admission prepares connections on demand.
+				});
 	};
 	void shell.nextCommittedFrame().then((frame) => {
 		if (startupAbort.signal.aborted) return;
@@ -269,10 +272,11 @@ export function createAppStartup(scope: ApplicationScope) {
 						busNoticeSink,
 					);
 				})
-				// The notice is advisory; a failed scan leaves the transcript as it was.
-				.catch(() => {});
+				.catch(() => {
+					// The notice is advisory; a failed scan leaves the transcript as it was.
+				});
 		});
-		if (process.env.PANCODE_UPDATE_CHECK !== "0" && !process.env.NO_UPDATE_NOTIFIER && !process.env.CI) {
+		if (!updateChecksDisabled()) {
 			// No import, disk probe, subprocess or registry request belongs on the boot path.
 			const runningVersion = readPancodeVersion();
 			scope.updateTimer = setTimeout(() => {
@@ -285,7 +289,9 @@ export function createAppStartup(scope: ApplicationScope) {
 						for (const [index, text] of lines.entries())
 							notifications.add({ level: "info", key: `report:reply:${index}`, text });
 					})
-					.catch(() => {});
+					.catch(() => {
+						// Advisory reply checks fail silently; the next daily check retries.
+					});
 				void import("../update-monitor.js")
 					.then(({ startUpdateMonitor }) => {
 						if (updateAbort.signal.aborted) return;
@@ -300,26 +306,12 @@ export function createAppStartup(scope: ApplicationScope) {
 								footer.refresh();
 								tui.requestRender();
 							},
-							isIdle: () => {
-								const queue = deps.chat.queuedMessages();
-								return (
-									scope.overlayLifecycle.getState() === "closed" &&
-									editor.getText().length === 0 &&
-									!scope.leaderArmed &&
-									!scope.shutdownArmed &&
-									!operatorExtensions?.busy &&
-									!(scope.upgradeFlow?.isRunning() ?? false) &&
-									!editorSubmit.hasActiveEditorBash() &&
-									!deps.chat.isStreaming() &&
-									deps.chat.turnPreparation().phase === "idle" &&
-									deps.dispatch.snapshot().running.length === 0 &&
-									queue.steer.length + queue.followUp.length === 0 &&
-									notifications.count() === 0
-								);
-							},
+							isIdle: () => operatorIdle(scope, { background: true, upgrade: true, quietFooter: true }),
 						});
 					})
-					.catch(() => {});
+					.catch(() => {
+						// Update monitoring is advisory; a failed load leaves the session unaffected.
+					});
 			}, 5000);
 			scope.updateTimer.unref();
 		}

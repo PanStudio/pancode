@@ -33,9 +33,9 @@ import { type AgentTraitLookup, isContextOperationRun } from "../session-control
 import { terminalNameProblem, terminalTag } from "../tools/terminal-registry.js";
 
 /** Hard ceiling on concurrent auto-opened PanTerm lane tabs per interactive session. */
-export const MAX_CONCURRENT_LANE_TABS = 4;
+const MAX_CONCURRENT_LANE_TABS = 4;
 
-export interface PantermLaneTabsDeps {
+interface PantermLaneTabsDeps {
 	bus: Pick<TelemetryHub, "subscribe">;
 	agentTraits?: AgentTraitLookup;
 	getSessionId?: () => string | null;
@@ -56,7 +56,7 @@ export interface PantermLaneTabsDeps {
 	notify?: (text: string) => void;
 }
 
-export interface PantermLaneTabsController {
+interface PantermLaneTabsController {
 	/** Number of currently tracked open/opening lane tabs. */
 	activeCount(): number;
 	dispose(): void;

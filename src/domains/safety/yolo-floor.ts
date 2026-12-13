@@ -4,6 +4,8 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { braceExpand } from "minimatch";
 import { canonicalizePath } from "../../core/path-canonical.js";
+import type { ShellToken } from "../../core/shell-scan.js";
+import { COMMAND_SEPARATORS, scanShellLike } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
 	type Edit,
@@ -17,8 +19,6 @@ import { collectRedirectTargets } from "./command-write-targets.js";
 import type { DamageControlRule } from "./damage-control.js";
 import { isExecutableTrustTarget, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
-import type { ShellToken } from "./shell-scan.js";
-import { COMMAND_SEPARATORS, scanShellLike } from "./shell-scan.js";
 import { parseShellScript, staticCommandName } from "./shell-syntax.js";
 
 /**

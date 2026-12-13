@@ -21,7 +21,6 @@ export interface HubModalFlowsContext {
 	view: HubView;
 	lifecycle: HubActionPort;
 	notice: (level: NoticeLevel, text: string, options?: NoticeOptions) => void;
-	columns: () => number;
 	openReview?: typeof openHubReviewOverlay;
 	openImportReview?: typeof openHubImportOverlay;
 	openList?: typeof openListOverlay;
@@ -104,7 +103,6 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 		child = { hide: () => review.hide(), release: () => ctx.lifecycle.release(plan) };
 		const review = (ctx.openReview ?? openHubReviewOverlay)(ctx.tui, {
 			plan,
-			columns: ctx.columns(),
 			commit: (accepted, egress) => ctx.lifecycle.apply(accepted, egress ? { egress } : undefined),
 			retryRefresh: () => ctx.lifecycle.retryRefresh(ctx.cwd),
 			onCancel: () => {
@@ -180,7 +178,6 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 		child = { hide: () => review.hide(), release: () => releaseHubImport(plan) };
 		const review = (ctx.openImportReview ?? openHubImportOverlay)(ctx.tui, {
 			plan,
-			columns: ctx.columns(),
 			commit: (accepted) => (ctx.applyImport ?? applyHubImport)(accepted, true),
 			outcome: (accepted, result) => {
 				const outcome = hubImportOutcome(accepted, result);

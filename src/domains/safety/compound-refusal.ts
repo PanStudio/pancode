@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { type ShellToken, scanShellLike, splitSegments } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { type Classification, classify } from "./action-classifier.js";
-import { type ShellToken, scanShellLike, splitSegments } from "./shell-scan.js";
 
 /**
  * What a safety-judge refusal of a compound shell command names (cw-4): its

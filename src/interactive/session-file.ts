@@ -21,7 +21,7 @@ import type { AskUserQuestion } from "../tools/ask-user.js";
 import type { ExitSummarySnapshot } from "./exit-summary-collector.js";
 
 /** How the session ended: `/quit`, ctrl+c or a terminating signal, or anything else that ended the process. */
-export type SessionFileOutcome = "quit" | "interrupted" | "crashed";
+type SessionFileOutcome = "quit" | "interrupted" | "crashed";
 
 /** One usage figure as the telemetry read model reports it: its words and its fact, never re-added here. */
 interface SessionFileQuantity {
@@ -198,7 +198,7 @@ function waitingOnFromAskUserArgs(args: unknown, origin: "main" | "harness" = "m
 	}
 	return {
 		tool: ASK_USER_TOOL,
-		text: waitingText(args),
+		text: boundedSanitized(waitingText(args)) ?? "",
 		kind: "ask_user",
 		origin,
 		...(target !== undefined ? { target } : {}),
@@ -305,7 +305,7 @@ function pendingArgsForApproval(pending: ReadonlyMap<string, { tool: string; arg
 	return matched;
 }
 
-export interface SessionFileRecorder {
+interface SessionFileRecorder {
 	/** Write the exit record once; later calls do nothing. False when this call did not write it. */
 	record(outcome: SessionFileOutcome, exitCode: number | null): boolean;
 	/** Follow a chat event: turn start and end, and an ask_user question opening and closing. */

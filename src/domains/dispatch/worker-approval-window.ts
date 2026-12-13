@@ -20,7 +20,7 @@
 import { WORKER_APPROVAL_BACKSTOP_MARGIN_MS, WORKER_PERMISSION_HOLD_LIMIT_MS } from "../../lib/worker-wire/protocol.js";
 
 /** The longest a first hold waits, counted from when the ask was opened; a renewal waits this long from the key that renewed it. */
-export const WORKER_APPROVAL_HOLD_CEILING_MS = 15 * 60_000;
+const WORKER_APPROVAL_HOLD_CEILING_MS = 15 * 60_000;
 
 /** A renewal that would gain less than this changes nothing, so a person typing at a card sends at most one hold frame a minute. */
 const WORKER_APPROVAL_RENEW_STEP_MS = 60_000;

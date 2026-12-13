@@ -71,9 +71,8 @@ export function runtimeComponentInstallCommand(id: RuntimeComponentId): string {
 	return `pancode programs install ${id}`;
 }
 
-/** CopilotSdkUnavailableError and ClaudeAgentSdkUnavailableError wording, which names the install command. */
-const MISSING_COMPONENT =
-	/\bthe (?:copilot-sdk|claude sdk) runtime needs \S+\. run: pancode programs install (copilot-sdk|claude-sdk)\b/iu;
+/** CopilotSdkUnavailableError and ClaudeAgentSdkUnavailableError wording, which ends with the install command. */
+const MISSING_COMPONENT = /\brun: pancode programs install (copilot-sdk|claude-sdk)\b/iu;
 
 /**
  * The component a failure text says is not installed, or null. A surface that may not copy provider prose

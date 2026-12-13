@@ -21,7 +21,7 @@ export const LEASE_HEARTBEAT_MS = 10_000;
 /** How long one renewal keeps a lease; three missed beats lapse it. Capacity leases and the writer set share it. */
 export const LEASE_TTL_MS = 30_000;
 /** How far apart the clocks of two hosts sharing a state directory may run before a live record reads as lapsed. */
-export const LEASE_CLOCK_SKEW_MS = 60_000;
+const LEASE_CLOCK_SKEW_MS = 60_000;
 
 if (LEASE_HEARTBEAT_MS * 2 >= LEASE_TTL_MS)
 	throw new Error("dispatch: a lease TTL must span more than two heartbeats, so one missed beat never lapses it");

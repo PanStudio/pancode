@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { clockLocal, formatElapsed, stampLocal } from "../core/format-time.js";
 import {
 	describeTaskMemoryActivity,
 	eligibleMemoryRecords,
@@ -23,7 +24,6 @@ import {
 	undoneDecisionIds,
 } from "../domains/memory/index.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
-import { clockLocal, formatElapsed, stampLocal } from "./format-time.js";
 import {
 	FORGOTTEN_DECISION_OPS,
 	memoryBankEntries,

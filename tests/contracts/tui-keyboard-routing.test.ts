@@ -83,6 +83,7 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 	};
 	const editor = new PancodeEditor(tui, {});
 	let state: OverlayState = "closed";
+	let approvalSteerFocused = false;
 	let handle: ReturnType<typeof tui.showOverlay> | null = null;
 	const counts = {
 		hub: 0,
@@ -113,10 +114,12 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		handle?.hide();
 		handle = null;
 		state = "closed";
+		approvalSteerFocused = false;
 		tui.setFocus(editor);
 	};
 	const open = (next: OverlayState, component: Component = new Text("owned", 0, 0)) => {
 		state = next;
+		approvalSteerFocused = next === "permission-confirm" && editor.getText().length > 0;
 		handle = showPancodeOverlayFrame(tui, component, { title: next, markerId: "keyboard-test" });
 	};
 	const openHub = () => {
@@ -175,7 +178,16 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 			confirmPermission: count("allow"),
 			canConfirmPermissionForSession: () => active.canConfirmSession,
 			confirmPermissionForSession: count("allowSession"),
+			permissionSessionScopeLabel: () => "Allow for this session",
+			isReviewingPermission: () => false,
+			confirmReviewedPermission: noop,
+			reviewAutonomyRaise: noop,
 			isPermissionSettling: () => active.settling,
+			isSteeringApproval: () => state === "permission-confirm" && approvalSteerFocused,
+			setApprovalSteerFocused: (focused) => {
+				approvalSteerFocused = focused && state === "permission-confirm";
+			},
+			approvalSteerTarget: () => null,
 			stopTurnFromPermission: count("stop"),
 			canInspectMutation: () => active.inspectable,
 			isInspectingMutation: () => active.inspecting,
@@ -183,6 +195,8 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 				active.inspecting = !active.inspecting;
 			},
 			scrollMutationInspection: noop,
+			canCopyPermissionCommand: () => false,
+			copyPermissionCommand: noop,
 			togglePermissionTerms: () => {
 				active.terms = !active.terms;
 			},
@@ -190,6 +204,7 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 			scrollPermissionCard: () => false,
 			cancelAskUser: close,
 			toggleFooterDashboardState: count("status"),
+			openCollectivesOverlayState: noop,
 			openModelOverlayState: noop,
 			openSkillsHubState: openHub,
 			openTreeOverlayState: noop,

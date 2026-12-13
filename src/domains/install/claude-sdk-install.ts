@@ -90,7 +90,7 @@ export async function installClaudeAgentSdk(options: Pick<ClaudeSdkInstallOption
 	});
 }
 
-// Parallel dispatches share one decision, including a declined or failed attempt.
+// In-flight dispatches share one confirmation and install attempt per target prefix.
 const attempts = new Map<string, Promise<void>>();
 
 export function ensureClaudeAgentSdk(options: ClaudeSdkInstallOptions = {}): Promise<void> {

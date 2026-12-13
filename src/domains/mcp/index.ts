@@ -9,9 +9,6 @@
 export { mcpToolActionClass, mcpToolConfirmationRule, mcpToolOwner } from "./action-classes.js";
 export {
 	createMcpClient,
-	createMcpHttpClient,
-	createMcpProtocolClient,
-	createMcpStdioClient,
 	DEFAULT_KILL_GRACE_MS,
 	DEFAULT_TEARDOWN_BOUND_MS,
 	type McpClient,
@@ -20,13 +17,10 @@ export {
 	type McpServerSpec,
 	type McpToolListing,
 } from "./client.js";
-export { MCP_TOOL_LIST_CAP } from "./client-tools.js";
 export {
 	loadMcpServerConfig,
 	MCP_CONFIG_CAPS,
 	MCP_CONFIG_VERSION,
-	MCP_PROJECT_CONFIG_RELATIVE_PATH,
-	MCP_USER_CONFIG_FILENAME,
 	type McpConfigLoadResult,
 	type McpPathArgumentAccess,
 	type McpServerEntryScript,
@@ -39,7 +33,6 @@ export {
 } from "./config.js";
 export {
 	describeValue,
-	formContentErrors,
 	type McpElicitationContext,
 	type McpElicitationHost,
 	type McpElicitationRequest,
@@ -86,21 +79,21 @@ export {
 	readMcpServerCatalog,
 	writeMcpServerCatalog,
 } from "./metadata-cache.js";
-export * from "./oauth.js";
-export * from "./oauth-grants.js";
+export { McpOAuthError } from "./oauth.js";
+export {
+	createMcpOAuthAuthorizer,
+	mcpOAuthGrantFor,
+	removeMcpOAuthGrants,
+	storeMcpOAuthClientSecret,
+} from "./oauth-grants.js";
 export { mcpPassedEnvironment } from "./passed-environment.js";
 export { recordedMcpPromptCommands } from "./prompt-commands.js";
 export {
-	classifyJsonRpcMessage,
-	createLineFramer,
-	encodeJsonRpcMessage,
 	JSON_RPC_INVALID_PARAMS,
 	JSON_RPC_METHOD_NOT_FOUND,
 	MCP_MISSING_REQUIRED_CLIENT_CAPABILITY,
-	MCP_PROTOCOL_VERSION,
 	MCP_RESOURCE_NOT_FOUND,
 	McpError,
-	parseJsonRpcLine,
 } from "./protocol.js";
 export {
 	MCP_CREDENTIAL_KEY_CHARS,
@@ -155,7 +148,6 @@ export {
 	type McpSurface,
 	type McpSurfaceStatus,
 	mcpSurface,
-	mcpSurfaceDigest,
 	mcpSurfaceRemedy,
 } from "./surface.js";
 export {
@@ -168,7 +160,7 @@ export {
 	renderMcpContent,
 	resourceLinkLine,
 } from "./tool-results.js";
-export type { McpTeardownOutcome, McpTransportEvents } from "./transport.js";
+export type { McpTeardownOutcome } from "./transport.js";
 export {
 	approveMcpSkill,
 	approveMcpSurface,
@@ -177,15 +169,11 @@ export {
 	currentMcpSurfaceApproval,
 	judgeMcpSkillApproval,
 	MCP_TRUST_ACTION_CLASSES,
-	MCP_TRUST_CAPS,
-	MCP_TRUST_FILENAME,
 	type McpSkillApprovalStatus,
 	type McpTrustActionClass,
 	type McpTrustOptions,
 	mcpSkillApprovalsFor,
-	mcpTrustPath,
 	type ResolvedMcpServer,
-	readMcpTrustState,
 	resolveMcpServers,
 	revokeMcpSkill,
 	revokeMcpUserTrust,

@@ -142,7 +142,6 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): {
 				: taskRefusal !== null
 					? { ok: false, name, diagnostics: [taskRefusal] }
 					: { ok: true, preview: result.preview },
-			columns: deps.terminal.columns,
 			onAccept: () => {
 				deps.closeOverlay();
 				if (result.ok && taskRefusal === null && verifyAcceptedFleetRun(name, result.preview, compile, deps.notify))

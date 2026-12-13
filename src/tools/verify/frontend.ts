@@ -7,6 +7,13 @@ import { pathToFileURL } from "node:url";
 import { Script } from "node:vm";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { combineSafeOutput, runCommandVector, SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES } from "../../core/safe-exec.js";
+import {
+	documentReaderSandboxProblem,
+	type MainSandboxPolicy,
+	readOnlyMainSandboxPolicy,
+} from "../../core/sandbox/main-session.js";
+import { workerSandboxApplies, workerSandboxConfigured } from "../../core/sandbox/worker-process.js";
+import { layeredMainHomeReads } from "../../core/settings-layers.js";
 import { acceptsImageInput } from "../../domains/providers/image-input.js";
 import type { ImageContent } from "../../engine/types.js";
 import { prepareBoundedImage } from "../file-references.js";
@@ -37,6 +44,7 @@ interface ValidationOptions {
 	timeoutMs: number;
 	maxOutputBytes: number;
 	signal?: AbortSignal;
+	shellSandbox?: MainSandboxPolicy;
 }
 
 const VOID_HTML_TAGS = new Set([
@@ -135,6 +143,7 @@ export async function runFrontendCheck(
 		images: [],
 	};
 	if (options?.signal !== undefined) validateOptions.signal = options.signal;
+	if (options?.shellSandbox !== undefined) validateOptions.shellSandbox = options.shellSandbox;
 
 	const checks: FrontendCheck[] = [];
 	try {
@@ -609,13 +618,39 @@ async function validateBrowserLoad(
 	const dir = await mkdtemp(path.join(tmpdir(), "pancode-browser-check-"));
 	const screenshot = path.join(dir, "loaded.png");
 	try {
+		// In a read-only bubblewrap sandbox Chrome creates its ProcessSingleton
+		// socket inside the profile directory (needs unixSockets: "owned", while
+		// network: false unshares the network namespace and isolates abstract
+		// sockets) and its SUID sandbox helper cannot run inside the outer
+		// namespace (needs --no-sandbox); outside bubblewrap Chrome keeps its own
+		// renderer sandbox. The proxy and host-resolver flags stay on every
+		// platform so browser loads stay offline even when bubblewrap network
+		// isolation is unavailable.
+		const homeReads = options.shellSandbox?.homeReads ?? layeredMainHomeReads(process.cwd());
+		const browserSandbox: MainSandboxPolicy | undefined =
+			!workerSandboxConfigured() && documentReaderSandboxProblem() === null
+				? {
+						...readOnlyMainSandboxPolicy({
+							workspace: process.cwd(),
+							scratchRoots: [],
+							scratchDir: dir,
+							unixSockets: "owned",
+							...(homeReads !== undefined ? { homeReads } : {}),
+						}),
+						network: false,
+					}
+				: undefined;
+		const insideBwrap = browserSandbox !== undefined || (workerSandboxApplies() && process.platform === "linux");
 		const result = await runCommandVector(
 			browser,
 			[
 				"--headless=new",
 				"--disable-gpu",
-				"--no-sandbox",
+				...(insideBwrap ? ["--no-sandbox"] : []),
 				"--disable-dev-shm-usage",
+				"--proxy-server=http://127.0.0.1:9",
+				"--proxy-bypass-list=<-loopback>",
+				"--host-resolver-rules=MAP * ~NOTFOUND",
 				`--user-data-dir=${path.join(dir, "profile")}`,
 				`--screenshot=${screenshot}`,
 				pathToFileURL(artifactPath).href,
@@ -623,6 +658,8 @@ async function validateBrowserLoad(
 			{
 				timeoutMs: options.timeoutMs,
 				maxOutputBytes: options.maxOutputBytes,
+				env: { XDG_CONFIG_HOME: dir, XDG_CACHE_HOME: dir },
+				...(browserSandbox !== undefined ? { shellSandbox: browserSandbox } : {}),
 				...(options.signal !== undefined ? { signal: options.signal } : {}),
 			},
 		);

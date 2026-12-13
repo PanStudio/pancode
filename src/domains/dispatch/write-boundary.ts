@@ -58,8 +58,8 @@ import {
 	pathBoundaryEntryCovers,
 } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { atomicWrite } from "../../engine/session.js";
 import { isGitRepository } from "../../tools/compete-worktrees.js";
 
 /** Typed step failure an operator can act on: widen the declaration, or don't write there. */
@@ -353,8 +353,10 @@ export interface WriteBoundaryAttribution {
 	 * code step running a registered command, a runtime that publishes no tool
 	 * telemetry, a run whose telemetry came back with holes, or a run that
 	 * called a tool able to write a path its arguments do not name. An open
-	 * record cannot clear anybody, so the window falls back to blaming every
-	 * change outside the allowlist, and the verdict says it did.
+	 * record cannot clear unattributed changes outside the allowlist, so the
+	 * window still fails when any appear, while rolling back only the outside
+	 * paths a run recorded writing and leaving unattributed paths untouched on
+	 * disk.
 	 */
 	complete: boolean;
 	/** Durable causes for an incomplete record. Empty only when complete is true. */
@@ -447,8 +449,8 @@ interface EnforceWriteBoundaryInput {
 	allow: PathBoundary;
 	/**
 	 * What the window's runs recorded writing. Absent means no caller offered a
-	 * record, which reads the same as an incomplete one: every change outside the
-	 * allowlist is blamed on the window.
+	 * record, which reads the same as an incomplete one: any change outside the
+	 * allowlist fails the window while remaining untouched on disk.
 	 */
 	attribution?: WriteBoundaryAttribution;
 	/**
@@ -626,14 +628,12 @@ export function enforceWriteBoundary(input: EnforceWriteBoundaryInput): WriteBou
 		const relativeTarget = repoRelative(input.snapshot.root, target);
 		if (relativeTarget !== null) recorded.add(relativeTarget);
 	}
-	// Without a complete record nothing can be cleared, so the window keeps the
-	// whole diff. With one, only what the runs actually wrote is theirs.
-	const violations = attributionComplete
-		? outside.filter((change) => withinRecordedWrite(recorded, change.path))
-		: outside;
-	const unattributed = attributionComplete
-		? outside.filter((change) => !withinRecordedWrite(recorded, change.path))
-		: [];
+	// Partition outside changes by what runs actually recorded writing so
+	// rollback only touches paths this window owns. When attribution is
+	// incomplete, unattributed outside changes still fail the window without
+	// being overwritten or deleted on disk.
+	const violations = outside.filter((change) => withinRecordedWrite(recorded, change.path));
+	const unattributed = outside.filter((change) => !withinRecordedWrite(recorded, change.path));
 	const rolledBack: WriteBoundaryRollback[] = [];
 	const createdDirectories: WriteBoundaryRollback[] = [];
 	const unrecoverable: WriteBoundaryUnrecoverable[] = [];
@@ -643,8 +643,13 @@ export function enforceWriteBoundary(input: EnforceWriteBoundaryInput): WriteBou
 		createdDirectories.push(...(outcome.directories ?? []));
 		if (outcome.unrecoverable !== undefined) unrecoverable.push(outcome.unrecoverable);
 	}
-	const status: WriteBoundaryStatus =
-		violations.length === 0 ? "clean" : unrecoverable.length === 0 ? "rolled-back" : "rollback-incomplete";
+	const incompleteOutside = !attributionComplete && unattributed.length > 0;
+	const failed = violations.length > 0 || incompleteOutside;
+	const status: WriteBoundaryStatus = !failed
+		? "clean"
+		: unrecoverable.length === 0 && !incompleteOutside
+			? "rolled-back"
+			: "rollback-incomplete";
 	const who =
 		input.stepIds.length === 1
 			? `step '${input.stepIds[0]}'`
@@ -656,7 +661,7 @@ export function enforceWriteBoundary(input: EnforceWriteBoundaryInput): WriteBou
 					`${who} wrote outside its declared boundary.`,
 					`Unauthorized paths: ${violations.map((change) => change.path).join(", ")}.`,
 					`Declared writes: ${describePathBoundary(allow)}.`,
-					status === "rolled-back"
+					unrecoverable.length === 0
 						? `Those paths were rolled back to the baseline commit.${
 								createdDirectories.length === 0
 									? ""
@@ -665,11 +670,7 @@ export function enforceWriteBoundary(input: EnforceWriteBoundaryInput): WriteBou
 						: `Rollback is incomplete; the working tree is left as the step made it. Unrestorable: ${unrecoverable
 								.map((entry) => `${entry.path} (${entry.reason})`)
 								.join("; ")}.`,
-					attributionComplete
-						? "Each was blamed on this window because a run in it recorded writing that path."
-						: `Attribution was incomplete because ${attributionDowngrades
-								.map(describeWriteBoundaryAttributionDowngrade)
-								.join("; ")}, so every change outside the declaration was blamed on this window.`,
+					"Each was blamed on this window because a run in it recorded writing that path.",
 					"If the change was legitimate, widen the step's `writes:` declaration to cover it.",
 				];
 	const checkedAt = new Date().toISOString();
@@ -684,12 +685,27 @@ export function enforceWriteBoundary(input: EnforceWriteBoundaryInput): WriteBou
 	const concurrentDetail =
 		unattributed.length === 0
 			? []
-			: [
-					`While ${steps} ran in window ${describeWriteBoundaryWindow(input.window)} (${input.snapshot.capturedAt} to ${checkedAt}), something outside this fleet run changed paths no step of it recorded writing: ${unattributed
-						.map((change) => change.path)
-						.join(", ")}.`,
-					"They were left untouched, because a path this window did not write is not this window's to restore.",
-				];
+			: incompleteOutside
+				? [
+						`While ${steps} ran in window ${describeWriteBoundaryWindow(input.window)} (${input.snapshot.capturedAt} to ${checkedAt}), paths outside the declared boundary changed without a recorded write: ${unattributed
+							.map((change) => change.path)
+							.join(", ")}.`,
+						...(violations.length === 0 ? [`Declared writes: ${describePathBoundary(allow)}.`] : []),
+						`Attribution was incomplete because ${attributionDowngrades
+							.map(describeWriteBoundaryAttributionDowngrade)
+							.join(
+								"; ",
+							)}, so this window failed against the declared boundary while leaving those unattributed paths untouched on disk because no run in the window recorded writing them.`,
+						...(violations.length === 0
+							? ["If the change was legitimate, widen the step's `writes:` declaration to cover it."]
+							: []),
+					]
+				: [
+						`While ${steps} ran in window ${describeWriteBoundaryWindow(input.window)} (${input.snapshot.capturedAt} to ${checkedAt}), something outside this fleet run changed paths no step of it recorded writing: ${unattributed
+							.map((change) => change.path)
+							.join(", ")}.`,
+						"They were left untouched, because a path this window did not write is not this window's to restore.",
+					];
 	const detail = [...violationDetail, ...concurrentDetail];
 	const body: Omit<WriteBoundaryVerdict, "digest"> = {
 		version: 1,
@@ -707,7 +723,7 @@ export function enforceWriteBoundary(input: EnforceWriteBoundaryInput): WriteBou
 		rolledBack: [...rolledBack, ...createdDirectories],
 		unrecoverable,
 		status,
-		reason: violations.length === 0 ? null : WRITE_BOUNDARY_VIOLATION_REASON,
+		reason: failed ? WRITE_BOUNDARY_VIOLATION_REASON : null,
 		detail: detail.length === 0 ? null : detail.join(" "),
 	};
 	return { ...body, digest: sha256Hex(JSON.stringify(body)) };
@@ -841,6 +857,6 @@ function writeBoundaryVerdictPath(rootId: string, window: string): string {
 
 export function writeWriteBoundaryVerdict(rootId: string, verdict: WriteBoundaryVerdict): string {
 	const path = writeBoundaryVerdictPath(rootId, verdict.window);
-	atomicWrite(path, `${JSON.stringify(verdict, null, 2)}\n`);
+	safeResourceWrite(path, `${JSON.stringify(verdict, null, 2)}\n`);
 	return path;
 }

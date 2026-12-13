@@ -37,6 +37,7 @@ import {
 import { parse as parseYaml } from "yaml";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { readPancodeVersion, resolvePackageRoot } from "../../core/package-root.js";
+import { isSameOrDescendant } from "../../core/path-containment.js";
 import { ensureProjectIgnore } from "../../core/project-root.js";
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import type { SandboxMode, UnixSocketMode } from "../../core/sandbox/types.js";
@@ -205,13 +206,11 @@ function confinedSource(sourcePath: string, workspace: string, roots: readonly s
 		throw new Error(`store put source ${sourcePath} does not exist`);
 	}
 	const inside = roots.some((root) => {
-		let base: string;
 		try {
-			base = directory(realpathSync(root));
+			return isSameOrDescendant(real, realpathSync(root));
 		} catch {
 			return false;
 		}
-		return real.startsWith(base);
 	});
 	if (!inside) throw new Error(`store put source ${sourcePath} is outside the paths this extension may read`);
 	return real;

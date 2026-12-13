@@ -19,6 +19,7 @@ import { after, afterEach, before, beforeEach, describe, it, test } from "node:t
 import { AcpToolMediator } from "../../src/acp/tool-mediator.js";
 import { runBashCommand } from "../../src/core/bash-exec.js";
 import { sha256Hex } from "../../src/core/hash.js";
+import { scanShellLike } from "../../src/core/shell-scan.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import {
 	captureProjectSurface,
@@ -46,7 +47,6 @@ import { createSafetyPolicyEngine, type SafetyPolicyEngine } from "../../src/dom
 import { loadProjectSafetyPolicy } from "../../src/domains/safety/project-policy.js";
 import { protectedArtifactMutationBlockReason } from "../../src/domains/safety/protected-artifacts.js";
 import { createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
-import { scanShellLike } from "../../src/domains/safety/shell-scan.js";
 import { emitClaudeToolPermissionDecision } from "../../src/engine/claude/tool-safety.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { mapAutonomy } from "../../src/lib/autonomy/autonomy.js";

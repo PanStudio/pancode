@@ -36,7 +36,7 @@ const CLOSING_SIGN_OFF =
 const CASUAL_ACK = /^(?:(?:ok(?:ay)?|alright|all\s+right)\s+cool|cool\s+cool|all\s+good)$/iu;
 
 /** True when `raw` is an unambiguous bare sign-off, thanks, or casual double-acknowledgement with no task. */
-export function isBareSignOff(raw: string): boolean {
+function isBareSignOff(raw: string): boolean {
 	const trimmed = raw.trim();
 	if (trimmed.length === 0 || trimmed.length > SIGN_OFF_MAX_CHARS) return false;
 	if (DISQUALIFYING_CHARS.test(trimmed)) return false;

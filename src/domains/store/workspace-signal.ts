@@ -71,9 +71,13 @@ export function invalidatingTagList(cwd: string, backend: StoreBackend): StoreBa
 	};
 }
 
+const LOG_LISTING_REFRESH_MS = 60_000;
+const LOG_LISTING_RETRY_MS = 30_000;
+
 /**
- * An s3 or shared store keeps its tags in its log. Keep a successful listing until this process changes
- * the project's tags. A turn never waits for the store.
+ * An s3 or shared store keeps its tags in its log. Refresh a successful listing periodically in the
+ * background so tags written by another process or host appear on a later turn, and forget it at once
+ * when this process changes the project's tags. A turn never waits for the store.
  */
 function logWorkspaceStore(cwd: string): WorkspaceStore {
 	const key = logListingKey(cwd);
@@ -89,9 +93,10 @@ function logWorkspaceStore(cwd: string): WorkspaceStore {
 		.then(async (backend) => {
 			const tags = (await backend.listTags()).filter((tag) => !isRecordsTag(tag) && validateTagName(tag) === null);
 			entry.store = tags.length > 0 ? { signals: [ToolNames.Store, ToolNames.Data], tags: tags.sort() } : NO_STORE;
+			entry.retryAt = performance.now() + LOG_LISTING_REFRESH_MS;
 		})
 		.catch(() => {
-			entry.retryAt = performance.now() + 30_000;
+			entry.retryAt = performance.now() + LOG_LISTING_RETRY_MS;
 		});
 	return entry.store;
 }

@@ -127,7 +127,7 @@ Durable and wire timestamps use canonical ISO-8601 UTC strings produced by
 display strings do not belong in persisted models.
 
 Operator-facing conversion is centralized in
-[format-time.ts](../../src/core/format-time.ts), which `src/interactive/format-time.ts` re-exports.
+[format-time.ts](../../src/core/format-time.ts).
 The `/views` artifact providers in the session domain use the same module, so
 the terminal and ACP clients show identical local times. Each function accepts an
 `Instant` (an ISO string, epoch milliseconds, or a `Date`):

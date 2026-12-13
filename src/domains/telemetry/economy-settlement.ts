@@ -3,7 +3,7 @@
 import { statSync } from "node:fs";
 import type { PancodeSettings } from "../../core/config.js";
 import { settingsPath, validateSettingsFile } from "../../core/config.js";
-import type { FundingPeriod, FundingPool, FundingResolution } from "../../core/funding-config.js";
+import type { FundingPool, FundingResolution } from "../../core/funding-config.js";
 import { resolveFundingBinding } from "../../core/funding-config.js";
 import type {
 	CallEconomics,
@@ -14,7 +14,7 @@ import type {
 	RunEconomics,
 	UnitQuantity,
 } from "../../core/telemetry/economy.js";
-import { CallEconomicsSchema, moneyQuantities, sumInUnit } from "../../core/telemetry/economy.js";
+import { CallEconomicsSchema, missingEconomics, moneyQuantities, sumInUnit } from "../../core/telemetry/economy.js";
 import type { FundingSchemeKind, PayerKind } from "../../core/telemetry/enums.js";
 import { NATIVE_UNITS } from "../../core/telemetry/enums.js";
 import type { EstimateMethod, Fact } from "../../core/telemetry/fact.js";
@@ -27,6 +27,7 @@ import { quoteReferenceTariff } from "../providers/reference-tariff.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
 import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 import { copilotContextTierOf } from "../providers/types/connection-descriptor.js";
+import { calendarPeriod } from "./economy-fold.js";
 
 /**
  * Settles the economics of a sent attempt and of a run beside the route price (token economy S8): the API equivalent at
@@ -68,19 +69,6 @@ interface CallEconomyInputs {
 	seat?: SeatTariff | undefined;
 	/** The call's busy time not already attributed to another call on the same local pool; absent when unknown. */
 	energyIntervals?: readonly BusyInterval[] | undefined;
-}
-
-function missingEconomics(fact: Missing): CallEconomics & RunEconomics {
-	return {
-		additive: {
-			providerCharge: { amount: fact },
-			marginalCharge: { amount: fact },
-			seatCredits: { nanoAiu: fact },
-			energy: { kwh: fact, cost: { amount: fact } },
-		},
-		comparison: { apiEquivalent: { amount: fact } },
-		funding: fact,
-	};
 }
 
 /** Runtimes whose usage never reports the 1-hour cache-write subset, so its absence there means none was split out. */
@@ -210,24 +198,13 @@ function unitOf(pool: FundingPool, kind: FundingSchemeKind): EconomyUnit {
 	return "unknown";
 }
 
-/** The UTC calendar period containing `at`: a day, an ISO week from Monday, a month or a year. */
-function calendarPeriod(period: Exclude<FundingPeriod, "one-time">, at: Date): { start: Date; end: Date } {
-	const y = at.getUTCFullYear();
-	const m = at.getUTCMonth();
-	const d = at.getUTCDate();
-	if (period === "year") return { start: new Date(Date.UTC(y, 0, 1)), end: new Date(Date.UTC(y + 1, 0, 1)) };
-	if (period === "month") return { start: new Date(Date.UTC(y, m, 1)), end: new Date(Date.UTC(y, m + 1, 1)) };
-	const day = new Date(Date.UTC(y, m, d));
-	if (period === "day") return { start: day, end: new Date(Date.UTC(y, m, d + 1)) };
-	const monday = new Date(Date.UTC(y, m, d - ((day.getUTCDay() + 6) % 7)));
-	return { start: monday, end: new Date(monday.getTime() + 7 * 86_400_000) };
-}
-
 function periodOf(pool: FundingPool, at: Date): FundingEvidence["period"] {
 	const fee = pool.fee;
 	if (fee !== undefined && fee.period !== "one-time") {
-		const { start, end } = calendarPeriod(fee.period, at);
-		return { kind: fee.period, start: start.toISOString(), end: end.toISOString() };
+		const period = calendarPeriod(fee.period, at.getTime());
+		return period === null
+			? { kind: fee.period }
+			: { kind: fee.period, start: new Date(period.start).toISOString(), end: new Date(period.end).toISOString() };
 	}
 	if (fee !== undefined) return { kind: "one-time" };
 	if (pool.grant !== undefined) return { kind: "one-time", end: new Date(pool.grant.expiresAt).toISOString() };

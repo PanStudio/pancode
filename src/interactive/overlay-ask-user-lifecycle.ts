@@ -89,7 +89,7 @@ export interface OverlayAskUserLifecycleDeps {
 	onLocalBlocked?(reason: string): void;
 }
 
-export interface AskUserOpenQuestion {
+interface AskUserOpenQuestion {
 	requestId: string;
 	operatorOnly?: boolean;
 	questions: ReadonlyArray<{
@@ -107,7 +107,7 @@ export interface AskUserClosedQuestion {
 	answeredBy?: string;
 }
 
-export type AskUserRemoteAnswerOutcome =
+type AskUserRemoteAnswerOutcome =
 	| { status: "resolved"; answers: ReadonlyArray<string> }
 	| { status: "stale" }
 	| { status: "refused"; detail: string };

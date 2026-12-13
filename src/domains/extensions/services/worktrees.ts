@@ -24,6 +24,7 @@ import type { ExtensionGitResult, ExtensionWorkPlace, ExtensionWorktree } from "
 import { withoutRepositoryEnv } from "../../../core/internal-git.js";
 import { gitExecFile } from "../../../core/internal-git-run.js";
 import { makeDirectorySync } from "../../../core/make-directory.js";
+import { isSameOrDescendant } from "../../../core/path-containment.js";
 import { taskWorktreeClaimParent } from "../../../core/task-worktree-claim.js";
 import { excludeProjectWorktreesFromStatus } from "../../../tools/task-worktree.js";
 import { hostCommitIdentity } from "../../../tools/worktree-commit.js";
@@ -95,10 +96,6 @@ export const MAX_COPY_FILES = 256;
 export const MAX_COPY_BYTES = 32 * 1024 * 1024;
 const MAX_GIT_OUTPUT = 64 * 1024 * 1024;
 
-function isWithin(rootReal: string, candidateReal: string): boolean {
-	return candidateReal === rootReal || candidateReal.startsWith(`${rootReal}${sep}`);
-}
-
 /** Resolve `target` through its nearest existing ancestor so symlinks cannot escape `rootReal`. */
 function realThroughAncestor(target: string): string {
 	const pending: string[] = [];
@@ -138,7 +135,7 @@ function assertGitPathInCheckout(raw: string, realCwd: string, realRoot: string)
 		throw new ExtensionWorktreeError("refused", `git: path '${raw}' lies outside the repository`);
 	const base = raw.startsWith(":/") || /^:\([^)]*\btop\b/u.test(raw) ? realRoot : realCwd;
 	const resolved = resolve(base, pathPart);
-	if (!isWithin(realRoot, resolved) || !isWithin(realRoot, realThroughAncestor(resolved)))
+	if (!isSameOrDescendant(resolved, realRoot) || !isSameOrDescendant(realThroughAncestor(resolved), realRoot))
 		throw new ExtensionWorktreeError("refused", `git: path '${raw}' lies outside the repository`);
 }
 
@@ -314,7 +311,7 @@ export function createExtensionWorktreeService(deps: ExtensionWorktreeServiceDep
 			const stat = lstatSync(source, { throwIfNoEntry: false });
 			if (stat?.isFile() !== true)
 				throw new ExtensionWorktreeError("invalid", `copy: ${name} is not a regular file in the workspace`);
-			if (!isWithin(workspaceReal, realpathSync(source)))
+			if (!isSameOrDescendant(realpathSync(source), workspaceReal))
 				throw new ExtensionWorktreeError("refused", `copy: ${name} resolves outside the workspace`);
 			bytes += stat.size;
 			if (bytes > MAX_COPY_BYTES) throw new ExtensionWorktreeError("invalid", "copy: more than 32 MiB");
@@ -493,7 +490,7 @@ export function createExtensionWorktreeService(deps: ExtensionWorktreeServiceDep
 			const rootReal = realpathSync(entry.path);
 			const base = prefix.length > 0 ? join(entry.path, prefix) : entry.path;
 			const cwd = place.sub === undefined ? base : join(base, inside("sub", place.sub));
-			if (!isWithin(rootReal, realThroughAncestor(cwd)))
+			if (!isSameOrDescendant(realThroughAncestor(cwd), rootReal))
 				throw new ExtensionWorktreeError("refused", "place resolves outside the worktree");
 			return { cwd, root: entry.path };
 		},

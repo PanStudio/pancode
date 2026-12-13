@@ -33,7 +33,7 @@ import type { LeaderTarget } from "./leader-key.js";
 import { createLeaderKeyController } from "./leader-key.js";
 import { createLeaderMenu, leaderMenuRows } from "./leader-menu.js";
 import { motionClockFor } from "./motion.js";
-import type { OverlayState } from "./overlay-lifecycle.js";
+import type { OverlayLifecycleController, OverlayState } from "./overlay-lifecycle.js";
 import { routeOverlayKey } from "./overlay-lifecycle.js";
 import type { PanelId } from "./panel-router.js";
 import { PERMISSION_COPY_ACTION, permissionEscapeLayers } from "./permission-hint.js";
@@ -128,47 +128,41 @@ export interface InteractiveInputRuntimeDeps {
 		/** Cancel active dictation on composer Esc; returns true only when an active capture was cancelled. */
 		cancelDictation?(): boolean;
 	};
-	overlay: {
-		getState(): OverlayState;
-		closeOverlay(): void;
-		confirmPermission(): void;
-		/** The live card offers its sandbox escape's session option, and choosing it (M-7). */
-		canConfirmPermissionForSession?(): boolean;
-		confirmPermissionForSession?(): void;
-		/** The exact scope the live card's session option grants, as its menu row names it. */
-		permissionSessionScopeLabel?(): string;
-		/** A standing-grant review is open over the card (keys spec row A). */
-		isReviewingPermission?(): boolean;
-		/** The review's `y`: allows the reviewed card once its review was drawn. */
-		confirmReviewedPermission?(): void;
-		/** Show the consequence review for raising autonomy (keys spec row Y). */
-		reviewAutonomyRaise?(raise: AutonomyRaise): void;
-		/** The live card opened within the settle window, so Enter does not allow yet. */
-		isPermissionSettling?(): boolean;
-		/** Explicit steer focus state under an open permission card. */
-		isSteeringApproval?(): boolean;
-		setApprovalSteerFocused?(focused: boolean): void;
-		approvalSteerTarget?(): { kind: "main" } | { kind: "worker"; agentId: string; runId: string } | null;
-		cancelPermission?(): void;
-		retryPendingPermission?(): boolean;
-		stopTurnFromPermission(): void;
-		canInspectMutation(): boolean;
-		isInspectingMutation(): boolean;
-		toggleMutationInspection(): void;
-		scrollMutationInspection(delta: number): void;
-		canCopyPermissionCommand?(): boolean;
-		copyPermissionCommand?(): void;
-		togglePermissionTerms(): void;
-		isShowingPermissionTerms?(): boolean;
-		scrollPermissionCard(delta: number): boolean;
-		cancelAskUser(): void;
-		toggleFooterDashboardState(): void;
-		openCollectivesOverlayState?(): void;
-		openModelOverlayState(): void;
-		openSkillsHubState(): void;
-		openTreeOverlayState(): void;
-		openDecisionsOverlayState(): void;
-	};
+	overlay: Pick<
+		OverlayLifecycleController,
+		| "getState"
+		| "closeOverlay"
+		| "confirmPermission"
+		| "canConfirmPermissionForSession"
+		| "confirmPermissionForSession"
+		| "permissionSessionScopeLabel"
+		| "isReviewingPermission"
+		| "confirmReviewedPermission"
+		| "reviewAutonomyRaise"
+		| "isPermissionSettling"
+		| "isSteeringApproval"
+		| "setApprovalSteerFocused"
+		| "approvalSteerTarget"
+		| "cancelPermission"
+		| "retryPendingPermission"
+		| "stopTurnFromPermission"
+		| "canInspectMutation"
+		| "isInspectingMutation"
+		| "toggleMutationInspection"
+		| "scrollMutationInspection"
+		| "canCopyPermissionCommand"
+		| "copyPermissionCommand"
+		| "togglePermissionTerms"
+		| "isShowingPermissionTerms"
+		| "scrollPermissionCard"
+		| "cancelAskUser"
+		| "toggleFooterDashboardState"
+		| "openCollectivesOverlayState"
+		| "openModelOverlayState"
+		| "openSkillsHubState"
+		| "openTreeOverlayState"
+		| "openDecisionsOverlayState"
+	>;
 	refreshFooter: () => void;
 	/** Armed/disarmed transitions of the Ctrl+G leader, for the footer indicator. */
 	onLeaderStateChange?: (pending: boolean) => void;
@@ -248,15 +242,9 @@ export interface InteractiveInputRuntimeDeps {
 	intervals?: ApplicationIntervalCoordinator;
 }
 
-interface ApprovalSteerFocus {
-	isSteering(): boolean;
-	setSteering(focused: boolean): void;
-}
-
 function buildOverlayKeyDeps(
 	deps: InteractiveInputRuntimeDeps,
 	canToggleOwner: () => boolean,
-	steer: ApprovalSteerFocus,
 ): import("./overlay-key-routing.js").OverlayKeyDeps {
 	const typeIntoEditor = (input: string): void => {
 		deps.editor.handleInput?.(input);
@@ -265,7 +253,7 @@ function buildOverlayKeyDeps(
 	// Both opening steer and submitting steer (when a card opened over existing text or after an earlier steer cleared
 	// boardSteer) route through one target sync so worker cards always address the asking worker.
 	const syncApprovalSteerTarget = (): void => {
-		const target = deps.overlay.approvalSteerTarget?.();
+		const target = deps.overlay.approvalSteerTarget();
 		if (target?.kind === "worker") {
 			deps.editor.markSteerTarget?.({ runId: target.runId, agentId: target.agentId });
 		} else if (target?.kind === "main" && deps.editor.getText().length === 0) {
@@ -273,15 +261,15 @@ function buildOverlayKeyDeps(
 		}
 	};
 	return {
-		cancelPermission: () => deps.overlay.cancelPermission?.(),
+		cancelPermission: () => deps.overlay.cancelPermission(),
 		confirmPermission: () => deps.overlay.confirmPermission(),
-		isReviewingPermission: () => deps.overlay.isReviewingPermission?.() ?? false,
-		confirmReviewedPermission: () => deps.overlay.confirmReviewedPermission?.(),
+		isReviewingPermission: () => deps.overlay.isReviewingPermission(),
+		confirmReviewedPermission: () => deps.overlay.confirmReviewedPermission(),
 		stopTurnFromPermission: () => deps.overlay.stopTurnFromPermission(),
-		isPermissionSettling: () => deps.overlay.isPermissionSettling?.() ?? false,
-		isSteeringApproval: steer.isSteering,
+		isPermissionSettling: () => deps.overlay.isPermissionSettling(),
+		isSteeringApproval: () => deps.overlay.isSteeringApproval(),
 		openApprovalSteer: (input) => {
-			steer.setSteering(true);
+			deps.overlay.setApprovalSteerFocused(true);
 			syncApprovalSteerTarget();
 			typeIntoEditor(input);
 		},
@@ -303,21 +291,17 @@ function buildOverlayKeyDeps(
 			typeIntoEditor(input);
 		},
 		closeApprovalSteer: () => {
-			steer.setSteering(false);
+			deps.overlay.setApprovalSteerFocused(false);
 			deps.requestRender();
 		},
 		canInspectMutation: () => deps.overlay.canInspectMutation(),
 		isInspectingMutation: () => deps.overlay.isInspectingMutation(),
 		toggleMutationInspection: () => deps.overlay.toggleMutationInspection(),
 		scrollMutationInspection: (delta) => deps.overlay.scrollMutationInspection(delta),
-		...(deps.overlay.canCopyPermissionCommand
-			? { canCopyPermissionCommand: () => deps.overlay.canCopyPermissionCommand?.() ?? false }
-			: {}),
-		...(deps.overlay.copyPermissionCommand
-			? { copyPermissionCommand: () => deps.overlay.copyPermissionCommand?.() }
-			: {}),
+		canCopyPermissionCommand: () => deps.overlay.canCopyPermissionCommand(),
+		copyPermissionCommand: () => deps.overlay.copyPermissionCommand(),
 		togglePermissionTerms: () => deps.overlay.togglePermissionTerms(),
-		isShowingPermissionTerms: () => deps.overlay.isShowingPermissionTerms?.() ?? false,
+		isShowingPermissionTerms: () => deps.overlay.isShowingPermissionTerms(),
 		scrollPermissionCard: (delta) => deps.overlay.scrollPermissionCard(delta),
 		scrollTranscript: (direction) => (deps.tui ? scrollTranscriptPage(deps.tui, direction) : false),
 		canToggleOwner,
@@ -365,9 +349,7 @@ function buildOverlayKeyDeps(
 					},
 				}
 			: {}),
-		...(deps.overlay.openCollectivesOverlayState
-			? { openCollectives: () => deps.overlay.openCollectivesOverlayState?.() }
-			: {}),
+		openCollectives: () => deps.overlay.openCollectivesOverlayState(),
 		...(deps.dispatchBoard.markFailuresRead
 			? {
 					markDispatchFailuresRead: () => {
@@ -482,10 +464,7 @@ function buildKeyActionDeps(
 		cycleOutputStyle: deps.actions.cycleOutputStyle,
 		...(deps.actions.toggleAutonomy
 			? {
-					toggleAutonomy: () =>
-						deps.actions.toggleAutonomy?.(
-							deps.overlay.reviewAutonomyRaise ? (raise) => deps.overlay.reviewAutonomyRaise?.(raise) : undefined,
-						),
+					toggleAutonomy: () => deps.actions.toggleAutonomy?.((raise) => deps.overlay.reviewAutonomyRaise(raise)),
 				}
 			: {}),
 		...(deps.actions.recordFeature ? { recordFeature: deps.actions.recordFeature } : {}),
@@ -545,28 +524,6 @@ function dispatchAltScreenLeaderAction(
 /** Compose the main-editor input boundary without booting a terminal or provider. */
 export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps): ApplicationController {
 	let controller: ApplicationController;
-	// Fallback focus tracking for callers that do not wire overlay-lifecycle's steer flag: entering
-	// permission-confirm with text already in the composer opens in steer focus (#186).
-	let localSteerFocused = false;
-	let lastOverlayState: OverlayState = deps.overlay.getState();
-	const syncSteerFocus = (): void => {
-		const current = deps.overlay.getState();
-		if (current !== lastOverlayState) {
-			localSteerFocused = current === "permission-confirm" && deps.editor.getText().length > 0;
-			lastOverlayState = current;
-		}
-	};
-	const steerFocus: ApprovalSteerFocus = {
-		isSteering: () => {
-			syncSteerFocus();
-			return deps.overlay.isSteeringApproval ? deps.overlay.isSteeringApproval() : localSteerFocused;
-		},
-		setSteering: (focused) => {
-			syncSteerFocus();
-			if (deps.overlay.setApprovalSteerFocused) deps.overlay.setApprovalSteerFocused(focused);
-			else localSteerFocused = focused && deps.overlay.getState() === "permission-confirm";
-		},
-	};
 	const keyActionDeps = (fromLeader = false): InteractiveInputKeyActionDeps =>
 		buildKeyActionDeps(deps, () => controller, fromLeader);
 	const focused = () => (deps.tui ? focusedComponent(deps.tui) : null);
@@ -612,7 +569,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 							(id === ownerAction() && canToggleOwner()) ||
 							(id === PERMISSION_COPY_ACTION &&
 								deps.overlay.getState() === "permission-confirm" &&
-								deps.overlay.canCopyPermissionCommand?.() === true) ||
+								deps.overlay.canCopyPermissionCommand()) ||
 							(id === "tui.editor.undo" &&
 								(owner().keyboardScope === "edit" || deps.overlay.getState() === "permission-confirm")),
 					);
@@ -637,19 +594,19 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			return [
 				...builtins,
 				{ key: "x", label: "Stop turn", run: deps.overlay.stopTurnFromPermission },
-				...(deps.overlay.canConfirmPermissionForSession?.() === true
+				...(deps.overlay.canConfirmPermissionForSession()
 					? [
 							{
 								key: "p",
-								label: deps.overlay.permissionSessionScopeLabel?.() ?? "Allow for this session",
-								...(deps.overlay.isPermissionSettling?.() === true ? { disabledReason: "Read the card first" } : {}),
-								run: () => deps.overlay.confirmPermissionForSession?.(),
+								label: deps.overlay.permissionSessionScopeLabel(),
+								...(deps.overlay.isPermissionSettling() ? { disabledReason: "Read the card first" } : {}),
+								run: () => deps.overlay.confirmPermissionForSession(),
 							},
 						]
 					: []),
 				{
 					key: "t",
-					label: deps.overlay.isShowingPermissionTerms?.() ? "Hide terms" : "Show terms",
+					label: deps.overlay.isShowingPermissionTerms() ? "Hide terms" : "Show terms",
 					...(deps.overlay.isInspectingMutation() ? { disabledReason: "Close details first" } : {}),
 					run: deps.overlay.togglePermissionTerms,
 				},
@@ -724,7 +681,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps(id === "pancode.sidebar.toggle"));
 		}
 		if (id === PERMISSION_COPY_ACTION && deps.overlay.getState() === "permission-confirm") {
-			if (deps.overlay.canCopyPermissionCommand?.() === true) deps.overlay.copyPermissionCommand?.();
+			if (deps.overlay.canCopyPermissionCommand()) deps.overlay.copyPermissionCommand();
 			return true;
 		}
 		if (deps.overlay.getState() !== "closed") {
@@ -825,19 +782,19 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		cancelFocusedOwner: () => {
 			const state = deps.overlay.getState();
 			if (state === "permission-confirm") {
-				if (steerFocus.isSteering()) {
-					steerFocus.setSteering(false);
+				if (deps.overlay.isSteeringApproval()) {
+					deps.overlay.setApprovalSteerFocused(false);
 					deps.requestRender();
 					return;
 				}
 				backOutOneLayer(
 					permissionEscapeLayers(
 						deps.overlay.isInspectingMutation() ? "open" : "closed",
-						deps.overlay.isShowingPermissionTerms?.() === true ? "open" : "closed",
+						deps.overlay.isShowingPermissionTerms() ? "open" : "closed",
 						{
 							hideDetails: () => deps.overlay.toggleMutationInspection(),
 							hideTerms: () => deps.overlay.togglePermissionTerms(),
-							deny: () => deps.overlay.cancelPermission?.(),
+							deny: () => deps.overlay.cancelPermission(),
 						},
 					),
 				);
@@ -940,7 +897,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			routeOverlayKey(
 				data,
 				deps.overlay.getState(),
-				buildOverlayKeyDeps(deps, canToggleOwner, steerFocus),
+				buildOverlayKeyDeps(deps, canToggleOwner),
 				(input, id) => deps.keybindings.matches(input, id),
 				(input, keyId) => deps.keybindings.matchesKey?.(input, keyId) ?? matchesKey(input, keyId),
 			),
@@ -962,7 +919,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			deps.onShutdownArmedChange?.(armed, detail);
 			deps.refreshFooter();
 		},
-		closeOverlay: () => deps.overlay.closeOverlay(),
 		listNotifications: () => deps.notifications.list(),
 		dismissNotification: (id) => deps.notifications.dismiss(id),
 		dismissAllNotifications: () => deps.notifications.dismissAll(),
@@ -1008,8 +964,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		if (data.length > 0 && !isKeyRelease(data) && terminalReportKind(data) === undefined) deps.onOperatorKey?.();
 		// Enter arriving before the parked card mounts must neither submit a
 		// steer nor approve a card the operator has not yet seen.
-		if (deps.overlay.retryPendingPermission?.() && matchesKey(data, "enter")) {
-			syncSteerFocus();
+		if (deps.overlay.retryPendingPermission() && matchesKey(data, "enter")) {
 			return { consume: true };
 		}
 		return controller.handleInput(data);

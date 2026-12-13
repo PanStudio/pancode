@@ -37,8 +37,8 @@ export interface ApprovedWorkerIdentity {
 	wireModelId: string;
 	/** Fingerprint of the exact tool names the admitted WorkerSpec permits. */
 	toolSignature: string;
-	/** Digest of those names' parameter schemas in this build; compared only when the worker announces one. */
-	toolSchemaSignature?: string;
+	/** Digest of those names' parameter schemas in this build. */
+	toolSchemaSignature: string;
 }
 
 type AttestationVerdict = { ok: true } | { ok: false; reason: string };
@@ -70,11 +70,8 @@ export function verifyWorkerAttestation(
 		["endpoint identity", approved.endpointIdentityHash, attestation.endpointIdentityHash],
 		["wire model", approved.wireModelId, attestation.wireModelId],
 		["tool surface", approved.toolSignature, attestation.toolSignature],
+		["tool schemas", approved.toolSchemaSignature, attestation.toolSchemaSignature],
 	];
-	// A worker from before the schema digest announces names only; one that announces it must match this build's.
-	if (attestation.toolSchemaSignature !== undefined && approved.toolSchemaSignature !== undefined) {
-		fields.push(["tool schemas", approved.toolSchemaSignature, attestation.toolSchemaSignature]);
-	}
 	for (const [label, expected, announced] of fields) {
 		if (!Object.is(expected, announced)) {
 			return {

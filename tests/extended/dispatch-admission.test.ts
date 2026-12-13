@@ -13,8 +13,10 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext, DomainName } from "../../src/core/domain-loader.js";
 import { setAutonomousCommitProcess } from "../../src/core/git-commit-attribution.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
+import { presentationTier, setPresentationTier } from "../../src/core/presentation-tier.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
+import { ToolNames } from "../../src/core/tool-names.js";
 import { closeCollective, hostLedger, openPeerCollective } from "../../src/domains/agentives/index.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
 import type { AgentSpec } from "../../src/domains/agents/spec.js";
@@ -88,8 +90,10 @@ import copilotSdkRuntime from "../../src/domains/providers/runtimes/copilot/copi
 import { quotaSharedStatePath } from "../../src/domains/quota/shared-state.js";
 import { credentialFingerprint } from "../../src/domains/quota/types.js";
 import { isSubset, READONLY_SCOPE, WORKSPACE_SCOPE } from "../../src/domains/safety/scope.js";
+import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
-import { planFacts, planRouteSources, readDispatchPlan } from "../../src/interactive/dispatch-plan-summary.js";
+import { planLimits, planRouteSources, readDispatchPlan } from "../../src/interactive/dispatch-plan-summary.js";
+import { islandParts } from "../../src/interactive/permission-card-rows.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import type { WorkerSpec } from "../../src/lib/worker-wire/spec-contract.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
@@ -675,10 +679,27 @@ describe("dispatch admission boundary", () => {
 		);
 		const card = readDispatchPlan(unpriced);
 		ok(card);
-		const cardLimits = planFacts(card).filter((f) => f.label === "limits");
+		const planCardRows = (text: string): string[] =>
+			islandParts(
+				{
+					requestId: "plan-unpriced",
+					tool: ToolNames.Dispatch,
+					actionClass: "dispatch",
+					axis: { kind: "autonomy", level: "default" },
+					origin: { kind: "main" },
+					reason: "dispatch",
+					artifact: { kind: "dispatch-plan", text },
+				},
+				400,
+				"",
+				true,
+				true,
+				false,
+			).body.map(stripTerminalSequences);
+		const cardLimits = planCardRows(unpriced).flatMap((row) => /^limits\s+(.+)$/u.exec(row)?.[1] ?? []);
 		strictEqual(cardLimits.length, 1, unpriced);
-		ok(unpriced.split("\n").includes(`    limits: ${cardLimits[0]?.value}`), unpriced);
-		match(cardLimits[0]?.value ?? "", /PanCode stops it at 300 tool calls/u);
+		strictEqual(cardLimits[0], planLimits(card).shared, unpriced);
+		match(cardLimits[0] ?? "", /300 tool calls/u);
 		ok(
 			unpriced.split("\n").some((line) => /^\s+route: coder -> .+ \[user: agents\]$/u.test(line)),
 			unpriced,
@@ -691,12 +712,16 @@ describe("dispatch admission boundary", () => {
 		strictEqual(card.cost, null);
 		const signedForecasts = unpriced.split("\n").flatMap((line) => /^\s+forecast: (.+)$/u.exec(line)?.[1] ?? []);
 		ok(signedForecasts.length > 0, unpriced);
-		deepStrictEqual(
-			planFacts(card)
-				.filter((f) => f.label === "forecast")
-				.map((f) => f.value),
-			signedForecasts,
-		);
+		const previousTier = presentationTier();
+		try {
+			setPresentationTier("detailed");
+			deepStrictEqual(
+				planCardRows(unpriced).flatMap((row) => /^forecast \d+\s+(.+)$/u.exec(row)?.[1] ?? []),
+				signedForecasts,
+			);
+		} finally {
+			setPresentationTier(previousTier);
+		}
 		match(
 			await planText(copilotSdkRuntime, "gpt-6-luna", 0, { timeout_ms: 120000 }),
 			/limits: unpriced route: each response stops at 10m, and the call's time limit stops the run within 2m; PanCode stops it at 300 tool calls/u,

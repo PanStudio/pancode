@@ -35,7 +35,7 @@ export function claimRecordId(record: Omit<ClaimRecordV1, "id"> | ClaimRecordV1)
 	return sha256Hex(canonicalJson(rest));
 }
 
-function projectPath(project: string, path: string): string {
+export function projectPath(project: string, path: string): string {
 	if (!isAbsolute(path)) return path;
 	const inside = relative(project, path);
 	return inside.length > 0 && !relativePathEscapes(inside) ? inside : path;
@@ -53,7 +53,7 @@ function digestRef(
 	};
 }
 
-function short(digest: string): string {
+export function short(digest: string): string {
 	return digest.slice(0, 12);
 }
 

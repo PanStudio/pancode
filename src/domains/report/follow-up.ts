@@ -6,6 +6,7 @@ import { changelogSections } from "../../core/changelog.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { resolveProgramBinary } from "../../lib/programs/index.js";
+import { updateChecksDisabled } from "../install/index.js";
 import { type ReportCommandRunner, runReportCommand } from "./command.js";
 import { type OutboxEntry, readOutbox, updateOutbox } from "./outbox.js";
 import { reportsDirectory } from "./store.js";
@@ -18,11 +19,6 @@ const REPLY_CHECK_MAX_AGE_MS = 90 * DAY_MS;
 /** At most one reply check per install in this window. */
 const REPLY_CHECK_INTERVAL_MS = DAY_MS;
 const MAINTAINER_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
-
-/** The switches that silence the update check silence the reply check too. */
-function followUpDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
-	return env.PANCODE_UPDATE_CHECK === "0" || Boolean(env.NO_UPDATE_NOTIFIER) || Boolean(env.CI);
-}
 
 interface FollowUpDeps {
 	run?: ReportCommandRunner;
@@ -167,7 +163,7 @@ function lastReplyCheck(stateDir: string): number | null {
  * day tries again.
  */
 export async function runReplyCheck(stateDir: string, deps: FollowUpDeps = {}): Promise<string[]> {
-	if (followUpDisabled(deps.env ?? process.env)) return [];
+	if (updateChecksDisabled(deps.env ?? process.env)) return [];
 	const now = (deps.now ?? (() => new Date()))();
 	let watched: Array<[string, OutboxEntry & { number: number }]>;
 	try {

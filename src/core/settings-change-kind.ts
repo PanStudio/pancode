@@ -111,8 +111,6 @@ const NEXT_TURN_FIELDS = new Set<string>([
 	"connections",
 	"funding",
 	"chat",
-	// Read by ensureSessionPrompt on the next turn; the main prompt recompiles once when changed.
-	"chat.replyLanguage",
 	"routes",
 	"routeSets",
 	"fleet.rosters",
@@ -126,7 +124,6 @@ const NEXT_TURN_FIELDS = new Set<string>([
 	"fleet.keepPeerInstructionFiles",
 	"context",
 	"safety.limits",
-	"safety.limits.workerResponseTimeoutMs",
 	// Dispatch reads both into each new WorkerSpec; a running worker keeps the
 	// policy it was spawned with.
 	"safety.sandbox",
