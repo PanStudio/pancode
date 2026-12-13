@@ -133,9 +133,11 @@ async function runFolderMove(
 ): Promise<void> {
 	const trust = await deps.confirmFolder(target);
 	if (trust === "declined" || trust === "busy" || trust === "failed") return;
+	// Trust recorded on the card stays recorded when the move is refused after it; say so (#31).
+	const kept = trust === "trusted" ? ` The trust you gave ${collapseHomePath(target)} stays recorded.` : "";
 	const busyAfterTrust = deps.busyReason();
 	if (busyAfterTrust) {
-		deps.notify("warning", `Move refused: ${busyAfterTrust}.`);
+		deps.notify("warning", `Move refused: ${busyAfterTrust}.${kept}`);
 		return;
 	}
 	await deps.settle();
@@ -143,7 +145,7 @@ async function runFolderMove(
 	const busyAfterSave = deps.busyReason();
 	const current = deps.session?.current();
 	if (busyAfterSave || current?.id !== oldSessionId) {
-		deps.notify("warning", `Move refused: ${busyAfterSave ?? "the session changed while it was being saved"}.`);
+		deps.notify("warning", `Move refused: ${busyAfterSave ?? "the session changed while it was being saved"}.${kept}`);
 		return;
 	}
 	// Capture open detached batches before switching session identity (#31).
