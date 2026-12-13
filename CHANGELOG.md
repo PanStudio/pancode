@@ -10,6 +10,7 @@
 - Releases reach you sooner: the Mac window is compiled for Apple Silicon only, an unchanged window is not compiled again, and a changed one recompiles only what changed.
 - The sandbox's seccomp baseline now refuses `socketcall(SYS_SOCKET)`, the 32-bit multiplexed way to create a socket, in every `safety.sandboxUnixSockets` mode, so a sandboxed command can no longer open a vsock socket to the VM host that way under `owned` or `allow`. An old static 32-bit binary that creates sockets only through `socketcall` cannot open sockets in the sandbox.
 - A sandboxed command that rewrites `commondir`, `config` or `config.worktree` in the git admin directory of another linked worktree that PanCode leaves writable (one checked out in a scratch root or inside the workspace) is now repaired when the command exits: PanCode puts each of those files back as it was at launch and removes such an admin directory replaced by a link, on a best-effort basis, so your next git in that checkout does not read a config the command chose. `git worktree remove` and `prune` still work from inside the sandbox for those worktrees.
+- On a host where bubblewrap runs but cannot isolate the network, the `pancode doctor` sandbox line and the first yolo notice now say that main-session shell commands are refused under `safety.egress.main.mode` `proxied` or `off`, and that setting it to `open` runs them, and `pancode version --sandbox` reports `"main":"refused"`; they used to say the main shell is contained.
 
 ## 0.9.10 - 2026-12-13
 
