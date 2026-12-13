@@ -310,6 +310,7 @@
 - When a Guided setup test request fails, the key legend says Esc goes back, which is what it does; it said "Esc review".
 - After a connection is saved, `pancode configure` lists the computed default routes one per line instead of running them together in one paragraph, and no longer shows a new connection as the saved chat route when you turned chat off.
 - On a bare Linux server the installer names the missing piece and the install command for that distribution when curl or wget, CA certificates, tar, gzip or a SHA-256 tool is missing, instead of a generic network error.
+- Install, upgrade and setup output no longer wraps at 20 columns on a terminal that reports zero columns, and prints plain text without box glyphs under a dumb terminal, `NO_COLOR` or a C locale.
 
 ## 0.9.10 - 2026-12-13
 
