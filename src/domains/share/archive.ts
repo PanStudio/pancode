@@ -217,27 +217,166 @@ function settingsFragment(settings: Readonly<PancodeSettings>): Record<string, u
 }
 
 const SETTINGS_FRAGMENT_ROOTS = ["chat", "fleet", "context", "safety", "interface"] as const;
+const SETTINGS_FRAGMENT_TOP_LEVEL_KEYS = new Set<string>(["version", ...SETTINGS_FRAGMENT_ROOTS]);
+const FORBIDDEN_FRAGMENT_KEYS = new Set<string>(["__proto__", "constructor", "prototype"]);
+
+type SettingsFragmentNode = "leaf" | "record" | { readonly [key: string]: SettingsFragmentNode };
+
+const SETTINGS_FRAGMENT_SCHEMA: Record<(typeof SETTINGS_FRAGMENT_ROOTS)[number], SettingsFragmentNode> = {
+	chat: {
+		modelPicker: { cycleSet: "leaf" },
+		retry: "record",
+	},
+	fleet: {
+		concurrency: "leaf",
+	},
+	context: {
+		compaction: "record",
+	},
+	safety: {
+		autonomy: "leaf",
+		limits: { sessionCostUsd: "leaf" },
+	},
+	interface: "record",
+};
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	if (!isRecord(value)) return false;
+	const proto = Object.getPrototypeOf(value);
+	return proto === Object.prototype || proto === null;
+}
+
+function assertSafeFragmentKey(key: string, keyPath: string): void {
+	if (FORBIDDEN_FRAGMENT_KEYS.has(key)) {
+		throw new Error(`settings fragment key is not allowed: ${keyPath}`);
+	}
+}
+
+function cloneSafeFragmentValue(value: unknown, keyPath: string): unknown {
+	if (Array.isArray(value)) {
+		return value.map((item, index) => cloneSafeFragmentValue(item, `${keyPath}[${index}]`));
+	}
+	if (isPlainObject(value)) {
+		const out: Record<string, unknown> = {};
+		for (const key of Object.getOwnPropertyNames(value)) {
+			const childPath = `${keyPath}.${key}`;
+			assertSafeFragmentKey(key, childPath);
+			out[key] = cloneSafeFragmentValue(value[key], childPath);
+		}
+		return out;
+	}
+	if (isRecord(value)) {
+		throw new Error(`settings fragment value is not supported: ${keyPath}`);
+	}
+	return value;
+}
+
+function rebuildSettingsFragmentNode(value: unknown, node: SettingsFragmentNode, keyPath: string): unknown {
+	if (node === "leaf") {
+		return cloneSafeFragmentValue(value, keyPath);
+	}
+	if (!isPlainObject(value)) {
+		throw new Error(`settings fragment ${keyPath} must be a YAML object`);
+	}
+	if (node === "record") {
+		return cloneSafeFragmentValue(value, keyPath);
+	}
+	const out: Record<string, unknown> = {};
+	for (const key of Object.getOwnPropertyNames(value)) {
+		const childPath = `${keyPath}.${key}`;
+		assertSafeFragmentKey(key, childPath);
+		if (!Object.hasOwn(node, key)) {
+			throw new Error(`settings fragment key is not allowed: ${childPath}`);
+		}
+		const childNode = node[key];
+		if (childNode === undefined) {
+			throw new Error(`settings fragment key is not allowed: ${childPath}`);
+		}
+		out[key] = rebuildSettingsFragmentNode(value[key], childNode, childPath);
+	}
+	return out;
+}
+
+function projectNormalizedFragmentValue(supplied: unknown, validated: unknown, keyPath: string): unknown {
+	if (isPlainObject(supplied)) {
+		const validatedRecord = isPlainObject(validated) ? validated : undefined;
+		const out: Record<string, unknown> = {};
+		const trimKeys = keyPath === "interface.keybindings";
+		for (const key of Object.getOwnPropertyNames(supplied)) {
+			const normalizedKey = trimKeys ? key.trim() : key;
+			const childPath = `${keyPath}.${normalizedKey}`;
+			assertSafeFragmentKey(normalizedKey, childPath);
+			const nextValidated =
+				validatedRecord !== undefined && Object.hasOwn(validatedRecord, normalizedKey)
+					? validatedRecord[normalizedKey]
+					: undefined;
+			out[normalizedKey] = projectNormalizedFragmentValue(supplied[key], nextValidated, childPath);
+		}
+		return out;
+	}
+	return validated !== undefined ? validated : supplied;
+}
 
 function normalizedSettingsFragment(parsed: unknown): Record<string, unknown> {
-	if (!isRecord(parsed)) throw new Error("settings fragment must be a YAML object");
-	if (parsed.version !== 2) throw new Error(`settings fragment version must be 2, got ${String(parsed.version)}`);
-	const validation = validateSettings(parsed);
+	if (!isPlainObject(parsed)) throw new Error("settings fragment must be a YAML object");
+	if (!Object.hasOwn(parsed, "version") || parsed.version !== 2) {
+		throw new Error(`settings fragment version must be 2, got ${String(parsed.version)}`);
+	}
+	for (const key of Object.getOwnPropertyNames(parsed)) {
+		assertSafeFragmentKey(key, key);
+		if (!SETTINGS_FRAGMENT_TOP_LEVEL_KEYS.has(key)) {
+			throw new Error(`settings fragment key is not allowed: ${key}`);
+		}
+	}
+	const rebuilt: Record<string, unknown> = { version: 2 };
+	for (const root of SETTINGS_FRAGMENT_ROOTS) {
+		if (!Object.hasOwn(parsed, root)) continue;
+		rebuilt[root] = rebuildSettingsFragmentNode(parsed[root], SETTINGS_FRAGMENT_SCHEMA[root], root);
+	}
+	const validation = validateSettings(rebuilt);
 	if (validation.issues.length > 0) {
 		throw new Error(
 			`invalid settings fragment: ${validation.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ")}`,
 		);
 	}
-	return parsed;
+	const validatedFragment = settingsFragment(validation.settings);
+	const normalized: Record<string, unknown> = { version: 2 };
+	for (const root of SETTINGS_FRAGMENT_ROOTS) {
+		if (!Object.hasOwn(rebuilt, root)) continue;
+		normalized[root] = projectNormalizedFragmentValue(rebuilt[root], validatedFragment[root], root);
+	}
+	return normalized;
+}
+
+function fragmentValuesEqual(current: unknown, fragment: unknown): boolean {
+	if (current === undefined || fragment === undefined) return current === fragment;
+	return canonicalJson(current) === canonicalJson(fragment);
+}
+
+function collectChangedSettingsLeaves(current: unknown, fragment: unknown, keyPath: string, out: string[]): void {
+	if (isPlainObject(fragment)) {
+		const currentRecord = isPlainObject(current) ? current : undefined;
+		for (const [key, value] of Object.entries(fragment)) {
+			const currentValue =
+				currentRecord !== undefined && Object.hasOwn(currentRecord, key) ? currentRecord[key] : undefined;
+			collectChangedSettingsLeaves(currentValue, value, `${keyPath}.${key}`, out);
+		}
+		return;
+	}
+	if (!fragmentValuesEqual(current, fragment)) {
+		out.push(keyPath);
+	}
 }
 
 function mergeFragmentValue(current: unknown, fragment: unknown): unknown {
-	if (!isRecord(current) || !isRecord(fragment)) return structuredClone(fragment);
+	if (!isPlainObject(current) || !isPlainObject(fragment)) return structuredClone(fragment);
 	const merged: Record<string, unknown> = { ...current };
 	for (const [key, value] of Object.entries(fragment)) {
 		// An archive can come from someone else, and YAML keeps `__proto__` as an own key; merging it would swap the
 		// merged object's prototype.
 		if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
-		merged[key] = mergeFragmentValue(merged[key], value);
+		const existing = Object.hasOwn(merged, key) ? merged[key] : undefined;
+		merged[key] = mergeFragmentValue(existing, value);
 	}
 	return merged;
 }
@@ -768,19 +907,17 @@ function settingsPlan(buffer: Buffer, options: ShareImportOptions): ShareDiagnos
 	}
 	const settingsTarget = settingsFilePath();
 	const current = settingsFragment(existsSync(settingsTarget) ? readSettings() : DEFAULT_SETTINGS);
-	const diagnostics: ShareDiagnostic[] = [];
-	for (const [key, value] of Object.entries(parsed).filter(([key]) =>
-		(SETTINGS_FRAGMENT_ROOTS as ReadonlyArray<string>).includes(key),
-	)) {
-		if (key in current && JSON.stringify(current[key]) !== JSON.stringify(value)) {
-			diagnostics.push({
-				type: "conflict",
-				message: `settings fragment changes ${key}`,
-				path: settingsTarget,
-			});
-		}
+	const changedLeaves: string[] = [];
+	for (const root of SETTINGS_FRAGMENT_ROOTS) {
+		if (!Object.hasOwn(parsed, root)) continue;
+		collectChangedSettingsLeaves(current[root], parsed[root], root, changedLeaves);
 	}
-	return options.force ? diagnostics.filter((diag) => diag.type !== "conflict") : diagnostics;
+	const type: ShareDiagnostic["type"] = options.force ? "warning" : "conflict";
+	return changedLeaves.map((leafPath) => ({
+		type,
+		message: `settings fragment changes ${leafPath}`,
+		path: settingsTarget,
+	}));
 }
 
 function prepareShareImport(filePath: string, options: ShareImportOptions = {}): ShareImportPreparedPlan {
@@ -876,7 +1013,7 @@ function mergeSettingsFragment(buffer: Buffer, write: (mutate: SettingsMutator) 
 	write((settings) => {
 		const next = settings as unknown as Record<string, unknown>;
 		for (const key of SETTINGS_FRAGMENT_ROOTS) {
-			if (key in parsed) next[key] = mergeFragmentValue(next[key], parsed[key]);
+			if (Object.hasOwn(parsed, key)) next[key] = mergeFragmentValue(next[key], parsed[key]);
 		}
 	});
 	return settingsPath();

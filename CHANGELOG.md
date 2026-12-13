@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Share archive import now accepts only the settings leaves that archive export writes and lists each changed settings leaf in the import plan even when `--force` is passed.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
 
