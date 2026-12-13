@@ -511,8 +511,7 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 							const parsed = expectInteger(issues, "fleet.permissions.escalation.timeoutMs", escalation.timeoutMs, {
 								min: 1,
 							});
-							if (parsed !== undefined)
-								settings.fleet.permissions.escalation.timeoutMs = Math.min(MAX_TIMER_DELAY_MS, parsed);
+							if (parsed !== undefined) settings.fleet.permissions.escalation.timeoutMs = Math.min(MAX_TIMER_DELAY_MS, parsed);
 						}
 						if ("fallback" in escalation) {
 							const parsed = expectEnum(issues, "fleet.permissions.escalation.fallback", escalation.fallback, [

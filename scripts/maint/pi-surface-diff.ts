@@ -101,13 +101,14 @@ function collectPancodePiImports(root: string): Map<string, Set<string>> {
 			}
 		}
 		const visit = (node: ts.Node): void => {
+			const firstArg = ts.isCallExpression(node) ? node.arguments[0] : undefined;
 			if (
 				ts.isCallExpression(node) &&
 				node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-				node.arguments.length >= 1 &&
-				ts.isStringLiteral(node.arguments[0])
+				firstArg !== undefined &&
+				ts.isStringLiteral(firstArg)
 			) {
-				const specifier = node.arguments[0].text;
+				const specifier = firstArg.text;
 				if (piPackageForSpecifier(specifier) !== null) {
 					const names = imports.get(specifier) ?? new Set<string>();
 					names.add("*");

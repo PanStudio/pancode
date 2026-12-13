@@ -66,7 +66,9 @@ export function checkExportHygiene(): void {
 		"src/interactive",
 		"src/domains",
 		"src/session-control",
+		"src/acp",
 		"src/worker",
+		"src/lib",
 	];
 	for (const area of sweptAreas) {
 		const areaFiles = collectFiles([join(root, area)], [".ts"]);

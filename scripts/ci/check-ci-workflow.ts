@@ -82,7 +82,7 @@ export function checkCiWorkflow(): void {
 
 	const ciJob = jobs.ci;
 	if (
-		ciJob?.name !== "ci (${{ matrix.node }})" ||
+		ciJob?.name !== `ci (\${{ matrix.node }})` ||
 		ciJob?.strategy?.["fail-fast"] !== false ||
 		!isDeepStrictEqual(ciJob?.strategy?.matrix?.node, [22, 24])
 	)

@@ -74,9 +74,7 @@ export interface SessionControlDenial {
 	readonly reason: string;
 }
 
-export type SessionControlResult<T extends Record<string, unknown> = Record<string, never>> =
-	| ({ readonly ok: true } & T)
-	| SessionControlDenial;
+export type SessionControlResult<T extends object = object> = ({ readonly ok: true } & T) | SessionControlDenial;
 
 export interface SessionControlStateSnapshot {
 	readonly sessionId: string;

@@ -2033,7 +2033,7 @@ describe("workflow policy", () => {
 		const ciNeeds = Array.isArray(ciJob?.needs) ? ciJob.needs : ciJob?.needs ? [ciJob.needs] : [];
 		const ciNodes = ciJob?.strategy?.matrix?.node;
 		const hasCiChecks =
-			ciJob?.name === "ci (${{ matrix.node }})" &&
+			ciJob?.name === `ci (\${{ matrix.node }})` &&
 			Array.isArray(ciNodes) &&
 			ciNodes.length === 2 &&
 			ciNodes[0] === 22 &&
@@ -2078,7 +2078,7 @@ describe("workflow policy", () => {
 			],
 			[
 				"renamed ci matrix job",
-				(w) => Object.assign(job(w, "ci.yml", "ci"), { name: "ci (node ${{ matrix.node }})" }),
+				(w) => Object.assign(job(w, "ci.yml", "ci"), { name: `ci (node \${{ matrix.node }})` }),
 				/no ci \(22\) and ci \(24\) jobs/u,
 			],
 			[

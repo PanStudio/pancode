@@ -162,7 +162,7 @@ function intervalSupports(direction: ResearchDirection, ci: { low: number; high:
 	return direction === "min" ? ci.high < 0 : ci.low > 0;
 }
 
-export function gradeResearchSamples(input: {
+function gradeResearchSamples(input: {
 	direction: ResearchDirection;
 	minImprovement: number;
 	base: ReadonlyArray<number>;
@@ -285,7 +285,7 @@ function buildTrajectory(
 	return { trajectory, initialBaseline, currentBestValue: currentBest, cumulativeDelta };
 }
 
-export function foldResearchJournal(
+function foldResearchJournal(
 	campaign: ResearchCampaign,
 	events: ReadonlyArray<ResearchJournalEvent>,
 	unreadable = 0,

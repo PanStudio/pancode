@@ -1101,7 +1101,7 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
  * scoped to the runtime we loaded; injected dispatches keep their caller's
  * lifecycle. The signal budget fits inside the enclosing editor shell grace.
  */
-export async function withWikiDispatchLifecycle(
+async function withWikiDispatchLifecycle(
 	runtime: { dispatch: Pick<DispatchContract, "drain">; stop(): Promise<void> },
 	generate: (signal: AbortSignal) => Promise<void>,
 ): Promise<void> {

@@ -141,10 +141,7 @@ function isHookStall(payload: MiddlewareHookFailedPayload): boolean {
  * bus for telemetry only. The warning set ensures each registration and hook
  * pair is shown only once.
  */
-function middlewareHookFailedSessionNotice(
-	payload: unknown,
-	seenBudgetWarnings: Set<string>,
-): MiddlewareNotice | null {
+function middlewareHookFailedSessionNotice(payload: unknown, seenBudgetWarnings: Set<string>): MiddlewareNotice | null {
 	if (
 		isMiddlewareHookFailedPayload(payload) &&
 		payload.kind === "budget_exceeded" &&

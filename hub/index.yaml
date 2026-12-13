@@ -38,9 +38,9 @@ entries:
     category: developer-tools
     lineage: &a1
       kind: native
-    version: 0.1.3
+    version: 0.1.4
     sourceUrl: packs/extensions/arena
-    sha256: a8bcff5a6824ec3e0776cee50f27f50495abaa4846ccfed311060ce356fe68cd
+    sha256: 026ccbd9207af24b6bc1ae4ca253836838cb2f6916ab7c544323a0da646ba80c
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 7e656e63c5f05e76e019d4a108aead6e5de6e8cf5ccd7aa1a25141b63738fc04
@@ -189,9 +189,9 @@ entries:
       each run ended, its gates, refusals and tokens.
     category: developer-tools
     lineage: *a1
-    version: 0.1.10
+    version: 0.1.11
     sourceUrl: packs/extensions/campaign
-    sha256: 373af931b6decd55e809a7535f814b9954ff55d72b3d2de6a6d02b0c6668c7fb
+    sha256: b36f03c60290fc4ea57efec832cccdfaf7ba05c7d9a961c3b4a708069130dc68
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 827cbbda78d92d54088426155b695ff126f9b2907d5945e2cad79fa05594879e
@@ -799,9 +799,9 @@ entries:
       - smoke the candidate build
       - check the live smoke route
       - choose a focused PanCode test
-    version: 0.6.3
+    version: 0.6.4
     sourceUrl: packs/skills/meta/pancode-test
-    sha256: fd5e91d0a0e39b5fdda9e653bc69607a9fa1ff53160d001ea4634348e659ef58
+    sha256: 5554028865004dde218878ce8ae295bc20b4bf0d18543d2ee1049d1118eea8c5
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1256,9 +1256,9 @@ entries:
       and kept only on a clear improvement.
     category: developer-tools
     lineage: *a1
-    version: 0.1.10
+    version: 0.1.11
     sourceUrl: packs/extensions/research
-    sha256: 171642ba86792ef64152d93eec32385af26180dd279cd2032a5e9a4b79f41595
+    sha256: 3e747dac50316560f9de2b4cfc0876ac2e7ce807558b1368e1561ef0b6315276
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: fa961ebce45f2f7d84fbea580ec531dc2e4153c537d5e5adb8786c238f97ab3f
