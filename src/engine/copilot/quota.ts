@@ -374,8 +374,9 @@ async function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
 	const boundedMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : COPILOT_QUOTA_TIMEOUT_MS;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timeout = new Promise<never>((_resolve, reject) => {
+		// Keep the deadline timer ref'd while the race is pending so Node does not
+		// drain the event loop before a stalled RPC times out; `finally` always clears it.
 		timer = setTimeout(() => reject(new CopilotQuotaTimeoutError(boundedMs)), boundedMs);
-		timer.unref?.();
 	});
 	// Absorb late rejections from the underlying RPC if the timeout wins the race.
 	work.catch(() => {});
