@@ -26,15 +26,9 @@ To record redacted content, use `telemetry.mode: research`, `telemetry.research.
 pancode telemetry consent --project <dir>
 ```
 
-## Planned evaluation
-
-Planned, not yet run.
-
-We plan to compare paired clean sessions with approved repository lessons enabled versus memory disabled on repositories with non-obvious test and build conventions, measuring repeated failures, tool calls, and token cost as we refine the lesson extraction and promotion gates.
-
 ## Build on it
 
-Build custom memory extractors, approval gates, or retrieval hooks on PanCode's memory store, or discuss the planned study in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
+Build custom memory extractors, approval gates, or retrieval hooks on PanCode's memory store, or share ideas in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
 
 ::: next
 - [Keep a long task on track](/tutorials/keep-long-coding-tasks-on-track.html)

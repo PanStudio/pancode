@@ -28,7 +28,6 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { endpointIdentityHash } from "../../lib/worker-wire/protocol.js";
-import { WORKER_SPEC_VERSIONS } from "../../lib/worker-wire/spec-contract.js";
 import type { FleetProjectVerification } from "./fleet-project-verification.js";
 import type { FactState, HostConnectionFact, HostResourceFact } from "./route-facts.js";
 import type { SshHostEndpoint } from "./transport.js";
@@ -100,13 +99,6 @@ export interface FleetPreflightRecord {
 	 * Two host entries for one machine would double its worker capacity.
 	 */
 	machine: string | null;
-	/** Worker spec versions this install wrote at check time; a different set invalidates the record. */
-	localWorkerSpecs: number[];
-	/**
-	 * Spec versions the host's worker reported reading; null when it did not
-	 * report them, which counts as reading the hook-free version only.
-	 */
-	remoteWorkerSpecs: number[] | null;
 	detail: string | null;
 	/** What a passing host cannot run. */
 	note?: string;
@@ -137,7 +129,6 @@ function hasValidConnectionFacts(record: unknown): record is FleetPreflightRecor
 	const candidate = record as Partial<Record<keyof FleetPreflightRecord, unknown>>;
 	if (typeof candidate.hostId !== "string" || typeof candidate.connectionHash !== "string") return false;
 	if (typeof candidate.localBuild !== "object" || candidate.localBuild === null) return false;
-	if (!Array.isArray(candidate.localWorkerSpecs)) return false;
 	const connections = candidate.connections;
 	return (
 		Array.isArray(connections) &&
@@ -221,10 +212,6 @@ export function fleetPreflightVerdict(
 	if (record.host !== host.host)
 		return deny(
 			`host '${host.id}' preflight was recorded for host '${record.host}' but the host now points at '${host.host}'; run 'pancode doctor --fix'`,
-		);
-	if (record.localWorkerSpecs.join(" ") !== WORKER_SPEC_VERSIONS.join(" "))
-		return deny(
-			`host '${host.id}' preflight predates this build's worker spec versions (${WORKER_SPEC_VERSIONS.join(", ")}); run 'pancode doctor --fix'`,
 		);
 	if (record.localVersion !== readPancodeVersion())
 		return deny(
@@ -341,11 +328,10 @@ function buildPreflightScript(host: SshHostEndpoint, projectRoot: string): strin
 	const cliProbes =
 		cliBase !== null
 			? [
-					`w=$(${cliBase} version --worker-specs 2>/dev/null | head -n 1); echo "workerSpecs=$w"`,
 					`b=$(${cliBase} version --build 2>/dev/null | head -n 1); echo "build=$b"`,
 					`s=$(${cliBase} version --sandbox 2>/dev/null | head -n 1); printf 'sandbox=%s\\n' "$s"`,
 				]
-			: ["echo workerSpecs=unverified-entry"];
+			: [];
 	const versionProbe =
 		versionCommand !== null
 			? `v=$(${versionCommand} 2>/dev/null | head -n 1); if [ -n "$v" ]; then echo "pancode=$v"; else echo pancode=missing; fi`
@@ -530,8 +516,6 @@ export async function runFleetHostPreflight(
 		localBuild: localFleetBuild(),
 		remoteBuild: null,
 		machine: null,
-		localWorkerSpecs: [...WORKER_SPEC_VERSIONS],
-		remoteWorkerSpecs: null,
 		detail: null,
 		checks,
 		connections: [],
@@ -589,22 +573,8 @@ export async function runFleetHostPreflight(
 			dirty: buildMatch?.[2] !== undefined,
 		};
 	}
-	// Every host must report the worker spec versions it reads and support every version this build writes.
-	const specValue = lineValue(lines, "workerSpecs=") ?? "";
-	let specMismatch: string | null = null;
-	if (specValue !== "unverified-entry") {
-		const specText = specValue.trim();
-		const remoteSpecs = /^\d+(?: \d+)*$/.test(specText) ? specText.split(" ").map(Number) : null;
-		record.remoteWorkerSpecs = remoteSpecs;
-		if (remoteSpecs === null) {
-			specMismatch = `worker spec mismatch (this build writes versions ${WORKER_SPEC_VERSIONS.join(" and ")}, the host did not report workerSpecs)`;
-		} else if (!WORKER_SPEC_VERSIONS.every((version) => remoteSpecs.includes(version))) {
-			specMismatch = `worker spec mismatch (this build writes versions ${WORKER_SPEC_VERSIONS.join(" and ")}, the host's worker reads ${remoteSpecs.join(" and ")})`;
-		}
-	}
 	if (notes.length > 0) record.note = notes.join("; ");
 	const packageMatch = checks.versionMatch;
-	if (specMismatch !== null) checks.versionMatch = false;
 	// A checkout builds its next release under the last release's version, so the version alone cannot tell two
 	// builds apart; the host must run this exact build. A release's npm package and bundles share one build id.
 	let buildMismatch: string | null = null;
@@ -636,8 +606,7 @@ export async function runFleetHostPreflight(
 		failures.push(
 			`PanCode version mismatch (local ${parseSemver(localVersion) ?? localVersion}, remote ${record.remoteVersion ?? "unknown"})`,
 		);
-	} else if (specMismatch !== null) failures.push(specMismatch);
-	else if (buildMismatch !== null) failures.push(buildMismatch);
+	} else if (buildMismatch !== null) failures.push(buildMismatch);
 	if (!checks.stateDirWritable) failures.push("remote PanCode state dir is not writable");
 	record.ok = failures.length === 0;
 	record.detail = failures.length > 0 ? failures.join("; ") : null;

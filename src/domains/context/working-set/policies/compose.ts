@@ -12,11 +12,11 @@
  *
  * Policy ids are the composition spelled out. The two shipped ids name
  * fixed lists (`structural-v1`, the recorded previous default, and
- * `structural-v2`, the master), and the replay CLI accepts three derived
- * forms so an ablation is reproducible from the command line: `<id>+<rung>`
- * appends a rung before the pressure rungs, `<id>-<rung>` drops one, and
- * `rungs:<a>/<b>/<c>` spells the whole list. Live settings accept only the
- * shipped ids.
+ * `structural-v2`, the master), and the bench in scripts/evals accepts three
+ * derived forms so an ablation is reproducible from the command line:
+ * `<id>+<rung>` appends a rung before the pressure rungs, `<id>-<rung>`
+ * drops one, and `rungs:<a>/<b>/<c>` spells the whole list. Live settings
+ * accept only the shipped ids.
  */
 
 import type { WorkingSetPolicyId } from "../../../../core/defaults.js";
@@ -28,10 +28,7 @@ import { buildPathIndex, type ChainMember, callPathsByToolCallId, type PathObser
 import { isProtected } from "../protect.js";
 import { dropUnpricedHead } from "./cache-price.js";
 import { profilePins, resolveWorkingSetProfile } from "./profiles.js";
-import { isRungId, RUNGS, type RungEmitter, type RungId } from "./rungs.js";
-
-/** Rungs that look at pressure or that a composition keeps last; `+rung` inserts before them. */
-const TAIL_RUNGS: ReadonlyArray<RungId> = ["thinking_turn_closed", "age_horizon"];
+import { RUNGS, type RungEmitter, type RungId } from "./rungs.js";
 
 export const STRUCTURAL_V1_RUNGS: ReadonlyArray<RungId> = [
 	"stale_after_mutation",
@@ -66,14 +63,7 @@ export const STRUCTURAL_V2_RUNGS: ReadonlyArray<RungId> = [
 	"recalled_twice",
 ];
 
-const SHIPPED: ReadonlyMap<string, ReadonlyArray<RungId>> = new Map([
-	["structural-v1", STRUCTURAL_V1_RUNGS],
-	["structural-v2", STRUCTURAL_V2_RUNGS],
-]);
-
 interface ComposedWorkingSetPolicy extends WorkingSetPolicy {
-	/** Effective churn pin, exposed so replay reports the same rule selection uses. */
-	readonly pinRecalledTwice: boolean;
 	/** The selection before head pricing, so the fold prices S0's and S1's union once (SPEC §2.4). */
 	selectCandidates(input: PolicyInput): ReadonlyArray<EvictionCandidate>;
 }
@@ -123,9 +113,8 @@ export function composePolicy(id: string, rungIds: ReadonlyArray<RungId>): Compo
 	});
 	const pinsChurn = rungIds.includes("recalled_twice");
 	const policy: ComposedWorkingSetPolicy = {
-		// The live enum is the shipped ids; a composed id only ever reaches the replay harness.
+		// The live enum is the shipped ids; a composed id only ever reaches the bench in scripts/evals.
 		id: id as WorkingSetPolicyId,
-		pinRecalledTwice: pinsChurn,
 		select: (input) => dropUnpricedHead(policy.selectCandidates(input), input, callPathsByToolCallId(input.entries)),
 		selectCandidates(input: PolicyInput): ReadonlyArray<EvictionCandidate> {
 			const profile = resolveWorkingSetProfile(input.settings);
@@ -191,42 +180,4 @@ export function composePolicy(id: string, rungIds: ReadonlyArray<RungId>): Compo
 		},
 	};
 	return policy;
-}
-
-function withoutTail(ids: ReadonlyArray<RungId>): { head: RungId[]; tail: RungId[] } {
-	const head: RungId[] = [];
-	const tail: RungId[] = [];
-	for (const id of ids) (TAIL_RUNGS.includes(id) || id === "recalled_twice" ? tail : head).push(id);
-	return { head, tail };
-}
-
-/**
- * Resolve a composition id. Returns null for an id this module does not
- * spell (`age-horizon` and the replay controls live elsewhere).
- */
-export function resolveComposedPolicy(id: string): ComposedWorkingSetPolicy | null {
-	const shipped = SHIPPED.get(id);
-	if (shipped !== undefined) return composePolicy(id, shipped);
-	if (id.startsWith("rungs:")) {
-		const ids = id
-			.slice("rungs:".length)
-			.split("/")
-			.map((part) => part.trim())
-			.filter((part) => part.length > 0);
-		if (ids.length === 0 || !ids.every(isRungId)) return null;
-		return composePolicy(id, ids as RungId[]);
-	}
-	const derived = /^([a-z0-9-]+?)([+-])([a-z_]+)$/.exec(id);
-	if (derived === null) return null;
-	const [, baseId, operator, rungId] = derived;
-	const base = baseId === undefined ? undefined : SHIPPED.get(baseId);
-	if (base === undefined || rungId === undefined || !isRungId(rungId)) return null;
-	if (operator === "-")
-		return composePolicy(
-			id,
-			base.filter((existing) => existing !== rungId),
-		);
-	if (base.includes(rungId)) return composePolicy(id, base);
-	const { head, tail } = withoutTail(base);
-	return composePolicy(id, [...head, rungId, ...tail]);
 }

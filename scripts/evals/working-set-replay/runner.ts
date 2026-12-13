@@ -1,23 +1,28 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { WorkingSetSettings } from "../../../../core/defaults.js";
-import { findCutPoint } from "../../../session/compaction/cut-point.js";
-import { estimateTokens } from "../../../session/compaction/tokens.js";
+import type { WorkingSetSettings } from "../../../src/core/defaults.js";
+import { withinRearmBand } from "../../../src/domains/context/working-set/checkpoint.js";
+import {
+	EMPTY_WORKING_SET_VIEW,
+	type PolicyInput,
+	type WorkingSetPolicy,
+	type WorkingSetView,
+} from "../../../src/domains/context/working-set/contract.js";
+import { buildEvictionFields, planEviction } from "../../../src/domains/context/working-set/engine.js";
+import { foldWorkingSet } from "../../../src/domains/context/working-set/fold.js";
+import { isTurnStart } from "../../../src/domains/context/working-set/horizon.js";
+import { projectWorkingSet } from "../../../src/domains/context/working-set/project.js";
+import { selectVisibleEntries } from "../../../src/domains/context/working-set/visible.js";
+import { findCutPoint } from "../../../src/domains/session/compaction/cut-point.js";
+import { estimateTokens } from "../../../src/domains/session/compaction/tokens.js";
 import type {
 	CompactionSummaryEntry,
 	ContextEvictionEntry,
 	EvictedItem,
 	SessionEntry,
-} from "../../../session/entries.js";
-import { isPressureCheckpointBefore, withinRearmBand } from "../checkpoint.js";
-import { EMPTY_WORKING_SET_VIEW, type PolicyInput, type WorkingSetPolicy, type WorkingSetView } from "../contract.js";
-import { buildEvictionFields, planEviction } from "../engine.js";
-import { foldWorkingSet } from "../fold.js";
-import { isTurnStart } from "../horizon.js";
-import { projectWorkingSet } from "../project.js";
-import { selectVisibleEntries } from "../visible.js";
+} from "../../../src/domains/session/entries.js";
 import type { ReplayCandidatePoolPolicy } from "./controls.js";
-import type { Trace } from "./trace.js";
+import { isPressureCheckpointBefore, type Trace } from "./trace.js";
 
 /**
  * The summary stage, modeled. Live, when the projection is still over the

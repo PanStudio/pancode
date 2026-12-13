@@ -183,7 +183,7 @@ const openaiCodexRuntime: RuntimeDescriptor = {
 	defaultCapabilities,
 	probeServingWindows: createCodexServingWindowReader(),
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
-		const model = synthesizeCatalogBackedModel({
+		return synthesizeCatalogBackedModel({
 			connection,
 			wireModelId,
 			kb,
@@ -197,16 +197,11 @@ const openaiCodexRuntime: RuntimeDescriptor = {
 				originator: "pancode",
 				"User-Agent": `pancode/${readPancodeVersion()} (${platform()} ${release()}; ${arch()})`,
 			},
+			// Explicit triggers are a runtime capability of the GPT-6 family, not an engine model-name rule (#423).
+			...(/^gpt-6(?:[.-]|$)/u.test(wireModelId)
+				? { route: { nativeCompactionProtocol: "codex-responses-trigger-v1" } }
+				: {}),
 		});
-		// Explicit triggers are a runtime capability of the GPT-6 family, not an engine model-name rule (#423).
-		if (/^gpt-6(?:[.-]|$)/u.test(wireModelId))
-			Object.assign(model, {
-				pancode: {
-					...(model as Model<Api> & { pancode?: object }).pancode,
-					nativeCompactionProtocol: "codex-responses-trigger-v1",
-				},
-			});
-		return model;
 	},
 };
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { AssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { readDiffusionFrame } from "./apis/diffusion-frames.js";
+import type { RelayStage } from "./stream-relay.js";
 
 /** The first generated text, thinking or tool-call delta starts TTFT for main and worker calls alike (#434). */
 export function hasAssistantGenerationDelta(update: unknown): boolean {
@@ -19,28 +19,21 @@ export function hasAssistantGenerationDelta(update: unknown): boolean {
 }
 
 /** Marks the first generated delta without changing what the consumer reads (#434). */
-export function onFirstGeneration(
-	stream: AssistantMessageEventStream,
+export function firstTokenStage(
 	mark: () => void,
 	/** Called for every generated delta, the first included; only research delta capture passes it (#434). */
 	each?: () => void,
-): AssistantMessageEventStream {
-	return new Proxy(stream, {
-		get(target, key) {
-			if (key === Symbol.asyncIterator)
-				return async function* () {
-					let seen = false;
-					for await (const event of target) {
-						if ((!seen || each) && hasAssistantGenerationDelta(event)) {
-							if (!seen) mark();
-							seen = true;
-							each?.();
-						}
-						yield event;
-					}
-				};
-			const value: unknown = Reflect.get(target, key, target);
-			return typeof value === "function" ? value.bind(target) : value;
+): RelayStage {
+	let seen = false;
+	return {
+		name: "firstToken",
+		event(event) {
+			if ((!seen || each) && hasAssistantGenerationDelta(event)) {
+				if (!seen) mark();
+				seen = true;
+				each?.();
+			}
+			return event;
 		},
-	});
+	};
 }

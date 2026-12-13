@@ -27,8 +27,8 @@
  * clock, no filesystem, no `Math.random`.
  */
 
-import { PANCODE_PROJECT_DIR } from "../../../../core/artifact-paths.js";
-import type { SessionEntry } from "../../../session/entries.js";
+import { PANCODE_PROJECT_DIR } from "../../../src/core/artifact-paths.js";
+import type { SessionEntry } from "../../../src/domains/session/entries.js";
 import type { ReplayLoadCascade } from "./load-pancode.js";
 import { countReplayTurns, type Trace } from "./trace.js";
 

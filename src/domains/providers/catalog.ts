@@ -11,6 +11,7 @@ import { acceptsImageInput } from "./image-input.js";
 import type { CapabilityFlags, ThinkingLevel } from "./types/capability-flags.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "./types/knowledge-base.js";
+import type { ModelRoute, RoutedModel } from "./types/model-route.js";
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
 const engineAi = createEngineAi();
@@ -283,6 +284,8 @@ interface CatalogBackedSynthesisInput {
 	 * side calls keep the provider default (#422).
 	 */
 	mainThreadCacheRetention?: "long";
+	/** Route facts a runtime adds to what synthesis writes, so the model is built once (#39). */
+	route?: Partial<ModelRoute>;
 }
 
 export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput): Model<Api> {
@@ -311,9 +314,12 @@ export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput)
 	}
 	const pricing = input.connection.pricing === "free" ? FREE_RATES : input.connection.pricing;
 	const connectionHeaders = input.connection.auth?.headers;
-	const model: Model<Api> & {
-		pancode?: { cache?: NonNullable<ConnectionDescriptor["cache"]>; mainThreadCacheRetention?: "long" };
-	} = {
+	const route: ModelRoute = {
+		...(input.connection.cache === undefined ? {} : { cache: structuredClone(input.connection.cache) }),
+		...(input.mainThreadCacheRetention === undefined ? {} : { mainThreadCacheRetention: input.mainThreadCacheRetention }),
+		...input.route,
+	};
+	const model: RoutedModel = {
 		...catalogFields,
 		id: input.wireModelId,
 		name: `${input.wireModelId} (${input.connection.id})`,
@@ -341,16 +347,7 @@ export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput)
 			: structuredClone(builtin?.cost ?? ownRow?.cost ?? FREE_RATES),
 		contextWindow: caps.contextWindow,
 		maxTokens: caps.maxTokens,
-		...(input.connection.cache === undefined && input.mainThreadCacheRetention === undefined
-			? {}
-			: {
-					pancode: {
-						...(input.connection.cache === undefined ? {} : { cache: structuredClone(input.connection.cache) }),
-						...(input.mainThreadCacheRetention === undefined
-							? {}
-							: { mainThreadCacheRetention: input.mainThreadCacheRetention }),
-					},
-				}),
+		...(Object.keys(route).length === 0 ? {} : { pancode: route }),
 	};
 	const headers = { ...(input.defaultHeaders ?? {}), ...(builtin?.headers ?? {}), ...(connectionHeaders ?? {}) };
 	if (Object.keys(headers).length > 0) {

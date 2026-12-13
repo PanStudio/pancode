@@ -7,6 +7,7 @@ import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSummary } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
 import { emptyInput, problemCode } from "../api/client.js";
+import { formatClock } from "../api/clock.js";
 import type { ConnectionState } from "../api/events.js";
 import { sessionCapabilitiesQuery } from "../api/queries.js";
 import { sessionSettingsQuery, workspaceQuery } from "../api/route-queries.js";
@@ -49,6 +50,7 @@ import { useOutputDetail } from "../chat/use-output-detail.js";
 import { useShown } from "../chat/use-shown.js";
 import { useTranscriptView } from "../chat/use-transcript-view.js";
 import { Icon, type IconName } from "../design/icons.js";
+import { RefreshButton } from "../design/RefreshButton.js";
 import { StatusMark } from "../design/status.js";
 import { setPageTitle } from "../interaction/announcer.js";
 import { liveStopTarget } from "../interaction/commands.js";
@@ -203,6 +205,8 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 		enabled: notOpen,
 		retry: false,
 		staleTime: Number.POSITIVE_INFINITY,
+		refetchOnMount: "always",
+		refetchInterval: (query) => (query.state.data?.row?.liveElsewhere ? 30_000 : false),
 	});
 	const workspaceId = session.data?.workspaceId ?? "";
 	const workspace = useQuery({
@@ -326,7 +330,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 			),
 		[settings, health, config],
 	);
-	if (notOpen && !snapshot && !located.error) {
+	if (notOpen && !snapshot && (!located.error || located.data !== undefined)) {
 		const found = located.data?.workspace ?? null;
 		const unread = located.data?.unread ?? 0;
 		const live = located.data?.row?.liveElsewhere;
@@ -372,6 +376,9 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 							sessionId={id}
 							workspaceId={found.id}
 							live={live}
+							rechecking={located.isFetching}
+							locatedAt={located.dataUpdatedAt}
+							locateFailed={located.isError}
 							onRecheck={() => void located.refetch()}
 						/>
 					</Suspense>
@@ -416,7 +423,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 		);
 	}
 	// The project list itself could not be read: that failure is the one to show and to retry.
-	if (notOpen && !snapshot && located.error)
+	if (notOpen && !snapshot && located.error && located.data === undefined)
 		return (
 			<TaskUnavailable
 				message={located.error.message}
@@ -462,6 +469,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 			snapshot.state !== "unknown" &&
 			snapshot.state !== "failed",
 	);
+	const lastUpdated = session.dataUpdatedAt > 0 ? formatClock(new Date(session.dataUpdatedAt).toISOString()) : null;
 	return (
 		<PaneContext.Provider value={paneActions}>
 			<PathOpenerContext.Provider value={setPreviewing}>
@@ -589,6 +597,13 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 								<ReadoutStrip client={client} sessionId={snapshot.id} turnRunning={running} />
 							</div>
 							<div className="wb-bar__end">
+								<RefreshButton
+									fetching={session.isFetching}
+									updatedAt={session.dataUpdatedAt}
+									failed={Boolean(session.error) || connection === "Reconnecting…" || connection === "Not connected"}
+									onRefresh={() => void session.refetch()}
+									label="Refresh session"
+								/>
 								<OutputDetailPicker value={outputDetail} onChange={setOutputDetail} />
 								<button
 									type="button"
@@ -615,15 +630,18 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 								<ConversationBanner
 									tone="warn"
 									title={session.error ? "Could not refresh this session." : "Live updates are reconnecting."}
-									action={
-										<button type="button" disabled={session.isFetching} onClick={() => void session.refetch()}>
-											{session.isFetching ? "Refreshing…" : "Refresh"}
-										</button>
-									}
 								>
-									{session.error
-										? session.error.message
-										: "What you see is the last state received. New activity appears when the connection returns."}
+									{session.error ? (
+										<>
+											{session.error.message}
+											{lastUpdated ? ` Showing state from ${lastUpdated}.` : ""}
+										</>
+									) : (
+										<>
+											What you see is the last state received{lastUpdated ? ` (${lastUpdated})` : ""}. New activity appears when
+											the connection returns.
+										</>
+									)}
 								</ConversationBanner>
 							) : null}
 							{snapshot.state === "unknown" || snapshot.state === "failed" || snapshot.state === "closed" ? (

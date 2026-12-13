@@ -60,23 +60,6 @@ import {
 	workerPermitDigest,
 } from "./protocol.js";
 
-/**
- * Current attested, budget-bearing dispatch document emitted by this release.
- * Version 6 carries the immutable worker permit; a version 5 worker would
- * ignore it, so the older document is refused rather than half-honored.
- * Version 7 parks main-authority asks for a live main-agent grant bound to
- * the attempt (`escalation.grant`); a version 6 worker would deny them.
- * Version 8 carries parent-approved source rules so worker reads add flow labels.
- * Version 9 carries the session's extension tool hooks (`extensionHooks`); a
- * version 8 worker would run every call unhooked. Only a spec that carries
- * them is version 9, so a host one release behind still serves hook-free
- * dispatch; a worker reads both.
- * Versions 10 and 11 replace allowedTools, readOnly and writeRoots with the sealed capability envelope (`envelope`,
- * fleet M7): the worker reads its tools, write mode and roots from it alone, so an older worker refuses the document.
- * Versions 11 and 12 add the sealed run limits (`limits`, fleet M8): the worker takes its wall clock, handback
- * shares, response bound, tool ceiling and refusal limit from it, so an older worker refuses the document.
- * 12 carries extension hooks, 11 does not.
- */
 export const DETACH_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/u;
 export const DETACH_TOKEN_RE = /^[0-9a-f]{32,128}$/u;
 /** Positive safe integer > 1, guarding remote process/group signalling against `kill -TERM -1`. */
@@ -84,17 +67,13 @@ export function validWorkerProcessId(value: unknown): number | null {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 1 ? value : null;
 }
 
+/**
+ * Current attested, budget-bearing dispatch document emitted and read by this release (version 12).
+ * Carries the immutable worker permit, sealed capability envelope (`envelope`), sealed run limits (`limits`),
+ * flow source rules, live main-agent grant bindings (`escalation.grant`), and optional session extension tool
+ * hooks (`extensionHooks`). Any other version is refused before model use.
+ */
 export const WORKER_SPEC_VERSION = 12;
-/** The version of a spec without extension hooks. */
-export const WORKER_SPEC_HOOKLESS_VERSION = 11;
-/** Every spec version this worker reads, lowest first. */
-export const WORKER_SPEC_VERSIONS: ReadonlyArray<number> = [WORKER_SPEC_HOOKLESS_VERSION, WORKER_SPEC_VERSION];
-type WorkerSpecVersion = typeof WORKER_SPEC_HOOKLESS_VERSION | typeof WORKER_SPEC_VERSION;
-
-/** The lowest version that carries everything the spec holds. */
-export function workerSpecVersionFor(spec: { extensionHooks?: ReadonlyArray<unknown> }): WorkerSpecVersion {
-	return spec.extensionHooks !== undefined ? WORKER_SPEC_VERSION : WORKER_SPEC_HOOKLESS_VERSION;
-}
 
 /**
  * A worker's refusal of a spec version it does not read, matched on the
@@ -356,7 +335,7 @@ interface WorkerTaskWorktree {
 
 /** Current wire shape. Every document carries its concrete admitted budget and its sealed run limits. */
 export type WorkerSpec = WorkerSpecFields & {
-	specVersion: WorkerSpecVersion;
+	specVersion: typeof WORKER_SPEC_VERSION;
 	budget: WorkerBudget;
 };
 
@@ -1405,14 +1384,9 @@ export function workerSpecToolNames(spec: Pick<WorkerSpec, "envelope">): ToolNam
 export function parseWorkerSpec(value: unknown): WorkerSpec {
 	const spec = readRecord(value, "WorkerSpec");
 	const version = spec.specVersion;
-	if (typeof version !== "number" || !WORKER_SPEC_VERSIONS.includes(version)) {
+	if (typeof version !== "number" || version !== WORKER_SPEC_VERSION) {
 		throw new Error(
-			`WorkerSpec version ${String(version)} is not one this worker reads (it reads ${WORKER_SPEC_VERSIONS.join(" and ")}). The dispatching session and this host run different PanCode builds; upgrade the older one, or dispatch to another host.`,
-		);
-	}
-	if (version === WORKER_SPEC_HOOKLESS_VERSION && spec.extensionHooks !== undefined) {
-		throw new Error(
-			`WorkerSpec version ${version} cannot carry extensionHooks; they need version ${WORKER_SPEC_VERSION}`,
+			`WorkerSpec version ${String(version)} is not one this worker reads (it reads ${WORKER_SPEC_VERSION}). The dispatching session and this host run different PanCode builds; upgrade the older one, or dispatch to another host.`,
 		);
 	}
 	if (spec.budget === undefined) {

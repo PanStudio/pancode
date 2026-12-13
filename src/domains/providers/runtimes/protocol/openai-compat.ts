@@ -6,6 +6,7 @@ import { probeOpenAICompatReasoning } from "../../probe/reasoning.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
+import type { ModelRoute } from "../../types/model-route.js";
 import type {
 	ProbeContext,
 	ProbeResult,
@@ -39,6 +40,7 @@ interface OpenAICompatSynthesisInput {
 	apiFamily?: RuntimeApiFamily;
 	provider: string;
 	baseUrlForConnection?: (connectionUrl: string) => string;
+	route?: Partial<ModelRoute>;
 }
 
 export function synthesizeOpenAICompatModel(input: OpenAICompatSynthesisInput): Model<Api> {
@@ -50,6 +52,7 @@ export function synthesizeOpenAICompatModel(input: OpenAICompatSynthesisInput): 
 		apiFamily: input.apiFamily ?? "openai-completions",
 		provider: input.provider,
 		baseUrlForConnection: input.baseUrlForConnection ?? withV1,
+		...(input.route !== undefined ? { route: input.route } : {}),
 	});
 }
 

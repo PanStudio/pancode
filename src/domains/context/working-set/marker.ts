@@ -8,7 +8,7 @@
  * no counter, no `Date.now()`. Two reasons. The marker is persisted inside the
  * `contextEviction` entry and replayed by the projection on every request, so a
  * marker that changed between renders would invalidate the prompt cache on a
- * turn that evicted nothing new. And replay-lite reruns the same policy over
+ * turn that evicted nothing new. And the bench in scripts/evals reruns the same policy over
  * recorded ledgers; a marker carrying wall-clock state would make two runs of
  * the same trace disagree.
  *

@@ -23,12 +23,6 @@ pancode doctor
 
 `--route`, `--routes` and `--model` override one run. Name rosters in settings, then try `/council --synthesis judge <task>` or `/poll --models workstation,lab --options yes|no --rationale 4 Is this patch safe to merge?`.
 
-## Planned evaluation
-
-Planned, not yet run.
-
-We plan to run paired trials comparing a single agent, reviewed builders, and competing candidates across local and cloud models on fixed repositories with independent test suites, publishing pass rates, elapsed time, and token cost once those runs finish.
-
 ## Directions to work on
 
 Compare checked tasks across one agent, compete, and council. Map failures in tool use, context, and multi-file edits. Experiment with worker routing via `routes` and `routeSets` and concurrency caps via `fleet.concurrency`, or compare similarly priced diffusion and autoregressive models.

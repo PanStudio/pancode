@@ -47,15 +47,9 @@ Jev needs `TYPESAFE_API_KEY`; use your own declared engine for local control. `m
 Hosted engines receive file digests and heads, snippets of results, web and MCP text, and queued messages. Redaction is best effort. The deterministic rules and judge still decide; the screen can only tighten. A filter miss, especially with `carried.partial`, proves nothing about absence.
 :::
 
-## Planned evaluation
-
-Planned, not yet run.
-
-We plan to evaluate `consult` on labeled purpose and behavior file-filter queries (measuring recall, precision, and partial-carry behavior) and then pair fixed tasks and models with `routes.decide` on and off to measure end-to-end accepted output, rounds, and cost.
-
 ## Build on it
 
-Bring your own `POST /v1/systemone` engine or collaborate on the planned evaluation through [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md). Leave out private material.
+Bring your own `POST /v1/systemone` engine or share results through [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md). Leave out private material.
 
 ::: next
 - [System One guide](/docs/guide/system-one.html)

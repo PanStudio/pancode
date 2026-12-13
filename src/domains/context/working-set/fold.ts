@@ -5,7 +5,7 @@
  *
  * Pure over entries. The active path is selected here, through
  * `activePath`, so every consumer (live projection, recall,
- * overlay, replay-lite) shares the same #94 discipline: after a `/tree` switch
+ * overlay, the bench in scripts/evals) shares the same #94 discipline: after a `/tree` switch
  * the raw file still holds abandoned turns, and an eviction recorded on an
  * abandoned branch must not project onto the live one. Forks inherit the view
  * of their shared prefix for the same reason compaction summaries do.

@@ -29,25 +29,29 @@ import "@earendil-works/pi-ai/providers/images/register-builtins";
 import { telemetryContext } from "../core/telemetry/context.js";
 import { telemetryCallInContext } from "../core/telemetry/producer.js";
 import { withAnthropicDiagnostics } from "./apis/anthropic-diagnostics.js";
-import { observeAnthropicResponse } from "./apis/anthropic-response.js";
+import { anthropicResponseStage } from "./apis/anthropic-response.js";
 import { withMainCacheRouting } from "./apis/cache-family.js";
 import { withCodexPromptItems } from "./apis/codex-prompt-items.js";
 import { withCodexTurnState } from "./apis/codex-turn-state.js";
-import { observeResponsesCacheDiagnostics } from "./apis/openai-cache-diagnostics.js";
+import { cacheDiagnosticStage } from "./apis/openai-cache-diagnostics.js";
 import { withProviderCheckpoint } from "./apis/openai-compaction.js";
 import { withResponsesOutputBudget } from "./apis/output-budget.js";
-import { observeResponsesModelId } from "./apis/responses-model-id.js";
-import { observeResponsesTransport } from "./apis/responses-transport.js";
-import { filterAssistantProseStream } from "./assistant-prose-stream.js";
+import { modelIdStage } from "./apis/responses-model-id.js";
+import { transportStage } from "./apis/responses-transport.js";
+import { proseStage } from "./assistant-prose-stream.js";
 import { withPancodeIdentity } from "./client-identity.js";
 import { normalizeContext } from "./context.js";
 import { getEngineEnvApiKey } from "./env-api-keys.js";
-import { onFirstGeneration } from "./generation-delta.js";
-import { observePayloadBytes } from "./payload-bytes.js";
-import { instrumentProviderCall, type ProviderCallScope } from "./provider-diagnostics.js";
+import { firstTokenStage } from "./generation-delta.js";
+import { payloadBytesStage } from "./payload-bytes.js";
+import type { ProviderCallScope } from "./provider-diagnostics.js";
+import { providerCallStage } from "./provider-diagnostics.js";
 import { researchCaptureFor } from "./research-capture.js";
-import { boundStreamIdle, type StreamIdleOption } from "./stream-idle.js";
-import { guardToolArgumentStream } from "./tool-argument-stream.js";
+import type { StreamIdleOption } from "./stream-idle.js";
+import { idleStage } from "./stream-idle.js";
+import type { RelayStage } from "./stream-relay.js";
+import { relayStream } from "./stream-relay.js";
+import { toolArgumentStage } from "./tool-argument-stream.js";
 import { zeroUsage } from "./types.js";
 
 export interface EngineRegisteredApiProvider extends ProviderStreams {
@@ -206,43 +210,24 @@ function wrapEngineStream<TOptions extends StreamOptions & StreamIdleOption>(
 	dispatch: (model: Model<Api>, context: Context, sized: TOptions | undefined) => AssistantMessageEventStream,
 	scope?: ProviderCallScope,
 	research?: { readonly settle: (serialized: string | undefined) => void },
+	firstToken?: RelayStage,
 ): AssistantMessageEventStream {
-	return filterAssistantProseStream(
-		boundStreamIdle(model, options, (idleBounded) =>
-			guardToolArgumentStream(model, context, idleBounded, (guarded) =>
-				observeResponsesCacheDiagnostics(model, context, guarded, (diagnosed) =>
-					instrumentProviderCall(
-						model,
-						withProviderCheckpoint(
-							model,
-							withAnthropicDiagnostics(
-								model,
-								context,
-								withCodexTurnState(model, context, withCodexPromptItems(model, diagnosed)),
-							),
-							context,
-						),
-						(effective) =>
-							observeAnthropicResponse(model, effective, (anthropic) =>
-								observeResponsesTransport(model, anthropic, (transport) =>
-									observeResponsesModelId(model, transport, (observed) =>
-										observePayloadBytes(
-											model,
-											observed,
-											(sized) => dispatch(model, context, sized),
-											research?.settle,
-											scope === "main",
-										),
-									),
-								),
-							),
-						scope,
-					),
-				),
-			),
-		),
-		model,
-	);
+	return relayStream(model, options, (sized) => dispatch(model, context, sized), [
+		firstToken,
+		proseStage(model),
+		idleStage(model),
+		toolArgumentStage(model, context),
+		cacheDiagnosticStage(model, context),
+		{ name: "codexPromptItems", options: (o) => withCodexPromptItems(model, o) },
+		{ name: "codexTurnState", options: (o) => withCodexTurnState(model, context, o) },
+		{ name: "anthropicDiagnostics", options: (o) => withAnthropicDiagnostics(model, context, o) },
+		{ name: "providerCheckpoint", options: (o) => withProviderCheckpoint(model, o, context) },
+		providerCallStage(model, scope),
+		anthropicResponseStage(model),
+		transportStage(model),
+		modelIdStage(model),
+		payloadBytesStage(model, research?.settle, scope === "main"),
+	]);
 }
 
 export function engineStream(
@@ -297,11 +282,11 @@ function scopedEngineStreamSimple(
 				},
 			}
 		: options;
-	const stream = wrapEngineStream(model, context, withResponse, dispatchEngineStreamSimple, scope, research);
-	if (!call) return stream;
+	const firstToken = call ? firstTokenStage(() => call.mark("firstToken"), call.delta) : undefined;
+	const stream = wrapEngineStream(model, context, withResponse, dispatchEngineStreamSimple, scope, research, firstToken);
 	// Pi's provider owns the request from here under transport option B; TTFT is firstToken minus send.end.
-	call.stage("send", "end");
-	return onFirstGeneration(stream, () => call.mark("firstToken"), call.delta);
+	call?.stage("send", "end");
+	return stream;
 }
 
 export async function completeEngineSimple(

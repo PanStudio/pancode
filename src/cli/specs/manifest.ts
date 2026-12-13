@@ -44,11 +44,6 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	],
 	["context map", "create a native interactive HTML codebase map", "context map [--out <path>] [--json]"],
 	["context refresh", "re-index the codemap and optionally update the Markdown wiki", "context refresh [--wiki]"],
-	[
-		"context replay",
-		"compare working-set policies over PanCode ledgers",
-		"context replay (--sessions <path>... | --synthetic <corpus>...) [options]",
-	],
 	["context reset", "clear accumulated project context artifacts", "context reset [--all] [--yes]"],
 	[
 		"context wiki",
@@ -415,7 +410,7 @@ export const TOP_LEVEL_USAGE: Readonly<Record<string, string>> = {
 		"uninstall [--keep-binary] [--keep-package] [--keep-config] [--keep-data] [--inactive] [--dry-run] [--yes] [--json]",
 	upgrade: "upgrade [--dry-run] [--channel=latest] [--post-install] [--rollback] [--restart] [--json]",
 	usage: "usage [report] [--repo <path>] [--days <n>] [--json]",
-	version: "version [--worker-specs | --build | --sandbox | --json]",
+	version: "version [--build | --sandbox | --json]",
 };
 
 /** How a flag carries its value in `help --json`: a switch, free text, a number, a duration (C11) or one of a set. */
