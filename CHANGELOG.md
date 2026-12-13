@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Dev extensions under `.pancode/dev/extensions` are now resolved from repository subdirectories through the project root and staged in PanCode's cache directory instead of the system temp directory.
+- Deleting a folder from the FOLDERS rail now refuses the folder PanCode is running in even when goal navigation is unavailable.
+- The Agents hub no longer files workers waiting between model rounds under "Needs input", matching the sidebar rail and footer count.
+- `/voice phone` now recognizes when `/attach` is off and offers to open a read-only observer line.
+- Toggling a favorite in `/model` now writes only `chat.modelPicker.favorites` to global settings instead of saving the merged project settings blob.
+- The Provider compaction setting (`context.compaction.provider`) in `/settings` now applies and saves when switched to `native`.
+- `/login` now masks pasted OAuth authorization codes and redirect URLs in the sign-in dialog.
 - Every model connection now has a data class, Yours, Hosted nothing kept or Hosted, which you can declare with `connections[].data`. Background memory and titles use only the session's own model or a Yours or nothing-kept connection unless you route them elsewhere, and a model that costs nothing no longer counts as local.
 - `pancode connections`, `/model`, `/routes` and the footer now show each connection's data class, and a free hosted model reads Hosted with a note that no charge says nothing about where the data goes.
 - After `/cwd` or Fork here into another folder, the model is told once that the conversation moved, so it does not reuse relative paths from the old folder.

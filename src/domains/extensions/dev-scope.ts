@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { cpSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
-import os from "node:os";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionCapabilityEnvelope, ExtensionDiagnostic } from "@pancode/sdk/pack";
 import { capabilityEnvelope, envelopeDigest, envelopeGrowth } from "@pancode/sdk/pack";
 import { registerDevRoot, releaseDevRoots } from "../../core/dev-roots.js";
 import { sha256Hex } from "../../core/hash.js";
 import { recordPackActivity } from "../../core/pack-activity.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { projectPackagesTrusted } from "../../core/workspace-trust.js";
+import { resolvePancodeDirs } from "../../core/xdg.js";
 import { extensionIdentity } from "./activity.js";
 import { evaluatePancodeCompatibility } from "./compatibility.js";
 import { findExtensionManifestPath, loadManifestFromRoot } from "./discovery.js";
@@ -19,6 +20,11 @@ import type { InstalledExtension } from "./types.js";
 
 /** Where PanCode looks for packages under development, relative to the workspace. */
 export const DEV_EXTENSIONS_DIR = path.join(".pancode", "dev", "extensions");
+
+/** Resolved directory holding dev extensions for the workspace containing `cwd`. */
+export function devExtensionsDir(cwd: string): string {
+	return path.join(pancodeProjectRoot(cwd, path.join("dev", "extensions")), ".pancode", "dev", "extensions");
+}
 
 /** One consent question the host asks the operator; never a permission rule or a model answer. */
 export interface DevConsentRequest {
@@ -130,7 +136,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 	}
 
 	private devFolders(): string[] {
-		const base = path.join(this.cwd(), DEV_EXTENSIONS_DIR);
+		const base = devExtensionsDir(this.cwd());
 		let names: string[];
 		try {
 			names = readdirSync(base).sort();
@@ -286,7 +292,9 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 
 	private copy(source: string, sourceDigest: string): DevCopy {
 		const fallbackId = path.basename(source);
-		const copyRoot = mkdtempSync(path.join(os.tmpdir(), "pancode-dev-extension-"));
+		const stageParent = path.join(resolvePancodeDirs().cache, "dev-extensions");
+		mkdirSync(stageParent, { recursive: true });
+		const copyRoot = mkdtempSync(path.join(stageParent, "copy-"));
 		const root = path.join(copyRoot, "package");
 		const failed = (text: string): DevCopy => ({
 			source,

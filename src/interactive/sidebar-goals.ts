@@ -17,6 +17,7 @@ import {
 	listGoalMembers,
 	moveGoalMember,
 	projectThread,
+	sessionActivityAt,
 	threadForMember,
 	threadHome,
 } from "../domains/session/index.js";
@@ -44,7 +45,7 @@ const UNKNOWN_EVIDENCE: Evidence = { plan: "unknown", git: "unknown", reasons: [
 const GIT_TIMEOUT_MS = 5_000;
 const FORGE_HOSTS: ReadonlySet<string> = new Set(["github.com"]);
 
-export interface GoalNavDeps {
+interface GoalNavDeps {
 	current(): SessionMeta | null;
 	waitingSessionId(): string | null;
 	/** Live and recent dispatch board rows, terminal included. */
@@ -82,7 +83,7 @@ export interface GoalNav {
 	currentEntry(): GoalEntry | undefined;
 	/** Attach `folder` to the current goal as a full workspace root, after the operator confirms. */
 	attachFolder(folder: string): Promise<SidebarGoalActionResult>;
-	/** Why work is live in `folder` or below it (this process, a live member, a running worker), or null. */
+	/** Why work is live in `folder` or below it (a live member, a running worker), or null. */
 	liveIn(folder: string): string | null;
 	dispose(): void;
 }
@@ -122,12 +123,10 @@ export function goalMemberToOpen(
 	if (preferred && (row.current || realFolder(preferred.cwd) === here)) return preferred;
 	const local = members
 		.filter((meta) => realFolder(meta.cwd) === here)
-		.sort((a, b) => (activity(b) > activity(a) ? 1 : activity(b) < activity(a) ? -1 : 0));
+		.sort((a, b) =>
+			sessionActivityAt(b) > sessionActivityAt(a) ? 1 : sessionActivityAt(b) < sessionActivityAt(a) ? -1 : 0,
+		);
 	return local[0] ?? preferred ?? members[0];
-}
-
-function activity(meta: SessionMeta): string {
-	return meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? "";
 }
 
 /** A live owner prevents a second resume, not a focus by heartbeat after a tab rename. */
@@ -597,7 +596,6 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 	};
 
 	const liveIn = (folder: string): string | null => {
-		if (isWithin(process.cwd(), folder)) return "This PanCode is running in that folder.";
 		for (const { row, thread } of read(true)) {
 			const folders = [
 				...row.folders,
