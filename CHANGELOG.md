@@ -27,15 +27,14 @@
 - Connections bound to a detected funding pool now resolve with live local evidence in route defaults and the scheduled-job spend ceiling, matching how the economy ledger settles them.
 
 - Compete runs in a directory other than the session's working directory now record their repository root on durable decision artifacts so crash reconciliation preserves their judged winner.
-- Omitted path-scoped handbook rules packed for dispatched workers now carry their path base so workers in subdirectories receive rules matching their paths.
 - `fleet.permissions.escalation.timeoutMs` now rejects values below 1 instead of clamping 0 or negative numbers to a 1 ms wait.
 - `pancode campaign` now copies fixture secret files (`.env`, private keys, credential files) empty even when running without an OS sandbox.
-- `pancode research` now takes over stale run locks atomically by rename and checks lock ownership before release so two concurrent resumes cannot write to one campaign journal.
+- `pancode research` now takes over a stale run lock by renaming its own lock over it only when the stale file is unchanged, and on release removes the lock only while it still holds it, so a finishing run no longer deletes the lock of a run that took over.
 - Bug reports filed by `/report` through `gh` now match the `### Steps` heading in the issue labeler so reports with reproduction steps are no longer tagged `needs-repro`.
 - The command guide and website summaries now document `/voice`, use `pancode hub` for extension lifecycle commands, match the `everyday` preset and `seat-stretch` playbook, and drop removed migration and `memory prune` references.
 - Twenty-four CLI commands now use the shared flag parser, accepting `--flag=value` consistently and offering unknown-flag suggestions.
 - The git hook drift check now also notices git config that names a program for `git mergetool` and `git difftool` (`.path`), `git send-email` (`sendemail.sendmailCmd`, or an `smtpServer` that is an absolute path), `git help` and `git web--browse` (`man.<tool>` and `browser.<tool>` `.cmd` and `.path`) and git gui tools (`guitool.<name>.cmd`).
-- `pancode doctor` and the YOLO acceptance prompt now warn accurately when main-session egress needs unavailable network isolation, and `pancode doctor` matches Ollama model aliases (`:latest` and untagged names) while Ollama probes read `/api/tags` once.
+- `pancode doctor` now matches Ollama model aliases (`:latest` and untagged names) while Ollama probes read `/api/tags` once.
 - Delegated ACP `execute` calls now judge array-shaped `command` inputs directly instead of falling back to `input` or `description`, fall back to `title` or `"unknown"` when `kind` is empty, and drain stdout before failing pending replies when a peer exits right after replying.
 - Remote MCP servers in `mcp.yaml` that declare `headers` or carry credentials in `url` now mark `mcp.yaml` as a secret path in the path policy.
 - Campaign, arena and research stores now share one project-root `.pancode/data/<id>` helper with `safeResourceWrite`, and session boot ensures `.pancode/.gitignore` at the project root instead of the process working directory.
@@ -74,7 +73,7 @@
 - A tool result carrying an information-flow label no longer drops its instruction-shaped content warning.
 - A git hook file written after a safety-judge approval no longer joins the hook baseline, so the next git command still asks the operator before running it outside the sandbox.
 - `verify(check="frontend")` now passes network-blocking flags to its headless browser on every platform and, in main sessions where bubblewrap with network isolation is available, runs it inside a read-only, network-disabled OS sandbox while keeping the browser's own renderer sandbox on other hosts.
-- Dispatch duplicate guard now checks the full dispatch arguments including `tasks`, `route`, `host`, `intent` and `worktree` and records completed runs from `runs[].exitCode`, so repeated identical dispatches in one turn are blocked while calls on a different route or scope proceed.
+- Dispatch duplicate guard now checks the full dispatch arguments including `tasks`, `route`, `host`, `intent` and `worktree` and records completed runs from `runs[].exitCode`, so repeating an identical dispatch that already completed successfully in the same turn is blocked while calls on a different route or scope proceed.
 - Code-step report excerpts and handoff outputs now redact secrets the same way `<step>.log` does, while host verification still evaluates the raw command capture before masking output tails.
 - When `XDG_RUNTIME_DIR` and `PANCODE_VERIFICATION_SLOT_DIR` are unset, the host-verification slot lock now falls back to `<state>/verification-slot` inside the PanCode state directory instead of the system temp directory.
 - Gate decision artifacts are now pruned when their runs leave the run ledger ring, while compete winners still awaiting confirmation are kept.
@@ -113,9 +112,9 @@
 - Setting a value that project settings cannot hold, such as raising autonomy or loosening sandbox policy with `pancode config set --scope project`, now refuses before writing or trusting `.pancode/settings.local.yaml`.
 - Reading a non-regular file such as a named pipe in the state directory now fails promptly instead of hanging the reader.
 - A plugin install or catalog check whose Git command fails to start now reports the error instead of terminating PanCode.
-- Every model connection now has a data class, Yours, Hosted nothing kept or Hosted, which you can declare with `connections[].data`. Background memory and titles use only the session's own model or a Yours or nothing-kept connection unless you route them elsewhere, and a model that costs nothing no longer counts as local.
+- Every model connection now has a data class, Yours, Hosted nothing kept or Hosted, which you can declare with `connections[].data`. Background memory and titles use only the session's own connection or a Yours or nothing-kept connection unless you route them elsewhere, and a model that costs nothing no longer counts as local.
 - `pancode connections`, `/model`, `/routes` and the footer now show each connection's data class, and a free hosted model reads Hosted with a note that no charge says nothing about where the data goes.
-- `pancode fleet hosts discover`, Settings → Workers (**Find my machines**) and first-run setup now list your own Tailscale computers and SSH config aliases together, filtering out other users' peers, tagged or shared peers and phones, noting that Windows machines cannot run workers, and reporting Tailscale SSH browser confirmation prompts during host setup.
+- `pancode fleet hosts discover`, Settings → Workers (**Find my machines**) and first-run setup now list your own Tailscale computers and SSH config aliases together, filtering out other users' peers, tagged or shared peers and phones (the CLI and Settings note that Windows machines cannot run workers, and first-run setup leaves them out), and reporting Tailscale SSH browser confirmation prompts during host setup.
 - After `/cwd` or Fork here into another folder, the model is told once that the conversation moved, so it does not reuse relative paths from the old folder.
 - `/cwd <folder>` moves the conversation you are in to another folder: PanCode asks you to trust that folder's project configuration first when it has any, then restarts there with the whole conversation. `/cwd` alone shows the current folder.
 - `/restart` now refuses while a scheduled job is active or paused and says how many, and after `/new` or `/resume` it reopens the conversation you are in instead of the one PanCode was started with.
