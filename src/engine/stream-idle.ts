@@ -18,16 +18,9 @@
  */
 
 import { performance } from "node:perf_hooks";
-import type {
-	Api,
-	AssistantMessage,
-	AssistantMessageEvent,
-	AssistantMessageEventStream,
-	Model,
-	StreamOptions,
-} from "@earendil-works/pi-ai";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, AssistantMessageEvent, Model, StreamOptions } from "@earendil-works/pi-ai";
 import { hasAssistantGenerationDelta } from "./generation-delta.js";
+import type { RelayControl, RelayStage } from "./stream-relay.js";
 import { zeroUsage } from "./types.js";
 
 /** The reason a stalled stream's message carries, read by the call journal as `stall_mid_stream`. */
@@ -92,25 +85,13 @@ export function isStreamProgressEvent(event: unknown): boolean {
 	return typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0;
 }
 
-/** Run `invoke` under the caller's idle bound, if it asked for one; the bound option never reaches the provider. */
-export function boundStreamIdle<T extends StreamOptions>(
-	model: Model<Api>,
-	options: (T & StreamIdleOption) | undefined,
-	invoke: (options: T | undefined) => AssistantMessageEventStream,
-	clock: StreamIdleClock = systemClock,
-): AssistantMessageEventStream {
-	if (options === undefined || !("streamIdle" in options)) return invoke(options);
-	const { streamIdle: bound, ...rest } = options;
-	const inner = rest as unknown as T;
-	if (bound === undefined || (!(bound.ms > 0) && bound.firstTokenMs === undefined)) return invoke(inner);
-
-	const output = createAssistantMessageEventStream();
-	const controller = new AbortController();
-	const signal = inner.signal ? AbortSignal.any([inner.signal, controller.signal]) : controller.signal;
+/** Enforce the caller's idle bound when requested; the bound option never reaches the provider. */
+export function idleStage(model: Model<Api>, clock: StreamIdleClock = systemClock): RelayStage {
+	let bound: StreamIdleBound | undefined;
+	let control: RelayControl | undefined;
 	let lastPartial: AssistantMessage | undefined;
-	let lastEventAt = clock.now();
+	let lastEventAt = 0;
 	let awaitingFirst = true;
-	let settled = false;
 	let timer: unknown = null;
 
 	const basis = (): Omit<AssistantMessage, "stopReason"> =>
@@ -130,10 +111,9 @@ export function boundStreamIdle<T extends StreamOptions>(
 		timer = null;
 	};
 	const stop = (reason: "aborted" | "error", errorMessage: string): void => {
-		if (settled) return;
-		settled = true;
+		if (!control || control.settled) return;
 		clear();
-		inner.signal?.removeEventListener("abort", cancel);
+		control.callerSignal?.removeEventListener("abort", cancel);
 		const message = {
 			...basis(),
 			stopReason: reason,
@@ -142,16 +122,14 @@ export function boundStreamIdle<T extends StreamOptions>(
 				? { pancodeAbortReason: awaitingFirst ? "stream_stall_first_token" : STREAM_STALL_ABORT_REASON }
 				: {}),
 		};
-		output.push({ type: "error", reason, error: message });
-		output.end(message);
-		controller.abort(new Error(errorMessage));
+		control.settle(message);
 	};
 	const cancel = () => stop("aborted", "Request canceled");
 	const schedule = (delayMs: number): void => {
 		timer = clock.setTimeout(
 			() => {
 				timer = null;
-				if (settled) return;
+				if (!bound || !control || control.settled) return;
 				const idleMs = clock.now() - lastEventAt;
 				const limit = awaitingFirst ? (bound.firstTokenMs ?? 0) : bound.ms;
 				if (idleMs < limit) schedule(limit - idleMs);
@@ -161,6 +139,7 @@ export function boundStreamIdle<T extends StreamOptions>(
 		);
 	};
 	const touch = (event?: AssistantMessageEvent): void => {
+		if (!bound) return;
 		if (awaitingFirst) {
 			if (!event || !hasAssistantGenerationDelta(event)) return;
 			awaitingFirst = false;
@@ -170,45 +149,50 @@ export function boundStreamIdle<T extends StreamOptions>(
 		lastEventAt = clock.now();
 	};
 
-	void (async () => {
-		try {
+	return {
+		name: "idle",
+		options(options, ctl) {
+			if (options === undefined || !("streamIdle" in options)) return options;
+			const { streamIdle: requested, ...rest } = options as StreamOptions & StreamIdleOption;
+			const inner: StreamOptions = rest;
+			if (requested === undefined || (!(requested.ms > 0) && requested.firstTokenMs === undefined)) return inner;
+			bound = requested;
+			control = ctl;
+			lastEventAt = clock.now();
 			if (bound.firstTokenMs !== undefined) {
-				if (inner.signal?.aborted) return cancel();
-				inner.signal?.addEventListener("abort", cancel, { once: true });
+				if (ctl.callerSignal?.aborted) {
+					cancel();
+					return inner;
+				}
+				ctl.callerSignal?.addEventListener("abort", cancel, { once: true });
 				if (bound.firstTokenMs > 0) schedule(bound.firstTokenMs);
 			}
-			const source = invoke({
+			return {
 				...inner,
-				signal,
+				signal: ctl.signal,
 				onProviderStreamEvent: async (data, eventModel) => {
-					if (!settled) touch();
+					if (!ctl.settled) touch();
 					await inner.onProviderStreamEvent?.(data, eventModel);
 				},
-			} as T);
-			for await (const event of source) {
-				if (settled) return;
-				touch(event);
-				if ("partial" in event) lastPartial = event.partial;
-				output.push(event);
-				if (event.type === "done" || event.type === "error") return;
-			}
-			if (settled) return;
-			const result = await source.result();
-			if (!settled) output.end(result);
-		} catch (cause) {
-			if (settled) return;
-			const message: AssistantMessage = {
-				...basis(),
-				stopReason: signal.aborted ? "aborted" : "error",
-				errorMessage: cause instanceof Error ? cause.message : String(cause),
 			};
-			output.push({ type: "error", reason: message.stopReason as "aborted" | "error", error: message });
-			output.end(message);
-		} finally {
-			settled = true;
-			inner.signal?.removeEventListener("abort", cancel);
+		},
+		event(event) {
+			if (!bound) return event;
+			touch(event);
+			if ("partial" in event) lastPartial = event.partial;
+			return event;
+		},
+		thrown(base) {
+			if (!bound || !control) return false;
+			return {
+				...basis(),
+				stopReason: control.signal.aborted ? "aborted" : "error",
+				...(base.errorMessage !== undefined ? { errorMessage: base.errorMessage } : {}),
+			};
+		},
+		dispose() {
 			clear();
-		}
-	})();
-	return output;
+			control?.callerSignal?.removeEventListener("abort", cancel);
+		},
+	};
 }

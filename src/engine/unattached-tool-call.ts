@@ -1,16 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import {
-	type Api,
-	type AssistantMessage,
-	type AssistantMessageEventStream,
-	createAssistantMessageEventStream,
-	type Model,
-	type Tool,
-	type ToolCall,
-} from "@earendil-works/pi-ai";
+import type { AssistantMessage, Tool, ToolCall } from "@earendil-works/pi-ai";
 import { ToolNames } from "../core/tool-names.js";
-import { emitStreamCatchError } from "./assistant-prose-stream.js";
+import type { RelayStage } from "./stream-relay.js";
 import { explainToolArgumentsError } from "./tool-argument-refusal.js";
 
 /**
@@ -25,12 +17,8 @@ import { explainToolArgumentsError } from "./tool-argument-refusal.js";
  * the original call, since the gateway would run on the empty object Pi left,
  * and their parse error is rewritten here so Pi's refusal says what to resend.
  */
-export function routeUnattachedToolCalls(
-	source: AssistantMessageEventStream,
-	tools: ReadonlyArray<Tool> | undefined,
-	model: Model<Api>,
-): AssistantMessageEventStream {
-	if (!tools?.length) return source;
+export function unattachedStage(tools: ReadonlyArray<Tool> | undefined): RelayStage | undefined {
+	if (!tools?.length) return undefined;
 	const attached = new Set(tools.map((tool) => tool.name));
 	const gateway = attached.has(ToolNames.Gateway);
 	const routeCall = (call: ToolCall): ToolCall => {
@@ -43,21 +31,26 @@ export function routeUnattachedToolCalls(
 		...message,
 		content: message.content.map((block) => (block.type === "toolCall" ? routeCall(block) : block)),
 	});
-	const output = createAssistantMessageEventStream();
 	let lastPartial: AssistantMessage | undefined;
-	void (async () => {
-		try {
-			for await (const event of source) {
-				if ("partial" in event) lastPartial = event.partial;
-				if (event.type === "toolcall_end")
-					output.push({ ...event, toolCall: routeCall(event.toolCall), partial: route(event.partial) });
-				else if (event.type === "done") output.push({ ...event, message: route(event.message) });
-				else output.push(event);
-			}
-			output.end(route(await source.result()));
-		} catch (cause) {
-			emitStreamCatchError(output, model, cause, lastPartial);
-		}
-	})();
-	return output;
+	return {
+		name: "unattached-tool-call",
+		event(event) {
+			if ("partial" in event) lastPartial = event.partial;
+			if (event.type === "toolcall_end")
+				return { ...event, toolCall: routeCall(event.toolCall), partial: route(event.partial) };
+			if (event.type === "done") return { ...event, message: route(event.message) };
+			return event;
+		},
+		terminal(message, via) {
+			return via === "result" ? route(message) : undefined;
+		},
+		thrown(base, phase) {
+			if (phase === "open") return false;
+			return {
+				...(lastPartial ?? base),
+				stopReason: base.stopReason,
+				errorMessage: base.errorMessage,
+			};
+		},
+	};
 }

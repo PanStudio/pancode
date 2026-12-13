@@ -1,23 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type {
-	Api,
-	AssistantMessage,
-	AssistantMessageEventStream,
-	Model,
-	ProviderResponse,
-	StreamOptions,
-} from "@earendil-works/pi-ai";
-import {
-	appendAssistantMessageDiagnostic,
-	createAssistantMessageEventStream,
-	registerSessionResourceCleanup,
-} from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, ProviderResponse } from "@earendil-works/pi-ai";
+import { appendAssistantMessageDiagnostic, registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import { sha256Hex } from "../../core/hash.js";
 import type { ResponseModelIdObservation } from "../../core/response-model-id.js";
 import type { CacheReadField } from "../../core/token-split.js";
 import { isRecord } from "../../core/type-guards.js";
-import { type AnthropicResponseObservation, zeroUsage } from "../types.js";
+import type { RelayStage } from "../stream-relay.js";
+import type { AnthropicResponseObservation } from "../types.js";
 import { withProxyConnectionNote } from "./proxy-connection-error.js";
 
 const RATE_LIMIT_PREFIX = "anthropic-ratelimit-unified-";
@@ -49,12 +39,8 @@ function threadRequestOf(body: unknown): "create" | "continue" | "none" {
 }
 
 /** Record every Anthropic response Pi reports, refused and retried ones included (#423), and restart idle threads. */
-export function observeAnthropicResponse<T extends StreamOptions>(
-	model: Model<Api>,
-	options: T | undefined,
-	invoke: (options: T | undefined) => AssistantMessageEventStream,
-): AssistantMessageEventStream {
-	if (model.api !== "anthropic-messages") return invoke(options);
+export function anthropicResponseStage(model: Model<Api>): RelayStage | undefined {
+	if (model.api !== "anthropic-messages") return undefined;
 	const observation: AnthropicResponseObservation = {
 		observedAt: new Date().toISOString(),
 		status: null,
@@ -65,107 +51,14 @@ export function observeAnthropicResponse<T extends StreamOptions>(
 		rateLimit: {},
 		messageStart: null,
 	};
-	const fetchImpl = options?.fetch ?? ((url, init) => globalThis.fetch(url, init));
 	const threadRequests: NonNullable<AnthropicResponseObservation["threadRequests"]> = [];
-	const sessionId = options?.sessionId;
-	const onPayload = options?.onPayload;
-	const onResponse = options?.onResponse;
+	let sessionId: string | undefined;
 	let fullPayload: unknown;
 	const restarts = new Map<string, boolean>();
 	let restarted = false;
 	let restartSkipped = false;
 	// Whether the reply carried a cache read count, so a read of zero is a miss and not an omission (PV-8).
 	let cacheReadField: CacheReadField = "omitted";
-	const onProviderStreamEvent = options?.onProviderStreamEvent;
-	const source = invoke({
-		...options,
-		onPayload: async (payload: unknown, payloadModel: Model<Api>) => {
-			const replacement = await onPayload?.(payload, payloadModel);
-			fullPayload = replacement === undefined ? payload : replacement;
-			return replacement;
-		},
-		fetch: async (url, init) => {
-			if (
-				sessionId &&
-				threadRequestOf(init?.body) === "continue" &&
-				/^https:\/\/api\.anthropic\.com(?:[/:]|$)/u.test(url instanceof Request ? url.url : String(url))
-			) {
-				const wire: unknown = JSON.parse(String(init?.body));
-				if (isRecord(wire) && isRecord(wire.thread) && typeof wire.thread.previous_message_id === "string") {
-					const previousId = wire.thread.previous_message_id;
-					const reply = threadReplies.get(sessionId);
-					// Keep the verdict across retries; wall time additionally catches hosts whose monotonic clock suspends.
-					const expired =
-						restarts.get(previousId) ??
-						(reply?.id !== previousId ||
-							performance.now() - reply.monotonicAt > THREAD_IDLE_LIMIT_MS ||
-							Date.now() - reply.wallAt > THREAD_IDLE_LIMIT_MS);
-					restarts.set(previousId, expired);
-					if (expired) {
-						const { thread: _thread, ...rest } = wire;
-						const rebuilt = isRecord(fullPayload)
-							? {
-									...rest,
-									messages: fullPayload.messages,
-									...(fullPayload.system === undefined ? {} : { system: fullPayload.system }),
-									...(fullPayload.tools === undefined ? {} : { tools: fullPayload.tools }),
-									thread: { type: "create" },
-								}
-							: undefined;
-						// Pi strips only these three fields; the SDK moves its routing fields into headers.
-						// A changed adapter must fall back through Pi, not send a partially reconstructed request.
-						if (
-							rebuilt &&
-							Array.isArray(rebuilt.messages) &&
-							isRecord(fullPayload) &&
-							Object.entries(fullPayload).every(
-								([key, value]) =>
-									value === undefined ||
-									["betas", "user_profile_id", "workspace_id"].includes(key) ||
-									Object.hasOwn(rebuilt, key),
-							)
-						) {
-							const headers = new Headers(init?.headers);
-							headers.delete("content-length");
-							init = { ...init, headers, body: JSON.stringify(rebuilt) };
-							restarted = true;
-						} else {
-							restartSkipped = true;
-						}
-					}
-				}
-			}
-			// Only the wire body says whether Pi continued a thread; the payload hook sees the request before that.
-			threadRequests.push(threadRequestOf(init?.body));
-			if (threadRequests.some((kind) => kind !== "none")) observation.threadRequests = threadRequests;
-			return fetchImpl(url, init);
-		},
-		onResponse: async (response: ProviderResponse, responseModel: Model<Api>) => {
-			const { headers } = response;
-			observation.observedAt = new Date().toISOString();
-			observation.status = response.status;
-			observation.attempts++;
-			observation.requestId = headers["request-id"] ?? null;
-			const organization = headers["anthropic-organization-id"];
-			observation.accountScope = organization ? sha256Hex(organization).slice(0, 12) : null;
-			observation.retryAfterSeconds = retryAfterSeconds(headers["retry-after"]);
-			observation.rateLimit = {};
-			for (const [key, value] of Object.entries(headers)) {
-				if (key.startsWith(RATE_LIMIT_PREFIX)) observation.rateLimit[key.slice(RATE_LIMIT_PREFIX.length)] = value;
-			}
-			await onResponse?.(response, responseModel);
-		},
-		onProviderStreamEvent: async (data: unknown, eventModel: Model<Api>) => {
-			if (isRecord(data) && data.type === "message_start" && isRecord(data.message)) {
-				const { content: _content, ...message } = data.message;
-				observation.messageStart = structuredClone(message);
-			}
-			const usage = isRecord(data) ? (isRecord(data.message) ? data.message.usage : data.usage) : undefined;
-			const read = isRecord(usage) ? usage.cache_read_input_tokens : undefined;
-			if (typeof read === "number" && Number.isFinite(read) && read >= 0) cacheReadField = "sent";
-			await onProviderStreamEvent?.(data, eventModel);
-		},
-	} as T);
 	const annotate = (terminal: AssistantMessage): void => {
 		if (restarted)
 			appendAssistantMessageDiagnostic(terminal, {
@@ -190,57 +83,139 @@ export function observeAnthropicResponse<T extends StreamOptions>(
 		terminal.responseModelIdObservation = modelIdObservation;
 		if (reportedModelId && reportedModelId !== model.id) terminal.responseModel = reportedModelId;
 	};
-	const output = createAssistantMessageEventStream();
-	void (async () => {
-		try {
-			for await (const event of source) {
-				if (event.type === "done" || event.type === "error") {
-					const terminal = event.type === "done" ? event.message : event.error;
+	return {
+		name: "anthropic-response",
+		options(options) {
+			const fetchImpl = options?.fetch ?? ((url, init) => globalThis.fetch(url, init));
+			const currentSessionId = options?.sessionId;
+			sessionId = currentSessionId;
+			const onPayload = options?.onPayload;
+			const onResponse = options?.onResponse;
+			const onProviderStreamEvent = options?.onProviderStreamEvent;
+			return {
+				...options,
+				onPayload: async (payload: unknown, payloadModel: Model<Api>) => {
+					const replacement = await onPayload?.(payload, payloadModel);
+					fullPayload = replacement === undefined ? payload : replacement;
+					return replacement;
+				},
+				fetch: async (url, init) => {
 					if (
-						event.type === "done" &&
-						sessionId &&
-						terminal.responseId !== undefined &&
-						terminal.responseModel === undefined &&
-						(threadRequests.at(-1) === "create" || threadRequests.at(-1) === "continue")
+						currentSessionId &&
+						threadRequestOf(init?.body) === "continue" &&
+						/^https:\/\/api\.anthropic\.com(?:[/:]|$)/u.test(url instanceof Request ? url.url : String(url))
 					) {
-						threadReplies.delete(sessionId);
-						threadReplies.set(sessionId, {
-							id: terminal.responseId,
-							monotonicAt: performance.now(),
-							wallAt: Date.now(),
-						});
-						if (threadReplies.size > MAX_THREAD_REPLIES) {
-							const oldest = threadReplies.keys().next().value;
-							if (oldest !== undefined) threadReplies.delete(oldest);
+						const wire: unknown = JSON.parse(String(init?.body));
+						if (isRecord(wire) && isRecord(wire.thread) && typeof wire.thread.previous_message_id === "string") {
+							const previousId = wire.thread.previous_message_id;
+							const reply = threadReplies.get(currentSessionId);
+							// Keep the verdict across retries; wall time additionally catches hosts whose monotonic clock suspends.
+							const expired =
+								restarts.get(previousId) ??
+								(reply?.id !== previousId ||
+									performance.now() - reply.monotonicAt > THREAD_IDLE_LIMIT_MS ||
+									Date.now() - reply.wallAt > THREAD_IDLE_LIMIT_MS);
+							restarts.set(previousId, expired);
+							if (expired) {
+								const { thread: _thread, ...rest } = wire;
+								const rebuilt = isRecord(fullPayload)
+									? {
+											...rest,
+											messages: fullPayload.messages,
+											...(fullPayload.system === undefined ? {} : { system: fullPayload.system }),
+											...(fullPayload.tools === undefined ? {} : { tools: fullPayload.tools }),
+											thread: { type: "create" },
+										}
+									: undefined;
+								// Pi strips only these three fields; the SDK moves its routing fields into headers.
+								// A changed adapter must fall back through Pi, not send a partially reconstructed request.
+								if (
+									rebuilt &&
+									Array.isArray(rebuilt.messages) &&
+									isRecord(fullPayload) &&
+									Object.entries(fullPayload).every(
+										([key, value]) =>
+											value === undefined ||
+											["betas", "user_profile_id", "workspace_id"].includes(key) ||
+											Object.hasOwn(rebuilt, key),
+									)
+								) {
+									const headers = new Headers(init?.headers);
+									headers.delete("content-length");
+									init = { ...init, headers, body: JSON.stringify(rebuilt) };
+									restarted = true;
+								} else {
+									restartSkipped = true;
+								}
+							}
 						}
 					}
-					if (event.type === "error") {
-						if (terminal.errorMessage !== undefined)
-							terminal.errorMessage = withProxyConnectionNote(terminal.errorMessage, model.baseUrl);
+					// Only the wire body says whether Pi continued a thread; the payload hook sees the request before that.
+					threadRequests.push(threadRequestOf(init?.body));
+					if (threadRequests.some((kind) => kind !== "none")) observation.threadRequests = threadRequests;
+					return fetchImpl(url, init);
+				},
+				onResponse: async (response: ProviderResponse, responseModel: Model<Api>) => {
+					const { headers } = response;
+					observation.observedAt = new Date().toISOString();
+					observation.status = response.status;
+					observation.attempts++;
+					observation.requestId = headers["request-id"] ?? null;
+					const organization = headers["anthropic-organization-id"];
+					observation.accountScope = organization ? sha256Hex(organization).slice(0, 12) : null;
+					observation.retryAfterSeconds = retryAfterSeconds(headers["retry-after"]);
+					observation.rateLimit = {};
+					for (const [key, value] of Object.entries(headers)) {
+						if (key.startsWith(RATE_LIMIT_PREFIX)) observation.rateLimit[key.slice(RATE_LIMIT_PREFIX.length)] = value;
 					}
-					annotate(terminal);
-				}
-				output.push(event);
-			}
-			output.end();
-		} catch (cause) {
-			const reason = cause instanceof Error && cause.name === "AbortError" ? "aborted" : "error";
-			const error: AssistantMessage & { anthropicResponse: AnthropicResponseObservation } = {
-				role: "assistant",
-				content: [],
-				api: model.api,
-				provider: model.provider,
-				model: model.id,
-				usage: zeroUsage(),
-				stopReason: reason,
-				errorMessage: withProxyConnectionNote(cause instanceof Error ? cause.message : String(cause), model.baseUrl),
-				timestamp: Date.now(),
-				anthropicResponse: observation,
+					await onResponse?.(response, responseModel);
+				},
+				onProviderStreamEvent: async (data: unknown, eventModel: Model<Api>) => {
+					if (isRecord(data) && data.type === "message_start" && isRecord(data.message)) {
+						const { content: _content, ...message } = data.message;
+						observation.messageStart = structuredClone(message);
+					}
+					const usage = isRecord(data) ? (isRecord(data.message) ? data.message.usage : data.usage) : undefined;
+					const read = isRecord(usage) ? usage.cache_read_input_tokens : undefined;
+					if (typeof read === "number" && Number.isFinite(read) && read >= 0) cacheReadField = "sent";
+					await onProviderStreamEvent?.(data, eventModel);
+				},
 			};
-			annotate(error);
-			output.push({ type: "error", reason, error });
-			output.end(error);
-		}
-	})();
-	return output;
+		},
+		terminal(message, via) {
+			if (via !== "event") return undefined;
+			const isError = message.stopReason === "error" || message.stopReason === "aborted";
+			if (
+				!isError &&
+				sessionId &&
+				message.responseId !== undefined &&
+				message.responseModel === undefined &&
+				(threadRequests.at(-1) === "create" || threadRequests.at(-1) === "continue")
+			) {
+				threadReplies.delete(sessionId);
+				threadReplies.set(sessionId, {
+					id: message.responseId,
+					monotonicAt: performance.now(),
+					wallAt: Date.now(),
+				});
+				if (threadReplies.size > MAX_THREAD_REPLIES) {
+					const oldest = threadReplies.keys().next().value;
+					if (oldest !== undefined) threadReplies.delete(oldest);
+				}
+			}
+			if (isError && message.errorMessage !== undefined)
+				message.errorMessage = withProxyConnectionNote(message.errorMessage, model.baseUrl);
+			annotate(message);
+			return undefined;
+		},
+		thrown(base, phase) {
+			// Dispatch ran outside the old wrapper's try, so only throws while reading the stream are caught here.
+			if (phase === "open") return false;
+			if (base.errorMessage !== undefined)
+				base.errorMessage = withProxyConnectionNote(base.errorMessage, model.baseUrl);
+			(base as AssistantMessage & { anthropicResponse?: AnthropicResponseObservation }).anthropicResponse = observation;
+			annotate(base);
+			return base;
+		},
+	};
 }

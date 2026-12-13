@@ -112,7 +112,7 @@ import { createEngineAgent } from "../../src/engine/agent.js";
 import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
 import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
 import { LOCAL_CONTEXT_OVERFLOW_PREFIX } from "../../src/engine/apis/output-budget.js";
-import { filterAssistantProseStream } from "../../src/engine/assistant-prose-stream.js";
+import { proseStage } from "../../src/engine/assistant-prose-stream.js";
 import {
 	callReadWidth,
 	callRepeatsAsRead,
@@ -131,6 +131,7 @@ import {
 	resumeSession,
 	sessionPaths,
 } from "../../src/engine/session.js";
+import { relayStream } from "../../src/engine/stream-relay.js";
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createThrashOutcome } from "../../src/engine/worker-thrash-outcome.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
@@ -1881,7 +1882,7 @@ describe("contracts/assistant-text-tool-order", () => {
 			{ apiKey: "sk-test", fetch: async () => sse(frames) },
 		);
 		const events: Array<{ type: string; delta?: string }> = [];
-		for await (const event of filterAssistantProseStream(source, model)) {
+		for await (const event of relayStream(model, undefined, () => source, [proseStage(model)])) {
 			if (event.type === "error") throw new Error(event.error.errorMessage ?? "stream error");
 			events.push(event.type === "text_delta" ? { type: event.type, delta: event.delta } : { type: event.type });
 		}
