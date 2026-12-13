@@ -60,7 +60,7 @@ function formatStopLiveSessionNotice(
 		return {
 			ok: true,
 			exited: false,
-			text: `"${safeLabel}" runs on ${host}. It was asked to stop and answers within ${formatWaitClock(HEARTBEAT_INTERVAL_MS)}.`,
+			text: `"${safeLabel}" runs on ${host}. It was asked to stop; that computer checks for the request every ${formatWaitClock(HEARTBEAT_INTERVAL_MS)}.`,
 		};
 	}
 	if (result.action === "signaled") {

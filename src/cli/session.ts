@@ -765,7 +765,7 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 			pid: stopped.pid,
 			ageMs: stopped.ageMs,
 			action: stopped.action,
-			...(stopped.action === "signaled" ? { exited: stopped.exited } : {}),
+			...(stopped.action === "signaled" || stopped.exited === true ? { exited: stopped.exited } : {}),
 			message: stopped.message,
 		},
 		json,

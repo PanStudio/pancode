@@ -151,7 +151,17 @@ export function findLiveSessionForManagedPid(
 	if (!Number.isSafeInteger(ownerPid) || ownerPid <= 0) return null;
 	if (ownerBirthToken !== null && processBirthToken(ownerPid) !== ownerBirthToken) return null;
 	const localHost = hostname();
-	const matches = listLiveSessions().sessions.filter(
+	const sessions = listLiveSessions().sessions;
+	const directMatches = sessions.filter(
+		(view) =>
+			view.record.host === localHost &&
+			view.record.pid === ownerPid &&
+			ownerOnThisHost(view) === "alive" &&
+			view.record.pid !== process.pid,
+	);
+	if (directMatches.length === 1) return directMatches[0]?.record.id ?? null;
+	if (directMatches.length > 1) return null;
+	const matches = sessions.filter(
 		(view) =>
 			view.record.host === localHost &&
 			!view.stale &&
