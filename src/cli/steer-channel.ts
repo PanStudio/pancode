@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import { Socket } from "node:net";
 import * as readline from "node:readline";
 import { StringDecoder } from "node:string_decoder";
+import { errorText } from "../core/type-guards.js";
 
 /** How long a FIFO read side that ended without a byte waits before it opens again. */
 const EMPTY_FIFO_REOPEN_MS = 50;
@@ -168,7 +169,7 @@ export function steerChannelRefusal(filePath: string): string | undefined {
 	try {
 		stats = fs.statSync(filePath);
 	} catch (err) {
-		return (err as NodeJS.ErrnoException).code === "ENOENT" ? "no such file or FIFO" : String((err as Error).message);
+		return (err as NodeJS.ErrnoException).code === "ENOENT" ? "no such file or FIFO" : errorText(err);
 	}
 	if (!stats.isFIFO() && !stats.isFile()) return "not a FIFO or regular file";
 	try {

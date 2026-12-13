@@ -24,7 +24,6 @@ import {
 import {
 	ATTACH_PROTOCOL_VERSION,
 	ATTACH_ROLES,
-	type AttachProtocolVersion,
 	type AttachRole,
 	parseAttachEvent,
 } from "../domains/attach/protocol.js";
@@ -47,7 +46,7 @@ function currentOwnerIdentity(sessionId: string): AttachOwnerIdentity | null {
 	return live === undefined ? null : { host: live.record.host, pid: live.record.pid, birth: live.record.birth };
 }
 
-const USAGE = `usage: pancode session attach <id> [--role observer|approver|pair] [--label <name>] [--json [--protocol 1|2]]
+const USAGE = `usage: pancode session attach <id> [--role observer|approver|pair] [--label <name>] [--json]
 
 Attach to a session running in an interactive terminal on this host, after its operator ran
 /attach observe, /attach approve or /attach pair. You hold the lower of --role (default observer)
@@ -57,8 +56,7 @@ Type to message the session (when holding input control); :approve [id] and :den
 the session (approver, pair); :interrupt stops the run; :control shows holder and admitted link IDs;
 :handover <linkId> hands input control to an eligible admitted link; :reclaim reclaims after loss (owner);
 :stop ends the host (authorized holder); :quit leaves.
---json prints the host's NDJSON events and sends each stdin line as one command, at attach protocol v1 unless
---protocol 2 (ask, reply, interrupt, brief, question, run and job events, control commands, a hello manifest).
+--json prints the host's NDJSON events and sends each stdin line as one command (attach protocol v2).
 `;
 
 interface AttachArgs {
@@ -66,7 +64,6 @@ interface AttachArgs {
 	role: AttachRole;
 	label?: string;
 	json: boolean;
-	version: AttachProtocolVersion;
 }
 
 /** The command line, or the problem with it. */
@@ -75,7 +72,6 @@ function parseAttachArgs(args: ReadonlyArray<string>): AttachArgs | string {
 		json: { kind: "boolean" },
 		role: { kind: "value" },
 		label: { kind: "value" },
-		protocol: { kind: "value" },
 	});
 	if (!parsed.ok) return parsed.message;
 	const [id, extra] = parsed.positional;
@@ -90,12 +86,7 @@ function parseAttachArgs(args: ReadonlyArray<string>): AttachArgs | string {
 		else return `--role is one of ${ATTACH_ROLES.join(", ")}`;
 	}
 	const label = parsed.flags.label;
-	const protocol = parsed.flags.protocol;
-	// A --json consumer reads the wire itself, so it stays on v1 until it names v2; this terminal renders v2 itself.
-	if (protocol !== undefined && protocol !== "1" && protocol !== "2") return "--protocol is 1 or 2";
-	if (protocol !== undefined && !json) return "--protocol applies to --json";
-	const version: AttachProtocolVersion = json && protocol !== "2" ? 1 : ATTACH_PROTOCOL_VERSION;
-	return { id, role, json, version, ...(label !== undefined ? { label } : {}) };
+	return { id, role, json, ...(label !== undefined ? { label } : {}) };
 }
 
 export async function runSessionAttach(args: ReadonlyArray<string>): Promise<number> {
@@ -160,7 +151,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 		};
 		const leave = (): void => {
 			stopReason = "explicit";
-			send({ v: parsed.version, type: "bye" });
+			send({ v: ATTACH_PROTOCOL_VERSION, type: "bye" });
 			finish(0);
 		};
 		process.on("SIGINT", leave);
@@ -185,7 +176,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 				if ("quit" in typed) leave();
 				else if (!connected) {
 					if (!("nothing" in typed)) process.stderr.write("attach: reconnecting; command not sent\n");
-				} else if ("command" in typed) send({ v: parsed.version, ...typed.command });
+				} else if ("command" in typed) send({ v: ATTACH_PROTOCOL_VERSION, ...typed.command });
 				else if ("problem" in typed) process.stderr.write(`attach: ${typed.problem}\n`);
 			});
 			input.on("close", () => {
@@ -271,7 +262,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 				}
 				connected = true;
 				send({
-					v: parsed.version,
+					v: ATTACH_PROTOCOL_VERSION,
 					type: "hello",
 					role: parsed.role,
 					...(parsed.label !== undefined ? { label: parsed.label } : {}),

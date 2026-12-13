@@ -516,10 +516,6 @@ async function runWikiDispatch(input: {
 				? ALL_TOOL_NAMES.filter((tool) => tool !== ToolNames.Read && tool !== ToolNames.Grep && tool !== ToolNames.Edit)
 				: [ToolNames.Git],
 			...(repair ? { budget: { toolCalls: 10 } } : {}),
-			// Containment: the worker safety seam blocks any write-class tool call
-			// whose target escapes the staging dir.
-			writeRoots:
-				repair && input.artifactPath ? [join(input.cwd, input.artifactPath)] : [asDirectoryPathBoundary(input.outputDir)],
 			// Only an explicit caller deadline constrains admission; recipe estimates
 			// must not become assignment deadlines or restart for each page.
 			...(input.deadline ? { assignmentDeadlineAt: input.deadline.at } : {}),

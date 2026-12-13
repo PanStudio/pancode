@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { HealthV1, QuotaStateV1, RunRowV1 } from "../core/telemetry/dto.js";
+import { errorText } from "../core/type-guards.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import type { LiveTelemetryModel } from "../domains/telemetry/telemetry-live.js";
 import { createLiveTelemetryModel } from "../domains/telemetry/telemetry-live.js";
@@ -227,10 +228,6 @@ async function runRuns(argv: ReadonlyArray<string>): Promise<number> {
 	} catch (error) {
 		return fail("runs", json, "io", `cannot read telemetry: ${errorText(error)}`, 1);
 	}
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /** `argv` starts with the verb: `quota`, `health` or `runs`. */

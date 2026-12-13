@@ -248,11 +248,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	],
 	["semantic status", "", "semantic status [--json]"],
 	["session artifacts", "", "session artifacts <session> [read <id>] [--all-projects] [--json]"],
-	[
-		"session attach",
-		"",
-		"session attach <id> [--role observer|approver|pair] [--label <name>] [--json [--protocol 1|2]]",
-	],
+	["session attach", "", "session attach <id> [--role observer|approver|pair] [--label <name>] [--json]"],
 	["session compact", "", "session compact <session> [--instructions <text>] [--json]"],
 	["session export", "", "session export <session> [--format md|html|jsonl] [--out <path>] [--all-projects] [--json]"],
 	["session fork", "", "session fork <session> [--at <turnId>] [--name <name>] [--json]"],
@@ -425,7 +421,7 @@ export const TOP_LEVEL_USAGE: Readonly<Record<string, string>> = {
 /** How a flag carries its value in `help --json`: a switch, free text, a number, a duration (C11) or one of a set. */
 export type ManifestValue = "boolean" | "string" | "number" | "duration" | "path" | readonly string[];
 
-/** A flag row: name, aliases, value, repeatable, `both` when the root side is accepted too (C18), deprecated note. */
+/** A flag row: name, aliases, value, repeatable, `both` when the root side is accepted too (C18). */
 export interface ManifestFlag {
 	readonly name: string;
 	readonly aliases?: readonly string[];
@@ -434,7 +430,6 @@ export interface ManifestFlag {
 	readonly placement?: "leaf" | "both";
 	readonly appliesTo?: "main" | "agent" | "both";
 	readonly conflicts?: readonly string[];
-	readonly deprecated?: string;
 }
 
 const main = "main" as const;

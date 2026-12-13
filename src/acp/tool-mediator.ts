@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { homedir } from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import type { DelegationToolGovernance } from "../core/defaults.js";
+import { expandHome } from "../core/expand-home.js";
 import { canonicalizeExistingPath } from "../core/path-canonical.js";
 import { shellJoin } from "../core/shell-quote.js";
 import { ToolNames } from "../core/tool-names.js";
@@ -227,10 +227,12 @@ function canonicalMutationPath(value: unknown, cwd: string): { path?: string; er
 	if (trimmed.length === 0) return { error: "path must not be empty" };
 	if (trimmed.includes("\0")) return { error: "path must not contain NUL" };
 
-	let expanded = trimmed;
-	if (trimmed === "~") expanded = homedir();
-	else if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) expanded = path.join(homedir(), trimmed.slice(2));
-	else if (trimmed.startsWith("~")) return { error: "named home-directory paths are not supported" };
+	// Preserve `~\` expansion on POSIX too so Windows-style peer paths still resolve against home.
+	const normalizedHome = trimmed.startsWith("~\\") ? `~/${trimmed.slice(2)}` : trimmed;
+	let expanded = expandHome(normalizedHome);
+	if (trimmed !== "~" && expanded === normalizedHome && trimmed.startsWith("~")) {
+		return { error: "named home-directory paths are not supported" };
+	}
 
 	const windowsAbsolute = /^[A-Za-z]:[\\/]/.test(expanded) || expanded.startsWith("\\\\");
 	if (windowsAbsolute && path.sep !== "\\") {

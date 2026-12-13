@@ -131,10 +131,10 @@ interface AcpCommandRule {
 }
 
 /**
- * The 14 commands whose whole result is text, plus the verbs of the three
- * hub commands. Everything absent from this list is either TUI-bound (it
- * reaches `keyboardActions`, an overlay, or the editor) or already reachable
- * over ACP by other means, and is refused by name.
+ * Derived from each built-in slash command entry's `acp` field. Everything
+ * absent (`acp: false`) is either TUI-bound (it reaches `keyboardActions`, an
+ * overlay, or the editor) or already reachable over ACP by other means, and is
+ * refused by name.
  */
 export const ACP_COMMAND_RULES: ReadonlyArray<AcpCommandRule> = BUILTIN_SLASH_COMMANDS.flatMap((entry) =>
 	entry.acp === false ? [] : [{ name: entry.name, ...entry.acp }],
@@ -215,7 +215,6 @@ function projectFlag(flag: CommandFlagSpec): AcpCommandFlagSpec {
 		...(flag.repeatable === true ? { repeatable: true } : {}),
 		...(values ? { values } : {}),
 		...(flag.valueName !== undefined ? { valueName: bounded(flag.valueName, ACP_MAX_COMMAND_NAME_BYTES) } : {}),
-		...(flag.completionSlot !== undefined ? { completionSlot: flag.completionSlot } : {}),
 	};
 }
 
@@ -226,7 +225,6 @@ function projectPositional(positional: CommandPositionalSpec): AcpCommandPositio
 		required: positional.required,
 		...(values ? { values } : {}),
 		...(positional.rest === true ? { rest: true } : {}),
-		...(positional.completionSlot !== undefined ? { completionSlot: positional.completionSlot } : {}),
 	};
 }
 

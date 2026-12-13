@@ -37,7 +37,6 @@ export interface FlagSpec {
 	readonly placement?: "leaf" | "both";
 	readonly persistence?: "ephemeral" | "persisted";
 	readonly conflicts?: readonly string[];
-	readonly deprecated?: string;
 }
 
 /**

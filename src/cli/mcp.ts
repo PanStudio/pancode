@@ -4,6 +4,7 @@ import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { parseEgressAllowEntry } from "../core/sandbox/egress/policy.js";
 import { escapeTerminalControls } from "../core/terminal-controls.js";
 import { isMcpResourceCapability, mcpToolName } from "../core/tool-names.js";
+import { errorText } from "../core/type-guards.js";
 import { mcpToolActionClass } from "../domains/mcp/action-classes.js";
 import type { McpClient, McpServerInfo } from "../domains/mcp/client.js";
 import type {
@@ -252,10 +253,6 @@ List retains its response shape on failure and exits 1 when config or trust
  error shape with a one-line reason. --help prints this text even when --json
  is supplied.
 `;
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
 
 function commandFail(prefix: string) {
 	return (message: string, data: Record<string, unknown> = {}): McpCommandOutput => ({
@@ -662,7 +659,7 @@ export function mcpCommandOutput(
 			? { code: 0, text: `mcp: untrusted ${id} (record ${result.removed ? "removed" : "already absent"})`, data: result }
 			: fail(1, result.message);
 	} catch (error) {
-		return fail(1, errorMessage(error));
+		return fail(1, errorText(error));
 	}
 }
 
@@ -840,7 +837,7 @@ async function mcpTestOutput(id: string, calls: ReadonlyArray<McpTestCall>): Pro
 			try {
 				verdict = await registry.invoke({ tool: capability, args: call.args });
 			} catch (error) {
-				results.push({ tool: call.tool, error: errorMessage(error) });
+				results.push({ tool: call.tool, error: errorText(error) });
 				break;
 			}
 			const record = mcpTestCallRecord(server, call.tool, capability, verdict);
@@ -897,7 +894,7 @@ async function mcpTestOutput(id: string, calls: ReadonlyArray<McpTestCall>): Pro
 		];
 		return { code: data.ok ? 0 : 1, text: lines.join("\n"), data };
 	} catch (error) {
-		return fail(errorMessage(error), { server: described });
+		return fail(errorText(error), { server: described });
 	} finally {
 		await source.close();
 	}
@@ -945,7 +942,7 @@ async function liveResourcesAndPrompts(
 			promptCount = { count: prompts.length, ...(listing.truncated ? { truncated: true as const } : {}) };
 			data.prompts = { ...promptCount, listed: prompts.slice(0, MCP_TEST_LISTED) };
 		} catch (error) {
-			const message = errorMessage(error);
+			const message = errorText(error);
 			data.prompts = { error: message };
 			lines.push(`  prompts: ${clean(message, 400)}`);
 		}
@@ -1055,7 +1052,7 @@ export async function mcpSurfaceOutput(options: McpSurfaceApprovalOptions): Prom
 		served = source.servedSurface(id);
 		if (served === null) return fail(refreshed.reason ?? "the server listed no tools");
 	} catch (error) {
-		return fail(errorMessage(error));
+		return fail(errorText(error));
 	} finally {
 		await source.close();
 	}
@@ -1142,7 +1139,7 @@ export async function mcpSkillApprovalOutput(options: McpSkillApprovalOptions): 
 			);
 		entry = got.entry;
 	} catch (error) {
-		return fail(boundedMcpSkillText(errorMessage(error), 4096));
+		return fail(boundedMcpSkillText(errorText(error), 4096));
 	} finally {
 		await source.close();
 	}

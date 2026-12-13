@@ -2238,14 +2238,18 @@ function installLockHost(): string {
 		try {
 			const id = readFileSync(file, "utf8").replace(/[ \n]/gu, "");
 			if (id) return withPidNamespace(id);
-		} catch {}
+		} catch {
+			// Machine-id file is absent or unreadable on this host; try the next source.
+		}
 	}
 	if (process.platform === "darwin") {
 		try {
 			const out = execFileSync("ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"], { encoding: "utf8" });
 			const id = /"IOPlatformUUID" = "([^"]+)"/u.exec(out)?.[1];
 			if (id) return withPidNamespace(id);
-		} catch {}
+		} catch {
+			// ioreg is unavailable or failed; fall back to hostname().
+		}
 	}
 	return withPidNamespace(hostname());
 }
