@@ -2,12 +2,15 @@
 
 ## Unreleased
 
+- A release is live on GitHub and pancode.dev about a minute after it is approved. npm follows a few minutes later and carries `latest` only; the `beta` label on npm is gone, while `--channel beta` keeps working for installer installs.
+- The browser can take over a running session without ending it. A second tab or device joins as a read-only viewer, the holder hands control to a chosen viewer, any pending question stays open for the new holder, and only the owner can reclaim control after a disconnect.
+
+## 0.9.10 - 2026-12-13
+
 ### On your phone and in the browser
 
 - Install PanCode on your phone over HTTPS on Tailscale with `pancode gui background install --tailnet`. Only your own Tailscale account can reach it, and `pancode gui --no-open` prints each device's one-time sign-in link.
 - Phone and browser sign-ins over Tailscale survive restarts for up to 7 days of silence. **Settings -> General -> Signed-in devices** lists every remembered device with a **Sign out** button.
-- You can hand control of a running session to another screen without restarting it. Any pending question stays open for the new holder.
-- Opening a session from another browser tab or device joins as a read-only viewer until the active holder hands over control to a chosen viewer, and only the verified owner can reclaim control after a disconnect.
 - Narrow phone screens keep headers, approval marks, composer buttons and keyboard navigation usable.
 - An idle browser window reloads by itself after an upgrade, and waits while a turn is running or you have unsent text or attachments.
 - Saved screenshots and images now open right inside the session's Artifacts panel.
@@ -35,12 +38,16 @@
 ### Everyday use and privacy
 
 - `/attach` now works before your first message, and `pancode --attach` opens an attach line right at launch so another terminal can join immediately.
+- `/attach handover <link-id>` hands input control of a running session to another attached terminal without restarting it, and any pending question stays open for the new holder. `/attach reclaim` takes control back after the holder is lost. The browser cannot take control this way yet.
 - Desktop notifications now tell you whether a turn finished, stopped or failed instead of always saying finished.
 - The data-analytics pack now checks table grain directly on Excel workbooks without exporting a CSV first.
 - `pancode analytics` adds an opt-in choice for usage counts. It starts off and sends nothing in this release.
-- Use `/voice` to dictate into your draft without sending it. Save corrections and phrase expansions with `/voice words`.
+- Use `/voice` to dictate into your draft without sending it. Save corrections and phrase expansions with `/voice words`. `/voice models` picks the speech model, and `/voice phone` shows the status and logs of a PanVoice phone line when you run one.
 - On a cold start, routes that name an agent PanCode has not registered yet are checked again once agents register, and each notice names the settings file the route came from.
 - Remote dispatch over SSH passes `--` before the host, so a host name is never read as an `ssh` option.
+- A running session keeps its main model when settings or project trust change underneath it.
+- A worker waits as long as the provider's rate limit asks before it tries again, and the HTTP status decides whether an error is retried.
+- Images returned by tools stay in the request for native Ollama models.
 
 ## 0.9.9-rc.2 - 2026-12-11
 

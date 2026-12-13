@@ -66,10 +66,10 @@ With Node.js 22.19 or newer already installed:
 npm install -g @panstudio/pancode
 ```
 
-From source, build the v0.9.9-rc.2 release:
+From source, build the v0.9.10 release:
 
 ```bash
-git clone --branch v0.9.9-rc.2 https://github.com/PanStudio/pancode.git
+git clone --branch v0.9.10 https://github.com/PanStudio/pancode.git
 cd pancode
 corepack enable pnpm
 pnpm run install:local
@@ -126,7 +126,9 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   window from your app launcher when available, with one set of keys for
   Agents, Tasks, the Board and Views. `pancode gui` serves a desktop app (alpha) from your machine on the
   same runtime, settings and sessions, with background login services on
-  Linux, macOS and Windows. [Commands and modes](docs/guide/commands-and-modes.md) · [Desktop](docs/guide/gui.md)
+  Linux, macOS and Windows. `pancode gui background install --tailnet` serves
+  it over HTTPS inside your Tailscale network, so your phone can sign in and
+  install it. [Commands and modes](docs/guide/commands-and-modes.md) · [Desktop](docs/guide/gui.md)
 - **Panos and fleets of workers.** Panos dispatches bounded workers on this
   machine or on another machine over SSH after `pancode fleet hosts setup`, and
   `pancode fleet run` runs a saved playbook as a fleet. [Fleet dispatch](docs/guide/fleet-dispatch.md)
