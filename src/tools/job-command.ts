@@ -193,18 +193,18 @@ export function jobCommandEffect(runner: JobRunner, cwd: string): readonly HostE
 		let argv = command.argv;
 		const head = argv[0];
 		if (head !== undefined && isAbsolute(head)) {
-			// Only rewrite to a workspace-local ./ path when the resolved target stays inside the workspace.
-			let resolvedHead = head;
+			// The found path is what runs, so a ./ name is shown only when that path and its target both sit in the
+			// workspace; an outside alias of a workspace file keeps its own name, since a multi-call program reads it.
+			let resolvedHead: string | null = null;
 			try {
 				resolvedHead = realpathSync(head);
 			} catch {
-				/* Keep the recorded path when the target cannot be resolved during projection. */
+				/* An unresolvable target keeps the recorded absolute path; attestation refuses it before it runs. */
 			}
-			const resolvedRel = relative(canonicalCwd, resolvedHead);
-			if (resolvedRel !== "" && !relativePathEscapes(resolvedRel)) {
-				const headRel = relative(canonicalCwd, head);
-				const rel = headRel !== "" && !relativePathEscapes(headRel) ? headRel : resolvedRel;
-				argv = [`./${rel.replace(/\\/gu, "/")}`, ...argv.slice(1)];
+			const inside = (rel: string): boolean => rel !== "" && !relativePathEscapes(rel);
+			const headRel = [relative(cwd, head), relative(canonicalCwd, head)].find(inside);
+			if (resolvedHead !== null && headRel !== undefined && inside(relative(canonicalCwd, resolvedHead))) {
+				argv = [`./${headRel.replace(/\\/gu, "/")}`, ...argv.slice(1)];
 			}
 		}
 		return {
