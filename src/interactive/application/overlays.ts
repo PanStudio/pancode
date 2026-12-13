@@ -6,6 +6,7 @@
  * new-session path and the model-cycle and background-dispatch notices.
  */
 
+import { getTerminationCoordinator } from "../../core/termination.js";
 import { createArcadePhraseScreen } from "../arcade-overlay.js";
 import { emitCommandNotice } from "../command-fallbacks.js";
 import { createDispatchSteering } from "../dispatch-steering.js";
@@ -168,6 +169,12 @@ export function createAppOverlays(scope: ApplicationScope) {
 		},
 		getSidebarRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
 	});
+	// Bind attach screen ports only after `scope.overlayLifecycle` exists so `bindControlScreen`
+	// and `--attach` startup never dereference `overlayLifecycle` before it is constructed.
+	const unbindAttachScreen =
+		deps.chat.bindAttachScreen?.(scope.appPresentation.attachScreenPorts) ??
+		scope.appPresentation.attachController.bindScreen(scope.appPresentation.attachScreenPorts);
+	getTerminationCoordinator().onDrain(unbindAttachScreen);
 	const { closeOverlay, openResumeOverlayState } = scope.overlayLifecycle;
 	const toggleDispatchBoardOverlay = (): void => scope.overlayLifecycle.toggleDispatchBoardOverlay();
 

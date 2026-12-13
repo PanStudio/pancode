@@ -437,10 +437,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 			bus: deps.bus,
 			chat: deps.chat,
 			...(deps.session ? { session: deps.session } : {}),
-			...attachScreenPorts,
 		});
-	const unbindAttachScreen = deps.chat.bindAttachScreen?.(attachScreenPorts);
-	if (unbindAttachScreen) getTerminationCoordinator().onDrain(unbindAttachScreen);
 	deps.registerAttachPagePort?.(attachController.pagePort);
 
 	return {
@@ -477,6 +474,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		closeJobNotices,
 		loopJobs,
 		attachController,
+		attachScreenPorts,
 		openWeb,
 		stopLivePromptsCache,
 	};
