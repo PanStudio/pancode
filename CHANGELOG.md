@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Browser tool sessions now remove their temporary scratch directory on close, restart, exit, or failed startup, and treat a browser driver whose initialization fails or times out as failed to start instead of keeping it open.
+- Parallel `context` tool calls now commit their observation pool reservation up front and release it on error, and `context(scope="review")` now reads fresh, credential-scoped shared quota readings polled by other PanCode processes.
+- Parallel dispatches with external read roots now accept `review: false` instead of rejecting the call as requesting a review gate.
+- A session started in a repository subdirectory now loads `.pancode/verifiers.yaml` from the enclosing project root so declared checks, sweep runs, and dispatch verification sealing resolve from that root.
+- A proof verification check run against another checkout or worktree now snapshots its inputs and binds its read-only sandbox to that checkout instead of the session directory.
+- A tool result carrying an information-flow label no longer drops its instruction-shaped content warning.
+- A git hook file written after a safety-judge approval no longer joins the hook baseline, so the next git command still asks the operator before running it outside the sandbox.
+- `verify(check="frontend")` now passes network-blocking flags to its headless browser on every platform and, in main sessions where bubblewrap with network isolation is available, runs it inside a read-only, network-disabled OS sandbox while keeping the browser's own renderer sandbox on other hosts.
 - `pancode telemetry consent --revoke` run inside a subdirectory covered by a parent workspace's consent now reports the covering workspace and exits 1 instead of saying no consent is recorded while capture continues.
 - Evicted and quarantined claims audit logs (`<digest>.evicted.jsonl` and `<digest>.quarantine.jsonl`) are now bounded to the newest 4 MiB per project instead of growing without bound.
 - `pancode report forget` and outbox pruning now remove `<id>.comment.md` files, and local bundles saved with offline `written` reports age out after 30 days.

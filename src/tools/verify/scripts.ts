@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectory } from "../../core/make-directory.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import {
 	resolveSafeCwd,
 	runCommandVector,
@@ -1048,23 +1049,27 @@ async function runReproduceCheck(check: DeclaredCheck, options?: VerifyRunOption
 export async function runProjectCheck(check: DeclaredCheck, options?: VerifyRunOptions): Promise<ToolResult> {
 	const [file, ...vector] = check.command;
 	if (file === undefined) return { kind: "error", message: `verify: declared check '${check.id}' has empty argv` };
-	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, options?.workspaceRoot ?? process.cwd());
+	const baseRoot = options?.workspaceRoot ?? process.cwd();
+	const root = check.source.kind === "project-catalog" ? pancodeProjectRoot(baseRoot, "verifiers.yaml") : baseRoot;
+	const rootOptions = root === baseRoot ? options : { ...options, workspaceRoot: root };
+	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, root);
 	if (cwd instanceof Error) return { kind: "error", message: `verify: ${cwd.message}` };
-	if (check.kind === "reproduce") return withDeclaredEvidence(await runReproduceCheck(check, options), check);
-	if (check.kind === "browser") return withDeclaredEvidence(await runBrowserDeclaredCheck(check, cwd, options), check);
+	if (check.kind === "reproduce") return withDeclaredEvidence(await runReproduceCheck(check, rootOptions), check);
+	if (check.kind === "browser")
+		return withDeclaredEvidence(await runBrowserDeclaredCheck(check, cwd, rootOptions), check);
 	if (check.kind !== "command") {
-		return withDeclaredEvidence(await runJudgedCheck(check, file, vector, cwd, options), check);
+		return withDeclaredEvidence(await runJudgedCheck(check, file, vector, cwd, rootOptions), check);
 	}
 	if (check.proof !== undefined)
-		return withDeclaredEvidence(await runProofCheck(check, file, vector, cwd, options), check);
+		return withDeclaredEvidence(await runProofCheck(check, file, vector, cwd, rootOptions), check);
 	const result = await runVectorTool(
 		"verify",
 		file,
 		vector,
 		{ cwd, timeout_ms: check.timeoutMs },
-		{ ...options, env: verifyCheckEnv(), verifyTimeoutMode: "declared" },
+		{ ...rootOptions, env: verifyCheckEnv(), verifyTimeoutMode: "declared" },
 	);
-	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, cwd, options), check);
+	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, cwd, rootOptions), check);
 }
 
 /**
@@ -1117,12 +1122,13 @@ async function runProofCheck(
 	const proof = check.proof;
 	if (proof === undefined || check.proofCatalogDigest === undefined)
 		return { kind: "error", message: "verify: proof declaration or catalog fingerprint is missing" };
+	const workspace = options?.workspaceRoot ?? process.cwd();
 	let scratch: string | undefined;
 	try {
-		const snapshot = captureProofSnapshot(process.cwd(), proof.inputs, check.proofCatalogDigest);
+		const snapshot = captureProofSnapshot(workspace, proof.inputs, check.proofCatalogDigest);
 		scratch = await mkdtemp(path.join(tmpdir(), "pancode-proof-"));
 		const sandbox = readOnlyMainSandboxPolicy({
-			workspace: process.cwd(),
+			workspace,
 			scratchRoots: [],
 			scratchDir: scratch,
 			...(options?.shellSandbox?.homeReads !== undefined ? { homeReads: options.shellSandbox.homeReads } : {}),
@@ -1141,7 +1147,7 @@ async function runProofCheck(
 			result.details.aborted === true ||
 			result.details.timedOut === true ||
 			result.details.outputCapped === true ||
-			captureProofSnapshot(process.cwd(), proof.inputs) !== snapshot
+			captureProofSnapshot(workspace, proof.inputs) !== snapshot
 		)
 			return {
 				kind: "error",
@@ -1179,12 +1185,15 @@ export async function recordPerfBaseline(
 	}
 	const [file, ...vector] = check.command;
 	if (file === undefined) return { ok: false, message: `declared check '${check.id}' has empty argv` };
-	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, process.cwd());
+	const catalogRoot =
+		check.source.kind === "project-catalog" ? pancodeProjectRoot(process.cwd(), "verifiers.yaml") : process.cwd();
+	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, catalogRoot);
 	if (cwd instanceof Error) return { ok: false, message: cwd.message };
 	let result: SafeCommandResult;
 	try {
 		result = await runCommandVector(file, vector, {
 			cwd,
+			workspaceRoot: catalogRoot,
 			timeoutMs: check.timeoutMs,
 			maxOutputBytes: JUDGED_CHECK_MAX_OUTPUT_BYTES,
 			env: verifyCheckEnv(),
@@ -1207,7 +1216,7 @@ export async function recordPerfBaseline(
 	}
 	let target: string;
 	try {
-		target = resolveSafeCwd(check.perf.baseline, process.cwd());
+		target = resolveSafeCwd(check.perf.baseline, catalogRoot);
 	} catch (error) {
 		return { ok: false, message: `baseline ${error instanceof Error ? error.message : String(error)}` };
 	}

@@ -90,7 +90,3 @@ async function reconcileNavIndexForTool(workspace: string): Promise<NavIndexTool
 		return codewikiUnavailable(err);
 	}
 }
-
-export function renderJson(value: unknown): string {
-	return JSON.stringify(value);
-}

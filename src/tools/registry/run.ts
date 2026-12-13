@@ -495,7 +495,6 @@ export function createRegistryRun(reg: RegistryScope) {
 					applyToolResultEffects(
 						labeled,
 						[...beforeEffects, ...(after instanceof Promise ? await after : after)],
-						labeled !== result,
 						nestedExecutions.has(result) ? "call" : nestedChainResults.has(result) ? "chain" : null,
 					),
 					options,

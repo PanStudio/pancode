@@ -114,7 +114,19 @@ export function buildMcpToolSpec(
 		parameters: presentation.parameters as TSchema,
 		baseActionClass: trustClass,
 		...(readOnlyClass !== trustClass ? { readOnlyActionClass: readOnlyClass } : {}),
-		...(confirmationRuleId !== null ? { confirmationRuleId } : {}),
+		...(confirmationRuleId !== null
+			? {
+					confirmationRuleId,
+					confirmationFor: () => ({
+						ruleId: confirmationRuleId,
+						detail:
+							confirmationRuleId === "slurm-allocation"
+								? `${name} changes a Slurm allocation and requires approval before it reaches the scheduler.`
+								: `${name} needs operator confirmation before it runs.`,
+						hints: [],
+					}),
+				}
+			: {}),
 		executionMode: "sequential",
 		placement: "gateway",
 		sourceInfo: { path: declaration.path, scope: "domain" },
