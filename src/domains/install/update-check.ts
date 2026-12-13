@@ -87,6 +87,8 @@ interface LastBackgroundUpdate {
 	/** Set for a deferred package-manager update: who ran it and where it logged. */
 	manager?: string;
 	log?: string;
+	/** Post-update background GUI restart failure recorded after a native install, at most 160 characters. */
+	restartError?: string;
 	/** The next launch already showed this result. */
 	announced?: boolean;
 }
@@ -260,6 +262,10 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 				} = cache;
 				// Only the attempt that wrote this result releases the lease; a stale result never clears a successor's.
 				const rest = result.attempt === undefined || result.attempt === cache.updateAttempt ? released : cache;
+				const restartError =
+					typeof result.restartError === "string"
+						? result.restartError.replace(/\s+/gu, " ").trim().slice(0, 160) || undefined
+						: undefined;
 				const lastUpdate: LastBackgroundUpdate = {
 					at: result.at,
 					from: result.from,
@@ -269,6 +275,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					detail: result.detail,
 					manager: result.manager,
 					log: result.log,
+					...(restartError !== undefined ? { restartError } : {}),
 				};
 				const { deferredWait: _wait, ...settled } = rest;
 				// A native run that found install.sh's lock held (exit 75) is no verdict: the lease goes and a later probe retries.

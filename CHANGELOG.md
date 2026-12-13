@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A native background update records its result before restarting the idle desktop app, so a successful install is no longer lost, and a failed restart stays visible in `pancode doctor`.
+- A deferred update that cannot take its install lease, for example on a full disk quota, records the failure and keeps the manual upgrade command.
+- A missing Claude SDK under `PANCODE_CLAUDE_SDK_DIR` keeps its own remedy instead of suggesting `pancode programs install claude-sdk`.
+- Attach protocol v2 no longer advertises `control.rescue`, and a phone approver asking for work is told it cannot hand work over instead of being promised it.
 - A compete winner whose merge was refused stays available for another `apply_winner` after its runs age out, and a discarded winner's decision records are pruned.
 - Repeating an identical dispatch is recognized as a duplicate even after route history changes between the calls.
 - An outside Scout dispatched with `agent: "auto"` and `review: false` runs as a read-only Scout again.

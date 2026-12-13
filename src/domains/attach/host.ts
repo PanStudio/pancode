@@ -949,9 +949,6 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		const actor = authorizeIncomingCommand(deps, client as Client & { role: AttachRole }, command, talkId, cmdId, error);
 		if (actor === null) return;
 		switch (command.type) {
-			case "control.rescue":
-				error(client, "refused", "headless rescue is not supported", command.type, undefined, undefined, cmdId);
-				return;
 			case "control.view":
 			case "control.handover":
 			case "control.reclaim":

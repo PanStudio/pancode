@@ -62,6 +62,12 @@ const r = spawnSync(file, args, { stdio: ["ignore", "ignore", "pipe"], timeout: 
 const last = String(r.stderr || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean).pop();
 const detail = r.status === 0 ? "" : r.error && r.error.code === "ETIMEDOUT" ? "timed out after 10 minutes" : last || (r.signal ? "killed by " + r.signal : "exit " + r.status);
 const payload = { at: Date.now(), from, to, ok: r.status === 0, exitCode: r.status, detail: detail.slice(0, 160), pid: process.pid, attempt };
+const publish = () => {
+	fs.writeFileSync(out + ".tmp", JSON.stringify(payload));
+	fs.renameSync(out + ".tmp", out);
+};
+// Publish the install result before restarting the background GUI so a systemd unit restart that kills this cgroup cannot erase a completed install.
+publish();
 if (r.status === 0 && restartBackground) {
 	try {
 		const canonical = (p) => {
@@ -97,11 +103,11 @@ if (r.status === 0 && restartBackground) {
 			}
 		}
 	} catch (err) {
-		payload.restartError = errorText(err);
+		const restartError = errorText(err).replace(/\s+/g, " ").trim().slice(0, 160);
+		payload.restartError = restartError || "background GUI restart failed";
+		publish();
 	}
 }
-fs.writeFileSync(out + ".tmp", JSON.stringify(payload));
-fs.renameSync(out + ".tmp", out);
 `;
 
 /**
