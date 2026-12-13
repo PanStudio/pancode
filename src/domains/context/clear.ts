@@ -39,8 +39,6 @@ function out(io: BootstrapIo | undefined, message: string): void {
 	io?.stdout(message);
 }
 
-const relativeContextPath = contextPathIn;
-
 function removeResolvedTarget(absPath: string, kind: ResetPathKind, displayPath: string, removed: string[]): void {
 	if (kind === "file") unlinkSync(absPath);
 	else rmSync(absPath, { recursive: true, force: true });
@@ -68,7 +66,7 @@ export async function runContextClear(input: RunContextClearInput = {}): Promise
 			action: "cancelled",
 			removed: [],
 			preserved: [...PRESERVED_CONTEXT_PATHS],
-			preservedExisting: PRESERVED_CONTEXT_PATHS.filter((path) => existsSync(relativeContextPath(cwd, path))),
+			preservedExisting: PRESERVED_CONTEXT_PATHS.filter((path) => existsSync(contextPathIn(cwd, path))),
 		};
 	}
 
@@ -96,8 +94,7 @@ export async function runContextClear(input: RunContextClearInput = {}): Promise
 			const preserved = [...PRESERVED_CONTEXT_PATHS];
 			if (
 				removeHandbook &&
-				(removeIfPresent(workspace, "PANCODE.md", "file", removed) ||
-					!existsSync(relativeContextPath(workspace, "PANCODE.md")))
+				(removeIfPresent(workspace, "PANCODE.md", "file", removed) || !existsSync(contextPathIn(workspace, "PANCODE.md")))
 			) {
 				const index = preserved.indexOf("PANCODE.md");
 				if (index !== -1) preserved.splice(index, 1);
@@ -119,6 +116,6 @@ export async function runContextClear(input: RunContextClearInput = {}): Promise
 		action: "cleared",
 		removed,
 		preserved,
-		preservedExisting: preserved.filter((path) => existsSync(relativeContextPath(cwd, path))),
+		preservedExisting: preserved.filter((path) => existsSync(contextPathIn(cwd, path))),
 	};
 }

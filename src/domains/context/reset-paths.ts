@@ -28,16 +28,7 @@ const ACCUMULATED_CONTEXT_SPECS = [
 ] as const satisfies ReadonlyArray<{ path: string; kind: ResetPathKind; owner: ResetPathOwner }>;
 
 /** What `/context reset` removes: context PanCode generated for this project. */
-export const ACCUMULATED_CONTEXT_PATHS = [
-	".pancode/codemap.json",
-	".pancode/state.json",
-	".pancode/state/compiled-handbook.md",
-	".pancode/state/compiled-handbook.json",
-	".pancode/state/compiled-handbook-timeout.json",
-	".pancode/state/handbook-ledger.json",
-	".pancode/handoffs",
-	".pancode/proposals",
-] as const;
+export const ACCUMULATED_CONTEXT_PATHS: ReadonlyArray<string> = ACCUMULATED_CONTEXT_SPECS.map((spec) => spec.path);
 
 /**
  * Kept, and said to be kept. `.pancode/wiki` and `.pancode/artifacts` are

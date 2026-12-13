@@ -66,7 +66,6 @@ import { buildAbsorbReport, formatBootstrapSummary, summarizeAdoption } from "./
 import type {
 	AbsorbReport,
 	BootstrapFallbackResult,
-	BootstrapGenerate,
 	BootstrapGenerateInput,
 	BootstrapGenerationSink,
 	BootstrapGenerationTelemetry,
@@ -427,7 +426,7 @@ function inferHeuristicSections(input: BootstrapGenerateInput): PancodeMdSection
  * the offline path and as the fallback when model-driven generation is
  * unavailable or fails.
  */
-function heuristicBootstrapOutputSync(input: BootstrapGenerateInput): BootstrapStructuredOutput {
+function heuristicBootstrapOutput(input: BootstrapGenerateInput): BootstrapStructuredOutput {
 	const tomlFiles = input.tomlFiles ?? createTomlFileReader(input.cwd);
 	const sharedInput = input.tomlFiles ? input : { ...input, tomlFiles };
 	return stabilizeGeneratedOutput(sharedInput, {
@@ -438,8 +437,6 @@ function heuristicBootstrapOutputSync(input: BootstrapGenerateInput): BootstrapS
 		sections: inferHeuristicSections(input),
 	});
 }
-
-export const heuristicBootstrapOutput: BootstrapGenerate = heuristicBootstrapOutputSync;
 
 function bootstrapOutputFromParsed(parsed: ParsedPancodeMd): BootstrapStructuredOutput {
 	const out: BootstrapStructuredOutput = {
@@ -468,7 +465,7 @@ export function fallbackBootstrapOutput(input: BootstrapGenerateInput): Bootstra
 		? bootstrapOutputFromParsed(input.existingPancodeMd)
 		: existingPancodeMdBootstrapOutput(input.cwd);
 	if (existing) return { mode: "existing", output: existing };
-	return { mode: "heuristic", output: heuristicBootstrapOutputSync(input) };
+	return { mode: "heuristic", output: heuristicBootstrapOutput(input) };
 }
 
 function readExistingPancodeMdText(cwd: string): string | null {
