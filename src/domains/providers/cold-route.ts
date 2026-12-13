@@ -76,6 +76,9 @@ interface StoppedSlot {
 const stoppedSlots = new Map<string, StoppedSlot>();
 /** Refusals `assertSideTargetAvailable` made because the connection was unavailable or down, not the model cold. */
 const unreachableRefusals = new WeakSet<object>();
+/** When route resolution last asked for a probe of each skipped connection, on the monotonic clock. */
+const resolutionReprobes = new Map<string, number>();
+const RESOLUTION_REPROBE_INTERVAL_MS = 30_000;
 /** `connection\0model\0session\0role\0target` for each fallback already announced. */
 const announcedFallbacks = new Set<string>();
 /** Last inactive (`off` / `unrouted`) explanation announced per role, so each change prints once. */
@@ -178,9 +181,14 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 		const status = statusById.get(target.connection);
 		if (status !== undefined && (!status.available || status.health?.status === "down")) {
 			// A role stopped on this connection is skipped here before `refuseStoppedSlot` can ask for the probe that
-			// releases it, so ask from here.
+			// releases it, so ask from here, at most once per interval: route reads repeat for unrelated roles too.
 			if (providers?.probeConnection !== undefined && hasStoppedSlot(target.connection)) {
-				reprobe({ probeConnection: providers.probeConnection }, target.connection);
+				const now = performance.now();
+				const last = resolutionReprobes.get(target.connection);
+				if (last === undefined || now - last >= RESOLUTION_REPROBE_INTERVAL_MS) {
+					resolutionReprobes.set(target.connection, now);
+					reprobe({ probeConnection: providers.probeConnection }, target.connection);
+				}
 			}
 		}
 		if (status !== undefined) {
