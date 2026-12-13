@@ -38,7 +38,7 @@ import type { AskUserHandler, AskUserQuestion } from "./ask-user.js";
 import { reportToolSurface } from "./report-surface.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
-export const REPORT_OFFER_REFUSED = "Do not offer or mention reporting again in this session.";
+const REPORT_OFFER_REFUSED = "Do not offer or mention reporting again in this session.";
 /** No send command reaches the model: the agent drafts, the operator sends (R2b-report-04). */
 const REPORT_NOT_YOURS = "You cannot send it; do not run gh or pancode for this.";
 /** Sharing is the operator's own act; the agent may only name it (docs: troubleshooting.md#share-with-the-maintainers). */

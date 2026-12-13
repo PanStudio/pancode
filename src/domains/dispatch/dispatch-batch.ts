@@ -6,7 +6,6 @@
  * Lifted from createDispatchBundle; the bundle passes dispatch, its contract and the settings reader.
  */
 
-import { type BatchState, createBatch, onRunComplete, snapshotBatch } from "./batch-tracker.js";
 import type {
 	DispatchAdmissionObserver,
 	DispatchContract,
@@ -38,10 +37,8 @@ function mergeBatchEvents(
 		events: AsyncIterableIterator<unknown>;
 		finalPromise: Promise<RunResult>;
 	}>,
-	batchRef: { current: BatchState },
 ): AsyncIterableIterator<unknown> {
 	return (async function* batchEvents(): AsyncIterableIterator<unknown> {
-		yield { type: "batch_started", batch: snapshotBatch(batchRef.current) };
 		const readers = new Map<
 			string,
 			{
@@ -73,7 +70,6 @@ function mergeBatchEvents(
 				event: result.value,
 			};
 		}
-		yield { type: "batch_events_drained", batch: snapshotBatch(batchRef.current) };
 	})();
 }
 
@@ -129,21 +125,16 @@ export async function dispatchBatch(
 		}
 		throw error;
 	}
-	const batchRef = { current: createBatch(handles.map((handle) => handle.runId)) };
-	const finalPromise = Promise.all(
-		handles.map(async (handle) => {
-			const receipt = await handle.finalPromise;
-			batchRef.current = onRunComplete(batchRef.current, handle.runId, receipt.exitCode !== 0);
-			return receipt;
-		}),
-	).then((receipts) => receipts as ReadonlyArray<RunResult>);
+	const batchId = `batch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+	const assignmentIds = handles.map((handle) => handle.runId);
+	const finalPromise = Promise.all(handles.map((handle) => handle.finalPromise));
 	// Only this batch's runs hold, so no group's cap timer outlives the batch's runs.
 	if (prefixGroups !== undefined)
 		void Promise.allSettled(handles.map((handle) => handle.finalPromise)).then(releaseGroups);
 	return {
-		batchId: batchRef.current.id,
-		assignmentIds: batchRef.current.assignmentIds,
-		events: mergeBatchEvents(batchRef.current.id, handles, batchRef),
+		batchId,
+		assignmentIds,
+		events: mergeBatchEvents(batchId, handles),
 		finalPromise,
 	};
 }

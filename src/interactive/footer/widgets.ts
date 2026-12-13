@@ -50,6 +50,8 @@ export interface SessionFacts {
 	/** Raw route fields for boundary-aware fitting in the compact footer. */
 	connectionId?: string | null;
 	modelId?: string | null;
+	/** Data-class word for the active main route (#50). */
+	dataClassWord?: string;
 	/** True when any route currently in effect is session-only, so ephemeral pairings stay visible. */
 	hasSessionRoute?: boolean;
 	/**

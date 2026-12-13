@@ -979,9 +979,6 @@ export interface AcquireCapacityLeaseInput {
 	 */
 	letGo?: ReadonlySet<string>;
 }
-export function acquireCapacityLease(input: AcquireCapacityLeaseInput): CapacityLease {
-	return withAdmissionLockSync(() => acquireCapacityLeaseUnsafe(input));
-}
 
 /** An admission lock wait that ran out, as the typed refusal admission reports; any other error unchanged. */
 export function admissionLockRefusal(error: unknown): unknown {

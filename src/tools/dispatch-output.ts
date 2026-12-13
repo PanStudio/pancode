@@ -6,6 +6,7 @@ import { REFUSED_PACKAGE_CHECK_PREFIX } from "../core/host-verification.js";
 import { workerMcpNoNetworkNotice } from "../core/sandbox/worker-policy.js";
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderFactField, renderPricingSum } from "../core/telemetry/render.js";
+import { FLEET_EVIDENCE_GUIDANCE } from "../domains/agents/catalog.js";
 import { agentLedgerFlows } from "../domains/dispatch/agent-ledger.js";
 import { assignmentNotRetried } from "../domains/dispatch/assignment.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
@@ -39,7 +40,6 @@ import {
 	runAnswerBudgetBytes,
 	runEvidenceLabels,
 	runHelperResult,
-	SPOT_CHECK_GUIDANCE,
 	workerTextLabel,
 	workerTextNonEvidenceNotices,
 } from "./worker-evidence.js";
@@ -522,7 +522,7 @@ export function formatDispatchOutput(
 		...(envelope !== undefined ? [envelopeSummaryLine(envelope)] : []),
 		...approvalLines,
 		...hostActions,
-		...(needsSpotCheck ? [SPOT_CHECK_GUIDANCE] : []),
+		...(needsSpotCheck ? [FLEET_EVIDENCE_GUIDANCE] : []),
 		"",
 	];
 	const blocks = runs.map((run, index) => {

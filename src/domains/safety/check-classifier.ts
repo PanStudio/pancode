@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
+import { checkGitFields } from "../../core/git-inspect.js";
 import { withoutLeadingCdTo } from "../../core/leading-cd.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { checkGitFields } from "../../tools/git-inspect.js";
 import { shellExitSpeaksForCommand } from "../../tools/shell-exit-scope.js";
 import { resolveVerifyCall, verifyResolutionArgv } from "../../tools/verify/resolve.js";
 import { isVerifyListing } from "../../tools/verify/surface.js";
@@ -60,7 +60,7 @@ import { checkWritesTree, commandArgumentSegments } from "./validation-check-mat
  *   `--`, a tool this process has no registration for). It neither settles nor clears a recorded outcome; the
  *   recorder lists it so a receipt can say it ran after a standing check.
  */
-export type CallVerdict = CommandVerdict;
+type CallVerdict = CommandVerdict;
 
 /** Where a check's output may land without changing the tree it judged (x4-2, x5-4); see `checkOutputReader`. */
 export interface CheckOutputReader {

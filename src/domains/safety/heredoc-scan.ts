@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { basenameToken } from "./command-token.js";
-import type { HeredocDataMode, HeredocReader } from "./heredoc-bodies.js";
-import { heredocDataOutputs, removeHeredocBodies, withoutHeredocBodies } from "./heredoc-bodies.js";
-import { readOnlyInspectionStep } from "./read-only-steps.js";
-import type { ShellToken } from "./shell-scan.js";
+import { basenameToken } from "../../core/command-token.js";
+import type { ShellToken } from "../../core/shell-scan.js";
 import {
 	cachedShellScan,
 	heredocFeedsShell,
@@ -16,7 +13,10 @@ import {
 	shellCommandArguments,
 	shellCommandWords,
 	splitSegments,
-} from "./shell-scan.js";
+} from "../../core/shell-scan.js";
+import type { HeredocDataMode, HeredocReader } from "./heredoc-bodies.js";
+import { heredocDataOutputs, removeHeredocBodies, withoutHeredocBodies } from "./heredoc-bodies.js";
+import { readOnlyInspectionStep } from "./read-only-steps.js";
 import { INNER_SHELL_MAX_DEPTH, SHELL_SETUP_STEPS, segmentShellScript, shellSteps } from "./shell-segments.js";
 
 /**

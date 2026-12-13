@@ -85,7 +85,7 @@ export function loadFleetRunViewModel(
 	const record = readFleetRun(rootId);
 	if (record === null) return null;
 	const ledger = openRunRegistry();
-	if (options.scope !== undefined && !options.scope.seesRoot(record, (id) => ledger.get(id))) return null;
+	if (options.scope !== undefined && !options.scope.seesRoot(record)) return null;
 	const now = options.now ?? (() => Date.now());
 	const settled = new Map<string, ExecutionStepResult>();
 	for (const entry of record.steps) settled.set(entry.stepId, entry.result);
@@ -159,10 +159,9 @@ export function loadCodeStepViewModel(
 	} catch {
 		return null;
 	}
-	const ledger = openRunRegistry();
 	for (const rootId of roots) {
 		const root = readFleetRun(rootId);
-		if (root === null || !scope.seesRoot(root, (id) => ledger.get(id))) continue;
+		if (root === null || !scope.seesRoot(root)) continue;
 		if (!root.steps.some((entry) => entry.result.terminalRunId === runId)) continue;
 		const record = codeStepsReport(loadRunTelemetrySource(pancodeStateDir(), rootId)).find((row) => row.runId === runId);
 		if (record === undefined) continue;

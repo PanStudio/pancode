@@ -5,8 +5,7 @@
  * predicates in `protect.ts` that hold for every session.
  *
  * A profile is the operator's statement about the shape of the session
- * (`context.workingSet.profile`). It may narrow the step horizon or the
- * low-yield floor, and it may pin units the absolute predicates would let
+ * (`context.workingSet.profile`). It may pin units the absolute predicates would let
  * go: a data-analysis session keeps the last few bash outputs that printed
  * numbers, because the figures are the work; a web-design session keeps the
  * last read of every stylesheet and component under edit and lets bash
@@ -28,12 +27,6 @@ import { toolResultPayload, toolResultText } from "../payload.js";
 
 export interface WorkingSetProfile {
 	readonly id: WorkingSetProfileId;
-	/** Overrides `context.workingSet.protectLastSteps` when set. */
-	readonly protectLastSteps?: number;
-	/** Overrides `context.workingSet.minEvictableTokens` when set. */
-	readonly minEvictableTokens?: number;
-	/** Force the churn pin on whatever the policy says; undefined leaves it to the policy. */
-	readonly pinRecalledTwice?: boolean;
 	/** Keep the newest N bash-class results whose output printed numbers. */
 	readonly pinLastNumericBash?: number;
 	/** Keep the newest read of every file with one of these suffixes that a later edit or write touched. */
@@ -54,15 +47,6 @@ const WORKING_SET_PROFILES: Readonly<Record<WorkingSetProfileId, WorkingSetProfi
 
 export function resolveWorkingSetProfile(settings: Pick<WorkingSetSettings, "profile">): WorkingSetProfile {
 	return WORKING_SET_PROFILES[settings.profile] ?? WORKING_SET_PROFILES.default;
-}
-
-/** The settings the composer runs under: the operator's values with the profile's overrides applied. */
-export function settingsUnderProfile(settings: WorkingSetSettings, profile: WorkingSetProfile): WorkingSetSettings {
-	return {
-		...settings,
-		...(profile.protectLastSteps === undefined ? {} : { protectLastSteps: profile.protectLastSteps }),
-		...(profile.minEvictableTokens === undefined ? {} : { minEvictableTokens: profile.minEvictableTokens }),
-	};
 }
 
 /** A line holding at least two numeric tokens is a figure, not a path or a version stamp. */

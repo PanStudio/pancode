@@ -101,9 +101,6 @@ export interface PressureFacts {
 interface PressurePolicyInput {
 	reduceThreshold?: number;
 	workingSetTarget?: number;
-	/** Supply both or neither; omitted advisories are derived from `reduceThreshold`. */
-	noticeThreshold?: number;
-	prepareThreshold?: number;
 }
 
 export interface ResolvedPressurePolicy {
@@ -118,7 +115,6 @@ export interface ResolvedPressurePolicy {
 export type PolicyRejection =
 	| "reduce-threshold-out-of-range"
 	| "target-out-of-range"
-	| "advisory-thresholds-incomplete"
 	| "advisory-thresholds-out-of-order";
 
 type PolicyResolution = { ok: true; policy: ResolvedPressurePolicy } | { ok: false; reason: PolicyRejection };
@@ -202,8 +198,7 @@ function isNonNegativeFinite(value: number | null | undefined): value is number 
 }
 
 /**
- * Resolve and validate a policy. Explicit advisory thresholds are rejected when
- * they are incomplete or not strictly ordered; omitted ones are derived from the
+ * Resolve and validate a policy. Advisory thresholds are derived from the
  * configured reduce threshold.
  */
 export function resolvePressurePolicy(input: PressurePolicyInput = {}): PolicyResolution {
@@ -216,22 +211,15 @@ export function resolvePressurePolicy(input: PressurePolicyInput = {}): PolicyRe
 		return { ok: false, reason: "target-out-of-range" };
 	}
 
-	const hasNotice = input.noticeThreshold !== undefined;
-	const hasPrepare = input.prepareThreshold !== undefined;
-	if (hasNotice !== hasPrepare) return { ok: false, reason: "advisory-thresholds-incomplete" };
-
-	const notice = hasNotice ? (input.noticeThreshold as number) : reduce * NOTICE_PROPORTION;
-	const prepare = hasPrepare ? (input.prepareThreshold as number) : reduce * PREPARE_PROPORTION;
-	if (!Number.isFinite(notice) || !Number.isFinite(prepare)) {
-		return { ok: false, reason: "advisory-thresholds-out-of-order" };
-	}
-	if (!(notice > 0 && notice < prepare && prepare < reduce)) {
+	const notice = reduce * NOTICE_PROPORTION;
+	const prepare = reduce * PREPARE_PROPORTION;
+	if (!Number.isFinite(notice) || !Number.isFinite(prepare) || !(notice > 0 && notice < prepare && prepare < reduce)) {
 		return { ok: false, reason: "advisory-thresholds-out-of-order" };
 	}
 
 	return {
 		ok: true,
-		policy: Object.freeze({ notice, prepare, reduce, target, derived: !hasNotice }),
+		policy: Object.freeze({ notice, prepare, reduce, target, derived: true }),
 	};
 }
 

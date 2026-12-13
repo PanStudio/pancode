@@ -155,7 +155,7 @@ export function foreignDevRootReason(candidates: ReadonlyArray<MutationCandidate
 	return null;
 }
 
-function expandHome(value: string): string {
+export function expandHome(value: string): string {
 	if (!value.startsWith("~")) return value;
 	if (value === "~" || value.startsWith("~/")) return path.join(homedir(), value.slice(1));
 	// `~name` for the running account is its passwd home, whatever HOME holds.

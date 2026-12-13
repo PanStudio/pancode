@@ -118,7 +118,7 @@ export type VerifiedOutcomeWords =
 			parts: string[];
 			/** Session tokens over the outcomes: `4,115`, `≥4,115`, or `not measured`. */
 			tokens: string;
-			/** Session cost over the outcomes: `$0.0041`, `~$0.0041 est`, `$0.00 local`, or `not measured`. */
+			/** Session cost over the outcomes: `$0.0041`, `~$0.0041 est`, `$0.00 free (local-native)`, or `not measured`. */
 			cost: string;
 	  };
 

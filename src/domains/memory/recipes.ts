@@ -36,7 +36,7 @@ import {
 import type { CommandRun, CompletedLessonSource } from "./history-review.js";
 import { commandRefKeys, commandSubject, type ExecutedFile, executedFile, readInsideRoot } from "./lesson-evidence.js";
 import { TASK_MEMORY_CONTENT_MAX_CHARS } from "./task-bank.js";
-import { shortText } from "./util.js";
+import { collapseWhitespace, shortText } from "./util.js";
 
 type RecipeRule = "trap_fix" | "read_run";
 
@@ -96,9 +96,9 @@ export function recipeAlreadyClaimed(
 ): boolean {
 	const key = commandSegment(recipe.command)?.key;
 	if (key === undefined) return false;
-	const text = recipe.content.replace(/\s+/gu, " ").trim();
+	const text = collapseWhitespace(recipe.content);
 	return kept.some(
-		(lesson) => commandRefKeys(lesson.evidenceRefs ?? []).has(key) && lesson.text.replace(/\s+/gu, " ").trim() !== text,
+		(lesson) => commandRefKeys(lesson.evidenceRefs ?? []).has(key) && collapseWhitespace(lesson.text) !== text,
 	);
 }
 

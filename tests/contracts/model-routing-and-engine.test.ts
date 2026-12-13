@@ -185,6 +185,7 @@ describe("model role map and default routes", () => {
 			endpoint: null,
 			singleModelEndpoint: false,
 			residency: "unknown",
+			dataClass: "hosted",
 			...extra,
 		});
 		const conn = (
@@ -219,16 +220,19 @@ describe("model role map and default routes", () => {
 							singleModelEndpoint: true,
 							residency: "loaded",
 							images: true,
+							dataClass: "yours",
 						}),
 						model("node-b/nemotron-30b", "standard", "nvidia", {
 							endpoint: "http://10.0.0.2:1234",
 							singleModelEndpoint: true,
 							residency: "loaded",
+							dataClass: "yours",
 						}),
 						model("node-b/inkling-2-mini", "small", "unknown", {
 							endpoint: "http://10.0.0.2:1234",
 							singleModelEndpoint: true,
 							residency: "unloaded",
+							dataClass: "yours",
 						}),
 					],
 					{ runtimeId: "litellm", runtimeTier: "protocol" },
@@ -283,7 +287,12 @@ describe("model role map and default routes", () => {
 		strictEqual(first(dualFlat, "agents.balanced"), "codex/gpt-6.1-terra");
 		strictEqual(first(dualFlat, "reviewer"), "claude/claude-sonnet-5-5");
 		strictEqual(first(dualFlat, "verifier"), "claude/claude-haiku-5-5");
-		strictEqual(dualFlat.proposals.length, 0);
+		// #50: Codex is Hosted and off main, so side stays on main's subscription and Codex is only proposed.
+		strictEqual(first(dualFlat, "side"), "claude/claude-haiku-5-5");
+		deepStrictEqual(
+			dualFlat.proposals.map((p) => [p.role, formatRouteTarget(p.target)]),
+			[["side", "codex/gpt-6-luna"]],
+		);
 
 		// Rule f (metered): metered OpenAI beside flat-rate Claude yields proposals only, never auto-applied entries.
 		const meteredOpenAi = conn(

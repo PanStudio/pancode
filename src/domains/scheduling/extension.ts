@@ -19,8 +19,9 @@ import type { ConfigContract } from "../config/contract.js";
 import type { SessionSpend } from "../telemetry/contract.js";
 import {
 	type BudgetSpendPricing,
+	type BudgetVerdict,
+	budgetVerdict,
 	combineBudgetPricing,
-	createBudgetState,
 	type RouteCostFunding,
 	type RunCostCap,
 	routeCarriesSpendCeiling,
@@ -63,8 +64,6 @@ export function createSchedulingBundle(
 	const config: ConfigContract = maybeConfig;
 	const telemetry = context.getContract("telemetry");
 
-	const settings = config.get();
-	let budget = createBudgetState(settings.safety.limits.sessionCostUsd);
 	const localCapacity = createLocalCapacitySampler({
 		...options.localCapacity,
 		activeLocalWorkers: () => fleet.activeWorkers(LOCAL_HOST_ID),
@@ -84,12 +83,7 @@ export function createSchedulingBundle(
 	const crossings = new Set<string>();
 
 	const currentSettings = (): Readonly<PancodeSettings> => options.getSettings?.() ?? config.get();
-
-	function syncBudget(): void {
-		const nextCeiling = currentSettings().safety.limits.sessionCostUsd;
-		if (nextCeiling === budget.ceilingUsd) return;
-		budget = createBudgetState(nextCeiling);
-	}
+	const ceilingNow = (): number => currentSettings().safety.limits.sessionCostUsd;
 
 	const spendOf = (spend: SessionSpend): Spend => ({
 		usd: spend.usd,
@@ -140,10 +134,10 @@ export function createSchedulingBundle(
 		return undefined;
 	}
 
-	function evaluate(route?: RouteCostFunding): { verdict: ReturnType<typeof budget.checkCeiling>; spend: Spend } {
-		syncBudget();
+	function evaluate(route?: RouteCostFunding): { ceilingUsd: number; verdict: BudgetVerdict; spend: Spend } {
+		const ceilingUsd = ceilingNow();
 		const spend = spendNow();
-		return { verdict: budget.checkCeiling(spend.usd, route), spend };
+		return { ceilingUsd, verdict: budgetVerdict(ceilingUsd, spend.usd, route), spend };
 	}
 
 	const extension: DomainExtension = {
@@ -163,17 +157,18 @@ export function createSchedulingBundle(
 			);
 			unsubscribes.push(
 				context.bus.subscribe("run.enqueued", (payload) => {
-					syncBudget();
-					if (budget.ceilingUsd <= 0) return;
+					const ceilingUsd = ceilingNow();
+					if (ceilingUsd <= 0) return;
 					const route =
 						routeFundingForConnection(currentSettings(), payload?.connectionId) ??
 						(payload?.runtimeId ? { runtime: payload.runtimeId } : undefined);
-					const { verdict, spend } = evaluate(route);
+					const spend = spendNow();
+					const verdict = budgetVerdict(ceilingUsd, spend.usd, route);
 					if (verdict !== "under") {
 						context.bus.emit("budget.alerted", {
 							level: verdict,
 							currentUsd: spend.usd,
-							ceilingUsd: budget.ceilingUsd,
+							ceilingUsd,
 							pricing: spend.pricing,
 						} satisfies BudgetAlertPayload);
 					}
@@ -188,14 +183,11 @@ export function createSchedulingBundle(
 
 	let neverWaitForRaise: () => boolean = () => false;
 	const contract: SchedulingContract = {
-		ceilingUsd: () => {
-			syncBudget();
-			return budget.ceilingUsd;
-		},
+		ceilingUsd: ceilingNow,
 		preflight: (route) => {
-			const { verdict, spend } = evaluate(route);
-			const ceilingUsd = route !== undefined && !routeCarriesSpendCeiling(route) ? 0 : budget.ceilingUsd;
-			return { verdict, currentUsd: spend.usd, ceilingUsd, pricing: spend.pricing };
+			const { ceilingUsd, verdict, spend } = evaluate(route);
+			const effectiveCeiling = route !== undefined && !routeCarriesSpendCeiling(route) ? 0 : ceilingUsd;
+			return { verdict, currentUsd: spend.usd, ceilingUsd: effectiveCeiling, pricing: spend.pricing };
 		},
 		admitPaidRequest: async ({
 			waitForRaise,
@@ -233,13 +225,12 @@ export function createSchedulingBundle(
 				);
 			};
 			for (;;) {
-				syncBudget();
 				const effectiveRoute = resolveAdmissionRoute(route, connectionId, telemetry, currentSettings());
 				if (effectiveRoute !== undefined && !routeCarriesSpendCeiling(effectiveRoute)) {
 					if (held) recordHold("cleared", 0);
 					return;
 				}
-				const ceilingUsd = getCeilingUsd?.() ?? budget.ceilingUsd;
+				const ceilingUsd = getCeilingUsd?.() ?? ceilingNow();
 				// No ceiling compares nothing, so an uncapped session's calls pay for no flush and no seed.
 				const spent = ceilingUsd > 0 ? await settledSpend(telemetry?.attemptId) : null;
 				// Read after the settled spend and against the same fold, on every retry, so a call that settled while

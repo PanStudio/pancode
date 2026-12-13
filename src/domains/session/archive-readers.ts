@@ -26,13 +26,6 @@ interface SessionReadResult {
 	errors: string[];
 }
 
-/** A discovered session ledger file under <stateDir>/sessions/. */
-interface SessionLedgerRef {
-	cwdHash: string;
-	sessionId: string;
-	path: string;
-}
-
 /**
  * Find and parse the ledger for one session id by scanning the cwd-hash
  * directories. `missing` is true when no ledger exists anywhere.
@@ -47,7 +40,7 @@ export async function readSessionEntriesForId(stateDir: string, sessionId: strin
 		if (err.code === "ENOENT") return { entries: [], missing: true, errors: [] };
 		return { entries: [], missing: false, errors: [`session root read error: ${err.message ?? String(err)}`] };
 	}
-	for (const cwdHash of cwdHashes.sort(compareStrings)) {
+	for (const cwdHash of cwdHashes.sort((a, b) => a.localeCompare(b))) {
 		const currentPath = join(root, cwdHash, sessionId, "current.jsonl");
 		let raw: string;
 		let source = currentPath;
@@ -105,36 +98,4 @@ export function parseSessionEntries(raw: string, source: string, sessionId?: str
 		errors.push(formatUnreadableSessionEntryError(source, parsed, sessionId));
 	}
 	return { entries, missing: false, errors };
-}
-
-/**
- * Enumerate every session ledger under `<stateDir>/sessions/`, optionally
- * restricted to one cwd hash. Read-only; missing roots yield an empty list.
- */
-export async function listSessionLedgerRefs(stateDir: string, onlyCwdHash?: string): Promise<SessionLedgerRef[]> {
-	const root = join(stateDir, "sessions");
-	let cwdHashes: string[];
-	try {
-		cwdHashes = await readdir(root);
-	} catch {
-		return [];
-	}
-	const refs: SessionLedgerRef[] = [];
-	for (const cwdHash of cwdHashes.sort(compareStrings)) {
-		if (onlyCwdHash !== undefined && cwdHash !== onlyCwdHash) continue;
-		let sessionIds: string[];
-		try {
-			sessionIds = await readdir(join(root, cwdHash));
-		} catch {
-			continue;
-		}
-		for (const sessionId of sessionIds.sort(compareStrings)) {
-			refs.push({ cwdHash, sessionId, path: join(root, cwdHash, sessionId, "current.jsonl") });
-		}
-	}
-	return refs;
-}
-
-function compareStrings(a: string, b: string): number {
-	return a.localeCompare(b);
 }

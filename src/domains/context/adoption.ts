@@ -109,6 +109,8 @@ interface AdoptionSourcesChangedOptions {
 	homeDir?: string;
 	includeGlobal?: boolean;
 	workspaceFiles?: ReadonlyArray<string>;
+	/** Re-read only recorded source paths without walking the workspace tree. */
+	recordedOnly?: boolean;
 }
 
 interface CandidateSpec {
@@ -886,6 +888,7 @@ export function adoptionSourcesChanged(
 	const userHome =
 		options.homeDir ?? (interopUserHome() === null ? null : (inferAdoptionHome(snapshots) ?? interopUserHome()));
 	const homeDir = resolve(userHome ?? homedir());
+	if (options.recordedOnly) return recordedAdoptionSourcesChanged(snapshots, homeDir, userHome !== null);
 	const cwd = options.cwd ? resolve(options.cwd) : inferAdoptionCwd(snapshots, homeDir);
 	if (!cwd) return recordedAdoptionSourcesChanged(snapshots, homeDir, userHome !== null);
 
@@ -909,20 +912,40 @@ function recordedAdoptionSourcesChanged(
 	homeDir: string,
 	globalReadable: boolean,
 ): boolean {
+	let acceptedSourceBytes = 0;
 	for (const snapshot of snapshots) {
 		if (snapshot.scope === "global" && !globalReadable) return true;
-		const current = readCandidate(
+		const read = readCandidate(
 			{
 				path: snapshot.path,
 				scope: snapshot.scope,
 				provider: snapshot.provider,
 				kind: snapshot.kind,
+				...(snapshot.directoryScope ? { directoryScope: snapshot.directoryScope } : {}),
 				order: 0,
 			},
 			resolve(snapshot.path, ".."),
 			homeDir,
 		);
-		if (!current || adoptionSnapshotsHash([sourceSnapshot(current)]) !== adoptionSnapshotsHash([snapshot])) {
+		if (!read) return true;
+		let current: AdoptionSource | AdoptionRejectedSource = read;
+		if ("content" in read) {
+			if (acceptedSourceBytes + read.byteLength > MAX_TOTAL_SOURCE_BYTES) {
+				current = {
+					path: read.path,
+					displayPath: read.displayPath,
+					scope: read.scope,
+					provider: read.provider,
+					kind: read.kind,
+					...(read.directoryScope ? { directoryScope: read.directoryScope } : {}),
+					reason: "aggregate source byte budget exceeded",
+					fingerprintSha256: sha256Hex(`rejected\0aggregate source byte budget exceeded\0${read.contentSha256}`),
+				};
+			} else {
+				acceptedSourceBytes += read.byteLength;
+			}
+		}
+		if (adoptionSnapshotsHash([sourceSnapshot(current)]) !== adoptionSnapshotsHash([snapshot])) {
 			return true;
 		}
 	}

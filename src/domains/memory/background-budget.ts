@@ -32,11 +32,11 @@ import { sessionCeilingReached } from "../scheduling/budget.js";
  * How a route bills a background step.
  *
  * `metered` pays per token at a resolved rate; `quota` spends a subscription
- * window PanCode reads usage for; `local` is known to be free; `unpriced` has no
+ * window PanCode reads usage for; `free` is known to cost nothing; `unpriced` has no
  * resolved price at all (a LiteLLM proxy without declared `pricing`) and is
- * budgeted like a local endpoint rather than given an invented dollar figure.
+ * budgeted by endpoint capacity rather than given an invented dollar figure (#50).
  */
-type BackgroundRouteKind = "metered" | "quota" | "local" | "unpriced";
+type BackgroundRouteKind = "metered" | "quota" | "free" | "unpriced";
 
 /** Why a step was refused before any request left the process. */
 export type BackgroundSkipReason =
@@ -82,7 +82,7 @@ function backgroundRouteKind(route: BackgroundRouteFacts): BackgroundRouteKind {
 		// Subscription-funded routes never enter the metered USD spend path even when catalog rates exist.
 		return route.quotaProviderId !== null && route.quotaProviderId !== "copilot" ? "quota" : "unpriced";
 	}
-	if (route.pricedBy === "free" || route.runtime.tier === "local-native" || isLocalFundedRoute(funding)) return "local";
+	if (route.pricedBy === "free" || isLocalFundedRoute(funding)) return "free";
 	// Chat and System One admission treat a Pi catalog estimate as paid, so an
 	// api-key cloud connection without declared pricing is metered here too.
 	const priced = route.pricedBy === "connection-rates" || route.pricedBy === "catalog";
@@ -165,7 +165,7 @@ export function decideBackgroundStep(facts: BackgroundStepFacts): BackgroundStep
 			if (binding === null || !windowAtWarning(binding)) return admit(facts.timeoutCapMs);
 			return skip("quota_window", binding.resetsAt);
 		}
-		case "local":
+		case "free":
 		case "unpriced": {
 			// The endpoint is the budget: memory takes a free slot or none, and the
 			// preemptible hold the client registers yields to a foreground claim.
@@ -203,7 +203,7 @@ export interface SideShareFacts {
 }
 
 /** Automatic calls a session makes before the share applies. */
-export const SIDE_SHARE_FREE_CALLS = 3;
+const SIDE_SHARE_FREE_CALLS = 3;
 
 /**
  * Memory calls the operator asked for in that turn: the classifier after an explicit "remember" and the explicit

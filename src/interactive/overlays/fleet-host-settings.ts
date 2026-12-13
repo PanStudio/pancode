@@ -246,27 +246,56 @@ export function fleetHostSettingsSubmenu(
 		};
 		if (action === "add") add();
 		else if (action === "discover")
-			run("Discovering Tailscale peers", async () => {
-				const { discoverTailscaleHosts } = await import("../../domains/dispatch/fleet-host-discovery.js");
-				const peers = await discoverTailscaleHosts();
-				const choices = peers.flatMap((peer) =>
-					[...(peer.magicDns ? [peer.magicDns] : []), ...peer.addresses].map((host) => ({
-						value: host,
-						label: `${[...peer.name].map((char) => (char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char)).join("")} ${GLYPH.sep} ${host} ${GLYPH.sep} ${peer.online === null ? "Tailscale state unknown" : peer.online ? "Tailscale online" : "Tailscale offline"}`,
-					})),
-				);
+			run("Finding my machines", async () => {
+				const [{ findMyMachines }, { interopUserHome }, { readSettings }] = await Promise.all([
+					import("../../domains/dispatch/fleet-host-discovery.js"),
+					import("../../core/xdg.js"),
+					import("../../core/config.js"),
+				]);
+				const home = interopUserHome();
+				const machines = await findMyMachines({
+					home,
+					hosts: home === null ? [] : readSettings().fleet.hosts,
+				});
+				const choices = machines.computers.map((c, index) => {
+					const kindStatus =
+						c.source === "ssh-config"
+							? "SSH config"
+							: `${c.os ?? "OS unknown"}, ${c.online === true ? "online" : c.online === false ? "offline" : "status unknown"}`;
+					return {
+						value: String(index),
+						label: `${c.name} (${kindStatus}) ${GLYPH.sep} ${c.address}${c.registeredAs !== null ? ` ${GLYPH.sep} registered as '${c.registeredAs}'` : ""}${c.note !== null ? ` ${GLYPH.sep} ${c.note}` : ""}`,
+					};
+				});
 				if (!choices.length)
 					return message(
-						"Tailscale discovery",
-						"No peer addresses reported. Add an SSH alias or address directly; Tailscale is optional.",
+						"Find my machines",
+						[machines.reason, "No other computers found. Add an SSH alias or address directly; Tailscale is optional."]
+							.filter(Boolean)
+							.join(" "),
 					);
+				const note = [
+					machines.self
+						? `This computer: ${machines.self.dnsName ?? "local"}${machines.self.os ? ` (${machines.self.os})` : ""}.`
+						: null,
+					machines.reason,
+					"SSH access, PanCode and project readiness are not checked. You can add a known LAN address instead.",
+				]
+					.filter(Boolean)
+					.join(" ");
 				root(
-					pickStep(
-						"Choose a peer endpoint",
-						choices,
-						"MagicDNS names and IP addresses are candidates. SSH access, PanCode and project readiness are not checked. You can add a known LAN address instead.",
-						(host) => add(host),
-					),
+					pickStep("Find my machines", choices, note, (selectedIndex) => {
+						const chosen = machines.computers[Number(selectedIndex)];
+						if (!chosen) return;
+						if (chosen.registeredAs !== null) {
+							report(
+								"Already registered",
+								`${chosen.name} is already registered as host '${chosen.registeredAs}'. Open its row in Settings to test or set it up.`,
+							);
+							return;
+						}
+						add(chosen.address);
+					}),
 				);
 			});
 		else

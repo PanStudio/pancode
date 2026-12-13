@@ -33,6 +33,7 @@ import { factKnownValue, usdAmountOrFact } from "../core/telemetry/known.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
 import { renderPricingSum, renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import { getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../core/termination.js";
+import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import {
 	loadPlaybook,
@@ -86,10 +87,10 @@ import type { SafetyContract } from "../domains/safety/contract.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import { budgetRemainingText } from "../domains/scheduling/index.js";
 import { bootDispatchHost } from "../entry/boot/dispatch-host.js";
-import { answerFleetHelp, FLEET_HELP as HELP } from "./fleet-help.js";
+import { FLEET_HELP as HELP } from "./fleet-help.js";
 import { runFleetWithShutdown } from "./fleet-lifecycle.js";
 import { createFleetReporter } from "./fleet-reporting.js";
-import { admissionStatus, type FleetAdmissionStatus, runFleetStatus } from "./fleet-status.js";
+import { admissionStatus, type FleetAdmissionStatus } from "./fleet-status.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { type RunCause, resolveRunExit, signalForExitCode } from "./modes/run-json-schema-v2.js";
@@ -267,6 +268,9 @@ function parseFleetRunArgs(args: ReadonlyArray<string>): FleetRunOptions | { err
 	if (timeout !== undefined) {
 		const parsed = parseDuration(timeout, { bareUnit: "s" });
 		if (!parsed.ok) return { error: `--timeout: ${parsed.message}` };
+		if (parsed.ms > MAX_TIMER_DELAY_MS) {
+			return { error: `--timeout must be no longer than ${Math.floor(MAX_TIMER_DELAY_MS / 1000)} seconds` };
+		}
 		options.timeoutMs = parsed.ms;
 	}
 	const cost = values.get("--max-cost-usd");
@@ -1045,19 +1049,8 @@ function resolvedPlaybookName(requested: string): string {
 }
 
 export async function runFleetCommand(args: ReadonlyArray<string>): Promise<number> {
+	// src/cli/index.ts answers help, hosts, land, transfer and status before it loads this module.
 	const sub = args[0];
-	if (sub === "view" && (args.includes("--help") || args.includes("-h"))) {
-		return (await import("./fleet-view.js")).runFleetView(args.slice(1));
-	}
-	if (sub === "events" && (args.includes("--help") || args.includes("-h"))) {
-		return (await import("./fleet-events.js")).runFleetEvents(args.slice(1));
-	}
-	// Asking for help is not a usage error, and it is not an argument either.
-	// Anywhere on the line it is a question, answered here before any subcommand
-	// executes, by the same leaf src/cli/index.ts asks first.
-	const help = answerFleetHelp(args);
-	if (help !== null) return help;
-	if (sub === undefined) return 2;
 	switch (sub) {
 		case "run": {
 			const options = parseFleetRunArgs(args.slice(1));
@@ -1079,8 +1072,6 @@ export async function runFleetCommand(args: ReadonlyArray<string>): Promise<numb
 				if (getTerminationCoordinator().getPhase() === "idle") await reporter.dispose();
 			}
 		}
-		case "status":
-			return runFleetStatus(args.slice(1));
 		case "decisions":
 			return (await import("./fleet-decisions.js")).runFleetDecisions(args.slice(1));
 		case "verify":

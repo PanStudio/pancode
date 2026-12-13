@@ -32,7 +32,7 @@ const VALIDATION_CONTRACT_YAML_PATHS: ReadonlyArray<string> = [
 export const VALIDATION_CONTRACT_MARKDOWN_PATH = "VALIDATION.md";
 
 /** Public schema limits. Diagnostics cite these values instead of hiding policy. */
-export const VALIDATION_CONTRACT_CAPS = Object.freeze({
+const VALIDATION_CONTRACT_CAPS = Object.freeze({
 	fileBytes: 256 * 1024,
 	textBytes: 4096,
 	notesBytes: 16 * 1024,

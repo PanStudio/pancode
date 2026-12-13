@@ -15,30 +15,11 @@ export {
 	openReviewBoard,
 } from "./contests.js";
 export { createPeerDelivery } from "./delivery.js";
-export type { SubmissionRecord } from "./derivation.js";
-export { classifySubmissions } from "./derivation.js";
 export { collectCollective, detachCollective, SESSIONLESS_COLLECTOR, tellCollectiveOwner } from "./detached.js";
 export type { DirectiveRecorder } from "./directives.js";
 export { createDirectiveRecorder } from "./directives.js";
-export type {
-	AgentivesState,
-	AttemptView,
-	ClaimView,
-	CollectiveStatus,
-	CollectiveView,
-	DirectiveView,
-	FindingView,
-	GrantView,
-	GraphProposalView,
-	MemberView,
-	MessageView,
-	ReviewView,
-	StopView,
-	TaskState,
-	TaskView,
-	VerdictView,
-} from "./fold.js";
-export { foldLedger, pendingCollectiveDecisions, pendingGrants, unsettledCloseBlockers } from "./fold.js";
+export type { AttemptView, CollectiveStatus, CollectiveView, GraphProposalView, TaskState } from "./fold.js";
+export { foldLedger, pendingGrants } from "./fold.js";
 export type { RefuseProposalResult } from "./graph-edits.js";
 export { pendingGraphProposals, refuseGraphProposal, reviseCollectiveGraph } from "./graph-edits.js";
 export type { AttemptEnd, GrantFact, LedgerSeatRef, PeerCollective, SeatJoin, SubmissionFact } from "./host.js";
@@ -62,17 +43,8 @@ export type { LedgerIngress } from "./ledger.js";
 export { AgentLedger } from "./ledger.js";
 export type { MailDelivery, MailHost } from "./mail-host.js";
 export { launchedChild, mailHost, openMailHost, prepareSessionLaunch } from "./mail-host.js";
-export type {
-	AgentCommsOps,
-	AgentListing,
-	AssignInput,
-	LaunchFirst,
-	MailSendResult,
-	MailTaskView,
-	SessionLaunch,
-} from "./mail-ops.js";
-export type { CreationTree, Kin, ReachOp } from "./mail-reach.js";
-export { invertKin, kinOf, reachRefusal, treeOrder } from "./mail-reach.js";
+export type { AgentListing, LaunchFirst, MailSendResult, MailTaskView, SessionLaunch } from "./mail-ops.js";
+export { treeOrder } from "./mail-reach.js";
 export type { LedgerScan } from "./segment.js";
 export { agentivesRoot, ledgerDir, ledgerFilesVersion } from "./segment.js";
 export type { LedgerSource } from "./store.js";

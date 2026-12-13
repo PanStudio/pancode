@@ -3,6 +3,8 @@
 import path from "node:path";
 import { canonicalizeExistingPath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import type { ShellToken } from "../../core/shell-scan.js";
+import { SHELL_WRITE_REDIRECTIONS } from "../../core/shell-scan.js";
 import { findRoots } from "./command-path-walks.js";
 import { redirectWriteTarget } from "./command-write-targets.js";
 import type {
@@ -12,8 +14,6 @@ import type {
 	ProtectedArtifactCommandMatch,
 } from "./protected-artifacts.js";
 import { resetLeavesPath } from "./reset-reach.js";
-import type { ShellToken } from "./shell-scan.js";
-import { SHELL_WRITE_REDIRECTIONS } from "./shell-scan.js";
 import { hasUnparsedShellScript } from "./shell-segments.js";
 import { pathArgs } from "./validation-check-match.js";
 

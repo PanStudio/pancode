@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { closeSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
@@ -36,6 +36,16 @@ export function storeToolDetail(sessionId: string, detail: string): string {
 	return ref;
 }
 
+function extractParentSessionId(raw: string, sessionId: string): string | null {
+	const normalized = raw.replaceAll("\\", "/").replace(/\/+$/u, "");
+	const parent = normalized.includes("/")
+		? normalized.endsWith("/current.jsonl")
+			? posix.basename(posix.dirname(normalized))
+			: posix.basename(normalized)
+		: normalized;
+	return parent.length > 0 && parent !== "." && parent !== ".." && parent !== sessionId ? parent : null;
+}
+
 /** The session ledger's header names the parent of a fork; only the first line is read. */
 function parentSession(sessionId: string): string | null {
 	let fd: number | null = null;
@@ -45,7 +55,8 @@ function parentSession(sessionId: string): string | null {
 		const read = readSync(fd, buffer, 0, buffer.length, 0);
 		const first = buffer.subarray(0, read).toString("utf8").split("\n")[0] ?? "";
 		const header: unknown = JSON.parse(first);
-		return isSessionJsonlHeader(header) && header.parentSession !== undefined ? header.parentSession : null;
+		if (!isSessionJsonlHeader(header) || header.parentSession === undefined) return null;
+		return extractParentSessionId(header.parentSession, sessionId);
 	} catch {
 		// No readable ledger header: the session has no parent to fall back to.
 		return null;

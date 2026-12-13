@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type FSWatcher, realpathSync, statSync, watch } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname } from "node:path";
 import { settingsPath } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import { sha256Hex } from "../../core/hash.js";
-import { pancodeProjectRoot } from "../../core/project-root.js";
+import { projectSettingsPath } from "../../core/settings-layers.js";
 import { workspaceTrustDirectory } from "../../core/workspace-trust.js";
 
 type WatcherCallback = (raw: { at: number }) => void;
 
 export interface ConfigWatcher {
+	reconcile(): void;
 	stop(): void;
 }
 
@@ -59,30 +60,28 @@ function resolveExisting(path: string): string {
 export function startConfigWatcher(cb: WatcherCallback, workspaceRoot = process.cwd()): ConfigWatcher {
 	const path = settingsPath();
 	const settingsFile = basename(path);
-	const projectDir = join(resolveExisting(workspaceRoot), ".pancode");
+	const projectSettingsDir = (): string => dirname(projectSettingsPath(resolveExisting(workspaceRoot)));
 	const trustDir = workspaceTrustDirectory();
-	const trustRecordFile = (): string =>
-		`${sha256Hex(pancodeProjectRoot(resolveExisting(workspaceRoot), "settings.yaml", "settings.local.yaml"))}.json`;
+	const trustRecordFile = (): string => `${sha256Hex(dirname(projectSettingsDir()))}.json`;
 
 	let userWatcher: FSWatcher | null = null;
-	let workspaceWatcher: FSWatcher | null = null;
 	let dirPoll: NodeJS.Timeout | null = null;
 	let debounceTimer: NodeJS.Timeout | null = null;
 	let stopped = false;
-	const schedule = (): void => {
-		if (stopped) return;
-		if (debounceTimer) clearTimeout(debounceTimer);
-		debounceTimer = setTimeout(() => cb({ at: Date.now() }), 80);
-	};
-	const createOptionalDirWatcher = (dir: string, matches: (filename: string | null) => boolean) => {
+	const createOptionalDirWatcher = (
+		getDir: () => string,
+		matches: (filename: string | null) => boolean,
+		options: { onMatch?: () => void; recheckOnUnmatched?: boolean } = {},
+	) => {
 		let watcher: FSWatcher | null = null;
 		let identity: string | null = null;
 		const attach = (notify: boolean): void => {
 			if (stopped) return;
+			const dir = getDir();
 			let nextIdentity: string | null = null;
 			try {
 				const stat = statSync(dir);
-				if (stat.isDirectory()) nextIdentity = `${stat.dev}:${stat.ino}`;
+				if (stat.isDirectory()) nextIdentity = `${dir}\0${stat.dev}:${stat.ino}`;
 			} catch {
 				// Y7: a directory replacement or absence can briefly leave no path to watch.
 			}
@@ -95,8 +94,12 @@ export function startConfigWatcher(cb: WatcherCallback, workspaceRoot = process.
 			if (watcher || identity === null) return;
 			try {
 				const attached = watch(dir, { persistent: false }, (_event, filename) => {
-					attach(true);
-					if (matches(filename)) schedule();
+					const matched = matches(filename);
+					if (matched || options.recheckOnUnmatched !== false) attach(true);
+					if (matched) {
+						options.onMatch?.();
+						schedule();
+					}
 				});
 				watcher = attached;
 				attached.on("error", () => {
@@ -114,11 +117,34 @@ export function startConfigWatcher(cb: WatcherCallback, workspaceRoot = process.
 		return { attach, stop: () => watcher?.close() };
 	};
 	const projectDirWatcher = createOptionalDirWatcher(
-		projectDir,
+		projectSettingsDir,
 		(f) => f === null || f === "settings.yaml" || f === "settings.local.yaml",
 	);
-	const trustDirWatcher = createOptionalDirWatcher(trustDir, (f) => f === null || f === trustRecordFile());
-	const dirWatchers = [projectDirWatcher, trustDirWatcher];
+	// Y7: a directory watch follows its inode after rename. Keep the parent
+	// watch and identity poll alive so replacement never strands that handle.
+	const projectParentWatcher = createOptionalDirWatcher(
+		() => dirname(projectSettingsDir()),
+		(f) => f === null || f === ".pancode",
+		{ onMatch: () => projectDirWatcher.attach(true), recheckOnUnmatched: false },
+	);
+	const trustDirWatcher = createOptionalDirWatcher(
+		() => trustDir,
+		(f) => f === null || f === trustRecordFile(),
+	);
+	const dirWatchers = [projectDirWatcher, projectParentWatcher, trustDirWatcher];
+	const attachDirs = (notify: boolean) => {
+		for (const w of dirWatchers) w.attach(notify);
+	};
+	const schedule = (): void => {
+		if (stopped) return;
+		if (debounceTimer) clearTimeout(debounceTimer);
+		debounceTimer = setTimeout(() => {
+			// Reconcile the watched project root before the reload reads it, so a nearer
+			// layer that appeared during the debounce window is already watched if removed next.
+			attachDirs(false);
+			cb({ at: Date.now() });
+		}, 80);
+	};
 
 	try {
 		// Watch the config directory, not the file: settings writes go through
@@ -133,29 +159,17 @@ export function startConfigWatcher(cb: WatcherCallback, workspaceRoot = process.
 	} catch (err) {
 		reportSetupFailure(err);
 	}
-	for (const w of dirWatchers) w.attach(false);
-	// Y7: a directory watch follows its inode after rename. Keep the parent
-	// watch and identity poll alive so replacement never strands that handle.
-	try {
-		workspaceWatcher = watch(resolveExisting(workspaceRoot), { persistent: false }, (_event, filename) => {
-			if (filename !== null && filename !== ".pancode") return;
-			projectDirWatcher.attach(true);
-			// The local settings file may have been renamed before we attached.
-			schedule();
-		});
-	} catch {
-		// A missing workspace has no project settings to watch yet.
-	}
+	attachDirs(false);
 	// The directories can appear between the first check and the parent watch
 	// starting, and the parent watch can miss them entirely.
-	const attachDirs = () => {
-		for (const w of dirWatchers) w.attach(true);
-	};
-	attachDirs();
-	dirPoll = setInterval(attachDirs, PROJECT_DIR_POLL_MS);
+	attachDirs(true);
+	dirPoll = setInterval(() => attachDirs(true), PROJECT_DIR_POLL_MS);
 	dirPoll.unref();
 
 	return {
+		reconcile() {
+			attachDirs(false);
+		},
 		stop() {
 			stopped = true;
 			if (dirPoll) clearInterval(dirPoll);
@@ -163,9 +177,7 @@ export function startConfigWatcher(cb: WatcherCallback, workspaceRoot = process.
 			if (debounceTimer) clearTimeout(debounceTimer);
 			userWatcher?.close();
 			for (const w of dirWatchers) w.stop();
-			workspaceWatcher?.close();
 			userWatcher = null;
-			workspaceWatcher = null;
 		},
 	};
 }

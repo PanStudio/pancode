@@ -53,6 +53,7 @@ import {
 import { probeTerminalHost } from "../core/terminal-background.js";
 import { hostInterfaceValues, terminalHost, terminalRefreshMilliHertz } from "../core/terminal-host.js";
 import { detectTerminalKeyHost } from "../core/terminal-keys.js";
+import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import { withFrontmatterCacheReadOnly } from "../domains/agents/frontmatter-cache.js";
 import { reportInvalidInstallRecordsAsRows } from "../domains/extensions/index.js";
 import { runDoctorModelChecks, runDoctorRuntimeChecks } from "../domains/install/doctor/connections.js";
@@ -964,6 +965,9 @@ function parseDoctorArgs(args: ReadonlyArray<string>): DoctorArgs {
 			if (value === undefined) throw new Error("--tools-timeout requires a duration");
 			const duration = parseDuration(value, { bareUnit: "s" });
 			if (!duration.ok) throw new Error(`--tools-timeout: ${duration.message}`);
+			if (duration.ms > MAX_TIMER_DELAY_MS) {
+				throw new Error(`--tools-timeout must be no longer than ${Math.floor(MAX_TIMER_DELAY_MS / 1000)} seconds`);
+			}
 			parsed.toolsTimeoutMs = duration.ms;
 			i += 1;
 		} else throw new Error(`unknown flag: ${arg}`);

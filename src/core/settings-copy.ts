@@ -764,4 +764,8 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Failures before cooldown",
 		"Consecutive route failures before PanCode temporarily stops sending work to that route. A healthy request clears the failure count.",
 	],
+	"connections[].data": [
+		"Connection data class",
+		"Where conversation bytes sent to this connection go: yours, no-retention, hosted, or a map of model id to one of those. Read live by background admission.",
+	],
 };

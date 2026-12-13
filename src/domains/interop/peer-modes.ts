@@ -5,7 +5,7 @@ import type { InteropAgentKind, InteropAgentRecord } from "./types.js";
 
 export type PeerModeStatus = "ready" | "experimental" | "unavailable";
 
-export interface PeerModeCapability {
+interface PeerModeCapability {
 	mode: "acp" | "headless";
 	status: PeerModeStatus;
 	reason: string;

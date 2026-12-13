@@ -24,7 +24,7 @@ import { parseAgentRecipeSchema } from "../../src/domains/agents/recipe-schema.j
 import { validateCodeReport } from "../../src/domains/agents/result-contract-code-report.js";
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
 import { computeSettingsFingerprint } from "../../src/domains/config/settings-fingerprint.js";
-import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/backoff.js";
+import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/failure-classification.js";
 import { recoverAbandonedRuns } from "../../src/domains/dispatch/orphan-recovery.js";
 import { resolveRunOutcome, resolveRunTerminalReason } from "../../src/domains/dispatch/outcome.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";

@@ -7,6 +7,7 @@
 
 import type { Static } from "typebox";
 import { Type } from "typebox";
+import { DATA_CLASSES } from "../core/data-class.js";
 import { literalUnion } from "../core/telemetry/enums.js";
 import { THINKING_LEVELS } from "../core/views/thinking-levels.js";
 import {
@@ -97,6 +98,14 @@ export const AcpRouteTargetSchema = Type.Object(
 	closed,
 );
 
+export const AcpDataClassFactSchema = Type.Object(
+	{
+		class: literalUnion(DATA_CLASSES),
+		source: Type.Union([Type.Literal("runtime"), Type.Literal("declared"), Type.Literal("default")]),
+	},
+	closed,
+);
+
 export const AcpRouteRowSchema = Type.Object(
 	{
 		role: Type.String({ maxLength: 128 }),
@@ -105,6 +114,7 @@ export const AcpRouteRowSchema = Type.Object(
 		status: Type.Union([Type.Literal("routed"), Type.Literal("off"), Type.Literal("unrouted")]),
 		target: Type.Union([AcpRouteTargetSchema, Type.Null()]),
 		targetText: Type.String({ maxLength: 512 }),
+		dataClass: Type.Optional(AcpDataClassFactSchema),
 		origin: Type.Union([AcpRouteOriginSchema, Type.Null()]),
 		originText: Type.String({ maxLength: 256 }),
 		fallbacks: Type.Array(Type.String({ maxLength: 512 }), { maxItems: 16 }),
@@ -169,6 +179,7 @@ export const AcpConnection = Type.Object(
 		/** The provider domain's health status as this process last observed it. */
 		health: Type.Optional(Type.String({ maxLength: 64 })),
 		tier: Type.Optional(Type.String({ maxLength: 64 })),
+		data: Type.Optional(AcpDataClassFactSchema),
 		contextWindow: Type.Optional(Type.Union([Type.Number({ exclusiveMinimum: 0 }), Type.Null()])),
 	},
 	closed,

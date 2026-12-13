@@ -95,7 +95,7 @@ export const AGENT_NOTE_EVIDENCE_PREFIX = "agent-note:";
 /** What a session reports: a delivery, counted, or a verdict, kept. */
 export type MemoryObservationKind = "delivered" | MemoryVerdictKind;
 export const MEMORY_VERDICT_KINDS = ["held", "contradicted"] as const;
-export type MemoryVerdictKind = (typeof MEMORY_VERDICT_KINDS)[number];
+type MemoryVerdictKind = (typeof MEMORY_VERDICT_KINDS)[number];
 /**
  * Verdicts a record keeps. The oldest fall off first, except the newest `contradicted`, which stays pinned; deliveries
  * are counted outside the window (`deliveredCount`), so they never push a verdict out.

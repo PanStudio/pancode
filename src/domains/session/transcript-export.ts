@@ -17,7 +17,7 @@ import { assistantModelLabel } from "../../core/assistant-model.js";
 import { clockLocal, dateLocal } from "../../core/format-time.js";
 import { pageColorVars } from "../../core/page-palette.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
-import { ensureProjectIgnore } from "../../core/project-root.js";
+import { ensureProjectIgnore, pancodeProjectRoot } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { expandChainMessages } from "../../core/tool-surface.js";
@@ -346,18 +346,14 @@ export function writePromptExport(input: {
 	if (input.sessions.length === 0) return { level: "error", text: "no session to export", path: null, prompts: 0 };
 	const exportedAt = input.now?.() ?? new Date();
 	const requested = input.path?.trim() ?? "";
-	const target = resolve(
-		input.cwd,
-		requested.length > 0
-			? requested
-			: join(
-					".pancode",
-					"exports",
-					only ? `${only.sessionId}-${localDate(exportedAt)}-prompts.md` : `prompts-${localDate(exportedAt)}.md`,
-				),
-	);
+	const projectRoot = requested.length === 0 ? pancodeProjectRoot(input.cwd, "exports") : null;
+	const filename = only
+		? `${only.sessionId}-${localDate(exportedAt)}-prompts.md`
+		: `prompts-${localDate(exportedAt)}.md`;
+	const target =
+		projectRoot !== null ? join(projectRoot, ".pancode", "exports", filename) : resolve(input.cwd, requested);
 	const rendered = renderPromptList({ exportedAt: exportedAt.toISOString(), cwd: input.cwd, sessions: input.sessions });
-	if (requested.length === 0) ensureProjectIgnore(input.cwd);
+	if (projectRoot !== null) ensureProjectIgnore(projectRoot);
 	// Prompts are as private as the session files they come from.
 	safeResourceWrite(target, rendered.text, { encoding: "utf8", mode: 0o600 });
 	const shown = relative(input.cwd, target);
@@ -470,10 +466,11 @@ export function writeTranscriptExport(input: {
 	const exportedAt = input.now?.() ?? new Date();
 	const date = localDate(exportedAt);
 	const requested = input.path?.trim() ?? "";
-	const target = resolve(
-		input.cwd,
-		requested.length > 0 ? requested : join(".pancode", "exports", `${sessionId}-${date}.${input.format ?? "html"}`),
-	);
+	const projectRoot = requested.length === 0 ? pancodeProjectRoot(input.cwd, "exports") : null;
+	const target =
+		projectRoot !== null
+			? join(projectRoot, ".pancode", "exports", `${sessionId}-${date}.${input.format ?? "html"}`)
+			: resolve(input.cwd, requested);
 	const source = {
 		sessionId,
 		exportedAt: exportedAt.toISOString(),
@@ -482,7 +479,7 @@ export function writeTranscriptExport(input: {
 	};
 	const markdown = input.format !== undefined ? input.format === "md" : target.toLowerCase().endsWith(".md");
 	const rendered = markdown ? renderTranscriptMarkdown(source) : renderTranscriptHtml(source);
-	if (requested.length === 0) ensureProjectIgnore(input.cwd);
+	if (projectRoot !== null) ensureProjectIgnore(projectRoot);
 	// A transcript is as private as the session file it copies.
 	safeResourceWrite(target, rendered.text, { encoding: "utf8", mode: 0o600 });
 	const shown = relative(input.cwd, target);

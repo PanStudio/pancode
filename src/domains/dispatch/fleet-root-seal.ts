@@ -14,7 +14,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { readRunRecord, telemetryRunDirectory } from "../telemetry/index.js";
 import { readFleetEventJournal } from "./fleet-event-journal.js";
-import { isFleetRootId } from "./fleet-root-record.js";
+import { fleetRootState, isFleetRootId, readFleetResult, readFleetRootRecord } from "./fleet-root-record.js";
 import { fleetRunPath, readFleetRun } from "./state.js";
 
 /**
@@ -53,6 +53,10 @@ export interface FleetRootSeal {
 /** Null when the id is not a root id or no root record by it exists. Any other read failure throws. */
 export function inspectFleetRootSeal(rootId: string): FleetRootSeal | null {
 	if (!isFleetRootId(rootId)) return null;
+	// The owner's state is read before the journal: a terminal state seen first means its seal, if it wrote one, has
+	// already landed, so a root that settles during this read is pending, never unsealed.
+	const ownerRecord = readFleetRootRecord(rootId);
+	const ownerState = ownerRecord === null ? null : fleetRootState(ownerRecord, readFleetResult(rootId) !== null);
 	const record = readFleetRun(rootId);
 	if (record === null) return null;
 	const journal = readFleetEventJournal(rootId);
@@ -85,9 +89,12 @@ export function inspectFleetRootSeal(rootId: string): FleetRootSeal | null {
 	): FleetRootSeal => ({ ...base, state, reason, detail });
 	if (journal?.broken != null) return verdict("failed", "chain-mismatch", `event journal ${journal.broken}`);
 	if (sealLine === null) {
-		return record.endedAt === null
-			? verdict("pending")
-			: verdict("unsealed", "unsealed", "the root ended without a fleet_sealed journal line");
+		if (record.endedAt === null && ownerState === "orphaned")
+			return verdict("unsealed", "unsealed", "the owning process exited before the root sealed");
+		// A saved result, including the owner_gone one startup recovery writes, ends the root as surely as endedAt.
+		if (record.endedAt === null && ownerState !== "sealed" && ownerState !== "result_not_saved")
+			return verdict("pending");
+		return verdict("unsealed", "unsealed", "the root ended without a fleet_sealed journal line");
 	}
 	if (sha256Hex(readFileSync(fleetRunPath(rootId))) !== sealLine.manifestDigest)
 		return verdict(

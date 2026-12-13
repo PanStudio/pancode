@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { chmodSync, existsSync, readFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import {
 	autonomyRank,
@@ -16,7 +15,7 @@ import { resolvePackageRoot } from "./package-root.js";
 import { relaunchScript } from "./relaunch-script.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { LAUNCHER_WINDOW_ENV } from "./terminal-host.js";
-import { pancodeStateDir, pancodeStatePath } from "./xdg.js";
+import { pancodeStateDir, pancodeStatePath, stateRootRemoved } from "./xdg.js";
 
 /**
  * Names the autonomy a `pancode` started from a tool command may take at most, so a delegated run never gets more
@@ -72,19 +71,34 @@ const HOST_TERMINAL_ENV_KEYS = [
 	"SSH_TTY",
 ] as const;
 
-let privateTmuxDir: string | null | undefined;
+let cachedTmuxDir: { stateDir: string; dir: string } | undefined;
 
-/** The socket directory a tool command's tmux uses, so a bare `tmux` starts its own server; null when none can be made. */
-function toolTmuxDir(): string | null {
-	if (privateTmuxDir !== undefined) return privateTmuxDir;
-	const dir = path.join(tmpdir(), `pancode-tool-tmux-${process.getuid?.() ?? "user"}`);
+/** The private socket directory a tool command's tmux uses so a bare `tmux` never reaches the host server. */
+function toolTmuxDir(): string {
+	const removed = stateRootRemoved();
+	let stateDir: string;
+	let writable = !removed;
+	if (removed) {
+		stateDir = pancodeStatePath();
+	} else {
+		try {
+			stateDir = pancodeStateDir();
+		} catch {
+			// Unwritable state root: keep the private path so TMUX_TMPDIR still fails closed.
+			stateDir = pancodeStatePath();
+			writable = false;
+		}
+	}
+	const dir = path.join(stateDir, "run", `pancode-tool-tmux-${process.getuid?.() ?? "user"}`);
+	if (!writable) return dir;
+	if (cachedTmuxDir?.stateDir === stateDir && existsSync(cachedTmuxDir.dir)) return cachedTmuxDir.dir;
 	try {
 		makeDirectorySync(dir, 0o700);
-		privateTmuxDir = dir;
+		cachedTmuxDir = { stateDir, dir };
 	} catch {
-		privateTmuxDir = null;
+		// Unwritable run directory: keep the private path so TMUX_TMPDIR still fails closed.
 	}
-	return privateTmuxDir;
+	return dir;
 }
 
 /**
@@ -95,8 +109,7 @@ export function dropHostTerminalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	for (const key of Object.keys(env)) if (key.startsWith("HERDR_")) Reflect.deleteProperty(env, key);
 	for (const key of HOST_TERMINAL_ENV_KEYS) Reflect.deleteProperty(env, key);
 	if (process.env.TMUX !== undefined && process.env.TMUX !== "") {
-		const dir = toolTmuxDir();
-		if (dir !== null) env.TMUX_TMPDIR = dir;
+		env.TMUX_TMPDIR = toolTmuxDir();
 	}
 	return env;
 }

@@ -91,7 +91,7 @@ the claim lists which records changed, or that none did.
 A dispute is a worker disagreement kept past its dispatch: an agent-ledger
 review that did not pass, with the entry it targeted. Both sides are
 model-authored and inferred; no verdict is merged, and a dispute never backs
-memory.
+memory. A dispute names no check, so --check lists none.
 
 export writes this project's own grounded claims as JSON (stdout, or --out),
 with an origin naming the repository's root commit and origin remote, never a
@@ -368,6 +368,8 @@ function readJsonSummary(
 	view: LogView,
 	claims: ReadonlyArray<ClaimRecord>,
 	hypotheses: ReadonlyArray<HypothesisRecord>,
+	disputes: ReadonlyArray<ClaimDisputeRecord>,
+	imports: ReadonlyArray<ClaimImportRecord>,
 ): Record<string, unknown> {
 	const read = view.read;
 	return {
@@ -375,8 +377,8 @@ function readJsonSummary(
 		path: read.path,
 		claims: claims.map((claim) => relatedJson(claim, view)),
 		hypotheses: hypotheses.map((hypothesis) => hypothesisJson(hypothesis, view)),
-		disputes: read.disputes.map((dispute) => ({ ...dispute, status: "contested" })),
-		imports: read.imports.map((record) => ({ ...record, status: "inferred", label: importOriginLabel(record) })),
+		disputes: disputes.map((dispute) => ({ ...dispute, status: "contested" })),
+		imports: imports.map((record) => ({ ...record, status: "inferred", label: importOriginLabel(record) })),
 		...(view.evicted !== null ? { evicted: view.evicted } : {}),
 		skipped: {
 			unreadable: read.unreadable,
@@ -410,8 +412,14 @@ async function runExport(operands: string[], json: boolean): Promise<number> {
 	const text = `${JSON.stringify(bundle, null, 2)}\n`;
 	if (out === undefined) process.stdout.write(text);
 	else {
-		writeFileSync(resolve(out), text, { mode: 0o600 });
-		console.log(`exported ${bundle.claims.length} claim${bundle.claims.length === 1 ? "" : "s"} to ${resolve(out)}`);
+		const outPath = resolve(out);
+		try {
+			writeFileSync(outPath, text, { mode: 0o600 });
+		} catch (error) {
+			printError(`claims export: ${error instanceof Error ? error.message : String(error)}`);
+			return 1;
+		}
+		console.log(`exported ${bundle.claims.length} claim${bundle.claims.length === 1 ? "" : "s"} to ${outPath}`);
 	}
 	return 0;
 }
@@ -520,8 +528,12 @@ export async function runClaimsCommand(args: string[]): Promise<number> {
 				: read.records.filter((claim) => claim.keys.check === check || claimCheckLabel(claim) === check);
 		const hypotheses =
 			check === undefined ? read.hypotheses : read.hypotheses.filter((hypothesis) => hypothesis.criterion.check === check);
+		// A dispute targets a ledger entry, not a check, so --check selects none.
+		const disputes = check === undefined ? read.disputes : [];
+		const imports =
+			check === undefined ? read.imports : read.imports.filter((record) => record.claim.keys.check === check);
 		if (json) {
-			console.log(JSON.stringify(readJsonSummary(view, claims, hypotheses), null, 2));
+			console.log(JSON.stringify(readJsonSummary(view, claims, hypotheses, disputes, imports), null, 2));
 			return 0;
 		}
 		const lines = [`project: ${read.project}`, `log: ${read.path}`];
@@ -545,8 +557,6 @@ export async function runClaimsCommand(args: string[]): Promise<number> {
 			);
 			for (const hypothesis of hypotheses) lines.push(...hypothesisListLines(hypothesis, view));
 		}
-		const disputes =
-			check === undefined ? read.disputes : read.disputes.filter((dispute) => dispute.target.path === check);
 		if (disputes.length > 0) {
 			lines.push(
 				"",
@@ -555,8 +565,6 @@ export async function runClaimsCommand(args: string[]): Promise<number> {
 			);
 			for (const dispute of disputes) lines.push(...disputeLines(dispute));
 		}
-		const imports =
-			check === undefined ? read.imports : read.imports.filter((record) => record.claim.keys.check === check);
 		if (imports.length > 0) {
 			lines.push(
 				"",

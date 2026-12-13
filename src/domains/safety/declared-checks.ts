@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { scanShellLike } from "../../core/shell-scan.js";
 import {
 	loadProjectVerifierCatalog,
 	PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
@@ -13,7 +14,6 @@ import type { FinishContractEvidence, SessionVerifier } from "./finish-contract.
 import { validationCheckId } from "./finish-entries.js";
 import type { CommandStep } from "./shell-command-verdict.js";
 import { commandSteps } from "./shell-command-verdict.js";
-import { scanShellLike } from "./shell-scan.js";
 
 /** A declared check as the `&&` segments a shell run must contain, in the cwd it must run from. */
 export interface DeclaredVerifierCommand {

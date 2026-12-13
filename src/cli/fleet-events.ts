@@ -23,7 +23,9 @@ import {
 } from "../domains/dispatch/fleet-event-journal.js";
 import { liveFleetRoot } from "../domains/dispatch/fleet-root-record.js";
 import { readFleetRun } from "../domains/dispatch/state.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { fleetInspectionScope, resolveFleetRootId } from "./fleet-project-scope.js";
+import { DETAIL_MAX_WIDTH, PROSE_MAX_WIDTH, sanitizeBounded } from "./fleet-view-model.js";
 
 const HELP = `pancode fleet events <fleetRootId> [--follow] [--json] [--all]
 
@@ -76,26 +78,35 @@ const PROCESS_IO: FleetEventsIo = {
  */
 function followDeadEnd(rootId: string, journalExists: boolean): string | null {
 	const record = readFleetRun(rootId);
-	if (record === null) return `there is no root record for ${rootId}`;
+	const root = shown(rootId);
+	if (record === null) return `there is no root record for ${root}`;
 	const unsealed = journalExists ? "its event journal is not sealed" : "it has no event journal";
-	if (record.endedAt !== null) return `${rootId} ended at ${record.endedAt} and ${unsealed}`;
+	if (record.endedAt !== null) return `${root} ended at ${shown(record.endedAt)} and ${unsealed}`;
 	if (liveFleetRoot(rootId) === null) {
-		return `the process running ${rootId} is gone and ${unsealed}`;
+		return `the process running ${root} is gone and ${unsealed}`;
 	}
 	return null;
 }
 
+/**
+ * A journal line is hash-chained but not shape-checked (fleet-event-journal.ts), so every field, numbers included,
+ * is rendered through the sanitizer before it reaches the terminal.
+ */
+function shown(value: unknown): string {
+	return sanitizeCallTargetText(String(value));
+}
+
 function summary(line: FleetEventLine): string {
-	const head = `${line.seq} ${line.at} ${line.type}`;
+	const head = `${shown(line.seq)} ${shown(line.at)} ${shown(line.type)}`;
 	switch (line.type) {
 		case "fleet_started":
-			return `${head} fleet=${line.fleet} plan=${line.planHash.slice(0, 12)} steps=${line.stepIds.length}${line.resumedFrom !== null ? ` resumed-from=${line.resumedFrom} replayed=${line.replayedStepIds.length}` : ""}`;
+			return `${head} fleet=${shown(line.fleet)} plan=${shown(line.planHash).slice(0, 12)} steps=${shown(line.stepIds.length)}${line.resumedFrom !== null ? ` resumed-from=${shown(line.resumedFrom)} replayed=${shown(line.replayedStepIds.length)}` : ""}`;
 		case "step_dispatched":
-			return `${head} step=${line.stepId} ${line.kind}:${line.agentId ?? line.commandId ?? "?"} wave=${line.waveIndex} run=${line.assignmentId}`;
+			return `${head} step=${shown(line.stepId)} ${shown(line.kind)}:${shown(line.agentId ?? line.commandId ?? "?")} wave=${shown(line.waveIndex)} run=${shown(line.assignmentId)}`;
 		case "step_settled":
-			return `${head} step=${line.stepId} ${line.succeeded ? "succeeded" : "failed"} run=${line.terminalRunId} record=${line.recordPath}${line.failureReason !== undefined ? ` reason=${line.failureReason}` : ""} manifest=${line.manifestDigest.slice(0, 12)}`;
+			return `${head} step=${shown(line.stepId)} ${line.succeeded ? "succeeded" : "failed"} run=${shown(line.terminalRunId)} record=${shown(line.recordPath)}${line.failureReason !== undefined ? ` reason=${sanitizeBounded(String(line.failureReason), DETAIL_MAX_WIDTH)}` : ""} manifest=${shown(line.manifestDigest).slice(0, 12)}`;
 		case "fleet_sealed":
-			return `${head} ${line.outcome} steps=${line.stepCount} manifest=${line.manifestDigest.slice(0, 12)}`;
+			return `${head} ${shown(line.outcome)} steps=${shown(line.stepCount)} manifest=${shown(line.manifestDigest).slice(0, 12)}`;
 	}
 }
 
@@ -113,7 +124,7 @@ export async function runFleetEvents(args: ReadonlyArray<string>, io: FleetEvent
 		else if (arg === "--json") json = true;
 		else if (arg === "--all") all = true;
 		else if (arg.startsWith("-") || rootId !== undefined) {
-			io.err(`pancode fleet events: unexpected argument '${arg}'\n${HELP}`);
+			io.err(`pancode fleet events: unexpected argument '${sanitizeCallTargetText(arg)}'\n${HELP}`);
 			return 2;
 		} else rootId = arg;
 	}
@@ -125,7 +136,7 @@ export async function runFleetEvents(args: ReadonlyArray<string>, io: FleetEvent
 	if ("rootId" in resolved) rootId = resolved.rootId;
 	else if (resolved.candidates.length > 1) {
 		io.err(
-			`pancode fleet events: fleet root id '${rootId}' is ambiguous: ${resolved.candidates.slice(0, 8).join(", ")}\n`,
+			`pancode fleet events: fleet root id '${rootId}' is ambiguous: ${resolved.candidates.slice(0, 8).map(sanitizeCallTargetText).join(", ")}\n`,
 		);
 		return 1;
 	} else if (readFleetRun(rootId) !== null) {
@@ -143,12 +154,12 @@ export async function runFleetEvents(args: ReadonlyArray<string>, io: FleetEvent
 			read = readFleetEventJournal(rootId, cursor);
 		} catch (error) {
 			io.err(
-				`pancode fleet events: cannot read ${fleetEventJournalPath(rootId)}: ${error instanceof Error ? error.message : String(error)}\n`,
+				`pancode fleet events: cannot read ${sanitizeCallTargetText(fleetEventJournalPath(rootId))}: ${sanitizeCallTargetText(error instanceof Error ? error.message : String(error))}\n`,
 			);
 			return 1;
 		}
 		if (read === null && cursor.offset === 0 && !follow) {
-			io.err(`pancode fleet events: no event journal at ${fleetEventJournalPath(rootId)}\n`);
+			io.err(`pancode fleet events: no event journal at ${sanitizeCallTargetText(fleetEventJournalPath(rootId))}\n`);
 			return 1;
 		}
 		let appended = false;
@@ -165,7 +176,11 @@ export async function runFleetEvents(args: ReadonlyArray<string>, io: FleetEvent
 			// the person sees it raw and marked.
 			const verified = read.verified;
 			read.lines.forEach((line, index) => {
-				const text = json ? JSON.stringify(line) : index < verified ? summary(line) : `unverified ${JSON.stringify(line)}`;
+				const text = json
+					? JSON.stringify(line)
+					: index < verified
+						? summary(line)
+						: `unverified ${sanitizeBounded(JSON.stringify(line), PROSE_MAX_WIDTH)}`;
 				io.out(`${text}\n`);
 			});
 			const last = read.lines.at(-1);

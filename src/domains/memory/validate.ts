@@ -116,11 +116,6 @@ function readMemoryRecord(value: unknown, path: string, issues: MemoryValidation
 	if (evidenceRefs !== null && evidenceRefs.length === 0) {
 		issues.push({ path: `${path}.evidenceRefs`, message: "expected at least one evidence ref" });
 	}
-	evidenceRefs?.forEach((ref, index) => {
-		// The short span hash refs carried before the full digest; the memory store upgrade rewrote every one it could.
-		if (/^source:.+#[0-9a-f]{16}$/u.test(ref))
-			issues.push({ path: `${path}.evidenceRefs[${index}]`, message: "expected a 64-character source span hash" });
-	});
 	const appliesWhen = readStringArray(value, `${path}.appliesWhen`, issues);
 	const avoidWhen = readStringArray(value, `${path}.avoidWhen`, issues);
 	const confidence = readNumber(value, `${path}.confidence`, issues);

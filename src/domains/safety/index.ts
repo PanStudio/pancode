@@ -12,7 +12,6 @@ export type { FlowDestination, FlowRestrictionSet, InformationFlowPolicy } from 
 export {
 	EMPTY_INFORMATION_FLOW_POLICY,
 	flowTransferRefusal,
-	flowUnmediatedAgentRefusal,
 	isFlowRestrictionSet,
 	mergeFlowRestrictions,
 	resolveModelDestination,
@@ -30,7 +29,7 @@ export {
 	toolActionClass,
 } from "./role-class.js";
 export { HUB_CONFIRM_RULE_ID } from "./routing-settings.js";
-export { callChangesTree, sessionChangesTree } from "./run-effects.js";
+export { sessionChangesTree } from "./run-effects.js";
 export { parseStandaloneExtensionCheckArgv } from "./skill-mutation-commands.js";
 export { checkWritesTree } from "./validation-check-match.js";
 export { describeValidationContract, loadValidationContract } from "./validation-contract.js";

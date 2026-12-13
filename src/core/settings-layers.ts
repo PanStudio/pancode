@@ -61,6 +61,7 @@ import { parseRouteTable, type RouteLayer } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { homeReadList } from "./sandbox/home-read-roots.js";
 import { type HomeReadList, RESOURCE_LIMIT_KEYS, RESOURCE_LIMIT_MAX, type SandboxMode } from "./sandbox/types.js";
+import { getAtPath, settingPathSegments } from "./session-routing.js";
 import type { SettingsDocumentRead, SettingsTextRead } from "./settings-document.js";
 import {
 	attachSettingsIssueLocations,
@@ -151,20 +152,8 @@ function settingPath(segments: readonly string[]): string {
 	);
 }
 
-function settingPathSegments(path: string): string[] {
-	return Array.from(
-		path.matchAll(/([^.[\]]+)|\[("(?:[^"\\]|\\.)*"|\d+)\]/gu),
-		(match) => match[1] ?? (JSON.parse(match[2] ?? '""') as string | number).toString(),
-	);
-}
-
 export function settingsValueFor(root: unknown, path: string): unknown {
-	let current = root;
-	for (const key of settingPathSegments(path)) {
-		if (current === null || typeof current !== "object") return undefined;
-		current = (current as Record<string, unknown>)[key];
-	}
-	return current;
+	return getAtPath(root, path);
 }
 
 function pruneSources(sources: Record<string, SettingsOrigin>, path: string): void {
@@ -1360,6 +1349,56 @@ function captureProjectLayerSurface(cwd: string): CapturedProjectSurface {
 	return { projectFile, localFile, snapshot };
 }
 
+function stripProjectLayer(
+	blob: Record<string, unknown>,
+	origin: SettingsOrigin,
+	issues: SettingsLayerIssue[],
+	userBlob: Record<string, unknown> | undefined,
+	operatorLevel: AutonomyLevel,
+	inheritedConfine?: ReadonlyArray<unknown>,
+): Record<string, unknown> {
+	return stripProjectLimits(
+		stripProjectTelemetry(
+			stripProjectWidening(
+				stripProjectOperatorSafety(
+					stripProjectRuntimeTrust(
+						stripProjectAutonomy(
+							stripProjectFunding(
+								stripProjectJudgeRoutes(
+									stripProjectUserInterface(stripProjectStore(blob, origin, issues), origin, issues),
+									origin,
+									issues,
+									userBlob,
+								),
+								origin,
+								issues,
+							),
+							origin,
+							issues,
+							operatorLevel,
+						),
+						origin,
+						issues,
+					),
+					origin,
+					issues,
+					userBlob,
+					inheritedConfine,
+				),
+				origin,
+				issues,
+				userBlob,
+			),
+			origin,
+			issues,
+			userBlob,
+		),
+		origin,
+		issues,
+		userBlob,
+	);
+}
+
 function prepareProjectLayers(
 	cwd: string | null,
 	issues: SettingsLayerIssue[],
@@ -1381,46 +1420,7 @@ function prepareProjectLayers(
 		const blob =
 			raw.blob === undefined
 				? undefined
-				: stripProjectLimits(
-						stripProjectTelemetry(
-							stripProjectWidening(
-								stripProjectOperatorSafety(
-									stripProjectRuntimeTrust(
-										stripProjectAutonomy(
-											stripProjectFunding(
-												stripProjectJudgeRoutes(
-													stripProjectUserInterface(stripProjectStore(raw.blob, origin, issues), origin, issues),
-													origin,
-													issues,
-													userBlob,
-												),
-												origin,
-												issues,
-											),
-											origin,
-											issues,
-											operatorLevel,
-										),
-										origin,
-										issues,
-									),
-									origin,
-									issues,
-									userBlob,
-									inheritedConfine,
-								),
-								origin,
-								issues,
-								userBlob,
-							),
-							origin,
-							issues,
-							userBlob,
-						),
-						origin,
-						issues,
-						userBlob,
-					);
+				: stripProjectLayer(raw.blob, origin, issues, userBlob, operatorLevel, inheritedConfine);
 		if (snapshot.verdict !== "trusted") {
 			issues.push({ origin, path, message: projectSurfaceTrustNotice(snapshot, file.path) });
 			return { origin, path, blob: undefined };
@@ -2055,32 +2055,38 @@ export function updateProjectLocalSettings(
 		if (validation.issues.length > 0) throw new SettingsValidationError(validation.issues);
 		const delta = applySettingsDelta(readLocalBlob(), current, validation.settings);
 		const saved = options.pin !== undefined ? pinSettingsLeaf(delta, validation.settings, options.pin) : delta;
-		const fundingIssues: SettingsLayerIssue[] = [];
-		stripProjectFunding(saved as Record<string, unknown>, "project.local", fundingIssues);
-		if (fundingIssues.length > 0) throw new Error(`funding is set only in user settings: ${fundingIssues[0]?.path}`);
-		const storeIssues: SettingsLayerIssue[] = [];
-		stripProjectStore(saved as Record<string, unknown>, "project.local", storeIssues);
-		if (storeIssues.length > 0) throw new Error(`${storeIssues[0]?.path}: ${storeIssues[0]?.message}`);
-		const credentialIssues: SettingsLayerIssue[] = [];
-		stripCredentials(saved, "project.local", "", credentialIssues);
-		if (credentialIssues.length > 0) {
-			throw new Error(`credentials are not allowed in project settings: ${credentialIssues[0]?.path}`);
-		}
 		const userIssues: SettingsLayerIssue[] = [];
 		const user = readRawLayer("user", settingsPath(), userIssues);
-		const judgeIssues: SettingsLayerIssue[] = [];
-		stripProjectJudgeRoutes(saved as Record<string, unknown>, "project.local", judgeIssues, user.blob);
-		if (judgeIssues.length > 0) throw new Error(`${judgeIssues[0]?.path}: ${judgeIssues[0]?.message}`);
-		assertProjectSettingsLimits(saved as Record<string, unknown>, "project.local", user.blob);
 		const stackIssues: SettingsLayerIssue[] = [];
 		const prepared = prepareProjectLayers(cwd, stackIssues, user.blob);
 		if (stackIssues.length > 0) throw new Error(`project settings cannot be saved: ${stackIssues[0]?.message}`);
+		const projectConfine =
+			isRecord(prepared.project.blob?.safety) && Array.isArray(prepared.project.blob.safety.confine)
+				? prepared.project.blob.safety.confine
+				: undefined;
+		const candidateIssues: SettingsLayerIssue[] = [];
+		const strippedLocal = stripCredentials(
+			stripProjectLayer(
+				saved as Record<string, unknown>,
+				"project.local",
+				candidateIssues,
+				user.blob,
+				userAutonomy(user.blob),
+				projectConfine,
+			),
+			"project.local",
+			"",
+			candidateIssues,
+		) as Record<string, unknown>;
+		if (candidateIssues.length > 0) {
+			throw new Error(`${candidateIssues[0]?.path}: ${candidateIssues[0]?.message}`);
+		}
 		stackIssues.push(...userIssues);
 		const final = validateLayerStack(
 			user,
 			{
 				...prepared,
-				local: { origin: "project.local", path: localFile, blob: saved as Record<string, unknown> },
+				local: { origin: "project.local", path: localFile, blob: strippedLocal },
 			},
 			stackIssues,
 			threadLayerSource?.() ?? null,

@@ -983,7 +983,7 @@ describe("provider transport", () => {
 			openModelOverlay: (_tui, deps) => {
 				captured.modelView = new ModelOverlayView(
 					[selectableModelRow()],
-					{ totalModels: 1, connections: 1, localModels: 1, cloudModels: 0, activeRef: "old-target/old-model" },
+					{ totalModels: 1, connections: 1, yoursModels: 1, hostedModels: 0, activeRef: "old-target/old-model" },
 					deps.onSelect,
 					deps.onToggleFavorite,
 					deps.onClose,
@@ -1005,7 +1005,7 @@ describe("provider transport", () => {
 
 		const view = new ModelOverlayView(
 			[{ ...selectableModelRow(), source: "catalog", sourceNote: "provider catalog, not verified live: HTTP 503" }],
-			{ totalModels: 1, connections: 1, localModels: 0, cloudModels: 1, activeRef: "" },
+			{ totalModels: 1, connections: 1, yoursModels: 0, hostedModels: 1, activeRef: "" },
 			() => undefined,
 			undefined,
 			() => undefined,
