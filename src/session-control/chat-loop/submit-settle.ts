@@ -321,8 +321,7 @@ export async function settleSubmittedTurn(
 		context.flushReconciledSnapshot();
 	}
 	// The guard, not a person and not a newer submit, aborted this owner.
-	const guardStopped =
-		guardStoppedAtSettle && !state.disposed && options.isAdmissionCurrent?.() !== false;
+	const guardStopped = guardStoppedAtSettle && !state.disposed && options.isAdmissionCurrent?.() !== false;
 	// Runs on every exit path in the same session so a machine turn always receives its real status, even when
 	// another prompt already took over live state while receipts sealed.
 	if (options.machineTurn !== undefined) {

@@ -507,11 +507,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 				: {}),
 			...(deps.commitSettings
 				? {
-						commitSettings: (
-							ids: ReadonlyArray<string>,
-							next: PancodeSettings,
-							scope: "session" | "project" | "global",
-						) => {
+						commitSettings: (ids: ReadonlyArray<string>, next: PancodeSettings, scope: "session" | "project" | "global") => {
 							const applied = deps.commitSettings?.(ids, next, scope);
 							deps.refreshFooter();
 							return applied;
