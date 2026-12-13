@@ -21,6 +21,7 @@ import { askYesNo } from "./ask.js";
 import { railPrefix } from "./configure-connection.js";
 import { loginOAuthRuntime } from "./configure-oauth.js";
 import { offerCopilotSignIn } from "./copilot-sign-in.js";
+import { readHiddenLine } from "./hidden-input.js";
 import { createInstallPresenter } from "./install-presenter.js";
 import { leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
@@ -461,52 +462,6 @@ export async function readApiKey(
 		return "";
 	} finally {
 		rl.close();
-	}
-}
-
-/** One line read in raw mode, so nothing typed is echoed; Ctrl-C backs out, Backspace and Ctrl-U edit. */
-async function readHiddenLine(
-	stream: NodeJS.ReadStream,
-	field: NodeJS.WriteStream,
-	label: string,
-): Promise<string | null> {
-	field.write(`${label} (typing is hidden): `);
-	const wasRaw = stream.isRaw === true;
-	stream.setRawMode(true);
-	stream.resume();
-	try {
-		return await new Promise<string | null>((resolve) => {
-			let value: string[] = [];
-			const finish = (result: string | null): void => {
-				stream.off("data", onData);
-				stream.off("end", onEnd);
-				stream.off("close", onEnd);
-				resolve(result);
-			};
-			const onEnd = (): void => finish(value.join("").trim());
-			const onData = (chunk: Buffer | string): void => {
-				for (const char of chunk.toString()) {
-					if (char === "\r" || char === "\n" || char === "\u0004") {
-						finish(value.join("").trim());
-						return;
-					}
-					if (char === "\u0003") {
-						finish(null);
-						return;
-					}
-					if (char === "\u007f" || char === "\b") value = value.slice(0, -1);
-					else if (char === "\u0015") value = [];
-					else if (char >= " ") value.push(char);
-				}
-			};
-			stream.on("data", onData);
-			stream.once("end", onEnd);
-			stream.once("close", onEnd);
-		});
-	} finally {
-		if (!wasRaw) stream.setRawMode(false);
-		stream.pause();
-		field.write("\n");
 	}
 }
 

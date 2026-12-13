@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createInterface, type Interface } from "node:readline/promises";
 import { railPrefix } from "./configure-connection.js";
+import { readHiddenLine, supportsHiddenInput } from "./hidden-input.js";
 import { createInstallPresenter } from "./install-presenter.js";
 import { canSelect, promptSelect, promptText } from "./select.js";
 
@@ -41,6 +42,11 @@ export class ConfigurePrompts {
 
 	async text(label: string, initial = "", mask = false): Promise<string> {
 		if (!this.interactive) {
+			if (mask && supportsHiddenInput(this.input)) {
+				const value = await readHiddenLine(this.input, this.output, `${label}${initial ? ` [${initial}]` : ""}`);
+				if (value === null) throw new ConfigureNavigation("quit");
+				return value || initial;
+			}
 			const value = (await this.question(`${label}${initial ? ` [${initial}]` : ""}: `)).trim();
 			if (/^(q|quit)$/iu.test(value)) throw new ConfigureNavigation("quit");
 			return value || initial;

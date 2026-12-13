@@ -375,7 +375,7 @@ async function runInteractive(
 		// Dumb terminals retain the numbered setup path.
 		const runtime = await pickRuntimeViaCategory(rl);
 		if (!runtime) return firstRunCancelled();
-		return await runConnectionSetupInteractive(rl, runtime, defaults);
+		return await runConnectionSetupInteractive(rl, runtime, defaults, startsChat);
 	}
 
 	await runConfigSectionsMenu(rl, streams, "quit", defaults.verify !== false);

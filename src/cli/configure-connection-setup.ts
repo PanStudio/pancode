@@ -9,7 +9,7 @@ import {
 } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
 import { agentsRoute, formatRouteEntry, mainRoute, routeOf } from "../core/route-layers.js";
-import { parseRouteTable } from "../core/routes.js";
+import { formatRouteTarget, parseRouteTable } from "../core/routes.js";
 import { ensureClaudeAgentSdk } from "../domains/install/claude-sdk-install.js";
 import {
 	applyConnectionCredentialPlan,
@@ -22,6 +22,8 @@ import {
 	buildProviderSupportEntry,
 	configuredConnectionsForRuntime,
 	describeRuntimeModels,
+	isFleetDefaultEligibleRuntime,
+	isOrchestratorEligibleRuntime,
 	listProviderSupportEntries,
 	type ProviderSupportEntry,
 	recordConnectionCheck,
@@ -480,6 +482,7 @@ export async function runConnectionSetupInteractive(
 	rl: ConfigurePrompts,
 	runtime: RuntimeDescriptor,
 	defaults: ParsedArgs,
+	startsChat = false,
 ): Promise<number> {
 	if (runtime.id === "claude-sdk") {
 		try {
@@ -816,14 +819,37 @@ export async function runConnectionSetupInteractive(
 	}
 
 	const applyWizardChoice = (connection: PancodeSettings): void => {
+		const hasChatConnection = connection.connections.some((entry) => {
+			const entryRuntime = getRuntimeRegistry().get(entry.runtime);
+			return entryRuntime !== undefined && isOrchestratorEligibleRuntime(entryRuntime);
+		});
+		const isFirstUnroutedChat =
+			startsChat &&
+			!hasChatConnection &&
+			routeOf(connection, "main").status === "unrouted" &&
+			isOrchestratorEligibleRuntime(runtime);
+		const isFirstConnection = connection.connections.length === 0;
 		applyConnection(connection, descriptor);
+		if (isFirstUnroutedChat) {
+			const target = formatRouteTarget({
+				connection: descriptor.id,
+				model: descriptor.defaultModel ?? null,
+				thinkingLevel: null,
+			});
+			connection.routes.main = target;
+			if (isFirstConnection && isFleetDefaultEligibleRuntime(runtime)) {
+				connection.routes.agents = target;
+			}
+		}
 	};
 	applyWizardChoice(settings);
 	updateSettings(applyWizardChoice);
 
 	printSummary(settings, descriptor, probe);
 	printOk(
-		`connection ${connectionId} saved; assign roles with \`pancode routes set <role> <target>\` or \`pancode routes plan --apply\``,
+		mainRoute(settings)?.connection === descriptor.id
+			? `connection ${connectionId} saved`
+			: `connection ${connectionId} saved; assign roles with \`pancode routes set <role> <target>\` or \`pancode routes plan --apply\``,
 	);
 	await runInteropReview({ rl });
 	return 0;
