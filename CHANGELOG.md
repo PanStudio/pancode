@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Under tmux, contained shell commands can write PanCode's private tmux socket directory again, and when that directory cannot be verified a bare `tmux` fails instead of reaching your own tmux server.
+- Contained browser sessions can write their screenshots and offloaded snapshots again.
 - Fleet host preflight now removes credentials from the SSH error it shows and records for an unreachable host.
 - Finding machines keeps an SSH config alias that matches a Tailscale machine, so the alias's user and port still apply.
 - Host verification judges which worker a failed check implicates, and whether a test run found no tests, from the full command output rather than its redacted excerpt.
