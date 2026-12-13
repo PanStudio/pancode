@@ -577,6 +577,18 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.onAskUserRoundClosed ? { onAskUserRoundClosed: deps.onAskUserRoundClosed } : {}),
 		...(deps.openAskUserOverlay ? { openAskUserOverlay: deps.openAskUserOverlay } : {}),
 		canLocalAnswer: localAskUserControlGuard(deps.app.chat, () => overlayAskUser),
+		canReclaimOnLoss: () => {
+			const attach = deps.app.chat.attach;
+			if (attach === undefined) return false;
+			const view = attach.controlView();
+			return view.grantState === "reserved" && view.permitted.reclaim;
+		},
+		reclaimLocalControl: () => {
+			const attach = deps.app.chat.attach;
+			if (attach === undefined) return { ok: false, reason: "host control is unavailable" };
+			const res = attach.reclaimControl(attach.localLinkId());
+			return res.ok ? { ok: true } : { ok: false, reason: res.reason };
+		},
 	});
 
 	const overlayModelSelectors = createOverlayModelSelectors({

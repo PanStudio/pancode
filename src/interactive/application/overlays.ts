@@ -23,6 +23,25 @@ export const REPORT_OFFER_AWAY_MS = 2 * 60_000;
 /** The offer fades like any notice, a little slower so it can be read; it stays answerable through /report. */
 export const REPORT_OFFER_TTL_MS = 60_000;
 
+/**
+ * Compose two key screens (`arcadeScreen` and a host-control `guardScreen`) so
+ * neither overwrites the other. An empty return from either screen refuses the
+ * key, and each overlay keeps its own stateful arcade screen instance.
+ */
+export function composeAskUserKeyScreens(
+	arcadeScreen: (data: string) => readonly string[],
+	guardScreen?: (data: string) => readonly string[],
+): (data: string) => readonly string[] {
+	if (guardScreen === undefined) return arcadeScreen;
+	return (data) => {
+		const passed = arcadeScreen(data);
+		if (passed.length === 0) return [];
+		const out: string[] = [];
+		for (const key of passed) out.push(...guardScreen(key));
+		return out;
+	};
+}
+
 export function createAppOverlays(scope: ApplicationScope) {
 	const { deps, tui, terminal, exitSummary, readStructuredEntries, slashRuntime } = scope;
 	const { ambientSurfaces, operatorExtensions } = scope.appExtensions;
@@ -54,15 +73,18 @@ export function createAppOverlays(scope: ApplicationScope) {
 			if (!scope.goalNav) throw new Error("goals are unavailable without a session");
 			return scope.goalNav.rowsFor(sessions);
 		},
-		// While the game is paused for a card, its phrase is held back from the card.
-		openAskUserOverlay: (host, card) =>
-			openAskUserOverlay(host, {
+		// While the game is paused for a card, its phrase is held back from the card;
+		// compose with the lifecycle's host-control screen so local holder guards stay enforced.
+		openAskUserOverlay: (host, card) => {
+			const arcadeScreen = createArcadePhraseScreen({
+				active: () => scope.arcade?.isPaused() === true,
+				onPhrase: noticeArcadePaused,
+			});
+			return openAskUserOverlay(host, {
 				...card,
-				screenKeys: createArcadePhraseScreen({
-					active: () => scope.arcade?.isPaused() === true,
-					onPhrase: noticeArcadePaused,
-				}),
-			}),
+				screenKeys: composeAskUserKeyScreens(arcadeScreen, card.screenKeys),
+			});
+		},
 		lastOperatorInputAt: () => scope.lastOperatorInputAt,
 		dismissNotification: (key) => notifications.dismiss(key),
 		takeReportOffer: () => {

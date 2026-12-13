@@ -477,19 +477,6 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 			},
 		};
 	}
-	if (verb === "eligible" || verb === "revoke") {
-		if (id === undefined || rest.length > 0) return { problem: `:${verb} takes one target linkId (see :control)` };
-		const held = holderGrantId(view, "change link eligibility");
-		if ("problem" in held) return held;
-		return {
-			command: {
-				type: "control.eligibility",
-				targetLinkId: id,
-				inputEligible: verb === "eligible",
-				...(held.grantId !== undefined ? { grantId: held.grantId } : {}),
-			},
-		};
-	}
 	if (verb === "stop") {
 		if (id !== undefined) return { problem: ":stop takes no arguments" };
 		if (view.control !== null && !view.control.permitted.stop) {
@@ -526,7 +513,7 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 	if (verb !== "approve" && verb !== "deny")
 		return {
 			problem:
-				"client commands are :approve [id], :deny [id], :reply [id] <answer>, :brief, :ask <question>, :interrupt, :control, :handover <linkId>, :eligible <linkId>, :revoke <linkId>, :reclaim, :rescue, :stop, :quit",
+				"client commands are :approve [id], :deny [id], :reply [id] <answer>, :brief, :ask <question>, :interrupt, :control, :handover <linkId>, :reclaim, :rescue, :stop, :quit",
 		};
 	if (rest.length > 0) return { problem: `:${verb} takes one request id` };
 	if (view.control !== null) {

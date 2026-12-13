@@ -170,6 +170,8 @@ export interface WireAskUserOverlayContext {
 	onAskUserRoundClosed?: OverlayAskUserLifecycleDeps["onRoundClosed"];
 	openAskUserOverlay?: OverlayAskUserLifecycleDeps["openAskUserOverlay"];
 	canLocalAnswer?: OverlayAskUserLifecycleDeps["canLocalAnswer"];
+	canReclaimOnLoss?: OverlayAskUserLifecycleDeps["canReclaimOnLoss"];
+	reclaimLocalControl?: OverlayAskUserLifecycleDeps["reclaimLocalControl"];
 }
 
 export function wireAskUserOverlay(ctx: WireAskUserOverlayContext): OverlayAskUserLifecycle {
@@ -202,6 +204,11 @@ export function wireAskUserOverlay(ctx: WireAskUserOverlayContext): OverlayAskUs
 		...(ctx.registerAskUserHandler ? { registerHandler: ctx.registerAskUserHandler } : {}),
 		...(ctx.openAskUserOverlay ? { openAskUserOverlay: ctx.openAskUserOverlay } : {}),
 		...(ctx.canLocalAnswer ? { canLocalAnswer: ctx.canLocalAnswer } : {}),
+		...(ctx.canReclaimOnLoss ? { canReclaimOnLoss: ctx.canReclaimOnLoss } : {}),
+		...(ctx.reclaimLocalControl ? { reclaimLocalControl: ctx.reclaimLocalControl } : {}),
+		onLocalReclaimed: (message) => {
+			appendNotice("info", message, busNoticeSink);
+		},
 		onLocalBlocked: (reason) => {
 			appendNotice("warn", `Input control is held elsewhere: ${reason}`, busNoticeSink);
 		},

@@ -53,11 +53,10 @@ and what the host admits. Over the network: ssh <host> pancode session attach <i
 Type to message the session (when holding input control); :approve [id] and :deny [id] answer the card;
 :reply [id] <answer> answers an open question; :brief asks for a spoken status; :ask <question> asks beside
 the session (approver, pair); :interrupt stops the run; :control shows holder and admitted link IDs;
-:handover <linkId> hands input control to an eligible admitted link; :eligible <linkId> / :revoke <linkId>
-updates link eligibility (holder); :reclaim reclaims after loss (owner); :rescue takes over a watched headless
-job (pair); :stop ends a rescued host (authorized holder); :quit leaves. --json prints the host's
-NDJSON events and sends each stdin line as one command, at attach protocol v1 unless --protocol 2
-(ask, reply, interrupt, brief, question, run and job events, control commands, a hello manifest).
+:handover <linkId> hands input control to an eligible admitted link; :reclaim reclaims after loss (owner);
+:rescue takes over a watched headless job (pair); :stop ends a rescued host (authorized holder); :quit leaves.
+--json prints the host's NDJSON events and sends each stdin line as one command, at attach protocol v1 unless
+--protocol 2 (ask, reply, interrupt, brief, question, run and job events, control commands, a hello manifest).
 `;
 
 interface AttachArgs {

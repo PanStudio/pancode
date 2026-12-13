@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { ApplicationInputTui } from "../engine/tui.js";
+import { type ApplicationInputTui, matchesKey } from "../engine/tui.js";
 import {
 	type AskUserAnswer,
 	type AskUserHandler,
@@ -79,6 +79,12 @@ export interface OverlayAskUserLifecycleDeps {
 	onRoundClosed?(roundId: number): void;
 	/** Host control check before a local TUI cancel/dismiss settles a model ask_user round. */
 	canLocalAnswer?(): { readonly ok: true } | { readonly ok: false; readonly reason: string };
+	/** True when the remote holder was lost (`grantState === "reserved"`) and this host owner can explicitly reclaim. */
+	canReclaimOnLoss?(): boolean;
+	/** Explicit owner reclaim on loss while an interview stays open; never answers or cancels the question. */
+	reclaimLocalControl?(): { readonly ok: true } | { readonly ok: false; readonly reason: string };
+	/** Surface a notice when the host owner explicitly reclaimed control while an interview is pending. */
+	onLocalReclaimed?(message: string): void;
 	/** Surface a warning when local TUI input is blocked because another screen holds control. */
 	onLocalBlocked?(reason: string): void;
 }
@@ -309,6 +315,21 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 				if (activeQuestion === null) return [data];
 				const check = deps.canLocalAnswer?.();
 				if (check !== undefined && !check.ok) {
+					if (deps.canReclaimOnLoss?.() === true) {
+						if (matchesKey(data, "alt+r")) {
+							const reclaimed = deps.reclaimLocalControl?.();
+							if (reclaimed?.ok === true) {
+								deps.onLocalReclaimed?.(
+									"Reclaimed input control for this terminal; you can now answer the pending question.",
+								);
+							} else if (reclaimed !== undefined) {
+								deps.onLocalBlocked?.(reclaimed.reason);
+							}
+							return [];
+						}
+						deps.onLocalBlocked?.("Holder disconnected; press Alt+R to reclaim input control before answering");
+						return [];
+					}
 					deps.onLocalBlocked?.(check.reason);
 					return [];
 				}

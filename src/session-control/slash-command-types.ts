@@ -228,10 +228,10 @@ type SlashCommandVariant =
 	  }
 	| { kind: "view"; filter?: string }
 	| { kind: "view-verify"; runId: string }
-	/** `/attach`: open, narrow, widen, control handover/eligibility/reclaim or close this session's attach socket. */
+	/** `/attach`: open, narrow, widen, control handover/reclaim or close this session's attach socket. */
 	| {
 			kind: "attach";
-			action: "observe" | "approve" | "pair" | "off" | "status" | "reclaim" | "eligible" | "revoke" | "handover";
+			action: "observe" | "approve" | "pair" | "off" | "status" | "reclaim" | "handover";
 			targetLinkId?: string;
 	  }
 	/** `/voice`: open the voice menu, inspect readiness, or control local dictation. */

@@ -38,10 +38,17 @@ import { createAttachHost } from "../../src/domains/attach/host.js";
 import {
 	ATTACH_PROTOCOL_VERSION,
 	type AttachApprovalView,
-	type AttachQuestionAnswer,
 	type AttachQuestionView,
 	parseAttachEvent,
 } from "../../src/domains/attach/protocol.js";
+import { ApplicationInputTuiAltScreen, type Terminal } from "../../src/engine/tui.js";
+import { composeAskUserKeyScreens } from "../../src/interactive/application/overlays.js";
+import {
+	type AskUserClosedQuestion,
+	createOverlayAskUserLifecycle,
+} from "../../src/interactive/overlay-ask-user-lifecycle.js";
+import type { OverlayState } from "../../src/interactive/overlay-key-routing.js";
+import { openAskUserOverlay } from "../../src/interactive/overlays/ask-user.js";
 
 const SESSION_ID = "sess-walk-1";
 const OTHER_SESSION_ID = "sess-other-9";
@@ -1155,10 +1162,12 @@ function runExhaustiveWalk(initialMode: "interactive" | "headless"): {
 		forbiddenChecks += assertForbiddenEdgesAndNoOp(current, node.path);
 		progressChecks += assertProgressFromWaitingState(initialMode, node.path);
 
-		const beforeDigest = stateDigest(current);
 		for (const action of candidateActions(current)) {
 			const shouldSucceed = expectedSuccess(current, action);
 			const next = replay(initialMode, node.path);
+			// Compare the very same machine immediately before and after the attempted step,
+			// since independent replays allocate fresh link/grant IDs that appear in stateDigest.
+			const beforeNextDigest = stateDigest(next);
 			const nextPath = [...node.path, action];
 			const applied = applyAction(next, action);
 			transitions += 1;
@@ -1171,7 +1180,7 @@ function runExhaustiveWalk(initialMode: "interactive" | "headless"): {
 			if (!applied) {
 				assert.equal(
 					stateDigest(next),
-					beforeDigest,
+					beforeNextDigest,
 					`denied transition ${formatAction(action)} mutated host state\n${formatTrace(initialMode, nextPath)}`,
 				);
 			}
@@ -1212,14 +1221,41 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 
 	it("enforces host grants, real pending decision settlement across transfer, round-trip stale grant, reconnect keyed replay, and owner reclaim over createAttachHost", async () => {
 		const said: string[] = [];
-		let openQuestion: {
-			readonly view: AttachQuestionView;
-			readonly resolve: (answers: ReadonlyArray<AttachQuestionAnswer>) => void;
-		} | null = null;
+		const blockedNotices: string[] = [];
+		const reclaimedNotices: string[] = [];
+		const openedQuestions: AttachQuestionView[] = [];
+		const closedQuestions: AskUserClosedQuestion[] = [];
 		let openApproval: {
 			readonly view: AttachApprovalView;
 			readonly resolve: (decision: "approve" | "deny") => void;
 		} | null = null;
+
+		let deliverKey: (data: string) => void = () => {};
+		const terminal: Terminal = {
+			columns: 100,
+			rows: 32,
+			kittyProtocolActive: false,
+			start: (onInput) => {
+				deliverKey = onInput;
+			},
+			stop: () => {},
+			drainInput: async () => {},
+			write: () => {},
+			moveBy: () => {},
+			hideCursor: () => {},
+			showCursor: () => {},
+			clearLine: () => {},
+			clearFromCursor: () => {},
+			clearScreen: () => {},
+			setTitle: () => {},
+			setProgress: () => {},
+			setProgramStatus: () => {},
+		};
+		const tui = new ApplicationInputTuiAltScreen(terminal);
+		tui.start();
+
+		let overlayState: OverlayState = "closed";
+		let overlayHandle: unknown = null;
 
 		const control = createSessionControlMachine({
 			sessionId: "sess-attach-real",
@@ -1236,31 +1272,78 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 				canRescueHeadless: true,
 				canStop: true,
 			},
-			readFacts: () => ({
-				work: openQuestion !== null || openApproval !== null ? "waiting-decision" : "idle",
-				pendingQuestions: openQuestion !== null ? [{ requestId: openQuestion.view.requestId }] : [],
-				pendingApprovals: openApproval !== null ? [{ requestId: openApproval.view.requestId }] : [],
-			}),
+			readFacts: () => {
+				const q = askLifecycle.questionOnScreen();
+				return {
+					work: q !== null || openApproval !== null ? "waiting-decision" : "idle",
+					pendingQuestions: q !== null ? [{ requestId: q.requestId }] : [],
+					pendingApprovals: openApproval !== null ? [{ requestId: openApproval.view.requestId }] : [],
+				};
+			},
+		});
+
+		const askLifecycle = createOverlayAskUserLifecycle({
+			tui,
+			getOverlayState: () => overlayState,
+			setOverlayState: (next) => {
+				overlayState = next;
+			},
+			getOverlayHandle: () => overlayHandle,
+			setOverlayHandle: (next) => {
+				overlayHandle = next;
+			},
+			renderContextIsland: () => {},
+			renderTaskIsland: () => {},
+			requestRender: () => {},
+			openAskUserOverlay: (overlayTui, card) =>
+				openAskUserOverlay(overlayTui, {
+					...card,
+					screenKeys: composeAskUserKeyScreens((data) => [data], card.screenKeys),
+				}),
+			canLocalAnswer: () => {
+				const grantId = control.grantFor(control.initialLinkId);
+				if (grantId === null) return { ok: false, reason: "local host link does not currently hold input control" };
+				const res = control.checkInputGrant({
+					sessionId: control.sessionId,
+					linkId: control.initialLinkId,
+					grantId,
+				});
+				return res.ok ? { ok: true } : { ok: false, reason: res.reason };
+			},
+			canReclaimOnLoss: () => {
+				const view = control.controlView(control.initialLinkId);
+				return view.grantState === "reserved" && view.permitted.reclaim;
+			},
+			reclaimLocalControl: () => {
+				const res = control.reclaimControl({ sessionId: control.sessionId, linkId: control.initialLinkId });
+				if (res.ok) host.broadcastControl();
+				return res.ok ? { ok: true } : { ok: false, reason: res.reason };
+			},
+			onLocalReclaimed: (reason) => reclaimedNotices.push(reason),
+			onLocalBlocked: (reason) => blockedNotices.push(reason),
 		});
 
 		const host = createAttachHost({
 			control,
 			consent: {
-				ceiling: () => "observer",
+				ceiling: () => "pair",
 				subscribe: () => () => {},
 			},
 			notice: () => {},
 			session: {
-				snapshot: () => ({
-					sessionId: "sess-attach-real",
-					blocks: [
-						{ key: "k1", block: { kind: "request", text: "same text" } },
-						{ key: "k2", block: { kind: "request", text: "same text" } },
-					],
-					status: { phase: "idle" },
-					pendingApprovals: openApproval !== null ? [openApproval.view] : [],
-					pendingQuestions: openQuestion !== null ? [openQuestion.view] : [],
-				}),
+				snapshot: () => {
+					const q = askLifecycle.questionOnScreen();
+					return {
+						sessionId: "sess-attach-real",
+						blocks: [
+							{ key: "k1", block: { kind: "request", text: "same text" } },
+							{ key: "k2", block: { kind: "request", text: "same text" } },
+						],
+						status: { phase: "idle" },
+						pendingApprovals: openApproval !== null ? [openApproval.view] : [],
+						pendingQuestions: q !== null ? [q] : [],
+					};
+				},
 				pendingApprovals: () => (openApproval !== null ? [openApproval.view] : []),
 				resolveApproval: (requestId, decision) => {
 					if (openApproval === null || openApproval.view.requestId !== requestId) return { status: "stale" };
@@ -1269,14 +1352,12 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 					current.resolve(decision);
 					return { status: "resolved" };
 				},
-				pendingQuestions: () => (openQuestion !== null ? [openQuestion.view] : []),
-				answerQuestion: (requestId, answers) => {
-					if (openQuestion === null || openQuestion.view.requestId !== requestId) return { status: "stale" };
-					const current = openQuestion;
-					openQuestion = null;
-					current.resolve(answers);
-					return { status: "resolved", answers: answers.map((a) => a.text ?? a.options?.join(",") ?? "") };
+				pendingQuestions: () => {
+					const q = askLifecycle.questionOnScreen();
+					return q !== null ? [q] : [];
 				},
+				answerQuestion: (requestId, answers, by) =>
+					askLifecycle.answerOnScreen(requestId, answers, { answeredBy: by.label ?? by.clientId }),
 				say: (text, by) => {
 					if (by.linkId === undefined || by.grantId === undefined) return { status: "refused", detail: "no grant" };
 					const check = control.checkInputGrant({
@@ -1295,245 +1376,344 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 			},
 		});
 
-		const connectClient = (label: string) => {
-			const received: string[] = [];
-			let closed = false;
-			const channel = host.connect({
-				send: (line) => received.push(line),
-				close: () => {
-					closed = true;
-				},
+		const offOpen = askLifecycle.onQuestionOpened((view) => {
+			openedQuestions.push(view);
+			host.publish({ type: "question.open", request: view });
+			control.bumpViewSeq();
+			host.broadcastControl();
+		});
+		const offClose = askLifecycle.onQuestionClosed((event) => {
+			closedQuestions.push(event);
+			host.publish({
+				type: "question.close",
+				requestId: event.requestId,
+				status: event.status,
+				...(event.answeredBy !== undefined ? { answeredBy: event.answeredBy } : {}),
 			});
-			const view = createAttachClientView();
-			const drain = () => {
-				const out = received.splice(0).map((line) => parseAttachEvent(line));
-				for (const ev of out) {
-					if (ev !== null) applyAttachEvent(view, ev);
-				}
-				return out;
+			control.bumpViewSeq();
+			host.broadcastControl();
+		});
+
+		try {
+			const connectClient = (label: string, role: "observer" | "pair") => {
+				const received: string[] = [];
+				let closed = false;
+				const channel = host.connect({
+					send: (line) => received.push(line),
+					close: () => {
+						closed = true;
+					},
+				});
+				const view = createAttachClientView();
+				const drain = () => {
+					const out = received.splice(0).map((line) => parseAttachEvent(line));
+					for (const ev of out) {
+						if (ev !== null) applyAttachEvent(view, ev);
+					}
+					return out;
+				};
+				channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "hello", role, label }));
+				drain();
+				return { channel, view, drain, isClosed: () => closed };
 			};
-			channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "hello", role: "observer", label }));
-			drain();
-			return { channel, view, drain, isClosed: () => closed };
-		};
 
-		const peerA = connectClient("peerA");
-		const peerB = connectClient("peerB");
-		assert.equal(peerA.view.blocks.length, 2);
-		assert.equal(peerA.view.control?.you?.holdsInput, false);
-		assert.equal(peerA.view.control?.yourGrantId, undefined);
-		const linkA = peerA.view.linkId;
-		const linkB = peerB.view.linkId;
-		assert.ok(linkA !== null && linkB !== null && linkA !== linkB);
+			const viewer = connectClient("viewer", "observer");
+			const peerA = connectClient("peerA", "pair");
+			const peerB = connectClient("peerB", "pair");
+			assert.equal(peerA.view.blocks.length, 2);
+			assert.equal(viewer.view.control?.you?.inputEligible, false);
+			assert.equal(peerA.view.control?.you?.inputEligible, true);
+			assert.equal(peerA.view.control?.you?.holdsInput, false);
+			assert.equal(peerA.view.control?.yourGrantId, undefined);
+			const linkA = peerA.view.linkId;
+			const linkB = peerB.view.linkId;
+			assert.ok(linkA !== null && linkB !== null && linkA !== linkB);
 
-		// 1. Passive observer refused on say and handover, stays connected.
-		peerA.channel.receive(
-			JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "denied", cmdId: "cmd-1" }),
-		);
-		const refusedSay = peerA.drain().find((ev) => ev?.type === "error");
-		assert.equal(refusedSay?.type, "error");
-		assert.equal(refusedSay?.cmdId, "cmd-1");
-		assert.equal(refusedSay?.denialCode, "not-holder");
-		assert.equal(peerA.isClosed(), false);
+			// 1. Passive observer refused on say (not-holder) and handover (not-eligible), stays connected.
+			viewer.channel.receive(
+				JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "denied-viewer", cmdId: "cmd-v1" }),
+			);
+			const refusedViewerSay = viewer.drain().find((ev) => ev?.type === "error");
+			assert.equal(refusedViewerSay?.type, "error");
+			assert.equal(refusedViewerSay?.cmdId, "cmd-v1");
+			assert.equal(refusedViewerSay?.denialCode, "not-holder");
+			assert.equal(viewer.isClosed(), false);
 
-		peerA.channel.receive(
-			JSON.stringify({
-				v: ATTACH_PROTOCOL_VERSION,
-				type: "control.handover",
-				targetLinkId: linkB,
+			viewer.channel.receive(
+				JSON.stringify({
+					v: ATTACH_PROTOCOL_VERSION,
+					type: "control.handover",
+					targetLinkId: linkB,
+					grantId: control.initialGrantId,
+					cmdId: "cmd-vwh",
+				}),
+			);
+			const refusedViewerHandover = viewer.drain().find((ev) => ev?.type === "error");
+			assert.equal(refusedViewerHandover?.type, "error");
+			assert.equal(refusedViewerHandover?.cmdId, "cmd-vwh");
+			assert.equal(refusedViewerHandover?.denialCode, "not-eligible");
+			assert.equal(viewer.isClosed(), false);
+
+			// 1b. Eligible non-holder (pair) refused on say and handover with not-holder (NOT not-eligible), stays connected.
+			peerA.channel.receive(
+				JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "denied", cmdId: "cmd-1" }),
+			);
+			const refusedSay = peerA.drain().find((ev) => ev?.type === "error");
+			assert.equal(refusedSay?.type, "error");
+			assert.equal(refusedSay?.cmdId, "cmd-1");
+			assert.equal(refusedSay?.denialCode, "not-holder");
+			assert.equal(peerA.isClosed(), false);
+
+			peerA.channel.receive(
+				JSON.stringify({
+					v: ATTACH_PROTOCOL_VERSION,
+					type: "control.handover",
+					targetLinkId: linkB,
+					grantId: control.initialGrantId,
+					cmdId: "cmd-wh",
+				}),
+			);
+			const refusedHandover = peerA.drain().find((ev) => ev?.type === "error");
+			assert.equal(refusedHandover?.type, "error");
+			assert.equal(refusedHandover?.cmdId, "cmd-wh");
+			assert.equal(refusedHandover?.denialCode, "not-holder");
+			assert.equal(peerA.isClosed(), false);
+
+			// 2. Explicit handover from host owner to eligible pair peerA.
+			const ho1 = control.handoverControl({
+				sessionId: control.sessionId,
+				fromLinkId: control.initialLinkId,
 				grantId: control.initialGrantId,
-				cmdId: "cmd-wh",
-			}),
-		);
-		const refusedHandover = peerA.drain().find((ev) => ev?.type === "error");
-		assert.equal(refusedHandover?.type, "error");
-		assert.equal(refusedHandover?.cmdId, "cmd-wh");
-		assert.equal(refusedHandover?.denialCode, "not-holder");
-		assert.equal(peerA.isClosed(), false);
+				toLinkId: linkA,
+			});
+			assert.equal(ho1.ok, true);
+			host.broadcastControl();
+			peerA.drain();
+			peerB.drain();
+			const grantA1 = peerA.view.control?.yourGrantId;
+			assert.ok(grantA1 !== undefined);
+			assert.equal(peerB.view.control?.yourGrantId, undefined);
 
-		// 2. Explicit per-link eligibility + handover to peerA without widening global consent.
-		assert.equal(host.grantEligibility(linkA, true)?.ok, true);
-		assert.equal(host.grantEligibility(linkB, true)?.ok, true);
-		const ho1 = control.handoverControl({
-			sessionId: control.sessionId,
-			fromLinkId: control.initialLinkId,
-			grantId: control.initialGrantId,
-			toLinkId: linkA,
-		});
-		assert.equal(ho1.ok, true);
-		host.broadcastControl();
-		peerA.drain();
-		peerB.drain();
-		const grantA1 = peerA.view.control?.yourGrantId;
-		assert.ok(grantA1 !== undefined);
-		assert.equal(peerB.view.control?.yourGrantId, undefined);
+			// 3. Holder omitting grantId on raw attach wire refused as stale-grant.
+			peerA.channel.receive(
+				JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "omit-grant", cmdId: "cmd-omit" }),
+			);
+			const omitErr = peerA.drain().find((ev) => ev?.type === "error");
+			assert.equal(omitErr?.type, "error");
+			assert.equal(omitErr?.denialCode, "stale-grant");
+			assert.equal(omitErr?.cmdId, "cmd-omit");
+			assert.deepEqual(said, []);
 
-		// 3. Holder omitting grantId on raw attach wire refused as stale-grant.
-		peerA.channel.receive(
-			JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "omit-grant", cmdId: "cmd-omit" }),
-		);
-		const omitErr = peerA.drain().find((ev) => ev?.type === "error");
-		assert.equal(omitErr?.type, "error");
-		assert.equal(omitErr?.denialCode, "stale-grant");
-		assert.equal(omitErr?.cmdId, "cmd-omit");
-		assert.deepEqual(said, []);
+			// 4. Attach client parser carries captured grantId and succeeds.
+			const parsedSay = attachInputCommand("allowed-1", peerA.view);
+			assert.ok("command" in parsedSay && parsedSay.command.type === "say" && parsedSay.command.grantId === grantA1);
+			peerA.channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, ...parsedSay.command, cmdId: "cmd-2" }));
+			assert.equal(peerA.drain().find((ev) => ev?.type === "ok")?.cmdId, "cmd-2");
+			assert.deepEqual(said, ["allowed-1"]);
 
-		// 4. Attach client parser carries captured grantId and succeeds.
-		const parsedSay = attachInputCommand("allowed-1", peerA.view);
-		assert.ok("command" in parsedSay && parsedSay.command.type === "say" && parsedSay.command.grantId === grantA1);
-		peerA.channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, ...parsedSay.command, cmdId: "cmd-2" }));
-		assert.equal(peerA.drain().find((ev) => ev?.type === "ok")?.cmdId, "cmd-2");
-		assert.deepEqual(said, ["allowed-1"]);
+			// 5. Real tool-backed pending question via createOverlayAskUserLifecycle:
+			//    local TUI keypresses blocked while peerA holds -> wrong ID stale -> watcher peerB refused ->
+			//    handover peerA -> peerB -> old holder peerA refused -> new holder peerB settles through
+			//    answerOnScreen -> real answerRound resolves original handler promise ONCE -> repeated close stale!
+			const qPromise = askLifecycle.handler(
+				[
+					{
+						question: "Choose color?",
+						options: [{ label: "Blue" }, { label: "Red" }],
+						fixedChoices: true,
+					},
+				],
+				{ turnId: "turn-1", toolCallId: "tc-1" },
+			);
+			await Promise.resolve();
+			const openedQ = openedQuestions.at(-1);
+			assert.ok(openedQ !== undefined, "expected real onQuestionOpened to publish the pending question");
+			const realQuestionId = openedQ.requestId;
+			peerA.drain();
+			peerB.drain();
 
-		// 5. Real pending question opens -> wrong ID stale -> watcher peerB refused -> handover peerA -> peerB ->
-		//    old holder peerA refused -> new holder peerB resolves real promise ONCE -> repeated close stale!
-		let qResolved: ReadonlyArray<AttachQuestionAnswer> | null = null;
-		const qPromise = new Promise<ReadonlyArray<AttachQuestionAnswer>>((resolve) => {
-			openQuestion = {
-				view: {
-					requestId: "q-real-1",
-					questions: [{ question: "Choose color?", options: [{ label: "Blue" }, { label: "Red" }], allowFreeText: false }],
-				},
-				resolve: (answers) => {
-					qResolved = answers;
-					resolve(answers);
-				},
-			};
-		});
-		host.publish({ type: "question.open", request: openQuestion!.view });
-		control.bumpViewSeq();
-		host.broadcastControl();
-		peerA.drain();
-		peerB.drain();
+			// Local host keypresses (Enter & Esc) must be blocked by composed screenKeys while peerA holds control!
+			deliverKey("\r");
+			deliverKey("\x1b");
+			assert.ok(blockedNotices.length >= 2, "expected local TUI keypresses to be blocked while remote holds control");
+			assert.equal(askLifecycle.questionOnScreen()?.requestId, realQuestionId);
+			assert.equal(closedQuestions.length, 0);
 
-		// Wrong requestId -> stale, real question stays open!
-		peerA.channel.receive(
-			JSON.stringify({
-				v: ATTACH_PROTOCOL_VERSION,
-				type: "reply",
-				requestId: "q-wrong-99",
-				answers: [{ options: ["Blue"] }],
-				grantId: grantA1,
-				cmdId: "q-wrong",
-			}),
-		);
-		assert.equal(peerA.drain().find((ev) => ev?.type === "error")?.code, "stale");
-		assert.notEqual(openQuestion, null);
+			// Wrong requestId -> stale, real question stays open!
+			peerA.channel.receive(
+				JSON.stringify({
+					v: ATTACH_PROTOCOL_VERSION,
+					type: "reply",
+					requestId: "q-wrong-99",
+					answers: [{ options: ["Blue"] }],
+					grantId: grantA1,
+					cmdId: "q-wrong",
+				}),
+			);
+			assert.equal(peerA.drain().find((ev) => ev?.type === "error")?.code, "stale");
+			assert.equal(askLifecycle.questionOnScreen()?.requestId, realQuestionId);
 
-		// Watcher peerB trying to reply -> refused, stays connected, question stays open!
-		peerB.channel.receive(
-			JSON.stringify({
-				v: ATTACH_PROTOCOL_VERSION,
-				type: "reply",
-				requestId: "q-real-1",
-				answers: [{ options: ["Red"] }],
-				grantId: grantA1,
-				cmdId: "q-watch",
-			}),
-		);
-		assert.equal(peerB.drain().find((ev) => ev?.type === "error")?.denialCode, "not-holder");
-		assert.equal(peerB.isClosed(), false);
-		assert.notEqual(openQuestion, null);
+			// Watcher peerB trying to reply -> refused, stays connected, question stays open!
+			peerB.channel.receive(
+				JSON.stringify({
+					v: ATTACH_PROTOCOL_VERSION,
+					type: "reply",
+					requestId: realQuestionId,
+					answers: [{ options: ["Red"] }],
+					grantId: grantA1,
+					cmdId: "q-watch",
+				}),
+			);
+			assert.equal(peerB.drain().find((ev) => ev?.type === "error")?.denialCode, "not-holder");
+			assert.equal(peerB.isClosed(), false);
+			assert.equal(askLifecycle.questionOnScreen()?.requestId, realQuestionId);
 
-		// Handover peerA -> peerB while q-real-1 is pending!
-		const parsedHo = attachInputCommand(`:handover ${linkB}`, peerA.view);
-		assert.ok("command" in parsedHo && parsedHo.command.type === "control.handover");
-		peerA.channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, ...parsedHo.command, cmdId: "ho-ab" }));
-		assert.equal(peerA.drain().find((ev) => ev?.type === "ok")?.cmdId, "ho-ab");
-		peerB.drain();
-		const grantB1 = peerB.view.control?.yourGrantId;
-		assert.ok(grantB1 !== undefined && grantB1 !== grantA1);
+			// Handover peerA -> peerB while real question is pending!
+			const parsedHo = attachInputCommand(`:handover ${linkB}`, peerA.view);
+			assert.ok("command" in parsedHo && parsedHo.command.type === "control.handover");
+			peerA.channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, ...parsedHo.command, cmdId: "ho-ab" }));
+			assert.equal(peerA.drain().find((ev) => ev?.type === "ok")?.cmdId, "ho-ab");
+			peerB.drain();
+			const grantB1 = peerB.view.control?.yourGrantId;
+			assert.ok(grantB1 !== undefined && grantB1 !== grantA1);
 
-		// Old holder peerA trying to answer q-real-1 with old grantA1 -> refused!
-		peerA.channel.receive(
-			JSON.stringify({
-				v: ATTACH_PROTOCOL_VERSION,
-				type: "reply",
-				requestId: "q-real-1",
-				answers: [{ options: ["Red"] }],
-				grantId: grantA1,
-				cmdId: "q-old",
-			}),
-		);
-		assert.equal(peerA.drain().find((ev) => ev?.type === "error")?.denialCode, "not-holder");
-		assert.notEqual(openQuestion, null);
+			// Old holder peerA trying to answer with old grantA1 -> refused!
+			peerA.channel.receive(
+				JSON.stringify({
+					v: ATTACH_PROTOCOL_VERSION,
+					type: "reply",
+					requestId: realQuestionId,
+					answers: [{ options: ["Red"] }],
+					grantId: grantA1,
+					cmdId: "q-old",
+				}),
+			);
+			assert.equal(peerA.drain().find((ev) => ev?.type === "error")?.denialCode, "not-holder");
+			assert.equal(askLifecycle.questionOnScreen()?.requestId, realQuestionId);
 
-		// New holder peerB answers q-real-1 -> resolves real promise ONCE!
-		peerB.channel.receive(
-			JSON.stringify({
-				v: ATTACH_PROTOCOL_VERSION,
-				type: "reply",
-				requestId: "q-real-1",
-				answers: [{ options: ["Blue"] }],
-				grantId: grantB1,
-				cmdId: "q-win",
-			}),
-		);
-		assert.equal(peerB.drain().find((ev) => ev?.type === "ok")?.cmdId, "q-win");
-		assert.deepEqual(await qPromise, [{ options: ["Blue"] }]);
-		assert.deepEqual(qResolved, [{ options: ["Blue"] }]);
+			// New holder peerB answers -> routes through answerOnScreen + real answerRound -> resolves handler ONCE!
+			peerB.channel.receive(
+				JSON.stringify({
+					v: ATTACH_PROTOCOL_VERSION,
+					type: "reply",
+					requestId: realQuestionId,
+					answers: [{ options: ["Blue"] }],
+					grantId: grantB1,
+					cmdId: "q-win",
+				}),
+			);
+			assert.equal(peerB.drain().find((ev) => ev?.type === "ok")?.cmdId, "q-win");
+			const qResult = await qPromise;
+			assert.equal(qResult.cancelled, undefined);
+			assert.equal(qResult.answers.length, 1);
+			assert.equal(qResult.answers[0]?.answer, "Blue");
+			assert.deepEqual(qResult.answers[0]?.options, ["Blue"]);
+			assert.equal(closedQuestions.length, 1);
+			assert.deepEqual(closedQuestions[0], {
+				requestId: realQuestionId,
+				status: "answered",
+				answeredBy: "peerB",
+			});
 
-		// Repeated reply to closed q-real-1 -> stale!
-		peerB.channel.receive(
-			JSON.stringify({
-				v: ATTACH_PROTOCOL_VERSION,
-				type: "reply",
-				requestId: "q-real-1",
-				answers: [{ options: ["Red"] }],
-				grantId: grantB1,
-				cmdId: "q-dup",
-			}),
-		);
-		assert.equal(peerB.drain().find((ev) => ev?.type === "error")?.code, "stale");
+			// Repeated reply to closed realQuestionId -> stale, no second close!
+			peerB.channel.receive(
+				JSON.stringify({
+					v: ATTACH_PROTOCOL_VERSION,
+					type: "reply",
+					requestId: realQuestionId,
+					answers: [{ options: ["Red"] }],
+					grantId: grantB1,
+					cmdId: "q-dup",
+				}),
+			);
+			assert.equal(peerB.drain().find((ev) => ev?.type === "error")?.code, "stale");
+			assert.equal(closedQuestions.length, 1);
 
-		// 6. Round-trip handover peerB -> peerA: stale grantA1 MUST be refused as stale-grant!
-		peerB.channel.receive(
-			JSON.stringify({
-				v: ATTACH_PROTOCOL_VERSION,
-				type: "control.handover",
-				targetLinkId: linkA,
-				grantId: grantB1,
-				cmdId: "ho-ba",
-			}),
-		);
-		assert.equal(peerB.drain().find((ev) => ev?.type === "ok")?.cmdId, "ho-ba");
-		peerA.drain();
-		const grantA2 = peerA.view.control?.yourGrantId;
-		assert.ok(grantA2 !== undefined && grantA2 !== grantA1);
+			// 6. Round-trip handover peerB -> peerA: stale grantA1 MUST be refused as stale-grant!
+			peerB.channel.receive(
+				JSON.stringify({
+					v: ATTACH_PROTOCOL_VERSION,
+					type: "control.handover",
+					targetLinkId: linkA,
+					grantId: grantB1,
+					cmdId: "ho-ba",
+				}),
+			);
+			assert.equal(peerB.drain().find((ev) => ev?.type === "ok")?.cmdId, "ho-ba");
+			peerA.drain();
+			const grantA2 = peerA.view.control?.yourGrantId;
+			assert.ok(grantA2 !== undefined && grantA2 !== grantA1);
 
-		peerA.channel.receive(
-			JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "stale-aba", grantId: grantA1, cmdId: "cmd-aba" }),
-		);
-		const abaErr = peerA.drain().find((ev) => ev?.type === "error");
-		assert.equal(abaErr?.denialCode, "stale-grant");
-		assert.equal(abaErr?.cmdId, "cmd-aba");
-		assert.deepEqual(said, ["allowed-1"]);
+			peerA.channel.receive(
+				JSON.stringify({
+					v: ATTACH_PROTOCOL_VERSION,
+					type: "say",
+					text: "stale-aba",
+					grantId: grantA1,
+					cmdId: "cmd-aba",
+				}),
+			);
+			const abaErr = peerA.drain().find((ev) => ev?.type === "error");
+			assert.equal(abaErr?.denialCode, "stale-grant");
+			assert.equal(abaErr?.cmdId, "cmd-aba");
+			assert.deepEqual(said, ["allowed-1"]);
 
-		// 7. Holder loss (peerA disconnects) -> grantState becomes reserved -> reconnect gets keyed replay -> owner reclaims!
-		peerA.channel.close();
-		peerB.drain();
-		assert.equal(control.state().grant.state, "reserved");
-		assert.equal(peerB.view.control?.grantState, "reserved");
+			// 7. Holder loss while a question waits -> grantState reserved -> reconnect keyed replay ->
+			//    explicit local Alt+R reclaim while the question stays open and unanswered!
+			const q2Promise = askLifecycle.handler(
+				[{ question: "Proceed after loss?", options: [{ label: "Yes" }, { label: "No" }], fixedChoices: true }],
+				{ turnId: "turn-2", toolCallId: "tc-2" },
+			);
+			await Promise.resolve();
+			const q2 = openedQuestions.at(-1);
+			assert.ok(q2 !== undefined && q2.requestId !== realQuestionId);
 
-		// Reconnect peerA2: gets keyed replay snapshot (distinct keys with equal text kept; duplicate key deduped).
-		const peerA2 = connectClient("peerA-reconnected");
-		assert.equal(peerA2.view.blocks.length, 2);
-		assert.equal(peerA2.view.control?.grantState, "reserved");
-		assert.notEqual(peerA2.view.linkId, linkA);
-		host.publish({ type: "block", key: "k1", block: { kind: "request", text: "same text" } });
-		host.publish({ type: "block", key: "k3", block: { kind: "request", text: "same text" } });
-		peerA2.drain();
-		assert.equal(peerA2.view.blocks.length, 3);
+			peerA.channel.close();
+			peerB.drain();
+			assert.equal(control.state().grant.state, "reserved");
+			assert.equal(peerB.view.control?.grantState, "reserved");
 
-		// Explicit owner reclaim restores input control to host owner.
-		const reclaimed = control.reclaimControl({ sessionId: control.sessionId, linkId: control.initialLinkId });
-		assert.equal(reclaimed.ok, true);
-		host.broadcastControl();
-		peerA2.drain();
-		assert.equal(peerA2.view.control?.grantState, "held");
-		assert.equal(peerA2.view.control?.holder?.linkId, control.initialLinkId);
+			// Reconnect peerA2: gets keyed replay snapshot (distinct keys with equal text kept; duplicate key deduped).
+			const peerA2 = connectClient("peerA-reconnected", "pair");
+			assert.equal(peerA2.view.blocks.length, 2);
+			assert.equal(peerA2.view.control?.grantState, "reserved");
+			assert.notEqual(peerA2.view.linkId, linkA);
+			host.publish({ type: "block", key: "k1", block: { kind: "request", text: "same text" } });
+			host.publish({ type: "block", key: "k3", block: { kind: "request", text: "same text" } });
+			peerA2.drain();
+			assert.equal(peerA2.view.blocks.length, 3);
 
-		host.close("test done");
+			// Non-reclaim keypress while reserved is blocked with reclaim hint; question stays open.
+			const blockedBeforeLossKey = blockedNotices.length;
+			deliverKey("\r");
+			assert.equal(blockedNotices.length, blockedBeforeLossKey + 1);
+			assert.match(blockedNotices.at(-1) ?? "", /Alt\+R/);
+			assert.equal(control.state().grant.state, "reserved");
+			assert.equal(askLifecycle.questionOnScreen()?.requestId, q2.requestId);
+
+			// Explicit Alt+R reclaims local host control without answering or cancelling q2.
+			deliverKey("\x1br");
+			assert.equal(reclaimedNotices.length, 1);
+			assert.equal(control.state().grant.state, "held");
+			assert.equal(askLifecycle.questionOnScreen()?.requestId, q2.requestId);
+			peerA2.drain();
+			assert.equal(peerA2.view.control?.grantState, "held");
+			assert.equal(peerA2.view.control?.holder?.linkId, control.initialLinkId);
+
+			// Cleanly settle q2 through answerOnScreen so the real handler resolves with no dangling timer.
+			const settledQ2 = askLifecycle.answerOnScreen(q2.requestId, [{ options: ["Yes"] }], {
+				answeredBy: "host-owner",
+			});
+			assert.equal(settledQ2.status, "resolved");
+			const q2Result = await q2Promise;
+			assert.equal(q2Result.answers[0]?.answer, "Yes");
+		} finally {
+			offOpen();
+			offClose();
+			askLifecycle.dispose();
+			tui.stop();
+			host.close("test done");
+		}
 	});
 
 	it("proves fresh host incarnations, owner resume bounds, non-independent rescue refusal, and all ordinary headless exit outcomes", () => {

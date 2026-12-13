@@ -166,11 +166,6 @@ export interface AttachControlSurface {
 	): SessionControlResult<{ readonly linkId: string; readonly control: SessionControlView }>;
 	/** Disconnect a per-client host link; holder loss moves the grant to reserved. */
 	closeLink(linkId: string, reason?: string): SessionControlResult<{ readonly wasHolder: boolean }>;
-	/** Explicitly grant or revoke input eligibility for one live link without widening the global role ceiling. */
-	grantEligibility(
-		targetLinkId: string,
-		inputEligible: boolean,
-	): SessionControlResult<{ readonly control: SessionControlView }>;
 	/** Explicitly hand over input control from the current holder to a different live eligible link. */
 	handoverControl(
 		fromLinkId: string,
@@ -538,15 +533,6 @@ function createHostControlFacade(input: {
 		closeLink: (linkId, reason) => {
 			const m = ensure();
 			return m.loseLink({ sessionId: m.sessionId, linkId, ...(reason !== undefined ? { reason } : {}) });
-		},
-		grantEligibility: (targetLinkId, inputEligible) => {
-			const host = input.getOpenHost();
-			if (host !== null) {
-				const fromHost = host.grantEligibility(targetLinkId, inputEligible);
-				if (fromHost !== null) return fromHost;
-			}
-			const m = ensure();
-			return m.updateLinkRights({ sessionId: m.sessionId, linkId: targetLinkId, inputEligible });
 		},
 		handoverControl: (fromLinkId, grantId, targetLinkId) => {
 			const m = ensure();
@@ -1231,7 +1217,6 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		localGrantId: controlFacade.localGrantId,
 		openLink: controlFacade.openLink,
 		closeLink: controlFacade.closeLink,
-		grantEligibility: controlFacade.grantEligibility,
 		handoverControl: controlFacade.handoverControl,
 		reclaimControl: controlFacade.reclaimControl,
 		rescueHeadless: controlFacade.rescueHeadless,

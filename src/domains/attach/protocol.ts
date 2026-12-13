@@ -36,7 +36,6 @@ const V2_COMMANDS: ReadonlySet<string> = new Set([
 	"talk.cancel",
 	"control.view",
 	"control.handover",
-	"control.eligibility",
 	"control.reclaim",
 	"control.rescue",
 	"control.stop",
@@ -119,7 +118,6 @@ export function attachRoleAllows(role: AttachRole, command: AttachCommandType): 
 		case "brief":
 		case "control.view":
 		case "control.handover":
-		case "control.eligibility":
 		case "control.reclaim":
 		case "control.rescue":
 		case "control.stop":
@@ -343,7 +341,6 @@ export type AttachEventBody =
 				| "say"
 				| "interrupt"
 				| "control.handover"
-				| "control.eligibility"
 				| "control.reclaim"
 				| "control.rescue"
 				| "control.stop";
@@ -410,7 +407,6 @@ export type AttachCommand =
 	| { type: "brief" }
 	| { type: "control.view" }
 	| { type: "control.handover"; targetLinkId: string; grantId?: string; cmdId?: string }
-	| { type: "control.eligibility"; targetLinkId: string; inputEligible: boolean; grantId?: string; cmdId?: string }
 	| { type: "control.reclaim"; cmdId?: string }
 	| { type: "control.rescue"; cmdId?: string }
 	| { type: "control.stop"; grantId?: string; reason?: string; cmdId?: string }
@@ -593,21 +589,6 @@ function parseCommand(
 				return malformed("targetLinkId names one live input-eligible target link");
 			return { ok: true, value: { type: "control.handover", targetLinkId: value.targetLinkId, ...extra } };
 		}
-		case "control.eligibility": {
-			if (!onlyKeys(value, ["targetLinkId", "inputEligible", "grantId", "cmdId"])) return malformed("unknown field");
-			if (typeof value.targetLinkId !== "string" || !REQUEST_ID.test(value.targetLinkId))
-				return malformed("targetLinkId names one live link");
-			if (typeof value.inputEligible !== "boolean") return malformed("inputEligible is a boolean");
-			return {
-				ok: true,
-				value: {
-					type: "control.eligibility",
-					targetLinkId: value.targetLinkId,
-					inputEligible: value.inputEligible,
-					...extra,
-				},
-			};
-		}
 		case "control.stop": {
 			if (!onlyKeys(value, ["grantId", "reason", "cmdId"])) return malformed("unknown field");
 			if (value.reason !== undefined && (typeof value.reason !== "string" || !validSayText(value.reason)))
@@ -636,7 +617,7 @@ function parseCommand(
 		default:
 			return fail(
 				"unknown-type",
-				"commands are hello, approve, deny, reply, page.ack, talk, talk.cancel, say, ask, interrupt, brief, control.view, control.handover, control.eligibility, control.reclaim, control.rescue, control.stop and bye",
+				"commands are hello, approve, deny, reply, page.ack, talk, talk.cancel, say, ask, interrupt, brief, control.view, control.handover, control.reclaim, control.rescue, control.stop and bye",
 			);
 	}
 }

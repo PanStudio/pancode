@@ -20,12 +20,8 @@
  * client.
  */
 
-import type {
-	SessionControlLinkConfig,
-	SessionControlMachine,
-	SessionControlResult,
-} from "../../core/session-control-machine.js";
-import type { SessionControlDenialCode, SessionControlView } from "../../core/views/session-control.js";
+import type { SessionControlLinkConfig, SessionControlMachine } from "../../core/session-control-machine.js";
+import type { SessionControlDenialCode } from "../../core/views/session-control.js";
 import {
 	ATTACH_PAGE_QUEUE_MAX,
 	ATTACH_PAGE_TTL_MS,
@@ -190,11 +186,6 @@ export interface AttachHost {
 	publish(event: AttachLiveEvent): void;
 	/** Broadcast each connected v2 client's current scoped `control` view. */
 	broadcastControl(): void;
-	/** Explicitly grant or revoke input eligibility for one live link without widening the global role ceiling. */
-	grantEligibility(
-		linkId: string,
-		inputEligible: boolean,
-	): SessionControlResult<{ readonly control: SessionControlView }> | null;
 	/** Send a page to every v2 pair or approver client and queue it until its first ack or its expiry. */
 	page(request: AttachPageRequest): AttachPageReceipt;
 	presence(): AttachPresenceEntry[];
@@ -214,7 +205,6 @@ export interface AttachOperations {
 interface Client {
 	id: string;
 	linkId: string | null;
-	explicitInputEligible: boolean | null;
 	connection: AttachConnection;
 	/** The version the client's hello was sent at; every event to it carries this `v`. */
 	version: AttachProtocolVersion;
@@ -244,7 +234,7 @@ function denialToAttachError(code: SessionControlDenialCode): AttachErrorCode {
 }
 
 function attachLinkConfigFor(
-	client: Pick<Client, "id" | "label" | "explicitInputEligible">,
+	client: Pick<Client, "id" | "label">,
 	role: AttachRole,
 	override?: Partial<SessionControlLinkConfig>,
 	hostMode?: "interactive" | "headless" | "ended",
@@ -256,7 +246,7 @@ function attachLinkConfigFor(
 		principalKind: override?.principalKind ?? "human",
 		surface: override?.surface ?? "attach",
 		...(client.label !== undefined ? { label: client.label } : {}),
-		inputEligible: override?.inputEligible ?? client.explicitInputEligible ?? roleEligible,
+		inputEligible: override?.inputEligible ?? roleEligible,
 		canApprove: override?.canApprove ?? roleApprove,
 		canAnswerOperatorOnly: override?.canAnswerOperatorOnly ?? false,
 		canRescueHeadless: override?.canRescueHeadless ?? roleEligible,
@@ -271,25 +261,15 @@ function executeControlCommand(
 	command: Extract<
 		AttachCommand,
 		{
-			type:
-				| "control.view"
-				| "control.handover"
-				| "control.eligibility"
-				| "control.reclaim"
-				| "control.rescue"
-				| "control.stop";
+			type: "control.view" | "control.handover" | "control.reclaim" | "control.rescue" | "control.stop";
 		}
 	>,
 	callbacks: {
 		sendControl: () => void;
 		broadcastControl: () => void;
-		grantEligibility: (
-			linkId: string,
-			inputEligible: boolean,
-		) => SessionControlResult<{ readonly control: SessionControlView }> | null;
 		onSessionStopped?: (reason?: string) => void;
 		ok: (
-			cmd: "control.handover" | "control.eligibility" | "control.reclaim" | "control.rescue" | "control.stop",
+			cmd: "control.handover" | "control.reclaim" | "control.rescue" | "control.stop",
 			detail: string,
 			cmdId?: string,
 		) => void;
@@ -327,34 +307,6 @@ function executeControlCommand(
 		callbacks.broadcastControl();
 		callbacks.ok("control.handover", `handed input control to ${res.holderLinkId}`, cmdId);
 		callbacks.notice("info", `${who(client)} handed input control to ${res.holderLinkId}`);
-		return;
-	}
-	if (command.type === "control.eligibility") {
-		const grantId = command.grantId;
-		if (grantId === undefined) {
-			const code: SessionControlDenialCode = control.grantFor(client.linkId) !== null ? "stale-grant" : "not-holder";
-			callbacks.deny(code, "control.eligibility requires the holder's current grantId", command.type, cmdId);
-			return;
-		}
-		const held = control.checkInputGrant({ sessionId: control.sessionId, linkId: client.linkId, grantId });
-		if (!held.ok) {
-			callbacks.deny(held.code, held.reason, command.type, cmdId);
-			return;
-		}
-		const res = callbacks.grantEligibility(command.targetLinkId, command.inputEligible);
-		if (res === null) {
-			callbacks.deny("stale-link", `link ${command.targetLinkId} is not live`, command.type, cmdId);
-			return;
-		}
-		if (!res.ok) {
-			callbacks.deny(res.code, res.reason, command.type, cmdId);
-			return;
-		}
-		callbacks.ok(
-			"control.eligibility",
-			`${command.inputEligible ? "granted" : "revoked"} eligibility for ${command.targetLinkId}`,
-			cmdId,
-		);
 		return;
 	}
 	if (command.type === "control.stop") {
@@ -1042,7 +994,6 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		switch (command.type) {
 			case "control.view":
 			case "control.handover":
-			case "control.eligibility":
 			case "control.reclaim":
 			case "control.rescue":
 			case "control.stop":
@@ -1053,7 +1004,6 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				executeControlCommand(deps.control, client, command, {
 					sendControl: () => sendControlTo(client),
 					broadcastControl,
-					grantEligibility: (targetLinkId, inputEligible) => applyEligibility(targetLinkId, inputEligible),
 					...(deps.onSessionStopped !== undefined ? { onSessionStopped: deps.onSessionStopped } : {}),
 					ok: (cmd, detail, replyCmdId) =>
 						send(client, { type: "ok", command: cmd, detail, ...(replyCmdId !== undefined ? { cmdId: replyCmdId } : {}) }),
@@ -1104,11 +1054,8 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				continue;
 			}
 			if (role === client.role) continue;
-			const prevRole = client.role;
 			client.role = role;
 			if (deps.control !== undefined && client.linkId !== null) {
-				// Lowering the consent ceiling clears prior explicit eligibility so demotions take effect immediately.
-				if (role !== "pair" && prevRole === "pair") client.explicitInputEligible = null;
 				const cfg = attachLinkConfigFor(
 					client,
 					role,
@@ -1136,22 +1083,6 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		broadcastControl();
 		broadcastPresence();
 	};
-	const applyEligibility = (
-		linkId: string,
-		inputEligible: boolean,
-	): SessionControlResult<{ readonly control: SessionControlView }> | null => {
-		if (deps.control === undefined) return null;
-		for (const client of clients.values()) {
-			if (client.linkId === linkId) client.explicitInputEligible = inputEligible;
-		}
-		const res = deps.control.updateLinkRights({
-			sessionId: deps.control.sessionId,
-			linkId,
-			inputEligible,
-		});
-		if (res.ok) broadcastControl();
-		return res;
-	};
 	const unsubscribe = deps.consent.subscribe(reconsider);
 
 	return {
@@ -1159,7 +1090,6 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			const client: Client = {
 				id: newClientId(),
 				linkId: null,
-				explicitInputEligible: null,
 				connection,
 				// Until its hello says otherwise, a client is answered in the version every client reads.
 				version: 1,
@@ -1202,7 +1132,6 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			for (const client of clients.values()) if (client.role !== null) send(client, sent);
 		},
 		broadcastControl,
-		grantEligibility: applyEligibility,
 		page(request) {
 			const ts = now();
 			// Keys in the order PanVoice's spec writes them, so a wire log reads like the spec.

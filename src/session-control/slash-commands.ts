@@ -87,8 +87,6 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				approve: {},
 				pair: {},
 				off: {},
-				eligible: { positionals: [{ name: "link-id", required: true }] },
-				revoke: { positionals: [{ name: "link-id", required: true }] },
 				handover: { positionals: [{ name: "link-id", required: true }] },
 				reclaim: {},
 			},
@@ -98,15 +96,13 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			approve: "Also let attached clients answer the approval card",
 			pair: "Also let attached clients steer or start turns with plain text",
 			off: "Close the attach socket and drop every client",
-			eligible: "Grant input eligibility to one live admitted link without widening global consent",
-			revoke: "Revoke input eligibility from one live admitted link",
 			handover: "Hand input control from this host to one live eligible link",
 			reclaim: "Reclaim input control for the owner after confirmed holder loss",
 		},
 		fromArgs(parsed) {
 			if (parsed.error) return usageError("attach", parsed.error, parsed.subcommand);
 			const action = parsed.subcommand;
-			if (action === "eligible" || action === "revoke" || action === "handover") {
+			if (action === "handover") {
 				const targetLinkId = parsed.positionals[0];
 				if (!targetLinkId) return usageError("attach", `${action} requires a live target linkId`, action);
 				if (parsed.positionals.length > 1)
@@ -139,27 +135,6 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 					return "rejected";
 				}
 				ctx.notice("info", "reclaimed input control for this terminal");
-				return;
-			}
-			if (command.action === "eligible" || command.action === "revoke") {
-				if (!ctx.attach.checkLocalInputGrant || !ctx.attach.grantEligibility || !command.targetLinkId) {
-					ctx.notice("warn", "host session control is unavailable on this surface");
-					return "rejected";
-				}
-				const held = ctx.attach.checkLocalInputGrant();
-				if (!held.ok) {
-					ctx.notice("warn", `attach ${command.action} refused (${held.code}): ${held.reason}`);
-					return "rejected";
-				}
-				const res = ctx.attach.grantEligibility(command.targetLinkId, command.action === "eligible");
-				if (!res.ok) {
-					ctx.notice("warn", `attach ${command.action} refused (${res.code}): ${res.reason}`);
-					return "rejected";
-				}
-				ctx.notice(
-					"info",
-					`${command.action === "eligible" ? "granted" : "revoked"} input eligibility for ${command.targetLinkId}`,
-				);
 				return;
 			}
 			if (command.action === "handover") {
