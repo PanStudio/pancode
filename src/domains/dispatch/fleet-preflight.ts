@@ -26,6 +26,7 @@ import type { SandboxAvailability, SandboxBackend } from "../../core/sandbox/typ
 import { shellQuote } from "../../core/shell-quote.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
+import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { endpointIdentityHash } from "../../lib/worker-wire/protocol.js";
 import { WORKER_SPEC_VERSIONS } from "../../lib/worker-wire/spec-contract.js";
 import type { FleetProjectVerification } from "./fleet-project-verification.js";
@@ -542,14 +543,17 @@ export async function runFleetHostPreflight(
 		maxOutputBytes: 128_000,
 	});
 	if (result.exitCode !== 0 || !result.stdout.split("\n").some((line) => line.trim() === PREFLIGHT_MARKER)) {
-		const stderr = result.stderr
-			.trim()
-			.split(/\r?\n/u)
-			.map((line) => line.trim())
-			.filter(Boolean)
-			.slice(-3)
-			.join(" ")
-			.replace(/(login\.tailscale\.com\/a\/)\S+/giu, "$1...");
+		const stderr = redactSecretsText(
+			result.stderr
+				.trim()
+				.split(/\r?\n/u)
+				.map((line) => line.trim())
+				.filter(Boolean)
+				.slice(-3)
+				.join(" ")
+				.replace(/(login\.tailscale\.com\/a\/)\S+/giu, "$1..."),
+			createRedactionTally(),
+		);
 		record.detail = `unreachable (ssh exit ${result.exitCode}${stderr.length > 0 ? `: ${stderr}` : ""})`;
 		return record;
 	}

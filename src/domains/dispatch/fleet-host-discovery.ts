@@ -93,7 +93,25 @@ export async function findMyMachines(options: {
 	}
 
 	const computers: MyComputer[] = [];
-	const matchedPeerKeys = new Set<string>();
+	const addedSshKeys = new Set<string>();
+	// Keep SSH config aliases ahead of Tailscale peers so custom User, Port, or ProxyJump options are preserved.
+	for (const alias of sshAliases) {
+		const cleanAlias = sanitizeCallTargetText(alias).trim();
+		if (cleanAlias.length === 0) continue;
+		const key = normalizeHostKey(cleanAlias);
+		if (key.length === 0 || addedSshKeys.has(key)) continue;
+		addedSshKeys.add(key);
+		computers.push({
+			name: cleanAlias,
+			address: cleanAlias,
+			os: null,
+			online: null,
+			source: "ssh-config",
+			registeredAs: registeredHostFor(options.hosts, [cleanAlias]),
+			note: null,
+		});
+	}
+
 	let self: { dnsName: string | null; os: string | null } | null = null;
 	let phones = 0;
 	let tailscale: MyMachines["tailscale"];
@@ -128,12 +146,14 @@ export async function findMyMachines(options: {
 				const note =
 					peer.os !== null && /^windows$/iu.test(peer.os) ? "Windows can send work but cannot run workers" : null;
 				const matchCandidates = [name, peer.hostName, peer.dnsName, shortDns, ...peer.tailscaleIps];
-				const registeredAs = registeredHostFor(options.hosts, matchCandidates);
-				for (const candidate of matchCandidates) {
-					if (typeof candidate !== "string") continue;
-					const key = normalizeHostKey(candidate);
-					if (key.length > 0) matchedPeerKeys.add(key);
+				if (
+					matchCandidates.some(
+						(candidate) => typeof candidate === "string" && addedSshKeys.has(normalizeHostKey(candidate)),
+					)
+				) {
+					continue;
 				}
+				const registeredAs = registeredHostFor(options.hosts, matchCandidates);
 				computers.push({
 					name,
 					address,
@@ -148,24 +168,6 @@ export async function findMyMachines(options: {
 	} else {
 		tailscale = tailscaleResult.code;
 		tailscaleReason = tailscaleResult.reason;
-	}
-
-	const addedSshKeys = new Set<string>();
-	for (const alias of sshAliases) {
-		const cleanAlias = sanitizeCallTargetText(alias).trim();
-		if (cleanAlias.length === 0) continue;
-		const key = normalizeHostKey(cleanAlias);
-		if (key.length === 0 || matchedPeerKeys.has(key) || addedSshKeys.has(key)) continue;
-		addedSshKeys.add(key);
-		computers.push({
-			name: cleanAlias,
-			address: cleanAlias,
-			os: null,
-			online: null,
-			source: "ssh-config",
-			registeredAs: registeredHostFor(options.hosts, [cleanAlias]),
-			note: null,
-		});
 	}
 
 	computers.sort(

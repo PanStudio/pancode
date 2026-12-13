@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+- Fleet host preflight now removes credentials from the SSH error it shows and records for an unreachable host.
+- Finding machines keeps an SSH config alias that matches a Tailscale machine, so the alias's user and port still apply.
+- Host verification judges which worker a failed check implicates, and whether a test run found no tests, from the full command output rather than its redacted excerpt.
 - A dispatched run's time limit now starts when it gets a worker slot, so time spent waiting for a slot no longer cuts its run short.
 - Provider checkpoint cleanup no longer keeps every unused checkpoint forever when one session record is longer than 1 MiB, and a cleanup pass interrupted by a session change runs again instead of being skipped.
 - A dispatch of several workers now starts its first workers as soon as slots free up, instead of waiting until every worker in it has a free slot; later single runs no longer queue behind such a plan.
-- Sessions started in a repository subdirectory now guard ancestor `.pancode/` authority files, load `.pancode/quality.yaml`, `.pancode/validation.yaml` and `.pancode/verifiers.yaml` from the project root across verify, safety and `pancode verifiers`, and ignore task worktrees through `.pancode/.gitignore` instead of editing `.git/info/exclude`.
+- Sessions started in a repository subdirectory now guard ancestor `.pancode/` authority files, load `.pancode/quality.yaml`, `.pancode/validation.yaml` and `.pancode/verifiers.yaml` from the project root across verify, safety and `pancode verifiers`, and ignore task worktrees through `.pancode/.gitignore`, adding the rule to `.git/info/exclude` only when an existing `.pancode/.gitignore` does not cover them.
 - Browser tool scratch directories now live under PanCode's cache directory with owner-only `0700` directory and `0600` screenshot and snapshot permissions, and the private tmux socket directory checks directory ownership and mode before use.
 - `pancode session attach --json` now speaks attach protocol v2 unconditionally (removing protocol v1 and `--protocol`), and `/archive import` writes only `PANCODE.md` at the project root while reporting `AGENTS.md`, `CLAUDE.md`, `CODEX.md` and `GEMINI.md` as diagnostics to copy by hand.
 - Terminal slash completion now completes `/views verify <runId>`, `/run --route`, `/research start --connection` and `--model`, and `/campaign run --routes`, and `/memory` defers reading retained telemetry spend until the diagnostics row is opened.
