@@ -95,7 +95,8 @@ interface StatusSnapshot {
 	admission: FleetAdmissionStatus;
 	running: RunningRow[];
 	roots: RunningRootRow[];
-	retrying: Array<Record<string, unknown>>;
+	/** Always empty: the retry queue lives in the owning process; kept for `--json` readers. */
+	retrying: [];
 	/** Every run the totals count, newest first. */
 	runs: CountedRunRow[];
 	totals: {
@@ -374,14 +375,7 @@ async function writeStatusText(out: StatusWriter, snapshot: StatusSnapshot): Pro
 			);
 		}
 	}
-	if (snapshot.retrying.length === 0) {
-		out.write("retrying: none (retry queue is in-memory and only visible in the owning process)\n");
-	} else {
-		out.write("retrying:\n");
-		for (const row of snapshot.retrying) {
-			out.write(`  ${row.runId}  ${row.agentId}  attempt=${row.attempt} due=${row.dueAt}  ${row.reason}\n`);
-		}
-	}
+	out.write("retrying: none (retry queue is in-memory and only visible in the owning process)\n");
 	if (snapshot.runs.length === 0) {
 		out.write("runs: none\n");
 	} else {
