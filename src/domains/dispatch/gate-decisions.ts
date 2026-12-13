@@ -19,7 +19,7 @@ import { Value } from "typebox/value";
 import { sha256Hex } from "../../core/hash.js";
 import { parseJsonObjectPayload } from "../../core/json-payload.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
-import { fsyncDirectory } from "../../core/safe-resource-write.js";
+import { fsyncDirectory, safeResourceWrite } from "../../core/safe-resource-write.js";
 import {
 	listStateDirectorySync,
 	readStateFileSync,
@@ -31,7 +31,6 @@ import { TelemetryContextSchema, telemetryContext } from "../../core/telemetry/c
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { atomicWrite } from "../../engine/session.js";
 import { parseGateCites, parseReviewVerdict, parseVerifierResult } from "../agents/result-contract-gate.js";
 import type { ResultContract, VerifierCheck, VerifierResult } from "../agents/result-contract-types.js";
 import { publishGateDecision } from "../telemetry/index.js";
@@ -612,21 +611,7 @@ function pendingDecisionPath(id: string, stateDir = pancodeStateDir()): string {
 function decisionPayload(decision: Omit<GateDecisionArtifact, "integrity">): Record<string, unknown> {
 	return {
 		contract: "pancode.gateDecision.integrity",
-		version: decision.version,
-		id: decision.id,
-		group: decision.group,
-		topology: decision.topology,
-		cycle: decision.cycle,
-		outcome: decision.outcome,
-		subjects: decision.subjects.map(cloneSubjectRef),
-		...(decision.decider !== undefined ? { decider: cloneSubjectRef(decision.decider) } : {}),
-		...(decision.correlation !== undefined ? { correlation: { ...decision.correlation } } : {}),
-		...(decision.winner !== undefined ? { winner: cloneWinner(decision.winner) } : {}),
-		...(decision.confirmation !== undefined
-			? { confirmation: { id: decision.confirmation.id, digest: decision.confirmation.digest } }
-			: {}),
-		...(decision.detail !== undefined ? { detail: decision.detail } : {}),
-		createdAt: decision.createdAt,
+		...artifactWithoutIntegrity(decision),
 	};
 }
 
@@ -634,8 +619,10 @@ function decisionDigest(decision: Omit<GateDecisionArtifact, "integrity">): stri
 	return sha256Hex(JSON.stringify(decisionPayload(decision)));
 }
 
-function artifactWithoutIntegrity(artifact: GateDecisionArtifact): Omit<GateDecisionArtifact, "integrity"> {
-	const result: Omit<GateDecisionArtifact, "integrity"> = {
+function artifactWithoutIntegrity(
+	artifact: Omit<GateDecisionArtifact, "integrity">,
+): Omit<GateDecisionArtifact, "integrity"> {
+	return {
 		version: artifact.version,
 		id: artifact.id,
 		group: artifact.group,
@@ -643,14 +630,15 @@ function artifactWithoutIntegrity(artifact: GateDecisionArtifact): Omit<GateDeci
 		cycle: artifact.cycle,
 		outcome: artifact.outcome,
 		subjects: artifact.subjects.map(cloneSubjectRef),
+		...(artifact.decider !== undefined ? { decider: cloneSubjectRef(artifact.decider) } : {}),
+		...(artifact.correlation !== undefined ? { correlation: { ...artifact.correlation } } : {}),
+		...(artifact.winner !== undefined ? { winner: cloneWinner(artifact.winner) } : {}),
+		...(artifact.confirmation !== undefined
+			? { confirmation: { id: artifact.confirmation.id, digest: artifact.confirmation.digest } }
+			: {}),
+		...(artifact.detail !== undefined ? { detail: artifact.detail } : {}),
 		createdAt: artifact.createdAt,
 	};
-	if (artifact.decider !== undefined) result.decider = cloneSubjectRef(artifact.decider);
-	if (artifact.correlation !== undefined) result.correlation = { ...artifact.correlation };
-	if (artifact.winner !== undefined) result.winner = cloneWinner(artifact.winner);
-	if (artifact.confirmation !== undefined) result.confirmation = { ...artifact.confirmation };
-	if (artifact.detail !== undefined) result.detail = artifact.detail;
-	return result;
 }
 
 export function verifyGateDecisionArtifact(artifact: GateDecisionArtifact): GateDecisionVerification {
@@ -673,21 +661,21 @@ function buildGateDecisionArtifact(
 		throw new Error("gate decision cycle must be a positive integer");
 	if (draft.subjects.length === 0 && (draft.topology !== "review" || draft.decider === undefined))
 		throw new Error("gate decision requires at least one subject run");
-	const withoutIntegrity: Omit<GateDecisionArtifact, "integrity"> = {
+	const withoutIntegrity = artifactWithoutIntegrity({
 		version: 2,
 		id,
 		group: draft.group,
 		topology: draft.topology,
 		cycle: draft.cycle,
 		outcome: draft.outcome,
-		subjects: draft.subjects.map(cloneSubjectRef),
+		subjects: draft.subjects,
+		...(draft.decider !== undefined ? { decider: draft.decider } : {}),
+		...(draft.correlation !== undefined ? { correlation: draft.correlation } : {}),
+		...(draft.winner !== undefined ? { winner: draft.winner } : {}),
+		...(draft.confirmation !== undefined ? { confirmation: draft.confirmation } : {}),
+		...(draft.detail !== undefined ? { detail: draft.detail } : {}),
 		createdAt,
-	};
-	if (draft.decider !== undefined) withoutIntegrity.decider = cloneSubjectRef(draft.decider);
-	if (draft.correlation !== undefined) withoutIntegrity.correlation = { ...draft.correlation };
-	if (draft.winner !== undefined) withoutIntegrity.winner = cloneWinner(draft.winner);
-	if (draft.confirmation !== undefined) withoutIntegrity.confirmation = { ...draft.confirmation };
-	if (draft.detail !== undefined) withoutIntegrity.detail = draft.detail;
+	});
 	const artifact: GateDecisionArtifact = {
 		...withoutIntegrity,
 		integrity: { algorithm: "sha256", digest: decisionDigest(withoutIntegrity) },
@@ -738,7 +726,7 @@ function persistGateDecisionArtifact(
 		}
 		throw new Error(`gate decision artifact collision: ${artifact.id}`);
 	}
-	atomicWrite(path, JSON.stringify(artifact, null, 2));
+	safeResourceWrite(path, JSON.stringify(artifact, null, 2));
 	return { artifact, path };
 }
 
@@ -798,26 +786,20 @@ function pendingOutputWithoutIntegrity(
 }
 
 function pendingRecordPayload(record: PendingGateRecordWithoutIntegrity): Record<string, unknown> {
-	if (record.kind === "output") {
+	const base = pendingRecordWithoutIntegrity(record);
+	if (base.kind === "output") {
 		return {
 			contract: "pancode.gateDecision.pending",
-			...pendingOutputWithoutIntegrity(record),
+			...base,
 		};
 	}
-	const decisionWithoutIntegrity = artifactWithoutIntegrity(record.decision);
 	return {
 		contract: "pancode.gateDecision.pending",
-		version: record.version,
-		telemetry: { ...record.telemetry },
-		kind: record.kind,
-		id: record.id,
+		...base,
 		decision: {
-			...decisionPayload(decisionWithoutIntegrity),
-			integrity: { ...record.decision.integrity },
+			...decisionPayload(artifactWithoutIntegrity(base.decision)),
+			integrity: { ...base.decision.integrity },
 		},
-		...(record.finalOutput !== undefined ? { finalOutput: record.finalOutput } : {}),
-		...(record.resourceRoot !== undefined ? { resourceRoot: record.resourceRoot } : {}),
-		createdAt: record.createdAt,
 	};
 }
 
@@ -825,7 +807,7 @@ function pendingRecordDigest(record: PendingGateRecordWithoutIntegrity): string 
 	return sha256Hex(JSON.stringify(pendingRecordPayload(record)));
 }
 
-function pendingRecordWithoutIntegrity(record: PendingGateDecisionRecord): PendingGateRecordWithoutIntegrity {
+function pendingRecordWithoutIntegrity(record: PendingGateRecordWithoutIntegrity): PendingGateRecordWithoutIntegrity {
 	if (record.kind === "output") return pendingOutputWithoutIntegrity(record);
 	return {
 		version: record.version,
@@ -951,7 +933,7 @@ function persistPendingGateDecision(
 	const path = pendingDecisionPath(record.id, stateDir);
 	makeDirectorySync(dirname(path));
 	if (!allowReplace && existsSync(path)) throw new Error(`pending gate decision collision: ${record.id}`);
-	atomicWrite(path, JSON.stringify(record, null, 2));
+	safeResourceWrite(path, JSON.stringify(record, null, 2));
 	return pendingHandle(record, stateDir);
 }
 

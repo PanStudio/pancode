@@ -58,8 +58,8 @@ import {
 	pathBoundaryEntryCovers,
 } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { atomicWrite } from "../../engine/session.js";
 import { isGitRepository } from "../../tools/compete-worktrees.js";
 
 /** Typed step failure an operator can act on: widen the declaration, or don't write there. */
@@ -857,6 +857,6 @@ function writeBoundaryVerdictPath(rootId: string, window: string): string {
 
 export function writeWriteBoundaryVerdict(rootId: string, verdict: WriteBoundaryVerdict): string {
 	const path = writeBoundaryVerdictPath(rootId, verdict.window);
-	atomicWrite(path, `${JSON.stringify(verdict, null, 2)}\n`);
+	safeResourceWrite(path, `${JSON.stringify(verdict, null, 2)}\n`);
 	return path;
 }
