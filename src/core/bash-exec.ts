@@ -261,8 +261,6 @@ export function createBashOutputProgressController(
 	};
 }
 
-export { AUTONOMY_CEILING_ENV, setToolEnvAutonomy } from "./tool-env-controls.js";
-
 /**
  * What every bash command's environment drops, sandboxed or not: exported functions, PanCode's control keys and a
  * parent PanCode's git shim, so admission resolves names on the PATH the command runs with.

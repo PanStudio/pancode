@@ -34,8 +34,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SuiteContext, TestContext } from "node:test";
-import { AUTONOMY_CEILING_ENV } from "../../src/core/bash-exec.js";
-import { EXTENSION_RUN_DEPTH_ENV } from "../../src/core/tool-env-controls.js";
+import { AUTONOMY_CEILING_ENV, EXTENSION_RUN_DEPTH_ENV } from "../../src/core/tool-env-controls.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { YOLO_CONFINEMENT_PIN_ENV } from "../../src/lib/autonomy/autonomy.js";
 

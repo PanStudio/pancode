@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { join } from "node:path";
-import { setToolEnvAutonomy } from "../../core/bash-exec.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { installInternalGitPolicy } from "../../core/internal-git.js";
 import { createGitHooksFingerprinter } from "../../core/sandbox/git-hooks-fingerprint.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
+import { setToolEnvAutonomy } from "../../core/tool-env-controls.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { surfaceSpecPlacement } from "../../core/tool-surface.js";
 import { turnAllowsTool } from "../../core/turn-constraints.js";
