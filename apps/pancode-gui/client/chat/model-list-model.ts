@@ -10,6 +10,9 @@ import type { PickerMark, PickerMatch, PickerRow } from "../../../../src/core/vi
 import { filterPickerRows } from "../../../../src/core/views/model-picker.js";
 import type { ThinkingLevel } from "../../../../src/core/views/thinking-levels.js";
 import { THINKING_LEVELS } from "../../../../src/core/views/thinking-levels.js";
+import type { SetConfigOption } from "../../contracts/session-config.js";
+import type { RouteDraft } from "./route-picker-model.js";
+import { conversationChanges } from "./route-picker-model.js";
 
 export type ModelListView = "short" | "all";
 
@@ -175,6 +178,32 @@ export function pickSelectedModel(
 		model: row.model,
 		...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
 	};
+}
+
+/**
+ * Config changes for a picker selection. When switching connection or model onto a row that offers more than one
+ * thinking level, always send the displayed `thinkingLevel` so ACP replaces any stale requested level that had clamped
+ * to the previous model's effective level (#61).
+ */
+export function modelListChanges(
+	draft: RouteDraft,
+	reported: RouteDraft,
+	thinkingLevels?: readonly string[],
+): SetConfigOption[] {
+	const changes = conversationChanges(draft, reported, thinkingLevels);
+	const routeChanged =
+		draft.connection !== reported.connection || (draft.model !== "" && draft.model !== reported.model);
+	if (
+		routeChanged &&
+		draft.thinking !== "" &&
+		thinkingLevels !== undefined &&
+		thinkingLevels.length > 1 &&
+		thinkingLevels.includes(draft.thinking) &&
+		!changes.some((change) => change.configId === "thinkingLevel")
+	) {
+		changes.push({ configId: "thinkingLevel", value: draft.thinking });
+	}
+	return changes;
 }
 
 /** Display badge for a row's short-list mark, or null for rows outside the short list (#61). */

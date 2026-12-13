@@ -31,7 +31,8 @@ import {
 import "./model-list.css";
 
 function optionId(listId: string, value: string): string {
-	return `${listId}-${value.replace(/[^A-Za-z0-9_-]/gu, "-")}`;
+	const encoded = value.replace(/[^A-Za-z0-9]/gu, (char) => `_${(char.codePointAt(0) ?? 0).toString(16)}_`);
+	return `${listId}-${encoded}`;
 }
 
 export function ModelList({
@@ -69,6 +70,7 @@ export function ModelList({
 	}, [activeOptionId]);
 
 	const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		if (event.key === "ArrowDown") {
 			event.preventDefault();
@@ -161,7 +163,11 @@ export function ModelList({
 								aria-disabled={row.selectable ? undefined : true}
 								data-selected={selected}
 								onMouseDown={(event) => event.preventDefault()}
-								onClick={() => onChange(selectModelListRow(state, row.value))}
+								onClick={() => {
+									if (disabled) return;
+									onChange(selectModelListRow(state, row.value));
+									filterRef.current?.focus();
+								}}
 								onDoubleClick={() => {
 									if (disabled) return;
 									const next = selectModelListRow(state, row.value);
@@ -185,11 +191,13 @@ export function ModelList({
 													type="button"
 													className="model-list__step"
 													aria-label={`Lower thinking for ${row.model || row.connection}`}
-													disabled={thinkingIndex <= 0}
+													disabled={disabled || thinkingIndex <= 0}
 													onClick={(event) => {
 														event.stopPropagation();
+														if (disabled) return;
 														onChange(stepSelectedThinking(state, rows, -1, activeThinking));
 													}}
+													onDoubleClick={(event) => event.stopPropagation()}
 												>
 													‹
 												</button>
@@ -202,11 +210,13 @@ export function ModelList({
 													type="button"
 													className="model-list__step"
 													aria-label={`Raise thinking for ${row.model || row.connection}`}
-													disabled={thinkingIndex >= row.thinkingLevels.length - 1}
+													disabled={disabled || thinkingIndex >= row.thinkingLevels.length - 1}
 													onClick={(event) => {
 														event.stopPropagation();
+														if (disabled) return;
 														onChange(stepSelectedThinking(state, rows, 1, activeThinking));
 													}}
+													onDoubleClick={(event) => event.stopPropagation()}
 												>
 													›
 												</button>

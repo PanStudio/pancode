@@ -17487,7 +17487,7 @@
 										},
 										"connections": {
 											"type": "object",
-											"required": ["list", "probe", "models"],
+											"required": ["list", "probe"],
 											"properties": {
 												"list": {
 													"type": "boolean"
