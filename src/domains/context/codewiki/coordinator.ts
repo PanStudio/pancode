@@ -6,6 +6,7 @@ import { Worker } from "node:worker_threads";
 import { withStateFileLock } from "../../../core/state-file-lock.js";
 import type { Fingerprint } from "../fingerprint.js";
 import { sourceWorkerUrl } from "../source-worker-url.js";
+import { type WikiStaleness, wikiStaleness } from "../wiki/staleness.js";
 import { codemapPath, codewikiArtifactSummary, readCodewiki, writeCodewiki } from "./artifact.js";
 import type {
 	CodewikiArtifactRef,
@@ -433,6 +434,15 @@ export async function loadPancodeNavIndex(packageRoot: string): Promise<NavIndex
 	const outcome = await runInNavWorker({ kind: "pancode", packageRoot });
 	if (!outcome.navIndex) throw new Error("bundled codewiki load returned no index");
 	return unpackNavIndex(outcome.navIndex);
+}
+
+/** Check wiki staleness off the main thread in the resident nav worker. */
+export async function checkWikiStaleness(cwd: string): Promise<WikiStaleness> {
+	const workspace = resolve(cwd);
+	if (inProcessForTesting) return wikiStaleness(workspace);
+	const outcome = await runInNavWorker({ kind: "wiki-staleness", cwd: workspace });
+	if (!outcome.wikiStaleness) throw new Error("codewiki nav worker returned no wiki staleness result");
+	return outcome.wikiStaleness;
 }
 
 type CodewikiWorkerCommitRequest =

@@ -20,7 +20,7 @@
  * on the line after its heading. Units become `ProjectRule`s so path activation
  * shares one matcher with `.pancode/rules`.
  */
-import { isAbsolute, relative } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import type { AgentCapabilityClass, AgentHandbookAudience } from "../agents/spec.js";
@@ -273,6 +273,8 @@ export function workerHandbookAudience(
 export interface OmittedHandbookUnit {
 	id: string;
 	handbookPath: string;
+	/** The dispatch cwd relative to the handbook's directory when cwd is a subdirectory of it. */
+	pathBase?: string;
 	section: string;
 	paths: ReadonlyArray<string>;
 	text: string;
@@ -292,10 +294,20 @@ interface WorkerHandbookSelection {
 	omittedScopedUnits: OmittedHandbookUnit[];
 }
 
-function asRule(unit: HandbookUnit, sourcePath: string): ProjectRule {
+function handbookPathBase(handbookPath: string, cwd: string): string | undefined {
+	if (!isAbsolute(handbookPath)) return undefined;
+	const base = relative(resolve(dirname(handbookPath)), resolve(cwd))
+		.split(sep)
+		.join("/");
+	if (!base || relativePathEscapes(base)) return undefined;
+	return base;
+}
+
+function asRule(unit: HandbookUnit, sourcePath: string, pathBase: string | undefined): ProjectRule {
 	return {
 		id: unit.id,
 		sourcePath,
+		...(pathBase !== undefined ? { pathBase } : {}),
 		hash: unit.id,
 		tokenEstimate: Math.ceil(unit.text.length / 4),
 		...(unit.paths ? { paths: unit.paths } : {}),
@@ -349,9 +361,10 @@ export function selectWorkerHandbook(
 	// dispatch named no paths, then the same two for secondary audiences.
 	const tiers: HandbookUnit[][] = [[], [], [], [], [], []];
 	for (const handbook of [...handbooks].reverse()) {
+		const pathBase = handbookPathBase(handbook.path, options.cwd);
 		const matched = new Set(
 			selectActiveRules(
-				handbook.units.filter((unit) => unit.paths).map((unit) => asRule(unit, handbook.path)),
+				handbook.units.filter((unit) => unit.paths).map((unit) => asRule(unit, handbook.path, pathBase)),
 				workingPaths,
 			).map((rule) => rule.id),
 		);
@@ -467,12 +480,14 @@ export function selectWorkerHandbook(
 		.map((unit) => unit.id);
 	const omittedScopedUnits: OmittedHandbookUnit[] = [];
 	for (const handbook of handbooks) {
+		const pathBase = handbookPathBase(handbook.path, options.cwd);
 		for (const unit of handbook.units) {
 			if (!serves(unit) || unit.paths === undefined || unit.paths.length === 0) continue;
 			if (fits && chosen.has(unit)) continue;
 			omittedScopedUnits.push({
 				id: unit.id,
 				handbookPath: handbook.path,
+				...(pathBase !== undefined ? { pathBase } : {}),
 				section: unit.section,
 				paths: unit.paths,
 				text: unit.text,

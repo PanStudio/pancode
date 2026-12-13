@@ -38,7 +38,7 @@ import { EMPTY_WORKING_SET_VIEW, type PolicyInput } from "../../src/domains/cont
 import { planEviction } from "../../src/domains/context/working-set/engine.js";
 import { foldWorkingSet } from "../../src/domains/context/working-set/fold.js";
 import type { PathIndex } from "../../src/domains/context/working-set/path-index.js";
-import { structuralV2Policy } from "../../src/domains/context/working-set/policies/index.js";
+import { structuralV2Policy } from "../../src/domains/context/working-set/policies/structural.js";
 import { projectWorkingSet } from "../../src/domains/context/working-set/project.js";
 import { isProtected } from "../../src/domains/context/working-set/protect.js";
 import {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ContextOperationFact } from "../../core/context-operation.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -66,7 +66,6 @@ import { buildAbsorbReport, formatBootstrapSummary, summarizeAdoption } from "./
 import type {
 	AbsorbReport,
 	BootstrapFallbackResult,
-	BootstrapGenerate,
 	BootstrapGenerateInput,
 	BootstrapGenerationSink,
 	BootstrapGenerationTelemetry,
@@ -111,7 +110,7 @@ import {
 	type BootstrapGenerationState,
 	readPancodeState,
 	statePath as resolveStatePath,
-	writePancodeState,
+	updatePancodeState,
 } from "./state.js";
 
 function out(io: BootstrapIo | undefined, message: string): void {
@@ -427,7 +426,7 @@ function inferHeuristicSections(input: BootstrapGenerateInput): PancodeMdSection
  * the offline path and as the fallback when model-driven generation is
  * unavailable or fails.
  */
-function heuristicBootstrapOutputSync(input: BootstrapGenerateInput): BootstrapStructuredOutput {
+function heuristicBootstrapOutput(input: BootstrapGenerateInput): BootstrapStructuredOutput {
 	const tomlFiles = input.tomlFiles ?? createTomlFileReader(input.cwd);
 	const sharedInput = input.tomlFiles ? input : { ...input, tomlFiles };
 	return stabilizeGeneratedOutput(sharedInput, {
@@ -438,8 +437,6 @@ function heuristicBootstrapOutputSync(input: BootstrapGenerateInput): BootstrapS
 		sections: inferHeuristicSections(input),
 	});
 }
-
-export const heuristicBootstrapOutput: BootstrapGenerate = heuristicBootstrapOutputSync;
 
 function bootstrapOutputFromParsed(parsed: ParsedPancodeMd): BootstrapStructuredOutput {
 	const out: BootstrapStructuredOutput = {
@@ -468,7 +465,7 @@ export function fallbackBootstrapOutput(input: BootstrapGenerateInput): Bootstra
 		? bootstrapOutputFromParsed(input.existingPancodeMd)
 		: existingPancodeMdBootstrapOutput(input.cwd);
 	if (existing) return { mode: "existing", output: existing };
-	return { mode: "heuristic", output: heuristicBootstrapOutputSync(input) };
+	return { mode: "heuristic", output: heuristicBootstrapOutput(input) };
 }
 
 function readExistingPancodeMdText(cwd: string): string | null {
@@ -511,7 +508,7 @@ function writePancodeMdProposal(
 	sourceHash: string | null,
 	absorb: AbsorbReport | undefined,
 ): string {
-	return writeProposalFile(cwd, now, serializeBootstrapOutput(output), join(cwd, "PANCODE.md"), sourceHash, {
+	return writeProposalFile(cwd, now, serializeBootstrapOutput(output), resolve(cwd, "PANCODE.md"), sourceHash, {
 		generation: durableGenerationTelemetry(generation),
 		...(absorb ? { absorb } : {}),
 	});
@@ -597,28 +594,20 @@ function writeProjectState(
 	published: boolean,
 ): string {
 	const statePath = resolveStatePath(cwd);
-	const prev = readPancodeState(cwd);
-	// lastBootstrap describes how the PANCODE.md on disk was produced, not what the
-	// most recent run happened to do. Proposals retain their own generation record.
-	const lastBootstrap = published ? durableGenerationTelemetry(generation) : prev?.lastBootstrap;
-	const contextSources = recordAdoption ? adoption.sourceSnapshots : prev?.contextSources;
-	const contextSourceHash = contextSources ? adoptionSnapshotsHash(contextSources) : undefined;
-	writePancodeState(cwd, {
-		version: 1,
-		projectType: prev?.projectType ?? projectType,
-		fingerprint: prev?.fingerprint ?? fingerprint,
-		codewikiVersion: prev?.codewikiVersion ?? codewikiVersion,
-		...(published
-			? { bootstrapFingerprint: fingerprint }
-			: prev?.bootstrapFingerprint
-				? { bootstrapFingerprint: prev.bootstrapFingerprint }
-				: {}),
-		lastInitAt: now.toISOString(),
-		lastSessionAt: now.toISOString(),
-		lastIndexedAt: prev?.lastIndexedAt ?? indexedAt,
-		...(lastBootstrap ? { lastBootstrap } : {}),
-		...(contextSources ? { contextSources } : {}),
-		...(contextSourceHash ? { contextSourceHash } : {}),
+	updatePancodeState(cwd, (prev) => {
+		// lastBootstrap describes how the PANCODE.md on disk was produced, not what the
+		// most recent run happened to do. Proposals retain their own generation record.
+		const contextSources = recordAdoption ? adoption.sourceSnapshots : prev?.contextSources;
+		return {
+			projectType: prev?.projectType ?? projectType,
+			fingerprint: prev?.fingerprint ?? fingerprint,
+			codewikiVersion: prev?.codewikiVersion ?? codewikiVersion,
+			...(published ? { bootstrapFingerprint: fingerprint, lastBootstrap: durableGenerationTelemetry(generation) } : {}),
+			lastInitAt: now.toISOString(),
+			lastSessionAt: now.toISOString(),
+			lastIndexedAt: prev?.lastIndexedAt ?? indexedAt,
+			...(contextSources ? { contextSources, contextSourceHash: adoptionSnapshotsHash(contextSources) } : {}),
+		};
 	});
 	return statePath;
 }
@@ -636,22 +625,15 @@ function persistCodewikiForGeneration(
 	codewiki: Codewiki,
 	fingerprint: Fingerprint,
 ): void {
-	const prev = readPancodeState(cwd);
-	writePancodeState(
+	updatePancodeState(
 		cwd,
-		{
-			version: 1,
+		(prev) => ({
 			projectType,
 			fingerprint,
 			codewikiVersion: codewiki.version,
-			...(prev?.contextSources ? { contextSources: prev.contextSources } : {}),
-			...(prev?.contextSourceHash ? { contextSourceHash: prev.contextSourceHash } : {}),
-			...(prev?.lastInitAt ? { lastInitAt: prev.lastInitAt } : {}),
-			...(prev?.lastBootstrap ? { lastBootstrap: prev.lastBootstrap } : {}),
-			...(prev?.bootstrapFingerprint ? { bootstrapFingerprint: prev.bootstrapFingerprint } : {}),
 			lastSessionAt: prev?.lastSessionAt ?? indexedAt,
 			lastIndexedAt: indexedAt,
-		},
+		}),
 		codewiki,
 	);
 }

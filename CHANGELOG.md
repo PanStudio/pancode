@@ -5,6 +5,14 @@
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
 
+- `context init` run from a repository subdirectory now writes `handbook-ledger.json` at the project root so it stays aligned with `--verify`, `--accept` and handbook freshness checks.
+- Wiki staleness checks now skip full-tree hashing when `HEAD` has moved, memoize unchanged results per process, and run off the main thread during `/context refresh`.
+- `code_nav mode=project` keeps reporting Git HEAD, branch and the first 24 status records even when `git status` exceeds 64 KiB, instead of reporting Git as unknown.
+- Session startup in projects with adopted agent context now re-reads only recorded source paths instead of scanning the full workspace tree on the main thread.
+- Workers dispatched from a repository subdirectory now receive path-scoped rules from an ancestor `PANCODE.md` whose globs match their working paths.
+- A failing `/context init --accept` now releases the context operation lock so later context commands keep working in the same session.
+- `context init --accept` resolves proposal targets against the project directory and refuses linked handbook files or parent directories that resolve outside the project.
+
 - The first prompt in a new terminal session is sent to the model again; since 0.9.10 it was recorded and nothing answered until a second prompt.
 - On Windows with no `VISUAL` or `EDITOR` set, PanCode picks an editor only among the file types `PATHEXT` names, so it no longer hands an extensionless script such as Git's `vi` to the command shell.
 - On Linux, quitting PanCode stops a process group a finished command left running only while a process that command started still holds it, so a group number the system has since handed to another program is left alone.
