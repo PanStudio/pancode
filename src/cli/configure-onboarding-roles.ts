@@ -94,8 +94,9 @@ export async function offerRoleMapAssignment(
 		wizard.presenter.note(`PanCode will use ${main.model} for everything. Change this later with /model.`);
 	} else {
 		const lines = formatPlanLines(plan);
-		if (lines.length)
-			wizard.presenter.note(["Computed default routes (not written unless you pin them):", ...lines].join("\n"));
+		// One note per route: a single note reflows its lines into one paragraph (#53).
+		if (lines.length) wizard.presenter.note("Computed default routes (not written unless you pin them):");
+		for (const line of lines) wizard.presenter.note(line);
 	}
 
 	if (plan.pendingProposals.length === 0) return;

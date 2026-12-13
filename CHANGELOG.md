@@ -15,6 +15,7 @@
 - `pancode configure` no longer stops answering keys in PowerShell and Windows Terminal after you press Esc on one screen and move on: arrows, Enter, Esc, q and Ctrl+C keep working on every screen.
 - The numbered `pancode configure` menus without arrow keys (a pipe or `TERM=dumb`) list one way out at the top level instead of both "b. quit" and "q. Quit".
 - When a Guided setup test request fails, the key legend says Esc goes back, which is what it does; it said "Esc review".
+- After a connection is saved, `pancode configure` lists the computed default routes one per line instead of running them together in one paragraph.
 
 ## 0.9.10 - 2026-12-13
 
