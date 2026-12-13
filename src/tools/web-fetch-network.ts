@@ -65,6 +65,11 @@ export interface WebFetchNetworkDependencies {
 	 * Checked before DNS so a refused hop sends nothing, not even a lookup.
 	 */
 	admitHop?: (url: URL) => string | null;
+	/**
+	 * Baseline headers sent on the initial hop and restored on cross-origin
+	 * redirects after caller-supplied headers are dropped.
+	 */
+	defaultHeaders?: NonNullable<RequestInit["headers"]>;
 }
 
 /** Pin the checked address in the socket lookup while retaining the URL host
@@ -251,7 +256,9 @@ export async function fetchWebUrl(
 	dependencies: WebFetchNetworkDependencies = {},
 ): Promise<Response> {
 	let url = new URL(input);
-	const init = { ...initial, headers: new Headers(initial.headers) };
+	const headers = new Headers(dependencies.defaultHeaders);
+	for (const [key, value] of new Headers(initial.headers)) headers.set(key, value);
+	const init = { ...initial, headers };
 	const allowPrivate = dependencies.allowPrivateNetwork ?? process.env[WEB_FETCH_ALLOW_PRIVATE_NETWORK_ENV] === "1";
 	// An isolated worker has no DNS and no route out; the host resolves and screens each hop instead.
 	const proxy = dependencies.resolve === undefined && dependencies.request === undefined ? hostFetchProxy : null;
@@ -276,9 +283,9 @@ export async function fetchWebUrl(
 		if (hop === 10) throw new Error("web_fetch: too many redirects");
 		const next = new URL(location, url);
 		if (next.origin !== url.origin) {
-			// Custom headers can carry credentials too. A cross-origin redirect gets
-			// no caller headers; the target still receives the ordinary Host header.
-			init.headers = new Headers();
+			// Custom headers can carry credentials too. A cross-origin redirect drops
+			// caller-supplied headers and keeps only the baseline request defaults.
+			init.headers = new Headers(dependencies.defaultHeaders);
 		}
 		if (
 			(response.status === 303 && init.method !== "HEAD") ||

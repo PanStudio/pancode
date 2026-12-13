@@ -968,7 +968,6 @@ export const webFetchTool: ToolSpec = {
 		if (userHeaders === null) {
 			return { kind: "error", message: "web_fetch: headers must be a Record<string,string>" };
 		}
-		const headers = { ...DEFAULT_HEADERS, ...userHeaders };
 		const hasBody = typeof args.body === "string";
 		const body = hasBody ? (args.body as string) : undefined;
 		// A delay past 2^31-1 ms makes setTimeout fire after 1 ms, so a huge timeout_ms is clamped.
@@ -1008,7 +1007,7 @@ export const webFetchTool: ToolSpec = {
 		try {
 			const init: Parameters<typeof fetch>[1] = {
 				method,
-				headers,
+				headers: userHeaders,
 				signal: controller.signal,
 				redirect: "manual",
 			};
@@ -1016,6 +1015,7 @@ export const webFetchTool: ToolSpec = {
 			// Every hop, helper URLs included, is judged by the session's
 			// information-flow restrictions when the registry supplied the check.
 			const network: WebFetchNetworkDependencies = {
+				defaultHeaders: DEFAULT_HEADERS,
 				...(options?.flowAdmitsUrl !== undefined
 					? {
 							admitHop: (hopUrl: URL) => {
