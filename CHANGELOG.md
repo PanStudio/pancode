@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A compete winner whose merge was refused stays available for another `apply_winner` after its runs age out, and a discarded winner's decision records are pruned.
+- Repeating an identical dispatch is recognized as a duplicate even after route history changes between the calls.
+- An outside Scout dispatched with `agent: "auto"` and `review: false` runs as a read-only Scout again.
 - From a repository subdirectory, each declared check now resolves its interpreter, runs, records its proof and counts as evidence at the root that declared it: a nested package's test no longer satisfies a root quality rule, the approval card shows the interpreter that actually runs, and a bare `validation.yaml` in the subdirectory raises rigor again.
 - Telemetry pruning keeps a run while a session that cites it is still alive, even when that session came back to life during the prune.
 - The claims audit log trim keeps the newest whole lines as one contiguous tail again.
