@@ -18,7 +18,6 @@ type ResetPathOwner = "cwd" | "projectRoot";
  */
 const ACCUMULATED_CONTEXT_SPECS = [
 	{ path: ".pancode/codemap.json", kind: "file", owner: "cwd" },
-	{ path: ".pancode/codewiki.json", kind: "file", owner: "cwd" },
 	{ path: ".pancode/state.json", kind: "file", owner: "cwd" },
 	{ path: ".pancode/state/compiled-handbook.md", kind: "file", owner: "projectRoot" },
 	{ path: ".pancode/state/compiled-handbook.json", kind: "file", owner: "projectRoot" },
@@ -31,7 +30,6 @@ const ACCUMULATED_CONTEXT_SPECS = [
 /** What `/context reset` removes: context PanCode generated for this project. */
 export const ACCUMULATED_CONTEXT_PATHS = [
 	".pancode/codemap.json",
-	".pancode/codewiki.json",
 	".pancode/state.json",
 	".pancode/state/compiled-handbook.md",
 	".pancode/state/compiled-handbook.json",
