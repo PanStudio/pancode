@@ -53,14 +53,9 @@ import {
 import { explainRepoRef, isRepoRef, usageWindow } from "../domains/telemetry/usage-window.js";
 import { formatColumns, printError } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
 import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 import { resolveSessionSelector, resolveTelemetryTarget } from "./telemetry-target.js";
-
-function telemetryLeafUsage(path: string): string {
-	const usage = telemetryLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
-}
 
 /**
  * `pancode telemetry inspect|calls|cost|cache|timeline|why-stopped|explain` (#434 §11.3). Each command reads the
@@ -68,15 +63,15 @@ function telemetryLeafUsage(path: string): string {
  * strings. Nothing here computes a total.
  */
 
-export const READ_HELP = `pancode ${telemetryLeafUsage("telemetry inspect")}
+export const READ_HELP = `pancode ${leafUsage(telemetryLeaves, "telemetry inspect")}
 pancode telemetry calls [<session> | --session <session>] [--run <run-id>] [--role <r,..>] [--disposition <d,..>]
                            [--turn <id,..>] [--from <iso>] [--to <iso>] [--limit <n>] [--imported <install-id>] [--json]
 pancode telemetry cost <session> | --session <session> | --run <run-id> [--by role|model|turn] [--imported <install-id>] [--json]
 pancode telemetry cost [--repo <path>] --days <n> [--by role|model|turn] [--imported <install-id>] [--json]
-pancode ${telemetryLeafUsage("telemetry cache")}
-pancode ${telemetryLeafUsage("telemetry timeline")}
-pancode ${telemetryLeafUsage("telemetry why-stopped")}
-pancode ${telemetryLeafUsage("telemetry explain")}
+pancode ${leafUsage(telemetryLeaves, "telemetry cache")}
+pancode ${leafUsage(telemetryLeaves, "telemetry timeline")}
+pancode ${leafUsage(telemetryLeaves, "telemetry why-stopped")}
+pancode ${leafUsage(telemetryLeaves, "telemetry explain")}
 
 <session> is a session id or a session directory, given as an argument or as
 --session <session>, the form telemetry tokens takes. Session spend covers the

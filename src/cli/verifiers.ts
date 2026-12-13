@@ -21,6 +21,7 @@ import { type DeclaredReproduce, normalizeReproduce } from "../tools/verify/repr
 import { discoverDeclaredChecksAtRoot, recordPerfBaseline } from "../tools/verify/scripts.js";
 import { printError, printOk } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { leaves as verifierLeaves } from "./specs/verifiers.js";
@@ -32,12 +33,6 @@ import {
 	type VerifierRevision,
 } from "./verifier-authoring.js";
 import { runVerifiersInspect } from "./verifiers-inspect.js";
-
-function verifierLeafUsage(path: string): string {
-	const usage = verifierLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
-}
 
 const VERIFIER_HELP_ORDER = [
 	"verifiers discover",
@@ -55,7 +50,7 @@ const VERIFIER_HELP_ORDER = [
 const HELP = `Project verifier authoring
 
 Usage:
-${VERIFIER_HELP_ORDER.map((path) => `  pancode ${verifierLeafUsage(path)}`).join("\n")}
+${VERIFIER_HELP_ORDER.map((path) => `  pancode ${leafUsage(verifierLeaves, path)}`).join("\n")}
 
 Fields:
   --check-cwd <path>      repository-relative directory the check runs in (default .)

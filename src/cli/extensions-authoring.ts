@@ -6,15 +6,12 @@ import { scaffoldExtension } from "../domains/extensions/authoring/scaffold.js";
 import { testExtensionPackage } from "../domains/extensions/authoring/test-runner.js";
 import { validateExtensionPackage } from "../domains/extensions/authoring/validate.js";
 import { printError } from "./argv.js";
+import { leafUsage } from "./lib/help.js";
 import { leaves as extensionLeaves } from "./specs/extensions.js";
 
-function leafUsage(leafPath: string): string {
-	return `pancode ${extensionLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
-}
-
-const HELP = `${leafUsage("extensions init")}
-${leafUsage("extensions validate")}
-${leafUsage("extensions test")}
+const HELP = `pancode ${leafUsage(extensionLeaves, "extensions init")}
+pancode ${leafUsage(extensionLeaves, "extensions validate")}
+pancode ${leafUsage(extensionLeaves, "extensions test")}
 `;
 
 export async function runExtensionsAuthoring(argv: ReadonlyArray<string>): Promise<number> {

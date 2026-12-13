@@ -11,24 +11,20 @@ import {
 	UserTasksStoreError,
 } from "../domains/user-tasks/store.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
-import { helpRequested } from "./lib/help.js";
+import { helpRequested, leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import { CliUsageError } from "./lib/usage-error.js";
 import { leaves as tasksLeaves, spec as tasksSpec } from "./specs/tasks.js";
 
-function leafUsage(leafPath: string): string {
-	return `pancode ${tasksLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
-}
-
 const USAGE = `Usage:
   pancode ${tasksSpec.usage}
-  ${leafUsage("tasks add")}
-  ${leafUsage("tasks edit")}
-  ${leafUsage("tasks reorder")}
-  ${leafUsage("tasks hand")}
-  ${leafUsage("tasks block")}
-  ${leafUsage("tasks unblock")}
-  ${leafUsage("tasks done")}
+  pancode ${leafUsage(tasksLeaves, "tasks add")}
+  pancode ${leafUsage(tasksLeaves, "tasks edit")}
+  pancode ${leafUsage(tasksLeaves, "tasks reorder")}
+  pancode ${leafUsage(tasksLeaves, "tasks hand")}
+  pancode ${leafUsage(tasksLeaves, "tasks block")}
+  pancode ${leafUsage(tasksLeaves, "tasks unblock")}
+  pancode ${leafUsage(tasksLeaves, "tasks done")}
 `;
 
 const HELP = `${USAGE}

@@ -5,16 +5,13 @@ import { detachRouteLayers } from "../core/route-layers.js";
 import { readLayeredSettings, updateLayeredSettings, updateProjectLocalSettings } from "../core/settings-layers.js";
 import type { OneShotPort } from "../domains/providers/one-shot.js";
 import { printError } from "./argv.js";
+import { leafUsage } from "./lib/help.js";
 import { leaves as systemOneLeaves } from "./specs/systemone.js";
 
-function leafUsage(leafPath: string): string {
-	return `pancode ${systemOneLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
-}
-
-const SYSTEM_ONE_HELP = `${leafUsage("systemone status")}
-${leafUsage("systemone use")}
-${leafUsage("systemone off")}
-${leafUsage("systemone check")}
+const SYSTEM_ONE_HELP = `pancode ${leafUsage(systemOneLeaves, "systemone status")}
+pancode ${leafUsage(systemOneLeaves, "systemone use")}
+pancode ${leafUsage(systemOneLeaves, "systemone off")}
+pancode ${leafUsage(systemOneLeaves, "systemone check")}
 
 System One is experimental and off until you set routes.decide to a target or
 ordered list of targets: a connection id (or connection/model), main, or off. From

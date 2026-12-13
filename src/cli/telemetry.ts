@@ -11,22 +11,17 @@ import {
 import { applyTelemetryPrune, DEFAULT_PRUNE_POLICY, planTelemetryPrune } from "../domains/telemetry/retention.js";
 import { printError } from "./argv.js";
 import { formatBytes } from "./install-presenter.js";
+import { leafUsage } from "./lib/help.js";
 import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 
-function telemetryLeafUsage(path: string): string {
-	const usage = telemetryLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
-}
-
-const HELP = `pancode ${telemetryLeafUsage("telemetry consent")}
-pancode ${telemetryLeafUsage("telemetry prune")}
+const HELP = `pancode ${leafUsage(telemetryLeaves, "telemetry consent")}
+pancode ${leafUsage(telemetryLeaves, "telemetry prune")}
 pancode telemetry verify <session | scope-dir | archive> [--imported <install-id>] [--json]
 pancode telemetry verify --run <run-id> [--imported <install-id>] [--json]
-pancode ${telemetryLeafUsage("telemetry doctor")}
-pancode ${telemetryLeafUsage("telemetry quota")}
-pancode ${telemetryLeafUsage("telemetry health")}
-pancode ${telemetryLeafUsage("telemetry runs")}
+pancode ${leafUsage(telemetryLeaves, "telemetry doctor")}
+pancode ${leafUsage(telemetryLeaves, "telemetry quota")}
+pancode ${leafUsage(telemetryLeaves, "telemetry health")}
+pancode ${leafUsage(telemetryLeaves, "telemetry runs")}
 
 consent records, for this operator, that research content capture may run in a
 project (default: the current directory) and everything under it. Capture also

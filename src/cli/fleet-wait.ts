@@ -23,16 +23,11 @@ import {
 	unsettledFleetDocument,
 } from "../domains/dispatch/fleet-root-record.js";
 import { ensurePancodeState } from "../domains/install/index.js";
+import { leafUsage } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-function fleetLeafUsage(path: string): string {
-	const usage = fleetLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
-}
-
-const USAGE = `usage: pancode ${fleetLeafUsage("fleet wait")}`;
+const USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet wait")}`;
 const POLL_MS = 250;
 const PATH = ["fleet", "wait"] as const;
 

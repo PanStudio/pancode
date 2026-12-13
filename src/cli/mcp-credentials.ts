@@ -31,20 +31,15 @@ import {
 	untrustMcpServer,
 } from "../domains/mcp/index.js";
 import { type McpOAuthLoginResult, mcpOAuthLogin } from "../domains/mcp/oauth-login.js";
+import { leafUsage } from "./lib/help.js";
 import type { McpCommandOutput } from "./mcp.js";
 import { leaves as mcpLeaves } from "./specs/mcp.js";
 
 type Fail = (code: number, message: string) => McpCommandOutput;
 
-/** Look up one leaf's synopsis without `--json`, which `runMcpCommand` strips before calling these helpers. */
-function mcpUsage(path: string): string {
-	const usage = mcpLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return `usage: pancode ${usage.replace(/ \[--json\]$/u, "")}`;
-}
-
-const ADD_USAGE = mcpUsage("mcp add");
-const REMOVE_USAGE = mcpUsage("mcp remove");
+/** Strip trailing `--json` from spec synopses, since `runMcpCommand` strips it before calling these helpers. */
+const ADD_USAGE = `usage: pancode ${leafUsage(mcpLeaves, "mcp add").replace(/ \[--json\]$/u, "")}`;
+const REMOVE_USAGE = `usage: pancode ${leafUsage(mcpLeaves, "mcp remove").replace(/ \[--json\]$/u, "")}`;
 
 function parseScope(value: string | undefined): McpEditScope | null {
 	return value === "user" || value === "project" ? value : null;

@@ -9,14 +9,12 @@ import { detachRouteLayers } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import { SEMANTIC_SOURCE_KINDS, type SemanticSourceKind } from "../domains/semantic/types.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
-import { helpRequested } from "./lib/help.js";
+import { helpRequested, leafUsage } from "./lib/help.js";
 import { leaves as semanticLeaves } from "./specs/semantic.js";
 
 /** Look up one leaf's synopsis and strip the trailing `[--json]` that SEMANTIC_HELP factors into its footer note. */
 function semanticHelpLine(path: string): string {
-	const usage = semanticLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return `pancode ${usage.replace(/ \[--json\]$/u, "")}`;
+	return `pancode ${leafUsage(semanticLeaves, path).replace(/ \[--json\]$/u, "")}`;
 }
 
 const SEMANTIC_HELP = `pancode semantic configure --connection <id> --model <id> --asset-identity <identity>

@@ -28,20 +28,17 @@ import type { RuntimeTier } from "../domains/providers/types/runtime-descriptor.
 import { printError, printOk } from "./argv.js";
 import { inventoryNote, resolveSupportedWireModels } from "./configure-connection.js";
 import { runConnectionRemove, runConnectionRename } from "./configure-connection-setup.js";
+import { leafUsage } from "./lib/help.js";
 import { capabilityBadges } from "./models.js";
 import { leaves as connectionsLeaves, spec as connectionsSpec } from "./specs/connections.js";
 import { column, terminalColumns, truncate, wrapPlain } from "./text-layout.js";
 
 type ProviderOutputTier = RuntimeTier | "unknown";
 
-function leafUsage(leafPath: string): string {
-	return `pancode ${connectionsLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
-}
-
-const USE_USAGE = leafUsage("connections use");
-const CONVERT_USAGE = leafUsage("connections convert");
-const REMOVE_USAGE = leafUsage("connections remove");
-const RENAME_USAGE = leafUsage("connections rename");
+const USE_USAGE = `pancode ${leafUsage(connectionsLeaves, "connections use")}`;
+const CONVERT_USAGE = `pancode ${leafUsage(connectionsLeaves, "connections convert")}`;
+const REMOVE_USAGE = `pancode ${leafUsage(connectionsLeaves, "connections remove")}`;
+const RENAME_USAGE = `pancode ${leafUsage(connectionsLeaves, "connections rename")}`;
 
 const HELP = `pancode connections
 

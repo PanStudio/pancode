@@ -26,6 +26,7 @@ import { pancodeProjectRoot } from "../core/project-root.js";
 import { isProjectVerifierCheckId } from "../core/verification-scripts.js";
 import { loadProjectVerifierCatalog, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "../tools/verify/catalog.js";
 import type { VerifierProposalAuthority, VerifierSignalKind } from "../tools/verify/toolchain.js";
+import { leafUsage } from "./lib/help.js";
 import { leaves as verifierLeaves } from "./specs/verifiers.js";
 import { type AuthoringCheck, discoverVerifierAuthoring } from "./verifier-authoring.js";
 
@@ -338,13 +339,7 @@ function verifiersInspectSnapshot(
 	};
 }
 
-function verifierLeafUsage(path: string): string {
-	const usage = verifierLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
-}
-
-const INSPECT_USAGE = `usage: pancode ${verifierLeafUsage("verifiers inspect")}\n`;
+const INSPECT_USAGE = `usage: pancode ${leafUsage(verifierLeaves, "verifiers inspect")}\n`;
 
 export function runVerifiersInspect(args: ReadonlyArray<string>): number {
 	if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {

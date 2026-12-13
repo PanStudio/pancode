@@ -22,6 +22,7 @@ import { railPrefix } from "./configure-connection.js";
 import { loginOAuthRuntime } from "./configure-oauth.js";
 import { offerCopilotSignIn } from "./copilot-sign-in.js";
 import { createInstallPresenter } from "./install-presenter.js";
+import { leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { OAuthMethodPreference } from "./oauth-select.js";
 import {
@@ -42,14 +43,10 @@ import { credentialWriteFailed, printPlaintextCredentialWarning } from "./shared
 import { leaves as authLeaves } from "./specs/auth.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
 
-function leafUsage(leafPath: string): string {
-	return `pancode ${authLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
-}
-
-const USAGE = `usage: ${leafUsage("auth list")}
-       ${leafUsage("auth status")}
-       ${leafUsage("auth login")}
-       ${leafUsage("auth logout")}
+const USAGE = `usage: pancode ${leafUsage(authLeaves, "auth list")}
+       pancode ${leafUsage(authLeaves, "auth status")}
+       pancode ${leafUsage(authLeaves, "auth login")}
+       pancode ${leafUsage(authLeaves, "auth logout")}
 `;
 
 interface ParsedAuthConnectionArgs {

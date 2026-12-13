@@ -109,3 +109,10 @@ export function helpRequested(args: ReadonlyArray<string>): boolean {
 	const options = end === -1 ? args : args.slice(0, end);
 	return options.includes("--help") || options.includes("-h");
 }
+
+/** Look up a leaf synopsis by its space-joined command path, failing loudly if renamed or omitted. */
+export function leafUsage(leaves: ReadonlyArray<CommandSpec>, path: string): string {
+	const usage = leaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}

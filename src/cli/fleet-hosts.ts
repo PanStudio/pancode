@@ -12,11 +12,11 @@ import {
 } from "../domains/dispatch/fleet-hosts.js";
 import type { FleetPreflightRecord } from "../domains/dispatch/fleet-preflight.js";
 import { fleetHostSandboxSummary } from "../domains/dispatch/fleet-preflight.js";
+import { leafUsage } from "./lib/help.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
 function hostSub(path: string): string {
-	const usage = fleetLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	const usage = leafUsage(fleetLeaves, path);
 	return usage.startsWith("fleet hosts ") ? usage.slice("fleet hosts ".length) : usage;
 }
 

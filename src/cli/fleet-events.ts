@@ -26,15 +26,10 @@ import { readFleetRun } from "../domains/dispatch/state.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { fleetInspectionScope, resolveFleetRootId } from "./fleet-project-scope.js";
 import { DETAIL_MAX_WIDTH, PROSE_MAX_WIDTH, sanitizeBounded } from "./fleet-view-model.js";
+import { leafUsage } from "./lib/help.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-function fleetLeafUsage(path: string): string {
-	const usage = fleetLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
-}
-
-const HELP = `pancode ${fleetLeafUsage("fleet events")}
+const HELP = `pancode ${leafUsage(fleetLeaves, "fleet events")}
 
 Print a fleet run's live event journal: fleet_started, step_dispatched,
 step_settled (the step's run record or command record path, the digest of its

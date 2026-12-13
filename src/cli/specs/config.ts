@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec } from "../lib/help.js";
+import { defineCommandSpec, leafUsage } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["config"],
@@ -58,12 +58,6 @@ export const leaves = [
 	}),
 ] as const;
 
-function leafUsage(path: string): string {
-	const usage = leaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
-}
-
 export const CONFIG_HELP = `${leaves.map((leaf) => `pancode ${leaf.usage}`).join("\n")}
 
 inspect (the default) prints the effective-customization graph: what settings, context
@@ -90,7 +84,7 @@ Project extensions and plugins load only after their surface is approved; approv
 reload extensions or the hub.
 `;
 
-export const CONFIG_GET_HELP = `pancode ${leafUsage("config get")}
+export const CONFIG_GET_HELP = `pancode ${leafUsage(leaves, "config get")}
 
 Print one setting by its dotted path, such as interface.exitSummary.
 
@@ -105,7 +99,7 @@ A user or project scope that does not set the path exits 1 (not_found).
 A path that is not a setting exits 2.
 `;
 
-export const CONFIG_SET_HELP = `pancode ${leafUsage("config set")}
+export const CONFIG_SET_HELP = `pancode ${leafUsage(leaves, "config set")}
 
 Save one setting. The path is a settings control, the same ones /settings and
 pancode configure --settings edit, such as interface.exitSummary. The value is
@@ -127,7 +121,7 @@ List and structured settings are edited with pancode configure --settings or in 
 An unknown path or an invalid value exits 2 and writes nothing.
 `;
 
-export const CONFIG_UNSET_HELP = `pancode ${leafUsage("config unset")}
+export const CONFIG_UNSET_HELP = `pancode ${leafUsage(leaves, "config unset")}
 
 Remove one setting from that scope's saved file, so the effective value falls
 back to the next layer or the shipped default.
@@ -140,7 +134,7 @@ back to the next layer or the shipped default.
 A path the scope's file does not set exits 1 (not_found) and writes nothing.
 `;
 
-export const CONFIG_EXPORT_HELP = `pancode ${leafUsage("config export")}
+export const CONFIG_EXPORT_HELP = `pancode ${leafUsage(leaves, "config export")}
 
 Export portable user settings to YAML on stdout or to --out <file>.
 
@@ -155,7 +149,7 @@ confirmedRemote, embedding fingerprints and schema version are always excluded.
   --json                 print one JSON document with metadata and YAML output
 `;
 
-export const CONFIG_IMPORT_HELP = `pancode ${leafUsage("config import")}
+export const CONFIG_IMPORT_HELP = `pancode ${leafUsage(leaves, "config import")}
 
 Validate a portable settings YAML file or a bundled preset (minimal, everyday,
 fleet), display a unified diff against current user settings, and apply the

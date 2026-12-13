@@ -46,18 +46,13 @@ import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { liveSessionView, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
+import { leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-function fleetLeafUsage(path: string): string {
-	const usage = fleetLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
-}
-
-const CANCEL_USAGE = `usage: pancode ${fleetLeafUsage("fleet cancel")}`;
-const STOP_USAGE = `usage: pancode ${fleetLeafUsage("fleet stop")}`;
+const CANCEL_USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet cancel")}`;
+const STOP_USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet stop")}`;
 const CANCEL_PATH = ["fleet", "cancel"] as const;
 const STOP_PATH = ["fleet", "stop"] as const;
 /** Owner ticks run about once a second; this covers a slow finalizer and receipt write. */

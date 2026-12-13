@@ -11,18 +11,13 @@ import type {
 import { loadTokenSourcesReport } from "../domains/session/token-sources.js";
 import { formatColumns } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
-function telemetryLeafUsage(path: string): string {
-	const usage = telemetryLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
-}
-
-export const TOKENS_HELP = `pancode ${telemetryLeafUsage("telemetry tokens")}
+export const TOKENS_HELP = `pancode ${leafUsage(telemetryLeaves, "telemetry tokens")}
 
 tokens lists each turn of a session with its prompt tokens, split into cache read
 and fresh, and its output tokens. --by-source splits each turn's prompt by where

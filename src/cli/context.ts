@@ -8,11 +8,8 @@ import type { WikiMeta } from "../domains/context/wiki/meta.js";
 import { isWikiDepth, type WikiDepth } from "../domains/context/wiki/plan.js";
 import { MAX_PAGE_ATTEMPTS } from "../domains/context/wiki/plan-store.js";
 import { createContextCliOperation, createContextCliProgress } from "./context-progress.js";
+import { leafUsage } from "./lib/help.js";
 import { leaves as contextLeaves } from "./specs/context.js";
-
-function leafUsage(leafPath: string): string {
-	return `pancode ${contextLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
-}
 
 const HELP = `Usage:
   pancode context
@@ -20,14 +17,14 @@ const HELP = `Usage:
                     [--depth quick|standard|deep] [--connection <id> [--model <id>] [--thinking <level>]]
   pancode context init --verify [--apply] [--json]
   pancode context init --accept [<proposal path or id>] [--json]
-  ${leafUsage("context refresh")}
+  pancode ${leafUsage(contextLeaves, "context refresh")}
   pancode context wiki [--update|--retry-pending] [--replan] [--status] [--depth auto|simple|medium|detailed] [--pages <path,path>]
                     [--connection <id>] [--model <id>] [--thinking off|low|medium|high]
   pancode context reset [--all] [--yes|-y]
-  ${leafUsage("context index")}
-  ${leafUsage("context map")}
-  ${leafUsage("context replay")}
-  ${leafUsage("context working-set")}
+  pancode ${leafUsage(contextLeaves, "context index")}
+  pancode ${leafUsage(contextLeaves, "context map")}
+  pancode ${leafUsage(contextLeaves, "context replay")}
+  pancode ${leafUsage(contextLeaves, "context working-set")}
 
 Project context commands:
   pancode context              show project context status (PANCODE.md, preload, codemap)

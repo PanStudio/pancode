@@ -54,25 +54,20 @@ import type { McpCapabilitySource, McpCapabilitySourceOptions } from "../tools/g
 import type { RegistryVerdict, ToolRegistry } from "../tools/registry/contract.js";
 import { printError } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
 import { mcpEditOutput, mcpLoginOutput, mcpLogoutOutput } from "./mcp-credentials.js";
 import { leaves as mcpLeaves } from "./specs/mcp.js";
-
-function mcpLeafUsage(path: string): string {
-	const usage = mcpLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
-}
 
 const HELP = `pancode mcp <command>
 
 Commands:
-  pancode ${mcpLeafUsage("mcp list")}
+  pancode ${leafUsage(mcpLeaves, "mcp list")}
   pancode mcp add <id> [--scope user|project] --url <url> [--header <Name>=<key>]... [--json]
   pancode mcp add <id> [--scope user|project] -- <command> [args...] [--json]
-  pancode ${mcpLeafUsage("mcp remove")}
-  pancode ${mcpLeafUsage("mcp login")}
-  pancode ${mcpLeafUsage("mcp logout")}
-  pancode ${mcpLeafUsage("mcp test")}
+  pancode ${leafUsage(mcpLeaves, "mcp remove")}
+  pancode ${leafUsage(mcpLeaves, "mcp login")}
+  pancode ${leafUsage(mcpLeaves, "mcp logout")}
+  pancode ${leafUsage(mcpLeaves, "mcp test")}
   pancode mcp trust <id> [--action-class <class>] [--network] [--allow <host:port>]... [--json]
   pancode mcp trust <id> --surface [--hash <sha256>] [--json]
   pancode mcp trust <id> --skill <name|uri> [--hash <manifest digest>] [--json]

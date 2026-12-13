@@ -65,14 +65,11 @@ import { ProvidersDomainModule } from "../domains/providers/module.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { SafetyDomainModule } from "../domains/safety/module.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { leaves as routesLeaves } from "./specs/routes.js";
 import { column, displayWidth, terminalColumns } from "./text-layout.js";
-
-function leafUsage(leafPath: string): string {
-	return `pancode ${routesLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
-}
 
 const HELP = `pancode routes
 
@@ -81,10 +78,10 @@ Inspect and edit model-role routes across user, project, and local scopes.
 Usage:
   pancode routes [--json]
   pancode routes --why <role> [--json]
-  ${leafUsage("routes set")}
-  ${leafUsage("routes clear")}
-  ${leafUsage("routes use")}
-  ${leafUsage("routes plan")}
+  pancode ${leafUsage(routesLeaves, "routes set")}
+  pancode ${leafUsage(routesLeaves, "routes clear")}
+  pancode ${leafUsage(routesLeaves, "routes use")}
+  pancode ${leafUsage(routesLeaves, "routes plan")}
 
 Scopes:
   user      ~/.config/pancode/settings.yaml (default)

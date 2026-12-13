@@ -55,32 +55,27 @@ import {
 	terminateRequestPath,
 } from "../lib/heartbeat/heartbeat.js";
 import { parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
 import { jsonFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import type { SessionHistoryVerb } from "./session-history.js";
 import { canonicalExistingDir, liveOwnerControl, startHostSession } from "./session-host.js";
 import { leaves as sessionLeaves } from "./specs/session.js";
 
-function sessionLeafUsage(path: string): string {
-	const usage = sessionLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
-	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
-	return usage;
-}
-
-const USAGE = `usage: pancode ${sessionLeafUsage("session list")}
-       pancode ${sessionLeafUsage("session start")}
-       pancode ${sessionLeafUsage("session inspect")}
-       pancode ${sessionLeafUsage("session attach")}
-       pancode ${sessionLeafUsage("session terminate")}
-       pancode ${sessionLeafUsage("session history")}
-       pancode ${sessionLeafUsage("session show")}
-       pancode ${sessionLeafUsage("session export")}
-       pancode ${sessionLeafUsage("session prompts")}
-       pancode ${sessionLeafUsage("session artifacts")}
-       pancode ${sessionLeafUsage("session rename")}
-       pancode ${sessionLeafUsage("session fork")}
+const USAGE = `usage: pancode ${leafUsage(sessionLeaves, "session list")}
+       pancode ${leafUsage(sessionLeaves, "session start")}
+       pancode ${leafUsage(sessionLeaves, "session inspect")}
+       pancode ${leafUsage(sessionLeaves, "session attach")}
+       pancode ${leafUsage(sessionLeaves, "session terminate")}
+       pancode ${leafUsage(sessionLeaves, "session history")}
+       pancode ${leafUsage(sessionLeaves, "session show")}
+       pancode ${leafUsage(sessionLeaves, "session export")}
+       pancode ${leafUsage(sessionLeaves, "session prompts")}
+       pancode ${leafUsage(sessionLeaves, "session artifacts")}
+       pancode ${leafUsage(sessionLeaves, "session rename")}
+       pancode ${leafUsage(sessionLeaves, "session fork")}
        pancode session remove <session> [--yes|-y] [--json]
-       pancode ${sessionLeafUsage("session compact")}
+       pancode ${leafUsage(sessionLeaves, "session compact")}
 <session> is an id, a unique id prefix or a session name in this directory; --all-projects widens reads only.
 prompts writes only your prompts as Markdown; without <session> it takes every session in this directory.
 remove asks first; --yes skips the question and never removes a session open elsewhere or one with forks.
