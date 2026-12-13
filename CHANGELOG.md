@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- When a fleet step with a declared write scope runs a shell command or other untracked tool, checking its write scope still fails on unexpected edits outside that scope, but no longer deletes or overwrites files that no step recorded writing.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
 
