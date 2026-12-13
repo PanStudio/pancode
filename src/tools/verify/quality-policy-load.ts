@@ -57,11 +57,7 @@ function patterns(value: unknown, label: string): string[] {
 }
 
 /** Check components even for dangling links: absence must not hide a symbolic link. */
-export function qualityFileExists(
-	root: string,
-	relative: string,
-	components?: Map<string, boolean | Error>,
-): boolean {
+export function qualityFileExists(root: string, relative: string, components?: Map<string, boolean | Error>): boolean {
 	const parts = relative.split("/");
 	let current = root;
 	for (const part of parts) {

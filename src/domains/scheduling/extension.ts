@@ -169,9 +169,7 @@ export function createSchedulingBundle(
 					if (ceilingUsd <= 0) return;
 					const route =
 						routeFundingForConnection(currentSettings(), payload?.connectionId) ??
-						(payload?.runtimeId
-							? { runtime: getRuntimeRegistry().get(payload.runtimeId) ?? payload.runtimeId }
-							: undefined);
+						(payload?.runtimeId ? { runtime: getRuntimeRegistry().get(payload.runtimeId) ?? payload.runtimeId } : undefined);
 					const spend = spendNow();
 					const verdict = budgetVerdict(ceilingUsd, spend.usd, route);
 					if (verdict !== "under") {

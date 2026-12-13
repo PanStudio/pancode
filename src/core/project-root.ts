@@ -282,8 +282,8 @@ function appendWorktreesExclude(cwd: string): void {
 	const current = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "";
 	if (!current.split(/\r?\n/u).includes(pattern))
 		safeResourceWrite(
-		excludePath,
-		`${current}${current.length === 0 || current.endsWith("\n") ? "" : "\n"}${pattern}\n`,
+			excludePath,
+			`${current}${current.length === 0 || current.endsWith("\n") ? "" : "\n"}${pattern}\n`,
 			{ encoding: "utf8" },
 		);
 	worktreesExcluded.add(cwd);

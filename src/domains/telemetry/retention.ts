@@ -573,10 +573,7 @@ export async function applyTelemetryPrune(
 		// A budgeted sweep leaves the rest for its next run; nothing half of one owner is ever left behind by choice.
 		if (options.stopped?.()) break;
 		const owner = (batch[0] as PruneAction).owner;
-		if (
-			owner.kind === "run" &&
-			owner.citedByDoomedSessions?.some((sessionId) => skippedSessions.has(sessionId))
-		) {
+		if (owner.kind === "run" && owner.citedByDoomedSessions?.some((sessionId) => skippedSessions.has(sessionId))) {
 			for (const action of batch) result.skipped.push({ path: action.path, reason: "citing session was skipped" });
 			continue;
 		}

@@ -19,6 +19,7 @@ import {
 import { createRootVerifyResolver, declaredCheckRoot, type VerifyResolution } from "./resolve.js";
 
 export { loadQualityPolicy, QUALITY_POLICY_PATH };
+
 const MAX_FILES = 10_000;
 const MAX_GLOB_COMPARISONS = 1_000_000;
 

@@ -30,10 +30,7 @@ export function resolveVerifyJudgment(
 	const verifyResolution = verifyArgs === null ? null : resolveVerifyCall(cwd, verifyArgs);
 	const resolvedCheckCwd =
 		verifyResolution?.kind === "catalog"
-			? resolveProjectVerifierExecutionCwd(
-					verifyResolution.check.cwd,
-					declaredCheckRoot(cwd, verifyResolution.check),
-				)
+			? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, declaredCheckRoot(cwd, verifyResolution.check))
 			: verifyResolution?.kind === "package"
 				? verifyResolution.packageRoot
 				: verifyResolution?.kind === "toolchain"

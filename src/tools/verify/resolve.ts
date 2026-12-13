@@ -305,11 +305,7 @@ function resolveWithDiscovery(
 	let effectiveRoot = workspaceRoot;
 	if (cache === undefined && cwdArg === undefined && extra.length === 0) {
 		const loadedPolicy = loadQualityPolicy(workspaceRoot);
-		if (
-			loadedPolicy.ok &&
-			loadedPolicy.policy !== null &&
-			loadedPolicy.policy.rules.some((rule) => rule.checks.includes(check))
-		) {
+		if (loadedPolicy.ok && loadedPolicy.policy?.rules.some((rule) => rule.checks.includes(check))) {
 			effectiveRoot = loadedPolicy.policy.root;
 		}
 	}

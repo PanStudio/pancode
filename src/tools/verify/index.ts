@@ -163,8 +163,7 @@ async function runResolvedVerify(
 			};
 		}
 		case "toolchain": {
-			const toolchainOptions =
-				resolution.root !== undefined ? { ...options, workspaceRoot: resolution.root } : options;
+			const toolchainOptions = resolution.root !== undefined ? { ...options, workspaceRoot: resolution.root } : options;
 			const result = await runToolchainCheck(resolution.check, resolution.argv, args, toolchainOptions);
 			return { ...result, details: { ...result.details, checkKind: "command" } };
 		}

@@ -499,8 +499,7 @@ export class ExtensionRuntimeProcessV2 {
 			entrypoint: path.join(copy, this.declaration.entrypoint),
 			declaration: this.declaration,
 			snapshot: { ...options.snapshot, pancodeVersion: readPancodeVersion() },
-			options:
-				options.options ?? Object.fromEntries(this.declaration.config.map((field) => [field.key, field.default])),
+			options: options.options ?? Object.fromEntries(this.declaration.config.map((field) => [field.key, field.default])),
 			...(this.declaration.permissions.fs.write.includes("store") ? { storeDir: options.storeDir } : {}),
 			...(this.project !== undefined ? { projectDir: this.project.dir } : {}),
 			...(options.grants !== undefined && options.grants.length > 0

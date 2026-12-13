@@ -36,8 +36,7 @@ function isLocalNativeRoute(route: RouteCostFunding): boolean {
 export function routeCarriesSpendCeiling(route: RouteCostFunding): boolean {
 	if (isSubscriptionFundedRoute(route) || route.pricedBy === "free") return false;
 	// Explicit rates or catalog/provider pricing still count against spend even on a local-native runtime.
-	const priced =
-		route.pricedBy === "connection-rates" || route.pricedBy === "catalog" || route.pricedBy === "provider";
+	const priced = route.pricedBy === "connection-rates" || route.pricedBy === "catalog" || route.pricedBy === "provider";
 	if (!priced && (isLocalFundedRoute(route) || isLocalNativeRoute(route))) return false;
 	return route.pricedBy === "none" ? route.reportsCallCost === true : true;
 }

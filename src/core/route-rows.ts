@@ -374,8 +374,7 @@ export function buildRouteRow(
 			? (options.canonicalizeModel?.(target.connection, target.model) ??
 				canonicalizeRouteModel(conn, probeConn, target.model))
 			: (target?.model ?? null);
-	const dataClass =
-		target !== null && conn != null ? dataClassOf(conn, modelForClass, conn.runtimeTier) : undefined;
+	const dataClass = target !== null && conn != null ? dataClassOf(conn, modelForClass, conn.runtimeTier) : undefined;
 	const origin = toRowOrigin(head);
 	return {
 		role: spec.id,

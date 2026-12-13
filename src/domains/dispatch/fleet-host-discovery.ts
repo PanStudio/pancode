@@ -147,9 +147,7 @@ export async function findMyMachines(options: {
 					peer.os !== null && /^windows$/iu.test(peer.os) ? "Windows can send work but cannot run workers" : null;
 				const matchCandidates = [name, peer.hostName, peer.dnsName, shortDns, ...peer.tailscaleIps];
 				if (
-					matchCandidates.some(
-						(candidate) => typeof candidate === "string" && addedSshKeys.has(normalizeHostKey(candidate)),
-					)
+					matchCandidates.some((candidate) => typeof candidate === "string" && addedSshKeys.has(normalizeHostKey(candidate)))
 				) {
 					continue;
 				}

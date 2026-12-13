@@ -392,8 +392,7 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 		});
 	}
 	const mainCanServeSide =
-		mainConn !== null &&
-		mainConn.available &&
+		mainConn?.available &&
 		mainConn.chatEligible &&
 		(mainModel !== null ? mainModel.verbs.includes("chat") : mainConn.verbs.includes("chat"));
 	const side = pick(chatPool.filter(sideAllowed), "fast");
