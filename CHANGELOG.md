@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `pancode hub` run from a subdirectory of a project now classifies shadowed project skills, prompts and their loader diagnostics under `project` instead of `unknown-project` or `compat`.
 - `/upgrade` on a package-manager install running a pre-release version now checks the `beta` channel alongside `latest`, matching the footer update notice instead of reporting the install as current.
 - Sessions using a `shared` or `s3` store now periodically refresh the project tag listing in the background, so tags created by another process or host become visible on later turns.
 - A declined, cancelled or failed Claude SDK or Copilot SDK component install is no longer cached for the rest of the session, so a later attempt asks and installs again without restarting PanCode.

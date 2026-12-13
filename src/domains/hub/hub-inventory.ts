@@ -9,6 +9,7 @@ import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant, relativeWithin } from "../../core/path-containment.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { hubDomainLabel, hubLineageLabel } from "../../core/views/hub-words.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { listPlaybooks, playbookPromptVariables } from "../agents/playbook.js";
@@ -852,11 +853,13 @@ function diagnosticSourceClass(
  * under no known root gets `unknown-<scope>`, never an invented vendor.
  */
 function looseSourceId(anchors: KeyAnchors, kind: "skill" | "prompt") {
+	const projectAnchor = canonicalizeExistingPath(
+		path.join(pancodeProjectRoot(anchors.cwd, kind === "skill" ? "skills" : "prompts"), ".pancode"),
+	);
 	return (filePath: string, scope: "package" | "user" | "project"): string => {
 		if (scope === "package") return "plugin:unknown";
 		const target = canonicalizeExistingPath(filePath);
-		if (scope === "project" && isSameOrDescendant(target, canonicalizeExistingPath(path.join(anchors.cwd, ".pancode"))))
-			return "project";
+		if (scope === "project" && isSameOrDescendant(target, projectAnchor)) return "project";
 		if (scope === "user" && anchors.configDir && isSameOrDescendant(target, canonicalizeExistingPath(anchors.configDir)))
 			return "config";
 		const base = scope === "user" ? anchors.home : anchors.cwd;
