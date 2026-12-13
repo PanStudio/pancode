@@ -17,11 +17,12 @@
  */
 
 import { statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { readSettings } from "../../core/config.js";
 import { copilotKeychainAllowed } from "../../core/copilot-keychain.js";
 import type { EconomyUnit } from "../../core/telemetry/economy.js";
-import { explicitAgentHome, interopDisabled, interopUserHome, isPancodeHomeRelocated } from "../../core/xdg.js";
+import { explicitAgentHome, interopDisabled, isPancodeHomeRelocated } from "../../core/xdg.js";
 import {
 	type CopilotQuotaAccount,
 	type CopilotQuotaEntry,
@@ -444,17 +445,17 @@ interface CopilotLocalSignal {
  * (never reads file bytes or credentials) and never spawns the Copilot CLI daemon.
  */
 function copilotLocalSignal(): CopilotLocalSignal {
-	// The same home and markers as copilotCliHint in the providers domain (copilot-setup.ts).
-	const userHome = interopUserHome();
-	const copilotHome = explicitAgentHome("COPILOT_HOME") ?? (userHome ? join(userHome, ".copilot") : null);
-	const xdgConfig = process.env.XDG_CONFIG_HOME?.trim() || (userHome ? join(userHome, ".config") : null);
-	const ghConfigDir = process.env.GH_CONFIG_DIR?.trim() || (xdgConfig ? join(xdgConfig, "gh") : null);
+	// The markers copilotCliHint checks in the providers domain (copilot-setup.ts). The home stays the process's own:
+	// the SDK client this adapter polls through runs under it, so a redirected interop home would scope one account's
+	// reading to another's markers.
+	const copilotHome = explicitAgentHome("COPILOT_HOME") ?? join(homedir(), ".copilot");
+	const xdgConfig = process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
+	const ghConfigDir = process.env.GH_CONFIG_DIR?.trim() || join(xdgConfig, "gh");
 	const markers = [
-		...(copilotHome ? ["config.json", "hosts.json", "apps.json"].map((name) => join(copilotHome, name)) : []),
-		...(xdgConfig
-			? [join(xdgConfig, "github-copilot", "hosts.json"), join(xdgConfig, "github-copilot", "apps.json")]
-			: []),
-		...(ghConfigDir ? [join(ghConfigDir, "hosts.yml")] : []),
+		...["config.json", "hosts.json", "apps.json"].map((name) => join(copilotHome, name)),
+		join(xdgConfig, "github-copilot", "hosts.json"),
+		join(xdgConfig, "github-copilot", "apps.json"),
+		join(ghConfigDir, "hosts.yml"),
 	];
 	const stamps = markers.map((marker) => `${marker}=${statStamp(marker) ?? "missing"}`);
 	const hasMarker = stamps.some((entry) => !entry.endsWith("=missing"));

@@ -97,7 +97,6 @@ export function createQuotaCache(options: QuotaCacheOptions = {}): QuotaCache {
 	let state: SharedQuotaState = emptySharedQuotaState();
 	// Adapters on one endpoint (anthropic-max and claude-code both read Anthropic's usage endpoint) poll one at a time.
 	const endpointLanes = new Map<string, Promise<unknown>>();
-	let peekedShared = false;
 
 	// A stamp ahead of the clock (a clock stepped back, a skewed writer) counts as expired, never as held.
 	const within = (storedAtMs: number, spanMs: number): boolean => {
@@ -200,11 +199,6 @@ export function createQuotaCache(options: QuotaCacheOptions = {}): QuotaCache {
 		},
 
 		readLastGood(providerId) {
-			// A first paint in a fresh process holds nothing yet; what another process polled is in the shared file.
-			if (!peekedShared && sharedStatePath !== undefined) {
-				peekedShared = true;
-				adopt(readSharedQuotaState(sharedStatePath, now()));
-			}
 			const entry = state.entries.get(providerId);
 			if (entry === undefined) return null;
 			return within(entry.storedAtMs, ttlMs) ? entry.snapshot : { ...entry.snapshot, stale: true };
