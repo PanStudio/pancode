@@ -3,10 +3,10 @@
 
 import { createStepPipeline, createStepStartTracker, sessionStepChainStore } from "../step-start.js";
 import type { ChatLoopBusState } from "../turn-state.js";
-import type { ChatLoopScope } from "./scope.js";
+import type { ChatLoopAfterComposition } from "./scope.js";
 
 /** The chat loop's bus subscriptions and the step pipeline they feed. */
-export function createChatLoopBus(loop: ChatLoopScope, state: ChatLoopBusState) {
+export function createChatLoopBus(loop: ChatLoopAfterComposition, state: ChatLoopBusState) {
 	const { context, deps, requestBudgetRoll, turnRuntime } = loop;
 
 	// --- bus subscriptions --------------------------------------------------
@@ -43,7 +43,7 @@ export function createChatLoopBus(loop: ChatLoopScope, state: ChatLoopBusState) 
 				typeof event.tool === "string" &&
 				typeof event.priorFailure === "string"
 			) {
-				loop.loopGuardFailure = { tool: event.tool, failure: event.priorFailure };
+				state.loopGuardFailure = { tool: event.tool, failure: event.priorFailure };
 			}
 		}) ?? null;
 	/** Step turns after the first start from a compact state on small or uncached routes (WTF-P 0.8.3 C5). */
@@ -54,7 +54,7 @@ export function createChatLoopBus(loop: ChatLoopScope, state: ChatLoopBusState) 
 			state.toolBudgetLock = true;
 			if (payload?.rolled === true) requestBudgetRoll("calls");
 			if (typeof payload?.stepTool === "string")
-				loop.stepPolicyStop = typeof payload.template === "string" ? { template: payload.template } : {};
+				state.stepPolicyStop = typeof payload.template === "string" ? { template: payload.template } : {};
 		}) ?? null;
 	return {
 		stepPipeline,

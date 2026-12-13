@@ -18,11 +18,11 @@ import type { createTurnQueues } from "../turn-queues.js";
 import type { AssistantDeltaEvent, TurnRuntime } from "../turn-runtime/types.js";
 import { createTurnRuntime } from "../turn-runtime.js";
 import type { ChatLoopCompositionState } from "../turn-state.js";
-import type { ChatLoopScope } from "./scope.js";
+import type { ChatLoopBase } from "./scope.js";
 
 /** The chat loop's turn runtime, wired to the modules built before it, and the run cap counter it admits by. */
 export function createChatLoopTurnRuntime(
-	loop: ChatLoopScope,
+	loop: ChatLoopBase,
 	state: ChatLoopCompositionState,
 	modules: {
 		hostInserts: HostInserts;
@@ -63,7 +63,7 @@ export function createChatLoopTurnRuntime(
 	return createTurnRuntime({
 		hostInserts,
 		onMemoryRequestSubmitted: deps.onMemoryRequestSubmitted,
-		turnIdentity: () => loop.submitGeneration,
+		turnIdentity: () => state.submitGeneration,
 		interactiveGuidance: deps.interactiveGuidance === true,
 		state,
 		gatewayCapabilityNames: () => deps.toolRegistry?.listGateway().map((spec) => spec.name) ?? [],
@@ -76,7 +76,7 @@ export function createChatLoopTurnRuntime(
 		missingOutputs,
 		createAgent,
 		noteMainRequest: (runtime, request, stream) => {
-			loop.keepalive.noteRequest(runtime, request, stream);
+			loop.late.keepalive.noteRequest(runtime, request, stream);
 			const record: MainRequestRecord = { request, sentAt: Date.now(), promptTokens: null, cachedTokens: null };
 			state.lastMainRequest = { runtime, record };
 			// The prompt size the provider reports is what a compaction inside this prefix reads from cache (T4); its
@@ -96,11 +96,11 @@ export function createChatLoopTurnRuntime(
 		continuity,
 		hasQueuedSteering: () => queues.hasPendingSteer(),
 		stopAtToolBoundary: (options) => {
-			const stop = loop.boundaryStop;
+			const stop = state.boundaryStop;
 			if (stop === null) return false;
 			if (options?.turnFinished === true && stop.abortReason === AUTONOMOUS_CAP_REASON) return false;
-			loop.boundaryStop = null;
-			loop.api.cancel(stop);
+			state.boundaryStop = null;
+			loop.late.api.cancel(stop);
 			return true;
 		},
 		runCaps: {
@@ -111,7 +111,7 @@ export function createChatLoopTurnRuntime(
 			atFinishTurn: (final) => {
 				// Let settlement resubmit queued messages through normal admission: the operator reopens
 				// the window, whereas an autonomous follow-up must not ride past a finished turn's cap.
-				if (final && loop.boundaryStop?.abortReason === AUTONOMOUS_CAP_REASON) return;
+				if (final && state.boundaryStop?.abortReason === AUTONOMOUS_CAP_REASON) return;
 				queues.handOverAtFinishTurn(final);
 			},
 			afterPrepareNextTurn: () => queues.handOverAfterPrepareNextTurn(),
@@ -143,10 +143,10 @@ export function createChatLoopTurnRuntime(
 		prepareInRunContinuation: async (signal) => {
 			const userTurnId = state.activeUserTurnId;
 			if (!deps.turnControl || userTurnId === null) return null;
-			const identity = loop.submitGeneration;
-			const preparing = AbortSignal.any([signal, loop.submitOwner?.signal].filter((s) => s !== undefined));
+			const identity = state.submitGeneration;
+			const preparing = AbortSignal.any([signal, state.submitOwner?.signal].filter((s) => s !== undefined));
 			const result = await deps.turnControl.run({ userTurnId, signal: preparing });
-			if (preparing.aborted || identity !== loop.submitGeneration) return null;
+			if (preparing.aborted || identity !== state.submitGeneration) return null;
 			return {
 				...result,
 				committed() {

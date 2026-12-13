@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
 import type { ChatLoop } from "../chat-loop.js";
+import type { ChatLoopAdmissionState } from "../turn-state.js";
 import type { ChatLoopScope } from "./scope.js";
 
 /**
@@ -9,18 +10,8 @@ import type { ChatLoopScope } from "./scope.js";
  * submit at a time and opens the preparation window from the keystroke.
  */
 export function createChatLoopAdmission(
-	loop: Pick<
-		ChatLoopScope,
-		| "activeSubmit"
-		| "enterPreparation"
-		| "hostRunContext"
-		| "keepalive"
-		| "leavePreparation"
-		| "machinePreparation"
-		| "operatorStopSerial"
-		| "prewarm"
-		| "turnActive"
-	>,
+	loop: Pick<ChatLoopScope, "enterPreparation" | "hostRunContext" | "keepalive" | "leavePreparation" | "prewarm">,
+	state: ChatLoopAdmissionState,
 	submitInner: ChatLoop["submit"],
 	isStreaming: () => boolean,
 ): { submitTracked: ChatLoop["submit"]; submit: ChatLoop["submit"] } {
@@ -30,28 +21,28 @@ export function createChatLoopAdmission(
 	let submitsInFlight = 0;
 	const submitTracked: ChatLoop["submit"] = (text, options) => {
 		// A public submit carries the serial it read at its ticket; an internal one is current from here.
-		const operatorStopSerialAtTicket = options?.operatorStopSerialAtTicket ?? loop.operatorStopSerial;
-		const priorSubmit = loop.activeSubmit;
+		const operatorStopSerialAtTicket = options?.operatorStopSerialAtTicket ?? state.operatorStopSerial;
+		const priorSubmit = state.activeSubmit;
 		const preparationToken = options?.machineTurn?.preparationToken;
-		loop.machinePreparation = preparationToken === undefined ? null : { token: preparationToken, runtime: null };
+		state.machinePreparation = preparationToken === undefined ? null : { token: preparationToken, runtime: null };
 		// The flag brackets the whole submit, including the early returns an
 		// admission failure takes, so a refused turn does not leave the pre-warm
 		// believing a turn is still running.
-		loop.turnActive = true;
+		state.turnActive = true;
 		submitsInFlight += 1;
 		const run = submitInner(text, { ...options, operatorStopSerialAtTicket, priorSubmitAtTicket: priorSubmit }).finally(
 			() => {
-				if (loop.machinePreparation?.token === preparationToken) loop.machinePreparation = null;
+				if (state.machinePreparation?.token === preparationToken) state.machinePreparation = null;
 				submitsInFlight -= 1;
 				if (submitsInFlight > 0) return;
-				loop.turnActive = false;
+				state.turnActive = false;
 				keepalive.cancel();
 			},
 		);
 		// A steer during a run is a submit that returns at once. Replacing the record with it forgot the
 		// live run, so an interrupt's wait for the cancel to settle returned early and shutdown could stop the writer
 		// under a persisting turn. The record covers every submit still going.
-		loop.activeSubmit = Promise.all([priorSubmit, run.catch(() => {})]).then(() => {});
+		state.activeSubmit = Promise.all([priorSubmit, run.catch(() => {})]).then(() => {});
 		return run;
 	};
 
@@ -69,7 +60,7 @@ export function createChatLoopAdmission(
 	const submit: ChatLoop["submit"] = (text, options = {}) => {
 		// Read at the ticket, before preparation or the gate can await: an Esc while this submit waits behind the gate
 		// refuses its admission, and a detached queued batch goes back held.
-		const stopSerialAtTicket = loop.operatorStopSerial;
+		const stopSerialAtTicket = state.operatorStopSerial;
 		const constraints = snapshotTurnConstraints(options.constraints);
 		options = { ...options, ...(constraints === undefined ? {} : { constraints }) };
 		// Capture before admission can await. Internal resubmits inherit the

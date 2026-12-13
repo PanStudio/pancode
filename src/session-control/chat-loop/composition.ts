@@ -38,10 +38,10 @@ import {
 	terminalFailureFromAssistantMessage,
 	toolSignatureFromState,
 } from "./messages.js";
-import type { ChatLoopScope } from "./scope.js";
+import type { ChatLoopBase } from "./scope.js";
 
 /** The chat loop's module composition: builds the turn modules over the shared state and returns them. */
-export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCompositionState) {
+export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCompositionState) {
 	const {
 		currentToolInvokeOptions,
 		deps,
@@ -89,9 +89,9 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		// The loop's own resubmits (stranded steers, continuation requests) run
 		// from submit's finally and bypass the admission gate: an interrupt that
 		// holds the gate while awaiting that same run would otherwise deadlock.
-		submit: (text, options) => loop.submitTracked(text, options),
+		submit: (text, options) => loop.late.submitTracked(text, options),
 		onEvent: (event) => {
-			if (event.type === "delivered") loop.operatorSpokeAt = Date.now();
+			if (event.type === "delivered") state.operatorSpokeAt = Date.now();
 			messagePath.queueEvent(event);
 		},
 	});
@@ -112,7 +112,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		emitNotice: (text, level, source) => emitNotice(text, level, undefined, undefined, source),
 		emitFooterNotice,
 		bus: deps.bus,
-		stepTurnEnd: () => loop.stepTurnEnd(),
+		stepTurnEnd: () => loop.late.stepTurnEnd(),
 		hostCompletionFacts: () => [
 			...(headlessObservation?.stopped() === true ? (["observation_budget"] as const) : []),
 			...(deps.hostCompletionFacts?.() ?? []),
@@ -139,9 +139,9 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			const meta = deps.session?.current();
 			return meta !== null && meta !== undefined && meta.hasModelTurn !== true && (meta.messageCount ?? 0) === 0;
 		},
-		api: () => loop.api,
+		api: () => loop.late.api,
 		isStreaming: () => state.streaming,
-		isCancelling: () => loop.submitOwner?.signal.aborted === true || state.activeInterruptReason !== null,
+		isCancelling: () => state.submitOwner?.signal.aborted === true || state.activeInterruptReason !== null,
 		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin })?.id ?? null,
 		steer: (text, origin) => queues.steer(text, undefined, { origin })?.id ?? null,
 		headless: deps.headless === true,
@@ -288,15 +288,15 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		hostInserts.record(source, messages, { replaces, ...(stoppedRow !== undefined ? { exclude: [stoppedRow] } : {}) });
 		return [...messages];
 	};
-	const currentTurnFailure = (): TurnFailureRecord | undefined => loop.terminalTurnFailure;
+	const currentTurnFailure = (): TurnFailureRecord | undefined => state.terminalTurnFailure;
 	// An automatic retry sends another request without passing through submit's autonomy admission.
 	const isAutonomyCapBlocked = (): boolean =>
-		loop.boundaryStop?.abortReason === AUTONOMOUS_CAP_REASON || (deps.autonomy?.halted() ?? null) !== null;
+		state.boundaryStop?.abortReason === AUTONOMOUS_CAP_REASON || (deps.autonomy?.halted() ?? null) !== null;
 	const blockRecoveryForCap = (): boolean => {
-		const stop = loop.boundaryStop;
+		const stop = state.boundaryStop;
 		if (stop?.abortReason === AUTONOMOUS_CAP_REASON) {
-			loop.boundaryStop = null;
-			loop.api.cancel(stop);
+			state.boundaryStop = null;
+			loop.late.api.cancel(stop);
 			return true;
 		}
 		return (deps.autonomy?.halted() ?? null) !== null;
@@ -306,8 +306,8 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		isYolo: () => (deps.getAutonomy?.() ?? deps.getSettings().safety.autonomy) === "yolo",
 		isCapBlocked: isAutonomyCapBlocked,
 		blockRetryForCap: blockRecoveryForCap,
-		turnSignal: () => loop.submitOwner?.signal,
-		turnIdentity: () => loop.submitGeneration,
+		turnSignal: () => state.submitOwner?.signal,
+		turnIdentity: () => state.submitGeneration,
 		state,
 		persistence,
 		context,
@@ -315,7 +315,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		applyRouteMove: (runtime) => applyRouteMove(runtime),
 		markPersistedUserEcho: (text, prompt) => queues.markPersistedUserEcho(text, prompt),
 		emitRetryStatus: (status) => {
-			if (status.phase === "retrying") loop.turnRetryAttempts += 1;
+			if (status.phase === "retrying") state.turnRetryAttempts += 1;
 			emit({ type: "retry_status", status });
 		},
 		emitFailureMessage: (message) => {
@@ -344,13 +344,13 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			deps.toolRegistry,
 			currentToolInvokeOptions,
 			turnRuntime.toolTelemetry,
-			loop.sessionToolLimits,
+			state.sessionToolLimits,
 		);
 		const compiled = await context.ensureSessionPrompt(runtime);
 		context.logPromptCompileIfPending();
 		// A request on another connection or wire model shares no cached prefix with the previous call's (#434).
 		context.noteColdReason("model_changed");
-		loop.moveForeground?.(runtime);
+		state.moveForeground?.(runtime);
 		if (state.lastRunSnapshot) {
 			const promptHash = compiled?.systemPromptHash ?? state.lastRunSnapshot.compiledPromptHash;
 			Object.assign(state.lastRunSnapshot, {
@@ -418,9 +418,9 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			if (event.message.role === "assistant") {
 				const terminal = terminalFailureFromAssistantMessage(event.message);
 				if (terminal?.failure) {
-					loop.terminalTurnFailure = terminal.failure;
-					loop.providerRetryAttempts += terminal.failure.retryAttempts ?? 0;
-				} else if (!terminal) loop.terminalTurnFailure = undefined;
+					state.terminalTurnFailure = terminal.failure;
+					state.providerRetryAttempts += terminal.failure.retryAttempts ?? 0;
+				} else if (!terminal) state.terminalTurnFailure = undefined;
 			}
 			rewriteStallAbortMessage(state, event.message);
 			explainInterruptedAssistant(event.message, state.activeInterruptReason);
@@ -461,11 +461,11 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		emit(event as ChatLoopEvent);
 	};
 	const requestBudgetRoll = (budget: "calls" | "observation"): void => {
-		if (loop.budgetRoll !== null || !state.streaming) return;
-		loop.budgetRoll = budget;
+		if (state.budgetRoll !== null || !state.streaming) return;
+		state.budgetRoll = budget;
 		state.toolBudgetLock = true;
 		const what = budget === "calls" ? "tool-call" : "observation";
-		loop.api.cancel({
+		loop.late.api.cancel({
 			reason: `[PanCode] Turn budget rolled: this turn reached its per-turn ${what} budget, and the work continues in a fresh turn because autonomy is yolo.`,
 			source: "tool_budget",
 			abortReason: BUDGET_ROLL_REASON,

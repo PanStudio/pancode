@@ -6,24 +6,24 @@
  *
  * createTurnRuntime builds one scope per chat loop and hands it to the turn-runtime modules. A module reads every
  * value it does not own as `rt.x` at the use site, so a read sees the same value at the same moment the closure it
- * came from did. Mutable runtime state lives here as plain fields; functions the runtime defines later are getters
- * over its own bindings.
+ * came from did. Mutable runtime state lives here as plain fields; each stage widens the scope with its own parts,
+ * and closures that read a later binding go through `rt.late`.
  */
 
 import type { BackendCacheVerdict, CacheRequestStructure } from "../../core/cache-telemetry.js";
 import type { trackCallFetch } from "../../core/call-failure.js";
-import type { ModelRouteRefusal } from "../../core/response-model-id.js";
 import type { FailureCause } from "../../core/telemetry/enums.js";
 import type { TelemetryCall } from "../../core/telemetry/producer.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { CacheBaseline } from "../../domains/telemetry/cache-physics.js";
 import type { TelemetrySessionLease } from "../../domains/telemetry/session-journals.js";
 import type { createRequestStructures } from "../../engine/request-structure.js";
-import type { AgentMessage, EngineModel } from "../../engine/types.js";
+import type { AgentMessage } from "../../engine/types.js";
 import type { ToolFinishEvent } from "../../tools/agent-tools.js";
 import type { AttemptReceipt, RequestCursor } from "../attempt-receipt.js";
 import type { ExpectedColdReason } from "../turn-context.js";
-import type { AgentRuntime, ChatLoopConnection, PreInvocationStage } from "../turn-state.js";
+import type { AgentRuntime, PreInvocationStage } from "../turn-state.js";
+import type { createRouteControl } from "./route.js";
 import type { RunningCallWait, TurnRuntime, TurnRuntimeDeps } from "./types.js";
 
 /** The admission outcome the tool registry settled for one call, kept until the call's end event. */
@@ -47,7 +47,13 @@ export type SettledToolOutcome = Pick<
 	hookMs?: number;
 };
 
-export interface TurnRuntimeScope {
+/** Bindings filled after route control is built, read only inside closures via `rt.late`. */
+export interface TurnRuntimeLate {
+	readonly cleanupSessionResources: TurnRuntime["cleanupSessionResources"];
+	readonly ensureRuntime: TurnRuntime["ensureRuntime"];
+}
+
+export interface TurnRuntimeBaseScope {
 	readonly deps: TurnRuntimeDeps;
 	readonly state: TurnRuntimeDeps["state"];
 	readonly context: TurnRuntimeDeps["context"];
@@ -76,18 +82,17 @@ export interface TurnRuntimeScope {
 	readonly unreportedUsageSessions: Set<string>;
 	clearCurrentWatchdog: () => void;
 	callWait: () => RunningCallWait;
-	readonly cleanupSessionResources: TurnRuntime["cleanupSessionResources"];
-	readonly ensureRuntime: TurnRuntime["ensureRuntime"];
-	readonly readConnection: (route?: { connection: string; model: string }) => ChatLoopConnection | null;
-	readonly modelOfferRefusal: (
-		connectionId: string,
-		modelId: string,
-		signal: AbortSignal | undefined,
-	) => Promise<ModelRouteRefusal | null>;
-	readonly synthesizeModel: (connection: ChatLoopConnection) => EngineModel;
-	readonly ensureReasoningProbe: (connection: ChatLoopConnection) => void;
-	readonly emitThinkingClampNotice: (resolution: ChatLoopConnection["runtimeResolution"]) => void;
+	readonly late: TurnRuntimeLate;
 }
+
+type TurnRuntimeRouteParts = Readonly<
+	Pick<
+		ReturnType<typeof createRouteControl>,
+		"readConnection" | "modelOfferRefusal" | "synthesizeModel" | "ensureReasoningProbe" | "emitThinkingClampNotice"
+	>
+>;
+
+export type TurnRuntimeScope = TurnRuntimeBaseScope & TurnRuntimeRouteParts & TurnRuntimeLate;
 
 type RequestStructures = ReturnType<typeof createRequestStructures>;
 

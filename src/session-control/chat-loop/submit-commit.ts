@@ -165,7 +165,7 @@ function appendSubmittedTurn(
 	const turnIndex = operatorTurnIndex(userTurnId ?? undefined);
 	// A continuation is a synthetic user turn, which the count skips.
 	if (options.requestContinuation !== true) {
-		loop.operatorTurnsBefore = turnIndex + 1;
+		state.operatorTurnsBefore = turnIndex + 1;
 		try {
 			// A mail turn with nothing to title (a receipt, a host notice) leaves the title and any call in flight alone.
 			if (options.titleText !== "") loop.semanticTitle.onOperatorTurn(options.titleText ?? operatorText);
@@ -293,8 +293,8 @@ function finishSubmittedTurn(
 	context.consumeExpectedColdReasons(agentRuntime.runtimeId);
 
 	// 7. Run the prompt, then route the settled state through recovery.
-	loop.boundaryStop = null;
-	loop.budgetRoll = null;
+	state.boundaryStop = null;
+	state.budgetRoll = null;
 	state.streaming = true;
 	deps.autonomy?.turnStarted();
 	const foregroundOn = (runtime: AgentRuntime): (() => void) => {
@@ -302,7 +302,7 @@ function finishSubmittedTurn(
 		return endpointKey === null ? () => {} : registerForegroundStream(endpointKey);
 	};
 	turn.releaseForeground = foregroundOn(agentRuntime);
-	loop.moveForeground = (runtime) => {
+	state.moveForeground = (runtime) => {
 		turn.releaseForeground();
 		turn.releaseForeground = foregroundOn(runtime);
 	};
@@ -315,11 +315,11 @@ function finishSubmittedTurn(
 		// Only an unsent block retires, so no request's history is rewritten (bt-40).
 		if (retired.length < prior.length) replaceEngineMessages(agentRuntime.agent, retired);
 	}
-	loop.terminalTurnFailure = undefined;
-	loop.turnRetryAttempts = 0;
-	loop.providerRetryAttempts = 0;
+	state.terminalTurnFailure = undefined;
+	state.turnRetryAttempts = 0;
+	state.providerRetryAttempts = 0;
 	const evidence = state.runEvidence.beginSubmit();
-	loop.stepTurnScope = { evidence, continuation: options.yoloContinuation === true };
+	state.stepTurnScope = { evidence, continuation: options.yoloContinuation === true };
 	const priorPendingSkillPolicy = state.currentPendingSkillPolicy;
 	const priorAskUserPolicy = state.currentAskUserPolicy;
 	state.currentPendingSkillPolicy = pendingSkillPolicy;

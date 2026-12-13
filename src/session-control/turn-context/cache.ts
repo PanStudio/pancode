@@ -36,9 +36,10 @@ import type { ReasoningDrops } from "../reasoning-drops.js";
 import { extractTurnText } from "../session-replay-messages.js";
 import type { ExpectedColdReason, TurnContext } from "../turn-context.js";
 import { TIER_INDEPENDENT_COLD_REASONS } from "./helpers.js";
-import { sha256Json, type TurnContextScope } from "./scope.js";
+import type { TurnContextBaseScope } from "./scope.js";
+import { sha256Json } from "./scope.js";
 
-export function createTurnContextCache(shared: TurnContextScope) {
+export function createTurnContextCache(shared: TurnContextBaseScope) {
 	const loadCacheCallBaseline = (): void => {
 		if (!shared.cacheCallBaselineLoaded) {
 			shared.cacheCallBaselineLoaded = true;

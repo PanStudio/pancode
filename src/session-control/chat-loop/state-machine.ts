@@ -36,7 +36,7 @@ import type { QueuedChatMessage } from "../turn-queues.js";
 import type { AgentRuntime, ChatLoopStateMachineState } from "../turn-state.js";
 import { createWorkerReceipts, noOutcomeUsage } from "../worker-receipts.js";
 import { notConfiguredNotice } from "./messages.js";
-import type { ChatLoopScope } from "./scope.js";
+import type { ChatLoopAfterBus } from "./scope.js";
 
 /** The endpoint stream slot an out-of-turn round holds; both calls are idempotent (#250). */
 interface EndpointSlot {
@@ -187,7 +187,7 @@ function createSideCallJournal(deps: CreateChatLoopDeps) {
  * A guard interrupt (the hard tool-call ceiling or an identical-call loop stop) counts against the cap:
  * the turn did not converge after the soft budget asked it to re-plan.
  */
-function createYoloContinuationDue(loop: ChatLoopScope, state: ChatLoopStateMachineState) {
+function createYoloContinuationDue(loop: ChatLoopAfterBus, state: ChatLoopStateMachineState) {
 	const { deps } = loop;
 	return (
 		guardInterrupted = false,
@@ -223,10 +223,10 @@ function createYoloContinuationDue(loop: ChatLoopScope, state: ChatLoopStateMach
 		// A budget roll is the guard's own boundary stop, not a loop: it continues uncounted like a budget crossing.
 		const stop: YoloContinuation | null =
 			failed ??
-			(loop.budgetRoll !== null
+			(state.budgetRoll !== null
 				? {
 						cause: "tool_budget" as const,
-						reason: `it reached the per-turn ${loop.budgetRoll === "calls" ? "tool-call" : "observation"} budget and rolled over`,
+						reason: `it reached the per-turn ${state.budgetRoll === "calls" ? "tool-call" : "observation"} budget and rolled over`,
 						next:
 							"Its last tool batch ran and the results are above; a call that did not run says so. Continue the work from there with a fresh budget. No recap of earlier turns is needed; answer the operator when the work is done.",
 						rolled: true as const,
@@ -292,7 +292,7 @@ function createKeepaliveRecord(
 }
 
 /** The chat loop's turn state machine: admission, settlement, side-call slots, prewarm and keepalive. */
-export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopStateMachineState) {
+export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLoopStateMachineState) {
 	const {
 		context,
 		currentToolInvokeOptions,
@@ -313,11 +313,11 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 	 */
 	const stepTurnEnd = (): { continues: boolean; startTurnId?: string } | null => {
 		const stepTool = state.currentTurnConstraints?.turnPolicy?.stepTool;
-		const scope = loop.stepTurnScope;
+		const scope = state.stepTurnScope;
 		if (stepTool === undefined || scope === null) return null;
 		const ran = stepTurnOutcome(scope.evidence.messages(), stepTool);
 		const { run, startTurnId } = stepPipeline.peek(stepTool, ran, scope.continuation);
-		const continues = run !== null && yoloContinuationDue(false, null, loop.stepPolicyStop, run)?.step === true;
+		const continues = run !== null && yoloContinuationDue(false, null, state.stepPolicyStop, run)?.step === true;
 		return { continues, ...(startTurnId === undefined ? {} : { startTurnId }) };
 	};
 
@@ -385,10 +385,10 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 			);
 			if (waited === "cancelled") return;
 		}
-		if (loop.disposed || generation !== loop.submitGeneration || state.activeUserTurnId !== null || state.streaming)
+		if (state.disposed || generation !== state.submitGeneration || state.activeUserTurnId !== null || state.streaming)
 			return;
 		if (await queues.resubmitStranded()) return;
-		await loop.api.submit(
+		await loop.late.api.submit(
 			`[PanCode] The previous turn stopped: ${stop.reason}. ${stop.next ?? "Its work and tool results are above. Continue from where it stopped, and if the work is already finished, say so and stop."}${counted ? ` This is continuation ${attempt} of ${TURN_CONTINUATION_CAP}.` : ""}${stop.detail === undefined ? "" : `\n${stop.detail}`}`,
 			{
 				origin: `yolo continuation ${attempt}`,
@@ -441,13 +441,13 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 	 */
 	const prepareNextRequest = async (navigation: number): Promise<void> => {
 		await Promise.resolve();
-		const sessionId = loop.api.getSessionId();
+		const sessionId = loop.late.api.getSessionId();
 		const current = () =>
-			!loop.disposed &&
-			navigation === loop.nextRequestNavigation &&
-			loop.api.getSessionId() === sessionId &&
+			!state.disposed &&
+			navigation === state.nextRequestNavigation &&
+			loop.late.api.getSessionId() === sessionId &&
 			!state.streaming &&
-			!loop.turnActive;
+			!state.turnActive;
 		if (!current()) return;
 		// M-26: the probe a submit awaits restores the session's thinking level and served window, so the budget priced
 		// here, the pre-warm and the send compile one prompt. It joins the probe the resume starts, never a second one.
@@ -465,7 +465,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 			deps.toolRegistry,
 			currentToolInvokeOptions,
 			turnRuntime.toolTelemetry,
-			loop.sessionToolLimits,
+			state.sessionToolLimits,
 		);
 		try {
 			await context.ensureSessionPrompt(runtime, false, undefined, true);
@@ -485,7 +485,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 		/** The pre-warm admits once here; a side round admits each of its attempts through `sideCallAdmission` (#424). */
 		admitHere = true,
 	): Promise<OutOfTurnPreparation> => {
-		const inFlight = state.streaming || loop.turnActive;
+		const inFlight = state.streaming || state.turnActive;
 		if (inFlight && inFlightRefusal !== null) return { ok: false, reason: inFlightRefusal };
 		if (inFlight && !state.runtime) return { ok: false, reason: "the turn is still starting its runtime; ask again" };
 		const origin = deps.session?.current() ?? null;
@@ -536,7 +536,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 	// Install cancellation before publishing the preparation edge; listeners may cancel synchronously.
 	const prepareCompactionPaint = (): (() => Promise<void>) => {
 		const controller = new AbortController();
-		loop.pendingCompactionPaint = controller;
+		state.pendingCompactionPaint = controller;
 		const sessionId = deps.session?.current()?.id;
 		const cwd = process.cwd();
 		return async () => {
@@ -546,16 +546,16 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 				if (sessionId !== deps.session?.current()?.id || cwd !== process.cwd())
 					throw new DOMException("Context ownership changed before compaction", "AbortError");
 			} finally {
-				if (loop.pendingCompactionPaint === controller) loop.pendingCompactionPaint = null;
+				if (state.pendingCompactionPaint === controller) state.pendingCompactionPaint = null;
 			}
 		};
 	};
 	const operatorTurnIndex = (excludeTurnId?: string): number => {
-		loop.operatorTurnsBefore ??= (deps.readSessionEntries?.() ?? []).filter((entry) => {
+		state.operatorTurnsBefore ??= (deps.readSessionEntries?.() ?? []).filter((entry) => {
 			if (entry.kind !== "message" || entry.role !== "user") return false;
 			return (entry.payload as { synthetic?: unknown } | null)?.synthetic !== true && entry.turnId !== excludeTurnId;
 		}).length;
-		return loop.operatorTurnsBefore;
+		return state.operatorTurnsBefore;
 	};
 
 	const workerReceipts = createWorkerReceipts(deps.outcomeDispatch, deps.session);
@@ -695,7 +695,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 		...(deps.admitFlow !== undefined ? { admitRuntimeFlow: deps.admitFlow } : {}),
 		...(deps.session ? { session: deps.session } : {}),
 		isLatencySurface: () => deps.isLatencySurface?.() !== false,
-		isTurnActive: () => loop.turnActive || deps.isPrewarmBusy?.() === true,
+		isTurnActive: () => state.turnActive || deps.isPrewarmBusy?.() === true,
 		hasActiveDispatch: () => deps.hasAttachedDispatch?.() === true,
 		prepareRuntime: async (signal) => {
 			// The same probe a submit awaits, so the pre-warm resolves the model the
@@ -709,7 +709,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 				deps.toolRegistry,
 				currentToolInvokeOptions,
 				turnRuntime.toolTelemetry,
-				loop.sessionToolLimits,
+				state.sessionToolLimits,
 			);
 		},
 		...(deps.registerPrewarmEndpointSlot ? { registerEndpointSlot: deps.registerPrewarmEndpointSlot } : {}),
@@ -720,7 +720,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 		enabled: () => deps.getSettings().chat.cacheKeepalive,
 		// Both: a tracked submit outlives its run (a steer, a memory capture), and a run can end outside one (`/context
 		// recover`, a session reset), so only a live run inside a live submit keeps its request warm.
-		isTurnActive: () => loop.turnActive && state.streaming,
+		isTurnActive: () => state.turnActive && state.streaming,
 		waitsOnOperator: () => state.currentAskUserPolicy?.inFlight === true || deps.toolRegistry?.hasParkedCalls() === true,
 		hasAttachedDispatch: () => deps.hasAttachedDispatch?.() === true,
 		isCurrentRuntime: (runtime) => state.runtime === runtime,

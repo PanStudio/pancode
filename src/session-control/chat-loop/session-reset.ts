@@ -49,16 +49,16 @@ export function createChatLoopSessionReset(
 			replayMessages?: ReadonlyArray<AgentMessage>,
 			options?: { preserveIdleConversations?: boolean },
 		): void {
-			loop.submitOwner?.abort();
-			loop.submitGeneration += 1;
+			state.submitOwner?.abort();
+			state.submitGeneration += 1;
 			// An interview another session or branch closed never answers this one's continuations (C-25).
-			loop.promptInterview = undefined;
+			state.promptInterview = undefined;
 			turnRuntime.cancelRunWatchdog();
-			loop.sessionResetSettlement = loop.activeSubmit;
+			state.sessionResetSettlement = state.activeSubmit;
 			state.streaming = false;
 			// The reset ends the run outside its settlement, so its last request is no prefix the next turn extends.
 			loop.keepalive.cancel();
-			loop.pendingPreTurnRead?.abort();
+			state.pendingPreTurnRead?.abort();
 			context.cancelCompaction();
 			for (const listener of sessionResetListeners) {
 				try {
@@ -69,18 +69,18 @@ export function createChatLoopSessionReset(
 			}
 			// Local shell completion and tree navigation also refresh the same transcript.
 			eggs.syncConversation();
-			loop.operatorTurnsBefore = null;
-			loop.lastHistoricalImageNoticeKey = null;
-			loop.pendingVisionSidecar?.abort();
-			loop.pendingCompactionPaint?.abort();
+			state.operatorTurnsBefore = null;
+			state.lastHistoricalImageNoticeKey = null;
+			state.pendingVisionSidecar?.abort();
+			state.pendingCompactionPaint?.abort();
 			continuity.cancel();
 			void continuity.pause();
-			state.currentTurnConstraints = loop.sessionToolLimits;
+			state.currentTurnConstraints = state.sessionToolLimits;
 			// The leaf being left is still `state.lastTurnId`; a navigation clears the chain there.
 			stepStarts.reset({ sessionId: deps.session?.current()?.id ?? null, leafTurnId: state.lastTurnId }, leafTurnId);
 			state.activeSkillSurface = undefined;
 			state.currentPendingSkillPolicy = undefined;
-			const sessionId = loop.api.getSessionId();
+			const sessionId = loop.late.api.getSessionId();
 			if (state.runtime) {
 				state.runtime.agent.abort();
 				(state.runtime.agent as { clearAllQueues?: () => void } | undefined)?.clearAllQueues?.();
@@ -94,8 +94,8 @@ export function createChatLoopSessionReset(
 			recovery.cancelRetryCountdown();
 			cancelTriage();
 			if (deps.toolRegistry) ensureDetailToolForSession(deps.toolRegistry, sessionId);
-			queues.reset({ keepOperator: sessionId !== null && sessionId === loop.queueSessionId });
-			loop.queueSessionId = sessionId;
+			queues.reset({ keepOperator: sessionId !== null && sessionId === state.queueSessionId });
+			state.queueSessionId = sessionId;
 			middleware.clearPendingReminders();
 			// The turn the reset cut off never reaches its turn_end hook: what its requests carried settles with it now.
 			outcomeCollector.closeSession();
@@ -111,9 +111,9 @@ export function createChatLoopSessionReset(
 			// Ordinary appends advance `state.lastTurnId` from here without re-arming
 			// an advisory; arriving here at all is the navigation that does.
 			context.resetForSession(leafTurnId);
-			loop.nextRequestNavigation += 1;
-			loop.nextRequestPrepared =
-				replayMessages && replayMessages.length > 0 ? prepareNextRequest(loop.nextRequestNavigation) : Promise.resolve();
+			state.nextRequestNavigation += 1;
+			state.nextRequestPrepared =
+				replayMessages && replayMessages.length > 0 ? prepareNextRequest(state.nextRequestNavigation) : Promise.resolve();
 			// The resumed ledger renders before the first new turn (issue #189),
 			// and the window it renders against should be the probed one rather
 			// than the catalog's, so the live capability probe the first submit

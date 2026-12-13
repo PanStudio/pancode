@@ -25,11 +25,11 @@ import type { EngineModel } from "../../engine/types.js";
 import { HOST_STATUS_NOTICE_KEY, THINKING_CLAMP_NOTICE_KEY } from "../chat-loop/messages.js";
 import type { ChatLoopConnection } from "../turn-state.js";
 import { TurnAdmissionError } from "./errors.js";
-import type { TurnRuntimeScope } from "./scope.js";
+import type { TurnRuntimeBaseScope } from "./scope.js";
 import type { TurnRuntime } from "./types.js";
 import { coldModelNotice } from "./wait.js";
 
-export function createRouteControl(rt: TurnRuntimeScope) {
+export function createRouteControl(rt: TurnRuntimeBaseScope) {
 	const { deps, state, context, persistence } = rt;
 
 	/**
@@ -152,7 +152,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 			// the provider status alone is otherwise invisible until the next submit.
 			const liveMain = mainRoute(deps.getSettings());
 			if (state.runtime && !state.streaming && liveMain?.connection === connectionId && liveMain.model === wireModelId) {
-				rt.ensureRuntime({ silent: true });
+				rt.late.ensureRuntime({ silent: true });
 			}
 			context.refreshLiveBudget();
 		})();
@@ -297,7 +297,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		const crossed = runtime.connectionId !== connection.connection.id || runtime.runtimeId !== connection.runtime.id;
 		const nextModel = synthesizeModel(connection);
 		if (crossed) {
-			rt.cleanupSessionResources(runtime.agent.sessionId);
+			rt.late.cleanupSessionResources(runtime.agent.sessionId);
 			const gatewaySession = connection.runtime.id === "litellm" ? deps.sessionId?.() : undefined;
 			if (gatewaySession !== undefined) runtime.agent.sessionId = gatewaySession;
 			else delete runtime.agent.sessionId;

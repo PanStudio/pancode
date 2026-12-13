@@ -30,12 +30,13 @@ import { attachedToolSchemasFromState, mainPromptCacheIdentity } from "../prompt
 import type { TurnContext } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import { recordedMemorySection } from "./memory.js";
-import { sha256Json, type TurnContextScope } from "./scope.js";
+import type { TurnContextAfterMemory } from "./scope.js";
+import { sha256Json } from "./scope.js";
 
 // #423: five idle minutes warrants a reminder, without claiming a provider cache lifetime.
 const CACHE_REUSE_IDLE_NOTICE_MS = 5 * 60 * 1000;
 
-function collectBuiltinPromptCapabilities(toolRegistry: TurnContextScope["deps"]["toolRegistry"]) {
+function collectBuiltinPromptCapabilities(toolRegistry: TurnContextAfterMemory["deps"]["toolRegistry"]) {
 	const builtinTools =
 		toolRegistry
 			?.listAll()
@@ -106,8 +107,8 @@ interface PromptDeltaInputs {
 	liveMemorySection: string;
 	memoryOn: boolean;
 	beforeSend: boolean;
-	memoryTurn: TurnContextScope["memoryTurn"];
-	deps: TurnContextScope["deps"];
+	memoryTurn: TurnContextAfterMemory["memoryTurn"];
+	deps: TurnContextAfterMemory["deps"];
 	fleetObservations: string;
 	contextOperationUpdate: string;
 	replyLanguage: string | null | undefined;
@@ -190,7 +191,7 @@ function buildPromptDelta(input: PromptDeltaInputs): string {
  * The per-context state only it reads lives here: the declared checks, the project preload announcement and the
  * cache-reuse notice stamps.
  */
-export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnContext["ensureSessionPrompt"] {
+export function createTurnContextSessionPrompt(shared: TurnContextAfterMemory): TurnContext["ensureSessionPrompt"] {
 	const {
 		activeEntries,
 		bindProviderCompaction,
