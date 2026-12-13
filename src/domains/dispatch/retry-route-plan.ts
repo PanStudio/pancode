@@ -66,7 +66,10 @@ function resolveConnectionIdentity(
 	hostId = req.host ?? "local",
 ): { connectionId: string; runtimeId: string; wireModelId: string } {
 	const recipe = agents.get(req.agentId);
-	if (!recipe) throw new Error(`dispatch: unknown agent recipe: ${req.agentId}`);
+	if (!recipe)
+		throw new Error(
+			`dispatch: unknown agent recipe: ${req.agentId}; run 'pancode agents' to list available agent recipes`,
+		);
 	const connection = resolveDispatchConnection(
 		req,
 		recipe,

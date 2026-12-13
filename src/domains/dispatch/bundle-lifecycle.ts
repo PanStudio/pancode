@@ -181,7 +181,9 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 	): Promise<DispatchLifecycleStage> {
 		const recipe = agents.get(req.agentId);
 		if (!recipe) {
-			throw new Error(`dispatch: unknown agent recipe: ${req.agentId}`);
+			throw new Error(
+				`dispatch: unknown agent recipe: ${req.agentId}; run 'pancode agents' to list available agent recipes`,
+			);
 		}
 		const { spec, capabilityMismatch } = rt.preview.assertRecipeAdmissible(req, recipe, settings);
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);

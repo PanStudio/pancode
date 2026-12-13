@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Unknown CLI flags, missing sessions, unknown models, unknown agent recipes, and missing fleet runs now name the command to run next, and `pancode gui` exits with status 2 on invalid options.
+- Resuming a session that ended mid-tool now closes the interrupted turn cleanly without stamping a spurious `Done` receipt when the next message settles.
+- A partly finished worker run whose changes were kept now renders with the amber warning mark and `partial` wording in the outer delegation row, transcript card, `/views`, `/fleet` unread note, footer cue, and deck standing row instead of red failure styling.
+- The thread header now clears its live dot and run count as soon as a dispatched worker finishes or a turn settles instead of staying stuck on the active run until the next session event.
 - A bash check moved to the background with Alt+B or `background: true` no longer settles as passed on hand-over; its exit status settles the check once `monitor` collects the finished command.
 - Saving settings through the full-settings path now patches only the fields that changed instead of copying project or host layer values into user settings.
 - Dispatch results now report a partly finished worker whose changes were kept as `partial, changes kept` with its own `partial=` header count, matching `collect` and `monitor`.

@@ -54,7 +54,7 @@ import { skinEpoch } from "../theme/tokens.js";
 import { type ContextOccupancyFacts, contextBreakdownForBar, contextReadingQualifier } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
 import { extensionFactsKey, renderExtensionsIsland } from "./extension-facts.js";
-import { classifySettledFailures } from "./fleet-band.js";
+import { classifySettledFailures, type FleetAttentionCounts, formatAttentionCounts } from "./fleet-band.js";
 import { formatNotificationPanel } from "./notifications.js";
 import { contextOccupancyFrom, footerRateSpeed, isMainBusy } from "./status-line.js";
 
@@ -234,7 +234,7 @@ function formatCompactionStepper(theme: PancodeTheme, activity: ContextActivityS
 function buildStandingSummary(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
-	quietedFailures: { readonly succeededRetryCount: number; readonly earlierFailureCount: number },
+	quietedFailures: { readonly succeededRetryCount: number; readonly earlier: FleetAttentionCounts },
 ): { activeTaskLine: string | null; standingLine: string } {
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const parts: string[] = [];
@@ -283,9 +283,9 @@ function buildStandingSummary(
 	if (quietedFailures.succeededRetryCount > 0) {
 		parts.push(theme.fg("metadata", `${quietedFailures.succeededRetryCount} recovered (/fleet)`));
 	}
-	if (quietedFailures.earlierFailureCount > 0) {
-		const count = quietedFailures.earlierFailureCount;
-		parts.push(theme.fg("metadata", `${count} earlier ${count === 1 ? "failure" : "failures"} (/fleet)`));
+	const earlierText = formatAttentionCounts(quietedFailures.earlier, "earlier");
+	if (earlierText !== null) {
+		parts.push(theme.fg("metadata", `${earlierText} (/fleet)`));
 	}
 	if (parts.length === 0) {
 		parts.push(theme.fg("annotation", "ready for turns, workers, or background agents"));
@@ -501,7 +501,7 @@ export function renderDeckDrawer(
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const innerW = Math.max(16, w - 4); // `paintRaisedSurfaceRow` pads 1 col each side + `┃ ` (2)
 
-	const { unresolved, succeededRetryCount, retryingCount, earlierFailureCount } = classifySettledFailures(
+	const { unresolved, succeededRetryCount, retryingCount, earlier } = classifySettledFailures(
 		activeWorkers,
 		state.settledWorkerRows ?? [],
 		state.lastCleanTurnSettledAt ?? null,
@@ -800,7 +800,7 @@ export function renderDeckDrawer(
 
 	const { activeTaskLine, standingLine } = buildStandingSummary(theme, state, {
 		succeededRetryCount,
-		earlierFailureCount,
+		earlier,
 	});
 	const toolsLine = buildToolTallyLine(theme, state);
 

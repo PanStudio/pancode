@@ -756,10 +756,30 @@ function replayEntries(
 		} else if (retry?.phase === "scheduled" && following === next) retriedAttempts.add(entry);
 	}
 	let replayedThinkingLevel: string | undefined;
+	const closePendingToolCalls = (): void => {
+		for (const pendingId of pendingToolIds) {
+			chatPanel.applyEvent({
+				type: "tool_execution_end",
+				toolCallId: pendingId,
+				toolName: "tool",
+				result: "missing result; session ended before the tool completed",
+				isError: true,
+			});
+		}
+		pendingToolIds.length = 0;
+	};
 	const settleReplayedRun = (): void => {
 		const settle = pendingSettle;
 		pendingSettle = null;
-		settle?.();
+		closePendingToolCalls();
+		if (settle !== null) {
+			settle();
+			return;
+		}
+		// An interrupted run (e.g. a kill -9 mid-tool or before a terminal assistant row)
+		// never emits `agent_end`. Close its open entries and clear any interim receipt so
+		// a later turn's settlement cannot reveal a spurious `✓ Done`.
+		chatPanel.closeInterruptedReplay?.();
 	};
 	const scheduleSettle = (timestamp: string, interruptClosure: ReturnType<typeof messageInterruptClosure>): void => {
 		const endedAt = Date.parse(timestamp);
@@ -1091,15 +1111,6 @@ function replayEntries(
 	for (const block of options.continuityBlocks ?? []) {
 		for (const line of block.split("\n"))
 			chatPanel.appendReplayBlock((width) => wrapTextWithAnsi(truncateReplayText(line), width));
-	}
-	for (const pendingId of pendingToolIds) {
-		chatPanel.applyEvent({
-			type: "tool_execution_end",
-			toolCallId: pendingId,
-			toolName: "tool",
-			result: "missing result; session ended before the tool completed",
-			isError: true,
-		});
 	}
 	// A rehydrated transcript starts from the transcript detail policy alone:
 	// whatever the operator had opened or folded before the switch belonged to

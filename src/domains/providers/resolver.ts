@@ -135,7 +135,7 @@ function buildResult(
 	}
 	const first = candidates[0];
 	if (!first) {
-		return { ref: null, error: `no models match pattern "${pattern}"` };
+		return { ref: null, error: `no models match pattern "${pattern}"; run 'pancode models' to list available models` };
 	}
 	// Preserve the active connection and unrelated-family ordering when ranking dates (#416).
 	const preferred = first.connection === options.preferConnection ? options.preferConnection : undefined;

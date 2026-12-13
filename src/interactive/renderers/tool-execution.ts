@@ -135,6 +135,7 @@ export function renderToolExecution(
 	const finished = presentedCall(asNotFailed(wire));
 	if (isChainCall(finished)) return renderChainExecution(finished, width, opts);
 	const status = settledStatus(finished);
+	const errorTone = status === "error";
 	const statusMeta: StatusMeta = {
 		durationMs: finished.durationMs,
 		parkedMs: finished.parkedMs,
@@ -145,7 +146,7 @@ export function renderToolExecution(
 	const row = resolveRow(finished);
 	const out: string[] = [];
 	out.push(...cardHead(headerLine(finished, status, statusMeta, width), "", width));
-	out.push(...approvalReceiptRows(finished, width, finished.isError));
+	out.push(...approvalReceiptRows(finished, width, errorTone));
 
 	// A mutation produces one bounded numbered diff on result.details. It is the
 	// authority because canonical edit args can contain multiple replacements
@@ -178,13 +179,11 @@ export function renderToolExecution(
 	}
 
 	// The heading is a preview; inspection retains every redacted argument.
-	out.push(...renderToolArguments(finished.args, width, finished.isError));
-	out.push(
-		...renderOutputMeta(finished, width, finished.isError, finished.outcome === "blocked" ? "decision" : "output"),
-	);
-	out.push(...renderResultBlock(finished.result, finished.isError, width, opts));
+	out.push(...renderToolArguments(finished.args, width, errorTone));
+	out.push(...renderOutputMeta(finished, width, errorTone, finished.outcome === "blocked" ? "decision" : "output"));
+	out.push(...renderResultBlock(finished.result, errorTone, width, opts));
 	out.push(...renderToolResultImages(finished.result, width, toolImageOptions(finished.args, opts)));
-	out.push(...renderOutputFooter(finished, width, finished.isError));
+	out.push(...renderOutputFooter(finished, width, errorTone));
 	return out;
 }
 
@@ -437,7 +436,10 @@ export function renderToolPreview(
 	const liveFact = payload === null ? undefined : livePayloadFact(payload, view);
 	const call = payload === null ? presented : withoutLivePayload(presented);
 	const finished = "result" in call ? call : undefined;
-	const failure = (finished?.isError === true && finished.notRunCause === undefined) || finished?.outcome !== undefined;
+	const status = finished !== undefined ? settledStatus(finished) : undefined;
+	const failure =
+		(finished?.isError === true && finished.notRunCause === undefined && status !== "partial") ||
+		finished?.outcome !== undefined;
 	const row = resolveRow(call);
 	const command = row.spec.class === "execute";
 	const policy = tierPolicy(detail.style);

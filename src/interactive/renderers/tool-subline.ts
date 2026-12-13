@@ -7,6 +7,7 @@ import type { SkillLoadRefusal } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
 import { actionClassWords } from "../../core/views/approval-words.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL } from "../../core/views/run-lifecycle.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactToolArgsOnce } from "../../lib/secrets/redaction.js";
@@ -151,6 +152,7 @@ type HeaderStatus =
 	| "ready"
 	| "running"
 	| "ok"
+	| "partial"
 	| "unfinished"
 	| "cancelled"
 	| "not_run"
@@ -252,6 +254,7 @@ function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}): string {
 		: overheadNotes.join(", ");
 	const durationSuffix = durationText ? toolMeta(`${SEP}${durationText}`) : "";
 	if (status === "ok") return ` ${green(STATUS_OK_GLYPH)}${durationSuffix}`;
+	if (status === "partial") return `${durationSuffix} ${yellow(`${GLYPH.warn} ${PARTIAL_WORK_LABEL}`)}`;
 	if (status === "unfinished") return ` ${yellow(GLYPH.warn)}${durationSuffix}`;
 	if (status === "cancelled") return ` ${toolMeta(GLYPH.cancelled)}${durationSuffix}`;
 	if (status === "not_run") return ` ${yellow(GLYPH.warn)}${toolMeta(" output limit")}`;
@@ -548,6 +551,7 @@ export function sublineParts(
 	}
 	const settled =
 		status === "ok" ||
+		status === "partial" ||
 		status === "unfinished" ||
 		status === "cancelled" ||
 		status === "not_run" ||
@@ -635,10 +639,10 @@ export function sublineParts(
 				: status === "running" && row.spec.class === "interaction"
 					? // The person owns this wait: a ticking `● 5.7s` read as PanCode still working on it (HS11).
 						` ${theme.fg("attention", GLYPH.phaseBlocked)}${toolMeta(" waiting for you")}`
-					: // A failed batch keeps its elapsed at every tier too, then ends on its state.
+					: // A failed or partial batch keeps its elapsed at every tier too, then ends on its state.
 						statusGlyph(
 							status,
-							status === "error" && tallied
+							(status === "error" || status === "partial") && tallied
 								? { ...meta, policy: undefined, timeoutStated }
 								: { ...meta, exitStated: failedExit, timeoutStated },
 						);
@@ -653,6 +657,24 @@ export function sublineParts(
 		: { lead: `${head}${local}${reason}`, tail, head: `${head}${local}${reason}`, facts: "" };
 }
 
+/** True when a dispatch result's runs include partial work and every unsuccessful run is partial work. */
+function isPartialOnlyDispatch(details: Record<string, unknown> | null): boolean {
+	if (details === null || !Array.isArray(details.runs) || details.runs.length === 0) return false;
+	let partials = 0;
+	for (const run of details.runs) {
+		if (!isRecord(run)) return false;
+		const outcome = typeof run.outcome === "string" ? run.outcome : undefined;
+		const unsuccessful =
+			(typeof run.exitCode === "number" && run.exitCode !== 0) || (outcome !== undefined && outcome !== "succeeded");
+		if (!unsuccessful) continue;
+		if (outcome === "canceled" || outcome === "cancelled") return false;
+		const code = typeof run.outcomeCode === "string" ? run.outcomeCode : undefined;
+		if (!isPartialWorkOutcomeCode(code)) return false;
+		partials += 1;
+	}
+	return partials > 0;
+}
+
 /** A question the operator dismissed finished cleanly, but nothing was answered, so its mark is not a success. */
 export function settledStatus(finished: ToolExecutionFinished): HeaderStatus {
 	if (finished.notRunCause !== undefined) return "not_run";
@@ -663,6 +685,7 @@ export function settledStatus(finished: ToolExecutionFinished): HeaderStatus {
 	if (finished.isError) {
 		const details = detailsOf(finished.result);
 		if (details?.outcome === "canceled" || finished.cardsCancelled === true) return "cancelled";
+		if (resolveRow(finished).spec.class === "delegate" && isPartialOnlyDispatch(details)) return "partial";
 		// A command the run ended under, by a stop or the host, did not fail on its own: it wears ⊘ like the turn's
 		// receipt beside it rather than ✗. Its own timeout is still a failure.
 		if (details?.aborted === true && details.timedOut !== true && resolveRow(finished).spec.class === "execute")
@@ -819,6 +842,7 @@ function chainSublineParts(
 ): SublineParts {
 	const settled =
 		status === "ok" ||
+		status === "partial" ||
 		status === "unfinished" ||
 		status === "cancelled" ||
 		status === "not_run" ||

@@ -349,7 +349,10 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		}
 
 		const recipe = agents.get(req.agentId);
-		if (!recipe) throw new Error(`dispatch: unknown agent recipe: ${req.agentId}`);
+		if (!recipe)
+			throw new Error(
+				`dispatch: unknown agent recipe: ${req.agentId}; run 'pancode agents' to list available agent recipes`,
+			);
 		const { spec: agentSpec } = assertRecipeAdmissible(req, recipe, settings);
 		const placement = previewHost(req);
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);

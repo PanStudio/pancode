@@ -137,7 +137,18 @@ export async function runGuiCommand(args: string[]): Promise<number> {
 		await server.main(args);
 		return Number(process.exitCode ?? 0);
 	} catch (error) {
-		printError(error instanceof Error ? error.message : "Could not start the graphical application.");
+		const message = error instanceof Error ? error.message : "Could not start the graphical application.";
+		printError(message);
+		if (
+			typeof error === "object" &&
+			error !== null &&
+			"code" in error &&
+			typeof error.code === "string" &&
+			error.code.startsWith("ERR_PARSE_ARGS_")
+		) {
+			process.stderr.write("see: pancode gui --help\n");
+			return 2;
+		}
 		return 1;
 	}
 }
