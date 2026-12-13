@@ -52,7 +52,7 @@ export interface SettingsAwarenessOptions {
 	readonly unusable?: RouteUnusable;
 }
 
-export const AUTONOMY_HELP = {
+const AUTONOMY_HELP = {
 	default:
 		"Edit the workspace and scratch roots, read anywhere outside secret paths, run recognized checks, and delegate routine work without repeated approval. Changes outside the workspace and scratch roots, uncontained unfamiliar commands and declared outward actions go to the safety judge, which runs or refuses them against your own messages; larger dispatch plans ask you. Safety rules still apply.",
 	yolo:
