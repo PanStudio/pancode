@@ -319,9 +319,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 						if (matchesKey(data, "alt+r")) {
 							const reclaimed = deps.reclaimLocalControl?.();
 							if (reclaimed?.ok === true) {
-								deps.onLocalReclaimed?.(
-									"Reclaimed input control for this terminal; you can now answer the pending question.",
-								);
+								deps.onLocalReclaimed?.("Reclaimed input control for this terminal; you can now answer the pending question.");
 							} else if (reclaimed !== undefined) {
 								deps.onLocalBlocked?.(reclaimed.reason);
 							}

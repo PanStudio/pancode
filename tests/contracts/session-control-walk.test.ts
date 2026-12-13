@@ -39,6 +39,7 @@ import {
 	ATTACH_PROTOCOL_VERSION,
 	type AttachApprovalView,
 	type AttachQuestionView,
+	attachQuestionView,
 	parseAttachEvent,
 } from "../../src/domains/attach/protocol.js";
 import { ApplicationInputTuiAltScreen, type Terminal } from "../../src/engine/tui.js";
@@ -426,10 +427,7 @@ function expectedSuccess(h: Harness, action: WalkAction): boolean {
 		}
 		case "reclaim":
 			return (
-				st.mode === "interactive" &&
-				st.grant.state === "reserved" &&
-				action.actor === "O" &&
-				h.actors.O.liveLinkId !== null
+				st.mode === "interactive" && st.grant.state === "reserved" && action.actor === "O" && h.actors.O.liveLinkId !== null
 			);
 		case "rescue": {
 			if (st.mode !== "headless" || st.headlessCaller.status !== "waiting") return false;
@@ -1168,7 +1166,7 @@ function runExhaustiveWalk(initialMode: "interactive" | "headless"): {
 			// Compare the very same machine immediately before and after the attempted step,
 			// since independent replays allocate fresh link/grant IDs that appear in stateDigest.
 			const beforeNextDigest = stateDigest(next);
-			const nextPath = [...node.path, action];
+			const nextPath: readonly WalkAction[] = [...node.path, action];
 			const applied = applyAction(next, action);
 			transitions += 1;
 			// Explicitly assert BOTH expected successes AND expected denials (with zero state mutation) BEFORE pruning!
@@ -1341,7 +1339,7 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 						],
 						status: { phase: "idle" },
 						pendingApprovals: openApproval !== null ? [openApproval.view] : [],
-						pendingQuestions: q !== null ? [q] : [],
+						pendingQuestions: q !== null ? [attachQuestionView(q)] : [],
 					};
 				},
 				pendingApprovals: () => (openApproval !== null ? [openApproval.view] : []),
@@ -1354,7 +1352,7 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 				},
 				pendingQuestions: () => {
 					const q = askLifecycle.questionOnScreen();
-					return q !== null ? [q] : [];
+					return q !== null ? [attachQuestionView(q)] : [];
 				},
 				answerQuestion: (requestId, answers, by) =>
 					askLifecycle.answerOnScreen(requestId, answers, { answeredBy: by.label ?? by.clientId }),
@@ -1377,15 +1375,16 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 		});
 
 		const offOpen = askLifecycle.onQuestionOpened((view) => {
-			openedQuestions.push(view);
-			host.publish({ type: "question.open", request: view });
+			const wireView = attachQuestionView(view);
+			openedQuestions.push(wireView);
+			host.publish({ type: "question.open", request: wireView });
 			control.bumpViewSeq();
 			host.broadcastControl();
 		});
 		const offClose = askLifecycle.onQuestionClosed((event) => {
 			closedQuestions.push(event);
 			host.publish({
-				type: "question.close",
+				type: "question.closed",
 				requestId: event.requestId,
 				status: event.status,
 				...(event.answeredBy !== undefined ? { answeredBy: event.answeredBy } : {}),
@@ -1455,9 +1454,7 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 			assert.equal(viewer.isClosed(), false);
 
 			// 1b. Eligible non-holder (pair) refused on say and handover with not-holder (NOT not-eligible), stays connected.
-			peerA.channel.receive(
-				JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "denied", cmdId: "cmd-1" }),
-			);
+			peerA.channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "denied", cmdId: "cmd-1" }));
 			const refusedSay = peerA.drain().find((ev) => ev?.type === "error");
 			assert.equal(refusedSay?.type, "error");
 			assert.equal(refusedSay?.cmdId, "cmd-1");
@@ -1668,7 +1665,7 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 			const q2 = openedQuestions.at(-1);
 			assert.ok(q2 !== undefined && q2.requestId !== realQuestionId);
 
-			peerA.channel.close();
+			peerA.channel.disconnected();
 			peerB.drain();
 			assert.equal(control.state().grant.state, "reserved");
 			assert.equal(peerB.view.control?.grantState, "reserved");
