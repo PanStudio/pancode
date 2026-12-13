@@ -26,9 +26,11 @@ export function createChatLoopContextCommands(
 		| "emit"
 		| "endPreparationCompaction"
 		| "enterPreparation"
+		| "keepalive"
 		| "leavePreparation"
 		| "prepareCompactionPaint"
 		| "setTurnPreparation"
+		| "submitGeneration"
 		| "turnActive"
 		| "turnRuntime"
 	>,
@@ -50,7 +52,8 @@ export function createChatLoopContextCommands(
 	let operatorCompactionRunning = false;
 	return {
 		async recoverHandoff(handoffId, action) {
-			if (state.streaming || state.turnPreparation !== "idle")
+			// A tracked submit still preparing (an internal queue resubmit skips the preparation gate) owns the next run.
+			if (state.streaming || state.turnPreparation !== "idle" || loop.turnActive)
 				throw new Error("Wait for the current turn to settle before recovery.");
 			const runtime = turnRuntime.ensureRuntime();
 			if (!runtime) throw new Error("No native runtime is configured.");
@@ -84,6 +87,7 @@ export function createChatLoopContextCommands(
 						});
 				},
 			);
+			const generation = loop.submitGeneration;
 			state.streaming = true;
 			operation.start("state", "Recovering paused handoff");
 			try {
@@ -104,7 +108,12 @@ export function createChatLoopContextCommands(
 				);
 				throw error;
 			} finally {
-				state.streaming = false;
+				// Recovery runs outside a tracked submit, so nothing else ends the run or the keepalive its requests armed. A
+				// reset during recovery already did both, and the stream and keepalive now belong to whatever ran since.
+				if (loop.submitGeneration === generation) {
+					state.streaming = false;
+					loop.keepalive.cancel();
+				}
 				await continuity.pause();
 			}
 		},

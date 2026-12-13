@@ -1410,7 +1410,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		...createChatLoopContextCommands(loop, state),
 	};
 
-	const { submitTracked, submit } = createChatLoopAdmission(loop, api.submit.bind(api));
+	const { submitTracked, submit } = createChatLoopAdmission(loop, api.submit.bind(api), () => state.streaming);
 	api.submit = submit;
 	Object.assign(api, createChatLoopMachineTurn(loop, state));
 	if (deps.bus !== undefined) {

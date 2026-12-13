@@ -718,7 +718,9 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 	// #423: a hosted route's prompt cache outlives the turn's waits on its own tools, above all an attached dispatch.
 	const keepalive = createTurnKeepalive({
 		enabled: () => deps.getSettings().chat.cacheKeepalive,
-		isTurnActive: () => loop.turnActive,
+		// Both: a tracked submit outlives its run (a steer, a memory capture), and a run can end outside one (`/context
+		// recover`, a session reset), so only a live run inside a live submit keeps its request warm.
+		isTurnActive: () => loop.turnActive && state.streaming,
 		waitsOnOperator: () => state.currentAskUserPolicy?.inFlight === true || deps.toolRegistry?.hasParkedCalls() === true,
 		hasAttachedDispatch: () => deps.hasAttachedDispatch?.() === true,
 		isCurrentRuntime: (runtime) => state.runtime === runtime,
