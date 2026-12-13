@@ -9,6 +9,7 @@ import {
 	formatEffectiveBudget,
 } from "../core/run-budget-envelope.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { collectiveGrants, pendingGrants } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
@@ -144,7 +145,7 @@ function observeDispatchChanges(
 }
 
 function runLine(run: RunEnvelope): string {
-	const state = run.outcome ?? run.status;
+	const state = isPartialWorkOutcomeCode(run.outcomeCode) ? PARTIAL_WORK_SHORT_LABEL : (run.outcome ?? run.status);
 	return `- ${run.id} agent=${run.agentId} state=${state} host=${run.host?.id ?? "local"} started=${run.startedAt} tokens=${renderFactField(run.spend.totalTokens)}`;
 }
 
@@ -230,7 +231,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 				]
 			: []),
 		`run ${run.id} (${run.agentId})`,
-		`state: ${run.status}${run.outcome ? ` outcome=${run.outcome}` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
+		`state: ${run.status}${run.outcome ? ` outcome=${run.outcome}` : ""}${isPartialWorkOutcomeCode(run.outcomeCode) ? ` (${PARTIAL_WORK_LABEL})` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
 		`connection=${run.connectionId} model=${run.wireModelId} runtime=${run.runtimeKind} host=${run.host?.id ?? "local"}${reroutes}`,
 		`started=${run.startedAt} ended=${run.endedAt ?? "n/a"} exit=${run.exitCode ?? "n/a"}`,
 		`tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}`,

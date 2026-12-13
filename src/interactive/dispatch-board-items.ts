@@ -17,6 +17,7 @@ import {
 	dispatchStatusPresentation,
 	dispatchUsageText,
 	isTerminalStatus,
+	rowOutcomeCode,
 	SEP,
 	STATUS_ORDER,
 	terminalDetail,
@@ -66,8 +67,10 @@ function councilMemberView(
 	row: DispatchBoardRow,
 	council: NonNullable<DispatchBoardRow["council"]>,
 ): CouncilMemberView {
+	const outcomeCode = rowOutcomeCode(row);
 	const full = dispatchStatusPresentation(row.status, {
 		...(row.status === "running" ? { tick: animationStep(Date.now()) } : {}),
+		...(outcomeCode !== null ? { outcomeCode } : {}),
 	});
 	// A member column words its outcome the way its own run row does, caveat included.
 	const caveat = completedRunFailure(row);
