@@ -62,7 +62,7 @@ import { cwdHash, openSession, readSessionTailTurns, sessionCurrentPath, session
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import {
 	actionKeyLabel,
-	createKeybindingManagerForTesting,
+	createKeybindingManagerView,
 	detectPlatformKeybindingWarnings,
 	detectTerminalKeySupport,
 	formatInvalidKeybindingNotice,
@@ -329,7 +329,7 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 		subscribeLoopGuardStop,
 	};
 	const projectKeymap = (settings: Readonly<PancodeSettings>): KeymapView => {
-		const m = createKeybindingManagerForTesting(
+		const m = createKeybindingManagerView(
 			settings.interface.keybindings ?? {},
 			process.env,
 			detectTerminalKeyHost(process.env),

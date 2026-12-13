@@ -10,6 +10,7 @@
 import { runCommandVector } from "../core/safe-exec.js";
 import { isRecord } from "../core/type-guards.js";
 import { findExecutableOnPath } from "../lib/programs/resolve.js";
+import type { AttachHostState } from "../session-control/attach-host.js";
 import { askVoiceQuestion, type VoicePanelHost } from "./voice-models.js";
 
 const CONTROL_SCHEMA_VERSION = 1;
@@ -76,6 +77,7 @@ type LiveAttachSnapshot =
 interface VoicePhoneAttachHost {
 	admit?(role: "observer"): Promise<{ level: "info" | "warn" | "error"; text: string }>;
 	status?(): string;
+	state?(): AttachHostState;
 }
 
 interface VoicePhoneHost extends VoicePanelHost {
@@ -247,43 +249,37 @@ async function runPanVoiceControl<T>(
 	return parse(parsed.envelope);
 }
 
-const LIVE_ROLE_NAMES: Readonly<Record<string, LiveAttachRole>> = {
-	observer: "observer",
-	observe: "observer",
-	approver: "approver",
-	approve: "approver",
-	pair: "pair",
-};
-
 function inspectLiveAttach(attach: VoicePhoneAttachHost | undefined): LiveAttachSnapshot {
-	if (!attach || typeof attach.status !== "function") {
+	if (!attach || typeof attach.state !== "function") {
 		return { state: "unavailable", label: "unavailable in this terminal" };
 	}
-	const raw = attach.status();
-	if (raw.startsWith("attach is off")) {
+	const reading = attach.state();
+	if (reading.state === "off") {
 		return { state: "off", label: "off (not listening)" };
 	}
-	const armed = /^attach admits up to (observer|approver|pair)\b/u.exec(raw);
-	const armedRole = armed?.[1] !== undefined ? LIVE_ROLE_NAMES[armed[1]] : undefined;
-	if (armedRole !== undefined) {
-		return {
-			state: "armed",
-			role: armedRole,
-			label: `armed (${armedRole}, opens after first message); /attach off stops it`,
-		};
+	if (reading.state === "armed") {
+		if (reading.role !== undefined) {
+			return {
+				state: "armed",
+				role: reading.role,
+				label: `armed (${reading.role}, opens after first message); /attach off stops it`,
+			};
+		}
+		return { state: "armed", label: "armed (opens after first message); /attach off stops it" };
 	}
-	const open = /^attach open \(\/attach (observe|approve|pair)\) at [^:]+: (.+?)\. (?:control: .*?\. )?Join with:/u.exec(
-		raw,
-	);
-	const openRole = open?.[1] !== undefined ? LIVE_ROLE_NAMES[open[1]] : undefined;
-	if (openRole !== undefined && open?.[2] !== undefined) {
+	const detail = reading.detail !== undefined ? sanitizeText(reading.detail, 120) : "";
+	if (reading.role !== undefined && detail.length > 0) {
 		return {
 			state: "open",
-			role: openRole,
-			label: `open (${openRole}; ${sanitizeText(open[2], 120)}); /attach off closes it`,
+			role: reading.role,
+			label: `open (${reading.role}; ${detail}); /attach off closes it`,
 		};
 	}
-	return { state: "open", label: "open (existing line preserved); /attach off closes it" };
+	return {
+		state: "open",
+		...(reading.role !== undefined ? { role: reading.role } : {}),
+		label: "open (existing line preserved); /attach off closes it",
+	};
 }
 
 function formatWatchedSummary(watched: readonly PanVoiceWatch[], currentSessionWatched: boolean): string[] {

@@ -1337,7 +1337,7 @@ async function executeHubCommand(
 		}
 		const ref = parsed.positional[0];
 		if (parsed.command === "update" && parsed.all) {
-			if (ref) throw new Error("hub update takes a package reference or --all, not both");
+			if (parsed.positional.length > 0) throw new Error("hub update takes a package reference or --all, not both");
 			return await updateEveryCopy(parsed, options, emit);
 		}
 		if (parsed.command === "drift" && !ref) {

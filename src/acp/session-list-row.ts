@@ -6,6 +6,7 @@
  */
 
 import type { SessionMeta } from "../domains/session/contract.js";
+import { sessionActivityAt } from "../domains/session/index.js";
 import { safeConfiguredIdentifier, safeIso, safeStoredIdentifier, safeStoredString } from "./server-bounds.js";
 import { ACP_MAX_CONNECTION_ID_BYTES, ACP_MAX_MODEL_ID_BYTES } from "./types.js";
 
@@ -45,6 +46,6 @@ export function sessionListFields(meta: SessionMeta): SessionListFields {
 		...(typeof messageCount === "number" && Number.isSafeInteger(messageCount) && messageCount >= 0
 			? { messageCount }
 			: {}),
-		updatedAt: safeIso(meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt),
+		updatedAt: safeIso(sessionActivityAt(meta)),
 	};
 }

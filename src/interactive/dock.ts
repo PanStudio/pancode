@@ -87,6 +87,7 @@ const DEFAULT_TERMINAL_ROWS = 24;
 
 const registries = new WeakMap<object, DockEntry[]>();
 const footerHeights = new WeakMap<object, number>();
+const growthFloors = new WeakMap<object, { markerId: string; rows: number }>();
 let orderCounter = 0;
 
 function entriesFor(tui: object): DockEntry[] {
@@ -133,6 +134,21 @@ export function dockUnmount(tui: object, entry: DockEntry): void {
 	const entries = entriesFor(tui);
 	const index = entries.indexOf(entry);
 	if (index !== -1) entries.splice(index, 1);
+	if (entry.markerId !== undefined && growthFloors.get(tui)?.markerId === entry.markerId) {
+		growthFloors.delete(tui);
+	}
+}
+
+/**
+ * Raise the growth ceiling for the active `markerId` dock entry (for example, a
+ * settings submenu showing a QR code that cannot be clipped), up to `decisionRows`.
+ */
+export function setDockGrowthFloor(tui: object, markerId: string, rows: number | null): void {
+	if (rows === null || !Number.isFinite(rows) || rows <= 0) {
+		if (growthFloors.get(tui)?.markerId === markerId) growthFloors.delete(tui);
+		return;
+	}
+	growthFloors.set(tui, { markerId, rows: Math.ceil(rows) });
 }
 
 /** The frame the composer draws: the most recently shown or raised one that is not hidden. */
@@ -185,7 +201,11 @@ export function dockGrowthRows(tui: object, fill = false): number {
 	const rows = terminalRows(tui);
 	const shared = dockBodyRows(tui);
 	const available = decisionRows(tui);
-	return Math.max(shared, fill ? available : Math.min(Math.floor(rows / 2), available));
+	if (fill) return Math.max(shared, available);
+	const half = Math.min(Math.floor(rows / 2), available);
+	const floor = growthFloors.get(tui);
+	const extra = floor && dockTop(tui)?.markerId === floor.markerId ? Math.min(floor.rows, available) : 0;
+	return Math.max(shared, half, extra);
 }
 
 /** An adaptive body's height for `wanted` content rows. */

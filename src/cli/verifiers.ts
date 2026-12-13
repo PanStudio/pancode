@@ -614,13 +614,14 @@ async function discoverCommand(json: boolean): Promise<number> {
 }
 
 function validateCommand(json: boolean): number {
-	const catalogRoot = pancodeProjectRoot(process.cwd(), "verifiers.yaml");
+	const cwd = process.cwd();
+	const catalogRoot = pancodeProjectRoot(cwd, "verifiers.yaml");
 	const loaded = loadProjectVerifierCatalog(catalogRoot);
 	if (json) {
 		// The verdict is the document (C19); the exit stays what the text form returns.
 		const path = PROJECT_VERIFIER_CATALOG_RELATIVE_PATH;
 		const discovery =
-			loaded.ok && loaded.source !== null ? discoverDeclaredChecksAtRoot(catalogRoot, undefined, catalogRoot) : null;
+			loaded.ok && loaded.source !== null ? discoverDeclaredChecksAtRoot(cwd, undefined, catalogRoot) : null;
 		const document = !loaded.ok
 			? { ok: false, path, exists: true, reason: `production catalog parser rejected ${loaded.reason}` }
 			: loaded.source === null
@@ -642,7 +643,7 @@ function validateCommand(json: boolean): number {
 	// A catalog the parser accepts can still leave dispatch with no checks: production
 	// discovery merges it with package.json scripts and refuses the whole plane on a
 	// duplicate id. Report what dispatch will actually see, not only what parsed.
-	const discovery = discoverDeclaredChecksAtRoot(catalogRoot, undefined, catalogRoot);
+	const discovery = discoverDeclaredChecksAtRoot(cwd, undefined, catalogRoot);
 	if (!discovery.ok) {
 		printError(
 			`production catalog parser accepted ${PROJECT_VERIFIER_CATALOG_RELATIVE_PATH}, but check discovery is blocked: ${discovery.reason}`,

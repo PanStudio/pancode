@@ -54,6 +54,11 @@ const ACP_MAX_CHILD_STDOUT_LINE_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_CANCEL_GRACE_MS = 1_000;
 export const DEFAULT_TERMINATION_GRACE_MS = 500;
 export const DEFAULT_TERMINATION_WAIT_MS = 2_000;
+/**
+ * Maximum time after child `exit` to wait for buffered stdout frames to drain
+ * when a descendant keeps stdio open and prevents `close` from firing.
+ */
+const ACP_EXIT_DRAIN_TIMEOUT_MS = 1_000;
 
 /**
  * Cheap guard before the O(n) byte measurement. UTF-8 never spends more than
@@ -519,6 +524,7 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 	private inputEnded = false;
 	private childHandlesClosed = false;
 	private exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+	private exitDrainTimer: ReturnType<typeof setTimeout> | null = null;
 	private forceTermination: Promise<AcpForceTerminationResult> | null = null;
 	private readonly terminationGraceMs: number;
 	private readonly terminationWaitMs: number;
@@ -562,24 +568,37 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 		this.child.stdout.setEncoding("utf8");
 		this.child.stderr.setEncoding("utf8");
 		this.child.stdout.on("data", (chunk: string) => this.consumeStdout(chunk));
+		this.child.stdout.on("end", () => {
+			if (this.exitInfo !== null) {
+				this.failPendingOnExit(this.exitInfo.code, this.exitInfo.signal);
+			}
+		});
 		this.child.stderr.on("data", (chunk: string) => this.emitStderr(chunk));
 		this.child.on("error", (err) => {
 			this.closeChannel(new AcpProcessError(`ACP process error: ${errorMessage(err)}`));
 		});
 		this.child.on("exit", (code, signal) => {
 			this.exitInfo = { code, signal };
+			if (this.child.stdout.readableEnded) {
+				this.failPendingOnExit(code, signal);
+				return;
+			}
+			// Wait briefly for buffered stdout replies to drain, but bound the wait so a
+			// descendant holding inherited stdout/stderr cannot stall pending requests.
+			if (this.pending.size > 0 && this.exitDrainTimer === null) {
+				this.exitDrainTimer = setTimeout(() => {
+					this.exitDrainTimer = null;
+					const exit = this.exitInfo;
+					this.failPendingOnExit(exit?.code ?? code, exit?.signal ?? signal);
+				}, ACP_EXIT_DRAIN_TIMEOUT_MS);
+				this.exitDrainTimer.unref?.();
+			}
 		});
 		this.child.on("close", (code, signal) => {
 			this.childHandlesClosed = true;
-			this.isClosed = true;
-			if (this.pending.size > 0) {
-				const finalCode = this.exitInfo !== null ? this.exitInfo.code : code;
-				const finalSignal = this.exitInfo !== null ? this.exitInfo.signal : signal;
-				const reason = new AcpProcessError(
-					`ACP process exited before replying (code=${finalCode ?? "null"}, signal=${finalSignal ?? "null"})`,
-				);
-				this.failAll(reason);
-			}
+			const finalCode = this.exitInfo !== null ? this.exitInfo.code : code;
+			const finalSignal = this.exitInfo !== null ? this.exitInfo.signal : signal;
+			this.failPendingOnExit(finalCode, finalSignal);
 			this.resolveChildClose?.();
 			this.resolveChildClose = null;
 		});
@@ -788,6 +807,7 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 		if (!pending) return;
 		this.pending.delete(message.id ?? "");
 		if (pending.timer) clearTimeout(pending.timer);
+		if (this.pending.size === 0) this.clearExitDrainTimer();
 		if ("error" in message) {
 			pending.reject(new AcpProtocolError(`ACP ${pending.method} failed: ${message.error.message}`, message.error));
 			return;
@@ -814,6 +834,7 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 	}
 
 	private closeChannel(reason: unknown): void {
+		this.clearExitDrainTimer();
 		if (!this.isClosed) {
 			this.isClosed = true;
 			this.failAll(reason);
@@ -825,6 +846,23 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 		} catch {
 			// The peer may have closed stdin concurrently.
 		}
+	}
+
+	private clearExitDrainTimer(): void {
+		if (this.exitDrainTimer !== null) {
+			clearTimeout(this.exitDrainTimer);
+			this.exitDrainTimer = null;
+		}
+	}
+
+	private failPendingOnExit(code: number | null, signal: NodeJS.Signals | null): void {
+		this.clearExitDrainTimer();
+		this.isClosed = true;
+		if (this.pending.size === 0) return;
+		const reason = new AcpProcessError(
+			`ACP process exited before replying (code=${code ?? "null"}, signal=${signal ?? "null"})`,
+		);
+		this.failAll(reason);
 	}
 
 	private directChildAlive(): boolean {
@@ -906,6 +944,7 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 	}
 
 	private failAll(reason: unknown): void {
+		this.clearExitDrainTimer();
 		for (const [id, pending] of this.pending.entries()) {
 			if (pending.timer) clearTimeout(pending.timer);
 			pending.reject(reason);

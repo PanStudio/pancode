@@ -134,13 +134,25 @@ export function extractApprovalCommand(view: ApprovalRequestView, invocation?: (
 	return null;
 }
 
-function formatCopiedCommandNotice(command: string): string {
-	const singleLine = command.replace(/\s+/gu, " ").trim();
+function sanitizeNoticeText(raw: string): string {
+	const stripped = stripTerminalSequences(raw);
+	let safe = "";
+	for (let i = 0; i < stripped.length; i += 1) {
+		const code = stripped.charCodeAt(i);
+		if (code === 0x7f || (code >= 0x80 && code <= 0x9f)) continue;
+		if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) continue;
+		safe += stripped.charAt(i);
+	}
+	return safe.replace(/\s+/gu, " ").trim();
+}
+
+function formatCopiedNotice(label: "command" | "path", raw: string): string {
+	const singleLine = sanitizeNoticeText(raw);
 	const preview =
 		singleLine.length > NOTICE_PREVIEW_MAX_CHARS
 			? `${singleLine.slice(0, NOTICE_PREVIEW_MAX_CHARS - 1)}${GLYPH.ellipsis}`
 			: singleLine;
-	return `Copied command: ${preview}`;
+	return preview.length > 0 ? `Copied ${label}: ${preview}` : `Copied ${label}`;
 }
 
 export function createCommandClipboard(options: {
@@ -178,7 +190,7 @@ export function createCommandClipboard(options: {
 		}
 		if (generation !== copyGeneration) return "Copy superseded by a newer selection";
 		if (result === true) {
-			options.notify("info", formatCopiedCommandNotice(normalized), CLIPBOARD_NOTICE_KEY, 4_000);
+			options.notify("info", formatCopiedNotice("command", normalized), CLIPBOARD_NOTICE_KEY, 4_000);
 			copyOptions?.onStatus?.("Command copied to clipboard");
 			return true;
 		}
@@ -225,7 +237,7 @@ export async function copyPlainPath(
 		result = `Copy failed: ${err instanceof Error ? err.message : String(err)}`;
 	}
 	if (result === true) {
-		options.notify("info", `Copied path: ${pathText}`, CLIPBOARD_NOTICE_KEY, 4_000);
+		options.notify("info", formatCopiedNotice("path", pathText), CLIPBOARD_NOTICE_KEY, 4_000);
 		return true;
 	}
 	const fallback =

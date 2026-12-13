@@ -202,11 +202,20 @@ export interface AttachControlSurface {
 	onControlChanged(listener: (control: SessionControlView) => void): () => void;
 }
 
+/** Structured live attach state for surfaces that inspect the line without parsing `status()` prose. */
+export interface AttachHostState {
+	readonly state: "off" | "armed" | "open";
+	readonly role?: AttachRole;
+	readonly detail?: string;
+}
+
 export interface AttachController extends AttachOperations, AttachControlSurface {
 	/** What `page_operator` pages through; it can page only while attach is open up to pair or approver. */
 	readonly pagePort: AttachPagePort;
 	/** Take one synchronous bounded snapshot of the owner's active branch, phase/turn, and pending requests. */
 	snapshot(): AttachSessionSnapshot;
+	/** Structured live attach state alongside `status()`. */
+	state(): AttachHostState;
 	/** Bind an attended surface's thin ports into this controller; returns an unbind callback. */
 	bindScreen(ports: AttachScreenPorts): () => void;
 	dispose(): void;
@@ -343,20 +352,28 @@ function formatControlSummary(view: SessionControlView): string {
 	return `control: ${holderDesc}; links: ${links || "none"}`;
 }
 
+function formatAttachPresence(open: Open): string {
+	const clients = open.host.presence();
+	return clients.length === 0
+		? "nobody attached"
+		: clients
+				.map((client) => `${client.clientId}${client.label !== undefined ? ` (${client.label})` : ""} ${client.role}`)
+				.join(", ");
+}
+
+function readAttachState(ceiling: AttachRole | null, open: Open | null): AttachHostState {
+	if (ceiling !== null && open === null) return { state: "armed", role: ceiling };
+	if (open === null || ceiling === null) return { state: "off" };
+	return { state: "open", role: ceiling, detail: formatAttachPresence(open) };
+}
+
 function formatAttachStatus(ceiling: AttachRole | null, open: Open | null, control: SessionControlView): string {
 	const summary = formatControlSummary(control);
 	if (ceiling !== null && open === null)
 		return `attach admits up to ${ceiling} and opens once this session has an id (after its first message). ${summary}. /attach off stops it`;
 	if (open === null || ceiling === null)
 		return `attach is off (${summary}). /attach observe, /attach approve or /attach pair opens it for this terminal`;
-	const clients = open.host.presence();
-	const listing =
-		clients.length === 0
-			? "nobody attached"
-			: clients
-					.map((client) => `${client.clientId}${client.label !== undefined ? ` (${client.label})` : ""} ${client.role}`)
-					.join(", ");
-	return `attach open (/attach ${ROLE_WORD[ceiling]}) at ${open.address}: ${listing}. ${summary}. Join with: ${attachJoinCommand(open.sessionId, ceiling)}`;
+	return `attach open (/attach ${ROLE_WORD[ceiling]}) at ${open.address}: ${formatAttachPresence(open)}. ${summary}. Join with: ${attachJoinCommand(open.sessionId, ceiling)}`;
 }
 
 function recordOperatorPageEntry(session: AttachControllerDeps["session"], text: string): void {
@@ -1196,6 +1213,9 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		},
 		status() {
 			return formatAttachStatus(ceiling, open, controlFacade.controlView());
+		},
+		state() {
+			return readAttachState(ceiling, open);
 		},
 		dispose() {
 			if (disposed) return;
