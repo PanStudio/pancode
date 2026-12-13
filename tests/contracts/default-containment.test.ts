@@ -66,6 +66,7 @@ import {
 	grantBrowserEndpoint,
 	grantBrowserHosts,
 } from "../../src/tools/browser/surface.js";
+import { type BuiltinToolSurface, builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { editTool } from "../../src/tools/edit.js";
 import type { PermissionRequiredMeta, RegistryDeps } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
@@ -75,6 +76,8 @@ import { verifyTool } from "../../src/tools/verify/index.js";
 import { writeTool } from "../../src/tools/write.js";
 import { loopSafety } from "../harness/loop-guard.js";
 import { isolatePancodeEnvForTest, scratchPancodeEnvVars } from "../harness/scratch-env.js";
+
+const asBuiltin = (spec: BuiltinToolSurface) => builtin(spec, { path: `src/tools/${spec.name}.ts`, scope: "core" });
 
 beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-default-containment-"));
 
@@ -156,14 +159,16 @@ function defaultSession(cwd: string, containment: Containment, extra: Partial<Re
 	const order: string[] = [];
 	const registry = sessionRegistry(cwd, containment, { safetyJudge: recordingJudge(reviewed), ...extra });
 	const ran: Array<{ command: string; sandboxed: boolean }> = [];
-	registry.register({
-		...bashTool,
-		run: async (args, options) => {
-			order.push("body");
-			ran.push({ command: String(args.command), sandboxed: options?.shellSandbox !== undefined });
-			return { kind: "ok", output: "" };
-		},
-	});
+	registry.register(
+		asBuiltin({
+			...bashTool,
+			run: async (args, options) => {
+				order.push("body");
+				ran.push({ command: String(args.command), sandboxed: options?.shellSandbox !== undefined });
+				return { kind: "ok", output: "" };
+			},
+		}),
+	);
 	return { registry, ran, reviewed, order };
 }
 
@@ -213,13 +218,15 @@ test("a verify check that runs a command is contained at default like bash; list
 	enterWorkspace(t, cwd);
 	const session = defaultSession(cwd, { sandbox: true, snapshots: false });
 	const checks: Array<{ check: unknown; sandboxed: boolean }> = [];
-	session.registry.register({
-		...verifyTool,
-		run: async (args, options) => {
-			checks.push({ check: args.check, sandboxed: options?.shellSandbox !== undefined });
-			return { kind: "ok", output: "" };
-		},
-	});
+	session.registry.register(
+		asBuiltin({
+			...verifyTool,
+			run: async (args, options) => {
+				checks.push({ check: args.check, sandboxed: options?.shellSandbox !== undefined });
+				return { kind: "ok", output: "" };
+			},
+		}),
+	);
 	for (const args of [{ check: "test" }, {}]) {
 		const verdict = await session.registry.invoke({ tool: ToolNames.Verify, args });
 		strictEqual(verdict.kind, "ok", JSON.stringify(args));
@@ -236,13 +243,15 @@ test("every browser op is contained at default like bash; a host beyond loopback
 	provisionBrowser();
 	const session = defaultSession(workspace("pancode-contained-browser-"), { sandbox: true, snapshots: false });
 	const ran: Array<{ op: unknown; sandboxed: boolean }> = [];
-	session.registry.register({
-		...browserToolSurface,
-		run: async (args, options) => {
-			ran.push({ op: args.op, sandboxed: options?.shellSandbox !== undefined });
-			return { kind: "ok", output: "" };
-		},
-	});
+	session.registry.register(
+		asBuiltin({
+			...browserToolSurface,
+			run: async (args, options) => {
+				ran.push({ op: args.op, sandboxed: options?.shellSandbox !== undefined });
+				return { kind: "ok", output: "" };
+			},
+		}),
+	);
 	for (const args of [
 		{ op: "open", url: "http://127.0.0.1:5173/" },
 		{ op: "run", script: "await page.click('#save')" },
@@ -274,13 +283,15 @@ function attendedBrowser(prefix: string, grant: (args: Record<string, unknown>, 
 		{ sandbox: true, snapshots: false },
 		{ operatorAttends: () => true },
 	);
-	registry.register({
-		...browserToolSurface,
-		run: async (args, options) => {
-			grant(args, options?.sessionId);
-			return { kind: "ok", output: "" };
-		},
-	});
+	registry.register(
+		asBuiltin({
+			...browserToolSurface,
+			run: async (args, options) => {
+				grant(args, options?.sessionId);
+				return { kind: "ok", output: "" };
+			},
+		}),
+	);
 	const cards: Array<{ requestId: string; actionClass: ActionClass; ruleId: string | undefined }> = [];
 	registry.onPermissionRequired((_call, decision, meta) =>
 		cards.push({
@@ -430,7 +441,11 @@ test("unsandboxed: true asks at default even for a recognized command, and only 
 				},
 			},
 		);
-		for (const spec of [bashTool, verifyTool, createRunScriptTool({ getWorkspaceRoot: () => cwd })])
+		for (const spec of [
+			asBuiltin(bashTool),
+			asBuiltin(verifyTool),
+			asBuiltin(createRunScriptTool({ getWorkspaceRoot: () => cwd })),
+		])
 			judge.registry.register(recorder(spec));
 		return { registry: judge.registry, ran, reviewed };
 	};
@@ -707,8 +722,8 @@ test("typed writes and edits inside a scratch root run at default with no ask, e
 	const scratch = workspace("pancode-contained-scratch-write-");
 	enterWorkspace(t, cwd);
 	const session = defaultSession(cwd, { sandbox: false, snapshots: false });
-	session.registry.register(writeTool);
-	session.registry.register(editTool);
+	session.registry.register(asBuiltin(writeTool));
+	session.registry.register(asBuiltin(editTool));
 	const target = join(scratch, "smoke", "analyze.py");
 	const calls: ClassifierCall[] = [
 		{ tool: ToolNames.Write, args: { path: target, content: "print(1)\n" } },
@@ -931,7 +946,7 @@ test("typed writes and edits to protected startup paths require operator approva
 				safetyJudge: judge,
 			},
 		);
-		registry.register(writeTool);
+		registry.register(asBuiltin(writeTool));
 		const verdict = await registry.invoke(writeCall(".vscode/tasks.json"));
 		strictEqual(
 			verdict.kind,
@@ -950,7 +965,7 @@ test("the default scratch roots include $TMPDIR and /tmp", () => {
 
 async function runContainedBash(cwd: string, command: string) {
 	const registry = sessionRegistry(cwd, { sandbox: true, snapshots: false });
-	registry.register(bashTool);
+	registry.register(asBuiltin(bashTool));
 	const verdict = await registry.invoke(bash(command));
 	strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? verdict.reason : "");
 	return verdict.kind === "ok" && verdict.result.kind === "ok" ? verdict.result.output : "";
@@ -1049,17 +1064,19 @@ function readOnlySession(cwd: string, readOnlySandbox: boolean, level: "default"
 		},
 	);
 	const ran: Array<{ command: string; readOnly: boolean; writableRoots: ReadonlyArray<string> }> = [];
-	registry.register({
-		...bashTool,
-		run: async (args, options) => {
-			ran.push({
-				command: String(args.command),
-				readOnly: options?.shellSandbox?.readOnly === true,
-				writableRoots: options?.shellSandbox?.writableRoots ?? [],
-			});
-			return { kind: "ok", output: "" };
-		},
-	});
+	registry.register(
+		asBuiltin({
+			...bashTool,
+			run: async (args, options) => {
+				ran.push({
+					command: String(args.command),
+					readOnly: options?.shellSandbox?.readOnly === true,
+					writableRoots: options?.shellSandbox?.writableRoots ?? [],
+				});
+				return { kind: "ok", output: "" };
+			},
+		}),
+	);
 	return { registry, ran, reviewed };
 }
 
@@ -1109,7 +1126,7 @@ test("uncontained main-session shell commands journal sandbox.uncontained with t
 				currentSessionId: () => "s-ro-seatbelt",
 			},
 		);
-		roRegistry.register({ ...bashTool, run: async () => ({ kind: "ok", output: "" }) });
+		roRegistry.register(asBuiltin({ ...bashTool, run: async () => ({ kind: "ok", output: "" }) }));
 		const roVerdict = await telemetryContexts.run(
 			{ sessionId: "s-ro-seatbelt", agent: { role: "main", id: "s-ro-seatbelt" } },
 			() => roRegistry.invoke(bash("ls")),
@@ -1141,7 +1158,7 @@ test("uncontained main-session shell commands journal sandbox.uncontained with t
 						currentSessionId: () => sid,
 					},
 				);
-				registry.register({ ...bashTool, run: async () => ({ kind: "ok", output: "" }) });
+				registry.register(asBuiltin({ ...bashTool, run: async () => ({ kind: "ok", output: "" }) }));
 				strictEqual((await telemetryContexts.run(ctx, () => registry.invoke(bash("echo one")))).kind, "ok");
 				strictEqual((await telemetryContexts.run(ctx, () => registry.invoke(bash("echo two")))).kind, "ok");
 				await journal.flush();
@@ -1424,15 +1441,17 @@ test("a sandbox escape approved for this session covers reruns of the same uncha
 	);
 	const shown: string[][] = [];
 	yolo.registry.register(
-		createAskUserTool({
-			askUser: async (questions) => {
-				const labels = (questions[0]?.options ?? []).map((option) => option.label);
-				shown.push(labels);
-				const pick = answers.shift()?.(labels) ?? {};
-				const answer = [...(pick.options ?? []), pick.value ?? ""].filter((part) => part.length > 0).join(" ");
-				return { answers: [{ question: questions[0]?.question ?? "", answer, ...pick }] };
-			},
-		}),
+		asBuiltin(
+			createAskUserTool({
+				askUser: async (questions) => {
+					const labels = (questions[0]?.options ?? []).map((option) => option.label);
+					shown.push(labels);
+					const pick = answers.shift()?.(labels) ?? {};
+					const answer = [...(pick.options ?? []), pick.value ?? ""].filter((part) => part.length > 0).join(" ");
+					return { answers: [{ question: questions[0]?.question ?? "", answer, ...pick }] };
+				},
+			}),
+		),
 	);
 	const refused = await yolo.registry.invoke(unsandboxed("bash other/c.sh"));
 	strictEqual(refused.kind, "blocked");
@@ -1609,12 +1628,14 @@ test("a contained-yolo escape refusal tells when to retry, and a granted rerun i
 		},
 	);
 	yolo.registry.register(
-		createAskUserTool({
-			askUser: async (questions) => {
-				const label = questions[0]?.options?.at(-1)?.label ?? "";
-				return { answers: [{ question: questions[0]?.question ?? "", answer: label, options: [label] }] };
-			},
-		}),
+		asBuiltin(
+			createAskUserTool({
+				askUser: async (questions) => {
+					const label = questions[0]?.options?.at(-1)?.label ?? "";
+					return { answers: [{ question: questions[0]?.question ?? "", answer: label, options: [label] }] };
+				},
+			}),
+		),
 	);
 	const turn = { sessionId: "session-1", turnId: "turn-1" };
 	const call = bash("bash probe.sh", { unsandboxed: true, unsandboxed_reason: "it needs the host" });
@@ -1692,17 +1713,19 @@ test("an attended contained shell asks once per origin outside its egress grants
 	);
 	const { registry } = session;
 	// The body stands in for the proxy: an origin outside the grants is put to the launch's ask.
-	registry.register({
-		...bashTool,
-		run: async (args, options) => {
-			const plan = options?.shellSandbox?.egress;
-			if (plan === undefined) return { kind: "ok", output: `network:${options?.shellSandbox?.network}` };
-			const [host = "", port = "443"] = String(args.command).split(":");
-			const origin = { host, port: Number(port) };
-			if (isGrantedEgressOrigin(plan.grants, origin)) return { kind: "ok", output: "granted" };
-			return { kind: "ok", output: (await plan.ask?.(origin)) === true ? "approved" : "refused" };
-		},
-	});
+	registry.register(
+		asBuiltin({
+			...bashTool,
+			run: async (args, options) => {
+				const plan = options?.shellSandbox?.egress;
+				if (plan === undefined) return { kind: "ok", output: `network:${options?.shellSandbox?.network}` };
+				const [host = "", port = "443"] = String(args.command).split(":");
+				const origin = { host, port: Number(port) };
+				if (isGrantedEgressOrigin(plan.grants, origin)) return { kind: "ok", output: "granted" };
+				return { kind: "ok", output: (await plan.ask?.(origin)) === true ? "approved" : "refused" };
+			},
+		}),
+	);
 	const cards: Array<{ requestId: string; actionClass: ActionClass; ruleId: string | undefined; detail: string }> = [];
 	registry.onPermissionRequired((_call, decision, meta) =>
 		cards.push({
@@ -1765,13 +1788,15 @@ test("an attended contained shell asks once per origin outside its egress grants
 			{ sandbox: true, snapshots: false },
 			{ sandboxEgress: egress(mode) },
 		);
-		other.registry.register({
-			...bashTool,
-			run: async (_args, options) => ({
-				kind: "ok",
-				output: options?.shellSandbox?.egress === undefined ? `network:${options?.shellSandbox?.network}` : "proxied",
+		other.registry.register(
+			asBuiltin({
+				...bashTool,
+				run: async (_args, options) => ({
+					kind: "ok",
+					output: options?.shellSandbox?.egress === undefined ? `network:${options?.shellSandbox?.network}` : "proxied",
+				}),
 			}),
-		});
+		);
 		const result = await other.registry.invoke(bash("make"));
 		deepStrictEqual(
 			result.kind === "ok" && result.result.kind === "ok" ? result.result.output : result.kind,

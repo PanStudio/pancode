@@ -9,7 +9,12 @@ export const spec = defineCommandSpec({
 });
 
 export const leaves = [
-	defineCommandSpec({ path: ["analytics", "status"], summary: "show saved consent and overrides", hidden: false }),
+	defineCommandSpec({
+		path: ["analytics", "status"],
+		summary: "show saved consent and overrides",
+		hidden: false,
+		effects: ["read"],
+	}),
 	defineCommandSpec({ path: ["analytics", "preview"], summary: "preview all three receipts locally", hidden: false }),
 	defineCommandSpec({ path: ["analytics", "on"], summary: "opt in to product analytics", hidden: false }),
 	defineCommandSpec({

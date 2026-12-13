@@ -10,7 +10,9 @@ import {
 	type PathWalkMemo,
 } from "../../core/path-canonical.js";
 import { isSameOrDescendantResolved } from "../../core/path-containment.js";
-import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
+import { extractCommandPathWalks } from "./command-path-walks.js";
+import { readCommand } from "./command-reading.js";
+import { readGitArgv } from "./git-policy.js";
 import type { YoloFloorHit } from "./yolo-floor.js";
 import { YOLO_FLOOR_RULE_IDS } from "./yolo-floor.js";
 
@@ -211,7 +213,7 @@ export function yoloFloorDeleteHit(
 			if (reason !== null) return deleteHit(event.target, reason);
 		}
 	}
-	for (const step of shellCommandSteps(command, homedir())) {
+	for (const step of readCommand(command).steps(homedir())) {
 		if (step.executable !== "shred") continue;
 		for (const operand of step.args.filter((arg) => !arg.startsWith("-"))) {
 			const reason = judge(operand, [...reached]) ?? (unknown ? judge(operand, null) : null);
@@ -698,7 +700,7 @@ export function yoloFloorWorkspaceGitHit(
 		}
 	}
 	const everywhere = [...reached];
-	for (const step of shellCommandSteps(command, homedir())) {
+	for (const step of readCommand(command).steps(homedir())) {
 		const executable = path.basename(step.executable);
 		if (executable === "shred") {
 			const operands = step.args.filter((word) => !word.startsWith("-"));
@@ -719,21 +721,13 @@ export function yoloFloorWorkspaceGitHit(
 			return hit(".git", "feeds xargs rm");
 		if (executable !== "git") continue;
 		// `git worktree remove` deletes the worktree it names, the workspace included, from wherever `-C` points.
+		const git = readGitArgv(step.args);
+		if (git.subcommand !== "worktree" || git.rest[0] !== "remove") continue;
 		let bases = everywhere;
-		let index = 0;
-		while (index < step.args.length && step.args[index]?.startsWith("-")) {
-			const option = step.args[index] as string;
-			if (option === "-C" || (option.startsWith("-C") && option.length > 2)) {
-				const value = option === "-C" ? (step.args[index + 1] ?? ".") : option.slice(2);
-				bases = bases.map((base) => path.resolve(base, value));
-				index += option === "-C" ? 2 : 1;
-				continue;
-			}
-			const takesValue = ["-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"];
-			index += takesValue.includes(option) ? 2 : 1;
+		for (const dir of git.chdirs) {
+			bases = bases.map((base) => path.resolve(base, dir));
 		}
-		if (step.args[index] !== "worktree" || step.args[index + 1] !== "remove") continue;
-		for (const operand of step.args.slice(index + 2).filter((word) => !word.startsWith("-"))) {
+		for (const operand of git.rest.slice(1).filter((word) => !word.startsWith("-"))) {
 			const spelled = reaches(operand, bases, unplacedAnywhere, []);
 			if (spelled !== null) return hit(spelled, "removes the worktree");
 		}

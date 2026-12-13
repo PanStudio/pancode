@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type BuiltinToolName, isBuiltinToolName, type ToolName, ToolNames } from "../core/tool-names.js";
-import { type ActionClass, toolBaseActionClass } from "../domains/safety/action-classifier.js";
-import type { ToolExecutionMode } from "../engine/types.js";
+import {
+	ALL_TOOL_NAMES,
+	BUILTIN_TOOLS,
+	type BuiltinToolName,
+	isBuiltinToolName,
+	type ToolName,
+	ToolNames,
+} from "../core/tool-names.js";
 import {
 	DATA_OBSERVATION_SELF_CAP_BYTES,
 	GATEWAY_FIND_SELF_CAP_BYTES,
@@ -14,117 +19,8 @@ import type { ToolSpec } from "./tool-spec.js";
 
 /**
  * Surface invariants for the builtin toolkit. Asserted once at bootstrap so
- * drift between the plane design, the classifier, the metadata table, and the
- * registered specs fails loudly instead of shipping a surface that behaves
- * differently from what the policy engine assumes.
+ * missing host tools or undersized registry backstop caps fail loudly.
  */
-
-type ToolPlane = "observe" | "mutate" | "execute" | "orchestrate" | "retrieve" | "interact" | "artifact" | "gateway";
-
-interface PlaneExpectation {
-	plane: ToolPlane;
-	actionClass: ActionClass;
-	executionMode: ToolExecutionMode;
-}
-
-/** One row per registered tool: plane, action class, and concurrency rule. */
-export const TOOL_PLANES: Readonly<Record<BuiltinToolName, PlaneExpectation>> = {
-	[ToolNames.Evidence]: { plane: "observe", actionClass: "read", executionMode: "sequential" },
-	[ToolNames.Detail]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.Read]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.Grep]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.Find]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.Ls]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.Count]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.CodeNav]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.SelfCompact]: { plane: "orchestrate", actionClass: "read", executionMode: "sequential" },
-	[ToolNames.Context]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.CredentialPresent]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	// pancode_docs and pancode_hub are the bundled-documentation and recipe-catalog
-	// reads; same envelope and read class as context.
-	[ToolNames.PancodeDocs]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.PancodeHub]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	// data streams structured files and never writes; parallel like read.
-	[ToolNames.Data]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	// store's base class is read; the classifier judges its write ops by op, and
-	// sequential because those writes share one store.
-	[ToolNames.Store]: { plane: "observe", actionClass: "read", executionMode: "sequential" },
-	// memory_recall reads the session task bank and the durable store and never writes either.
-	[ToolNames.MemoryRecall]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.Write]: { plane: "mutate", actionClass: "write", executionMode: "sequential" },
-	[ToolNames.Edit]: { plane: "mutate", actionClass: "write", executionMode: "sequential" },
-	[ToolNames.Bash]: { plane: "execute", actionClass: "execute", executionMode: "sequential" },
-	// git runs fixed argv on the safe-exec spine: EXECUTE plane for its
-	// containment posture, read class for inspection. Its add and commit ops
-	// project their exact argv to a bash effect, so the safety net and the Git
-	// classifier judge them as mutations; sequential so two never race the index.
-	[ToolNames.Git]: { plane: "execute", actionClass: "read", executionMode: "sequential" },
-	[ToolNames.Verify]: { plane: "execute", actionClass: "execute", executionMode: "sequential" },
-	// run_script runs one interpreter over one workspace script and projects
-	// itself to a bash command for the policy engine; execute class, sequential.
-	[ToolNames.RunScript]: { plane: "execute", actionClass: "execute", executionMode: "sequential" },
-	// browser drives a persistent headless session; its safetyCall projects every op to the driver command, so
-	// admission contains it as bash and the session worker starts inside that sandbox.
-	[ToolNames.Browser]: { plane: "execute", actionClass: "execute", executionMode: "sequential" },
-	// fleet_transfer runs rsync over SSH between fleet hosts; safetyCall projects it to that command as bash.
-	[ToolNames.FleetTransfer]: { plane: "execute", actionClass: "execute", executionMode: "sequential" },
-	[ToolNames.Dispatch]: { plane: "orchestrate", actionClass: "dispatch", executionMode: "sequential" },
-	[ToolNames.Job]: { plane: "orchestrate", actionClass: "dispatch", executionMode: "sequential" },
-	// monitor never mutates a run, so it stays read class and parallel.
-	[ToolNames.Monitor]: { plane: "orchestrate", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.Steer]: { plane: "orchestrate", actionClass: "dispatch", executionMode: "sequential" },
-	// tasks orchestrates the agent's own work rather than workers: read class
-	// (session-ledger bookkeeping, no workspace mutation), sequential so two
-	// board mutations in one batch never interleave.
-	[ToolNames.Tasks]: { plane: "orchestrate", actionClass: "read", executionMode: "sequential" },
-	// ledger reads a local mirror and posts over the one-way control lane, so it
-	// mutates no workspace and stays read class. Reviewers and judges run pinned
-	// with a read-only dispatch restriction, and a write class would block the peer
-	// review the board depends on. Sequential so two posts in one batch do not
-	// interleave against the local post cap.
-	[ToolNames.Ledger]: { plane: "orchestrate", actionClass: "read", executionMode: "sequential" },
-	// terminal arranges PanTerm tabs and panes and changes no workspace, so it stays read class; a command it
-	// starts or keys it types project to unsandboxed bash, and a surface this session did not open asks the operator.
-	// Sequential so two opens in one batch never race the owned-surface cap.
-	[ToolNames.Terminal]: { plane: "orchestrate", actionClass: "read", executionMode: "sequential" },
-	// agents hands work and messages to sessions and workers this session owns, as steer hands guidance to a worker;
-	// sequential so two sends in one batch reach a receiver in order.
-	[ToolNames.Agents]: { plane: "orchestrate", actionClass: "dispatch", executionMode: "sequential" },
-	// limitation records a typed receipt in the session ledger and nothing
-	// else: no filesystem, no shell. Read class so it never trips a safety
-	// gate; parallel because the call is pure and idempotent.
-	[ToolNames.Limitation]: { plane: "orchestrate", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.Finish]: { plane: "orchestrate", actionClass: "read", executionMode: "sequential" },
-	// decide appends one decision-board entry to the session ledger and
-	// nothing else. Read class so it never trips a safety gate; sequential so
-	// two decisions in one batch never race the supersede lookup.
-	[ToolNames.Decide]: { plane: "orchestrate", actionClass: "read", executionMode: "sequential" },
-	// consult asks the bound decision model and changes nothing. Read class;
-	// parallel because each call is independent and bounded per turn.
-	[ToolNames.Consult]: { plane: "orchestrate", actionClass: "read", executionMode: "parallel" },
-	// memory_note writes one unverified note to PanCode's own memory store and no workspace file. Read class like decide;
-	// sequential so two notes in one batch take the store lock in order.
-	[ToolNames.MemoryNote]: { plane: "orchestrate", actionClass: "read", executionMode: "sequential" },
-	[ToolNames.Vision]: { plane: "observe", actionClass: "read", executionMode: "parallel" },
-	// web_read is the GET-only half of the split: no method, headers, or body,
-	// so it is never an outward action.
-	[ToolNames.WebRead]: { plane: "retrieve", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.WebFetch]: { plane: "retrieve", actionClass: "read", executionMode: "parallel" },
-	[ToolNames.AskUser]: { plane: "interact", actionClass: "read", executionMode: "sequential" },
-	// page_operator sends one short spoken push alert through this TUI session's open attach host; never touches workspace files.
-	[ToolNames.PageOperator]: { plane: "interact", actionClass: "read", executionMode: "sequential" },
-	[ToolNames.ConfigurePancode]: { plane: "interact", actionClass: "write", executionMode: "sequential" },
-	// restart_session only records a restart the operator approved; the interactive host runs it at turn end.
-	[ToolNames.RestartSession]: { plane: "interact", actionClass: "write", executionMode: "sequential" },
-	// report drafts or offers a PanCode report and never sends one; it writes only PanCode's own report store.
-	[ToolNames.Report]: { plane: "interact", actionClass: "read", executionMode: "sequential" },
-	[ToolNames.Artifact]: { plane: "artifact", actionClass: "write", executionMode: "sequential" },
-	// gateway lists, describes, and calls secondary capabilities. Its own class
-	// is read; a call carries the capability's class through the same admission.
-	// Sequential because a call may park for approval or run a sequential
-	// capability, and two such calls in one batch must not interleave.
-	[ToolNames.Gateway]: { plane: "gateway", actionClass: "read", executionMode: "sequential" },
-};
 
 /**
  * OBSERVE envelope members and their self-caps. The registry policy cap must
@@ -147,89 +43,28 @@ const OBSERVE_ENVELOPE_SELF_CAPS: ReadonlyArray<[BuiltinToolName, () => number]>
 	[ToolNames.Gateway, () => GATEWAY_FIND_SELF_CAP_BYTES],
 ];
 
-const DISPATCH_BOUND_TOOLS = new Set<ToolName>([ToolNames.Dispatch, ToolNames.Monitor, ToolNames.Steer]);
-const INTERACTIVE_BOUND_TOOLS = new Set<ToolName>([
-	ToolNames.AskUser,
-	ToolNames.ConfigurePancode,
-	ToolNames.RestartSession,
-]);
 /**
- * Registered with a worker port or an ownership-scoped session selector.
- */
-const LEDGER_BOUND_TOOLS = new Set<ToolName>([ToolNames.Ledger]);
-/**
- * Registered lazily behind the gateway when a session serves extension runtime tools or resumes with stored details.
- */
-const DETAIL_BOUND_TOOLS = new Set<ToolName>([ToolNames.Detail]);
-/**
- * Registered only on the session registry, and only when the `consult`
- * decision site is bound at startup. Unbound, the registry is exactly what it
- * was before the tool existed.
- */
-const DECISION_BOUND_TOOLS = new Set<ToolName>([ToolNames.Consult]);
-/** A separate image model exists only when the session binds a vision profile. */
-const VISION_BOUND_TOOLS = new Set<ToolName>([ToolNames.Vision]);
-/** Registered only on the orchestrator registry, which owns the session task bank. */
-const MEMORY_RECALL_BOUND_TOOLS = new Set<ToolName>([ToolNames.MemoryRecall]);
-/** Registered only on the orchestrator registry, and only when a session starts with `lessons: agent` or `side`. */
-const MEMORY_NOTE_BOUND_TOOLS = new Set<ToolName>([ToolNames.MemoryNote]);
-/** Registered only on the orchestrator registry: an agent's report is the main session's, never a worker's. */
-const REPORT_BOUND_TOOLS = new Set<ToolName>([ToolNames.Report]);
-/** Registered only on the orchestrator registry: the main agent declares completion here, a worker in its report. */
-const FINISH_BOUND_TOOLS = new Set<ToolName>([ToolNames.Finish]);
-/** Registered only on the orchestrator registry: a worker draws into no terminal and manages no tabs. */
-const TERMINAL_BOUND_TOOLS = new Set<ToolName>([ToolNames.Terminal]);
-/** Registered only on the orchestrator registry with the network plane: workers get the browser after the fleet partitions land. */
-const BROWSER_BOUND_TOOLS = new Set<ToolName>([ToolNames.Browser]);
-/** Registered only on the orchestrator registry: the main agent moves data between fleet hosts, a worker stays on its own. */
-const FLEET_TRANSFER_BOUND_TOOLS = new Set<ToolName>([ToolNames.FleetTransfer]);
-/** Registered only on the orchestrator registry: a worker answers its dispatcher on its board, never by session mail. */
-const AGENTS_BOUND_TOOLS = new Set<ToolName>([ToolNames.Agents]);
-/** Registered only in PanCode's own checkout, so no host can require it; workers still exclude it as interactive. */
-const SELF_REPO_BOUND_TOOLS = new Set<ToolName>([ToolNames.RestartSession]);
-/** Registered only while a TUI session has an attach host open with ceiling pair or approver. */
-const ATTACH_PAGE_BOUND_TOOLS = new Set<ToolName>([ToolNames.PageOperator]);
-
-/**
- * Builtin tools a native worker registry never registers on any host: the
- * dispatch, interactive, pane, decision, vision and memory-recall planes
- * plus the two continuity tools only an attended parent supplies (the same
- * exclusions `validateBuiltinToolPolicy` applies to a worker registration).
- * The harness validator reads this so a recipe naming one is told before
- * dispatch admission refuses the run. Bash and the network plane are host
- * conditions rather than recipe errors and stay out.
+ * Builtin tools a native worker registry never registers on any host. The
+ * harness validator reads this so a recipe naming one is told before dispatch
+ * admission refuses the run. Bash and the network plane are host conditions
+ * rather than recipe errors and stay out.
  */
 export function isWorkerSurfaceExcludedTool(name: ToolName): boolean {
-	return (
-		name === ToolNames.SelfCompact ||
-		name === ToolNames.Job ||
-		DISPATCH_BOUND_TOOLS.has(name) ||
-		INTERACTIVE_BOUND_TOOLS.has(name) ||
-		DECISION_BOUND_TOOLS.has(name) ||
-		VISION_BOUND_TOOLS.has(name) ||
-		MEMORY_RECALL_BOUND_TOOLS.has(name) ||
-		MEMORY_NOTE_BOUND_TOOLS.has(name) ||
-		REPORT_BOUND_TOOLS.has(name) ||
-		FINISH_BOUND_TOOLS.has(name) ||
-		TERMINAL_BOUND_TOOLS.has(name) ||
-		BROWSER_BOUND_TOOLS.has(name) ||
-		FLEET_TRANSFER_BOUND_TOOLS.has(name) ||
-		AGENTS_BOUND_TOOLS.has(name) ||
-		ATTACH_PAGE_BOUND_TOOLS.has(name) ||
-		DETAIL_BOUND_TOOLS.has(name)
-	);
+	if (!isBuiltinToolName(name)) return false;
+	const { host } = BUILTIN_TOOLS[name];
+	return host !== "every" && host !== "network" && host !== "shell" && host !== "ledger";
 }
+
 /**
- * Builtin tools a headless `pancode run` host never registers: the interactive plane exists only when an
- * `--answers` file stands in for the operator, and `page_operator` exists only with a live TUI attach host.
+ * Builtin tools a headless `pancode run` host never registers: the interactive
+ * plane exists only when an `--answers` file stands in for the operator, and
+ * `page_operator` exists only with a live TUI attach host.
  */
 export function isHeadlessHostExcludedTool(name: ToolName, answers: boolean): boolean {
-	return ATTACH_PAGE_BOUND_TOOLS.has(name) || (!answers && INTERACTIVE_BOUND_TOOLS.has(name));
+	if (!isBuiltinToolName(name)) return false;
+	const { host } = BUILTIN_TOOLS[name];
+	return host === "attach" || (!answers && (host === "interactive" || host === "self-repo"));
 }
-/** The RETRIEVE plane, omitted wholesale by a hermetic run (tools/network-policy.ts). */
-const NETWORK_BOUND_TOOLS = new Set<ToolName>([ToolNames.WebRead, ToolNames.WebFetch]);
-/** Registered only where a bash resolves (core/bash-shell.ts). */
-const SHELL_BOUND_TOOLS = new Set<ToolName>([ToolNames.Bash]);
 
 interface BuiltinToolPolicyOptions {
 	includeDispatchTools?: boolean;
@@ -258,22 +93,6 @@ export function validateBuiltinToolPolicy(
 			continue;
 		}
 		registered.set(spec.name, spec);
-
-		const expectation = TOOL_PLANES[spec.name];
-		const classified = toolBaseActionClass(spec.name);
-		if (classified !== spec.baseActionClass) {
-			errors.push(`tool ${spec.name} baseActionClass=${spec.baseActionClass} but classifier returns ${classified}`);
-		}
-		if (spec.baseActionClass !== expectation.actionClass) {
-			errors.push(
-				`tool ${spec.name} baseActionClass=${spec.baseActionClass} but plane ${expectation.plane} expects ${expectation.actionClass}`,
-			);
-		}
-		if (spec.executionMode !== expectation.executionMode) {
-			errors.push(
-				`tool ${spec.name} executionMode=${spec.executionMode ?? "unset"} but plane ${expectation.plane} expects ${expectation.executionMode}`,
-			);
-		}
 	}
 
 	// Envelope caps: the registry backstop must never cut an envelope notice.
@@ -292,33 +111,16 @@ export function validateBuiltinToolPolicy(
 	const includeLedgerTools = options.includeLedgerTools ?? false;
 	const includeNetworkTools = options.includeNetworkTools ?? true;
 	const includeShellTool = options.includeShellTool ?? true;
-	const required = new Set<ToolName>(Object.values(ToolNames));
-	// The native interactive host alone supplies the durable continuity port.
-	required.delete(ToolNames.SelfCompact);
-	// Only an attended parent host supplies the job controller (#411).
-	required.delete(ToolNames.Job);
-	for (const tool of [...required]) {
-		if (!includeDispatchTools && DISPATCH_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (!includeInteractiveTools && INTERACTIVE_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (!includeLedgerTools && LEDGER_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (!includeNetworkTools && NETWORK_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (!includeShellTool && SHELL_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (DECISION_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (VISION_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (MEMORY_RECALL_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (MEMORY_NOTE_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (REPORT_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (FINISH_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (TERMINAL_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (BROWSER_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (FLEET_TRANSFER_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (AGENTS_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (SELF_REPO_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (ATTACH_PAGE_BOUND_TOOLS.has(tool)) required.delete(tool);
-		if (DETAIL_BOUND_TOOLS.has(tool)) required.delete(tool);
-	}
-	for (const tool of required) {
-		if (!registered.has(tool)) errors.push(`builtin tool ${tool} is not registered`);
+	for (const tool of ALL_TOOL_NAMES) {
+		const { host } = BUILTIN_TOOLS[tool];
+		const required =
+			host === "every" ||
+			(host === "dispatch" && includeDispatchTools) ||
+			(host === "interactive" && includeInteractiveTools) ||
+			(host === "ledger" && includeLedgerTools) ||
+			(host === "network" && includeNetworkTools) ||
+			(host === "shell" && includeShellTool);
+		if (required && !registered.has(tool)) errors.push(`builtin tool ${tool} is not registered`);
 	}
 
 	return errors;

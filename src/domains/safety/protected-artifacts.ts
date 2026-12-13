@@ -4,10 +4,11 @@ import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
 import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { cachedShellScan, scanShellLike, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
+import { cachedShellScan, type ShellToken, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
 import type { ProtectedArtifactSource } from "../../core/telemetry/session-vocabulary.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { checkWordOf } from "./check-prefix.js";
+import { readCommand } from "./command-reading.js";
 import {
 	classifyFindDelete,
 	classifyGitOperation,
@@ -21,8 +22,7 @@ import {
 } from "./destructive-operations.js";
 import { heredocDataText } from "./heredoc-data.js";
 import { heredocInertRedirectTokens } from "./heredoc-scan.js";
-import { commandSteps } from "./shell-command-verdict.js";
-import { substitutionSegments } from "./shell-segments.js";
+import { INNER_SHELL_MAX_DEPTH } from "./shell-segments.js";
 import type { PackageManager } from "./validation-check-match.js";
 import {
 	groundingMatch,
@@ -179,6 +179,17 @@ function callRunsElsewhere(cwd: unknown): boolean {
 	return here === null || normalizePathKey(cwd) !== here;
 }
 
+/** Segments expanded from command substitutions inside `tokens`, matching old `substitutionSegments(tokens, 0)`. */
+function tokenSubstitutionSegments(tokens: ReadonlyArray<ShellToken>): ShellToken[][] {
+	return tokens.flatMap((token) =>
+		(token.substitutions ?? []).flatMap((script) =>
+			readCommand(script)
+				.nest.filter((entry) => entry.depth < INNER_SHELL_MAX_DEPTH)
+				.map((entry) => [...entry.tokens]),
+		),
+	);
+}
+
 function classifyDestructiveCommand(
 	command: string,
 	protectedArtifacts: ReadonlyArray<ProtectedArtifact>,
@@ -189,12 +200,26 @@ function classifyDestructiveCommand(
 
 	// C-7: a here-document the parsed call proves is data is content, not shell text (row 287).
 	const text = heredocDataText(command) ?? command;
-	const scanned = scanShellLike(text);
-	const segments = splitSegments(scanned).flatMap((tokens) => [tokens, ...substitutionSegments(tokens, 0)]);
+	const reading = readCommand(text);
+	const scanned = [...reading.tokens];
+	// Top-level segments plus their command substitutions (not top-level `sh -c` scripts).
+	let inTopLevelScript = false;
+	const segments: ShellToken[][] = [];
+	for (const entry of reading.nest) {
+		if (entry.depth === 0) {
+			inTopLevelScript = false;
+			segments.push([...entry.tokens]);
+		} else if (entry.depth === 1) {
+			inTopLevelScript = entry.via === "script";
+			if (!inTopLevelScript) segments.push([...entry.tokens]);
+		} else if (!inTopLevelScript) {
+			segments.push([...entry.tokens]);
+		}
+	}
 	// FX-1: a `>` in a here-document body is input text, not a redirect, unless a shell may still read that body.
 	const inert = heredocInertRedirectTokens(text);
 	const redirectSegments =
-		inert === null ? null : splitSegments(inert).flatMap((tokens) => [tokens, ...substitutionSegments(tokens, 0)]);
+		inert === null ? null : splitSegments(inert).flatMap((tokens) => [tokens, ...tokenSubstitutionSegments(tokens)]);
 	// M-27: a hard reset is judged by what it rewrites only while every step before it leaves git's state alone.
 	let priorReads = resetShapeHolds(text, scanned);
 	let moved = runsElsewhere;
@@ -281,7 +306,7 @@ export function detectAllValidationCommands(
 	const matched: string[] = [];
 	const matchAt = (executable: string, args: ReadonlyArray<string>) =>
 		validationMatch(executable, args) ?? (scope === "grounding" ? groundingMatch(executable, args) : null);
-	for (const tokens of splitSegments(scanShellLike(command, true))) {
+	for (const tokens of splitSegments(readCommand(command).bodyless)) {
 		const segment = shellCommandArguments(tokens);
 		// A built-in prefix or a declared wrapper (`scripts/test-slot.sh pnpm test`) is read through to the check it runs;
 		// the whole command's exit still settles it (FX-44).
@@ -357,10 +382,10 @@ const NPM_COMMAND_ALIASES: ReadonlyMap<string, string> = new Map([
  * environment prefixes and tools stay distinct, so `pytest` never settles `pytest -q` (bt-27).
  */
 export function checkIdentity(name: string): string {
-	const steps = commandSteps(name);
+	const steps = readCommand(name).checkSteps;
 	const [step] = steps;
 	if (steps.length !== 1 || step === undefined || !step.literal || step.grouped) return `text:${name}`;
-	const [executable = "", first, ...rest] = step.argv.slice(step.command);
+	const [executable = "", first, ...rest] = step.argv.slice(step.command ?? 0);
 	const args = first === undefined ? [] : [(executable === "npm" && NPM_COMMAND_ALIASES.get(first)) || first, ...rest];
 	const run =
 		executable === "npm" || executable === "pnpm" || executable === "yarn" ? packageScriptRun(executable, args) : null;

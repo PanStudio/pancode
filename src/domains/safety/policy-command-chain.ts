@@ -3,8 +3,8 @@
 import path from "node:path";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
-import { scanShellLike } from "../../core/shell-scan.js";
-import { classifyBashGit, splitGitChdir } from "./git-policy.js";
+import type { CommandReading } from "./command-reading.js";
+import { classifyBashGit, readGitArgv } from "./git-policy.js";
 import { hasSequencingOperators, isUnderOrSame } from "./policy-call-args.js";
 import {
 	BUILTIN_ALLOWLIST,
@@ -50,13 +50,14 @@ import type { LoadedProjectSafetyPolicy } from "./project-policy.js";
  * shared write-target scanner reads inside the script too.
  */
 export function recognizeCommandChain(
-	command: string,
+	reading: CommandReading,
 	callCwd: string,
 	workspaceRoot: string,
 	policy: LoadedProjectSafetyPolicy,
 	readScope: ReadScopeInputs,
 ): ChainRecognition | null {
-	const tokens = scanShellLike(command);
+	const command = reading.text;
+	const tokens = reading.tokens;
 	const segments: ShellToken[][] = [];
 	// joins[i] is the operator in front of segments[i].
 	const joins: Array<string | undefined> = [undefined];
@@ -203,7 +204,7 @@ export function recognizeCommandChain(
 		}
 		if (
 			!hasSequencingOperators(rendered) &&
-			cwds.every((from) => isGitInspection(segment, command, from, workspaceRoot, readScope))
+			cwds.every((from) => isGitInspection(segment, reading, from, workspaceRoot, readScope))
 		) {
 			ruleIds.push(GIT_INSPECT_RULE_ID);
 			continue;
@@ -240,12 +241,13 @@ const GIT_GLOB_MATCH = /^[A-Za-z0-9_./@%+,=-]+$/u;
  */
 export function isGitInspection(
 	words: ReadonlyArray<ShellToken>,
-	source: string,
+	reading: CommandReading,
 	cwd: string,
 	workspaceRoot: string,
 	readScope: ReadScopeInputs,
 ): boolean {
 	if (words[0]?.value !== "git") return false;
+	const source = reading.text;
 	// Every word is judged as written. One the shell expands or substitutes
 	// names files the checks below cannot see.
 	if (words.some((word) => (word.substitutions?.length ?? 0) > 0)) return false;
@@ -279,35 +281,41 @@ export function isGitInspection(
 	}
 	// `git -C <dir> ...` runs as plain git from <dir>. The directories are held
 	// to the workspace like a read path and the rest is judged from the last one.
-	const split = splitGitChdir(gitArgs);
-	if (split === null) return false;
+	const parsed = readGitArgv(gitArgs);
+	if (parsed.invalidChdir || parsed.redirect !== null || parsed.subcommand === null) return false;
 	let gitCwd = cwd;
-	for (const dir of split.dirs) {
+	for (const dir of parsed.chdirs) {
 		const next = gitChdirTarget(dir, gitCwd, workspaceRoot);
 		if (next === null) return false;
 		gitCwd = next;
 	}
-	const values = ["git", ...split.rest];
+	const withoutChdir: string[] = [];
+	for (let index = 0; index < parsed.subcommandAt; index += 1) {
+		if (gitArgs[index] === "-C") {
+			index += 1;
+			continue;
+		}
+		withoutChdir.push(gitArgs[index] as string);
+	}
+	withoutChdir.push(...gitArgs.slice(parsed.subcommandAt));
+	const values = ["git", ...withoutChdir];
 	const rejoined = values.join(" ");
 	if (hasSequencingOperators(rejoined)) return false;
 	const verdict = classifyBashGit(rejoined);
 	if (verdict === null || verdict.class !== "inspect" || verdict.subcommand === null) return false;
-	if (verdict.argv.length !== split.rest.length || verdict.argv.some((arg, index) => arg !== split.rest[index]))
+	if (verdict.argv.length !== withoutChdir.length || verdict.argv.some((arg, index) => arg !== withoutChdir[index]))
 		return false;
 	if (GIT_UNRECOGNIZED_SUBCOMMANDS.has(verdict.subcommand)) return false;
 	// Whitespace checks keep their own standalone-only recognition above.
 	if (verdict.argv.includes("--check")) return false;
+	// A glob is a pathspec: in the global options or the subcommand word it
+	// would pick what Git runs.
+	if ([...expanded].some((at) => at <= parsed.subcommandAt)) return false;
 	// Non-option words are revisions, pathspecs and option values. They are held
 	// to the workspace as readOnlyInspectionRule holds an operand, so an option
 	// value that names a file (`--contents /etc/hosts`, `-S /proc/self/environ`)
 	// or a pathspec outside the tree is not recognized.
-	const subcommandAt = values.indexOf(verdict.subcommand);
-	// A glob is a pathspec: in the global options or the subcommand word it
-	// would pick what Git runs. `values` drops the `-C` pairs, so count from the end.
-	const earliestFromEnd = Math.max(0, ...[...expanded].map((at) => gitArgs.length - at));
-	if (earliestFromEnd >= values.length - subcommandAt) return false;
-	const operands = values.slice(subcommandAt + 1);
-	for (const value of operands) {
+	for (const value of parsed.rest) {
 		if (value === "--" || value === "-") continue;
 		if (value.startsWith("-")) {
 			const attached = value.includes("=") ? value.slice(value.indexOf("=") + 1) : "";

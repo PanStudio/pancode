@@ -10,7 +10,8 @@ import {
 } from "../domains/memory/recall.js";
 import type { TaskMemorySnapshot } from "../domains/memory/task-bank.js";
 import type { MemoryRecord, MemoryRetrievalOptions } from "../domains/memory/types.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import type { ToolResult } from "./tool-spec.js";
 
 export interface MemoryRecallDeps {
 	/** Off means off: a recalled record would enter the next request and the ledger as a tool result. */
@@ -38,7 +39,7 @@ export interface MemoryRecallDeps {
  * Orchestrator-only and read-only: the tool never saves, proposes, approves or
  * rejects. Writes stay with `memory_note`, rules capture and the operator's review.
  */
-export function createMemoryRecallTool(deps: MemoryRecallDeps): ToolSpec {
+export function createMemoryRecallTool(deps: MemoryRecallDeps): BuiltinToolSurface {
 	return {
 		name: ToolNames.MemoryRecall,
 		description:
@@ -53,8 +54,6 @@ export function createMemoryRecallTool(deps: MemoryRecallDeps): ToolSpec {
 				}),
 			),
 		}),
-		baseActionClass: "read",
-		executionMode: "parallel",
 		async run(args): Promise<ToolResult> {
 			if (deps.enabled?.() === false) return { kind: "error", message: "memory_recall: memory is off" };
 			const query = typeof args.query === "string" ? args.query.trim() : "";

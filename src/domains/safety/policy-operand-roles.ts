@@ -9,8 +9,10 @@ import { gitSpawnSync } from "../../core/internal-git-run.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSkippedSecretScanDirectory, SECRET_SCAN_LIMITS } from "../../core/sandbox/secret-files.js";
 import type { ShellToken } from "../../core/shell-scan.js";
+import { readCommand } from "./command-reading.js";
+import { readGitArgv } from "./git-policy.js";
 import { heredocDataText } from "./heredoc-data.js";
-import { scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import type { CompiledPathPolicy } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
 import { abbreviatesLongOption, recursesDirectories } from "./policy-read-only-inspectors.js";
@@ -109,7 +111,7 @@ export function bashOperandRoles(command: string): BashOperandRoles {
 		if (segment.length > 0) segmentOperandRoles(segment, roles);
 		segment = [];
 	};
-	for (const token of scanShellLikeDeep(command)) {
+	for (const token of readCommand(command).deep) {
 		if (token.operator && ROLE_SEGMENT_SEPARATORS.has(token.value)) flush();
 		else segment.push(token);
 	}
@@ -595,18 +597,11 @@ function searchOperandRoles(
 		tool = "ack";
 		syntax = ACK_SEARCH_SYNTAX;
 	} else if (name === "git") {
-		// git [-C dir] [-c k=v] [--flags] grep ...
-		let index = 0;
-		while (index < rawArgs.length) {
-			const value = rawArgs[index]?.value ?? "";
-			if (value === "-C" || value === "-c") index += 2;
-			else if (value.startsWith("-")) index += 1;
-			else break;
-		}
-		if (rawArgs[index]?.value !== "grep") return false;
+		const git = readGitArgv(rawArgs.map((token) => token.value));
+		if (git.subcommand !== "grep") return false;
 		tool = "git grep";
 		syntax = GIT_GREP_SEARCH_SYNTAX;
-		args = rawArgs.slice(index + 1);
+		args = rawArgs.slice(git.subcommandAt + 1);
 	} else return false;
 	const parsed = parseSearchArgs(args, syntax);
 	// The pattern (and an -e value) is a regular expression, never opened.

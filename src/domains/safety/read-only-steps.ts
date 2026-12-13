@@ -5,6 +5,7 @@ import path from "node:path";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
+import { readGitArgv } from "./git-command-normalization.js";
 
 /** Read-only inspection commands, each with the arguments that would make it write or run something else. */
 export const READ_ONLY_INSPECTION_REFUSALS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
@@ -328,12 +329,14 @@ export function gitSubcommand(
 	args: ReadonlyArray<string>,
 	gitCwd?: string,
 ): { subcommand: string; rest: ReadonlyArray<string> } | null {
-	let index = 0;
-	for (; index < args.length; index += 1) {
-		const arg = args[index] ?? "";
+	const parsed = readGitArgv(args);
+	if (parsed.subcommand === null) return null;
+	const globals = args.slice(0, parsed.subcommandAt);
+	for (let index = 0; index < globals.length; index += 1) {
+		const arg = globals[index] ?? "";
 		if (READ_ONLY_GIT_GLOBALS.has(arg)) continue;
 		if (arg === "-C") {
-			if (!sameGitDirectory(gitCwd, args[index + 1] ?? "")) return null;
+			if (!sameGitDirectory(gitCwd, globals[index + 1] ?? "")) return null;
 			index += 1;
 			continue;
 		}
@@ -341,15 +344,13 @@ export function gitSubcommand(
 			if (!sameGitDirectory(gitCwd, arg.slice(arg.indexOf("=") + 1), arg.startsWith("--git-dir="))) return null;
 			continue;
 		}
-		if (arg !== "-c") break;
-		const setting = args[index + 1] ?? "";
+		if (arg !== "-c") return null;
+		const setting = globals[index + 1] ?? "";
 		const key = setting.split("=", 1)[0] ?? "";
 		if (!READ_ONLY_GIT_CONFIG_KEY.test(key.toLowerCase()) || setting.includes("!")) return null;
 		index += 1;
 	}
-	const subcommand = args[index];
-	if (subcommand === undefined || subcommand.startsWith("-")) return null;
-	return { subcommand, rest: args.slice(index + 1) };
+	return { subcommand: parsed.subcommand, rest: parsed.rest };
 }
 
 /** `git cat-file` modes that print an object, its type or its size; `--textconv`, `--filters` and batches stay out. */

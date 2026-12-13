@@ -31,13 +31,15 @@ import {
 	untrustMcpServer,
 } from "../domains/mcp/index.js";
 import { type McpOAuthLoginResult, mcpOAuthLogin } from "../domains/mcp/oauth-login.js";
+import { leafUsage } from "./lib/help.js";
 import type { McpCommandOutput } from "./mcp.js";
+import { leaves as mcpLeaves } from "./specs/mcp.js";
 
 type Fail = (code: number, message: string) => McpCommandOutput;
 
-const ADD_USAGE =
-	"usage: pancode mcp add <id> [--scope user|project] (--url <url> [--header <Name>=<key>]... | -- <command> [args...])";
-const REMOVE_USAGE = "usage: pancode mcp remove <id> [--scope user|project]";
+/** Strip trailing `--json` from spec synopses, since `runMcpCommand` strips it before calling these helpers. */
+const ADD_USAGE = `usage: pancode ${leafUsage(mcpLeaves, "mcp add").replace(/ \[--json\]$/u, "")}`;
+const REMOVE_USAGE = `usage: pancode ${leafUsage(mcpLeaves, "mcp remove").replace(/ \[--json\]$/u, "")}`;
 
 function parseScope(value: string | undefined): McpEditScope | null {
 	return value === "user" || value === "project" ? value : null;

@@ -30,8 +30,10 @@ import { CONTENT_SUBJECTS, readTelemetryObjectSync } from "../domains/telemetry/
 import { loadRepoTelemetrySources } from "../domains/telemetry/telemetry-source.js";
 import { printError } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
+import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 
-export const INSIGHTS_HELP = `pancode telemetry insights [--project [<dir>]] [--json]
+export const INSIGHTS_HELP = `pancode ${leafUsage(telemetryLeaves, "telemetry insights")}
 
 insights classifies each recorded session into a research task category (data
 analysis, writing and communication, data gathering, reading and knowledge

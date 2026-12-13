@@ -24,8 +24,10 @@ import {
 	extractCommandDeleteTargets,
 	extractCommandWriteTargets,
 } from "./command-path-walks.js";
+import { readCommand } from "./command-reading.js";
 import { type DeclaredCheckRun, type DeclaredVerifierCommand, declaredCheckRuns } from "./declared-checks.js";
 import { typedValidationSummary } from "./finish-validation-evidence.js";
+import { readGitArgv } from "./git-policy.js";
 import {
 	checkIdentity,
 	detectValidationCommand,
@@ -38,7 +40,6 @@ import { runScriptCommand } from "./run-script-command.js";
 import {
 	type CheckCommandShape,
 	type CommandVerdict,
-	commandSteps,
 	shellCommandVerdict,
 	shellWritesOnlyNamedTargets,
 } from "./shell-command-verdict.js";
@@ -200,9 +201,9 @@ function gitPathOperands(command: string): string[] {
 	const targets: string[] = [];
 	for (const segment of commandArgumentSegments(command)) {
 		if (segment[0] !== "git") continue;
-		const subcommand = segment[1];
-		if (subcommand === undefined || !GIT_PATH_MUTATIONS.has(subcommand)) continue;
-		for (const token of segment.slice(2)) {
+		const git = readGitArgv(segment.slice(1));
+		if (git.subcommand === null || !GIT_PATH_MUTATIONS.has(git.subcommand)) continue;
+		for (const token of git.rest) {
 			if (token.startsWith("-")) continue;
 			targets.push(token);
 		}
@@ -316,18 +317,19 @@ function runsOnlyDeclaredCatalogChecksAtRoot(
 	)
 		return false;
 	if (checkRunsOutside(command, base, catalogRoot)) return false;
-	const steps = commandSteps(command);
+	const steps = readCommand(command).checkSteps;
 	if (steps.length === 0 || steps.some((step) => step.grouped)) return false;
 	const catalogStepIndices = new Set(catalogRuns.flatMap((run) => run.steps));
 	const [first] = steps;
+	const firstArgv = first?.argv ?? [];
 	const hasLeadingCd =
-		first?.argv[0] === "cd" &&
-		first.argv.length === 2 &&
-		first.literal &&
+		firstArgv[0] === "cd" &&
+		firstArgv.length === 2 &&
+		first?.literal === true &&
 		first.joinedBy === "&&" &&
 		steps.length > 1 &&
-		!first.argv[1]?.startsWith("-") &&
-		path.resolve(base, first.argv[1] as string) === targetCwd;
+		!firstArgv[1]?.startsWith("-") &&
+		path.resolve(base, firstArgv[1] as string) === targetCwd;
 	for (const [index, step] of steps.entries()) {
 		if (catalogStepIndices.has(index)) continue;
 		if (index === 0 && hasLeadingCd) continue;

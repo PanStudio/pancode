@@ -14,8 +14,9 @@ import { ToolNames } from "../../../core/tool-names.js";
 import { pancodeCredentialStorePaths } from "../../../lib/secrets/secret-paths.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { resolveScratchDeleteOperands } from "../action-classifier.js";
-import { extractCommandPathWalks, shellCommandSteps } from "../command-path-walks.js";
+import { extractCommandPathWalks } from "../command-path-walks.js";
 import { expandsOnlyParameters, pinnedPancodeCommand } from "../command-pins.js";
+import { type CommandStepReading, readCommand } from "../command-reading.js";
 import { SHELL_MOVES } from "../command-readings.js";
 import { type ReadWord, recursiveReadTargets } from "../credential-recursive-read.js";
 import type { DamageControlMatch } from "../damage-control.js";
@@ -60,7 +61,7 @@ import type { ScriptLine } from "../script-shell.js";
 import { commandMoveBases } from "../script-shell.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
 import { SETTINGS_AUTHORITY_REASON, settingsMutationMatch } from "../settings-authority.js";
-import { hasUnparsedShellScript, shellScriptSources } from "../shell-segments.js";
+import { shellScriptSources } from "../shell-segments.js";
 import { mutationCandidates, skillMutationReason } from "../skill-authority.js";
 import type { YoloFloorHit } from "../yolo-floor.js";
 import {
@@ -427,7 +428,7 @@ function matchesUnplacedCredentialToken(
  */
 function unsafeStepInsideConfigDir(
 	command: string,
-	steps: ReturnType<typeof shellCommandSteps>,
+	steps: ReadonlyArray<CommandStepReading>,
 	isConfigDirTarget: (arg: string) => boolean,
 	isSafeOutsideConfigOperand: (arg: string) => boolean,
 ): boolean {
@@ -758,7 +759,7 @@ function credentialReadHit(
 	}
 	if (command === null) return null;
 	// Naming the directory reads the store unless every step only lists names/links or prints plain words.
-	const steps = shellCommandSteps(command);
+	const steps = readCommand(command).steps();
 	const listsOnly = steps.length > 0 && steps.every(isSafeListerStep) && expandsOnlyParameters(command);
 	// Resolve path tokens against every cd / env -C landing so `cd <cfg>/plugins && cat ../credentials.yaml` cannot escape (items 65, 224).
 	const expandedCommand = /\s/u.test(primaryConfigDir) ? command : replaceConfigDirVar(command, primaryConfigDir, false);
@@ -1160,7 +1161,7 @@ export function createEngineFloor(
 		// A leading `~`, `$HOME` or `${HOME}` is the operator's home only while nothing before it may set HOME (row 215).
 		const homeKnown = command === null || !commandMayChangeHome(command);
 		const runs = call.tool === ToolNames.Bash && command !== null ? yoloFloorScriptRuns(command, "~") : [];
-		if (call.tool === ToolNames.Bash && command !== null && hasUnparsedShellScript(command)) {
+		if (call.tool === ToolNames.Bash && command !== null && readCommand(command).unparsed) {
 			const cwds = commandMoveBases(command, callCwd);
 			const written = commandWrittenPaths(command, cwds ?? [callCwd], newWrittenPaths());
 			const budget = budgetFor();

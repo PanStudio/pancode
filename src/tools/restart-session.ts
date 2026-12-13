@@ -8,7 +8,8 @@ import { requestModelRestart, restartRequestUnavailable } from "../core/restart-
 import { runningPackageRoot } from "../core/running-build.js";
 import { ToolNames } from "../core/tool-names.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
-import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import type { ToolConfirmation } from "./tool-spec.js";
 
 /** Rule id of the approval card a model-requested restart opens. */
 const RESTART_SESSION_RULE_ID = "restart-session";
@@ -33,7 +34,7 @@ export function restartSessionWorkspaceRefusal(cwd: string, packageRoot = runnin
  * <continuation>`, once the turn ends and nothing is busy. Only the operator
  * approves it; at yolo nobody would, so it is refused back to the model.
  */
-export function createRestartSessionTool(deps: RestartSessionDeps): ToolSpec {
+export function createRestartSessionTool(deps: RestartSessionDeps): BuiltinToolSurface {
 	const refusal = (): string | null => {
 		const autonomy = deps.getAutonomy?.();
 		if (autonomy === "yolo") return "at autonomy yolo nobody approves a restart; ask the operator to type /restart";
@@ -50,8 +51,6 @@ export function createRestartSessionTool(deps: RestartSessionDeps): ToolSpec {
 			continuation: Type.String({ description: "What the restarted session does next" }),
 			reason: Type.Optional(Type.String({ description: "Why a restart is needed" })),
 		}),
-		baseActionClass: "write",
-		executionMode: "sequential",
 		confirmationFor(args): ToolConfirmation | undefined {
 			if (refusal() !== null || continuationOf(args) === "") return undefined;
 			const reason = typeof args.reason === "string" && args.reason.trim() ? `\nReason: ${args.reason.trim()}` : "";

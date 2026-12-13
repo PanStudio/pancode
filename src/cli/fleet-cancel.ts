@@ -46,11 +46,13 @@ import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { liveSessionView, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
+import { leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const CANCEL_USAGE = "usage: pancode fleet cancel <runId> [--json] [--reason <text>]";
-const STOP_USAGE = "usage: pancode fleet stop <fleetRootId> [--json] [--reason <text>]";
+const CANCEL_USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet cancel")}`;
+const STOP_USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet stop")}`;
 const CANCEL_PATH = ["fleet", "cancel"] as const;
 const STOP_PATH = ["fleet", "stop"] as const;
 /** Owner ticks run about once a second; this covers a slow finalizer and receipt write. */

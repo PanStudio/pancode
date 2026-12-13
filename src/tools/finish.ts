@@ -14,8 +14,9 @@ import { effectiveToolCall } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
 import type { CompletionFact } from "../domains/middleware/index.js";
 import { StringEnum } from "../engine/ai.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { claimsToolsGone, TOOLS_OPEN_REFUSAL } from "./limitation.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /**
  * How a turn ended as the host seals it (fleet design 4.3): the claim as given beside the host's assessment.
@@ -185,7 +186,7 @@ function normalizeLimitations(value: unknown): unknown {
 	});
 }
 
-export const finishTool: ToolSpec = {
+export const finishTool: BuiltinToolSurface = {
 	name: ToolNames.Finish,
 	// Lead with the work precondition: otherwise models call finish even on greetings (CLI-P49).
 	description:
@@ -198,8 +199,6 @@ export const finishTool: ToolSpec = {
 		unverified: Type.Optional(Type.Array(Type.String())),
 		remaining: Type.Optional(Type.Array(Type.String())),
 	}),
-	baseActionClass: "read",
-	executionMode: "sequential",
 	prepareArguments(args) {
 		return args.limitations === undefined ? args : { ...args, limitations: normalizeLimitations(args.limitations) };
 	},

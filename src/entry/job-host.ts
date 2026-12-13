@@ -17,11 +17,11 @@ import type { SessionContract } from "../domains/session/contract.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
+import type { BuiltinToolSurface } from "../tools/builtin-tool-catalog.js";
 import type { McpCapabilitySource } from "../tools/gateway/mcp-capability-types.js";
 import { createJobTool } from "../tools/job.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { HostEffectCall, ToolRegistry } from "../tools/registry/contract.js";
-import type { ToolSpec } from "../tools/tool-spec.js";
 import { createJobEventHub, jobEventRunResult, mcpEventJobRefusal } from "./job-events.js";
 import {
 	createJobRuntime,
@@ -72,7 +72,7 @@ interface JobHostDeps {
 }
 
 interface JobHost {
-	tool: ToolSpec;
+	tool: BuiltinToolSurface;
 	operations: JobOperations;
 	attachChat(chat: ChatLoop): void;
 	bindNoticeSink(sink: JobNoticeSink): () => void;

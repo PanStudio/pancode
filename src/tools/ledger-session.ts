@@ -5,9 +5,9 @@ import type { LedgerBoardRef } from "../domains/dispatch/agent-ledger.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import { mergeFlowRestrictions } from "../domains/safety/index.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { createLedgerTool } from "./ledger.js";
 import type { RegistryDeps } from "./registry/contract.js";
-import type { ToolSpec } from "./tool-spec.js";
 
 /** Whether this process holds the board's ledger with that collective still open, which is where main's posts go. */
 function boardOpen(board: LedgerBoardRef): boolean {
@@ -15,7 +15,7 @@ function boardOpen(board: LedgerBoardRef): boolean {
 	return view !== undefined && view.close === undefined;
 }
 
-export function createSessionLedgerTool(dispatch: DispatchContract, flow?: RegistryDeps["flow"]): ToolSpec {
+export function createSessionLedgerTool(dispatch: DispatchContract, flow?: RegistryDeps["flow"]): BuiltinToolSurface {
 	return createLedgerTool({
 		resolveLedger(runId) {
 			const owner = dispatchOwnerOf(dispatch);

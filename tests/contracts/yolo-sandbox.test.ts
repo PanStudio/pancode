@@ -122,6 +122,7 @@ import { createTurnMiddleware } from "../../src/session-control/turn-middleware.
 import { type AgentRuntime, createTurnState } from "../../src/session-control/turn-state.js";
 import { resolveAgentTools, type ToolFinishEvent } from "../../src/tools/agent-tools.js";
 import { bashTool } from "../../src/tools/bash.js";
+import { type BuiltinToolSurface, builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
 import type {
 	PermissionRequiredMeta,
@@ -143,6 +144,8 @@ import {
 } from "../harness/scratch-env.js";
 import { createMemorySessionStub } from "../harness/session-loop-fixture.js";
 import { makeShortSocketDir } from "../harness/short-socket-dir.js";
+
+const asBuiltin = (spec: BuiltinToolSurface) => builtin(spec, { path: `src/tools/${spec.name}.ts`, scope: "core" });
 
 const OPERATOR_YOLO: OperatorYoloScope = { scratchRoots: [] };
 
@@ -194,13 +197,15 @@ function scopeRegistry(cwd: string, deps: Omit<RegistryDeps, "safety">) {
 	const { safety, seen } = scopeSpy(cwd);
 	const registry = createRegistry({ safety, ...deps });
 	const ran: Array<ToolInvokeOptions["operatorYolo"]> = [];
-	registry.register({
-		...bashTool,
-		run: async (_args, options) => {
-			ran.push(options?.operatorYolo);
-			return { kind: "ok", output: "" };
-		},
-	});
+	registry.register(
+		asBuiltin({
+			...bashTool,
+			run: async (_args, options) => {
+				ran.push(options?.operatorYolo);
+				return { kind: "ok", output: "" };
+			},
+		}),
+	);
 	return { registry, seen, ran };
 }
 
@@ -293,13 +298,13 @@ describe("true yolo", () => {
 		for (const autonomy of ["default", "yolo"] as const) {
 			const { events, invoke } = receipts();
 			const registry = registryAt(autonomy);
-			registry.register(writeTool);
+			registry.register(asBuiltin(writeTool));
 			await invoke(registry, ToolNames.Write, { path: join(root, `${autonomy}.txt`), content: autonomy });
 			strictEqual(readFileSync(join(root, `${autonomy}.txt`), "utf8"), autonomy);
 			strictEqual(events[0]?.autoApproved, autonomy === "yolo" ? "yolo" : undefined);
 			strictEqual(events[0]?.decision, "allowed");
 			registry.register(query);
-			registry.register(createGatewayTool({ registry }));
+			registry.register(asBuiltin(createGatewayTool({ registry })));
 			const queryArgs = { path: join(root, "query.txt"), content: "" };
 			await invoke(registry, ToolNames.Gateway, { op: "call", capability, args: queryArgs });
 			strictEqual(events[0]?.tool, ToolNames.Gateway);
@@ -317,7 +322,7 @@ describe("true yolo", () => {
 		}
 		const { events, invoke } = receipts();
 		const registry = registryAt("yolo");
-		registry.register({ ...writeTool, run: async () => ({ kind: "error", message: "execution failed" }) });
+		registry.register(asBuiltin({ ...writeTool, run: async () => ({ kind: "error", message: "execution failed" }) }));
 		await rejects(
 			invoke(registry, ToolNames.Write, { path: join(root, "failed.txt"), content: "x" }),
 			/execution failed/,
@@ -341,7 +346,7 @@ describe("true yolo", () => {
 				throw new Error("preparation failed");
 			},
 		});
-		preparationFailure.register(writeTool);
+		preparationFailure.register(asBuiltin(writeTool));
 		await rejects(
 			invoke(preparationFailure, ToolNames.Write, { path: join(root, "not-started.txt"), content: "x" }),
 			/preparation failed/,
@@ -349,7 +354,7 @@ describe("true yolo", () => {
 		strictEqual(existsSync(join(root, "not-started.txt")), false);
 		strictEqual(events[0]?.autoApproved, undefined);
 		preparationFailure.register(query);
-		preparationFailure.register(createGatewayTool({ registry: preparationFailure }));
+		preparationFailure.register(asBuiltin(createGatewayTool({ registry: preparationFailure })));
 		const queryArgs = { path: join(root, "not-queried.txt"), content: "" };
 		await rejects(
 			invoke(preparationFailure, ToolNames.Gateway, { op: "call", capability, args: queryArgs }),
@@ -1921,7 +1926,7 @@ describe("true yolo", () => {
 			autonomy: () => "yolo",
 			scratchRoots: () => [],
 		});
-		registry.register({ ...bashTool, run: async () => ({ kind: "ok", output: "ran" }) });
+		registry.register(asBuiltin({ ...bashTool, run: async () => ({ kind: "ok", output: "ran" }) }));
 		const refused = await registry.invoke({
 			tool: ToolNames.Bash,
 			args: { command: `: "$(cat <<X\nX\n)" ${"rm ".repeat(1000)}` },

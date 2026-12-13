@@ -6,6 +6,8 @@ export const spec = defineCommandSpec({
 	path: ["reset"],
 	summary: "recover or wipe PanCode state",
 	hidden: false,
+	usage: "reset --state|--data|--cache|--auth|--settings|--all [--dry-run] [--yes] [--json]",
+	effects: ["write-local", "destructive"],
 });
 
 export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
