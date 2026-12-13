@@ -262,9 +262,9 @@ function fleetHostActionRows(
 						}),
 						affordance: "opens guided setup",
 					}),
-					settingItem("fleet.hosts.discover", "Discover with Tailscale", {
-						label: "Discover with Tailscale",
-						description: "Find Tailscale peers and review them before adding remote worker hosts.",
+					settingItem("fleet.hosts.discover", "Find my machines", {
+						label: "Find my machines",
+						description: "Find your own computers from Tailscale and SSH config before adding remote worker hosts.",
 						presentationKind: "action",
 						submenu: fleetHostSettingsSubmenu("discover", {
 							text: textInputSubmenu,
@@ -272,7 +272,7 @@ function fleetHostActionRows(
 							refresh: () => options.requestRefresh?.(),
 							changed: options.onFleetSettingsChanged,
 						}),
-						affordance: "optional peer discovery",
+						affordance: "opens machine list",
 					}),
 				]
 			: []),

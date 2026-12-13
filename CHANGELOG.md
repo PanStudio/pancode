@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `pancode fleet hosts discover`, Settings → Workers (**Find my machines**) and first-run setup now list your own Tailscale computers and SSH config aliases together, filtering out other users' peers, tagged or shared peers and phones, noting that Windows machines cannot run workers, and reporting Tailscale SSH browser confirmation prompts during host setup.
 - After `/cwd` or Fork here into another folder, the model is told once that the conversation moved, so it does not reuse relative paths from the old folder.
 - `/cwd <folder>` moves the conversation you are in to another folder: PanCode asks you to trust that folder's project configuration first when it has any, then restarts there with the whole conversation. `/cwd` alone shows the current folder.
 - `/restart` now refuses while a scheduled job is active or paused and says how many, and after `/new` or `/resume` it reopens the conversation you are in instead of the one PanCode was started with.

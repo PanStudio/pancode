@@ -550,5 +550,5 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 async function finishDiscovery(wizard: Wizard, answers: Answers, contextWindow?: number): Promise<void> {
 	if (!answers.machine || wizard.host?.cancelled()) return;
 	await offerFirstRunInteropImport(wizard, answers.machine.report, contextWindow);
-	await offerComputers(wizard, await answers.machine.hosts);
+	await offerComputers(wizard, (await answers.machine.machines).computers);
 }
