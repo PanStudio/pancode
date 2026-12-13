@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A session started in a repository subdirectory now loads `.pancode/verifiers.yaml` from the enclosing project root so declared checks, sweep runs, and dispatch verification sealing resolve from that root.
 - A proof verification check run against another checkout or worktree now snapshots its inputs and binds its read-only sandbox to that checkout instead of the session directory.
 - A tool result carrying an information-flow label no longer drops its instruction-shaped content warning.
 - A git hook file written after a safety-judge approval no longer joins the hook baseline, so the next git command still asks the operator before running it outside the sandbox.

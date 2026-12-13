@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type Dirent, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { isVerificationScriptName, VERIFICATION_SCRIPT_FAMILY_HINT } from "../../core/verification-scripts.js";
 import { type DeclaredCheck, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "./catalog.js";
@@ -218,6 +219,10 @@ const RUN_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/u;
 /** One run of a sweep check, resolved: the check with the run directory on its argv, and that directory. */
 type SweepRunResolution = { ok: true; check: DeclaredCheck; run: string } | { ok: false; message: string };
 
+function checkRoot(workspaceRoot: string, check: DeclaredCheck): string {
+	return check.source.kind === "project-catalog" ? pancodeProjectRoot(workspaceRoot, "verifiers.yaml") : workspaceRoot;
+}
+
 /**
  * One run of a sweep check: `<id>/<run>` names a directory directly under the check's `runs`, and the check's argv
  * gains that directory as its last argument, written relative to the check's cwd. The run directory is part of the
@@ -237,10 +242,11 @@ function resolveSweepRun(workspaceRoot: string, check: DeclaredCheck, run: strin
 		};
 	}
 	const declaredRun = path.posix.join(check.runs, run);
+	const root = checkRoot(workspaceRoot, check);
 	try {
-		const resolved = resolveSafeCwd(declaredRun, workspaceRoot);
+		const resolved = resolveSafeCwd(declaredRun, root);
 		if (!statSync(resolved).isDirectory()) throw new Error("not a directory");
-		resolveSafeCwd(realpathSync(resolved), realpathSync(workspaceRoot));
+		resolveSafeCwd(realpathSync(resolved), realpathSync(root));
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		return { ok: false, message: `run directory ${declaredRun} is not a directory inside the workspace (${reason}).` };
@@ -254,7 +260,7 @@ export function sweepRunNames(workspaceRoot: string, check: DeclaredCheck): stri
 	if (check.runs === undefined) return [];
 	let entries: Dirent[];
 	try {
-		entries = readdirSync(resolveSafeCwd(check.runs, workspaceRoot), { withFileTypes: true });
+		entries = readdirSync(resolveSafeCwd(check.runs, checkRoot(workspaceRoot, check)), { withFileTypes: true });
 	} catch {
 		return [];
 	}
