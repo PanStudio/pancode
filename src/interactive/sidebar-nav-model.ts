@@ -497,7 +497,8 @@ function sessionNode(
 		member?.title ||
 		redactedPreview(member?.meta.firstMessagePreview) ||
 		id.slice(0, 8);
-	const safeHost = !ended && listing.host !== undefined && listing.host !== hostname() ? sanitizeCallTargetText(listing.host) : "";
+	const safeHost =
+		!ended && listing.host !== undefined && listing.host !== hostname() ? sanitizeCallTargetText(listing.host) : "";
 	const hostTag = safeHost.length > 0 ? `@${safeHost}` : "";
 	const word = listing.task
 		? `${sanitizeCallTargetText(listing.task.id)} ${listing.task.state}`
