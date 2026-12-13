@@ -105,7 +105,7 @@ function extractCommandReads(
 			immediate: tar.operands
 				.filter((operand) => operand.recurse)
 				.map((operand) => ({
-					word: readWord(args[operand.index] as ShellToken),
+					word: readWord(args[operand.index] as ShellToken, operand.offset),
 					chdirs: chdirs.slice(0, operand.dirs),
 					followsRoot: tar.follows,
 					followsInterior: tar.follows,

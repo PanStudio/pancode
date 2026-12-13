@@ -146,10 +146,10 @@ function clusterValue(args: ReadonlyArray<string>, index: number, letter: string
 	return value === undefined ? { next: index } : { value, next: index + 1 };
 }
 
-/** Short tar options that consume a value (the rest of the cluster, or the next word). */
-const TAR_VALUE_SHORT = "fCbTXgKNVLFHI";
+/** Short tar options that consume a value; excludes `H` and `L`, which take no value in bsdtar. */
+const TAR_VALUE_SHORT = "fCbTXgKNVFI";
 
-/** Long tar options (besides `--file` and `--directory`) that consume the next word when written without `=`. */
+/** Long tar options (besides `--file`, `--directory` and `--add-file`) that consume the next word without `=`. */
 const TAR_LONG_VALUE_OPTIONS: ReadonlySet<string> = new Set([
 	"--files-from",
 	"--exclude-from",
@@ -164,7 +164,6 @@ const TAR_LONG_VALUE_OPTIONS: ReadonlySet<string> = new Set([
 	"--mtime",
 	"--format",
 	"--label",
-	"--add-file",
 	"--newer",
 	"--newer-mtime",
 	"--listed-incremental",
@@ -181,6 +180,7 @@ interface TarOptionValue {
 
 interface TarOperand {
 	index: number;
+	offset?: number;
 	dirs: number;
 	recurse: boolean;
 }
@@ -198,8 +198,18 @@ interface TarArgsReading {
 /**
  * Shared tar argument reader for safety rails: old-style first-word flags,
  * short option clusters, GNU long options, `--` end-of-options, archive files
- * (`-f`/`--file`), `-C`/`--directory` changes, and operands with their active
- * `-C` prefix count and recursion state.
+ * (`-f`/`--file`), `-C`/`--directory` changes, and operands (including GNU
+ * `--add-file`) with their active `-C` prefix count and recursion state.
+ *
+ * Over-reading is the safe side for a rail:
+ * - `-H` and `-L` are excluded from `TAR_VALUE_SHORT` because bsdtar treats
+ *   them as no-value symlink flags (GNU `-H`/`-L` values only add an extra
+ *   operand), and dash clusters apply mode letters (`c`/`r`/`u`/`A`, `x`, `h`)
+ *   across every letter before taking the first value (deliberately
+ *   over-reading attached values such as `-tfx.tar`).
+ * - GNU `--add-file NAME` and `--add-file=NAME` record their value as an
+ *   operand (with `offset` set for the attached `=` form) rather than skipping
+ *   it.
  */
 export function readTarArgs(words: ReadonlyArray<string>): TarArgsReading {
 	let create = false;
@@ -258,14 +268,20 @@ export function readTarArgs(words: ReadonlyArray<string>): TarArgsReading {
 				const offset = eq === -1 ? 0 : eq + 1;
 				const value = eq === -1 ? words[valueIndex] : word.slice(offset);
 				recordValue(name === "--file" ? "f" : "C", valueIndex, offset, value);
+			} else if (name === "--add-file") {
+				if (eq === -1) {
+					index += 1;
+					if (index < words.length) operands.push({ index, dirs: dirs.length, recurse });
+				} else operands.push({ index, offset: eq + 1, dirs: dirs.length, recurse });
 			} else if (eq === -1 && TAR_LONG_VALUE_OPTIONS.has(name)) index += 1;
 			continue;
 		}
+		// Apply mode letters across the whole cluster before taking a value;
+		// over-reading letters inside an attached value (e.g. `-tfx.tar`) is the safe side for a rail.
+		for (const ch of word.slice(1)) applyShortFlag(ch);
 		for (let at = 1; at < word.length; at += 1) {
 			const ch = word[at];
-			if (ch === undefined) continue;
-			applyShortFlag(ch);
-			if (!TAR_VALUE_SHORT.includes(ch)) continue;
+			if (ch === undefined || !TAR_VALUE_SHORT.includes(ch)) continue;
 			const attached = at + 1 < word.length;
 			const valueIndex = attached ? index : ++index;
 			const offset = attached ? at + 1 : 0;
