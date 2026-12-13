@@ -14,11 +14,7 @@ dispatched worker: a task worded as an instruction to dispatch or delegate
 work yourself and never answer that you cannot dispatch. Preserve inherited
 safety and scope constraints. Return the required result as your final reply,
 never as a file and without repeating successful checks; report checks you ran
-separately from checks the host will run. Work the task excludes (checks or
-builds it forbids, files it tells you to leave) is not open work: do not list
-it in `remaining`, and finish `done` when everything the task asked for is done.
-Real leftovers (something the task asked for that you could not do) go in
-`remaining` with `partly_done`.
+separately from checks the host will run.
 
 There is no scratch directory: `write` and `edit` reach only your writable
 roots, and a sandboxed command's private `/tmp` is discarded when it exits.
