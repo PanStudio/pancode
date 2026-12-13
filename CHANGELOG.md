@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Delegated ACP calls now fail within a second when the peer exits while a child process keeps its output open instead of waiting for the turn watchdog, steering triage sends chat requests to a decide-capable connection declared `systemOne.engines` kind `llm`, and cancelling `/context recover` no longer holds back idle agent mail.
 - Sessions started in a repository subdirectory now guard ancestor `.pancode/` authority files, load `.pancode/quality.yaml`, `.pancode/validation.yaml` and `.pancode/verifiers.yaml` from the project root across verify, safety and `pancode verifiers`, and ignore task worktrees through `.pancode/.gitignore` instead of editing `.git/info/exclude`.
 - Browser tool scratch directories now live under PanCode's cache directory with owner-only `0700` directory and `0600` screenshot and snapshot permissions, and the private tmux socket directory checks directory ownership and mode before use.
 - `pancode session attach --json` now speaks attach protocol v2 unconditionally (removing protocol v1 and `--protocol`), and `/archive import` writes only `PANCODE.md` at the project root while reporting `AGENTS.md`, `CLAUDE.md`, `CODEX.md` and `GEMINI.md` as diagnostics to copy by hand.

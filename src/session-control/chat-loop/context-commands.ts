@@ -108,10 +108,12 @@ export function createChatLoopContextCommands(
 				);
 				throw error;
 			} finally {
-				// Recovery runs outside a tracked submit, so nothing else ends the run or the keepalive its requests armed. A
-				// reset during recovery already did both, and the stream and keepalive now belong to whatever ran since.
+				// Recovery runs outside a tracked submit, so nothing else ends the run, clears an interrupt raised during it,
+				// or stops the keepalive its requests armed. A reset during recovery already handled them, and the stream
+				// and keepalive now belong to whatever ran since.
 				if (loop.submitGeneration === generation) {
 					state.streaming = false;
+					clearActiveInterrupt(state);
 					loop.keepalive.cancel();
 				}
 				await continuity.pause();
