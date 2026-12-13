@@ -16,7 +16,11 @@ import { canonicalizePath } from "../core/path-canonical.js";
 import { pancodeWorkspaceRoot } from "../core/project-root.js";
 import { proxyEnvSummary } from "../core/proxy-env.js";
 import { mainRoute } from "../core/route-layers.js";
-import { sandboxAvailability, sandboxNetworkIsolation } from "../core/sandbox/availability.js";
+import {
+	sandboxAvailability,
+	sandboxAvailabilityNextStep,
+	sandboxNetworkIsolation,
+} from "../core/sandbox/availability.js";
 import { egressGrants, redactedUpstreamProxy } from "../core/sandbox/egress/policy.js";
 import { homeReadList } from "../core/sandbox/home-read-roots.js";
 import { homeReadsLine, planHomeReads } from "../core/sandbox/home-reads.js";
@@ -227,6 +231,9 @@ export function scratchRootFindings(
  */
 function sandboxStatusFinding(safety: SafetySettings): DoctorFinding {
 	const status = hostSandboxStatus(safety);
+	const detail = sandboxStatusLine(status);
+	const next =
+		status.outcome === "missing" || status.outcome === "lost" ? sandboxAvailabilityNextStep(status.reason) : null;
 	return {
 		ok: true,
 		name: "OS sandbox",
@@ -239,7 +246,7 @@ function sandboxStatusFinding(safety: SafetySettings): DoctorFinding {
 				: status.outcome === "off"
 					? "info"
 					: "warn",
-		detail: sandboxStatusLine(status),
+		detail: next === null ? detail : `${detail}; next: ${next}`,
 	};
 }
 
@@ -301,6 +308,16 @@ export function shellSandboxFinding(
 				};
 	const secretsWarn = secretFilesWarn(secretFiles);
 	const secretsScratchOnlyCap = secrets?.capped === true && !secretsWarn;
+	const detail = mainSandboxLine(
+		mode,
+		availability,
+		roots,
+		confinement,
+		secretFiles,
+		unixSockets,
+		mainEgressFacts(availability, effectiveSafety.egress),
+	);
+	const next = mode !== "off" && !availability.available ? sandboxAvailabilityNextStep(availability.reason) : null;
 	return {
 		ok: true,
 		name: "shell sandbox",
@@ -310,15 +327,7 @@ export function shellSandboxFinding(
 				: secretsScratchOnlyCap
 					? "info"
 					: "ok",
-		detail: mainSandboxLine(
-			mode,
-			availability,
-			roots,
-			confinement,
-			secretFiles,
-			unixSockets,
-			mainEgressFacts(availability, effectiveSafety.egress),
-		),
+		detail: next === null ? detail : `${detail}; next: ${next}`,
 	};
 }
 

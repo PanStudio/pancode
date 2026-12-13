@@ -4,6 +4,7 @@ import { type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns, spawn, 
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { endianness, homedir, machine, tmpdir } from "node:os";
 import path from "node:path";
+import { linuxInstallCommand } from "../install-command.js";
 import { isSameOrDescendant } from "../path-containment.js";
 import { buildBwrapInvocation, DEFAULT_BWRAP_PATH, SECCOMP_FILTER_STDIN } from "./bwrap.js";
 import { buildSeatbeltProfile, SEATBELT_EXECUTABLE } from "./seatbelt.js";
@@ -17,6 +18,12 @@ import type {
 } from "./types.js";
 
 const PROBE_TIMEOUT_MS = 5000;
+const APPARMOR_BWRAP_PROFILE = "/etc/apparmor.d/bwrap-userns-restrict";
+const MISSING_BWRAP_PREFIX = "bubblewrap (bwrap) is not installed; install it with: ";
+const APPARMOR_LOAD_PREFIX =
+	"AppArmor restricts unprivileged user namespaces and its bwrap profile is not loaded; load it with: ";
+const APPARMOR_CREATE_PREFIX =
+	"AppArmor restricts unprivileged user namespaces; create and load a bwrap profile with: ";
 
 function apparmorRestrictsUnprivilegedUserns(): boolean {
 	try {
@@ -24,6 +31,47 @@ function apparmorRestrictsUnprivilegedUserns(): boolean {
 	} catch {
 		return false;
 	}
+}
+
+function apparmorShippedBwrapProfileExists(): boolean {
+	try {
+		accessSync(APPARMOR_BWRAP_PROFILE, constants.F_OK);
+		return true;
+	} catch {
+		// Absent on older AppArmor releases (e.g. Ubuntu 24.04) and non-AppArmor hosts; write a profile instead.
+		return false;
+	}
+}
+
+function apparmorBwrapCause(bwrap: string): string {
+	if (bwrap === DEFAULT_BWRAP_PATH && apparmorShippedBwrapProfileExists()) {
+		return `${APPARMOR_LOAD_PREFIX}sudo apparmor_parser -r ${APPARMOR_BWRAP_PROFILE}`;
+	}
+	const command = `printf 'abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile bwrap ${bwrap} flags=(unconfined) {\\n  userns,\\n}\\n' | sudo tee /etc/apparmor.d/bwrap && sudo apparmor_parser -r /etc/apparmor.d/bwrap`;
+	return `${APPARMOR_CREATE_PREFIX}${command}`;
+}
+
+/**
+ * Next-step text for a doctor sandbox row whose backend is missing bwrap or AppArmor-blocked, else null.
+ * Includes `pancode doctor` so `withDoctorCommand` keeps this step instead of appending `pancode config inspect --json`.
+ */
+export function sandboxAvailabilityNextStep(reason: string | null): string | null {
+	if (reason === null) return null;
+	if (reason.startsWith(MISSING_BWRAP_PREFIX)) {
+		const command = reason.slice(MISSING_BWRAP_PREFIX.length);
+		if (command.startsWith("your package manager's install for ")) {
+			return "install bubblewrap, then `pancode doctor`";
+		}
+		return `\`${command}\`, then \`pancode doctor\``;
+	}
+	for (const prefix of [APPARMOR_LOAD_PREFIX, APPARMOR_CREATE_PREFIX]) {
+		const marker = `(${prefix}`;
+		const start = reason.indexOf(marker);
+		if (start !== -1 && reason.endsWith(")")) {
+			return `\`${reason.slice(start + marker.length, -1)}\`, then \`pancode doctor\``;
+		}
+	}
+	return null;
 }
 
 let cached: SandboxAvailability | null = null;
@@ -275,7 +323,7 @@ function bwrapVerdict(bwrap: string): Detected {
 		// EPERM/EACCES is policy (container mount/userns restriction or Ubuntu 24.04 AppArmor userns), not a broken install.
 		const cause =
 			/Permission denied/u.test(failure) && apparmorRestrictsUnprivilegedUserns()
-				? ` (AppArmor restricts unprivileged user namespaces; add an AppArmor profile granting userns to ${bwrap}, e.g. \`profile bwrap ${bwrap} flags=(unconfined) { userns, }\`, and load it with \`apparmor_parser -r\`)`
+				? ` (${apparmorBwrapCause(bwrap)})`
 				: /Operation not permitted/u.test(failure)
 					? " (the kernel or an enclosing container forbids the namespaces or mounts bubblewrap needs)"
 					: "";
@@ -313,7 +361,7 @@ function detect(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, osrelease?: s
 		if (!("path" in found)) {
 			return unavailable(
 				found.skipped.length === 0
-					? "bubblewrap (bwrap) is not installed; install it with your package manager (e.g. `apt install bubblewrap`)"
+					? `${MISSING_BWRAP_PREFIX}${linuxInstallCommand("bubblewrap")}`
 					: `no trusted bubblewrap (bwrap): ${found.skipped.join("; ")}`,
 			);
 		}

@@ -312,6 +312,7 @@
 - On a bare Linux server the installer names the missing piece and the install command for that distribution when curl or wget, CA certificates, tar, gzip or a SHA-256 tool is missing, instead of a generic network error.
 - Install, upgrade and setup output no longer wraps at 20 columns on a terminal that reports zero columns, and prints plain text without box glyphs under a dumb terminal, `NO_COLOR` or a C locale.
 - When `sudo` or a polkit-guarded command such as `systemctl restart` needs a password, the agent is told to ask you to run it yourself (Ctrl+Z, run it, `fg`) instead of being told to fake a terminal, and a failed `!sudo` line says the same.
+- With no bubblewrap, `pancode doctor` and the sandbox notices name the install command for your distribution, and on Ubuntu with AppArmor's user-namespace restriction they name the command that loads Ubuntu's shipped `bwrap-userns-restrict` profile (26.04) or writes one (24.04), instead of pointing at `pancode config inspect`.
 - `pancode gui --tailnet` and phone setup say how to install Tailscale, start its service or sign in, instead of only reporting it missing or signed out, and `pancode fleet hosts setup` names how to install the SSH client, create and copy a key, and put Node on a host.
 - In a terminal without menus (`TERM=dumb`), first-start setup hides the API key as you type it and starts the chat with the connection you just saved, where it echoed the key and then said no connection was configured.
 
