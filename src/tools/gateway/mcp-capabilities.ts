@@ -19,6 +19,7 @@ import {
 	readMcpServerCatalog,
 	resolveMcpServers,
 } from "../../domains/mcp/index.js";
+import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
 import { openAuthStorage } from "../../domains/providers/auth/index.js";
 import { mcpRemoteTransportIdentity, mcpTransportIdentity } from "../../domains/safety/information-flow.js";
 import type { StoreBackend } from "../../domains/store/index.js";
@@ -333,7 +334,8 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 		async list(invokeOptions) {
 			if (invokeOptions?.signal?.aborted) throw new McpError("aborted", "MCP discovery aborted");
 			const all = [...resolveStates().values()];
-			const results = await Promise.allSettled(all.map((state) => discover(state, invokeOptions?.signal)));
+			const discoveries = withPluginDiscoveryPass(() => all.map((state) => discover(state, invokeOptions?.signal)));
+			const results = await Promise.allSettled(discoveries);
 			for (const result of results) {
 				if (result.status === "rejected") throw result.reason;
 			}

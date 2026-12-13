@@ -6,16 +6,14 @@ import { parseCommandFlags } from "./lib/flags.js";
 import { helpRequested } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 
-const HELP = `pancode version [--worker-specs | --build | --sandbox | --json]
+const HELP = `pancode version [--build | --sandbox | --json]
 
-Print the PanCode version; pancode --version and -v are the same. --worker-specs
-prints the worker spec versions this install's worker reads, space separated. --build
-prints the id of this build, or unknown for a source run. --sandbox prints, as one
-JSON line, the OS sandbox a worker on this host would start: available, backend,
+Print the PanCode version; pancode --version and -v are the same. --build prints
+the id of this build, or unknown for a source run. --sandbox prints, as one JSON
+line, the OS sandbox a worker on this host would start: available, backend,
 reason, and network (null when it can also isolate the network, else why not).
---json prints the rest as
-one JSON document: version (the document schema, 1), pancodeVersion, label, commit,
-dirty, build and workerSpecs.
+--json prints the rest as one JSON document: version (the document schema, 1),
+pancodeVersion, label, commit, dirty and build.
 `;
 
 const VERSION_PATH = ["version"] as const;
@@ -24,10 +22,7 @@ const VERSION_PATH = ["version"] as const;
  * `--build` prints the id of the running build, or `unknown`, so fleet
  * preflight can tell two builds of one `-dev` version apart. A build older
  * than the flag rejects it, which preflight reads as an unknown build.
- * `--worker-specs` prints the worker spec versions this install's worker
- * reads, space separated, for fleet preflight. A build older than the flag
- * ignores it and prints its version line, which preflight reads as unreported.
- * Both plain forms are read by older preflights and stay byte-for-byte.
+ * The plain form is read by older preflights and stays byte-for-byte.
  * `--sandbox` prints this host's worker sandbox probe as one JSON line, so
  * fleet preflight can seal a remote worker's envelope from the host's own
  * answer. A build older than the flag rejects it, which reads as no sandbox.
@@ -39,7 +34,6 @@ export async function runVersionCommand(args: ReadonlyArray<string> = []): Promi
 	}
 	const json = args.includes("--json");
 	const parsed = parseCommandFlags(args, {
-		"worker-specs": { kind: "boolean" },
 		build: { kind: "boolean" },
 		sandbox: { kind: "boolean" },
 		json: { kind: "boolean" },
@@ -54,12 +48,9 @@ export async function runVersionCommand(args: ReadonlyArray<string> = []): Promi
 		return 2;
 	}
 	const { flags } = parsed;
-	const chosen = [
-		flags.json && "--json",
-		flags.build && "--build",
-		flags["worker-specs"] && "--worker-specs",
-		flags.sandbox && "--sandbox",
-	].filter((name): name is string => typeof name === "string");
+	const chosen = [flags.json && "--json", flags.build && "--build", flags.sandbox && "--sandbox"].filter(
+		(name): name is string => typeof name === "string",
+	);
 	if (chosen.length > 1) {
 		writeCliFailure({ path: VERSION_PATH, slug: "flag_conflict", message: `choose one of ${chosen.join(", ")}`, json });
 		return 2;
@@ -82,13 +73,7 @@ export async function runVersionCommand(args: ReadonlyArray<string> = []): Promi
 		process.stdout.write(`${JSON.stringify(hostSandboxReport(safety))}\n`);
 		return 0;
 	}
-	if (flags["worker-specs"]) {
-		const { WORKER_SPEC_VERSIONS } = await import("../lib/worker-wire/spec-contract.js");
-		process.stdout.write(`${WORKER_SPEC_VERSIONS.join(" ")}\n`);
-		return 0;
-	}
 	if (flags.json) {
-		const { WORKER_SPEC_VERSIONS } = await import("../lib/worker-wire/spec-contract.js");
 		const build = readBuildProvenance();
 		writeJson(
 			process.stdout,
@@ -98,7 +83,6 @@ export async function runVersionCommand(args: ReadonlyArray<string> = []): Promi
 				commit: build?.commit ?? null,
 				dirty: build?.dirty ?? null,
 				build: runningBuildId ?? null,
-				workerSpecs: [...WORKER_SPEC_VERSIONS],
 			}),
 		);
 		return 0;

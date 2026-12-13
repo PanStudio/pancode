@@ -55,7 +55,7 @@ import {
 	terminateRequestPath,
 } from "../lib/heartbeat/heartbeat.js";
 import { parseCommandFlags } from "./lib/flags.js";
-import { jsonFailure, writeJson } from "./lib/json-out.js";
+import { jsonDocument, jsonFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import type { SessionHistoryVerb } from "./session-history.js";
 import { canonicalExistingDir, liveOwnerControl, startHostSession } from "./session-host.js";
@@ -251,20 +251,17 @@ function runUnifiedList(options: { canonicalCwd: string | null; staleOnly: boole
 		? stateDirClockOffsetMs()
 		: 0;
 	if (json) {
-		process.stdout.write(
-			`${JSON.stringify(
-				{
-					stateDir: pancodeStateDir(),
-					staleAfterMs: HEARTBEAT_STALE_MS,
-					...(canonicalCwd !== null ? { cwd: canonicalCwd } : {}),
-					sessions: filtered.map(projectUnifiedSessionRow),
-					unreadable,
-					malformed,
-					clockOffsetMs,
-				},
-				null,
-				2,
-			)}\n`,
+		writeJson(
+			process.stdout,
+			jsonDocument({
+				stateDir: pancodeStateDir(),
+				staleAfterMs: HEARTBEAT_STALE_MS,
+				...(canonicalCwd !== null ? { cwd: canonicalCwd } : {}),
+				sessions: filtered.map(projectUnifiedSessionRow),
+				unreadable,
+				malformed,
+				clockOffsetMs,
+			}),
 		);
 		return 0;
 	}
@@ -328,33 +325,32 @@ function runList(args: ReadonlyArray<string>): number {
 	const clockSkewed = clockOffsetMs !== null && Math.abs(clockOffsetMs) > HEARTBEAT_SKEW_MS;
 	const views = listed.sessions.filter(
 		(view) =>
-			(!staleOnly || view.stale) && (canonicalCwd === null || canonicalDirOrResolve(view.record.cwd) === canonicalCwd),
+			(!staleOnly || view.stale) &&
+			(canonicalCwd === null || canonicalDirOrResolve(view.record.cwd) === canonicalCwd) &&
+			ownerOnThisHost(view) !== "gone",
 	);
 	if (json) {
-		process.stdout.write(
-			`${JSON.stringify(
-				{
-					stateDir: pancodeStateDir(),
-					staleAfterMs: HEARTBEAT_STALE_MS,
-					...(canonicalCwd !== null ? { cwd: canonicalCwd } : {}),
-					sessions: views.map((view) => ({
-						...view.record,
-						ageMs: Math.round(view.ageMs),
-						skewMs: Math.round(view.skewMs),
-						state: view.terminateRequested ? "terminating" : view.stale ? "stale" : "live",
-						attachAvailable: attachSocketReady(view.record.id),
-						control: liveOwnerControl(view, {
-							host: view.record.host,
-							pid: view.record.pid,
-							birth: view.record.birth,
-						}),
-					})),
-					malformed: listed.malformed,
-					clockOffsetMs,
-				},
-				null,
-				2,
-			)}\n`,
+		writeJson(
+			process.stdout,
+			jsonDocument({
+				stateDir: pancodeStateDir(),
+				staleAfterMs: HEARTBEAT_STALE_MS,
+				...(canonicalCwd !== null ? { cwd: canonicalCwd } : {}),
+				sessions: views.map((view) => ({
+					...view.record,
+					ageMs: Math.round(view.ageMs),
+					skewMs: Math.round(view.skewMs),
+					state: view.terminateRequested ? "terminating" : view.stale ? "stale" : "live",
+					attachAvailable: attachSocketReady(view.record.id),
+					control: liveOwnerControl(view, {
+						host: view.record.host,
+						pid: view.record.pid,
+						birth: view.record.birth,
+					}),
+				})),
+				malformed: listed.malformed,
+				clockOffsetMs,
+			}),
 		);
 		return 0;
 	}
@@ -434,9 +430,7 @@ async function runStart(args: ReadonlyArray<string>): Promise<number> {
 	});
 	if (!result.ok) return startFailure(json, result.slug, result.message, result.exitCode);
 	if (json) {
-		process.stdout.write(
-			`${JSON.stringify({ ok: true, deduplicated: result.deduplicated, session: result.session }, null, 2)}\n`,
-		);
+		writeJson(process.stdout, jsonDocument({ ok: true, deduplicated: result.deduplicated, session: result.session }));
 	} else {
 		process.stdout.write(`${result.session.id}\n`);
 	}
@@ -532,26 +526,23 @@ function runInspect(args: ReadonlyArray<string>): number {
 	const attachAvailable = attachSocketReady(record.id);
 	const livenessState = view.terminateRequested ? "terminating" : view.stale ? "stale" : "live";
 	if (json) {
-		process.stdout.write(
-			`${JSON.stringify(
-				{
-					stateDir: pancodeStateDir(),
-					staleAfterMs: HEARTBEAT_STALE_MS,
-					session: {
-						...record,
-						ageMs: Math.round(view.ageMs),
-						skewMs: Math.round(view.skewMs),
-						state: livenessState,
-						owner,
-						terminateRequested: view.terminateRequested,
-						attachAvailable,
-						activity: record.activity ?? null,
-					},
-					clockOffsetMs,
+		writeJson(
+			process.stdout,
+			jsonDocument({
+				stateDir: pancodeStateDir(),
+				staleAfterMs: HEARTBEAT_STALE_MS,
+				session: {
+					...record,
+					ageMs: Math.round(view.ageMs),
+					skewMs: Math.round(view.skewMs),
+					state: livenessState,
+					owner,
+					terminateRequested: view.terminateRequested,
+					attachAvailable,
+					activity: record.activity ?? null,
 				},
-				null,
-				2,
-			)}\n`,
+				clockOffsetMs,
+			}),
 		);
 		return 0;
 	}
@@ -647,7 +638,7 @@ interface TerminateReport {
 }
 
 function emit(report: TerminateReport, json: boolean, code: number): number {
-	if (json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+	if (json) writeJson(process.stdout, jsonDocument({ ...report }));
 	else (code === 0 ? process.stdout : process.stderr).write(`pancode session terminate: ${printable(report.message)}\n`);
 	return code;
 }

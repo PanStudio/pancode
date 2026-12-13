@@ -407,7 +407,7 @@ Tool schemas are registered in [`src/tools/`](../../src/tools/registry.ts). Use 
 
 ### `context`
 
-Run `pancode context <subcommand> --help` for the installed usage. The subcommands are `init`, `refresh`, `wiki`, `reset`, `index`, `map`, `replay` and `working-set`; each rejects a flag it does not take.
+Run `pancode context <subcommand> --help` for the installed usage. The subcommands are `init`, `refresh`, `wiki`, `reset`, `index`, `map` and `working-set`; each rejects a flag it does not take.
 
 | Flag | Controls |
 |---|---|
@@ -423,26 +423,11 @@ Run `pancode context <subcommand> --help` for the installed usage. The subcomman
 | `--verify` | For `context init`, re-check every rule of the effective handbook against the current tree without a model, record the verdicts and exit 1 when a rule is stale or contradicted; with `--apply`, write a proposal without the flagged rules. For `context working-set`, compare each dispatched attempt's rendered context with the receipt it journaled and exit 1 on a mismatch. |
 | `--depth` | For `context init`, exploration bound: `quick` (8 calls, 2 minutes), `standard` (16, 4) or `deep` (32, 8). For `context wiki`, generation depth: `auto`, `simple`, `medium`, or `detailed`. |
 | `--connection`, `--model`, `--thinking` | For `context init` and `context wiki`, override the route for one run. `--model` and `--thinking` need `--connection` on `init`. The wiki accepts `off`, `low`, `medium` or `high` for `--thinking`. |
-| `--target` | For `context replay`, the fraction of the window an eviction batches down to, above 0 and below 1 and below `--threshold`. |
 | `--wiki` | For `context refresh`, also update the Markdown wiki. |
 | `--update`, `--retry-pending`, `--replan`, `--status` | For `context wiki`: force an update, retry pending pages once without replanning, rebuild the plan (not with `--retry-pending`), or print the wiki status. |
 | `--pages` | For `context wiki`, comma-separated plan page paths to write; a path the plan does not hold is an error. |
 | `--out` | For `context map`, where to write the architecture seed. |
-| `--json` | For `context index`, `context map` and `context init` (including `--verify` and `--accept`), emit machine-readable output; for `context replay`, `--json <path>` writes the stable JSON report to that path instead. |
-| `--sessions` | For `context replay`, one or more session ledger paths to replay. Either `--sessions` or `--synthetic` is required. |
-| `--synthetic` | For `context replay`, comma-separated ids of procedural corpora. |
-| `--threshold` | For `context replay`, the compaction threshold, above 0 and at most 1. |
-| `--budgets` | For `context replay`, comma-separated positive-integer token budgets each policy is replayed against. |
-| `--md` | For `context replay`, path to write the Markdown report to instead of printing it. |
-| `--min-evictable-tokens` | For `context replay`, non-negative integer tool-result size in tokens below which results are never evicted. |
-| `--no-filter` | For `context replay`, include every readable transcript instead of only the filtered active-path sessions. |
-| `--policies` | For `context replay`, comma-separated policy ids from none, random, age-horizon, structural-v1, structural-v2, oracle, or a rung composition (`<id>+<rung>`, `<id>-<rung>`, `rungs:<a>/<b>`). |
-| `--profile` | For `context replay`, `default`, `data-analysis`, or `web-design`; a non-default profile includes paired default-profile results over the same corpus. |
-| `--protect-last-steps` | For `context replay`, positive integer count of recent assistant steps whose observations are protected. |
-| `--protect-last-turns` | For `context replay`, integer (at least 1) count of recent user turns whose observations are never evicted. |
-| `--rearm-fraction` | For `context replay`, projected growth as a fraction of the window before another automatic reduction, at least 0 and below 1; default 0.1. |
-| `--overflow-fraction` | For `context replay`, modeled request-fit limit as a fraction of the budget; reduction bypasses the rearm band above it, default 0.95. |
-| `--seed` | For `context replay`, integer seed for the deterministic random policy. |
+| `--json` | For `context index`, `context map` and `context init` (including `--verify` and `--accept`), emit machine-readable output. |
 | `--session` | For `context working-set`, the session id or path whose working-set fold and path index are printed. `context working-set` needs `--session` or `--verify`. |
 
 ## Tool arguments

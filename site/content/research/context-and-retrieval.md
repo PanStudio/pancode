@@ -33,15 +33,9 @@ pancode semantic search "Which run produced the delayed oscillation?" --limit 5
 
 [Set up a local embedding route](/tutorials/semantic-context-and-recordings.html).
 
-## Planned evaluation
-
-Planned, not yet run.
-
-We plan to test long sessions with planted constraints, decisions, file paths, and test results before and after forked compaction (with default versus explicit retention instructions), measuring recall accuracy by fact type alongside prompt size and cache reuse.
-
 ## Build on it
 
-Use PanCode's compaction hooks, `/context board`, and semantic index as a foundation for custom summarization or retrieval experiments, or discuss the study in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
+Use PanCode's compaction hooks, `/context board`, and semantic index as a foundation for custom summarization or retrieval experiments, or share ideas in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
 
 ::: next
 - [Keep a long task on track](/tutorials/keep-long-coding-tasks-on-track.html)

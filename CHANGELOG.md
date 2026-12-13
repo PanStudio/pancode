@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Updated the startup banner tagline, switched `pancode session` `--json` success documents to compact `version: 1` JSON, and hid sessions whose local owner process has exited from plain `pancode session list`.
+- Removed `pancode version --worker-specs` and the `workerSpecs` field from `pancode version --json`, collapsing the worker specification wire contract to version 12.
+- Removed `pancode context replay`; the working-set replay bench is now a checkout-only script at `scripts/evals/working-set-replay/run.ts`.
 - Path-scoped project rules with a negated character class such as `[!!-~]` apply to directories again, removing a nested project settings file right after a settings save reloads, and a sent duplicate-issue comment no longer leaves its local body file behind.
 - An unpriced local model on a pool `pancode configure` detected is no longer refused at the session spend ceiling; a connection with explicit rates still counts against it.
 - Default route planning no longer gives `side` an unavailable `main` model, and the Ollama `cloud` naming rule no longer marks other local servers' models as hosted.

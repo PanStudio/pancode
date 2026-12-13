@@ -47,7 +47,7 @@ Nothing uploads. Read the dry run; `pancode telemetry import run.tar.gz` verifie
 
 Planned, not yet run.
 
-We plan to run repeated clean-checkout trials on fixed testable tasks across temperature settings and publish the spread in calls, tokens, cost, duration, and pass rates alongside `content-free` share archives so independent readers can verify what the archive format establishes offline.
+We plan to run repeated clean-checkout trials on fixed testable tasks with build, model and route held fixed and publish the spread in calls, tokens, cost, duration, and pass rates alongside `content-free` share archives so independent readers can verify what the archive format establishes offline.
 
 ## Build on it
 

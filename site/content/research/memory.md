@@ -43,7 +43,7 @@ pancode telemetry tokens --session <id> --by-source --json
 
 Planned, not yet run.
 
-We plan to compare structural eviction, age-only eviction, and no working-set eviction on multi-turn tasks long enough to trigger repeated reductions, tracking fresh input, cache rewrites, summary size, and task pass rates. Adding a toggle for cache-price weighting is part of making this layer easier to plug into and evolve.
+We plan to compare two working-set eviction rules on multi-turn tasks long enough to trigger repeated reductions, tracking fresh input, cache rewrites, summary size, and task pass rates.
 
 ## Open questions
 

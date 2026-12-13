@@ -4,6 +4,7 @@ import type { DynamicToolName } from "../../../core/tool-names.js";
 import { isMcpResourceCapability } from "../../../core/tool-names.js";
 import { errorText } from "../../../core/type-guards.js";
 import { McpError, mcpClientSkills, pluginServerRevocation } from "../../../domains/mcp/index.js";
+import { withPluginDiscoveryPass } from "../../../domains/plugins/index.js";
 import type {
 	GatewayMcpServer,
 	McpCapabilitySource,
@@ -186,18 +187,27 @@ export async function resolveMcpEventServer(
 	id: string,
 	launch?: McpLaunchOptions,
 ): Promise<McpEventServer> {
-	const authorityRefusal = checkMcpEventAuthority(scope, id, launch);
-	if (authorityRefusal !== null) return { refusal: authorityRefusal };
-	const state = scope.resolveStates().get(id);
-	if (state === undefined) return { refusal: `no MCP server named '${id}' is declared` };
-	// A subscriber reconnecting after the server exited gets a relaunch, the way a failed tool call's next call does.
-	const exited = state.client?.state().status;
-	if (state.failure === null && (exited === "failed" || exited === "closed")) {
-		const reason = state.client?.state();
-		state.failure = reason?.status === "failed" ? reason.reason : "the server exited";
-	}
+	const started = withPluginDiscoveryPass((): { refusal: string } | { state: ServerState; discovery: Promise<void> } => {
+		const authorityRefusal = checkMcpEventAuthority(scope, id, launch);
+		if (authorityRefusal !== null) return { refusal: authorityRefusal };
+		const state = scope.resolveStates().get(id);
+		if (state === undefined) return { refusal: `no MCP server named '${id}' is declared` };
+		// A subscriber reconnecting after the server exited gets a relaunch, the way a failed tool call's next call does.
+		const exited = state.client?.state().status;
+		if (state.failure === null && (exited === "failed" || exited === "closed")) {
+			const reason = state.client?.state();
+			state.failure = reason?.status === "failed" ? reason.reason : "the server exited";
+		}
+		try {
+			return { state, discovery: scope.discover(state, launch?.signal) };
+		} catch (error) {
+			return { refusal: `MCP server '${id}' could not be reached: ${errorText(error)}` };
+		}
+	});
+	if ("refusal" in started) return started;
+	const { state, discovery } = started;
 	try {
-		await scope.discover(state, launch?.signal);
+		await discovery;
 	} catch (error) {
 		return { refusal: `MCP server '${id}' could not be reached: ${errorText(error)}` };
 	}

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { WorkingSetSettings } from "../../../../core/defaults.js";
-import { resolveComposedPolicy } from "../policies/compose.js";
-import { resolveWorkingSetProfile } from "../policies/profiles.js";
+import type { WorkingSetSettings } from "../../../src/core/defaults.js";
+import { resolveWorkingSetProfile } from "../../../src/domains/context/working-set/policies/profiles.js";
+import { composedRungIds } from "./controls.js";
 import type { ReplayLoadCascade } from "./load-pancode.js";
 import type { ReplayMetricAggregate, ReplayMetrics } from "./metrics.js";
 
@@ -70,7 +70,7 @@ function profileObject(input: ReplayReportInput) {
 		pinLastNumericBash: profile.pinLastNumericBash ?? 0,
 		pinLastReadOfEdited: [...(profile.pinLastReadOfEdited ?? [])],
 		pinRecalledTwice: Object.fromEntries(
-			input.config.policies.map((id) => [id, resolveComposedPolicy(id)?.pinRecalledTwice ?? false]),
+			input.config.policies.map((id) => [id, composedRungIds(id)?.includes("recalled_twice") ?? false]),
 		),
 		ageOrder: profile.ageOrder,
 	};

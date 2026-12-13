@@ -36,13 +36,12 @@ import {
 	serializeWorkerRuntimeDescriptor,
 	WORKER_PROTECTED_ARTIFACT_STATE_VERSION,
 	WORKER_REFUSAL_LIMIT,
-	WORKER_SPEC_HOOKLESS_VERSION,
+	WORKER_SPEC_VERSION,
 	type WorkerBudget,
 	type WorkerGrantBinding,
 	type WorkerPromptMessage,
 	type WorkerScopedRule,
 	workerSpecToolNames,
-	workerSpecVersionFor,
 } from "../../lib/worker-wire/spec-contract.js";
 import { shareWorktreeDependencies } from "../../tools/task-worktree-dependencies.js";
 import type { AgentRecipe } from "../agents/recipe.js";
@@ -384,7 +383,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 					},
 				}
 			: {}),
-		specVersion: WORKER_SPEC_HOOKLESS_VERSION,
+		specVersion: WORKER_SPEC_VERSION,
 		settingsFingerprint: computeSettingsFingerprint(settings ?? null),
 		systemPrompt: input.systemPrompt,
 		dynamicPromptMessages: input.dynamicPromptMessages,
@@ -534,8 +533,6 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 			...hook,
 			...(hook.tools ? { tools: [...hook.tools] } : {}),
 		}));
-	// Only a hooked spec needs version 9, so a host one release behind still serves the rest.
-	spec.specVersion = workerSpecVersionFor(spec);
 	if (input.req.trustProjectCompatRoots !== undefined) {
 		spec.trustProjectCompatRoots = input.req.trustProjectCompatRoots;
 	} else if (settings) {

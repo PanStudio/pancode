@@ -366,7 +366,3 @@ export const RUNGS: ReadonlyMap<RungId, Rung> = new Map<RungId, Rung>(
 		recalledTwiceRung,
 	].map((rung) => [rung.id, rung]),
 );
-
-export function isRungId(value: string): value is RungId {
-	return RUNGS.has(value as RungId);
-}

@@ -102,6 +102,7 @@ use system `/tmp` or commit run output under `scripts/`.
 - `evals/handbook-bench.mjs`: scores a handbook by what it does for the agents that read it.
 - `evals/eval-onboarding.ts`: `pnpm run eval:onboarding`.
 - `evals/prompt-eval/`: `pnpm run eval:prompts`; see its README.
+- `evals/working-set-replay/run.ts`: replays session ledgers or made-up chats through the working-set rules and counts what each rule throws away too early; needs no model.
 
 `maint/` (maintenance and local setup):
 
