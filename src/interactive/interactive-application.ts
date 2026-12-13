@@ -447,6 +447,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 					onError: (message) => notify("error", message, "sidebar:error"),
 					onActionOutcome: (result) => {
 						const outcome = result.outcome;
+						if (outcome.status === "done" && "notice" in outcome && outcome.notice) {
+							notify("info", outcome.notice, `sidebar:${result.kind}`);
+						}
 						if ((outcome.status === "unavailable" || outcome.status === "blocked") && outcome.reason) {
 							notify("info", outcome.reason, `sidebar:${result.kind}`);
 						}

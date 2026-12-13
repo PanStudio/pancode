@@ -39,6 +39,8 @@ import type {
 	PantermLaneRequest,
 	PantermLaneResult,
 	PantermOpenTabRequest,
+	PantermRemoteActionName,
+	PantermRemoteActionResult,
 	PantermSplitRequest,
 	PantermSshWorkspaceBindRequest,
 	PantermSshWorkspaceTargetResult,
@@ -988,6 +990,29 @@ export async function reportPantermAttachmentState(
 	);
 	if (!reply.ok) return reply;
 	return reply.value.length === 0 ? { ok: true } : failure("failed", "malformed window control reply");
+}
+
+const VALID_REMOTE_ACTIONS = new Set<PantermRemoteActionName>(["detach", "reattach", "end", "orphans"]);
+
+/** Read and clear any one-shot remote tab action (`end` / `orphans` / `reattach` / `detach`) queued on this pane. */
+export async function queryPantermRemoteAction(
+	paneId: string,
+	capability: string,
+	generation: string,
+	options: PantermControlOptions = {},
+): Promise<PantermRemoteActionResult> {
+	if (!isPantermDecimalPaneId(paneId)) return failure("refused", "remote-action requires a decimal pane id");
+	if (!isPantermRemoteCapability(capability)) return failure("refused", "remote-action requires a valid capability");
+	if (!DECIMAL_PANE_ID.test(generation)) return failure("refused", "remote-action requires a decimal generation");
+	const reply = await sendPantermControl(["remote-action", paneId, capability, generation], options);
+	if (!reply.ok) return reply;
+	if (reply.value.length !== 1) return failure("failed", "malformed remote-action reply");
+	const raw = reply.value[0] ?? "";
+	if (raw.length === 0) return { ok: true, action: null };
+	if (!VALID_REMOTE_ACTIONS.has(raw as PantermRemoteActionName)) {
+		return failure("failed", `unknown remote-action value: ${raw}`);
+	}
+	return { ok: true, action: raw as PantermRemoteActionName };
 }
 
 function clampLaneTimeoutMs(timeoutMs: number | undefined): number {

@@ -354,10 +354,10 @@ function workerNetworkPhrase(spec: WorkerSandboxSpec, availability: SandboxAvail
 			const origins = spec.egress?.origins ?? [];
 			const loopback =
 				availability.backend === "seatbelt"
-					? "a command reaches only the proxy on loopback, so a server it starts cannot be reached by its own clients"
+					? "a command also reaches every server on this Mac's localhost"
 					: "a server a command starts is reachable only inside the sandbox";
 			return origins.length === 0
-				? "network goes only through PanCode's proxy, which this run grants no host, so every connection is refused"
+				? `network goes only through PanCode's proxy, which this run grants no host, so every other host is refused, and ${loopback}`
 				: `network goes only through PanCode's proxy (HTTP(S)_PROXY and ALL_PROXY are set) to ${origins.join(", ")}; any other host is refused, and ${loopback}`;
 		}
 	}

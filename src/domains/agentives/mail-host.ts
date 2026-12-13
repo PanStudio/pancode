@@ -920,7 +920,7 @@ function createMailOps(core: MailCore): {
 					...(createdBy !== null ? { createdBy } : {}),
 					...(orphaned ? { orphaned: true as const } : {}),
 					...(view?.record.name !== undefined ? { name: view.record.name } : {}),
-					...(view !== undefined ? { cwd: view.record.cwd, surface: view.record.surface } : {}),
+					...(view !== undefined ? { cwd: view.record.cwd, host: view.record.host, surface: view.record.surface } : {}),
 					...(view === undefined
 						? { state: "ended" as const }
 						: view.record.activity !== undefined
