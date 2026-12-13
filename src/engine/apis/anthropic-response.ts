@@ -211,8 +211,7 @@ export function anthropicResponseStage(model: Model<Api>): RelayStage | undefine
 		thrown(base, phase) {
 			// Dispatch ran outside the old wrapper's try, so only throws while reading the stream are caught here.
 			if (phase === "open") return false;
-			if (base.errorMessage !== undefined)
-				base.errorMessage = withProxyConnectionNote(base.errorMessage, model.baseUrl);
+			if (base.errorMessage !== undefined) base.errorMessage = withProxyConnectionNote(base.errorMessage, model.baseUrl);
 			(base as AssistantMessage & { anthropicResponse?: AnthropicResponseObservation }).anthropicResponse = observation;
 			annotate(base);
 			return base;

@@ -103,8 +103,7 @@ export function modelIdStage(model: Model<Api>): RelayStage | undefined {
 			if (phase === "open") return false;
 			base.usage.cacheReadField = cacheReadField;
 			base.usage.cacheWriteField = cacheWriteField;
-			if (base.errorMessage !== undefined)
-				base.errorMessage = withProxyConnectionNote(base.errorMessage, model.baseUrl);
+			if (base.errorMessage !== undefined) base.errorMessage = withProxyConnectionNote(base.errorMessage, model.baseUrl);
 			base.responseModelIdObservation = observation();
 			return base;
 		},

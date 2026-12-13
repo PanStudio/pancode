@@ -49,7 +49,7 @@ export function unattachedStage(tools: ReadonlyArray<Tool> | undefined): RelaySt
 			return {
 				...(lastPartial ?? base),
 				stopReason: base.stopReason,
-				errorMessage: base.errorMessage,
+				...(base.errorMessage !== undefined ? { errorMessage: base.errorMessage } : {}),
 			};
 		},
 	};

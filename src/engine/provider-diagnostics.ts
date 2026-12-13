@@ -78,11 +78,12 @@ export function providerCallStage(model: Model<Api>, scope: ProviderCallScope = 
 				if (pancodePinnedPrefix !== undefined) {
 					// PanCode's compiler metadata never reaches Pi or a provider option surface (#423). PanCode's own Copilot adapter
 					// builds the session's system message itself, so a main call hands it the boundary (row 335).
-					effective =
+					const pinned: StreamOptions & { pancodeCopilotPinnedPrefix?: PinnedPromptPrefix } =
 						scope === "main" && model.api === "copilot-sdk"
 							? { ...providerOptions, pancodeCopilotPinnedPrefix: pancodePinnedPrefix }
 							: providerOptions;
-					const longRetention = effective.cacheRetention === "long";
+					effective = pinned;
+					const longRetention = pinned.cacheRetention === "long";
 					// Only the main thread splits; workers, side calls and any other API keep the request Pi built.
 					const split =
 						scope !== "main"
@@ -95,9 +96,9 @@ export function providerCallStage(model: Model<Api>, scope: ProviderCallScope = 
 										? (payload: unknown, prefix: PinnedPromptPrefix) => splitOpenAISystem(payload, prefix, longRetention)
 										: undefined;
 					if (split !== undefined) {
-						const onPayload = effective.onPayload;
+						const onPayload = pinned.onPayload;
 						effective = {
-							...effective,
+							...pinned,
 							onPayload: async (payload: unknown, currentModel: Model<Api>) => {
 								const replacement = await onPayload?.(payload, currentModel);
 								return split(replacement === undefined ? payload : replacement, pancodePinnedPrefix);

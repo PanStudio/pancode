@@ -263,7 +263,11 @@ export interface RetryHooks<R> {
 	 * attempt that threw or ended ends the output with its own `result()`, and a failed `again` forwards the deciding
 	 * event and keeps reading the first attempt.
 	 */
-	failed?(cause: unknown, phase: "attempt" | "again" | "unended", event?: AssistantMessageEvent): AssistantMessage | undefined;
+	failed?(
+		cause: unknown,
+		phase: "attempt" | "again" | "unended",
+		event?: AssistantMessageEvent,
+	): AssistantMessage | undefined;
 }
 
 /**

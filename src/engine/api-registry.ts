@@ -283,15 +283,7 @@ function scopedEngineStreamSimple(
 			}
 		: options;
 	const firstToken = call ? firstTokenStage(() => call.mark("firstToken"), call.delta) : undefined;
-	const stream = wrapEngineStream(
-		model,
-		context,
-		withResponse,
-		dispatchEngineStreamSimple,
-		scope,
-		research,
-		firstToken,
-	);
+	const stream = wrapEngineStream(model, context, withResponse, dispatchEngineStreamSimple, scope, research, firstToken);
 	// Pi's provider owns the request from here under transport option B; TTFT is firstToken minus send.end.
 	call?.stage("send", "end");
 	return stream;

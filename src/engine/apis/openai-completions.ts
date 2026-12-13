@@ -91,8 +91,8 @@ import {
 	thinkingLevelFromSimple,
 } from "./output-budget.js";
 import { withProxyConnectionNote } from "./proxy-connection-error.js";
-import { modelRoute } from "./route.js";
 import { residencyManagedFor } from "./residency.js";
+import { modelRoute } from "./route.js";
 import { pickSamplingProfile, samplingOverridesOverDefaults } from "./sampling-overrides.js";
 import type { EngineApiProvider } from "./types.js";
 
@@ -615,6 +615,7 @@ function modelIdCaptureStage(
 function litellmAdviceStage(model: Model<"openai-completions">): RelayStage | undefined {
 	const metadata = modelRoute(model);
 	if (metadata?.runtimeId !== "litellm") return undefined;
+	const connectionId = metadata.connectionId ?? model.provider;
 	let hasPartialResponse = false;
 	return {
 		name: "litellmAdvice",
@@ -625,7 +626,7 @@ function litellmAdviceStage(model: Model<"openai-completions">): RelayStage | un
 			if (event.type === "error" && event.reason !== "aborted" && event.error.stopReason !== "aborted") {
 				event.error.errorMessage = liteLLMRouteFailureMessage(
 					event.error.errorMessage,
-					metadata.connectionId,
+					connectionId,
 					model.id,
 					hasPartialResponse || event.error.content.length > 0,
 				);
@@ -636,7 +637,7 @@ function litellmAdviceStage(model: Model<"openai-completions">): RelayStage | un
 			if (via === "result" && message.stopReason === "error") {
 				message.errorMessage = liteLLMRouteFailureMessage(
 					message.errorMessage,
-					metadata.connectionId,
+					connectionId,
 					model.id,
 					hasPartialResponse || message.content.length > 0,
 				);
@@ -645,12 +646,7 @@ function litellmAdviceStage(model: Model<"openai-completions">): RelayStage | un
 		},
 		thrown(base) {
 			if (base.stopReason !== "aborted") {
-				base.errorMessage = liteLLMRouteFailureMessage(
-					base.errorMessage,
-					metadata.connectionId,
-					model.id,
-					hasPartialResponse,
-				);
+				base.errorMessage = liteLLMRouteFailureMessage(base.errorMessage, connectionId, model.id, hasPartialResponse);
 			}
 			return base;
 		},
@@ -1080,7 +1076,6 @@ function requiredToolArguments(tool: Tool): ReadonlyArray<string> {
 function hasEmptyArguments(args: Record<string, unknown>): boolean {
 	return Object.keys(args).length === 0;
 }
-
 
 function emptyErrorMessage(model: Model<Api>, message: string): AssistantMessage {
 	return {

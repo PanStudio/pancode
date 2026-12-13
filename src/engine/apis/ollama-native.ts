@@ -33,7 +33,7 @@ import {
 	type ThinkingLevel,
 } from "../../domains/providers/index.js";
 import { ollamaModelIds } from "../../domains/providers/runtimes/common/ollama-model-ids.js";
-import type { LocalModelQuirks, SamplingProfile } from "../../domains/providers/types/local-model-quirks.js";
+import type { SamplingProfile } from "../../domains/providers/types/local-model-quirks.js";
 import { calculateEngineCost } from "../ai.js";
 import { resolvedRequestContext } from "../context.js";
 import { createGemmaChannelFilter, usesGemmaChannelMarkers } from "../gemma-channel-filter.js";
@@ -64,8 +64,8 @@ import {
 	residencyManagedFor,
 } from "./residency.js";
 import { type ResidentModelInfo, residentMatchesKeep } from "./resident-models.js";
-import { pickSamplingProfile, samplingParamsFromProfile } from "./sampling-overrides.js";
 import { modelRoute } from "./route.js";
+import { pickSamplingProfile, samplingParamsFromProfile } from "./sampling-overrides.js";
 import type { EngineApiProvider } from "./types.js";
 
 const ownedModelsByConnection = new Map<string, Set<string>>();

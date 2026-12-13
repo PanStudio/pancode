@@ -137,7 +137,9 @@ async function runPrewarmAttempt(input: PrewarmRoundInput, scope: CallScope): Pr
 	// Narrow residency authority without changing prompt rendering. A warm may
 	// not inherit the foreground turn's implicit load/unload authorization.
 	const metadata = modelRoute(input.model);
-	const model: RoutedModel = metadata ? { ...input.model, pancode: { ...metadata, lifecycle: "user-managed" } } : input.model;
+	const model: RoutedModel = metadata
+		? { ...input.model, pancode: { ...metadata, lifecycle: "user-managed" } }
+		: input.model;
 	if (metadata?.runtimeId === "llamacpp") {
 		// A worker that disappeared after admission must not be JIT-loaded by
 		// the pinned llama router. This query is independent of prompt bytes.

@@ -184,10 +184,7 @@ export function toolArgumentStage(
 			if (event.type === "toolcall_delta") {
 				bytes += Buffer.byteLength(event.delta, "utf8");
 				if (bytes > byteLimit) {
-					return stop(
-						`arguments exceeded the ${byteLimit}-byte safety ceiling for this response's output allowance`,
-						ctl,
-					);
+					return stop(`arguments exceeded the ${byteLimit}-byte safety ceiling for this response's output allowance`, ctl);
 				}
 				const run = repeats.get(event.contentIndex) ?? new RepeatedArgumentRun();
 				repeats.set(event.contentIndex, run);
@@ -212,10 +209,7 @@ export function toolArgumentStage(
 			if (event.type === "done" || event.type === "error") {
 				lastPartial = event.type === "done" ? event.message : event.error;
 				if (argumentBytes(lastPartial) > byteLimit) {
-					return stop(
-						`arguments exceeded the ${byteLimit}-byte safety ceiling for this response's output allowance`,
-						ctl,
-					);
+					return stop(`arguments exceeded the ${byteLimit}-byte safety ceiling for this response's output allowance`, ctl);
 				}
 				// A provider's late success must not execute a cancelled partial
 				// batch. Retain its usage if it reported any before settlement.

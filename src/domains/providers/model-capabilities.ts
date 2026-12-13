@@ -61,12 +61,8 @@ function probedRouteHints(caps: Partial<CapabilityFlags>): ProbedRouteHints | un
 		...(caps.preserveThinking !== undefined ? { preserveThinking: caps.preserveThinking } : {}),
 		...(caps.toolCallArgumentsFormat !== undefined ? { toolCallArgumentsFormat: caps.toolCallArgumentsFormat } : {}),
 		...(caps.outputLimitSource !== undefined ? { outputLimitSource: caps.outputLimitSource } : {}),
-		...(caps.servedSamplingDefaults !== undefined
-			? { servedSamplingDefaults: { ...caps.servedSamplingDefaults } }
-			: {}),
-		...(caps.recommendedSampling !== undefined
-			? { recommendedSampling: structuredClone(caps.recommendedSampling) }
-			: {}),
+		...(caps.servedSamplingDefaults !== undefined ? { servedSamplingDefaults: { ...caps.servedSamplingDefaults } } : {}),
+		...(caps.recommendedSampling !== undefined ? { recommendedSampling: structuredClone(caps.recommendedSampling) } : {}),
 	};
 	return Object.keys(probed).length > 0 ? probed : undefined;
 }

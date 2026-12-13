@@ -189,8 +189,7 @@ export function workerResponseStage(
 		},
 		event(event, ctl) {
 			if ("partial" in event) partial = event.partial;
-			if (event.type === "done" || event.type === "error")
-				partial = event.type === "done" ? event.message : event.error;
+			if (event.type === "done" || event.type === "error") partial = event.type === "done" ? event.message : event.error;
 			if (monotonicNow() >= deadline) {
 				expire();
 				return null;

@@ -152,10 +152,7 @@ export function transportStage(model: Model<Api>): RelayStage | undefined {
 			const onResponse = options?.onResponse;
 			return {
 				...routed,
-				onResponse: async (
-					response: { status: number; headers: Record<string, string> },
-					responseModel: Model<Api>,
-				) => {
+				onResponse: async (response: { status: number; headers: Record<string, string> }, responseModel: Model<Api>) => {
 					responseStatus = response.status;
 					await onResponse?.(response, responseModel);
 				},
