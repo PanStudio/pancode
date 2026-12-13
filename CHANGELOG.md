@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Guardian-approved command lessons now stay approved after many reminder-confirmed sessions instead of being demoted back to notes when newer reminder confirmations push their original approving verdicts out of the 32-verdict window.
 - Conversational lines such as "Forget about it" no longer match and forget a memory that happens to contain those letters inside another word, because non-exact typed forget requests now require at least one content term and whole-word matching.
 - Hourly memory hygiene now preserves unknown or damaged lines in `decisions.jsonl` instead of dropping them when trimming old undo snapshots, and new memory decisions start on a fresh line if the file ended with an incomplete line.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
