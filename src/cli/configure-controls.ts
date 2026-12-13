@@ -58,6 +58,8 @@ export function saveControl(path: string, input: string): void {
 
 export { orderedAreaControls } from "../core/settings-controls.js";
 
+const CLEAR_INSTRUCTION = "Clear the field to use the automatic/default behavior.";
+
 /** Open one fully explained, validated global setting edit. Returns a warning string when a post-save notice applies. */
 export async function editSettingControl(
 	prompts: ConfigurePrompts,
@@ -66,8 +68,13 @@ export async function editSettingControl(
 	prompts.clearScreen();
 	const presenter = createInstallPresenter({ stream: prompts.output });
 	presenter.header(control.label, "configure");
-	for (const line of controlInstructions(control).split("\n")) presenter.note(line);
 	const current = getAtPath(readSettings(), control.path);
+	const redactedCredentials = hasRedactedControlCredentials(control.path, current);
+	for (const line of controlInstructions(control).split("\n")) {
+		// A credentialed value prefills empty so the secret is never shown, so empty keeps it and `none` clears it.
+		if (redactedCredentials && line === CLEAR_INSTRUCTION) continue;
+		presenter.note(line);
+	}
 	presenter.fields([
 		["Setting", control.path],
 		["Current", formatControlValue(current, control.path)],
@@ -79,8 +86,6 @@ export async function editSettingControl(
 		return false;
 	}
 	const values = control.choices ?? (control.kind === "boolean" ? ["true", "false"] : undefined);
-	const redactedCredentials = hasRedactedControlCredentials(control.path, current);
-	// A credentialed value prefills empty so the secret is never shown, so empty keeps it and `none` clears it.
 	const promptLabel = redactedCredentials
 		? "New value (leave empty to keep current value, or enter none to clear)"
 		: "New value";

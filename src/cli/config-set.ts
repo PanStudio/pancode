@@ -24,7 +24,7 @@ import {
 	type SettingControl,
 	settingControl,
 } from "../core/settings-controls.js";
-import { type SettingsIssue, SettingsValidationError } from "../core/settings-issues.js";
+import { type SettingsIssue, SettingsValidationError, yamlErrorSummary } from "../core/settings-issues.js";
 import {
 	readLayeredSettings,
 	readStrictLayeredSettings,
@@ -116,7 +116,8 @@ function parseDocument(text: string | null, file: string): Record<string, unknow
 	try {
 		parsed = parseYaml(text);
 	} catch (error) {
-		throw new Error(`${file} cannot be parsed: ${describe(error)}`);
+		// The parser's excerpt quotes the file, which can hold the proxy's credentials; the summary names the line.
+		throw new Error(`${file} cannot be parsed: ${yamlErrorSummary(error)}`);
 	}
 	if (parsed === null || parsed === undefined) return {};
 	if (typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${file} does not hold a settings map`);
@@ -305,7 +306,9 @@ function unsetProject(path: string, cwd: string): string {
 
 /** The proxy's credentials are never printed; every other surface shows it through the same redaction. */
 function redactSettingValue(path: string, value: unknown): unknown {
-	return path === REDACTED_PROXY_PATH && typeof value === "string" ? redactedUpstreamProxy(value) : value;
+	if (path !== REDACTED_PROXY_PATH || value === null || value === undefined) return value;
+	// An unvalidated project file can hold any shape here, so only a string is shown, and only redacted.
+	return typeof value === "string" ? redactedUpstreamProxy(value) : "[hidden]";
 }
 
 function renderValue(value: unknown): string {

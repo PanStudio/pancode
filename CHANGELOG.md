@@ -8,7 +8,7 @@
 - The browser can take over a running session without ending it. A second tab or device joins as a read-only viewer, the holder hands control to a chosen viewer, any pending question stays open for the new holder, and only the owner can reclaim control after a disconnect.
 - The installer now covers three systems: Linux x64 with glibc 2.28 or newer (WSL included), Apple Silicon Macs and Windows x64. On Linux with an older glibc or musl, Linux on ARM, Intel Macs and Windows on ARM, the installer stops in one line and names the route that still works there: `npm install -g @panstudio/pancode`.
 - Releases reach you sooner: the Mac window is compiled for Apple Silicon only, an unchanged window is not compiled again, and a changed one recompiles only what changed.
-- Settings commands no longer print a password: `pancode config inspect` and `config get` show the upstream proxy with its credentials hidden and a connection's auth header values as `[hidden]`, and opening the proxy row in `pancode configure --settings` and pressing Enter keeps the saved proxy instead of clearing it (type `none` to clear).
+- `pancode config inspect`, `config get` and `config set` show the upstream proxy with its credentials hidden, and `config inspect` shows a connection's auth header values as `[hidden]`. In `pancode configure --settings`, pressing Enter on a proxy that carries credentials keeps it instead of clearing it; type `none` to clear it.
 
 ## 0.9.10 - 2026-12-13
 
