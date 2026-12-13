@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { dataClassWord } from "../../../../src/core/views/data-class-words.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { AcpRoutesSetParams } from "../../contracts/wire.js";
 import { type Client, emptyInput } from "../api/client.js";
@@ -13,7 +14,12 @@ import { emptyState, PANELS } from "../design/panel-model.js";
 import { StatusMark } from "../design/status.js";
 import { useRevealCurrent } from "../interaction/use-reveal-current.js";
 import { ConnectionSetup } from "./connection-onboarding.js";
-import { connectionAvailability, connectionEndpoint, connectionOperationView } from "./connections-model.js";
+import {
+	connectionAvailability,
+	connectionDataLabel,
+	connectionEndpoint,
+	connectionOperationView,
+} from "./connections-model.js";
 import { capabilityLabels } from "./model-picker-model.js";
 import {
 	type EditableRouteScope,
@@ -163,85 +169,91 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 						</section>
 					)}
 					<div className="config-entries">
-						{connections.data?.connections.map((connection) => (
-							<article className="trace-panel connection-card" key={connection.id} aria-label={connection.id}>
-								<h2>{connection.id}</h2>
-								<p>
-									{connection.runtime} · {connection.tier}
-								</p>
-								<p className="panel-marks">
-									<StatusMark {...connectionAvailability(connection)} />
-									<span>Health {humanizeKey(connection.health).toLowerCase()}</span>
-								</p>
-								<p className="config-path">{connectionEndpoint(connection)}</p>
-								<dl className="connection-card__model">
-									<dt>Default model</dt>
-									<dd>{connection.defaultModel ?? "Not reported"}</dd>
-								</dl>
-								<details>
-									<summary>
-										Known models · {connection.models.length}
-										{connection.modelsTruncated ? "+" : ""}
-									</summary>
-									{connection.models.length ? (
-										<ul>
-											{connection.models.map((model) => (
-												<li key={model}>{model}</li>
-											))}
-										</ul>
-									) : (
-										<PanelEmpty>{emptyState.emptyStore("model", "for this connection")}</PanelEmpty>
-									)}
-								</details>
-								<ConnectionSetup connectionId={connection.id} />
-								<div className="actions connection-card__actions">
-									<button
-										type="button"
-										disabled={busy}
-										onClick={() => tracking.start({ workspaceId: id, resourceId: connection.id, action: "probe" })}
-									>
-										Check connection
-									</button>
-									<button
-										type="button"
-										disabled={busy}
-										onClick={() => tracking.start({ workspaceId: id, resourceId: connection.id, action: "use" })}
-									>
-										Use for chat &amp; fleet
-									</button>
-								</div>
-								<details className="connection-card__advanced">
-									<summary>Credential & removal options</summary>
-									<div className="actions">
+						{connections.data?.connections.map((connection) => {
+							const dataLabel = connectionDataLabel(connection);
+							return (
+								<article className="trace-panel connection-card" key={connection.id} aria-label={connection.id}>
+									<h2>{connection.id}</h2>
+									<p>
+										{connection.runtime} · {connection.tier}
+									</p>
+									<p className="panel-marks">
+										<StatusMark {...connectionAvailability(connection)} />
+										<span>Health {humanizeKey(connection.health).toLowerCase()}</span>
+									</p>
+									<p className="config-path">{connectionEndpoint(connection)}</p>
+									<dl className="connection-card__model">
+										<dt>Default model</dt>
+										<dd>
+											{connection.defaultModel ?? "Not reported"}
+											{dataLabel ? ` · ${dataLabel}` : ""}
+										</dd>
+									</dl>
+									<details>
+										<summary>
+											Known models · {connection.models.length}
+											{connection.modelsTruncated ? "+" : ""}
+										</summary>
+										{connection.models.length ? (
+											<ul>
+												{connection.models.map((model) => (
+													<li key={model}>{model}</li>
+												))}
+											</ul>
+										) : (
+											<PanelEmpty>{emptyState.emptyStore("model", "for this connection")}</PanelEmpty>
+										)}
+									</details>
+									<ConnectionSetup connectionId={connection.id} />
+									<div className="actions connection-card__actions">
 										<button
 											type="button"
 											disabled={busy}
-											title="Remove the API key or login PanCode stored for this connection. The connection itself stays."
-											onClick={() => {
-												if (
-													window.confirm(
-														`Sign out of ${connection.id}? PanCode removes the credential it stored for this connection. The connection stays configured.`,
-													)
-												)
-													tracking.start({ workspaceId: id, resourceId: connection.id, action: "signout" });
-											}}
+											onClick={() => tracking.start({ workspaceId: id, resourceId: connection.id, action: "probe" })}
 										>
-											Sign out
+											Check connection
 										</button>
 										<button
 											type="button"
 											disabled={busy}
-											onClick={() => {
-												if (window.confirm(`Remove connection ${connection.id} and its routing references from user settings?`))
-													tracking.start({ workspaceId: id, resourceId: connection.id, action: "remove" });
-											}}
+											onClick={() => tracking.start({ workspaceId: id, resourceId: connection.id, action: "use" })}
 										>
-											Remove connection
+											Use for chat &amp; fleet
 										</button>
 									</div>
-								</details>
-							</article>
-						))}
+									<details className="connection-card__advanced">
+										<summary>Credential & removal options</summary>
+										<div className="actions">
+											<button
+												type="button"
+												disabled={busy}
+												title="Remove the API key or login PanCode stored for this connection. The connection itself stays."
+												onClick={() => {
+													if (
+														window.confirm(
+															`Sign out of ${connection.id}? PanCode removes the credential it stored for this connection. The connection stays configured.`,
+														)
+													)
+														tracking.start({ workspaceId: id, resourceId: connection.id, action: "signout" });
+												}}
+											>
+												Sign out
+											</button>
+											<button
+												type="button"
+												disabled={busy}
+												onClick={() => {
+													if (window.confirm(`Remove connection ${connection.id} and its routing references from user settings?`))
+														tracking.start({ workspaceId: id, resourceId: connection.id, action: "remove" });
+												}}
+											>
+												Remove connection
+											</button>
+										</div>
+									</details>
+								</article>
+							);
+						})}
 					</div>
 				</>
 			) : (
@@ -335,6 +347,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 															<code>{row.targetText}</code>
 															{row.fallbacks.length > 0 ? <small> (+{row.fallbacks.length})</small> : null}
 															{row.hosts.length > 0 ? <small> [{row.hosts.join(", ")}]</small> : null}
+															{row.dataClass ? <small> · {dataClassWord(row.dataClass)}</small> : null}
 															<br />
 															<small>{row.originText || "unrouted"}</small>
 															{isWhyOpen && <pre className="routing-why">{row.explanation.join("\n")}</pre>}

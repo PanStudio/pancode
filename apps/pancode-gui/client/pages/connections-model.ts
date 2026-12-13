@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { dataClassWord } from "../../../../src/core/views/data-class-words.js";
 import type { CliConnections } from "../../contracts/connections-cli.js";
 import type { Operation } from "../../contracts/operations.js";
 import { terminalOperation } from "../api/operation-request-model.js";
@@ -60,4 +61,12 @@ export function connectionAvailability(connection: Pick<CliConnection, "health" 
 
 export function connectionEndpoint(connection: Pick<CliConnection, "url" | "builtIn">): string {
 	return connection.url ?? (connection.builtIn ? "Built-in endpoint" : "Endpoint not reported");
+}
+
+/**
+ * Data-class label for a connection card (#50). The contract carries the default model's class only, so the card shows it
+ * beside the default model, where it cannot read as covering a router's other models.
+ */
+export function connectionDataLabel(connection: Pick<CliConnection, "data">): string | null {
+	return connection.data ? dataClassWord(connection.data) : null;
 }

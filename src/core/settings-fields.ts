@@ -83,6 +83,7 @@ export const SETTINGS_FIELD_NAMES = [
 	"currency",
 	"cwd",
 	"cycleSet",
+	"data",
 	"default",
 	"defaultModel",
 	"defaults",

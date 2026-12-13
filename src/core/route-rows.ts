@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Shared route row view model and snapshot builder for TUI `/routes`, CLI `pancode routes`, ACP, and GUI. */
 
+import { type DataClassFact, type DataDeclaration, dataClassOf } from "./data-class.js";
 import {
 	formatRouteEntry,
 	mainRoute,
@@ -44,6 +45,7 @@ export interface RouteRow {
 	readonly status: RouteResolution["status"];
 	readonly target: RouteTarget | null;
 	readonly targetText: string;
+	readonly dataClass?: DataClassFact;
 	readonly origin: RouteRowOrigin | null;
 	readonly originText: string;
 	readonly fallbacks: string[];
@@ -84,11 +86,20 @@ export type MeasureRouteOrder = (
 	hosts: ReadonlyArray<string>,
 ) => { targets: ReadonlyArray<RouteTarget>; reasons: ReadonlyArray<string> };
 
+interface RouteConnectionInfo {
+	readonly runtime: string;
+	readonly url?: string;
+	readonly data?: DataDeclaration;
+	readonly runtimeTier?: string;
+}
+
 export interface BuildRouteRowsOptions {
 	readonly agents?: ReadonlyArray<RouteAgentDescriptor>;
 	readonly probes?: RouteProbeSnapshot;
 	readonly unusable?: RouteUnusable;
 	readonly orderMeasured?: MeasureRouteOrder;
+	/** Lookup for connection metadata and runtime tier so core computes data class without importing a domain (#50). */
+	readonly connectionFor?: (connectionId: string) => RouteConnectionInfo | null | undefined;
 }
 
 export interface RouteTableSnapshot {
@@ -202,6 +213,29 @@ export function inferPlanMain(
 	return null;
 }
 
+export function routeConnectionLookup(
+	connections: ReadonlyArray<{
+		readonly id: string;
+		readonly runtime: string;
+		readonly url?: string;
+		readonly data?: DataDeclaration;
+	}>,
+	runtimeTierFor: (runtimeId: string) => string | undefined,
+): NonNullable<BuildRouteRowsOptions["connectionFor"]> {
+	const byId = new Map(connections.map((c) => [c.id, c]));
+	return (connectionId) => {
+		const conn = byId.get(connectionId);
+		if (conn === undefined) return null;
+		const runtimeTier = runtimeTierFor(conn.runtime);
+		return {
+			runtime: conn.runtime,
+			...(conn.url !== undefined ? { url: conn.url } : {}),
+			...(conn.data !== undefined ? { data: conn.data } : {}),
+			...(runtimeTier !== undefined ? { runtimeTier } : {}),
+		};
+	};
+}
+
 export function routeProbeSnapshot(
 	statuses: ReadonlyArray<{
 		readonly connection: { readonly id: string };
@@ -233,7 +267,12 @@ export function routeProbeSnapshot(
 export function buildRouteRow(
 	settings: RouteSettingsView,
 	spec: RoleSpec,
-	options: { probes?: RouteProbeSnapshot; unusable?: RouteUnusable; orderMeasured?: MeasureRouteOrder } = {},
+	options: {
+		probes?: RouteProbeSnapshot;
+		unusable?: RouteUnusable;
+		orderMeasured?: MeasureRouteOrder;
+		connectionFor?: BuildRouteRowsOptions["connectionFor"];
+	} = {},
 ): RouteRow {
 	let resolution = routeOf(settings, spec, options.unusable);
 	if (resolution.status === "routed" && resolution.order === "measured" && options.orderMeasured !== undefined) {
@@ -244,6 +283,8 @@ export function buildRouteRow(
 	const head = resolution.steps.find((step) => step.skipped === null);
 	const firstRaw = resolution.targets[0];
 	const target = firstRaw === undefined ? null : targetWithDefaultModel(settings, firstRaw);
+	const conn = resolution.status === "routed" && target !== null ? options.connectionFor?.(target.connection) : null;
+	const dataClass = target !== null && conn != null ? dataClassOf(conn, target.model, conn.runtimeTier) : undefined;
 	const origin = toRowOrigin(head);
 	return {
 		role: spec.id,
@@ -252,6 +293,7 @@ export function buildRouteRow(
 		status: resolution.status,
 		target,
 		targetText: resolution.status === "off" ? "off" : target === null ? "(unrouted)" : formatRouteTarget(target),
+		...(dataClass !== undefined ? { dataClass } : {}),
 		origin,
 		originText: origin === null ? "" : `${origin.scope}: ${origin.key}${origin.set ? ` in set ${origin.set}` : ""}`,
 		fallbacks: resolution.targets.slice(1).map((item) => formatRouteTarget(targetWithDefaultModel(settings, item))),
@@ -273,6 +315,7 @@ export function buildRouteRows(settings: RouteSettingsView, options: BuildRouteR
 		...(options.probes !== undefined ? { probes: options.probes } : {}),
 		...(options.unusable !== undefined ? { unusable: options.unusable } : {}),
 		...(options.orderMeasured !== undefined ? { orderMeasured: options.orderMeasured } : {}),
+		...(options.connectionFor !== undefined ? { connectionFor: options.connectionFor } : {}),
 	};
 	return collectRouteRoles(settings, options.agents).map((spec) => buildRouteRow(settings, spec, rowOptions));
 }

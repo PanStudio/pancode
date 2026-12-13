@@ -38,7 +38,7 @@ export interface OperatorProfile {
 	responsePosture?: ResponsePosture;
 	validationPreference?: ValidationPreference;
 	commitMessageStyle?: CommitMessageStyle;
-	/** Paths the operator wants kept local-only; advisory, surfaced to the agent. */
+	/** Advisory prompt reminder of paths to treat as private; enforced boundaries use informationFlow source rules (#50). */
 	localOnlyPaths?: string[];
 }
 
@@ -170,7 +170,7 @@ export function renderOperatorProfile(profile: OperatorProfile): RenderedOperato
 	if (profile.validationPreference) lines.push(`- Validation preference: ${profile.validationPreference}.`);
 	if (profile.commitMessageStyle) lines.push(`- Commit-message style: ${profile.commitMessageStyle}.`);
 	if (profile.localOnlyPaths && profile.localOnlyPaths.length > 0) {
-		lines.push(`- Keep local-only (do not push or share): ${profile.localOnlyPaths.join(", ")}.`);
+		lines.push(`- Treat as private: do not commit, push or paste these paths: ${profile.localOnlyPaths.join(", ")}.`);
 	}
 	if (lines.length === 0) return { text: "", tokenEstimate: 0 };
 	const full = `## Operator profile\n${lines.join("\n")}`;

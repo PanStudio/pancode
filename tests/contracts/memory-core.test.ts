@@ -741,21 +741,21 @@ describe("memory guardian gate", () => {
 				},
 				{ admit: false, kind: "quota", reason: "quota_unknown" },
 			],
-			["local without a measurement", { route: local }, { admit: true, kind: "local", timeoutMs: 60_000 }],
+			["local without a measurement", { route: local }, { admit: true, kind: "free", timeoutMs: 60_000 }],
 			[
 				"local with a measurement",
 				{ route: local, endpoint: { ...measured, generationTokensPerSecond: 50 } },
-				{ admit: true, kind: "local", timeoutMs: 50_000 },
+				{ admit: true, kind: "free", timeoutMs: 50_000 },
 			],
 			[
 				"local too slow to finish inside the cap",
 				{ route: local, endpoint: { ...measured, generationTokensPerSecond: 20 } },
-				{ admit: false, kind: "local", reason: "time_budget" },
+				{ admit: false, kind: "free", reason: "time_budget" },
 			],
 			[
 				"local endpoint with no free slot",
 				{ route: local, endpoint: { ...measured, occupied: 1, generationTokensPerSecond: 50 } },
-				{ admit: false, kind: "local", reason: "endpoint_busy" },
+				{ admit: false, kind: "free", reason: "endpoint_busy" },
 			],
 			[
 				"unpriced proxy",
@@ -798,7 +798,7 @@ describe("memory guardian gate", () => {
 				{ admit: true, kind: "unpriced", timeoutMs: 60_000 },
 			],
 			[
-				"declared local funding pool classifies as local and ignores cost ceiling and sideShare",
+				"declared local funding pool classifies as free and ignores cost ceiling and sideShare",
 				{
 					route: {
 						...metered,
@@ -811,7 +811,7 @@ describe("memory guardian gate", () => {
 					session: { spendUsd: 500, ceilingUsd: 5 },
 					sideShare: overShare,
 				},
-				{ admit: true, kind: "local", timeoutMs: 60_000 },
+				{ admit: true, kind: "free", timeoutMs: 60_000 },
 			],
 			[
 				"subscription quota route ignores sideShare governor",

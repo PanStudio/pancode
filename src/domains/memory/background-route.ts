@@ -17,9 +17,11 @@ import {
 } from "../../core/call-failure.js";
 import { codexAccountScope } from "../../core/codex-account.js";
 import type { PancodeSettings } from "../../core/config.js";
+import { conversationDataRefusal, dataClassOf } from "../../core/data-class.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
-import { keepRouteLayers, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
+import { type FundingDefinitions, resolveFundingBinding } from "../../core/funding-config.js";
+import { keepRouteLayers, mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import type { BackgroundSurfaceId } from "../../core/side-surfaces.js";
 import { requestedThinking } from "../../core/telemetry/call-effort.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
@@ -43,6 +45,7 @@ import {
 	coldRouteDecision,
 	endpointThroughput,
 	firstRuntimeResolutionError,
+	isModelRoutedRuntime,
 	modelEndpointKey,
 	modelLoadAllowanceMs,
 	modelStreamUsage,
@@ -237,6 +240,7 @@ function createSideShareGovernor(
 
 function backgroundRouteFacts(
 	refined: ReturnType<typeof prepareBackgroundMemoryModel>["refined"],
+	definitions: Readonly<FundingDefinitions> | undefined,
 ): BackgroundRouteFacts {
 	const pricing = resolveEffectivePricing(refined.connection, refined.runtime, refined.wireModelId);
 	return {
@@ -244,6 +248,10 @@ function backgroundRouteFacts(
 		rates: pricing.rates,
 		runtime: refined.runtime,
 		quotaProviderId: quotaProviderIdForRuntime(refined.runtimeId),
+		// The runtime tier no longer makes a route free (#50), so a declared local funding pool must reach the budget.
+		...(definitions !== undefined
+			? { funding: resolveFundingBinding(definitions, refined.connection.funding, undefined) }
+			: {}),
 	};
 }
 
@@ -251,6 +259,10 @@ type AdmitBackgroundModelFlow = (destination: {
 	connectionId: string;
 	runtimeId: string;
 	wireModelId: string;
+	origin: CallRouteOrigin;
+	/** The descriptor and runtime tier the step was prepared on, so the data gate judges the endpoint that will receive it (#50). */
+	connection: Pick<ConnectionDescriptor, "runtime" | "url" | "data" | "modelRouter">;
+	runtimeTier: string | undefined;
 }) => string | null;
 
 export function createBackgroundMemoryModelClient(
@@ -551,7 +563,7 @@ function prepareBackgroundMemoryRoute(
 	const routerKey = canonicalEndpointKey(refined.connection);
 	const endpointKey = backgroundMemoryEndpointKey(providers, refined.connection, refined.wireModelId, connections);
 	const foregroundEndpointKey = modelEndpointKey(refined.connection, refined.wireModelId);
-	const routeFacts = backgroundRouteFacts(refined);
+	const routeFacts = backgroundRouteFacts(refined, budget?.settings.funding);
 	return {
 		connectionId,
 		wireModelId: refined.wireModelId,
@@ -661,7 +673,14 @@ function prepareBackgroundMemoryRoute(
 					);
 					request.signal.throwIfAborted();
 					const refusal =
-						admitModelFlow?.({ connectionId, runtimeId: refined.runtimeId, wireModelId: refined.wireModelId }) ?? null;
+						admitModelFlow?.({
+							connectionId,
+							runtimeId: refined.runtimeId,
+							wireModelId: refined.wireModelId,
+							origin,
+							connection: refined.connection,
+							runtimeTier: refined.runtime.tier,
+						}) ?? null;
 					if (refusal !== null) throw markRouteRefusal(new TaskMemoryInformationFlowBlockedError(refusal));
 					// Preparation yielded after the middleware's first check. The wrapper
 					// rechecks occupancy and registers the preemptible hold in one
@@ -810,18 +829,40 @@ function memoryTotalTokens(usage: CallUsage): Fact<number> {
 const emitMemoryFlowNotice = declareRuntimeNoticeProducer("background-memory-flow", ["memory-flow-blocked"]);
 
 /**
- * Information-flow admission for background memory steps. The session's own
- * flow restrictions decide; the first refusal in a session is announced once,
- * and later refusals in that session stay quiet.
+ * Conversation-data gate for background memory, title and history calls (#50). The class comes from the descriptor
+ * the step was prepared on, and the main target from the live settings, so a /model switch moves the session's own
+ * model at once.
+ */
+export function memoryDataRefusal(getSettings: () => Readonly<PancodeSettings> | undefined): AdmitBackgroundModelFlow {
+	return (destination) => {
+		const settings = getSettings();
+		return conversationDataRefusal({
+			destination: {
+				connectionId: destination.connectionId,
+				model: destination.wireModelId,
+				fact: dataClassOf(destination.connection, destination.wireModelId, destination.runtimeTier),
+			},
+			main: settings ? mainRoute(settings) : null,
+			modelRouted: destination.connection.modelRouter === true || isModelRoutedRuntime(destination.runtimeId),
+			originScope: destination.origin.scope,
+		});
+	};
+}
+
+/**
+ * Information-flow and data-class admission for background memory steps (#50).
+ * The conversation-data gate runs before the session's flow restrictions; the
+ * first refusal in a session is announced once, and later refusals stay quiet.
  */
 export function createMemoryFlowAdmission(
 	admitModelFlow: AdmitBackgroundModelFlow,
 	currentSessionId: () => string | null,
 	bus: Pick<TelemetryHub, "emit">,
+	dataRefusal: AdmitBackgroundModelFlow,
 ): AdmitBackgroundModelFlow {
 	const memoryFlowNoticedSessions = new Set<string | null>();
 	return (destination) => {
-		const refusal = admitModelFlow(destination);
+		const refusal = dataRefusal(destination) ?? admitModelFlow(destination);
 		const sessionId = currentSessionId();
 		if (refusal !== null && !memoryFlowNoticedSessions.has(sessionId)) {
 			memoryFlowNoticedSessions.add(sessionId);

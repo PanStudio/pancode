@@ -3,6 +3,7 @@
 /** One `connections[]` entry: capabilities, auth, pricing, the LM Studio and LiteLLM blocks, and the funding pools and bindings it draws on. */
 
 import type { PancodeSettings } from "./config.js";
+import { DATA_CLASSES, type DataClass, type DataDeclaration } from "./data-class.js";
 import type { FundingBinding, FundingPool } from "./funding-config.js";
 import {
 	FUNDING_ID_PATTERN,
@@ -111,6 +112,34 @@ function validatePricing(
 	read.num("cacheRead", { min: 0 });
 	read.num("cacheWrite", { min: 0 });
 	return out;
+}
+
+function validateData(issues: Issues, path: string, value: unknown): DataDeclaration | undefined {
+	const expected = `${DATA_CLASSES.map((item) => `'${item}'`).join(", ")} or a map of model id to data class`;
+	if (typeof value === "string") {
+		if ((DATA_CLASSES as readonly string[]).includes(value)) return value as DataClass;
+		issues.add(path, `expected ${expected}, got ${describe(value)}`);
+		return undefined;
+	}
+	if (!isRecord(value)) {
+		issues.add(path, `expected ${expected}, got ${describe(value)}`);
+		return undefined;
+	}
+	const entries = Object.entries(value);
+	if (entries.length === 0) {
+		issues.add(path, "expected at least one model entry");
+		return undefined;
+	}
+	const out: Record<string, DataClass> = {};
+	for (const [modelId, rawClass] of entries) {
+		if (!modelId.trim() || modelId === "__proto__" || modelId === "constructor" || modelId === "prototype") {
+			issues.add(`${path}.${modelId}`, "expected a nonempty model id");
+			continue;
+		}
+		const parsed = expectEnum(issues, `${path}.${modelId}`, rawClass, DATA_CLASSES);
+		if (parsed !== undefined) out[modelId] = parsed;
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
 }
 
 type LmStudioLoadSetting = NonNullable<NonNullable<PancodeSettings["connections"][number]["lmstudio"]>["load"]>;
@@ -391,6 +420,7 @@ export function validateConnection(
 		"lifecycle",
 		"modelRouter",
 		"pricing",
+		"data",
 		"funding",
 		"cache",
 		"lmstudio",
@@ -424,6 +454,7 @@ export function validateConnection(
 	read.oneOf("lifecycle", ["user-managed", "pancode-managed"] as const);
 	read.bool("modelRouter");
 	read.custom("pricing", (p, v) => validatePricing(issues, p, v));
+	read.custom("data", (p, v) => validateData(issues, p, v));
 	read.custom("funding", (p, v) => validateFundingBinding(issues, p, v, funding));
 	if ("cache" in raw) {
 		if (!isRecord(raw.cache)) issues.add(`${path}.cache`, "expected a map");

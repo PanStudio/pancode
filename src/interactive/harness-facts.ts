@@ -454,11 +454,27 @@ function sameModelContextWindows(
 	return true;
 }
 
+function sameDataDeclaration(
+	a: ConnectionStatus["connection"]["data"],
+	b: ConnectionStatus["connection"]["data"],
+): boolean {
+	if (a === b) return true;
+	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+	const keysA = Object.keys(a);
+	if (keysA.length !== Object.keys(b).length) return false;
+	for (const key of keysA) {
+		if (a[key] !== b[key]) return false;
+	}
+	return true;
+}
+
 function sameConnectionStatus(a: ConnectionStatus | null, b: ConnectionStatus | null): boolean {
 	if (a === b) return true;
 	if (!a || !b) return false;
 	return (
 		a.connection.id === b.connection.id &&
+		a.connection.url === b.connection.url &&
+		sameDataDeclaration(a.connection.data, b.connection.data) &&
 		a.connection.defaultModel === b.connection.defaultModel &&
 		a.connection.contextTier === b.connection.contextTier &&
 		a.available === b.available &&
