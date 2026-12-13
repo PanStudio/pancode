@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The `beta` update channel is gone: `install.sh`, `install.ps1`, `pancode upgrade` and the update check follow `latest` only, `--channel`, `-Channel`, `PANCODE_CHANNEL` and `--version` accept `latest` (or an exact version), and release candidates are reached with `--version <version>`.
 - The desktop app's Models settings page now provides a data-class control for each configured connection (`connections[].data`).
 - Multi-word search in the desktop app's Settings, Hub, Programs, System health, External coding agents, Effective settings and setup wizard now matches separate terms in any order across fields.
 - In the desktop app, "Forget this browser" now clears saved prompt history, unsent attachment drafts and unsubmitted interview answers, deleting a saved task also clears its attachment draft, and hidden tabs stop refreshing session activity so idle agents can park.

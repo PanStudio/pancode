@@ -417,7 +417,7 @@ export const TOP_LEVEL_USAGE: Readonly<Record<string, string>> = {
 	tasks: "tasks [list] [--all] [--json]",
 	uninstall:
 		"uninstall [--keep-binary] [--keep-package] [--keep-config] [--keep-data] [--inactive] [--dry-run] [--yes] [--json]",
-	upgrade: "upgrade [--dry-run] [--channel=<latest|beta>] [--post-install] [--rollback] [--restart] [--json]",
+	upgrade: "upgrade [--dry-run] [--channel=latest] [--post-install] [--rollback] [--restart] [--json]",
 	usage: "usage [report] [--repo <path>] [--days <n>] [--json]",
 	version: "version [--worker-specs | --build | --sandbox | --json]",
 };

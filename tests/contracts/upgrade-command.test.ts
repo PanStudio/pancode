@@ -402,23 +402,6 @@ test("manual package managers get instructions without replacement and dry runs 
 	});
 	assert.equal(result.status, 1, result.stderr + result.stdout);
 	assert.match(result.stdout, /pnpm add -g/);
-	// npm has no beta dist-tag between pre-releases, so the beta command names the version beta resolves to.
-	const beta = await f.call(["--channel", "beta", "--json"], {
-		inspectInstallation: () => ({ ...inspectInstallation(f.entry), kind: "pnpm" }),
-		lookUpAvailableVersion: async (channel) => ({ asked: true, version: channel === "beta" ? "99.0.0" : null }),
-	});
-	assert.equal(beta.status, 1, beta.stderr + beta.stdout);
-	assert.match(beta.stdout, /pnpm add -g @panstudio\/pancode@99\.0\.0/);
-	assert.doesNotMatch(beta.stdout, /@beta/);
-	// Without a registry answer the beta check lists both tags, and the replacement waits for the version they name.
-	const unknownBeta = await f.call(["--channel", "beta", "--json"], {
-		inspectInstallation: () => ({ ...inspectInstallation(f.entry), kind: "pnpm" }),
-		lookUpAvailableVersion: async () => ({ asked: true, version: null }),
-	});
-	assert.equal(unknownBeta.status, 1, unknownBeta.stderr + unknownBeta.stdout);
-	assert.match(unknownBeta.stdout, /pnpm view @panstudio\/pancode dist-tags/);
-	assert.match(unknownBeta.stdout, /pnpm add -g @panstudio\/pancode@<version>/);
-	assert.doesNotMatch(unknownBeta.stdout, /@beta/);
 	// A newer npm version says nothing about what Homebrew would install.
 	const brew = await f.call(["--json"], {
 		inspectInstallation: () => ({ ...inspectInstallation(f.entry), kind: "homebrew" }),

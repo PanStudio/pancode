@@ -702,7 +702,7 @@ function writeManifest(root, old, node, current, previous, launcher, opts) {
 				current,
 				previous,
 				launcher: writeLauncher(root, node, launcher),
-				channel: opts.channel ?? (old?.channel || "latest"),
+				channel: opts.channel ?? "latest",
 				manager: opts.manager ?? (old?.manager || ""),
 				pathAdded: old?.pathAdded === true,
 				pathEntry: old?.pathEntry || "",
@@ -906,7 +906,6 @@ async function main() {
 			old?.current !== process.env.PANCODE_BACKGROUND_CURRENT ||
 			!old?.autoUpdate ||
 			old.versionPin ||
-			old.channel !== channel ||
 			process.env.PANCODE_AUTO_UPDATE === "0"
 		)
 			throw new Error("Background update policy changed; candidate not activated");
