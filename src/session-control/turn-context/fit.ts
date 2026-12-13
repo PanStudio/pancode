@@ -17,7 +17,7 @@ import { extractToolResult } from "../session-replay-messages.js";
 import type { LiveContextEstimate } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import { visibleMessages } from "./helpers.js";
-import type { TurnContextScope } from "./scope.js";
+import type { TurnContextAfterAnchor } from "./scope.js";
 
 /** A tool result cut to fit keeps at least this much, so what the model reads still says what to ask for next. */
 const BOUNDED_RESULT_MIN_CHARS = 2_048;
@@ -25,7 +25,7 @@ const BOUNDED_RESULT_MIN_CHARS = 2_048;
 const BOUNDED_RESULT_SLACK_CHARS = 1_024;
 
 /** What bounding the latest tool batch came to: it fits, there was nothing to cut, or even the cut floor overflows. */
-export type BoundBatchOutcome = { kind: "fit" } | { kind: "none" } | { kind: "short"; stop: string };
+type BoundBatchOutcome = { kind: "fit" } | { kind: "none" } | { kind: "short"; stop: string };
 
 /** Leading space plus `path` argument of the tool call `toolCallId`, or `""` when absent. */
 function toolCallPathTarget(messages: ReadonlyArray<AgentMessage>, toolCallId: string): string {
@@ -108,20 +108,7 @@ function cutLevel(sizes: ReadonlyArray<number>, reduction: number): number {
 	return BOUNDED_RESULT_MIN_CHARS;
 }
 
-export function createTurnContextFit(
-	shared: Pick<
-		TurnContextScope,
-		| "deps"
-		| "measuredAnchor"
-		| "observeHistory"
-		| "overflowInputPin"
-		| "pendingPolicyText"
-		| "pendingUserImages"
-		| "reconciledAnchor"
-		| "reconciledHistoryTokens"
-		| "routeTokenRatio"
-	>,
-) {
+export function createTurnContextFit(shared: TurnContextAfterAnchor) {
 	const liveContextEstimate = (
 		agentRuntime: AgentRuntime,
 		pendingUserText?: string,

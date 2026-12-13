@@ -79,7 +79,7 @@ import { createTurnContextMemory } from "./turn-context/memory.js";
 import { createTurnContextPrompt } from "./turn-context/prompt.js";
 import { createTurnContextProvider } from "./turn-context/provider.js";
 import { createTurnContextRoute } from "./turn-context/route.js";
-import type { TurnContextScope } from "./turn-context/scope.js";
+import type { TurnContextBaseScope, TurnContextLate, TurnContextScope } from "./turn-context/scope.js";
 import { createTurnContextSession } from "./turn-context/session.js";
 import { createTurnContextUsage } from "./turn-context/usage.js";
 import type { TurnMiddleware } from "./turn-middleware.js";
@@ -446,30 +446,30 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 	const observeHistory = (agentRuntime: AgentRuntime): MessageListDigests =>
 		historyFold.observe(visibleMessages(agentRuntime.agent.state.messages));
 	const overflowPinArmed = (): boolean =>
-		shared.overflowInputPin !== null && shared.overflowInputPin.sessionId === deps.session?.current()?.id;
+		base.overflowInputPin !== null && base.overflowInputPin.sessionId === deps.session?.current()?.id;
 	const pendingPolicyText = (): string | null => {
-		if (!shared.pendingPosture || !deps.prompts?.renderSessionPostureUpdate) return null;
+		if (!base.pendingPosture || !deps.prompts?.renderSessionPostureUpdate) return null;
 		const settings = deps.getSettings();
 		const autonomy = deps.getAutonomy?.() ?? settings.safety.autonomy ?? "default";
 		const confinement = effectiveYoloConfinement(settings.safety);
-		const autonomyChanged = autonomy !== shared.pendingPosture.effectiveAutonomy;
+		const autonomyChanged = autonomy !== base.pendingPosture.effectiveAutonomy;
 		const confinementChanged =
-			shared.pendingPosture.freezeConfinement &&
-			shared.pendingPosture.effectiveConfinement !== undefined &&
-			confinement !== shared.pendingPosture.effectiveConfinement;
+			base.pendingPosture.freezeConfinement &&
+			base.pendingPosture.effectiveConfinement !== undefined &&
+			confinement !== base.pendingPosture.effectiveConfinement;
 		if (!autonomyChanged && !confinementChanged) return null;
-		const cacheKey = shared.pendingPosture.freezeConfinement ? `${autonomy}:${confinement}` : autonomy;
-		let text = shared.pendingPosture.rendered.get(cacheKey);
+		const cacheKey = base.pendingPosture.freezeConfinement ? `${autonomy}:${confinement}` : autonomy;
+		let text = base.pendingPosture.rendered.get(cacheKey);
 		if (text === undefined) {
 			const liveInputs = livePostureInputs(
-				shared.pendingPosture.inputs,
+				base.pendingPosture.inputs,
 				autonomy,
 				confinement,
 				settings.safety.sandbox,
 				deps.sandboxAvailability,
 			);
 			text = deps.prompts.renderSessionPostureUpdate(autonomy, liveInputs);
-			shared.pendingPosture.rendered.set(cacheKey, text);
+			base.pendingPosture.rendered.set(cacheKey, text);
 		}
 		return text;
 	};
@@ -497,7 +497,7 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 	// submit consumes the set, stamps `promptCache.expectedColdReasons` on its
 	// first assistant entry, and shows one dim notice.
 	const pendingColdReasons = new Set<ExpectedColdReason>();
-	const shared: TurnContextScope = {
+	const base: TurnContextBaseScope = {
 		deps,
 		state,
 		middleware,
@@ -508,60 +508,10 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		memoryOrigin,
 		classifyCall,
 		budgetProducer,
-		get loadCacheCallBaseline() {
-			return cache.loadCacheCallBaseline;
-		},
-		get resetCacheCallBaseline() {
-			return cache.resetCacheCallBaseline;
-		},
-		get noteColdReason() {
-			return cache.noteColdReason;
-		},
-		get persistContextSnapshot() {
-			return sessionState.persistContextSnapshot;
-		},
-		get captureRuntimeContextSnapshot() {
-			return sessionState.captureRuntimeContextSnapshot;
-		},
-		get lastRecordedPromptHash() {
-			return sessionState.lastRecordedPromptHash;
-		},
-		get reconciledHistoryTokens() {
-			return anchors.reconciledHistoryTokens;
-		},
-		get summaryOnChatRoute() {
-			return routing.summaryOnChatRoute;
-		},
-		get livePrefixRoom() {
-			return routing.livePrefixRoom;
-		},
-		get routeCompaction() {
-			return routing.routeCompaction;
-		},
-		get liveContextEstimate() {
-			return fitting.liveContextEstimate;
-		},
-		get overflowFitTokens() {
-			return fitting.overflowFitTokens;
-		},
-		get pinOverflowFit() {
-			return fitting.pinOverflowFit;
-		},
-		get liveBudgetInput() {
-			return budgeting.liveBudgetInput;
-		},
-		get refreshLiveBudget() {
-			return budgeting.refreshLiveBudget;
-		},
-		get evictionAnchor() {
-			return anchors.evictionAnchor;
-		},
-		get carryReconciledAnchorThroughProjection() {
-			return anchors.carryReconciledAnchorThroughProjection;
-		},
-		get bindProviderCompaction() {
-			return providerReplay.bindProviderCompaction;
-		},
+		pendingColdReasons,
+		pendingPolicyText,
+		overflowPinArmed,
+		late: {} as TurnContextLate,
 		compactionController: null,
 		disposed: false,
 		currentContextSnapshot: null,
@@ -623,91 +573,75 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		pendingUserImages: [],
 		reductionPendingText: undefined,
 		lastCompactionCardSettled: false,
-		get notifyMemoryCommit() {
-			return notifyMemoryCommit;
-		},
-		get resolveProviderReplay() {
-			return providerReplay.resolveProviderReplay;
-		},
-		get controller() {
-			return controller;
-		},
-		pendingColdReasons,
-		pendingPolicyText,
-		get routeTokenRatio() {
-			return anchors.routeTokenRatio;
-		},
-		get measuredAnchor() {
-			return anchors.measuredAnchor;
-		},
-		get windowWithoutRuntime() {
-			return routing.windowWithoutRuntime;
-		},
-		overflowPinArmed,
-		get pendingUserInputTokens() {
-			return sessionState.pendingUserInputTokens;
-		},
-		get liveStreamingOutputTokens() {
-			return sessionState.liveStreamingOutputTokens;
-		},
-		get routeSuperseded() {
-			return routing.routeSuperseded;
-		},
-		get previewCompactionRoute() {
-			return routing.previewCompactionRoute;
-		},
-		get refreshAgentMessagesFromSession() {
-			return refreshAgentMessagesFromSession;
-		},
-		get runAutoCompact() {
-			return runAutoCompact;
-		},
-		get anchoredInputTokens() {
-			return fitting.anchoredInputTokens;
-		},
-		get overflowStop() {
-			return fitting.overflowStop;
-		},
-		get latestBatchOutgrowsRoom() {
-			return fitting.latestBatchOutgrowsRoom;
-		},
-		get boundBatchToFit() {
-			return fitting.boundBatchToFit;
-		},
-		get contextFold() {
-			return contextFold;
-		},
-		get bindMemoryScope() {
-			return bindMemoryScope;
-		},
-		get unsubscribeColdReasonSources() {
-			return cache.unsubscribeColdReasonSources;
-		},
 	};
 
-	const cache = createTurnContextCache(shared);
+	const cache = createTurnContextCache(base);
+	const afterCache = Object.assign(base, {
+		loadCacheCallBaseline: cache.loadCacheCallBaseline,
+		resetCacheCallBaseline: cache.resetCacheCallBaseline,
+		noteColdReason: cache.noteColdReason,
+		unsubscribeColdReasonSources: cache.unsubscribeColdReasonSources,
+	});
 
-	const sessionState = createTurnContextSession(shared);
+	const sessionState = createTurnContextSession(afterCache);
+	const afterSession = Object.assign(afterCache, {
+		persistContextSnapshot: sessionState.persistContextSnapshot,
+		captureRuntimeContextSnapshot: sessionState.captureRuntimeContextSnapshot,
+		liveStreamingOutputTokens: sessionState.liveStreamingOutputTokens,
+		pendingUserInputTokens: sessionState.pendingUserInputTokens,
+		lastRecordedPromptHash: sessionState.lastRecordedPromptHash,
+	});
 
-	const routing = createTurnContextRoute(shared);
+	const routing = createTurnContextRoute(afterSession);
+	const afterRoute = Object.assign(afterSession, routing);
 
-	const anchors = createTurnContextAnchor(shared);
+	const anchors = createTurnContextAnchor(afterRoute);
+	const afterAnchor = Object.assign(afterRoute, {
+		reconciledHistoryTokens: anchors.reconciledHistoryTokens,
+		measuredAnchor: anchors.measuredAnchor,
+		routeTokenRatio: anchors.routeTokenRatio,
+		evictionAnchor: anchors.evictionAnchor,
+		carryReconciledAnchorThroughProjection: anchors.carryReconciledAnchorThroughProjection,
+	});
 
-	const fitting = createTurnContextFit(shared);
+	const fitting = createTurnContextFit(afterAnchor);
+	const afterFit = Object.assign(afterAnchor, {
+		liveContextEstimate: fitting.liveContextEstimate,
+		overflowFitTokens: fitting.overflowFitTokens,
+		anchoredInputTokens: fitting.anchoredInputTokens,
+		pinOverflowFit: fitting.pinOverflowFit,
+		overflowStop: fitting.overflowStop,
+		latestBatchOutgrowsRoom: fitting.latestBatchOutgrowsRoom,
+		boundBatchToFit: fitting.boundBatchToFit,
+	});
 
-	const budgeting = createTurnContextBudget(shared);
+	const budgeting = createTurnContextBudget(afterFit);
+	const afterBudget = Object.assign(afterFit, budgeting);
 
-	const providerReplay = createTurnContextProvider(shared);
+	const providerReplay = createTurnContextProvider(afterBudget);
+	const afterProvider = Object.assign(afterBudget, {
+		bindProviderCompaction: providerReplay.bindProviderCompaction,
+		resolveProviderReplay: providerReplay.resolveProviderReplay,
+	});
 
 	const { contextFold, refreshAgentMessagesFromSession, runAutoCompact, runStepCheckpoint } =
-		createTurnContextCompaction(shared);
+		createTurnContextCompaction(afterProvider);
+	const afterCompaction = Object.assign(afterProvider, {
+		contextFold,
+		refreshAgentMessagesFromSession,
+		runAutoCompact,
+	});
 
 	const { bindMemoryScope, installMemoryRestoration, memoryTurnMethods, notifyMemoryCommit } =
-		createTurnContextMemory(shared);
+		createTurnContextMemory(afterCompaction);
+	const afterMemory = Object.assign(afterCompaction, {
+		bindMemoryScope,
+		notifyMemoryCommit,
+	});
 
-	const promptMethods = createTurnContextPrompt(shared);
+	const promptMethods = createTurnContextPrompt(afterMemory);
 
-	const usageView = createTurnContextUsage(shared);
+	const usageView = createTurnContextUsage(afterMemory);
 	const controller: TurnContext = {
 		notifyMemoryCommit,
 		installMemoryRestoration,
@@ -821,5 +755,16 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 
 		dispose: sessionState.methods.dispose,
 	};
+	const shared: TurnContextScope = Object.assign(afterMemory, { controller });
+	const late: TurnContextLate = {
+		refreshLiveBudget: budgeting.refreshLiveBudget,
+		contextFold,
+		refreshAgentMessagesFromSession,
+		runAutoCompact,
+		bindMemoryScope,
+		notifyMemoryCommit,
+		controller,
+	};
+	Object.assign(shared.late, late);
 	return controller;
 }

@@ -2,10 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DomainModule } from "../../core/domain-loader.js";
 import { type ConfigBundleOptions, createConfigBundle } from "./extension.js";
-import { ConfigManifest } from "./manifest.js";
 
 export const ConfigDomainModule: DomainModule<"config"> = {
-	manifest: ConfigManifest,
+	name: "config",
 	createExtension: (context) => createConfigBundle(context),
 };
 
@@ -15,7 +14,7 @@ export function createConfigDomainModule(
 	options: ConfigBundleOptions = {},
 ): DomainModule<"config"> {
 	return {
-		manifest: ConfigManifest,
+		name: "config",
 		createExtension: (context) => createConfigBundle(context, initialSettings, options),
 	};
 }

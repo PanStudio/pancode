@@ -12,11 +12,11 @@ import type { TurnContext } from "../turn-context.js";
 import { createTurnContext } from "../turn-context.js";
 import type { TurnMiddleware } from "../turn-middleware.js";
 import type { ChatLoopCompositionState } from "../turn-state.js";
-import type { ChatLoopScope } from "./scope.js";
+import type { ChatLoopBase } from "./scope.js";
 
 /** The chat loop's turn context, with the continuity fold its live-budget fields read. */
 export function createChatLoopTurnContext(
-	loop: ChatLoopScope,
+	loop: ChatLoopBase,
 	state: ChatLoopCompositionState,
 	modules: {
 		hostInserts: HostInserts;
@@ -53,9 +53,9 @@ export function createChatLoopTurnContext(
 	};
 	return createTurnContext({
 		hostInserts,
-		isTurnActive: () => loop.turnActive,
-		turnSignal: () => loop.submitOwner?.signal,
-		standingTurnConstraints: () => loop.sessionToolLimits,
+		isTurnActive: () => state.turnActive,
+		turnSignal: () => state.submitOwner?.signal,
+		standingTurnConstraints: () => state.sessionToolLimits,
 		interactiveGuidance: deps.interactiveGuidance === true,
 		operatorInterviews: deps.operatorInterviews === true,
 		headless: deps.headless === true,

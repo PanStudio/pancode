@@ -58,7 +58,7 @@ export async function submitWhileStreaming(
 			// fresh-prompt path below. `priorSubmitAtTicket` is the run being
 			// cancelled, captured before `activeSubmit` included this call.
 			const prior = options.priorSubmitAtTicket ?? Promise.resolve();
-			loop.api.cancel(
+			loop.late.api.cancel(
 				options.triageInterrupt === true
 					? {
 							reason: TRIAGE_INTERRUPT_REASON,

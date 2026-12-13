@@ -1858,42 +1858,29 @@ function relativeValueImports(file: string, source: string): ValueImport[] {
 }
 
 /**
- * The lifecycle domains, each with its `dependsOn` taken transitively: a domain is one when its `manifest.ts` declares
- * `dependsOn` as an array of names.
+ * The lifecycle domains, each with the names that start before it: the string elements of `DOMAIN_START_ORDER` in
+ * `src/core/domain-contracts.ts`, in their written order.
  */
-function lifecycleDependencies(domainsRoot: string): Map<string, Set<string>> {
-	const declared = new Map<string, string[]>();
-	for (const name of readdirSync(domainsRoot)) {
-		const manifest = path.join(domainsRoot, name, "manifest.ts");
-		if (!statSync(manifest, { throwIfNoEntry: false })?.isFile()) continue;
-		const visit = (node: ts.Node): void => {
-			if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === "dependsOn") {
-				let value = node.initializer;
-				while (ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) value = value.expression;
-				if (ts.isArrayLiteralExpression(value))
-					declared.set(
-						name,
-						value.elements.filter(ts.isStringLiteralLike).map((element) => element.text),
-					);
-				return;
-			}
-			ts.forEachChild(node, visit);
-		};
-		visit(parseTree(manifest, readFileSync(manifest, "utf8")));
-	}
-	const closure = new Map<string, Set<string>>();
-	for (const name of declared.keys()) {
-		const reached = new Set<string>();
-		const stack = [...(declared.get(name) ?? [])];
-		while (stack.length > 0) {
-			const next = stack.pop() as string;
-			if (reached.has(next)) continue;
-			reached.add(next);
-			stack.push(...(declared.get(next) ?? []));
+function lifecycleStartOrder(contractsFile: string): Map<string, Set<string>> {
+	let order: string[] | undefined;
+	const visit = (node: ts.Node): void => {
+		if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "DOMAIN_START_ORDER") {
+			let value = node.initializer;
+			while (value !== undefined && (ts.isAsExpression(value) || ts.isSatisfiesExpression(value)))
+				value = value.expression;
+			if (value !== undefined && ts.isArrayLiteralExpression(value))
+				order = value.elements.filter(ts.isStringLiteralLike).map((element) => element.text);
+			return;
 		}
-		closure.set(name, reached);
-	}
-	return closure;
+		ts.forEachChild(node, visit);
+	};
+	visit(parseTree(contractsFile, readFileSync(contractsFile, "utf8")));
+	if (order === undefined) throw new Error(`rule25c: no DOMAIN_START_ORDER array in ${contractsFile}`);
+	const earlier = new Map<string, Set<string>>();
+	order.forEach((name, index) => {
+		earlier.set(name, new Set(order?.slice(0, index)));
+	});
+	return earlier;
 }
 
 /** The import sites behind each rule25 key, `file:line` each. */
@@ -1903,15 +1890,14 @@ type LayerEdges = Map<string, string[]>;
  * rule25 for one file. (a) A file under src/core or src/lib value-imports only src/core and src/lib, keyed
  * `importer file -> target unit` (`src/domains/<name>` or `src/<layer>`). (b) A file under src/domains/<x>
  * value-imports src/domains/<y> only as src/domains/<y>/index.ts, keyed `src/domains/<x> -> src/domains/<y>`. (c) A
- * value import between two lifecycle domains needs the target in the importer's transitive `dependsOn`, keyed
- * `<x> -> <y>`. The caller sums each part over the tree and holds it to LAYER_EXEMPTIONS.
+ * value import between two lifecycle domains needs the target earlier in `DOMAIN_START_ORDER`, keyed `<x> -> <y>`. The caller sums each part over the tree and holds it to LAYER_EXEMPTIONS.
  */
 function collectLayerEdges(
 	projectRoot: string,
 	filePath: string,
 	source: string,
 	lifecycle: ReadonlyMap<string, ReadonlySet<string>>,
-	edges: { core: LayerEdges; barrel: LayerEdges; dependsOn: LayerEdges },
+	edges: { core: LayerEdges; barrel: LayerEdges; order: LayerEdges },
 ): void {
 	const srcRoot = path.join(projectRoot, "src");
 	const display = (file: string): string => path.relative(projectRoot, file).split(path.sep).join("/");
@@ -1940,9 +1926,9 @@ function collectLayerEdges(
 		if (fromDomain === null || !to.startsWith("src/domains/")) continue;
 		const toDomain = to.slice("src/domains/".length);
 		if (display(resolved) !== `${to}/index.ts`) record(edges.barrel, `${from} -> ${to}`, site);
-		const declared = lifecycle.get(fromDomain);
-		if (declared !== undefined && lifecycle.has(toDomain) && !declared.has(toDomain))
-			record(edges.dependsOn, `${fromDomain} -> ${toDomain}`, site);
+		const earlier = lifecycle.get(fromDomain);
+		if (earlier !== undefined && lifecycle.has(toDomain) && !earlier.has(toDomain))
+			record(edges.order, `${fromDomain} -> ${toDomain}`, site);
 	}
 }
 
@@ -1951,7 +1937,7 @@ function collectLayerEdges(
  * not listed fails, a count over its entry fails, a count under its entry fails until the entry is lowered, and an
  * entry with no edge left fails until it is removed.
  */
-function checkLayerEdges(edges: { core: LayerEdges; barrel: LayerEdges; dependsOn: LayerEdges }): string[] {
+function checkLayerEdges(edges: { core: LayerEdges; barrel: LayerEdges; order: LayerEdges }): string[] {
 	const parts = [
 		{
 			part: "25a",
@@ -1971,11 +1957,11 @@ function checkLayerEdges(edges: { core: LayerEdges; barrel: LayerEdges; dependsO
 		},
 		{
 			part: "25c",
-			found: edges.dependsOn,
-			allowed: LAYER_EXEMPTIONS.dependsOn,
-			name: "dependsOn",
+			found: edges.order,
+			allowed: LAYER_EXEMPTIONS.order,
+			name: "order",
 			rule:
-				"a lifecycle domain value-imports another only when its manifest's dependsOn reaches it; declare the dependency if the order allows it, or cut the import",
+				"a lifecycle domain value-imports another only when that one comes earlier in DOMAIN_START_ORDER (src/core/domain-contracts.ts); move the import's target earlier if its start allows it, or cut the import",
 		},
 	];
 	const violations: string[] = [];
@@ -2071,7 +2057,7 @@ function checkLayerEdges(edges: { core: LayerEdges; barrel: LayerEdges; dependsO
  *      re-export; type-only erases): (a) src/core and src/lib import only
  *      src/core and src/lib; (b) a domain imports another domain only through
  *      its index.ts; (c) a lifecycle domain imports another lifecycle domain
- *      only when its manifest's dependsOn reaches it. The edges each part had
+ *      only when that one comes earlier in DOMAIN_START_ORDER. The edges each part had
  *      when the rule landed are counted in LAYER_EXEMPTIONS, and a count only
  *      falls.
  */
@@ -2098,8 +2084,8 @@ export function runBoundaryCheck(projectRoot: string): BoundaryCheckResult {
 	const usedSurfaceExemptions = new Set<string>();
 	const usedCapabilityHolders = new Set<string>();
 	const usedGitSpawnExemptions = new Set<string>();
-	const lifecycle = lifecycleDependencies(domainsRoot);
-	const layerEdges = { core: new Map(), barrel: new Map(), dependsOn: new Map() } satisfies Parameters<
+	const lifecycle = lifecycleStartOrder(path.join(srcRoot, "core", "domain-contracts.ts"));
+	const layerEdges = { core: new Map(), barrel: new Map(), order: new Map() } satisfies Parameters<
 		typeof checkLayerEdges
 	>[0];
 

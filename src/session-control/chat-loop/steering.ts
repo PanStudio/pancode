@@ -45,7 +45,7 @@ import {
 import type { QueuedChatMessage } from "../turn-queues.js";
 import { queueContinuation } from "../turn-queues.js";
 import type { AgentRuntime, ChatLoopSteeringState } from "../turn-state.js";
-import type { ChatLoopScope } from "./scope.js";
+import type { ChatLoopAfterStateMachine } from "./scope.js";
 import { LOCAL_SIDE_QUESTION_API_KEY } from "./state-machine.js";
 
 /** The latest assistant text in a transcript, or empty: what a mid-run steer is reacting to. */
@@ -147,7 +147,7 @@ export async function prepareSideTarget(
 }
 
 /** The chat loop's steering triage over the queued entries. */
-export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteeringState) {
+export function createChatLoopSteering(loop: ChatLoopAfterStateMachine, state: ChatLoopSteeringState) {
 	const {
 		deps,
 		emitNotice,
@@ -362,7 +362,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 				if (taken === null) continue;
 				const preview = taken.text.replace(/\s+/g, " ").slice(0, 60);
 				emitNotice(`[PanCode] triage read "${preview}" as a stop; interrupting the run to deliver it now.`, "warning");
-				void loop
+				void loop.late
 					.submitTracked(taken.text, {
 						steering: "interrupt",
 						triageInterrupt: true,

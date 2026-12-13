@@ -194,10 +194,10 @@ async function withRouteEnv(
 	const loaded = await loadDomains([
 		ConfigDomainModule,
 		SafetyDomainModule,
-		ProvidersDomainModule,
 		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
 		createAgentsDomainModule({ loadSkills }),
+		ProvidersDomainModule,
 	]);
 	try {
 		const providers = loaded.getContract("providers");

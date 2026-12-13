@@ -18,7 +18,7 @@ import { buildContextLedger, type ContextLedger } from "../../domains/session/co
 import { resolveFitOutputReserve } from "../output-reserve.js";
 import type { LiveContextUsage, TurnContext } from "../turn-context.js";
 import { tokenCount } from "./helpers.js";
-import type { TurnContextScope } from "./scope.js";
+import type { TurnContextAfterMemory } from "./scope.js";
 
 const PROMPT_SPLIT_KEYS = [
 	"system",
@@ -47,30 +47,7 @@ function splitWithin(categories: ContextSnapshot["categories"], total: number): 
 	return scaled;
 }
 
-export function createTurnContextUsage(
-	shared: Pick<
-		TurnContextScope,
-		| "budgetProducer"
-		| "currentContextSnapshot"
-		| "deps"
-		| "lastCompactionEvent"
-		| "lastPrewarm"
-		| "lastPromptCache"
-		| "livePrefixRoom"
-		| "liveStreamingOutputTokens"
-		| "pendingUserInputTokens"
-		| "previewCompactionRoute"
-		| "refreshLiveBudget"
-		| "resumedBudget"
-		| "routeCompaction"
-		| "routeSuperseded"
-		| "routeTokenRatio"
-		| "sessionPrompt"
-		| "sessionPromptHash"
-		| "state"
-		| "windowWithoutRuntime"
-	>,
-) {
+export function createTurnContextUsage(shared: TurnContextAfterMemory) {
 	const methods: Required<
 		Pick<
 			TurnContext,

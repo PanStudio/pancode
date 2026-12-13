@@ -14,17 +14,7 @@ import type { ChatLoopScope } from "./scope.js";
  * the worker context, and the tool ceiling with the job constraints it yields.
  */
 export function createChatLoopSessionCommands(
-	loop: Pick<
-		ChatLoopScope,
-		| "api"
-		| "armSkillSurface"
-		| "deps"
-		| "disposed"
-		| "emitNotice"
-		| "operatorToolLimits"
-		| "promptToolLimits"
-		| "sessionToolLimits"
-	>,
+	loop: Pick<ChatLoopScope, "late" | "armSkillSurface" | "deps" | "emitNotice" | "operatorToolLimits">,
 	state: ChatLoopSessionCommandsState,
 ): Pick<
 	ChatLoop,
@@ -35,9 +25,9 @@ export function createChatLoopSessionCommands(
 		resumeAutonomy: () => {
 			const autonomy = deps.autonomy;
 			if (autonomy === undefined || autonomy.halted() === null) return false;
-			if (loop.disposed || state.streaming || state.activeUserTurnId !== null) return false;
+			if (state.disposed || state.streaming || state.activeUserTurnId !== null) return false;
 			autonomy.operatorSpoke();
-			void loop.api
+			void loop.late.api
 				.submit(
 					"[PanCode] The operator resumed yolo after it paused. Continue from where the previous turn stopped, and if the work is already finished, say so and stop.",
 					{ origin: "yolo resume", yoloContinuation: true },
@@ -63,15 +53,15 @@ export function createChatLoopSessionCommands(
 		},
 		setToolCeiling(ceilings, lifetime = "session") {
 			const limits = snapshotTurnConstraints(
-				ceilings.reduce(narrowTurnConstraints, lifetime === "session" ? operatorToolLimits : loop.sessionToolLimits),
+				ceilings.reduce(narrowTurnConstraints, lifetime === "session" ? operatorToolLimits : state.sessionToolLimits),
 			);
-			if (lifetime === "session") loop.sessionToolLimits = limits;
-			loop.promptToolLimits = limits;
+			if (lifetime === "session") state.sessionToolLimits = limits;
+			state.promptToolLimits = limits;
 			// A run in flight keeps the scope it was admitted under (#423).
-			if (!state.streaming) state.currentTurnConstraints = loop.promptToolLimits;
+			if (!state.streaming) state.currentTurnConstraints = state.promptToolLimits;
 			return limits;
 		},
-		toolLimits: () => loop.promptToolLimits,
+		toolLimits: () => state.promptToolLimits,
 		jobConstraints: () => {
 			const constraints = state.currentTurnConstraints;
 			const policy = state.currentPendingSkillPolicy ?? state.activeSkillSurface;

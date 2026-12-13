@@ -45,3 +45,31 @@ export interface DomainContractMap {
 }
 
 export type DomainName = keyof DomainContractMap;
+
+/**
+ * The one order every surface starts its domains in. `loadDomains` takes a caller's list only when it is a
+ * duplicate-free subsequence of this one, and rule25c in `tests/boundaries/check-boundaries.ts` reads this array: a
+ * domain value-imports another only when that one comes earlier here. A domain may read an earlier domain's contract
+ * while it starts. A lookup of a later domain is legal only inside a closure that runs after boot, as config's read
+ * of agents, hub's of providers and prompts' of scheduling do. Agents starts before prompts because the compiled
+ * session prompt carries the fleet roster. Telemetry listens to the dispatch bus channels without reading dispatch's
+ * contract, which lets scheduling sit between them.
+ */
+export const DOMAIN_START_ORDER: readonly DomainName[] = [
+	"config",
+	"safety",
+	"extensions",
+	"plugins",
+	"agents",
+	"hub",
+	"providers",
+	"telemetry",
+	"session",
+	"context",
+	"middleware",
+	"interop",
+	"prompts",
+	"scheduling",
+	"dispatch",
+	"memory",
+];

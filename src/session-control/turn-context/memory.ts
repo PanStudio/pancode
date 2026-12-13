@@ -8,7 +8,7 @@ import type { HostInsertRecord, SessionEntry } from "../../domains/session/entri
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import type { AgentMessage } from "../../engine/types.js";
 import type { TurnContext } from "../turn-context.js";
-import type { TurnContextScope } from "./scope.js";
+import type { TurnContextAfterCompaction } from "./scope.js";
 
 /**
  * The memory section the active path's last prompt compile recorded, or null when none was recorded since the last
@@ -29,7 +29,7 @@ export function recordedMemorySection(entries: ReadonlyArray<SessionEntry>): str
  * Memory for one turn context: the commit scope and its notices, the restoration install, and the per-turn memory
  * prepare and commit the controller exposes.
  */
-export function createTurnContextMemory(shared: TurnContextScope) {
+export function createTurnContextMemory(shared: TurnContextAfterCompaction) {
 	const { activeEntries, deps, memoryOrigin, refreshLiveBudget, sessionWorkingContextPaths, state } = shared;
 
 	let memoryTurnSequence = 0;

@@ -30,8 +30,6 @@ export function createChatLoopContextCommands(
 		| "leavePreparation"
 		| "prepareCompactionPaint"
 		| "setTurnPreparation"
-		| "submitGeneration"
-		| "turnActive"
 		| "turnRuntime"
 	>,
 	state: ChatLoopContextCommandsState,
@@ -53,7 +51,7 @@ export function createChatLoopContextCommands(
 	return {
 		async recoverHandoff(handoffId, action) {
 			// A tracked submit still preparing (an internal queue resubmit skips the preparation gate) owns the next run.
-			if (state.streaming || state.turnPreparation !== "idle" || loop.turnActive)
+			if (state.streaming || state.turnPreparation !== "idle" || state.turnActive)
 				throw new Error("Wait for the current turn to settle before recovery.");
 			const runtime = turnRuntime.ensureRuntime();
 			if (!runtime) throw new Error("No native runtime is configured.");
@@ -87,7 +85,7 @@ export function createChatLoopContextCommands(
 						});
 				},
 			);
-			const generation = loop.submitGeneration;
+			const generation = state.submitGeneration;
 			state.streaming = true;
 			operation.start("state", "Recovering paused handoff");
 			try {
@@ -111,7 +109,7 @@ export function createChatLoopContextCommands(
 				// Recovery runs outside a tracked submit, so nothing else ends the run, clears an interrupt raised during it,
 				// or stops the keepalive its requests armed. A reset during recovery already handled them, and the stream
 				// and keepalive now belong to whatever ran since.
-				if (loop.submitGeneration === generation) {
+				if (state.submitGeneration === generation) {
 					state.streaming = false;
 					clearActiveInterrupt(state);
 					loop.keepalive.cancel();
@@ -133,7 +131,7 @@ export function createChatLoopContextCommands(
 			// A replay during an active turn can answer running calls as interrupted,
 			// then append the actual results beside those answers when the tools finish.
 			const busy = (): boolean => {
-				if (!state.streaming && !loop.turnActive) return false;
+				if (!state.streaming && !state.turnActive) return false;
 				reply("[/context compact] Wait for the current turn to finish before compacting.", "error");
 				return true;
 			};

@@ -32,7 +32,7 @@ import type { ChatSubmitOptions } from "../chat-loop.js";
 import type { TurnControlResult } from "../turn-control-runner.js";
 import type { AwaitedTurnStart } from "../turn-middleware.js";
 import { TurnAdmissionError } from "../turn-runtime.js";
-import type { AgentRuntime, ChatLoopRunSnapshot, ChatLoopSubmitState } from "../turn-state.js";
+import { type AgentRuntime, beginSubmit, type ChatLoopRunSnapshot, type ChatLoopSubmitState } from "../turn-state.js";
 import { isWorkerShareNote } from "../worker-share.js";
 import {
 	createAskUserToolPolicy,
@@ -40,7 +40,6 @@ import {
 	HOST_STATUS_NOTICE_KEY,
 	notConfiguredNotice,
 	pendingSkillRequestPreamble,
-	rebaseToolMarkupReprompt,
 	toolSignatureFromState,
 } from "./messages.js";
 import type { ChatLoopScope } from "./scope.js";
@@ -193,7 +192,7 @@ export async function prepareSubmittedTurn(
 	} = loop;
 	const { options, owner, generation, admissionCurrent, submittedAt } = input;
 	let { text } = input;
-	await loop.sessionResetSettlement;
+	await state.sessionResetSettlement;
 	if (!admissionCurrent()) return null;
 	// The turn holds its session's writer open from submit to settle, so the records it makes outside a model
 	// call (middleware at turn start, tools, snapshots) reach the journal after an idle close (#434).
@@ -211,7 +210,7 @@ export async function prepareSubmittedTurn(
 			? options.constraints === undefined
 				? state.currentTurnConstraints
 				: snapshotTurnConstraints(narrowTurnConstraints(state.currentTurnConstraints, options.constraints))
-			: snapshotTurnConstraints(narrowTurnConstraints(loop.promptToolLimits, options.constraints));
+			: snapshotTurnConstraints(narrowTurnConstraints(state.promptToolLimits, options.constraints));
 	const previousRunSnapshot = state.lastRunSnapshot;
 	let previousThinkingLevel: string | undefined = previousRunSnapshot?.runtimeResolution?.effectiveThinkingLevel;
 	let previousModel: { connectionId: string; modelId: string } | undefined = previousRunSnapshot
@@ -279,8 +278,8 @@ export async function prepareSubmittedTurn(
 		state.currentTurnConstraints,
 		agentRuntime.runtimeResolution,
 	);
-	if (options.machineTurn?.preparationToken === loop.machinePreparation?.token && loop.machinePreparation !== null)
-		loop.machinePreparation.runtime = agentRuntime;
+	if (options.machineTurn?.preparationToken === state.machinePreparation?.token && state.machinePreparation !== null)
+		state.machinePreparation.runtime = agentRuntime;
 	if (refuseSkillRequests(options.pendingSkillRequests ?? [], options.workingContextPaths ?? [])) return null;
 	// A request continuation resumes the turn in progress, so it keeps that turn's origin.
 	if (options.requestContinuation !== true) {
@@ -347,7 +346,7 @@ export async function prepareSubmittedTurn(
 		if (deps.visionSidecar?.configured()) {
 			const sidecar = deps.visionSidecar;
 			const controller = owner;
-			loop.pendingVisionSidecar = controller;
+			state.pendingVisionSidecar = controller;
 			emitNotice(
 				`[PanCode] Processing image with ${sidecar.label() ?? "vision sidecar"}...`,
 				"info",
@@ -370,7 +369,7 @@ export async function prepareSubmittedTurn(
 				}
 				return null;
 			} finally {
-				if (loop.pendingVisionSidecar === controller) loop.pendingVisionSidecar = null;
+				if (state.pendingVisionSidecar === controller) state.pendingVisionSidecar = null;
 			}
 		} else {
 			const route = agentRuntime.runtimeResolution;
@@ -393,8 +392,8 @@ export async function prepareSubmittedTurn(
 	if (!routeAcceptsImages && historicalImages > 0) {
 		const route = agentRuntime.runtimeResolution;
 		const key = `${route.connectionId}/${route.wireModelId}:${historicalImages}`;
-		if (key !== loop.lastHistoricalImageNoticeKey) {
-			loop.lastHistoricalImageNoticeKey = key;
+		if (key !== state.lastHistoricalImageNoticeKey) {
+			state.lastHistoricalImageNoticeKey = key;
 			emitNotice(
 				`[PanCode] ${historicalImages} earlier image${historicalImages === 1 ? "" : "s"} omitted from requests to text-only ${route.connectionId}/${route.wireModelId}. The original images remain in session history for a vision-capable model.`,
 				"warning",
@@ -404,26 +403,15 @@ export async function prepareSubmittedTurn(
 			);
 		}
 	} else {
-		loop.lastHistoricalImageNoticeKey = null;
+		state.lastHistoricalImageNoticeKey = null;
 	}
 
 	// 1. Accept the prompt: reset per-turn accounting, freeze the tool
 	// surface, fire turn_start, and assemble the submitted text.
-	state.turnToolCalls = 0;
-	state.toolMarkupReprompt = rebaseToolMarkupReprompt(state.toolMarkupReprompt);
-	state.turnToolNames = [];
-	state.turnCallsDone = [];
+	const operatorPrompt = options.requestContinuation !== true && options.yoloContinuation !== true;
+	beginSubmit(state, operatorPrompt ? "prompt" : "continuation");
 	state.turnSharedWorkerNote = isWorkerShareNote(text);
-	state.turnCollectedDetachedBatch = false;
-	state.turnCompletion = null;
-	state.turnSealedCompletion = null;
-	// The finish round and missing-output refusal are once per operator prompt (fleet M5, M-4): a yolo
-	// continuation of the prompt keeps them; a handed-over operator message resets them (turn-persistence).
-	if (options.requestContinuation !== true && options.yoloContinuation !== true) {
-		state.turnCalledWork = false;
-		state.finishRoundSpent = false;
-		state.finishOutputRefused = false;
-		state.turnReplied = false;
+	if (operatorPrompt) {
 		// Per operator prompt: a later submit of the same host run (an --output-schema repair) keeps the pool's fact.
 		if (options.machineTurn === undefined) headlessObservation?.reset(options.hostRun?.runId);
 	}
@@ -446,7 +434,7 @@ export async function prepareSubmittedTurn(
 		images,
 	});
 	if (options.requestContinuation !== true) {
-		loop.operatorSpokeAt = Date.now();
+		state.operatorSpokeAt = Date.now();
 		try {
 			deps.onOperatorTurn?.({ task: text });
 		} catch {
@@ -458,7 +446,7 @@ export async function prepareSubmittedTurn(
 	if (deps.turnControl) {
 		turn.collection = new AbortController();
 		const controllerAbort = owner;
-		loop.pendingPreTurnRead = controllerAbort;
+		state.pendingPreTurnRead = controllerAbort;
 		setTurnPreparation("preparing");
 		markPreparationStep("turn-control");
 		try {
@@ -467,9 +455,9 @@ export async function prepareSubmittedTurn(
 				signal: AbortSignal.any([controllerAbort.signal, turn.collection.signal]),
 			});
 		} finally {
-			if (loop.pendingPreTurnRead === controllerAbort) loop.pendingPreTurnRead = null;
+			if (state.pendingPreTurnRead === controllerAbort) state.pendingPreTurnRead = null;
 		}
-		if (generation !== loop.submitGeneration || loop.disposed) return null;
+		if (generation !== state.submitGeneration || state.disposed) return null;
 		if (controllerAbort.signal.aborted) {
 			await recordCanceledBeforeAdmission({
 				userTurnId: reservedUserTurnId,
@@ -510,7 +498,7 @@ export async function prepareSubmittedTurn(
 		deps.toolRegistry,
 		currentToolInvokeOptions,
 		turnRuntime.toolTelemetry,
-		loop.sessionToolLimits,
+		state.sessionToolLimits,
 	);
 	const toolSignature = toolSignatureFromState(agentRuntime.agent.state.tools);
 	const askUserPolicy = createAskUserToolPolicy(
@@ -519,8 +507,8 @@ export async function prepareSubmittedTurn(
 		state.currentTurnConstraints,
 	);
 	if (askUserPolicy) askUserPolicy.planOnly = isPlanOnlyRequest(text);
-	if (options.yoloContinuation !== true && options.requestContinuation !== true) loop.promptInterview = undefined;
-	else if (askUserPolicy && loop.promptInterview) askUserPolicy.closedEarlier = loop.promptInterview;
+	if (options.yoloContinuation !== true && options.requestContinuation !== true) state.promptInterview = undefined;
+	else if (askUserPolicy && state.promptInterview) askUserPolicy.closedEarlier = state.promptInterview;
 	// PanCode's own checkout: the self-development skills load before the first request, never by the model.
 	const hostSkills = await hostSelfDevelopmentSkills(loop, state, options, {
 		policy: pendingSkillPolicy,

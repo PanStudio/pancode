@@ -205,10 +205,7 @@ function turnWroteBefore(messages: ReadonlyArray<unknown>, index: number): boole
 
 /** The options one tool call is invoked with, read from the running turn when the call starts. */
 export function toolInvokeOptions(
-	loop: Pick<
-		ChatLoopScope,
-		"deps" | "requestBudgetRoll" | "hostRunContext" | "headlessObservation" | "machineTurnRunning" | "queues"
-	>,
+	loop: Pick<ChatLoopScope, "deps" | "requestBudgetRoll" | "hostRunContext" | "headlessObservation" | "queues">,
 	state: ChatLoopToolOptionsState,
 	toolCallId?: string,
 ): Partial<ToolInvokeOptions> {
@@ -237,7 +234,7 @@ export function toolInvokeOptions(
 	const yolo = (deps.getAutonomy?.() ?? deps.getSettings().safety.autonomy) === "yolo";
 	options.turnBudgetContinues = budgetCrossingContinues({
 		yolo,
-		machineTurn: loop.machineTurnRunning !== null,
+		machineTurn: state.machineTurnRunning !== null,
 		failure: state.continuation.stop,
 		locked: state.synthesisToolLock,
 		continuations: state.continuation.yoloContinuations,

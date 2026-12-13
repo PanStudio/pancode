@@ -19,9 +19,10 @@ import { continuityContextFromSession, renderModelReplay } from "../model-sessio
 import type { TurnContext } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import { anchorModelKey, carriedTokens, sameRoute } from "./helpers.js";
-import { sha256Json, type TurnContextScope } from "./scope.js";
+import type { TurnContextAfterRoute } from "./scope.js";
+import { sha256Json } from "./scope.js";
 
-export function createTurnContextAnchor(shared: TurnContextScope) {
+export function createTurnContextAnchor(shared: TurnContextAfterRoute) {
 	/**
 	 * Seed the live anchor from the eviction record step 1 selects (ContextFold §4 step 3). The record's figure covers
 	 * the history elements whose rows precede it; an element whose row was written later, such as an insert rendered
@@ -268,7 +269,7 @@ export function createTurnContextAnchor(shared: TurnContextScope) {
 	const methods: Required<Pick<TurnContext, "setCurrentSnapshot" | "flushReconciledSnapshot" | "reconcileUsage">> = {
 		setCurrentSnapshot(snapshot: ContextSnapshot): void {
 			shared.currentContextSnapshot = snapshot;
-			shared.refreshLiveBudget(snapshot.pendingUserInput);
+			shared.late.refreshLiveBudget(snapshot.pendingUserInput);
 		},
 		flushReconciledSnapshot(): void {
 			if (shared.snapshotPersistPending && shared.currentContextSnapshot)
@@ -276,7 +277,7 @@ export function createTurnContextAnchor(shared: TurnContextScope) {
 			// Run settlement. Its callers are `agent_end` and submit's finally, so
 			// this is where the finished run's accounting is published, not the
 			// mid-run tool-batch boundary; that one is `postToolContinuationGuard`.
-			shared.refreshLiveBudget();
+			shared.late.refreshLiveBudget();
 		},
 		reconcileUsage(usage: Usage, call?: { callId: string; attemptId: string }): void {
 			// Cached prompt tokens still occupy the window; providers report them
@@ -306,7 +307,7 @@ export function createTurnContextAnchor(shared: TurnContextScope) {
 			if (!shared.currentContextSnapshot) {
 				// The anchor still moved, and it is what the next request budgets
 				// against, so the view is republished with or without a snapshot.
-				shared.refreshLiveBudget(undefined, history);
+				shared.late.refreshLiveBudget(undefined, history);
 				return;
 			}
 			// Reconcile in memory on every API call so the live meters
@@ -335,7 +336,7 @@ export function createTurnContextAnchor(shared: TurnContextScope) {
 			shared.snapshotPersistPending = true;
 			// A reconcile moves the anchor and therefore the figure the next
 			// request budgets against, so it is a publication point of its own.
-			shared.refreshLiveBudget(undefined, history);
+			shared.late.refreshLiveBudget(undefined, history);
 		},
 	};
 	return {

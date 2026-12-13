@@ -120,11 +120,11 @@ export async function settleSubmittedTurn(
 	const overtaken = state.routeMove;
 	state.routeMove = null;
 	state.routeMoveSeat = false;
-	loop.moveForeground = null;
+	state.moveForeground = null;
 	if (overtaken !== null) {
 		state.streamStallReason = null;
 		// The stop lost the race to the reply it was stopping, and that reply is the one on screen.
-		if (generation === loop.submitGeneration && state.activeInterruptReason === null && !owner?.signal.aborted)
+		if (generation === state.submitGeneration && state.activeInterruptReason === null && !owner?.signal.aborted)
 			emitNotice(
 				`The answer arrived before the request could move, so ${overtaken.wireModelId} takes over from the next turn.`,
 				"info",
@@ -149,7 +149,7 @@ export async function settleSubmittedTurn(
 			unaskedEgress: true,
 		});
 	}
-	if (generation !== loop.submitGeneration) return true;
+	if (generation !== state.submitGeneration) return true;
 	if (askUserPolicy) {
 		try {
 			await finalizeAskUserInterviewForHost(
@@ -166,19 +166,19 @@ export async function settleSubmittedTurn(
 			);
 		}
 	}
-	if (generation !== loop.submitGeneration) return true;
+	if (generation !== state.submitGeneration) return true;
 	// Only a submit that still owns this generation hands its interview on, so a turn superseded while the
 	// decisions persisted never answers another session's continuation (C-25).
-	if (askUserPolicy?.status === "complete" && askUserPolicy.rounds.length > 0) loop.promptInterview = askUserPolicy;
+	if (askUserPolicy?.status === "complete" && askUserPolicy.rounds.length > 0) state.promptInterview = askUserPolicy;
 	// A turn that ended without its turn_end hook (a throw or an abort before any reply) ended here, while this
 	// submit still owns the stream and its lease: a resubmit below can take ownership and return before its turn_start.
-	if (turn.promptStarted && loop.submitOwner === owner) outcomeCollector.endTurn();
+	if (turn.promptStarted && state.submitOwner === owner) outcomeCollector.endTurn();
 	state.streaming = false;
 	// The run is over, so its last request is no prefix anything will extend; a capture-only submit that outlives it keeps
 	// the loop's turn active, and must not keep this run's keepalive refreshing.
 	loop.keepalive.cancel();
 	// A run that ended without reaching its tool boundary has nothing left to stop.
-	loop.boundaryStop = null;
+	state.boundaryStop = null;
 	if (state.activeInterruptReason !== null) {
 		const reason = state.activeInterruptReason;
 		const byOperator = state.activeInterruptSource === "stream_cancel";
@@ -208,7 +208,7 @@ export async function settleSubmittedTurn(
 				key: "turn.interrupted",
 				...(byOperator ? { operatorCancel: true as const } : {}),
 				...(isRedirectReason(reason) ||
-				(loop.budgetRoll !== null && state.activeInterruptAbortReason === BUDGET_ROLL_REASON && !byOperator)
+				(state.budgetRoll !== null && state.activeInterruptAbortReason === BUDGET_ROLL_REASON && !byOperator)
 					? { redirect: true as const }
 					: {}),
 			});
@@ -238,7 +238,7 @@ export async function settleSubmittedTurn(
 				typeof finalPayload?.text === "string" ? finalPayload.text : finalMessage ? extractText(finalMessage) : "";
 			const workerRunIds = [...collected.dispatches.flatMap((item) => item.runIds), ...collected.harness.runIds];
 			const missingReceipts = canceled ? await workerReceipts.awaitSeal(workerRunIds) : [];
-			if (generation !== loop.submitGeneration) return true;
+			if (generation !== state.submitGeneration) return true;
 			const failure = terminalFailureFromAssistantMessage(finalMessage)?.failure ?? currentTurnFailure();
 			// The reading every surface fails the run on, so turnOutcome (replayed by ACP) and turn.settled share one fact.
 			const ending = canceled ? null : classifyTurnEnding(agentRuntime.agent.state.messages);
@@ -252,7 +252,9 @@ export async function settleSubmittedTurn(
 				taskEstablished: deps.getTaskEstablished?.() ?? false,
 				canceled,
 				interviewDismissed,
-				...(failure ? { failure: { ...failure, retryAttempts: loop.turnRetryAttempts + loop.providerRetryAttempts } } : {}),
+				...(failure
+					? { failure: { ...failure, retryAttempts: state.turnRetryAttempts + state.providerRetryAttempts } }
+					: {}),
 				...(noAnswer !== undefined ? { noAnswer } : {}),
 				tokens: {
 					coordinator: persistence.turnUsage(userTurnId) ?? noOutcomeUsage(),
@@ -270,7 +272,7 @@ export async function settleSubmittedTurn(
 			});
 			await writeTurnOutcome(record, {
 				stopReason: record.stopReason,
-				retries: loop.turnRetryAttempts + loop.providerRetryAttempts,
+				retries: state.turnRetryAttempts + state.providerRetryAttempts,
 				// The post-tool guard stops between calls, so no call carries its cause; the ledger reply does (CLI-3).
 				// A loop-guard or turn-budget-roll stop is the guard's, read off the owner it aborted (C-10).
 				cause: canceled
@@ -279,7 +281,7 @@ export async function settleSubmittedTurn(
 						? "autonomy_stop"
 						: jobClockStopped
 							? "job_clock"
-							: owner !== null && owner === loop.guardStoppedOwner
+							: owner !== null && owner === state.guardStoppedOwner
 								? "loop_guard"
 								: failure?.stage === "harness" && failure.errorClass === "oversized_tool_result"
 									? "oversized_tool_result"
@@ -303,9 +305,9 @@ export async function settleSubmittedTurn(
 	// The guard, not a person and not a newer submit, aborted this owner.
 	const guardStopped =
 		owner !== null &&
-		owner === loop.guardStoppedOwner &&
-		loop.submitOwner === owner &&
-		!loop.disposed &&
+		owner === state.guardStoppedOwner &&
+		state.submitOwner === owner &&
+		!state.disposed &&
 		options.isAdmissionCurrent?.() !== false;
 	// Runs on every exit path (normal settle, catch-arm returns) so
 	// a steer the engine never drained still reaches the model.
@@ -342,12 +344,12 @@ export async function settleSubmittedTurn(
 	}
 	state.activeUserTurnId = null;
 	state.continuation.clearActiveRequestContinuation();
-	const guardFailure = loop.loopGuardFailure;
-	loop.loopGuardFailure = null;
-	const stepStop = loop.stepPolicyStop;
-	loop.stepPolicyStop = null;
+	const guardFailure = state.loopGuardFailure;
+	state.loopGuardFailure = null;
+	const stepStop = state.stepPolicyStop;
+	state.stepPolicyStop = null;
 	const stepPolicy = state.currentTurnConstraints?.turnPolicy;
-	loop.stepTurnScope = null;
+	state.stepTurnScope = null;
 	const stepRun = stepPipeline.settle(
 		stepPolicy?.stepTool,
 		stepPolicy ? stepTurnOutcome(evidence.messages(), stepPolicy.stepTool) : null,
@@ -358,7 +360,7 @@ export async function settleSubmittedTurn(
 	// the next step can start from. A failed turn, a loop-guard stop or a real budget crossing stopped
 	// mid-step, so its continuation keeps the full history (WTF-P 0.8.3 C5).
 	// A submit a session reset superseded settles nothing: the chain now belongs to the new session.
-	if (generation === loop.submitGeneration)
+	if (generation === state.submitGeneration)
 		stepStarts.settle(
 			state.currentTurnConstraints,
 			lastAssistantText(evidence.messages()),
@@ -376,8 +378,8 @@ export async function settleSubmittedTurn(
 		options.machineTurn === undefined && !canceled && !interviewDismissed && (admissionCurrent() || guardStopped)
 			? yoloContinuationDue(guardStopped, guardFailure, stepStop, stepRun)
 			: null;
-	loop.budgetRoll = null;
-	if (options.machineTurn === undefined && generation === loop.submitGeneration && continuation === null) {
+	state.budgetRoll = null;
+	if (options.machineTurn === undefined && generation === state.submitGeneration && continuation === null) {
 		const capSpent = state.continuation.yoloContinuations >= TURN_CONTINUATION_CAP;
 		// A last turn that made no step call and ended on its own summary did not stop mid-pipeline (N1).
 		const settledCleanly =
@@ -387,7 +389,7 @@ export async function settleSubmittedTurn(
 			!guardStopped &&
 			!state.synthesisToolLock &&
 			!state.toolBudgetLock;
-		loop.lastStepPipeline =
+		state.lastStepPipeline =
 			stepPolicy && stepRun !== null
 				? stepPipelineEnd(
 						stepPolicy,
@@ -397,25 +399,27 @@ export async function settleSubmittedTurn(
 						canceled ? "cancel" : detectTerminalFailureFromState(agentRuntime.agent) !== null ? "failure" : null,
 					)
 				: null;
-		const named = loop.lastStepPipeline?.template ? `prompt template ${loop.lastStepPipeline.template}` : "this template";
-		if (loop.lastStepPipeline?.stoppedBy === "cap")
+		const named = state.lastStepPipeline?.template
+			? `prompt template ${state.lastStepPipeline.template}`
+			: "this template";
+		if (state.lastStepPipeline?.stoppedBy === "cap")
 			emitNotice(
-				`The step pipeline of ${named} stopped at the continuation cap (${TURN_CONTINUATION_CAP}) with a step still running, before ${loop.lastStepPipeline.stepTool} said it was done.`,
+				`The step pipeline of ${named} stopped at the continuation cap (${TURN_CONTINUATION_CAP}) with a step still running, before ${state.lastStepPipeline.stepTool} said it was done.`,
 				"warning",
 				"step.incomplete",
 			);
-		else if (loop.lastStepPipeline?.stoppedBy === "unreported")
+		else if (state.lastStepPipeline?.stoppedBy === "unreported")
 			emitNotice(
-				`The step pipeline of ${named} ended on a turn that made no ${loop.lastStepPipeline.stepTool} call; the step tool never reported pipelineDone, so whether every step ran is not known.`,
+				`The step pipeline of ${named} ended on a turn that made no ${state.lastStepPipeline.stepTool} call; the step tool never reported pipelineDone, so whether every step ran is not known.`,
 				"info",
 				"step.unreported",
 			);
-		if (loop.lastStepPipeline !== null && userTurnId !== null)
-			await recordStepPipelineSettled(userTurnId, loop.lastStepPipeline);
+		if (state.lastStepPipeline !== null && userTurnId !== null)
+			await recordStepPipelineSettled(userTurnId, state.lastStepPipeline);
 	}
 	if (
-		!loop.disposed &&
-		generation === loop.submitGeneration &&
+		!state.disposed &&
+		generation === state.submitGeneration &&
 		options.machineTurn === undefined &&
 		!(await queues.resubmitStranded())
 	) {

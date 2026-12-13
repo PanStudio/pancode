@@ -8,7 +8,7 @@ import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { effectivePosture, livePostureInputs, POSTURE_GENERATION, POSTURE_UPDATE } from "../posture-policy.js";
 import type { TurnContext } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
-import type { TurnContextScope } from "./scope.js";
+import type { TurnContextAfterMemory } from "./scope.js";
 import { createTurnContextSessionPrompt } from "./session-prompt.js";
 
 /**
@@ -16,7 +16,7 @@ import { createTurnContextSessionPrompt } from "./session-prompt.js";
  * committing the session posture, and logging the prompt compile.
  */
 export function createTurnContextPrompt(
-	shared: TurnContextScope,
+	shared: TurnContextAfterMemory,
 ): Required<
 	Pick<
 		TurnContext,

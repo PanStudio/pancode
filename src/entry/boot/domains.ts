@@ -20,7 +20,7 @@ import { loadSkills } from "../../domains/hub/skills/loader.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
 import { whenMemoryDeliveryLedgerSettled } from "../../domains/memory/delivery-ledger.js";
 import { withDispatchMemory } from "../../domains/memory/dispatch-section.js";
-import { MemoryManifest, MemoryRuntime, memoryRecordCount } from "../../domains/memory/index.js";
+import { MemoryRuntime, memoryRecordCount } from "../../domains/memory/index.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
 import { createMiddlewareDomain } from "../../domains/middleware/module.js";
 import { readServedPlugins } from "../../domains/plugins/index.js";
@@ -207,9 +207,10 @@ export async function loadBootDomains(input: BootDomainsInput) {
 						...(options.emitStartupProjectWarning === true ? { emitInitialProjectWarning: true } : {}),
 					})
 				: ConfigDomainModule,
+			SafetyDomainModule,
 			createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 			PluginsDomainModule,
-			InteropDomainModule,
+			createAgentsDomainModule({ loadSkills }),
 			createHubDomainModule({
 				reservedPromptNames: new Set(BUILTIN_SLASH_COMMANDS.map((entry) => entry.name)),
 				skills: () => ({
@@ -221,6 +222,11 @@ export async function loadBootDomains(input: BootDomainsInput) {
 							: {}),
 				}),
 			}),
+			// Live probes exercise this session's chat model once the effective view
+			// exists (wired in orchestrator.ts alongside dispatch); until then, the shared snapshot.
+			createProvidersDomainModule({ getSettings: () => cells.effectiveSettingsForDispatch?.() }),
+			telemetryDomain.module,
+			SessionDomainModule,
 			createContextDomainModule({
 				memoryCount: memoryRecordCount,
 				noContextFiles: options.noContextFiles === true,
@@ -233,10 +239,8 @@ export async function loadBootDomains(input: BootDomainsInput) {
 					...(options.acp === undefined && !interactive ? { sink: (hint) => bootStderr(`pancode: ${hint.text}\n`) } : {}),
 				},
 			}),
-			// Live probes exercise this session's chat model once the effective view
-			// exists (wired in orchestrator.ts alongside dispatch); until then, the shared snapshot.
-			createProvidersDomainModule({ getSettings: () => cells.effectiveSettingsForDispatch?.() }),
-			SafetyDomainModule,
+			middlewareDomain.module,
+			InteropDomainModule,
 			createPromptsDomainModule({
 				fleetInventory: renderFleetInventory,
 				fleetObservations: renderFleetObservations,
@@ -244,10 +248,12 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				noSkills: options.noSkills === true || options.headless?.noSkills === true,
 				noMcp: options.noMcp === true,
 			}),
-			createAgentsDomainModule({ loadSkills }),
-			middlewareDomain.module,
+			// Budget alerts and the plan baseline read the ceiling through the
+			// session's effective view, where `--max-cost-usd` sets it.
+			createSchedulingDomainModule({ getSettings: () => cells.effectiveSettingsForDispatch?.() }),
+			dispatchModule,
 			{
-				manifest: MemoryManifest,
+				name: "memory",
 				createExtension: () => ({
 					contract: memoryOwner.contract,
 					extension: {
@@ -259,12 +265,6 @@ export async function loadBootDomains(input: BootDomainsInput) {
 					},
 				}),
 			},
-			SessionDomainModule,
-			telemetryDomain.module,
-			// Budget alerts and the plan baseline read the ceiling through the
-			// session's effective view, where `--max-cost-usd` sets it.
-			createSchedulingDomainModule({ getSettings: () => cells.effectiveSettingsForDispatch?.() }),
-			dispatchModule,
 		],
 		{ diagnostic: bootStderr, ...(bootPhaseBoundary ? { beforeEach: bootPhaseBoundary } : {}) },
 	);

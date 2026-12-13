@@ -6,7 +6,6 @@ import type { DispatchBundleOptions } from "./bundle-types.js";
 import type { DispatchContract } from "./contract.js";
 import { createDeferredDispatchContract } from "./deferred-contract.js";
 import { dispatchDrainAllowanceMs } from "./drain-allowance.js";
-import { DispatchManifest } from "./manifest.js";
 
 interface DispatchDomainModuleMode {
 	/**
@@ -27,7 +26,7 @@ export function createDispatchDomainModule(
 ): DispatchDomainModule {
 	let loadEngine: () => Promise<unknown> = async () => {};
 	return {
-		manifest: DispatchManifest,
+		name: "dispatch",
 		createExtension: async (context) => {
 			if (mode.deferEngine !== true) {
 				const { createDispatchBundle } = await import("./extension.js");

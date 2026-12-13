@@ -17,7 +17,8 @@ import { resolveFitOutputReserve } from "../output-reserve.js";
 import type { LiveContextEstimate } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import { capturedBreakdown, optionalProjection, snapshotWindowSource } from "./helpers.js";
-import { sha256Json, type TurnContextScope } from "./scope.js";
+import type { TurnContextAfterFit } from "./scope.js";
+import { sha256Json } from "./scope.js";
 
 /**
  * The token and route facts of one budget publication, separate from the
@@ -43,28 +44,7 @@ type LiveBudgetAccounting = Pick<
 	| "outputReserveTokens"
 >;
 
-export function createTurnContextBudget(
-	shared: Pick<
-		TurnContextScope,
-		| "branchAnchorTurnId"
-		| "budgetProducer"
-		| "currentContextSnapshot"
-		| "deps"
-		| "lastCompactionEvent"
-		| "liveContextEstimate"
-		| "navigationEpoch"
-		| "noUsefulCutBasisKey"
-		| "observeHistory"
-		| "overflowFitTokens"
-		| "overflowPinArmed"
-		| "pendingUserImages"
-		| "pendingUserInputTokens"
-		| "promptDigest"
-		| "reductionPendingText"
-		| "state"
-		| "windowWithoutRuntime"
-	>,
-) {
+export function createTurnContextBudget(shared: TurnContextAfterFit) {
 	/** The system prompt rarely changes between publications; hash it again only when it does. */
 	const systemPromptDigest = (prompt: string | null): string => {
 		if (shared.promptDigest?.prompt !== prompt) shared.promptDigest = { prompt, digest: sha256Json(prompt) };

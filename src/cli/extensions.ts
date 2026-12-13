@@ -503,8 +503,8 @@ function cliServiceDomains(): { providers: () => Promise<ProvidersContract>; sto
 				return loadDomains([
 					ConfigDomainModule,
 					ProvidersDomainModule,
-					SessionDomainModule,
 					createTelemetryDomainModule({ retention: retentionPruners }),
+					SessionDomainModule,
 				]);
 			})();
 			const providers = (await loaded).getContract("providers");

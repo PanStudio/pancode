@@ -18,12 +18,11 @@ import {
 	endedOnCancelledInterview,
 	hasStructuredToolCall,
 	noAnswerReprompt,
-	rebaseToolMarkupReprompt,
 	type ToolMarkupRepromptBudget,
 } from "../chat-loop/messages.js";
 import { withSettledHistory } from "../message-list-digest.js";
 import { OVERSIZED_RESULT_STOP } from "../turn-context.js";
-import type { AgentRuntime } from "../turn-state.js";
+import { type AgentRuntime, beginRound } from "../turn-state.js";
 import { type AgentBuildScope, settleTerminalToolTurn } from "./scope.js";
 
 type AgentHook<K extends "prepareNextTurnWithContext" | "finishTurn"> = NonNullable<AgentRuntime["agent"][K]>;
@@ -219,11 +218,7 @@ export function createContinuation(scope: AgentBuildScope) {
 	};
 	const deliverInRunContinuation = async (signal?: AbortSignal): Promise<boolean> => {
 		if (!state.continuation.takeInRun()) return false;
-		state.turnToolCalls = 0;
-		state.toolMarkupReprompt = rebaseToolMarkupReprompt(state.toolMarkupReprompt);
-		state.turnToolNames = [];
-		state.turnCallsDone = [];
-		state.turnCollectedDetachedBatch = false;
+		beginRound(state);
 		middlewareToolChoice.reset();
 		let prepared: Awaited<ReturnType<NonNullable<typeof deps.prepareInRunContinuation>>> = null;
 		try {
