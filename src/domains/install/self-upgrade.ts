@@ -29,11 +29,12 @@ function selfUpgradable(installation: Installation): boolean {
 
 /**
  * The channel an in-session upgrade follows: the one an installer install
- * recorded, as `pancode upgrade` does, else latest. Asking for latest on a
- * beta install moved it off its channel.
+ * recorded, as `pancode upgrade` does, else `beta` when running a pre-release
+ * version (matching the footer update check), else `latest`.
  */
-function upgradeChannel(installation: Installation): "latest" | "beta" {
-	return installation.installer?.channel === "beta" ? "beta" : "latest";
+function upgradeChannel(installation: Installation, runningVersion: string): "latest" | "beta" {
+	if (installation.installer) return installation.installer.channel === "beta" ? "beta" : "latest";
+	return (parseReleaseVersion(runningVersion)?.pre.length ?? 0) > 0 ? "beta" : "latest";
 }
 
 /** Where the package lives after the upgrade: the same root for npm, the manifest's new prefix for install.sh. */
@@ -77,7 +78,7 @@ export async function planSelfUpgrade(options: PlanSelfUpgradeOptions): Promise<
 		if (!["npm", "pnpm", "bun"].includes(installation.kind)) return manual;
 		// The owning package manager is named only when the channel has a newer version for it to install.
 		const available = await (options.fetchVersion ?? fetchReleaseVersion)(
-			upgradeChannel(installation),
+			upgradeChannel(installation, runningVersion),
 			signal,
 			"registry",
 		).catch(() => null);
@@ -101,7 +102,7 @@ export async function planSelfUpgrade(options: PlanSelfUpgradeOptions): Promise<
 	}
 	signal?.throwIfAborted();
 	const availableResult = await (options.fetchVersion ?? fetchReleaseVersion)(
-		upgradeChannel(installation),
+		upgradeChannel(installation, runningVersion),
 		signal,
 		installation.kind === "installer" ? "bundle" : "registry",
 	);
@@ -194,7 +195,7 @@ export async function runApprovedSelfUpgrade(
 	const output = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
 		const child = spawn(
 			process.execPath,
-			[plan.installation.entry, "upgrade", "--json", `--channel=${upgradeChannel(plan.installation)}`],
+			[plan.installation.entry, "upgrade", "--json", `--channel=${upgradeChannel(plan.installation, plan.current)}`],
 			{
 				cwd: options.cwd ?? process.cwd(),
 				stdio: ["ignore", "pipe", "pipe"],
