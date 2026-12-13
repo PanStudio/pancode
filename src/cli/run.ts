@@ -6,7 +6,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
 import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
-import { runWatchedHeadlessCaller } from "../core/headless-rescue.js";
+import { negotiateWatchedHostHandshake, runWatchedHeadlessCaller } from "../core/headless-rescue.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
@@ -376,38 +376,6 @@ const STARTUP_ATTACH_ROLE: Readonly<Record<StartupAttach, AttachRole>> = {
 	pair: "pair",
 };
 
-function installWatchedHostIpcRelay(): () => void {
-	if (typeof process.send !== "function") return () => {};
-	const sendChunk = (type: "stdout" | "stderr", chunk: string | Uint8Array): boolean => {
-		if (!process.connected || typeof process.send !== "function") return true;
-		const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-		try {
-			process.send({ type, chunk: text });
-		} catch {
-			// Caller IPC already closed after rescue.
-		}
-		return true;
-	};
-	const origStdout = process.stdout.write.bind(process.stdout);
-	const origStderr = process.stderr.write.bind(process.stderr);
-	process.stdout.write = ((chunk: string | Uint8Array, encoding?: BufferEncoding | (() => void), cb?: () => void) => {
-		sendChunk("stdout", chunk);
-		const done = typeof encoding === "function" ? encoding : cb;
-		done?.();
-		return true;
-	}) as typeof process.stdout.write;
-	process.stderr.write = ((chunk: string | Uint8Array, encoding?: BufferEncoding | (() => void), cb?: () => void) => {
-		sendChunk("stderr", chunk);
-		const done = typeof encoding === "function" ? encoding : cb;
-		done?.();
-		return true;
-	}) as typeof process.stderr.write;
-	return () => {
-		process.stdout.write = origStdout;
-		process.stderr.write = origStderr;
-	};
-}
-
 function watchedHostGlobalArgv(options: {
 	apiKey?: string;
 	noContextFiles?: boolean;
@@ -438,6 +406,7 @@ export async function runPancodeRun(
 	} = {},
 ): Promise<number> {
 	const parsed = await parseRunArgsWithTaskFile(args);
+	let independentWatchedHost = false;
 	if (options.attach !== undefined) {
 		if (parsed.agentId !== undefined) {
 			writeRunDiagnostic("pancode run: --attach applies to the main agent, not --agent dispatch\n", "flag_conflict");
@@ -449,22 +418,17 @@ export async function runPancodeRun(
 			writeRunDiagnostic(`pancode run: ${ATTACH_WINDOWS_ERROR}\n`);
 			return 2;
 		}
+		independentWatchedHost = await negotiateWatchedHostHandshake();
 		if (
 			!parsed.help &&
 			parsed.dryRun !== true &&
 			!parsed.diagnostics.some((diagnostic) => diagnostic.type === "error") &&
-			typeof process.send !== "function"
+			!independentWatchedHost
 		) {
-			const childArgs = [...args];
-			if (parsed.stdin === true) {
-				if (process.stdin.isTTY) {
-					writeRunDiagnostic("pancode run: `-` reads the task from stdin, but stdin is a terminal\n", "empty_task");
-					process.stderr.write(USAGE);
-					return 2;
-				}
-				const piped = await readPipedStdin();
-				const dashIdx = childArgs.indexOf("-");
-				if (dashIdx >= 0) childArgs.splice(dashIdx, 1, piped ?? "");
+			if (parsed.stdin === true && process.stdin.isTTY) {
+				writeRunDiagnostic("pancode run: `-` reads the task from stdin, but stdin is a terminal\n", "empty_task");
+				process.stderr.write(USAGE);
+				return 2;
 			}
 			const entry = process.argv[1];
 			const fullArgv = [
@@ -472,15 +436,16 @@ export async function runPancodeRun(
 				...(entry !== undefined ? [entry] : []),
 				...watchedHostGlobalArgv({ ...options, attach: options.attach }),
 				"run",
-				...childArgs,
+				...args,
 			];
 			return await runWatchedHeadlessCaller({
 				spawnHost: () =>
 					spawn(process.execPath, fullArgv, {
 						detached: true,
-						stdio: ["ignore", "ignore", "ignore", "ipc"],
+						stdio: ["pipe", "pipe", "pipe", "ipc"],
 						env: process.env,
 					}),
+				...(process.stdin.isTTY !== true ? { stdin: process.stdin } : {}),
 				writeStdout: (chunk) => {
 					process.stdout.write(chunk);
 				},
@@ -497,18 +462,7 @@ export async function runPancodeRun(
 			});
 		}
 	}
-	const restoreIpcRelay = options.attach !== undefined ? installWatchedHostIpcRelay() : undefined;
 	const coordinator = getTerminationCoordinator();
-	if (options.attach !== undefined && typeof process.send === "function") {
-		coordinator.onDrain(() => {
-			if (!process.connected || typeof process.send !== "function") return;
-			try {
-				process.send({ type: "settled", exitCode: coordinator.getExitCode() });
-			} catch {
-				// Caller IPC already closed.
-			}
-		});
-	}
 	handleRunStdoutErrors((code) => coordinator.shutdown(code));
 	// Nobody attends a headless run, so its commits are autonomous (integrations.git.commitAuthor).
 	setAutonomousCommitProcess(true);
@@ -523,50 +477,40 @@ export async function runPancodeRun(
 	}
 	const execute = async (): Promise<number> => {
 		try {
-			return await executeRunCommand(parsed, options);
+			return await executeRunCommand(parsed, {
+				...options,
+				...(independentWatchedHost ? { independentWatchedHost: true } : {}),
+			});
 		} catch (error) {
 			if (!(error instanceof FileReferenceError)) throw error;
 			writeRunDiagnostic(`${error.message}\n`);
 			return 2;
 		}
 	};
-	try {
-		const exitCode =
-			v2Format !== undefined
-				? await withRunResultV2(
-						{
-							format: v2Format,
-							mode: parsed.agentId !== undefined ? "agent" : "main",
-							...(parsed.agentId !== undefined ? { agentId: parsed.agentId } : {}),
-							verify: parsed.verify,
-							...(parsed.outputLastMessage !== undefined ? { outputLastMessage: parsed.outputLastMessage } : {}),
-							...(parsed.steerChannel !== undefined ? { steerChannel: parsed.steerChannel } : {}),
-							...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
-							...(parsed.timeoutSeconds !== undefined ? { timeoutSeconds: parsed.timeoutSeconds } : {}),
-							limits: requestedRunLimits(parsed),
-							...(parsed.exitCodeVerdict === true ? { exitCode: true as const } : {}),
-							...(parsed.fullUsage === true ? { fullUsage: true as const } : {}),
-						},
-						execute,
-					)
-				: await withRunFailureReporting(
-						async () => completionExitCode(await execute(), parsed.exitCodeVerdict === true),
-						parsed.outputLastMessage !== undefined
-							? { path: parsed.outputLastMessage, ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}) }
-							: undefined,
-						parsed.exitCodeVerdict === true,
-					);
-		if (options.attach !== undefined && process.connected && typeof process.send === "function") {
-			try {
-				process.send({ type: "settled", exitCode });
-			} catch {
-				// Caller IPC already closed.
-			}
-		}
-		return exitCode;
-	} finally {
-		restoreIpcRelay?.();
-	}
+	return v2Format !== undefined
+		? await withRunResultV2(
+				{
+					format: v2Format,
+					mode: parsed.agentId !== undefined ? "agent" : "main",
+					...(parsed.agentId !== undefined ? { agentId: parsed.agentId } : {}),
+					verify: parsed.verify,
+					...(parsed.outputLastMessage !== undefined ? { outputLastMessage: parsed.outputLastMessage } : {}),
+					...(parsed.steerChannel !== undefined ? { steerChannel: parsed.steerChannel } : {}),
+					...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+					...(parsed.timeoutSeconds !== undefined ? { timeoutSeconds: parsed.timeoutSeconds } : {}),
+					limits: requestedRunLimits(parsed),
+					...(parsed.exitCodeVerdict === true ? { exitCode: true as const } : {}),
+					...(parsed.fullUsage === true ? { fullUsage: true as const } : {}),
+				},
+				execute,
+			)
+		: await withRunFailureReporting(
+				async () => completionExitCode(await execute(), parsed.exitCodeVerdict === true),
+				parsed.outputLastMessage !== undefined
+					? { path: parsed.outputLastMessage, ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}) }
+					: undefined,
+				parsed.exitCodeVerdict === true,
+			);
 }
 
 async function executeRunCommand(
@@ -578,6 +522,7 @@ async function executeRunCommand(
 		noMcp?: boolean;
 		skillPaths?: ReadonlyArray<string>;
 		attach?: StartupAttach;
+		independentWatchedHost?: boolean;
 	},
 ): Promise<number> {
 	// One-run overrides ride the scoped run-overrides transport (restored on
@@ -895,7 +840,7 @@ async function executeRunCommand(
 								...(parsed.sessionName !== undefined ? { sessionName: parsed.sessionName } : {}),
 								...(options.attach !== undefined
 									? {
-											independentHost: typeof process.send === "function",
+											independentHost: options.independentWatchedHost === true,
 											attachCeiling: STARTUP_ATTACH_ROLE[options.attach],
 										}
 									: {}),

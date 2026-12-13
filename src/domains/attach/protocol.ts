@@ -36,8 +36,10 @@ const V2_COMMANDS: ReadonlySet<string> = new Set([
 	"talk.cancel",
 	"control.view",
 	"control.handover",
+	"control.eligibility",
 	"control.reclaim",
 	"control.rescue",
+	"control.stop",
 ]);
 const V2_EVENTS: ReadonlySet<string> = new Set([
 	"answer",
@@ -117,8 +119,10 @@ export function attachRoleAllows(role: AttachRole, command: AttachCommandType): 
 		case "brief":
 		case "control.view":
 		case "control.handover":
+		case "control.eligibility":
 		case "control.reclaim":
 		case "control.rescue":
+		case "control.stop":
 			return true;
 		case "approve":
 		case "deny":
@@ -339,8 +343,10 @@ export type AttachEventBody =
 				| "say"
 				| "interrupt"
 				| "control.handover"
+				| "control.eligibility"
 				| "control.reclaim"
-				| "control.rescue";
+				| "control.rescue"
+				| "control.stop";
 			detail: string;
 			requestId?: string;
 			cmdId?: string;
@@ -396,7 +402,7 @@ export type AttachCommand =
 	| { type: "deny"; requestId: string; grantId?: string; cmdId?: string }
 	| { type: "reply"; requestId: string; answers: ReadonlyArray<AttachQuestionAnswer>; grantId?: string; cmdId?: string }
 	| { type: "page.ack"; pageId: string }
-	| { type: "talk"; id: string; text: string; channel: AttachTalkChannel }
+	| { type: "talk"; id: string; text: string; channel: AttachTalkChannel; grantId?: string }
 	| { type: "talk.cancel"; id: string }
 	| { type: "say"; text: string; grantId?: string; cmdId?: string }
 	| { type: "ask"; question: string }
@@ -404,8 +410,10 @@ export type AttachCommand =
 	| { type: "brief" }
 	| { type: "control.view" }
 	| { type: "control.handover"; targetLinkId: string; grantId?: string; cmdId?: string }
+	| { type: "control.eligibility"; targetLinkId: string; inputEligible: boolean; grantId?: string; cmdId?: string }
 	| { type: "control.reclaim"; cmdId?: string }
 	| { type: "control.rescue"; cmdId?: string }
+	| { type: "control.stop"; grantId?: string; reason?: string; cmdId?: string }
 	| { type: "bye" };
 export type AttachCommandType = AttachCommand["type"];
 
@@ -543,12 +551,21 @@ function parseCommand(
 			return { ok: true, value: { type: "page.ack", pageId: value.pageId } };
 		}
 		case "talk": {
-			if (!onlyKeys(value, ["id", "text", "channel"])) return malformed("unknown field");
+			if (!onlyKeys(value, ["id", "text", "channel", "grantId"])) return malformed("unknown field");
 			if (typeof value.id !== "string" || !REQUEST_ID.test(value.id)) return malformed("id names this talk request");
 			if (typeof value.text !== "string" || !validSayText(value.text))
 				return malformed(`text is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
 			if (!isAttachTalkChannel(value.channel)) return malformed("channel is voice or text");
-			return { ok: true, value: { type: "talk", id: value.id, text: value.text, channel: value.channel } };
+			return {
+				ok: true,
+				value: {
+					type: "talk",
+					id: value.id,
+					text: value.text,
+					channel: value.channel,
+					...(grantIdParsed.value !== undefined ? { grantId: grantIdParsed.value } : {}),
+				},
+			};
 		}
 		case "talk.cancel": {
 			if (!onlyKeys(value, ["id"])) return malformed("unknown field");
@@ -576,6 +593,34 @@ function parseCommand(
 				return malformed("targetLinkId names one live input-eligible target link");
 			return { ok: true, value: { type: "control.handover", targetLinkId: value.targetLinkId, ...extra } };
 		}
+		case "control.eligibility": {
+			if (!onlyKeys(value, ["targetLinkId", "inputEligible", "grantId", "cmdId"])) return malformed("unknown field");
+			if (typeof value.targetLinkId !== "string" || !REQUEST_ID.test(value.targetLinkId))
+				return malformed("targetLinkId names one live link");
+			if (typeof value.inputEligible !== "boolean") return malformed("inputEligible is a boolean");
+			return {
+				ok: true,
+				value: {
+					type: "control.eligibility",
+					targetLinkId: value.targetLinkId,
+					inputEligible: value.inputEligible,
+					...extra,
+				},
+			};
+		}
+		case "control.stop": {
+			if (!onlyKeys(value, ["grantId", "reason", "cmdId"])) return malformed("unknown field");
+			if (value.reason !== undefined && (typeof value.reason !== "string" || !validSayText(value.reason)))
+				return malformed(`reason is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
+			return {
+				ok: true,
+				value: {
+					type: "control.stop",
+					...extra,
+					...(typeof value.reason === "string" ? { reason: value.reason } : {}),
+				},
+			};
+		}
 		case "interrupt":
 			if (!onlyKeys(value, ["grantId", "cmdId"])) return malformed("unknown field");
 			return { ok: true, value: { type: "interrupt", ...extra } };
@@ -591,7 +636,7 @@ function parseCommand(
 		default:
 			return fail(
 				"unknown-type",
-				"commands are hello, approve, deny, reply, page.ack, talk, talk.cancel, say, ask, interrupt, brief, control.view, control.handover, control.reclaim, control.rescue and bye",
+				"commands are hello, approve, deny, reply, page.ack, talk, talk.cancel, say, ask, interrupt, brief, control.view, control.handover, control.eligibility, control.reclaim, control.rescue, control.stop and bye",
 			);
 	}
 }

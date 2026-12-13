@@ -254,10 +254,28 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 		case "role":
 			return [`the host changed your role to ${event.role}`];
 		case "control": {
-			const holder = event.control.holder;
-			if (event.control.you?.holdsInput) return ["control: you hold input"];
-			if (event.control.grantState === "reserved") return ["control: input reserved after holder loss"];
-			return [`control: held by ${holder?.label ?? holder?.linkId ?? "host"}`];
+			const c = event.control;
+			const holder = c.holder;
+			const whoHolds = c.you?.holdsInput
+				? "you hold input"
+				: c.grantState === "reserved"
+					? "input reserved after holder loss"
+					: `held by ${holder?.label ?? holder?.linkId ?? "host"}`;
+			const lines = [`control (${c.mode}, ${c.work}): ${whoHolds}`];
+			if (c.links.length > 0) {
+				const formatted = c.links.map(
+					(link) =>
+						`${link.linkId}${link.label ? ` (${link.label})` : ""}[${link.holdsInput ? "holder" : link.inputEligible ? "eligible" : "watcher"}${link.linkId === c.you?.linkId ? ",you" : ""}]`,
+				);
+				lines.push(`  links: ${formatted.join(", ")}`);
+			}
+			const hints: string[] = [];
+			if (c.permitted.handover) hints.push(":handover <linkId>");
+			if (c.permitted.reclaim) hints.push(":reclaim");
+			if (c.permitted.rescueHeadless) hints.push(":rescue");
+			if (c.permitted.stop) hints.push(":stop");
+			if (hints.length > 0) lines.push(`  actions: ${hints.join(", ")}`);
+			return lines;
 		}
 		case "presence":
 			return [
@@ -369,9 +387,27 @@ function toQuestionAnswer(part: string, item: AttachQuestionItem | undefined): A
 	return single !== null ? { options: [single] } : { text: part };
 }
 
+function holderGrantId(view: AttachClientView, action: string): { grantId?: string } | { problem: string } {
+	if (view.control === null) return {};
+	if (!view.control.you?.holdsInput || view.control.yourGrantId === undefined) {
+		const holder = view.control.holder;
+		const who = holder ? `${holder.label ?? holder.linkId}` : view.control.grantState;
+		return { problem: `cannot ${action}: input control is currently ${who}` };
+	}
+	return { grantId: view.control.yourGrantId };
+}
+
 function replyCommand(body: string, view: AttachClientView): AttachInput {
-	if (view.role === null || !attachRoleAllows(view.role, "reply"))
+	if (view.control !== null) {
+		if (!view.control.permitted.answerQuestion) {
+			return { problem: "only the current input holder can answer a pending question" };
+		}
+		if (view.control.yourGrantId === undefined) {
+			return { problem: "no active holder grant; run :control to refresh" };
+		}
+	} else if (view.role === null || !attachRoleAllows(view.role, "reply")) {
 		return { problem: `${view.role ?? "a client not yet attached"} cannot reply` };
+	}
 	const [, first = "", rawTail = ""] = /^(\S+)(?:\s+([\s\S]*))?$/u.exec(body) ?? [];
 	const tail = rawTail.trim();
 	if (!first) return { problem: ":reply takes an answer (or <requestId> <answer>)" };
@@ -387,7 +423,15 @@ function replyCommand(body: string, view: AttachClientView): AttachInput {
 	const questions = view.questions.get(requestId)?.questions;
 	const parts = questions && questions.length > 1 ? answerBody.split("|").map((p) => p.trim()) : [answerBody];
 	if (parts.some((p) => !p)) return { problem: "every question in the round needs an answer" };
-	return { command: { type: "reply", requestId, answers: parts.map((p, i) => toQuestionAnswer(p, questions?.[i])) } };
+	const grantId = view.control?.yourGrantId;
+	return {
+		command: {
+			type: "reply",
+			requestId,
+			answers: parts.map((p, i) => toQuestionAnswer(p, questions?.[i])),
+			...(grantId !== undefined ? { grantId } : {}),
+		},
+	};
 }
 
 /** What one typed line means for this client. Nothing a client may not send is turned into a command. */
@@ -395,6 +439,12 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 	const text = line.replace(/\r$/u, "");
 	if (text.trim().length === 0) return { nothing: true };
 	if (!text.startsWith(":")) {
+		if (view.control !== null) {
+			const held = holderGrantId(view, "message the session");
+			if ("problem" in held) return held;
+			if (looksLikeSlashCommand(text)) return { problem: "slash commands stay with the host operator; send plain text" };
+			return { command: { type: "say", text, ...(held.grantId !== undefined ? { grantId: held.grantId } : {}) } };
+		}
 		if (view.role !== "pair")
 			return { problem: `${view.role ?? "a client not yet attached"} cannot message the session` };
 		if (looksLikeSlashCommand(text)) return { problem: "slash commands stay with the host operator; send plain text" };
@@ -403,11 +453,68 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 	const trimmed = text.slice(1).trim();
 	const [verb = "", id, ...rest] = trimmed.split(/\s+/u);
 	if (verb === "quit" || verb === "q") return { quit: true };
-	if (verb === "brief" || verb === "interrupt") {
-		if (id !== undefined) return { problem: `:${verb} takes no arguments` };
-		if (view.role === null || !attachRoleAllows(view.role, verb))
-			return { problem: `${view.role ?? "a client not yet attached"} cannot ${verb}` };
-		return { command: { type: verb } };
+	if (verb === "control") {
+		if (id !== undefined) return { problem: ":control takes no arguments" };
+		return { command: { type: "control.view" } };
+	}
+	if (verb === "reclaim") {
+		if (id !== undefined) return { problem: ":reclaim takes no arguments" };
+		return { command: { type: "control.reclaim" } };
+	}
+	if (verb === "rescue") {
+		if (id !== undefined) return { problem: ":rescue takes no arguments" };
+		return { command: { type: "control.rescue" } };
+	}
+	if (verb === "handover") {
+		if (id === undefined || rest.length > 0) return { problem: ":handover takes one target linkId (see :control)" };
+		const held = holderGrantId(view, "hand over control");
+		if ("problem" in held) return held;
+		return {
+			command: {
+				type: "control.handover",
+				targetLinkId: id,
+				...(held.grantId !== undefined ? { grantId: held.grantId } : {}),
+			},
+		};
+	}
+	if (verb === "eligible" || verb === "revoke") {
+		if (id === undefined || rest.length > 0) return { problem: `:${verb} takes one target linkId (see :control)` };
+		const held = holderGrantId(view, "change link eligibility");
+		if ("problem" in held) return held;
+		return {
+			command: {
+				type: "control.eligibility",
+				targetLinkId: id,
+				inputEligible: verb === "eligible",
+				...(held.grantId !== undefined ? { grantId: held.grantId } : {}),
+			},
+		};
+	}
+	if (verb === "stop") {
+		if (id !== undefined) return { problem: ":stop takes no arguments" };
+		if (view.control !== null && !view.control.permitted.stop) {
+			return { problem: "this link is not authorized to stop the session" };
+		}
+		const held = holderGrantId(view, "stop the session");
+		if ("problem" in held) return held;
+		return { command: { type: "control.stop", ...(held.grantId !== undefined ? { grantId: held.grantId } : {}) } };
+	}
+	if (verb === "brief") {
+		if (id !== undefined) return { problem: ":brief takes no arguments" };
+		if (view.role === null || !attachRoleAllows(view.role, "brief"))
+			return { problem: `${view.role ?? "a client not yet attached"} cannot brief` };
+		return { command: { type: "brief" } };
+	}
+	if (verb === "interrupt") {
+		if (id !== undefined) return { problem: ":interrupt takes no arguments" };
+		if (view.control !== null) {
+			const held = holderGrantId(view, "interrupt");
+			if ("problem" in held) return held;
+			return { command: { type: "interrupt", ...(held.grantId !== undefined ? { grantId: held.grantId } : {}) } };
+		}
+		if (view.role === null || !attachRoleAllows(view.role, "interrupt"))
+			return { problem: `${view.role ?? "a client not yet attached"} cannot interrupt` };
+		return { command: { type: "interrupt" } };
 	}
 	if (verb === "ask") {
 		if (view.role === null || !attachRoleAllows(view.role, "ask"))
@@ -419,13 +526,19 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 	if (verb !== "approve" && verb !== "deny")
 		return {
 			problem:
-				"client commands are :approve [id], :deny [id], :reply [id] <answer>, :brief, :ask <question>, :interrupt, :quit",
+				"client commands are :approve [id], :deny [id], :reply [id] <answer>, :brief, :ask <question>, :interrupt, :control, :handover <linkId>, :eligible <linkId>, :revoke <linkId>, :reclaim, :rescue, :stop, :quit",
 		};
 	if (rest.length > 0) return { problem: `:${verb} takes one request id` };
-	if (view.role !== "approver" && view.role !== "pair")
+	if (view.control !== null) {
+		if (!view.control.permitted.approve || view.control.yourGrantId === undefined)
+			return { problem: "only the current input holder with approval rights can answer a card" };
+	} else if (view.role !== "approver" && view.role !== "pair") {
 		return { problem: `${view.role ?? "a client not yet attached"} cannot answer a card` };
-	if (id !== undefined) return { command: { type: verb, requestId: id } };
+	}
+	const grantId = view.control?.yourGrantId;
+	if (id !== undefined) return { command: { type: verb, requestId: id, ...(grantId !== undefined ? { grantId } : {}) } };
 	const open = [...view.approvals.keys()];
-	if (open.length === 1 && open[0] !== undefined) return { command: { type: verb, requestId: open[0] } };
+	if (open.length === 1 && open[0] !== undefined)
+		return { command: { type: verb, requestId: open[0], ...(grantId !== undefined ? { grantId } : {}) } };
 	return { problem: open.length === 0 ? "no card is open" : `${open.length} cards are open; name one by id` };
 }

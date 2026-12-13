@@ -176,6 +176,8 @@ interface AttachHostDeps {
 	consent: AttachConsent;
 	/** Shared host control machine; when set, all input/decision/transfer actions enforce single-holder grants. */
 	control?: SessionControlMachine;
+	/** Invoked after an authorized holder executes `control.stop`. */
+	onSessionStopped?: (reason?: string) => void;
 	/** Put one line in front of the host operator. */
 	notice(level: "info" | "warn", text: string): void;
 	newClientId?: () => string;
@@ -245,6 +247,7 @@ function attachLinkConfigFor(
 	client: Pick<Client, "id" | "label" | "explicitInputEligible">,
 	role: AttachRole,
 	override?: Partial<SessionControlLinkConfig>,
+	hostMode?: "interactive" | "headless" | "ended",
 ): SessionControlLinkConfig {
 	const roleEligible = role === "pair";
 	const roleApprove = role === "approver" || role === "pair";
@@ -257,18 +260,39 @@ function attachLinkConfigFor(
 		canApprove: override?.canApprove ?? roleApprove,
 		canAnswerOperatorOnly: override?.canAnswerOperatorOnly ?? false,
 		canRescueHeadless: override?.canRescueHeadless ?? roleEligible,
-		canStop: override?.canStop ?? false,
+		// Only a pair client on a watched headless job can stop the rescued host; interactive hosts keep host-owner stop.
+		canStop: override?.canStop ?? (hostMode === "headless" && roleEligible),
 	};
 }
 
 function executeControlCommand(
 	control: SessionControlMachine,
 	client: Pick<Client, "id" | "linkId" | "label">,
-	command: Extract<AttachCommand, { type: "control.view" | "control.handover" | "control.reclaim" | "control.rescue" }>,
+	command: Extract<
+		AttachCommand,
+		{
+			type:
+				| "control.view"
+				| "control.handover"
+				| "control.eligibility"
+				| "control.reclaim"
+				| "control.rescue"
+				| "control.stop";
+		}
+	>,
 	callbacks: {
 		sendControl: () => void;
 		broadcastControl: () => void;
-		ok: (cmd: "control.handover" | "control.reclaim" | "control.rescue", detail: string, cmdId?: string) => void;
+		grantEligibility: (
+			linkId: string,
+			inputEligible: boolean,
+		) => SessionControlResult<{ readonly control: SessionControlView }> | null;
+		onSessionStopped?: (reason?: string) => void;
+		ok: (
+			cmd: "control.handover" | "control.eligibility" | "control.reclaim" | "control.rescue" | "control.stop",
+			detail: string,
+			cmdId?: string,
+		) => void;
 		deny: (code: SessionControlDenialCode, message: string, cmd: string, cmdId?: string) => void;
 		notice: (level: "info" | "warn", text: string) => void;
 	},
@@ -283,10 +307,11 @@ function executeControlCommand(
 		return;
 	}
 	if (command.type === "control.handover") {
-		// Preserve caller-supplied grantId so a stale handover after a holder round-trip never inherits a fresh grant.
-		const grantId = command.grantId ?? control.grantFor(client.linkId);
-		if (grantId === null) {
-			callbacks.deny("not-holder", "only the current input holder can hand over control", command.type, cmdId);
+		// Never substitute `control.grantFor` at delivery; the holder must present the grant it captured.
+		const grantId = command.grantId;
+		if (grantId === undefined) {
+			const code: SessionControlDenialCode = control.grantFor(client.linkId) !== null ? "stale-grant" : "not-holder";
+			callbacks.deny(code, "control.handover requires the holder's current grantId", command.type, cmdId);
 			return;
 		}
 		const res = control.handoverControl({
@@ -302,6 +327,57 @@ function executeControlCommand(
 		callbacks.broadcastControl();
 		callbacks.ok("control.handover", `handed input control to ${res.holderLinkId}`, cmdId);
 		callbacks.notice("info", `${who(client)} handed input control to ${res.holderLinkId}`);
+		return;
+	}
+	if (command.type === "control.eligibility") {
+		const grantId = command.grantId;
+		if (grantId === undefined) {
+			const code: SessionControlDenialCode = control.grantFor(client.linkId) !== null ? "stale-grant" : "not-holder";
+			callbacks.deny(code, "control.eligibility requires the holder's current grantId", command.type, cmdId);
+			return;
+		}
+		const held = control.checkInputGrant({ sessionId: control.sessionId, linkId: client.linkId, grantId });
+		if (!held.ok) {
+			callbacks.deny(held.code, held.reason, command.type, cmdId);
+			return;
+		}
+		const res = callbacks.grantEligibility(command.targetLinkId, command.inputEligible);
+		if (res === null) {
+			callbacks.deny("stale-link", `link ${command.targetLinkId} is not live`, command.type, cmdId);
+			return;
+		}
+		if (!res.ok) {
+			callbacks.deny(res.code, res.reason, command.type, cmdId);
+			return;
+		}
+		callbacks.ok(
+			"control.eligibility",
+			`${command.inputEligible ? "granted" : "revoked"} eligibility for ${command.targetLinkId}`,
+			cmdId,
+		);
+		return;
+	}
+	if (command.type === "control.stop") {
+		const grantId = command.grantId;
+		if (grantId === undefined) {
+			const code: SessionControlDenialCode = control.grantFor(client.linkId) !== null ? "stale-grant" : "not-holder";
+			callbacks.deny(code, "control.stop requires the holder's current grantId", command.type, cmdId);
+			return;
+		}
+		const res = control.stopSession({
+			sessionId: control.sessionId,
+			linkId: client.linkId,
+			grantId,
+			...(command.reason !== undefined ? { reason: command.reason } : {}),
+		});
+		if (!res.ok) {
+			callbacks.deny(res.code, res.reason, command.type, cmdId);
+			return;
+		}
+		callbacks.broadcastControl();
+		callbacks.ok("control.stop", `stopped session ${control.sessionId}`, cmdId);
+		callbacks.notice("warn", `${who(client)} stopped session ${control.sessionId}`);
+		callbacks.onSessionStopped?.(command.reason);
 		return;
 	}
 	if (command.type === "control.reclaim") {
@@ -557,10 +633,9 @@ function handleTalkCommand(
 	}
 	const talking = { id, abort: new AbortController() };
 	client.talking = talking;
-	// Capture the grant token at talk start; never refresh it after an async model round.
+	// Preserve caller-supplied grantId; never synthesize a fresh grant at delivery time.
 	const capturedLinkId = client.linkId;
-	const capturedGrantId =
-		deps.control !== undefined && capturedLinkId !== null ? deps.control.grantFor(capturedLinkId) : null;
+	const capturedGrantId = command.grantId ?? null;
 	const actor: AttachActor = {
 		clientId: client.id,
 		// Read live at steer time so a demotion or drop while the reply streams cannot still steer.
@@ -612,11 +687,10 @@ function authorizeIncomingCommand(
 		deps.control !== undefined &&
 		client.linkId !== null &&
 		(command.type === "say" || command.type === "interrupt" || command.type === "reply");
-	// Preserve caller-supplied grantId so a stale action after a holder round-trip is refused as stale-grant.
-	const activeGrantId =
-		deps.control !== undefined && client.linkId !== null
-			? (suppliedGrantId ?? deps.control.grantFor(client.linkId))
-			: null;
+	const controlledDecisionAction =
+		deps.control !== undefined && client.linkId !== null && (command.type === "approve" || command.type === "deny");
+	// Never substitute `control.grantFor` at delivery when omitted; the caller must carry its captured grantId.
+	const activeGrantId = suppliedGrantId ?? null;
 	const grantValid =
 		deps.control !== undefined && client.linkId !== null && activeGrantId !== null
 			? deps.control.checkInputGrant({
@@ -626,15 +700,26 @@ function authorizeIncomingCommand(
 				})
 			: null;
 	if (!attachRoleAllows(client.role, command.type) && !(controlledInputAction && grantValid?.ok === true)) {
-		const denialCode: SessionControlDenialCode | undefined = controlledInputAction
-			? grantValid !== null && !grantValid.ok
-				? grantValid.code
-				: "not-holder"
-			: undefined;
+		const isCurrentHolderWithoutToken =
+			(controlledInputAction || controlledDecisionAction) &&
+			suppliedGrantId === undefined &&
+			deps.control !== undefined &&
+			client.linkId !== null &&
+			deps.control.grantFor(client.linkId) !== null;
+		const denialCode: SessionControlDenialCode | undefined =
+			controlledInputAction || controlledDecisionAction
+				? grantValid !== null && !grantValid.ok
+					? grantValid.code
+					: isCurrentHolderWithoutToken
+						? "stale-grant"
+						: "not-holder"
+				: undefined;
 		const msg =
-			controlledInputAction && grantValid !== null && !grantValid.ok
+			(controlledInputAction || controlledDecisionAction) && grantValid !== null && !grantValid.ok
 				? grantValid.reason
-				: `role ${client.role} cannot ${command.type}`;
+				: isCurrentHolderWithoutToken
+					? `${command.type} requires the holder's current grantId`
+					: `role ${client.role} cannot ${command.type}`;
 		// Semantic action refusals never disconnect a watching client; protocol errors still use `refuse`.
 		error(
 			client,
@@ -656,10 +741,20 @@ function authorizeIncomingCommand(
 		deps.notice("warn", `${who(client)} (${client.role}) tried to ${what}; refused`);
 		return null;
 	}
-	if (controlledInputAction && (grantValid === null || !grantValid.ok)) {
-		const code: SessionControlDenialCode = grantValid !== null && !grantValid.ok ? grantValid.code : "not-holder";
+	if ((controlledInputAction || controlledDecisionAction) && (grantValid === null || !grantValid.ok)) {
+		const isCurrentHolderWithoutToken =
+			suppliedGrantId === undefined &&
+			deps.control !== undefined &&
+			client.linkId !== null &&
+			deps.control.grantFor(client.linkId) !== null;
+		const code: SessionControlDenialCode =
+			grantValid !== null && !grantValid.ok ? grantValid.code : isCurrentHolderWithoutToken ? "stale-grant" : "not-holder";
 		const reason =
-			grantValid !== null && !grantValid.ok ? grantValid.reason : `only the current input holder can ${command.type}`;
+			grantValid !== null && !grantValid.ok
+				? grantValid.reason
+				: isCurrentHolderWithoutToken
+					? `${command.type} requires the holder's current grantId`
+					: `only the current input holder can ${command.type}`;
 		error(client, denialToAttachError(code), reason, command.type, talkId, code, cmdId);
 		return null;
 	}
@@ -814,7 +909,12 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		client.asked = command.role;
 		client.role = role;
 		if (deps.control !== undefined) {
-			const linkCfg = attachLinkConfigFor(client, role, deps.consent.linkRights?.(client.id, role));
+			const linkCfg = attachLinkConfigFor(
+				client,
+				role,
+				deps.consent.linkRights?.(client.id, role),
+				deps.control.state().mode,
+			);
 			const admitted = deps.control.admitLink({ sessionId: deps.control.sessionId, ...linkCfg });
 			if (!admitted.ok) {
 				error(client, denialToAttachError(admitted.code), admitted.reason, "hello", undefined, admitted.code);
@@ -942,8 +1042,10 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		switch (command.type) {
 			case "control.view":
 			case "control.handover":
+			case "control.eligibility":
 			case "control.reclaim":
 			case "control.rescue":
+			case "control.stop":
 				if (deps.control === undefined) {
 					error(client, "refused", "host control is unavailable on this session", command.type, undefined, undefined, cmdId);
 					return;
@@ -951,6 +1053,8 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				executeControlCommand(deps.control, client, command, {
 					sendControl: () => sendControlTo(client),
 					broadcastControl,
+					grantEligibility: (targetLinkId, inputEligible) => applyEligibility(targetLinkId, inputEligible),
+					...(deps.onSessionStopped !== undefined ? { onSessionStopped: deps.onSessionStopped } : {}),
 					ok: (cmd, detail, replyCmdId) =>
 						send(client, { type: "ok", command: cmd, detail, ...(replyCmdId !== undefined ? { cmdId: replyCmdId } : {}) }),
 					deny: (code, message, cmd, replyCmdId) =>
@@ -1005,13 +1109,19 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			if (deps.control !== undefined && client.linkId !== null) {
 				// Lowering the consent ceiling clears prior explicit eligibility so demotions take effect immediately.
 				if (role !== "pair" && prevRole === "pair") client.explicitInputEligible = null;
-				const cfg = attachLinkConfigFor(client, role, deps.consent.linkRights?.(client.id, role));
+				const cfg = attachLinkConfigFor(
+					client,
+					role,
+					deps.consent.linkRights?.(client.id, role),
+					deps.control.state().mode,
+				);
 				deps.control.updateLinkRights({
 					sessionId: deps.control.sessionId,
 					linkId: client.linkId,
 					inputEligible: cfg.inputEligible,
 					canApprove: cfg.canApprove,
 					canRescueHeadless: cfg.canRescueHeadless,
+					canStop: cfg.canStop,
 				});
 			}
 			if (!attachRoleAllows(role, "ask")) {
@@ -1025,6 +1135,22 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		}
 		broadcastControl();
 		broadcastPresence();
+	};
+	const applyEligibility = (
+		linkId: string,
+		inputEligible: boolean,
+	): SessionControlResult<{ readonly control: SessionControlView }> | null => {
+		if (deps.control === undefined) return null;
+		for (const client of clients.values()) {
+			if (client.linkId === linkId) client.explicitInputEligible = inputEligible;
+		}
+		const res = deps.control.updateLinkRights({
+			sessionId: deps.control.sessionId,
+			linkId,
+			inputEligible,
+		});
+		if (res.ok) broadcastControl();
+		return res;
 	};
 	const unsubscribe = deps.consent.subscribe(reconsider);
 
@@ -1076,19 +1202,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			for (const client of clients.values()) if (client.role !== null) send(client, sent);
 		},
 		broadcastControl,
-		grantEligibility(linkId, inputEligible) {
-			if (deps.control === undefined) return null;
-			for (const client of clients.values()) {
-				if (client.linkId === linkId) client.explicitInputEligible = inputEligible;
-			}
-			const res = deps.control.updateLinkRights({
-				sessionId: deps.control.sessionId,
-				linkId,
-				inputEligible,
-			});
-			if (res.ok) broadcastControl();
-			return res;
-		},
+		grantEligibility: applyEligibility,
 		page(request) {
 			const ts = now();
 			// Keys in the order PanVoice's spec writes them, so a wire log reads like the spec.

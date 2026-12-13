@@ -10,6 +10,25 @@ let stdoutTakeoverState: StdoutTakeoverState | undefined;
 let stdoutDead = false;
 let onStdoutFailure: ((error: NodeJS.ErrnoException) => void) | undefined;
 
+/**
+ * Silence headless stdout/stderr pipe errors after a watched rescue releases
+ * the waiting CLI caller and closes its private pipes. Prevents EPIPE from
+ * triggering shutdown or crashing the live interactive host.
+ */
+export function silenceStdoutAfterRescue(): void {
+	stdoutDead = true;
+	if (onStdoutFailure !== undefined) {
+		process.stdout.off("error", onStdoutFailure);
+		onStdoutFailure = undefined;
+	}
+	process.stdout.on("error", () => {
+		// Caller closed its private stdout pipe after rescue; host continues interactively over attach.
+	});
+	process.stderr.on("error", () => {
+		// Caller closed its private stderr pipe after rescue; host continues interactively over attach.
+	});
+}
+
 export function isStdoutDead(): boolean {
 	return stdoutDead;
 }

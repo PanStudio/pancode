@@ -65,6 +65,7 @@ export interface TurnRuntimeDeps {
 	telemetry?: TelemetryContract | undefined;
 	scheduling?: SchedulingContract | undefined;
 	headless?: boolean | undefined;
+	isHeadless?: (() => boolean) | undefined;
 	/** The outputs the session's operator prompts named that do not exist now (M-4); finish(done) is refused once over them. */
 	missingOutputs?: (() => string[]) | undefined;
 	createAgent: typeof createEngineAgent;

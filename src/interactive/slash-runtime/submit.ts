@@ -37,9 +37,14 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 		captured = false,
 		draft?: string,
 		submitSeq = ++submitSequence,
+		capturedGrant?: { readonly linkId: string; readonly grantId: string },
 	): Promise<void> => {
 		const stamp = (phase: SubmitPhase): void => deps.onSubmitPhase?.(submitSeq, phase);
-		const localGrant = deps.chat.attach?.checkLocalInputGrant();
+		// Preserve the original grant captured before async expansion/install so A-B-A control transfer cannot reuse a fresh grant.
+		const localGrant =
+			capturedGrant !== undefined
+				? deps.chat.attach?.checkInputGrant(capturedGrant.linkId, capturedGrant.grantId)
+				: deps.chat.attach?.checkLocalInputGrant();
 		if (localGrant !== undefined && !localGrant.ok) {
 			if (draft !== undefined) deps.restoreRefusedDraft?.(draft);
 			scope.context.notice("warn", `Input control is held elsewhere: ${localGrant.reason}`);
@@ -172,6 +177,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 				deps.requestRender();
 				return;
 			}
+			const capturedGrant = preGrant?.ok === true ? { linkId: preGrant.linkId, grantId: preGrant.grantId } : undefined;
 			// submitChat can be called directly, bypassing command dispatch. Keep
 			// the reserved clear command ahead of skill lookup and installation.
 			const command = parseSlashCommand(text);
@@ -262,7 +268,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 							`Installed pack is not available after reload; inspect it with pancode hub inspect skill:${uninstalled.name}`,
 						);
 					}
-					await submitExpanded(postInstallSubmitted, true, captured, captured ? undefined : text, submitSeq);
+					await submitExpanded(postInstallSubmitted, true, captured, captured ? undefined : text, submitSeq, capturedGrant);
 				} catch (err) {
 					if (captured) throw err;
 					if (isAbortError(err)) return;
@@ -272,7 +278,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 				}
 				return;
 			}
-			await submitExpanded(submitted, true, captured, captured ? undefined : text, submitSeq);
+			await submitExpanded(submitted, true, captured, captured ? undefined : text, submitSeq, capturedGrant);
 		} catch (err) {
 			if (captured) throw err;
 			const msg = err instanceof Error ? err.message : String(err);

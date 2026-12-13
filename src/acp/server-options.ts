@@ -98,8 +98,16 @@ export interface AcpInterviewBinding {
 	diagnostics?: (line: string) => void;
 	/** Called when a pending interview opens or closes so host control views stay synchronized. */
 	onPendingChanged?: () => void;
+	/** Capture the host local link/grant at interview open so A-B-A transfers cannot reuse a fresh grant on reply. */
+	captureDirectGrant?: () => { readonly linkId: string; readonly grantId: string | null } | null;
 	/** Host-authoritative check before a direct ACP reply settles an open interview; false leaves it pending. */
-	authorizeDirectReply?: (reply: unknown, meta: { operatorOnly: boolean }) => boolean;
+	authorizeDirectReply?: (
+		reply: unknown,
+		meta: {
+			operatorOnly: boolean;
+			capturedGrant: { readonly linkId: string; readonly grantId: string | null } | null;
+		},
+	) => boolean;
 }
 
 /** MCP elicitations for a client that advertised `pancode/elicitation`, bound like the interview channel. */
@@ -107,6 +115,13 @@ export interface AcpElicitationChannel {
 	/** The host the MCP capability source puts every server's elicitation to. */
 	elicit: McpElicitationHost;
 	cancel(): void;
+	/** Currently open elicitations awaiting a human holder's accept, decline, or cancel. */
+	pendingElicitations?: () => ReadonlyArray<{ readonly requestId: string; readonly mode: "form" | "url" }>;
+	/** Settle one currently open elicitation once from an authorized host control holder. */
+	answerPending?: (
+		elicitationId: string,
+		submission: unknown,
+	) => { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
 	attach(binding: AcpInterviewBinding): () => void;
 }
 

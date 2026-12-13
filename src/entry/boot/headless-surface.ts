@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { segmentUsageFromView } from "../../cli/modes/json-stream.js";
 import { runHeadlessMainAgent } from "../../cli/modes/print.js";
+import { silenceStdoutAfterRescue } from "../../cli/output-guard.js";
 import { startRunOutput, writeLocalAnswer, writeRunDiagnostic } from "../../cli/run-failure.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../core/headless-permission.js";
 import { createHeadlessHostLifetime } from "../../core/headless-rescue.js";
@@ -21,6 +22,7 @@ import {
 	createCollectivesViewService,
 	resolveSessionCollectivesScope,
 } from "../../session-control/collectives-view.js";
+import { createRescuedHeadlessScreenPorts, type RescuedHeadlessScreenPorts } from "../../session-control/index.js";
 import type { ReloadTarget } from "../../session-control/reload-report.js";
 import type { BootOptions } from "../boot-options.js";
 import type { BootResult } from "../orchestrator.js";
@@ -109,12 +111,19 @@ export async function runHeadlessSurface(
 			`pancode run: --max-cost-usd does not bound unpriced routes: ${unpricedRoutes.join(", ")}; declare connections[].pricing to bound them\n`,
 		);
 	}
+	let rescuedPorts = null as RescuedHeadlessScreenPorts | null;
+	let unbindRescuedScreen = null as (() => void) | null;
+	let priorAskUserHandler: typeof cells.askUserHandler | undefined;
 	const headlessControl = chat.attach?.configureHostMode({
 		mode: "headless",
 		independentHost: headless.independentHost === true,
 		starterSurface: "headless",
 		onHeadlessCallerExit: (event) => {
 			headlessLifetime?.handleCallerExit(event);
+		},
+		onSessionStopped: (reason) => {
+			chat.cancel({ reason: reason ?? "stopped by session holder" });
+			headlessLifetime?.endInteractive(0);
 		},
 	});
 	const headlessLifetime =
@@ -123,8 +132,25 @@ export async function runHeadlessSurface(
 			: createHeadlessHostLifetime({
 					control: headlessControl,
 					disarmDeadline: () => headless.deadline?.settle(),
-					subscribeShutdown: (listener) => bus.subscribe("shutdown.requested", listener),
+					subscribeShutdown: (listener) =>
+						bus.subscribe("shutdown.requested", () => {
+							if (headlessLifetime?.wasRescued() !== true) {
+								headlessLifetime?.settleOrdinary("canceled", termination.getExitCode() || 130);
+							}
+							listener();
+						}),
 					onRescued: (event) => {
+						// Flip the live host into interactive mode while keeping session cost caps, tool ceilings, and safety limits.
+						cells.headlessActive = false;
+						rescuedPorts = createRescuedHeadlessScreenPorts({
+							bus,
+							registry: toolRegistry,
+							resolve: resolvePermission,
+						});
+						unbindRescuedScreen = chat.attach?.bindScreen(rescuedPorts.screen) ?? null;
+						priorAskUserHandler = cells.askUserHandler;
+						cells.askUserHandler = rescuedPorts.askUser;
+						silenceStdoutAfterRescue();
 						headless.onCallerExit?.(event);
 						if (typeof process.send === "function") {
 							try {
@@ -144,12 +170,20 @@ export async function runHeadlessSurface(
 						headless.onCallerExit?.(event);
 					},
 				});
+	const settleBeforeExit = (reason: "completed" | "failed" | "timed_out" | "canceled", exitCode: number): void => {
+		if (headlessLifetime?.wasRescued() !== true) {
+			headlessLifetime?.settleOrdinary(reason, exitCode);
+		}
+	};
 	if (headless.attachCeiling !== undefined && chat.attach !== undefined) {
 		await chat.attach.admit(headless.attachCeiling);
 	}
 	const unsubscribeHeadlessPermission = toolRegistry.onPermissionRequired((call, decision, meta) => {
-		// Once rescued into interactive mode, approvals wait for the interactive rescuer instead of auto-denying.
-		if (headlessLifetime?.wasRescued() === true) return;
+		// Once rescued into interactive mode, queue the real approval card over attach so the rescuer resolves this requestId.
+		if (headlessLifetime?.wasRescued() === true && rescuedPorts !== null) {
+			rescuedPorts.enqueuePermission(call, decision, meta);
+			return;
+		}
 		void resolvePermission(
 			{ bus, registry: toolRegistry },
 			{
@@ -183,6 +217,7 @@ export async function runHeadlessSurface(
 			if (answer !== null) {
 				if (answer.ok) writeLocalAnswer(answer.text, (headless.mode ?? "text") !== "text");
 				else writeRunDiagnostic(`pancode: ${answer.message}\n`);
+				settleBeforeExit(answer.ok ? "completed" : "failed", answer.ok ? 0 : 1);
 				await termination.shutdown(answer.ok ? 0 : 1);
 				return { exitCode: answer.ok ? 0 : 1, bootTimeMs: timer.snapshot().totalMs };
 			}
@@ -206,6 +241,7 @@ export async function runHeadlessSurface(
 		// run, and the operator never sees the refusal.
 		if (promptExpansion?.expanded === false && promptExpansion.refusal) {
 			writeRunDiagnostic(`pancode: ${promptExpansion.refusal.message}\n`);
+			settleBeforeExit("failed", 1);
 			await termination.shutdown(1);
 			return { exitCode: 1, bootTimeMs: timer.snapshot().totalMs };
 		}
@@ -214,6 +250,7 @@ export async function runHeadlessSurface(
 		// its body was never model text.
 		if (promptExpansion?.expanded === false && promptExpansion.display) {
 			writeLocalAnswer(promptExpansion.display.text, (headless.mode ?? "text") !== "text");
+			settleBeforeExit("completed", 0);
 			await termination.shutdown(0);
 			return { exitCode: 0, bootTimeMs: timer.snapshot().totalMs };
 		}
@@ -235,6 +272,7 @@ export async function runHeadlessSurface(
 		if (mcpPrompt?.ok === false) {
 			stopAttachmentRead();
 			writeRunDiagnostic(`pancode: ${mcpPrompt.error}\n`);
+			settleBeforeExit("failed", 1);
 			await termination.shutdown(1);
 			return { exitCode: 1, bootTimeMs: timer.snapshot().totalMs };
 		}
@@ -258,6 +296,7 @@ export async function runHeadlessSurface(
 			.finally(stopAttachmentRead);
 		if (fileExpansion === null || attachmentRead.signal.aborted) {
 			writeRunDiagnostic("pancode run: interrupted while reading file attachments; nothing was sent\n");
+			settleBeforeExit("canceled", 130);
 			await termination.shutdown(130);
 			return { exitCode: 130, bootTimeMs: timer.snapshot().totalMs };
 		}
@@ -416,10 +455,13 @@ export async function runHeadlessSurface(
 					: code === 0
 						? "completed"
 						: "failed";
-		headlessLifetime?.settleOrdinary(settleReason, code);
+		settleBeforeExit(settleReason, code);
 		await termination.shutdown(code);
 		return { exitCode: code, bootTimeMs: timer.snapshot().totalMs };
 	} finally {
+		unbindRescuedScreen?.();
+		if (priorAskUserHandler !== undefined) cells.askUserHandler = priorAskUserHandler;
+		rescuedPorts?.dispose();
 		headlessLifetime?.dispose();
 		unsubscribeHeadlessPermission();
 		unsubscribeHeadlessLedgerWake();

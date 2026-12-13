@@ -60,6 +60,7 @@ import {
 	ACP_ATTACH_JOIN_METHOD,
 	ACP_ATTACH_LEAVE_METHOD,
 	ACP_ATTACH_UPDATE_NOTIFICATION,
+	ACP_CONTROL_ANSWER_ELICITATION_METHOD,
 	ACP_CONTROL_ANSWER_INTERVIEW_METHOD,
 	ACP_CONTROL_DECIDE_PERMISSION_METHOD,
 	ACP_CONTROL_ELIGIBILITY_METHOD,
@@ -394,18 +395,48 @@ function registerControlRpcHandlers(scope: AcpServerScope, watches: ReadonlyMap<
 		};
 	});
 
-	options.transport.onRequest(ACP_CONTROL_ELIGIBILITY_METHOD, (params): AcpControlActionResult => {
+	options.transport.onRequest(ACP_CONTROL_ELIGIBILITY_METHOD, async (params): Promise<AcpControlActionResult> => {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(
 			params,
-			new Set(["sessionId", "targetLinkId", "inputEligible", "fromLinkId", "grantId"]),
+			new Set(["sessionId", "watchId", "targetLinkId", "inputEligible", "fromLinkId", "grantId"]),
 		);
 		const sessionId = sessionIdOf(request);
-		const attach = requireOwnedAttach(scope, sessionId);
 		const targetLinkId = requireBoundedClientString(request.targetLinkId, "targetLinkId", 128);
 		if (typeof request.inputEligible !== "boolean") {
 			throw new AcpRequestError(-32602, "inputEligible must be a boolean", { code: "invalid_params" });
 		}
+		if (request.watchId !== undefined) {
+			const watchId = requireBoundedClientString(request.watchId, "watchId", 128);
+			const watch = requireBoundWatch(watches, watchId, sessionId);
+			const currentControl = watch.control !== null ? toAcpControl(watch.control) : undefined;
+			if (request.grantId === undefined) {
+				return {
+					ok: false,
+					code: "not-holder",
+					reason: "grantId from your current control view is required to change link eligibility",
+					...(currentControl !== undefined ? { control: currentControl } : {}),
+				};
+			}
+			const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
+			const ack = await watch.sendCommand({
+				type: "control.eligibility",
+				targetLinkId,
+				inputEligible: request.inputEligible,
+				grantId,
+			});
+			const control = watch.control !== null ? toAcpControl(watch.control) : undefined;
+			if (!ack.ok) {
+				return { ok: false, code: ack.code, reason: ack.reason, ...(control !== undefined ? { control } : {}) };
+			}
+			if (control === undefined) {
+				throw new AcpRequestError(-32002, "watch has no control view after eligibility update", {
+					code: "control_unavailable",
+				});
+			}
+			return { ok: true, control };
+		}
+		const attach = requireOwnedAttach(scope, sessionId);
 		const { linkId, grantId } = resolveOwnedLinkAndGrant(attach, request.fromLinkId, request.grantId);
 		if (grantId === null) {
 			return {
@@ -531,13 +562,42 @@ function registerControlRpcHandlers(scope: AcpServerScope, watches: ReadonlyMap<
 		return { ok: true, control, ...(watch.linkId !== null ? { holderLinkId: watch.linkId } : {}) };
 	});
 
-	options.transport.onRequest(ACP_CONTROL_STOP_METHOD, (params): AcpControlActionResult => {
+	options.transport.onRequest(ACP_CONTROL_STOP_METHOD, async (params): Promise<AcpControlActionResult> => {
 		scope.guards.requireInitialized();
-		const request = assertParamKeys(params, new Set(["sessionId", "linkId", "grantId", "reason"]));
+		const request = assertParamKeys(params, new Set(["sessionId", "watchId", "linkId", "grantId", "reason"]));
 		const sessionId = sessionIdOf(request);
+		const reason = request.reason !== undefined ? requireBoundedClientString(request.reason, "reason", 256) : undefined;
+		if (request.watchId !== undefined) {
+			const watchId = requireBoundedClientString(request.watchId, "watchId", 128);
+			const watch = requireBoundWatch(watches, watchId, sessionId);
+			const currentControl = watch.control !== null ? toAcpControl(watch.control) : undefined;
+			if (request.grantId === undefined) {
+				return {
+					ok: false,
+					code: "not-holder",
+					reason: "grantId from your current control view is required to stop this session",
+					...(currentControl !== undefined ? { control: currentControl } : {}),
+				};
+			}
+			const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
+			const ack = await watch.sendCommand({
+				type: "control.stop",
+				grantId,
+				...(reason !== undefined ? { reason } : {}),
+			});
+			const control = watch.control !== null ? toAcpControl(watch.control) : undefined;
+			if (!ack.ok) {
+				return { ok: false, code: ack.code, reason: ack.reason, ...(control !== undefined ? { control } : {}) };
+			}
+			if (control === undefined) {
+				throw new AcpRequestError(-32002, "watch has no control view after stop", {
+					code: "control_unavailable",
+				});
+			}
+			return { ok: true, control };
+		}
 		const attach = requireOwnedAttach(scope, sessionId);
 		const { linkId, grantId } = resolveOwnedLinkAndGrant(attach, request.linkId, request.grantId);
-		const reason = request.reason !== undefined ? requireBoundedClientString(request.reason, "reason", 256) : undefined;
 		if (grantId === null) {
 			return {
 				ok: false,
@@ -641,6 +701,49 @@ function registerControlRpcHandlers(scope: AcpServerScope, watches: ReadonlyMap<
 		return { ok: true, requestId: interviewId, control: toAcpControl(attach.controlView(linkId)) };
 	});
 
+	options.transport.onRequest(ACP_CONTROL_ANSWER_ELICITATION_METHOD, (params): AcpControlDecisionResult => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "elicitationId", "linkId", "grantId", "response"]));
+		const sessionId = sessionIdOf(request);
+		const attach = requireOwnedAttach(scope, sessionId);
+		const elicitationId = requireBoundedClientString(request.elicitationId, "elicitationId", 128);
+		const { linkId, grantId } = resolveOwnedLinkAndGrant(attach, request.linkId, request.grantId);
+		if (grantId === null) {
+			return {
+				ok: false,
+				code: "not-holder",
+				reason: "a valid current grantId is required to answer elicitations",
+				control: toAcpControl(attach.controlView(linkId)),
+			};
+		}
+		const auth = attach.authorizeQuestionAnswer({ linkId, grantId });
+		if (!auth.ok) {
+			return { ok: false, code: auth.code, reason: auth.reason, control: toAcpControl(attach.controlView(linkId)) };
+		}
+		const holderView = attach.controlView(linkId);
+		if (holderView.you?.principalKind !== "human") {
+			return {
+				ok: false,
+				code: "not-authorized",
+				reason: "only a human input holder may decide an MCP elicitation",
+				control: toAcpControl(holderView),
+			};
+		}
+		if (options.elicitation?.answerPending === undefined) {
+			return {
+				ok: false,
+				code: "stale-request",
+				reason: "elicitation settlement is unavailable on this host",
+				control: toAcpControl(holderView),
+			};
+		}
+		const settled = options.elicitation.answerPending(elicitationId, request.response);
+		if (!settled.ok) {
+			return { ok: false, code: settled.code, reason: settled.reason, control: toAcpControl(attach.controlView(linkId)) };
+		}
+		return { ok: true, requestId: elicitationId, control: toAcpControl(attach.controlView(linkId)) };
+	});
+
 	options.transport.onRequest(ACP_ATTACH_ACTION_METHOD, async (params): Promise<AcpAttachActionResult> => {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "watchId", "grantId", "action"]));
@@ -724,9 +827,22 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 	options.transport.onRequest(ACP_ATTACH_JOIN_METHOD, async (params): Promise<AcpAttachJoinResult> => {
 		scope.guards.requireInitialized();
 		if (disposed) throw attachError("attach_unavailable", "ACP transport is closing");
-		const request = assertParamKeys(params, new Set(["sessionId", "cwd"]));
+		const request = assertParamKeys(params, new Set(["sessionId", "cwd", "role", "label"]));
 		const sessionId = sessionIdOf(request);
 		if (request.cwd !== undefined) scope.guards.canonicalSessionCwd(request.cwd);
+		let requestedRole: "observer" | "approver" | "pair" = "observer";
+		if (request.role !== undefined) {
+			if (request.role !== "observer" && request.role !== "approver" && request.role !== "pair") {
+				throw new AcpRequestError(-32602, "role must be observer, approver, or pair", { code: "invalid_params" });
+			}
+			requestedRole = request.role;
+		}
+		const requestedLabel =
+			request.label !== undefined
+				? requireBoundedClientString(request.label, "label", 32)
+				: requestedRole === "observer"
+					? "acp-observer"
+					: `acp-${requestedRole}`;
 		if (scope.sessions.has(sessionId)) {
 			throw attachError("session_already_bound", `session ${sessionId} is already owned by this ACP process`, -32602);
 		}
@@ -760,6 +876,7 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 			let settled = false;
 			let readyToEmit = false;
 			let socketEnded = false;
+			let acceptedRole: "observer" | "approver" | "pair" = "observer";
 
 			const cleanup = (sendBye: boolean, reason = "watch closed before host replied"): void => {
 				if (watch.closed) return;
@@ -878,10 +995,7 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 				if (settled) {
 					if (event.type === "ok") {
 						const pending = watch.pendingAck;
-						if (
-							pending !== null &&
-							(event.cmdId !== undefined ? event.cmdId === pending.cmdId : pending.command === event.command)
-						) {
+						if (pending !== null && event.cmdId !== undefined && event.cmdId === pending.cmdId) {
 							settlePendingAck(watch, {
 								ok: true,
 								detail: event.detail,
@@ -891,14 +1005,10 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 						return;
 					}
 					// A refused action returns a structured refusal to the pending caller and NEVER disconnects a viewer.
+					// Require exact cmdId correlation so a late/unrelated reply after timeout never settles a newer command.
 					if (event.type === "error") {
 						const pending = watch.pendingAck;
-						if (
-							pending !== null &&
-							(event.cmdId !== undefined
-								? event.cmdId === pending.cmdId
-								: event.command === undefined || event.command === pending.command)
-						) {
+						if (pending !== null && event.cmdId !== undefined && event.cmdId === pending.cmdId) {
 							settlePendingAck(watch, {
 								ok: false,
 								code: event.denialCode ?? event.code,
@@ -923,12 +1033,15 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 					onDrop("attach_refused", event.message);
 					return;
 				}
-				if (event.type === "hello" && (event.sessionId !== sessionId || event.role !== "observer")) {
-					failJoin(
-						"attach_mismatch",
-						`attach host answered for session ${event.sessionId ?? "(none)"} with role ${event.role}`,
-					);
-					return;
+				if (event.type === "hello") {
+					if (event.sessionId !== sessionId) {
+						failJoin(
+							"attach_mismatch",
+							`attach host answered for session ${event.sessionId ?? "(none)"} instead of ${sessionId}`,
+						);
+						return;
+					}
+					acceptedRole = event.role;
 				}
 				if (event.type === "presence") {
 					if (view.clientId === null) {
@@ -946,7 +1059,7 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 						sessionId,
 						clientId: view.clientId,
 						...(view.linkId !== null ? { linkId: view.linkId } : {}),
-						role: "observer",
+						role: acceptedRole,
 						owner,
 						snapshot: {
 							blocks: view.blocks,
@@ -974,7 +1087,12 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 					return;
 				}
 				socket.write(
-					`${JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "hello", role: "observer", label: "acp-observer" })}\n`,
+					`${JSON.stringify({
+						v: ATTACH_PROTOCOL_VERSION,
+						type: "hello",
+						role: requestedRole,
+						label: requestedLabel,
+					})}\n`,
 				);
 			});
 			socket.on(

@@ -371,10 +371,12 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			...(settings.chat.replyLanguage ? { replyLanguage: settings.chat.replyLanguage } : {}),
 			...(guidance ? { thinkingGuidance: guidance } : {}),
 			...(deps.toolRegistry?.get(ToolNames.ConfigurePancode) ? { canConfigurePancode: true } : {}),
-			...(deps.headless === true ? { headless: true } : {}),
+			...((deps.isHeadless ? deps.isHeadless() : deps.headless === true) ? { headless: true } : {}),
 			// Only the opt-out is carried, so a contained session keeps its prompt key.
 			...(compiledConfinement === "unconfined" ? { yoloConfinement: "unconfined" as const } : {}),
-			...(deps.liveSteering === false ? { liveSteering: false } : {}),
+			...((deps.isLiveSteeringEnabled ? !deps.isLiveSteeringEnabled() : deps.liveSteering === false)
+				? { liveSteering: false }
+				: {}),
 			...(deps.interactiveGuidance === true || deps.operatorInterviews === true ? { operatorInterviews: true } : {}),
 			// Only the sandboxed case is carried, so a host without a backend keeps its prompt key.
 			...(deps.sandboxAvailability &&
@@ -605,7 +607,11 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			}
 			shared.lastSystemPromptReused = !changed;
 			const preload = result.projectPreload;
-			if (preload?.mode === "partial" && !deps.headless && !deps.interactiveGuidance) {
+			if (
+				preload?.mode === "partial" &&
+				!(deps.isHeadless ? deps.isHeadless() : deps.headless === true) &&
+				!deps.interactiveGuidance
+			) {
 				// A provisional first compile belongs to the id created after it.
 				if (announcedProjectPreloadSession === "" && sessionId) announcedProjectPreloadSession = sessionId;
 				if (announcedProjectPreloadSession !== sessionId) {

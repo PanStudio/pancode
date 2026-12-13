@@ -42,6 +42,73 @@ import type { AcpJsonRpcPeerTransport } from "./transport.js";
 import type { AcpRequestPermissionResponse } from "./types.js";
 import { ACP_DECISION_META_KEY, ACP_PERMISSION_ASK_META_KEY, ACP_WORKER_ASK_META_KEY } from "./types.js";
 
+/** Final host outcome carried on `_pancode/permission/withdraw` so clients distinguish settlement from cancellation. */
+interface AcpPermissionWithdrawMeta {
+	readonly settled?: true;
+	readonly status?: "granted" | "denied" | "expired" | "cancelled";
+	readonly decidedBy?: string;
+}
+
+type ResolvedApprovalOutcome = {
+	readonly status: "granted" | "denied" | "expired";
+	readonly decidedBy?: string;
+};
+
+function withdrawMetaForResolved(
+	winning: ResolvedApprovalOutcome | null,
+	fallback: AcpPermissionWithdrawMeta,
+): AcpPermissionWithdrawMeta {
+	if (winning === null) return fallback;
+	return {
+		settled: true,
+		status: winning.status,
+		...(winning.decidedBy !== undefined ? { decidedBy: winning.decidedBy } : {}),
+	};
+}
+
+function createSettledElsewhereWatcher(input: {
+	readonly enabled: boolean;
+	readonly requestId: string;
+	readonly bus?: TelemetryHub;
+	readonly registry?: ToolRegistry;
+}): {
+	readonly promise: Promise<{ kind: "settled" }>;
+	readonly outcome: () => ResolvedApprovalOutcome | null;
+	readonly stop: () => void;
+} {
+	if (!input.enabled) {
+		return { promise: new Promise<never>(() => {}), outcome: () => null, stop: () => {} };
+	}
+	let settledOutcome: ResolvedApprovalOutcome | null = null;
+	let poll: ReturnType<typeof setInterval> | undefined;
+	let unsubscribeBus: (() => void) | undefined;
+	const promise = new Promise<{ kind: "settled" }>((resolveSettled) => {
+		unsubscribeBus = input.bus?.subscribe("approval.resolved", (payload) => {
+			if (payload.requestId !== input.requestId) return;
+			const status = payload.status;
+			if (status === "granted" || status === "denied" || status === "expired") {
+				settledOutcome = {
+					status,
+					...(typeof payload.decidedBy === "string" ? { decidedBy: payload.decidedBy } : {}),
+				};
+			}
+			resolveSettled({ kind: "settled" });
+		});
+		poll = setInterval(() => {
+			if (!input.registry?.isParked(input.requestId)) resolveSettled({ kind: "settled" });
+		}, ACP_MAIN_ASK_SETTLED_POLL_MS);
+		poll.unref?.();
+	});
+	return {
+		promise,
+		outcome: () => settledOutcome,
+		stop: () => {
+			unsubscribeBus?.();
+			if (poll !== undefined) clearInterval(poll);
+		},
+	};
+}
+
 /** The host side of a forwarded worker ask: the dispatch domain's answer path and the open tool call it binds to. */
 interface AcpWorkerAskPort {
 	/** True once the client advertised `pancode/workerPermissions` at initialize. */
@@ -50,8 +117,8 @@ interface AcpWorkerAskPort {
 	resolve: (runId: string, requestId: string, decision: "approve" | "deny") => void;
 	/** The wire id of the open tool call this run belongs to, else the newest open one, else null. */
 	bindToolCall: (runId: string) => string | null;
-	/** Tells the client an ask it still holds is no longer waiting. */
-	withdraw: (sessionId: string, requestId: string) => void;
+	/** Tells the client an ask it still holds is no longer waiting, carrying the real host outcome. */
+	withdraw: (sessionId: string, requestId: string, meta?: AcpPermissionWithdrawMeta) => void;
 }
 
 export type AcpPermissionOptionId = (typeof ACP_PERMISSION_OPTION_IDS)[number];
@@ -63,6 +130,93 @@ interface ActivePendingApproval {
 	readonly settle: (optionId: AcpPermissionOptionId, actor: { decidedBy: string; name: string }) => void;
 }
 
+async function applySelectedPermissionOption(input: {
+	readonly optionId: AcpPermissionOptionId;
+	readonly actor: { readonly decidedBy: string; readonly name: string };
+	readonly cancelActivePrompt: (reason: string) => void;
+	readonly clearQueued: () => void;
+	readonly resolve: (
+		outcome: { status: "granted" | "denied" | "expired"; decidedBy: string; reason?: string },
+		action?: "grant" | "deny" | "stop" | "expire",
+		after?: () => void,
+		_unused?: undefined,
+		sessionScope?: true,
+	) => Promise<void> | void;
+}): Promise<void> {
+	const { optionId, actor } = input;
+	if (optionId === "reject-and-stop") {
+		const reason = `${actor.name} denied this tool call and stopped the run`;
+		input.cancelActivePrompt(reason);
+		void input.resolve({ status: "denied", decidedBy: actor.decidedBy, reason }, "stop", input.clearQueued);
+		return;
+	}
+	if (optionId === "allow-once") {
+		await input.resolve({ status: "granted", decidedBy: actor.decidedBy }, "grant");
+		return;
+	}
+	if (optionId === "allow-session-scope") {
+		await input.resolve({ status: "granted", decidedBy: actor.decidedBy }, "grant", undefined, undefined, true);
+		return;
+	}
+	void input.resolve({
+		status: "denied",
+		decidedBy: actor.decidedBy,
+		reason: `${actor.name} denied this tool call`,
+	});
+}
+
+async function awaitAuthorizedDecisionRace<TResponse>(input: {
+	readonly requestId: string;
+	readonly operatorOnly: boolean;
+	readonly requestTimeoutMs: number;
+	readonly deadlineAt: number;
+	readonly queue: AcpPermissionQueue;
+	readonly capturedGrant: { readonly linkId: string; readonly grantId: string | null } | null;
+	readonly answered: Promise<{ kind: "response"; response: TResponse } | { kind: "failed"; err: unknown }>;
+	readonly direct: Promise<{
+		kind: "direct";
+		optionId: AcpPermissionOptionId;
+		actor: { decidedBy: string; name: string };
+	}>;
+	readonly cancelled: Promise<{ kind: "cancelled"; reason: string }>;
+	readonly settled: Promise<{ kind: "settled" }>;
+}): Promise<
+	| { kind: "response"; response: TResponse }
+	| { kind: "failed"; err: unknown }
+	| { kind: "direct"; optionId: AcpPermissionOptionId; actor: { decidedBy: string; name: string } }
+	| { kind: "cancelled"; reason: string }
+	| { kind: "settled" }
+> {
+	let remainingTimer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		let outcome = await Promise.race([input.answered, input.direct, input.cancelled, input.settled]);
+		if (
+			outcome.kind === "response" &&
+			input.queue.authorizeDirectDecision !== undefined &&
+			!input.queue.authorizeDirectDecision(outcome.response, {
+				operatorOnly: input.operatorOnly,
+				capturedGrant: input.capturedGrant,
+			})
+		) {
+			const remainingMs = Math.max(0, Math.ceil(input.deadlineAt - performance.now()));
+			const remainingTimeout = new Promise<{ kind: "failed"; err: AcpTimeoutError }>((resolve) => {
+				remainingTimer = setTimeout(
+					() => resolve({ kind: "failed", err: new AcpTimeoutError("session/request_permission", input.requestTimeoutMs) }),
+					remainingMs,
+				);
+			});
+			outcome = await Promise.race([input.direct, input.cancelled, input.settled, remainingTimeout]);
+		}
+		if (outcome.kind === "response") {
+			if (input.queue.activePending?.requestId !== input.requestId) return await input.direct;
+			input.queue.activePending = null;
+		}
+		return outcome;
+	} finally {
+		if (remainingTimer !== undefined) clearTimeout(remainingTimer);
+	}
+}
+
 /** The one client-facing ask in flight, shared by main-agent and worker asks. */
 interface AcpPermissionQueue {
 	chain: Promise<void>;
@@ -70,7 +224,14 @@ interface AcpPermissionQueue {
 	cancelWorkers: (() => void) | null;
 	activePending: ActivePendingApproval | null;
 	onPendingChanged?: () => void;
-	authorizeDirectDecision?: (response: unknown, meta: { operatorOnly: boolean }) => boolean;
+	captureDirectGrant?: () => { readonly linkId: string; readonly grantId: string | null } | null;
+	authorizeDirectDecision?: (
+		response: unknown,
+		meta: {
+			operatorOnly: boolean;
+			capturedGrant: { readonly linkId: string; readonly grantId: string | null } | null;
+		},
+	) => boolean;
 }
 
 function enqueuePermissionRequest(
@@ -171,8 +332,9 @@ function installWorkerAskBridge(
 	const bus = input.bus;
 	if (workers === undefined || bus === undefined) return () => {};
 	// Asks still queued or on the client, each with the callback that marks it
-	// settled elsewhere (the worker timed out, the run ended, the owner revoked it).
-	const waiting = new Map<string, () => void>();
+	// settled elsewhere (the worker timed out, the run ended, or another holder decided it).
+	type ResolvedElsewhere = { readonly status: "granted" | "denied" | "expired"; readonly decidedBy?: string };
+	const waiting = new Map<string, (resolved?: ResolvedElsewhere) => void>();
 	queue.cancelWorkers = () => {
 		for (const settle of waiting.values()) settle();
 	};
@@ -191,23 +353,27 @@ function installWorkerAskBridge(
 		);
 		const giveUpAt = performance.now() + askWindowMs;
 		let settledElsewhere = false;
+		let settledOutcome: ResolvedElsewhere | null = null;
 		let signalSettled: () => void = () => {};
 		const settled = new Promise<{ kind: "settled" }>((resolve) => {
 			signalSettled = () => resolve({ kind: "settled" });
 		});
-		waiting.set(ask.requestId, () => {
+		waiting.set(ask.requestId, (resolved) => {
 			settledElsewhere = true;
+			if (resolved !== undefined) settledOutcome = resolved;
 			signalSettled();
 		});
-		const answerWorker = (decision: "approve" | "deny"): void => {
+		const answerWorker = (decision: "approve" | "deny"): boolean => {
 			try {
 				workers.resolve(ask.runId, ask.requestId, decision);
+				return true;
 			} catch (err) {
 				// The run ended or the ask expired while the person was deciding; the
 				// worker already applied its fallback, so a late answer has no one to reach.
 				input.diagnostics?.(
 					`worker permission ${ask.requestId} could not be answered: ${err instanceof Error ? err.message : String(err)}`,
 				);
+				return false;
 			}
 		};
 		const wait = (ms: number): Promise<void> =>
@@ -307,6 +473,7 @@ function installWorkerAskBridge(
 					resolveDirect = (value) => resolve({ kind: "direct", ...value });
 				});
 				const workerOperatorOnly = payload.approvalAuthority === "operator";
+				const capturedGrant = queue.captureDirectGrant?.() ?? null;
 				queue.activePending = {
 					requestId: ask.requestId,
 					operatorOnly: workerOperatorOnly,
@@ -315,39 +482,86 @@ function installWorkerAskBridge(
 				};
 				queue.onPendingChanged?.();
 				try {
-					let outcome = await Promise.race([answered, cancelled, settled, direct]);
-					if (
-						outcome.kind === "response" &&
-						queue.authorizeDirectDecision !== undefined &&
-						!queue.authorizeDirectDecision(outcome.response, { operatorOnly: workerOperatorOnly })
-					) {
-						outcome = await Promise.race([cancelled, settled, direct]);
+					const outcome = await awaitAuthorizedDecisionRace({
+						requestId: ask.requestId,
+						operatorOnly: workerOperatorOnly,
+						requestTimeoutMs: Math.max(1, giveUpAt - performance.now()),
+						deadlineAt: giveUpAt,
+						queue,
+						capturedGrant,
+						answered,
+						direct,
+						cancelled,
+						settled,
+					});
+					if (outcome.kind === "settled") {
+						const winning = settledOutcome as ResolvedElsewhere | null;
+						workers.withdraw(
+							sessionId,
+							ask.requestId,
+							winning !== null
+								? {
+										settled: true,
+										status: winning.status,
+										...(winning.decidedBy !== undefined ? { decidedBy: winning.decidedBy } : {}),
+									}
+								: { status: "cancelled" },
+						);
+						return;
 					}
-					if (outcome.kind === "settled" || outcome.kind === "cancelled") {
-						workers.withdraw(sessionId, ask.requestId);
+					if (outcome.kind === "cancelled") {
+						workers.withdraw(sessionId, ask.requestId, { status: "cancelled" });
 						return;
 					}
 					if (outcome.kind === "direct") {
-						workers.withdraw(sessionId, ask.requestId);
-						if (outcome.optionId === "allow-once") {
-							answerWorker("approve");
-							return;
-						}
-						answerWorker("deny");
+						const decision = outcome.optionId === "allow-once" ? "approve" : "deny";
+						const resolved = answerWorker(decision);
 						if (outcome.optionId === "reject-and-stop") {
 							input.cancelActivePrompt(`${outcome.actor.name} denied a worker request and stopped the run`);
 						}
+						// Withdraw AFTER real resolution so the wire reports the actual winning outcome, never an unapplied choice.
+						const winning = settledOutcome as ResolvedElsewhere | null;
+						workers.withdraw(
+							sessionId,
+							ask.requestId,
+							winning !== null
+								? {
+										settled: true,
+										status: winning.status,
+										...(winning.decidedBy !== undefined ? { decidedBy: winning.decidedBy } : {}),
+									}
+								: resolved
+									? {
+											settled: true,
+											status: decision === "approve" ? "granted" : "denied",
+											decidedBy: outcome.actor.decidedBy,
+										}
+									: { status: "expired" },
+						);
 						return;
 					}
 					if (outcome.kind === "failed") {
-						workers.withdraw(sessionId, ask.requestId);
+						workers.withdraw(sessionId, ask.requestId, {
+							status: outcome.err instanceof AcpTimeoutError ? "expired" : "cancelled",
+						});
 						input.diagnostics?.(
 							`worker permission ${ask.requestId} failed: ${outcome.err instanceof Error ? outcome.err.message : String(outcome.err)}`,
 						);
 						return;
 					}
 					if (settledElsewhere || performance.now() >= giveUpAt) {
-						workers.withdraw(sessionId, ask.requestId);
+						const winning = settledOutcome as ResolvedElsewhere | null;
+						workers.withdraw(
+							sessionId,
+							ask.requestId,
+							winning !== null
+								? {
+										settled: true,
+										status: winning.status,
+										...(winning.decidedBy !== undefined ? { decidedBy: winning.decidedBy } : {}),
+									}
+								: { status: "expired" },
+						);
 						return;
 					}
 					const response: unknown = outcome.response;
@@ -358,7 +572,7 @@ function installWorkerAskBridge(
 						typeof answer.optionId !== "string" ||
 						!["allow-once", "reject-once", "reject-and-stop"].includes(answer.optionId)
 					) {
-						workers.withdraw(sessionId, ask.requestId);
+						workers.withdraw(sessionId, ask.requestId, { status: "cancelled" });
 						return;
 					}
 					if (answer.outcome === "selected" && answer.optionId === "allow-once") {
@@ -382,12 +596,28 @@ function installWorkerAskBridge(
 				waiting.delete(ask.requestId);
 			}
 		};
-		enqueuePermissionRequest(queue, run, () => answerWorker("deny"), input.diagnostics);
+		enqueuePermissionRequest(
+			queue,
+			run,
+			() => {
+				answerWorker("deny");
+			},
+			input.diagnostics,
+		);
 	});
 	// Any resolution of an ask this bridge has not answered itself means the
 	// person's card is stale: the worker timed out, the run ended, or the owner revoked it.
 	const unregisterResolved = bus.subscribe("approval.resolved", (payload) => {
-		if (typeof payload.requestId === "string") waiting.get(payload.requestId)?.();
+		if (typeof payload.requestId !== "string") return;
+		const status = payload.status;
+		if (status === "granted" || status === "denied" || status === "expired") {
+			waiting.get(payload.requestId)?.({
+				status,
+				...(typeof payload.decidedBy === "string" ? { decidedBy: payload.decidedBy } : {}),
+			});
+		} else {
+			waiting.get(payload.requestId)?.();
+		}
 	});
 	return () => {
 		queue.cancelWorkers?.();
@@ -638,8 +868,16 @@ export function installPermissionBridge(input: {
 	session?: SessionContract;
 	/** Called whenever a pending approval opens or settles so host control views stay synchronized. */
 	onPendingChanged?: () => void;
+	/** Capture the host local link/grant at request open so A-B-A transfers cannot reuse a fresh grant on reply. */
+	captureDirectGrant?: () => { readonly linkId: string; readonly grantId: string | null } | null;
 	/** Host-authoritative check before a direct `session/request_permission` reply settles; false keeps it open. */
-	authorizeDirectDecision?: (response: unknown, meta: { operatorOnly: boolean }) => boolean;
+	authorizeDirectDecision?: (
+		response: unknown,
+		meta: {
+			operatorOnly: boolean;
+			capturedGrant: { readonly linkId: string; readonly grantId: string | null } | null;
+		},
+	) => boolean;
 }): AcpPermissionBridge {
 	// One client-facing ask at a time: a main-agent ask and a forwarded worker ask
 	// share this queue because the client holds a single pending permission.
@@ -649,6 +887,7 @@ export function installPermissionBridge(input: {
 		cancelWorkers: null,
 		activePending: null,
 		...(input.onPendingChanged !== undefined ? { onPendingChanged: input.onPendingChanged } : {}),
+		...(input.captureDirectGrant !== undefined ? { captureDirectGrant: input.captureDirectGrant } : {}),
 		...(input.authorizeDirectDecision !== undefined ? { authorizeDirectDecision: input.authorizeDirectDecision } : {}),
 	};
 	const unregisterAskBridge = installWorkerAskBridge(input, queue);
@@ -821,29 +1060,24 @@ export function installPermissionBridge(input: {
 			// a person answers minutes later from another device does not outlive the
 			// ask. Every other client sees exactly the request it saw before.
 			const withdrawable = input.workerAsks?.enabled() === true;
-			const withdraw = (): void => {
+			const withdraw = (withdrawMeta?: AcpPermissionWithdrawMeta): void => {
 				if (!withdrawable) return;
 				try {
-					input.workerAsks?.withdraw(sessionId, meta.requestId);
+					input.workerAsks?.withdraw(sessionId, meta.requestId, withdrawMeta);
 				} catch (err) {
 					input.diagnostics?.(
 						`permission ${meta.requestId} could not be withdrawn: ${err instanceof Error ? err.message : String(err)}`,
 					);
 				}
 			};
-			// Settled elsewhere: the parked call left the registry without this ask
-			// answering it (its turn aborted, or another path stopped it). The registry
-			// has no event for that, so the park is polled while the request is out.
-			let settledPoll: ReturnType<typeof setInterval> | undefined;
-			const registry = input.toolRegistry;
-			const settledElsewhere = withdrawable
-				? new Promise<{ kind: "settled" }>((resolveSettled) => {
-						settledPoll = setInterval(() => {
-							if (!registry?.isParked(meta.requestId)) resolveSettled({ kind: "settled" });
-						}, ACP_MAIN_ASK_SETTLED_POLL_MS);
-						settledPoll.unref?.();
-					})
-				: new Promise<never>(() => {});
+			// Settled elsewhere: observe the real winning resolution on the bus while this one ask is open, plus registry poll.
+			const settledWatcher = createSettledElsewhereWatcher({
+				enabled: withdrawable,
+				requestId: meta.requestId,
+				...(input.bus !== undefined ? { bus: input.bus } : {}),
+				...(input.toolRegistry !== undefined ? { registry: input.toolRegistry } : {}),
+			});
+			const settledElsewhere = settledWatcher.promise;
 			let resolveDirect:
 				| ((value: { optionId: AcpPermissionOptionId; actor: { decidedBy: string; name: string } }) => void)
 				| null = null;
@@ -861,6 +1095,9 @@ export function installPermissionBridge(input: {
 				settle: (optionId, actor) => resolveDirect?.({ optionId, actor }),
 			};
 			queue.onPendingChanged?.();
+			const requestTimeoutMs = input.permissionTimeoutMs();
+			const deadlineAt = performance.now() + requestTimeoutMs;
+			const capturedGrant = queue.captureDirectGrant?.() ?? null;
 			try {
 				const answered = Promise.resolve()
 					.then(() =>
@@ -945,51 +1182,55 @@ export function installPermissionBridge(input: {
 									...(withdrawable ? { [ACP_PERMISSION_ASK_META_KEY]: { version: 1, requestId: meta.requestId } } : {}),
 								},
 							},
-							input.permissionTimeoutMs(),
+							requestTimeoutMs,
 						),
 					)
 					.then(
 						(response) => ({ kind: "response" as const, response }),
 						(err: unknown) => ({ kind: "failed" as const, err }),
 					);
-				let outcome = await Promise.race([answered, cancelled, settledElsewhere, direct]);
-				if (
-					outcome.kind === "response" &&
-					queue.authorizeDirectDecision !== undefined &&
-					!queue.authorizeDirectDecision(outcome.response, { operatorOnly: false })
-				) {
-					outcome = await Promise.race([cancelled, settledElsewhere, direct]);
-				}
+				const outcome = await awaitAuthorizedDecisionRace({
+					requestId: meta.requestId,
+					operatorOnly: false,
+					requestTimeoutMs,
+					deadlineAt,
+					queue,
+					capturedGrant,
+					answered,
+					direct,
+					cancelled,
+					settled: settledElsewhere,
+				});
 				if (outcome.kind === "settled") {
-					withdraw();
+					withdraw(withdrawMetaForResolved(settledWatcher.outcome(), { status: "cancelled" }));
 					return;
 				}
 				if (outcome.kind === "cancelled") {
-					withdraw();
+					withdraw({ status: "cancelled" });
 					void resolve({ status: "denied", decidedBy: "cancelled", reason: outcome.reason });
 					return;
 				}
 				if (outcome.kind === "direct") {
-					withdraw();
-					const { optionId, actor } = outcome;
-					if (optionId === "reject-and-stop") {
-						const reason = `${actor.name} denied this tool call and stopped the run`;
-						input.cancelActivePrompt(reason);
-						void resolve({ status: "denied", decidedBy: actor.decidedBy, reason }, "stop", () => {
+					await applySelectedPermissionOption({
+						optionId: outcome.optionId,
+						actor: outcome.actor,
+						cancelActivePrompt: input.cancelActivePrompt,
+						clearQueued: () => {
 							queuedRequestIds.clear();
 							queuedRequestDetails.clear();
-						});
-					} else if (optionId === "allow-once") {
-						await resolve({ status: "granted", decidedBy: actor.decidedBy }, "grant");
-					} else if (optionId === "allow-session-scope") {
-						await resolve({ status: "granted", decidedBy: actor.decidedBy }, "grant", undefined, undefined, true);
-					} else {
-						void resolve({
-							status: "denied",
-							decidedBy: actor.decidedBy,
-							reason: `${actor.name} denied this tool call`,
-						});
-					}
+						},
+						resolve,
+					});
+					// Withdraw AFTER real resolution so clients observe the true host outcome, never an unapplied choice.
+					const fallbackStatus =
+						outcome.optionId === "allow-once" || outcome.optionId === "allow-session-scope" ? "granted" : "denied";
+					withdraw(
+						withdrawMetaForResolved(settledWatcher.outcome(), {
+							settled: true,
+							status: fallbackStatus,
+							decidedBy: outcome.actor.decidedBy,
+						}),
+					);
 					return;
 				}
 				if (outcome.kind === "response") {
@@ -1021,39 +1262,24 @@ export function installPermissionBridge(input: {
 					}
 					// Deny-and-stop is the TUI's `s` action on the wire: it denies
 					// every parked request from this turn and ends the run, not just
-					// the one the operator is looking at. It orders like the client
-					// cancellation above rather than like a plain denial, because a
-					// parked call released before the prompt aborts can start another
-					// model request while the abort is in flight.
-					if (answer.outcome === "selected" && answer.optionId === "reject-and-stop") {
-						const reason = `${answerer.name} denied this tool call and stopped the run`;
-						input.cancelActivePrompt(reason);
-						void resolve({ status: "denied", decidedBy: answerer.decidedBy, reason }, "stop", () => {
+					// the one the operator is looking at.
+					await applySelectedPermissionOption({
+						optionId: answer.optionId as AcpPermissionOptionId,
+						actor: answerer,
+						cancelActivePrompt: input.cancelActivePrompt,
+						clearQueued: () => {
 							queuedRequestIds.clear();
 							queuedRequestDetails.clear();
-						});
-						return;
-					}
-					if (answer.outcome === "selected" && answer.optionId === "allow-once") {
-						await resolve({ status: "granted", decidedBy: answerer.decidedBy }, "grant");
-						return;
-					}
-					if (answer.outcome === "selected" && answer.optionId === "allow-session-scope") {
-						await resolve({ status: "granted", decidedBy: answerer.decidedBy }, "grant", undefined, undefined, true);
-						return;
-					}
-					void resolve({
-						status: "denied",
-						decidedBy: answerer.decidedBy,
-						reason: `${answerer.name} denied this tool call`,
+						},
+						resolve,
 					});
 					return;
 				}
 				const err = outcome.err;
 				const message = `ACP permission request failed: ${err instanceof Error ? err.message : String(err)}`;
 				// The client may still show the card for a request that failed or timed out on this side.
-				withdraw();
 				if (err instanceof AcpTimeoutError) {
+					withdraw({ status: "expired" });
 					void resolve({ status: "expired", decidedBy: "timeout", reason: "permission approval expired" }, "expire", () => {
 						emitQueuedExpiryResolutions(meta.requestId);
 						queuedRequestIds.clear();
@@ -1062,15 +1288,16 @@ export function installPermissionBridge(input: {
 					});
 					return;
 				}
+				withdraw({ status: "denied" });
 				void resolve({ status: "denied", decidedBy: "error", reason: message }, "stop", () => {
 					emitQueuedErrorResolutions(meta.requestId, message);
 					queuedRequestIds.clear();
 					queuedRequestDetails.clear();
 				});
 			} finally {
+				settledWatcher.stop();
 				if (queue.activePending?.requestId === meta.requestId) queue.activePending = null;
 				queue.onPendingChanged?.();
-				if (settledPoll !== undefined) clearInterval(settledPoll);
 				queue.cancel = null;
 				queuedRequestIds.delete(meta.requestId);
 				queuedRequestDetails.delete(meta.requestId);

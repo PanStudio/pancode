@@ -82,6 +82,7 @@ interface BootChatCells {
 	readonly declaredCompletionFacts: readonly CompletionFact[];
 	deferredMemoryReminderSink: ((message: string, isCurrent?: () => boolean) => void) | null;
 	deferredWatchdogNoticeSink: ((text: string) => void) | null;
+	readonly headlessActive: boolean;
 	isChatStreaming: () => boolean;
 	lastMemoryPromptRuntimeId: string | undefined;
 	operatorTask: string;
@@ -287,8 +288,10 @@ export function startBootChat(input: BootChatInput) {
 			: {}),
 		...(acpInterviews ? { operatorInterviews: true } : {}),
 		headless: options.headless !== undefined,
-		// Without a steer channel nothing can reach a headless run mid-turn.
+		isHeadless: () => cells.headlessActive,
+		// Without a steer channel nothing can reach an unrescued headless run mid-turn; rescue enables live steering.
 		...(options.headless !== undefined && options.headless.steerChannel === undefined ? { liveSteering: false } : {}),
+		isLiveSteeringEnabled: () => !cells.headlessActive || options.headless?.steerChannel !== undefined,
 		sandboxAvailability,
 		// The pre-warm holds one slot on its endpoint while it runs, so dispatch
 		// admission (#250) sees it exactly as it sees the orchestrator's own turn.

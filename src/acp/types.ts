@@ -72,6 +72,7 @@ export const ACP_CONTROL_RESCUE_METHOD = "_pancode/control/rescue";
 export const ACP_CONTROL_STOP_METHOD = "_pancode/control/stop";
 export const ACP_CONTROL_DECIDE_PERMISSION_METHOD = "_pancode/control/decision/decide";
 export const ACP_CONTROL_ANSWER_INTERVIEW_METHOD = "_pancode/control/interview/answer";
+export const ACP_CONTROL_ANSWER_ELICITATION_METHOD = "_pancode/control/elicitation/answer";
 export const ACP_CONTROL_UPDATE_NOTIFICATION = "_pancode/control/update";
 /** `_meta["pancode/prompt"]` on a prompt template's command row: the marks the terminal's palette shows on it. */
 export const ACP_PROMPT_META_KEY = "pancode/prompt";
@@ -895,7 +896,7 @@ export const AcpAttachJoinResultSchema = Type.Object(
 		sessionId,
 		clientId: Type.String({ minLength: 1, maxLength: 64 }),
 		linkId: Type.Optional(attachId),
-		role: Type.Literal("observer"),
+		role: Type.Union([Type.Literal("observer"), Type.Literal("approver"), Type.Literal("pair")]),
 		owner: Type.Object(
 			{
 				pid: Type.Integer({ minimum: 1 }),

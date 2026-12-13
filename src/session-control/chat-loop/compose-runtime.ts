@@ -73,6 +73,7 @@ export function createChatLoopTurnRuntime(
 		telemetry: deps.telemetry,
 		scheduling: deps.scheduling,
 		headless: deps.headless,
+		...(deps.isHeadless ? { isHeadless: deps.isHeadless } : {}),
 		missingOutputs,
 		createAgent,
 		noteMainRequest: (runtime, request, stream) => {

@@ -104,8 +104,12 @@ export interface TurnContextDeps {
 	operatorInterviews?: boolean;
 	/** True for a headless `pancode run`, whose approval asks are always denied. */
 	headless?: boolean;
+	/** Dynamic check when a watched headless host transitions to interactive mode after rescue. */
+	isHeadless?: () => boolean;
 	/** False when no operator message can arrive mid-run; the prompt then omits steering guidance. */
 	liveSteering?: boolean;
+	/** Dynamic live-steering availability (flips true after watched headless rescue). */
+	isLiveSteeringEnabled?: () => boolean;
 	/** This host's sandbox backend; absent, the session prompt claims no sandbox. */
 	sandboxAvailability?: () => SandboxAvailability;
 	state: TurnContextState;

@@ -137,6 +137,7 @@ export interface AttachHostModeConfig {
 	readonly independentHost?: boolean;
 	readonly starterSurface?: SessionLinkSurface;
 	readonly onHeadlessCallerExit?: (event: HeadlessCallerExitEvent) => void;
+	readonly onSessionStopped?: (reason?: string) => void;
 }
 
 export interface HostDecisionSource {
@@ -349,11 +350,28 @@ function composeControllerBrief(input: {
 	});
 }
 
-function formatAttachStatus(ceiling: AttachRole | null, open: Open | null): string {
+function formatControlSummary(view: SessionControlView): string {
+	const holder = view.holder;
+	const holderDesc = view.you?.holdsInput
+		? `this host (${view.you.linkId})`
+		: view.grantState === "reserved"
+			? "reserved after holder loss (/attach reclaim)"
+			: `${holder?.label ?? holder?.linkId ?? "none"} (${holder?.linkId ?? "-"})`;
+	const links = view.links
+		.map(
+			(link) =>
+				`${link.linkId}${link.label ? ` (${link.label})` : ""}[${link.holdsInput ? "holder" : link.inputEligible ? "eligible" : "watcher"}]`,
+		)
+		.join(", ");
+	return `control: ${holderDesc}; links: ${links || "none"}`;
+}
+
+function formatAttachStatus(ceiling: AttachRole | null, open: Open | null, control: SessionControlView): string {
+	const summary = formatControlSummary(control);
 	if (ceiling !== null && open === null)
-		return `attach admits up to ${ceiling} and opens once this session has an id (after its first message). /attach off stops it`;
+		return `attach admits up to ${ceiling} and opens once this session has an id (after its first message). ${summary}. /attach off stops it`;
 	if (open === null || ceiling === null)
-		return "attach is off. /attach observe, /attach approve or /attach pair opens it for this terminal";
+		return `attach is off (${summary}). /attach observe, /attach approve or /attach pair opens it for this terminal`;
 	const clients = open.host.presence();
 	const listing =
 		clients.length === 0
@@ -361,7 +379,7 @@ function formatAttachStatus(ceiling: AttachRole | null, open: Open | null): stri
 			: clients
 					.map((client) => `${client.clientId}${client.label !== undefined ? ` (${client.label})` : ""} ${client.role}`)
 					.join(", ");
-	return `attach open (/attach ${ROLE_WORD[ceiling]}) at ${open.address}: ${listing}. Join with: ${attachJoinCommand(open.sessionId, ceiling)}`;
+	return `attach open (/attach ${ROLE_WORD[ceiling]}) at ${open.address}: ${listing}. ${summary}. Join with: ${attachJoinCommand(open.sessionId, ceiling)}`;
 }
 
 function recordOperatorPageEntry(session: AttachControllerDeps["session"], text: string): void {
@@ -432,6 +450,7 @@ function createHostControlFacade(input: {
 }): AttachControlSurface & {
 	ensure: (explicitSessionId?: string) => SessionControlMachine;
 	notifyChanged: () => void;
+	onSessionStopped: (reason?: string) => void;
 	dispose: () => void;
 } {
 	let modeConfig: AttachHostModeConfig = { mode: "interactive", starterSurface: "tui" };
@@ -570,7 +589,12 @@ function createHostControlFacade(input: {
 		},
 		stopSession: (req) => {
 			const m = ensure();
-			return m.stopSession({ sessionId: m.sessionId, ...req });
+			const res = m.stopSession({ sessionId: m.sessionId, ...req });
+			if (res.ok) modeConfig.onSessionStopped?.(req.reason);
+			return res;
+		},
+		onSessionStopped: (reason?: string) => {
+			modeConfig.onSessionStopped?.(reason);
 		},
 		onControlChanged: (listener) => {
 			listeners.add(listener);
@@ -1106,6 +1130,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		const host = createAttachHost({
 			session: port,
 			control: controlFacade.ensure(id),
+			onSessionStopped: (reason) => controlFacade.onSessionStopped(reason),
 			consent: {
 				ceiling: () => ceiling,
 				subscribe: (listener) => {
@@ -1245,7 +1270,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			}
 		},
 		status() {
-			return formatAttachStatus(ceiling, open);
+			return formatAttachStatus(ceiling, open, controlFacade.controlView());
 		},
 		dispose() {
 			if (disposed) return;
