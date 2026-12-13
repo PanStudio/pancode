@@ -4,15 +4,15 @@
 
 ### What's new
 
-- **This page.** After an upgrade the first terminal start shows what changed in every release you skipped. Run `/whatsnew` to open it again, or set `interface.whatsNew: false` to stop it. The web app shows it once per browser and from Help.
 - **Send work to the background.** Press `Alt+B` while a long command or a worker runs, and keep talking. A notice names each one when it finishes.
 - **A faster model picker.** `/model` or `Alt+M` opens at once on your favourites, recent models and each connection's default. `Tab` shows every model, and `Left`/`Right` pick the thinking level before `Enter`.
+- **Pick settings from a list.** Every value in `/settings` and the web app's Settings opens as a short list of choices, each saying what it means, with the current one marked. "Enter my own value…" is the last entry.
 - **Know where your data goes.** Every connection is Yours, Hosted, nothing kept, or Hosted, shown in `/model`, `/routes` and the footer. Set it with `connections[].data`. Memory and titles stay on your session's own connection or one marked Yours or nothing kept.
 - **Move a conversation.** `/cwd <folder>` carries the whole conversation to another folder and restarts there, asking you to trust that folder's settings first.
 - **See and stop sessions from the side rail.** The side rail shows which sessions are running, waiting or idle elsewhere, offers Focus tab instead of opening a second one, and **Stop session** ends a live one while keeping its history.
 - **Share a session in the browser.** A second tab or device joins a running session as a viewer, and the holder can hand it control without ending the session.
 - **Use PanCode from your phone.** Setup and Settings show a one-time Tailscale sign-in QR code, and **Find my machines** lists your own computers to add as worker hosts.
-- **Start in any subfolder.** PanCode finds the project's `.pancode/` files at the repository root, so checks, rules and safety settings apply the same from any folder inside it.
+- **This page.** After an upgrade the first terminal start shows what changed in every release you skipped. Run `/whatsnew` to open it again, or set `interface.whatsNew: false` to stop it. The web app shows it once per browser and from Help.
 
 **Changed, look here first**
 
@@ -33,7 +33,8 @@
 - The first terminal start after an upgrade opens a short What's new page covering every release you skipped, written as a `### What's new` block at the top of each CHANGELOG section. `/whatsnew` reopens it, `interface.whatsNew: false` stops it, and the one-line "upgraded X to Y" notice is gone.
 - The model picker (`/model`, `Alt+M`) opens on rows that are already built and no longer moves or redraws while open. Favourites, recents, the active model and each connection's default come first; `Tab` shows every model grouped by connection and keeps your filter and row. Each row shows its price or funding, context, capabilities and data class, and `Left`/`Right` choose the thinking level before `Enter`. Toggling a favourite writes only `chat.modelPicker.favorites` to your user settings.
 - `/help` marks each key that does not arrive in this terminal and names the `Ctrl+G` route that does, `Ctrl+G R` reclaims a lost ask-user prompt where `Alt+R` cannot arrive, and `Ctrl+Delete` deletes the next word.
-- The home rail, goal session lists and agents list show when a session is open elsewhere (running, waiting or idle, with its host when it is on another computer), offer Focus tab instead of a second tab, explain why Open here is unavailable while it is live, and **Stop session** stops a live session without deleting its history.
+- The home rail, goal session lists and agents list show when a session is open elsewhere (running, waiting or idle, with its host when it is on another computer), offer Focus tab instead of a second tab, explain why Open here is unavailable while it is live, and **Stop session** stops a live session without deleting its history. Focus tab brings up the session's attach tab when it has one instead of opening another, and for a session on another computer the rail says how often that computer checks for the stop request.
+- A prompt sent while the previous one is still starting, such as a quick second line from tmux, waits in the queue like any steer and shows once when delivered, instead of being marked `not sent` and drawn twice. A prompt that is really refused goes back to the composer and its row says so, or says to copy it from the row when the composer already holds other text.
 - The thread header clears its live dot and run count as soon as a worker finishes or a turn settles. After `/cwd` or Fork here into another folder it shows the new folder beside the home folder, with the live session marked.
 - One click in the chat takes the keyboard back from the side rail, the context board or the thread header and closes any open rail menu, so the next letters land in the composer. Moving focus away from the side rail closes its popup menus too.
 - Rail Copy path in the FOLDERS and HOME views copies the literal path and reports `Copied path`, without terminal control sequences in the notice. Deleting a folder from the FOLDERS rail refuses the folder PanCode is running in.
@@ -86,7 +87,7 @@
 ### PanCode window
 
 - Drag the side rail's right edge to widen it. The width is kept across tabs and restarts, a double-click on the edge restores the default, and the hovered or selected row shows the part of a clipped thread, session or folder name.
-- End and Manage orphans on a remote tab now do what they say.
+- A remote tab removes control characters from the remote host's text before printing it.
 
 ### Models and connections
 
@@ -114,6 +115,7 @@
 - `bash` takes `background: true` for a command that runs minutes: it returns at once as `sh-<n>`, keeps its sandbox and limits, and `monitor(mode="collect", batch_id="sh-<n>")` returns its exit code and output. A check moved to the background settles from its exit status, not as passed on hand-over.
 - `monitor` mode `answer` pages a worker's whole sealed answer with an `offset`, naming the byte range, the total and the next call, and an answer is sealed up to 256 KiB instead of 8 KiB.
 - Escape on a turn whose workers still wait for a writer set or a capacity slot cancels them at once and returns their reservation; detached workers that already started keep running. Cancelling a dispatch while its parallel workers start stops them, and a council round in which one member fails stops the others.
+- A queued worker says which limit it waits for: the machine-wide total of 16 workers (which counts every session on the machine and the remote work it started), a full fleet host, or a local host that is short of CPU or memory.
 - A dispatch of several workers starts its first ones as soon as slots free up instead of waiting for every slot, a run's time limit starts when it gets a slot, and a dispatch that times out waiting names the cap that applies: `fleet.concurrency`, or the host's `maxWorkers` in `fleet.hosts`.
 - Repeating an identical dispatch is caught as a duplicate against its full arguments, also after route history changes, while a call on another route or scope goes ahead.
 - Parallel dispatches with outside read roots accept `review: false`, and an outside Scout dispatched with `agent: "auto"` and `review: false` runs read-only again.
@@ -156,6 +158,7 @@
 
 ### Hub and extensions
 
+- PanHub's PanStudio rows move to their new releases: `plugin:autotldr` is renamed `plugin:pantldr` (0.4.0, whose budgeted output format changed), `plugin:pancite` is 0.5.0 (`get-citation` and `paper-metrics` no longer take `scholar_id`, so pass `identifier` as `scholar:<id>`, and only `SERPAPI_API_KEY` is read, not `SERP_API_KEY` or `SERPAPI_KEY`), and `plugin:keepindex`, `plugin:panwrite` and `extension:panwrite` are 1.4.0. A copy whose row left the hub says so in `pancode hub list`, `hub inspect`, `hub update`, `/hub` and `pancode doctor`, with the `pancode hub remove` command and, when the same source ships under a new name, the `pancode hub install` that replaces it.
 - Extension packages declaring `runtime.config` load again, and extension commands always receive `ctx.options`.
 - `pancode extensions init` from a subfolder scaffolds into the dev tree the session watches, dev extensions under `.pancode/dev/extensions` resolve through the project root, and a dev extension folder held by a session on another host or in another pid namespace stays held.
 - Concurrent sessions no longer overwrite each other's writes in an extension's `ctx.store`, and `ifVersion` compare-and-set works across processes.
