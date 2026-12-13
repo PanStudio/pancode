@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
 import { readSettings } from "../core/config.js";
-import { mainRoute, type SetRouteOptions } from "../core/route-layers.js";
+import { mainRoute, routeOf, type SetRouteOptions } from "../core/route-layers.js";
 import { formatRouteTarget, type RouteTarget } from "../core/routes.js";
 import {
 	isOrchestratorEligibleRuntime,
@@ -72,7 +72,13 @@ export async function offerRoleMapAssignment(
 				thinkingLevel: answers.mode === "first" ? (answers.thinking ?? null) : null,
 			}
 		: null;
-	const main = answers.mode === "first" && target ? target : (mainRoute(settings) ?? target);
+	// A main the operator turned off stays off after an add (#53), so the plan must not show the new target as main.
+	const main =
+		answers.mode === "first" && target
+			? target
+			: routeOf(settings, "main").status === "off"
+				? null
+				: (mainRoute(settings) ?? target);
 
 	const liveStatus = onboardingStatusFor(answers, descriptor);
 	const plan = planRoutes({
