@@ -8,11 +8,7 @@ import type { RunToolBudgetEnvelope } from "../core/run-budget-envelope.js";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import type { Quantity } from "../core/telemetry/dto-quantities.js";
 import type { HostVerificationStatus, RunOutcomeCode } from "../core/telemetry/run-vocabulary.js";
-import {
-	isPartialWorkOutcomeCode,
-	PARTIAL_WORK_LABEL,
-	PARTIAL_WORK_SHORT_LABEL,
-} from "../core/views/run-lifecycle.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../core/views/run-lifecycle.js";
 import type { AgentAudience } from "../domains/agents/spec.js";
 import type { CompletedRunCaveat } from "../domains/dispatch/failure-headline.js";
 import { completedRunCaveat, trustSummaryBesideReviewVerdict } from "../domains/dispatch/failure-headline.js";

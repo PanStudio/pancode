@@ -143,7 +143,8 @@ export const limitationTool: ToolSpec = {
 		}),
 		paths: Type.Optional(
 			Type.Array(Type.String(), {
-				description: "Repository-relative paths left unverified, for write-root the paths you need to write, or for remove the files to delete.",
+				description:
+					"Repository-relative paths left unverified, for write-root the paths you need to write, or for remove the files to delete.",
 			}),
 		),
 	}),

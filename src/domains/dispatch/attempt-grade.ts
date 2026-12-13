@@ -383,13 +383,20 @@ export async function gradeAttemptResult(
 				: [];
 	// The typed reason beside each entry, so grading never parses the text above; an untyped fallback reads "unknown".
 	const recordedLimitationReasons =
-		openLimitationCalls.length > 0 ? openLimitationCalls.map((item) => item.reason) : recordedLimitations.map(() => "unknown");
+		openLimitationCalls.length > 0
+			? openLimitationCalls.map((item) => item.reason)
+			: recordedLimitations.map(() => "unknown");
 	const rawCompletion = builderReportCompletion(appliedResultContract, finalText);
 	const completion =
 		hostRemovals !== null && hostRemovals.refused.length > 0 && rawCompletion?.state === "done"
 			? { ...rawCompletion, state: "partly_done" as const }
 			: rawCompletion;
-	if (hostRemovals !== null && hostRemovals.refused.length > 0 && rawCompletion === null && (mutatedPathCount ?? 0) > 0) {
+	if (
+		hostRemovals !== null &&
+		hostRemovals.refused.length > 0 &&
+		rawCompletion === null &&
+		(mutatedPathCount ?? 0) > 0
+	) {
 		for (const refusal of hostRemovals.refused) detailNotes.push(formatRemoveRefusal(refusal));
 	}
 	gradeFacts.handback = {
