@@ -35,7 +35,7 @@ Check that `run_end.route` matches the named route. Inspect the exit code, outco
 
 - **TUI:** drive the workspace CLI in a new herdr tab with these overrides. Keep its pane ID, read the resulting display, quit and close only that tab. Without herdr there is no TUI observation.
 - **Worker:** use a fresh dispatch or `run --read-only --agent <recipe>` for a read-only observation; check the recorded worker route. Main chat does not run that boot path.
-- **ACP:** drive the built `acp` command over JSON-RPC stdio; `tests/smoke/acp-boundary.test.ts` shows the client and session lifecycle. Inspect protocol frames, not terminal rendering.
+- **ACP:** drive the built `acp` command over JSON-RPC stdio; `tests/contracts/acp-protocol.test.ts` shows the client and session lifecycle. Inspect protocol frames, not terminal rendering.
 - **GUI:** use `gui --foreground --no-open --port 0` for a private candidate server, a scratch profile and the changed API or explicitly requested browser surface. Never start a real browser or sign-in flow as a side effect of a smoke.
 - **Existing tests:** use the root pnpm scripts; `tests/harness/tmp-root.ts` isolates their temp roots. `tests/harness/scratch-env.ts` provides a fresh PanCode environment, `tests/harness/headless-run.ts` drives the built CLI. Do not create a test file for a one-off probe.
 

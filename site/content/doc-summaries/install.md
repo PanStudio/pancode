@@ -108,8 +108,6 @@ The installer keeps the previous version. `pancode upgrade --rollback` makes it 
 
 If an upgrade is refused over a setting the installed version cannot repair, the installer prints the new version's own `doctor --fix` command to run.
 
-When online on a supported window target, upgrading a 0.9.8 installer install with `pancode upgrade` also provisions the PanCode window during post-install and updates standard desktop launchers across upgrades and `--rollback`. When an upgrade removes retired routing keys, `pancode upgrade` and `pancode doctor` name them and point to `pancode routes plan --apply`.
-
 `pancode uninstall` removes your settings, credentials, sessions and caches, the launcher, the desktop app's background service, every installed version of an installer install, and the package of an npm global install. It previews what it will delete and asks first, and it stops with exit 1 while a session is open on this state directory. Add `--keep-binary` to keep the program, `--keep-config` to keep settings and credentials, or `--dry-run` to only look. Removing the program with npm or bun keeps those files. Project `.pancode/` directories are never removed.
 
 If pancode.dev is unreachable, the latest GitHub release carries the installer, at `https://github.com/PanStudio/pancode/releases/latest/download/install.sh`. Run it with `--version <x.y.z>`, because the file that says which version is latest lives on pancode.dev.

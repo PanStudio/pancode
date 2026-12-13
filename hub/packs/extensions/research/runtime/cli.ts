@@ -6,7 +6,7 @@
  * in tests.
  */
 import { campaignStatusLines, describeGrade } from "./format.ts";
-import type { ResearchRunOutcome } from "./loop.ts";
+import { errorText, type ResearchRunOutcome } from "./loop.ts";
 import {
 	countedIterations,
 	listCampaigns,
@@ -331,10 +331,6 @@ function campaignLog(host: ResearchHost, id: string): (line: string) => void {
 		const text = `${id}: ${line}`;
 		host.progress(text.length > PROGRESS_MAX_CHARS ? `${text.slice(0, PROGRESS_MAX_CHARS - 3)}...` : text);
 	};
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 async function start(args: ReadonlyArray<string>, json: boolean, host: ResearchHost): Promise<[string, number]> {

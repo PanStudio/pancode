@@ -140,7 +140,8 @@ Written without backticks because `check-hygiene` scans `src/` and `scripts/buil
 | --- | --- | --- |
 | PANCODE_NODE | [pancode.cjs](../../bin/pancode.cjs) | Path to Node.js 22.19+; triggers single re-exec when different from current Node. |
 | PANCODE_NODE_GUARD | [pancode.cjs](../../bin/pancode.cjs) | Re-exec loop guard set by launcher; do not set manually. |
-| PANCODE_CHANNEL, PANCODE_TARGET, PANCODE_MODIFY_PATH, PANCODE_INSTALL_ALLOW_SUDO | [install.sh](../../scripts/install.sh), [install.ps1](../../scripts/install.ps1) | Installer overrides; see [Installer environment variables](installation-and-lifecycle.md#installer-environment-variables). |
+| PANCODE_CHANNEL, PANCODE_MODIFY_PATH | [install.sh](../../scripts/install.sh), [install.ps1](../../scripts/install.ps1) | Installer overrides; see [Installer environment variables](installation-and-lifecycle.md#installer-environment-variables). |
+| PANCODE_TARGET, PANCODE_INSTALL_ALLOW_SUDO | [install.sh](../../scripts/install.sh) | Unix installer target override (`linux-x64` or `darwin-arm64`) and sudo opt-in; see [Installer environment variables](installation-and-lifecycle.md#installer-environment-variables). |
 | PANCODE_INSTALL_GUI | [install.sh](../../scripts/install.sh), [install.ps1](../../scripts/install.ps1) | `1` installs the graphical background service and launcher, `0` skips every desktop step, the post-install handover included, and unset sets up the desktop app on an interactive desktop session and skips otherwise (invalid values abort). |
 | PANCODE_INSTALL_MANAGER | [native-install.cjs](../../scripts/native-install.cjs) | Package-manager identifier (e.g. `winget`) recorded in `install.json`. |
 | PANCODE_BOOTSTRAP_FILE, PANCODE_BOOTSTRAP_EXIT, PANCODE_LAUNCHER_CP, PANCODE_LAUNCHER_EXIT | [install.cmd](../../scripts/install.cmd), [native-install.cjs](../../scripts/native-install.cjs) | Windows installer/launcher temp path, code page, and exit code plumbing. |

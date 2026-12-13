@@ -611,10 +611,20 @@ Aliases resolve to their command: `/clear` is `/new`, `/exit` is `/quit`, `/cost
 | `/fork` | `/fork [name]` | Pick an assistant turn to fork into a separate session, optionally naming it. Workspace files stay unchanged. |
 | `/export` | `/export [--prompts] [path]` | Export a self-contained HTML transcript by default, to `.pancode/exports/<session-id>-<local date>.html` when no path is given; a `.md` path writes Markdown. An `exporting session <id>…` notice shows at once, before the file is written, so rendering a long session may hold input briefly; it ends with `wrote N lines to <path>`. `/export --prompts [path]` writes only your prompts in this session as Markdown, the same list `pancode session prompts` writes, to `.pancode/exports/<session-id>-<local date>-prompts.md` when no path is given. |
 | `/attach` | `/attach [observe\|approve\|pair\|off]` | Let another terminal on this host, or one reaching it over ssh, join this session through `pancode session attach <id>`. Works before the first turn as well, and `pancode --attach <observe\|approve\|pair>` opens attach at launch. Bare `/attach` reports status. The word is the most a client may hold: `observe` watches and can request a model-free `brief`, `approve` also answers approval cards and forwarded `ask_user` rounds, receives `page_operator` pages (`page`/`page.ack`), and sends `talk` check-ins through the `routes.comms` manager, and `pair` also steers the run or starts turns with plain text or comms `steer` (with single-flight talks and barge-in cancellation). Every connect, answer and message shows here naming the client, and a card or question a client answered names it on the transcript. `off`, a session change or exit closes the socket (`live/<id>.attach.sock`, mode `0600`) and sends `bye` with the reason; there is no TCP listener and nothing is saved. |
+| `/voice` | `/voice [status\|start\|stop\|cancel\|models\|words\|phone\|settings]` | Open the voice menu, check readiness, or control local dictation into the composer. Interactive terminal only, not over ACP ([slash-commands.ts](../../src/session-control/slash-commands.ts)). See [Local dictation and voice](#local-dictation-and-voice). |
 
 The `/model` selector marks image-capable rows with `V` and spells out `image input yes` or `image input no` in the selected row's details. A completed `/model <pattern>` switch includes the same image-input state in its notice. The expanded dashboard's session capabilities always say `images yes` or `images no` for the active route. These states use the resolved deployment capability.
 
 When a session with earlier images moves to a text-only model, the next turn shows a warning. PanCode replaces each historical image block with an explicit omission note in that model's request. The saved session keeps the original blocks, so switching back to a vision-capable model can use them again.
+
+### Local dictation and voice
+
+`/voice` is available in interactive terminal sessions (not over ACP). Bare `/voice` opens the voice menu, and `/voice status` shows the current state, trigger keybinding, recorder, engine, model, and platform requirements.
+
+- **Dictation:** `/voice start` starts local dictation into the composer, `/voice stop` finishes listening and transcribes into the composer, and `/voice cancel` aborts without inserting text. `/voice settings` opens Keyboard settings to change the voice trigger key.
+- **Model picker:** `/voice models` selects the pinned Moonshine model or a local streaming GGUF verified by SHA-256.
+- **Saved words:** `/voice words` inspects, adds, edits, or removes saved dictation words and phrase expansions.
+- **Phone line:** `/voice phone` inspects PanVoice phone status and redacted logs, runs opt-in setup or restart, or opens a read-only line.
 
 ### Subscription quota and session usage
 

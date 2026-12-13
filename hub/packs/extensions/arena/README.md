@@ -131,8 +131,7 @@ live progress and Cancel, blind columns with answers, diffs and check output, a 
 | Vote journal | `.pancode/data/arena/votes.jsonl`, every vote including replaced ones |
 | Contender worktrees | `.pancode/worktrees/ext-arena/`, removed when the match ends |
 
-`match.json` is written first and after every step, so `list` shows a match that is still running. Matches recorded
-under `.pancode/arena/` by PanCode 0.9.1 and earlier are not read.
+`match.json` is written first and after every step, so `list` shows a match that is still running.
 
 ## Limits
 
