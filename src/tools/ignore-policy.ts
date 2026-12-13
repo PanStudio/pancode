@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { toPosixPath } from "./path-utils.js";
 
@@ -44,37 +44,48 @@ const GENERATED_DIRS: ReadonlyArray<string> = [
 ];
 
 /**
- * Walk up from the search path looking for a `.git` marker (a directory in a
- * normal repo, a file in worktrees/submodules).
+ * Walk up from the search path to find the nearest ancestor holding a `.git`
+ * marker (a directory in a normal repo, a file in worktrees/submodules).
  */
-function isInsideGitRepo(startPath: string): boolean {
-	let current = startPath;
+function findGitRepoRoot(startPath: string): string | null {
+	let current = resolve(startPath);
 	for (;;) {
-		if (existsSync(join(current, ".git"))) return true;
+		if (existsSync(join(current, ".git"))) return current;
 		const parent = dirname(current);
-		if (parent === current) return false;
+		if (parent === current) return null;
 		current = parent;
 	}
 }
 
 /**
- * Directories to force-exclude for a given search root, skipping any dir the
- * root itself sits inside: pointing a tool at node_modules (or .pancode) means
- * the caller wants those matches, so the exclude must not suppress them.
+ * Path segments of `searchPath` relative to its enclosing root (nearest `.git`
+ * ancestor, or `process.cwd()` outside a repository). Ancestor segments above
+ * the root, such as `<project>/.pancode/worktrees/<run>` or `/build/app`, must
+ * not drop exclusions or disable `.gitignore` inside the workspace.
  */
-function excludedDirsFor(searchPath: string, includeIgnored: boolean): string[] {
-	const segments = new Set(
-		toPosixPath(searchPath)
-			.split("/")
-			.filter((segment) => segment.length > 0),
-	);
+function relativeSearchSegments(searchPath: string, gitRoot: string | null): string[] {
+	const rel = relative(gitRoot ?? process.cwd(), resolve(searchPath));
+	if (rel.length === 0) return [];
+	return toPosixPath(rel)
+		.split("/")
+		.filter((segment) => segment.length > 0);
+}
+
+/**
+ * Directories to force-exclude for a given search root, skipping any dir the
+ * search path sits inside relative to the enclosing root: pointing a tool at
+ * node_modules (or .pancode) means the caller wants those matches, so the
+ * exclude must not suppress them.
+ */
+function excludedDirsFor(segments: ReadonlyArray<string>, includeIgnored: boolean): string[] {
+	const segmentSet = new Set(segments);
 	const dirs = includeIgnored ? ALWAYS_EXCLUDED_DIRS : [...ALWAYS_EXCLUDED_DIRS, ...GENERATED_DIRS];
-	return dirs.filter((dir) => !segments.has(dir));
+	return dirs.filter((dir) => !segmentSet.has(dir));
 }
 
 /** Explain filtered no-matches without claiming anything about excluded paths' existence. */
 export function internalSearchExclusionNotice(searchPath: string): string {
-	const excluded = excludedDirsFor(searchPath, true);
+	const excluded = excludedDirsFor(relativeSearchSegments(searchPath, findGitRepoRoot(searchPath)), true);
 	if (excluded.length === 0) return "";
 	return `\n[Internal directories ${excluded.join(", ")} are excluded from this search, even with include_ignored=true. No match does not prove a supplied file is absent. Search inside its explicit directory (for example path=".pancode/prototypes") or read the supplied exact file.]`;
 }
@@ -99,27 +110,32 @@ export function searchedTree(searchPath: string): string {
 
 /**
  * `.pancode/.gitignore` keeps generated files out of Git, not out of reach: a
- * search rooted in `.pancode` asked for exactly those files.
+ * search rooted inside the project's own `.pancode` directory asked for
+ * exactly those files.
  */
-function rootedInPancodeProjectDir(searchPath: string): boolean {
-	return toPosixPath(searchPath).split("/").includes(".pancode");
+function rootedInPancodeProjectDir(segments: ReadonlyArray<string>): boolean {
+	return segments[0] === ".pancode";
 }
 
 /** Ignore-policy argv fragment for ripgrep. */
 export function rgIgnoreArgs(searchPath: string, includeIgnored: boolean): string[] {
+	const gitRoot = findGitRepoRoot(searchPath);
+	const segments = relativeSearchSegments(searchPath, gitRoot);
 	const args = ["--hidden"];
-	if (includeIgnored || rootedInPancodeProjectDir(searchPath)) args.push("--no-ignore");
-	else if (!isInsideGitRepo(searchPath)) args.push("--no-require-git");
-	for (const dir of excludedDirsFor(searchPath, includeIgnored)) args.push("--glob", `!**/${dir}/**`);
+	if (includeIgnored || rootedInPancodeProjectDir(segments)) args.push("--no-ignore");
+	else if (gitRoot === null) args.push("--no-require-git");
+	for (const dir of excludedDirsFor(segments, includeIgnored)) args.push("--glob", `!**/${dir}/**`);
 	return args;
 }
 
 /** Ignore-policy argv fragment for fd. */
 export function fdIgnoreArgs(searchPath: string, includeIgnored: boolean): string[] {
+	const gitRoot = findGitRepoRoot(searchPath);
+	const segments = relativeSearchSegments(searchPath, gitRoot);
 	const args = ["--hidden"];
-	if (includeIgnored || rootedInPancodeProjectDir(searchPath)) args.push("--no-ignore");
-	else if (!isInsideGitRepo(searchPath)) args.push("--no-require-git");
-	for (const dir of excludedDirsFor(searchPath, includeIgnored)) args.push("--exclude", dir);
+	if (includeIgnored || rootedInPancodeProjectDir(segments)) args.push("--no-ignore");
+	else if (gitRoot === null) args.push("--no-require-git");
+	for (const dir of excludedDirsFor(segments, includeIgnored)) args.push("--exclude", dir);
 	return args;
 }
 
