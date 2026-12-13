@@ -3,12 +3,16 @@
 
 import { SHARED_SETTINGS_AREAS, settingsPlacementForPath } from "../../../../../src/core/settings-areas.js";
 import { settingsChangeKind } from "../../../../../src/core/settings-change-kind.js";
+import type { SettingControl as RootControl } from "../../../../../src/core/settings-controls.js";
 import {
 	applyControlValue,
+	DATA_CLASSES,
+	dataClassOf,
+	dataClassWord,
 	formatControlValue,
 	orderedAreaControls,
 	REDACTED_PROXY_PATH,
-	type SettingControl as RootControl,
+	settingControl,
 	settingsPathForRow,
 } from "../../../../../src/core/settings-controls.js";
 import { SETTINGS_LABELS_BY_ID, SETTINGS_VALUE_HELP_BY_ID } from "../../../../../src/core/settings-copy.js";
@@ -90,6 +94,11 @@ const CONFIRM_VALUE: Record<string, { value: string; text: string }> = {
 const TERMINAL_ONLY_TIMING = "Terminal sessions only";
 const STRUCTURED_REASON =
 	"A structured collection. PanCode on the desktop has no editor for it; edit it with /settings in a terminal session.";
+const CONNECTION_DATA_VALUE_HELP: Readonly<Record<string, string>> = {
+	yours: "Conversation bytes stay on hardware you control. Background memory and titles may use it.",
+	"no-retention": "Hosted provider with a zero-retention agreement. Background memory and titles may use it.",
+	hosted: "Hosted provider. Background memory and titles will not send conversation bytes unless explicitly routed.",
+};
 
 const hidden = (path: string) => HIDDEN.includes(path);
 const readOnlyReason = (control: RootControl): string | undefined => {
@@ -180,6 +189,8 @@ function plainIssue(label: string, message: string): string {
 
 /** A null `cwd` is the user layer alone: no workspace is open, so no project layer applies. */
 export function readSettingsControls(cwd: string | null): SettingsControls {
+	runtimes();
+	const registry = getRuntimeRegistry();
 	const layered = readLayeredSettings(cwd);
 	const connections = layered.settings.connections.map((connection) => connection.id);
 	const controls = SHARED_SETTINGS_AREAS.flatMap((area) => orderedAreaControls(area.id).map((entry) => entry.control))
@@ -226,6 +237,62 @@ export function readSettingsControls(cwd: string | null): SettingsControls {
 				...(control.kind === "number" ? boundsOf(control.path) : {}),
 			};
 		});
+	const connectionsSource = layered.sources.connections ?? "built-in";
+	const connectionsOverridden =
+		connectionsSource === "project" ||
+		connectionsSource === "project.local" ||
+		connectionsSource === "thread" ||
+		connectionsSource === "cli";
+	const connectionOverrideReason = connectionsOverridden
+		? `Set by the ${connectionsSource} layer, which outranks your user settings. Change it there.`
+		: undefined;
+	for (const connection of layered.settings.connections) {
+		const path = `connections.${connection.id}.data`;
+		const rootControl = settingControl(path);
+		const isPerModelMap = typeof connection.data === "object" && connection.data !== null;
+		const fullValue =
+			connection.data === undefined
+				? ""
+				: typeof connection.data === "string"
+					? connection.data
+					: JSON.stringify(connection.data);
+		const oversized =
+			fullValue.length > 65536
+				? "This value exceeds the desktop editor's 64 KiB limit. Edit it in your user settings file."
+				: undefined;
+		const reason = connectionOverrideReason ?? oversized;
+		const source = connectionsOverridden
+			? connectionsSource
+			: connection.data !== undefined
+				? connectionsSource
+				: "built-in";
+		const tier = registry.get(connection.runtime)?.tier;
+		const autoFact =
+			connection.data === undefined ? dataClassOf(connection, connection.defaultModel ?? null, tier) : undefined;
+		const note =
+			autoFact === undefined
+				? undefined
+				: autoFact.source === "runtime"
+					? `Automatic classification: ${dataClassWord(autoFact)} (local runtime on loopback).`
+					: `Automatic classification: ${dataClassWord(autoFact)} (default when undeclared).`;
+		controls.push({
+			path,
+			section: "models",
+			group: "Connections",
+			label: rootControl?.label ?? `${connection.id} data class`,
+			description: rootControl?.description ?? "Where conversation bytes sent to this connection go.",
+			valueHelp: { ...CONNECTION_DATA_VALUE_HELP },
+			kind: "string",
+			...(!isPerModelMap ? { choices: [...DATA_CLASSES] } : {}),
+			optional: true,
+			timing: settingsChangeKind(path),
+			value: oversized ? `${fullValue.slice(0, 4096)}\n… (${fullValue.length} characters; preview shortened)` : fullValue,
+			source,
+			access: reason ? "read-only" : "writable",
+			...(reason ? { reason } : {}),
+			...(note !== undefined ? { note } : {}),
+		});
+	}
 	return {
 		sections: SHARED_SETTINGS_AREAS.map(({ id, label, description }) => ({ id, label, description })),
 		controls,

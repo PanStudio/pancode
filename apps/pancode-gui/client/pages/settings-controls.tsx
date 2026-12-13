@@ -3,25 +3,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { dataClassWord } from "../../../../src/core/views/data-class-words.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SettingControl, SettingsControls, SettingWritten } from "../../contracts/settings-controls.js";
 import { STRUCTURED_SETTINGS } from "../../contracts/structured-settings.js";
-import { ApiProblem, type Client } from "../api/client.js";
+import type { Client } from "../api/client.js";
+import { ApiProblem } from "../api/client.js";
 import { Switch } from "../design/Switch.js";
+import { sentence } from "../design/text-match.js";
 import { settingsDestination } from "../shell/shell-model.js";
 import { liveSearchWith, useSearchDraft } from "../shell/use-search-draft.js";
 import { ConnectionSetup } from "./connection-onboarding.js";
 import { StructuredSettingsEditor } from "./StructuredSettingsEditor.js";
+import type { OpenChoice, SettingsScopeId } from "./settings-control-model.js";
 import {
 	emptyMeaning,
 	groupControls,
 	groupNote,
 	numberDraftIssue,
 	OPEN_CHOICES,
-	type OpenChoice,
-	type SettingsScopeId,
 	selectOptions,
-	sentence,
 	settingBaselineChanged,
 	settingReviewMatches,
 	settingsControlSelection,
@@ -37,6 +38,12 @@ import "./settings-controls.css";
 import { useRevealCurrent } from "../interaction/use-reveal-current.js";
 
 const OTHER = "\u0000other";
+const CONNECTION_DATA_OPTION_LABELS: Readonly<Record<string, string>> = {
+	"": "Automatic (default)",
+	yours: `${dataClassWord({ class: "yours", source: "runtime" })} (yours)`,
+	"no-retention": `${dataClassWord({ class: "no-retention", source: "runtime" })} (no-retention)`,
+	hosted: `${dataClassWord({ class: "hosted", source: "default" })} (hosted)`,
+};
 
 /**
  * One of the engine's words, or an exact value. A saved exact value opens as the field, so the page
@@ -181,7 +188,15 @@ function ControlRow({
 	const value = draft ?? control.value;
 	const reviewMatches = settingReviewMatches(review, value, control.value);
 	const dirty = draft !== null && draft !== control.value;
-	const options = selectOptions(control);
+	const baseOptions = selectOptions(control);
+	const isConnectionData = control.path.startsWith("connections.") && control.path.endsWith(".data");
+	const options =
+		isConnectionData && baseOptions
+			? baseOptions.map((option) => ({
+					value: option.value,
+					label: CONNECTION_DATA_OPTION_LABELS[option.value] ?? option.label,
+				}))
+			: baseOptions;
 	const edit = (next: string) => {
 		onDraft(next === control.value ? null : next);
 		setSaved(null);

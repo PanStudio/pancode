@@ -48,10 +48,10 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 				const report = await json(await h.request(base), SettingsControls);
 				const byPath = new Map(report.controls.map((control) => [control.path, control]));
 
-				// The surface is the registry minus the hidden set, with no hand-listed paths.
+				// The surface is the registry minus the hidden set, plus per-connection data-class controls (#50).
 				assert.deepEqual(
 					[...byPath.keys()].sort(),
-					seeded.controlPaths.filter((path) => !HIDDEN.includes(path)),
+					[...seeded.controlPaths.filter((path) => !HIDDEN.includes(path)), "connections.fixture-target.data"].sort(),
 				);
 				assert.ok(report.controls.every((control) => control.access === "writable" || control.reason));
 				assert.ok(report.controls.every((control) => report.sections.some((section) => section.id === control.section)));

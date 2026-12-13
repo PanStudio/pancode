@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "./config.js";
 import { semanticUsable } from "./config.js";
-import { DATA_CLASSES } from "./data-class.js";
+import { DATA_CLASSES, dataClassOf } from "./data-class.js";
 import {
 	DEFAULT_SETTINGS,
 	MEMORY_DELIVERY_MODES,
@@ -32,6 +32,9 @@ import {
 } from "./settings-copy.js";
 import { SettingsValidationError } from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
+import { dataClassWord } from "./views/data-class-words.js";
+
+export { DATA_CLASSES, dataClassOf, dataClassWord };
 
 /**
  * The runtime facts a settings edit is checked against. Providers owns the runtime registry, so each editor passes
@@ -345,6 +348,23 @@ export function routeKeyOf(path: string): string | null {
 	return key;
 }
 
+/** `connections.<id>.data`: one connection's data class declaration (`yours`, `no-retention`, `hosted`, or a per-model map). */
+export function connectionDataIdOf(path: string): string | null {
+	if (!path.startsWith("connections.") || !path.endsWith(".data")) return null;
+	const id = path.slice("connections.".length, -".data".length);
+	if (
+		!id ||
+		id !== id.trim() ||
+		/\s/u.test(id) ||
+		id.includes(".") ||
+		id === "__proto__" ||
+		id === "constructor" ||
+		id === "prototype"
+	)
+		return null;
+	return id;
+}
+
 export function settingControl(path: string): SettingControl | undefined {
 	const routeKey = routeKeyOf(path);
 	if (routeKey !== null) {
@@ -361,6 +381,18 @@ export function settingControl(path: string): SettingControl | undefined {
 			kind: "string",
 			optional: true,
 			readOnly: false,
+		};
+	}
+	const connDataId = connectionDataIdOf(path);
+	if (connDataId !== null) {
+		return {
+			path,
+			label: `${connDataId} data class`,
+			description: EXTRA_HELP["connections[].data"]?.[1] ?? "Where conversation bytes sent to this connection go.",
+			kind: "string",
+			optional: true,
+			readOnly: false,
+			choices: DATA_CLASSES,
 		};
 	}
 	return SETTING_CONTROLS.find((control) => control.path === path);
@@ -387,6 +419,13 @@ function parseControlValue(control: SettingControl, text: string): unknown {
 	const input = text.trim();
 	if (control.readOnly)
 		throw new Error("This value is recorded by its dedicated confirmation flow; it cannot be edited here.");
+	if (connectionDataIdOf(control.path) !== null) {
+		if (!input) return undefined;
+		if (input.startsWith("{")) return JSON.parse(input);
+		if (!(DATA_CLASSES as readonly string[]).includes(input))
+			throw new Error(`Choose one of: ${DATA_CLASSES.join(", ")}, or a JSON map of model id to data class.`);
+		return input;
+	}
 	if (!input && control.optional)
 		return OPTIONAL_STRINGS.has(control.path) || OPTIONAL_NUMBERS.has(control.path) ? undefined : null;
 	if (control.choices && !control.choices.includes(input))
@@ -434,6 +473,7 @@ export function applyControlValue(
 	const candidate = structuredClone(settings);
 	const value = parseControlValue(control, text);
 	const routeKey = routeKeyOf(path);
+	const connDataId = connectionDataIdOf(path);
 	if (routeKey !== null) {
 		if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) {
 			delete candidate.routes[routeKey];
@@ -448,6 +488,11 @@ export function applyControlValue(
 			if (parsed.issues.length > 0) throw new Error(parsed.issues[0]?.message ?? `Invalid route for ${routeKey}`);
 			candidate.routes[routeKey] = entryValue as PancodeSettings["routes"][string];
 		}
+	} else if (connDataId !== null) {
+		const entry = candidate.connections.find((connection) => connection.id === connDataId);
+		if (!entry) throw new Error(`Unknown connection: ${connDataId}`);
+		if (value === undefined || value === null) delete entry.data;
+		else entry.data = value as PancodeSettings["connections"][number]["data"];
 	} else setAtPath(candidate, path, value);
 	const result = validateSettings(candidate);
 	if (result.issues.length) throw new SettingsValidationError(result.issues);
@@ -459,6 +504,8 @@ export function applyControlValue(
 	if (routeKey !== null) {
 		settings.routes = result.settings.routes;
 		detachRouteLayers(settings);
+	} else if (connDataId !== null) {
+		settings.connections = result.settings.connections;
 	} else {
 		setAtPath(settings, path, getAtPath(candidate, path));
 		if (path === "routes" || path === "routeSets") detachRouteLayers(settings);
