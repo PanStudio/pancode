@@ -484,6 +484,9 @@ function createHostControlFacade(input: {
 	const ensure = (explicitSessionId?: string): SessionControlMachine => {
 		const id = explicitSessionId ?? input.sessionId() ?? "pending";
 		if (machine !== null && machine.sessionId === id) return machine;
+		// The first submit of a fresh session captures the pending machine's link and grant before the session exists;
+		// rebuilding here made that grant stale and the first prompt was recorded but never sent.
+		if (machine !== null && id !== "pending" && machine.adoptSessionId(id)) return machine;
 		if (machine !== null && machine.sessionId !== "pending") machine.endSession("session switched");
 		machine = buildHostControlMachine({
 			sessionId: id,
