@@ -92,13 +92,9 @@ export function installRecordFindings(options: { fix?: boolean; cwd?: string } =
 			if (valid > 0) {
 				const stateRead = store.readState(scope, cwd);
 				for (const [id, record] of Object.entries(stateRead.state.installed)) {
-					if (
-						record.origin.kind !== "catalog" ||
-						(record.origin.index !== "bundled" && record.origin.index !== "remote")
-					)
+					if (record.origin.kind !== "catalog" || (record.origin.index !== "bundled" && record.origin.index !== "remote"))
 						continue;
-					const kind: HubEntryKind =
-						store.kind === "extension" ? "extension" : "kind" in record ? record.kind : "plugin";
+					const kind: HubEntryKind = store.kind === "extension" ? "extension" : "kind" in record ? record.kind : "plugin";
 					candidates.push({ ref: `${kind}:${id}`, kind, name: id, scope, record });
 				}
 			}

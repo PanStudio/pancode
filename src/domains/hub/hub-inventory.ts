@@ -563,7 +563,11 @@ export function copyAvailableUpdate(
 }
 
 function normalizeRepoUrl(repo: string): string {
-	return repo.trim().replace(/\/+$/u, "").replace(/\.git$/iu, "").toLowerCase();
+	return repo
+		.trim()
+		.replace(/\/+$/u, "")
+		.replace(/\.git$/iu, "")
+		.toLowerCase();
 }
 
 function normalizeSubdir(subdir: string): string {
@@ -589,7 +593,7 @@ export function delistedHubCopyNotice(
 	record: Pick<PluginInstallRecord, "origin"> | undefined,
 	catalogEntries: Iterable<HubPackEntry>,
 ): string | undefined {
-	if (!record || record.origin.kind !== "catalog") return undefined;
+	if (record?.origin.kind !== "catalog") return undefined;
 	if (record.origin.index !== "bundled" && record.origin.index !== "remote") return undefined;
 	const catalog: HubPackEntry[] = [];
 	for (const entry of catalogEntries) {
