@@ -2087,10 +2087,13 @@ function sweepMainSandboxGitFiles(absent: ReadonlyArray<string>): string[] {
 /** The git control files of a linked worktree admin dir that decide which config and hooks git reads there. */
 const WORKTREE_CONTROL_FILES = ["commondir", "config", "config.worktree"] as const;
 
-/** A writable linked worktree admin dir and what its control files held at launch: text, or null when absent. */
+/** A control file's bytes and permission bits at launch, or null when it was absent. */
+type ControlFileState = { bytes: Buffer; mode: number } | null;
+
+/** A writable linked worktree admin dir and what its control files held at launch. */
 interface RemovableWorktreeSnapshot {
 	dir: string;
-	files: ReadonlyArray<{ file: string; held: string | null }>;
+	files: ReadonlyArray<{ file: string; held: ControlFileState }>;
 }
 
 function readRegularFile(file: string): string | null {
@@ -2101,32 +2104,43 @@ function readRegularFile(file: string): string | null {
 	}
 }
 
-/** A control file's text, null when absent, undefined when it is something else or cannot be read. */
-function controlFileState(file: string): string | null | undefined {
+/** A control file's state, undefined when it is something other than a regular file or cannot be read. */
+function controlFileState(file: string): ControlFileState | undefined {
 	try {
 		const stat = lstatSync(file, { throwIfNoEntry: false });
 		if (stat === undefined) return null;
-		return stat.isFile() ? readFileSync(file, "utf8") : undefined;
+		return stat.isFile() ? { bytes: readFileSync(file), mode: stat.mode & 0o7777 } : undefined;
 	} catch {
 		return undefined;
 	}
 }
 
+function sameControlFile(a: ControlFileState | undefined, b: ControlFileState): boolean {
+	if (a === undefined || a === null || b === null) return a === b;
+	return a.mode === b.mode && a.bytes.equals(b.bytes);
+}
+
 /**
  * Taken at launch, not when the policy was resolved, so a config added or a
  * worktree removed between two runs of one policy is what the repair keeps.
- * An entry without a commondir now is gone or broken and is not repaired.
+ * An entry that is not a directory or has no commondir now is gone, broken or
+ * not git's, and is not repaired.
  */
 function snapshotRemovableWorktrees(dirs: ReadonlyArray<string>): RemovableWorktreeSnapshot[] {
 	const snapshots: RemovableWorktreeSnapshot[] = [];
 	for (const dir of dirs) {
-		const files: Array<{ file: string; held: string | null }> = [];
+		try {
+			if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
+		} catch {
+			continue;
+		}
+		const files: Array<{ file: string; held: ControlFileState }> = [];
 		for (const name of WORKTREE_CONTROL_FILES) {
 			const file = path.join(dir, name);
 			const held = controlFileState(file);
 			if (held !== undefined) files.push({ file, held });
 		}
-		if (typeof files.find(({ file }) => path.basename(file) === "commondir")?.held === "string") {
+		if (files.some(({ file, held }) => path.basename(file) === "commondir" && held !== null)) {
 			snapshots.push({ dir, files });
 		}
 	}
@@ -2139,9 +2153,10 @@ function snapshotRemovableWorktrees(dirs: ReadonlyArray<string>): RemovableWorkt
  * hooks the host's next git runs in that checkout. Once the command has
  * exited: an entry gone is left gone, one replaced by a link or a file is
  * removed (its checkout then needs `git worktree repair`), and each control
- * file that differs from launch gets its launch state back, written fresh so
- * a planted link is never followed. Best effort: a file whose repair fails
- * stays as the command left it, and the other files are still repaired.
+ * file that differs from launch gets its launch bytes and mode back, written
+ * fresh so a planted link is never followed. Best effort: a repair that fails
+ * can leave that file as the command left it or absent, and the other files
+ * are still repaired.
  */
 function repairRemovableWorktrees(snapshots: ReadonlyArray<RemovableWorktreeSnapshot>): void {
 	for (const { dir, files } of snapshots) {
@@ -2155,10 +2170,12 @@ function repairRemovableWorktrees(snapshots: ReadonlyArray<RemovableWorktreeSnap
 		}
 		if (stat === undefined || !stat.isDirectory()) continue;
 		for (const { file, held } of files) {
-			if (controlFileState(file) === held) continue;
+			if (sameControlFile(controlFileState(file), held)) continue;
 			try {
 				rmSync(file, { recursive: true, force: true });
-				if (held !== null) writeFileSync(file, held, { flag: "wx" });
+				if (held === null) continue;
+				writeFileSync(file, held.bytes, { flag: "wx", mode: held.mode });
+				chmodSync(file, held.mode);
 			} catch {
 				// Same exit listener; each file is repaired on its own so one failure leaves the rest repaired.
 			}
