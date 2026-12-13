@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A run's owner or grant record that cannot be written, for example on a full disk, now prints a dispatch diagnostic naming the file. It used to be dropped silently, so another PanCode process never followed the run or showed its pending question.
 - `pancode fleet verify` now reports a fleet root whose owning process died before the root sealed as unavailable with reason `unsealed`, and `--exit-code` exits 1, also after startup recovery has recorded the dead owner. It used to answer pending, and `--exit-code` returned 75 on every call, so a script waiting for it to settle never ended.
 - When a dispatch's capacity slot cannot be handed back to the shared admission store, PanCode retries the release on its next heartbeat and reports it. It used to keep the slot taken until the process exited, and a run whose finish had already failed could end without its failed event.
 - An agent you route by name to an Antigravity connection, such as `coder`, `tester` or `documenter`, now shows as routed in `pancode routes`, the route views, `pancode doctor` and what Panos reads about your settings, where it used to say `cannot serve agent`. A recipe Antigravity cannot run, such as `reviewer`, now says why and to route it to another connection, and an Antigravity connection set as the `agents` default says it cannot be one and to route agents to it by name.
