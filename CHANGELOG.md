@@ -55,6 +55,7 @@
 - The Agents hub no longer files workers waiting between model rounds under "Needs input", matching the side rail and the footer.
 - A cancelled worker card whose reason wraps keeps its muted cancelled style instead of turning red.
 - The startup banner has a new tagline, and headless runs no longer print the keyboard notice to stderr.
+- The Health tab of `/usage` names an NVIDIA card from its driver and says to run `nvidia-smi` for its load, instead of saying the GPU is unavailable.
 
 ### Sessions
 
@@ -97,7 +98,7 @@
 
 - Every connection has a data class, Yours, Hosted, nothing kept, or Hosted, which you can declare with `connections[].data`. `pancode connections`, `/model`, `/routes` and the footer show it, and a free hosted model reads Hosted with a note that no charge says nothing about where the data goes. Background memory and titles use only the session's own connection or a Yours or nothing-kept connection unless you route them elsewhere, and a model that costs nothing no longer counts as local.
 - First-run setup, `pancode configure` (Workspace) and terminal Settings (Workers, Hosts) offer "Use PanCode from a phone" with a one-time Tailscale sign-in QR code, and turning on phone access prints the code in an interactive terminal. If the terminal is too short, Settings says so instead of drawing a clipped code.
-- First-start setup names a vLLM, SGLang or llama.cpp server on a shared default port by what it reports itself to be instead of "Generic OpenAI-compatible", and the machine block names an NVIDIA card from the driver ("load not read (run nvidia-smi)") instead of saying the GPU is unavailable.
+- First-start setup names a vLLM or Lemonade server on port 8000 by what it reports itself to be instead of "Generic OpenAI-compatible".
 - Saved Tailscale computers can be probed on demand for model servers to save as connections without changing your chat route. Accepting a discovered server saves it under a new connection id when the proposed one is taken, and IPv6-only computers are probed at a valid address.
 - An agent you route by name to an Antigravity connection, such as `coder`, now shows as routed in `pancode routes`, the route views and `pancode doctor`. A recipe Antigravity cannot run, such as `reviewer`, says why and to route it elsewhere, and an Antigravity connection set as the `agents` default says it cannot be one.
 - `systemOne.engines.<name>.kind` selects the engine kind: `kind: llm` on a decide-capable connection uses the chat wire, steering triage sends its chat requests there, and a kind the runtime cannot serve reports it as unavailable. System One status reports a chat-engine route with no model as unavailable.
