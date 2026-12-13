@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { readSettings } from "../core/config.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
-import { type FleetRunRecord, openRunRegistry, readFleetRun } from "../domains/dispatch/state.js";
+import { type FleetRunRecord, readFleetRun } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 
 /** The configured `fleet.worktrees.root`, so runs in a custom-root worktree stay visible to project scope. */
@@ -28,8 +28,7 @@ export function fleetInspectionScope(all: boolean, cwd = process.cwd()) {
 	};
 	// A root answers from where it was launched alone. The ledger keeps the newest 1000 runs, so a root whose step
 	// runs were evicted must not vanish from its own project.
-	const seesRoot = (record: FleetRunRecord, _getRun?: (id: string) => RunEnvelope | null): boolean =>
-		all || ownership.inProject(record.cwd);
+	const seesRoot = (record: FleetRunRecord): boolean => all || ownership.inProject(record.cwd);
 	return { all, seesRun, seesRunId, seesRoot };
 }
 
@@ -42,9 +41,8 @@ export function resolveFleetRootId(
 	token: string,
 	scope: ReturnType<typeof fleetInspectionScope>,
 ): { rootId: string } | { candidates: string[] } {
-	const ledger = openRunRegistry();
 	const exact = readFleetRun(token);
-	if (exact !== null && scope.seesRoot(exact, (id) => ledger.get(id))) return { rootId: token };
+	if (exact !== null && scope.seesRoot(exact)) return { rootId: token };
 	let entries: string[];
 	try {
 		entries = readdirSync(join(pancodeStateDir(), "fleet-runs"));
@@ -57,7 +55,7 @@ export function resolveFleetRootId(
 		.filter((id) => id.startsWith(token))
 		.filter((id) => {
 			const record = readFleetRun(id);
-			return record !== null && scope.seesRoot(record, (runId) => ledger.get(runId));
+			return record !== null && scope.seesRoot(record);
 		});
 	if (candidates.length === 1 && candidates[0] !== undefined) return { rootId: candidates[0] };
 	return { candidates };
