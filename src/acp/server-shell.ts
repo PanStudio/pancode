@@ -36,6 +36,7 @@ export function registerAcpServerShell(scope: AcpServerScope): void {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "command", "excludeFromContext"]));
 		const session = scope.guards.getSession(request);
+		scope.guards.requireInputGrant(request, "message");
 		const label = options.labelOperatorCommand;
 		const durable = options.session;
 		const resetForSession = options.chat.resetForSession;

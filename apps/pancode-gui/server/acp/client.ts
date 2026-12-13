@@ -12,6 +12,7 @@ import { BranchesCapability } from "../../contracts/branches.js";
 import {
 	type AgentCapabilities,
 	CommandsCapability,
+	ControlCapability,
 	DecisionCapability,
 	EMPTY_CAPABILITIES,
 	EventsCapability,
@@ -48,6 +49,7 @@ import {
 	ACP_COMMANDS_META_KEY,
 	ACP_CONNECTIONS_META_KEY,
 	ACP_CONTEXT_META_KEY,
+	ACP_CONTROL_META_KEY,
 	ACP_DECISION_META_KEY,
 	ACP_ELICITATION_META_KEY,
 	ACP_ERROR_META_KEY,
@@ -145,6 +147,7 @@ function readCapabilities(result: unknown): AgentCapabilities {
 		...maybe("collectives", optional(CollectivesCapability, meta[ACP_COLLECTIVES_META_KEY])),
 		...maybe("jobs", optional(JobsCapability, meta[ACP_JOBS_META_KEY])),
 		...maybe("context", optional(ContextCapability, meta[ACP_CONTEXT_META_KEY])),
+		...maybe("control", optional(ControlCapability, meta[ACP_CONTROL_META_KEY])),
 		...maybe("artifacts", optional(ArtifactsCapability, meta[ACP_ARTIFACTS_META_KEY])),
 		...maybe("extensions", optional(ExtensionsCapability, meta[ACP_EXTENSIONS_META_KEY])),
 		...maybe("aside", optional(AsideCapability, meta[ACP_ASIDE_META_KEY])),
@@ -234,6 +237,21 @@ export function acpProblem(error: unknown) {
 			return new AppProblem("unavailable", "This session is not live for attach on this host.");
 		if (code === "session_already_bound")
 			return new AppProblem("conflict", "This session is already open in this server.");
+		if (code === "session-ended") return new AppProblem("conflict", error.message);
+		if (
+			code === "not-holder" ||
+			code === "stale-grant" ||
+			code === "stale-link" ||
+			code === "not-owner" ||
+			code === "holder-still-active" ||
+			code === "invalid-target" ||
+			code === "not-eligible" ||
+			code === "not-admitted" ||
+			code === "operator-only" ||
+			code === "not-authorized" ||
+			code === "control_unavailable"
+		)
+			return new AppProblem("conflict", error.message, undefined, undefined, { controlRefusal: true });
 		return new AppProblem(
 			"upstream_acp",
 			`PanCode ACP refused the request (${typeof code === "string" && /^[a-z_]{1,80}$/.test(code) ? code : "protocol_error"}).`,
@@ -447,6 +465,7 @@ export class AcpClient {
 		text: string,
 		images: ReadonlyArray<TurnImage> = [],
 		files: ReadonlyArray<TurnFile> = [],
+		control?: { readonly linkId: string; readonly grantId: string },
 	) {
 		const result = await this.request<unknown>(
 			"session/prompt",
@@ -461,6 +480,7 @@ export class AcpClient {
 						resource: { uri: `attachment:${encodeURIComponent(file.name)}`, mimeType: "text/plain", text: file.text },
 					})),
 				],
+				...(control !== undefined ? { _meta: { [ACP_CONTROL_META_KEY]: control } } : {}),
 			},
 			24 * 60 * 60 * 1000,
 		);

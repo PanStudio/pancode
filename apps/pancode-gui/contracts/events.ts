@@ -115,8 +115,8 @@ export const Event = Type.Union([
 		),
 	}),
 	/**
-	 * Control of a session moved. `previous` names the client that lost it to a take-over, so that window
-	 * can say so; a null controller means nobody holds it.
+	 * Control of a session moved via explicit handover/reclaim or was reserved after holder loss.
+	 * `previous` names the client that ceased holding input; a null controller means control is reserved or ended.
 	 */
 	Type.Object({
 		...base,

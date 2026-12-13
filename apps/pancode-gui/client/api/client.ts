@@ -38,6 +38,7 @@ export function createClient(
 		return query;
 	};
 	let epoch: string | undefined;
+	let grantReader: ((sessionId: string) => string | undefined) | null = null;
 	const mintStreamTicket = async (): Promise<string> => {
 		try {
 			return await credentials.ticket();
@@ -57,6 +58,10 @@ export function createClient(
 		adoptEpoch(value: string) {
 			epoch = value;
 		},
+		/** Reads the currently observed host grant for a session once synchronously at action initiation. */
+		bindGrantReader(reader: ((sessionId: string) => string | undefined) | null) {
+			grantReader = reader;
+		},
 		/** The event stream's address: a ticket from this app opens it, never a bearer in the URL. */
 		async eventsUrl(after?: string) {
 			const query = boundQuery();
@@ -64,10 +69,11 @@ export function createClient(
 			if (after !== undefined) query.set("after", after);
 			return `${prefix}${routes.events.path}?${query}`;
 		},
-		/** Read-only observer stream for a live session held by another process, authenticated by single-use ticket. */
-		async observeSessionUrl(workspaceId: string, sessionId: string) {
+		/** Observer stream for a live session held by another process (defaults to passive observer), authenticated by single-use ticket. */
+		async observeSessionUrl(workspaceId: string, sessionId: string, role?: "observer" | "approver" | "pair") {
 			const query = boundQuery();
 			query.set("ticket", await mintStreamTicket());
+			if (role !== undefined && role !== "observer") query.set("role", role);
 			const path = routes.observeSession.path
 				.replace(":id", encodeURIComponent(workspaceId))
 				.replace(":sessionId", encodeURIComponent(sessionId));
@@ -80,12 +86,24 @@ export function createClient(
 			key?: string,
 			signal?: AbortSignal,
 			expectedEpoch?: string,
+			grantId?: string | null,
 		): Promise<Output<R>> {
 			// A refused link only recovers through a fresh one, so nothing else is read in this document.
 			if (tokenRejected()) throw new ApiProblem(unauthorizedProblem());
 			// Retained requests pin their original preflight epoch. The server checks it before
 			// admitting a write, including a restart that raced the preflight response.
 			const commandEpoch = expectedEpoch ?? epoch;
+			const sessionParam =
+				route.method !== "GET" && route.path.startsWith("/api/sessions/:id") && route.path !== "/api/sessions/:id/control"
+					? (input.params as Record<string, unknown>).id
+					: undefined;
+			// Explicit `null` means the originating action had no grant: never fall back to a fresh cached grant.
+			const commandGrant =
+				grantId !== undefined
+					? (grantId ?? undefined)
+					: typeof sessionParam === "string"
+						? grantReader?.(sessionParam)
+						: undefined;
 			const path = route.path.replace(/:([A-Za-z0-9]+)/g, (_, name: string) =>
 				encodeURIComponent(String((input.params as Record<string, unknown>)[name])),
 			);
@@ -114,6 +132,7 @@ export function createClient(
 							Authorization: `Bearer ${bearer}`,
 							...(route.method !== "GET" ? { "Content-Type": "application/json", "Idempotency-Key": key ?? idempotency } : {}),
 							...(route.method !== "GET" && commandEpoch !== undefined ? { "X-Pancode-Epoch": commandEpoch } : {}),
+							...(route.method !== "GET" && commandGrant !== undefined ? { "X-Pancode-Grant-Id": commandGrant } : {}),
 						},
 						...(route.method !== "GET" ? { body: JSON.stringify(input.body) } : {}),
 						...(signal ? { signal } : {}),

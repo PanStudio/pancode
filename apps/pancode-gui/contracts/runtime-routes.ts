@@ -204,9 +204,9 @@ export const routes = {
 		method: "GET",
 		path: "/api/workspaces/:id/sessions/:sessionId/observe",
 	},
-	takeOverSession: {
+	observeSessionAction: {
 		method: "POST",
-		path: "/api/workspaces/:id/sessions/:sessionId/take-over",
+		path: "/api/workspaces/:id/sessions/:sessionId/observe/action",
 	},
 	sessions: { method: "GET", path: "/api/sessions" },
 	sessionOverview: { method: "GET", path: "/api/sessions/overview" },
@@ -216,7 +216,7 @@ export const routes = {
 	closeSession: { method: "POST", path: "/api/sessions/:id/close" },
 	launch: { method: "POST", path: "/api/launch" },
 	sessionControl: { method: "GET", path: "/api/sessions/:id/control" },
-	takeSessionControl: { method: "POST", path: "/api/sessions/:id/control" },
+	transferSessionControl: { method: "POST", path: "/api/sessions/:id/control" },
 	viewSession: { method: "POST", path: "/api/sessions/:id/view" },
 	traceRuns: { method: "GET", path: "/api/traces/runs" },
 	traceRun: { method: "GET", path: "/api/traces/runs/:runId" },

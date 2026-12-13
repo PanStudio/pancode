@@ -18,13 +18,36 @@ function operatorOnly(meta: Record<string, unknown> | undefined): boolean {
 	return typeof entry === "object" && entry !== null && (entry as { operatorOnly?: unknown }).operatorOnly === true;
 }
 
+type PendingInterview = {
+	round: InterviewRound;
+	resolveOnce: (result: InterviewResult) => void;
+	inflightDirect: number;
+	withdrawnByHost: boolean;
+	cleared: boolean;
+};
+
+export interface DirectInterviewAttempt {
+	readonly guiId: string;
+	readonly interviewId: string | undefined;
+	readonly result: InterviewResult;
+}
+
+export interface InterviewOutcomeNotice {
+	readonly settled: boolean;
+	readonly status: "answered" | "cancelled" | "expired";
+}
+
 /** A parked runtime callback, with no browser-owned decisions or automatic selection. */
 export class Interviews {
-	private pending: {
-		round: InterviewRound;
-		resolve: (result: InterviewResult) => void;
-	} | null = null;
-	constructor(private readonly changed: (round: InterviewRound | null) => void) {}
+	private pending: PendingInterview | null = null;
+	/** Accepted direct RPC rounds awaiting host `_pancode/interview/cancel` outcome, keyed by host interviewId. */
+	private readonly awaitingOutcome = new Map<string, PendingInterview>();
+	/** Withdrawn rounds still awaiting an in-flight direct RPC reply, keyed by exact GUI round id. */
+	private readonly withdrawnInflight = new Map<string, PendingInterview>();
+	constructor(
+		private readonly changed: (round: InterviewRound | null) => void,
+		private readonly onOutcome: (outcome: InterviewOutcomeNotice) => void = () => {},
+	) {}
 	current(): InterviewRound | null {
 		return this.pending ? structuredClone(this.pending.round) : null;
 	}
@@ -40,19 +63,71 @@ export class Interviews {
 			...(operatorOnly(value._meta) ? { operatorOnly: true as const } : {}),
 		};
 		return new Promise((resolve) => {
-			this.pending = { round, resolve };
+			let transportResolved = false;
+			const resolveOnce = (result: InterviewResult) => {
+				if (transportResolved) return;
+				transportResolved = true;
+				resolve(result);
+			};
+			this.pending = { round, resolveOnce, inflightDirect: 0, withdrawnByHost: false, cleared: false };
 			this.changed(round);
 		});
 	}
-	answer(id: string, submission: InterviewSubmission) {
+	/**
+	 * Validates an interview submission against the active round without consuming it,
+	 * tracking an in-flight direct RPC so both orderings with host cancellation coordinate cleanly.
+	 */
+	beginDirectAnswer(id: string, submission: InterviewSubmission): DirectInterviewAttempt {
+		const prepared = this.prepareAnswer(id, submission);
+		const pending = this.pending;
+		if (!pending || pending.round.id !== id)
+			throw new AppProblem("conflict", "This interview round is no longer waiting.");
+		pending.inflightDirect += 1;
+		return { guiId: id, ...prepared };
+	}
+	/**
+	 * Coordinates completion of `_pancode/control/interview/answer` in both orderings against host cancellation:
+	 * - Accepted (`ok: true`): clears the exact round and closes the parked transport request once as `cancelled`
+	 *   transport cleanup (never issuing a second decision and never touching any subsequent round).
+	 * - Refused/failed (`ok: false`): leaves the round open if not withdrawn; finishes cleanup only if withdrawn.
+	 */
+	finishDirectAnswer(attempt: DirectInterviewAttempt, accepted: boolean) {
+		const pending = this.pending?.round.id === attempt.guiId ? this.pending : this.withdrawnInflight.get(attempt.guiId);
+		if (!pending) return;
+		pending.inflightDirect = Math.max(0, pending.inflightDirect - 1);
+		if (accepted) {
+			if (this.pending === pending) this.pending = null;
+			this.withdrawnInflight.delete(attempt.guiId);
+			pending.resolveOnce({ answers: [], cancelled: true });
+			if (!pending.withdrawnByHost && pending.round.interviewId) {
+				this.awaitingOutcome.set(pending.round.interviewId, pending);
+			}
+			if (!pending.cleared) {
+				pending.cleared = true;
+				this.changed(this.current());
+			}
+			return;
+		}
+		if (pending.withdrawnByHost && pending.inflightDirect === 0) {
+			this.withdrawnInflight.delete(attempt.guiId);
+			pending.resolveOnce({ answers: [], cancelled: true });
+			if (!pending.cleared) {
+				pending.cleared = true;
+				this.changed(this.current());
+			}
+		}
+	}
+	private prepareAnswer(
+		id: string,
+		submission: InterviewSubmission,
+	): { readonly interviewId: string | undefined; readonly result: InterviewResult } {
 		const pending = this.pending;
 		if (!pending || pending.round.id !== id)
 			throw new AppProblem("conflict", "This interview round is no longer waiting.");
 		if (!Value.Check(InterviewSubmission, submission))
 			throw new AppProblem("validation", "The interview answer does not match its submission contract.");
 		if ("cancelled" in submission) {
-			this.cancel();
-			return;
+			return { interviewId: pending.round.interviewId, result: { answers: [], cancelled: true } };
 		}
 		if (submission.answers.length !== pending.round.questions.length)
 			throw new AppProblem("validation", "Answer every question before submitting this round.");
@@ -75,24 +150,54 @@ export class Interviews {
 				...(text ? { value: answer.text } : {}),
 			};
 		});
-		this.finish({ answers });
+		return { interviewId: pending.round.interviewId, result: { answers } };
+	}
+	answer(id: string, submission: InterviewSubmission) {
+		const { result } = this.prepareAnswer(id, submission);
+		this.finish(result);
 	}
 	cancel() {
 		if (this.pending) this.finish({ answers: [], cancelled: true });
+		for (const [interviewId, awaiting] of [...this.awaitingOutcome]) {
+			this.awaitingOutcome.delete(interviewId);
+			awaiting.withdrawnByHost = true;
+			awaiting.resolveOnce({ answers: [], cancelled: true });
+		}
 	}
 	withdraw(sessionId: string, value: unknown): void {
-		if (
-			Value.Check(InterviewWithdrawal, value) &&
-			value.sessionId === sessionId &&
-			value.interviewId === this.pending?.round.interviewId
-		)
-			this.cancel();
+		const withdrawn = Value.Clean(InterviewWithdrawal, structuredClone(value));
+		if (!Value.Check(InterviewWithdrawal, withdrawn) || withdrawn.sessionId !== sessionId) return;
+		const pending =
+			this.pending?.round.interviewId === withdrawn.interviewId
+				? this.pending
+				: this.awaitingOutcome.get(withdrawn.interviewId);
+		if (!pending) return;
+		if (this.pending === pending) this.pending = null;
+		this.awaitingOutcome.delete(withdrawn.interviewId);
+		pending.withdrawnByHost = true;
+		pending.resolveOnce({ answers: [], cancelled: true });
+		if (withdrawn.status !== undefined) {
+			this.onOutcome({ settled: withdrawn.settled === true, status: withdrawn.status });
+		}
+		if (pending.inflightDirect > 0 && withdrawn.status === undefined) {
+			this.withdrawnInflight.set(pending.round.id, pending);
+			return;
+		}
+		this.withdrawnInflight.delete(pending.round.id);
+		if (!pending.cleared) {
+			pending.cleared = true;
+			this.changed(this.current());
+		}
 	}
 	private finish(result: InterviewResult) {
 		const pending = this.pending;
 		if (!pending) return;
 		this.pending = null;
-		this.changed(null);
-		pending.resolve(result);
+		pending.withdrawnByHost = true;
+		if (!pending.cleared) {
+			pending.cleared = true;
+			this.changed(null);
+		}
+		pending.resolveOnce(result);
 	}
 }

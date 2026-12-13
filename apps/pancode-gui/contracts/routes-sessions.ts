@@ -29,7 +29,12 @@ import { Empty, Id } from "./common.js";
 import { ConnectionProbe, SessionConnections } from "./connections.js";
 import { ContextLedger } from "./context-ledger.js";
 import { ContextOperationStatus } from "./context-work.js";
-import { SessionControl } from "./control.js";
+import {
+	SessionControl,
+	SessionControlAction,
+	WatchedSessionActionBody,
+	WatchedSessionActionResult,
+} from "./control.js";
 import { ElicitationPrompt, ElicitationSubmission } from "./elicitation.js";
 import { ExtensionReload, SessionExtensions } from "./extensions.js";
 import { FleetPreview, FleetPreviewRequest, FleetRunRequest, FleetRunResult } from "./fleet-run.js";
@@ -55,7 +60,7 @@ import { defineRoute, get, operationParams, post } from "./route-schema.js";
 import { routes as runtimeRoutes } from "./runtime-routes.js";
 import { SessionConfig, SetConfigOption } from "./session-config.js";
 import { SessionOverview } from "./session-overview.js";
-import { HostStartedSession, SessionSnapshot, SessionSummary, StoredTranscript, TakeOverResult } from "./sessions.js";
+import { HostStartedSession, SessionSnapshot, SessionSummary, StoredTranscript } from "./sessions.js";
 import {
 	CommandCatalog,
 	CommandRequest,
@@ -578,19 +583,27 @@ export const sessionRoutes = {
 	observeSession: defineRoute({
 		...get,
 		params: Type.Object({ id: Id, sessionId: Id }, { additionalProperties: false }),
-		query: Type.Object({ ticket: Type.Optional(Type.String({ maxLength: 64 })) }, { additionalProperties: false }),
+		query: Type.Object(
+			{
+				ticket: Type.Optional(Type.String({ maxLength: 64 })),
+				role: Type.Optional(Type.Union([Type.Literal("observer"), Type.Literal("approver"), Type.Literal("pair")])),
+			},
+			{ additionalProperties: false },
+		),
 		response: Type.String(),
 		stream: true,
-		summary: "Read-only live observer stream for a session held open by another local process",
+		summary: "Live observer stream for a session held open by another local process (defaults to passive observer)",
 		...runtimeRoutes.observeSession,
 	}),
-	takeOverSession: defineRoute({
+	observeSessionAction: defineRoute({
 		...post,
 		status: 200,
 		params: Type.Object({ id: Id, sessionId: Id }, { additionalProperties: false }),
-		response: TakeOverResult,
-		summary: "End the other process holding a saved session (pancode session terminate) so this app can resume it",
-		...runtimeRoutes.takeOverSession,
+		body: WatchedSessionActionBody,
+		response: WatchedSessionActionResult,
+		summary:
+			"Forward a host-adjudicated control or input action over an existing live observe subscription using its original grant",
+		...runtimeRoutes.observeSessionAction,
 	}),
 	sessions: defineRoute({
 		...get,
@@ -660,13 +673,15 @@ export const sessionRoutes = {
 		summary: "Which client controls the session, and which client is asking",
 		...runtimeRoutes.sessionControl,
 	}),
-	takeSessionControl: defineRoute({
+	transferSessionControl: defineRoute({
 		...post,
 		status: 200,
 		params: operationParams,
+		body: SessionControlAction,
 		response: SessionControl,
-		summary: "Take control of the session from the client that holds it, which is told",
-		...runtimeRoutes.takeSessionControl,
+		summary:
+			"Hand over input control to a named eligible watcher (holder only) or reclaim after confirmed loss (owner only)",
+		...runtimeRoutes.transferSessionControl,
 	}),
 	viewSession: defineRoute({
 		...post,

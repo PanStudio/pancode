@@ -43,7 +43,7 @@ test("a window that only views the task offers no send, steer or shell line, and
 	for (const text of ["fix the build", "!ls"]) {
 		assert.deepEqual(submitIntent(draft({ text }), { ...viewing, shell: true }), {
 			kind: "blocked",
-			reason: "Firefox on laptop controls this session. Take control to send from this window.",
+			reason: "Firefox on laptop controls this session. Only the current holder can hand over input control.",
 		});
 	}
 	assert.equal(submitIntent(draft(), { ...viewing, turnRunning: true }).kind, "blocked");

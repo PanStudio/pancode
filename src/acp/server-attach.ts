@@ -13,11 +13,15 @@
  * relaxes no foreign-owner checks, and exposes no remote action channel.
  */
 
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
+import { isRecord } from "../core/type-guards.js";
+import type { SessionControlView } from "../core/views/session-control.js";
 import { applyAttachEvent, attachReplayBlocks, createAttachClientView } from "../domains/attach/client.js";
 import {
 	ATTACH_PROTOCOL_VERSION,
+	type AttachRole,
 	type AttachServerEvent,
 	attachApprovalView,
 	attachQuestionView,
@@ -36,23 +40,49 @@ import { requireBoundedClientString } from "./server-bounds.js";
 import { assertParamKeys, sessionIdOf } from "./server-guards.js";
 import type { AcpServerScope } from "./server-scope.js";
 import {
+	ACP_ATTACH_ACTION_METHOD,
 	ACP_ATTACH_JOIN_METHOD,
 	ACP_ATTACH_LEAVE_METHOD,
 	ACP_ATTACH_UPDATE_NOTIFICATION,
+	type AcpAttachActionResult,
 	type AcpAttachEvent,
 	type AcpAttachJoinResult,
 	type AcpAttachLeaveResult,
 	type AcpAttachUpdateNotification,
+	type AcpControlActionResult,
+	toWireControlView,
 } from "./types.js";
 
 const JOIN_TIMEOUT_MS = 5_000;
+const COMMAND_TIMEOUT_MS = 10_000;
 const MAX_ACTIVE_WATCHES = 4;
+
+type WatchedCommandOutcome =
+	| { readonly ok: true; readonly detail: string; readonly requestId?: string; readonly control?: SessionControlView }
+	| { readonly ok: false; readonly code: string; readonly reason: string; readonly control?: SessionControlView };
+
+interface PendingWatchCommand {
+	readonly cmdId: string;
+	readonly resolve: (outcome: WatchedCommandOutcome) => void;
+	readonly timer: ReturnType<typeof setTimeout>;
+}
 
 interface WatchEntry {
 	readonly watchId: string;
 	readonly sessionId: string;
 	closed: boolean;
 	tearDown(sendBye: boolean): void;
+	sendCommand(payload: Record<string, unknown>): Promise<WatchedCommandOutcome>;
+	latestControl(): SessionControlView | null;
+}
+
+export interface AcpAttachObserverHandle {
+	dispose(): void;
+	watchedControlAction(
+		watchId: string,
+		sessionId: string,
+		payload: Record<string, unknown>,
+	): Promise<AcpControlActionResult>;
 }
 
 function attachError(code: string, message: string, rpcCode = -32002): AcpRequestError {
@@ -79,6 +109,8 @@ function mapLiveAttachEvent(event: AttachServerEvent, nextKey: () => string): Ac
 			const { v: _v, ...body } = event;
 			return body;
 		}
+		case "control":
+			return { type: "control", control: toWireControlView(event.control) };
 		case "event":
 			return { type: "event", kind: event.kind, payload: { ...event.payload } };
 		default:
@@ -86,7 +118,58 @@ function mapLiveAttachEvent(event: AttachServerEvent, nextKey: () => string): Ac
 	}
 }
 
-export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): void } {
+function parseAttachRole(value: unknown): AttachRole {
+	if (value === undefined) return "observer";
+	if (value === "observer" || value === "approver" || value === "pair") return value;
+	throw attachError("invalid_params", "role must be observer, approver, or pair", -32602);
+}
+
+function buildAttachActionPayload(action: unknown, grantId: string): Record<string, unknown> {
+	if (!isRecord(action) || typeof action.type !== "string") {
+		throw attachError("invalid_params", "action must be an object with a type", -32602);
+	}
+	switch (action.type) {
+		case "say": {
+			const text = requireBoundedClientString(action.text, "action.text", 16 * 1024);
+			return { type: "say", text, grantId };
+		}
+		case "interrupt":
+			return { type: "interrupt", grantId };
+		case "approve":
+		case "deny": {
+			const requestId = requireBoundedClientString(action.requestId, "action.requestId", 128);
+			return { type: action.type, requestId, grantId };
+		}
+		case "reply": {
+			const requestId = requireBoundedClientString(action.requestId, "action.requestId", 128);
+			if (!Array.isArray(action.answers) || action.answers.length === 0 || action.answers.length > 16) {
+				throw attachError("invalid_params", "reply requires 1 to 16 answers", -32602);
+			}
+			const answers = action.answers.map((entry) => {
+				if (!isRecord(entry)) throw attachError("invalid_params", "each reply answer must be an object", -32602);
+				const out: { options?: string[]; text?: string } = {};
+				if (entry.options !== undefined) {
+					if (!Array.isArray(entry.options) || entry.options.some((item) => typeof item !== "string")) {
+						throw attachError("invalid_params", "answer options must be strings", -32602);
+					}
+					out.options = entry.options;
+				}
+				if (entry.text !== undefined) {
+					if (typeof entry.text !== "string") {
+						throw attachError("invalid_params", "answer text must be a string", -32602);
+					}
+					out.text = entry.text;
+				}
+				return out;
+			});
+			return { type: "reply", requestId, answers, grantId };
+		}
+		default:
+			throw attachError("invalid_params", `unsupported attach action ${action.type}`, -32602);
+	}
+}
+
+export function registerAcpServerAttach(scope: AcpServerScope): AcpAttachObserverHandle {
 	const { options } = scope;
 	const watches = new Map<string, WatchEntry>();
 	let nextWatchSeq = 0;
@@ -128,8 +211,10 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 	options.transport.onRequest(ACP_ATTACH_JOIN_METHOD, async (params): Promise<AcpAttachJoinResult> => {
 		scope.guards.requireInitialized();
 		if (disposed) throw attachError("attach_unavailable", "ACP transport is closing");
-		const request = assertParamKeys(params, new Set(["sessionId", "cwd"]));
+		const request = assertParamKeys(params, new Set(["sessionId", "cwd", "role", "label"]));
 		const sessionId = sessionIdOf(request);
+		const requestedRole = parseAttachRole(request.role);
+		const label = request.label !== undefined ? requireBoundedClientString(request.label, "label", 64) : "acp-observer";
 		if (request.cwd !== undefined) scope.guards.canonicalSessionCwd(request.cwd);
 		if (scope.sessions.has(sessionId)) {
 			throw attachError("session_already_bound", `session ${sessionId} is already owned by this ACP process`, -32602);
@@ -160,16 +245,28 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 		return await new Promise<AcpAttachJoinResult>((resolve, reject) => {
 			const socket = connectAttachSocket(sessionId);
 			const view = createAttachClientView();
+			const pendingCommands = new Map<string, PendingWatchCommand>();
 			const queuedLive: Array<() => void> = [];
 			let settled = false;
 			let readyToEmit = false;
 			let socketEnded = false;
+			let acceptedRole: AttachRole = "observer";
+			let acceptedLinkId: string | undefined;
+
+			const failPendingCommands = (code: string, reason: string): void => {
+				for (const pending of pendingCommands.values()) {
+					clearTimeout(pending.timer);
+					pending.resolve({ ok: false, code, reason, ...(view.control ? { control: view.control } : {}) });
+				}
+				pendingCommands.clear();
+			};
 
 			const cleanup = (sendBye: boolean): void => {
 				if (watch.closed) return;
 				watch.closed = true;
 				socketEnded = true;
 				clearTimeout(joinTimer);
+				failPendingCommands("stale-link", "attach watch closed before command completed");
 				queuedLive.length = 0;
 				watches.delete(watchId);
 				if (sendBye && !socket.destroyed) {
@@ -197,6 +294,43 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 					if (!settled)
 						failJoin("attach_unavailable", disposed ? "ACP transport closed" : "attach watch cancelled", sendBye);
 					else cleanup(sendBye);
+				},
+				latestControl: () => view.control,
+				sendCommand: (payload) => {
+					if (watch.closed || disposed || socket.destroyed || !settled) {
+						return Promise.resolve({
+							ok: false,
+							code: "stale-link",
+							reason: "attach watch is no longer connected",
+							...(view.control ? { control: view.control } : {}),
+						});
+					}
+					const cmdId = `cmd-${randomUUID()}`;
+					return new Promise<WatchedCommandOutcome>((resolveCmd) => {
+						const timer = setTimeout(() => {
+							if (!pendingCommands.delete(cmdId)) return;
+							resolveCmd({
+								ok: false,
+								code: "attach_timeout",
+								reason: "timed out waiting for attach host command acknowledgement",
+								...(view.control ? { control: view.control } : {}),
+							});
+						}, COMMAND_TIMEOUT_MS);
+						timer.unref?.();
+						pendingCommands.set(cmdId, { cmdId, resolve: resolveCmd, timer });
+						try {
+							socket.write(`${JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, ...payload, cmdId })}\n`);
+						} catch (err) {
+							clearTimeout(timer);
+							pendingCommands.delete(cmdId);
+							resolveCmd({
+								ok: false,
+								code: "stale-link",
+								reason: err instanceof Error ? err.message : String(err),
+								...(view.control ? { control: view.control } : {}),
+							});
+						}
+					});
 				},
 			};
 			watches.set(watchId, watch);
@@ -239,21 +373,65 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 				}
 				const event = parseAttachEvent(line);
 				if (event === null) return;
-				if (event.type === "bye" || event.type === "error") {
-					onDrop("attach_refused", event.type === "bye" ? event.reason : event.message);
+				if (event.type === "bye") {
+					onDrop("attach_refused", event.reason);
+					return;
+				}
+				if (event.type === "error") {
+					if (!settled) {
+						onDrop("attach_refused", event.message);
+						return;
+					}
+					if (event.cmdId !== undefined) {
+						const pending = pendingCommands.get(event.cmdId);
+						if (pending !== undefined) {
+							clearTimeout(pending.timer);
+							pendingCommands.delete(event.cmdId);
+							pending.resolve({
+								ok: false,
+								code: event.denialCode ?? event.code,
+								reason: event.message,
+								...(view.control ? { control: view.control } : {}),
+							});
+						}
+					}
+					return;
+				}
+				if (event.type === "ok") {
+					if (event.cmdId !== undefined) {
+						const pending = pendingCommands.get(event.cmdId);
+						if (pending !== undefined) {
+							clearTimeout(pending.timer);
+							pendingCommands.delete(event.cmdId);
+							pending.resolve({
+								ok: true,
+								detail: event.detail,
+								...(event.requestId !== undefined ? { requestId: event.requestId } : {}),
+								...(view.control ? { control: view.control } : {}),
+							});
+						}
+					}
 					return;
 				}
 				if (settled) {
+					if (event.type === "control") applyAttachEvent(view, event);
 					const mapped = mapLiveAttachEvent(event, () => `live:${view.nextSyntheticKey++}`);
 					if (mapped !== null) emitOrQueue(() => emitUpdate({ watchId, sessionId, event: mapped }));
 					return;
 				}
-				if (event.type === "hello" && (event.sessionId !== sessionId || event.role !== "observer")) {
-					failJoin(
-						"attach_mismatch",
-						`attach host answered for session ${event.sessionId ?? "(none)"} with role ${event.role}`,
-					);
-					return;
+				if (event.type === "hello") {
+					if (
+						event.sessionId !== sessionId ||
+						(event.role !== "observer" && event.role !== "approver" && event.role !== "pair")
+					) {
+						failJoin(
+							"attach_mismatch",
+							`attach host answered for session ${event.sessionId ?? "(none)"} with role ${event.role}`,
+						);
+						return;
+					}
+					acceptedRole = event.role;
+					acceptedLinkId = event.linkId;
 				}
 				if (event.type === "presence") {
 					if (view.clientId === null) {
@@ -267,7 +445,8 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 						watchId,
 						sessionId,
 						clientId: view.clientId,
-						role: "observer",
+						...(acceptedLinkId !== undefined ? { linkId: acceptedLinkId } : {}),
+						role: acceptedRole,
 						owner,
 						snapshot: {
 							blocks: view.blocks,
@@ -275,6 +454,7 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 							status: view.status ?? { phase: "idle" },
 							pendingApprovals: [...view.approvals.values()].map(attachApprovalView),
 							pendingQuestions: [...view.questions.values()].map(attachQuestionView),
+							...(view.control !== null ? { control: toWireControlView(view.control) } : {}),
 						},
 					});
 					// Flush live frames arriving in the same read after the transport writes the join response.
@@ -293,9 +473,7 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 					socket.destroy();
 					return;
 				}
-				socket.write(
-					`${JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "hello", role: "observer", label: "acp-observer" })}\n`,
-				);
+				socket.write(`${JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "hello", role: requestedRole, label })}\n`);
 			});
 			socket.on(
 				"data",
@@ -328,12 +506,59 @@ export function registerAcpServerAttach(scope: AcpServerScope): { dispose(): voi
 		return { left };
 	});
 
+	options.transport.onRequest(ACP_ATTACH_ACTION_METHOD, async (params): Promise<AcpAttachActionResult> => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "watchId", "grantId", "action"]));
+		const sessionId = sessionIdOf(request);
+		const watchId = requireBoundedClientString(request.watchId, "watchId", 128);
+		const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
+		const payload = buildAttachActionPayload(request.action, grantId);
+		const watch = watches.get(watchId);
+		if (!watch || watch.closed || watch.sessionId !== sessionId) {
+			return { ok: false, code: "stale-link", reason: "attach watch is not active for this session" };
+		}
+		const outcome = await watch.sendCommand(payload);
+		const control = outcome.control !== undefined ? { control: toWireControlView(outcome.control) } : {};
+		return outcome.ok
+			? {
+					ok: true,
+					detail: outcome.detail,
+					...(outcome.requestId !== undefined ? { requestId: outcome.requestId } : {}),
+					...control,
+				}
+			: { ok: false, code: outcome.code, reason: outcome.reason, ...control };
+	});
+
 	return {
 		dispose() {
 			if (disposed) return;
 			disposed = true;
 			for (const watch of [...watches.values()]) watch.tearDown(true);
 			watches.clear();
+		},
+		async watchedControlAction(
+			watchId: string,
+			sessionId: string,
+			payload: Record<string, unknown>,
+		): Promise<AcpControlActionResult> {
+			const watch = watches.get(watchId);
+			if (!watch || watch.closed || watch.sessionId !== sessionId) {
+				return { ok: false, code: "stale-link", reason: "attach watch is not active for this session" };
+			}
+			const outcome = await watch.sendCommand(payload);
+			if (!outcome.ok) {
+				return {
+					ok: false,
+					code: outcome.code,
+					reason: outcome.reason,
+					...(outcome.control !== undefined ? { control: toWireControlView(outcome.control) } : {}),
+				};
+			}
+			const control = outcome.control ?? watch.latestControl();
+			if (control === null) {
+				return { ok: false, code: "stale-link", reason: "host control view is unavailable for this watch" };
+			}
+			return { ok: true, control: toWireControlView(control) };
 		},
 	};
 }

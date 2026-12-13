@@ -92,6 +92,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 	options.transport.onRequest("session/prompt", async (params): Promise<AcpPromptResponse> => {
 		scope.guards.requireInitialized();
 		const session = scope.guards.getSession(params);
+		const capturedGrant = scope.guards.requireInputGrant(params, "message");
 		const promptCeiling = requestCeiling(params, "ACP prompt ceiling");
 		assertCeilingEnforceable(options, promptCeiling);
 		if (scope.contextCommandInFlight !== null || session.activePrompt || options.chat.isStreaming()) {
@@ -263,15 +264,27 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 			} else if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(plainText))) {
 				active.sawTurnEnd = true;
 			} else if (options.expandPrompt === undefined) {
-				await options.chat.submit(
-					withResources(sentText, resources),
-					resources.names.length > 0
+				scope.guards.recheckInputGrant(capturedGrant);
+				let admitted = false;
+				await options.chat.submit(withResources(sentText, resources), {
+					...(resources.names.length > 0
 						? {
 								display: { text: sentText, note: attachedNote(resources.names) },
 								...(resources.paths.length > 0 ? { workingContextPaths: resources.paths } : {}),
 							}
-						: undefined,
-				);
+						: {}),
+					...(capturedGrant !== null
+						? {
+								isAdmissionCurrent: () => admitted || scope.guards.isInputGrantCurrent(capturedGrant),
+								onAdmitted: () => {
+									admitted = true;
+								},
+							}
+						: {}),
+				});
+				if (capturedGrant !== null && !admitted && !active.cancelled) {
+					scope.guards.recheckInputGrant(capturedGrant);
+				}
 			} else {
 				let expansion: AcpPromptExpansion | undefined;
 				const expansionAbort = new AbortController();
@@ -305,13 +318,26 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 							},
 						};
 					}
+					scope.guards.recheckInputGrant(capturedGrant);
+					let admitted = false;
 					await options.chat.submit(expansion.text, {
 						...(expansion.images.length > 0 ? { images: expansion.images } : {}),
 						...(expansion.workingContextPaths.length > 0 ? { workingContextPaths: expansion.workingContextPaths } : {}),
 						...(expansion.pendingSkillRequests.length > 0 ? { pendingSkillRequests: expansion.pendingSkillRequests } : {}),
 						...(expansion.display ? { display: expansion.display } : {}),
 						...(expansion.constraints ? { constraints: expansion.constraints } : {}),
+						...(capturedGrant !== null
+							? {
+									isAdmissionCurrent: () => admitted || scope.guards.isInputGrantCurrent(capturedGrant),
+									onAdmitted: () => {
+										admitted = true;
+									},
+								}
+							: {}),
 					});
+					if (capturedGrant !== null && !admitted && !active.cancelled) {
+						scope.guards.recheckInputGrant(capturedGrant);
+					}
 				}
 			}
 			// A queue send-now interrupted the run this request started and

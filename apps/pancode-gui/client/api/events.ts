@@ -7,7 +7,7 @@ import type { Operation } from "../../contracts/operations.js";
 import { SessionDeltaKinds as SessionDeltas } from "../../contracts/runtime.js";
 import type { SessionDelta, SessionSnapshot } from "../../contracts/sessions.js";
 import type { QueueSnapshot } from "../../contracts/steering.js";
-import { applyControl, lostControlNotice } from "../chat/control-model.js";
+import { lostControlNotice } from "../chat/control-model.js";
 import { telemetryInvalidations, telemetryRefresh } from "../telemetry/live-model.js";
 import { onTokenRejected, tokenRejected } from "./auth-state.js";
 import type { Client } from "./client.js";
@@ -66,6 +66,9 @@ export function subscribe(
 		if (state !== "Connecting…") releaseStreamReads(client);
 		reportConnection(state);
 	};
+	client.bindGrantReader(
+		(sessionId) => queries.getQueryData<SessionControl>(["session-control", sessionId])?.grantId ?? undefined,
+	);
 	let stream: EventSource | null = null;
 	let cursor: string | undefined;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -276,7 +279,7 @@ export function subscribe(
 					resetRemoteIdentity();
 					// A failed REST refresh can leave a conversation showing an error even
 					// after the event stream catches up. Heal the visible read on reconnect.
-					for (const key of ["session", "sessions", "session-interview", "session-elicitation"])
+					for (const key of ["session", "sessions", "session-control", "session-interview", "session-elicitation"])
 						void queries.invalidateQueries({ queryKey: [key] });
 					refreshAutonomy();
 					disconnected = false;
@@ -327,14 +330,15 @@ export function subscribe(
 			}
 			if (event.type === "host.attach") invalidate.add("host-attachments");
 			if (event.type === "session.control") {
-				const { resource, controller } = event.payload;
+				const { resource } = event.payload;
 				const key = ["session-control", resource];
 				const you =
 					queries.getQueryData<SessionControl>(key)?.you.clientId ??
 					(client.prefix === "" ? client.credentials.clientId() : null);
 				const notice = lostControlNotice(event.payload, you);
 				if (notice) controlLost(notice);
-				queries.setQueryData<SessionControl | undefined>(key, (control) => applyControl(control, controller));
+				// Never synthesize control from a partial event; invalidate only this session's authoritative view.
+				void queries.invalidateQueries({ queryKey: key, exact: true });
 			}
 			if (event.type === "app.launch" && clock.now() - Date.parse(event.at) < LAUNCH_FRESH_MS)
 				launched = event.payload.path;
@@ -541,6 +545,7 @@ export function subscribe(
 	page?.addEventListener("pageshow", onPageShow);
 	return () => {
 		disposed = true;
+		client.bindGrantReader(null);
 		stopSnapshots();
 		stopTelemetry();
 		document.removeEventListener("visibilitychange", onVisibility);

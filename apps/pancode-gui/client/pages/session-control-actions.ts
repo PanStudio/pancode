@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, useSyncExternalStore } from "react";
+import type { SessionControl } from "../../contracts/control.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { Client } from "../api/client.js";
 import { ApiProblem, emptyInput } from "../api/client.js";
@@ -46,6 +47,7 @@ export function useSessionControls(client: Client) {
 					original.key,
 					undefined,
 					meta.epoch,
+					original.grantId,
 				);
 				const accepted = sessionBuffer(snapshot.id).snapshot(snapshot);
 				queries.setQueryData(["session", snapshot.id], accepted);
@@ -63,6 +65,7 @@ export function useSessionControls(client: Client) {
 					original.key,
 					undefined,
 					meta.epoch,
+					original.grantId,
 				);
 				store.patch(original.key, {
 					stage: "complete",
@@ -87,6 +90,7 @@ export function useSessionControls(client: Client) {
 		currentEpoch,
 		start: (item: SessionControlTarget, action: "stop" | "close", expectedEpoch: string | null = currentEpoch()) => {
 			if (action === "stop" && !item.currentTurnId) return;
+			const capturedGrant = queries.getQueryData<SessionControl>(["session-control", item.id])?.grantId ?? null;
 			const request: SessionControlRequest = {
 				sessionId: item.id,
 				workspaceId: item.workspaceId,
@@ -95,6 +99,7 @@ export function useSessionControls(client: Client) {
 				turnId: action === "stop" ? item.currentTurnId : null,
 				key: crypto.randomUUID(),
 				epoch: expectedEpoch,
+				grantId: capturedGrant,
 				stage: "sending",
 				message: "Checking PanCode before submitting…",
 				restarted: false,

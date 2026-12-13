@@ -98,7 +98,6 @@ type LiveElsewhereRow = {
 	host: string;
 	pid: number;
 	stale: boolean;
-	canTakeOver: boolean;
 };
 const SURFACES = { tui: "terminal", run: "headless", acp: "app" } as const;
 const HISTORY_LIMIT = 2_000;
@@ -116,7 +115,6 @@ function liveElsewhereFor(entry: WorkspaceSessionEntry): LiveElsewhereRow | unde
 		host: safeStoredString(entry.owner.host, 255),
 		pid: entry.owner.pid,
 		stale: entry.live?.stale ?? false,
-		canTakeOver: entry.live !== null,
 	};
 }
 function historyRow(entry: WorkspaceSessionEntry): HistoryRow {

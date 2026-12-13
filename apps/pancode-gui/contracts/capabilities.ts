@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
+	ACP_CONTROL_ANSWER_ELICITATION_METHOD,
+	ACP_CONTROL_ANSWER_INTERVIEW_METHOD,
+	ACP_CONTROL_DECIDE_PERMISSION_METHOD,
+	ACP_CONTROL_HANDOVER_METHOD,
+	ACP_CONTROL_LINK_CLOSE_METHOD,
+	ACP_CONTROL_LINK_OPEN_METHOD,
+	ACP_CONTROL_RECLAIM_METHOD,
+	ACP_CONTROL_STATE_METHOD,
+	ACP_CONTROL_STOP_METHOD,
+	ACP_CONTROL_UPDATE_NOTIFICATION,
 	ACP_SESSION_TRUST_METHOD,
 	AcpConnectionsCapability,
 	AcpRoutesCapability,
@@ -66,6 +76,22 @@ const SessionCapability = Type.Object(
 	},
 	closed,
 );
+export const ControlCapability = Type.Object(
+	{
+		version: Type.Literal(1),
+		state: Type.Literal(ACP_CONTROL_STATE_METHOD),
+		linkOpen: Type.Literal(ACP_CONTROL_LINK_OPEN_METHOD),
+		linkClose: Type.Literal(ACP_CONTROL_LINK_CLOSE_METHOD),
+		handover: Type.Literal(ACP_CONTROL_HANDOVER_METHOD),
+		reclaim: Type.Literal(ACP_CONTROL_RECLAIM_METHOD),
+		stop: Type.Literal(ACP_CONTROL_STOP_METHOD),
+		decidePermission: Type.Literal(ACP_CONTROL_DECIDE_PERMISSION_METHOD),
+		answerInterview: Type.Literal(ACP_CONTROL_ANSWER_INTERVIEW_METHOD),
+		answerElicitation: Type.Literal(ACP_CONTROL_ANSWER_ELICITATION_METHOD),
+		notification: Type.Literal(ACP_CONTROL_UPDATE_NOTIFICATION),
+	},
+	closed,
+);
 export const AgentCapabilities = Type.Object(
 	{
 		loadSession: Type.Boolean(),
@@ -100,6 +126,8 @@ export const AgentCapabilities = Type.Object(
 		jobs: Type.Optional(JobsCapability),
 		/** The context window accounting, read for the Context view. */
 		context: Type.Optional(ContextCapability),
+		/** Host-adjudicated single-holder session control over ACP. */
+		control: Type.Optional(ControlCapability),
 		artifacts: Type.Optional(ArtifactsCapability),
 		/** The session's extensions and their reload. */
 		extensions: Type.Optional(ExtensionsCapability),

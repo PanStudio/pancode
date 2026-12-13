@@ -6,6 +6,7 @@ import { Type } from "typebox";
 import { PricedByCountsSchema, QuantitySchema, TurnQuantitiesSchema } from "../core/telemetry/dto-quantities.js";
 import { TurnNoAnswerCause } from "../core/telemetry/enums.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
+import type { SessionControlView } from "../core/views/session-control.js";
 import type { ACP_V1_TOOL_CALL_STATUSES } from "./upstream-schema.js";
 
 /**
@@ -55,7 +56,20 @@ export const ACP_COMMANDS_INVOKE_METHOD = "_pancode/commands/invoke";
 export const ACP_ATTACH_META_KEY = "pancode/attach";
 export const ACP_ATTACH_JOIN_METHOD = "_pancode/attach/join";
 export const ACP_ATTACH_LEAVE_METHOD = "_pancode/attach/leave";
+export const ACP_ATTACH_ACTION_METHOD = "_pancode/attach/action";
 export const ACP_ATTACH_UPDATE_NOTIFICATION = "_pancode/attach/update";
+/** Host-adjudicated session input control over ACP (`options.chat.attach`). */
+export const ACP_CONTROL_META_KEY = "pancode/control";
+export const ACP_CONTROL_STATE_METHOD = "_pancode/control/state";
+export const ACP_CONTROL_LINK_OPEN_METHOD = "_pancode/control/link/open";
+export const ACP_CONTROL_LINK_CLOSE_METHOD = "_pancode/control/link/close";
+export const ACP_CONTROL_HANDOVER_METHOD = "_pancode/control/handover";
+export const ACP_CONTROL_RECLAIM_METHOD = "_pancode/control/reclaim";
+export const ACP_CONTROL_STOP_METHOD = "_pancode/control/stop";
+export const ACP_CONTROL_DECIDE_PERMISSION_METHOD = "_pancode/control/decision/decide";
+export const ACP_CONTROL_ANSWER_INTERVIEW_METHOD = "_pancode/control/interview/answer";
+export const ACP_CONTROL_ANSWER_ELICITATION_METHOD = "_pancode/control/elicitation/answer";
+export const ACP_CONTROL_UPDATE_NOTIFICATION = "_pancode/control/update";
 /** `_meta["pancode/prompt"]` on a prompt template's command row: the marks the terminal's palette shows on it. */
 export const ACP_PROMPT_META_KEY = "pancode/prompt";
 /**
@@ -704,12 +718,175 @@ const AcpAttachQuestionSchema = Type.Object(
 );
 export type AcpAttachQuestion = Static<typeof AcpAttachQuestionSchema>;
 
+const AcpSessionControlLinkSchema = Type.Object(
+	{
+		linkId: attachId,
+		principalId: Type.String({ minLength: 1, maxLength: 128 }),
+		principalKind: Type.Union([Type.Literal("human"), Type.Literal("panos-agent"), Type.Literal("headless-job")]),
+		surface: Type.Union([
+			Type.Literal("tui"),
+			Type.Literal("attach"),
+			Type.Literal("acp"),
+			Type.Literal("gui"),
+			Type.Literal("headless"),
+			Type.Literal("voice"),
+		]),
+		label: Type.Optional(Type.String({ maxLength: 80 })),
+		isOwner: Type.Boolean(),
+		inputEligible: Type.Boolean(),
+		canApprove: Type.Boolean(),
+		canAnswerOperatorOnly: Type.Boolean(),
+		canRescueHeadless: Type.Boolean(),
+		canStop: Type.Boolean(),
+		holdsInput: Type.Boolean(),
+	},
+	closed,
+);
+export type AcpSessionControlLink = Static<typeof AcpSessionControlLinkSchema>;
+
+const AcpSessionControlPermissionsSchema = Type.Object(
+	{
+		input: Type.Boolean(),
+		steer: Type.Boolean(),
+		interrupt: Type.Boolean(),
+		answerQuestion: Type.Boolean(),
+		approve: Type.Boolean(),
+		handover: Type.Boolean(),
+		reclaim: Type.Boolean(),
+		rescueHeadless: Type.Boolean(),
+		stop: Type.Boolean(),
+	},
+	closed,
+);
+
+export const AcpSessionControlViewSchema = Type.Object(
+	{
+		seq: attachNonNegInt,
+		sessionId,
+		mode: Type.Union([Type.Literal("interactive"), Type.Literal("headless"), Type.Literal("ended")]),
+		work: Type.Union([Type.Literal("idle"), Type.Literal("running"), Type.Literal("waiting-decision")]),
+		grantState: Type.Union([Type.Literal("held"), Type.Literal("reserved"), Type.Literal("ended")]),
+		holder: Type.Union([AcpSessionControlLinkSchema, Type.Null()]),
+		lostHolderPrincipalId: Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()]),
+		you: Type.Union([AcpSessionControlLinkSchema, Type.Null()]),
+		yourGrantId: Type.Optional(attachId),
+		links: Type.Array(AcpSessionControlLinkSchema, { maxItems: 64 }),
+		transferTargets: Type.Array(attachId, { maxItems: 64 }),
+		permitted: AcpSessionControlPermissionsSchema,
+	},
+	closed,
+);
+export type AcpSessionControlView = Static<typeof AcpSessionControlViewSchema>;
+
+/** Project a readonly host `SessionControlView` onto the mutable wire schema shape. */
+export function toWireControlView(view: SessionControlView): AcpSessionControlView {
+	return {
+		...view,
+		links: view.links.map((link) => ({ ...link })),
+		transferTargets: [...view.transferTargets],
+		...(view.holder !== null ? { holder: { ...view.holder } } : { holder: null }),
+		...(view.you !== null ? { you: { ...view.you } } : { you: null }),
+		permitted: { ...view.permitted },
+	};
+}
+
+export const AcpControlStateResultSchema = Type.Object(
+	{
+		control: AcpSessionControlViewSchema,
+		grantId: Type.Optional(Type.Union([attachId, Type.Null()])),
+		ownerToken: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	},
+	closed,
+);
+export type AcpControlStateResult = Static<typeof AcpControlStateResultSchema>;
+
+export const AcpControlLinkOpenResultSchema = Type.Object(
+	{
+		linkId: attachId,
+		control: AcpSessionControlViewSchema,
+	},
+	closed,
+);
+export type AcpControlLinkOpenResult = Static<typeof AcpControlLinkOpenResultSchema>;
+
+export const AcpControlActionResultSchema = Type.Union([
+	Type.Object(
+		{
+			ok: Type.Literal(true),
+			control: AcpSessionControlViewSchema,
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			ok: Type.Literal(false),
+			code: Type.String({ minLength: 1, maxLength: 64 }),
+			reason: Type.String({ minLength: 1, maxLength: 512 }),
+			control: Type.Optional(AcpSessionControlViewSchema),
+		},
+		closed,
+	),
+]);
+export type AcpControlActionResult = Static<typeof AcpControlActionResultSchema>;
+
+export const AcpControlDecisionResultSchema = Type.Union([
+	Type.Object(
+		{
+			ok: Type.Literal(true),
+			control: Type.Optional(AcpSessionControlViewSchema),
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			ok: Type.Literal(false),
+			code: Type.String({ minLength: 1, maxLength: 64 }),
+			reason: Type.String({ minLength: 1, maxLength: 512 }),
+			control: Type.Optional(AcpSessionControlViewSchema),
+		},
+		closed,
+	),
+]);
+export type AcpControlDecisionResult = Static<typeof AcpControlDecisionResultSchema>;
+
+export const AcpControlUpdateNotificationSchema = Type.Object(
+	{
+		sessionId,
+		control: AcpSessionControlViewSchema,
+	},
+	closed,
+);
+export type AcpControlUpdateNotification = Static<typeof AcpControlUpdateNotificationSchema>;
+
+export const AcpAttachActionResultSchema = Type.Union([
+	Type.Object(
+		{
+			ok: Type.Literal(true),
+			detail: Type.String({ maxLength: 512 }),
+			requestId: Type.Optional(attachId),
+			control: Type.Optional(AcpSessionControlViewSchema),
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			ok: Type.Literal(false),
+			code: Type.String({ minLength: 1, maxLength: 64 }),
+			reason: Type.String({ minLength: 1, maxLength: 512 }),
+			control: Type.Optional(AcpSessionControlViewSchema),
+		},
+		closed,
+	),
+]);
+export type AcpAttachActionResult = Static<typeof AcpAttachActionResultSchema>;
+
 export const AcpAttachJoinResultSchema = Type.Object(
 	{
 		watchId: attachId,
 		sessionId,
 		clientId: Type.String({ minLength: 1, maxLength: 64 }),
-		role: Type.Literal("observer"),
+		linkId: Type.Optional(attachId),
+		role: Type.Union([Type.Literal("observer"), Type.Literal("approver"), Type.Literal("pair")]),
 		owner: Type.Object(
 			{
 				pid: Type.Integer({ minimum: 1 }),
@@ -726,6 +903,7 @@ export const AcpAttachJoinResultSchema = Type.Object(
 				status: AcpAttachStatusSchema,
 				pendingApprovals: Type.Array(AcpAttachApprovalSchema, { maxItems: 32 }),
 				pendingQuestions: Type.Array(AcpAttachQuestionSchema, { maxItems: 32 }),
+				control: Type.Optional(AcpSessionControlViewSchema),
 			},
 			closed,
 		),
@@ -777,6 +955,7 @@ const AcpAttachEventSchema = Type.Union([
 		},
 		closed,
 	),
+	Type.Object({ type: Type.Literal("control"), control: AcpSessionControlViewSchema }, closed),
 	Type.Object(
 		{ type: Type.Literal("detached"), reason: Type.String({ maxLength: 512 }), ownerStopped: Type.Boolean() },
 		closed,

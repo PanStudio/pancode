@@ -13,11 +13,14 @@ import { QueueChanged } from "../../../contracts/steering.js";
 import { TelemetryUpdate } from "../../../contracts/telemetry.js";
 import {
 	ACP_COLLECTIVES_UPDATE_NOTIFICATION,
+	ACP_CONTROL_UPDATE_NOTIFICATION,
 	ACP_EVENT_NOTIFICATION,
 	ACP_QUEUE_CHANGED_NOTIFICATION,
 	ACP_READOUTS_NOTIFICATION,
 	ACP_TELEMETRY_UPDATE_NOTIFICATION,
+	AcpControlUpdateNotificationSchema,
 	AcpReadoutsNotification,
+	type AcpSessionControlLink,
 } from "../../../contracts/wire.js";
 import { ACP_CONTEXT_STATUS_METHOD } from "../../pancode/http-shims.js";
 import { startAcpChild } from "../../process-policy.js";
@@ -53,6 +56,7 @@ interface OpenSessionHost extends SessionUpdateHost, JobProjectionHost, Retireme
 	cancelEntry(entry: Entry): Promise<void>;
 	contextStatus(id: string): Promise<unknown>;
 	followCollectives(id: string, follow?: boolean): Promise<unknown>;
+	onControlUpdate?: (sessionId: string, child: AcpClient, holder: AcpSessionControlLink | null) => void;
 }
 
 /**
@@ -82,6 +86,11 @@ export async function openSession(
 	existingId?: string,
 	resume = false,
 	label?: string,
+	onReady?: (child: {
+		readonly sessionId: string;
+		readonly workspaceId: string;
+		readonly client: AcpClient;
+	}) => Promise<void>,
 ) {
 	if (host.stopping) throw new AppProblem("unavailable", "The server is shutting down.");
 	if (existingId && (host.entries.has(existingId) || host.loading.has(existingId)))
@@ -143,8 +152,13 @@ export async function openSession(
 		transport.onStderr((chunk) => {
 			owned.stderrTail = `${owned.stderrTail ?? ""}${chunk}`.slice(-STDERR_TAIL_BYTES);
 		});
-		owned.interviews = new Interviews((round) =>
-			host.hub.publish({ type: "interview.changed", payload: { resource: owned.id, round } }),
+		owned.interviews = new Interviews(
+			(round) => host.hub.publish({ type: "interview.changed", payload: { resource: owned.id, round } }),
+			(outcome) => {
+				if (!outcome.settled && outcome.status === "expired") {
+					host.notice(owned, "A pending question expired before it was answered.");
+				}
+			},
 		);
 		transport.onRequest(INTERVIEW_REQUEST_METHOD, (params) => {
 			if (!owned.client.capabilities.interviews)
@@ -155,8 +169,15 @@ export async function openSession(
 			if (owned.client.capabilities.interviews?.cancel === INTERVIEW_CANCEL_METHOD)
 				owned.interviews?.withdraw(owned.id, params);
 		});
-		owned.elicitations = new Elicitations((prompt) =>
-			host.hub.publish({ type: "elicitation.changed", payload: { resource: owned.id, prompt } }),
+		owned.elicitations = new Elicitations(
+			(prompt) => host.hub.publish({ type: "elicitation.changed", payload: { resource: owned.id, prompt } }),
+			(outcome) => {
+				if (outcome.completed) {
+					host.notice(owned, `${outcome.server} confirmed the browser link completed.`);
+				} else if (!outcome.settled && outcome.status === "expired") {
+					host.notice(owned, `The MCP request from ${outcome.server} expired before it was answered.`);
+				}
+			},
 		);
 		transport.onRequest(ELICITATION_REQUEST_METHOD, (params) => {
 			if (!owned.client.capabilities.elicitation)
@@ -168,8 +189,7 @@ export async function openSession(
 				owned.elicitations?.withdraw(owned.id, params);
 		});
 		transport.onNotification(PERMISSION_WITHDRAW_METHOD, (params) => {
-			const withdrawn = record(params);
-			if (withdrawn.sessionId === owned.id) owned.permissions?.withdraw(withdrawn.requestId);
+			owned.permissions?.withdraw(owned.id, params);
 		});
 		transport.onNotification(ACP_QUEUE_CHANGED_NOTIFICATION, (params) => {
 			if (record(params).sessionId !== owned.id) return;
@@ -197,6 +217,14 @@ export async function openSession(
 					type: "collectives.updated",
 					payload: { resource: owned.id, ledger: notice.ledger, seq: notice.seq },
 				});
+		});
+		// `_pancode/control/update` carries a starter-scoped view: treat strictly as an invalidation
+		// so every viewer re-reads `_pancode/control/state` by its own bound link.
+		transport.onNotification(ACP_CONTROL_UPDATE_NOTIFICATION, (params) => {
+			const frame = Value.Clean(AcpControlUpdateNotificationSchema, structuredClone(params));
+			if (checkSchema(AcpControlUpdateNotificationSchema, frame) && frame.sessionId === owned.id) {
+				host.onControlUpdate?.(owned.id, owned.client, frame.control.holder);
+			}
 		});
 		// Each frame replaces the session's readouts whole. It is checked as sent, not cleaned first: cleaning would
 		// strip an unknown property and pass a frame this build does not understand. A bad frame is dropped and the
@@ -323,6 +351,7 @@ export async function openSession(
 			await retire(host, entry);
 			throw new AppProblem("unavailable", "Server shut down while opening the session.");
 		}
+		if (onReady) await onReady({ sessionId: boundId, workspaceId, client: entry.client });
 		entry.activeAt = performance.now();
 		host.state(boundId, "open");
 		if (hasQueue(entry)) await host.queue(boundId).catch(() => {});

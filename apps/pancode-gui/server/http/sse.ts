@@ -62,10 +62,15 @@ function createSseWriter(stream: SSEStreamingApi, maxQueuedBytes: number, onStop
 export function observeStream(
 	context: Context,
 	run: (send: (event: string, data: unknown) => void, signal: AbortSignal) => Promise<void>,
+	present?: (end: () => void) => () => void,
 ) {
 	return streamSSE(context, async (stream) => {
 		const abort = new AbortController();
-		const writer = createSseWriter(stream, MAX_OBSERVE_QUEUED_BYTES, () => abort.abort());
+		const writer = createSseWriter(stream, MAX_OBSERVE_QUEUED_BYTES, () => {
+			abort.abort();
+			stream.abort();
+		});
+		const release = present?.(writer.stop);
 		context.req.raw.signal.addEventListener("abort", writer.stop, { once: true });
 		const enqueue = (event: string, data: unknown): void => {
 			const encoded = JSON.stringify(data);
@@ -83,6 +88,7 @@ export function observeStream(
 			}
 		} finally {
 			context.req.raw.signal.removeEventListener("abort", writer.stop);
+			release?.();
 			await writer.finish();
 		}
 	});

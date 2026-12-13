@@ -67,7 +67,7 @@ import { CommandOutcome, SlashLineHint } from "./ComposerCommand.js";
 import { ComposerKeyboardHint } from "./ComposerKeyboardHint.js";
 import { ComposerOptions } from "./ComposerOptions.js";
 import { QueuedMessages } from "./ComposerQueue.js";
-import { useSessionControl } from "./ControlBanner.js";
+import { ControlTransferControls, useSessionControl } from "./ControlBanner.js";
 import type { CommandFields } from "./command-model.js";
 import { fitComposerField, initialEnterSends, rememberEnterSends, touchFirst } from "./composer-field.js";
 import { type HistoryBrowse, readHistory, rememberPrompt, stepHistory } from "./composer-history.js";
@@ -204,12 +204,10 @@ export const Composer = memo(function Composer({
 	const pickerId = useId();
 	const layerOwned = useLayersActive();
 	const running = runningTurnId !== null;
-	const { viewing: controller, take } = useSessionControl(
-		client,
-		sessionId,
-		sessionState === "open" || sessionState === "parked",
-	);
-	const viewing = controller?.label ?? null;
+	const liveControl = sessionState === "open" || sessionState === "parked";
+	const { state: cs, error: controlError, transfer } = useSessionControl(client, sessionId, liveControl);
+	const viewing = liveControl && cs.kind === "viewing" ? cs.controller.label : null;
+	const controlBlock = liveControl && (cs.kind === "unknown" || cs.kind === "reserved") ? cs.kind : undefined;
 	const params = { params: { id: sessionId }, query: {}, body: {} };
 	useEffect(() => {
 		setAttachmentsStored(persistAttachments(sessionId, attachments));
@@ -363,10 +361,12 @@ export const Composer = memo(function Composer({
 		mutationFn: async ({
 			intent,
 			attachments: sent,
+			grantId,
 		}: {
 			intent: Exclude<SubmitIntent, { kind: "blocked" }>;
 			draft: typeof draft;
 			attachments: readonly Attachment[];
+			grantId: string | null;
 		}) => {
 			if (intent.kind === "prompt") {
 				const images = sent.filter((item): item is ImageAttachment => item.kind === "image");
@@ -382,6 +382,9 @@ export const Composer = memo(function Composer({
 						},
 					},
 					intent.idempotencyKey,
+					undefined,
+					undefined,
+					grantId,
 				);
 				return null;
 			}
@@ -396,6 +399,9 @@ export const Composer = memo(function Composer({
 						},
 					},
 					intent.idempotencyKey,
+					undefined,
+					undefined,
+					grantId,
 				);
 				return null;
 			}
@@ -403,6 +409,9 @@ export const Composer = memo(function Composer({
 				routes.steerSession,
 				{ ...params, body: { text: intent.text, mode: intent.mode } },
 				intent.idempotencyKey,
+				undefined,
+				undefined,
+				grantId,
 			);
 		},
 		onSuccess: (result, submitted) => {
@@ -432,7 +441,15 @@ export const Composer = memo(function Composer({
 
 	const interrupt = useMutation({
 		meta: { errorSurface: "inline" },
-		mutationFn: () => client.call(routes.interruptSession, { ...params, body: {} }),
+		mutationFn: () =>
+			client.call(
+				routes.interruptSession,
+				{ ...params, body: {} },
+				undefined,
+				undefined,
+				undefined,
+				cs.kind === "yours" ? cs.grantId : null,
+			),
 		onSuccess: () => void queries.invalidateQueries({ queryKey: ["session", sessionId] }),
 	});
 	const { controls } = useSessionCommands();
@@ -732,6 +749,7 @@ export const Composer = memo(function Composer({
 		steeringUnavailable,
 		shell: capabilities.data?.shell !== undefined,
 		viewing,
+		...(controlBlock !== undefined ? { controlBlock } : {}),
 		unknownSlash,
 	});
 	const intent = submitIntent(draft, situation);
@@ -847,7 +865,12 @@ export const Composer = memo(function Composer({
 			browse.current = null;
 			rememberPrompt(current.text);
 			store.markSubmitted(current);
-			send.mutate({ intent: next, draft: current, attachments: attached.current });
+			send.mutate({
+				intent: next,
+				draft: current,
+				attachments: attached.current,
+				grantId: cs.kind === "yours" ? cs.grantId : null,
+			});
 		}
 	};
 
@@ -878,20 +901,20 @@ export const Composer = memo(function Composer({
 			>
 				<div className="composer__delivery-note" data-tone={delivery.tone} data-quiet={delivery.quiet}>
 					<strong>{delivery.label}</strong>
-					<span>{viewing !== null && take.error ? take.error.message : delivery.detail}</span>
-					{viewing !== null ? (
-						<button
-							type="button"
-							className="composer__secondary composer__take-control"
-							disabled={take.isPending}
-							onClick={() => take.mutate()}
-						>
-							{take.isPending ? "Taking control…" : "Take control"}
-						</button>
+					<span>{transfer.error?.message ?? controlError?.message ?? delivery.detail}</span>
+					{liveControl ? (
+						<ControlTransferControls
+							sessionId={sessionId}
+							state={cs}
+							transfer={transfer}
+							buttonClassName="composer__secondary composer__take-control"
+							showError={false}
+							inline
+						/>
 					) : null}
 				</div>
-				{/* The server refuses every change from a window that only views the task, so none is offered. */}
-				<fieldset className="composer__body" disabled={viewing !== null}>
+				{/* The server refuses every change from a window without a confirmed active control grant. */}
+				<fieldset className="composer__body" disabled={viewing !== null || controlBlock !== undefined}>
 					<label className="composer__label sr-only" htmlFor={fieldId}>
 						Message PanCode
 					</label>
@@ -996,7 +1019,7 @@ export const Composer = memo(function Composer({
 						rows={1}
 						// A paused task keeps its draft editable without waking its agent.
 						disabled={sessionState !== "open" && sessionState !== "parked"}
-						placeholder={composerPlaceholder(sessionState, viewing, running, steering, initialFocus, narrow)}
+						placeholder={composerPlaceholder(sessionState, viewing, running, steering, initialFocus, narrow, controlBlock)}
 						onChange={(event) => {
 							store.write(event.target.value);
 							setCaret(event.target.selectionStart);

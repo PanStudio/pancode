@@ -1,26 +1,31 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { Value } from "typebox/value";
 import { CollectivesDeltas, type CollectivesDeltasRequest, CollectivesSnapshot } from "../../contracts/collectives.js";
+import type { WatchedSessionActionBody, WatchedSessionActionResult } from "../../contracts/control.js";
+import { HostStartedSession, type LiveElsewhere, SessionSummary, StoredTranscript } from "../../contracts/sessions.js";
 import {
-	HostStartedSession,
-	type LiveElsewhere,
-	SessionSummary,
-	StoredTranscript,
-	type TakeOverResult,
-} from "../../contracts/sessions.js";
-import {
+	ACP_ATTACH_ACTION_METHOD,
 	ACP_ATTACH_JOIN_METHOD,
 	ACP_ATTACH_LEAVE_METHOD,
 	ACP_ATTACH_UPDATE_NOTIFICATION,
+	ACP_CONTROL_HANDOVER_METHOD,
+	ACP_CONTROL_RECLAIM_METHOD,
+	ACP_CONTROL_STOP_METHOD,
 	ACP_SESSION_LIST_METHOD,
 	ACP_SESSION_META_KEY,
 	ACP_UNREADABLE_SESSIONS_META_KEY,
+	AcpAttachActionResultSchema,
+	type AcpAttachJoinResult,
 	AcpAttachJoinResultSchema,
 	AcpAttachUpdateNotificationSchema,
+	AcpControlActionResultSchema,
+	type AcpSessionControlView,
 	AcpSessionList,
 } from "../../contracts/wire.js";
+import type { AcpClient } from "../acp/client.js";
 import type { Supervisor } from "../acp/supervisor.js";
 import type { WorkerHost } from "../worker/host.js";
 import { BoardViewService } from "./board-views.js";
@@ -38,7 +43,22 @@ const SURFACE_WORDS: Readonly<Record<LiveElsewhere["surface"], string>> = {
 };
 const holderText = (live: LiveElsewhere) => `${SURFACE_WORDS[live.surface]} (pid ${live.pid} on ${live.host})`;
 const liveConflict = (live: LiveElsewhere) =>
-	new AppProblem("conflict", `${holderText(live)}. Take it over to continue here.`);
+	new AppProblem("conflict", `${holderText(live)}. Close it where it runs before resuming it here.`);
+
+/** One active authenticated viewer's live attach subscription, scoped to its workspace, session and ACP child. */
+export interface ObserveSubscription {
+	readonly subscriptionId: string;
+	readonly clientId: string;
+	readonly workspaceId: string;
+	readonly sessionId: string;
+	readonly watchId: string;
+	readonly linkId: string | null;
+	readonly role: AcpAttachJoinResult["role"];
+	readonly owner: AcpAttachJoinResult["owner"];
+	control: AcpSessionControlView | null;
+	readonly acpClient: AcpClient;
+	disposed: boolean;
+}
 
 export type { HostStartedSession };
 
@@ -104,11 +124,13 @@ export class SessionService {
 		string,
 		{ controller: AbortController; readers: Set<symbol>; result: Promise<SessionSummary[]> }
 	>();
+	/** Active viewer-scoped live attach subscriptions keyed by unique server subscriptionId (never ACP-local watchId). */
+	private readonly observeSubscriptions = new Map<string, ObserveSubscription>();
 	constructor(
 		readonly supervisor: Supervisor,
 		readonly workspaces: WorkspaceService,
 		private readonly reads: WorkerHost,
-		/** Runs `session terminate` for Take over; absent in a server that cannot take a session over. */
+		/** Runs fixed host session CLI commands (`session start` and `session list`). */
 		private readonly cli?: CliRunner,
 	) {
 		this.board = new BoardViewService(supervisor, workspaces, reads, supervisor.hub);
@@ -238,8 +260,15 @@ export class SessionService {
 		return row;
 	}
 	/** Start a supervised ACP chat session for the GUI; keeps current desktop chat usable. */
-	create(workspaceId: string) {
-		return this.supervisor.open(workspaceId);
+	create(
+		workspaceId: string,
+		onCreated?: (child: {
+			readonly sessionId: string;
+			readonly workspaceId: string;
+			readonly client: AcpClient;
+		}) => Promise<void>,
+	) {
+		return this.supervisor.open(workspaceId, undefined, undefined, onCreated);
 	}
 	/**
 	 * Start a host-owned PanCode session through the one fixed CLI host contract (`pancode session start`),
@@ -278,7 +307,15 @@ export class SessionService {
 		const raw = await this.cli.run({ kind: "session.list", includeSaved: true }, path, signal);
 		return parseHostListedSessions(raw);
 	}
-	async load(workspaceId: string, id: string) {
+	async load(
+		workspaceId: string,
+		id: string,
+		onCreated?: (child: {
+			readonly sessionId: string;
+			readonly workspaceId: string;
+			readonly client: AcpClient;
+		}) => Promise<void>,
+	) {
 		const saved = await this.find(workspaceId, id);
 		if (saved.unreadable) {
 			const newer = /newer PanCode/u.test(saved.unreadable.reason);
@@ -290,17 +327,197 @@ export class SessionService {
 			);
 		}
 		if (saved.liveElsewhere) throw liveConflict(saved.liveElsewhere);
-		return this.supervisor.open(workspaceId, id, saved.name);
+		return this.supervisor.open(workspaceId, id, saved.name, onCreated);
+	}
+	/** Looks up an active live observer subscription only when all bindings (client, workspace, session, link, live child) match. */
+	getObserveSubscription(
+		subscriptionId: string,
+		clientId: string,
+		workspaceId: string,
+		sessionId: string,
+		expectedLinkId?: string | null,
+	): ObserveSubscription | null {
+		const sub = this.observeSubscriptions.get(subscriptionId);
+		if (
+			!sub ||
+			sub.disposed ||
+			sub.clientId !== clientId ||
+			sub.workspaceId !== workspaceId ||
+			sub.sessionId !== sessionId ||
+			sub.acpClient.transport.closed ||
+			(expectedLinkId !== undefined && sub.linkId !== expectedLinkId)
+		) {
+			return null;
+		}
+		return sub;
+	}
+	/**
+	 * Monotonically folds a host-scoped control view onto an active watch subscription.
+	 * Rejects foreign sessions, mismatched links, ended-to-live regressions, and stale/equal seq (`<=`).
+	 */
+	private foldObservedControl(sub: ObserveSubscription, incoming: AcpSessionControlView | undefined): boolean {
+		if (!incoming || sub.disposed) return false;
+		if (incoming.sessionId !== sub.sessionId) return false;
+		if (sub.linkId !== null && incoming.you !== null && incoming.you.linkId !== sub.linkId) return false;
+		if (sub.control !== null) {
+			if (sub.control.mode === "ended" && incoming.mode !== "ended") return false;
+			if (incoming.seq <= sub.control.seq) return false;
+		}
+		sub.control = incoming;
+		return true;
+	}
+	/**
+	 * Validates that the caller owns an active, non-disposed observe subscription with a real bound host link
+	 * on the live child. Called BEFORE command-ledger lookup so retries never replay across viewers or disposed links.
+	 */
+	requireObserveSubscription(
+		workspaceId: string,
+		sessionId: string,
+		clientId: string,
+		subscriptionId: string,
+		linkId: string,
+	): ObserveSubscription & { readonly linkId: string } {
+		if (this.supervisor.knows(sessionId)) {
+			throw new AppProblem("conflict", "Session is already open in this server.");
+		}
+		const sub = this.getObserveSubscription(subscriptionId, clientId, workspaceId, sessionId, linkId);
+		if (!sub || sub.linkId === null) {
+			throw new AppProblem(
+				"conflict",
+				"This live observer subscription is no longer active or has no bound host control link. Refresh before acting.",
+				undefined,
+				undefined,
+				{ controlRefusal: true },
+			);
+		}
+		return sub as ObserveSubscription & { readonly linkId: string };
+	}
+	/**
+	 * Forwards one host-adjudicated control or input action over the caller's existing live observe subscription
+	 * and ACP child without spawning a new host or reopening the session. Requires a real bound watch link and the
+	 * holder's exact original `grantId` (`control.yourGrantId`) for watched handover and `_pancode/attach/action`.
+	 */
+	async watchedAction(
+		workspaceId: string,
+		sessionId: string,
+		clientId: string,
+		body: WatchedSessionActionBody,
+	): Promise<WatchedSessionActionResult> {
+		await this.workspaces.get(workspaceId);
+		const sub = this.requireObserveSubscription(workspaceId, sessionId, clientId, body.subscriptionId, body.linkId);
+		const { acpClient, watchId, subscriptionId, linkId } = sub;
+		if (body.action === "handover") {
+			const raw = await acpClient.request<unknown>(ACP_CONTROL_HANDOVER_METHOD, {
+				sessionId,
+				watchId,
+				grantId: body.grantId,
+				targetLinkId: body.targetLinkId,
+			});
+			const res = projected(
+				AcpControlActionResultSchema,
+				raw,
+				"upstream_acp",
+				"PanCode returned an invalid watched control action result.",
+			);
+			const accepted = this.foldObservedControl(sub, res.control);
+			if (!res.ok) throw new AppProblem("conflict", res.reason);
+			return {
+				ok: true,
+				subscriptionId,
+				linkId,
+				...(accepted && res.control ? { control: res.control } : {}),
+			};
+		}
+		if (body.action === "reclaim") {
+			const raw = await acpClient.request<unknown>(ACP_CONTROL_RECLAIM_METHOD, { sessionId, watchId });
+			const res = projected(
+				AcpControlActionResultSchema,
+				raw,
+				"upstream_acp",
+				"PanCode returned an invalid watched control action result.",
+			);
+			const accepted = this.foldObservedControl(sub, res.control);
+			if (!res.ok) throw new AppProblem("conflict", res.reason, undefined, undefined, { controlRefusal: true });
+			return {
+				ok: true,
+				subscriptionId,
+				linkId,
+				...(accepted && res.control ? { control: res.control } : {}),
+			};
+		}
+		if (body.action === "stop") {
+			if (sub.control?.permitted.stop !== true) {
+				throw new AppProblem(
+					"conflict",
+					"The host does not permit stopping this session from this link.",
+					undefined,
+					undefined,
+					{ controlRefusal: true },
+				);
+			}
+			const raw = await acpClient.request<unknown>(ACP_CONTROL_STOP_METHOD, {
+				sessionId,
+				watchId,
+				grantId: body.grantId,
+				...(body.reason !== undefined ? { reason: body.reason } : {}),
+			});
+			const res = projected(
+				AcpControlActionResultSchema,
+				raw,
+				"upstream_acp",
+				"PanCode returned an invalid watched stop result.",
+			);
+			const accepted = this.foldObservedControl(sub, res.control);
+			if (!res.ok) throw new AppProblem("conflict", res.reason, undefined, undefined, { controlRefusal: true });
+			return {
+				ok: true,
+				subscriptionId,
+				linkId,
+				...(accepted && res.control ? { control: res.control } : {}),
+			};
+		}
+		const action =
+			body.action === "say"
+				? { type: "say" as const, text: body.text }
+				: body.action === "interrupt"
+					? { type: "interrupt" as const }
+					: body.action === "reply"
+						? { type: "reply" as const, requestId: body.requestId, answers: body.answers }
+						: { type: body.action, requestId: body.requestId };
+		const raw = await acpClient.request<unknown>(ACP_ATTACH_ACTION_METHOD, {
+			sessionId,
+			watchId,
+			grantId: body.grantId,
+			action,
+		});
+		const res = projected(
+			AcpAttachActionResultSchema,
+			raw,
+			"upstream_acp",
+			"PanCode returned an invalid watched session action result.",
+		);
+		const accepted = this.foldObservedControl(sub, res.control);
+		if (!res.ok) throw new AppProblem("conflict", res.reason);
+		return {
+			ok: true,
+			subscriptionId,
+			linkId,
+			detail: res.detail,
+			...(res.requestId !== undefined ? { requestId: res.requestId } : {}),
+			...(accepted && res.control ? { control: res.control } : {}),
+		};
 	}
 	/**
 	 * Read-only live attach observer over an admitted local session via an unbound ACP control child.
-	 * The child lives only as long as this callback; aborting `signal` tears down both the observer socket and child.
+	 * The child and registered subscription live strictly inside this callback; aborting `signal` tears down both.
 	 */
 	async observe(
 		workspaceId: string,
 		sessionId: string,
+		clientId: string,
 		onFrame: (event: "attach.snapshot" | "attach.update", data: unknown) => void,
 		signal: AbortSignal,
+		options: { readonly role?: AcpAttachJoinResult["role"]; readonly label?: string } = {},
 	): Promise<void> {
 		if (this.supervisor.knows(sessionId)) {
 			throw new AppProblem("conflict", "Session is already open in this server.");
@@ -308,28 +525,39 @@ export class SessionService {
 		await this.supervisor.workspaceControl(
 			workspaceId,
 			async (client, cwd) => {
+				const subscriptionId = randomUUID();
 				let watchId: string | null = null;
+				let subscription: ObserveSubscription | null = null;
 				const early: Array<unknown> = [];
 				let ended = false;
 				let finish: () => void = () => {};
+				const disposeSubscription = () => {
+					if (!subscription || subscription.disposed) return;
+					subscription.disposed = true;
+					this.observeSubscriptions.delete(subscriptionId);
+				};
 				const done = new Promise<void>((resolve) => {
 					finish = () => {
 						if (ended) return;
 						ended = true;
+						disposeSubscription();
 						resolve();
 					};
 				});
 				signal.addEventListener("abort", finish, { once: true });
 				const deliver = (params: unknown): void => {
-					if (signal.aborted) return;
+					if (signal.aborted || ended) return;
 					const update = Value.Clean(AcpAttachUpdateNotificationSchema, structuredClone(params));
 					if (!Value.Check(AcpAttachUpdateNotificationSchema, update)) return;
 					if (watchId === null || update.watchId !== watchId || update.sessionId !== sessionId) return;
+					if (update.event.type === "control" && subscription !== null) {
+						if (!this.foldObservedControl(subscription, update.event.control)) return;
+					}
 					onFrame("attach.update", update);
 					if (update.event.type === "detached") finish();
 				};
 				const offNotification = client.transport.onNotification(ACP_ATTACH_UPDATE_NOTIFICATION, (params) => {
-					if (signal.aborted) return;
+					if (signal.aborted || ended) return;
 					if (watchId === null) {
 						if (early.length < 64) early.push(params);
 						return;
@@ -338,14 +566,35 @@ export class SessionService {
 				});
 				let closedCheck: ReturnType<typeof setInterval> | null = null;
 				try {
-					const raw = await client.request<unknown>(ACP_ATTACH_JOIN_METHOD, { sessionId, cwd });
+					const requestedRole = options.role ?? "observer";
+					const label = options.label?.trim().slice(0, 64);
+					const raw = await client.request<unknown>(ACP_ATTACH_JOIN_METHOD, {
+						sessionId,
+						cwd,
+						...(requestedRole !== "observer" ? { role: requestedRole } : {}),
+						...(label ? { label } : {}),
+					});
 					const joined = Value.Clean(AcpAttachJoinResultSchema, structuredClone(raw));
 					if (!Value.Check(AcpAttachJoinResultSchema, joined)) {
 						throw new AppProblem("upstream_acp", "PanCode returned an invalid attach snapshot.");
 					}
 					watchId = joined.watchId;
 					if (signal.aborted) return;
-					onFrame("attach.snapshot", joined);
+					subscription = {
+						subscriptionId,
+						clientId,
+						workspaceId,
+						sessionId,
+						watchId,
+						linkId: joined.linkId ?? null,
+						role: joined.role,
+						owner: joined.owner,
+						control: joined.snapshot.control ?? null,
+						acpClient: client,
+						disposed: false,
+					};
+					this.observeSubscriptions.set(subscriptionId, subscription);
+					onFrame("attach.snapshot", { ...joined, subscriptionId });
 					for (const queued of early.splice(0)) deliver(queued);
 					if (!ended && !signal.aborted && !client.transport.closed) {
 						closedCheck = setInterval(() => {
@@ -357,6 +606,7 @@ export class SessionService {
 				} finally {
 					if (closedCheck !== null) clearInterval(closedCheck);
 					ended = true;
+					disposeSubscription();
 					signal.removeEventListener("abort", finish);
 					offNotification();
 					if (watchId !== null && !client.transport.closed) {
@@ -374,29 +624,6 @@ export class SessionService {
 		if (!Value.Check(StoredTranscript, value))
 			throw new AppProblem("unavailable", "The saved transcript returned an invalid projection.");
 		return value;
-	}
-	/**
-	 * Take over: the holder is asked to end through `pancode session terminate`, which it obeys on its next beat
-	 * and reports in its own window (#439). A holder whose heartbeat is stale cannot answer, so only then is the
-	 * session force-released. The result says whether it is free now; a holder on another host may need a beat.
-	 */
-	async takeOver(workspaceId: string, id: string): Promise<TakeOverResult> {
-		if (!this.cli) throw new AppProblem("unsupported", "This server cannot take a session over.");
-		const { path } = await this.workspaces.get(workspaceId);
-		const before = (await this.find(workspaceId, id)).liveElsewhere;
-		if (!before) return { released: true, message: "No other process holds this session." };
-		if (!before.canTakeOver)
-			throw new AppProblem(
-				"conflict",
-				`${holderText(before)} without a live record, so it cannot be asked to end. Close it there first.`,
-			);
-		const answer = await this.cli.run({ kind: "session.terminate", id, force: before.stale }, path);
-		const message =
-			typeof answer === "object" && answer !== null && typeof (answer as { message?: unknown }).message === "string"
-				? (answer as { message: string }).message.slice(0, 2048)
-				: "The other process was asked to end.";
-		const after = (await this.readHistory(workspaceId, new AbortController().signal)).find((row) => row.id === id);
-		return { released: !after?.liveElsewhere, message };
 	}
 	async ledgerCommand(id: string, action: "label" | "delete", workspaceId?: string, label?: string) {
 		const workspace = workspaceId ?? this.supervisor.get(id).workspaceId;
