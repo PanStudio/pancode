@@ -2,9 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The ACP server's session configuration: modes, trust, config options, models, safe settings, and connections. */
 
+import { readLayeredSettings } from "../core/settings-layers.js";
 import { isRecord } from "../core/type-guards.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import { type ConnectionStatus, PROVIDER_PROBE_TIMEOUT_MS } from "../domains/providers/contract.js";
+import { pickerRows } from "../domains/providers/index.js";
 import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -14,6 +16,7 @@ import { requireBoundedClientString, safeStoredIdentifier, utf8Bytes } from "./s
 import { assertParamKeys } from "./server-guards.js";
 import type { AcpSafeConnectionProjection } from "./server-models.js";
 import {
+	ACP_EMPTY_MODELS_LIST_BYTES,
 	ACP_EMPTY_TRUNCATED_CONNECTION_LIST_BYTES,
 	ACP_MAX_CONNECTION_LIST_RESULT_BYTES,
 	ACP_THINKING_LEVEL_SET,
@@ -24,6 +27,7 @@ import {
 	modelSelectionErrorText,
 	probeMissingComponent,
 	safeConnectionProjection,
+	safePickerRowProjection,
 	safeProbeReason,
 	safeSettingsProjection,
 	sessionThinking,
@@ -38,6 +42,8 @@ import {
 	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MAX_CONNECTIONS,
 	ACP_MAX_MODEL_ID_BYTES,
+	ACP_MAX_MODEL_PICKER_ROWS,
+	ACP_MODELS_LIST_METHOD,
 	ACP_ROUTES_GET_METHOD,
 	ACP_ROUTES_SET_METHOD,
 	ACP_SESSION_META_KEY,
@@ -50,6 +56,8 @@ import {
 import type {
 	AcpConnectionList,
 	AcpConnectionProbe,
+	AcpModelsListResult,
+	AcpPickerRow,
 	AcpRouteEntryValue,
 	AcpRouteScope,
 	AcpSafeSettingsPatch,
@@ -477,6 +485,50 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			connections: connections,
 			...(budgetExhausted ? { _meta: { [ACP_TRUNCATED_META_KEY]: true } } : {}),
 		};
+	});
+
+	options.transport.onRequest(ACP_MODELS_LIST_METHOD, (params): AcpModelsListResult => {
+		scope.guards.requireInitialized();
+		assertParamKeys(params, new Set());
+		if (options.providers === undefined) {
+			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
+		}
+		const session = scope.boundSessionId === null ? undefined : scope.sessions.get(scope.boundSessionId);
+		const activeTarget =
+			session !== undefined && session.connection !== null
+				? {
+						connection: session.connection,
+						model: session.model,
+						thinkingLevel: session.thinkingLevel,
+					}
+				: undefined;
+		const settings = readLayeredSettings(scope.canonicalCwd).settings;
+		const sourceRows = pickerRows({
+			settings,
+			providers: options.providers,
+			...(activeTarget !== undefined ? { activeTarget } : {}),
+		});
+		const rows: AcpPickerRow[] = [];
+		let truncated = false;
+		// Budget whole rows incrementally against the JSON-RPC line ceiling, matching `_pancode/connections/list` (#61).
+		let budgetBytes = ACP_EMPTY_MODELS_LIST_BYTES;
+		for (const row of sourceRows) {
+			const projected = safePickerRowProjection(row);
+			if (projected === null) continue;
+			if (rows.length >= ACP_MAX_MODEL_PICKER_ROWS) {
+				truncated = true;
+				break;
+			}
+			const rowBytes = utf8Bytes(JSON.stringify(projected));
+			const separatorBytes = rows.length > 0 ? 1 : 0;
+			if (budgetBytes + separatorBytes + rowBytes > ACP_MAX_CONNECTION_LIST_RESULT_BYTES) {
+				truncated = true;
+				break;
+			}
+			rows.push(projected);
+			budgetBytes += separatorBytes + rowBytes;
+		}
+		return { rows, truncated };
 	});
 
 	options.transport.onRequest(ACP_CONNECTIONS_PROBE_METHOD, async (params): Promise<AcpConnectionProbe> => {

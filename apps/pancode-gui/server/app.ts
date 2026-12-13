@@ -30,7 +30,15 @@ import { traceRoutes } from "./http/routes-traces.js";
 import { events } from "./http/sse.js";
 import { staticClient } from "./http/static.js";
 import { idempotencyKey, register } from "./http/validate.js";
-import { getVersionInfo, pendingInstalledVersion, resolvePackageRoot, runningBuildId } from "./pancode/http-shims.js";
+import {
+	getVersionInfo,
+	pendingInstalledVersion,
+	readPackagedChangelog,
+	readUserWindowSettings,
+	resolvePackageRoot,
+	runningBuildId,
+	whatsNewSections,
+} from "./pancode/http-shims.js";
 import type { ArenaService } from "./services/arena.js";
 import { ArtifactWindow } from "./services/artifact-window.js";
 import { ClientRegistry } from "./services/clients.js";
@@ -152,6 +160,17 @@ export function createApp(options: {
 		tailnetOrigin: options.tailnet?.()?.origin ?? null,
 		tailnetError: options.tailnetError?.() ?? null,
 	}));
+	// The same What's new text the terminal shows after an upgrade (#54).
+	register(app, hub, routes.whatsNew, ({ query }) => {
+		const running = getVersionInfo().pancode;
+		return {
+			enabled: readUserWindowSettings().whatsNew,
+			sections: whatsNewSections(
+				readPackagedChangelog() ?? "",
+				query.since ? { from: query.since, to: running } : undefined,
+			),
+		};
+	});
 	register(app, hub, routes.openapi, () => openapi());
 	authRoutes(app, hub, clients, controls, { token: options.token, origin: options.origin });
 	controlRoutes(app, hub, controls, (id) => options.sessions.supervisor.get(id), resolveOwned);

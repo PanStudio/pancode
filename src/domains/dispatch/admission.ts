@@ -792,9 +792,9 @@ export function createCapacityAdmissionController(options: {
 				if (!lease) throw new Error("dispatch: admitted request has no capacity lease");
 				acquired.delete(requestId);
 				leases.set(lease.leaseId, lease);
-				if (draining) {
-					// Granted in the step before drain began; hand it back rather
-					// than start work in a process that is shutting down.
+				if (draining || input.signal?.aborted) {
+					// Granted in the step before drain or caller cancel landed; hand it back
+					// immediately so the slot is never leaked or double-released.
 					controller.release(lease.leaseId);
 					throw new AdmissionCanceledError();
 				}

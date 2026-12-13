@@ -224,28 +224,36 @@ export function openHelpOverlay(
 			// A rebound key says so, and a key two actions share carries the warning
 			// glyph, so the conflict is visible before the row is opened.
 			const hasConflict = conflicts.some((c) => c.keybindings.includes(row.id));
+			const reach = manager.keyReach(row.id);
+			const menuHere = !reach.arrives;
 			return {
 				id: row.id,
 				label: `${formattedKeys}  ${row.description}`,
 				cells: { lead: formattedKeys, text: row.description },
 				group: "Keys",
-				...(row.source === "user" || hasConflict
+				...(row.source === "user" || hasConflict || menuHere
 					? {
 							get meta() {
-								// The conflict leads, so a narrow row that keeps one chip keeps the warning.
+								const theme = pancodeTheme();
+								// The conflict leads, so a narrow row that keeps one chip keeps the warning (#59).
 								return [
-									...(hasConflict ? [statusChip(pancodeTheme(), "warning", "conflict")] : []),
+									...(hasConflict ? [statusChip(theme, "warning", "conflict")] : []),
+									...(menuHere ? [statusChip(theme, "warning", "menu here")] : []),
 									...(row.source === "user" ? ["user"] : []),
-								].join(dotSep(pancodeTheme()));
+								].join(dotSep(theme));
 							},
 						}
 					: {}),
 				detailFormat: "rows",
 				detail: (width) => {
-					const warnings = manager
-						.platformWarnings()
-						.filter((w) => w.id === row.id)
-						.map((w) => `${w.keys.map(formatKey).join(" / ")} may not fire: ${w.reason}`);
+					const warnings: string[] = [];
+					// Read per-action reachability directly so folded default Alt host warnings still appear per row (#59).
+					if (!reach.arrives) {
+						const directKeys = manager.getKeys(row.id).map(formatKey).join(" / ");
+						const terminal = manager.platformWarnings()[0]?.terminal ?? "this terminal";
+						const reason = reach.reason ? `: ${reach.reason}` : "";
+						warnings.push(`${directKeys} does not arrive in ${terminal}${reason}. Use ${manager.actionLabel(row.id)}.`);
+					}
 					for (const conflict of conflicts.filter((entry) => entry.keybindings.includes(row.id))) {
 						const appOrder = ["pancode.leader", ...CLOSED_ACTION_ORDER, ...GLOBAL_ACTION_ORDER].filter((id) =>
 							conflict.keybindings.includes(id),

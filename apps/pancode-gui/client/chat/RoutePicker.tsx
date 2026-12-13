@@ -117,8 +117,7 @@ export function RoutePicker({
 						sessionId={sessionId}
 						running={running}
 						config={route.config}
-						probe={capabilities?.connections?.probe === true}
-						list={capabilities?.connections?.list === true}
+						modelsAvailable={capabilities?.connections?.models === true}
 						onDone={close}
 					/>
 				</Suspense>

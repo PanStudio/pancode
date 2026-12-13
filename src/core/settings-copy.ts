@@ -670,6 +670,14 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			off: "print only the command that resumes the session",
 		},
 	},
+	"interface.whatsNew": {
+		label: "Show What's new after an upgrade",
+		description: "Open the What's new page on the first interactive start after an upgrade; /whatsnew still opens it.",
+		values: {
+			true: "open the What's new page once after an upgrade",
+			false: "skip the automatic What's new page after an upgrade",
+		},
+	},
 	"interface.terminalProgress": {
 		label: "Terminal progress indicator",
 		description: "Show running-task progress in terminals that support tab or taskbar badges.",

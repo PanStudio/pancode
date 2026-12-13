@@ -19,9 +19,28 @@ import { defineRoute, get, operationParams, post } from "./route-schema.js";
 import { routes as runtimeRoutes } from "./runtime-routes.js";
 
 const toolParams = Type.Object({ programId: Id }, { additionalProperties: false });
+const WhatsNewQuery = Type.Object(
+	{ since: Type.Optional(Type.String({ maxLength: 64 })) },
+	{ additionalProperties: false },
+);
+const WhatsNewSection = Type.Object(
+	{ version: Type.String(), date: Type.Union([Type.String(), Type.Null()]), markdown: Type.String() },
+	{ additionalProperties: false },
+);
+const WhatsNew = Type.Object(
+	{ enabled: Type.Boolean(), sections: Type.Array(WhatsNewSection) },
+	{ additionalProperties: false },
+);
 /** The server itself: versions, the OpenAPI document, authentication, the event stream, pinned programs and operations. */
 export const serverRoutes = {
 	meta: defineRoute({ ...get, response: Meta, summary: "Application and PanCode versions", ...runtimeRoutes.meta }),
+	whatsNew: defineRoute({
+		...get,
+		query: WhatsNewQuery,
+		response: WhatsNew,
+		summary: "Release notes shown once after an upgrade or on request from Help",
+		...runtimeRoutes.whatsNew,
+	}),
 	openapi: defineRoute({
 		...get,
 		response: Type.Record(Type.String(), Type.Unknown()),

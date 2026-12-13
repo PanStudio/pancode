@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { readPancodeVersion, resolvePackageRoot } from "./package-root.js";
+
 type Triple = [number, number, number];
 
 export function versionTriple(version: string): Triple | null {
@@ -39,4 +43,66 @@ export function changelogSections(changelog: string, range?: { from: string; to:
 	return sections.filter(
 		(section) => compareTriples(section.triple, from) > 0 && compareTriples(section.triple, to) <= 0,
 	);
+}
+
+/** One release's user-facing `### What's new` Markdown body from CHANGELOG.md (#54). */
+export interface WhatsNewSection {
+	version: string;
+	date: string | null;
+	markdown: string;
+}
+
+const WHATS_NEW_HEADING = /^###\s+What['’]s new\s*$/iu;
+const SUBSECTION_HEADING = /^###\s+/u;
+
+function extractWhatsNew(lines: readonly string[]): string | null {
+	let start = -1;
+	for (let i = 0; i < lines.length; i++) {
+		if (WHATS_NEW_HEADING.test(lines[i] ?? "")) {
+			start = i + 1;
+			break;
+		}
+	}
+	if (start === -1) return null;
+	const body: string[] = [];
+	for (let i = start; i < lines.length; i++) {
+		const line = lines[i] ?? "";
+		if (SUBSECTION_HEADING.test(line)) break;
+		body.push(line);
+	}
+	const trimmed = body.join("\n").trim();
+	return trimmed.length > 0 ? trimmed : null;
+}
+
+/** Read the shipped CHANGELOG.md beside package.json, or null when absent (#54). */
+export function readPackagedChangelog(): string | null {
+	try {
+		return readFileSync(join(resolvePackageRoot(), "CHANGELOG.md"), "utf8");
+	} catch {
+		// An install without its changelog has neither What's new pages nor fixed-report entries (#54).
+		return null;
+	}
+}
+
+/**
+ * The `### What's new` Markdown body of each matching release section, newest first (#54).
+ * With a range, every section newer than `from` up to `to` that carries a block; without a
+ * range, only the newest section at or below the running version that carries a block.
+ */
+export function whatsNewSections(changelog: string, range?: { from: string; to: string }): WhatsNewSection[] {
+	if (range !== undefined) {
+		const result: WhatsNewSection[] = [];
+		for (const section of changelogSections(changelog, range)) {
+			const markdown = extractWhatsNew(section.lines);
+			if (markdown !== null) result.push({ version: section.version, date: section.date, markdown });
+		}
+		return result;
+	}
+	const running = versionTriple(readPancodeVersion());
+	for (const section of changelogSections(changelog)) {
+		if (running !== null && compareTriples(section.triple, running) > 0) continue;
+		const markdown = extractWhatsNew(section.lines);
+		if (markdown !== null) return [{ version: section.version, date: section.date, markdown }];
+	}
+	return [];
 }

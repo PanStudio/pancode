@@ -7,11 +7,42 @@
 import { truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { GLYPH, padAnsi, pancodeTheme, SGR_RESET } from "./theme/index.js";
 
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /** Plain text clipped to `width` cells with one ellipsis and no injected resets, so wrapping styles keep the ellipsis. */
 export function clipPlain(text: string, width: number): string {
 	const safe = Math.max(1, width);
 	if (visibleWidth(text) <= safe) return text;
 	return truncateToWidth(text, safe, GLYPH.ellipsis, false).replaceAll(SGR_RESET, "");
+}
+
+/** Split plain text at `width` cells with no ellipsis, returning the first row and its remainder (#46). */
+export function splitPlain(text: string, width: number): [head: string, rest: string] {
+	const safe = Math.max(1, width);
+	if (visibleWidth(text) <= safe) return [text, ""];
+	const head = truncateToWidth(text, safe, "", false).replaceAll(SGR_RESET, "");
+	return [head, text.slice(head.length)];
+}
+
+/** Plain text clipped from the start to `width` cells with a leading ellipsis so the tail reads whole (#46). */
+export function clipTail(text: string, width: number): string {
+	const safe = Math.max(1, width);
+	if (visibleWidth(text) <= safe) return text;
+	const ellipsisWidth = visibleWidth(GLYPH.ellipsis);
+	const budget = safe - ellipsisWidth;
+	if (budget <= 0) return clipPlain(GLYPH.ellipsis, safe);
+	const segments = Array.from(GRAPHEME_SEGMENTER.segment(text), (part) => part.segment);
+	let used = 0;
+	let start = segments.length;
+	for (let i = segments.length - 1; i >= 0; i -= 1) {
+		const seg = segments[i];
+		if (seg === undefined) continue;
+		const segWidth = visibleWidth(seg);
+		if (used + segWidth > budget) break;
+		used += segWidth;
+		start = i;
+	}
+	return `${GLYPH.ellipsis}${segments.slice(start).join("")}`;
 }
 
 /**

@@ -60,8 +60,11 @@ export type AcpSettingsCapability = Static<typeof AcpSettingsCapability>;
 /** `agentCapabilities._meta["pancode/routes"]`. */
 export const AcpRoutesCapability = Type.Object({ get: Type.Boolean(), set: Type.Boolean() }, closed);
 export type AcpRoutesCapability = Static<typeof AcpRoutesCapability>;
-/** `agentCapabilities._meta["pancode/connections"]`. */
-export const AcpConnectionsCapability = Type.Object({ list: Type.Boolean(), probe: Type.Boolean() }, closed);
+/** `agentCapabilities._meta["pancode/connections"]`. `models` announces `_pancode/models/list` (#61). */
+export const AcpConnectionsCapability = Type.Object(
+	{ list: Type.Boolean(), probe: Type.Boolean(), models: Type.Boolean() },
+	closed,
+);
 export type AcpConnectionsCapability = Static<typeof AcpConnectionsCapability>;
 export const AcpSteeringCapability = Type.Object(
 	{

@@ -121,6 +121,7 @@ type SlashCommandVariant =
 	| { kind: "trust" }
 	| { kind: "help"; query?: string }
 	| { kind: "tour" }
+	| { kind: "whats-new" }
 	| { kind: "init"; options: InitCommandOptions }
 	| { kind: "context-clear"; options: ContextClearCommandOptions }
 	| { kind: "context-refresh" }
@@ -706,6 +707,7 @@ interface SessionCommandContext {
 	openMessagePicker?: (name?: string) => void;
 	openHelp?: (query?: string) => void;
 	openTour?: () => void;
+	openWhatsNew?: () => void;
 	openExtensions?: () => void;
 	openInterop?: () => void;
 	setEditorText?: (text: string) => void;

@@ -134,7 +134,7 @@ export async function runSequential(
 							...(chainedLandBase !== undefined ? { taskWorktreeLandBase: chainedLandBase } : {}),
 						}
 					: request;
-			const handle = await deps.dispatch.dispatch(stageRequest);
+			const handle = await deps.dispatch.dispatch(stageRequest, undefined, { signal: abortGuard.signal });
 			activeRunId = handle.runId;
 			// A cancel or timeout that landed during spawn missed activeRunId, so adopt aborts the run now.
 			abortGuard.adopt(handle.runId);
@@ -290,7 +290,7 @@ export async function runPipeline(
 				previous === null
 					? stageBase
 					: { ...stageBase, pipelineInput: { fromRunId: previous.runId, position: index + 1, text: previous.text } };
-			const handle = await deps.dispatch.dispatch(request);
+			const handle = await deps.dispatch.dispatch(request, undefined, { signal: abortGuard.signal });
 			activeRunId = handle.runId;
 			// A cancel or timeout that landed during spawn missed activeRunId, so adopt aborts the run now.
 			abortGuard.adopt(handle.runId);
@@ -573,19 +573,23 @@ export async function runBatch(
 	);
 	const board = { ledger: collective.ledger, collective: collective.collective };
 	const ledgered = seatRequests(collective, requests);
-	let abortGuard: ReturnType<typeof createDispatchAbortGuard> | undefined;
+	let assignmentIds: ReadonlyArray<string> = [];
+	// Create the guard before admission so operator Escape or timeout reaches queued members immediately.
+	const abortGuard = createDispatchAbortGuard(deps.dispatch, () => assignmentIds, timeoutMs, signal);
 	// The board closes when the batch settles, in this call or, once
 	// backgrounded, when its still-live runs do; the converted record carries
 	// the board so a later collect can render it.
 	let backgrounded = false;
 	try {
-		const handle = await deps.dispatch.dispatchBatch(ledgered);
+		const handle = await deps.dispatch.dispatchBatch(ledgered, { signal: abortGuard.signal });
+		assignmentIds = handle.assignmentIds;
+		// A cancel or timeout that landed as dispatchBatch returned missed assignmentIds, so adopt aborts them now.
+		for (const runId of assignmentIds) abortGuard.adopt(runId);
 		const registered = deps.runEvents.registerBatch(
 			handle,
 			ledgered.map((request) => request.agentId),
 			fallbackProgressBus(deps),
 		);
-		abortGuard = createDispatchAbortGuard(deps.dispatch, () => handle.assignmentIds, timeoutMs, signal);
 		const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
 		const grantYield = watchGrantYield(deps.dispatch, () => handle.assignmentIds);
 		const mailYield = watchOperatorMailYield(operatorMail);
@@ -640,7 +644,7 @@ export async function runBatch(
 			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
 		};
 	} finally {
-		abortGuard?.dispose();
+		abortGuard.dispose();
 		if (!backgrounded) await closeBatchCollective(board, signal?.aborted === true, envelope, startedMono, []);
 	}
 }
@@ -677,7 +681,7 @@ export async function runWriterLimitedBatch(
 	const abortGuard = createDispatchAbortGuard(deps.dispatch, () => activeIds, timeoutMs, signal);
 	const start = async (request: DispatchRequest): Promise<CompletedRun> => {
 		const ledgered = seated.get(request) ?? request;
-		const handle = await deps.dispatch.dispatch(ledgered);
+		const handle = await deps.dispatch.dispatch(ledgered, undefined, { signal: abortGuard.signal });
 		activeIds.add(handle.runId);
 		try {
 			// A cancel or timeout that landed during spawn missed activeIds, so adopt aborts the run now.

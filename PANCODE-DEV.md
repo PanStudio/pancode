@@ -67,6 +67,7 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 - One namespace: `.pancode/`, `PANCODE_*` variables and `pancode_*` events. Prose says PanCode, never a gendered pronoun; `pancode` is the command, package, binary and paths. Tracked files never name the maintainer's employer, institutions or funders.
 - Durable files are written through `safeResourceWrite` (`src/core/safe-resource-write.ts`) and tool subprocesses run through `src/core/safe-exec.ts`. An authored `.pancode/` entry resolves through `pancodeProjectRoot(cwd, entry)` (`src/core/project-root.ts`), never `join(cwd, ".pancode", ...)`.
 - Clocks are monotonic for in-process spans and ISO or epoch for anything persisted or read by another process.
+- Keybindings follow one rule: `Alt+<letter>` is PanCode's modifier for actions and each such action has the same `Ctrl+G` menu letter, while `Ctrl` edits text and talks to the terminal. The named exceptions live in the keyboard-model comment in `src/domains/config/keybindings.ts`; a new binding follows the rule or joins that list.
 - Deliver what was asked, proportionately. No plans, audits, validation matrices or summary files unless asked: findings and limits go in your report, which says what changed and which checks you actually ran.
 - Clean up by stopping your processes and removing only the exact paths you created; never sweep a shared parent directory.
 

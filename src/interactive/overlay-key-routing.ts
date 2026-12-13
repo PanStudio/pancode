@@ -54,7 +54,8 @@ export type OverlayState =
 	| "report-status"
 	| "fleet-run-approval"
 	| "queue-navigator"
-	| "tour";
+	| "tour"
+	| "whats-new";
 
 interface PermissionOverlayKeyDeps {
 	cancelPermission: () => void;
@@ -371,6 +372,7 @@ const OVERLAY_KEY_ROUTE: Record<OverlayState, OverlayKeyRoute> = {
 	usage: "read-only",
 	"message-picker": "read-only",
 	"context-view": "read-only-scroll",
+	"whats-new": "read-only-scroll",
 	"side-question": "read-only-swallow",
 	collectives: "focus-owner",
 	arena: "focus-owner",
@@ -460,6 +462,11 @@ export function routeOverlayKey(
 			// The page is taller than a narrow terminal, so its scroll keys reach the
 			// body. Everything else stays swallowed, as it always was here.
 			if (isScrollKey(data)) return false;
+			if (overlayState === "whats-new" && matchesKey(data, "enter")) {
+				// What's new closes on Enter as well as Esc (#54).
+				deps.closeOverlay();
+				return true;
+			}
 			routeReadOnlyOverlayKey(data, deps);
 			return true;
 		case "read-only-swallow":

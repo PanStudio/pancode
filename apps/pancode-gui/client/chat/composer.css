@@ -328,8 +328,8 @@
 	bottom: calc(100% + var(--space-2));
 	display: grid;
 	gap: var(--space-3);
-	width: min(30rem, 100%);
-	max-height: min(70dvh, 36rem);
+	width: min(40rem, 100%);
+	max-height: min(76dvh, 42rem);
 	overflow: auto;
 	padding: var(--space-4) var(--space-5);
 	font-size: var(--text-meta);
@@ -343,22 +343,6 @@
 	font-size: var(--text-body);
 	font-weight: 600;
 	color: var(--ink-strong);
-}
-.route-picker__fields {
-	display: grid;
-	grid-template-columns: max-content minmax(0, 1fr);
-	gap: var(--space-3) var(--space-4);
-	align-items: baseline;
-}
-.route-picker__fields > label {
-	color: var(--ink-muted);
-}
-.route-picker__fields select,
-.route-picker__fields input {
-	width: 100%;
-	min-width: 0;
-	min-height: 36px;
-	padding: var(--space-1) var(--space-2);
 }
 .route-picker__scope {
 	padding-top: var(--space-3);
@@ -716,13 +700,6 @@
 	}
 	.route-picker__panel {
 		padding-inline: var(--space-4);
-	}
-	.route-picker__fields {
-		grid-template-columns: minmax(0, 1fr);
-		gap: var(--space-1);
-	}
-	.route-picker__fields > label:not(:first-child) {
-		margin-top: var(--space-2);
 	}
 }
 @container composer (max-width: 440px) {
