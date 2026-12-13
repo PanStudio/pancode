@@ -19,7 +19,7 @@ import { join, resolve } from "node:path";
 import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import { sha256Hex } from "../../core/hash.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
-import { pancodeProjectRoot } from "../../core/project-root.js";
+import { pancodeProjectRoot, projectLookupDirs } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -52,8 +52,12 @@ interface SnapshotRecord {
 	informationFlow: InformationFlowPolicyInput;
 }
 
+function canonicalDir(dir: string): string {
+	return canonicalizePath(resolve(dir)) ?? resolve(dir);
+}
+
 function snapshotRoot(dir: string): string {
-	return pancodeProjectRoot(canonicalizePath(resolve(dir)) ?? resolve(dir), "safety.yaml");
+	return pancodeProjectRoot(canonicalDir(dir), "safety.yaml");
 }
 
 function snapshotPath(canonicalRoot: string): string {
@@ -160,20 +164,29 @@ export function recallApprovedFlowPolicy(cwd: string, policyPath?: string): Appr
 /**
  * Drop the snapshot when an approved policy no longer carries any source rule,
  * so a later unapproved edit cannot resurrect rules the operator removed.
- * `cwd` may be any directory inside the project.
- * Returns the failure reason when a stale snapshot could not be removed.
+ * Removes snapshots from `cwd` up to and including the active policy root,
+ * clearing deleted nested policies while leaving ancestors above it alone.
+ * Returns the first failure reason when a stale snapshot could not be removed.
  */
 export function forgetApprovedFlowPolicy(cwd: string): string | null {
 	// A nested process started under a PanCode agent reads config/workspace-trust read-only and never mutates it.
 	if (startedUnderPancodeAgent()) return null;
-	const file = snapshotPath(snapshotRoot(cwd));
-	try {
-		unlinkSync(file);
-		return null;
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-		return `stale approved information-flow snapshot ${file} could not be removed (${error instanceof Error ? error.message : String(error)})`;
+	const start = canonicalDir(cwd);
+	const root = pancodeProjectRoot(start, "safety.yaml");
+	let firstError: string | null = null;
+	for (const dir of projectLookupDirs(start)) {
+		const file = snapshotPath(dir);
+		try {
+			unlinkSync(file);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT" && firstError === null) {
+				const detail = error instanceof Error ? error.message : String(error);
+				firstError = `stale approved information-flow snapshot ${file} could not be removed (${detail})`;
+			}
+		}
+		if (dir === root) break;
 	}
+	return firstError;
 }
 
 /**

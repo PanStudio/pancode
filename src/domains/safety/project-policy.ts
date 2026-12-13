@@ -4,6 +4,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { sha256Hex } from "../../core/hash.js";
+import { canonicalizePath } from "../../core/path-canonical.js";
 import { projectLookupDirs } from "../../core/project-root.js";
 import { isRecord } from "../../core/type-guards.js";
 import { ACTION_CLASSES, type ActionClass } from "./action-classifier.js";
@@ -87,8 +88,8 @@ const ENV_KEYS = new Set(["mode", "allow"]);
 const ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/;
 
 function projectSafetyPolicyPath(cwd: string = process.cwd()): string | null {
-	// Uses the same bounded lookup as every other `.pancode` entry.
-	for (const dir of projectLookupDirs(cwd)) {
+	// Canonicalize first so policy discovery matches the bounded, canonical lookup the trust record uses.
+	for (const dir of projectLookupDirs(canonicalizePath(path.resolve(cwd)) ?? path.resolve(cwd))) {
 		const candidate = path.join(dir, POLICY_RELATIVE_PATH);
 		if (existsSync(candidate)) return candidate;
 	}
