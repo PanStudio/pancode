@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Delegated ACP `execute` calls now judge array-shaped `command` inputs directly instead of falling back to `input` or `description`, fall back to `title` or `"unknown"` when `kind` is empty, and drain stdout before failing pending replies when a peer exits right after replying.
+- Remote MCP servers in `mcp.yaml` that declare `headers` or carry credentials in `url` now mark `mcp.yaml` as a secret path in the path policy.
+- Campaign, arena and research stores now share one project-root `.pancode/data/<id>` helper with `safeResourceWrite`, and session boot ensures `.pancode/.gitignore` at the project root instead of the process working directory.
 - `pancode --help` now lists `systemone`, `pancode help --json` reports accurate command effects and exit code 75 for `fleet wait` and `upgrade`, and the command manifest now includes `gui --tailnet`, `gui background install --tailnet`, and `session attach --protocol`.
 - `pancode memory list --approved-by operator` now includes unstamped approved lessons as documented, `pancode session export --format jsonl` resolves its default `.pancode/exports/` target from the project root, `pancode playbook new --from` discovers built-in playbooks from disk, and `pancode telemetry verify` resolves session names and prefixes and exits 1 on a missing or unreadable scope.
 - `pancode session start --request-id` now removes ended start receipts and sweeps expired receipts older than 24 hours from the live-session directory.

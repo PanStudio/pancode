@@ -12,7 +12,7 @@ import { formatBootTrace } from "../../core/boot-trace.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { setAutonomousCommitProcess } from "../../core/git-commit-attribution.js";
 import { consumeLauncherNotice } from "../../core/launcher-notice.js";
-import { ensureProjectIgnore } from "../../core/project-root.js";
+import { ensureProjectIgnore, pancodeProjectRoot } from "../../core/project-root.js";
 import { applyCallRoutes, mainRoute } from "../../core/route-layers.js";
 import { formatRouteTarget } from "../../core/routes.js";
 import { prewarmSandboxAvailability } from "../../core/sandbox/availability.js";
@@ -239,7 +239,8 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 
 	ensurePancodeState();
 	// A `.pancode/` without PanCode's own ignore file gets one on open.
-	if (existsSync(join(process.cwd(), ".pancode"))) ensureProjectIgnore(process.cwd());
+	const projectRoot = pancodeProjectRoot(process.cwd());
+	if (existsSync(join(projectRoot, ".pancode"))) ensureProjectIgnore(projectRoot);
 	// The leased TUI turns boot diagnostics into transcript notices. Without a
 	// lease (instant shell off) stderr would print before the first frame, so
 	// the interactive boot holds trust notices for the transcript instead (C-4).

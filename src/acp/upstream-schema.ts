@@ -63,91 +63,6 @@ export const ACP_V1_SESSION_UPDATE_KINDS = [
 ] as const;
 export const ACP_V1_TOOL_CALL_STATUSES = ["pending", "in_progress", "completed", "failed"] as const;
 
-const V1LogoutCapabilities = Type.Object({ _meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])) });
-const V1AgentAuthCapabilities = Type.Object({
-	logout: Type.Optional(Type.Union([V1LogoutCapabilities, Type.Null()])),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1McpCapabilities = Type.Object({
-	http: Type.Optional(Type.Boolean()),
-	sse: Type.Optional(Type.Boolean()),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1PromptCapabilities = Type.Object({
-	image: Type.Optional(Type.Boolean()),
-	audio: Type.Optional(Type.Boolean()),
-	embeddedContext: Type.Optional(Type.Boolean()),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1SessionAdditionalDirectoriesCapabilities = Type.Object({
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1SessionCloseCapabilities = Type.Object({ _meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])) });
-const V1SessionDeleteCapabilities = Type.Object({ _meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])) });
-const V1SessionListCapabilities = Type.Object({ _meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])) });
-const V1SessionResumeCapabilities = Type.Object({ _meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])) });
-const V1SessionSystemPromptOverrideCapabilities = Type.Object({
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1SessionSystemPromptModeCapabilities = Type.Object({
-	override: Type.Optional(Type.Union([V1SessionSystemPromptOverrideCapabilities, Type.Null()])),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1SessionSystemPromptCapabilities = Type.Object({
-	mode: Type.Optional(Type.Union([V1SessionSystemPromptModeCapabilities, Type.Null()])),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1SessionCapabilities = Type.Object({
-	list: Type.Optional(Type.Union([V1SessionListCapabilities, Type.Null()])),
-	delete: Type.Optional(Type.Union([V1SessionDeleteCapabilities, Type.Null()])),
-	additionalDirectories: Type.Optional(Type.Union([V1SessionAdditionalDirectoriesCapabilities, Type.Null()])),
-	systemPrompt: Type.Optional(Type.Union([V1SessionSystemPromptCapabilities, Type.Null()])),
-	resume: Type.Optional(Type.Union([V1SessionResumeCapabilities, Type.Null()])),
-	close: Type.Optional(Type.Union([V1SessionCloseCapabilities, Type.Null()])),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1AgentCapabilities = Type.Object({
-	loadSession: Type.Optional(Type.Boolean()),
-	promptCapabilities: Type.Optional(V1PromptCapabilities),
-	mcpCapabilities: Type.Optional(V1McpCapabilities),
-	sessionCapabilities: Type.Optional(V1SessionCapabilities),
-	auth: Type.Optional(V1AgentAuthCapabilities),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1AuthMethodId = Type.String();
-const V1AuthMethodAgent = Type.Object({
-	id: V1AuthMethodId,
-	name: Type.String(),
-	description: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1AuthMethodTerminal = Type.Object({
-	id: V1AuthMethodId,
-	name: Type.String(),
-	description: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	args: Type.Optional(Type.Array(Type.String())),
-	env: Type.Optional(Type.Record(Type.String(), Type.String())),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1AuthMethod = Type.Union([
-	Type.Intersect([Type.Object({ type: Type.Literal("terminal") }), V1AuthMethodTerminal]),
-	V1AuthMethodAgent,
-]);
-const V1Implementation = Type.Object({
-	name: Type.String(),
-	title: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	version: Type.String(),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-const V1ProtocolVersion = Type.Integer({ minimum: 0, maximum: 65535 });
-/** Upstream `InitializeResponse` (`initialize`). */
-export const AcpV1InitializeResponseSchema = Type.Object({
-	protocolVersion: V1ProtocolVersion,
-	agentCapabilities: Type.Optional(V1AgentCapabilities),
-	authMethods: Type.Optional(Type.Array(V1AuthMethod)),
-	agentInfo: Type.Optional(Type.Union([V1Implementation, Type.Null()])),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
 const V1SessionConfigBoolean = Type.Object({ currentValue: Type.Boolean() });
 const V1SessionConfigId = Type.String();
 const V1SessionConfigOptionCategory = Type.Union([
@@ -192,7 +107,6 @@ const V1SessionConfigOption = Type.Intersect([
 		Type.Intersect([Type.Object({ type: Type.Literal("boolean") }), V1SessionConfigBoolean]),
 	]),
 ]);
-const V1SessionId = Type.String();
 const V1SessionModeId = Type.String();
 const V1SessionMode = Type.Object({
 	id: V1SessionModeId,
@@ -203,13 +117,6 @@ const V1SessionMode = Type.Object({
 const V1SessionModeState = Type.Object({
 	currentModeId: V1SessionModeId,
 	availableModes: Type.Array(V1SessionMode),
-	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
-});
-/** Upstream `NewSessionResponse` (`session/new`). */
-export const AcpV1NewSessionResponseSchema = Type.Object({
-	sessionId: V1SessionId,
-	modes: Type.Optional(Type.Union([V1SessionModeState, Type.Null()])),
-	configOptions: Type.Optional(Type.Union([Type.Array(V1SessionConfigOption), Type.Null()])),
 	_meta: Type.Optional(Type.Union([Type.Object({}), Type.Null()])),
 });
 /** Upstream `LoadSessionResponse` (`session/load`). */
