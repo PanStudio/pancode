@@ -235,6 +235,7 @@ export const routes = {
 	telemetryRunCost: { method: "GET", path: "/api/telemetry/runs/:runId/cost" },
 	telemetryExplain: { method: "GET", path: "/api/telemetry/explain" },
 	meta: { method: "GET", path: "/api/meta" },
+	whatsNew: { method: "GET", path: "/api/whats-new" },
 	openapi: { method: "GET", path: "/api/openapi.json" },
 	authChallenge: { method: "POST", path: "/api/auth/challenge" },
 	authClients: { method: "POST", path: "/api/auth/clients" },

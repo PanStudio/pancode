@@ -25,6 +25,7 @@ import { appCommands, liveStopTarget, type PaletteTask } from "./interaction/com
 import { focusComposerSoon } from "./interaction/focus-return.js";
 import { useKeyboardSettingsBoot } from "./interaction/keyboard-context.js";
 import { HelpFrame, PaletteFrame, preloadDialogs } from "./interaction/LazyDialogs.js";
+import { readPref, writePref } from "./interaction/prefs.js";
 import { useFocusTrap } from "./interaction/use-focus-trap.js";
 import { isTopLayer, useLayersActive, useShortcut, useShortcutLayer } from "./interaction/use-shortcut.js";
 import { useSetupStatus } from "./pages/connection-onboarding.js";
@@ -49,6 +50,8 @@ import {
 } from "./shell/shell-model.js";
 import { canAutoReloadStale, staleBundle } from "./shell/stale-bundle-model.js";
 import { useApplyTheme } from "./shell/theme.js";
+import { whatsNewSince } from "./shell/whats-new-model.js";
+import { onWhatsNewRequest, whatsNewQuery } from "./shell/whats-new-query.js";
 import { WindowTitlebar } from "./shell/WindowTitlebar.js";
 import { appWindow, launchedPath, openAppWindow, whenFocused } from "./shell/windows.js";
 import type { WizardExit } from "./wizard/Wizard.js";
@@ -61,8 +64,62 @@ const Wizard = lazy(() => import("./wizard/Wizard.js"));
 const ReportDialog = lazy(() =>
 	import("./report/ReportDialog.js").then((module) => ({ default: module.ReportDialog })),
 );
+const WhatsNewDialog = lazy(() =>
+	import("./shell/WhatsNewDialog.js").then((module) => ({ default: module.WhatsNewDialog })),
+);
 
 const PHONE = "(max-width: 760px)";
+const WHATS_NEW_SEEN_PREF = "pancode.whatsNewSeen";
+
+function useWhatsNew(
+	client: Client,
+	runningVersion: string | null,
+	wizardOpen: boolean,
+	opener: () => HTMLElement | null,
+) {
+	const [seen, setSeen] = useState<string | null>(() => readPref(WHATS_NEW_SEEN_PREF));
+	const [manualOpen, setManualOpen] = useState(false);
+	const [returnFocus, setReturnFocus] = useState<HTMLElement | null>(null);
+	useEffect(() => {
+		if (runningVersion === null || seen !== null) return;
+		// A browser with no stored version is not an upgrade; record the running version and stay quiet (#54).
+		writePref(WHATS_NEW_SEEN_PREF, runningVersion);
+		setSeen(runningVersion);
+	}, [runningVersion, seen]);
+	useEffect(
+		() =>
+			onWhatsNewRequest((from) => {
+				setReturnFocus(from ?? opener());
+				setManualOpen(true);
+			}),
+		[opener],
+	);
+	const since = runningVersion !== null ? whatsNewSince(seen, runningVersion) : null;
+	const auto = useQuery({
+		...whatsNewQuery(client, since ?? ""),
+		enabled: runningVersion !== null && !wizardOpen && since !== null,
+	});
+	const manual = useQuery({
+		...whatsNewQuery(client),
+		enabled: manualOpen && runningVersion !== null,
+	});
+	const autoSections =
+		!manualOpen &&
+		runningVersion !== null &&
+		!wizardOpen &&
+		since !== null &&
+		auto.data?.enabled === true &&
+		auto.data.sections.length > 0
+			? auto.data.sections
+			: null;
+	const closeManual = useCallback(() => setManualOpen(false), []);
+	const closeAuto = useCallback(() => {
+		if (runningVersion === null) return;
+		writePref(WHATS_NEW_SEEN_PREF, runningVersion);
+		setSeen(runningVersion);
+	}, [runningVersion]);
+	return { manualOpen, manual, autoSections, returnFocus, closeManual, closeAuto };
+}
 
 export function App({ client, local }: { client: Client; local: Client }) {
 	return (
@@ -264,6 +321,8 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 		setHelpFrom(opener());
 		setHelpOpen(true);
 	}, [opener]);
+	const runningVersion = authed && meta.data?.apiVersion === API_VERSION ? meta.data.pancode : null;
+	const whatsNew = useWhatsNew(client, runningVersion, wizardMode !== null, opener);
 	const openWindow = useCallback(() => openAppWindow(sessionId ? `/sessions/${sessionId}` : "/"), [sessionId]);
 	// Launching the installed app again focuses this window (`launch_handler` in the manifest) and
 	// hands the launch here, so a launch that named a page still arrives at it.
@@ -671,6 +730,20 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 						request={reportRequest}
 						onClose={() => setReportRequest(null)}
 					/>
+				) : null}
+			</Suspense>
+			<Suspense fallback={null}>
+				{whatsNew.manualOpen && runningVersion !== null ? (
+					<WhatsNewDialog
+						running={runningVersion}
+						sections={whatsNew.manual.data?.sections ?? []}
+						loading={whatsNew.manual.isPending}
+						{...(whatsNew.manual.error ? { error: whatsNew.manual.error.message } : {})}
+						returnFocus={whatsNew.returnFocus}
+						onClose={whatsNew.closeManual}
+					/>
+				) : whatsNew.autoSections !== null && runningVersion !== null ? (
+					<WhatsNewDialog running={runningVersion} sections={whatsNew.autoSections} onClose={whatsNew.closeAuto} />
 				) : null}
 			</Suspense>
 			{/* The right sidebar, the left rail's mirror in the same chrome. Pages portal into its body. */}

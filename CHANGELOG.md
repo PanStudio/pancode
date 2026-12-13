@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The web app shows the same What's new page once per browser after an upgrade (unless `interface.whatsNew` is off), and Help has a What's new button.
 - The web app's route picker is now the same model list as the terminal's, in the same order, with the filter, `Tab` for every model and the thinking level chosen on the row, and it no longer probes the connection or changes while open.
 - The first terminal start after an upgrade opens a short "What's new" page covering every release you skipped, written as a `### What's new` block at the top of each CHANGELOG section; `/whatsnew` reopens it, `interface.whatsNew: false` stops it, and the one-line "upgraded X to Y" notice is gone.
 - In the PanCode window, drag the side rail's right edge to widen it (the width is kept across tabs and restarts, double-click the edge for the default), and the hovered or selected row shows the part of a clipped thread, session or folder name.
