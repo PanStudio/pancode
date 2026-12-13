@@ -37,11 +37,6 @@ function compareAdmissionRequests<T>(
 	if (aSeq !== undefined && bSeq !== undefined && aSeq !== bSeq) return aSeq - bSeq;
 	return a.requestId.localeCompare(b.requestId);
 }
-export function orderAdmissionRequests<T>(
-	requests: ReadonlyArray<AdmissionQueueRequest<T>>,
-): AdmissionQueueRequest<T>[] {
-	return [...requests].sort((a, b) => compareAdmissionRequests(a, b));
-}
 
 export interface AdmissionQueue<T> {
 	enqueue(request: AdmissionQueueRequest<T>): Promise<AdmissionQueueOutcome<T>>;
