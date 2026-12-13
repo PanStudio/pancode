@@ -265,10 +265,15 @@ export function runArchiveCommand(argv: ReadonlyArray<string>): number {
 				} else printExportPlan(archive.manifest.files, outPath);
 				return 0;
 			}
-			const archive = writeShareArchive(outPath, exportOptions(parsed));
-			if (parsed.json) process.stdout.write(`${JSON.stringify({ archive }, null, 2)}\n`);
-			else printOk(`exported ${archive.files.length} item(s) to ${outPath}`);
-			return 0;
+			try {
+				const archive = writeShareArchive(outPath, exportOptions(parsed));
+				if (parsed.json) process.stdout.write(`${JSON.stringify({ archive }, null, 2)}\n`);
+				else printOk(`exported ${archive.files.length} item(s) to ${outPath}`);
+				return 0;
+			} catch (err) {
+				printError(err instanceof Error ? err.message : String(err));
+				return 1;
+			}
 		}
 		case "import": {
 			const archivePath = parsed.positional[0];

@@ -5,6 +5,7 @@ import { readSettings, updateSettings } from "../core/config.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { parseDuration } from "../core/duration.js";
 import { mainRoute } from "../core/route-layers.js";
+import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
@@ -105,6 +106,9 @@ function parseListArgs(args: ReadonlyArray<string>): ListArgs {
 			if (value === undefined) throw new Error("--tools-timeout requires a duration");
 			const duration = parseDuration(value, { bareUnit: "s" });
 			if (!duration.ok) throw new Error(`--tools-timeout: ${duration.message}`);
+			if (duration.ms > MAX_TIMER_DELAY_MS) {
+				throw new Error(`--tools-timeout must be no longer than ${Math.floor(MAX_TIMER_DELAY_MS / 1000)} seconds`);
+			}
 			parsed.toolsTimeoutMs = duration.ms;
 			i += 1;
 			continue;

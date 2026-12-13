@@ -7,7 +7,7 @@ import { authStoragePath, connectionRequiresAuth, openAuthStorage } from "../dom
 import { resolveRuntimeAuthConnection } from "../domains/providers/index.js";
 import type { ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import { describeAuthStatus, LOCAL_APP_RUNTIME_IDS } from "./configure-connection.js";
-import { loginOAuthRuntime } from "./configure-oauth.js";
+import { formatSignInCommand, loginOAuthRuntime } from "./configure-oauth.js";
 import {
 	type Answers,
 	type CredentialSource,
@@ -41,15 +41,26 @@ function defaultCredentialSource(runtime: RuntimeDescriptor, connectionId: strin
  * erase that replaces it with the answer row. So the wizard owns no readline,
  * and the one flow that needs one opens and closes it around the call.
  */
-async function connectOAuth(wizard: Wizard, runtime: RuntimeDescriptor): Promise<"connected" | "failed" | "stopped"> {
+async function connectOAuth(
+	wizard: Wizard,
+	runtime: RuntimeDescriptor,
+	profile?: string,
+): Promise<"connected" | "failed" | "stopped"> {
 	if (wizard.host) {
 		const outcome = { stopped: false };
-		const connected = await loginOAuthRuntime(null, runtime, { host: wizard.host, outcome });
+		const connected = await loginOAuthRuntime(null, runtime, {
+			host: wizard.host,
+			outcome,
+			...(profile !== undefined ? { profile } : {}),
+		});
 		return connected ? "connected" : outcome.stopped ? "stopped" : "failed";
 	}
 	const rl = createInterface({ input: wizard.streams.in, output: wizard.streams.out });
 	try {
-		const connected = await loginOAuthRuntime(rl, runtime, { note: (text) => wizard.presenter.note(text) });
+		const connected = await loginOAuthRuntime(rl, runtime, {
+			note: (text) => wizard.presenter.note(text),
+			...(profile !== undefined ? { profile } : {}),
+		});
 		return connected ? "connected" : "failed";
 	} finally {
 		rl.close();
@@ -122,10 +133,13 @@ export const CREDENTIAL_STEP: Step = {
 	run: async (wizard, answers) => {
 		const runtime = answers.runtime;
 		if (!runtime) return "back";
-		const stored = describeAuthStatus(runtime, answers.existing);
+		// An edit can switch runtimes; the old connection's credential belongs to the old provider.
+		const sameRuntime = answers.existing?.runtime === runtime.id;
+		const stored = describeAuthStatus(runtime, sameRuntime ? answers.existing : undefined);
 		const hasStored = stored !== "none stored";
 		// A sign-in the operator stops with Esc asks this question again, so the loop.
 		while (runtime.auth === "oauth") {
+			const signInCommand = formatSignInCommand(sameRuntime && answers.existing ? answers.existing.id : runtime.id);
 			const choices = [
 				{
 					value: "oauth-connect" as CredentialSource,
@@ -139,7 +153,7 @@ export const CREDENTIAL_STEP: Step = {
 					label: "Later",
 					hint: wizard.host
 						? "connect it from Settings → Connections before the first turn"
-						: `ends setup with nothing saved; run \`pancode auth login ${runtime.id}\` later`,
+						: `ends setup with nothing saved; run \`${signInCommand}\` later`,
 				},
 			];
 			const current = answers.credential ?? (hasStored ? "keep" : "oauth-connect");
@@ -169,7 +183,8 @@ export const CREDENTIAL_STEP: Step = {
 				return "next";
 			}
 			if (result.value === "oauth-connect") {
-				const connected = await connectOAuth(wizard, runtime);
+				const profile = sameRuntime ? answers.existing?.auth?.oauthProfile : undefined;
+				const connected = await connectOAuth(wizard, runtime, profile);
 				if (connected === "stopped") continue;
 				if (connected === "failed") {
 					wizard.presenter.warn(
@@ -184,7 +199,7 @@ export const CREDENTIAL_STEP: Step = {
 			}
 			// A connection saved without its credential opens as a home that looks configured and fails its first turn.
 			if (!wizard.host) {
-				answers.signInLater = runtime.id;
+				answers.signInLater = signInCommand;
 				return "cancel";
 			}
 			wizard.answer("Credential", "not connected yet");

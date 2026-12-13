@@ -75,7 +75,7 @@ import {
 	formatRuntimeMenu,
 	matchCategoryChoice,
 } from "./configure-layout.js";
-import { loginOAuthRuntime } from "./configure-oauth.js";
+import { formatSignInCommand, loginOAuthRuntime } from "./configure-oauth.js";
 import type { ConfigurePrompts } from "./configure-prompts.js";
 import { offerCopilotSignIn } from "./copilot-sign-in.js";
 import { credentialFileProtection, credentialWriteFailed, printPlaintextCredentialWarning } from "./shared.js";
@@ -234,7 +234,11 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 				: (existing?.auth?.apiKeyRef ?? runtime.id)
 			: undefined;
 	const oauthProfile =
-		runtime.auth === "oauth" ? (existing?.auth?.oauthProfile ?? runtime.oauthProviderId ?? runtime.id) : undefined;
+		runtime.auth === "oauth"
+			? ((existing?.runtime === runtime.id ? existing.auth?.oauthProfile : undefined) ??
+				runtime.oauthProviderId ??
+				runtime.id)
+			: undefined;
 	const connectionId = args.id;
 	const buildConnection = (modelOption: string | undefined): ConnectionDescriptor => {
 		const built: ConnectionDescriptor = {
@@ -346,7 +350,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		).available
 	) {
 		process.stdout.write(
-			`note: authenticate ${runtime.id} with \`pancode auth login ${runtime.id}\` before using this connection\n`,
+			`note: authenticate ${runtime.id} with \`${formatSignInCommand(descriptor.id)}\` before using this connection\n`,
 		);
 	}
 	if (args.apiKeyEnv !== undefined && !process.env[args.apiKeyEnv]) {
@@ -589,7 +593,7 @@ export async function runConnectionSetupInteractive(
 	let apiKeyEnv: string | undefined;
 	let apiKeyLiteral: string | undefined;
 	let apiKeyRef: string | undefined = existing?.auth?.apiKeyRef;
-	let oauthProfile: string | undefined =
+	const oauthProfile: string | undefined =
 		runtime.auth === "oauth" ? (existing?.auth?.oauthProfile ?? runtime.oauthProviderId ?? runtime.id) : undefined;
 	const authStatus = auth.statusForConnection(
 		existing ? resolveAuthConnection(existing, runtime) : resolveRuntimeAuthConnection(runtime),
@@ -644,10 +648,12 @@ export async function runConnectionSetupInteractive(
 			? await askYesNo(rl, `Reconnect ${runtime.displayName}?`, false)
 			: await askYesNo(rl, `Connect ${runtime.displayName} now?`, true);
 		if (connectNow) {
-			const connected = await loginOAuthRuntime(rl, runtime);
+			// The login goes to the slot the saved connection will read.
+			const connected = await loginOAuthRuntime(rl, runtime, {
+				...(oauthProfile !== undefined ? { profile: oauthProfile } : {}),
+			});
 			if (!connected) return 1;
 		}
-		oauthProfile = existing?.auth?.oauthProfile ?? runtime.oauthProviderId ?? runtime.id;
 	}
 
 	let model: string | undefined = defaults.model;

@@ -181,6 +181,8 @@ function measureEntry(path: string): MeasuredEntry {
 	try {
 		stats = lstatSync(path);
 	} catch (error) {
+		// A live session can rename or remove an entry between listing and stat.
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { bytes: 0, error: null };
 		return {
 			bytes: 0,
 			error: `${path} could not be inspected: ${error instanceof Error ? error.message : String(error)}`,
@@ -192,6 +194,7 @@ function measureEntry(path: string): MeasuredEntry {
 	try {
 		names = readdirSync(path);
 	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { bytes: 0, error: null };
 		return { bytes: 0, error: `${path} could not be listed: ${error instanceof Error ? error.message : String(error)}` };
 	}
 	let bytes = 0;

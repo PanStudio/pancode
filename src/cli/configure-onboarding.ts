@@ -375,10 +375,7 @@ function cancel(
 	// choice and not a failure, so the rail says it once and nothing follows on
 	// stderr; the closing line used to be chased by `error: configuration cancelled`.
 	if (answers.signInLater !== undefined && !options.quit) {
-		presenter.commandAdvice(
-			"Nothing was saved. When you are ready:",
-			`pancode auth login ${answers.signInLater}, then pancode`,
-		);
+		presenter.commandAdvice("Nothing was saved. When you are ready:", `${answers.signInLater}, then pancode`);
 		presenter.done("Nothing was saved");
 		return answers.mode === "first" ? 130 : 0;
 	}
