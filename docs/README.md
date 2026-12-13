@@ -29,7 +29,7 @@ and the source disagree, the source in `src/` is authoritative.
 | Goal | Guide |
 | --- | --- |
 | Install PanCode and connect the first model | [Installation and Lifecycle](guide/installation-and-lifecycle.md) → [Configuration and Connections](guide/configuration-and-connections.md) |
-| Install on an HPC cluster: no root, old glibc, proxies, airgapped mirrors | [HPC clusters](guide/hpc-clusters.md) |
+| Install on an HPC cluster: no root, proxies, airgapped mirrors | [HPC clusters](guide/hpc-clusters.md) |
 | Learn the terminal interface, slash commands and `pancode` commands | [Commands and Modes](guide/commands-and-modes.md) |
 | Work inside the PanCode window: Panos at home, side rails, agent tabs and panes, the window folder hook, attach, files and the Board | [The PanCode window, panels, files and the Board](guide/panes-and-files.md) |
 | Ask PanCode to show you around, and read the recipe it follows | [Show Me Around](guide/show-me-around.md) |

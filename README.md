@@ -48,10 +48,12 @@ The installer puts the launcher at `~/.local/bin/pancode` and adds it to
 add a PanCode entry to your app launcher, the Start Menu on Windows and WSL, or
 `~/Applications/PanCode.app` on macOS, and to set up the background web service
 (on Linux and WSL, the background service also requires a running systemd user
-session; pass `--no-gui` or `-NoGui` to skip both). On native Linux x64 with
-glibc 2.28 or newer, macOS, native Windows x64 and WSL x64 the entry opens
-PanCode in its own window when available, which the installer places beside
-PanCode; elsewhere PanCode runs in your terminal.
+session; pass `--no-gui` or `-NoGui` to skip both). The entry opens PanCode in
+its own window when available, which the installer places beside PanCode.
+
+The installer covers Linux x64 with glibc 2.28 or newer (WSL x64 included),
+Apple Silicon Macs and Windows x64. On any other system, install with npm as
+shown below; PanCode then runs in your terminal.
 
 If your shell cannot find `pancode`, open a new shell or follow the
 installer's `PATH` instruction, then run
@@ -79,9 +81,9 @@ hash -r
 command -v pancode
 ```
 
-The installer supports x64 Linux with glibc 2.17 or newer, including HPC
-login nodes. [HPC clusters](docs/guide/hpc-clusters.md) covers proxies, older
-glibc, mirrors and air-gapped sites, and
+The installer supports x64 Linux with glibc 2.28 or newer, including HPC
+login nodes. [HPC clusters](docs/guide/hpc-clusters.md) covers proxies,
+mirrors and air-gapped sites, and
 [installation and lifecycle](docs/guide/installation-and-lifecycle.md) covers
 upgrade, rollback, reset and uninstall.
 
