@@ -1031,6 +1031,32 @@ export function readOnlyScratchDir(sessionId: string | undefined, stateDir: stri
 	return path.join(stateDir, "scratch", "read-only", id);
 }
 
+/** Whether this process has claimed its own `pid-N` read-only scratch directory. */
+let ownReadOnlyScratchClaimed = false;
+
+/**
+ * A document reader's or session-less read-only run's scratch directory is
+ * named for this process (`pid-N`), so no other live process on this host
+ * uses it. Before its first launch the process empties whatever a dead
+ * process with the same pid left there, and its exit removes the directory
+ * and what its commands wrote. A session's own directory is not removed here:
+ * the session, not the process, owns it.
+ */
+function claimOwnReadOnlyScratch(dirs: ReadonlyArray<string>): void {
+	const own = readOnlyScratchDir(undefined);
+	if (ownReadOnlyScratchClaimed || !dirs.includes(own)) return;
+	ownReadOnlyScratchClaimed = true;
+	const remove = (): void => {
+		try {
+			rmSync(own, { recursive: true, force: true });
+		} catch {
+			// Best effort: the launch's mkdir reports a directory it cannot use, and an exit hook must not throw.
+		}
+	};
+	remove();
+	process.once("exit", remove);
+}
+
 /**
  * Pure: the read-only sandbox. The whole filesystem is read-only except the
  * session's scratch directory; the workspace, its git dirs, the scratch
@@ -1655,7 +1681,8 @@ function planMainSandboxLaunch(
 	// A read-only bind needs its path to exist, and naming the policy created none.
 	// No existence shortcut: a recursive mkdir passes only a directory, so a
 	// dangling link or a regular file in a root's place refuses the command.
-	// A read-only run's scratch directory is created the same way.
+	// A read-only run's scratch directory is created the same way, a process-owned one emptied first.
+	if (policy.readOnly === true) claimOwnReadOnlyScratch(policy.writableRoots);
 	for (const dir of [
 		...policy.pancodeDirs,
 		...lateWritablePaths(policy),
