@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { pancodeProjectRoot } from "../../core/project-root.js";
+import { captureProjectSurface } from "../../core/workspace-trust.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import type { KnowledgeBaseEntry, KnowledgeBaseHit, KnowledgeBaseRoot } from "./types/knowledge-base.js";
 
 /**
  * The operator's `model-catalog.d` overlays: YAML lists of catalog entries matched by substring, read
- * from the config dir, the project's `.pancode` dir and `PANCODE_MODEL_CATALOG_DIRS`, lowest
- * precedence first.
+ * from the config dir, the project's `.pancode` dir when its settings are trusted, and
+ * `PANCODE_MODEL_CATALOG_DIRS`, lowest precedence first.
  */
 const MODEL_CATALOG_OVERLAY_DIR = "model-catalog.d";
 export const MODEL_CATALOG_DIRS_ENV = "PANCODE_MODEL_CATALOG_DIRS";
@@ -45,12 +46,44 @@ function envOverlayDirs(): string[] {
 		.filter((entry) => entry.length > 0);
 }
 
-/** Existing overlay roots, lowest precedence first: config dir, project, then the env list in order. */
+/** The project's overlay directory when one exists, trusted or not. */
+function projectOverlayDir(cwd: string): string | null {
+	const dir = join(pancodeProjectRoot(cwd, MODEL_CATALOG_OVERLAY_DIR), ".pancode", MODEL_CATALOG_OVERLAY_DIR);
+	return isDirectory(dir) ? dir : null;
+}
+
+/**
+ * A project's overlay rewrites request quirks and model metadata for every route, so it loads only beside project
+ * settings the operator trusted as they are now: the trusted snapshot's root must be the overlay's own root, so a
+ * subdirectory's approval never admits its repository's overlay, nor the reverse.
+ */
+function projectOverlayTrusted(cwd: string, dir: string): boolean {
+	try {
+		const settings = captureProjectSurface(cwd, "settings");
+		return (
+			settings.verdict === "trusted" &&
+			realpathSync(dir) === join(settings.workspaceRoot, ".pancode", MODEL_CATALOG_OVERLAY_DIR)
+		);
+	} catch {
+		// An unreadable workspace or overlay carries no consent.
+		return false;
+	}
+}
+
+/** The project overlay directory skipped because no trusted project settings stand beside it, or null. */
+export function untrustedProjectModelCatalog(options: { cwd?: string } = {}): string | null {
+	const cwd = options.cwd ?? process.cwd();
+	const dir = projectOverlayDir(cwd);
+	return dir !== null && !projectOverlayTrusted(cwd, dir) ? dir : null;
+}
+
+/** Existing overlay roots, lowest precedence first: config dir, trusted project, then the env list in order. */
 export function resolveModelCatalogOverlayRoots(options: { cwd?: string } = {}): KnowledgeBaseRoot[] {
 	const cwd = options.cwd ?? process.cwd();
+	const project = projectOverlayDir(cwd);
 	return uniqueExistingDirs([
 		join(resolvePancodeDirs().config, MODEL_CATALOG_OVERLAY_DIR),
-		join(pancodeProjectRoot(cwd, MODEL_CATALOG_OVERLAY_DIR), ".pancode", MODEL_CATALOG_OVERLAY_DIR),
+		project !== null && projectOverlayTrusted(cwd, project) ? project : null,
 		...envOverlayDirs(),
 	]).map((dir) => ({ dir }));
 }
@@ -66,12 +99,13 @@ interface ModelCatalogOverlayProblem {
  * skipped alone and named in `problems()`, so the files beside it still load.
  */
 export class ModelCatalogOverlays {
-	private readonly roots: KnowledgeBaseRoot[];
+	private readonly roots: () => KnowledgeBaseRoot[];
 	private loaded: KnowledgeBaseEntry[] = [];
 	private skipped: ModelCatalogOverlayProblem[] = [];
 
-	constructor(roots: ReadonlyArray<string | KnowledgeBaseRoot>) {
-		this.roots = normalizeRoots(roots);
+	/** A function of roots is asked again on every reload, so trust withdrawn since construction takes effect. */
+	constructor(roots: ReadonlyArray<string | KnowledgeBaseRoot> | (() => ReadonlyArray<string | KnowledgeBaseRoot>)) {
+		this.roots = typeof roots === "function" ? () => normalizeRoots(roots()) : () => normalizeRoots(roots);
 		this.reload();
 	}
 
@@ -79,7 +113,7 @@ export class ModelCatalogOverlays {
 	reload(): void {
 		const next: KnowledgeBaseEntry[] = [];
 		const skipped: ModelCatalogOverlayProblem[] = [];
-		for (const root of this.roots) {
+		for (const root of this.roots()) {
 			for (const file of collectYamlFiles(root.dir)) {
 				try {
 					const parsed = parseYaml(readFileSync(file.path, "utf8"));
