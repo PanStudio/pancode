@@ -8,7 +8,7 @@
  * Without the channel, each action falls back to the nearest behavior a plain terminal supports.
  */
 import { realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { relative } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
@@ -28,6 +28,7 @@ import {
 import { displayProjectPath } from "../domains/session/recent-projects.js";
 import { visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import type { StopLiveSessionResult } from "../lib/heartbeat/session-stop.js";
 import {
 	openThreadTab,
 	type ThreadTabRequest,
@@ -35,11 +36,12 @@ import {
 	threadTabsAvailable,
 } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
+import { confirmAndStopLiveSession } from "./session-stop-action.js";
 import { askOne } from "./sidebar-goals.js";
 
 export type HomeRailAction =
 	| { readonly kind: "home-activate"; readonly key: string }
-	| { readonly kind: "home-menu"; readonly key: string; readonly op: "open-tab" | "open-here" | "copy-path" };
+	| { readonly kind: "home-menu"; readonly key: string; readonly op: "open-tab" | "open-here" | "stop" | "copy-path" };
 
 export interface HomeRowMenuItem {
 	readonly id: string;
@@ -85,6 +87,7 @@ export interface HomeActionDeps {
 	readonly tabsAvailable?: () => boolean;
 	readonly openTab?: (req: ThreadTabRequest) => Promise<ThreadTabResult>;
 	readonly validateResume?: (id: string, dir: string, recordedCwd?: string) => string | null;
+	readonly stopSession?: (sessionId: string) => Promise<StopLiveSessionResult>;
 }
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -121,7 +124,10 @@ export function homeEntrySubtitle(entry: HomeEntry, snap: HomeRailSnapshot, now:
 		const base = sanitizeCallTargetText(entry.kind === "project" ? entry.display : entry.project);
 		const age = entry.lastActivityAt !== null ? relative(entry.lastActivityAt, now) : null;
 		if (entry.kind === "resume" && entry.liveState !== undefined) {
-			return withSuffix(`${entry.liveState} ${GLYPH.sep} ${base}`, age);
+			const safeHost =
+				entry.liveHost !== undefined && entry.liveHost !== hostname() ? sanitizeCallTargetText(entry.liveHost) : "";
+			const hostTag = safeHost.length > 0 ? `@${safeHost}` : "";
+			return withSuffix(`${entry.liveState}${hostTag} ${GLYPH.sep} ${base}`, age);
 		}
 		return withSuffix(base, age ?? (entry.kind === "project" && entry.hint ? sanitizeCallTargetText(entry.hint) : null));
 	}
@@ -194,6 +200,24 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 			await launchTab(real === canonicalHome ? "PanCode" : path.basename(real) || real, real, null);
 		};
 
+		const stopLiveEntry = async (entry: Extract<HomeEntry, { kind: "resume" }>): Promise<void> => {
+			if (ctx.getCurrentSessionId() === entry.id) {
+				deps.notify("info", "Use /quit to end the current session.");
+				return;
+			}
+			ctx.onBlur();
+			const outcome = await confirmAndStopLiveSession({
+				ask: deps.ask,
+				sessionId: entry.id,
+				label: entry.label,
+				reason: "home rail stop",
+				...(deps.stopSession !== undefined ? { stopSession: deps.stopSession } : {}),
+			});
+			if (outcome.status === "cancelled") return;
+			deps.notify(outcome.ok ? "info" : "error", outcome.text);
+			ctx.onRefresh();
+		};
+
 		const openSession = async (entry: Extract<HomeEntry, { kind: "resume" }>, inNewTab: boolean): Promise<void> => {
 			if (ctx.getCurrentSessionId() === entry.id) {
 				deps.notify("info", "That session is already open.");
@@ -208,6 +232,11 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 			}
 			if (inNewTab && hasTabControl()) {
 				await launchTab(entry.label, real, entry.id);
+				return;
+			}
+			if (entry.liveState !== undefined) {
+				const label = sanitizeCallTargetText(entry.label) || sanitizeCallTargetText(entry.id);
+				deps.notify("info", `"${label}" is open somewhere else; stop it first before resuming here.`);
 				return;
 			}
 			if (sameCanonicalDir(real, readCwd())) {
@@ -253,7 +282,7 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 			if (entry.kind === "open-folder" || entry.kind === "new-project") return [];
 			const key = homeEntryKey(entry);
 			const item = (
-				op: "open-tab" | "open-here" | "copy-path",
+				op: "open-tab" | "open-here" | "stop" | "copy-path",
 				label: string,
 				disabledReason?: string,
 			): HomeRowMenuItem => ({
@@ -264,14 +293,28 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 				action: { kind: "home-menu", key, op },
 			});
 			const isCurrent = entry.kind === "resume" && snap.currentSessionId === entry.id;
+			const isLive = entry.kind === "resume" && entry.liveState !== undefined;
 			const items: HomeRowMenuItem[] = [];
-			if (snap.hasTabControl) items.push(item("open-tab", "Open in new tab", isCurrent ? "already open" : undefined));
+			if (snap.hasTabControl) {
+				items.push(item("open-tab", isLive ? "Focus tab" : "Open in new tab", isCurrent ? "already open" : undefined));
+			}
 			if (entry.kind === "project")
 				items.push(item("open-here", "Open here", entry.dir === snap.cwd ? "already here" : undefined));
 			else if (entry.kind === "resume")
 				items.push(
-					item("open-here", "Open here", isCurrent ? "already open" : entry.dir === snap.cwd ? undefined : "other folder"),
+					item(
+						"open-here",
+						"Open here",
+						isCurrent
+							? "already open"
+							: isLive
+								? "live session (stop first)"
+								: entry.dir === snap.cwd
+									? undefined
+									: "other folder",
+					),
 				);
+			if (isLive && !isCurrent) items.push(item("stop", "Stop session"));
 			items.push(item("copy-path", "Copy path"));
 			return items;
 		};
@@ -306,6 +349,7 @@ export function createHomeSource(deps: HomeActionDeps): HomeRailSourceFactory {
 				if (entry === undefined) return;
 				if (action.kind === "home-menu" && action.op !== "open-tab") {
 					if (action.op === "copy-path" && "dir" in entry) deps.copy(entry.dir);
+					else if (action.op === "stop" && entry.kind === "resume") await stopLiveEntry(entry);
 					else if (action.op === "open-here" && entry.kind === "resume") await openSession(entry, false);
 					else if (action.op === "open-here" && entry.kind === "project")
 						deps.notify("info", `Open in that folder: ${shellJoin(["cd", entry.dir])} && pancode`);

@@ -319,6 +319,8 @@ function railActionKey(action: RailAction): string {
 			return `gl:${action.member.sessionId}:${action.member.threadId}:${action.link}`;
 		case "goal-unlink":
 			return `gu:${action.member.sessionId}:${action.member.threadId}:${action.link}`;
+		case "stop-session":
+			return `ss:${action.sessionId}`;
 		case "agent":
 			return `ag:${action.op}:${action.address}`;
 	}
@@ -663,7 +665,13 @@ function renderHomeRail(
 				const banded = frame.openMenu === null && frame.band === railActionKey(action);
 				const mark =
 					entry.kind === "resume" && entry.liveState !== undefined
-						? `${entry.liveState === "waiting" ? GLYPH.warn : GLYPH.running} `
+						? `${
+								entry.liveState === "waiting"
+									? RAIL_MARKS.needs.glyph
+									: entry.liveState === "idle"
+										? RAIL_MARKS.idle.glyph
+										: RAIL_MARKS.live.glyph
+							} `
 						: "";
 				const fullLabel = `${mark}${sanitizeCallTargetText(entry.label)}`;
 				// On the selection band, spill a clipped two-row title onto its subtitle row instead of clipping (#46).
@@ -955,6 +963,7 @@ const ENTER_WORDS: Record<Exclude<SidebarMenuAction["kind"], "agent">, string> =
 	"goal-continue": "choose",
 	"goal-link": "choose",
 	"goal-unlink": "choose",
+	"stop-session": "stop",
 };
 
 /** The footer's words for the HOME or THREADS view's selected row. */
@@ -970,8 +979,11 @@ function threadsHint(
 	const actionEnter = (action: RailAction): string => {
 		if (action.kind === "home-menu") return "choose";
 		if (action.kind === "home-activate") {
-			const kind = homeSnap?.entries.get(action.key)?.kind;
-			return kind === "resume" ? "resume" : kind === "new-project" ? "create" : "open";
+			const entry = homeSnap?.entries.get(action.key);
+			if (entry?.kind === "resume") {
+				return entry.liveState !== undefined && homeSnap?.hasTabControl === true ? "focus" : "resume";
+			}
+			return entry?.kind === "new-project" ? "create" : "open";
 		}
 		return action.kind === "agent" ? action.op : ENTER_WORDS[action.kind];
 	};

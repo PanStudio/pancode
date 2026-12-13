@@ -47,9 +47,9 @@ export type SidebarActionResult =
 	| { kind: "settings"; outcome: SidebarSettingsActionResult }
 	| { kind: "goal" | "agent"; outcome: SidebarGoalActionResult };
 
-/** A goal action's result: `done` re-reads the rail; `blocked` and `unavailable` carry the reason to show. */
+/** A goal action's result: `done` re-reads the rail (with optional info `notice`); `blocked` and `unavailable` carry the reason to show. */
 export type SidebarGoalActionResult =
-	| { status: "done" }
+	| { status: "done"; notice?: string }
 	| { status: "cancelled" }
 	| { status: "blocked"; reason: string }
 	| { status: "unavailable"; reason: string };
@@ -273,7 +273,12 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 			case "open-settings":
 				return { kind: "settings", outcome: openSettings(action.area) };
 			case "agent": {
-				const blocked = action.op === "message" ? modalInputBlocker("messaging an agent") : null;
+				const blocked =
+					action.op === "message"
+						? modalInputBlocker("messaging an agent")
+						: action.op === "stop"
+							? modalInputBlocker("stopping a session")
+							: null;
 				if (blocked !== null) return { kind: "agent", outcome: { status: "blocked", reason: blocked } };
 				if (deps.agents === undefined) {
 					return { kind: "agent", outcome: { status: "unavailable", reason: "Agents are unavailable here." } };
@@ -281,7 +286,7 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 				return { kind: "agent", outcome: await deps.agents.run(action) };
 			}
 			default: {
-				const blocked = modalInputBlocker("changing goals");
+				const blocked = modalInputBlocker(action.kind === "stop-session" ? "stopping a session" : "changing goals");
 				if (blocked !== null) return { kind: "goal", outcome: { status: "blocked", reason: blocked } };
 				if (deps.goals === undefined) {
 					return { kind: "goal", outcome: { status: "unavailable", reason: "Goals are unavailable in this session." } };
