@@ -113,7 +113,12 @@ export async function runFleetWait(args: ReadonlyArray<string>): Promise<number>
 	}
 	const rootId = matches[0];
 	if (rootId === undefined) {
-		writeCliFailure({ path: PATH, slug: "not_found", message: `no fleet root matches '${token}'`, json });
+		writeCliFailure({
+			path: PATH,
+			slug: "not_found",
+			message: `no fleet root matches '${token}'; run 'pancode fleet status' to list runs`,
+			json,
+		});
 		return 1;
 	}
 	const deadline = timeoutMs === null ? null : Date.now() + timeoutMs;

@@ -118,6 +118,14 @@ use the same PanCode runtime, configuration and sessions, and the graphical
 app lists every project the terminal interface has worked in.
 `;
 
+function isParseArgsUsageError(error: unknown): boolean {
+	const code =
+		typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+			? error.code
+			: undefined;
+	return code?.startsWith("ERR_PARSE_ARGS_") === true;
+}
+
 export async function runGuiCommand(args: string[]): Promise<number> {
 	if (args.includes("--help") || args.includes("-h")) {
 		process.stdout.write(HELP);
@@ -137,7 +145,12 @@ export async function runGuiCommand(args: string[]): Promise<number> {
 		await server.main(args);
 		return Number(process.exitCode ?? 0);
 	} catch (error) {
-		printError(error instanceof Error ? error.message : "Could not start the graphical application.");
+		const message = error instanceof Error ? error.message : "Could not start the graphical application.";
+		printError(message);
+		if (isParseArgsUsageError(error)) {
+			process.stderr.write("see: pancode gui --help\n");
+			return 2;
+		}
 		return 1;
 	}
 }

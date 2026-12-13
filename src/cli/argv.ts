@@ -321,7 +321,7 @@ export function extractGlobalFlags(
 			// CLI-1: `run --session` spells resume headless; the interactive app spells it --resume.
 			return failed(`unknown global option: ${arg}; to open on a session use pancode --resume <id|prefix|name>`);
 		}
-		return failed(`unknown global option: ${arg}`);
+		return failed(`unknown global option: ${arg}; run 'pancode --help' for options`);
 	}
 	if (fork) {
 		if (resume === undefined || resume.kind === "picker")

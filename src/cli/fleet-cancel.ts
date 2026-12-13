@@ -297,7 +297,9 @@ export async function runFleetCancel(args: ReadonlyArray<string>, options: Fleet
 	ensurePancodeState();
 	const ledger = openRunRegistry();
 	const row = ledger.get(runId);
-	if (row === null) return refuse(CANCEL_PATH, `unknown run '${runId}'`, json, "not_found");
+	if (row === null) {
+		return refuse(CANCEL_PATH, `unknown run '${runId}'; run 'pancode fleet status' to list runs`, json, "not_found");
+	}
 	// Idempotent, as a sealed root is: the run is already where a cancel would take it, so nothing is requested.
 	if (!isOpenRunRow(row)) {
 		render(
@@ -443,7 +445,12 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 	}
 	const rootId = matches[0];
 	if (rootId === undefined) {
-		writeCliFailure({ path: STOP_PATH, slug: "not_found", message: `no fleet root matches '${token}'`, json });
+		writeCliFailure({
+			path: STOP_PATH,
+			slug: "not_found",
+			message: `no fleet root matches '${token}'; run 'pancode fleet status' to list runs`,
+			json,
+		});
 		return 1;
 	}
 	const prior = readFleetResult(rootId);

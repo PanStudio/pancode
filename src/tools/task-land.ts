@@ -202,7 +202,8 @@ export function planTaskLand(input: {
 	const worktree = loaded?.worktree ?? null;
 	const branch = worktree?.branch ?? `pancode/task/${runId}`;
 	const tipLookup = run(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `refs/heads/${branch}^{commit}`]);
-	if (tipLookup.status !== 0) throw new Error(`no branch ${branch} for task ${runId}`);
+	if (tipLookup.status !== 0)
+		throw new Error(`no branch ${branch} for task ${runId}; run 'pancode fleet status' to list runs`);
 	const tip = tipLookup.stdout.trim();
 	const destinationHead = git(root, ["rev-parse", "HEAD"]);
 	const base = worktree?.base ?? configuredBranchBase(root, branch) ?? git(root, ["merge-base", "HEAD", tip]);

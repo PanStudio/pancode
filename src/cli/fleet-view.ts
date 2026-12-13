@@ -262,7 +262,9 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 				});
 			}
 			return root.candidates.length === 0
-				? fail(`unknown fleet run '${parsed.runId}' (no record under ${fleetRunsDir()})`)
+				? fail(
+						`unknown fleet run '${parsed.runId}' (no record under ${fleetRunsDir()}); run 'pancode fleet status' to list runs`,
+					)
 				: fail(`fleet root id '${parsed.runId}' is ambiguous: ${root.candidates.slice(0, 8).join(", ")}`);
 		}
 		if (parsed.follow) {
@@ -277,7 +279,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 			}
 		}
 		const fleetModel = loadFleetRunViewModel(root.rootId, { scope });
-		if (fleetModel === null) return fail(`unknown fleet run '${root.rootId}'`);
+		if (fleetModel === null) return fail(`unknown fleet run '${root.rootId}'; run 'pancode fleet status' to list runs`);
 		if (parsed.json) return fail("--json takes a run id; view the fleet root without it to list its step run ids");
 		if (parsed.follow) {
 			process.stderr.write("pancode fleet view: --follow applies to a run id, not a fleet root; printing the index\n");
@@ -319,12 +321,14 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 			return fail(`agent ledger id '${parsed.runId}' is ambiguous: ${resolvedLedger.candidates.slice(0, 8).join(", ")}`);
 		}
 		return resolved.candidates.length === 0
-			? fail(`unknown run '${parsed.runId}' (not in the run ledger under ${pancodeStateDir()})`)
+			? fail(
+					`unknown run '${parsed.runId}' (not in the run ledger under ${pancodeStateDir()}); run 'pancode fleet status' to list runs`,
+				)
 			: fail(`run id '${parsed.runId}' is ambiguous: ${resolved.candidates.slice(0, 8).join(", ")}`);
 	}
 	const runId = resolved.runId;
 	const snapshot = loadRunViewModel(runId, { scope });
-	if (snapshot === null) return fail(`unknown run '${runId}'`);
+	if (snapshot === null) return fail(`unknown run '${runId}'; run 'pancode fleet status' to list runs`);
 	if (parsed.json) {
 		process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
 		return 0;
