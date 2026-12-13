@@ -91,7 +91,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 		"",
 		"fleet hosts add <id> --host <SSH alias or address> [--user <name>] [--port <number>] [--identity-file <path>] [--entry <worker command>] [--version-command <command>] [--labels <comma-separated labels>] [--max-workers <number>] [--test] [--record]",
 	],
-	["fleet hosts discover", "list Tailscale peers and which ones are registered hosts", "fleet hosts discover [--json]"],
+	["fleet hosts discover", "list your own computers from Tailscale and SSH config", "fleet hosts discover [--json]"],
 	[
 		"fleet hosts install",
 		"preview a user-level install of this exact client; --yes executes",

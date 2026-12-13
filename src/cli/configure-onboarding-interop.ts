@@ -223,7 +223,7 @@ export async function runWorkspaceInteropImport(io: SectionIo): Promise<void> {
 	const main = mainRoute(settings);
 	const contextWindow = settings.connections.find((c) => c.id === main?.connection)?.capabilities?.contextWindow;
 	const plans = planInteropReview(machine.report, contextWindow ? { contextWindow } : {});
-	const hosts = await machine.hosts;
+	const machines = await machine.machines;
 	io.rl.clearScreen();
 	for (const line of machine.summary) io.out.write(`${line}\n`);
 	if (!io.rl.interactive) {
@@ -241,5 +241,5 @@ export async function runWorkspaceInteropImport(io: SectionIo): Promise<void> {
 	const installed = await review(wizard, plans);
 	if (installed) io.ok(`Imported ${installed}.`);
 	else if (!plans.some((p) => p.entries.some((e) => e.action === "install"))) io.ok("Nothing new to import.");
-	await offerComputers(wizard, hosts);
+	await offerComputers(wizard, machines.computers);
 }
