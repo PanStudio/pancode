@@ -20,7 +20,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { parseJsonObjectPayload } from "../../core/json-payload.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { fsyncDirectory } from "../../core/safe-resource-write.js";
-import { listStateDirectorySync, readStateFileSync } from "../../core/state-boundary.js";
+import { listStateDirectorySync, readStateFileSync, withinStateRoot } from "../../core/state-boundary.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { TelemetryContextSchema, telemetryContext } from "../../core/telemetry/context.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
@@ -1297,23 +1297,17 @@ function artifactCacheFor(stateDir: string): Map<string, CachedArtifact> {
 	return cache;
 }
 
-/**
- * Integrity-valid decision artifacts, optionally of one group, in file name order. One directory listing and one
- * lstat per file serve an unchanged archive; a new or changed file is read and verified again. The artifacts are
- * frozen and shared across calls.
- */
-export function readGateDecisionArtifacts(
-	group?: string,
-	stateDir = pancodeStateDir(),
-): Array<{ artifact: GateDecisionArtifact; path: string }> {
-	const directory = gateDecisionsDirectory(stateDir);
-	const names = listGateDirectory(stateDir, directory)
-		.filter((entry) => entry.endsWith(".json"))
-		.sort();
+function scanCachedGateDecisionArtifacts(
+	stateDir: string,
+	directory: string,
+	rawNames: readonly string[],
+): { artifacts: Array<{ artifact: GateDecisionArtifact; path: string }>; unverifiable: number } {
+	const names = rawNames.filter((entry) => entry.endsWith(".json")).sort();
 	const cache = artifactCacheFor(stateDir);
 	const present = new Set(names);
 	for (const name of cache.keys()) if (!present.has(name)) cache.delete(name);
-	const out: Array<{ artifact: GateDecisionArtifact; path: string }> = [];
+	const artifacts: Array<{ artifact: GateDecisionArtifact; path: string }> = [];
+	let unverifiable = 0;
 	for (const name of names) {
 		const path = join(directory, name);
 		let stats: Stats;
@@ -1345,9 +1339,51 @@ export function readGateDecisionArtifacts(
 				cache.delete(stale);
 			}
 		}
-		if (entry.artifact === null) continue;
-		if (group !== undefined && entry.artifact.group !== group) continue;
-		out.push({ artifact: entry.artifact, path });
+		if (entry.artifact === null) {
+			unverifiable += 1;
+			continue;
+		}
+		artifacts.push({ artifact: entry.artifact, path });
 	}
-	return out;
+	return { artifacts, unverifiable };
+}
+
+/**
+ * Scan every integrity-valid decision artifact in file name order, counting regular `.json` files that fail to read
+ * or verify. Shares the stat-keyed cache with {@link readGateDecisionArtifacts}, so unchanged files are not re-read
+ * or re-verified.
+ */
+export function scanGateDecisionArtifacts(stateDir = pancodeStateDir()): {
+	present: boolean;
+	artifacts: Array<{ artifact: GateDecisionArtifact; path: string }>;
+	unverifiable: number;
+} {
+	const directory = gateDecisionsDirectory(stateDir);
+	// A store that is symlinked or resolves outside the state root is not this host's and reads as absent (#434).
+	if (!withinStateRoot(stateDir, directory)) {
+		artifactCache.delete(resolve(stateDir));
+		return { present: false, artifacts: [], unverifiable: 0 };
+	}
+	let rawNames: string[];
+	try {
+		rawNames = listStateDirectorySync(stateDir, directory);
+	} catch {
+		// The directory is there and unreadable, which is not the same as absent.
+		return { present: true, artifacts: [], unverifiable: 0 };
+	}
+	return { present: true, ...scanCachedGateDecisionArtifacts(stateDir, directory, rawNames) };
+}
+
+/**
+ * Integrity-valid decision artifacts, optionally of one group, in file name order. One directory listing and one
+ * lstat per file serve an unchanged archive; a new or changed file is read and verified again. The artifacts are
+ * frozen and shared across calls.
+ */
+export function readGateDecisionArtifacts(
+	group?: string,
+	stateDir = pancodeStateDir(),
+): Array<{ artifact: GateDecisionArtifact; path: string }> {
+	const directory = gateDecisionsDirectory(stateDir);
+	const { artifacts } = scanCachedGateDecisionArtifacts(stateDir, directory, listGateDirectory(stateDir, directory));
+	return group === undefined ? artifacts : artifacts.filter((entry) => entry.artifact.group === group);
 }
