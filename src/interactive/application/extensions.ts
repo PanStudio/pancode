@@ -88,8 +88,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 					sessionId: deps.session?.current()?.id ?? deps.getSessionId?.() ?? null,
 					mode: "interactive",
 				}),
-				isIdle: () =>
-					extensionStartupPending || extensionsAwaitGeneration() || operatorIdle(scope, { input: false }),
+				isIdle: () => extensionStartupPending || extensionsAwaitGeneration() || operatorIdle(scope, { input: false }),
 				list: (cwd) => deps.extensions?.list(cwd, { all: true }) ?? [],
 				...(deps.reloadExtensions ? { commitHooks: deps.reloadExtensions } : {}),
 				onChange: () => scope.refreshOperatorUi(),

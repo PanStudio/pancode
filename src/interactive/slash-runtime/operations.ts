@@ -8,6 +8,7 @@
 
 import { join, relative, resolve } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
+import { dateLocal } from "../../core/format-time.js";
 import { GLYPH } from "../../core/glyphs.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { ensureProjectIgnore, pancodeProjectRoot } from "../../core/project-root.js";
@@ -25,7 +26,6 @@ import { verifyRunRecordReport } from "../../session-control/view-artifacts/run-
 import { createChatPanel } from "../chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "../chat-renderer.js";
 import { type HtmlSessionExportTurn, renderSessionHtmlWithStatsAsync } from "../export-html/index.js";
-import { dateLocal } from "../../core/format-time.js";
 import type { SlashRuntimeScope } from "./scope.js";
 
 const EXPORT_RENDER_WIDTH = 100;

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { EditorOpenResult } from "../../core/editor-opener.js";
+import { clockLocal, relative } from "../../core/format-time.js";
 import type { NotificationLevel } from "../../core/views/notice-words.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -17,7 +18,6 @@ import {
 	VIEW_ARTIFACT_CATEGORIES,
 	viewArtifactDisplayText,
 } from "../../session-control/view-artifacts.js";
-import { clockLocal, relative } from "../../core/format-time.js";
 import { localKey } from "../keyboard-owner.js";
 import {
 	buildHint,

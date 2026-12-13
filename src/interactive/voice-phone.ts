@@ -409,9 +409,7 @@ async function runOptInRestart(
 			question: [
 				"Run `panvoice restart --json` to restart `panvoice.service`?",
 				...(st.watched.length === 0
-					? [
-							"Restarting reloads PanVoice's daemon; any saved watches reconnect only to sessions with an open /attach line.",
-						]
+					? ["Restarting reloads PanVoice's daemon; any saved watches reconnect only to sessions with an open /attach line."]
 					: buildWatchRestoreGuardLines(st, liveAttach, currentSessionWatched)),
 			].join("\n"),
 			fixedChoices: true,

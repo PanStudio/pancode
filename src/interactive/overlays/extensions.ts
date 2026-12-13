@@ -7,6 +7,7 @@
  * opened; the detail then names the exact command that manages the copy.
  */
 
+import { stampLocal, wallClockLocal } from "../../core/format-time.js";
 import { readLifecycleReceipts } from "../../core/hub-receipts.js";
 import { packageActivityText, recentPackActivity } from "../../core/pack-activity.js";
 import { tierPolicy } from "../../core/presentation-tier.js";
@@ -17,7 +18,6 @@ import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { displaySafe } from "../display-safe.js";
-import { stampLocal, wallClockLocal } from "../../core/format-time.js";
 import type { PancodeKeybindingManager } from "../keybinding-manager.js";
 import { settleExtensionKeys } from "../surfaces/extension-keys.js";
 import {

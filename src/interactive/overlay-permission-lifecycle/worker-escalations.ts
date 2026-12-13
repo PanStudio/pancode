@@ -410,11 +410,7 @@ export function createWorkerEscalations(
 		// the card the same way an expired one does.
 		if (decidedBy === "timeout" || decidedBy === "revoked" || status === "expired") {
 			const fallback = payload.fallback === "fail" ? "fail" : "deny";
-			withdrawWorkers(
-				(entry) => entry.requestId === requestId,
-				decidedBy === "revoked" ? "revoked" : "timeout",
-				fallback,
-			);
+			withdrawWorkers((entry) => entry.requestId === requestId, decidedBy === "revoked" ? "revoked" : "timeout", fallback);
 			return;
 		}
 		// A held ask its owner answered leaves silently; this session never showed it.

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { hostname } from "node:os";
 import { basename } from "node:path";
+import { relative } from "../../core/format-time.js";
 import { tierPolicy } from "../../core/presentation-tier.js";
 import { processAlive } from "../../core/process-identity.js";
 import {
@@ -28,7 +29,6 @@ import {
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { liveSessionOwner } from "../../lib/heartbeat/live-owner.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "../escape-layers.js";
-import { relative } from "../../core/format-time.js";
 import {
 	buildResponsiveHint,
 	centeredWindow,

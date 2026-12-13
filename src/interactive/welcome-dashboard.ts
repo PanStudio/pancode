@@ -893,16 +893,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		const signature = `${skinEpoch()}\0${tierRevision()}\0${mode}\0${statsSignature(stats)}\0${terminalRows}${sweepBucket}\0${markImage}`;
 		const cached = this.cachedRender;
 		if (cached !== null && cached.width === width && cached.signature === signature) return cached.lines;
-		const lines = buildWelcomeDashboardLines(
-			stats,
-			this.version,
-			width,
-			mode,
-			undefined,
-			terminalRows,
-			sweep,
-			markImage,
-		);
+		const lines = buildWelcomeDashboardLines(stats, this.version, width, mode, undefined, terminalRows, sweep, markImage);
 		this.cachedRender = { width, signature, lines };
 		if (mode === "launchpad") noteLaunchpadPainted();
 		return lines;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { relative } from "../../core/format-time.js";
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { escapeTerminalControls } from "../../core/terminal-controls.js";
 import { classifyDecisionPresentation, decisionFactsForAnswer } from "../../domains/safety/decision-presentation.js";
@@ -16,7 +18,6 @@ import {
 } from "../../engine/tui.js";
 import type { DecisionSelection } from "../../session-control/decision-correction.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "../escape-layers.js";
-import { relative } from "../../core/format-time.js";
 import {
 	fitHintEntries,
 	fitHintEntryList,

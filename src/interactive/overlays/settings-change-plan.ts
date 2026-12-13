@@ -52,7 +52,7 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 			id.startsWith("setting.") ||
 			control?.kind === "number" ||
 			control?.kind === "boolean" ||
-			Boolean(control?.choices?.length) ||
+			control?.choices?.length ||
 			id === "fleet.concurrency" ||
 			id === "chat.modelPicker.favorites" ||
 			id === "interface.keybindings"

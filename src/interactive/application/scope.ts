@@ -161,7 +161,7 @@ export function operatorIdle(scope: ApplicationScope, options: OperatorIdleOptio
 		if (
 			scope.editor.getText().length > 0 ||
 			scope.leaderArmed ||
-			Boolean(scope.shutdownArmed) ||
+			scope.shutdownArmed ||
 			scope.appExtensions.operatorExtensions?.busy === true
 		) {
 			return false;

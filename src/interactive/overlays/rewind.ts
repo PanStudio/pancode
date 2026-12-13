@@ -7,6 +7,7 @@
  * this module only renders what it reports.
  */
 
+import { clockLocal, dateLocal } from "../../core/format-time.js";
 import { tierPolicy } from "../../core/presentation-tier.js";
 import type {
 	RewindOutcome,
@@ -30,7 +31,6 @@ import {
 	islandVerdict,
 } from "../decision-island.js";
 import { displaySafe } from "../display-safe.js";
-import { clockLocal, dateLocal } from "../../core/format-time.js";
 import { buildResponsiveHint, FocusBox, type RowBudgetedBody, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	chip,

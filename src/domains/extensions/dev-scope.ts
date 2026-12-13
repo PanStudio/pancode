@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionCapabilityEnvelope, ExtensionDiagnostic } from "@pancode/sdk/pack";
 import { capabilityEnvelope, envelopeDigest, envelopeGrowth } from "@pancode/sdk/pack";
 import { registerDevRoot, releaseDevRoots } from "../../core/dev-roots.js";
 import { sha256Hex } from "../../core/hash.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { recordPackActivity } from "../../core/pack-activity.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { projectPackagesTrusted } from "../../core/workspace-trust.js";
@@ -293,7 +294,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 	private copy(source: string, sourceDigest: string): DevCopy {
 		const fallbackId = path.basename(source);
 		const stageParent = path.join(resolvePancodeDirs().cache, "dev-extensions");
-		mkdirSync(stageParent, { recursive: true });
+		makeDirectorySync(stageParent);
 		const copyRoot = mkdtempSync(path.join(stageParent, "copy-"));
 		const root = path.join(copyRoot, "package");
 		const failed = (text: string): DevCopy => ({
