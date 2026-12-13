@@ -23,6 +23,8 @@ export interface DeclaredVerifierCommand {
 	cwd: string;
 	/** Declared for this session only, so `verify` cannot run it by id. */
 	session: boolean;
+	/** Root directory of the project catalog that declared this check; absent for session verifiers. */
+	catalogRoot?: string;
 }
 
 /**
@@ -50,7 +52,13 @@ export function declaredVerifierCommands(
 			if (check.kind !== "command" || check.runs !== undefined) continue;
 			const cwd = resolveProjectVerifierExecutionCwd(check.cwd, catalogRoot);
 			if (cwd instanceof Error) continue;
-			declared.push({ id: check.id, segments: [check.command], cwd: resolve(cwd), session: false });
+			declared.push({
+				id: check.id,
+				segments: [check.command],
+				cwd: resolve(cwd),
+				session: false,
+				catalogRoot: resolve(catalogRoot),
+			});
 		}
 	} catch {
 		// An unreadable catalog declares nothing the shell could be credited for.
@@ -158,7 +166,7 @@ function changesShellState(step: CommandStep): boolean {
 }
 
 /** A declared check a shell command ran whole, and the indices of the steps that ran it. */
-interface DeclaredCheckRun {
+export interface DeclaredCheckRun {
 	check: DeclaredVerifierCommand;
 	steps: number[];
 }

@@ -76,12 +76,12 @@ export {
 export {
 	inspectMemoryStoreRepair,
 	loadMemoryRecords,
+	loadMemoryRecordsSync,
 	loadMemoryStore,
 	type MemoryStoreRepair,
 	memoryRecordCount,
 	memoryStatus,
 	memoryStorePath,
-	readMemoryStoreSnapshot,
 	repairMemoryStore,
 } from "./store.js";
 export { TaskMemoryBank, type TaskMemoryEntry, type TaskMemorySnapshot } from "./task-bank.js";

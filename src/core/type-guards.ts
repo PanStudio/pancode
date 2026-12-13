@@ -11,5 +11,10 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 export function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+	if (typeof error === "string") return error;
+	try {
+		return error instanceof Error ? error.message : String(error);
+	} catch {
+		return "unknown error";
+	}
 }

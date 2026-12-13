@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { homedir } from "node:os";
 import path from "node:path";
-import { expandHome } from "../../core/expand-home.js";
+import { expandHome, expandHomeLiteral } from "../../core/expand-home.js";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
 import { type ShellToken, scanShellLike } from "../../core/shell-scan.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
@@ -340,7 +340,7 @@ function assignmentOnly(tokens: ReadonlyArray<ShellToken>): Map<string, string> 
 function literalValue(value: string, shell: ScriptShell): string | null {
 	const home = shell.vars.get("HOME");
 	const expanded =
-		value === "~" || value.startsWith("~/") ? (home === undefined ? null : expandHome(value, home)) : value;
+		value === "~" || value.startsWith("~/") ? (home === undefined ? null : expandHomeLiteral(value, home)) : value;
 	if (expanded === null || expanded.startsWith("~")) return null;
 	return /^[\w./+:@%,=-]*$/u.test(expanded) ? expanded : null;
 }

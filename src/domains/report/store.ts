@@ -72,11 +72,11 @@ export function reportBundlePath(stateDir: string, id: string): string {
 	return join(reportBundlesDirectory(stateDir), `${id}.tar.gz`);
 }
 
+export function deleteReportCommentDraft(stateDir: string, id: string): void {
+	rmSync(reportMarkdownPath(stateDir, id, ".comment"), { force: true });
+}
+
 export function deleteReportDraft(stateDir: string, id: string): void {
-	for (const path of [
-		reportDraftPath(stateDir, id),
-		reportMarkdownPath(stateDir, id),
-		reportMarkdownPath(stateDir, id, ".comment"),
-	])
-		rmSync(path, { force: true });
+	for (const path of [reportDraftPath(stateDir, id), reportMarkdownPath(stateDir, id)]) rmSync(path, { force: true });
+	deleteReportCommentDraft(stateDir, id);
 }

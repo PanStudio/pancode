@@ -270,6 +270,7 @@ export function withResolvedPlanTaskPin(
 		agentSelection: _agentSelection,
 		routeResolution: _routeResolution,
 		assignmentDeadlineAt: _deadline,
+		assignmentHardDeadlineAt: _hardDeadline,
 		runWallMs: _wall,
 		executionRole: _executionRole,
 		...base

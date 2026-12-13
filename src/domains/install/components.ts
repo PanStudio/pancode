@@ -71,8 +71,14 @@ export function runtimeComponentInstallCommand(id: RuntimeComponentId): string {
 	return `pancode programs install ${id}`;
 }
 
-/** CopilotSdkUnavailableError and ClaudeAgentSdkUnavailableError wording, which ends with the install command. */
-const MISSING_COMPONENT = /\brun: pancode programs install (copilot-sdk|claude-sdk)\b/iu;
+/**
+ * Default CopilotSdkUnavailableError and ClaudeAgentSdkUnavailableError wording, where running the install command
+ * resolves the missing component. Prepared-prefix errors (PANCODE_CLAUDE_SDK_DIR) stay unmatched so callers keep
+ * the prepared-prefix diagnosis and its remedy instead of advising an install command that fails while the variable
+ * is set.
+ */
+const MISSING_COMPONENT =
+	/\bthe (?:copilot-sdk|claude sdk) runtime needs \S+\. run: pancode programs install (copilot-sdk|claude-sdk)\b/iu;
 
 /**
  * The component a failure text says is not installed, or null. A surface that may not copy provider prose

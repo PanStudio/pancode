@@ -89,7 +89,6 @@ export function attachRoleAllows(role: AttachRole, command: AttachCommandType): 
 		case "control.view":
 		case "control.handover":
 		case "control.reclaim":
-		case "control.rescue":
 		case "control.stop":
 			return true;
 		case "approve":
@@ -112,7 +111,6 @@ const COMMAND_ORDER: ReadonlyArray<AttachCommandType> = [
 	"control.view",
 	"control.handover",
 	"control.reclaim",
-	"control.rescue",
 	"control.stop",
 	"ask",
 	"talk",
@@ -309,7 +307,6 @@ export type AttachEventBody =
 				| "interrupt"
 				| "control.handover"
 				| "control.reclaim"
-				| "control.rescue"
 				| "control.stop";
 			detail: string;
 			requestId?: string;
@@ -370,7 +367,6 @@ export type AttachCommand =
 	| { type: "control.view" }
 	| { type: "control.handover"; targetLinkId: string; grantId?: string; cmdId?: string }
 	| { type: "control.reclaim"; cmdId?: string }
-	| { type: "control.rescue"; cmdId?: string }
 	| { type: "control.stop"; grantId?: string; reason?: string; cmdId?: string }
 	| { type: "bye" };
 export type AttachCommandType = AttachCommand["type"];
@@ -563,9 +559,11 @@ function parseCommand(
 			if (!onlyKeys(value, ["grantId", "cmdId"])) return malformed("unknown field");
 			return { ok: true, value: { type: "interrupt", ...extra } };
 		case "control.reclaim":
-		case "control.rescue":
 			if (!onlyKeys(value, ["cmdId"])) return malformed("unknown field");
 			return { ok: true, value: { type: value.type, ...cmdExtra } };
+		case "control.rescue":
+			// Headless rescue was removed; refuse legacy callers explicitly without advertising the command.
+			return fail("refused", "headless rescue is not supported");
 		case "control.view":
 		case "brief":
 		case "bye":
@@ -574,7 +572,7 @@ function parseCommand(
 		default:
 			return fail(
 				"unknown-type",
-				"commands are hello, approve, deny, reply, page.ack, talk, talk.cancel, say, ask, interrupt, brief, control.view, control.handover, control.reclaim, control.rescue, control.stop and bye",
+				"commands are hello, approve, deny, reply, page.ack, talk, talk.cancel, say, ask, interrupt, brief, control.view, control.handover, control.reclaim, control.stop and bye",
 			);
 	}
 }

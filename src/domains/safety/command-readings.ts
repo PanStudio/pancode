@@ -146,8 +146,19 @@ function clusterValue(args: ReadonlyArray<string>, index: number, letter: string
 	return value === undefined ? { next: index } : { value, next: index + 1 };
 }
 
-/** Short options taking a value in a dash cluster or old-style first word; `H` and `L` take none in bsdtar. */
-const TAR_VALUE_SHORT = "fCbTXgKNVFI";
+/** Short options taking a value in GNU tar (`H` is `--format`, `L` is `--tape-length`). */
+const TAR_GNU_VALUE_SHORT = "fCbTXgKNVLFHI";
+/** Short options taking a value in bsdtar (`H` and `L` take no value and follow symlinks). */
+const TAR_BSD_VALUE_SHORT = "fCbTXgKNVFI";
+
+const BSD_TAR_PLATFORMS: ReadonlySet<NodeJS.Platform> = new Set(["darwin", "freebsd", "openbsd", "netbsd", "win32"]);
+
+/** System `tar` is bsdtar on macOS, Windows and the BSDs, and GNU tar elsewhere. */
+function tarFlavor(executable = "tar"): "gnu" | "bsd" {
+	if (executable === "gtar") return "gnu";
+	if (executable === "bsdtar") return "bsd";
+	return BSD_TAR_PLATFORMS.has(process.platform) ? "bsd" : "gnu";
+}
 
 /** Long tar options (besides `--file`, `--directory` and `--add-file`) that consume the next word without `=`. */
 const TAR_LONG_VALUE_OPTIONS: ReadonlySet<string> = new Set([
@@ -202,16 +213,18 @@ interface TarArgsReading {
  * `--add-file`) with their active `-C` prefix count and recursion state.
  *
  * Over-reading is the safe side for a rail:
- * - In both an old-style first word and a dash cluster, `H` and `L` take no
- *   value and follow links, as in bsdtar (a GNU `H`/`L` value only adds an
- *   extra operand). In a dash cluster, mode letters (`c`/`r`/`u`/`A`, `x`,
- *   `h`/`H`/`L`) count across every letter before the first value is taken
- *   (deliberately over-reading attached values such as `-tfx.tar`).
+ * - GNU and BSD readings stay separate: GNU `H` (`--format`) and `L`
+ *   (`--tape-length`) consume values so archive and `-C` paths do not shift,
+ *   while BSD `H` and `L` take no value and follow symlinks. In a dash
+ *   cluster, mode letters count across every letter before the first value is
+ *   taken (deliberately over-reading attached values such as `-tfx.tar`).
  * - GNU `--add-file NAME` and `--add-file=NAME` record their value as an
  *   operand (with `offset` set for the attached `=` form) rather than skipping
  *   it.
  */
-export function readTarArgs(words: ReadonlyArray<string>): TarArgsReading {
+export function readTarArgs(words: ReadonlyArray<string>, flavor: "gnu" | "bsd" = tarFlavor()): TarArgsReading {
+	const valueShort = flavor === "gnu" ? TAR_GNU_VALUE_SHORT : TAR_BSD_VALUE_SHORT;
+	const bsd = flavor === "bsd";
 	let create = false;
 	let extract = false;
 	let recurse = true;
@@ -227,7 +240,7 @@ export function readTarArgs(words: ReadonlyArray<string>): TarArgsReading {
 	const applyShortFlag = (ch: string) => {
 		if (ch === "c" || ch === "r" || ch === "u" || ch === "A") create = true;
 		else if (ch === "x") extract = true;
-		else if (ch === "h" || ch === "H" || ch === "L") follows = true;
+		else if (ch === "h" || (bsd && (ch === "H" || ch === "L"))) follows = true;
 	};
 	let index = 0;
 	const first = words[0];
@@ -235,7 +248,7 @@ export function readTarArgs(words: ReadonlyArray<string>): TarArgsReading {
 		index = 1;
 		for (const ch of first) {
 			applyShortFlag(ch);
-			if (TAR_VALUE_SHORT.includes(ch)) {
+			if (valueShort.includes(ch)) {
 				const valueIndex = index;
 				index += 1;
 				recordValue(ch, valueIndex, 0, words[valueIndex]);
@@ -281,7 +294,7 @@ export function readTarArgs(words: ReadonlyArray<string>): TarArgsReading {
 		for (const ch of word.slice(1)) applyShortFlag(ch);
 		for (let at = 1; at < word.length; at += 1) {
 			const ch = word[at];
-			if (ch === undefined || !TAR_VALUE_SHORT.includes(ch)) continue;
+			if (ch === undefined || !valueShort.includes(ch)) continue;
 			const attached = at + 1 < word.length;
 			const valueIndex = attached ? index : ++index;
 			const offset = attached ? at + 1 : 0;
@@ -419,7 +432,7 @@ export function unpackedTargets(command: string): UnpackedTarget[] {
 	const targets: UnpackedTarget[] = [];
 	for (const step of shellCommandSteps(command, homedir())) {
 		if (step.executable === "tar" || step.executable === "bsdtar" || step.executable === "gtar") {
-			const tar = readTarArgs(step.args);
+			const tar = readTarArgs(step.args, tarFlavor(step.executable));
 			if (tar.extract) {
 				const dirs = tar.dirs.length > 0 ? tar.dirs.map((entry) => entry.value) : ["."];
 				for (const dir of dirs) targets.push({ path: dir, scope: "tree" });

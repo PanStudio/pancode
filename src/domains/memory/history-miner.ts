@@ -281,8 +281,9 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 			}
 
 			const current = heldSlice;
+			const retryingFiling = current.pendingFiling !== undefined;
 			let burstDelay: number | null = null;
-			if (current.pendingFiling === undefined) {
+			if (!retryingFiling) {
 				const gate = modelGateDelay(current.mode, input.idleMs, modelCalls, sourceModelCalls, modelHoldUntil);
 				if (gate === "drop-source") {
 					current.owner.commit(current.slice);
@@ -353,13 +354,38 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 			}
 
 			if (current.pendingFiling !== undefined) {
-				try {
-					const filing = (await deps.onHistoryLessons(current.pendingFiling)) ?? "filed";
-					if (!input.isCurrent()) return { outcome: "none", nextDelayMs: null };
-					if (filing === "failed") return { outcome: "yielded" };
-				} catch {
-					if (!input.isCurrent()) return { outcome: "none", nextDelayMs: null };
-					return { outcome: "yielded" };
+				let toFile: HistoryLessons | null = current.pendingFiling;
+				if (retryingFiling) {
+					// Revalidate quoted checkout evidence and tombstones before retrying a failed store write,
+					// because files or decisions may have changed since the model stage ran.
+					const revalidated = filterMinedLessons(
+						current.pendingFiling.grounded,
+						current.slice,
+						current.mode,
+						workspaceRoot,
+						dataDir,
+						repository,
+						current.stageBClaimedKeys,
+					);
+					toFile =
+						revalidated.grounded.length > 0
+							? {
+									...current.pendingFiling,
+									grounded: revalidated.grounded,
+									commandVerified: revalidated.commandVerified,
+								}
+							: null;
+				}
+				if (toFile !== null) {
+					current.pendingFiling = toFile;
+					try {
+						const filing = (await deps.onHistoryLessons(toFile)) ?? "filed";
+						if (!input.isCurrent()) return { outcome: "none", nextDelayMs: null };
+						if (filing === "failed") return { outcome: "yielded" };
+					} catch {
+						if (!input.isCurrent()) return { outcome: "none", nextDelayMs: null };
+						return { outcome: "yielded" };
+					}
 				}
 				Reflect.deleteProperty(current, "pendingFiling");
 			}

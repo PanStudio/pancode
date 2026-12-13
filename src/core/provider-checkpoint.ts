@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, constants, fstatSync, openSync, readFileSync, statfsSync } from "node:fs";
-import { lstat, open, opendir, statfs, unlink } from "node:fs/promises";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, statfsSync, unlinkSync } from "node:fs";
+import { lstat, open, opendir, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { ProviderCheckpointHandle, ProviderCompactionResult } from "../engine/types.js";
@@ -99,14 +99,13 @@ const PRUNE_GRACE_MS = 3_600_000;
 const PRUNE_INTERVAL_MS = 60_000;
 const PRUNE_MAX_ENTRIES = 16_384;
 const PRUNE_MAX_FILE_BYTES = 64 * 1024 * 1024;
-const PRUNE_MAX_LINE_CHARS = 1024 * 1024;
 const PRUNE_CHUNK_BYTES = 256 * 1024;
 const PRUNE_SLICE_MS = 10;
 const PRUNE_MAX_WALL_MS = 10_000;
 const CHECKPOINT_KEY_MARKER = '"providerCheckpoint"';
 let lastSweep: { root: string; at: number } | undefined;
 const pendingSweeps = new Map<string, ReturnType<typeof setTimeout>>();
-const activeSweeps = new Map<string, Promise<number>>();
+const activeSweeps = new Map<string, { run: Promise<number>; generation: number }>();
 const sweepGenerations = new Map<string, number>();
 
 function bumpSweepGeneration(root: string): number {
@@ -142,17 +141,21 @@ export function pruneProviderCheckpoints(failedPublication?: ProviderCheckpointH
 
 function sweepProviderCheckpoints(root: string, failedPublication?: ProviderCheckpointHandle): Promise<number> {
 	const started = performance.now();
+	const generation = sweepGenerations.get(root) ?? 0;
 	if (!failedPublication) {
 		const active = activeSweeps.get(root);
-		if (active !== undefined) return active;
+		// A session change since that sweep started invalidates it, so the requested pass runs after it settles.
+		if (active !== undefined)
+			return active.generation === generation
+				? active.run
+				: active.run.then(() => sweepProviderCheckpoints(root, failedPublication));
 		if (lastSweep?.root === root && started - lastSweep.at < PRUNE_INTERVAL_MS) return Promise.resolve(0);
 	}
-	const generation = sweepGenerations.get(root) ?? 0;
 	const run = runProviderCheckpointSweep(root, started, generation, failedPublication);
 	if (!failedPublication) {
-		activeSweeps.set(root, run);
+		activeSweeps.set(root, { run, generation });
 		void run.finally(() => {
-			if (activeSweeps.get(root) === run) activeSweeps.delete(root);
+			if (activeSweeps.get(root)?.run === run) activeSweeps.delete(root);
 		});
 	}
 	return run;
@@ -238,52 +241,17 @@ async function runProviderCheckpointSweep(
 				const decoder = new StringDecoder("utf8");
 				let position = 0;
 				let bytesReadTotal = 0;
+				// A record of any length is held whole: a compaction summary carrying long operator text can put the
+				// checkpoint key past any per-line cap, and refusing it retained every orphan on every sweep. The file
+				// byte budget above bounds the memory, as the whole-file read before the async sweep did.
 				let parts: string[] = [];
-				let partChars = 0;
-				let overflowed = false;
-				let overflowTail = "";
 				let lineIndex = 0;
 				const appendSegment = (segment: string): void => {
-					if (segment.length === 0) return;
-					if (overflowed) {
-						const window = overflowTail + segment;
-						if (window.includes(CHECKPOINT_KEY_MARKER))
-							throw new Error("provider checkpoint retention oversized record carries checkpoint marker");
-						overflowTail = window.slice(-(CHECKPOINT_KEY_MARKER.length - 1));
-						return;
-					}
-					if (partChars + segment.length > PRUNE_MAX_LINE_CHARS) {
-						const full = parts.length > 0 ? parts.join("") + segment : segment;
-						if (full.includes(CHECKPOINT_KEY_MARKER))
-							throw new Error("provider checkpoint retention oversized record carries checkpoint marker");
-						parts = [];
-						partChars = 0;
-						overflowed = true;
-						overflowTail = full.slice(-(CHECKPOINT_KEY_MARKER.length - 1));
-						return;
-					}
-					parts.push(segment);
-					partChars += segment.length;
+					if (segment.length > 0) parts.push(segment);
 				};
 				const finishLine = (segment: string): boolean => {
-					if (overflowed) {
-						if (segment.length > 0 && (overflowTail + segment).includes(CHECKPOINT_KEY_MARKER))
-							throw new Error("provider checkpoint retention oversized record carries checkpoint marker");
-						overflowed = false;
-						overflowTail = "";
-						return false;
-					}
-					if (partChars + segment.length > PRUNE_MAX_LINE_CHARS) {
-						const full = parts.length > 0 ? parts.join("") + segment : segment;
-						parts = [];
-						partChars = 0;
-						if (full.includes(CHECKPOINT_KEY_MARKER))
-							throw new Error("provider checkpoint retention oversized record carries checkpoint marker");
-						return false;
-					}
 					const line = parts.length === 0 ? segment : parts.join("") + segment;
 					parts = [];
-					partChars = 0;
 					return checkLine(line);
 				};
 				for (;;) {
@@ -304,7 +272,7 @@ async function runProviderCheckpointSweep(
 					appendSegment(chunk.slice(start));
 				}
 				const end = decoder.end();
-				if (overflowed || partChars > 0 || end.length > 0) finishLine(end);
+				if (parts.length > 0 || end.length > 0) finishLine(end);
 			} finally {
 				await handle.close();
 			}
@@ -343,19 +311,22 @@ async function runProviderCheckpointSweep(
 			if (!sessionsStat.isDirectory()) throw new Error("provider checkpoint sessions root is not a directory");
 			await collect(sessionsDir, sessionsStat.mtimeMs);
 		}
-		// Verify no session directory changed during the async walk (e.g. a fork into an already-scanned bucket).
+		await maybeYield();
+		// The final check and the deletes run in one synchronous step. Another process shares no lock with this
+		// sweep, so the guard is the directory check: a fork in another process creates its session directory, which
+		// moves the mtime of a bucket this walk visited, and the sweep then retains everything. A blob is lost only
+		// when a fork lands between this check and the deletes, a few system calls, and its parent, which still
+		// referenced the blob when the walk read it, was deleted before the walk reached it. Same-process forks and
+		// deletes bump the sweep generation, which the check above observes.
 		for (const { path: dirPath, mtimeMs } of visitedDirs) {
-			await maybeYield();
-			const after = await lstat(dirPath);
+			const after = lstatSync(dirPath);
 			if (!after.isDirectory() || after.mtimeMs !== mtimeMs)
 				throw new Error("provider checkpoint sessions tree changed during retention scan");
 		}
-		await maybeYield();
 		for (const { path, digest } of candidates) {
 			if (!unreferenced.has(digest)) continue;
-			await maybeYield();
 			try {
-				await unlink(path);
+				unlinkSync(path);
 				removed += 1;
 			} catch (error) {
 				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -363,6 +334,9 @@ async function runProviderCheckpointSweep(
 		}
 	} catch {
 		// An incomplete, unreadable, concurrent or over-budget scan cannot prove absence. Retain unproven candidates (#423).
+		// A sweep a session change invalidated does not count toward the throttle, so the pass that change asked for runs.
+		if (!failedPublication && (sweepGenerations.get(root) ?? 0) !== generation && lastSweep?.at === started)
+			lastSweep = undefined;
 	}
 	return removed;
 }

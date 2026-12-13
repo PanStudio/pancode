@@ -1297,7 +1297,10 @@ function readAuditTailLines(path: string, fileSize: number, maxBytes: number): s
 	if (fileSize <= 0 || maxBytes <= 0) return [];
 	const readBytes = Math.min(fileSize, maxBytes);
 	const start = fileSize - readBytes;
-	const buffer = Buffer.alloc(readBytes);
+	// Read one preceding byte when not at offset 0 so an exact line boundary keeps its first line.
+	const readStart = start > 0 ? start - 1 : 0;
+	const toRead = fileSize - readStart;
+	const buffer = Buffer.alloc(toRead);
 	let fd: number;
 	try {
 		fd = openSync(path, "r");
@@ -1307,19 +1310,23 @@ function readAuditTailLines(path: string, fileSize: number, maxBytes: number): s
 	}
 	let total = 0;
 	try {
-		while (total < readBytes) {
-			const n = readSync(fd, buffer, total, readBytes - total, start + total);
+		while (total < toRead) {
+			const n = readSync(fd, buffer, total, toRead - total, readStart + total);
 			if (n <= 0) break;
 			total += n;
 		}
 	} finally {
 		closeSync(fd);
 	}
-	let text = buffer.subarray(0, total).toString("utf8");
+	const slice = buffer.subarray(0, total);
+	let text: string;
 	if (start > 0) {
-		const newline = text.indexOf("\n");
+		// Split on raw 0x0a before decoding so a mid-character cut never leaves broken UTF-8 in the kept tail.
+		const newline = slice.indexOf(0x0a);
 		if (newline < 0) return [];
-		text = text.slice(newline + 1);
+		text = slice.subarray(newline + 1).toString("utf8");
+	} else {
+		text = slice.toString("utf8");
 	}
 	return text.split("\n").filter((line) => line.length > 0);
 }
@@ -1364,18 +1371,21 @@ function writeFileLines(path: string, lines: ReadonlyArray<string>): void {
 		totalBytes += lineBytes;
 	}
 	keptIncoming.reverse();
-	const remaining = CLAIMS_AUDIT_MAX_BYTES - totalBytes;
-	const existingLines = readAuditTailLines(path, existingBytes, remaining);
 	const keptExisting: string[] = [];
-	for (let i = existingLines.length - 1; i >= 0; i -= 1) {
-		const line = existingLines[i];
-		if (line === undefined) continue;
-		const lineBytes = Buffer.byteLength(line, "utf8") + 1;
-		if (totalBytes + lineBytes > CLAIMS_AUDIT_MAX_BYTES) break;
-		keptExisting.push(line);
-		totalBytes += lineBytes;
+	// Keep older file lines only when every incoming line fit, so the result stays a contiguous suffix.
+	if (keptIncoming.length === incoming.length) {
+		const remaining = CLAIMS_AUDIT_MAX_BYTES - totalBytes;
+		const existingLines = readAuditTailLines(path, existingBytes, remaining);
+		for (let i = existingLines.length - 1; i >= 0; i -= 1) {
+			const line = existingLines[i];
+			if (line === undefined) continue;
+			const lineBytes = Buffer.byteLength(line, "utf8") + 1;
+			if (totalBytes + lineBytes > CLAIMS_AUDIT_MAX_BYTES) break;
+			keptExisting.push(line);
+			totalBytes += lineBytes;
+		}
+		keptExisting.reverse();
 	}
-	keptExisting.reverse();
 	const combined = [...keptExisting, ...keptIncoming];
 	const next = combined.length === 0 ? "" : `${combined.join("\n")}\n`;
 	safeResourceWrite(path, next, { mode: 0o600 });
