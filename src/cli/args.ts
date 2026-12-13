@@ -689,6 +689,14 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 			parsed.stdin = true;
 			continue;
 		}
+		if (arg === "--json" || arg?.startsWith("--json=")) {
+			parsed.diagnostics.push({
+				type: "error",
+				slug: "unknown_flag",
+				message: `unknown option: ${arg}; use --output-format json (or stream-json)`,
+			});
+			continue;
+		}
 		if (arg?.startsWith("-")) {
 			// C17 `unknown_flag`, a global or interactive-only flag written after `run` included.
 			parsed.diagnostics.push({

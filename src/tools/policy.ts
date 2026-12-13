@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { BUILTIN_TOOLS } from "../core/builtin-tools.js";
 import {
 	ALL_TOOL_NAMES,
-	BUILTIN_TOOLS,
 	type BuiltinToolName,
 	isBuiltinToolName,
 	type ToolName,

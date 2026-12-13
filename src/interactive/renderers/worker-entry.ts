@@ -14,6 +14,7 @@ import {
 } from "../../core/run-row.js";
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { freshCachedTokens } from "../../core/telemetry/render.js";
+import { isPartialWorkOutcomeCode } from "../../core/views/run-lifecycle.js";
 import { isCouncilSeatNotRun, parseCouncilReport } from "../../domains/agents/index.js";
 import {
 	isCheckerValidationExempt,
@@ -421,7 +422,11 @@ function attemptLines(entry: WorkerEntryState, width: number): string[] {
 /** The failure's receipt words, for `/views`: the run row already leads with the reason a person acts on. */
 function inspectFailureLines(entry: WorkerEntryState, width: number): string[] {
 	const first = (entry.result?.failureMessage?.split("\n", 1)[0] ?? "").trim();
-	return first.length === 0 ? [] : railLines(`${GLYPH.error} ${first}`, "error", width);
+	if (first.length === 0) return [];
+	if (isPartialWorkOutcomeCode(entry.result?.outcomeCode)) {
+		return railLines(`${GLYPH.warn} ${first}`, "warning", width);
+	}
+	return railLines(`${GLYPH.error} ${first}`, "error", width);
 }
 
 /** `/views` keeps the record's own validation wording and its claimant, which the transcript rows put in plain words. */
@@ -732,7 +737,13 @@ function runFactsOf(
 	const result = entry.result as WorkerRunResultSummary;
 	if (isStopping(result)) return { ...base, outcome: "cancelled", reason: "stopping" };
 	if (result.outcome === "canceled") return { ...base, outcome: "cancelled" };
-	if (result.outcome !== "succeeded") return { ...base, outcome: "failed", reason: failureReason(entry) };
+	if (result.outcome !== "succeeded") {
+		return {
+			...base,
+			outcome: isPartialWorkOutcomeCode(result.outcomeCode) ? "partial" : "failed",
+			reason: failureReason(entry),
+		};
+	}
 	const unanswered = councilUnanswered(entry);
 	if (unanswered > 0)
 		return {

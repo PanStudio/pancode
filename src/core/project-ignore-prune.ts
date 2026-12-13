@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { PROJECT_IGNORE } from "./project-root.js";
+import { PROJECT_IGNORE } from "./project-ignore.js";
 
 const GENERATED_STATE_FILES: ReadonlySet<string> = new Set([
 	"compiled-handbook.md",

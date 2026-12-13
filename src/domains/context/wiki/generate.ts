@@ -17,7 +17,7 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import { processBirthToken, processIdentityAlive } from "../../../core/process-identity.js";
-import { ensureProjectIgnore } from "../../../core/project-root.js";
+import { ensureProjectIgnore } from "../../../core/project-ignore.js";
 import type { ContextActivityPayload } from "../../../core/telemetry/live-events.js";
 import type { DecisionLedgerEntry } from "../../session/entries.js";
 import { detectProjectType } from "../../session/workspace/project-type.js";

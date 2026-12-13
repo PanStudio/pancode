@@ -4,7 +4,7 @@ import path from "node:path";
 import { Type } from "typebox";
 import { artifactDefaultPath, PANCODE_ARTIFACT_DIR, PANCODE_PROJECT_DIR } from "../core/artifact-paths.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
-import { ensureProjectIgnore } from "../core/project-root.js";
+import { ensureProjectIgnore } from "../core/project-ignore.js";
 import { ToolNames } from "../core/tool-names.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";

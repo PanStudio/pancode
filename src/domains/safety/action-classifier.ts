@@ -4,6 +4,7 @@ import { globSync, lstatSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
+import { BUILTIN_TOOLS } from "../../core/builtin-tools.js";
 import { expandHome } from "../../core/expand-home.js";
 import {
 	canonicalizeExistingPath,
@@ -21,7 +22,7 @@ import {
 	storeS3WriteTarget,
 	storeWriteTarget,
 } from "../../core/store-paths.js";
-import { BUILTIN_TOOLS, type BuiltinToolName, isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
+import { type BuiltinToolName, isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { expandPath, normalizeToolPath, runScriptCwd } from "../../tools/path-utils.js";
 import type { CommandPathEvent } from "./command-path-walks.js";

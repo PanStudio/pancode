@@ -108,6 +108,12 @@ export interface ChatPanel extends Component {
 	 */
 	replayAt?(timestampMs: number | undefined): void;
 	/**
+	 * Close an interrupted replayed run that ended without a terminal `agent_end`
+	 * (such as a crash mid-tool): drop any unsettled interim receipt and clear
+	 * pending state so a later turn cannot reveal a spurious `✓ Done`.
+	 */
+	closeInterruptedReplay?(): void;
+	/**
 	 * Place or refresh a worker's block. The first call for an assignment
 	 * inserts the entry (agent origin nests under the tool segment named by
 	 * `state.parentToolCallId`, everything else appends); later calls only
@@ -499,6 +505,34 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			if (timestampMs === undefined) scope.replayConnection = null;
 			scope.replayStampMs =
 				timestampMs !== undefined && Number.isFinite(timestampMs) && timestampMs > 0 ? timestampMs : undefined;
+		},
+		closeInterruptedReplay(): void {
+			let changed = false;
+			for (const entry of transcript) {
+				if (entry.role !== "assistant") continue;
+				// Closing an unsettled replayed entry without dropping its interim receipt would
+				// reveal `outcome ?? "Done"` as a spurious `✓ Done` once `pending` clears.
+				if (entry.turnUsage !== undefined && entry.turnUsage.outcome === undefined) {
+					invalidateEntryCache(entry);
+					delete entry.turnUsage;
+					liveReceipts.delete(entry);
+					changed = true;
+				}
+				if (entry.pending || entry.segments.some((seg) => seg.kind === "tool" && !seg.finished)) {
+					changed = true;
+				}
+			}
+			scope.runStartIndex = undefined;
+			scope.runColdReasons = [];
+			scope.runTurnId = undefined;
+			scope.runAwaitingRetry = false;
+			scope.runRetries = 0;
+			scope.runProviderWaits = 0;
+			scope.runMovedTo = undefined;
+			if (!changed) return;
+			scope.lastSettledReceipt = null;
+			runSettle.closeRunEntries(false);
+			markDirty();
 		},
 		markToolReplayed(toolCallId: string): void {
 			const owner = findToolSegmentOwner(transcript, toolCallId);

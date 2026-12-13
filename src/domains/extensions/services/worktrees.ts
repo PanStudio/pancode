@@ -25,7 +25,7 @@ import { withoutRepositoryEnv } from "../../../core/internal-git.js";
 import { gitExecFile } from "../../../core/internal-git-run.js";
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
-import { ensureProjectIgnore } from "../../../core/project-root.js";
+import { ensureProjectIgnore } from "../../../core/project-ignore.js";
 import { taskWorktreeClaimParent } from "../../../core/task-worktree-claim.js";
 import { hostCommitIdentity } from "../../../tools/worktree-commit.js";
 import type { ExtensionRequestScope } from "./scope.js";

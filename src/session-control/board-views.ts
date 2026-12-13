@@ -5,8 +5,9 @@
  * read this one list, so a view shows the same document on every surface.
  */
 
+import { BUILTIN_TOOLS } from "../core/builtin-tools.js";
 import { GLYPH } from "../core/glyphs.js";
-import { BUILTIN_TOOLS, type BuiltinToolName } from "../core/tool-names.js";
+import type { BuiltinToolName } from "../core/tool-names.js";
 import type { BoardViewSource } from "../core/views/board-source.js";
 import type { BoardViewDocument } from "../core/views/board-view.js";
 import { boardFactViews } from "../domains/board-facts/index.js";

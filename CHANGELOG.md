@@ -4,6 +4,12 @@
 
 - End and Manage orphans on a remote tab in the PanCode window now do what they say.
 - The home rail, goal session lists and agents list now show when a session is open elsewhere (running, waiting or idle, with its host on another computer), offer Focus tab instead of a second tab, explain why Open here is unavailable while live, and let you stop a live session without deleting its history.
+- On macOS, `safety.egress.<main|workers>.mode: proxied` sends sandboxed commands through PanCode's egress proxy on a per-launch loopback port with a per-launch password instead of running them with the open network, `off` and `proxied` launches may reach only a short list of system services, and `/doctor` and the worker line no longer say the network is open until a macOS proxy exists. A test suite or dev server that a command starts cannot be called on `localhost` by that same command on a Mac; `safety.egress.main.mode: open` in your user settings allows it, unmonitored.
+- `pancode fleet hosts install` and `setup` put the worker install under `workers/` in the host's own PanCode data directory (`PANCODE_DATA_DIR`, else `PANCODE_HOME/data`, else the platform data root, so `~/Library/Application Support/pancode/data` on a Mac), and cleanup and the running-worker lease follow it.
+- Unknown CLI flags, missing sessions, unknown models, unknown agent recipes, and missing fleet runs now name the command to run next, and `pancode gui` exits with status 2 on invalid options.
+- Resuming a session that ended mid-tool now closes the interrupted turn cleanly without stamping a spurious `Done` receipt when the next message settles.
+- A partly finished worker run whose changes were kept now renders with the amber warning mark and `partial` wording in the outer delegation row, transcript card, `/views`, `/fleet` unread note, footer cue, and deck standing row instead of red failure styling.
+- The thread header now clears its live dot and run count as soon as a dispatched worker finishes or a turn settles instead of staying stuck on the active run until the next session event.
 - A bash check moved to the background with Alt+B or `background: true` no longer settles as passed on hand-over; its exit status settles the check once `monitor` collects the finished command.
 - Saving settings through the full-settings path now patches only the fields that changed instead of copying project or host layer values into user settings.
 - Dispatch results now report a partly finished worker whose changes were kept as `partial, changes kept` with its own `partial=` header count, matching `collect` and `monitor`.
@@ -33,7 +39,6 @@
 - Updated the startup banner tagline, switched `pancode session` `--json` success documents to compact `version: 1` JSON, and hid sessions whose local owner process has exited from plain `pancode session list`.
 - Removed `pancode version --worker-specs` and the `workerSpecs` field from `pancode version --json`, collapsing the worker specification wire contract to version 12.
 - Removed `pancode context replay`; the working-set replay bench is now a checkout-only script at `scripts/evals/working-set-replay/run.ts`.
-- `pancode fleet hosts install` and `setup` put the worker install under `workers/` in the host's own PanCode data directory (`PANCODE_DATA_DIR`, else `PANCODE_HOME/data`, else the platform data root, so `~/Library/Application Support/pancode/data` on a Mac), and cleanup and the running-worker lease follow it.
 - Path-scoped project rules with a negated character class such as `[!!-~]` apply to directories again, removing a nested project settings file right after a settings save reloads, and a sent duplicate-issue comment no longer leaves its local body file behind.
 - An unpriced local model on a pool `pancode configure` detected is no longer refused at the session spend ceiling; a connection with explicit rates still counts against it.
 - Default route planning no longer gives `side` an unavailable `main` model, and the Ollama `cloud` naming rule no longer marks other local servers' models as hosted.

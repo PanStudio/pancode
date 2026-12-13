@@ -6,7 +6,7 @@ import { endianness, homedir, machine, tmpdir } from "node:os";
 import path from "node:path";
 import { isSameOrDescendant } from "../path-containment.js";
 import { buildBwrapInvocation, DEFAULT_BWRAP_PATH, SECCOMP_FILTER_STDIN } from "./bwrap.js";
-import { buildSeatbeltInvocation, SEATBELT_EXECUTABLE } from "./seatbelt.js";
+import { buildSeatbeltProfile, SEATBELT_EXECUTABLE } from "./seatbelt.js";
 import { SECCOMP_COVERED_MACHINES, sandboxFilterProgram } from "./seccomp.js";
 import type {
 	ProbedSandboxBackend,
@@ -321,18 +321,23 @@ function detect(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, osrelease?: s
 	}
 	if (platform === "darwin") {
 		if (!executable(SEATBELT_EXECUTABLE)) return unavailable("sandbox-exec is not present");
-		// Include network and unix-socket rules so a kernel rejecting any launch rule reports unavailable here.
-		const { failure, timedOut } = probe(
-			buildSeatbeltInvocation({
-				command: { argv: ["/usr/bin/true"] },
-				cwd: "/",
-				writableRoots: ["/private/tmp"],
-				readOnlyPaths: ["/private/tmp/.pancode-probe"],
-				network: true,
-				maskedPaths: [],
-				denyUnixSockets: true,
-			}),
-		);
+		// Probe the restricted mach-lookup, loopback proxy address and unix-socket
+		// rules directly without loopbackSetupArgv so a kernel rejecting any launch
+		// rule reports unavailable while the probe still exits 0 with no host bridge (#32).
+		const { profile, params } = buildSeatbeltProfile({
+			command: { argv: ["/usr/bin/true"] },
+			cwd: "/",
+			writableRoots: ["/private/tmp"],
+			readOnlyPaths: ["/private/tmp/.pancode-probe"],
+			network: false,
+			egressBridge: { kind: "loopback", port: 49152 },
+			maskedPaths: [],
+			denyUnixSockets: true,
+		});
+		const { failure, timedOut } = probe({
+			file: SEATBELT_EXECUTABLE,
+			args: ["-p", profile, ...params, "/usr/bin/true"],
+		});
 		if (failure !== null) {
 			return unavailable(
 				timedOut ? `sandbox probe timed out: ${failure}` : `sandbox-exec rejected the worker profile: ${failure}`,

@@ -13,7 +13,6 @@ import { presentationTier, tierPolicy, tierRevision } from "../../core/presentat
 import {
 	compareRuns,
 	type RunApprovalFacts,
-	type RunCell,
 	type RunCountBuckets,
 	type RunFacts,
 	type RunOrigin,
@@ -21,7 +20,6 @@ import {
 	runCountBuckets,
 	runCountRow,
 } from "../../core/run-row.js";
-import type { SemanticRole } from "../../core/theme-roles.js";
 import { PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../../core/views/run-lifecycle.js";
 import {
 	isCheckerValidationExempt,
@@ -66,8 +64,27 @@ export interface FleetBandDeps {
 	now?: () => number;
 }
 
+export interface FleetAttentionCounts {
+	readonly failures: number;
+	readonly partials: number;
+}
+
+const ZERO_ATTENTION: FleetAttentionCounts = { failures: 0, partials: 0 };
+
+/** Plain-language summary of failure and partial-work counts with a shared leading word (`earlier`, `unread`). */
+export function formatAttentionCounts(counts: FleetAttentionCounts, lead: string): string | null {
+	if (counts.failures === 0 && counts.partials === 0) return null;
+	const parts: string[] = [];
+	if (counts.failures > 0) parts.push(`${counts.failures} ${lead} failure${counts.failures === 1 ? "" : "s"}`);
+	if (counts.partials > 0) {
+		const prefix = counts.failures === 0 ? `${lead} ` : "";
+		parts.push(`${counts.partials} ${prefix}${PARTIAL_WORK_SHORT_LABEL} ${counts.partials === 1 ? "run" : "runs"}`);
+	}
+	return parts.join(` ${GLYPH.sep} `);
+}
+
 export interface FleetFailureReview {
-	unreadFailureCount(): number;
+	unreadAttention(): FleetAttentionCounts;
 	acknowledgeFailure(row: DispatchBoardRow): void;
 }
 
@@ -162,8 +179,8 @@ export interface SettledFailureClassification {
 	readonly succeededRetryCount: number;
 	/** Failures currently being retried by an active same-work-item attempt. */
 	readonly retryingCount: number;
-	/** Failures with no retry quieted only because the parent moved on cleanly (`/fleet` still lists them). */
-	readonly earlierFailureCount: number;
+	/** Hard failures and partial-work runs with no retry, quieted only because the parent moved on cleanly (`/fleet` still lists them). */
+	readonly earlier: FleetAttentionCounts;
 }
 
 /**
@@ -172,7 +189,7 @@ export interface SettledFailureClassification {
  * in-flight retries or parent-moved-on failures as `/fleet`-recovered:
  *   - `succeededRetryCount`: terminally successful retry of the same work item (exact `/fleet` recovery predicate)
  *   - `retryingCount`: same-work-item retry still in flight (`enqueued` / `running` / `cancelling` / `retrying` / `stale`)
- *   - `earlierFailureCount`: no retry, quieted only because `lastCleanTurnSettledAt > settledAtMs`
+ *   - `earlier`: hard failures and partial-work runs with no retry, quieted only because `lastCleanTurnSettledAt > settledAtMs`
  * Never infers recovery from equal attempts, shared fleet roots alone, or matching task summaries.
  */
 export function classifySettledFailures(
@@ -182,7 +199,12 @@ export function classifySettledFailures(
 ): SettledFailureClassification {
 	const failed = settledRows.filter(settledFailure);
 	if (failed.length === 0) {
-		return { unresolved: [], succeededRetryCount: 0, retryingCount: 0, earlierFailureCount: 0 };
+		return {
+			unresolved: [],
+			succeededRetryCount: 0,
+			retryingCount: 0,
+			earlier: ZERO_ATTENTION,
+		};
 	}
 
 	const succeededIndex = indexRetryAttempts(
@@ -192,7 +214,8 @@ export function classifySettledFailures(
 	const unresolved: DispatchBoardRow[] = [];
 	let succeededRetryCount = 0;
 	let retryingCount = 0;
-	let earlierFailureCount = 0;
+	let earlierFailures = 0;
+	let earlierPartials = 0;
 
 	for (const row of failed) {
 		const failedAt = row.settledAtMs ?? 0;
@@ -202,7 +225,8 @@ export function classifySettledFailures(
 		} else if (hasProvenRetry(activeIndex, work, row)) {
 			retryingCount += 1;
 		} else if (lastCleanTurnSettledAt !== null && failedAt > 0 && lastCleanTurnSettledAt > failedAt) {
-			earlierFailureCount += 1;
+			if (isPartialWorkRow(row)) earlierPartials += 1;
+			else earlierFailures += 1;
 		} else {
 			unresolved.push(row);
 		}
@@ -211,7 +235,7 @@ export function classifySettledFailures(
 		unresolved,
 		succeededRetryCount,
 		retryingCount,
-		earlierFailureCount,
+		earlier: { failures: earlierFailures, partials: earlierPartials },
 	};
 }
 
@@ -310,7 +334,11 @@ function runFactsOf(row: DispatchBoardRow, now: number): RunFacts {
 			return { ...base, outcome: "cancelled", ...(reason === undefined ? {} : { reason }) };
 		case "failed":
 		case "dead":
-			return { ...base, outcome: "failed", ...(reason === undefined ? {} : { reason }) };
+			return {
+				...base,
+				outcome: isPartialWorkRow(row) ? "partial" : "failed",
+				...(reason === undefined ? {} : { reason }),
+			};
 		case "completed": {
 			const note =
 				row.reviewFindings !== undefined
@@ -344,66 +372,6 @@ function fleetKeyLabel(): string {
 	return actionKeyLabel(FLEET_KEY_ACTION) ?? "/fleet";
 }
 
-interface FleetCountUnit {
-	count: number;
-	label: string;
-	glyph: NonNullable<RunCell["glyph"]>;
-	role: SemanticRole;
-	shrinks: boolean;
-}
-
-/**
- * Count row for the fleet band header: distinguishes declared partial work (`worker_partial_work`)
- * in warning tone from red failures while keeping `runCountRow`'s ordering and width fitting.
- */
-function fleetCountRow(entries: readonly { row: DispatchBoardRow; fact: RunFacts }[], width: number): RunCell[] {
-	let partialCount = 0;
-	const nonPartialFacts: RunFacts[] = [];
-	for (const entry of entries) {
-		if (isPartialWorkRow(entry.row)) {
-			partialCount += 1;
-		} else {
-			nonPartialFacts.push(entry.fact);
-		}
-	}
-	const buckets = runCountBuckets(nonPartialFacts);
-	if (partialCount === 0) return runCountRow(buckets, width);
-	const rawUnits: FleetCountUnit[] = [
-		{ count: buckets.failed, label: "failed", glyph: "error", role: "error", shrinks: false },
-		{ count: buckets.waiting, label: "waiting", glyph: "phaseBlocked", role: "attention", shrinks: false },
-		{ count: partialCount, label: PARTIAL_WORK_SHORT_LABEL, glyph: "warn", role: "warning", shrinks: false },
-		{ count: buckets.unverified, label: "unverified", glyph: "warn", role: "warning", shrinks: false },
-		{ count: buckets.running, label: "running", glyph: "running", role: "activity", shrinks: true },
-		{ count: buckets.queued, label: "queued", glyph: "queued", role: "annotation", shrinks: true },
-		{ count: buckets.cancelled, label: "cancelled", glyph: "cancelled", role: "annotation", shrinks: false },
-		{ count: buckets.ok, label: "ok", glyph: "ok", role: "success", shrinks: true },
-	];
-	const units = rawUnits
-		.filter((unit) => unit.count > 0)
-		.map((unit) => ({
-			...unit,
-			full: ` ${unit.count} ${unit.label}`,
-			short: ` ${unit.count}`,
-		}));
-	const sepCell = (): RunCell => ({ slot: "sep", lead: " ", glyph: "sep", text: "", role: "separator" });
-	const build = (kept: typeof units, shortFrom: number): RunCell[] =>
-		kept.flatMap((unit, index) => {
-			const text = unit.shrinks && index >= shortFrom ? unit.short : unit.full;
-			const cell: RunCell = { slot: "state", lead: index > 0 ? " " : "", glyph: unit.glyph, text, role: unit.role };
-			return index > 0 ? [sepCell(), cell] : [cell];
-		});
-	const plainWidth = (cells: readonly RunCell[]): number =>
-		cells.reduce((sum, cell) => sum + cell.lead.length + (cell.glyph === undefined ? 0 : 1) + cell.text.length, 0);
-	for (let count = units.length; count > 0; count--) {
-		const kept = units.slice(0, count);
-		for (let shortFrom = count; shortFrom >= 0; shortFrom--) {
-			const cells = build(kept, shortFrom);
-			if (plainWidth(cells) <= width) return cells;
-		}
-	}
-	return [];
-}
-
 /** `Fleet ─── ● 2 running · Alt+2 detail ─` (no keycap brackets); loops live on the composer's bottom rail. */
 function renderHeaderRule(entries: readonly { row: DispatchBoardRow; fact: RunFacts }[], width: number): string {
 	const theme = pancodeTheme();
@@ -413,12 +381,13 @@ function renderHeaderRule(entries: readonly { row: DispatchBoardRow; fact: RunFa
 	const key = fleetKeyLabel();
 	const actionFull = theme.fg("keyboardHint", `${key} detail`);
 	const actionShort = theme.fg("keyboardHint", key);
+	const buckets = runCountBuckets(entries.map((entry) => entry.fact));
 
 	const tryBuild = (action: string): string | null => {
 		const rightText = action;
 		const roomForCounts =
 			width - visibleWidth(title) - RULE_MIN_FILL - 1 - visibleWidth(rightText) - 3 - visibleWidth(tail);
-		const counts = roomForCounts > 0 ? fleetCountRow(entries, roomForCounts) : [];
+		const counts = roomForCounts > 0 ? runCountRow(buckets, roomForCounts) : [];
 		const meta = counts.length > 0 ? `${paintRunCells(counts)}${sep}${rightText}` : rightText;
 		const fill = width - visibleWidth(title) - 1 - visibleWidth(meta) - visibleWidth(tail);
 		if (fill < RULE_MIN_FILL) return null;
@@ -428,12 +397,7 @@ function renderHeaderRule(entries: readonly { row: DispatchBoardRow; fact: RunFa
 	return (
 		tryBuild(actionFull) ??
 		tryBuild(actionShort) ??
-		truncateToWidth(
-			`${title}${paintRunCells(fleetCountRow(entries, width))} ${actionShort}`,
-			width,
-			GLYPH.ellipsis,
-			false,
-		)
+		truncateToWidth(`${title}${paintRunCells(runCountRow(buckets, width))} ${actionShort}`, width, GLYPH.ellipsis, false)
 	);
 }
 
@@ -549,9 +513,10 @@ function renderOverflowRow(hidden: readonly { row: DispatchBoardRow; fact: RunFa
 	return truncateToWidth(`${count}${sep}${theme.fg("metadata", nextDetail)}`, Math.max(1, width), GLYPH.ellipsis, false);
 }
 
-function earlierFailureCue(count: number, width: number): string[] {
-	if (count === 0) return EMPTY_BAND_LINES;
-	const text = `${count} earlier failure${count === 1 ? "" : "s"} ${GLYPH.sep} ${fleetKeyLabel()}`;
+function earlierAttentionCue(counts: FleetAttentionCounts, width: number): string[] {
+	const summary = formatAttentionCounts(counts, "earlier");
+	if (summary === null) return EMPTY_BAND_LINES;
+	const text = `${summary} ${GLYPH.sep} ${fleetKeyLabel()}`;
 	return [pancodeTheme().fg("annotation", truncateToWidth(text, width, GLYPH.ellipsis))];
 }
 
@@ -565,8 +530,8 @@ const EMPTY_BAND_LINES: string[] = [];
 export function createFleetBand(deps: FleetBandDeps): FleetBand {
 	const acknowledged = new Set<string>();
 	let memo: FleetBandMemo | null = null;
-	let feed: { key: string | null; runs: DispatchBoardRow[]; foldedUnread: number } | null = null;
-	let unreadMemo: { revision: number; count: number } | null = null;
+	let feed: { key: string | null; runs: DispatchBoardRow[]; folded: FleetAttentionCounts } | null = null;
+	let unreadMemo: { revision: number; counts: FleetAttentionCounts } | null = null;
 
 	// One feed per facts revision and second serves isVisible and render in a frame; the second is in the key because a
 	// live plan row's elapsed time is read from the clock, which no revision follows, nor does a `getRows` band's input.
@@ -590,13 +555,34 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		}
 		const live = rawLive.filter(isOwnBandRow);
 		const settled = rawSettled.filter((row) => isOwnBandRow(row) && !acknowledged.has(row.runId));
-		const { unresolved, earlierFailureCount } = classifySettledFailures(live, settled, lastCleanTurnSettledAt);
+		const { unresolved, earlier } = classifySettledFailures(live, settled, lastCleanTurnSettledAt);
 		// The live council feed includes settled siblings. Their failures follow the same review and quieting rules.
 		const listed = live.filter((row) => !settledFailure(row));
 		const listedIds = new Set(listed.map((row) => row.runId));
 		const kept = unresolved.filter((row) => !listedIds.has(row.runId));
-		feed = { key, runs: bandRuns(kept.length === 0 ? listed : [...listed, ...kept]), foldedUnread: earlierFailureCount };
+		feed = {
+			key,
+			runs: bandRuns(kept.length === 0 ? listed : [...listed, ...kept]),
+			folded: earlier,
+		};
 		return feed;
+	};
+
+	const unreadAttention = (): FleetAttentionCounts => {
+		const revision = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
+		if (revision !== undefined && unreadMemo?.revision === revision) return unreadMemo.counts;
+		const rows = deps.facts?.settledWorkerRows?.() ?? deps.facts?.work().settledWorkerRows ?? deps.getRows?.() ?? [];
+		let failures = 0;
+		let partials = 0;
+		for (const row of rows) {
+			if (isOwnBandRow(row) && settledFailure(row) && !acknowledged.has(row.runId)) {
+				if (isPartialWorkRow(row)) partials += 1;
+				else failures += 1;
+			}
+		}
+		const counts = failures === 0 && partials === 0 ? ZERO_ATTENTION : { failures, partials };
+		if (revision !== undefined) unreadMemo = { revision, counts };
+		return counts;
 	};
 
 	const isVisible = (): boolean => {
@@ -606,23 +592,13 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		if (terminalRows < BAND_MIN_TERMINAL_ROWS) return false;
 		if (deps.isDockOpen?.() === true || deps.isFleetBoardOpen?.() === true) return false;
 		// Loops live on the composer's bottom rail; the band is for runs only.
-		const { runs, foldedUnread } = currentFeed();
-		return runs.length > 0 || foldedUnread > 0;
+		const { runs, folded } = currentFeed();
+		return runs.length > 0 || folded.failures > 0 || folded.partials > 0;
 	};
 
 	return {
 		isVisible,
-		unreadFailureCount() {
-			const revision = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
-			if (revision !== undefined && unreadMemo?.revision === revision) return unreadMemo.count;
-			const rows = deps.facts?.settledWorkerRows?.() ?? deps.facts?.work().settledWorkerRows ?? deps.getRows?.() ?? [];
-			let count = 0;
-			for (const row of rows) {
-				if (isOwnBandRow(row) && settledFailure(row) && !acknowledged.has(row.runId)) count += 1;
-			}
-			if (revision !== undefined) unreadMemo = { revision, count };
-			return count;
-		},
+		unreadAttention,
 		acknowledgeFailure(row) {
 			if (isOwnBandRow(row) && settledFailure(row)) {
 				acknowledged.add(row.runId);
@@ -639,7 +615,7 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 				memo = null;
 				return EMPTY_BAND_LINES;
 			}
-			const { runs, foldedUnread } = currentFeed();
+			const { runs, folded } = currentFeed();
 			const safeWidth = Math.max(1, Math.floor(width));
 			const now = deps.now?.() ?? Date.now();
 			const secondBucket = Math.floor(now / 1000);
@@ -651,7 +627,7 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 					: null;
 			if (memoKey !== null && memo !== null && memo.key === memoKey) return memo.lines;
 			if (runs.length === 0) {
-				const cue = earlierFailureCue(foldedUnread, safeWidth);
+				const cue = earlierAttentionCue(folded, safeWidth);
 				if (memoKey !== null) memo = { key: memoKey, lines: cue };
 				return cue;
 			}
@@ -673,7 +649,7 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 				header,
 				...listed.map((entry) => renderWorkerRow(entry.row, entry.fact, safeWidth, showTelemetry)),
 				...(hidden.length > 0 ? [renderOverflowRow(hidden, safeWidth)] : []),
-				...earlierFailureCue(foldedUnread, safeWidth),
+				...earlierAttentionCue(folded, safeWidth),
 			];
 
 			if (memoKey !== null) memo = { key: memoKey, lines };

@@ -1243,7 +1243,10 @@ async function executeHubCommand(
 			}
 			validateParsed(parsed, parsed.command);
 		} catch (error) {
-			printError(error instanceof Error ? error.message : String(error));
+			const message = error instanceof Error ? error.message : String(error);
+			const dashDash = args.indexOf("--");
+			const jsonRequested = args.slice(0, dashDash === -1 ? undefined : dashDash).includes("--json");
+			writeCliFailure({ path: ["hub"], slug: "usage", message, json: jsonRequested });
 			return 2;
 		}
 		json = parsed.json;

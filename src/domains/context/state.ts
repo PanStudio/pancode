@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ensureProjectIgnore } from "../../core/project-root.js";
+import { ensureProjectIgnore } from "../../core/project-ignore.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import type { ProjectType } from "../session/workspace/project-type.js";
 import type { AdoptionProvider, AdoptionScope, AdoptionSourceKind, AdoptionSourceSnapshot } from "./adoption.js";

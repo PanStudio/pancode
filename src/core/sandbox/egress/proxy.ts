@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { timingSafeEqual } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import http from "node:http";
 import net, { isIP } from "node:net";
@@ -62,6 +63,11 @@ interface EgressProxyOptions {
 	 * in it become a Basic Proxy-Authorization and are never echoed.
 	 */
 	upstreamProxy?: string;
+	/**
+	 * Per-launch token required as `Basic` `Proxy-Authorization` for user `pancode` (#32).
+	 * Used when the proxy listens on a shared host loopback (macOS seatbelt); absent on a private namespace.
+	 */
+	credential?: string;
 	lookup?: (host: string) => Promise<ResolvedAddress[]>;
 	dial?: (address: string, port: number) => net.Socket;
 }
@@ -85,6 +91,15 @@ const MAX_RECEIPTS = 64;
 const MAX_CONNECTIONS = 256;
 const DIAL_TIMEOUT_MS = 30_000;
 const SOCKS_VERSION = 0x05;
+const PROXY_AUTHENTICATE = 'Basic realm="pancode"';
+const PROXY_AUTH_REQUIRED_REPLY = [
+	"HTTP/1.1 407 Proxy Authentication Required",
+	`Proxy-Authenticate: ${PROXY_AUTHENTICATE}`,
+	"Content-Length: 0",
+	"Connection: close",
+	"",
+	"",
+].join("\r\n");
 
 const HOP_BY_HOP = new Set([
 	"connection",
@@ -240,6 +255,13 @@ function canonicalHttpHost(origin: EgressOrigin): string {
 	return originKey(origin);
 }
 
+/** Constant-time check of `Proxy-Authorization` against the precomputed `Basic` header (#32). */
+function proxyAuthorized(header: string | string[] | undefined, expected: Buffer): boolean {
+	if (typeof header !== "string") return false;
+	const actual = Buffer.from(header, "utf8");
+	return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
 /**
  * The per-launch egress proxy. It answers HTTP CONNECT, absolute-form plain
  * HTTP and SOCKS5 CONNECT on one listener (the first byte tells them apart),
@@ -249,6 +271,10 @@ function canonicalHttpHost(origin: EgressOrigin): string {
 export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 	const lookup = options.lookup ?? defaultLookup;
 	const dial = options.dial ?? defaultDial;
+	const expectedAuth =
+		options.credential !== undefined
+			? Buffer.from(`Basic ${Buffer.from(`pancode:${options.credential}`).toString("base64")}`, "utf8")
+			: null;
 	const receipts = new Map<string, EgressReceipt>();
 	const sockets = new Set<net.Socket>();
 	const listeners = new Set<net.Server>();
@@ -454,6 +480,11 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 	httpServer.headersTimeout = 60_000;
 
 	httpServer.on("connect", (req: http.IncomingMessage, client: net.Socket, head: Buffer) => {
+		// Reject unauthenticated shared-loopback clients before parsing, asking, or recording a receipt (#32).
+		if (expectedAuth !== null && !proxyAuthorized(req.headers["proxy-authorization"], expectedAuth)) {
+			client.end(PROXY_AUTH_REQUIRED_REPLY);
+			return;
+		}
 		const origin = parseAuthority(req.url ?? "");
 		if (origin === null || !hostHeaderMatches(req.headers.host, origin, origin.port)) {
 			client.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
@@ -478,6 +509,11 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 	});
 
 	httpServer.on("request", (req: http.IncomingMessage, res: http.ServerResponse) => {
+		// Reject unauthenticated shared-loopback clients before parsing, asking, or recording a receipt (#32).
+		if (expectedAuth !== null && !proxyAuthorized(req.headers["proxy-authorization"], expectedAuth)) {
+			res.writeHead(407, { "Proxy-Authenticate": PROXY_AUTHENTICATE, Connection: "close" }).end();
+			return;
+		}
 		let url: URL;
 		try {
 			url = new URL(req.url ?? "");
@@ -569,8 +605,10 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 				if (buffer.length < 2 + methods) return;
 				const offered = buffer.subarray(2, 2 + methods);
 				buffer = buffer.subarray(2 + methods);
-				if (!offered.includes(0x00)) {
+				// SOCKS5 carries no shared-loopback credential check here, so fail closed when a credential is required (#32).
+				if (expectedAuth !== null || !offered.includes(0x00)) {
 					stage = "done";
+					client.removeListener("data", onData);
 					client.end(Buffer.from([SOCKS_VERSION, 0xff]));
 					return;
 				}

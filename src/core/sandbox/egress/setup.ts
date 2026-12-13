@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomBytes, randomInt } from "node:crypto";
 
 /**
  * The loopback port the proxy listens on inside a proxied sandbox. Every launch
@@ -28,13 +29,31 @@ export const EGRESS_UNGRANTED = "not in this shell's egress grants";
  */
 export const EGRESS_SETUP_SANDBOX_PATH = "/dev/pancode-egress-setup";
 
-/** What the bwrap argv builder needs to put the setup ahead of the command. */
-export interface EgressBridgeSetup {
-	/** The verified host path of the native setup helper, from `egressSetupHelper()`. */
-	helper: string;
-	port: number;
-	/** More loopback ports bound and handed over the same way (the isolated worker's model route). */
-	extraPorts?: ReadonlyArray<number>;
+/** What an invocation builder needs to wire the egress bridge ahead of the command (#32). */
+export type EgressBridgeSetup =
+	| {
+			kind: "namespace";
+			/** The verified host path of the native setup helper, from `egressSetupHelper()`. */
+			helper: string;
+			port: number;
+			/** More loopback ports bound and handed over the same way (the isolated worker's model route). */
+			extraPorts?: ReadonlyArray<number>;
+	  }
+	| {
+			kind: "loopback";
+			port: number;
+	  };
+
+/**
+ * Ephemeral loopback port and per-launch proxy token for a proxied seatbelt
+ * launch (#32): the host listens on 127.0.0.1:<port> and requires the token as
+ * proxy auth, so other users' programs on the shared loopback cannot use it.
+ */
+export function loopbackEgressSetup(): { setup: { kind: "loopback"; port: number }; token: string } {
+	return {
+		setup: { kind: "loopback", port: randomInt(49152, 65536) },
+		token: randomBytes(24).toString("base64url"),
+	};
 }
 
 /**
@@ -52,20 +71,56 @@ const SETUP_SH = [
 	'exec "$@"',
 ].join("\n");
 
+/**
+ * The shell that gates a proxied seatbelt launch (#32): reads the host's ready
+ * line and per-launch proxy token from the IPC descriptor on fd 3, exports the
+ * proxy environment with that token, closes fd 3 and drops Node's channel
+ * variables before exec'ing the command. Reading the token over fd 3 keeps it
+ * out of argv; a failed or malformed ready line exits without running the command.
+ */
+function loopbackSetupSh(port: number): string {
+	if (!Number.isInteger(port) || port < 1 || port > 65535) {
+		throw new Error(`sandbox: invalid loopback egress port ${String(port)}`);
+	}
+	const exports = Object.entries(egressProxyEnv(port, "pancode:$T")).map(([k, v]) => `export ${k}="${v}"`);
+	return [
+		`IFS= read -r line <&3 || exit ${EGRESS_SETUP_FAILED_EXIT}`,
+		`case $line in *'"pancode-egress-ready"'*) ;; *) exit ${EGRESS_SETUP_FAILED_EXIT} ;; esac`,
+		`case $line in *'"token":"'*'"'*) ;; *) exit ${EGRESS_SETUP_FAILED_EXIT} ;; esac`,
+		`T=\${line#*\\"token\\":\\"}`,
+		`T=\${T%%\\"*}`,
+		`[ -n "$T" ] || exit ${EGRESS_SETUP_FAILED_EXIT}`,
+		...exports,
+		"exec 3>&-",
+		"unset NODE_CHANNEL_FD NODE_CHANNEL_SERIALIZATION_MODE",
+		'exec "$@"',
+	].join("\n");
+}
+
 /** The argv that goes ahead of the command, running the helper at `helperPath` (the bound path inside bwrap). */
-export function egressSetupArgv(setup: EgressBridgeSetup, helperPath: string = setup.helper): string[] {
+export function egressSetupArgv(
+	setup: Extract<EgressBridgeSetup, { kind: "namespace" }>,
+	helperPath: string = setup.helper,
+): string[] {
 	const ports = [setup.port, ...(setup.extraPorts ?? [])].join(",");
 	return ["/bin/sh", "-c", SETUP_SH, "pancode-egress", helperPath, ports];
+}
+
+/** The argv that goes ahead of a proxied seatbelt command, reading the proxy token from fd 3 (#32). */
+export function loopbackSetupArgv(port: number): string[] {
+	return ["/bin/sh", "-c", loopbackSetupSh(port), "pancode-egress"];
 }
 
 /**
  * Proxy variables set inside a proxied launch. Every client this covers sees
  * only the loopback proxy, and the bypass list replaces the parent's with the
  * sandbox's own loopback, where a server the command started is reachable
- * directly; a parent's proxy and bypass hosts never pass through.
+ * directly; a parent's proxy and bypass hosts never pass through. When
+ * `credential` is given (seatbelt loopback, #32), it is placed as URL userinfo.
  */
-export function egressProxyEnv(port: number): Record<string, string> {
-	const http = `http://127.0.0.1:${port}`;
+export function egressProxyEnv(port: number, credential?: string): Record<string, string> {
+	const auth = credential !== undefined && credential.length > 0 ? `${credential}@` : "";
+	const http = `http://${auth}127.0.0.1:${port}`;
 	const loopback = "localhost,127.0.0.1,::1";
 	return {
 		HTTP_PROXY: http,

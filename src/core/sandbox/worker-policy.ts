@@ -205,14 +205,14 @@ export interface WorkerSandboxReceipt {
 }
 
 /**
- * How a worker's sandboxed commands reach the network on a backend: proxied
- * needs bubblewrap's network namespace, so seatbelt, until the macOS proxy,
- * and a missing backend leave a network grant open.
+ * How a worker's sandboxed commands reach the network on a backend (#32):
+ * any usable backend serves a proxied policy through PanCode's egress proxy;
+ * a missing backend leaves a network grant open only when unconfined is allowed.
  */
 export function workerEgressMode(spec: WorkerSandboxSpec, availability: SandboxAvailability): EgressMode {
 	if (!sandboxUsable(spec.mode, availability)) return spec.unconfined === true ? "open" : "off";
 	if (!spec.network) return "off";
-	return spec.egress !== undefined && availability.backend === "bwrap" ? "proxied" : "open";
+	return spec.egress !== undefined ? "proxied" : "open";
 }
 
 export function workerSandboxReceipt(
@@ -349,14 +349,16 @@ function workerNetworkPhrase(spec: WorkerSandboxSpec, availability: SandboxAvail
 		case "off":
 			return "network is off";
 		case "open":
-			return availability.backend === "seatbelt" && spec.egress !== undefined
-				? "network is open and unmonitored until PanCode's macOS egress proxy"
-				: "network is open";
+			return "network is open";
 		case "proxied": {
 			const origins = spec.egress?.origins ?? [];
+			const loopback =
+				availability.backend === "seatbelt"
+					? "a command reaches only the proxy on loopback, so a server it starts cannot be reached by its own clients"
+					: "a server a command starts is reachable only inside the sandbox";
 			return origins.length === 0
 				? "network goes only through PanCode's proxy, which this run grants no host, so every connection is refused"
-				: `network goes only through PanCode's proxy (HTTP(S)_PROXY and ALL_PROXY are set) to ${origins.join(", ")}; any other host is refused, and a server a command starts is reachable only inside the sandbox`;
+				: `network goes only through PanCode's proxy (HTTP(S)_PROXY and ALL_PROXY are set) to ${origins.join(", ")}; any other host is refused, and ${loopback}`;
 		}
 	}
 }

@@ -7,7 +7,8 @@ import { basename, dirname, join, parse, relative, resolve, sep } from "node:pat
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
-import { ensureProjectIgnore, pancodeProjectRoot } from "../../core/project-root.js";
+import { ensureProjectIgnore } from "../../core/project-ignore.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { gitOutput } from "./bootstrap-git.js";
 import type { HandbookLedgerEntry } from "./bootstrap-types.js";
