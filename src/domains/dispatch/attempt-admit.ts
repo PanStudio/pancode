@@ -68,6 +68,7 @@ export function routeValidationProjection(
 		agentSelection,
 		routeResolution,
 		assignmentDeadlineAt,
+		assignmentHardDeadlineAt,
 		// The run's wall clock is stamped by dispatch beside its deadline (M8), never model-authored.
 		runWallMs,
 		// Orchestrator-minted, never model-authored: the ledger reference, the
@@ -134,6 +135,7 @@ export function routeValidationProjection(
 			...(agentSelection !== undefined ? { agentSelection } : {}),
 			...(routeResolution !== undefined ? { routeResolution } : {}),
 			...(assignmentDeadlineAt !== undefined ? { assignmentDeadlineAt } : {}),
+			...(assignmentHardDeadlineAt !== undefined ? { assignmentHardDeadlineAt } : {}),
 			...(runWallMs !== undefined ? { runWallMs } : {}),
 			...(ledger !== undefined ? { ledger } : {}),
 			...(seat !== undefined ? { seat } : {}),
@@ -369,7 +371,13 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 				1,
 				Math.min(req.runWallMs ?? Number.POSITIVE_INFINITY, clampedDeadline - Date.parse(requestedAt)),
 			);
-			req = { ...req, assignmentDeadlineAt: clampedDeadline, runWallMs: clampedWallMs };
+			const hardDeadline = Math.min(req.assignmentHardDeadlineAt ?? Number.POSITIVE_INFINITY, collectiveLimits.deadlineAt);
+			req = {
+				...req,
+				assignmentDeadlineAt: clampedDeadline,
+				assignmentHardDeadlineAt: hardDeadline,
+				runWallMs: clampedWallMs,
+			};
 		}
 	}
 

@@ -196,9 +196,19 @@ export async function loadMemoryStore(dataDir: string): Promise<ParsedMemoryStor
 	};
 }
 
+/**
+ * Synchronous unbounded read for callers that must not fail on valid stores
+ * above the 16 MiB prompt-snapshot ceiling (dispatch, semantic indexing, status counts).
+ */
+export function loadMemoryRecordsSync(dataDir: string): MemoryRecord[] {
+	const parsed = readParsedStoreRawSync(dataDir);
+	const fold = readJournalFold(dataDir);
+	return parsed.records.filter((record) => !isRecordForgottenInJournal(fold, record));
+}
+
 /** How many records the operator's store holds, as context reports it. */
 export function memoryRecordCount(): number {
-	return readMemoryStoreSnapshot(pancodeDataDir()).records.length;
+	return loadMemoryRecordsSync(pancodeDataDir()).length;
 }
 
 function readParsedStoreRawSync(dataDir: string): ParsedMemoryStore {

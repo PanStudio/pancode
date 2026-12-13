@@ -293,10 +293,7 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 
 	private copy(source: string, sourceDigest: string): DevCopy {
 		const fallbackId = path.basename(source);
-		const stageParent = path.join(resolvePancodeDirs().cache, "dev-extensions");
-		makeDirectorySync(stageParent);
-		const copyRoot = mkdtempSync(path.join(stageParent, "copy-"));
-		const root = path.join(copyRoot, "package");
+		let copyRoot = "";
 		const failed = (text: string): DevCopy => ({
 			source,
 			sourceDigest,
@@ -304,7 +301,12 @@ export class ExtensionDevScope implements ExtensionSessionOverlay {
 			record: invalid(source, fallbackId, [{ type: "error", message: text, path: source }]),
 			envelope: null,
 		});
+		let root: string;
 		try {
+			const stageParent = path.join(resolvePancodeDirs().cache, "dev-extensions");
+			makeDirectorySync(stageParent);
+			copyRoot = mkdtempSync(path.join(stageParent, "copy-"));
+			root = path.join(copyRoot, "package");
 			cpSync(source, root, { recursive: true, dereference: false, verbatimSymlinks: true });
 		} catch (error) {
 			return failed(`dev folder could not be copied: ${message(error)}`);

@@ -20,6 +20,7 @@ type QuotaReadRecord = Extract<TelemetryRecord, { k: "quota.read" }>;
  */
 const MAX_READINGS_PER_IDENTITY = 2;
 const MAX_READINGS_PER_ACCOUNT = 16;
+const QUOTA_RESET_DRIFT_MS = 5 * 60_000;
 
 const compareString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -30,6 +31,27 @@ const quotaIdentityKey = (record: QuotaReadRecord): string => {
 	const pseudonym = record.data.accountPseudonym ?? "";
 	return `${pseudonym.length}:${pseudonym}:${record.data.account ?? ""}`;
 };
+
+function sameQuotaIdentity(a: QuotaReadRecord["data"], b: QuotaReadRecord["data"]): boolean {
+	if (a.accountPseudonym !== undefined || b.accountPseudonym !== undefined)
+		return (
+			a.accountPseudonym === b.accountPseudonym &&
+			(a.account === undefined || b.account === undefined || a.account === b.account)
+		);
+	return a.account !== undefined && a.account === b.account;
+}
+
+function hasActiveQuotaWindow(record: QuotaReadRecord, newestObservedMs: number): boolean {
+	if (!Number.isFinite(newestObservedMs)) return false;
+	const cutoff = newestObservedMs - QUOTA_RESET_DRIFT_MS;
+	const rootReset = record.data.resetsAt !== undefined ? Date.parse(record.data.resetsAt) : Number.NaN;
+	if (Number.isFinite(rootReset) && rootReset >= cutoff) return true;
+	return record.data.windows.some((window) => {
+		if (window.resetsAt === undefined) return false;
+		const resetMs = Date.parse(window.resetsAt);
+		return Number.isFinite(resetMs) && resetMs >= cutoff;
+	});
+}
 
 /** The newest health window this process journaled, while a reader follows its process journal (#434 §14). */
 interface ProcessFollowState {
@@ -50,18 +72,41 @@ function admitQuotaReading(follow: ProcessFollowState, record: QuotaReadRecord):
 	if (existing?.some((held) => held.id === record.id)) return false;
 	const candidates = existing ? [...existing, record] : [record];
 	candidates.sort(compareQuotaRecord);
+	const newest = candidates.at(-1) as QuotaReadRecord;
+	const newestObservedMs = Date.parse(newest.data.observedAt);
 	const perIdentity = new Map<string, number>();
-	const kept: QuotaReadRecord[] = [];
-	for (let index = candidates.length - 1; index >= 0 && kept.length < MAX_READINGS_PER_ACCOUNT; index -= 1) {
+	const keptSet = new Set<QuotaReadRecord>();
+	const keep = (candidate: QuotaReadRecord): void => {
+		if (keptSet.has(candidate)) return;
+		keptSet.add(candidate);
+		const identity = quotaIdentityKey(candidate);
+		perIdentity.set(identity, (perIdentity.get(identity) ?? 0) + 1);
+	};
+	// Keep the account's newest reading and its matching predecessor so live and cold folds compute the same delta.
+	keep(newest);
+	for (let index = candidates.length - 2; index >= 0; index -= 1) {
+		const candidate = candidates[index] as QuotaReadRecord;
+		if (sameQuotaIdentity(candidate.data, newest.data)) {
+			keep(candidate);
+			break;
+		}
+	}
+	for (let index = candidates.length - 1; index >= 0 && keptSet.size < MAX_READINGS_PER_ACCOUNT; index -= 1) {
+		const candidate = candidates[index] as QuotaReadRecord;
+		if (keptSet.has(candidate)) continue;
+		const identity = quotaIdentityKey(candidate);
+		if ((perIdentity.get(identity) ?? 0) >= MAX_READINGS_PER_IDENTITY) continue;
+		keep(candidate);
+	}
+	// Preserve one baseline per identity whose reset window is still active so identity churn cannot erase a delta.
+	for (let index = candidates.length - 1; index >= 0; index -= 1) {
 		const candidate = candidates[index] as QuotaReadRecord;
 		const identity = quotaIdentityKey(candidate);
-		const count = perIdentity.get(identity) ?? 0;
-		if (count >= MAX_READINGS_PER_IDENTITY) continue;
-		perIdentity.set(identity, count + 1);
-		kept.push(candidate);
+		if ((perIdentity.get(identity) ?? 0) > 0) continue;
+		if (hasActiveQuotaWindow(candidate, newestObservedMs)) keep(candidate);
 	}
-	if (!kept.includes(record)) return false;
-	kept.reverse();
+	if (!keptSet.has(record)) return false;
+	const kept = candidates.filter((candidate) => keptSet.has(candidate));
 	follow.quotaByAccount.set(account, kept);
 	follow.quotaVersion += 1;
 	return true;

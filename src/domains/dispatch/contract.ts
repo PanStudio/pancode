@@ -207,9 +207,12 @@ export interface DispatchRequest extends JobSpec {
 	heldAttempt?: { member: string; attempt: string };
 	/**
 	 * Absolute root-assignment deadline, preserved through retries. Every dispatched run gets one from its wall clock
-	 * (`fleet.limits.runTimeoutMs`, DESIGN 4.5), lowered by an explicit deadline or the call's timeout_ms.
+	 * (`fleet.limits.runTimeoutMs`, DESIGN 4.5), started at slot admission and lowered by an explicit deadline or the
+	 * call's timeout_ms.
 	 */
 	assignmentDeadlineAt?: number;
+	/** Hard deadline already on the call (explicit timeout_ms, retry root, routing or collective limit), never extended at slot admission. */
+	assignmentHardDeadlineAt?: number;
 	/** The run's wall clock in ms, stamped by dispatch beside `assignmentDeadlineAt`; never model-authored. */
 	runWallMs?: number;
 	/**

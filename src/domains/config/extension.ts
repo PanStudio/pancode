@@ -292,6 +292,9 @@ export function createConfigBundle(
 			assertAgentNamespace(next);
 			return next;
 		});
+		// Reconcile watched project roots before installing the new snapshot, so a nearer settings
+		// layer written or absorbed by the save is watched if removed before the next poll.
+		watcher?.reconcile();
 		snapshot = settle(normalized, readLayeredSettings(process.cwd()).sources);
 		routeBaseline = captureRouteBaseline(snapshot);
 		knownAgentWarning = null;

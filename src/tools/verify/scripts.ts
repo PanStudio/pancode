@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectory } from "../../core/make-directory.js";
-import { pancodeProjectRoot } from "../../core/project-root.js";
 import {
 	resolveSafeCwd,
 	runCommandVector,
@@ -60,7 +59,7 @@ import { captureProofSnapshot } from "./proof.js";
 import { hashJudgedInputs, judgedInputDrift, runProvenanceProbes } from "./provenance.js";
 import { type ReproduceReport, renderReproduceReport } from "./reproduce.js";
 import { checkoutState, type ReproduceOutcome, runReproduce } from "./reproduce-run.js";
-import { availableToolchainChecks } from "./resolve.js";
+import { availableToolchainChecks, declaredCheckRoot } from "./resolve.js";
 import { TASK_GATE_MAX_TIMEOUT_MS, taskGateFallbackHint, taskGates } from "./task-gates.js";
 import { discoverDeclaredProjectEntriesAtRoot, parsePackageJson, readRegularFileText } from "./toolchain.js";
 import {
@@ -281,7 +280,8 @@ export async function runToolchainCheck(
 	const refused = unsupportedRunnerArgs(check, argv);
 	if (refused !== null)
 		return { kind: "error", message: `verify: ${refused}`, details: { check: check.id, unresolved: true } };
-	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, process.cwd());
+	const baseRoot = options?.workspaceRoot ?? process.cwd();
+	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, baseRoot);
 	if (cwd instanceof Error) return { kind: "error", message: `verify: ${cwd.message}` };
 	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, check.timeoutMs);
 	const result = await runVectorTool(
@@ -1050,7 +1050,7 @@ export async function runProjectCheck(check: DeclaredCheck, options?: VerifyRunO
 	const [file, ...vector] = check.command;
 	if (file === undefined) return { kind: "error", message: `verify: declared check '${check.id}' has empty argv` };
 	const baseRoot = options?.workspaceRoot ?? process.cwd();
-	const root = check.source.kind === "project-catalog" ? pancodeProjectRoot(baseRoot, "verifiers.yaml") : baseRoot;
+	const root = declaredCheckRoot(baseRoot, check);
 	const rootOptions = root === baseRoot ? options : { ...options, workspaceRoot: root };
 	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, root);
 	if (cwd instanceof Error) return { kind: "error", message: `verify: ${cwd.message}` };
@@ -1156,7 +1156,8 @@ async function runProofCheck(
 		return {
 			...result,
 			output: `${result.output}\nDeclared proof result: ${proof.status} (${proof.goals.map((goal) => goal.id).join(", ")})`,
-			details: { ...result.details, proof: { check: check.id, proof, snapshot } },
+			// Record the root that supplied the catalog and proof inputs so run-effects recomputes the snapshot against it.
+			details: { ...result.details, proof: { check: check.id, proof, snapshot, root: workspace } },
 		};
 	} catch (error) {
 		return {
@@ -1185,8 +1186,7 @@ export async function recordPerfBaseline(
 	}
 	const [file, ...vector] = check.command;
 	if (file === undefined) return { ok: false, message: `declared check '${check.id}' has empty argv` };
-	const catalogRoot =
-		check.source.kind === "project-catalog" ? pancodeProjectRoot(process.cwd(), "verifiers.yaml") : process.cwd();
+	const catalogRoot = declaredCheckRoot(process.cwd(), check);
 	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, catalogRoot);
 	if (cwd instanceof Error) return { ok: false, message: cwd.message };
 	let result: SafeCommandResult;
@@ -1243,9 +1243,10 @@ export async function runScriptCheck(
 	args: Record<string, unknown>,
 	options?: VerifyRunOptions,
 ): Promise<ToolResult> {
+	const baseRoot = options?.workspaceRoot ?? process.cwd();
 	let cwd: string;
 	try {
-		cwd = resolveSafeCwd(typeof args.cwd === "string" && args.cwd.length > 0 ? args.cwd : undefined, process.cwd());
+		cwd = resolveSafeCwd(typeof args.cwd === "string" && args.cwd.length > 0 ? args.cwd : undefined, baseRoot);
 	} catch (error) {
 		return { kind: "error", message: `verify: ${error instanceof Error ? error.message : String(error)}` };
 	}
@@ -1255,7 +1256,7 @@ export async function runScriptCheck(
 	} catch {
 		return { kind: "error", message: `verify: package.json not found in ${cwd}` };
 	}
-	const pkg = parsePackageJson(packagePath, process.cwd());
+	const pkg = parsePackageJson(packagePath, baseRoot);
 	if (!pkg.ok) return { kind: "error", message: `verify: ${packagePath}: ${pkg.reason}` };
 	if (!Object.hasOwn(pkg.scripts, check)) {
 		const declared = declaredVerificationScripts(pkg.scripts);

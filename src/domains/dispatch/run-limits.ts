@@ -17,8 +17,8 @@ export interface RunLimits {
 	/** Shares of the usable window: the handback round, and the one "write now or report" note to a builder. */
 	context: { workShare: number; noteShare: number };
 	/**
-	 * `wallMs` runs from the dispatch call, so time queued for a slot counts; `deadlineAt` and `handbackAt` are epoch
-	 * ms; `responseMs` bounds one model response.
+	 * `wallMs` is the run's own length starting when it gets its capacity slot (queue wait is bounded separately);
+	 * `deadlineAt` and `handbackAt` are epoch ms; `responseMs` bounds one model response.
 	 */
 	time: { wallMs: number; deadlineAt: number; handbackAt: number; responseMs: number };
 	/** Tool calls the run may make: the budget's ceiling, never above `fleet.limits.toolCallsPerRun`. */

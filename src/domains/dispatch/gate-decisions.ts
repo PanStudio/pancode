@@ -13,7 +13,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { Stats } from "node:fs";
-import { existsSync, lstatSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { Value } from "typebox/value";
 import { sha256Hex } from "../../core/hash.js";
@@ -31,6 +31,7 @@ import { TelemetryContextSchema, telemetryContext } from "../../core/telemetry/c
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import { loadCompeteGroup } from "../../tools/compete-worktrees.js";
 import { parseGateCites, parseReviewVerdict, parseVerifierResult } from "../agents/result-contract-gate.js";
 import type { ResultContract, VerifierCheck, VerifierResult } from "../agents/result-contract-types.js";
 import { publishGateDecision } from "../telemetry/index.js";
@@ -614,9 +615,12 @@ function pendingDecisionPath(id: string, stateDir = pancodeStateDir()): string {
 }
 
 function decisionPayload(decision: Omit<GateDecisionArtifact, "integrity">): Record<string, unknown> {
+	// The integrity digest keeps createdAt last so persisted artifacts written before and after this change share one digest.
+	const { createdAt, ...fields } = artifactWithoutIntegrity(decision);
 	return {
 		contract: "pancode.gateDecision.integrity",
-		...artifactWithoutIntegrity(decision),
+		...fields,
+		createdAt,
 	};
 }
 
@@ -627,6 +631,7 @@ function decisionDigest(decision: Omit<GateDecisionArtifact, "integrity">): stri
 function artifactWithoutIntegrity(
 	artifact: Omit<GateDecisionArtifact, "integrity">,
 ): Omit<GateDecisionArtifact, "integrity"> {
+	// Keep createdAt immediately after subjects so persisted artifact JSON stays byte-identical to pre-consolidation files.
 	return {
 		version: artifact.version,
 		id: artifact.id,
@@ -635,6 +640,7 @@ function artifactWithoutIntegrity(
 		cycle: artifact.cycle,
 		outcome: artifact.outcome,
 		subjects: artifact.subjects.map(cloneSubjectRef),
+		createdAt: artifact.createdAt,
 		...(artifact.decider !== undefined ? { decider: cloneSubjectRef(artifact.decider) } : {}),
 		...(artifact.correlation !== undefined ? { correlation: { ...artifact.correlation } } : {}),
 		...(artifact.winner !== undefined ? { winner: cloneWinner(artifact.winner) } : {}),
@@ -643,7 +649,6 @@ function artifactWithoutIntegrity(
 			: {}),
 		...(artifact.detail !== undefined ? { detail: artifact.detail } : {}),
 		...(artifact.resourceRoot !== undefined ? { resourceRoot: artifact.resourceRoot } : {}),
-		createdAt: artifact.createdAt,
 	};
 }
 
@@ -1404,9 +1409,45 @@ function artifactReferencesKeptRun(artifact: GateDecisionArtifact, keptRunIds: R
 	);
 }
 
+const COMPETE_WORKTREES_SEGMENTS = [".pancode", "worktrees"] as const;
+
+type CompeteGroupPreservationStatus = "preserved" | "cleaned" | "unknown";
+
 /**
- * Remove verified gate decision artifacts whose runs have left the ledger ring, keeping compete groups that are still
- * awaiting confirmation, referenced by pending records, or still tied to a kept run. Best-effort and never throws.
+ * Inspect the compete ownership manifest at `resourceRoot` to tell a still-preserved winner from a finished group.
+ * Both a landed merge and a discard remove the manifest through `cleanupCompeteGroup`, whereas a refused
+ * `apply_winner` merge leaves `winner-preserved` on disk even after `operator-confirmed` was recorded.
+ */
+function competeGroupPreservationStatus(resourceRoot: string, group: string): CompeteGroupPreservationStatus {
+	if (!existsSync(resourceRoot)) return "unknown";
+	let canonical: string;
+	try {
+		canonical = realpathSync(resourceRoot);
+	} catch {
+		return "unknown";
+	}
+	try {
+		const ownership = loadCompeteGroup(canonical, group);
+		if (ownership !== null) {
+			return ownership.state === "cleanup-ready" ? "cleaned" : "preserved";
+		}
+	} catch {
+		// An invalid group name or unreadable root cannot prove cleanup, so fail closed.
+		return "unknown";
+	}
+	try {
+		lstatSync(join(canonical, ...COMPETE_WORKTREES_SEGMENTS, group));
+		// The group directory remains without a readable manifest; keep the decision until settled.
+		return "preserved";
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT" ? "cleaned" : "preserved";
+	}
+}
+
+/**
+ * Remove verified gate decision artifacts whose runs have left the ledger ring, keeping compete groups whose winner
+ * is still preserved on disk, awaiting confirmation without a known resource root, referenced by pending records, or
+ * still tied to a kept run. Best-effort and never throws.
  */
 export function pruneGateDecisionArtifacts(stateDir: string, keptRunIds: ReadonlySet<string>): number {
 	try {
@@ -1429,22 +1470,46 @@ export function pruneGateDecisionArtifacts(stateDir: string, keptRunIds: Readonl
 		}
 
 		const confirmedCompeteGroups = new Set<string>();
-		for (const { artifact } of scanned.artifacts) {
-			if (
-				artifact.topology === "compete" &&
-				(artifact.outcome === "operator-confirmed" || artifact.outcome === "yolo-applied")
-			) {
-				confirmedCompeteGroups.add(artifact.group);
-			}
-		}
-
+		const competeWinnerGroups = new Set<string>();
+		const competeGroupRoots = new Map<string, Set<string>>();
 		for (const { artifact } of scanned.artifacts) {
 			if (artifact.topology !== "compete") continue;
-			if (artifact.outcome === "winner" && !confirmedCompeteGroups.has(artifact.group)) {
-				protectedCompeteGroups.add(artifact.group);
+			if (artifact.outcome === "operator-confirmed" || artifact.outcome === "yolo-applied") {
+				confirmedCompeteGroups.add(artifact.group);
+			} else if (artifact.outcome === "winner") {
+				competeWinnerGroups.add(artifact.group);
+			}
+			if (artifact.resourceRoot !== undefined) {
+				let roots = competeGroupRoots.get(artifact.group);
+				if (roots === undefined) {
+					roots = new Set();
+					competeGroupRoots.set(artifact.group, roots);
+				}
+				roots.add(artifact.resourceRoot);
 			}
 			if (artifactReferencesKeptRun(artifact, keptRunIds)) {
 				protectedCompeteGroups.add(artifact.group);
+			}
+		}
+
+		for (const group of competeWinnerGroups) {
+			const roots = competeGroupRoots.get(group);
+			if (roots !== undefined && roots.size > 0) {
+				let allCleaned = true;
+				let anyPreserved = false;
+				for (const root of roots) {
+					const status = competeGroupPreservationStatus(root, group);
+					if (status === "preserved") {
+						anyPreserved = true;
+						break;
+					}
+					if (status !== "cleaned") allCleaned = false;
+				}
+				if (anyPreserved || (!allCleaned && !confirmedCompeteGroups.has(group))) {
+					protectedCompeteGroups.add(group);
+				}
+			} else if (!confirmedCompeteGroups.has(group)) {
+				protectedCompeteGroups.add(group);
 			}
 		}
 

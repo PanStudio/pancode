@@ -21,6 +21,8 @@ interface DirectoryMemorySpendEntry {
 	summary: TaskMemorySpendSummary;
 	readableFiles: number;
 	invalidRows: number;
+	attemptIds: ReadonlySet<string>;
+	unresolvedRefs: readonly string[];
 }
 
 const cache = new Map<string, { fingerprint: string; summary: TaskMemorySpendSummary }>();
@@ -117,11 +119,31 @@ export function readTaskMemorySpendSummary(stateDir: string = pancodeStateDir())
 		}
 		try {
 			const read = readCallJournalSync(directory);
+			const records = read.records.map(({ record }) => record);
+			const dirSummary = foldSideSurfaces(records).memory;
+			const attemptIds = new Set<string>();
+			for (const record of records) {
+				if (record.k === "call.started" || record.k === "call.settled") attemptIds.add(record.data.attemptId);
+			}
+			const unresolvedRefs: string[] = [];
+			if ((dirSummary.unresolvedCalls ?? 0) > 0) {
+				const seenRefs = new Set<string>();
+				for (const record of records) {
+					if (record.k !== "memory.step_decided" || !record.data.calls) continue;
+					for (const ref of record.data.calls) {
+						if (seenRefs.has(ref.attemptId)) continue;
+						seenRefs.add(ref.attemptId);
+						unresolvedRefs.push(ref.attemptId);
+					}
+				}
+			}
 			const entry: DirectoryMemorySpendEntry = {
 				fingerprint: dirFingerprint ?? "",
-				summary: foldSideSurfaces(read.records.map(({ record }) => record)).memory,
+				summary: dirSummary,
 				readableFiles: readdirSync(directory).filter(isTelemetryJournalFile).length,
 				invalidRows: read.skipped + read.damaged,
+				attemptIds,
+				unresolvedRefs,
 			};
 			if (dirFingerprint !== null) perDirectory.set(directory, entry);
 			entries.push(entry);
@@ -131,7 +153,16 @@ export function readTaskMemorySpendSummary(stateDir: string = pancodeStateDir())
 		} // Keep other scopes' known subtotal and retry failed reads (#434).
 	}
 	let summary: TaskMemorySpendSummary;
-	if (entries.some((entry) => (entry.summary.unresolvedCalls ?? 0) > 0)) {
+	// Refold all directories only when another directory holds an attempt an unresolved decision references, so one
+	// permanently unsettled decision does not force a full rescan on every journal append.
+	const hasCrossDirectoryUnresolved = entries.some(
+		(entry) =>
+			entry.unresolvedRefs.length > 0 &&
+			entries.some(
+				(other) => other !== entry && entry.unresolvedRefs.some((attemptId) => other.attemptIds.has(attemptId)),
+			),
+	);
+	if (hasCrossDirectoryUnresolved) {
 		unreadableFiles = scanUnreadableFiles;
 		const allRecords: TelemetryRecord[] = [];
 		let readableFiles = 0;
