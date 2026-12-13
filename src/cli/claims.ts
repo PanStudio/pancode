@@ -92,7 +92,7 @@ the claim lists which records changed, or that none did.
 A dispute is a worker disagreement kept past its dispatch: an agent-ledger
 review that did not pass, with the entry it targeted. Both sides are
 model-authored and inferred; no verdict is merged, and a dispute never backs
-memory.
+memory. A dispute names no check, so --check lists none.
 
 export writes this project's own grounded claims as JSON (stdout, or --out),
 with an origin naming the repository's root commit and origin remote, never a
@@ -552,8 +552,8 @@ export async function runClaimsCommand(args: string[]): Promise<number> {
 			);
 			for (const hypothesis of hypotheses) lines.push(...hypothesisListLines(hypothesis, view));
 		}
-		const disputes =
-			check === undefined ? read.disputes : read.disputes.filter((dispute) => dispute.target.path === check);
+		// A dispute targets a ledger entry, not a check, so --check selects none.
+		const disputes = check === undefined ? read.disputes : [];
 		if (disputes.length > 0) {
 			lines.push(
 				"",
