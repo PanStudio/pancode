@@ -44,6 +44,7 @@ export function sessionQuery(client: Client, id: string) {
 		// The event stream keeps the snapshot current: deltas fold into it, a revision gap and a reconnect
 		// invalidate it, and invalidation refetches an active query whatever its staleTime.
 		staleTime: Number.POSITIVE_INFINITY,
+		gcTime: 30 * 60_000,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
 	});

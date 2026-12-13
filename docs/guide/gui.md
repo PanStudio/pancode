@@ -614,6 +614,16 @@ The dialog has three steps, and nothing is sent before the `Send report` button 
 
 The dialog works through `GET /api/workspaces/:id/reports`, `POST /api/workspaces/:id/reports/plan`, `PATCH /api/workspaces/:id/reports/:draft`, `POST /api/workspaces/:id/reports/:draft/bundle`, `POST /api/workspaces/:id/reports/:draft/send` and `POST /api/workspaces/:id/reports/offer`. The report domain runs on the `ops` thread and posts through the operator's own `gh` or browser, as the terminal flow does.
 
+### How current the app is
+
+**Held sessions (`/sessions/:id`).** A session owned by this server stays live over the window's Server-Sent Events stream (`/api/events`), which folds deltas into the session buffer as they arrive and invalidates on a revision gap or reconnect. Idle session snapshots remain cached in memory for 30 minutes so switching back shows the conversation immediately. The top bar's Refresh button refetches the snapshot on demand, shows when it last updated, and warns when a refresh failed or live updates are disconnected while keeping the last received state visible with its time.
+
+**Terminal-held sessions.** When the owning terminal opened an `/attach` observer line, the web view follows it live over the attach observer stream and shows the time of the last received frame in its status line. Otherwise it polls the saved transcript every 5 seconds while the tab is visible, shows a Refresh button with the last update time, keeps the previous transcript with an inline warning when a refresh fails, and rechecks every 30 seconds whether the terminal has exited so the page switches to `Resume session` automatically.
+
+**Session lists.** Open sessions held by this server come from the overview read, invalidated by stream events and refetched on window focus. Saved and terminal sessions come from each expanded project's ledger read on the reads worker, polled every 30 seconds while visible and refetched on window focus. Both the Sessions page and each project's sessions page show a Refresh button with the last update time.
+
+**Session tasks, boards and settings.** Task boards and session trees for a held session are keyed by settled turns and refresh when `board.changed` or completed context work arrives over the stream. Settings pages refetch on window focus, picking up configuration edits written from a terminal session without reloading the page.
+
 ## Pages
 
 | Page | Content |

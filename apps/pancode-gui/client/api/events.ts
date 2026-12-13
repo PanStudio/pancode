@@ -246,8 +246,8 @@ export function subscribe(
 				) {
 					invalidate.add("sessions");
 				}
-				// The saved-task list costs the server an agent process per read. Open and parked tasks are drawn from
-				// the overview, so only a label or a task leaving the held set changes what the list shows.
+				// The saved-task list reads the project's ledger on the reads worker. Open and parked tasks are drawn from
+				// the overview, so only a label or a task leaving the held set needs an immediate stream invalidation.
 				if (
 					delta.type === "session.labelled" ||
 					(delta.type === "session.changed" &&

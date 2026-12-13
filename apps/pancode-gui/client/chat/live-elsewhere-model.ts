@@ -50,6 +50,7 @@ export interface LiveObserveState {
 	readonly pendingApprovals: ReadonlyArray<AcpAttachApproval>;
 	readonly pendingQuestions: ReadonlyArray<AcpAttachQuestion>;
 	readonly notice: string | null;
+	readonly updatedAt: number;
 }
 
 export function initialLiveObserveState(): LiveObserveState {
@@ -67,12 +68,14 @@ export function initialLiveObserveState(): LiveObserveState {
 		pendingApprovals: [],
 		pendingQuestions: [],
 		notice: null,
+		updatedAt: 0,
 	};
 }
 
 /** Replace the entire observed state with one fresh snapshot (initial join or reconnect). Never appends. */
 export function applyLiveObserveSnapshot(
 	joined: AcpAttachJoinResult & { readonly subscriptionId?: string },
+	now: number,
 ): LiveObserveState {
 	return {
 		connection: "live",
@@ -88,6 +91,7 @@ export function applyLiveObserveSnapshot(
 		pendingApprovals: joined.snapshot.pendingApprovals,
 		pendingQuestions: joined.snapshot.pendingQuestions,
 		notice: null,
+		updatedAt: now,
 	};
 }
 
@@ -96,18 +100,22 @@ function upsertByRequestId<T extends { requestId: string }>(items: ReadonlyArray
 }
 
 /** Fold one keyed live update into the active watch, ignoring any late frame from a prior subscription. */
-export function applyLiveObserveUpdate(state: LiveObserveState, update: AcpAttachUpdateNotification): LiveObserveState {
+export function applyLiveObserveUpdate(
+	state: LiveObserveState,
+	update: AcpAttachUpdateNotification,
+	now: number,
+): LiveObserveState {
 	if (state.watchId === null || update.watchId !== state.watchId) return state;
 	const { event } = update;
 	switch (event.type) {
 		case "block":
 			return state.blocks.some((item) => item.key === event.key)
 				? state
-				: { ...state, blocks: [...state.blocks, { key: event.key, block: event.block }] };
+				: { ...state, blocks: [...state.blocks, { key: event.key, block: event.block }], updatedAt: now };
 		case "replay":
-			return { ...state, blocks: event.blocks, omitted: event.omitted };
+			return { ...state, blocks: event.blocks, omitted: event.omitted, updatedAt: now };
 		case "status":
-			return { ...state, status: event.status };
+			return { ...state, status: event.status, updatedAt: now };
 		case "control": {
 			const next = event.control;
 			if (next.sessionId !== update.sessionId) return state;
@@ -116,18 +124,31 @@ export function applyLiveObserveUpdate(state: LiveObserveState, update: AcpAttac
 				if (state.control.mode === "ended" && next.mode !== "ended") return state;
 				if (next.seq <= state.control.seq) return state;
 			}
-			return { ...state, control: next };
+			return { ...state, control: next, updatedAt: now };
 		}
 		case "approval.open":
-			return { ...state, pendingApprovals: upsertByRequestId(state.pendingApprovals, event.request) };
+			return { ...state, pendingApprovals: upsertByRequestId(state.pendingApprovals, event.request), updatedAt: now };
 		case "approval.closed":
-			return { ...state, pendingApprovals: state.pendingApprovals.filter((item) => item.requestId !== event.requestId) };
+			return {
+				...state,
+				pendingApprovals: state.pendingApprovals.filter((item) => item.requestId !== event.requestId),
+				updatedAt: now,
+			};
 		case "question.open":
-			return { ...state, pendingQuestions: upsertByRequestId(state.pendingQuestions, event.request) };
+			return { ...state, pendingQuestions: upsertByRequestId(state.pendingQuestions, event.request), updatedAt: now };
 		case "question.closed":
-			return { ...state, pendingQuestions: state.pendingQuestions.filter((item) => item.requestId !== event.requestId) };
+			return {
+				...state,
+				pendingQuestions: state.pendingQuestions.filter((item) => item.requestId !== event.requestId),
+				updatedAt: now,
+			};
 		case "detached":
-			return { ...state, connection: event.ownerStopped ? "ended" : "reconnecting", notice: event.reason };
+			return {
+				...state,
+				connection: event.ownerStopped ? "ended" : "reconnecting",
+				notice: event.reason,
+				updatedAt: now,
+			};
 		case "event":
 			return state;
 	}
