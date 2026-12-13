@@ -43,7 +43,3 @@ export async function resolveToken(
 	if (resolution.refused) throw new Error(resolution.detail ?? `credential refused for connection '${connection.id}'`);
 	return resolution.apiKey ?? undefined;
 }
-
-export function errorText(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
-}

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
+import { expandHome } from "./expand-home.js";
 
 const COMMAND_RESULT_TTL_MS = 5 * 60_000;
 const commandResultCache = new Map<string, { value: string; expiresAt: number }>();
@@ -70,15 +71,11 @@ function expandConfigValue(value: string, options?: ResolveConfigValueOptions): 
 export function expandConfigPath(value: string, options?: ResolveConfigValueOptions): string {
 	const cwd = options?.cwd ?? process.cwd();
 	const expandedEnv = expandConfigValue(value.trim(), options);
-	let expanded = expandedEnv;
-	if (expanded === "~") {
-		expanded = homedir();
-	} else if (expanded.startsWith(`~${sep}`) || expanded.startsWith("~/")) {
-		expanded = `${homedir()}${expanded.slice(1)}`;
-	} else if (expanded.startsWith("~")) {
-		expanded = join(homedir(), expanded.slice(1));
-	}
-	return resolve(cwd, expanded);
+	const expanded = expandHome(expandedEnv);
+	return resolve(
+		cwd,
+		expanded === expandedEnv && expanded.startsWith("~") ? join(homedir(), expanded.slice(1)) : expanded,
+	);
 }
 
 function resolveStaticConfigValue(config: string, options?: ResolveConfigValueOptions): string | undefined {

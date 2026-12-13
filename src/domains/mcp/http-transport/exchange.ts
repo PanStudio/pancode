@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { boundedExternalDiagnostic } from "../../../core/external-diagnostic.js";
+import { errorText } from "../../../core/type-guards.js";
 import { mcpScopeList, parseWwwAuthenticate } from "../oauth.js";
 import { McpError, parseJsonRpcLine } from "../protocol.js";
 import type { McpSendOptions } from "../transport.js";
@@ -10,7 +11,6 @@ import {
 	ERROR_BODY_BYTES,
 	ERROR_BODY_READ_BYTES,
 	type Exchange,
-	errorText,
 	fetchFailure,
 	headersFor,
 	MAX_REDIRECTS,

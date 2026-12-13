@@ -3,6 +3,7 @@
 import { isIPv6 } from "node:net";
 import { homedir, hostname, userInfo } from "node:os";
 import { basename, sep } from "node:path";
+import { escapeRegExp } from "../../core/escape-regexp.js";
 import { sha256Hex } from "../../core/hash.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { knownSecretValues } from "../../core/sandbox/env-scrub.js";
@@ -89,6 +90,8 @@ export const CANARY_MIN_LENGTH = 4;
  * still found where it is precise: inside the workspace path, which is matched exactly.
  */
 const PRODUCT_WORDS: ReadonlyArray<string> = [
+	"architect",
+	"harness",
 	...SETTINGS_FIELD_NAMES,
 	...[...RUNTIME_VOCABULARY, ...BILLING_PROVIDERS].flatMap((id) => [
 		id,
@@ -170,10 +173,6 @@ const NAME_START = "(?:(?<![A-Za-z0-9])|(?<=\\\\[ntr]|%2[Ff]))";
 
 function maskId(kind: MaskKind, value: string): string {
 	return `${kind}-${sha256Hex(`${kind}\u0000${value.toLowerCase()}`).slice(0, 8)}`;
-}
-
-export function escapeRegExp(value: string): string {
-	return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
 const SEG_CHARS = "[\\p{L}\\p{N}._~@%+=-]";

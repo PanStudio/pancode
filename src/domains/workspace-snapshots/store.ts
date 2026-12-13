@@ -5,6 +5,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { errorText } from "../../core/type-guards.js";
 import { recordedSessionIds, sessionRecorded } from "../../engine/session.js";
 import { GITLINK_MODE, type GitCall, parseRawDiff, runGit, SnapshotUnavailableError } from "./git.js";
 import {
@@ -255,10 +256,6 @@ function sessionIdProblem(id: string): string | null {
 	return shaped && id.length <= 128 && !id.endsWith(".lock")
 		? null
 		: `session id ${JSON.stringify(id)} cannot name a snapshot ref`;
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /**

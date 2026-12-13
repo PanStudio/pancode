@@ -5,7 +5,7 @@ export { createSystemOne } from "./factory.js";
 export type { ProfileId } from "./profiles.js";
 export { pointQuestion, yesNo } from "./questions.js";
 export { noteSystemOneCall } from "./runner.js";
-export { parseRouteList } from "./selection.js";
+export { parseRouteList, resolveDecideRoutes } from "./selection.js";
 export type {
 	DecisionEngine,
 	EngineDestination,

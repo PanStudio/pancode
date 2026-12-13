@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * There is exactly one schema: the file on disk and the in-memory shape use
- * the same version-2 key names (`connections`, `chat.connection`, ...). Validation is
+ * the same version-2 key names (`connections`, `routes.chat`, ...). Validation is
  * strict: unknown keys and type violations are errors carrying the exact key
  * path. Missing keys take DEFAULT_SETTINGS values.
  */

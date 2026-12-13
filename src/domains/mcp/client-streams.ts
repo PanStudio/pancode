@@ -8,7 +8,7 @@
  */
 
 import { clampTimerDelayMs } from "../../core/timers.js";
-import { isRecord } from "../../core/type-guards.js";
+import { errorText, isRecord } from "../../core/type-guards.js";
 import type {
 	McpEventStream,
 	McpEventStreamHandlers,
@@ -17,7 +17,7 @@ import type {
 	McpSubscriptionFilter,
 } from "./client.js";
 import type { McpInitialization } from "./client-init.js";
-import { errorMessage, type McpSession, serverText } from "./client-session.js";
+import { type McpSession, serverText } from "./client-session.js";
 import {
 	MCP_EVENT_LIST_CAP,
 	MCP_EVENT_LIST_PAGE_CAP,
@@ -77,7 +77,7 @@ export function createMcpStreams(session: McpSession, ready: () => McpInitializa
 				refuse(new McpError("server", `mcp server ${id} ended the subscription before acknowledging it`));
 			},
 			(error: unknown) => {
-				refuse(error instanceof McpError ? error : new McpError("protocol", errorMessage(error)));
+				refuse(error instanceof McpError ? error : new McpError("protocol", errorText(error)));
 			},
 		);
 		void ended.finally(() => {
@@ -222,7 +222,7 @@ export function createMcpStreams(session: McpSession, ready: () => McpInitializa
 			(value) => value,
 			(error: unknown) => {
 				if (cancelled) return null;
-				return endCause ?? (error instanceof McpError ? error : new McpError("protocol", errorMessage(error)));
+				return endCause ?? (error instanceof McpError ? error : new McpError("protocol", errorText(error)));
 			},
 		);
 		void ended.finally(() => {

@@ -35,7 +35,7 @@ import { signalSandboxPayload } from "../../core/sandbox/signal.js";
 import type { SandboxLaunchOutcome } from "../../core/sandbox/types.js";
 import { planSandboxedSpawn } from "../../core/sandbox/worker-process.js";
 import { sleep } from "../../core/timers.js";
-import { errorMessage } from "./client-session.js";
+import { errorText } from "../../core/type-guards.js";
 import { createLineFramer, encodeJsonRpcMessage, McpError } from "./protocol.js";
 import type {
 	McpOutboundMessage,
@@ -134,7 +134,7 @@ export function containedCwd(spec: McpStdioServerSpec, workspaceRoot: string): s
 		real = realpathSync(lexical);
 		if (!statSync(real).isDirectory()) return new Error(`cwd is not a directory: ${lexical}`);
 	} catch (error) {
-		return new Error(`cwd cannot be resolved: ${lexical} (${errorMessage(error)})`);
+		return new Error(`cwd cannot be resolved: ${lexical} (${errorText(error)})`);
 	}
 	try {
 		resolveSafeCwd(real, realRoot);
@@ -436,7 +436,7 @@ export function createMcpStdioTransport(
 		} catch (error) {
 			releaseSandbox();
 			settleLaunch("launch-failed");
-			fatal(new McpError("spawn", `mcp server ${spec.id} failed to start: ${errorMessage(error)}`), true);
+			fatal(new McpError("spawn", `mcp server ${spec.id} failed to start: ${errorText(error)}`), true);
 			return false;
 		}
 		child = proc;

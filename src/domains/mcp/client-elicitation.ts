@@ -9,8 +9,8 @@
  */
 
 import { performance } from "node:perf_hooks";
-import { isRecord } from "../../core/type-guards.js";
-import { type ActiveCall, errorMessage, type McpSession, serverText } from "./client-session.js";
+import { errorText, isRecord } from "../../core/type-guards.js";
+import { type ActiveCall, type McpSession, serverText } from "./client-session.js";
 import {
 	formContentErrors,
 	type McpElicitationContext,
@@ -100,7 +100,7 @@ export function createMcpElicitation(session: McpSession): McpElicitation {
 			answer = await elicitationHandler(asked, context);
 		} catch (error) {
 			if (signal.aborted) throw new McpError("aborted", "elicitation aborted");
-			return cancelled(`the prompt failed: ${errorMessage(error)}`);
+			return cancelled(`the prompt failed: ${errorText(error)}`);
 		} finally {
 			const pausedMs = performance.now() - began;
 			for (const call of calls) call.pausedMs += pausedMs;

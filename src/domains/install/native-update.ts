@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { dirname, join } from "node:path";
+import { errorText } from "../../core/type-guards.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import type { Installation } from "./install-method.js";
 import { readInstallerRecord } from "./install-method.js";
@@ -55,12 +56,12 @@ const WRAPPER = String.raw`
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const errorText = (e) => (e instanceof Error ? e.message : String(e));
 const [file, args, out, from, to, attempt, installRoot, stateDir, restartBackground] = JSON.parse(process.argv[1]);
 const r = spawnSync(file, args, { stdio: ["ignore", "ignore", "pipe"], timeout: ${NATIVE_UPDATE_TIMEOUT_MS}, killSignal: "SIGTERM", windowsHide: true, maxBuffer: 1 << 20 });
 const last = String(r.stderr || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean).pop();
 const detail = r.status === 0 ? "" : r.error && r.error.code === "ETIMEDOUT" ? "timed out after 10 minutes" : last || (r.signal ? "killed by " + r.signal : "exit " + r.status);
-fs.writeFileSync(out + ".tmp", JSON.stringify({ at: Date.now(), from, to, ok: r.status === 0, exitCode: r.status, detail: detail.slice(0, 160), pid: process.pid, attempt }));
-fs.renameSync(out + ".tmp", out);
+const payload = { at: Date.now(), from, to, ok: r.status === 0, exitCode: r.status, detail: detail.slice(0, 160), pid: process.pid, attempt };
 if (r.status === 0 && restartBackground) {
 	try {
 		const canonical = (p) => {
@@ -86,12 +87,21 @@ if (r.status === 0 && restartBackground) {
 				if (fs.existsSync(entry) && fs.existsSync(manifest.node)) {
 					const cleanEnv = Object.assign({}, process.env);
 					delete cleanEnv.PANCODE_PACKAGE_ROOT;
-					spawnSync(manifest.node, [entry, "gui", "background", "restart", "--if-idle"], { stdio: "ignore", timeout: 60000, windowsHide: true, env: cleanEnv });
+					const restart = spawnSync(manifest.node, [entry, "gui", "background", "restart", "--if-idle"], { stdio: ["ignore", "ignore", "pipe"], timeout: 60000, windowsHide: true, env: cleanEnv, maxBuffer: 1 << 20 });
+					if (restart.error) throw restart.error;
+					if (restart.status !== 0) {
+						const restartLast = String(restart.stderr || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean).pop();
+						throw new Error(restartLast || (restart.signal ? "killed by " + restart.signal : "exit " + restart.status));
+					}
 				}
 			}
 		}
-	} catch {}
+	} catch (err) {
+		payload.restartError = errorText(err);
+	}
 }
+fs.writeFileSync(out + ".tmp", JSON.stringify(payload));
+fs.renameSync(out + ".tmp", out);
 `;
 
 /**
@@ -183,6 +193,6 @@ export async function runNativeBackgroundUpdate(
 		if (child.pid === undefined) return skipped("could not start the installer");
 		return { ok: true, exitCode: null, detail: "", pid: child.pid };
 	} catch (error) {
-		return skipped(error instanceof Error ? error.message : String(error));
+		return skipped(errorText(error));
 	}
 }

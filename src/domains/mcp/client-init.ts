@@ -8,11 +8,10 @@
  */
 
 import { sleep } from "../../core/timers.js";
-import { isRecord } from "../../core/type-guards.js";
+import { errorText, isRecord } from "../../core/type-guards.js";
 import type { McpClient, McpServerInfo, McpSubscriptionFilter } from "./client.js";
 import {
 	ELICITATION_CAPABILITY,
-	errorMessage,
 	freshnessOf,
 	MCP_CLIENT_NAME,
 	type McpSession,
@@ -148,7 +147,7 @@ export function createMcpInitialization(session: McpSession, subscribe: McpClien
 		try {
 			result = await request("server/discover", {}, initializeTimeoutMs, signal, onId);
 		} catch (error) {
-			const cause = error instanceof McpError ? error : new McpError("protocol", errorMessage(error));
+			const cause = error instanceof McpError ? error : new McpError("protocol", errorText(error));
 			const answered = cause.code === "server" && isRecord(cause.data) ? cause.data : null;
 			if (answered?.code === MCP_UNSUPPORTED_PROTOCOL_VERSION) {
 				const data = isRecord(answered.data) ? answered.data : {};
@@ -255,7 +254,7 @@ export function createMcpInitialization(session: McpSession, subscribe: McpClien
 					result = await handshake();
 				} catch (error) {
 					if (cachedLegacy) http.forgetEra();
-					const cause = error instanceof McpError ? error : new McpError("protocol", errorMessage(error));
+					const cause = error instanceof McpError ? error : new McpError("protocol", errorText(error));
 					fail(new McpError(cause.code, `initialize failed: ${cause.message}`, cause.data));
 					await close();
 					throw closedError();
@@ -320,7 +319,7 @@ export function createMcpInitialization(session: McpSession, subscribe: McpClien
 			try {
 				result = await (pendingHandshake ?? handshake());
 			} catch (error) {
-				const cause = error instanceof McpError ? error : new McpError("protocol", errorMessage(error));
+				const cause = error instanceof McpError ? error : new McpError("protocol", errorText(error));
 				fail(new McpError(cause.code, `initialize failed: ${cause.message}`, cause.data));
 				await close();
 				throw closedError();

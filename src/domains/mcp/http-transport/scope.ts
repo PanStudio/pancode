@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { isRecord } from "../../../core/type-guards.js";
+import { errorText, isRecord } from "../../../core/type-guards.js";
 import { encodeMcpHeaderValue, mcpNameSource, mcpParamHeaderValues } from "../http-headers.js";
 import type { McpHttpAuthorizer } from "../http-transport.js";
 import type { JsonRpcId, JsonRpcMessage } from "../protocol.js";
@@ -70,10 +70,6 @@ export interface McpHttpTransportScope {
 	readonly deliver: (frame: JsonRpcMessage) => void;
 	readonly failExchange: (exchange: Exchange, message: string) => void;
 	readonly accept: (exchange: Exchange | null, parsed: JsonRpcMessage | McpError) => boolean;
-}
-
-export function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /** The code and message of a fetch rejection's underlying socket or TLS error. */

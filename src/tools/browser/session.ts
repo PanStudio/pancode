@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,6 +10,7 @@ import { makeDirectorySync } from "../../core/make-directory.js";
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import { type MainSandboxPolicy, planMainSandboxSpawn } from "../../core/sandbox/main-session.js";
 import { workerSandboxConfigured } from "../../core/sandbox/worker-process.js";
+import { pancodeCacheDir } from "../../core/xdg.js";
 import type { BrowserComponent } from "../../domains/install/browser-component.js";
 import type { BrowserReply, BrowserRequest } from "./protocol.js";
 
@@ -49,6 +49,27 @@ interface BrowserCallOptions {
 	signal?: AbortSignal;
 	/** Host-side ceiling; a run past it is cancelled so the pages survive. */
 	timeoutMs: number;
+}
+
+function createBrowserScratchDir(sessionId: string): string {
+	const parent = path.join(pancodeCacheDir(), "browser");
+	makeDirectorySync(parent, 0o700);
+	const stats = lstatSync(parent);
+	if (stats.isSymbolicLink() || !stats.isDirectory()) {
+		throw new Error(`browser scratch parent ${parent} is not a plain directory`);
+	}
+	const uid = process.getuid?.();
+	if (uid !== undefined && stats.uid !== uid) {
+		throw new Error(`browser scratch parent ${parent} belongs to another user`);
+	}
+	const prefix = `pancode-browser-${sessionId.replace(/[^\w.-]+/gu, "-")}-`;
+	const dir = mkdtempSync(path.join(parent, prefix));
+	try {
+		chmodSync(dir, 0o700);
+	} catch {
+		// Non-POSIX filesystems may not support chmod; mkdtempSync already creates owner-only directories on POSIX.
+	}
+	return dir;
 }
 
 function removeScratchDir(scratchDir: string): void {
@@ -100,7 +121,7 @@ class BrowserWorker {
 		component: BrowserComponent,
 		sandbox: MainSandboxPolicy | undefined,
 		workspace: string,
-		scratchDir: string,
+		sessionId: string,
 		grantedHosts: ReadonlyArray<string>,
 		hermetic: boolean,
 		key: string,
@@ -112,9 +133,10 @@ class BrowserWorker {
 		const argv = browserDriverArgv();
 		const plan = sandbox !== undefined ? planMainSandboxSpawn(sandbox, { argv }, workspace) : null;
 		if (plan?.kind === "refused") throw new Error(plan.message);
+		let scratchDir: string | undefined;
 		let child: ChildProcessWithoutNullStreams;
 		try {
-			makeDirectorySync(scratchDir);
+			scratchDir = createBrowserScratchDir(sessionId);
 			child = spawn(plan ? plan.file : (argv[0] as string), plan ? plan.args : argv.slice(1), {
 				cwd: workspace,
 				env: buildSafeToolEnv({ TMPDIR: scratchDir }),
@@ -123,7 +145,7 @@ class BrowserWorker {
 			});
 		} catch (error) {
 			plan?.afterExit?.();
-			removeScratchDir(scratchDir);
+			if (scratchDir !== undefined) removeScratchDir(scratchDir);
 			throw error;
 		}
 		if (plan?.afterExit) child.once("exit", plan.afterExit);
@@ -349,12 +371,11 @@ export class BrowserSessions {
 		}
 		let pending = this.starting.get(call.sessionId);
 		if (!pending) {
-			const scratchDir = path.join(tmpdir(), `pancode-browser-${call.sessionId.replace(/[^\w.-]+/gu, "-")}`);
 			pending = BrowserWorker.start(
 				call.component,
 				sandbox,
 				call.workspace,
-				scratchDir,
+				call.sessionId,
 				call.grantedHosts,
 				call.hermetic,
 				key,
