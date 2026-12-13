@@ -7,6 +7,7 @@ import { PANCODE_ARTIFACT_DIR } from "../core/artifact-paths.js";
 import { sha256Hex } from "../core/hash.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { pancodeWorkspaceRoot } from "../core/project-root.js";
 import { codemapPath } from "../domains/context/codewiki/artifact.js";
 import { type CodewikiCoordinatedResult, coordinateCodewikiWrite } from "../domains/context/codewiki/coordinator.js";
 import type { Codewiki } from "../domains/context/codewiki/schema.js";
@@ -150,8 +151,9 @@ export async function runContextMapCommand(args: string[]): Promise<number> {
 		process.stderr.write(`pancode context map: unknown flag: ${arg}\n`);
 		return 2;
 	}
-	const cwd = process.cwd();
-	const target = out ? path.resolve(cwd, out) : defaultRepoMapPath(cwd);
+	// The index and the map belong to the project's one .pancode/, wherever in the project this runs.
+	const cwd = pancodeWorkspaceRoot(process.cwd());
+	const target = out ? path.resolve(out) : defaultRepoMapPath(cwd);
 	if (!/\.html?$/i.test(target)) {
 		process.stderr.write("pancode context map: output path must end in .html or .htm\n");
 		return 2;

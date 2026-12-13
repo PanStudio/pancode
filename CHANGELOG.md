@@ -16,6 +16,7 @@
 - `pancode fleet hosts` prints its help and exits 2 only for a mistyped command; a failed SSH, install or test step now prints just the error and exits 1. `pancode claims export --out` and `pancode archive export --out` to a path that cannot be written print the error and exit 1 instead of recording a crash. `pancode context reset` without a terminal and without `--yes` exits 2 and changes nothing, and declining the reset exits 1, where both used to exit 0.
 - `pancode claims list --check <id>` no longer filters disputes by comparing the check id to a file path; disputes name no check, so it lists none and the help says so.
 - `pancode doctor` no longer fails its storage check when a running session renames a state file while doctor measures it. `pancode fleet status` on a host that shares its state directory with another no longer shows the other host's running runs as `dead`.
+- `pancode context map`, `context index` and `context refresh` run from a subdirectory write the project's codemap at the project root instead of creating a second `.pancode/` in that subdirectory.
 
 ## 0.9.10 - 2026-12-13
 
