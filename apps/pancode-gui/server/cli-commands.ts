@@ -5,6 +5,7 @@ import { Value } from "typebox/value";
 import { ArenaChoice, ArenaMatchId, ArenaNote, ArenaStartRequest } from "../contracts/arena.js";
 import { Id, Sha256 } from "../contracts/common.js";
 import { HostAdd, HostId } from "../contracts/hosts.js";
+import { USAGE_WINDOW_DAYS } from "../contracts/reports.js";
 import { ResearchCampaignId, ResearchStartRequest } from "../contracts/research.js";
 import { MemoryDecision, MemoryId, TrustSurface } from "../contracts/review.js";
 import { AppProblem } from "./services/problem.js";
@@ -91,9 +92,13 @@ export function commandPlan(input: unknown, cwd?: string): { argv: string[]; out
 		case "hub.verifiers":
 			return { argv: ["verifiers", "inspect", "--json"], output: "json" };
 		case "usage.report":
-			if (input.installation) return { argv: ["usage", "report", "--days", "30", "--json"], output: "json" };
+			if (input.installation)
+				return { argv: ["usage", "report", "--days", String(USAGE_WINDOW_DAYS), "--json"], output: "json" };
 			if (!cwd) throw new AppProblem("validation", "A canonical workspace is required for usage.");
-			return { argv: ["usage", "report", "--repo", cwd, "--days", "30", "--json"], output: "json" };
+			return {
+				argv: ["usage", "report", "--repo", cwd, "--days", String(USAGE_WINDOW_DAYS), "--json"],
+				output: "json",
+			};
 		case "run.verify":
 			return { argv: ["fleet", "verify", input.id, "--json"], output: "json" };
 		case "connections.use":

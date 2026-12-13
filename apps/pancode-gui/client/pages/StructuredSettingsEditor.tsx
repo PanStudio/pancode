@@ -81,8 +81,8 @@ export function StructuredSettingsEditor({
 							type={field.kind === "number" ? "number" : "text"}
 							min={field.kind === "number" ? 1 : undefined}
 							value={text}
-							list={field.key === "connection" ? `${id}-connections` : undefined}
-							placeholder={field.kind === "list" ? "Comma-separated values" : "Default"}
+							list={field.key === "connection" || field.key === "route" ? `${id}-connections` : undefined}
+							placeholder={field.placeholder ?? (field.kind === "list" ? "Comma-separated values" : "Default")}
 							onChange={(event) => {
 								const input = event.target.value;
 								// Keep the user's punctuation and partial numbers while serializing the runtime value.

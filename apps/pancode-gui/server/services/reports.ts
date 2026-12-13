@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { UsagePerformance, type UsageReport } from "../../contracts/reports.js";
+import type { UsageReport } from "../../contracts/reports.js";
+import { USAGE_WINDOW_DAYS, UsagePerformance } from "../../contracts/reports.js";
 import { TelemetryCache, TelemetryCost, TelemetrySession } from "../../contracts/telemetry.js";
 import type { CliRunner } from "./cli-runner.js";
 import { AppProblem } from "./problem.js";
@@ -51,8 +52,8 @@ export class ReportsService {
 		return {
 			schema: "experimental",
 			workspaceId,
-			windowDays: 30,
-			from: new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString(),
+			windowDays: USAGE_WINDOW_DAYS,
+			from: new Date(now - USAGE_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString(),
 			to: new Date(now).toISOString(),
 			facts: [
 				{ name: "sessions", values: report.sessions },
@@ -68,7 +69,6 @@ export class ReportsService {
 					values: { sessionId: cache.sessionId, report: cache },
 				})),
 			],
-			opportunities: [],
 			...(report.performance ? { performance: report.performance } : {}),
 			...(economy ? { economy } : {}),
 		};

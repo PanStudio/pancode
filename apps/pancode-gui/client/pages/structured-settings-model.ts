@@ -71,6 +71,14 @@ export function structuredFieldValue(kind: StructuredField["kind"], input: strin
 			.split(",")
 			.map((value) => value.trim())
 			.filter(Boolean);
+	if (kind === "route") {
+		const targets = input
+			.split(",")
+			.map((value) => value.trim())
+			.filter(Boolean);
+		if (targets.length === 0) return "";
+		return targets.length === 1 ? targets[0] : targets;
+	}
 	return input;
 }
 
