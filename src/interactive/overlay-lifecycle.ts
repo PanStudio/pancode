@@ -234,6 +234,7 @@ export interface OverlayLifecycleController {
 		readonly startup?: boolean;
 		readonly sections?: ReadonlyArray<WhatsNewSection>;
 		readonly to?: string;
+		readonly onOpened?: () => void;
 	}): boolean;
 	openSkillsHubState(request?: HubOpenRequest): void;
 	openExtensionsOverlayState(): void;
@@ -444,6 +445,7 @@ function createWhatsNewOpener(
 		readonly startup?: boolean;
 		readonly sections?: ReadonlyArray<WhatsNewSection>;
 		readonly to?: string;
+		readonly onOpened?: () => void;
 	}): boolean => {
 		const startup = options?.startup === true;
 		const sections =
@@ -490,10 +492,12 @@ function createWhatsNewOpener(
 					noticeSink: deps.busNoticeSink,
 					onClose: transitions.close,
 				});
-				if (!handle) return;
-				transitions.state = "whats-new";
-				transitions.handle = handle;
-				deps.tui.requestRender();
+				if (handle) {
+					transitions.state = "whats-new";
+					transitions.handle = handle;
+					deps.tui.requestRender();
+				}
+				options?.onOpened?.();
 			},
 			(error) => {
 				opening = false;

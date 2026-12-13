@@ -828,8 +828,10 @@ function renderExpandedRail(
 				);
 				const rawText = member.folder ? `${member.label} ${GLYPH.sep} ${member.folder}` : member.label;
 				const memberWidth = Math.max(1, textWidth - 2);
-				// One-row entry: show the hidden tail on the selection band (#46).
-				const text = banded ? clipTail(rawText, memberWidth) : clipPlain(rawText, memberWidth);
+				// One-row entry: reveal a clipped session name tail on the band before the folder tail (#46).
+				const text = banded
+					? clipTail(visibleWidth(member.label) > memberWidth ? member.label : rawText, memberWidth)
+					: clipPlain(rawText, memberWidth);
 				paintAt(memberY, `  ${marker} ${theme.fg(member.current ? "body" : "secondaryDescription", text)}`, banded);
 			}
 			if (member.usage) {
@@ -1042,20 +1044,27 @@ interface RailMouseContext {
  * popup, or the rail menu off a row.
  */
 function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): TuiMouseEventResult | undefined {
-	if (event.shift || event.ctrl || event.alt) return undefined;
-	// Captured resize drags carry local coordinates past the rail's edge, so handle them before bounds checks (#46).
+	// Captured resize drags cross the rail's edge and must finish even with modifiers held (#46).
+	let endedStaleResize = false;
 	if (ctx.resizing) {
 		if (event.type === "drag") return { handled: true, render: ctx.resizeTo(event.x + 1) };
 		if (event.type === "release") {
 			ctx.resizeEnd();
 			return { handled: true, render: true };
 		}
+		if (event.type === "move" || event.type === "press") {
+			ctx.resizeEnd();
+			endedStaleResize = true;
+		}
 	}
+	if (event.shift || event.ctrl || event.alt) return undefined;
 	if (event.x < 0 || event.x >= ctx.width || event.y < 0 || event.y >= ctx.height) return undefined;
 	if (!ctx.live()) return undefined;
 	const done = { handled: true, render: true } as const;
 	if (!ctx.collapsed && event.x === ctx.width - 1) {
-		if (event.type === "move") return { handled: true, render: ctx.hover(null, null, null, true) };
+		if (event.type === "move") {
+			return { handled: true, render: ctx.hover(null, null, null, true) || endedStaleResize };
+		}
 		if (event.type === "press" && event.button === "left") {
 			ctx.resizeStart();
 			return { handled: true, capture: true, render: true };
@@ -1073,11 +1082,12 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): TuiMouseEventRe
 	const folderHit = at("folder");
 	const viewHit = at("view");
 	if (event.type === "move") {
-		if (ctx.collapsed) return { handled: true, render: false };
+		if (ctx.collapsed) return { handled: true, render: endedStaleResize };
 		const key = folderHit && !ctx.menuOpen ? null : stopAt(ctx.hits, ctx.menuOpen, event.x, event.y);
 		return {
 			handled: true,
-			render: ctx.hover(key, ctx.menuOpen ? null : (folderHit?.hit ?? null), viewHit?.view ?? null, false),
+			render:
+				ctx.hover(key, ctx.menuOpen ? null : (folderHit?.hit ?? null), viewHit?.view ?? null, false) || endedStaleResize,
 		};
 	}
 	if (event.type === "wheel") {
@@ -1095,7 +1105,7 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): TuiMouseEventRe
 	if (ctx.collapsed) {
 		if (event.button === "left") ctx.toggle();
 		// Swallow right-click on the collapsed PanCode rail stub so no foreign host menu leaks.
-		return { handled: true, render: event.button === "left" };
+		return { handled: true, render: event.button === "left" || endedStaleResize };
 	}
 	if (event.button === "right") {
 		// Picking a folder with the mouse hands the rail the keyboard, so arrows keep walking from there.
@@ -1119,7 +1129,7 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): TuiMouseEventRe
 		ctx.focus();
 		ctx.folders.press(folderHit.hit, event.x);
 	} else if (actionHit) ctx.trigger(actionHit.action);
-	else if (ctx.folders?.closeMenu() !== true) return { handled: true, render: false };
+	else if (ctx.folders?.closeMenu() !== true) return { handled: true, render: endedStaleResize };
 	return done;
 }
 
@@ -1240,6 +1250,16 @@ const ESC = String.fromCharCode(27);
 const FOCUS_OUT = `${ESC}[O`;
 const PASTE_START = `${ESC}[200~`;
 const SGR_MOUSE = new RegExp(`${ESC}\\[<(\\d+);(\\d+);\\d+([Mm])`, "gu");
+
+/** Whether `data` holds a focus-out report or an SGR mouse release report (never pasted text). */
+function endsResizeGesture(data: string): boolean {
+	if (data.startsWith(PASTE_START)) return false;
+	if (data.includes(FOCUS_OUT)) return true;
+	for (const match of data.matchAll(SGR_MOUSE)) {
+		if (match[3] === "m") return true;
+	}
+	return false;
+}
 
 /**
  * `pressed` when `data` holds a button press past `width` cells: the wheel, motion and a release never count (#44).
@@ -1780,11 +1800,16 @@ function createRailPointer(deps: {
 		},
 		trackPointer(input: string): void {
 			const st = deps.state();
-			const outside = st.disposed ? null : pointerOutsideRail(input, st.renderedWidth);
-			if (outside === null) return;
-			if (hover(null, null, null, false)) deps.options.requestRender();
-			if (outside !== "pressed") return;
-			deps.blur();
+			if (st.disposed) return;
+			let changed = false;
+			if (deps.resize.isResizing() && endsResizeGesture(input)) {
+				deps.resize.end();
+				changed = true;
+			}
+			const outside = pointerOutsideRail(input, st.renderedWidth);
+			if (outside !== null && hover(null, null, null, false)) changed = true;
+			if (changed) deps.options.requestRender();
+			if (outside === "pressed") deps.blur();
 		},
 	};
 }
