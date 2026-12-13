@@ -24,7 +24,7 @@ import {
 } from "./safe-exec.js";
 import type { EgressReport } from "./sandbox/egress/bridge.js";
 import { holdsNamedCredential, knownSecretValues, scrubSandboxEnv } from "./sandbox/env-scrub.js";
-import type { SandboxLaunchLabel, SandboxLaunchRecord } from "./sandbox/launch-record.js";
+import type { SandboxLaunchRecord } from "./sandbox/launch-record.js";
 import type { MainSandboxPolicy } from "./sandbox/main-session.js";
 import { killLiveResourceScopes } from "./sandbox/resource-limits.js";
 import { signalSandboxPayload } from "./sandbox/signal.js";
@@ -105,8 +105,6 @@ interface RunBashCommandOptions {
 	onOutput?: BashOutputListener;
 	/** Set by the bash tool for a contained main-session call: it runs in the main-session sandbox with this policy. */
 	shellSandbox?: MainSandboxPolicy;
-	/** Names what launched the command in its sandbox record; absent, the record says `shell`. */
-	launchLabel?: SandboxLaunchLabel;
 	/** Called with the shell's pid once it is spawned; off Windows the pid is also its process group id. */
 	onSpawn?: (pid: number) => void;
 	/**
@@ -116,8 +114,6 @@ interface RunBashCommandOptions {
 	idleMs?: number;
 	/** The main session's `safety.resources.main` ceilings for an agent command; a worker's come from its spec. */
 	resourceLimits?: ResourceLimits;
-	/** `"pipe"` (default) captures stdout/stderr; `"inherit"` attaches directly to the host terminal. */
-	stdio?: "pipe" | "inherit";
 }
 
 type BashOutputListener = (target: "stdout" | "stderr", text: string) => void;
@@ -829,88 +825,6 @@ export function killLiveCommandGroups(): void {
 	killLiveResourceScopes();
 }
 
-type ReadyContainedLaunch = Extract<ReturnType<typeof planContainedLaunch>, { kind: "ready" }>;
-
-function runInheritBashChild(contained: ReadyContainedLaunch, cwd: string | undefined): Promise<BashCommandResult> {
-	return new Promise<BashCommandResult>((deliver) => {
-		let settled = false;
-		const child = spawn(contained.spawnFile, contained.spawnArgs, {
-			...(cwd === undefined ? {} : { cwd }),
-			env: contained.spawnEnv,
-			stdio: contained.stdio(["inherit", "inherit", "inherit"]),
-		});
-		contained.attach(child);
-
-		const signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
-		for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-			const handler = (): void => {
-				contained.sampleEgressListeners();
-				if (child.pid !== undefined && contained.sandboxed && signalSandboxPayload(child.pid, sig)) return;
-				try {
-					child.kill(sig);
-				} catch {
-					// Child already exited.
-				}
-			};
-			signalHandlers.push([sig, handler]);
-			process.on(sig, handler);
-		}
-		const cleanup = (): void => {
-			for (const [sig, handler] of signalHandlers) process.off(sig, handler);
-			contained.closeEgress();
-		};
-
-		child.once("error", (error) => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			const scopedFailure = contained.scopedSpawnError(error.message, notSpawnedResult);
-			if (scopedFailure !== null) {
-				deliver(scopedFailure);
-				return;
-			}
-			contained.settleAndDeliver(
-				{
-					error: error as NodeJS.ErrnoException,
-					stdout: "",
-					stderr: error.message,
-					exitCode: null,
-					signal: null,
-					aborted: false,
-					timedOut: false,
-					outputCapped: false,
-					outputBytes: Buffer.byteLength(error.message, "utf8"),
-				},
-				{ outcome: "launch-failed", exitCode: null },
-				notSpawnedResult,
-				deliver,
-			);
-		});
-
-		child.once("exit", (code, signalName) => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			contained.settleAndDeliver(
-				{
-					error: exitError(code, signalName),
-					stdout: "",
-					stderr: "",
-					exitCode: code,
-					signal: signalName,
-					aborted: false,
-					timedOut: false,
-					outputCapped: false,
-					outputBytes: 0,
-				},
-				{ outcome: "ran", exitCode: code },
-				notSpawnedResult,
-				deliver,
-			);
-		});
-	});
-}
-
 export async function runBashCommand(command: string, options: RunBashCommandOptions = {}): Promise<BashCommandResult> {
 	const shell = bashShellPath();
 	if (shell === null) {
@@ -930,7 +844,6 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		argv: shellArgv,
 		cwd,
 		defaultLabel: "shell",
-		...(options.launchLabel !== undefined ? { launchLabel: options.launchLabel } : {}),
 		...(options.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
 		typedGitWritablePaths: [],
 		...(options.resourceLimits !== undefined ? { resourceLimits: options.resourceLimits } : {}),
@@ -955,9 +868,6 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			...notSpawnedResult(contained.message),
 			...(contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
 		};
-	}
-	if (options.stdio === "inherit") {
-		return runInheritBashChild(contained, options.cwd);
 	}
 	return new Promise<BashCommandResult>((deliver) => {
 		const timeout = clampTimerDelayMs(options.timeoutMs ?? 300_000);
