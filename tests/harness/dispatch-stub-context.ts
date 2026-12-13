@@ -98,6 +98,7 @@ export function dispatchStubContext(options: DispatchStubOptions = {}): DomainCo
 	if (!fallbackStatus) throw new Error("dispatch stub requires at least one target status");
 	const providers = {
 		list: () => statuses,
+		catalogRevision: () => 0,
 		getConnection: (id: string) => settings.connections.find((entry) => entry.id === id) ?? null,
 		getRuntime: (id: string) => (id === runtime.id ? runtime : null),
 		probeAllLive: async () => {},

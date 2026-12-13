@@ -1,48 +1,46 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type {
-	Api,
-	AssistantMessage,
-	AssistantMessageEventStream,
-	Context,
-	Model,
-	StreamOptions,
-} from "@earendil-works/pi-ai";
-import { calculateCost, createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Context, Model, StreamOptions } from "@earendil-works/pi-ai";
+import { calculateCost } from "@earendil-works/pi-ai";
 import { classifyReasoningOutcome } from "../core/reasoning-outcome.js";
 import type { CallUsage } from "../core/token-split.js";
 import { normalizeCallUsage, tokenUsageCounts } from "../core/token-split.js";
-import { type PinnedInputTokens, remainingContextMaxTokens } from "./apis/output-budget.js";
+import type { PinnedInputTokens } from "./apis/output-budget.js";
+import { remainingContextMaxTokens } from "./apis/output-budget.js";
 import { RESPONSE_DEADLINE } from "./response-deadline.js";
+import type { RelayControl, RelayStage } from "./stream-relay.js";
 import { zeroUsage } from "./types.js";
 
 type WorkerResponseLimitCode = "worker_turn_timeout" | "worker_output_cap_exhausted";
 
 /** A native worker must settle locally even when its provider ignores cancellation. */
-export function boundWorkerResponse<T extends StreamOptions>(
+export function workerResponseStage(
 	model: Model<Api>,
 	context: Context,
-	options: T | undefined,
 	limits: {
 		locked: boolean;
 		responseSeconds: number;
 		round: number;
 		onLimit: (code: WorkerResponseLimitCode, detail: string) => void;
 	},
-	invoke: (options: T) => AssistantMessageEventStream | Promise<AssistantMessageEventStream>,
 	monotonicNow: () => number = () => performance.now(),
-): AssistantMessageEventStream {
-	const output = createAssistantMessageEventStream();
-	const controller = new AbortController();
-	const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+): RelayStage {
 	const seconds = limits.responseSeconds;
-	const maxTokens = remainingContextMaxTokens(model, context, options);
+	let maxTokens = model.maxTokens;
+	let pinnedInputTokens: number | undefined;
+	let control: RelayControl | undefined;
+	let cancelListener: (() => void) | undefined;
+	let partial: AssistantMessage | undefined;
+	let reportedUsage: CallUsage | undefined;
+	let observedStreamReasoningTokens = 0;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let deadline = Number.POSITIVE_INFINITY;
+
 	const outputLimitDetail = (message?: AssistantMessage): string => {
 		// The same pinned input count admission sized, so a fitted request's label names the window it ran into.
-		const pinned = (options as PinnedInputTokens | undefined)?.pancodeInputTokens;
 		const contextLimit = remainingContextMaxTokens(model, context, {
 			maxTokens: Number.POSITIVE_INFINITY,
-			...(pinned === undefined ? {} : { pancodeInputTokens: pinned }),
+			...(pinnedInputTokens === undefined ? {} : { pancodeInputTokens: pinnedInputTokens }),
 		});
 		const source =
 			maxTokens === model.maxTokens
@@ -67,15 +65,7 @@ export function boundWorkerResponse<T extends StreamOptions>(
 		const cause = thinkingOnly ? "; reasoning exhausted output cap before answering" : "";
 		return `worker_output_cap_exhausted: round ${limits.round} exhausted the ${maxTokens} token output limit (${source}${cause})`;
 	};
-	let settled = false;
-	let partial: AssistantMessage | undefined;
-	let reportedUsage: CallUsage | undefined;
-	let observedStreamReasoningTokens = 0;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const cleanup = (): void => {
-		clearTimeout(timer);
-		signal.removeEventListener("abort", cancel);
-	};
+
 	// A failed call keeps the usage its provider streamed, or says it is unknown;
 	// the stream's initial zeros read as a free call (#423).
 	const settleUsage = (message: AssistantMessage): void => {
@@ -87,10 +77,12 @@ export function boundWorkerResponse<T extends StreamOptions>(
 			message.usage = { ...message.usage, observed: false } as AssistantMessage["usage"];
 		}
 	};
-	const stop = (detail: string, code?: WorkerResponseLimitCode, reason: "aborted" | "error" = "aborted"): void => {
-		if (settled) return;
-		settled = true;
-		cleanup();
+
+	const buildStopMessage = (
+		detail: string,
+		code?: WorkerResponseLimitCode,
+		reason: "aborted" | "error" = "aborted",
+	): AssistantMessage => {
 		const message = {
 			...(partial
 				? structuredClone(partial)
@@ -108,44 +100,66 @@ export function boundWorkerResponse<T extends StreamOptions>(
 			errorMessage: detail,
 		};
 		settleUsage(message);
+		return message;
+	};
+
+	const stop = (
+		ctl: RelayControl,
+		detail: string,
+		code?: WorkerResponseLimitCode,
+		reason: "aborted" | "error" = "aborted",
+	): void => {
+		if (ctl.settled) return;
+		clearTimeout(timer);
+		const message = buildStopMessage(detail, code, reason);
 		if (code) limits.onLimit(code, detail);
 		// An aborted terminal message bypasses Pi tool execution and transient retries.
-		output.push({ type: "error", reason, error: message });
-		output.end(message);
-		controller.abort(detail);
+		ctl.settle(message);
 	};
-	const cancel = (): void => stop("Worker response aborted.");
-	signal.addEventListener("abort", cancel, { once: true });
-	let deadline = Number.POSITIVE_INFINITY;
+
 	const expire = (): void => {
+		if (!control || control.settled) return;
 		const remaining = deadline - monotonicNow();
 		if (remaining > 0) {
 			timer = setTimeout(expire, Math.min(remaining, 2_147_483_647));
 			return;
 		}
 		stop(
+			control,
 			`worker_turn_timeout: round ${limits.round} exceeded the ${seconds} second response limit`,
 			"worker_turn_timeout",
 		);
 	};
+
 	const startDeadline = (): void => {
-		if (settled) return;
+		if (control?.settled) return;
 		clearTimeout(timer);
 		deadline = monotonicNow() + seconds * 1000;
 		timer = setTimeout(expire, Math.min(seconds * 1000, 2_147_483_647));
 	};
+
 	const deferDeadline = (): (() => void) => {
 		clearTimeout(timer);
 		deadline = Number.POSITIVE_INFINITY;
 		return startDeadline;
 	};
-	startDeadline();
-	void (async () => {
-		try {
-			if (signal.aborted) {
-				cancel();
-				return;
+
+	return {
+		name: "worker-response",
+		options(options, ctl) {
+			control = ctl;
+			maxTokens = remainingContextMaxTokens(model, context, options);
+			pinnedInputTokens = (options as PinnedInputTokens | undefined)?.pancodeInputTokens;
+			if (ctl.signal.aborted) {
+				stop(ctl, "Worker response aborted.");
+				return options;
 			}
+			// Listen on callerSignal so ctl.settle's own abort does not re-enter cancellation.
+			if (ctl.callerSignal) {
+				cancelListener = () => stop(ctl, "Worker response aborted.");
+				ctl.callerSignal.addEventListener("abort", cancelListener, { once: true });
+			}
+			startDeadline();
 			const onProviderStreamEvent: NonNullable<StreamOptions["onProviderStreamEvent"]> = async (data, eventModel) => {
 				if (
 					data !== null &&
@@ -164,48 +178,55 @@ export function boundWorkerResponse<T extends StreamOptions>(
 				}
 				await options?.onProviderStreamEvent?.(data, eventModel);
 			};
-			const boundedOptions = { ...options, maxTokens, signal, onProviderStreamEvent } as T;
-			const source = await invoke({ ...boundedOptions, [RESPONSE_DEADLINE]: deferDeadline });
-			for await (const event of source) {
-				if (settled) return;
-				if ("partial" in event) partial = event.partial;
-				if (event.type === "done" || event.type === "error") partial = event.type === "done" ? event.message : event.error;
-				if (monotonicNow() >= deadline) {
-					expire();
-					return;
-				}
-				if (event.type === "done" || event.type === "error") {
-					partial = event.type === "done" ? event.message : event.error;
-					if (limits.locked && partial.stopReason === "length") {
-						stop(outputLimitDetail(partial), "worker_output_cap_exhausted");
-						return;
-					}
-					if (event.type === "error") settleUsage(event.error);
-					settled = true;
-					cleanup();
-					output.push(event);
-					output.end(partial);
-					return;
-				}
-				output.push(event);
+			const bounded = {
+				...options,
+				maxTokens,
+				signal: ctl.signal,
+				onProviderStreamEvent,
+				[RESPONSE_DEADLINE]: deferDeadline,
+			};
+			return bounded;
+		},
+		event(event, ctl) {
+			if ("partial" in event) partial = event.partial;
+			if (event.type === "done" || event.type === "error") partial = event.type === "done" ? event.message : event.error;
+			if (monotonicNow() >= deadline) {
+				expire();
+				return null;
 			}
-			const message = await source.result();
-			if (settled) return;
+			if (event.type === "done" || event.type === "error") {
+				const terminalMessage = event.type === "done" ? event.message : event.error;
+				if (limits.locked && terminalMessage.stopReason === "length") {
+					stop(ctl, outputLimitDetail(terminalMessage), "worker_output_cap_exhausted");
+					return null;
+				}
+				if (event.type === "error") settleUsage(event.error);
+			}
+			return event;
+		},
+		terminal(message, via, ctl) {
+			if (via !== "result") return undefined;
 			partial = message;
 			if (monotonicNow() >= deadline) {
 				expire();
-				return;
+				return undefined;
 			}
 			if (limits.locked && message.stopReason === "length") {
-				stop(outputLimitDetail(message), "worker_output_cap_exhausted");
-				return;
+				stop(ctl, outputLimitDetail(message), "worker_output_cap_exhausted");
+				return undefined;
 			}
-			settled = true;
-			cleanup();
-			output.end(message);
-		} catch (error) {
-			stop(error instanceof Error ? error.message : String(error), undefined, signal.aborted ? "aborted" : "error");
-		}
-	})();
-	return output;
+			return undefined;
+		},
+		thrown(base) {
+			return buildStopMessage(base.errorMessage ?? "", undefined, control?.signal.aborted ? "aborted" : "error");
+		},
+		dispose() {
+			clearTimeout(timer);
+			timer = undefined;
+			if (cancelListener) {
+				control?.callerSignal?.removeEventListener("abort", cancelListener);
+				cancelListener = undefined;
+			}
+		},
+	};
 }

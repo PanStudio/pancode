@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { BUILTIN_RUNTIME_BOOT_MANIFEST } from "../../core/runtimes/boot-manifest.js";
-import { SETTINGS_FIELD_NAMES } from "../../core/settings-fields.js";
+import { SETTINGS_FIELD_NAMES } from "../../core/settings-schema.js";
 import type { EVENTS, JournalEventName, JournalPayload } from "../../core/telemetry/events.js";
 import { ToolNames } from "../../core/tool-names.js";
 

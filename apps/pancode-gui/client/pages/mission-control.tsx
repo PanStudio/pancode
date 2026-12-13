@@ -10,6 +10,7 @@ import { formatTime } from "../api/clock.js";
 import type { ConnectionState } from "../api/events.js";
 import { FilterChips, InventoryEmpty } from "../design/filter-chips.js";
 import { Icon } from "../design/icons.js";
+import { RefreshButton } from "../design/RefreshButton.js";
 import { RetryAlert } from "../design/run-inspection.js";
 import { StatusMark } from "../design/status.js";
 import { setPageTitle } from "../interaction/announcer.js";
@@ -98,16 +99,13 @@ export function MissionControl({ client }: { client: Client }) {
 					<Icon name="system" />
 					<span>Hosts</span>
 				</Link>
-				<button
-					type="button"
-					className="wb-icon wb-icon--text"
-					aria-label={overview.isFetching ? "Updating sessions" : "Refresh sessions"}
-					disabled={overview.isFetching}
-					onClick={() => void overview.refetch()}
-				>
-					<Icon name="clock" />
-					<span>{overview.isFetching ? "Updating…" : "Refresh"}</span>
-				</button>
+				<RefreshButton
+					fetching={overview.isFetching}
+					updatedAt={overview.dataUpdatedAt}
+					failed={Boolean(overview.error)}
+					onRefresh={() => void overview.refetch()}
+					label="Refresh sessions"
+				/>
 				<button type="button" className="primary" onClick={startTask}>
 					<Icon name="plus" />
 					Start task

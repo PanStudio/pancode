@@ -21,10 +21,12 @@ import { ToolNames } from "../core/tool-names.js";
 import { echoedCheckStatus } from "../domains/safety/check-command-shape.js";
 import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { CumulativeOutputMask } from "../lib/output-mask/output-mask.js";
+import { backgroundShellLabel } from "./background-work.js";
 import { bashObservedLines } from "./bash-observed-lines.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { expandPath } from "./path-utils.js";
 import { toolPresentationPolicy } from "./presentation.js";
+import type { ToolInvokeOptions } from "./registry/contract.js";
 import {
 	deterministicDiagnosticSummary,
 	type NormalizedToolResultDisposition,
@@ -427,10 +429,163 @@ function bashAbortStatus(elapsedMs: number, timeoutMs: number, cause: string | n
 		: `bash: command aborted ${span}. The host ended the run: ${cause}`;
 }
 
+function backgroundedBashResult(id: string, command: string): ToolResult {
+	return {
+		kind: "ok",
+		output: `bash: running in the background as ${id} (${command}); PanCode names it when it ends; monitor(mode="collect", batch_id="${id}") returns its exit code and output.`,
+		details: { backgroundId: id, outcome: "backgrounded" },
+	};
+}
+
+async function startBash(
+	args: Record<string, unknown>,
+	command: string,
+	cwd: string,
+	outputPolicy: BashOutputPolicy,
+	options: ToolInvokeOptions | undefined,
+	signal: AbortSignal | undefined,
+): Promise<ToolResult> {
+	const requested = typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? args.timeout_ms : 300_000;
+	// A headless run's --timeout bounds every wait it starts: no shell wait outlives the run (XR-12).
+	// The executor arms its timer against the deadline itself, after spawn preparation, and reports which limit armed it.
+	const deadlineAt = runDeadlineAt();
+	try {
+		// Credentials are masked where output is shaped, by known value and by shape, so model context, the cap result
+		// and any offload all read the masked text. Each stream is masked once as it grows, and a progress frame holds
+		// back a credential its snapshot may have cut.
+		const secrets = await bashSecretValues(options?.shellSandbox?.env.secretNames);
+		const stdoutMask = new CumulativeOutputMask(secrets);
+		const stderrMask = new CumulativeOutputMask(secrets);
+		const runOptions: Parameters<typeof runBashCommand>[1] = {
+			cwd,
+			timeoutMs: requested,
+			...(deadlineAt === null ? {} : { deadlineAt }),
+			...(signal === undefined ? {} : { signal }),
+			...(options?.shellSandbox === undefined ? {} : { shellSandbox: options.shellSandbox }),
+			...(options?.bashIdleMs !== undefined && options.bashIdleMs > 0 ? { idleMs: options.bashIdleMs } : {}),
+			...(options?.resourceLimits === undefined ? {} : { resourceLimits: options.resourceLimits }),
+			// Each piece is masked as it arrives, so a large output is not masked in one stall when the command ends (SC-7).
+			onOutput: (target, text) => (target === "stdout" ? stdoutMask : stderrMask).append(text),
+		};
+		if (options?.onUpdate !== undefined) {
+			runOptions.onUpdate = (progress) => {
+				const output = combineLiveBashOutput({
+					stdout: stdoutMask.frame(progress.stdout),
+					stderr: stderrMask.frame(progress.stderr),
+				});
+				options.onUpdate?.(shapeBashProgress(output, progress.outputBytes, outputPolicy));
+			};
+		}
+		const startedAt = performance.now();
+		const captured = await runBashCommand(command, runOptions);
+		const elapsedMs = Math.round(performance.now() - startedAt);
+		// The proxy's note on what the command's network did rides after every outcome's text.
+		const egressNote = egressResultNote(captured.egress);
+		const noted = (verdict: ToolResult): ToolResult => {
+			if (egressNote === null) return verdict;
+			if (verdict.kind === "ok") return { ...verdict, output: `${verdict.output}\n\n${egressNote}` };
+			return verdict.kind === "error" ? { ...verdict, message: `${verdict.message}\n\n${egressNote}` } : verdict;
+		};
+		// A command stopped by a signal, its timeout or the byte cap may end inside a credential.
+		const ending = captured.aborted || captured.timedOut || captured.outputCapped ? "cut-off" : "complete";
+		const result = {
+			...captured,
+			stdout: stdoutMask.final(captured.stdout, ending),
+			stderr: stderrMask.final(captured.stderr, ending),
+		};
+		const { error, aborted, timedOut, outputCapped } = result;
+		const limit: BashTimeoutLimit = captured.timeoutLimit ?? { by: "timeout", ms: requested };
+		const rawOutput = combineSafeOutput(result);
+		// The receipt speaks for the command after a leading `cd` into the directory it already ran in (XR-9).
+		const receiptCommand = withoutLeadingCdTo(command, cwd);
+		// Command output cannot speak in the host's voice: a `[middleware:` line or a reminder tag in it is made inert,
+		// so only the notes appended below read as host notes.
+		const shown = neutralizeFraming(rawOutput);
+		const output = shown.trim();
+		const abortCause = aborted ? (options?.abortCause?.() ?? null) : null;
+		// The run's --timeout shuts the run down at the same instant this command's deadline timer fires, so the run's
+		// abort and the timer race and a result can carry both flags. Whichever landed first, a stop on or past the
+		// deadline with no other recorded cause is the deadline's, judged on unrounded time (XR-12).
+		const deadlineStop =
+			deadlineAt !== null &&
+			((timedOut && limit.by === "run-deadline") || (aborted && abortCause === null && performance.now() >= deadlineAt));
+		// An abort with no cause on a command its own timer already stopped is that timeout, not an unexplained abort.
+		if (aborted && !deadlineStop && (abortCause !== null || !timedOut)) {
+			const status = bashAbortStatus(elapsedMs, limit.ms, abortCause);
+			return noted({
+				kind: "error",
+				message: output.length > 0 ? `${output}\n\n${status}` : status,
+				details: { ...bashResultDetails(result, rawOutput, "abort", elapsedMs), abortCause },
+			});
+		}
+		if (timedOut || deadlineStop) {
+			const lastActiveTest = lastActivePytestTest(command, rawOutput);
+			// An abort only lands on a spawned command, so a deadline stop it caused is never the did-not-start case.
+			const stopLimit: BashTimeoutLimit =
+				deadlineStop && limit.by !== "run-deadline" ? { by: "run-deadline", ms: Math.max(1, limit.ms) } : limit;
+			const status = bashTimeoutStatus(
+				command,
+				stopLimit,
+				output.length === 0,
+				lastActiveTest,
+				requested,
+				deadlineAt,
+				result.shellExitedBeforeTimeout,
+			);
+			return noted({
+				kind: "error",
+				message: output.length > 0 ? `${output}\n\n${status}` : status,
+				details: {
+					...bashResultDetails(result, rawOutput, "timeout", elapsedMs),
+					...(stopLimit.by === "idle" ? { timedOutBy: "idle", idleMs: stopLimit.ms } : {}),
+					...(lastActiveTest === null ? {} : { lastActiveTest }),
+					...(result.shellExitedBeforeTimeout === undefined
+						? {}
+						: { shellExitedBeforeTimeout: result.shellExitedBeforeTimeout }),
+				},
+			});
+		}
+		if (outputCapped) return noted(bashOutputCapResult(result, outputPolicy, options));
+		// Under pipefail `cmd | head` exits 141 once head stops reading (SIGPIPE): the output is whole, not a failure.
+		const pipeClosed = result.exitCode === 141;
+		if (error && !pipeClosed) {
+			const code = typeof error.code === "number" ? error.code : (error as { code?: string }).code;
+			const sandboxHint =
+				options?.shellSandbox === undefined ? null : mainSandboxWriteHint(rawOutput, options.shellSandbox);
+			const hints = [result.resourceNote ?? null, sandboxHint, noTerminalHint(rawOutput)].filter(
+				(hint): hint is string => hint !== null,
+			);
+			const status = `bash: command failed (exit ${code ?? "?"})${hints.map((hint) => `\n${hint}`).join("")}`;
+			const message = `${output.length > 0 ? `${output}\n\n${status}` : `${status}: ${error.message}`}${pancodeIssueNudge(command)}`;
+			return noted({
+				kind: "error",
+				message,
+				details: {
+					...bashResultDetails(result, rawOutput, "nonzero", elapsedMs, receiptCommand),
+					...observedLinesDetail(command, rawOutput, outputPolicy, cwd),
+				},
+			});
+		}
+		const body = shown.length > 0 ? shown : "(no output)";
+		const pipeNote = pipeClosed ? "\n\nbash: exit 141: the reading end of a pipe closed early (SIGPIPE)." : "";
+		return noted({
+			kind: "ok",
+			output: `${body}${pipeNote}${observeToolsNudge(command, options?.sessionId)}${pancodeIssueNudge(command)}`,
+			details: {
+				...bashResultDetails(result, rawOutput, pipeClosed ? "nonzero" : "success", elapsedMs, receiptCommand),
+				...observedLinesDetail(command, rawOutput, outputPolicy, cwd),
+			},
+		});
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		return { kind: "error", message: `bash: ${msg}` };
+	}
+}
+
 export const bashTool: BuiltinToolSurface = {
 	name: ToolNames.Bash,
 	description:
-		"Run bash in a fresh child at the workspace root (or cwd); shell state does not persist. Not for what verify, grep, find, git, run_script or data cover. Output has a 16 MiB hard cap that stops the child; run_script streams unbounded output. Default timeout 300s; use panes for long-lived processes or an explicit timeout_ms. Networking follows the host and OS isolation; disabling web_fetch does not isolate bash networking. At autonomy default it runs unasked in an OS sandbox when available (workspace and scratch roots writable, secrets hidden); otherwise read-only inspection runs and other commands are reviewed.",
+		"Run bash in a fresh child at the workspace root (or cwd); shell state does not persist. Not for what verify, grep, find, git, run_script or data cover. Output has a 16 MiB hard cap that stops the child; run_script streams unbounded output. Default timeout 300s; use panes for long-lived processes or an explicit timeout_ms. background=true for a command that runs minutes; it returns at once and PanCode hands back the result. Networking follows the host and OS isolation; disabling web_fetch does not isolate bash networking. At autonomy default it runs unasked in an OS sandbox when available (workspace and scratch roots writable, secrets hidden); otherwise read-only inspection runs and other commands are reviewed.",
 	parameters: Type.Object({
 		command: Type.String({ description: "Bash command to execute." }),
 		cwd: Type.Optional(
@@ -446,6 +601,12 @@ export const bashTool: BuiltinToolSurface = {
 		),
 		unsandboxed_reason: Type.Optional(Type.String({ description: UNSANDBOXED_REASON_DESCRIPTION })),
 		timeout_ms: Type.Optional(Type.Number({ description: "Timeout in milliseconds." })),
+		background: Type.Optional(
+			Type.Boolean({
+				description:
+					"Start in the background and return at once; PanCode names the id when it finishes and monitor(mode=collect) returns its exit code and output.",
+			}),
+		),
 		output_policy: Type.Optional(
 			Type.Union([Type.Literal("full"), Type.Literal("bounded"), Type.Literal("summary"), Type.Literal("metadata-only")], {
 				description:
@@ -460,6 +621,7 @@ export const bashTool: BuiltinToolSurface = {
 		if (typeof args.command !== "string" || args.command.length === 0) {
 			return { kind: "error", message: "bash: missing command argument" };
 		}
+		const command = args.command;
 		const outputPolicy = bashOutputPolicy(args);
 		if (outputPolicy === null) {
 			return {
@@ -489,140 +651,89 @@ export const bashTool: BuiltinToolSurface = {
 				message: `bash: cwd '${cwdArg}' escapes workspace root '${process.cwd()}'; use a typed tool or a project policy entry with explicit cwd`,
 			};
 		}
-		const requested = typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? args.timeout_ms : 300_000;
-		// A headless run's --timeout bounds every wait it starts: no shell wait outlives the run (XR-12).
-		// The executor arms its timer against the deadline itself, after spawn preparation, and reports which limit armed it.
-		const deadlineAt = runDeadlineAt();
-		try {
-			// Credentials are masked where output is shaped, by known value and by shape, so model context, the cap result
-			// and any offload all read the masked text. Each stream is masked once as it grows, and a progress frame holds
-			// back a credential its snapshot may have cut.
-			const secrets = await bashSecretValues(options?.shellSandbox?.env.secretNames);
-			const stdoutMask = new CumulativeOutputMask(secrets);
-			const stderrMask = new CumulativeOutputMask(secrets);
-			const runOptions: Parameters<typeof runBashCommand>[1] = {
-				cwd,
-				timeoutMs: requested,
-				...(deadlineAt === null ? {} : { deadlineAt }),
-				...(options?.signal === undefined ? {} : { signal: options.signal }),
-				...(options?.shellSandbox === undefined ? {} : { shellSandbox: options.shellSandbox }),
-				...(options?.bashIdleMs !== undefined && options.bashIdleMs > 0 ? { idleMs: options.bashIdleMs } : {}),
-				...(options?.resourceLimits === undefined ? {} : { resourceLimits: options.resourceLimits }),
-				// Each piece is masked as it arrives, so a large output is not masked in one stall when the command ends (SC-7).
-				onOutput: (target, text) => (target === "stdout" ? stdoutMask : stderrMask).append(text),
+		const backgroundWork = options?.backgroundWork;
+		if (args.background === true && backgroundWork === undefined) {
+			return {
+				kind: "error",
+				message: "bash: background needs a session that collects it later; run it in the foreground with timeout_ms",
 			};
-			if (options?.onUpdate !== undefined) {
-				runOptions.onUpdate = (progress) => {
-					const output = combineLiveBashOutput({
-						stdout: stdoutMask.frame(progress.stdout),
-						stderr: stderrMask.frame(progress.stderr),
-					});
-					options.onUpdate?.(shapeBashProgress(output, progress.outputBytes, outputPolicy));
-				};
-			}
-			const startedAt = performance.now();
-			const captured = await runBashCommand(args.command, runOptions);
-			const elapsedMs = Math.round(performance.now() - startedAt);
-			// The proxy's note on what the command's network did rides after every outcome's text.
-			const egressNote = egressResultNote(captured.egress);
-			const noted = (verdict: ToolResult): ToolResult => {
-				if (egressNote === null) return verdict;
-				if (verdict.kind === "ok") return { ...verdict, output: `${verdict.output}\n\n${egressNote}` };
-				return verdict.kind === "error" ? { ...verdict, message: `${verdict.message}\n\n${egressNote}` } : verdict;
-			};
-			// A command stopped by a signal, its timeout or the byte cap may end inside a credential.
-			const ending = captured.aborted || captured.timedOut || captured.outputCapped ? "cut-off" : "complete";
-			const result = {
-				...captured,
-				stdout: stdoutMask.final(captured.stdout, ending),
-				stderr: stderrMask.final(captured.stderr, ending),
-			};
-			const { error, aborted, timedOut, outputCapped } = result;
-			const limit: BashTimeoutLimit = captured.timeoutLimit ?? { by: "timeout", ms: requested };
-			const rawOutput = combineSafeOutput(result);
-			// The receipt speaks for the command after a leading `cd` into the directory it already ran in (XR-9).
-			const receiptCommand = withoutLeadingCdTo(args.command, cwd);
-			// Command output cannot speak in the host's voice: a `[middleware:` line or a reminder tag in it is made inert,
-			// so only the notes appended below read as host notes.
-			const shown = neutralizeFraming(rawOutput);
-			const output = shown.trim();
-			const abortCause = aborted ? (options?.abortCause?.() ?? null) : null;
-			// The run's --timeout shuts the run down at the same instant this command's deadline timer fires, so the run's
-			// abort and the timer race and a result can carry both flags. Whichever landed first, a stop on or past the
-			// deadline with no other recorded cause is the deadline's, judged on unrounded time (XR-12).
-			const deadlineStop =
-				deadlineAt !== null &&
-				((timedOut && limit.by === "run-deadline") || (aborted && abortCause === null && performance.now() >= deadlineAt));
-			// An abort with no cause on a command its own timer already stopped is that timeout, not an unexplained abort.
-			if (aborted && !deadlineStop && (abortCause !== null || !timedOut)) {
-				const status = bashAbortStatus(elapsedMs, limit.ms, abortCause);
-				return noted({
-					kind: "error",
-					message: output.length > 0 ? `${output}\n\n${status}` : status,
-					details: { ...bashResultDetails(result, rawOutput, "abort", elapsedMs), abortCause },
-				});
-			}
-			if (timedOut || deadlineStop) {
-				const lastActiveTest = lastActivePytestTest(args.command, rawOutput);
-				// An abort only lands on a spawned command, so a deadline stop it caused is never the did-not-start case.
-				const stopLimit: BashTimeoutLimit =
-					deadlineStop && limit.by !== "run-deadline" ? { by: "run-deadline", ms: Math.max(1, limit.ms) } : limit;
-				const status = bashTimeoutStatus(
-					args.command,
-					stopLimit,
-					output.length === 0,
-					lastActiveTest,
-					requested,
-					deadlineAt,
-					result.shellExitedBeforeTimeout,
-				);
-				return noted({
-					kind: "error",
-					message: output.length > 0 ? `${output}\n\n${status}` : status,
-					details: {
-						...bashResultDetails(result, rawOutput, "timeout", elapsedMs),
-						...(stopLimit.by === "idle" ? { timedOutBy: "idle", idleMs: stopLimit.ms } : {}),
-						...(lastActiveTest === null ? {} : { lastActiveTest }),
-						...(result.shellExitedBeforeTimeout === undefined
-							? {}
-							: { shellExitedBeforeTimeout: result.shellExitedBeforeTimeout }),
-					},
-				});
-			}
-			if (outputCapped) return noted(bashOutputCapResult(result, outputPolicy, options));
-			// Under pipefail `cmd | head` exits 141 once head stops reading (SIGPIPE): the output is whole, not a failure.
-			const pipeClosed = result.exitCode === 141;
-			if (error && !pipeClosed) {
-				const code = typeof error.code === "number" ? error.code : (error as { code?: string }).code;
-				const sandboxHint =
-					options?.shellSandbox === undefined ? null : mainSandboxWriteHint(rawOutput, options.shellSandbox);
-				const hints = [result.resourceNote ?? null, sandboxHint, noTerminalHint(rawOutput)].filter(
-					(hint): hint is string => hint !== null,
-				);
-				const status = `bash: command failed (exit ${code ?? "?"})${hints.map((hint) => `\n${hint}`).join("")}`;
-				const message = `${output.length > 0 ? `${output}\n\n${status}` : `${status}: ${error.message}`}${pancodeIssueNudge(args.command)}`;
-				return noted({
-					kind: "error",
-					message,
-					details: {
-						...bashResultDetails(result, rawOutput, "nonzero", elapsedMs, receiptCommand),
-						...observedLinesDetail(args.command, rawOutput, outputPolicy, cwd),
-					},
-				});
-			}
-			const body = shown.length > 0 ? shown : "(no output)";
-			const pipeNote = pipeClosed ? "\n\nbash: exit 141: the reading end of a pipe closed early (SIGPIPE)." : "";
-			return noted({
-				kind: "ok",
-				output: `${body}${pipeNote}${observeToolsNudge(args.command, options?.sessionId)}${pancodeIssueNudge(args.command)}`,
-				details: {
-					...bashResultDetails(result, rawOutput, pipeClosed ? "nonzero" : "success", elapsedMs, receiptCommand),
-					...observedLinesDetail(args.command, rawOutput, outputPolicy, cwd),
+		}
+		if (backgroundWork === undefined || options === undefined) {
+			return startBash(args, command, cwd, outputPolicy, options, options?.signal);
+		}
+		let moved = false;
+		let cause: string | null = null;
+		const controller = new AbortController();
+		const parentSignal = options.signal;
+		const forwardAbort = (): void => {
+			controller.abort();
+		};
+		if (parentSignal !== undefined) {
+			if (parentSignal.aborted) controller.abort();
+			else parentSignal.addEventListener("abort", forwardAbort, { once: true });
+		}
+		const childOptions: ToolInvokeOptions = {
+			...options,
+			...(options.onUpdate === undefined
+				? {}
+				: {
+						onUpdate: (partial) => {
+							if (!moved) options.onUpdate?.(partial);
+						},
+					}),
+			abortCause: () => cause ?? options.abortCause?.() ?? null,
+		};
+		const settle = startBash(args, command, cwd, outputPolicy, childOptions, controller.signal);
+		const moveToBackground = () => {
+			moved = true;
+			parentSignal?.removeEventListener("abort", forwardAbort);
+			const shell = backgroundWork.startShell({
+				sessionId: options.sessionId ?? null,
+				command,
+				abort: (why) => {
+					cause = why;
+					controller.abort();
 				},
 			});
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			return { kind: "error", message: `bash: ${msg}` };
+			void settle.then((result) => {
+				backgroundWork.settleShell(shell.id, result);
+			});
+			return shell;
+		};
+		if (args.background === true) {
+			const shell = moveToBackground();
+			return backgroundedBashResult(shell.id, command);
+		}
+		if (options.toolCallId === undefined || options.toolCallId.length === 0) {
+			try {
+				return await settle;
+			} finally {
+				parentSignal?.removeEventListener("abort", forwardAbort);
+			}
+		}
+		let resolveMoved: (result: ToolResult) => void = () => {};
+		const movedPromise = new Promise<ToolResult>((resolve) => {
+			resolveMoved = resolve;
+		});
+		const label = backgroundShellLabel(command);
+		let release = (): void => {};
+		release = backgroundWork.register({
+			toolCallId: options.toolCallId,
+			level: "shell",
+			label,
+			convert: () => {
+				// Drop the control before moving so a second press reaches whatever sits behind this shell (#58).
+				release();
+				const shell = moveToBackground();
+				resolveMoved(backgroundedBashResult(shell.id, command));
+				return { ok: true, message: `${label} moved to the background as ${shell.id}` };
+			},
+		});
+		try {
+			return await Promise.race([settle, movedPromise]);
+		} finally {
+			release();
+			parentSignal?.removeEventListener("abort", forwardAbort);
 		}
 	},
 };

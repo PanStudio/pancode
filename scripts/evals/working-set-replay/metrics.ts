@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { EVICTION_REASONS, type EvictionReason } from "../../../session/entries.js";
-import { covers, type PathIndex, type PathObservation } from "../path-index.js";
+import { covers, type PathIndex, type PathObservation } from "../../../src/domains/context/working-set/path-index.js";
+import { EVICTION_REASONS, type EvictionReason } from "../../../src/domains/session/entries.js";
 import type { ReferenceGraph, ReferencePoint } from "./reference-graph.js";
 import type { ReplayTraceResult } from "./runner.js";
 import type { Trace } from "./trace.js";

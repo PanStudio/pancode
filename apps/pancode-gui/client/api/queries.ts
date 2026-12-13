@@ -21,12 +21,13 @@ export function useOperation(client: Client, id: string | null) {
 }
 
 /**
- * The saved-task list costs the server an agent process per read and changes only when a task is renamed, closed or
- * deleted, each of which invalidates it. An unsupported answer is final too, so a mount does not retry it.
+ * The saved-task list walks the project's session ledger on the reads worker, deduplicated per workspace. Stream
+ * events only cover sessions this server holds, so polling every 30 s while visible and refetching on window focus
+ * keeps terminal activity current. An unsupported answer is final, so a mount does not retry it.
  */
 export const SESSION_HISTORY_FRESHNESS = {
-	staleTime: 5 * 60_000,
-	refetchOnWindowFocus: false,
+	staleTime: 15_000,
+	refetchInterval: 30_000,
 	retry: false,
 	retryOnMount: false,
 } as const;

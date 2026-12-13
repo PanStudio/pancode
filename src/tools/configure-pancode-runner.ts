@@ -11,7 +11,6 @@ import { type RouteEntryValue, setRoute } from "../core/route-layers.js";
 import { parseRouteTable } from "../core/routes.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { getAtPath, isRoutingPath, setAtPath } from "../core/session-routing.js";
-import { settingsChangeKind } from "../core/settings-change-kind.js";
 import { applyControlValue, formatControlValue, routeKeyOf, settingControl } from "../core/settings-controls.js";
 import { parseSettingsText, readSettingsText } from "../core/settings-document.js";
 import {
@@ -21,6 +20,7 @@ import {
 	writeProjectLocalRoutes,
 	writeUserRoutes,
 } from "../core/settings-layers.js";
+import { settingsChangeKind } from "../core/settings-schema.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { pancodeStateDir } from "../core/xdg.js";

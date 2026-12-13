@@ -10,6 +10,7 @@ import type { Api, Model, SimpleStreamOptions, Tool } from "@earendil-works/pi-a
 import type { Tool as CopilotTool, CreateSessionOptions } from "@microsoft/copilot-sdk";
 import { sha256Hex } from "../../../core/hash.js";
 import type { PinnedPromptPrefix } from "../../apis/anthropic-system-split.js";
+import { modelRoute } from "../../apis/route.js";
 import {
 	COPILOT_CLIENT_NAME,
 	cachedCopilotModelBilling,
@@ -41,7 +42,7 @@ export function reasoningEffortFor(model: Model<Api>, options: SimpleStreamOptio
 	if (!model.reasoning) return undefined;
 	const level = options?.reasoning;
 	if (level === "low" || level === "medium" || level === "high" || level === "xhigh" || level === "max") return level;
-	const listed = (model as Model<Api> & { pancode?: { reasoningLevels?: readonly string[] } }).pancode?.reasoningLevels;
+	const listed: ReadonlyArray<string> | undefined = modelRoute(model)?.probed?.reasoningLevels;
 	if (level === "minimal") return listed?.includes("minimal") ? "minimal" : "low";
 	return listed?.includes("off") ? "none" : undefined;
 }

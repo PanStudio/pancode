@@ -130,6 +130,9 @@ export const PROVIDER_PROBE_TIMEOUT_MS = 5_000;
 export interface ProvidersContract {
 	list(): ReadonlyArray<ConnectionStatus>;
 
+	/** Bumped whenever `list()` would answer differently; the picker row cache keys on it (#61). */
+	catalogRevision(): number;
+
 	/** Null when the id is not in settings.connections. */
 	getConnection(id: string): ConnectionDescriptor | null;
 

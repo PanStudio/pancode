@@ -40,6 +40,7 @@ import {
 	type ThinkingMechanism,
 	type ThinkingQuirks,
 } from "./types/local-model-quirks.js";
+import type { RoutedModel } from "./types/model-route.js";
 import type { RuntimeApiFamily, RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
 export type AppliedThinkingNoticeKind = "applied" | "ignored-on-off" | "always-on" | "unsupported";
@@ -159,35 +160,8 @@ function capabilityHints(input: {
 	return hints;
 }
 
-interface PancodeRuntimeMetadata {
-	pancode?: {
-		connectionId?: string;
-		runtimeId?: string;
-		lifecycle?: "user-managed" | "pancode-managed";
-		modelRouter?: boolean;
-		family?: string;
-		thinkingControlRuntime?: CapabilityFlags["thinkingControlRuntime"];
-		reasoningLevels?: CapabilityFlags["reasoningLevels"];
-		reasoningDefaultLevel?: CapabilityFlags["reasoningDefaultLevel"];
-		reasoningOffReachable?: CapabilityFlags["reasoningOffReachable"];
-		reasoningNumericEffort?: CapabilityFlags["reasoningNumericEffort"];
-		reasoningBudgetCap?: CapabilityFlags["reasoningBudgetCap"];
-		allowedOpenAIParams?: CapabilityFlags["allowedOpenAIParams"];
-		chatTemplateKwargsAllowed?: CapabilityFlags["chatTemplateKwargsAllowed"];
-		chatTemplateKwargsUnsupported?: boolean;
-		preserveThinking?: CapabilityFlags["preserveThinking"];
-		toolCallArgumentsFormat?: CapabilityFlags["toolCallArgumentsFormat"];
-		outputLimitSource?: CapabilityFlags["outputLimitSource"];
-		servedSamplingDefaults?: CapabilityFlags["servedSamplingDefaults"];
-		recommendedSampling?: CapabilityFlags["recommendedSampling"];
-		probeEvidence?: RouteProbeEvidence;
-		quirks?: LocalModelQuirks;
-	};
-	compat?: {
-		thinkingFormat?: string;
-		forceAdaptiveThinking?: boolean;
-	};
-}
+/** A routed model with the compatibility flags capability resolution reads. */
+type RuntimeCapabilityModel = RoutedModel & { compat?: { thinkingFormat?: string; forceAdaptiveThinking?: boolean } };
 
 const LEVELS_ON_OFF: ReadonlyArray<ThinkingLevel> = ["off", "low"];
 const LEVELS_ALWAYS_ON: ReadonlyArray<ThinkingLevel> = ["high"];
@@ -1006,9 +980,8 @@ function thinkingFormatFromModelApi(api: Api): CapabilityFlags["thinkingFormat"]
 	}
 }
 
-function capabilitiesFromModel(model: Model<Api> & PancodeRuntimeMetadata): CapabilityFlags {
+function capabilitiesFromModel(model: RuntimeCapabilityModel): CapabilityFlags {
 	const format = model.compat?.thinkingFormat ?? thinkingFormatFromModelApi(model.api);
-	const p = model.pancode;
 	const caps: CapabilityFlags = {
 		chat: true,
 		tools: true,
@@ -1020,19 +993,7 @@ function capabilitiesFromModel(model: Model<Api> & PancodeRuntimeMetadata): Capa
 		fim: false,
 		contextWindow: model.contextWindow,
 		maxTokens: model.maxTokens,
-		...(p?.thinkingControlRuntime ? { thinkingControlRuntime: p.thinkingControlRuntime } : {}),
-		...(p?.reasoningLevels ? { reasoningLevels: p.reasoningLevels } : {}),
-		...(p?.reasoningDefaultLevel ? { reasoningDefaultLevel: p.reasoningDefaultLevel } : {}),
-		...(p?.reasoningOffReachable ? { reasoningOffReachable: p.reasoningOffReachable } : {}),
-		...(p?.reasoningNumericEffort !== undefined ? { reasoningNumericEffort: p.reasoningNumericEffort } : {}),
-		...(p?.reasoningBudgetCap !== undefined ? { reasoningBudgetCap: p.reasoningBudgetCap } : {}),
-		...(p?.allowedOpenAIParams ? { allowedOpenAIParams: p.allowedOpenAIParams } : {}),
-		...(p?.chatTemplateKwargsAllowed !== undefined ? { chatTemplateKwargsAllowed: p.chatTemplateKwargsAllowed } : {}),
-		...(p?.preserveThinking !== undefined ? { preserveThinking: p.preserveThinking } : {}),
-		...(p?.toolCallArgumentsFormat ? { toolCallArgumentsFormat: p.toolCallArgumentsFormat } : {}),
-		...(p?.outputLimitSource ? { outputLimitSource: p.outputLimitSource } : {}),
-		...(p?.servedSamplingDefaults ? { servedSamplingDefaults: p.servedSamplingDefaults } : {}),
-		...(p?.recommendedSampling ? { recommendedSampling: p.recommendedSampling } : {}),
+		...model.pancode?.probed,
 	};
 	if (
 		format === "qwen-chat-template" ||
@@ -1052,9 +1013,8 @@ export function resolveModelRuntimeCapabilitiesForModel<TApi extends Api>(
 	model: Model<TApi>,
 	configuredThinkingLevel?: ThinkingLevel,
 ): ResolvedModelRuntimeCapabilities {
-	const runtimeModel = model as Model<TApi> & PancodeRuntimeMetadata;
-	const metadata = runtimeModel.pancode;
-	const caps = capabilitiesFromModel(model as Model<Api> & PancodeRuntimeMetadata);
+	const metadata = (model as RoutedModel<TApi>).pancode;
+	const caps = capabilitiesFromModel(model as RuntimeCapabilityModel);
 	return resolveModelRuntimeCapabilities({
 		connectionId: metadata?.connectionId ?? null,
 		runtimeId: metadata?.runtimeId ?? model.provider,
@@ -1066,7 +1026,6 @@ export function resolveModelRuntimeCapabilitiesForModel<TApi extends Api>(
 		...(metadata?.chatTemplateKwargsUnsupported !== undefined
 			? { chatTemplateKwargsUnsupported: metadata.chatTemplateKwargsUnsupported }
 			: {}),
-		...(metadata?.probeEvidence ? { probeEvidence: metadata.probeEvidence } : {}),
 		kbHit: metadata?.family
 			? {
 					matchKind: "family",

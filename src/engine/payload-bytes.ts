@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Api, AssistantMessage, AssistantMessageEventStream, Model, StreamOptions } from "@earendil-works/pi-ai";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import { type CacheMark, cacheMarksOf, stampCacheMarks } from "../core/telemetry/cache-marks.js";
+import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { CacheMark } from "../core/telemetry/cache-marks.js";
+import { cacheMarksOf, stampCacheMarks } from "../core/telemetry/cache-marks.js";
 import { observeWireEffort, wireEffortOf } from "../core/telemetry/call-effort.js";
-import { zeroUsage } from "./types.js";
+import type { RelayStage } from "./stream-relay.js";
 
 /**
  * Under transport option B Pi serializes and sends the request, so the payload it hands its provider is the request
@@ -14,14 +14,12 @@ import { zeroUsage } from "./types.js";
  * reasoning effort the request carried rides it too, for `call.settled` (FX-49), and on a main call the cache
  * breakpoints it carried.
  */
-export function observePayloadBytes<T extends StreamOptions>(
-	model: Model<Api>,
-	options: T | undefined,
-	invoke: (options: T | undefined) => AssistantMessageEventStream,
+export function payloadBytesStage(
+	_model: Model<Api>,
 	/** Research capture's copy of the serialized payload, handed over once when the call ends (#434). */
 	onSettled?: (serialized: string | undefined) => void,
 	main = false,
-): AssistantMessageEventStream {
+): RelayStage {
 	let payload: unknown;
 	// Each payload a Pi provider hands over is a whole request, a retry included, so the last one names the effort sent
 	// and one that names none sent none. A route whose requests are partial (Copilot sessions) claims its message and
@@ -29,18 +27,6 @@ export function observePayloadBytes<T extends StreamOptions>(
 	let effort: string | undefined;
 	let requested = false;
 	let marks: CacheMark[] = [];
-	const onPayload = options?.onPayload;
-	const source = invoke({
-		...options,
-		onPayload: async (body: unknown, payloadModel: Model<Api>) => {
-			const replacement = await onPayload?.(body, payloadModel);
-			payload = replacement === undefined ? body : replacement;
-			requested = true;
-			effort = wireEffortOf(payload);
-			if (main) marks = cacheMarksOf(payload);
-			return replacement;
-		},
-	} as T);
 	let handedOver = false;
 	const remember = (message: AssistantMessage): void => {
 		let serialized: string | undefined;
@@ -67,31 +53,29 @@ export function observePayloadBytes<T extends StreamOptions>(
 			onSettled?.(serialized);
 		}
 	};
-	const output = createAssistantMessageEventStream();
-	void (async () => {
-		try {
-			for await (const event of source) {
-				if (event.type === "done") remember(event.message);
-				else if (event.type === "error") remember(event.error);
-				output.push(event);
-			}
-			output.end();
-		} catch (cause) {
-			const reason = cause instanceof Error && cause.name === "AbortError" ? "aborted" : "error";
-			const error: AssistantMessage = {
-				role: "assistant",
-				content: [],
-				api: model.api,
-				provider: model.provider,
-				model: model.id,
-				usage: zeroUsage(),
-				stopReason: reason,
-				errorMessage: cause instanceof Error ? cause.message : String(cause),
-				timestamp: Date.now(),
+	return {
+		name: "payload-bytes",
+		options(options) {
+			const onPayload = options?.onPayload;
+			return {
+				...options,
+				onPayload: async (body: unknown, payloadModel: Model<Api>) => {
+					const replacement = await onPayload?.(body, payloadModel);
+					payload = replacement === undefined ? body : replacement;
+					requested = true;
+					effort = wireEffortOf(payload);
+					if (main) marks = cacheMarksOf(payload);
+					return replacement;
+				},
 			};
-			output.push({ type: "error", reason, error });
-			output.end(error);
-		}
-	})();
-	return output;
+		},
+		terminal(message, via) {
+			if (via === "event") remember(message);
+			return undefined;
+		},
+		thrown(base, phase) {
+			// Dispatch ran outside the old wrapper's try, so only throws while reading the stream are caught here.
+			return phase === "open" ? false : base;
+		},
+	};
 }

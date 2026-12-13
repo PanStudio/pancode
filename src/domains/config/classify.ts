@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
 import { routeLayersOf } from "../../core/route-layers.js";
-import { settingsChangeKind } from "../../core/settings-change-kind.js";
+import { settingsChangeKind } from "../../core/settings-schema.js";
 
 /**
  * Classifies a version-2 settings change into the effect buckets of `settingsChangeKind`

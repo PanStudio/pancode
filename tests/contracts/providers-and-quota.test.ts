@@ -95,7 +95,7 @@ import {
 } from "../../src/engine/copilot/quota.js";
 import { registerPancodeOAuthProviders } from "../../src/engine/oauth.js";
 import { restoreTruncatedErrorBody } from "../../src/engine/provider-error-body.js";
-import { retryStreamOnce } from "../../src/engine/retry-stream.js";
+import { retryOnce } from "../../src/engine/stream-relay.js";
 import type { Component, OverlayHandle, OverlayOptions, TUI } from "../../src/engine/tui.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import type { AgentMessage } from "../../src/engine/types.js";
@@ -109,6 +109,7 @@ import { routeOverlayKey } from "../../src/interactive/overlay-key-routing.js";
 import { createOverlayModelSelectors } from "../../src/interactive/overlay-model-selectors.js";
 import type { OpenModelScopeOverlayDeps } from "../../src/interactive/overlays/model-scope.js";
 import { ModelOverlayView } from "../../src/interactive/overlays/model-selector.js";
+import type { ModelRow } from "../../src/interactive/overlays/model-selector-model.js";
 import { presentProviderError, providerErrorEvidence } from "../../src/interactive/renderers/provider-error.js";
 import { formatRetryStatus } from "../../src/interactive/renderers/retry-status.js";
 import { createSlashCommandAutocompleteProvider } from "../../src/interactive/slash-autocomplete.js";
@@ -125,7 +126,6 @@ import { createTurnRecovery } from "../../src/session-control/turn-recovery.js";
 import type { AgentRuntime } from "../../src/session-control/turn-state.js";
 import { createTurnState } from "../../src/session-control/turn-state.js";
 import { resolveWorkerRuntime } from "../../src/worker/runtime-registry.js";
-import { selectableModelRow } from "../harness/packaged-model-catalog.js";
 import { jsonResponse, stubFetch } from "../harness/quota-fetch.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -622,14 +622,29 @@ describe("auth oauth refresh", () => {
 		const rejected = "Your authentication token has expired. Please try refreshing it.";
 		const run = async (source: ReturnType<typeof stream>, recover: () => Promise<ReturnType<typeof stream> | null>) => {
 			let recovers = 0;
-			const out = retryStreamOnce(
+			const out = retryOnce(
 				source,
-				(e) => isProviderAuthRejection(e.errorMessage),
+				(event, forwarded) =>
+					!forwarded &&
+					event.type === "error" &&
+					event.reason === "error" &&
+					isProviderAuthRejection(event.error.errorMessage)
+						? true
+						: null,
 				() => {
 					recovers++;
 					return recover();
 				},
-				{ onRecoverError: "replace" },
+				{
+					failed: (cause, phase, event) =>
+						phase === "again" && event?.type === "error"
+							? {
+									...event.error,
+									stopReason: "error",
+									errorMessage: cause instanceof Error ? cause.message : String(cause),
+								}
+							: undefined,
+				},
 			);
 			const events: string[] = [];
 			for await (const event of out) events.push(event.type);
@@ -957,6 +972,49 @@ describe("provider transport", () => {
 	}
 
 	it("applies model-picker selection on Enter and renders catalog fallback sourceNote in detailed tier", () => {
+		const pickerRow = (): ModelRow => {
+			const capabilities = { ...EMPTY_CAPABILITIES, chat: true, tools: true };
+			return {
+				value: "next-target/next-model",
+				connection: "next-target",
+				model: "next-model",
+				runtime: "Contract",
+				mark: null,
+				rank: 0,
+				short: true,
+				connectionActive: false,
+				price: "",
+				funding: "no charge",
+				dataClass: { class: "yours", source: "runtime" },
+				contextWindow: 32768,
+				caps: { tools: true, images: false, reasoning: false },
+				thinkingLevels: [],
+				selectable: true,
+				runtimeName: "Contract runtime",
+				bucket: "Yours",
+				source: "configured",
+				authText: "ready",
+				available: true,
+				reason: "",
+				healthStatus: "healthy",
+				healthText: "healthy",
+				capabilities,
+				capabilityDecisions: {
+					chat: true,
+					tools: true,
+					reasoning: false,
+					vision: false,
+					streaming: true,
+					contextWindow: 32768,
+					maxTokens: 8192,
+				},
+				thinking: "off",
+				thinkingNote: null,
+				streaming: true,
+				diagnostics: [],
+				scoped: false,
+			};
+		};
 		const settings = structuredClone(DEFAULT_SETTINGS) as PancodeSettings;
 		settings.routes.main = "old-target/old-model";
 		const transitions: { state: OverlayState; handle: OverlayHandle | null } = { state: "closed", handle: null };
@@ -964,7 +1022,7 @@ describe("provider transport", () => {
 		const selectors = createOverlayModelSelectors({
 			tui: { requestRender: () => undefined } as TUI,
 			transitions,
-			providers: { list: () => [] } as unknown as ProvidersContract,
+			providers: { list: () => [], catalogRevision: () => 0 } as unknown as ProvidersContract,
 			bus: {} as TelemetryHub,
 			refreshFooter: () => undefined,
 			notify: () => undefined,
@@ -982,7 +1040,7 @@ describe("provider transport", () => {
 			},
 			openModelOverlay: (_tui, deps) => {
 				captured.modelView = new ModelOverlayView(
-					[selectableModelRow()],
+					[pickerRow()],
 					{ totalModels: 1, connections: 1, yoursModels: 1, hostedModels: 0, activeRef: "old-target/old-model" },
 					deps.onSelect,
 					deps.onToggleFavorite,
@@ -1004,7 +1062,7 @@ describe("provider transport", () => {
 		);
 
 		const view = new ModelOverlayView(
-			[{ ...selectableModelRow(), source: "catalog", sourceNote: "provider catalog, not verified live: HTTP 503" }],
+			[{ ...pickerRow(), source: "catalog", sourceNote: "provider catalog, not verified live: HTTP 503" }],
 			{ totalModels: 1, connections: 1, yoursModels: 0, hostedModels: 1, activeRef: "" },
 			() => undefined,
 			undefined,
@@ -1717,7 +1775,7 @@ describe("quota tui", () => {
 		let notices: { key: string | null; id: string; level: "error"; text: string; addedAt: number; expiresAt: null }[] =
 			[];
 		const footer = buildFooterDashboard({
-			providers: { list: () => [] } as never,
+			providers: { list: () => [], catalogRevision: () => 0 } as never,
 			getQuotaSnapshots: () => quotaRows(accounts()),
 			getNotifications: () => notices,
 			getTerminalColumns: () => columns,
@@ -1771,6 +1829,7 @@ describe("quota tui", () => {
 					},
 				],
 				knowledgeBase: null,
+				catalogRevision: () => 0,
 			} as never,
 			getSettings: () => ({
 				...DEFAULT_SETTINGS,

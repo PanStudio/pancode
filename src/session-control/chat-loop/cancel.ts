@@ -132,14 +132,20 @@ export function createChatLoopCancel(
 						const batches = listDetachedBatches().filter(
 							(batch) => batch.sessionId === sessionId && (sessionId !== null || batch.cwd === process.cwd()),
 						);
-						if (batches.length === 0) return;
-						emitNotice(
-							`Main turn cancelled. Detached batches continue independently: ${batches.map((batch) => batch.id).join(", ")}. ` +
-								'Collect with monitor(mode="collect", batch_id="<batch-id>"); abort a worker with steer(action="cancel", run_id="<run-id>"). ' +
-								"Collect existing results or explicitly re-run failed assignments before replacing their work.",
-							"info",
-							"dispatch.detached-continues",
-						);
+						const shells = (deps.backgroundWork?.list() ?? []).filter((shell) => shell.state === "running");
+						const parts: string[] = [];
+						if (batches.length > 0) {
+							parts.push(
+								`Detached batches continue independently: ${batches.map((batch) => batch.id).join(", ")}. ` +
+									'Collect with monitor(mode="collect", batch_id="<batch-id>"); abort a worker with steer(action="cancel", run_id="<run-id>"). ' +
+									"Collect existing results or explicitly re-run failed assignments before replacing their work.",
+							);
+						}
+						if (shells.length > 0) {
+							parts.push(`Background commands continue: ${shells.map((shell) => shell.id).join(", ")}.`);
+						}
+						if (parts.length === 0) return;
+						emitNotice(`Main turn cancelled. ${parts.join(" ")}`, "info", "dispatch.detached-continues");
 					})
 					.catch((error: unknown) => {
 						process.stderr.write(

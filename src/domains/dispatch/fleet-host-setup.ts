@@ -43,7 +43,8 @@ interface FleetHostSetupResult {
 function setupManagesEntry(host: FleetHostSettings): boolean {
 	const entry = host.pancodeEntry?.trim();
 	if (entry === undefined || entry === "" || entry === "pancode worker") return true;
-	return /^"\$HOME\/\.local\/share\/pancode\/workers\/[0-9a-f]{64}\/node_modules\/\.bin\/pancode" worker$/u.test(entry);
+	// An install lives under workers/<sha256> of the host's own PanCode data directory, which differs per host.
+	return /^(["'])[^"']*\/workers\/[0-9a-f]{64}\/node_modules\/\.bin\/pancode\1 worker$/u.test(entry);
 }
 
 function destination(host: FleetHostSettings): string {

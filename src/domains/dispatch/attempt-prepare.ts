@@ -178,7 +178,10 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		try {
 			if (proposal.body.kind === "submit") {
 				const signals: AbortSignal[] = [submitAbort.signal];
-				if (attempt.preparation?.signal !== undefined) signals.push(attempt.preparation.signal);
+				// A detached worker outlives the turn that started it, so only attached runs inherit the turn signal here.
+				if (attempt.preparation?.signal !== undefined && attempt.preparation.detached !== true) {
+					signals.push(attempt.preparation.signal);
+				}
 				const minDeadline = Math.min(
 					seat.ledger.collective(seat.ref.collective)?.policy.limits.deadlineAt ?? Number.POSITIVE_INFINITY,
 					attempt.preparation?.deadlineAt ?? Number.POSITIVE_INFINITY,

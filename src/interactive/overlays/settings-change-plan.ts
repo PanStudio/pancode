@@ -4,10 +4,10 @@
 import type { PancodeSettings } from "../../core/config.js";
 import { removeConnectionFromSettings, useConnectionInSettings } from "../../core/config.js";
 import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
-import { settingsChangeKind } from "../../core/settings-change-kind.js";
 /** Applying a setting change to the settings draft, and the change plan with its propagation timing and confirm titles. */
 import { applyControlValue, settingControl, settingsPathForRow } from "../../core/settings-controls.js";
 import { SettingsValidationError } from "../../core/settings-issues.js";
+import { settingsChangeKind } from "../../core/settings-schema.js";
 import { validateSettings } from "../../core/settings-validate.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { InteropAgentId } from "../../domains/interop/index.js";

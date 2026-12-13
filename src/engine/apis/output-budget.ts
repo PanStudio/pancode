@@ -16,10 +16,12 @@ import { estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai
 import { PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../../core/context-floor.js";
 import { defaultOutputLimit } from "../../core/output-bound.js";
 import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
-import type { ReasoningOffReachable, ThinkingLevel } from "../../domains/providers/types/capability-flags.js";
-import type { LocalModelQuirks, ThinkingMechanism } from "../../domains/providers/types/local-model-quirks.js";
+import type { ThinkingLevel } from "../../domains/providers/types/capability-flags.js";
+import type { LocalModelQuirks } from "../../domains/providers/types/local-model-quirks.js";
+import type { ModelRoute } from "../../domains/providers/types/model-route.js";
 import { ceilChars, estimateAgentMessageTokens, toolSchemaChars } from "../../domains/session/context-accounting.js";
 import { normalizeContext, resolvedRequestContext } from "../context.js";
+import { modelRoute } from "./route.js";
 
 /**
  * Pi clamps max_tokens to the remaining window on every simple stream, with its
@@ -142,17 +144,9 @@ function wireReasoningLevel(model: Model<Api>, level: ModelThinkingLevel): Model
  */
 export function answerOutputCap(model: Model<Api>, level: ModelThinkingLevel, answerTokens: number): number {
 	if (!SHARED_REASONING_OUTPUT_APIS.has(model.api)) return answerTokens;
-	const pancodeMeta = (
-		model as {
-			pancode?: {
-				reasoningOffReachable?: ReasoningOffReachable;
-				outputLimitSource?: string;
-				quirks?: { thinking?: { mechanism?: ThinkingMechanism } };
-			};
-		}
-	).pancode;
-	const mechanism = pancodeMeta?.quirks?.thinking?.mechanism;
-	const offReachable = pancodeMeta?.reasoningOffReachable;
+	const route = modelRoute(model);
+	const mechanism = route?.quirks?.thinking?.mechanism;
+	const offReachable = route?.probed?.reasoningOffReachable;
 	const effectiveWireLevel = wireReasoningLevel(model, level);
 	const unstoppablyReasoning =
 		effectiveWireLevel === "off" &&
@@ -162,7 +156,7 @@ export function answerOutputCap(model: Model<Api>, level: ModelThinkingLevel, an
 	const room = unstoppablyReasoning ? reasoningRoomTokens("low") : reasoningRoomTokens(effectiveWireLevel);
 	if (room === 0) return answerTokens;
 	const sharedCeiling =
-		pancodeMeta?.outputLimitSource === "shared-context-ceiling" ||
+		route?.probed?.outputLimitSource === "shared-context-ceiling" ||
 		(model.contextWindow > 0 && model.maxTokens >= model.contextWindow);
 	const windowBound =
 		model.contextWindow > 0 ? Math.max(answerTokens, Math.floor(model.contextWindow * 0.5)) : Number.POSITIVE_INFINITY;
@@ -252,9 +246,11 @@ export function setGlobalDefaultMaxOutputTokens(value: number): void {
  * attaches. It ranks below every value the operator or the request set and above the model's
  * own cap, and the callers still clamp it to that cap and the remaining window.
  */
-function recommendedOutputTokens(model: unknown, servingWindow?: number): number | undefined {
-	const value = (model as { pancode?: { quirks?: { outputTokens?: unknown } } } | null | undefined)?.pancode?.quirks
-		?.outputTokens;
+function recommendedOutputTokens(
+	model: { pancode?: ModelRoute } | null | undefined,
+	servingWindow?: number,
+): number | undefined {
+	const value = model?.pancode?.quirks?.outputTokens;
 	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
 	// A profile is written against the model's native window, but the runtime may
 	// serve far less: qwen3.8-27b recommends 131072 and LM Studio loads it at
@@ -287,7 +283,7 @@ function clampsOutputAtWire(api: string): boolean {
  * deriving a fixed ceiling from one reserve (D5).
  */
 export function requestOutputReserve(
-	model: { api?: string } | null | undefined,
+	model: { api?: string; pancode?: ModelRoute } | null | undefined,
 	maxOutputTokens: number | null | undefined,
 	contextWindow: number,
 	inputTokens: number,
@@ -503,7 +499,7 @@ export function anchorContextAtInputTokens(context: Context, inputTokens: number
  * room for a reply a one-token tool-argument ceiling (memory-audit 13).
  */
 export function remainingContextMaxTokens(
-	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { api?: string; pancode?: unknown },
+	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { api?: string; pancode?: ModelRoute },
 	context: Context,
 	options: (Pick<StreamOptions, "maxTokens"> & PinnedInputTokens) | undefined,
 ): number {
@@ -526,7 +522,7 @@ export function remainingContextMaxTokens(
  * to 1 and never falls back to `DEFAULT_MAX_OUTPUT_TOKENS` on an unknown window.
  */
 export function knownRemainingContextTokens(
-	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { api?: string; pancode?: unknown },
+	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { api?: string; pancode?: ModelRoute },
 	context: Context,
 	options: PinnedInputTokens | undefined,
 	effectiveWindow?: number,
@@ -542,7 +538,7 @@ export function knownRemainingContextTokens(
 }
 
 function requestedOutputCeiling(
-	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { pancode?: unknown },
+	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { pancode?: ModelRoute },
 	options: (Pick<StreamOptions, "maxTokens"> & PinnedInputTokens) | undefined,
 ): number {
 	const modelLimit = model.maxTokens > 0 ? model.maxTokens : Number.POSITIVE_INFINITY;
@@ -581,7 +577,7 @@ export function resolvedWireMaxTokens(
 	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & {
 		api?: string;
 		compat?: unknown;
-		pancode?: unknown;
+		pancode?: ModelRoute;
 	},
 	context: Context,
 	options: (Pick<StreamOptions, "maxTokens"> & PinnedInputTokens) | undefined,
@@ -644,7 +640,7 @@ export function withResponsesOutputBudget<T extends Pick<StreamOptions, "maxToke
  * Null when the request may be sent.
  */
 export function outputBudgetShortfall(
-	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { api?: string; pancode?: unknown },
+	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { api?: string; pancode?: ModelRoute },
 	context: Context,
 	options: (Pick<StreamOptions, "maxTokens"> & PinnedInputTokens) | undefined,
 ): string | null {
@@ -670,5 +666,5 @@ export function thinkingLevelFromSimple(options: SimpleStreamOptions | undefined
 }
 
 export function pancodeQuirks<TApi extends Api>(model: Model<TApi>): LocalModelQuirks | undefined {
-	return (model as Model<TApi> & { pancode?: { quirks?: LocalModelQuirks } }).pancode?.quirks;
+	return modelRoute(model)?.quirks;
 }

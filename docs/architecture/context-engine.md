@@ -24,7 +24,7 @@ The core thesis of PanCode's context architecture is that **context management m
 | Visualize the codebase | `pancode context map` | Native interactive HTML from current repository evidence. |
 | Generate architectural Markdown wiki | `pancode context wiki` | Dispatched worker generation of persistent documentation under `.pancode/wiki/`. |
 | Clear accumulated project context | `pancode context reset` (`/context reset`) | Removes `codemap.json`, `codewiki.json`, `state.json`, `state/compiled-handbook*`, `state/handbook-ledger.json`, `.pancode/handoffs/` and `.pancode/proposals/`; keeps handbooks, rules, profile, agents, skills, prompts, playbooks, artifacts and the wiki. |
-| Compare working-set policies on saved ledgers | `pancode context replay`, `pancode context working-set --session <id\|path>` | Read-only replay and fold inspection, see [Working Set](context-working-set.md). |
+| Inspect a session's working-set fold | `pancode context working-set --session <id\|path>` | Read-only fold and path-index inspection, see [Working Set](context-working-set.md). |
 | Inspect effective session settings | `context(scope="settings")` | Read-only view of active configuration, routes with their sources, connections, and compaction thresholds. |
 
 The `context` tool accepts the scopes `workspace`, `settings`, `plan`, `review`, `keys`, `skills`, `recall` and `budget`, plus `semantic` when [semantic context](../guide/semantic-context.md) is configured.
@@ -130,7 +130,7 @@ Below the physical fit line, the rearm band (`context.workingSet.rearmFraction`,
 
 Recall is available on demand, not a compaction stage. The model uses `context(scope="recall", ref="r12")` or a canonical file path to fetch an evicted read. An unchanged reread also records recall provenance when its body hash matches an evicted read. Returned bodies arrive at the tail and are persisted again; original markers stay stable. `/context recall <ref>` displays the historical body in the operator transcript without adding it to model input.
 
-Profiles add numeric-output or edited-component pins to structural policies. See [Working Set](context-working-set.md) for the rung order, protection horizon, recall rules, replay reports and session-format compatibility.
+Profiles add numeric-output or edited-component pins to structural policies. See [Working Set](context-working-set.md) for the rung order, protection horizon, recall rules and session-format compatibility.
 
 ### 3. LLM Summary Handoff (Last Resort)
 
@@ -405,7 +405,7 @@ Repository Source Code
 | Codemap indexer | [indexer.ts](../../src/domains/context/codewiki/indexer.ts) | `listIndexedPaths`, incremental edge updates |
 | Navigation worker | [coordinator.ts](../../src/domains/context/codewiki/coordinator.ts) | `reconcileNavIndexCandidate`, `loadPancodeNavIndex` |
 | `code_nav` tool | [code-nav.ts](../../src/tools/codewiki/code-nav.ts) | lazy workspace paths, full-index modes |
-| Context CLI | `src/cli/context.ts` | `context`, `init`, `refresh`, `wiki`, `reset`, `index`, `map`, `replay`, `working-set` |
+| Context CLI | `src/cli/context.ts` | `context`, `init`, `refresh`, `wiki`, `reset`, `index`, `map`, `working-set` |
 | Docs & Guidance Engine | [docs-engine.ts](../../src/tools/context/docs-engine.ts) | `listDocsCorpus`, `searchDocs` |
 
 For artifact ownership, compatibility, bounded orientation, current operator-task evidence and worker consumption, see [Project context](project-context.md).

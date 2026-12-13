@@ -3,13 +3,20 @@
 import { isRecord } from "./type-guards.js";
 
 /**
- * Byte bound on the assistant output text sealed into a receipt. Large enough
- * for a substantive final answer, small enough that receipts stay cheap to
- * read and render; overflow is recorded explicitly via `truncated`/`bytes`.
- * A run whose result contract implies a larger conforming result raises its
- * own bound through `workerOutputCaptureBytes`; this is the floor.
+ * Byte bound on short worker text surfaces (live progress tail, operator `/share`
+ * notes, and headless main-agent run records) where keeping the copy small matters
+ * more than retaining a long report.
  */
 export const WORKER_OUTPUT_MAX_BYTES = 8192;
+
+/**
+ * Byte floor for the durable assistant answer sealed into a dispatched worker's
+ * receipt. Large enough that substantive reports survive sealing intact for paged
+ * reads through `monitor(mode="answer")`, while still bounding receipt size.
+ * A run whose result contract implies an even larger conforming result raises
+ * its bound through `workerOutputCaptureBytes`.
+ */
+export const WORKER_ANSWER_CAPTURE_BYTES = 256 * 1024;
 
 export function assistantTextFromContent(content: unknown): string {
 	if (typeof content === "string") return content;

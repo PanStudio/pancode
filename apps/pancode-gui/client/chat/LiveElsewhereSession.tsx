@@ -13,8 +13,9 @@ import type {
 	AcpAttachUpdateNotification,
 } from "../../contracts/wire.js";
 import type { Client } from "../api/client.js";
-import { formatTime } from "../api/clock.js";
+import { formatClock, formatTime } from "../api/clock.js";
 import { Icon } from "../design/icons.js";
+import { RefreshButton } from "../design/RefreshButton.js";
 import { MarkdownContent } from "../render/Markdown.js";
 import {
 	applyLiveObserveControlResult,
@@ -217,12 +218,18 @@ export function LiveElsewhereSession({
 	sessionId,
 	workspaceId,
 	live,
+	rechecking,
+	locatedAt,
+	locateFailed,
 	onRecheck,
 }: {
 	client: Client;
 	sessionId: string;
 	workspaceId: string;
 	live: LiveElsewhere;
+	rechecking: boolean;
+	locatedAt: number;
+	locateFailed: boolean;
 	onRecheck: () => void;
 }) {
 	const params = { id: workspaceId, sessionId };
@@ -339,10 +346,10 @@ export function LiveElsewhereSession({
 				setActionError(null);
 				setHandoverTarget(null);
 				setQuestionDrafts({});
-				setObserve(() => applyLiveObserveSnapshot(snapshot));
+				setObserve(() => applyLiveObserveSnapshot(snapshot, Date.now()));
 			});
 			onJson<AcpAttachUpdateNotification>("attach.update", (update) => {
-				setObserve((prev) => applyLiveObserveUpdate(prev, update));
+				setObserve((prev) => applyLiveObserveUpdate(prev, update, Date.now()));
 				if (update.event.type === "detached") {
 					closeSource();
 					if (!update.event.ownerStopped) failOrRetry(update.event.reason);
@@ -378,6 +385,7 @@ export function LiveElsewhereSession({
 		queryKey: ["stored-transcript", workspaceId, sessionId],
 		queryFn: () => client.call(routes.storedTranscript, { params, query: {}, body: {} }),
 		enabled: useSavedFallback,
+		refetchInterval: useSavedFallback ? 5_000 : false,
 		retry: false,
 		meta: { errorSurface: "inline" },
 	});
@@ -403,6 +411,14 @@ export function LiveElsewhereSession({
 						{observePhaseLabel(observe.status?.phase)}
 						{observe.connection === "reconnecting" ? " · Reconnecting…" : ""}
 						{observe.connection === "ended" ? " · Owner stopped" : ""}
+						{observe.updatedAt > 0 ? (
+							<>
+								{" · "}
+								<time title={formatTime(new Date(observe.updatedAt).toISOString())}>
+									Updated {formatClock(new Date(observe.updatedAt).toISOString())}
+								</time>
+							</>
+						) : null}
 					</p>
 				) : null}
 				{observe.notice && observe.connection !== "live" ? <p className="live-elsewhere__note">{observe.notice}</p> : null}
@@ -421,9 +437,13 @@ export function LiveElsewhereSession({
 						onPickTarget={setHandoverTarget}
 						onAction={sendAction}
 					/>
-					<button type="button" className="primary" onClick={onRecheck}>
-						Check again
-					</button>
+					<RefreshButton
+						fetching={rechecking}
+						updatedAt={locatedAt}
+						failed={locateFailed}
+						onRefresh={onRecheck}
+						label="Check session status"
+					/>
 					<Link to="/">Back to a new session</Link>
 				</div>
 			</div>
@@ -526,8 +546,22 @@ export function LiveElsewhereSession({
 				</section>
 			) : (
 				<section className="live-elsewhere__history" aria-label="Saved history">
+					<div className="live-elsewhere__history-bar">
+						<RefreshButton
+							fetching={transcript.isFetching}
+							updatedAt={transcript.dataUpdatedAt}
+							failed={transcript.isError}
+							onRefresh={() => void transcript.refetch()}
+							label="Refresh saved history"
+						/>
+					</div>
 					{transcript.data ? (
 						<>
+							{transcript.error ? (
+								<p className="live-elsewhere__note" role="alert">
+									Could not refresh the saved history. {transcript.error.message} Showing the last loaded transcript.
+								</p>
+							) : null}
 							{transcript.data.truncated ? (
 								<p className="live-elsewhere__note">Showing the latest part of a long history.</p>
 							) : null}

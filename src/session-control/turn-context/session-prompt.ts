@@ -14,7 +14,7 @@ import type { MemoryPromptRequest } from "../../domains/memory/prompt-cache.js";
 import { memoryCarried, memorySectionBlocks, memorySectionDelta } from "../../domains/memory/prompt-section.js";
 import type { CompiledSessionPrompt, SessionPromptInputs } from "../../domains/prompts/compiler.js";
 import type { ContextWindowSource } from "../../domains/providers/index.js";
-import type { LocalModelQuirks } from "../../domains/providers/types/local-model-quirks.js";
+import type { RoutedModel } from "../../domains/providers/types/model-route.js";
 import { PROMPT_MANIFEST_VERSION } from "../../domains/session/prompt-manifest.js";
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { engineInitialSystemPrompt, replaceEngineMessages, setEngineSystemPrompt } from "../../engine/agent.js";
@@ -303,9 +303,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextScope): TurnCo
 			? (shared.postureGeneration?.compiledYoloConfinement ?? liveConfinement)
 			: liveConfinement;
 		const cwd = process.cwd();
-		const modelState = agentRuntime.agent.state.model as
-			| (typeof agentRuntime.agent.state.model & { pancode?: { quirks?: LocalModelQuirks } })
-			| undefined;
+		const modelState = agentRuntime.agent.state.model as RoutedModel | undefined;
 		// `Context window: N` is the window the backend will actually serve
 		// this session, taken from the resolution the turn already ran rather
 		// than from the model descriptor's copy of it (issue #249). The

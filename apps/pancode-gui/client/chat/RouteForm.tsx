@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// The route picker's form body, loaded only when the user opens the model chip.
+// The route picker's form body, loaded only when the user opens the model chip (#61).
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
@@ -8,85 +8,62 @@ import { Link } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionConfig } from "../../contracts/session-config.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
-import { ApiProblem, type Client } from "../api/client.js";
+import type { Client } from "../api/client.js";
+import { ApiProblem } from "../api/client.js";
 import { sessionQuery } from "../api/session-query.js";
 import { announce } from "../interaction/announcer.js";
-import { modelAfterConnectionChange, modelRefusalChoices } from "../pages/model-picker-model.js";
+import { modelRefusalChoices } from "../pages/model-picker-model.js";
+import { ModelList } from "./ModelList.js";
+import type { ModelListPick, ModelListState } from "./model-list-model.js";
+import { asThinkingLevel, initialModelListState, pickSelectedModel, selectedModelRow } from "./model-list-model.js";
 import type { RouteDraft } from "./route-picker-model.js";
-import {
-	catalogNote,
-	conversationChanges,
-	draftWithSupportedThinking,
-	modelThinkingLevels,
-	routeDraft,
-	routePickerChoices,
-	thinkingChoices,
-	thinkingControlNote,
-} from "./route-picker-model.js";
+import { conversationChanges, routeDraft } from "./route-picker-model.js";
 
-/** Mounted only while the picker is open, so a closed chip never asks an endpoint for its catalog. */
+interface ApplyRequest {
+	readonly draft: RouteDraft;
+	readonly thinkingLevels?: readonly string[];
+}
+
+/** Mounted only while the picker is open; fetches `_pancode/models/list` once on open (#61). */
 export function RouteForm({
 	client,
 	sessionId,
 	running,
 	config,
-	list,
-	probe,
+	modelsAvailable,
 	onDone,
 }: {
 	client: Client;
 	sessionId: string;
 	running: boolean;
 	config: SessionConfig | undefined;
-	list: boolean;
-	probe: boolean;
+	modelsAvailable: boolean;
 	onDone: () => void;
 }) {
 	const queries = useQueryClient();
 	const input = { params: { id: sessionId }, query: {}, body: {} };
-	const connectionId = useId();
-	const modelId = useId();
-	const thinkingId = useId();
-	const thinkingNoteId = useId();
 	const recoveryId = useId();
 	const scopeId = useId();
-	const connections = useQuery({
-		queryKey: ["session-connections", sessionId],
-		queryFn: () => client.call(routes.sessionConnections, input),
-		enabled: list,
-	});
-	const [edited, setEdited] = useState<RouteDraft | null>(null);
-	const reported = routeDraft(undefined, config, "conversation");
-	const requested = edited ?? reported;
-	const thinkingLevels = modelThinkingLevels(
-		config,
-		requested?.model ?? "",
-		connections.data?.connections.find((row) => row.id === requested?.connection)?.thinkingLevels,
-		requested?.connection === (config?.connection ?? ""),
-	);
-	const draft = draftWithSupportedThinking(requested, thinkingLevels);
-	const chosenConnection = draft?.connection ?? "";
-	// The chosen connection is asked for its catalog at most every five minutes, so the list is what the
-	// endpoint offers rather than what the configuration last recorded.
-	const catalogCheck = useQuery({
-		queryKey: ["session-connection-probe", sessionId, chosenConnection],
-		queryFn: async () => {
-			const result = await client.call(routes.probeSessionConnection, {
-				params: { id: sessionId, connectionId: chosenConnection },
-				query: {},
-				body: {},
-			});
-			void queries.invalidateQueries({ queryKey: ["session-connections", sessionId] });
-			return result;
-		},
-		enabled: chosenConnection !== "" && probe,
-		staleTime: 5 * 60_000,
+	// Fetch once when the form opens and never refetch while open, so rows stay still while choosing (#61).
+	const models = useQuery({
+		queryKey: ["session-models", sessionId],
+		queryFn: () => client.call(routes.sessionModels, input),
+		enabled: modelsAvailable,
+		staleTime: Number.POSITIVE_INFINITY,
+		gcTime: 0,
+		refetchOnWindowFocus: false,
+		refetchOnReconnect: false,
+		refetchOnMount: "always",
 		retry: false,
 	});
-	const catalogFor = (connection: string) =>
-		connections.data?.connections.find((row) => row.id === connection)?.models ?? null;
-	const models = chosenConnection === "" ? null : catalogFor(chosenConnection);
+	const [editedState, setEditedState] = useState<ModelListState | null>(null);
+	const [failedDraft, setFailedDraft] = useState<RouteDraft | null>(null);
 	const [recoveryRequired, setRecoveryRequired] = useState(false);
+	const reported = routeDraft(undefined, config, "conversation");
+	const activeThinking = asThinkingLevel(reported?.thinking);
+	const rows = models.data?.rows ?? [];
+	const listState = editedState ?? (models.data ? initialModelListState(rows, activeThinking) : null);
+
 	const refresh = useMutation({
 		meta: { errorSurface: "inline" },
 		mutationFn: async () => {
@@ -99,108 +76,85 @@ export function RouteForm({
 		},
 		onSuccess: () => setRecoveryRequired(false),
 	});
+
 	const save = useMutation({
 		meta: { errorSurface: "inline" },
 		retry: false,
-		mutationFn: async (requested: RouteDraft) => {
+		mutationFn: async (request: ApplyRequest) => {
 			if (!reported) throw new Error("Read the conversation controls before applying a model.");
-			for (const body of conversationChanges(requested, reported, thinkingLevels))
+			for (const body of conversationChanges(request.draft, reported, request.thinkingLevels))
 				await client.call(routes.setSessionConfig, { ...input, body });
 			await queries.invalidateQueries({ queryKey: ["session", sessionId] });
 		},
 		onSuccess: () => {
+			setFailedDraft(null);
 			announce("Connection, model and thinking changed for this conversation’s next request.");
 			onDone();
 		},
-		onError: (_error, requested) => {
+		onError: (_error, request) => {
 			// Separate ACP controls can partly succeed. Read the authoritative state before offering a retry.
-			setEdited(requested);
+			setFailedDraft(request.draft);
 			setRecoveryRequired(true);
 			refresh.mutate();
 		},
 	});
-	if (!draft || !reported)
+
+	if (!reported)
 		return (
 			<div className="route-picker__panel">
 				<p>Reading this conversation’s model controls…</p>
 			</div>
 		);
-	const changed = conversationChanges(draft, reported, thinkingLevels).length > 0;
-	const modelNeedsConnection = draft.connection === "" && draft.model.trim() !== "";
-	const edit = (next: Partial<RouteDraft>) => {
-		setEdited({ ...draft, ...next });
-		save.reset();
-	};
-	const note = catalogNote({
-		connection: chosenConnection,
-		models,
-		asking: catalogCheck.isFetching,
-		answer: catalogCheck.data,
-		answeredAt: catalogCheck.dataUpdatedAt,
-		error: catalogCheck.error?.message ?? null,
+
+	const draftFromPick = (picked: ModelListPick): RouteDraft => ({
+		connection: picked.connection,
+		model: picked.model,
+		thinking: picked.thinkingLevel ?? reported.thinking,
 	});
-	const choices = routePickerChoices(config, draft, connections.data?.connections);
-	const thinkingNote = thinkingControlNote(config, draft, thinkingLevels);
+
+	const selectedRow = listState ? selectedModelRow(rows, listState) : null;
+	const pick = listState ? pickSelectedModel(listState, rows, activeThinking) : null;
+	const draft = pick ? draftFromPick(pick) : null;
+	const changed = draft !== null && conversationChanges(draft, reported, selectedRow?.thinkingLevels).length > 0;
 	const refusal = save.error instanceof ApiProblem ? (save.error.problem.modelSelection ?? null) : null;
-	const recoveryModels = modelRefusalChoices(refusal, draft.connection);
+	const recoveryConnection = failedDraft?.connection ?? draft?.connection ?? reported.connection;
+	const recoveryModels = modelRefusalChoices(refusal, recoveryConnection);
 	const locked = running || save.isPending || recoveryRequired;
 	const workspaceId = queries.getQueryData<SessionSnapshot>(["session", sessionId])?.workspaceId;
+
+	const applyPick = (picked: ModelListPick) => {
+		if (locked) return;
+		const nextDraft = draftFromPick(picked);
+		const row = rows.find((item) => item.connection === picked.connection && item.model === picked.model);
+		const changes = conversationChanges(nextDraft, reported, row?.thinkingLevels);
+		if (changes.length === 0) {
+			onDone();
+			return;
+		}
+		save.mutate({
+			draft: nextDraft,
+			...(row !== undefined ? { thinkingLevels: row.thinkingLevels } : {}),
+		});
+	};
+
+	const handleListChange = (next: ModelListState) => {
+		setEditedState(next);
+		setFailedDraft(null);
+		save.reset();
+	};
+
 	return (
 		<div className="route-picker__panel">
 			<p className="route-picker__title">Model for the next request</p>
-			<div className="route-picker__fields">
-				<label htmlFor={connectionId}>Connection</label>
-				<select
-					id={connectionId}
-					value={draft.connection}
-					disabled={locked || !choices.connectionEditable}
-					onChange={(event) => {
-						const connection = event.target.value;
-						edit({
-							connection,
-							model: modelAfterConnectionChange(draft.model, connection === "" ? null : catalogFor(connection)),
-						});
-					}}
-				>
-					{choices.connections.map((row) => (
-						<option key={row.value} value={row.value}>
-							{row.label}
-						</option>
-					))}
-				</select>
-				<label htmlFor={modelId}>Model</label>
-				<select
-					id={modelId}
-					value={draft.model}
-					disabled={locked || !choices.modelEditable}
-					onChange={(event) => edit({ model: event.target.value })}
-				>
-					{choices.models.map((row) => (
-						<option key={row.value} value={row.value}>
-							{row.label}
-						</option>
-					))}
-				</select>
-				<label htmlFor={thinkingId}>Thinking</label>
-				<select
-					id={thinkingId}
-					aria-describedby={thinkingNote ? thinkingNoteId : undefined}
-					value={draft.thinking}
-					disabled={locked || thinkingLevels.length === 0}
-					onChange={(event) => edit({ thinking: event.target.value })}
-				>
-					{thinkingChoices(draft, thinkingLevels).map((choice) => (
-						<option key={choice.value} value={choice.value}>
-							{choice.label}
-						</option>
-					))}
-				</select>
-			</div>
-			{thinkingNote ? <p id={thinkingNoteId}>{thinkingNote}</p> : null}
-			<p>{note}</p>
-			{choices.needsConnectionSetup ? (
+			{!modelsAvailable ? (
+				<p>This PanCode build does not expose the model picker list.</p>
+			) : models.isPending ? (
+				<p>Reading available models…</p>
+			) : models.error ? (
+				<p role="alert">{models.error.message}</p>
+			) : rows.length === 0 ? (
 				<p>
-					No connection is selected, and PanCode has not exposed a connection selector for this conversation.{" "}
+					No models are configured for this conversation.{" "}
 					<Link
 						to={
 							workspaceId
@@ -210,10 +164,18 @@ export function RouteForm({
 					>
 						Manage saved connections
 					</Link>{" "}
-					to select one for chat, then open a new conversation.
+					to add one for chat.
 				</p>
-			) : modelNeedsConnection ? (
-				<p role="alert">Choose a connection before naming a model.</p>
+			) : listState ? (
+				<ModelList
+					rows={rows}
+					truncated={models.data?.truncated === true}
+					state={listState}
+					{...(activeThinking !== undefined ? { activeThinking } : {})}
+					disabled={locked}
+					onChange={handleListChange}
+					onApply={applyPick}
+				/>
 			) : null}
 			<p className="route-picker__scope" id={scopeId}>
 				<strong>This session (main).</strong> Connection, model and thinking apply from its next request.{" "}
@@ -227,7 +189,7 @@ export function RouteForm({
 			{save.error ? (
 				<div role="alert">
 					<p>{save.error.message}</p>
-					<p>Your requested connection and model are kept above. Some earlier controls may already have applied.</p>
+					<p>Your selection is kept above. Some earlier controls may already have applied.</p>
 					{refusal ? (
 						<>
 							<p>
@@ -237,7 +199,22 @@ export function RouteForm({
 							{recoveryModels.length > 0 ? (
 								<label htmlFor={recoveryId}>
 									Available models for {refusal.connectionId}
-									<select id={recoveryId} value="" disabled={locked} onChange={(event) => edit({ model: event.target.value })}>
+									<select
+										id={recoveryId}
+										value=""
+										disabled={locked}
+										onChange={(event) => {
+											const replacement = event.target.value;
+											if (!replacement || !recoveryConnection) return;
+											save.mutate({
+												draft: {
+													connection: recoveryConnection,
+													model: replacement,
+													thinking: failedDraft?.thinking ?? reported.thinking,
+												},
+											});
+										}}
+									>
 										<option value="" disabled>
 											Choose a replacement…
 										</option>
@@ -258,7 +235,8 @@ export function RouteForm({
 						type="button"
 						disabled={locked}
 						onClick={() => {
-							setEdited(null);
+							setEditedState(null);
+							setFailedDraft(null);
 							save.reset();
 						}}
 					>
@@ -285,8 +263,10 @@ export function RouteForm({
 					type="button"
 					className="primary"
 					aria-describedby={scopeId}
-					disabled={locked || !changed || modelNeedsConnection}
-					onClick={() => save.mutate({ ...draft })}
+					disabled={locked || !changed || pick === null}
+					onClick={() => {
+						if (pick !== null) applyPick(pick);
+					}}
 				>
 					{save.isPending ? "Applying…" : "Apply to this conversation"}
 				</button>
@@ -294,7 +274,6 @@ export function RouteForm({
 					Cancel
 				</button>
 			</div>
-			{connections.error ? <p role="alert">{connections.error.message}</p> : null}
 		</div>
 	);
 }

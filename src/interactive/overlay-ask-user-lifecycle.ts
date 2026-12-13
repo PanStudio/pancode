@@ -10,6 +10,7 @@ import {
 	unavailableAskUserResult,
 } from "../tools/ask-user.js";
 import type { HarnessHold } from "../tools/registry/contract.js";
+import { localActionKeyLabel } from "./keybinding-manager.js";
 import type { OverlayState } from "./overlay-key-routing.js";
 import { type AskUserOverlaySession, openAskUserOverlay } from "./overlays/ask-user.js";
 import type { UnattendedTimers } from "./unattended-countdown.js";
@@ -304,6 +305,22 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		deps.setOverlayState("closed");
 	};
 
+	// Shared by direct Alt+R and the Ctrl+G R owner menu row so reclaim works when Alt does not arrive (#59).
+	const reclaim = (): void => {
+		const reclaimed = deps.reclaimLocalControl?.();
+		if (reclaimed?.ok === true) {
+			deps.onLocalReclaimed?.("Reclaimed input control for this terminal; you can now answer the pending question.");
+		} else if (reclaimed !== undefined) {
+			deps.onLocalBlocked?.(reclaimed.reason);
+		}
+	};
+
+	const canReclaimNow = (): boolean => {
+		if (activeQuestion === null) return false;
+		const check = deps.canLocalAnswer?.();
+		return check !== undefined && !check.ok && deps.canReclaimOnLoss?.() === true;
+	};
+
 	const ensureSession = (): AskUserOverlaySession | null => {
 		yieldPassivePanel();
 		if (deps.getOverlayState() !== "closed" && deps.getOverlayState() !== "ask-user") return null;
@@ -317,15 +334,12 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 				if (check !== undefined && !check.ok) {
 					if (deps.canReclaimOnLoss?.() === true) {
 						if (matchesKey(data, "alt+r")) {
-							const reclaimed = deps.reclaimLocalControl?.();
-							if (reclaimed?.ok === true) {
-								deps.onLocalReclaimed?.("Reclaimed input control for this terminal; you can now answer the pending question.");
-							} else if (reclaimed !== undefined) {
-								deps.onLocalBlocked?.(reclaimed.reason);
-							}
+							reclaim();
 							return [];
 						}
-						deps.onLocalBlocked?.("Holder disconnected; press Alt+R to reclaim input control before answering");
+						deps.onLocalBlocked?.(
+							`Holder disconnected; press ${localActionKeyLabel("alt+r")} to reclaim input control before answering`,
+						);
 						return [];
 					}
 					deps.onLocalBlocked?.(check.reason);
@@ -333,6 +347,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 				}
 				return [data];
 			},
+			menuRows: () => (canReclaimNow() ? [{ key: "r", label: "Reclaim input", run: reclaim }] : []),
 		});
 		deps.setOverlayHandle(session);
 		deps.onOperatorParked?.();

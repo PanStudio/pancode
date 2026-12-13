@@ -23,7 +23,6 @@ const HELP = `Usage:
   pancode context reset [--all] [--yes|-y]
   pancode ${leafUsage(contextLeaves, "context index")}
   pancode ${leafUsage(contextLeaves, "context map")}
-  pancode ${leafUsage(contextLeaves, "context replay")}
   pancode ${leafUsage(contextLeaves, "context working-set")}
 
 Project context commands:
@@ -34,7 +33,6 @@ Project context commands:
   pancode context reset        clear accumulated project context artifacts
   pancode context index        build the codemap index without model calls
   pancode context map          create a native interactive HTML codebase map
-  pancode context replay       compare working-set policies over PanCode ledgers
   pancode context working-set  inspect one session's working-set fold and path index, or verify its attempt receipts
 `;
 
@@ -397,8 +395,6 @@ export async function runContextCommand(args: string[]): Promise<number> {
 			return (await import("./context-index.js")).runContextIndexCommand(rest);
 		case "map":
 			return (await import("./context-map.js")).runContextMapCommand(rest);
-		case "replay":
-			return (await import("./context-working-set.js")).runContextReplayCommand(rest);
 		case "working-set":
 			return (await import("./context-working-set.js")).runContextWorkingSetCommand(rest);
 		default:

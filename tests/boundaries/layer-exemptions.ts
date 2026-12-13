@@ -20,7 +20,7 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/agents -> src/domains/safety", 4],
 		["src/domains/claims -> src/domains/telemetry", 1],
 		["src/domains/context -> src/domains/semantic", 1],
-		["src/domains/context -> src/domains/session", 28],
+		["src/domains/context -> src/domains/session", 22],
 		["src/domains/context -> src/domains/user-tasks", 1],
 		["src/domains/dispatch -> src/domains/agents", 40],
 		["src/domains/dispatch -> src/domains/context", 12],

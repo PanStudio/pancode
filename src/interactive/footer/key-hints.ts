@@ -41,6 +41,8 @@ export interface KeyHintFacts {
 	learning?: boolean;
 	queued?: number;
 	workers?: number;
+	/** True while a running shell or attached dispatch can be moved to the background (#58). */
+	backgroundable?: boolean;
 	thinkingCycles?: boolean;
 	/** True when the operator already uses `feature` (`?` or `key:<action id>`); a learned key leaves the rotation. */
 	learned?: (feature: string) => boolean;
@@ -92,6 +94,11 @@ function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts): str
 	const newline = firstKey("tui.input.newLine");
 	const enter = (what: string): string[] => (submit ? [`${submit} ${what}`] : []);
 	const esc = (what: string): string[] => (cancel ? [`${cancel} ${what}`] : []);
+	const background = (): string[] => {
+		if (facts.backgroundable !== true) return [];
+		const entry = catalogEntry("pancode.dispatch.background");
+		return entry ? [entry] : [];
+	};
 	const colon = context.indexOf(":");
 	if (colon > 0) {
 		const name = context.slice(colon + 1);
@@ -112,9 +119,9 @@ function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts): str
 			// The composer's bottom rail owns the `!` shell disclosure and `Enter runs`.
 			return [];
 		case "steer":
-			return [...enter("steers at the next step"), ...esc("stops the run")];
+			return [...enter("steers at the next step"), ...esc("stops the run"), ...background()];
 		case "steer-empty":
-			return ["Type to steer", ...esc("stops the run")];
+			return ["Type to steer", ...esc("stops the run"), ...background()];
 		case "hold":
 			return [...enter("holds your message"), ...esc("stops")];
 		case "hold-empty":

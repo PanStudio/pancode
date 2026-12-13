@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
+/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+.wb-refresh[data-tone="warn"] {
+	color: var(--status-warn-fg);
+	background: var(--status-warn-tint);
+	border: 1px solid var(--status-warn-line);
+}

@@ -21,6 +21,7 @@ import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "../card.js";
 import { type IslandClock, islandVerdict, timerFill } from "../decision-island.js";
 import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
+import type { OwnerMenuRow } from "../keyboard-owner.js";
 import { scrollTranscriptPage } from "../layout.js";
 import { motionClockFor } from "../motion.js";
 import { DEFAULT_SELECT_THEME, pageVerb, showPancodeOverlayFrame } from "../overlay-frame.js";
@@ -58,6 +59,8 @@ export interface OpenAskUserOverlayDeps {
 	 * this way, so the phrase is never recorded as an answer.
 	 */
 	screenKeys?: (data: string) => readonly string[];
+	/** Rows the card adds to the actions menu, so a key that does not arrive keeps its Ctrl+G route (#59). */
+	menuRows?: () => ReadonlyArray<OwnerMenuRow>;
 }
 
 /** How a round is put in front of the operator beyond its questions. */
@@ -250,6 +253,9 @@ class AskUserOverlayView implements Component {
 
 	get keyboardScope(): "edit" | "review" {
 		return this.currentState()?.mode === "text" ? "edit" : "review";
+	}
+	menuRows(): ReadonlyArray<OwnerMenuRow> {
+		return this.deps.menuRows?.() ?? [];
 	}
 	undoInput(): boolean {
 		if (this.currentState()?.mode !== "text") return false;

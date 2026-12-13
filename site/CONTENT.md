@@ -78,8 +78,9 @@ contributors and outside researchers, and has these parts:
 - Why the answer matters.
 - How to use PanCode on it today, with commands that exist at the stated
   version.
-- A first experiment, labelled "proposed, not yet run" until someone has run it
-  and recorded the result.
+- A planned evaluation, labelled "Planned, not yet run" until someone has run
+  it and recorded the result. Only a page whose study is committed carries one;
+  today Accounting, Scheduling, Memory and Sealed run records.
 - How to join: GitHub issues and `CONTRIBUTING.md`.
 
 Name no academic lab, advisor, or funding. Publish no figures and no data files.

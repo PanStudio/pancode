@@ -28,7 +28,7 @@ import { resolveSupportedWireModels, validateResolvedModel } from "../../src/cli
 import { isCopilotRefusal } from "../../src/core/copilot-refusal.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { createHostPolicyMessage } from "../../src/core/host-policy-message.js";
-import { SETTINGS_FIELD_NAMES } from "../../src/core/settings-fields.js";
+import { SETTINGS_FIELD_NAMES } from "../../src/core/settings-schema.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import type { MemorySurfaceId } from "../../src/core/side-surfaces.js";
 import { SURFACE_IDS } from "../../src/core/side-surfaces.js";

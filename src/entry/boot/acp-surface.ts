@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { readPancodeVersionLabel } from "../../core/build-info.js";
-import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/defaults.js";
 import { mainRoute, setRoute } from "../../core/route-layers.js";
 import { buildRouteTableSnapshot, routeConnectionLookup } from "../../core/route-rows.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { createRoutingNoticeGate } from "../../core/session-routing.js";
+import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/settings-schema.js";
 import type { PluginsReloadedPayload } from "../../core/telemetry/live-events.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";

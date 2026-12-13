@@ -25,12 +25,6 @@ pancode store verify results
 
 Commit a version-1 `.pancode/validation.yaml` contract to pin tolerances before comparing against reference output. Store verification exits `1` for changed or missing files.
 
-## Planned evaluation
-
-Planned, not yet run.
-
-We plan to evaluate staged ports and refactors on numerical kernels with pre-registered reference outputs and tolerances, measuring verdict accuracy, subtle numerical regression detection, and token cost across local and cluster environments.
-
 ## Directions to work on
 
 Compare evidence with and without independent reference checks. Track stage costs, failures, and domain maintainers' judgments. On shared clusters, measure submission overhead and useful allocation.

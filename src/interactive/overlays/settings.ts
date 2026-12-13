@@ -8,7 +8,7 @@ import { pancodeProjectRoot } from "../../core/project-root.js";
 import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-areas.js";
 import { resolveSettingsArea, SETTINGS_AREAS as SETTINGS_SECTIONS } from "../../core/settings-areas.js";
 import { settingControl, settingsPathForRow } from "../../core/settings-controls.js";
-import { SETTINGS_LABELS_BY_ID } from "../../core/settings-copy.js";
+import { SETTINGS_COPY } from "../../core/settings-copy.js";
 import type { SettingsShortcuts } from "../../core/settings-shortcuts.js";
 import { listSettingsShortcuts, rememberChangedSetting, setSettingPinned } from "../../core/settings-shortcuts.js";
 import type { NotificationLevel } from "../../core/views/notice-words.js";
@@ -1485,7 +1485,7 @@ function formatSettingChangeNotice(id: string, value: string, scope: "session" |
 			? scopedRefs.join(", ")
 			: "(empty)"
 		: formatSettingsValue(path, value);
-	const label = settingControl(path)?.label ?? SETTINGS_LABELS_BY_ID[id as keyof typeof SETTINGS_LABELS_BY_ID] ?? path;
+	const label = settingControl(path)?.label ?? SETTINGS_COPY[id as keyof typeof SETTINGS_COPY]?.label ?? path;
 	return `${label} set to ${displayValue} (${scope === "global" ? "saved globally" : scope === "project" ? "saved for this project" : "this session"})`;
 }
 

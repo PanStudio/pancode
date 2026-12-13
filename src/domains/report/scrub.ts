@@ -7,7 +7,7 @@ import { escapeRegExp } from "../../core/escape-regexp.js";
 import { sha256Hex } from "../../core/hash.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { knownSecretValues } from "../../core/sandbox/env-scrub.js";
-import { SETTINGS_FIELD_NAMES } from "../../core/settings-fields.js";
+import { SETTINGS_FIELD_NAMES } from "../../core/settings-schema.js";
 import { FailureCause } from "../../core/telemetry/enums.js";
 import { BILLING_PROVIDERS } from "../../core/telemetry/schemas.js";
 import { createRedactionTally, redactKnownSecrets, redactSecretsText } from "../../lib/secrets/redact.js";

@@ -22,6 +22,7 @@ import { AUTHORIZATION_SHAPE, holdsCredentialShape } from "../core/secret-shapes
 import { getAtPath, setAtPath } from "../core/session-routing.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { safetyLooseningReason } from "../core/settings-layers.js";
+import { SETTINGS_LEAVES } from "../core/settings-schema.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
@@ -54,44 +55,12 @@ const EXTRA_SECRET_PATTERNS: ReadonlyArray<RegExp> = [
 ];
 
 /**
- * Every leaf permitted in a portable settings export or import, grouped by section
- * in canonical export order. Every leaf is a boolean, finite number, null, closed enum,
- * closed enum array, BCP 47 language tag, or symbolic worktree mode (`disk`, `tmpfs`, `auto`).
+ * Every leaf permitted in a portable settings export or import, drawn from `SETTINGS_LEAVES` in canonical export
+ * order by the schema's `"portable"` flag. Every leaf is a boolean, finite number, null, closed enum, closed enum
+ * array, BCP 47 language tag, or symbolic worktree mode (`disk`, `tmpfs`, `auto`).
  */
-const PORTABLE_LEAF_SPEC = `
-chat: modelPicker.recentLimit maxOutputTokens prewarm cacheKeepalive loopsUntilStopped replyLanguage
-chat.retry: enabled maxRetries baseDelayMs maxDelayMs streamStallMs firstTokenStallMs
-chat.steering.triage: enabled minQueued timeoutMs autoInterrupt
-fleet: permissions.mode permissions.escalation.timeoutMs permissions.escalation.fallback concurrency staggerSharedPrefix worktrees.root
-fleet.retry: maxRetries routeCooldownMs breakerThreshold
-fleet.limits: toolCallsPerRun runTimeoutMs internalRunTimeoutMs
-fleet.history: maxRuns journal
-context: toolResultMaxBytes
-context.workingSet: enabled policy profile target protectLastTurns protectLastSteps minEvictableTokens rearmFraction
-context.compaction: auto threshold maxTokens provider
-context.memory: enabled sideShare surfaces.observe surfaces.delivery surfaces.lessons surfaces.correct surfaces.bank surfaces.history cadenceToolCalls trajectorySteps maxOutputTokens timeoutMs
-context.semantic: enabled modalities background
-safety: autonomy
-safety.limits: sessionCostUsd chatToolCallsPerTurn readBytesPerCall observationBytesPerTurn templateToolCallsPerTurnMax templateObservationBytesPerTurnMax workerResponseTimeoutMs autonomousToolCalls autonomousMinutes autonomousTokens bashIdleTimeoutMs
-safety: review.enabled review.cadenceToolCalls sandbox egress.main.mode egress.main.presets egress.workers.mode egress.workers.presets
-safety.resources.main: memoryMiB tasks cpuPercent
-safety.resources.workers: memoryMiB tasks cpuPercent
-safety: sandboxUnixSockets workerIsolation sandboxCacheMaxGiB homeReads.main homeReads.workers homeReads.toolchains snapshots unattendedAfterMs yoloConfinement judge.enabled
-interface: exitSummary terminalProgress outputDetail mode fullscreenScrollbar smoothStreaming desktopNotifications autoUpdate guiTurnCapacity
-integrations.externalAgents.defaults: connectTimeoutMs turnTimeoutMs permissionTimeoutMs toolGovernance
-integrations: hub.sync git.commitAttribution git.commitAuthor
-telemetry: mode research.content research.deltas research.providerHeaders research.busTrace
-report: offers
-prompts: profile
-`;
-
 export const PORTABLE_SETTING_LEAVES: ReadonlySet<string> = new Set(
-	PORTABLE_LEAF_SPEC.trim()
-		.split("\n")
-		.flatMap((line) => {
-			const [prefix = "", leaves = ""] = line.split(": ");
-			return leaves.split(" ").map((leaf) => `${prefix}.${leaf}`);
-		}),
+	SETTINGS_LEAVES.filter(({ node }) => node.flags?.includes("portable")).map(({ path }) => path),
 );
 
 /** Strict ancestor prefixes of `PORTABLE_SETTING_LEAVES`, used to validate nested YAML maps. */

@@ -118,7 +118,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 	);
 	receiptDraft.verdict = runVerdict;
 	// What the run's limitation calls recorded, which its own report can leave out (row 371).
-	const recordedLimitationCalls = recordedLimitationsFromEntries(finishContractEntries);
+	const recordedLimitationCalls = recordedLimitationsFromEntries(finishContractEntries, settling.hostRemovals);
 	if (recordedLimitationCalls.length > 0) receiptDraft.recordedLimitations = recordedLimitationCalls;
 	const terminal = resolveRunTerminalReason(evidence, attempt.outcomeCode);
 	attempt.resolvedTerminal = terminal;

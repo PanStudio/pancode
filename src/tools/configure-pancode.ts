@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
+import type { SettingsLeafPath } from "../core/settings-schema.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
@@ -79,13 +80,28 @@ export interface ConfigurePancodeState {
  * trust, integrations, telemetry, keybindings, credentials and auto-update stay
  * with the operator.
  */
-const ELIGIBLE_PATHS: ReadonlySet<string> = new Set(
-	[
-		"chat.modelPicker.cycleSet chat.modelPicker.favorites chat.modelPicker.recentLimit chat.maxOutputTokens chat.prewarm chat.cacheKeepalive chat.replyLanguage",
-		"routes routeSets fleet.rosters fleet.concurrency",
-		"interface.exitSummary interface.terminalProgress interface.outputDetail interface.mode interface.frameRate interface.fullscreenScrollbar interface.smoothStreaming interface.desktopNotifications interface.home",
-	].flatMap((group) => group.split(" ")),
-);
+const ELIGIBLE_PATHS: ReadonlySet<SettingsLeafPath> = new Set<SettingsLeafPath>([
+	"chat.modelPicker.cycleSet",
+	"chat.modelPicker.favorites",
+	"chat.modelPicker.recentLimit",
+	"chat.maxOutputTokens",
+	"chat.prewarm",
+	"chat.cacheKeepalive",
+	"chat.replyLanguage",
+	"routes",
+	"routeSets",
+	"fleet.rosters",
+	"fleet.concurrency",
+	"interface.exitSummary",
+	"interface.terminalProgress",
+	"interface.outputDetail",
+	"interface.mode",
+	"interface.frameRate",
+	"interface.fullscreenScrollbar",
+	"interface.smoothStreaming",
+	"interface.desktopNotifications",
+	"interface.home",
+]);
 const ELIGIBLE_PREFIXES = ["chat.retry.", "fleet.limits.", "fleet.retry.", "context.compaction.", "routes."] as const;
 
 export const CONNECTION_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
@@ -103,7 +119,7 @@ const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/u;
 const SECRET_QUERY = /key|token|secret|password|passwd|sig|auth/iu;
 
 export function isEligibleSettingPath(path: string): boolean {
-	return ELIGIBLE_PATHS.has(path) || ELIGIBLE_PREFIXES.some((prefix) => path.startsWith(prefix));
+	return ELIGIBLE_PATHS.has(path as SettingsLeafPath) || ELIGIBLE_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
 export function validateConnectionPatchFields(

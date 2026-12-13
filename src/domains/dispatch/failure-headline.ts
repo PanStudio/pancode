@@ -7,6 +7,7 @@
  * contract failure's is the validator's own vocabulary.
  */
 
+import { PARTIAL_WORK_LABEL } from "../../core/views/run-lifecycle.js";
 import type { TrustSummaryProjection } from "../evidence/trust-projection.js";
 import { trustFailureWords, trustVerdict } from "../evidence/trust-projection.js";
 import type { CanonicalTrustStatus } from "../evidence/trust-status.js";
@@ -42,7 +43,7 @@ const OUTCOME_LABELS: Readonly<Record<string, string>> = {
 	host_verification_rejected: "PanCode's checks failed",
 	obligation_unmet: "left its obligation unmet",
 	worker_not_done: "declared it did not finish",
-	worker_partial_work: "did not finish",
+	worker_partial_work: PARTIAL_WORK_LABEL,
 	worker_mutation_blocked: "change was blocked",
 	merge_withheld: "merge withheld",
 	worker_removed_tests: "removed tests",
@@ -123,6 +124,10 @@ const PLAIN_FAILURES: ReadonlyArray<readonly [RegExp, (match: RegExpExecArray) =
 		/^nobody answered (?:the worker's permission request|(\d+) of the worker's permission requests) in time/iu,
 		(match) =>
 			`nobody answered ${match[1] === undefined ? "its permission request" : `${match[1]} of its permission requests`} in time, so it changed nothing`,
+	],
+	[
+		/^worker declared its assignment (?:partly done|not done), so its changes are a partial result(?:: (.+))?$/iu,
+		(match) => (match[1] === undefined ? PARTIAL_WORK_LABEL : `${PARTIAL_WORK_LABEL}: ${match[1]}`),
 	],
 	[
 		/^worker recorded a limitation and changed nothing, so the assignment was not done(?:: (.+))?$/iu,

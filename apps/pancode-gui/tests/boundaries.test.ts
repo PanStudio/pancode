@@ -69,6 +69,8 @@ const httpModules = new Map([
 	["src/core/linked-folders.ts", new Set(["readUserLinkedFolders"])],
 	["src/core/recent-projects.ts", new Set(["recentProjectFolders"])],
 	["src/core/window-settings.ts", new Set(["readUserWindowSettings"])],
+	// What's new reads the shipped changelog and filters its sections (#54).
+	["src/core/changelog.ts", new Set(["readPackagedChangelog", "whatsNewSections"])],
 	["src/core/windows-launcher.ts", new Set(["quoteWindowsArgument"])],
 	// The GUI opens links with the CLI's opener choice and SSH rule; its loopback check, spawn and reaping stay its own.
 	["src/core/open-browser.ts", new Set(["isSshSession", "urlOpener"])],
@@ -151,7 +153,7 @@ const adapters = new Set([
 	"src/core/config.ts",
 	"src/core/settings-issues.ts",
 	"src/core/settings-validate.ts",
-	"src/core/settings-change-kind.ts",
+	"src/core/settings-schema.ts",
 	"src/core/settings-copy.ts",
 	"src/domains/providers/index.ts",
 	"src/domains/providers/registry.ts",

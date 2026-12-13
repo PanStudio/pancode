@@ -20,6 +20,7 @@ import type { UserTasksInboxWatcher } from "../domains/user-tasks/watch.js";
 import type { ApplicationInputTui, Component } from "../engine/tui.js";
 import type { ChatLoop, ChatLoopEvent } from "../session-control/chat-loop.js";
 import type { RunIo } from "../session-control/slash-command-types.js";
+import type { BackgroundWork } from "../tools/background-work.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ChatPanel } from "./chat-panel.js";
 import { createChatPanel } from "./chat-panel.js";
@@ -137,6 +138,8 @@ export interface InteractivePresentationDeps {
 	session?: Pick<SessionContract, "current">;
 	recordTurnTiming?: (fields: TurnTimingRecord) => void;
 	jobs?: Pick<JobOperations, "list" | "subscribe">;
+	/** Running calls a press can send back, and the background commands the deck lists (#58). */
+	backgroundWork?: Pick<BackgroundWork, "foreground" | "list" | "views" | "subscribe">;
 	getSessionId?: () => string | null;
 	getTaskBoard?: () => TaskBoardSnapshot | null;
 	getLocalCapacity?: () => LocalCapacity | null;

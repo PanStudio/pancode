@@ -89,7 +89,7 @@ export interface InteractiveInputRuntimeDeps {
 		onCycleThinking(): void;
 		cycleScopedModelForward(): void;
 		cycleScopedModelBackward(): void;
-		/** Convert the newest attached dispatch into a detached batch and notice the outcome. */
+		/** Send the innermost running command or attached dispatch to the background and notice the outcome (#58). */
 		backgroundActiveDispatch(): void;
 		/**
 		 * Expand or collapse the managed-window Projects/Fleet side rail; absent when unmounted. With `focus` it enters
@@ -1004,6 +1004,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		auth: "Authentication",
 		usage: "Usage",
 		"context-view": "Context",
+		"whats-new": "What's new",
 		"context-reset": "Context reset",
 		"thinking-level": "Thinking level",
 		tasks: "Tasks",

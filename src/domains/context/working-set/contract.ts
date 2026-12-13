@@ -10,7 +10,7 @@
  * the replay messages are built. Nothing here rewrites the ledger and nothing
  * here calls a model.
  *
- * Shared by the live engine and the replay-lite runner by construction: a
+ * Shared by the live engine and the bench in scripts/evals by construction: a
  * policy is a pure function of `PolicyInput`, so the same selection runs in
  * both places. Widening these types is an owner decision; workers build
  * against them.

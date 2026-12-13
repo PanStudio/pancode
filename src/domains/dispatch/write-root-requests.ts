@@ -25,6 +25,19 @@ import { resolveDispatchPathScope } from "./path-scope.js";
  */
 const WRITE_ROOT_LIMITATION_REASON = "write-root";
 
+/**
+ * A write worker whose exact-file write root is bind-mounted inside a read-only
+ * parent directory cannot unlink that file from a shell command (EROFS). It
+ * records a `limitation` with this reason and the files to remove, and the host
+ * unlinks each admitted file when the attempt ends.
+ */
+export const REMOVE_LIMITATION_REASON = "remove";
+
+export interface RemoveLimitationSettlement {
+	/** Refusals produced when the host settled the run's `reason: "remove"` requests. */
+	refused: ReadonlyArray<{ path: string; reason: string }>;
+}
+
 /** The `tool` a write-root request carries in the grant broker and its views. */
 export const WRITE_ROOTS_GRANT_TOOL = "write_roots";
 
@@ -42,7 +55,7 @@ type WriteRootResolution = { ok: true; request: WriteRootRequest } | { ok: false
  * null. Only a `limitation` call whose result was not an error counts, the
  * same rule the finish contract applies to limitation receipts.
  */
-function succeededLimitationArgs(
+export function succeededLimitationArgs(
 	entries: ReadonlyArray<unknown>,
 	accept?: (args: Record<string, unknown>) => boolean,
 ): Array<Record<string, unknown>> {
@@ -94,15 +107,27 @@ export function writeRootRequestFromEntries(entries: ReadonlyArray<unknown>): Wr
 /**
  * Every limitation a run's tool-call feed recorded, in call order: a `limitation` call whose result was not an error,
  * the same rule as {@link writeRootRequestFromEntries}. Its scope and reason are the call's own arguments (row 371).
+ * When `removeSettlement` is supplied, `reason: "remove"` calls that the host carried out in full are excluded, and
+ * each refused path stays recorded with its refusal text so grading treats the run as honestly partial.
  */
 export function recordedLimitationsFromEntries(
 	entries: ReadonlyArray<unknown>,
+	removeSettlement?: RemoveLimitationSettlement | null,
 ): Array<{ scope: string; reason: string }> {
 	const recorded: Array<{ scope: string; reason: string }> = [];
+	const push = (scope: string, reason: string): void => {
+		if (!recorded.some((item) => item.scope === scope && item.reason === reason)) recorded.push({ scope, reason });
+	};
 	for (const args of succeededLimitationArgs(entries)) {
 		const scope = (typeof args.scope === "string" ? args.scope.trim() : "") || "unspecified";
 		const reason = (typeof args.reason === "string" ? args.reason.trim() : "") || "other";
-		if (!recorded.some((item) => item.scope === scope && item.reason === reason)) recorded.push({ scope, reason });
+		if (removeSettlement !== undefined && removeSettlement !== null && reason === REMOVE_LIMITATION_REASON) continue;
+		push(scope, reason);
+	}
+	if (removeSettlement !== undefined && removeSettlement !== null) {
+		for (const refusal of removeSettlement.refused) {
+			push(`remove refused for ${refusal.path}: ${refusal.reason}`, REMOVE_LIMITATION_REASON);
+		}
 	}
 	return recorded;
 }

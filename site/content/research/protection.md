@@ -35,12 +35,6 @@ pancode config set safety.judge.enabled false
 
 Check sandbox availability, or compare prompts with the judge off. `/rewind` previews and restores files without moving branches. [Try containment and rewind](/tutorials/let-it-work-with-containment-and-rewind.html).
 
-## Planned evaluation
-
-Planned, not yet run.
-
-We plan to measure approval prompt frequency, turn latency, and unintended call admissions across ordinary coding tasks and prompt-injection cases with and without the safety judge, updating the containment and judge rules where gaps appear.
-
 ## Open questions
 
 [Can a decision model improve an agent's work?](/research/system-one-decisions.html)

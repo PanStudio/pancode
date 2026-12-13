@@ -8,7 +8,7 @@ Source defines the complete key, flag, and argument contracts; use the linked fi
 
 `pancode configure --settings`, GUI Settings and TUI `/settings` share seven areas: **Models → Chat and display → Workers → Context and memory → Safety and limits → Workspace → Advanced** ([`settings-areas.ts`](../../src/core/settings-areas.ts)); the TUI adds Everyday settings, with your pins and recent changes, in front. Names describe what the settings change; YAML paths remain the version-2 schema below. For example, Models manages `connections`, Chat and display manages most of `interface.*`, and Safety and limits includes `fleet.permissions.*` and external-agent tool governance. See the [Settings Center walkthrough](configuration-and-connections.md#settings-center) for navigation, model inheritance, and save scopes.
 
-Area names and ownership come from [`settings-areas.ts`](../../src/core/settings-areas.ts). Control labels, descriptions, and ordering come from [`settings-controls.ts`](../../src/core/settings-controls.ts). UI adapters should consume these catalogs instead of deriving headings from schema roots or maintaining a separate list of names.
+Area names and groups come from [`settings-areas.ts`](../../src/core/settings-areas.ts). The schema ([`settings-schema.ts`](../../src/core/settings-schema.ts)) states each setting's default, check, choices, timing and placement, [`settings-copy.ts`](../../src/core/settings-copy.ts) states its labels and descriptions, and [`settings-controls.ts`](../../src/core/settings-controls.ts) builds the catalog from them. UI adapters should consume these catalogs instead of deriving headings from schema roots or maintaining a separate list of names.
 
 Settings use one strict version-2 schema. Unknown keys and invalid values are errors; omitted keys take compiled defaults. Objects merge by key, while arrays and scalar values replace the lower layer.
 
@@ -16,7 +16,7 @@ The table lists every leaf in `DEFAULT_SETTINGS` in schema order, with its compi
 
 ### Effect timing
 
-[`settingsChangeKind`](../../src/core/settings-change-kind.ts) sorts every settings path into one of three buckets. Settings editors, the file watcher and `configure_pancode` all read the same classifier.
+[`settingsChangeKind`](../../src/core/settings-schema.ts) sorts every settings path into one of three buckets. Settings editors, the file watcher and `configure_pancode` all read the same classifier.
 
 | Effect | Meaning |
 | --- | --- |
@@ -121,7 +121,7 @@ Chat settings control the model picker, token output budgets, prefix prewarming,
 | `safety.limits.autonomousMinutes` | `120` | Integer at least 0. As `autonomousToolCalls`, counting minutes of active turn time; idle time between turns does not count. | next turn |
 | `safety.limits.autonomousTokens` | `5000000` | Integer at least 0. As `autonomousToolCalls`, counting main-session cap tokens: input, cache writes and output in full and cache reads at one tenth; a provider total with no breakdown counts in full. | next turn |
 | `safety.limits.bashIdleTimeoutMs` | `0` | Integer at least 0. Milliseconds a main-session foreground `bash` call may go with no output and under 1% of one CPU core in its process tree before it is stopped as idle; `0` is off. A project layer can only tighten it. | hot reload |
-| `safety.review.enabled` | `false` | Boolean. After a mutating turn a read-only reviewer worker checks the changed files. The briefing names changed paths relative to the working directory when under it, the review declares its read-only scope (`relevant_paths`), and if dispatch refuses the review PanCode posts `[watchdog] This turn's review did not run: dispatch refused it (<reason>). Nothing was changed or queued.`; a review that started and broke stays silent on the transcript (its receipt is on the dispatch board), and a passing review emits nothing. Interactive sessions only. | hot reload |
+| `safety.review.enabled` | `false` | Boolean. After a mutating turn a read-only reviewer worker checks the changed files. The briefing names changed paths relative to the working directory when under it, the review declares its read-only scope (`relevant_paths`), and if dispatch refuses the review PanCode posts `[watchdog] This turn's review did not run: dispatch refused it (<reason>). Nothing was changed or queued.`; a review that started and broke stays silent on the transcript (its receipt is on the dispatch board), and a passing review emits nothing. Interactive sessions only. Only user settings (`~/.config/pancode/settings.yaml`, which `/settings` writes) switch it off: a project `false` in `.pancode/settings.yaml` or `.pancode/settings.local.yaml` over a user `true` is ignored with a settings issue, and the watchdog's `verifier` run then still starts after every mutating turn. | hot reload |
 | `safety.sandbox` | `"auto"` | `auto`, `required` or `off`. OS sandbox for a dispatched worker's bash, `run_script` and verify commands, and for the main session's `bash`, `run_script` and command-running `verify` checks at `default`: with a backend those run contained, writing only to the workspace, the scratch roots (the real `/tmp` included), a persistent sandbox cache at `<cache dir>/sandbox-cache` and the repository's git dirs but not their hooks, `core.hooksPath` directories or config, with credentials, credential variables, secret files and the SSH agent hidden, new Unix sockets refused, and the network on. `XDG_CACHE_HOME`, `npm_config_cache`, `PIP_CACHE_DIR`, `UV_CACHE_DIR`, `PLAYWRIGHT_BROWSERS_PATH`, `JUPYTER_CONFIG_DIR`, `IPYTHONDIR` and `MPLCONFIGDIR` point at the sandbox cache, and your own `~/.cache` and `~/.npm` stay read-only, so a tool that hard-codes `~/.cache` fails on write, and the hint says to point its cache variable under the sandbox cache. The hidden paths include other agents' logins (Claude Code, Codex, Gemini, Copilot), tool token stores such as `~/.vault-token`, `~/.pgpass` and rclone's config, and shell and REPL histories, which typed tools refuse too; the main session's and workers' sandboxes also hide PanCode's `settings.yaml` when a connection declares `auth.headers`. On Linux the masks apply through every other mount of the same filesystem, and contained commands are refused when the mount table cannot be read. `required` refuses worker commands without a backend; the main session at `default` then runs uncontained with the default rails. Contained `yolo` follows `default`; unconfined `yolo` runs unsandboxed whatever the value. `off` never sandboxes. A project layer may only tighten it from the user value (`off`, then `auto`, then `required`). | next turn |
 | `safety.egress.main.mode` | `"proxied"` | `proxied`, `off` or `open`. Network for the main session's sandboxed commands. `proxied` gives them only PanCode's egress proxy: an origin outside `allow` and `presets` asks once per session when you attend and is refused otherwise. `off` gives them none; `open` leaves them on your network, unmonitored. macOS runs `open` for now. A project layer may only lower it. | next turn (the next contained call) |
 | `safety.egress.main.allow` | `[]` | List of exact `host:port` origins, IPv6 in brackets, no wildcards, that the main session's proxied commands reach without asking. User layer only. | next turn |
@@ -237,14 +237,14 @@ These schema keys are absent from `DEFAULT_SETTINGS` because an unset value sele
 | Session controls | `/settings`, `/routes`, `/model`, and `/thinking` change the active session where supported. `/config` opens `/settings models`. |
 | CLI options | Run-specific values such as `--route`, `--routes`, `--model`, `--thinking`, and turn constraints. |
 
-Validation is in [`src/core/settings-validate.ts`](../../src/core/settings-validate.ts), with `connections[]` in [`src/core/settings-validate-connection.ts`](../../src/core/settings-validate-connection.ts) and routes, agents, hosts, keybindings and the `systemOne`, `telemetry`, `prompts`, `models`, `report` and `store` sections in [`src/core/settings-validate-sections.ts`](../../src/core/settings-validate-sections.ts); issue wording is in [`src/core/settings-issues.ts`](../../src/core/settings-issues.ts). Reading and writing the file and the user settings path are in [`src/core/config.ts`](../../src/core/config.ts). Layering and project-file merge behavior are in [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts). Settings control groups are defined in [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts) and [`src/core/settings-areas.ts`](../../src/core/settings-areas.ts).
+Validation is in [`src/core/settings-validate.ts`](../../src/core/settings-validate.ts), with `connections[]` in [`src/core/settings-validate-connection.ts`](../../src/core/settings-validate-connection.ts) and routes, agents, hosts, keybindings and the `systemOne`, `telemetry`, `prompts`, `models`, `report` and `store` sections in [`src/core/settings-validate-sections.ts`](../../src/core/settings-validate-sections.ts); issue wording is in [`src/core/settings-issues.ts`](../../src/core/settings-issues.ts). Reading and writing the file and the user settings path are in [`src/core/config.ts`](../../src/core/config.ts). Layering and project-file merge behavior are in [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts). Each setting's default, check, choices, timing and placement live in [`src/core/settings-schema.ts`](../../src/core/settings-schema.ts), its labels and descriptions in [`src/core/settings-copy.ts`](../../src/core/settings-copy.ts), area groups in [`src/core/settings-areas.ts`](../../src/core/settings-areas.ts), and the catalog built from them in [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts).
 
 | Need to inspect | Source of truth |
 | --- | --- |
-| Setting names, types, defaults, enums | [`src/core/defaults.ts`](../../src/core/defaults.ts) and [`src/core/settings-validate.ts`](../../src/core/settings-validate.ts) |
-| Effect timing | [`src/core/settings-change-kind.ts`](../../src/core/settings-change-kind.ts) |
+| Setting names, types, defaults, enums | [`src/core/settings-schema.ts`](../../src/core/settings-schema.ts), [`src/core/defaults.ts`](../../src/core/defaults.ts) and [`src/core/settings-validate.ts`](../../src/core/settings-validate.ts) |
+| Effect timing | [`src/core/settings-schema.ts`](../../src/core/settings-schema.ts) |
 | Project settings precedence and secret filtering | [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts) |
-| Settings UI areas and editable controls | [`src/core/settings-areas.ts`](../../src/core/settings-areas.ts), [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts) |
+| Settings UI areas and editable controls | [`src/core/settings-schema.ts`](../../src/core/settings-schema.ts), [`src/core/settings-copy.ts`](../../src/core/settings-copy.ts), [`src/core/settings-areas.ts`](../../src/core/settings-areas.ts), [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts) |
 | Connection and provider settings | [`src/domains/providers/`](../../src/domains/providers/registry.ts) |
 | CLI flags and accepted values | [`src/cli/args.ts`](../../src/cli/args.ts), then `pancode <command> --help` |
 | Environment variables | [Environment variable reference](environment-variables.md) and their cited read sites |
@@ -407,7 +407,7 @@ Tool schemas are registered in [`src/tools/`](../../src/tools/registry.ts). Use 
 
 ### `context`
 
-Run `pancode context <subcommand> --help` for the installed usage. The subcommands are `init`, `refresh`, `wiki`, `reset`, `index`, `map`, `replay` and `working-set`; each rejects a flag it does not take.
+Run `pancode context <subcommand> --help` for the installed usage. The subcommands are `init`, `refresh`, `wiki`, `reset`, `index`, `map` and `working-set`; each rejects a flag it does not take.
 
 | Flag | Controls |
 |---|---|
@@ -423,26 +423,11 @@ Run `pancode context <subcommand> --help` for the installed usage. The subcomman
 | `--verify` | For `context init`, re-check every rule of the effective handbook against the current tree without a model, record the verdicts and exit 1 when a rule is stale or contradicted; with `--apply`, write a proposal without the flagged rules. For `context working-set`, compare each dispatched attempt's rendered context with the receipt it journaled and exit 1 on a mismatch. |
 | `--depth` | For `context init`, exploration bound: `quick` (8 calls, 2 minutes), `standard` (16, 4) or `deep` (32, 8). For `context wiki`, generation depth: `auto`, `simple`, `medium`, or `detailed`. |
 | `--connection`, `--model`, `--thinking` | For `context init` and `context wiki`, override the route for one run. `--model` and `--thinking` need `--connection` on `init`. The wiki accepts `off`, `low`, `medium` or `high` for `--thinking`. |
-| `--target` | For `context replay`, the fraction of the window an eviction batches down to, above 0 and below 1 and below `--threshold`. |
 | `--wiki` | For `context refresh`, also update the Markdown wiki. |
 | `--update`, `--retry-pending`, `--replan`, `--status` | For `context wiki`: force an update, retry pending pages once without replanning, rebuild the plan (not with `--retry-pending`), or print the wiki status. |
 | `--pages` | For `context wiki`, comma-separated plan page paths to write; a path the plan does not hold is an error. |
 | `--out` | For `context map`, where to write the architecture seed. |
-| `--json` | For `context index`, `context map` and `context init` (including `--verify` and `--accept`), emit machine-readable output; for `context replay`, `--json <path>` writes the stable JSON report to that path instead. |
-| `--sessions` | For `context replay`, one or more session ledger paths to replay. Either `--sessions` or `--synthetic` is required. |
-| `--synthetic` | For `context replay`, comma-separated ids of procedural corpora. |
-| `--threshold` | For `context replay`, the compaction threshold, above 0 and at most 1. |
-| `--budgets` | For `context replay`, comma-separated positive-integer token budgets each policy is replayed against. |
-| `--md` | For `context replay`, path to write the Markdown report to instead of printing it. |
-| `--min-evictable-tokens` | For `context replay`, non-negative integer tool-result size in tokens below which results are never evicted. |
-| `--no-filter` | For `context replay`, include every readable transcript instead of only the filtered active-path sessions. |
-| `--policies` | For `context replay`, comma-separated policy ids from none, random, age-horizon, structural-v1, structural-v2, oracle, or a rung composition (`<id>+<rung>`, `<id>-<rung>`, `rungs:<a>/<b>`). |
-| `--profile` | For `context replay`, `default`, `data-analysis`, or `web-design`; a non-default profile includes paired default-profile results over the same corpus. |
-| `--protect-last-steps` | For `context replay`, positive integer count of recent assistant steps whose observations are protected. |
-| `--protect-last-turns` | For `context replay`, integer (at least 1) count of recent user turns whose observations are never evicted. |
-| `--rearm-fraction` | For `context replay`, projected growth as a fraction of the window before another automatic reduction, at least 0 and below 1; default 0.1. |
-| `--overflow-fraction` | For `context replay`, modeled request-fit limit as a fraction of the budget; reduction bypasses the rearm band above it, default 0.95. |
-| `--seed` | For `context replay`, integer seed for the deterministic random policy. |
+| `--json` | For `context index`, `context map` and `context init` (including `--verify` and `--accept`), emit machine-readable output. |
 | `--session` | For `context working-set`, the session id or path whose working-set fold and path index are printed. `context working-set` needs `--session` or `--verify`. |
 
 ## Tool arguments

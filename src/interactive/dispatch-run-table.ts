@@ -4,6 +4,7 @@
 import { formatElapsed } from "../core/format-time.js";
 /** The run table: columns by tier and width, the status and activity cells, and the table rows. */
 import { type BoardColumn, tierPolicy } from "../core/presentation-tier.js";
+import { isPartialWorkOutcomeCode } from "../core/views/run-lifecycle.js";
 import { USAGE_NOT_MEASURED } from "../core/views/usage-words.js";
 import type { CompletedRunCaveat } from "../domains/dispatch/failure-headline.js";
 import { workerFailureHeadline } from "../domains/dispatch/failure-headline.js";
@@ -23,8 +24,10 @@ import {
 	dispatchRowPrefix,
 	dispatchStatusPresentation,
 	dispatchUsageText,
+	isPartialWorkRow,
 	isTerminalStatus,
 	retryCountdown,
+	rowOutcomeCode,
 	SEP,
 	terminalDetail,
 } from "./dispatch-row-model.js";
@@ -134,8 +137,11 @@ export function runStatusCell(
 		return theme.fg(mark.token, `${mark.glyph} ${words}`);
 	}
 	if (waitsOnOperator(row)) return theme.fg("attention", `${GLYPH.phaseBlocked} needs approval`);
+	const outcomeCode = rowOutcomeCode(row);
 	const full = dispatchStatusPresentation(row.status, {
 		...(row.status === "running" && tick !== undefined ? { tick } : {}),
+		...(outcomeCode !== null ? { outcomeCode } : {}),
+		...(isPartialWorkOutcomeCode(outcomeCode) && width < NARROW_STATUS_WIDTH ? { compact: true } : {}),
 	});
 	// A table has room for the whole word; only `completed` shortens, to the word the island uses.
 	const presentation = row.status === "completed" ? { ...full, label: "done" } : full;
@@ -215,7 +221,10 @@ export function runActivityCell(theme: PancodeTheme, row: DispatchBoardRow, now:
 			};
 		case "failed":
 		case "dead":
-			return { text: workerFailureHeadline(terminalDetail(row)) ?? task ?? "", tone: "error" };
+			return {
+				text: workerFailureHeadline(terminalDetail(row)) ?? task ?? "",
+				tone: isPartialWorkRow(row) ? "warning" : "error",
+			};
 		case "aborted":
 			return { text: workerFailureHeadline(terminalDetail(row)) ?? task ?? "", tone: "muted" };
 		case "completed":
@@ -580,6 +589,7 @@ export function rowSignature(row: DispatchBoardRow): string {
 		row.steerAcknowledgement?.receivedAtMs ?? "",
 		row.trust?.verdict ?? "",
 		row.hostVerification ?? "",
+		rowOutcomeCode(row) ?? "",
 		row.outcomeDetail ?? "",
 		row.phase ? `${row.phase.wave}/${row.phase.stepId}` : "",
 		row.host ?? "",

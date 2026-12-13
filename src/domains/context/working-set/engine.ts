@@ -7,7 +7,7 @@
  * materializes each candidate into an `EvictedItem` (marker rendered, tokens
  * measured), and prices the result against the projection the model will
  * actually receive. It writes nothing and calls no model, so the live engine
- * and the replay-lite runner drive it identically.
+ * and the bench in scripts/evals drive it identically.
  *
  * `buildEvictionFields` is the boring half: the plan plus the trigger facts,
  * shaped as the ledger entry minus the three fields the session owns

@@ -366,16 +366,19 @@ pancode fleet hosts install host-a          # preview only
 pancode fleet hosts install host-a --yes    # execute the reviewed operation
 ```
 
-The preview names the version, SHA-256, transfer size and private destination
-under `~/.local/share/pancode/workers/<digest>/`. Execution packs the actual
-client package, transfers it over SSH, checks the digest, installs npm
-dependencies without optional SDKs, verifies the PanCode version, then saves the
-worker entry. It uses no sudo, system packages, service changes or shell profile
-edits. Build a source checkout before packing it. Installation changes the
-connection identity, so record preflight again afterwards; `fleet hosts setup`
-does both. After saving the new entry, installation removes earlier install
-directories that are a week old and not among the newest three, because every
-rebuild of a source checkout installs a new one.
+The preview names the version, SHA-256, transfer size and private destination as
+`workers/<digest>/` under the host's PanCode data directory (`PANCODE_DATA_DIR`,
+else `PANCODE_HOME/data`, else `~/.local/share/pancode` on Linux or
+`~/Library/Application Support/pancode/data` on macOS), resolved on the host
+when the install runs. Execution packs the actual client package, transfers it
+over SSH, checks the digest, installs npm dependencies without optional SDKs,
+verifies the PanCode version, then saves the worker entry. It uses no sudo,
+system packages, service changes or shell profile edits. Build a source checkout
+before packing it. Installation changes the connection identity, so record
+preflight again afterwards; `fleet hosts setup` does both. After saving the new
+entry, installation removes earlier install directories that are a week old and
+not among the newest three, because every rebuild of a source checkout installs
+a new one.
 
 The optional SDK components are installed separately. A run placed on a host
 that lacks the SDK its runtime needs fails once, without a retry, and names the
