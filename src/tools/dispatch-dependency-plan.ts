@@ -14,13 +14,14 @@ import { confineGrantOnlyWriters, writerSetConflict } from "../domains/dispatch/
 import { type DispatchRejectedTask, taskForbidsWritesRefusal, timeoutMsArg } from "./dispatch-arguments.js";
 import { normalizeDispatchAdmission } from "./dispatch-normalize.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
-import type { DispatchExecutionSnapshot, DispatchToolDeps } from "./dispatch-types.js";
+import type { DispatchExecutionSnapshot, DispatchSnapshotGateInput, DispatchToolDeps } from "./dispatch-types.js";
 
 type ResolvedPlanTask = ResolvedDispatchPlanArtifact["tasks"][number];
 type DispatchSnapshotFields = Pick<
 	DispatchExecutionSnapshot & { kind: "dispatch" },
-	"requests" | "positions" | "rejectedTasks" | "notices" | "mode" | "review" | "compete" | "council"
->;
+	"requests" | "positions" | "rejectedTasks" | "notices" | "mode"
+> &
+	DispatchSnapshotGateInput;
 
 const STEP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 /** Plan default when the dispatch domain does not report its worker limit; the Scout continuation uses the same. */
@@ -322,9 +323,6 @@ export function sealDependencyPlan(
 			requests: prepared.requests,
 			...fields,
 			mode: "parallel",
-			review: undefined,
-			compete: undefined,
-			council: undefined,
 		}),
 	);
 	admission.state.trustedExecutionPlans.set(marked, deepFreeze(structuredClone(prepared.executionPlan)));
@@ -427,9 +425,6 @@ export function admitCollectiveAddition(
 			positions: parsed.positions,
 			...(notices.length > 0 ? { notices } : {}),
 			mode: "parallel",
-			review: undefined,
-			compete: undefined,
-			council: undefined,
 		});
 		if (baseSnapshot.kind !== "dispatch") {
 			return admission.fail(args, "dispatch: failed to build plan view for collective addition");
