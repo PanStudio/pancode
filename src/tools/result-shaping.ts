@@ -196,7 +196,8 @@ async function sweepExpiredToolOffloads(
 	try {
 		for (const session of await readdir(root, { withFileTypes: true })) {
 			if (stopped()) break;
-			if (!session.isDirectory()) continue;
+			// `land-index/` holds live preview indexes whose copied git index preserves old mtimes.
+			if (!session.isDirectory() || session.name === "land-index") continue;
 			try {
 				if (!(await sweepDir(join(root, session.name), false))) break;
 			} catch (error) {
