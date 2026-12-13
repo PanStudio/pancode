@@ -325,7 +325,7 @@ function observeToolsNudge(command: string, sessionId: string | undefined): stri
 }
 
 const PANCODE_ISSUE_COMMAND = /\bgh\s+(?:issue\s+create\b|api\s+\S*\/issues\b)/u;
-export const PANCODE_REPORT_NUDGE =
+const PANCODE_REPORT_NUDGE =
 	"PanCode has /report, which checks for duplicates, shows the operator the exact text and attaches versions.";
 
 const NO_TERMINAL_FAILURE =
