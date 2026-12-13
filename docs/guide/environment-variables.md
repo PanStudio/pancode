@@ -154,5 +154,5 @@ Desktop app test fixtures also read PANCODE_WEB_COMMAND_LOG, PANCODE_WEB_COMMAND
 
 ## Test-only (`src/`)
 
-- `PANCODE_WORKER_FAUX` (+ `_MODEL`, `_TEXT`, `_STOP_REASON`, `_ERROR_MESSAGE`): Registers faux worker model when `1` ([ai.ts](../../src/engine/ai.ts)).
+- `PANCODE_WORKER_FAUX` (+ `_TEXT`): Registers faux worker model when `1` ([ai.ts](../../src/engine/ai.ts)).
 - `PANCODE_REQUIRE_HOME_PREFIX`: When `1`, aborts if resolved dirs escape `PANCODE_HOME` ([init.ts](../../src/core/init.ts)).

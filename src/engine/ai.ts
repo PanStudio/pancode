@@ -484,32 +484,19 @@ export function calculateEngineCost<TApi extends Api>(model: Model<TApi>, usage:
  * single deterministic assistant response. Used by the worker-entry diag so
  * the worker subprocess can run end-to-end without provider credentials.
  *
- * Env vars (all optional except the gate):
- *   PANCODE_WORKER_FAUX               must equal "1" to arm registration
- *   PANCODE_WORKER_FAUX_MODEL         model id registered under the faux provider (default "faux-model")
- *   PANCODE_WORKER_FAUX_TEXT          assistant response text (default "ok")
- *   PANCODE_WORKER_FAUX_STOP_REASON   assistant stopReason (default "stop")
- *   PANCODE_WORKER_FAUX_ERROR_MESSAGE optional assistant errorMessage
+ * Env vars:
+ *   PANCODE_WORKER_FAUX       must equal "1" to arm registration
+ *   PANCODE_WORKER_FAUX_TEXT  assistant response text (default "ok")
  */
 export function registerFauxFromEnv(): EngineModel | null {
 	if (process.env.PANCODE_WORKER_FAUX !== "1") return null;
-	const modelId = process.env.PANCODE_WORKER_FAUX_MODEL ?? "faux-model";
 	const text = process.env.PANCODE_WORKER_FAUX_TEXT ?? "ok";
-	const stopReason = (process.env.PANCODE_WORKER_FAUX_STOP_REASON ?? "stop") as AssistantMessage["stopReason"];
-	const errorMessage = process.env.PANCODE_WORKER_FAUX_ERROR_MESSAGE;
 	const reg = registerEngineFauxProvider({
 		provider: "faux",
-		models: [{ id: modelId }],
+		models: [{ id: "faux-model" }],
 	});
-	const response = { stopReason } as {
-		stopReason: AssistantMessage["stopReason"];
-		errorMessage?: string;
-	};
-	if (errorMessage && errorMessage.length > 0) {
-		response.errorMessage = errorMessage;
-	}
-	reg.setResponses([fauxAssistantMessage(text, response)]);
-	return reg.getModel(modelId) as EngineModel;
+	reg.setResponses([fauxAssistantMessage(text, { stopReason: "stop" })]);
+	return reg.getModel("faux-model") as EngineModel;
 }
 
 /** Public Pi backoff primitive; PanCode owns the visible countdown and local-load floor. */
