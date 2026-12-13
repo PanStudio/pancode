@@ -159,7 +159,7 @@ export function transportStage(model: Model<Api>): RelayStage | undefined {
 			};
 		},
 		terminal(message, via) {
-			if (via === "event") finish?.(message);
+			if (via === "event" || via === "settled") finish?.(message);
 			return undefined;
 		},
 		thrown(base, phase) {

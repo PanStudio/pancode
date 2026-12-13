@@ -54,10 +54,15 @@ export interface RelayStage {
 	): AssistantMessageEvent | readonly AssistantMessageEvent[] | null;
 	/**
 	 * Annotate or replace a terminal message: the message of a `done` or `error` event this stage just passed on
-	 * (`via: "event"`, after its `event` hook), or the source's `result()` when the source ended without one
-	 * (`via: "result"`). Mutating the message in place and returning nothing is allowed, as the wrappers did.
+	 * (`via: "event"`, after its `event` hook), the source's `result()` when the source ended without one
+	 * (`via: "result"`), or the message an outer stage settled the call with before a terminal reached this stage
+	 * (`via: "settled"`). Mutating the message in place and returning nothing is allowed, as the wrappers did.
 	 */
-	terminal?(message: AssistantMessage, via: "event" | "result", ctl: RelayControl): AssistantMessage | undefined;
+	terminal?(
+		message: AssistantMessage,
+		via: "event" | "result" | "settled",
+		ctl: RelayControl,
+	): AssistantMessage | undefined;
 	/**
 	 * A throw inside this stage's reach: in `open` while the source was being opened (dispatch threw, or an inner
 	 * stage's option hook did), in `stream` while it ran. Return `false` where the wrapper had no catch for that phase,
@@ -113,38 +118,62 @@ export function relayStream<O extends StreamOptions>(
 		// The terminal event settled the result; later source events would be dropped by the output anyway.
 		if (isTerminal(event)) end();
 	};
-	const withTerminal = (stage: RelayStage, ctl: RelayControl, event: AssistantMessageEvent): AssistantMessageEvent => {
+	const terminalized = new Set<number>();
+	const withTerminal = (
+		index: number,
+		stage: RelayStage,
+		ctl: RelayControl,
+		event: AssistantMessageEvent,
+	): AssistantMessageEvent => {
 		if (!stage.terminal || !isTerminal(event)) return event;
 		const message = event.type === "done" ? event.message : event.error;
+		terminalized.add(index);
 		const replaced = stage.terminal(message, "event", ctl);
 		if (replaced === undefined || replaced === message) return event;
 		return event.type === "done" ? { ...event, message: replaced } : { ...event, error: replaced };
 	};
 	/** The stage whose hook is running, so a throw is caught where its wrapper would have caught it. */
 	let running = innermost;
-	/** Carry events from stage `from` outward and on to the caller. */
-	const pass = (events: readonly AssistantMessageEvent[], from: number): void => {
-		let batch = events;
-		for (let index = from; index >= 0 && batch.length > 0; index -= 1) {
+	const passOne = (event: AssistantMessageEvent, from: number): void => {
+		if (finished) return;
+		let index = from;
+		while (index >= 0) {
 			const stage = active[index] as RelayStage;
-			if (!stage.event && !stage.terminal) continue;
-			const ctl = controls[index] as RelayControl;
-			const next: AssistantMessageEvent[] = [];
-			for (const event of batch) {
+			if (stage.event || stage.terminal) break;
+			index -= 1;
+		}
+		if (index < 0) {
+			running = innermost;
+			push(event);
+			return;
+		}
+		const stage = active[index] as RelayStage;
+		const ctl = controls[index] as RelayControl;
+		running = index;
+		const produced = stage.event ? stage.event(event, ctl) : event;
+		if (finished) return;
+		if (produced === null) return;
+		if (Array.isArray(produced)) {
+			for (const item of produced as readonly AssistantMessageEvent[]) {
 				running = index;
-				const produced = stage.event ? stage.event(event, ctl) : event;
+				const finalized = withTerminal(index, stage, ctl, item);
 				if (finished) return;
-				const list: readonly AssistantMessageEvent[] =
-					produced === null ? [] : Array.isArray(produced) ? produced : [produced as AssistantMessageEvent];
-				for (const item of list) {
-					next.push(withTerminal(stage, ctl, item));
-					if (finished) return;
-				}
+				passOne(finalized, index - 1);
+				if (finished) return;
 			}
-			batch = next;
+			return;
+		}
+		const finalized = withTerminal(index, stage, ctl, produced as AssistantMessageEvent);
+		if (finished) return;
+		passOne(finalized, index - 1);
+	};
+	/** Carry events from stage `from` outward and on to the caller, depth-first per emitted item. */
+	const pass = (events: readonly AssistantMessageEvent[], from: number): void => {
+		for (const event of events) {
+			passOne(event, from);
+			if (finished) return;
 		}
 		running = innermost;
-		for (const event of batch) push(event);
 	};
 	/** End the call with `message`, delivered as an error event to the stages from `from` outward. */
 	const deliver = (message: AssistantMessage, from: number): void => {
@@ -154,7 +183,7 @@ export function relayStream<O extends StreamOptions>(
 	};
 	const fail = (cause: unknown, phase: RelayPhase, from: number): void => {
 		if (finished) return;
-		const aborted = (cause instanceof Error && cause.name === "AbortError") || signal.aborted;
+		const aborted = cause instanceof Error && cause.name === "AbortError";
 		const base: AssistantMessage = {
 			role: "assistant",
 			content: [],
@@ -190,8 +219,21 @@ export function relayStream<O extends StreamOptions>(
 		},
 		settle(message: AssistantMessage) {
 			if (finished) return;
-			deliver(message, index - 1);
-			controller.abort(new Error(message.errorMessage ?? "stream settled"));
+			let settled = message;
+			for (let inner = innermost; inner > index; inner -= 1) {
+				if (terminalized.has(inner)) continue;
+				const stage = active[inner] as RelayStage;
+				if (!stage.terminal) continue;
+				terminalized.add(inner);
+				try {
+					settled = stage.terminal(settled, "settled", controls[inner] as RelayControl) ?? settled;
+				} catch {
+					// An inner observer that throws during early settlement must not prevent the call from ending.
+				}
+				if (finished) return;
+			}
+			deliver(settled, index - 1);
+			controller.abort(new Error(settled.errorMessage ?? "stream settled"));
 		},
 	});
 	const controls = active.map((_, index) => control(index));
@@ -324,6 +366,7 @@ export function retryOnce<R>(
 			terminal = false;
 			for await (const event of next) {
 				if (event.type === "start") {
+					held = [];
 					if (!started) forward(event);
 					continue;
 				}
@@ -346,8 +389,6 @@ export function retryOnce<R>(
 				return true;
 			}
 			if (next === null) return false;
-			// The first attempt's held start is replaced by the second attempt's own.
-			held = [];
 			for (const event of hooks.between?.(reason) ?? []) forward(event);
 			await runSecond(next);
 			return true;

@@ -15,30 +15,41 @@ const SDK_MARKER = /\.\.\. \[truncated (\d+) chars\]/u;
 const MAX_RESTORED_ERROR_BODY_CHARS = 65_536;
 const MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
 
-/** Read a clone so the SDK still owns the original body. Never throws. */
-export async function captureErrorBody(response: Response): Promise<string | null> {
-	if (response.ok || response.body === null) return null;
-	try {
-		const reader = response.clone().body?.getReader();
-		if (reader === undefined) return null;
-		const decoder = new TextDecoder();
-		let text = "";
-		let bytes = 0;
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			bytes += value.byteLength;
-			// A body too large to hold cannot be compared exactly; keep the SDK text.
-			if (bytes > MAX_CAPTURE_BYTES) {
-				await reader.cancel().catch(() => {});
-				return null;
-			}
-			text += decoder.decode(value, { stream: true });
-		}
-		return text + decoder.decode();
-	} catch {
-		return null;
-	}
+/**
+ * Pass a non-2xx response body through to the SDK without cloning or awaiting
+ * it, reporting the full UTF-8 body once the SDK finishes reading it (or null
+ * when the body exceeds the capture bound).
+ */
+export function observeErrorBody(response: Response, onBody: (body: string | null) => void): Response {
+	if (response.ok || response.body === null) return response;
+	const decoder = new TextDecoder();
+	let text = "";
+	let bytes = 0;
+	let overflow = false;
+	const stream = response.body.pipeThrough(
+		new TransformStream<Uint8Array, Uint8Array>({
+			transform(chunk, controller) {
+				controller.enqueue(chunk);
+				if (overflow) return;
+				bytes += chunk.byteLength;
+				// A body too large to hold cannot be compared exactly; keep the SDK text.
+				if (bytes > MAX_CAPTURE_BYTES) {
+					overflow = true;
+					text = "";
+					return;
+				}
+				text += decoder.decode(chunk, { stream: true });
+			},
+			flush() {
+				onBody(overflow ? null : text + decoder.decode());
+			},
+		}),
+	);
+	return new Response(stream, {
+		status: response.status,
+		statusText: response.statusText,
+		headers: response.headers,
+	});
 }
 
 export function restoreTruncatedErrorBody(message: string, capturedBody: string | null): string {

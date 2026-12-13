@@ -257,17 +257,19 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 			pancodeProviderCompaction: () => providerCompactionPolicies.get(agent)?.() === true,
 			...(authResolvedByHost ? { pancodeAuthResolved: true } : {}),
 		} as typeof streamOptions;
-		// The main session's transcript stream already runs prose and tool-argument guards inside the engine registry's
-		// relay, so only a custom streamFn needs them here.
-		const guardCustomDelegate = streamFn !== undefined && !delegateGuardsToolArguments;
+		// The engine registry's own stream functions already run prose and tool-argument guards in their relay; any custom
+		// streamFn or transcriptStreamFn needs them here unless the delegate already guards tool arguments.
+		const customDelegate =
+			streamFn !== undefined ||
+			(transcriptStreamFn !== engineStreamSimple && transcriptStreamFn !== engineMainStreamSimple);
 		const delegate = (guarded: typeof streamOptions) =>
 			streamFn ? streamFn(model, resolvedRequestContext(context), guarded) : transcriptStreamFn(model, context, guarded);
 		const open = () =>
 			relayStream(model, streamOptions, delegate, [
 				refuseServedModelMismatch?.(model) === true && servedModelMismatchStage(model.id),
 				unattachedStage(resolvedRequestContext(context).tools),
-				guardCustomDelegate && proseStage(model),
-				guardCustomDelegate && toolArgumentStage(model, context),
+				customDelegate && proseStage(model),
+				customDelegate && !delegateGuardsToolArguments && toolArgumentStage(model, context),
 			]);
 		const marker = normalizeContext(context)
 			.messages.map(providerCheckpointFromMessage)
@@ -405,26 +407,34 @@ const PROVIDER_FALLBACK = "pancodeProviderFallback";
  * reports no id passes unchanged.
  */
 function servedModelMismatchStage(requestedModelId: string): RelayStage {
+	const refuseMismatch = (message: AssistantMessage): AssistantMessage | null => {
+		const served = servedModelMismatch(
+			requestedModelId,
+			(message as { responseModelIdObservation?: unknown }).responseModelIdObservation,
+		);
+		if (served === null) return null;
+		const refusal: ModelRouteRefusal = { code: "served_model_mismatch", requested: requestedModelId, served };
+		const error = {
+			...message,
+			content: message.content.filter((block) => block.type !== "toolCall"),
+			stopReason: "error" as const,
+			errorMessage: modelRouteRefusalMessage(refusal),
+			modelRouteRefusal: refusal,
+			// The call itself completed: its settlement records this stop and the usage kept above, not an unsettled error.
+			settledStopReason: message.stopReason,
+		};
+		return error;
+	};
 	return {
 		name: "served-model-mismatch",
 		event(event) {
 			if (event.type !== "done") return event;
-			const served = servedModelMismatch(
-				requestedModelId,
-				(event.message as { responseModelIdObservation?: unknown }).responseModelIdObservation,
-			);
-			if (served === null) return event;
-			const refusal: ModelRouteRefusal = { code: "served_model_mismatch", requested: requestedModelId, served };
-			const error = {
-				...event.message,
-				content: event.message.content.filter((block) => block.type !== "toolCall"),
-				stopReason: "error" as const,
-				errorMessage: modelRouteRefusalMessage(refusal),
-				modelRouteRefusal: refusal,
-				// The call itself completed: its settlement records this stop and the usage kept above, not an unsettled error.
-				settledStopReason: event.message.stopReason,
-			};
-			return { type: "error", reason: "error", error };
+			const error = refuseMismatch(event.message);
+			return error ? { type: "error", reason: "error", error } : event;
+		},
+		terminal(message, via) {
+			if (via !== "result" || message.stopReason === "error" || message.stopReason === "aborted") return undefined;
+			return refuseMismatch(message) ?? undefined;
 		},
 	};
 }

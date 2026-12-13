@@ -70,7 +70,7 @@ export function payloadBytesStage(
 			};
 		},
 		terminal(message, via) {
-			if (via === "event") remember(message);
+			if (via === "event" || via === "settled") remember(message);
 			return undefined;
 		},
 		thrown(base, phase) {

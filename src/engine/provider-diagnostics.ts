@@ -178,6 +178,7 @@ export function providerCallStage(model: Model<Api>, scope: ProviderCallScope = 
 			};
 		},
 		terminal(message) {
+			// Covers normal completion ("event"), result-only end ("result"), and early outer-stage settlement ("settled").
 			finish?.({ response: message });
 			return undefined;
 		},
@@ -187,7 +188,7 @@ export function providerCallStage(model: Model<Api>, scope: ProviderCallScope = 
 			return false;
 		},
 		dispose() {
-			// Close the fd if an outer stage settled the call before a terminal reached this stage.
+			// Close the fd if the call ended before any terminal reached this stage.
 			closeDump?.();
 		},
 	};
