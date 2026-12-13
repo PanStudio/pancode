@@ -168,13 +168,15 @@ export function assessDispatchFinishContract(
 		assistantTurnId: string | null;
 		/** The run's git helper answer at `cwd`, from its run-effects recorder. */
 		gitHelpers?: boolean;
+		/** Workspace-relative paths removed by the host on the worker's behalf. */
+		hostRemovedPaths?: ReadonlyArray<string>;
 	},
 ): DispatchFinishContractSnapshot | null {
 	if (input.assistantText.trim().length === 0) return null;
 	const { gitHelpers } = input;
 	const rigor = resolveRigor({ cwd: input.cwd, override: parseRigorOverride(process.env.PANCODE_RIGOR) });
 	const taskTurnId = taskPromptTurnId(input.entries);
-	const assessment = assessFinishContract({
+	const rawAssessment = assessFinishContract({
 		sessionEntries: input.entries,
 		assistantTurnId: input.assistantTurnId,
 		...(taskTurnId !== undefined ? { windowStartTurnId: taskTurnId } : {}),
@@ -182,6 +184,16 @@ export function assessDispatchFinishContract(
 		rigor,
 		...(gitHelpers === undefined ? {} : { readGitHelpers: () => gitHelpers }),
 	});
+	// Host-applied deletions are mutations of the run even though `limitation`
+	// itself is a read-class tool that `mutatingReceipts` does not count.
+	const mergedMutatedPaths =
+		input.hostRemovedPaths !== undefined && input.hostRemovedPaths.length > 0
+			? [...new Set([...rawAssessment.mutatedPaths, ...input.hostRemovedPaths])]
+			: rawAssessment.mutatedPaths;
+	const assessment: FinishContractAssessment =
+		mergedMutatedPaths === rawAssessment.mutatedPaths
+			? rawAssessment
+			: { ...rawAssessment, mutatedPaths: mergedMutatedPaths };
 	try {
 		safety.decisions.recordCompletionContract?.({
 			...(input.req.ownerSessionId ? { sessionId: input.req.ownerSessionId } : {}),

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A dispatched worker whose write roots name a file exactly can now delete it: it records `limitation` with reason `remove` and the paths, and PanCode removes each admitted file when the run ends, where a shell `rm` failed with a read-only file system and the run ended partly done.
 - `pancode configure` and the graphical app's Settings now explain what `on` and `off` mean for the session summary on exit, as terminal `/settings` already did.
 - `interface.outputDetail` and `interface.exitSummary` now report a bad value with the same "expected one of ..., got ..." wording as every other choice setting, and `exitSummary: off` written by a YAML 1.1 tool as a boolean loads as `off` (and `pancode doctor --fix` rewrites it) instead of failing validation.
 - Updated the startup banner tagline, switched `pancode session` `--json` success documents to compact `version: 1` JSON, and hid sessions whose local owner process has exited from plain `pancode session list`.
