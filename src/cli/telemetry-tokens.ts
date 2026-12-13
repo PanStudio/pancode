@@ -10,7 +10,9 @@ import type {
 } from "../domains/session/token-sources.js";
 import { loadTokenSourcesReport } from "../domains/session/token-sources.js";
 import { formatColumns } from "./argv.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import type { ErrorSlug } from "./lib/slugs.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
 export const TOKENS_HELP = `pancode telemetry tokens <session> | --session <id> [--by-source] [--json]
@@ -140,32 +142,35 @@ function renderTokenSources(report: TokenSourcesReportV1, bySource: boolean): st
 }
 
 export function runTelemetryTokens(argv: ReadonlyArray<string>): number {
-	let session: string | undefined;
-	let bySource = false;
-	let json = false;
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index] as string;
-		if (arg === "--by-source") bySource = true;
-		else if (arg === "--json") json = true;
-		else if (arg === "--session" && session === undefined && argv[index + 1]?.startsWith("--") === false) {
-			session = argv[index + 1];
-			index += 1;
-		} else if (!arg.startsWith("--") && session === undefined) session = arg;
-		else {
-			writeCliFailure({
-				path: ["telemetry", "tokens"],
-				slug: arg.startsWith("--") && arg !== "--session" ? "unknown_flag" : "usage",
-				message: arg === "--session" ? "--session needs one id" : `unexpected argument: ${arg}`,
-				json: argv.includes("--json"),
-			});
-			return 2;
-		}
-	}
-	const fail = (slug: "usage" | "not_found" | "ambiguous" | "io", message: string, code: number): number => {
-		writeCliFailure({ path: ["telemetry", "tokens"], slug, message, json });
+	const parsed = parseCommandFlags(argv, {
+		session: { kind: "value" },
+		"by-source": { kind: "boolean" },
+		json: { kind: "boolean" },
+	});
+	const fail = (slug: ErrorSlug, message: string, code: number): number => {
+		writeCliFailure({
+			path: ["telemetry", "tokens"],
+			slug,
+			message,
+			json: parsed.ok ? parsed.flags.json === true : argv.includes("--json"),
+		});
 		return code;
 	};
-	if (session === undefined) return fail("usage", "needs --session <id>", 2);
+	if (!parsed.ok) return fail(parsed.slug, parsed.message, 2);
+	const json = parsed.flags.json === true;
+	const bySource = parsed.flags["by-source"] === true;
+	const sessionFlag = parsed.flags.session;
+	if (parsed.positional.length > (sessionFlag === undefined ? 1 : 0)) {
+		return fail(
+			"usage",
+			sessionFlag === undefined
+				? `unexpected argument: ${parsed.positional[1]}`
+				: "give the session once: as an argument or as --session",
+			2,
+		);
+	}
+	let session = sessionFlag ?? parsed.positional[0];
+	if (session === undefined || session.length === 0) return fail("usage", "needs --session <id>", 2);
 	const stateDir = pancodeStateDir();
 	const selected = resolveSessionSelector(stateDir, session);
 	if ("miss" in selected)

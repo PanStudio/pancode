@@ -17,6 +17,7 @@ import {
 	type SkillCatalogInvalidReason,
 	skillCatalogValidity,
 } from "../domains/hub/index.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { helpRequested } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { formatSkillTable } from "./skills.js";
@@ -217,24 +218,32 @@ export function runSkillsInventory(args: ReadonlyArray<string>): number {
 		process.stdout.write(INVENTORY_HELP);
 		return 0;
 	}
-	let json = false;
-	let all = false;
-	for (const arg of args) {
-		if (arg === "--json") json = true;
-		else if (arg === "--all") all = true;
-		else {
-			writeCliFailure({
-				path: ["hub", "inventory"],
-				slug: arg.startsWith("-") ? "unknown_flag" : "usage",
-				message: arg.startsWith("-") ? `unknown flag: ${arg}` : `unexpected argument: ${arg}`,
-				json: args.includes("--json"),
-			});
-			return 2;
-		}
+	const parsed = parseCommandFlags(args, {
+		json: { kind: "boolean" },
+		all: { kind: "boolean" },
+	});
+	if (!parsed.ok) {
+		writeCliFailure({
+			path: ["hub", "inventory"],
+			slug: parsed.slug,
+			message: parsed.message,
+			json: args.includes("--json"),
+		});
+		return 2;
 	}
-	if (json) {
+	const [extra] = parsed.positional;
+	if (extra !== undefined) {
+		writeCliFailure({
+			path: ["hub", "inventory"],
+			slug: "usage",
+			message: `unexpected argument: ${extra}`,
+			json: parsed.flags.json === true,
+		});
+		return 2;
+	}
+	if (parsed.flags.json) {
 		process.stdout.write(`${JSON.stringify(skillsInventorySnapshot(), null, 2)}\n`);
 		return 0;
 	}
-	return printHumanInventory(all);
+	return printHumanInventory(parsed.flags.all === true);
 }

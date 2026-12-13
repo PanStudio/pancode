@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Twenty-four CLI commands now use the shared flag parser, accepting `--flag=value` consistently and offering unknown-flag suggestions.
 - The git hook drift check now also notices git config that names a program for `git mergetool` and `git difftool` (`.path`), `git send-email` (`sendemail.sendmailCmd`, or an `smtpServer` that is an absolute path), `git help` and `git web--browse` (`man.<tool>` and `browser.<tool>` `.cmd` and `.path`) and git gui tools (`guitool.<name>.cmd`).
 - `pancode doctor` and the YOLO acceptance prompt now warn accurately when main-session egress needs unavailable network isolation, and `pancode doctor` matches Ollama model aliases (`:latest` and untagged names) while Ollama probes read `/api/tags` once.
 - Delegated ACP `execute` calls now judge array-shaped `command` inputs directly instead of falling back to `input` or `description`, fall back to `title` or `"unknown"` when `kind` is empty, and drain stdout before failing pending replies when a peer exits right after replying.

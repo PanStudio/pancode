@@ -19,7 +19,9 @@ import {
 	type SurfaceLedgerRow,
 } from "../domains/telemetry/read-model-side-surfaces.js";
 import { formatColumns } from "./argv.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import type { ErrorSlug } from "./lib/slugs.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
 export const SURFACES_HELP = `pancode telemetry surfaces [<session> | --session <id>] [--json]
@@ -150,29 +152,33 @@ async function loadSurfacesReport(stateDir: string, sessionId: string | null): P
 }
 
 export async function runTelemetrySurfaces(argv: ReadonlyArray<string>): Promise<number> {
-	let session: string | undefined;
-	let json = false;
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index] as string;
-		if (arg === "--json") json = true;
-		else if (arg === "--session" && session === undefined && argv[index + 1]?.startsWith("--") === false) {
-			session = argv[index + 1];
-			index += 1;
-		} else if (!arg.startsWith("--") && session === undefined) session = arg;
-		else {
-			writeCliFailure({
-				path: ["telemetry", "surfaces"],
-				slug: arg.startsWith("--") && arg !== "--session" ? "unknown_flag" : "usage",
-				message: arg === "--session" ? "--session needs one id" : `unexpected argument: ${arg}`,
-				json: argv.includes("--json"),
-			});
-			return 2;
-		}
-	}
-	const fail = (slug: "not_found" | "ambiguous" | "io", message: string): number => {
-		writeCliFailure({ path: ["telemetry", "surfaces"], slug, message, json });
-		return 1;
+	const parsed = parseCommandFlags(argv, {
+		session: { kind: "value" },
+		json: { kind: "boolean" },
+	});
+	const fail = (slug: ErrorSlug, message: string, code = 1): number => {
+		writeCliFailure({
+			path: ["telemetry", "surfaces"],
+			slug,
+			message,
+			json: parsed.ok ? parsed.flags.json === true : argv.includes("--json"),
+		});
+		return code;
 	};
+	if (!parsed.ok) return fail(parsed.slug, parsed.message, 2);
+	const json = parsed.flags.json === true;
+	const sessionFlag = parsed.flags.session;
+	if (parsed.positional.length > (sessionFlag === undefined ? 1 : 0)) {
+		return fail(
+			"usage",
+			sessionFlag === undefined
+				? `unexpected argument: ${parsed.positional[1]}`
+				: "give the session once: as an argument or as --session",
+			2,
+		);
+	}
+	const session = sessionFlag ?? parsed.positional[0];
+	if (session !== undefined && session.length === 0) return fail("usage", "--session requires a value", 2);
 	const stateDir = pancodeStateDir();
 	let sessionId: string | null = null;
 	if (session !== undefined) {

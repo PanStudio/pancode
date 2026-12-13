@@ -19,6 +19,7 @@ import { normalizeNumericTolerance } from "../tools/verify/numeric.js";
 import { type DeclaredReproduce, normalizeReproduce } from "../tools/verify/reproduce.js";
 import { discoverDeclaredChecksAtRoot, recordPerfBaseline } from "../tools/verify/scripts.js";
 import { printError, printOk } from "./argv.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import {
@@ -79,34 +80,6 @@ argument, runs no check, and carries no argv, cwd, source path, or diagnostic
 text: the toolchain each check drives is classified, and the arguments stay here.
 `;
 
-const VALUE_OPTIONS = new Set([
-	"--id",
-	"--description",
-	"--command",
-	"--check-cwd",
-	"--timeout",
-	"--tags",
-	"--exclude",
-	"--rename",
-	"--dry-run",
-	"--kind",
-	"--reference",
-	"--tolerance",
-	"--budget",
-	"--budget-relative",
-	"--baseline",
-	"--input",
-	"--compare",
-	"--environment",
-	"--seed",
-	"--units",
-	"--shapes",
-	"--url",
-	"--ready",
-	"--steps",
-	"--assert",
-]);
-
 interface ParsedAuthoringArgs {
 	yes: boolean;
 	help: boolean;
@@ -118,38 +91,60 @@ interface ParsedAuthoringArgs {
 }
 
 function parseAuthoringArgs(argv: ReadonlyArray<string>): ParsedAuthoringArgs {
-	const positional: string[] = [];
 	const values = new Map<string, string[]>();
-	let yes = false;
-	let help = false;
-	const json = argv.includes("--json");
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index];
-		if (arg === "--json") continue;
-		if (arg === "--yes") {
-			yes = true;
-			continue;
-		}
-		if (arg === "--help" || arg === "-h") {
-			help = true;
-			continue;
-		}
-		if (arg?.startsWith("--") === true) {
-			if (!VALUE_OPTIONS.has(arg))
-				return { yes, help, json, positional, values, error: `unknown flag: ${arg}`, errorSlug: "unknown_flag" };
-			const value = argv[index + 1];
-			if (value === undefined || value.startsWith("--")) {
-				return { yes, help, json, positional, values, error: `${arg} requires a value` };
-			}
-			const prior = values.get(arg) ?? [];
-			prior.push(value);
-			values.set(arg, prior);
-			index += 1;
-			continue;
-		}
-		if (arg !== undefined) positional.push(arg);
+	const parsed = parseCommandFlags(argv, {
+		yes: { kind: "boolean" },
+		help: { kind: "boolean", short: "h" },
+		json: { kind: "boolean" },
+		id: { kind: "value" },
+		description: { kind: "value" },
+		command: { kind: "value" },
+		"check-cwd": { kind: "value" },
+		timeout: { kind: "value" },
+		tags: { kind: "value" },
+		exclude: { kind: "value", repeatable: true },
+		rename: { kind: "value", repeatable: true },
+		"dry-run": { kind: "value", repeatable: true },
+		kind: { kind: "value" },
+		reference: { kind: "value" },
+		tolerance: { kind: "value" },
+		budget: { kind: "value" },
+		"budget-relative": { kind: "value" },
+		baseline: { kind: "value" },
+		input: { kind: "value", repeatable: true },
+		compare: { kind: "value" },
+		environment: { kind: "value" },
+		seed: { kind: "value" },
+		units: { kind: "value" },
+		shapes: { kind: "value" },
+		url: { kind: "value" },
+		ready: { kind: "value" },
+		steps: { kind: "value" },
+		assert: { kind: "value" },
+	});
+	if (!parsed.ok) {
+		const first = argv[0];
+		return {
+			yes: false,
+			help: false,
+			json: argv.includes("--json"),
+			positional: first !== undefined && !first.startsWith("-") ? [first] : [],
+			values,
+			error: parsed.message,
+			errorSlug: parsed.slug,
+		};
 	}
-	return { yes, help, json, positional, values };
+	for (const [name, value] of Object.entries(parsed.flags)) {
+		if (typeof value === "string") values.set(`--${name}`, [value]);
+		else if (Array.isArray(value)) values.set(`--${name}`, value);
+	}
+	return {
+		yes: parsed.flags.yes === true,
+		help: parsed.flags.help === true,
+		json: parsed.flags.json === true,
+		positional: parsed.positional,
+		values,
+	};
 }
 
 /** The check's directory, from `--check-cwd` (C10: `--cwd` means the process directory everywhere else). */
