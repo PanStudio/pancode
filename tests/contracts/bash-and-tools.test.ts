@@ -514,7 +514,7 @@ describe("bash-exec-settlement", () => {
 		const gitBash = "C:\\Program Files\\Git\\bin\\bash.exe";
 
 		it("keeps /bin/bash on POSIX hosts", () => {
-			strictEqual(resolveBashShell({ platform: "linux", env: {}, isFile: () => false }), POSIX_BASH);
+			strictEqual(resolveBashShell({ platform: "linux", env: {}, isFile: (file) => file === POSIX_BASH }), POSIX_BASH);
 		});
 
 		it("skips the WSL launcher on PATH and picks Git Bash", () => {

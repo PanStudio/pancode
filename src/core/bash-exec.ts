@@ -352,12 +352,12 @@ let holdLoginEnvCapture: (() => void) | null = null;
  * A login bash prints its environment; null when it failed or timed out. Until a command waits on it the capture holds
  * no event-loop handle, so a run that ends first is not kept open by it, and a still-running child dies with the process.
  */
-function captureLoginEnv(): Promise<NodeJS.ProcessEnv | null> {
+function captureLoginEnv(shell: string): Promise<NodeJS.ProcessEnv | null> {
 	return new Promise<NodeJS.ProcessEnv | null>((resolve) => {
 		let stdout = "";
 		let settled = false;
 		// The login profile is the operator's code: it runs in its own session, away from the TUI's terminal (M-12).
-		const child = spawn("/bin/bash", ["-lc", "env -0"], {
+		const child = spawn(shell, ["-lc", "env -0"], {
 			env: buildToolEnv(),
 			stdio: ["ignore", "pipe", "ignore"],
 			detached: true,
@@ -414,13 +414,15 @@ interface BashSpawnPlan {
 export function startLoginEnvCapture(): Promise<NodeJS.ProcessEnv | null> {
 	if (loginEnvCapture !== null) return loginEnvCapture;
 	// Git Bash's login environment spells PATH and the other path lists the MSYS way, which the Windows-side env
-	// PanCode hands every child cannot take, so there the capture does not run and reads as failed.
-	if (process.platform === "win32") {
+	// PanCode hands every child cannot take, so there the capture does not run and reads as failed. Skip too when no
+	// bash resolves on this host.
+	const shell = process.platform === "win32" ? null : bashShellPath();
+	if (shell === null) {
 		loginEnvSettled = true;
 		loginEnvCapture = Promise.resolve(null);
 		return loginEnvCapture;
 	}
-	loginEnvCapture = captureLoginEnv().then((env) => {
+	loginEnvCapture = captureLoginEnv(shell).then((env) => {
 		// The capture ran with this moment's generated keys; the snapshot outlives that moment.
 		if (env !== null) for (const key of GENERATED_TOOL_ENV_KEYS) Reflect.deleteProperty(env, key);
 		loginEnvSnapshot = env;
