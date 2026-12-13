@@ -16,6 +16,7 @@ import { neutralizeFraming, TOOL_RESULT_NOTES_SEPARATOR, toolResultNote } from "
 import { combineSafeOutput, resolveSafeCwd } from "../core/safe-exec.js";
 import { egressResultNote } from "../core/sandbox/egress/bridge.js";
 import { mainSandboxWriteHint } from "../core/sandbox/main-session.js";
+import { SUDO_PASSWORD_FAILURE } from "../core/sudo-password.js";
 import { runDeadlineAt } from "../core/termination-phase.js";
 import { ToolNames } from "../core/tool-names.js";
 import { echoedCheckStatus } from "../domains/safety/check-command-shape.js";
@@ -331,15 +332,24 @@ const PANCODE_ISSUE_COMMAND = /\bgh\s+(?:issue\s+create\b|api\s+\S*\/issues\b)/u
 const PANCODE_REPORT_NUDGE =
 	"PanCode has /report, which checks for duplicates, shows the operator the exact text and attaches versions.";
 
+/**
+ * Password prompts (sudo or polkit) that failed for want of a terminal; see `SUDO_PASSWORD_FAILURE`.
+ */
+const SUDO_PASSWORD_HINT =
+	"bash: this command needs the operator's password (sudo or polkit), and a tool command cannot ask for it. Ask the operator to run it in their own terminal as `sudo <command>` (they can press Ctrl+Z to suspend PanCode, run it, then type fg), and continue when they say it is done. Do not retry it through script, expect, a pseudo-terminal, sudo -S or a piped password.";
+
 const NO_TERMINAL_FAILURE =
 	/\/dev\/tty: No such device or address|open terminal failed|\bnot a (?:tty|terminal)\b|input device is not a TTY|a terminal is required|Inappropriate ioctl for device/iu;
 
 /**
  * A command runs in a session of its own with no controlling terminal, so the TUI's terminal is never its terminal
- * (M-12). One that needed a terminal fails, and the failure says why and where an interactive program can run.
+ * (M-12). Password prompts (sudo or polkit) are recognized first because a pseudo-terminal still has nobody to type
+ * the password; every other no-terminal failure says why and where an interactive program can run.
  */
 function noTerminalHint(output: string): string | null {
-	if (process.platform === "win32" || !NO_TERMINAL_FAILURE.test(output)) return null;
+	if (process.platform === "win32") return null;
+	if (SUDO_PASSWORD_FAILURE.test(output)) return SUDO_PASSWORD_HINT;
+	if (!NO_TERMINAL_FAILURE.test(output)) return null;
 	return "bash: the command looks like it needed a terminal. Tool commands run without one, so they cannot reach the TUI's terminal; give an interactive program a pseudo-terminal of its own.";
 }
 

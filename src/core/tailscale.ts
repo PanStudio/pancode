@@ -22,8 +22,12 @@ const DNS_NAME_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/u;
 const OPERATOR_ERROR_RE =
 	/access denied|serve config denied|--operator|permission denied|operation not permitted|must be root|requires root/iu;
 const HTTPS_OFF_RE = /https is not enabled|enable https|certdomains|magicdns|certificate/iu;
+const DAEMON_UNREACHABLE_RE =
+	/failed to connect to local tailscaled|tailscaled\.sock|tailscaled is not running|is tailscale running/iu;
+const NEEDS_LOGIN_RE = /logged out|needslogin|not logged in/iu;
+const STOPPED_RE = /\bstopped\b/iu;
 const SIGNED_OUT_RE =
-	/logged out|needslogin|not logged in|failed to connect to local tailscaled|tailscaled is not running|stopped/iu;
+	/logged out|needslogin|not logged in|failed to connect to local tailscaled|tailscaled\.sock|tailscaled is not running|is tailscale running|\bstopped\b/iu;
 const PHONE_OS_RE = /^(?:android|ios)$/iu;
 const MAX_TAILSCALE_TEXT_CHARS = 128;
 const ESC_CHAR = String.fromCharCode(27);
@@ -197,6 +201,52 @@ function hasPeerTags(raw: unknown): boolean {
 	return raw !== undefined && raw !== null && (!Array.isArray(raw) || raw.length > 0);
 }
 
+function tailscaleNotInstalledReason(platform: NodeJS.Platform): string {
+	if (platform === "linux") {
+		return "Tailscale is not installed on this computer; install it with: curl -fsSL https://tailscale.com/install.sh | sh, then run: sudo tailscale up";
+	}
+	return "Tailscale is not installed on this computer; install it from https://tailscale.com/download";
+}
+
+function tailscaleBackendStateReason(backendState: unknown): string {
+	if (backendState === "NeedsLogin" || backendState === "NoState") {
+		return "Tailscale is signed out; run: sudo tailscale up and open the login URL Tailscale prints on any device.";
+	}
+	if (backendState === "Stopped") {
+		return "Tailscale is turned off; run: sudo tailscale up";
+	}
+	return "Tailscale is signed out or not running on this computer; run: sudo tailscale up";
+}
+
+function extractTailscaleBackendState(stdout: string): string | null {
+	const trimmed = stdout.trim();
+	if (!trimmed.startsWith("{")) return null;
+	try {
+		const parsed: unknown = JSON.parse(trimmed);
+		return isRecord(parsed) && typeof parsed.BackendState === "string" ? parsed.BackendState : null;
+	} catch {
+		return null;
+	}
+}
+
+function tailscaleCliFailureReason(stderr: string, stdout = ""): string {
+	const combined = `${stderr}\n${stdout}`;
+	if (DAEMON_UNREACHABLE_RE.test(combined)) {
+		return "The Tailscale service is not running; on Linux start it with: sudo systemctl enable --now tailscaled";
+	}
+	const backendState = extractTailscaleBackendState(stdout);
+	if (backendState !== null && backendState !== "Running") {
+		return tailscaleBackendStateReason(backendState);
+	}
+	if (NEEDS_LOGIN_RE.test(combined)) {
+		return "Tailscale is signed out; run: sudo tailscale up and open the login URL Tailscale prints on any device.";
+	}
+	if (STOPPED_RE.test(combined)) {
+		return "Tailscale is turned off; run: sudo tailscale up";
+	}
+	return "Tailscale is signed out or not running on this computer; run: sudo tailscale up";
+}
+
 /** Parse `tailscale status --json` into this computer's tailnet name, owner login and HTTPS readiness. */
 function parseTailscaleStatus(raw: string, executable: string): TailscaleStatusResult {
 	let parsed: unknown;
@@ -221,7 +271,7 @@ function parseTailscaleStatus(raw: string, executable: string): TailscaleStatusR
 		return {
 			ok: false,
 			code: "signed_out",
-			reason: "Tailscale is signed out or not running on this computer.",
+			reason: tailscaleBackendStateReason(data.BackendState),
 		};
 	}
 	const self = data.Self && typeof data.Self === "object" ? (data.Self as Record<string, unknown>) : null;
@@ -291,7 +341,7 @@ export async function readTailscaleStatus(
 		return {
 			ok: false,
 			code: "missing",
-			reason: "Tailscale is not installed on this computer.",
+			reason: tailscaleNotInstalledReason(platform),
 		};
 	}
 	const result = await runCommandVector(executable, ["status", "--json"], {
@@ -303,7 +353,7 @@ export async function readTailscaleStatus(
 		return {
 			ok: false,
 			code: "signed_out",
-			reason: "Tailscale is signed out or not running on this computer.",
+			reason: tailscaleCliFailureReason(result.stderr, result.stdout),
 		};
 	}
 	return parseTailscaleStatus(result.stdout, executable);
@@ -350,7 +400,7 @@ function parseTailscalePeerSnapshot(raw: string, executable: string): TailscaleP
 		return {
 			ok: false,
 			code: "signed_out",
-			reason: "Tailscale is signed out or not running on this computer.",
+			reason: tailscaleBackendStateReason(parsed.BackendState),
 		};
 	}
 	const self = parseTailscalePeerRecord(parsed.Self);
@@ -398,7 +448,7 @@ export async function readTailscalePeerSnapshot(
 		return {
 			ok: false,
 			code: "missing",
-			reason: "Tailscale is not installed on this computer.",
+			reason: tailscaleNotInstalledReason(platform),
 		};
 	}
 	const result = await runCommandVector(executable, ["status", "--json"], {
@@ -410,11 +460,21 @@ export async function readTailscalePeerSnapshot(
 	});
 	if (result.timedOut || result.aborted || result.outputCapped || result.exitCode !== 0) {
 		const combined = `${result.stderr}\n${result.stdout}`;
+		if (!result.timedOut && !result.aborted && !result.outputCapped) {
+			const backendState = extractTailscaleBackendState(result.stdout);
+			if (backendState !== null && backendState !== "Running") {
+				return {
+					ok: false,
+					code: "signed_out",
+					reason: tailscaleBackendStateReason(backendState),
+				};
+			}
+		}
 		if (SIGNED_OUT_RE.test(combined)) {
 			return {
 				ok: false,
 				code: "signed_out",
-				reason: "Tailscale is signed out or not running on this computer.",
+				reason: tailscaleCliFailureReason(result.stderr, result.stdout),
 			};
 		}
 		return {
@@ -482,7 +542,7 @@ export async function readTailscaleServePort(
 			return {
 				ok: false,
 				code: "signed_out",
-				reason: "Tailscale is signed out or not running on this computer.",
+				reason: tailscaleCliFailureReason(result.stderr, result.stdout),
 			};
 		}
 		return {
@@ -508,7 +568,7 @@ export function tailscaleServeFailureReason(stderr: string, platform: NodeJS.Pla
 		return "HTTPS is turned off for your tailnet; enable HTTPS certificates in Tailscale's DNS settings.";
 	}
 	if (SIGNED_OUT_RE.test(stderr)) {
-		return "Tailscale is signed out or not running on this computer.";
+		return tailscaleCliFailureReason(stderr);
 	}
 	const firstLine = stderr
 		.split(/\r?\n/u)

@@ -114,7 +114,7 @@ export function terminalColumns(
 	env: { COLUMNS?: string | undefined } = process.env,
 ): number {
 	const columns = stream.columns;
-	if (typeof columns === "number" && Number.isFinite(columns)) return Math.max(20, Math.floor(columns));
+	if (typeof columns === "number" && Number.isFinite(columns) && columns > 0) return Math.max(20, Math.floor(columns));
 	// A pipe reports no width, and the fallback used to end there: `pancode
 	// connections | less` was pinned to 80 with no way to widen it, which cut the
 	// port off every url and ellipsized the model column, the two the table

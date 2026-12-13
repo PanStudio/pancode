@@ -180,8 +180,12 @@ export async function executeFleetHostInstall(plan: FleetHostInstallPlan): Promi
 			`unsafe remote PanCode data directory layout on ${plan.host.id}${detail ? `: ${detail}` : ""}; set an absolute PANCODE_DATA_DIR or PANCODE_HOME below the home directory`,
 		);
 	}
-	if (check.exitCode !== 0)
-		throw new Error("host needs Node >=22.19.0 and npm on its noninteractive SSH PATH; install them at user level first");
+	if (check.exitCode !== 0) {
+		const sshTarget = `${plan.host.user !== undefined ? `${plan.host.user}@` : ""}${plan.host.host}${plan.host.port !== undefined ? ` -p ${plan.host.port}` : ""}`;
+		throw new Error(
+			`host needs Node >=22.19.0 and npm on its noninteractive SSH PATH; install Node 22 at user level on the host (for example with fnm: curl -fsSL https://fnm.vercel.app/install | bash, then fnm install 22; or from https://nodejs.org/en/download) and make sure node and npm are on the noninteractive SSH PATH (verify with: ssh ${sshTarget} 'node -v && npm -v')`,
+		);
+	}
 	const workersRoot = parseRemoteWorkersRoot(check.stdout);
 	const prefix = posix.join(workersRoot, plan.sha256);
 	const quotedPrefix = shellQuote(prefix);
