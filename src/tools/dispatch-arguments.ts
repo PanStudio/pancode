@@ -34,7 +34,7 @@ import { isToolProfileName, TOOL_PROFILE_NAMES } from "./profiles.js";
  * code_nav under that profile, so a member can search the code it is asked
  * about; `researcher` keeps only read under it.
  */
-export const COUNCIL_DEFAULT_AGENT_ID = "scout";
+const COUNCIL_DEFAULT_AGENT_ID = "scout";
 
 /**
  * The persona a vote member runs under. A seat on a recipe whose result is a

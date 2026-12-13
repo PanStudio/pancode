@@ -50,7 +50,7 @@ const SIGNATURE_BYTES = 4096;
  * server puts on an embedded resource. A bigger file is named instead, so one
  * reference cannot fill the context window before the turn starts (#438).
  */
-export const INLINE_TEXT_MAX_BYTES = 256 * 1024;
+const INLINE_TEXT_MAX_BYTES = 256 * 1024;
 
 interface InlineFileReference {
 	start: number;
