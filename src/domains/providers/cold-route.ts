@@ -576,7 +576,7 @@ export function coldRouteDecision(input: {
 			{
 				kind: "route-stopped",
 				level: "error",
-				message: `${name} stopped on ${slot}: ${stopped.cause}. ${name} sends nothing to that slot and does not fall back to the chat route; it resumes once ${resumes}, and each skipped ${role} step asks for one.`,
+				message: `${name} stopped on ${slot}: ${stopped.cause}. ${name} sends nothing to that slot and does not fall back to the chat route; it resumes once ${resumes}, and skipped ${role} steps ask for one.`,
 				connectionId,
 				runtimeId,
 				model: modelId,
