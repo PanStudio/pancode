@@ -90,7 +90,7 @@ export function settingValueWords(
 		if (language !== undefined) return language;
 	}
 	if (path === "safety.review.cadenceToolCalls" && (value === "" || value === "(automatic)")) return "At turn end";
-	const named = control?.labels?.[value];
+	const named = control?.labels && Object.hasOwn(control.labels, value) ? control.labels[value] : undefined;
 	if (named) return named;
 	if (control?.kind === "boolean" && value === "true") return "On";
 	if (control?.kind === "boolean" && value === "false") return "Off";
@@ -179,8 +179,9 @@ export function settingValueWords(
 }
 
 /**
- * Plain-English meaning for one value of a setting, resolving an exact entry first and falling back to a
+ * Plain-English meaning for one value of a setting, resolving an own exact entry first and falling back to a
  * `"*"` template whose `{value}` token is replaced with `settingValueWords(path, value, control)`.
+ * Never reads prototype properties, never returns an unexpanded `"*"` template, and skips empty or invalid drafts.
  */
 export function settingValueMeaning(
 	path: string,
@@ -193,9 +194,20 @@ export function settingValueMeaning(
 	},
 ): string | undefined {
 	if (!valueHelp) return undefined;
-	const exact = valueHelp[value];
-	if (exact !== undefined) return exact;
+	if (value !== "*" && Object.hasOwn(valueHelp, value)) return valueHelp[value];
+	if ((value === "(automatic)" || value === "(turn end only)") && Object.hasOwn(valueHelp, "")) return valueHelp[""];
+	const trimmed = value.trim();
+	if (trimmed === "") return undefined;
+	if (control?.kind === "number" || path === "fleet.concurrency") {
+		const num = Number(trimmed);
+		if (!Number.isFinite(num) || num < 0) return undefined;
+		if (path === "fleet.concurrency" && (!Number.isSafeInteger(num) || num < 1)) return undefined;
+		const canonical = String(num === 0 ? 0 : num);
+		if (Object.hasOwn(valueHelp, canonical)) return valueHelp[canonical];
+	}
+	if (path === "chat.replyLanguage" && replyLanguageName(trimmed) === undefined) return undefined;
+	if (!Object.hasOwn(valueHelp, "*")) return undefined;
 	const template = valueHelp["*"];
 	if (template === undefined) return undefined;
-	return template.replaceAll("{value}", settingValueWords(path, value, control));
+	return template.replaceAll("{value}", settingValueWords(path, trimmed, control));
 }

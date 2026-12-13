@@ -221,7 +221,7 @@ function ControlRow({
 	const needsConfirm = !!control.confirm && (control.confirmValue === undefined || value === control.confirmValue);
 	const structured = control.kind === "json" && !!STRUCTURED_SETTINGS[control.path];
 	const issue = dirty ? numberDraftIssue(control, value) : null;
-	const valueMeaning = selectedValueMeaning(control, value);
+	const valueMeaning = issue ? undefined : selectedValueMeaning(control, value);
 	return (
 		<div className="setting-control" data-access={control.access} data-dirty={dirty} aria-busy={write.isPending}>
 			<div className="setting-control__about">

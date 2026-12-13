@@ -6,7 +6,7 @@ import { settingControl } from "../../core/settings-controls.js";
 import type { SettingsOrigin } from "../../core/settings-layers.js";
 import { settingsChangeKind } from "../../core/settings-schema.js";
 import type { HostSettingOrigin } from "../../core/terminal-host.js";
-import { settingValueWords } from "../../core/views/setting-value-words.js";
+import { settingValueMeaning, settingValueWords } from "../../core/views/setting-value-words.js";
 import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { fitRows } from "../overlay-frame.js";
 import {
@@ -496,7 +496,12 @@ function itemFacts(theme: PancodeTheme, context: InspectorContext, item: Setting
 		const unset = context.origin === "built-in" && item.defaultValue !== undefined && !isModified(item);
 		facts.push(chip(theme, unset ? "not set in any file" : origin, context.origin === "session" ? "accent" : "muted"));
 	}
-	const meaning = item.valueHelp?.[context.previewValue ?? item.currentValue];
+	const meaning = settingValueMeaning(
+		item.configPath,
+		context.previewValue ?? item.currentValue,
+		item.valueHelp,
+		settingControl(item.configPath),
+	);
 	if (!item.readOnly && meaning) facts.push(chip(theme, meaning, "neutral"));
 	if (context.homeLabel !== undefined) facts.push(chip(theme, `in ${context.homeLabel}`, "muted"));
 	if (context.pinnable && context.pinned)
@@ -654,7 +659,12 @@ function sourceFacts(context: InspectorContext, item: SettingsCenterItem, proven
 	if (!item.readOnly && origin !== null)
 		facts.push({ label: "From", value: origin, tone: context.origin === "session" ? "accent" : "neutral" });
 	facts.push(...provenance);
-	const meaning = item.valueHelp?.[context.previewValue ?? item.currentValue];
+	const meaning = settingValueMeaning(
+		item.configPath,
+		context.previewValue ?? item.currentValue,
+		item.valueHelp,
+		settingControl(item.configPath),
+	);
 	if (!item.readOnly && meaning) facts.push({ label: "Means", value: meaning });
 	if (!item.readOnly && item.values && item.values.length > 0)
 		facts.push({

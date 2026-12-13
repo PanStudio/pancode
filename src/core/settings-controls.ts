@@ -403,7 +403,7 @@ export function controlInstructions(control: SettingControl, surface: "configure
 		control.help,
 		...Object.entries(control.valueHelp ?? {})
 			.filter(([value]) => value !== "*")
-			.map(([value, help]) => `${value}: ${help}`),
+			.map(([value, help]) => `${value === "" ? "blank" : value}: ${help}`),
 		settingsChangeKind(control.path) === "restartRequired"
 			? "Takes effect in the next session."
 			: settingsChangeKind(control.path) === "hotReload"

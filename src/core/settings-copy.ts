@@ -192,7 +192,7 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			deny: "skip the blocked tool and let the worker continue",
 			fail: "stop the worker and report that permission was needed",
 			escalate: "ask you, or use the fallback if time runs out",
-			judge: "let the safety judge review it against your messages",
+			judge: "safety judge reviews it; a block, no verdict, or judge off denies it",
 			main: "let the main chat decide in YOLO, else ask you",
 		},
 	},
