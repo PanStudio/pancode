@@ -67,7 +67,7 @@ export interface EditorChrome {
 	now?: () => number;
 }
 
-export type ComposerMode = "MESSAGE" | "FOLLOW-UP" | "STEER" | "CONFIRM" | "PREPARING" | "COMPACTING";
+type ComposerMode = "MESSAGE" | "FOLLOW-UP" | "STEER" | "CONFIRM" | "PREPARING" | "COMPACTING";
 
 /** One unit of an overlay rule's right end: plain text for fitting, painted when drawn. */
 export interface RuleUnit {

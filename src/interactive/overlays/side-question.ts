@@ -10,6 +10,7 @@
 
 import { AssistantProseProjection } from "../../core/assistant-prose.js";
 import { formatWaitClock } from "../../core/format-time.js";
+import { escapeTerminalControls } from "../../core/terminal-controls.js";
 import {
 	type ApplicationInputTui,
 	type Component,
@@ -55,8 +56,6 @@ export interface SideQuestionOverlaySession extends OverlayHandle {
 
 export interface OpenSideQuestionOverlayOptions {
 	question: string;
-	/** Live terminal width, so the box tracks the window it opened in. */
-	columns: number;
 	/** Esc: abort a streaming round, then close. */
 	onClose: () => void;
 	/** A turn or a worker is live, so the overlay rule carries the one animated cue and this round's lead stays still. */
@@ -84,7 +83,10 @@ function formatSideQuestionBody(
 		lines.push(line);
 	lines.push(rule(theme, contentWidth));
 	if (phase.kind === "error") {
-		for (const line of wrapTextWithAnsi(theme.fg("error", redactUrlCredentials(phase.reason)), contentWidth))
+		for (const line of wrapTextWithAnsi(
+			theme.fg("error", redactUrlCredentials(escapeTerminalControls(phase.reason))),
+			contentWidth,
+		))
 			lines.push(line);
 		if (route !== null) lines.push(routeLine("asked", route, contentWidth));
 		return lines;
@@ -151,7 +153,7 @@ export class SideQuestionOverlayBody implements Component {
 			this.phase = phase;
 			return;
 		}
-		const prose = this.prose.project(phase.text, phase.kind !== "streaming");
+		const prose = escapeTerminalControls(this.prose.project(phase.text, phase.kind !== "streaming"));
 		// Only an answered round releases a hold. After an abort no later text can resolve it, or bring an opaque name's `@` (#446).
 		const text =
 			phase.kind === "streaming"

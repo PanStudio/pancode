@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
 import type { FleetHostInspection } from "../../domains/dispatch/fleet-hosts.js";
-import type { Component, SettingItem } from "../../engine/tui.js";
+import { type Component, isKeyRelease, matchesKey, type SettingItem, wrapTextWithAnsi } from "../../engine/tui.js";
 import { isRowBudgeted, type RowBudgetedBody } from "../overlay-frame.js";
-import { GLYPH } from "../theme/index.js";
+import { GLYPH, pancodeTheme, titleRow } from "../theme/index.js";
 import { isSubmenuSurface, type SubmenuSurface } from "./settings-submenus.js";
 
 type Submenu = NonNullable<SettingItem["submenu"]>;
@@ -52,6 +52,40 @@ interface Step {
 	show: () => void;
 }
 
+const PHONE_TITLE = "Use PanCode from a phone";
+const PHONE_QR_NOTE = "Works once, within 10 minutes. If the camera does not read it, open the link on the phone.";
+
+function phoneQrComponent(
+	url: string,
+	matrix: ReadonlyArray<ReadonlyArray<boolean>>,
+	qrTextRows: (matrix: ReadonlyArray<ReadonlyArray<boolean>>, lightInk: boolean) => string[],
+	terminalBackground: () => "dark" | "light" | null,
+	close: () => void,
+): Component & SubmenuSurface {
+	return {
+		escape: null,
+		editsText: false,
+		railKeys: () => [{ key: "Enter", verb: "close" }],
+		render: (width) => {
+			const theme = pancodeTheme();
+			const safe = Math.max(1, width);
+			const qrRows = qrTextRows(matrix, terminalBackground() !== "light");
+			const qrWidth = qrRows[0]?.length ?? 0;
+			const lines: string[] = [titleRow(theme, PHONE_TITLE, safe), ...wrapTextWithAnsi(url, safe), ""];
+			if (qrWidth > 0 && width >= qrWidth) lines.push(...qrRows);
+			lines.push(...wrapTextWithAnsi(theme.fg("annotation", PHONE_QR_NOTE), safe));
+			return lines;
+		},
+		handleInput: (data) => {
+			if (isKeyRelease(data)) return;
+			if (data === "\r" || data === "\n" || data === "\x1b" || matchesKey(data, "enter") || matchesKey(data, "escape")) {
+				close();
+			}
+		},
+		invalidate: () => {},
+	};
+}
+
 /**
  * Operator actions use the CLI's shared service; only setup writes on the host, and only after its preview.
  *
@@ -61,12 +95,13 @@ interface Step {
  * list, which lost a typed host name and left a prepared install uncleaned.
  */
 export function fleetHostSettingsSubmenu(
-	action: "add" | "discover" | "manage",
+	action: "add" | "discover" | "manage" | "phone",
 	ui: FleetHostSettingsUi,
 	id?: string,
 ): Submenu {
 	return (_current, done) => {
 		let busy = false;
+		let cancelPendingChoice: (() => void) | null = null;
 		let active: Component = { render: () => [], invalidate: () => {} };
 		let activeKind: "text" | "pick" = "pick";
 		let bodyRows = 0;
@@ -97,10 +132,11 @@ export function fleetHostSettingsSubmenu(
 			choices: ReadonlyArray<Choice>,
 			note: string,
 			selected: (value: string) => void,
+			cancelled: () => void = back,
 		): Step => ({
 			show: () =>
 				display(
-					ui.pick(title, choices, note)("", (value) => (value === undefined ? back() : selected(value))),
+					ui.pick(title, choices, note)("", (value) => (value === undefined ? cancelled() : selected(value))),
 					"pick",
 				),
 		});
@@ -147,18 +183,102 @@ export function fleetHostSettingsSubmenu(
 				const item = service.inspectFleetHosts().find((entry) => entry.host.id === hostId);
 				report(`Test ${hostId}`, item ? evidence(item) : "Host was removed during the check.");
 			});
+		const lookForModelServers = (hostId: string): void =>
+			run(`Looking for model servers on ${hostId}`, async () => {
+				const [{ readSettings }, { interopUserHome }, { findMyMachines }] = await Promise.all([
+					import("../../core/config.js"),
+					import("../../core/xdg.js"),
+					import("../../domains/dispatch/fleet-host-discovery.js"),
+				]);
+				const settings = readSettings();
+				if (!settings.fleet.hosts.some((entry) => entry.id === hostId)) {
+					report("Host unavailable", "Host was removed.");
+					return;
+				}
+				const machines = await findMyMachines({ home: interopUserHome(), hosts: settings.fleet.hosts });
+				const match = machines.computers.find(
+					(computer) => computer.source === "tailscale" && computer.registeredAs === hostId,
+				);
+				if (!match) {
+					report(
+						`Model servers on ${hostId}`,
+						`${hostId} is not one of your own Tailscale computers, so PanCode did not probe it over the network.`,
+					);
+					return;
+				}
+				const { findHostModelServers } = await import("../../cli/detect-chat-routes.js");
+				const routes = await findHostModelServers(settings, { id: hostId, dnsName: match.address });
+				if (routes.length === 0) {
+					report(
+						`Model servers on ${hostId}`,
+						`No new model server answered on ${match.address}. Servers bound only to 127.0.0.1 need to listen on the network to be reached from here.`,
+					);
+					return;
+				}
+				const offerRoute = (index: number, added: string[]): void => {
+					const route = routes[index];
+					if (!route) {
+						if (added.length > 0) {
+							report(
+								`Model servers on ${hostId}`,
+								`Added ${added.length === 1 ? "connection" : "connections"}: ${added.join(", ")}. Your current chat route is unchanged.`,
+							);
+						} else {
+							const previous = stack.at(-1);
+							if (previous) previous.show();
+							else done();
+						}
+						return;
+					}
+					const title = route.model
+						? `Add ${route.runtime.displayName} on ${hostId} (${route.model}) as a connection?`
+						: `Add ${route.runtime.displayName} on ${hostId} as a connection?`;
+					const note = `Address: ${route.source}. This saves the connection without changing your current chat route.`;
+					enter(
+						pickStep(
+							title,
+							[
+								{ value: "add", label: "Yes, add connection" },
+								{ value: "skip", label: "Not now" },
+							],
+							note,
+							(choice) => {
+								stack.pop();
+								if (choice !== "add") {
+									offerRoute(index + 1, added);
+									return;
+								}
+								run(`Saving ${route.connection.id}`, async () => {
+									const [{ updateSettings }, { applyConnection }] = await Promise.all([
+										import("../../core/config.js"),
+										import("../../cli/configure-connection.js"),
+									]);
+									updateSettings((draft) => {
+										applyConnection(draft, route.connection);
+									});
+									await changed();
+									offerRoute(index + 1, [...added, route.connection.id]);
+								});
+							},
+						),
+					);
+				};
+				offerRoute(0, []);
+			});
 		const hostStep = (hostId: string, note: string): Step =>
 			pickStep(
 				`Host ${hostId}`,
 				[
 					{ value: "setup", label: SET_UP_LABEL },
 					{ value: "test", label: "Test and record readiness for this project" },
+					{ value: "models", label: `Look for a model server on ${hostId}` },
 					{ value: "done", label: "Back to Fleet settings" },
 				],
 				note,
 				(value) => {
 					if (value === "setup") setUp(hostId);
 					else if (value === "test") test(hostId);
+					else if (value === "models") lookForModelServers(hostId);
 					else done();
 				},
 			);
@@ -298,6 +418,67 @@ export function fleetHostSettingsSubmenu(
 					}),
 				);
 			});
+		else if (action === "phone")
+			run("Phone access", async () => {
+				const [{ offerPhoneAccess }, { qrMatrix }, { qrTextRows }, { terminalBackground }] = await Promise.all([
+					import("../../cli/gui.js"),
+					import("../../core/qr.js"),
+					import("../../core/views/qr.js"),
+					import("../../core/terminal-background.js"),
+				]);
+				const notes: string[] = [];
+				let shownUrl: string | null = null;
+				const phoneUi = {
+					say: (line: string): void => {
+						notes.push(line);
+					},
+					link: (url: string): void => {
+						shownUrl = url;
+					},
+					choose: (
+						heading: ReadonlyArray<string>,
+						choices: ReadonlyArray<{ label: string; value: string }>,
+					): Promise<string | null> =>
+						new Promise<string | null>((resolve) => {
+							let settled = false;
+							const finish = (value: string | null): void => {
+								if (settled) return;
+								settled = true;
+								cancelPendingChoice = null;
+								busy = true;
+								display(
+									ui.pick("Phone access", [], "Working. This operation has a timeout; wait for its result.")("", () => {}),
+									"pick",
+								);
+								resolve(value);
+							};
+							const note = [...notes, ...heading.slice(1)].join("\n");
+							notes.length = 0;
+							cancelPendingChoice = () => finish(null);
+							busy = false;
+							root(
+								pickStep(
+									heading[0] ?? PHONE_TITLE,
+									choices.map((choice) => ({ value: choice.value, label: choice.label })),
+									note,
+									(value) => finish(value),
+									() => finish(null),
+								),
+							);
+						}),
+				};
+				await offerPhoneAccess(phoneUi, "asked");
+				if (shownUrl !== null) {
+					const url = shownUrl;
+					const matrix = qrMatrix(url);
+					root({
+						show: () => display(phoneQrComponent(url, matrix, qrTextRows, terminalBackground, done), "pick"),
+					});
+					return;
+				}
+				if (notes.length > 0) message(PHONE_TITLE, notes.join("\n"));
+				else done();
+			});
 		else
 			run(`Inspecting ${id}`, async () => {
 				const service = await import("../../domains/dispatch/fleet-hosts.js");
@@ -313,12 +494,14 @@ export function fleetHostSettingsSubmenu(
 						[
 							{ value: "setup", label: SET_UP_LABEL },
 							{ value: "test", label: "Test and record readiness for this project" },
+							{ value: "models", label: `Look for a model server on ${item.host.id}` },
 							{ value: "remove", label: "Remove this host" },
 						],
 						evidence(item),
 						(value) => {
 							if (value === "setup") setUp(item.host.id);
 							else if (value === "test") test(item.host.id);
+							else if (value === "models") lookForModelServers(item.host.id);
 							else if (value === "remove")
 								enter(
 									pickStep(
@@ -355,7 +538,15 @@ export function fleetHostSettingsSubmenu(
 			},
 			// The page the flow opened on, and a run in progress, leave Esc to the settings list.
 			get escape() {
-				if (busy || stack.length <= 1) return null;
+				if (busy) return null;
+				if (cancelPendingChoice !== null) {
+					return {
+						verb: "back to list",
+						short: "to list",
+						back: () => cancelPendingChoice?.(),
+					};
+				}
+				if (stack.length <= 1) return null;
 				return {
 					verb: activeKind === "text" ? "back, keeps draft" : "back a step",
 					short: "back",

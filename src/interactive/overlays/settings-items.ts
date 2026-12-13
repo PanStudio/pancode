@@ -15,12 +15,7 @@ import {
 } from "../../core/settings-controls.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { fleetHostSettingsSubmenu } from "./fleet-host-settings.js";
-import {
-	type BuildSettingItemsOptions,
-	type SettingsCenterItem,
-	SHIPPED_ESCALATION,
-	SHIPPED_RESILIENCE_COOLDOWN_MS,
-} from "./settings-center-model.js";
+import type { BuildSettingItemsOptions, SettingsCenterItem } from "./settings-center-model.js";
 import { formatThreshold } from "./settings-change-plan.js";
 import { connectionRows, fleetEndpointRows, fleetHostRows } from "./settings-connection-rows.js";
 import {
@@ -46,12 +41,11 @@ export function buildSettingItems(
 	const scopeList = settings.chat.modelPicker.cycleSet ?? [];
 	const scopeText = scopeList.length > 0 ? scopeList.join(", ") : "(empty)";
 	const compaction = settings.context.compaction;
-	const escalation = settings.fleet.permissions.escalation ?? SHIPPED_ESCALATION;
-	const resilienceCooldownMs = settings.fleet.retry.routeCooldownMs ?? SHIPPED_RESILIENCE_COOLDOWN_MS;
+	const escalation = settings.fleet.permissions.escalation;
 	const safetyLimits = settings.safety.limits;
 	const fleetLimits = settings.fleet.limits;
 	const hub = settings.integrations.hub;
-	const favorites = settings.chat.modelPicker?.favorites ?? [];
+	const favorites = settings.chat.modelPicker.favorites;
 	const agents = settings.integrations.externalAgents?.entries ?? [];
 	const keybindingCount = Object.keys(settings.interface.keybindings ?? {}).length;
 	const items: SettingsCenterItem[] = [
@@ -59,7 +53,7 @@ export function buildSettingItems(
 		settingItem("safety.autonomy", settings.safety.autonomy, {
 			values: ["default", "yolo"],
 		}),
-		settingItem("fleet.permissions.mode", settings.fleet.permissions.mode ?? "judge", {
+		settingItem("fleet.permissions.mode", settings.fleet.permissions.mode, {
 			values: WORKER_PERMISSION_MODES,
 		}),
 		settingItem("fleet.permissions.escalation.timeoutMs", String(escalation.timeoutMs), {
@@ -104,7 +98,7 @@ export function buildSettingItems(
 			values: ["0", "1", "2", "3", "5", "8"],
 		}),
 		settingItem("fleet.staggerSharedPrefix", String(settings.fleet.staggerSharedPrefix), { values: ["true", "false"] }),
-		settingItem("fleet.retry.routeCooldownMs", String(resilienceCooldownMs), {
+		settingItem("fleet.retry.routeCooldownMs", String(settings.fleet.retry.routeCooldownMs), {
 			affordance: "free text",
 		}),
 		...fleetHostRows(
@@ -273,6 +267,18 @@ function fleetHostActionRows(
 							changed: options.onFleetSettingsChanged,
 						}),
 						affordance: "opens machine list",
+					}),
+					settingItem("fleet.hosts.phone", "Use PanCode from a phone", {
+						label: "Use PanCode from a phone",
+						description: "Turn on the background app's Tailscale address and show a one-time sign-in QR code.",
+						presentationKind: "action",
+						submenu: fleetHostSettingsSubmenu("phone", {
+							text: textInputSubmenu,
+							pick: selectListSubmenu,
+							refresh: () => options.requestRefresh?.(),
+							changed: options.onFleetSettingsChanged,
+						}),
+						affordance: "opens phone setup",
 					}),
 				]
 			: []),

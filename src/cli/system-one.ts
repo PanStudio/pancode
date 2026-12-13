@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
-import { readLayeredSettings } from "../core/settings-layers.js";
+import { detachRouteLayers } from "../core/route-layers.js";
+import { readLayeredSettings, updateLayeredSettings, updateProjectLocalSettings } from "../core/settings-layers.js";
 import type { OneShotPort } from "../domains/providers/one-shot.js";
 import { printError } from "./argv.js";
 
-export const SYSTEM_ONE_HELP = `pancode systemone status
+const SYSTEM_ONE_HELP = `pancode systemone status
 pancode systemone use <route>[,<route>...] [--scope user|project]
 pancode systemone off [--scope user|project]
 pancode systemone check <engine> --live
@@ -95,8 +96,17 @@ async function runStatus(): Promise<number> {
 	return 0;
 }
 
+/** Writes `routes.decide` to a settings layer. A project write goes to the trust-gated local project file. */
+function writeSystemOneUse(cwd: string, scope: "user" | "project", use: string | string[]): void {
+	const write = scope === "user" ? updateLayeredSettings : updateProjectLocalSettings;
+	write(cwd, (settings) => {
+		settings.routes.decide = use;
+		detachRouteLayers(settings);
+		return settings;
+	});
+}
+
 async function runUse(text: string, scope: "user" | "project"): Promise<number> {
-	const { writeSystemOneUse } = await import("../entry/system-one-settings.js");
 	const { parseRouteList } = await import("../domains/system-one/selection.js");
 	const use = parseRouteList(text);
 	writeSystemOneUse(process.cwd(), scope, use);

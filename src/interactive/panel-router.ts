@@ -31,7 +31,7 @@ function isBoardFilter(initialFilter: string | undefined): boolean {
 	return colon >= 0 && trimmed.slice(0, colon).trim() === "board";
 }
 
-export interface PanelRouterDeps {
+interface PanelRouterDeps {
 	getOverlayState: () => OverlayState;
 	/** Guard leaving the current panel when pending modal/search/inline input owns focus. */
 	canLeaveCurrent?: (state: OverlayState) => boolean;
@@ -43,7 +43,7 @@ export interface PanelRouterDeps {
 	onPanelChanged?: (panel: PanelId) => void;
 }
 
-export interface PanelRouter {
+interface PanelRouter {
 	/** Active panel derived from live overlay state and board/views selection. */
 	activePanel(): PanelId;
 	/** True while the screen is on Chat or an internal panel, never over a blocking modal. */

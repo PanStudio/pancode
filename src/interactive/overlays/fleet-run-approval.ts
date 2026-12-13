@@ -67,8 +67,6 @@ export type FleetRunApprovalSubject =
 
 export interface OpenFleetRunApprovalOverlayOptions {
 	subject: FleetRunApprovalSubject;
-	/** Live terminal width, so the box tracks the window it opened in. */
-	columns: number;
 	/** Enter: dispatch this exact plan. Never called for a failed preflight. */
 	onAccept: () => void;
 	/** Esc: nothing is dispatched and nothing is written. */

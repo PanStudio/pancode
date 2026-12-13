@@ -22,7 +22,7 @@ import { createAmbientSurfaces } from "../surfaces/ambient.js";
 import { createExtensionKeys } from "../surfaces/extension-keys.js";
 import { createWorkspaceSurfaces, WORKSPACE_LEAVE_KEY } from "../surfaces/registry.js";
 import { renderView } from "../surfaces/view-renderer.js";
-import type { ApplicationScope } from "./scope.js";
+import { type ApplicationScope, operatorIdle } from "./scope.js";
 
 function isChatReadOnly(chat: InteractiveDeps["chat"]): boolean {
 	return chat.toolLimits?.()?.readOnly === true || chat.currentTurnConstraints?.()?.readOnly === true;
@@ -88,13 +88,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 					sessionId: deps.session?.current()?.id ?? deps.getSessionId?.() ?? null,
 					mode: "interactive",
 				}),
-				isIdle: () =>
-					extensionStartupPending ||
-					extensionsAwaitGeneration() ||
-					(!deps.chat.isStreaming() &&
-						deps.chat.turnPreparation().phase === "idle" &&
-						(scope.overlayLifecycle?.getState() ?? "closed") === "closed" &&
-						!scope.editorSubmit?.hasActiveEditorBash()),
+				isIdle: () => extensionStartupPending || extensionsAwaitGeneration() || operatorIdle(scope, { input: false }),
 				list: (cwd) => deps.extensions?.list(cwd, { all: true }) ?? [],
 				...(deps.reloadExtensions ? { commitHooks: deps.reloadExtensions } : {}),
 				onChange: () => scope.refreshOperatorUi(),
@@ -148,11 +142,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 					extensions: deps.extensions,
 					operator: operatorExtensions,
 					cwd: () => process.cwd(),
-					isIdle: () =>
-						!deps.chat.isStreaming() &&
-						deps.chat.turnPreparation().phase === "idle" &&
-						(scope.overlayLifecycle?.getState() ?? "closed") === "closed" &&
-						!scope.editorSubmit?.hasActiveEditorBash(),
+					isIdle: () => operatorIdle(scope, { input: false }),
 					ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
 					notify: (level, text) => scope.notify(level, text, "operator-extensions:dev"),
 				})

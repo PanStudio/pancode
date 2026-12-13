@@ -12,6 +12,7 @@ import { AppProblem } from "./services/problem.js";
 const closed = { additionalProperties: false };
 export const CliCommand = Type.Union([
 	Type.Object({ kind: Type.Literal("hosts.list") }, closed),
+	Type.Object({ kind: Type.Literal("hosts.discover") }, closed),
 	Type.Object({ kind: Type.Literal("hosts.add"), machine: HostAdd }, closed),
 	Type.Object({ kind: Type.Literal("hosts.remove"), id: HostId }, closed),
 	Type.Object({ kind: Type.Literal("hosts.check"), id: HostId }, closed),
@@ -63,6 +64,8 @@ export function commandPlan(input: unknown, cwd?: string): { argv: string[]; out
 	switch (input.kind) {
 		case "hosts.list":
 			return { argv: ["fleet", "hosts", "list", "--json"], output: "json" };
+		case "hosts.discover":
+			return { argv: ["fleet", "hosts", "discover", "--json"], output: "json" };
 		case "hosts.add": {
 			const host = input.machine;
 			return {

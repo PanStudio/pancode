@@ -13,17 +13,21 @@ import { Supervisor } from "./acp/supervisor.js";
 import { createApp } from "./app.js";
 import { networkHosts } from "./http/auth.js";
 import { backgroundEnvironment } from "./launcher/background-config.js";
+import type { PhoneAccessMode, PhoneAccessOutcome, PhoneAccessUi } from "./launcher/phone.js";
 import { listenPorts } from "./launcher/ports.js";
 import { restrictNetwork } from "./network-policy.js";
 import { listenAddress, serverOptions } from "./options.js";
 import {
 	getVersionInfo,
 	ownerState,
+	qrMatrix,
+	qrTextRows,
 	registerRunningBuild,
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	runningBuildId,
 	startDailyUpdates,
+	terminalBackground,
 } from "./pancode/http-shims.js";
 import { autoOpenBrowser, focusAppWindow, isSshSession, openApp, startPrivateGui } from "./process-policy.js";
 import { type RelaunchSteps, relaunchWindow } from "./relaunch-model.js";
@@ -68,6 +72,30 @@ export async function offerWindowsLauncherChoice(
 		import("./launcher/windows.js"),
 	]);
 	return offer(await defaultBackgroundDir(), select);
+}
+
+export async function offerPhoneAccess(ui: PhoneAccessUi, mode: PhoneAccessMode): Promise<PhoneAccessOutcome> {
+	const [{ defaultBackgroundDir }, { offerPhoneAccess: offer }] = await Promise.all([
+		import("./launcher/background.js"),
+		import("./launcher/phone.js"),
+	]);
+	return offer(
+		await defaultBackgroundDir(),
+		{
+			node: process.execPath,
+			entry: fileURLToPath(import.meta.url),
+			icon: join(resolvePackageRoot(), "dist/gui/client/icon-192.png"),
+		},
+		ui,
+		mode,
+	);
+}
+
+function printTailnetQr(url: string): void {
+	if (!process.stderr.isTTY) return;
+	const rows = qrTextRows(qrMatrix(url), terminalBackground() !== "light");
+	if (rows.length === 0 || (process.stderr.columns || 80) < (rows[0]?.length ?? 0)) return;
+	process.stderr.write(`${rows.join("\n")}\n`);
 }
 
 declare const __PANCODE_GUI_BUNDLED__: boolean;
@@ -214,7 +242,10 @@ export async function main(args = process.argv.slice(2)) {
 		const away = await network();
 		if (away) console.log(`[pancode:gui] From another machine: ${away}`);
 		const secure = await tailnetLink();
-		if (secure) console.log(`[pancode:gui] On Tailscale: ${secure}`);
+		if (secure) {
+			console.log(`[pancode:gui] On Tailscale: ${secure}`);
+			printTailnetQr(secure);
+		}
 		if (!open) return;
 		if (values.newWindow) {
 			await openLink(await local(), false);
@@ -518,11 +549,13 @@ export async function main(args = process.argv.slice(2)) {
 		if (closing) return;
 		const tailnetUrl = tailnetManager?.access?.origin;
 		if (tailnetUrl) {
-			console.log(
-				persistent
-					? `[pancode:gui] Also available on Tailscale at ${tailnetUrl}.`
-					: `[pancode:gui] On Tailscale: ${tailnetUrl}${values.path}${values.tokenStdin ? "" : `#ticket=${clients.launchTicket(true).ticket}`}`,
-			);
+			if (persistent) {
+				console.log(`[pancode:gui] Also available on Tailscale at ${tailnetUrl}.`);
+			} else {
+				const printed = `${tailnetUrl}${values.path}${values.tokenStdin ? "" : `#ticket=${clients.launchTicket(true).ticket}`}`;
+				console.log(`[pancode:gui] On Tailscale: ${printed}`);
+				printTailnetQr(printed);
+			}
 			void log.write(`Published on Tailscale at ${tailnetUrl}.`).catch(failLog);
 		}
 		if (open)

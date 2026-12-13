@@ -87,6 +87,7 @@ export {
 	storeMcpOAuthClientSecret,
 } from "./oauth-grants.js";
 export { mcpPassedEnvironment } from "./passed-environment.js";
+export { recordedMcpPromptCommands } from "./prompt-commands.js";
 export {
 	JSON_RPC_INVALID_PARAMS,
 	JSON_RPC_METHOD_NOT_FOUND,
@@ -112,6 +113,7 @@ export {
 } from "./remote-credentials.js";
 export {
 	isMcpAppResource,
+	isMcpPromptCommandName,
 	isMcpResourceNotFound,
 	type McpCompletion,
 	type McpCompletionReference,

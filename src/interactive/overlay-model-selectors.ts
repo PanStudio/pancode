@@ -36,7 +36,7 @@ import type { SettingsCenterRowId } from "./overlays/settings-center-model.js";
 import type { SettingValueOrigin } from "./overlays/settings-presentation.js";
 import { thinkingNoteWords } from "./thinking-note.js";
 
-export interface OverlayModelSelectorsDeps {
+interface OverlayModelSelectorsDeps {
 	tui: TUI;
 	transitions: Pick<OverlayTransitions, "state" | "handle">;
 	providers: ProvidersContract;
@@ -80,7 +80,7 @@ export interface OverlayModelSelectorsDeps {
 	suspendTerminal?: <T>(run: () => T) => T;
 }
 
-export interface OverlayModelSelectors {
+interface OverlayModelSelectors {
 	openModelOverlayState(): void;
 	/** Apply a resolved swap for this session, as Enter in the picker does. */
 	applyModelSessionState(ref: PendingModelScope): void;
@@ -272,17 +272,18 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 				return switchCosts.get(key) ?? null;
 			},
 			onToggleFavorite: (ref, favorite) => {
-				if (!deps.getSettings || !deps.writeSettings) return;
+				if (!deps.getSettings || (!deps.commitSetting && !deps.writeSettings)) return;
 				const next = structuredClone(deps.getSettings()) as PancodeSettings;
 				const value = `${ref.connection}/${ref.model}`;
-				const current = new Set(next.chat.modelPicker?.favorites ?? []);
+				const current = new Set(next.chat.modelPicker.favorites);
 				if (favorite) current.add(value);
 				else current.delete(value);
 				next.chat.modelPicker = {
-					...(next.chat.modelPicker ?? { recentLimit: 12, favorites: [] }),
+					...next.chat.modelPicker,
 					favorites: [...current],
 				};
-				deps.writeSettings(next);
+				if (deps.commitSetting) deps.commitSetting("chat.modelPicker.favorites", next, "global");
+				else deps.writeSettings?.(next);
 				deps.refreshFooter();
 			},
 			onClose: deps.closeOverlay,

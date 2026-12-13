@@ -39,7 +39,7 @@ export interface SelectChoice<T> {
 }
 
 /** Lines above a prompt, already styled by the caller. An empty string is a bare rail. */
-export type PromptHeading = string | ReadonlyArray<string>;
+type PromptHeading = string | ReadonlyArray<string>;
 
 export interface SelectOptions<T> {
 	heading?: PromptHeading;
@@ -89,7 +89,7 @@ interface MultiSelectOptions<T> extends Omit<SelectOptions<T>, "initialIndex"> {
 	confirmLabel?: string;
 }
 
-export type MultiSelectResult<T> = { kind: "selected"; values: T[] } | { kind: "back" } | { kind: "quit" };
+type MultiSelectResult<T> = { kind: "selected"; values: T[] } | { kind: "back" } | { kind: "quit" };
 
 export interface TextPromptOptions {
 	heading?: PromptHeading;
@@ -131,11 +131,6 @@ const ANSI_PATTERN = new RegExp(`${ESC}\\[[0-9;?]*[A-Za-z]`, "gu");
 const LEADING_STYLE = new RegExp(`^(?:${ESC}\\[[0-9;]*m)+`, "u");
 const TRAILING_STYLE = new RegExp(`(?:${ESC}\\[[0-9;]*m)+$`, "u");
 
-/** Printed terminal cell width of a styled string (ANSI-stripped, grapheme- and East-Asian-width aware). */
-function printedWidth(text: string): number {
-	return displayWidth(text);
-}
-
 interface Keypress {
 	name?: string;
 	ctrl?: boolean;
@@ -154,7 +149,7 @@ function headingLines(heading: PromptHeading | undefined, room = Number.POSITIVE
 	if (heading === undefined) return [];
 	const lines = typeof heading === "string" ? [heading] : [...heading];
 	return lines.flatMap((line) => {
-		if (printedWidth(line) <= room) return [line];
+		if (displayWidth(line) <= room) return [line];
 		const open = LEADING_STYLE.exec(line)?.[0] ?? "";
 		const close = TRAILING_STYLE.exec(line)?.[0] ?? "";
 		const plain = line.replace(ANSI_PATTERN, "");
@@ -169,7 +164,7 @@ function legendRows(parts: ReadonlyArray<string>, room: number): string[] {
 	for (const part of parts) {
 		const clipped = truncate(part, safeRoom);
 		const last = rows.at(-1);
-		if (last !== undefined && printedWidth(last) + 3 + printedWidth(clipped) <= safeRoom)
+		if (last !== undefined && displayWidth(last) + 3 + displayWidth(clipped) <= safeRoom)
 			rows[rows.length - 1] = `${last} · ${clipped}`;
 		else rows.push(clipped);
 	}
@@ -304,7 +299,7 @@ async function readKeys<R>(
 
 /** Physical terminal rows occupied by one rendered line at `cols` columns. */
 function physicalRowsForLine(line: string, cols: number): number {
-	const width = printedWidth(line);
+	const width = displayWidth(line);
 	return width <= cols ? 1 : Math.ceil(width / Math.max(1, cols));
 }
 
@@ -380,7 +375,7 @@ function choiceRows<T>(spec: ChoiceRowSpec<T>, index: number, windowStart: numbe
 	// long model names short in a wide terminal.
 	const maxLabelRoom = Math.max(1, room - markerWidth);
 	const labelCap = Math.min(maxLabelRoom, spec.maxLabelWidth ?? Math.max(30, room - markerWidth - 2 - 24));
-	const labelWidth = Math.min(labelCap, Math.max(0, ...choices.map((choice) => printedWidth(choice.label))));
+	const labelWidth = Math.min(labelCap, Math.max(0, ...choices.map((choice) => displayWidth(choice.label))));
 	const hintRoom = room - markerWidth - labelWidth - 2;
 	const end = Math.min(choices.length, windowStart + viewport);
 	const lines: string[] = [];
@@ -602,7 +597,7 @@ export async function promptSelect<T>(options: SelectOptions<T>): Promise<Select
 	if (choices.length === 0) return { kind: "back" };
 
 	const rail = options.railPrefix ?? "";
-	const railWidth = printedWidth(rail);
+	const railWidth = displayWidth(rail);
 	const frame = makeFrame(output);
 
 	let index = Math.min(Math.max(options.initialIndex ?? 0, 0), choices.length - 1);
@@ -794,7 +789,7 @@ export async function promptMultiSelect<T>(options: MultiSelectOptions<T>): Prom
 	if (choices.length === 0) return { kind: "selected", values: [] };
 
 	const rail = options.railPrefix ?? "";
-	const railWidth = printedWidth(rail);
+	const railWidth = displayWidth(rail);
 	const frame = makeFrame(output);
 	const checked = choices.map((choice) => choice.checked === true);
 
@@ -939,7 +934,7 @@ export async function promptText(options: TextPromptOptions): Promise<TextResult
 	const input = options.input ?? process.stdin;
 	const output = options.output ?? process.stdout;
 	const rail = options.railPrefix ?? "";
-	const railWidth = printedWidth(rail);
+	const railWidth = displayWidth(rail);
 	const head = headingLines(options.heading, terminalColumns(output) - railWidth);
 	const frame = makeFrame(output);
 

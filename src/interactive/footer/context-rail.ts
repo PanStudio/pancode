@@ -8,7 +8,7 @@
  */
 
 import { formatCount } from "../../core/format-time.js";
-import { asciiOnly, colorDisabled, nerdFontEnabled } from "../../core/terminal-preferences.js";
+import { asciiOnly, colorDisabled, nerdFontEnabled, screenReaderMode } from "../../core/terminal-preferences.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ContextUsageBreakdown } from "../../domains/session/context-accounting.js";
 import type { ContextLedger } from "../../domains/session/context-ledger.js";
@@ -237,7 +237,7 @@ export function thinkingRailUnit(
 		levels.length === 0 ||
 		count === undefined ||
 		(level !== "off" && !levels.includes(level)) ||
-		process.env.PANCODE_SCREEN_READER === "1" ||
+		screenReaderMode() ||
 		colorDisabled() ||
 		asciiOnly()
 	)

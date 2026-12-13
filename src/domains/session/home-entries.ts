@@ -284,7 +284,7 @@ function discoveredProjects(
 	}));
 }
 
-function sessionActivityKey(meta: SessionMeta): string {
+export function sessionActivityAt(meta: SessionMeta): string {
 	return meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? "";
 }
 
@@ -400,8 +400,8 @@ function resumeEntries(
 		const ordered =
 			project.recordedCwds.length > 1
 				? [...sessions].sort((a, b) => {
-						const aKey = sessionActivityKey(a);
-						const bKey = sessionActivityKey(b);
+						const aKey = sessionActivityAt(a);
+						const bKey = sessionActivityAt(b);
 						return aKey === bKey ? 0 : aKey > bKey ? -1 : 1;
 					})
 				: sessions;

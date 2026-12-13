@@ -23,14 +23,14 @@ import { credentialMissing } from "./default-connection.js";
 import { PROJECT_TRUST_CARD_SURFACES } from "./project-trust-precheck.js";
 import { canSelect, promptSelect, type SelectResult } from "./select.js";
 
-export interface ProjectTrustCardSurface {
+interface ProjectTrustCardSurface {
 	surface: ProjectTrustSurface;
 	changed: boolean;
 	summary: string[];
 	snapshot: ProjectSurfaceSnapshot;
 }
 
-export interface ProjectTrustCardMcpServer {
+interface ProjectTrustCardMcpServer {
 	id: string;
 	scope: string;
 	reason?: string;

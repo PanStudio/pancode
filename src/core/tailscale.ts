@@ -24,6 +24,7 @@ const OPERATOR_ERROR_RE =
 const HTTPS_OFF_RE = /https is not enabled|enable https|certdomains|magicdns|certificate/iu;
 const SIGNED_OUT_RE =
 	/logged out|needslogin|not logged in|failed to connect to local tailscaled|tailscaled is not running|stopped/iu;
+const PHONE_OS_RE = /^(?:android|ios)$/iu;
 
 export type TailscaleFailureCode =
 	| "missing"
@@ -38,6 +39,7 @@ export interface TailscaleStatus {
 	dnsName: string;
 	ownerLogin: string;
 	httpsEnabled: boolean;
+	ownPhone: boolean;
 }
 
 export type TailscaleStatusResult =
@@ -146,6 +148,21 @@ function normalizeDnsName(raw: unknown): string | null {
 	return clean;
 }
 
+function normalizeUserId(raw: unknown): string | null {
+	if (typeof raw === "string") {
+		const trimmed = raw.trim();
+		return trimmed.length > 0 && trimmed !== "0" ? trimmed : null;
+	}
+	if (typeof raw === "number" && Number.isSafeInteger(raw) && raw !== 0) {
+		return String(raw);
+	}
+	return null;
+}
+
+function hasPeerTags(raw: unknown): boolean {
+	return raw !== undefined && raw !== null && (!Array.isArray(raw) || raw.length > 0);
+}
+
 /** Parse `tailscale status --json` into this computer's tailnet name, owner login and HTTPS readiness. */
 function parseTailscaleStatus(raw: string, executable: string): TailscaleStatusResult {
 	let parsed: unknown;
@@ -194,6 +211,20 @@ function parseTailscaleStatus(raw: string, executable: string): TailscaleStatusR
 		? data.CertDomains.map((domain) => normalizeDnsName(domain)).filter((domain): domain is string => domain !== null)
 		: [];
 	const httpsEnabled = certDomains.includes(dnsName);
+	const selfUserId = normalizeUserId(self?.UserID);
+	let ownPhone = false;
+	if (selfUserId !== null && isRecord(data.Peer)) {
+		for (const entry of Object.values(data.Peer)) {
+			if (!isRecord(entry)) continue;
+			const os = typeof entry.OS === "string" ? entry.OS.trim() : "";
+			if (!PHONE_OS_RE.test(os)) continue;
+			if (normalizeUserId(entry.UserID) !== selfUserId) continue;
+			if (hasPeerTags(entry.Tags)) continue;
+			if (entry.ShareeNode === true) continue;
+			ownPhone = true;
+			break;
+		}
+	}
 	return {
 		ok: true,
 		status: {
@@ -201,6 +232,7 @@ function parseTailscaleStatus(raw: string, executable: string): TailscaleStatusR
 			dnsName,
 			ownerLogin,
 			httpsEnabled,
+			ownPhone,
 		},
 	};
 }
@@ -256,14 +288,8 @@ function parseTailscalePeerRecord(raw: unknown): TailscalePeerRecord | null {
 	if (!id || !publicKey || tailscaleIps.length === 0) return null;
 	const hostName = typeof raw.HostName === "string" && raw.HostName.trim().length > 0 ? raw.HostName.trim() : null;
 	const os = typeof raw.OS === "string" && raw.OS.trim().length > 0 ? raw.OS.trim() : null;
-	let userId: string | null = null;
-	if (typeof raw.UserID === "string") {
-		const trimmed = raw.UserID.trim();
-		if (trimmed.length > 0 && trimmed !== "0") userId = trimmed;
-	} else if (typeof raw.UserID === "number" && Number.isSafeInteger(raw.UserID) && raw.UserID !== 0) {
-		userId = String(raw.UserID);
-	}
-	const tagged = raw.Tags !== undefined && raw.Tags !== null && (!Array.isArray(raw.Tags) || raw.Tags.length > 0);
+	const userId = normalizeUserId(raw.UserID);
+	const tagged = hasPeerTags(raw.Tags);
 	return {
 		id,
 		publicKey,

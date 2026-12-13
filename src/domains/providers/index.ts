@@ -141,6 +141,7 @@ export {
 	runtimeResolutionWarningsBesideThinkingNotice,
 	synthesizeConnectionModel,
 } from "./runtime-resolution.js";
+export { ollamaModelIds } from "./runtimes/common/ollama-model-ids.js";
 export { isCopilotTransientFailure } from "./runtimes/copilot/transient-failure.js";
 export { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "./side-call-auth.js";
 export {

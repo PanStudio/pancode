@@ -102,6 +102,8 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 
 	// Matches history state
 	private matchesIndex = 0;
+	private cachedMatches: Array<{ match: ArenaMatch; vote: ArenaVote | null }> = [];
+	private lastRunnerMatchKey: string | null = null;
 
 	// Standings state
 	private standingsSuiteIndex = 0;
@@ -131,11 +133,20 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 		if (catalog.ok && catalog.source) {
 			this.availableChecks = catalog.source.checks.map((check) => check.id);
 		}
+		const initialSnap = deps.runner.snapshot();
+		this.lastRunnerMatchKey = initialSnap.match
+			? `${initialSnap.match.id}:${initialSnap.match.status}:${initialSnap.running}`
+			: null;
 		this.unsubscribeRunner = deps.runner.subscribe(() => {
 			if (this.disposed) return;
 			const snap = deps.runner.snapshot();
 			if (snap.match !== null && (this.activeMatchId === null || snap.running)) {
 				this.activeMatchId = snap.match.id;
+			}
+			const matchKey = snap.match ? `${snap.match.id}:${snap.match.status}:${snap.running}` : null;
+			if (matchKey !== this.lastRunnerMatchKey) {
+				this.lastRunnerMatchKey = matchKey;
+				this.refreshMatches();
 			}
 			this.deps.requestRender();
 		});
@@ -185,9 +196,14 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 
 	invalidate(): void {}
 
+	private refreshMatches(): void {
+		this.cachedMatches = listMatches(this.deps.runner.dataDir);
+	}
+
 	private applyInitialRequest(request: ArenaOpenRequest | undefined): void {
 		const snap = this.deps.runner.snapshot();
-		const matches = listMatches(this.deps.runner.dataDir);
+		this.refreshMatches();
+		const matches = this.cachedMatches;
 		if (request === undefined || request.mode === "home") {
 			if (snap.match !== null) {
 				this.activeMatchId = snap.match.id;
@@ -256,7 +272,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 			if (fromDisk !== null) return fromDisk;
 		}
 		if (snap.match !== null) return snap.match;
-		const latest = listMatches(this.deps.runner.dataDir)[0];
+		const latest = this.cachedMatches[0];
 		return latest?.match ?? null;
 	}
 
@@ -284,6 +300,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 			.then((match) => {
 				if (this.disposed) return;
 				this.activeMatchId = match.id;
+				this.refreshMatches();
 				this.deps.requestRender();
 			})
 			.catch((error: unknown) => {
@@ -303,6 +320,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 		try {
 			const vote = await recordVote(this.deps.runner.dataDir, matchId, { choice, note, replace });
 			if (this.disposed) return;
+			this.refreshMatches();
 			this.voting = false;
 			this.voteChoice = null;
 			this.voteNoteInput.applyEdit("clear");
@@ -701,7 +719,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 
 	private renderMatches(width: number, height: number): string[] {
 		const theme = pancodeTheme();
-		const entries = listMatches(this.deps.runner.dataDir);
+		const entries = this.cachedMatches;
 		const lines: string[] = [this.renderTabStrip(width), rule(theme, width, { fillToken: "border" })];
 		if (entries.length === 0) {
 			lines.push(
@@ -723,7 +741,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 
 	private renderStandings(width: number, height: number): string[] {
 		const theme = pancodeTheme();
-		const entries = listMatches(this.deps.runner.dataDir);
+		const entries = this.cachedMatches;
 		const suites = this.availableSuites(entries);
 		if (this.standingsSuiteIndex > suites.length) this.standingsSuiteIndex = 0;
 		const suite = this.standingsSuiteIndex === 0 ? null : (suites[this.standingsSuiteIndex - 1] ?? null);
@@ -930,7 +948,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 	}
 
 	private handleMatchesInput(data: string): void {
-		const entries = listMatches(this.deps.runner.dataDir);
+		const entries = this.cachedMatches;
 		if (matchesKey(data, "escape")) {
 			this.deps.onClose();
 			return;
@@ -972,7 +990,7 @@ class ArenaOverlayView implements Component, RowBudgetedBody {
 		} else if (data === "m") {
 			this.screen = "matches";
 		} else if (data === "f") {
-			const suites = this.availableSuites(listMatches(this.deps.runner.dataDir));
+			const suites = this.availableSuites(this.cachedMatches);
 			this.standingsSuiteIndex = (this.standingsSuiteIndex + 1) % (suites.length + 1);
 			this.standingsScroll = 0;
 		} else if (matchesKey(data, "up") || data === "k") {

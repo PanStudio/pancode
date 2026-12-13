@@ -167,7 +167,7 @@ export interface DurableWorkerRunsRead {
 }
 
 /** A loop turn with an input poll in it (see stage1-preload's nextTurn) that never keeps the process alive. */
-async function idleTurn(): Promise<void> {
+export async function idleTurn(): Promise<void> {
 	await new Promise<void>((resolve) => setImmediate(resolve).unref());
 	await new Promise<void>((resolve) => setImmediate(resolve).unref());
 }

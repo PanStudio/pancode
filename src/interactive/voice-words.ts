@@ -13,7 +13,7 @@ import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../core/state-file-lock.js";
 import { isRecord } from "../core/type-guards.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
-import type { AskUserHandler, AskUserQuestion } from "../tools/ask-user.js";
+import { askVoiceQuestion, type VoicePanelHost } from "./voice-models.js";
 
 const WORDS_VERSION = 1;
 const MAX_WORDS_BYTES = 256 * 1024;
@@ -48,13 +48,7 @@ interface EntryChangeSpec {
 	readonly next: VoiceWordEntry | null;
 }
 
-export interface VoiceWordsEditorHost {
-	readonly ask: AskUserHandler;
-	readonly notify: (level: "info" | "warning", text: string) => void;
-	readonly isDisposed: () => boolean;
-}
-
-export interface AppliedVoiceWords {
+interface AppliedVoiceWords {
 	readonly text: string;
 	readonly warning?: string;
 }
@@ -247,29 +241,10 @@ export function applySavedVoiceWords(text: string): AppliedVoiceWords {
 	return { text: applyVoiceWords(text, loaded.entries) };
 }
 
-async function askOne(
-	host: VoiceWordsEditorHost,
-	question: AskUserQuestion,
-): Promise<{ status: "ok"; option?: string; text?: string } | { status: "cancelled" | "unavailable" }> {
-	const result = await host.ask([{ ...question, operator_only: true }]);
-	if (host.isDisposed()) return { status: "cancelled" };
-	if (result.unavailable === true) {
-		host.notify("info", "Close the active dialog before editing Voice words.");
-		return { status: "unavailable" };
-	}
-	if (result.cancelled === true || result.answers.length === 0) return { status: "cancelled" };
-	const answer = result.answers[0];
-	const option = answer?.options?.[0];
-	const text = answer?.value ?? answer?.answer;
-	return {
-		status: "ok",
-		...(option !== undefined ? { option } : {}),
-		...(text !== undefined ? { text } : {}),
-	};
-}
+const VOICE_WORDS_BUSY_TEXT = "Close the active dialog before editing Voice words.";
 
 function reportMutationFailure(
-	host: VoiceWordsEditorHost,
+	host: VoicePanelHost,
 	result: Exclude<MutationResult, { ok: true }>,
 	filePath: string,
 ): void {
@@ -284,28 +259,36 @@ function reportMutationFailure(
 	}
 }
 
-async function confirmReplaceExisting(host: VoiceWordsEditorHost, existing: VoiceWordEntry): Promise<boolean> {
-	const choice = await askOne(host, {
-		header: "Saved word exists",
-		question: `A saved word already exists for "${existing.heard}" (${existing.heard} ${GLYPH.next} ${existing.text}). Replace it?`,
-		fixedChoices: true,
-		options: [
-			{ label: "Keep existing", description: "Leave the current saved word unchanged" },
-			{ label: "Replace existing", description: "Overwrite this saved word with your new mapping" },
-		],
-	});
+async function confirmReplaceExisting(host: VoicePanelHost, existing: VoiceWordEntry): Promise<boolean> {
+	const choice = await askVoiceQuestion(
+		host,
+		{
+			header: "Saved word exists",
+			question: `A saved word already exists for "${existing.heard}" (${existing.heard} ${GLYPH.next} ${existing.text}). Replace it?`,
+			fixedChoices: true,
+			options: [
+				{ label: "Keep existing", description: "Leave the current saved word unchanged" },
+				{ label: "Replace existing", description: "Overwrite this saved word with your new mapping" },
+			],
+		},
+		VOICE_WORDS_BUSY_TEXT,
+	);
 	return choice.status === "ok" && choice.option === "Replace existing";
 }
 
 async function runAddFlow(
-	host: VoiceWordsEditorHost,
+	host: VoicePanelHost,
 	filePath: string,
 	current: ReadonlyArray<VoiceWordEntry>,
 ): Promise<void> {
-	const heardReply = await askOne(host, {
-		header: "Add saved word",
-		question: "Heard phrase to match (whole phrase, case-insensitive).\nExample: pan code",
-	});
+	const heardReply = await askVoiceQuestion(
+		host,
+		{
+			header: "Add saved word",
+			question: "Heard phrase to match (whole phrase, case-insensitive).\nExample: pan code",
+		},
+		VOICE_WORDS_BUSY_TEXT,
+	);
 	if (heardReply.status !== "ok") return;
 	const heard = normalizeHeard(heardReply.text ?? "");
 	if (heard === null) {
@@ -317,10 +300,14 @@ async function runAddFlow(
 	}
 	const existing = current[findHeardIndex(current, heard)];
 	if (existing !== undefined && !(await confirmReplaceExisting(host, existing))) return;
-	const textReply = await askOne(host, {
-		header: "Replacement text",
-		question: `Literal text to insert when "${heard}" is recognized.\nExample: PanCode`,
-	});
+	const textReply = await askVoiceQuestion(
+		host,
+		{
+			header: "Replacement text",
+			question: `Literal text to insert when "${heard}" is recognized.\nExample: PanCode`,
+		},
+		VOICE_WORDS_BUSY_TEXT,
+	);
 	if (textReply.status !== "ok") return;
 	const text = normalizeReplacement(textReply.text ?? "");
 	if (text === null) {
@@ -339,28 +326,36 @@ async function runAddFlow(
 }
 
 async function runEditEntryFlow(
-	host: VoiceWordsEditorHost,
+	host: VoicePanelHost,
 	filePath: string,
 	target: VoiceWordEntry,
 	current: ReadonlyArray<VoiceWordEntry>,
 ): Promise<void> {
-	const action = await askOne(host, {
-		header: "Edit saved word",
-		question: `Current mapping: ${target.heard} ${GLYPH.next} ${target.text}`,
-		fixedChoices: true,
-		options: [
-			{ label: "Change replacement", description: "Edit the literal text inserted for this phrase" },
-			{ label: "Change heard phrase", description: "Edit the recognized phrase that triggers this mapping" },
-			{ label: "Remove saved word", description: "Delete this saved word after confirmation" },
-			{ label: "Cancel", description: "Leave unchanged" },
-		],
-	});
+	const action = await askVoiceQuestion(
+		host,
+		{
+			header: "Edit saved word",
+			question: `Current mapping: ${target.heard} ${GLYPH.next} ${target.text}`,
+			fixedChoices: true,
+			options: [
+				{ label: "Change replacement", description: "Edit the literal text inserted for this phrase" },
+				{ label: "Change heard phrase", description: "Edit the recognized phrase that triggers this mapping" },
+				{ label: "Remove saved word", description: "Delete this saved word after confirmation" },
+				{ label: "Cancel", description: "Leave unchanged" },
+			],
+		},
+		VOICE_WORDS_BUSY_TEXT,
+	);
 	if (action.status !== "ok" || action.option === "Cancel" || action.option === undefined) return;
 	if (action.option === "Change replacement") {
-		const reply = await askOne(host, {
-			header: "Change replacement",
-			question: `New literal text for "${target.heard}" (current: "${target.text}").`,
-		});
+		const reply = await askVoiceQuestion(
+			host,
+			{
+				header: "Change replacement",
+				question: `New literal text for "${target.heard}" (current: "${target.text}").`,
+			},
+			VOICE_WORDS_BUSY_TEXT,
+		);
 		if (reply.status !== "ok") return;
 		const text = normalizeReplacement(reply.text ?? "");
 		if (text === null) {
@@ -379,10 +374,14 @@ async function runEditEntryFlow(
 		return;
 	}
 	if (action.option === "Change heard phrase") {
-		const reply = await askOne(host, {
-			header: "Change heard phrase",
-			question: `New heard phrase for "${target.text}" (current: "${target.heard}").`,
-		});
+		const reply = await askVoiceQuestion(
+			host,
+			{
+				header: "Change heard phrase",
+				question: `New heard phrase for "${target.text}" (current: "${target.heard}").`,
+			},
+			VOICE_WORDS_BUSY_TEXT,
+		);
 		if (reply.status !== "ok") return;
 		const heard = normalizeHeard(reply.text ?? "");
 		if (heard === null) {
@@ -405,15 +404,19 @@ async function runEditEntryFlow(
 		return;
 	}
 	if (action.option === "Remove saved word") {
-		const confirm = await askOne(host, {
-			header: "Remove saved word",
-			question: `Remove "${target.heard} ${GLYPH.next} ${target.text}"?`,
-			fixedChoices: true,
-			options: [
-				{ label: "Keep saved word", description: "Leave this saved word in place" },
-				{ label: "Remove saved word", description: "Delete this saved word from words.json" },
-			],
-		});
+		const confirm = await askVoiceQuestion(
+			host,
+			{
+				header: "Remove saved word",
+				question: `Remove "${target.heard} ${GLYPH.next} ${target.text}"?`,
+				fixedChoices: true,
+				options: [
+					{ label: "Keep saved word", description: "Leave this saved word in place" },
+					{ label: "Remove saved word", description: "Delete this saved word from words.json" },
+				],
+			},
+			VOICE_WORDS_BUSY_TEXT,
+		);
 		if (confirm.status !== "ok" || confirm.option !== "Remove saved word") return;
 		const saved = commitVoiceWordChange(filePath, { expectedTarget: target, next: null });
 		if (!saved.ok) return reportMutationFailure(host, saved, filePath);
@@ -422,20 +425,24 @@ async function runEditEntryFlow(
 }
 
 /** Local transient operator-only editor for `/voice words` and the Voice menu's `Words` action. */
-export async function openVoiceWordsEditor(host: VoiceWordsEditorHost): Promise<void> {
+export async function openVoiceWordsEditor(host: VoicePanelHost): Promise<void> {
 	const filePath = voiceWordsFilePath();
 	const loaded = readVoiceWordsFile(filePath);
 	if (!loaded.ok) {
-		await askOne(host, {
-			header: "Voice words",
-			question: [
-				`Could not read saved words (${loaded.error}).`,
-				`File: ${loaded.path}`,
-				"Fix or remove the file manually; PanCode left it untouched.",
-			].join("\n"),
-			fixedChoices: true,
-			options: [{ label: "Close", description: "Dismiss without modifying the file" }],
-		});
+		await askVoiceQuestion(
+			host,
+			{
+				header: "Voice words",
+				question: [
+					`Could not read saved words (${loaded.error}).`,
+					`File: ${loaded.path}`,
+					"Fix or remove the file manually; PanCode left it untouched.",
+				].join("\n"),
+				fixedChoices: true,
+				options: [{ label: "Close", description: "Dismiss without modifying the file" }],
+			},
+			VOICE_WORDS_BUSY_TEXT,
+		);
 		return;
 	}
 	const entryLabels = loaded.entries.map((entry, idx) => `${idx + 1}. ${entry.heard} ${GLYPH.next} ${entry.text}`);
@@ -444,19 +451,23 @@ export async function openVoiceWordsEditor(host: VoiceWordsEditorHost): Promise<
 		`Example: "pan code" ${GLYPH.next} "PanCode" (whole phrase, case-insensitive, literal text).`,
 		...(loaded.entries.length === 0 ? ["No saved words yet."] : []),
 	].join("\n");
-	const reply = await askOne(host, {
-		header: "Voice words",
-		question,
-		fixedChoices: true,
-		options: [
-			{
-				label: "Add saved word",
-				description: `Map a heard phrase to literal text (e.g. "pan code" ${GLYPH.next} "PanCode")`,
-			},
-			...entryLabels.map((label) => ({ label, description: "Select to change or remove" })),
-			{ label: "Close", description: "Dismiss without changing saved words" },
-		],
-	});
+	const reply = await askVoiceQuestion(
+		host,
+		{
+			header: "Voice words",
+			question,
+			fixedChoices: true,
+			options: [
+				{
+					label: "Add saved word",
+					description: `Map a heard phrase to literal text (e.g. "pan code" ${GLYPH.next} "PanCode")`,
+				},
+				...entryLabels.map((label) => ({ label, description: "Select to change or remove" })),
+				{ label: "Close", description: "Dismiss without changing saved words" },
+			],
+		},
+		VOICE_WORDS_BUSY_TEXT,
+	);
 	if (reply.status !== "ok" || reply.option === undefined || reply.option === "Close") return;
 	if (reply.option === "Add saved word") {
 		await runAddFlow(host, filePath, loaded.entries);

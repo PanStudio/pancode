@@ -33,7 +33,7 @@ export interface AgentTabs {
 	close(agent: AgentTabTarget): Promise<string | null>;
 }
 
-export interface AgentNavDeps {
+interface AgentNavDeps {
 	sessionId(): string | null;
 	/** Whether the rail is expanded; the listing is kept fresh only then. */
 	watching(): boolean;

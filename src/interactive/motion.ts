@@ -96,9 +96,9 @@ export function continuousStepMs(env: NodeJS.ProcessEnv = process.env): number {
 	return process.platform === "darwin" && env.TERM_PROGRAM === "Apple_Terminal" ? 100 : 0;
 }
 
-export type MotionTaskKind = "oneshot" | "continuous";
+type MotionTaskKind = "oneshot" | "continuous";
 
-export interface MotionTaskOptions {
+interface MotionTaskOptions {
 	/** Omit to tick on every frame of the shared FrameClock; set milliseconds for slower wall-clock cadences. */
 	intervalMs?: number;
 	kind: MotionTaskKind;
@@ -267,7 +267,7 @@ function createMotionClock(deps: MotionClockDeps): MotionClock {
 	};
 }
 
-export interface FrameClockHost {
+interface FrameClockHost {
 	readonly frameClock: FrameClock;
 	requestRender(): void;
 }

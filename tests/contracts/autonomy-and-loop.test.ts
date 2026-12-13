@@ -77,7 +77,7 @@ import { createSafetyJudgeHost } from "../../src/entry/safety-judge-host.js";
 import { renderExitSummary } from "../../src/interactive/exit-summary.js";
 import { createExitSummaryCollector } from "../../src/interactive/exit-summary-collector.js";
 import { renderDeckDrawer } from "../../src/interactive/footer/deck-drawer.js";
-import { renderCompactDashboard } from "../../src/interactive/footer/pages.js";
+import { renderStatusLineParts } from "../../src/interactive/footer/status-line.js";
 import {
 	claimToolMarkupReprompt,
 	EMPTY_ANSWER_REPROMPT_NOTICE_KEY,
@@ -655,7 +655,13 @@ describe("autonomy window", () => {
 				yoloConfinement: "contained",
 				autonomyWindow: status,
 			});
-			const rows = tier === "deck" ? renderDeckDrawer(state, width, 40) : renderCompactDashboard(state, width);
+			let rows: string[];
+			if (tier === "deck") {
+				rows = renderDeckDrawer(state, width, 40);
+			} else {
+				const { alertRows, bodyRows } = renderStatusLineParts(state, width);
+				rows = [...alertRows, ...bodyRows];
+			}
 			return rows.map(stripTerminalSequences).join("\n");
 		};
 		const status: AutonomyStatus = {

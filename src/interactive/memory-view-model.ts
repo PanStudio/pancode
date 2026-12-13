@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { stampLocal } from "../core/format-time.js";
 import type {
 	MemoryDecision,
 	MemoryPromptSelection,
@@ -11,9 +12,8 @@ import type {
 } from "../domains/memory/index.js";
 import { isMemoryRecordExpired, lessonSubject, MEMORY_MAIN_PROMPT_SCOPES } from "../domains/memory/index.js";
 import { lessonCommands } from "../domains/memory/lesson-evidence.js";
-import { stampLocal } from "./format-time.js";
 
-export type MemoryReviewState = "approved" | "pending";
+type MemoryReviewState = "approved" | "pending";
 
 export function memoryReviewState(record: MemoryRecord): MemoryReviewState {
 	return record.approved ? "approved" : "pending";
@@ -33,7 +33,7 @@ export function memoryBankEntries(snapshot: TaskMemorySnapshot): TaskMemoryEntry
  * alone, or neither. The prompt draws from {@link MEMORY_MAIN_PROMPT_SCOPES};
  * every other eligible scope is reachable only by recall.
  */
-export type MemoryReach = "prompt" | "recall" | "none";
+type MemoryReach = "prompt" | "recall" | "none";
 
 export function memoryReach(record: MemoryRecord, eligible: boolean): MemoryReach {
 	if (!eligible) return "none";

@@ -382,7 +382,7 @@ function firstSchemaError(frontmatter: Record<string, unknown>): string | null {
 	);
 }
 
-function projectPlaybooksDir(cwd: string): string {
+export function projectPlaybooksDir(cwd: string): string {
 	return join(pancodeProjectRoot(cwd, "playbooks"), ".pancode", "playbooks");
 }
 
@@ -1011,7 +1011,7 @@ export function validatePlaybookCommands(
  * one: a repo that wants a different `sdlc` writes `.pancode/playbooks/sdlc.md`
  * and gets it, with no precedence surprises beyond that single rule.
  */
-function builtinPlaybooksDir(): string {
+export function builtinPlaybooksDir(): string {
 	return join(resolvePackageRoot(), "src", "domains", "agents", "playbooks");
 }
 

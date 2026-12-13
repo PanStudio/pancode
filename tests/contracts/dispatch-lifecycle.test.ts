@@ -79,6 +79,7 @@ import { seedForkCallJournal } from "../../src/domains/telemetry/call-journal.js
 import { readSettledRun, readVerifiedRun, telemetryRunDirectory } from "../../src/domains/telemetry/index.js";
 import { createEngineAgent } from "../../src/engine/agent.js";
 import { CURRENT_SESSION_FORMAT_VERSION, cwdHash } from "../../src/engine/session.js";
+import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import {
 	createDetachedBatchWake,
@@ -86,8 +87,9 @@ import {
 	type DetachedBatchDecision,
 	detachedBatchDecisions,
 } from "../../src/interactive/detached-batch-wake.js";
-import { planFacts, planRouteSources, readDispatchPlan } from "../../src/interactive/dispatch-plan-summary.js";
+import { planRouteSources, readDispatchPlan } from "../../src/interactive/dispatch-plan-summary.js";
 import { createOverlayPermissionLifecycle } from "../../src/interactive/overlay-permission-lifecycle.js";
+import { islandParts } from "../../src/interactive/permission-card-rows.js";
 import { liveRecordPath, liveSessionsDir } from "../../src/lib/heartbeat/heartbeat.js";
 import { type ChatSubmitOptions, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { createTurnControlRunner } from "../../src/session-control/turn-control-runner.js";
@@ -781,8 +783,27 @@ describe("dispatch plan preview", () => {
 		const summary = readDispatchPlan(view.text);
 		ok(summary, "the card reads the plan");
 		strictEqual(summary.members[0]?.task, "Survey the soil\nthen report with?[31m colour");
-		const fact = planFacts(summary).find((entry) => entry.value.includes("Survey"));
-		deepStrictEqual(fact?.value.split("\n").length, 2, "the card value carries a real line break");
+		deepStrictEqual(summary.members[0]?.task?.split("\n").length, 2, "the parsed task carries a real line break");
+		const rows = islandParts(
+			{
+				requestId: "plan-preview",
+				tool: ToolNames.Dispatch,
+				actionClass: "dispatch",
+				axis: { kind: "autonomy", level: "default" },
+				origin: { kind: "main" },
+				reason: "dispatch",
+				artifact: { kind: "dispatch-plan", text: view.text },
+			},
+			120,
+			"",
+			true,
+			true,
+			false,
+		).body.map(stripTerminalSequences);
+		ok(
+			rows.some((row) => row.includes("scout") && row.includes("Survey the soil then report with?[31m colour")),
+			rows.join("\n"),
+		);
 	});
 
 	test("a resolved parallel plan's card rows name each task's agent, not its task slot", () => {

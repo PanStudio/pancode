@@ -4,7 +4,12 @@ import { existsSync, type FSWatcher, readdirSync, watch } from "node:fs";
 import path from "node:path";
 import { relativePathEscapes } from "../core/path-containment.js";
 import type { ExtensionsContract } from "../domains/extensions/contract.js";
-import { DEV_EXTENSIONS_DIR, type DevConsentRequest, ExtensionDevScope } from "../domains/extensions/dev-scope.js";
+import {
+	DEV_EXTENSIONS_DIR,
+	type DevConsentRequest,
+	devExtensionsDir,
+	ExtensionDevScope,
+} from "../domains/extensions/dev-scope.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines } from "../domains/extensions/envelope-review.js";
 import type { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
@@ -92,7 +97,8 @@ export function createExtensionDevSession(deps: ExtensionDevSessionDeps): Extens
 	 */
 	const ensureWatchers = (): void => {
 		const cwd = deps.cwd();
-		const base = path.join(cwd, DEV_EXTENSIONS_DIR);
+		const base = devExtensionsDir(cwd);
+		const projectRoot = path.dirname(path.dirname(path.dirname(base)));
 		const pending = [
 			...(existsSync(base) ? [base] : []),
 			...scope.sources().filter((source) => relativePathEscapes(path.relative(base, source))),
@@ -100,7 +106,8 @@ export function createExtensionDevSession(deps: ExtensionDevSessionDeps): Extens
 		const wanted = new Set<string>();
 		if (!existsSync(base)) {
 			let anchor = path.dirname(base);
-			while (!existsSync(anchor) && anchor !== cwd && path.dirname(anchor) !== anchor) anchor = path.dirname(anchor);
+			while (!existsSync(anchor) && anchor !== projectRoot && path.dirname(anchor) !== anchor)
+				anchor = path.dirname(anchor);
 			if (existsSync(anchor)) wanted.add(anchor);
 		}
 		while (pending.length > 0 && wanted.size < DEV_WATCH_DIRECTORY_CAP) {

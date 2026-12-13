@@ -81,7 +81,7 @@ import {
 	type Step,
 	type Wizard,
 } from "./configure-onboarding-state.js";
-import { discoverMachine, offerComputers } from "./discover-machine.js";
+import { discoverMachine, offerComputers, offerPhone } from "./discover-machine.js";
 import type { InstallPresenter } from "./install-presenter.js";
 import { createInstallPresenter, shortenPath } from "./install-presenter.js";
 import { canSelect, promptSelect, promptText } from "./select.js";
@@ -550,5 +550,6 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 async function finishDiscovery(wizard: Wizard, answers: Answers, contextWindow?: number): Promise<void> {
 	if (!answers.machine || wizard.host?.cancelled()) return;
 	await offerFirstRunInteropImport(wizard, answers.machine.report, contextWindow);
+	if (!wizard.host) await offerPhone(wizard, "suggest");
 	await offerComputers(wizard, (await answers.machine.machines).computers);
 }

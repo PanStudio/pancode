@@ -8,6 +8,8 @@ import { SEMANTIC_MODALITIES, type SemanticModality } from "../core/defaults.js"
 import { detachRouteLayers } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import { SEMANTIC_SOURCE_KINDS, type SemanticSourceKind } from "../domains/semantic/types.js";
+import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
+import { helpRequested } from "./lib/help.js";
 
 const SEMANTIC_HELP = `pancode semantic configure --connection <id> --model <id> --asset-identity <identity>
                             [--projector-identity <identity>] [--profile <id>] [--modality text|image|audio|mixed ...]
@@ -42,7 +44,7 @@ Search defaults to five results. Inbox scope defaults to project.
 Ctrl-C cancels active work; interrupted indexing retains its last complete generation.
 `;
 
-export type SemanticCliRequest =
+type SemanticCliRequest =
 	| {
 			command: "configure";
 			connection: string;
@@ -74,7 +76,7 @@ export type SemanticCliRequest =
 	| { command: "status" }
 	| { command: "qualify" };
 
-export interface SemanticCliContext {
+interface SemanticCliContext {
 	cwd: string;
 	settings: PancodeSettings;
 	updateSettings: typeof updateSettings;
@@ -88,26 +90,49 @@ interface Dependencies {
 	writeError?: (text: string) => void;
 }
 
-const FLAGS: Readonly<Record<SemanticCliRequest["command"], readonly string[]>> = {
-	configure: [
-		"connection",
-		"model",
-		"asset-identity",
-		"projector-identity",
-		"profile",
-		"modality",
-		"qualify",
-		"background",
-	],
-	"inbox-add": ["id", "scope"],
-	"inbox-list": [],
-	"inbox-remove": [],
-	"inbox-preview": [],
-	refresh: ["rebuild"],
-	reembed: ["profile", "from"],
-	search: ["limit", "kind", "project", "run", "since", "until", "media-type"],
-	status: [],
-	qualify: [],
+const JSON_ONLY_FLAGS = { json: { kind: "boolean" } } as const satisfies FlagDeclarations;
+
+const COMMAND_FLAGS: Readonly<Record<SemanticCliRequest["command"], FlagDeclarations>> = {
+	configure: {
+		...JSON_ONLY_FLAGS,
+		connection: { kind: "value" },
+		model: { kind: "value" },
+		"asset-identity": { kind: "value" },
+		"projector-identity": { kind: "value" },
+		profile: { kind: "value" },
+		modality: { kind: "value", repeatable: true },
+		qualify: { kind: "boolean" },
+		background: { kind: "boolean" },
+	},
+	"inbox-add": {
+		...JSON_ONLY_FLAGS,
+		id: { kind: "value" },
+		scope: { kind: "value" },
+	},
+	"inbox-list": JSON_ONLY_FLAGS,
+	"inbox-remove": JSON_ONLY_FLAGS,
+	"inbox-preview": JSON_ONLY_FLAGS,
+	refresh: {
+		...JSON_ONLY_FLAGS,
+		rebuild: { kind: "boolean" },
+	},
+	reembed: {
+		...JSON_ONLY_FLAGS,
+		profile: { kind: "value" },
+		from: { kind: "value" },
+	},
+	search: {
+		...JSON_ONLY_FLAGS,
+		limit: { kind: "value" },
+		kind: { kind: "value", repeatable: true },
+		project: { kind: "value" },
+		run: { kind: "value" },
+		since: { kind: "value" },
+		until: { kind: "value" },
+		"media-type": { kind: "value" },
+	},
+	status: JSON_ONLY_FLAGS,
+	qualify: JSON_ONLY_FLAGS,
 };
 
 function parseSemanticArgs(argv: readonly string[], cwd: string): { request: SemanticCliRequest; json: boolean } {
@@ -116,57 +141,27 @@ function parseSemanticArgs(argv: readonly string[], cwd: string): { request: Sem
 	// `inbox-<verb>` is the internal request name; the command line spells it `inbox <verb>`.
 	if (command.startsWith("inbox-")) throw new Error(`Unknown semantic command: ${command}`);
 	if (command === "inbox") command = `inbox-${args.shift() ?? "list"}`;
-	if (!Object.hasOwn(FLAGS, command)) throw new Error(`Unknown semantic command: ${command}`);
-	const allowed = FLAGS[command as SemanticCliRequest["command"]] ?? [];
-	const values = new Map<string, string[]>();
-	const positional: string[] = [];
-	let json = false;
-	let rebuild = false;
-	let qualify = false;
-	let background = false;
-	let literal = false;
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i] ?? "";
-		if (literal) {
-			positional.push(arg);
-			continue;
+	if (!Object.hasOwn(COMMAND_FLAGS, command)) throw new Error(`Unknown semantic command: ${command}`);
+	const parsed = parseCommandFlags(args, COMMAND_FLAGS[command as SemanticCliRequest["command"]]);
+	if (!parsed.ok) throw new Error(parsed.message);
+	const { flags, positional } = parsed;
+	for (const [key, value] of Object.entries(flags)) {
+		if (value === "" || (Array.isArray(value) && value.some((item) => item === ""))) {
+			throw new Error(`--${key} requires a value`);
 		}
-		if (arg === "--") {
-			literal = true;
-			continue;
-		}
-		if (arg === "--json") {
-			if (json) throw new Error("Duplicate --json");
-			json = true;
-			continue;
-		}
-		if (!arg.startsWith("-")) {
-			positional.push(arg);
-			continue;
-		}
-		const flag = arg.slice(2);
-		if (!arg.startsWith("--") || !allowed.includes(flag)) throw new Error(`Unknown ${command} flag: ${arg}`);
-		if (flag === "qualify") {
-			if (qualify) throw new Error("Duplicate --qualify");
-			qualify = true;
-			continue;
-		}
-		if (flag === "background") {
-			if (background) throw new Error("Duplicate --background");
-			background = true;
-			continue;
-		}
-		if (flag === "rebuild") {
-			if (rebuild) throw new Error("Duplicate --rebuild");
-			rebuild = true;
-			continue;
-		}
-		const value = args[++i];
-		if (!value || value.startsWith("--")) throw new Error(`${arg} requires a value`);
-		if (values.has(flag) && flag !== "kind" && flag !== "modality") throw new Error(`Duplicate ${arg}`);
-		values.set(flag, [...(values.get(flag) ?? []), value]);
 	}
-	const get = (key: string) => values.get(key)?.[0];
+	const json = flags.json === true;
+	const rebuild = flags.rebuild === true;
+	const qualify = flags.qualify === true;
+	const background = flags.background === true;
+	const get = (key: string): string | undefined => {
+		const value = flags[key];
+		return typeof value === "string" ? value : undefined;
+	};
+	const list = (key: string): string[] | undefined => {
+		const value = flags[key];
+		return Array.isArray(value) ? value : undefined;
+	};
 	const required = (key: string) => {
 		const value = get(key);
 		if (!value?.trim()) throw new Error(`--${key} is required`);
@@ -180,9 +175,11 @@ function parseSemanticArgs(argv: readonly string[], cwd: string): { request: Sem
 	const none = () => {
 		if (positional.length > 0) throw new Error(`${command} does not accept positional arguments`);
 	};
-	if (values.get("modality")?.some((value) => !(SEMANTIC_MODALITIES as readonly string[]).includes(value)))
+	const modalities = list("modality");
+	if (modalities?.some((value) => !(SEMANTIC_MODALITIES as readonly string[]).includes(value)))
 		throw new Error("Unknown --modality; expected text, image, audio or mixed");
-	if (values.get("kind")?.some((value) => !(SEMANTIC_SOURCE_KINDS as readonly string[]).includes(value)))
+	const kinds = list("kind");
+	if (kinds?.some((value) => !(SEMANTIC_SOURCE_KINDS as readonly string[]).includes(value)))
 		throw new Error("Unknown --kind; expected code, wiki, memory, evidence, inbox or recording");
 	let request: SemanticCliRequest;
 	switch (command) {
@@ -195,7 +192,7 @@ function parseSemanticArgs(argv: readonly string[], cwd: string): { request: Sem
 				assetIdentity: required("asset-identity"),
 				qualify,
 				...(background ? { background } : {}),
-				...(values.has("modality") ? { modalities: values.get("modality") as SemanticModality[] } : {}),
+				...(modalities !== undefined ? { modalities: modalities as SemanticModality[] } : {}),
 				...(get("projector-identity") ? { projectorIdentity: get("projector-identity") as string } : {}),
 				...(get("profile") ? { profile: get("profile") as string } : {}),
 			};
@@ -245,7 +242,7 @@ function parseSemanticArgs(argv: readonly string[], cwd: string): { request: Sem
 				query: one(),
 				limit: Number(rawLimit),
 				...dates,
-				...(values.has("kind") ? { kinds: values.get("kind") as string[] } : {}),
+				...(kinds !== undefined ? { kinds } : {}),
 				...(get("project") ? { project: get("project") as string } : {}),
 				...(get("run") ? { run: get("run") as string } : {}),
 				...(get("media-type") ? { mediaType: get("media-type") as string } : {}),
@@ -270,7 +267,7 @@ async function defaultContext(): Promise<Omit<SemanticCliContext, "signal">> {
 
 type SemanticConfiguration = PancodeSettings["context"]["semantic"];
 type AppOptions = { projectRoot: string; settings: PancodeSettings };
-export interface SemanticCliBridge {
+interface SemanticCliBridge {
 	openSemanticApp(options: AppOptions): Promise<{ profile: { id: string }; profileIdentity: string }>;
 	previewSemanticInbox(options: AppOptions, id: string): Promise<unknown>;
 	refreshSemantic(options: AppOptions, signal?: AbortSignal): Promise<unknown>;
@@ -486,7 +483,7 @@ function semanticOperationIncomplete(result: unknown): boolean {
 export async function runSemanticCommand(argv: readonly string[], dependencies: Dependencies = {}): Promise<number> {
 	const out = dependencies.writeOut ?? ((text: string) => process.stdout.write(text));
 	const errorOut = dependencies.writeError ?? ((text: string) => process.stderr.write(text));
-	if (argv.includes("--help") || argv.includes("-h")) {
+	if (helpRequested(argv)) {
 		out(SEMANTIC_HELP);
 		return 0;
 	}

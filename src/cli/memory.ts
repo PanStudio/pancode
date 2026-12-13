@@ -41,6 +41,7 @@ import { projectDeclaresFlowRules } from "../domains/safety/flow-policy-snapshot
 import { FLOW_RESTRICTION_ENTRY_TYPE } from "../domains/session/history.js";
 import { openSession } from "../engine/session.js";
 import { printError, printNote, printOk } from "./argv.js";
+import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
 
 const HELP = `pancode memory list [--approved-by operator|guardian] [--json]
 pancode memory propose --from-evidence <runId> [scope options]
@@ -139,6 +140,55 @@ function parseAfterDurationMs(raw: string): number | null {
 	return ms;
 }
 
+const SCOPE_FLAGS = {
+	scope: { kind: "value" },
+	repository: { kind: "value" },
+	"acknowledge-global": { kind: "boolean" },
+	runtime: { kind: "value" },
+	agent: { kind: "value" },
+} as const satisfies FlagDeclarations;
+
+const MEMORY_FLAGS = {
+	list: {
+		help: { kind: "boolean", short: "h" },
+		json: { kind: "boolean" },
+		"approved-by": { kind: "value" },
+	},
+	propose: {
+		help: { kind: "boolean", short: "h" },
+		"from-evidence": { kind: "value" },
+		"from-claim": { kind: "value" },
+		...SCOPE_FLAGS,
+	},
+	promote: {
+		help: { kind: "boolean", short: "h" },
+		"from-handoff": { kind: "value" },
+		entry: { kind: "value", repeatable: true },
+		...SCOPE_FLAGS,
+	},
+	approve: { help: { kind: "boolean", short: "h" } },
+	reject: { help: { kind: "boolean", short: "h" } },
+	forget: {
+		help: { kind: "boolean", short: "h" },
+		purge: { kind: "boolean" },
+		after: { kind: "value" },
+		into: { kind: "value" },
+		reason: { kind: "value" },
+		json: { kind: "boolean" },
+	},
+	undo: { help: { kind: "boolean", short: "h" }, json: { kind: "boolean" } },
+	log: { help: { kind: "boolean", short: "h" }, json: { kind: "boolean" } },
+	consolidate: {
+		help: { kind: "boolean", short: "h" },
+		distill: { kind: "boolean" },
+		json: { kind: "boolean" },
+	},
+} as const satisfies Record<MemoryCommand, FlagDeclarations>;
+
+function isMemoryCommand(value: string): value is MemoryCommand {
+	return Object.hasOwn(MEMORY_FLAGS, value);
+}
+
 function parseMemoryArgs(args: ReadonlyArray<string>): ParsedMemoryArgs {
 	const parsed: ParsedMemoryArgs = {
 		entryIds: [],
@@ -149,170 +199,63 @@ function parseMemoryArgs(args: ReadonlyArray<string>): ParsedMemoryArgs {
 		json: false,
 		help: false,
 	};
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index];
-		if (arg === undefined) continue;
-		if (arg === "--help" || arg === "-h") {
-			parsed.help = true;
-			continue;
-		}
-		if (parsed.command === undefined) {
-			if (
-				arg === "list" ||
-				arg === "propose" ||
-				arg === "promote" ||
-				arg === "approve" ||
-				arg === "reject" ||
-				arg === "forget" ||
-				arg === "undo" ||
-				arg === "log" ||
-				arg === "consolidate"
-			) {
-				parsed.command = arg;
-				continue;
-			}
-			throw new Error(`unknown memory command: ${arg}`);
-		}
-		if (parsed.command === "propose" || parsed.command === "promote") {
-			if (arg === "--from-evidence") {
-				if (parsed.command !== "propose") throw new Error("--from-evidence is valid only for memory propose");
-				const value = args[index + 1];
-				if (value === undefined || value.startsWith("-")) throw new Error("--from-evidence requires a run id");
-				parsed.evidenceId = value;
-				index += 1;
-				continue;
-			}
-			if (arg === "--from-claim") {
-				if (parsed.command !== "propose") throw new Error("--from-claim is valid only for memory propose");
-				parsed.claimId = requireOptionValue(args, index, "--from-claim", "a claim id prefix");
-				index += 1;
-				continue;
-			}
-			if (arg === "--from-handoff") {
-				if (parsed.command !== "promote") throw new Error("--from-handoff is valid only for memory promote");
-				const value = requireOptionValue(args, index, "--from-handoff", "a path");
-				parsed.handoffPath = value;
-				index += 1;
-				continue;
-			}
-			if (arg === "--entry") {
-				if (parsed.command !== "promote") throw new Error("--entry is valid only for memory promote");
-				parsed.entryIds.push(requireOptionValue(args, index, "--entry", "an entry id"));
-				index += 1;
-				continue;
-			}
-			if (arg === "--scope") {
-				const value = requireOptionValue(args, index, "--scope", "repo, global, runtime, or agent");
-				if (value !== "repo" && value !== "global" && value !== "runtime" && value !== "agent") {
-					throw new Error("--scope requires repo, global, runtime, or agent");
-				}
-				parsed.scope = value;
-				index += 1;
-				continue;
-			}
-			if (arg === "--repository") {
-				parsed.repositoryPath = requireOptionValue(args, index, "--repository", "a canonical absolute path");
-				index += 1;
-				continue;
-			}
-			if (arg === "--acknowledge-global") {
-				parsed.acknowledgeGlobal = true;
-				continue;
-			}
-			if (arg === "--runtime") {
-				parsed.runtimeId = requireOptionValue(args, index, "--runtime", "a runtime id");
-				index += 1;
-				continue;
-			}
-			if (arg === "--agent") {
-				parsed.agentId = requireOptionValue(args, index, "--agent", "an agent id");
-				index += 1;
-				continue;
-			}
-			throw new Error(`unknown memory ${parsed.command} argument: ${arg}`);
-		}
-		if (parsed.command === "approve" || parsed.command === "reject") {
-			if (parsed.memoryId === undefined && !arg.startsWith("-")) {
-				parsed.memoryId = arg;
-				continue;
-			}
-			throw new Error(`unexpected memory ${parsed.command} argument: ${arg}`);
-		}
-		if (parsed.command === "forget") {
-			if (arg === "--purge") {
-				parsed.purge = true;
-				continue;
-			}
-			if (arg === "--after") {
-				parsed.after = requireOptionValue(args, index, "--after", "a duration such as 7d or days");
-				index += 1;
-				continue;
-			}
-			if (arg === "--into") {
-				parsed.into = requireOptionValue(args, index, "--into", "distilled lesson text");
-				index += 1;
-				continue;
-			}
-			if (arg === "--reason") {
-				parsed.reason = requireOptionValue(args, index, "--reason", "a reason");
-				index += 1;
-				continue;
-			}
-			if (arg === "--json") {
-				parsed.json = true;
-				continue;
-			}
-			if (!arg.startsWith("-")) {
-				parsed.memoryIds.push(arg);
-				continue;
-			}
-			throw new Error(`unknown memory forget argument: ${arg}`);
-		}
-		if (parsed.command === "undo") {
-			if (arg === "--json") {
-				parsed.json = true;
-				continue;
-			}
-			if (parsed.decisionId === undefined && !arg.startsWith("-")) {
-				parsed.decisionId = arg;
-				continue;
-			}
-			throw new Error(`unexpected memory undo argument: ${arg}`);
-		}
-		if (parsed.command === "log") {
-			if (arg === "--json") {
-				parsed.json = true;
-				continue;
-			}
-			throw new Error(`unknown memory log argument: ${arg}`);
-		}
-		if (parsed.command === "consolidate") {
-			if (arg === "--distill") {
-				parsed.distill = true;
-				continue;
-			}
-			if (arg === "--json") {
-				parsed.json = true;
-				continue;
-			}
-			throw new Error(`unknown memory consolidate argument: ${arg}`);
-		}
-		if (parsed.command === "list" && arg === "--json") {
-			parsed.json = true;
-			continue;
-		}
-		if (parsed.command === "list" && arg === "--approved-by") {
-			const value = requireOptionValue(args, index, "--approved-by", "operator or guardian");
-			if (value !== "operator" && value !== "guardian") throw new Error("--approved-by requires operator or guardian");
-			parsed.approvedBy = value;
-			index += 1;
-			continue;
-		}
-		throw new Error(`unexpected memory argument: ${arg}`);
-	}
-	if (parsed.help) return parsed;
-	if (parsed.command === undefined)
+	const first = args[0];
+	if (first === undefined) {
 		throw new Error("memory requires list, propose, promote, approve, reject, forget, undo, log, or consolidate");
+	}
+	if (first === "--help" || first === "-h") {
+		parsed.help = true;
+		return parsed;
+	}
+	if (!isMemoryCommand(first)) {
+		throw new Error(`unknown memory command: ${first}`);
+	}
+	parsed.command = first;
+	const result = parseCommandFlags(args.slice(1), MEMORY_FLAGS[first]);
+	if (!result.ok) throw new Error(result.message);
+	const flags = result.flags as Record<string, string | boolean | string[] | undefined>;
+	if (flags.help === true) {
+		parsed.help = true;
+		return parsed;
+	}
+	parsed.json = flags.json === true;
+	parsed.acknowledgeGlobal = flags["acknowledge-global"] === true;
+	parsed.purge = flags.purge === true;
+	parsed.distill = flags.distill === true;
+	if (typeof flags["from-evidence"] === "string") parsed.evidenceId = flags["from-evidence"];
+	if (typeof flags["from-claim"] === "string") parsed.claimId = flags["from-claim"];
+	if (typeof flags["from-handoff"] === "string") parsed.handoffPath = flags["from-handoff"];
+	if (Array.isArray(flags.entry)) parsed.entryIds = [...flags.entry];
+	if (typeof flags.scope === "string") {
+		if (flags.scope !== "repo" && flags.scope !== "global" && flags.scope !== "runtime" && flags.scope !== "agent") {
+			throw new Error("--scope requires repo, global, runtime, or agent");
+		}
+		parsed.scope = flags.scope;
+	}
+	if (typeof flags.repository === "string") parsed.repositoryPath = flags.repository;
+	if (typeof flags.runtime === "string") parsed.runtimeId = flags.runtime;
+	if (typeof flags.agent === "string") parsed.agentId = flags.agent;
+	if (typeof flags.after === "string") parsed.after = flags.after;
+	if (typeof flags.into === "string") parsed.into = flags.into;
+	if (typeof flags.reason === "string") parsed.reason = flags.reason;
+	if (typeof flags["approved-by"] === "string") {
+		if (flags["approved-by"] !== "operator" && flags["approved-by"] !== "guardian") {
+			throw new Error("--approved-by requires operator or guardian");
+		}
+		parsed.approvedBy = flags["approved-by"];
+	}
+	const { positional } = result;
+	if (first === "approve" || first === "reject") {
+		if (positional.length > 1) throw new Error(`unexpected memory ${first} argument: ${positional[1]}`);
+		if (positional[0] !== undefined) parsed.memoryId = positional[0];
+	} else if (first === "forget") {
+		parsed.memoryIds = [...positional];
+	} else if (first === "undo") {
+		if (positional.length > 1) throw new Error(`unexpected memory undo argument: ${positional[1]}`);
+		if (positional[0] !== undefined) parsed.decisionId = positional[0];
+	} else if (positional.length > 0) {
+		throw new Error(`unexpected memory argument: ${positional[0]}`);
+	}
 	if (parsed.command === "propose" && (parsed.evidenceId === undefined) === (parsed.claimId === undefined)) {
 		throw new Error("propose requires one of --from-evidence <runId> or --from-claim <claim-id-prefix>");
 	}
@@ -341,23 +284,7 @@ function parseMemoryArgs(args: ReadonlyArray<string>): ParsedMemoryArgs {
 		throw new Error("promote requires --scope <repo|global|runtime|agent>");
 	}
 	validateScopeArguments(parsed);
-	if (
-		parsed.command === "list" &&
-		(parsed.evidenceId !== undefined ||
-			parsed.handoffPath !== undefined ||
-			parsed.entryIds.length > 0 ||
-			parsed.memoryId !== undefined ||
-			parsed.scope !== undefined)
-	) {
-		throw new Error("list does not accept extra arguments");
-	}
 	return parsed;
-}
-
-function requireOptionValue(args: ReadonlyArray<string>, index: number, option: string, expected: string): string {
-	const value = args[index + 1];
-	if (value === undefined || value.startsWith("-")) throw new Error(`${option} requires ${expected}`);
-	return value;
 }
 
 function validateScopeArguments(parsed: ParsedMemoryArgs): void {
@@ -806,7 +733,7 @@ function renderProposal(record: MemoryRecord, created: boolean): void {
  */
 function memoryApprover(record: MemoryRecord): MemoryApprover | null {
 	if (!record.approved) return null;
-	return record.approval?.by ?? null;
+	return record.approval?.by ?? "operator";
 }
 
 async function runMemoryForget(dataDir: string, parsed: ParsedMemoryArgs): Promise<number> {

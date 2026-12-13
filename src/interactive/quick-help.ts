@@ -23,7 +23,7 @@ import { skinEpoch } from "./theme/tokens.js";
  * compact the card is the two lists alone; standard and detailed add the rule.
  */
 
-export interface QuickHelpKeys {
+interface QuickHelpKeys {
 	readonly generation?: number;
 	getKeys?(id: Keybinding): ReadonlyArray<string>;
 	getDescription?(id: Keybinding): string;
@@ -370,7 +370,7 @@ function quickHelpBodyRows(
 	return fitKeySection(theme, leftLines, rightLines, width, false, width, width, gap, bodyRows);
 }
 
-export interface QuickHelp {
+interface QuickHelp {
 	isOpen(): boolean;
 	open(): void;
 	close(): void;

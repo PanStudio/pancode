@@ -39,7 +39,7 @@ import { buildStampText } from "../core/build-info.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { stampLocal } from "../core/format-time.js";
 import { sha256Hex } from "../core/hash.js";
-import { ensureProjectIgnore } from "../core/project-root.js";
+import { ensureProjectIgnore, pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { removeSessionAtRest, renameSessionAtRest, sessionRemovalRefusal } from "../domains/session/at-rest.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "../domains/session/contract.js";
@@ -378,12 +378,13 @@ function exportSession(meta: SessionMeta, flags: Record<string, string | boolean
 		throw usage(`--format takes md, html or jsonl, not ${format}`);
 	const bundle = readTreeBundle(meta.id);
 	if (format === "jsonl") {
-		const target = resolve(
-			process.cwd(),
-			requestedOut ?? join(".pancode", "exports", `${meta.id}-${localDate(new Date())}.jsonl`),
-		);
+		const projectRoot = requestedOut === undefined ? pancodeProjectRoot(process.cwd(), "exports") : null;
+		const target =
+			projectRoot !== null
+				? join(projectRoot, ".pancode", "exports", `${meta.id}-${localDate(new Date())}.jsonl`)
+				: resolve(process.cwd(), requestedOut as string);
 		// As the html and md exports: a default path stays out of Git, and the file is as private as the session (row 362).
-		if (requestedOut === undefined) ensureProjectIgnore(process.cwd());
+		if (projectRoot !== null) ensureProjectIgnore(projectRoot);
 		safeResourceWrite(target, bundle.entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""), {
 			encoding: "utf8",
 			mode: 0o600,

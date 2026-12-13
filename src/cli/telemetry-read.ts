@@ -52,6 +52,7 @@ import {
 } from "../domains/telemetry/telemetry-source.js";
 import { explainRepoRef, isRepoRef, usageWindow } from "../domains/telemetry/usage-window.js";
 import { formatColumns, printError } from "./argv.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { resolveSessionSelector, resolveTelemetryTarget } from "./telemetry-target.js";
 
 /**
@@ -92,39 +93,29 @@ interface Args {
 	json: boolean;
 }
 
-const VALUE_FLAGS = new Set([
-	"session",
-	"run",
-	"role",
-	"disposition",
-	"turn",
-	"from",
-	"to",
-	"limit",
-	"by",
-	"repo",
-	"days",
-	"imported",
-]);
-
 function parse(argv: ReadonlyArray<string>): Args | string {
 	const [command = "", ...rest] = argv;
-	const positional: string[] = [];
+	const parsed = parseCommandFlags(rest, {
+		json: { kind: "boolean" },
+		session: { kind: "value" },
+		run: { kind: "value" },
+		role: { kind: "value" },
+		disposition: { kind: "value" },
+		turn: { kind: "value" },
+		from: { kind: "value" },
+		to: { kind: "value" },
+		limit: { kind: "value" },
+		by: { kind: "value" },
+		repo: { kind: "value" },
+		days: { kind: "value" },
+		imported: { kind: "value" },
+	});
+	if (!parsed.ok) return parsed.message;
 	const values = new Map<string, string>();
-	let json = false;
-	for (let index = 0; index < rest.length; index += 1) {
-		const arg = rest[index] ?? "";
-		if (arg === "--json") json = true;
-		else if (arg.startsWith("--")) {
-			const name = arg.slice(2);
-			const value = rest[index + 1];
-			if (!VALUE_FLAGS.has(name)) return `unknown flag: ${arg}`;
-			if (value === undefined || value.startsWith("--")) return `${arg} needs a value`;
-			values.set(name, value);
-			index += 1;
-		} else positional.push(arg);
+	for (const [name, value] of Object.entries(parsed.flags)) {
+		if (typeof value === "string") values.set(name, value);
 	}
-	return { command, positional, values, json };
+	return { command, positional: parsed.positional, values, json: parsed.flags.json === true };
 }
 
 function list<T extends string>(

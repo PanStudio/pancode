@@ -12,12 +12,13 @@
  */
 import { spawnSync } from "node:child_process";
 import { EXIT_CODES } from "../core/exit-codes.js";
-import { type FlagSpec, helpRequested, type LeafFlagsSpec } from "./lib/help.js";
+import { parseCommandFlags } from "./lib/flags.js";
+import type { FlagSpec } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { ERROR_SLUGS } from "./lib/slugs.js";
-import { type ManifestFlag, type ManifestValue, NESTED_LEAVES, RUN_FLAGS, TOP_LEVEL_USAGE } from "./specs/manifest.js";
+import { type ManifestFlag, type ManifestValue, RUN_FLAGS } from "./specs/manifest.js";
 import { SCHEMA_NAMES } from "./specs/schema.js";
-import { COMMAND_SPECS } from "./specs/table.js";
+import { specTree } from "./specs/table.js";
 
 const HELP_PATH = ["help"] as const;
 
@@ -98,7 +99,28 @@ const EXEMPT: Readonly<Record<string, string>> = {
 
 const LONG_RUNNING = new Set(["acp", "gui", "run", "worker", "fleet run", "fleet wait", "fleet events"]);
 
-const MODEL_WORK = new Set(["run", "acp", "fleet run"]);
+const MODEL_WORK = new Set([
+	"run",
+	"acp",
+	"fleet run",
+	"session compact",
+	"context init",
+	"context wiki",
+	"connections",
+]);
+const NETWORK_WRITE_KEYS = new Set(["hub search", "hub refresh", "report", "doctor"]);
+const READ_KEYS = new Set([
+	"agents",
+	"claims",
+	"help",
+	"paths",
+	"schema",
+	"tasks",
+	"telemetry doctor",
+	"usage",
+	"usage report",
+	"version",
+]);
 const READ_VERBS = new Set([
 	"list",
 	"show",
@@ -108,7 +130,6 @@ const READ_VERBS = new Set([
 	"view",
 	"search",
 	"stat",
-
 	"tags",
 	"history",
 	"where",
@@ -133,18 +154,7 @@ const READ_VERBS = new Set([
 	"drift",
 	"inventory",
 	"components",
-	"report",
-	"dry-run",
 	"wait",
-	"version",
-	"paths",
-	"doctor",
-	"models",
-	"agents",
-	"claims",
-	"tasks",
-	"help",
-	"schema",
 ]);
 const DESTRUCTIVE_VERBS = new Set(["remove", "remove-tag", "reset", "uninstall", "forget", "prune", "terminate"]);
 const NETWORK_VERBS = new Set([
@@ -164,7 +174,9 @@ const RUN_EXIT = [0, 1, 2, 3, 4, 5, 124, 129, 130, 141, 143];
 
 function effectsFor(key: string, verb: string): Effect[] {
 	if (MODEL_WORK.has(key)) return ["read", "write-local", "network", "model"];
-	if (key === "hub search" || key === "hub refresh") return ["read", "write-local", "network"];
+	if (NETWORK_WRITE_KEYS.has(key)) return ["read", "write-local", "network"];
+	if (key === "models") return ["read", "network"];
+	if (READ_KEYS.has(key)) return ["read"];
 	if (DESTRUCTIVE_VERBS.has(verb)) return ["write-local", "destructive"];
 	if (NETWORK_VERBS.has(verb)) return ["read", "write-local", "network"];
 	if (READ_VERBS.has(verb)) return ["read"];
@@ -205,10 +217,12 @@ function exitFor(key: string): ManifestLeaf["exit"] {
 		case "evidence inspect":
 			return { codes: [0, 1, 2], exitCodeMap: { sealed: 0, failedSeal: 1, unsettled: 1 } };
 		case "fleet run":
-		case "fleet wait":
 			return { codes: [0, 1, 2, 4, 124, 129, 130, 141, 143] };
+		case "fleet wait":
+			return { codes: [0, 1, 2, 4, 75, 124, 129, 130, 141, 143] };
 		case "fleet stop":
 		case "fleet cancel":
+		case "upgrade":
 			return { codes: [0, 1, 2, 75] };
 		default:
 			return { codes: [0, 1, 2] };
@@ -348,25 +362,7 @@ function withCuratedFlags(derived: ReadonlyArray<LeafFlag>, curated: ReadonlyArr
 
 /** Every canonical leaf, top-level commands first in table order, then nested leaves by path. */
 async function buildManifest(): Promise<ManifestLeaf[]> {
-	const nested = new Map<string, readonly [string, string, string]>();
-	for (const row of NESTED_LEAVES) nested.set(row[0], row);
-	const tops: Array<{ name: string; summary: string; hidden: boolean }> = [];
-	const curated = new Map<string, ReadonlyArray<FlagSpec>>();
-	for (const [name, load] of Object.entries(COMMAND_SPECS)) {
-		const module: { spec: { summary: string; hidden: boolean } } & Record<string, unknown> = await load();
-		if (Array.isArray(module.leafFlags))
-			for (const item of module.leafFlags as ReadonlyArray<LeafFlagsSpec>) curated.set(item.path.join(" "), item.flags);
-		tops.push({ name, summary: module.spec.summary, hidden: module.spec.hidden });
-		// Leaves a lane already declared in the command's own spec module.
-		for (const list of [module.leaves, module.leafSpecs]) {
-			if (!Array.isArray(list)) continue;
-			for (const item of list as Array<{ path: string[]; summary: string; usage?: string }>) {
-				const key = item.path.join(" ");
-				const known = nested.get(key);
-				nested.set(key, [key, item.summary, item.usage ?? known?.[2] ?? ""]);
-			}
-		}
-	}
+	const { tops, nested, leafFlags } = await specTree();
 	const hiddenTop = new Set(tops.filter((top) => top.hidden).map((top) => top.name));
 	const parents = new Set<string>();
 	for (const key of nested.keys()) {
@@ -374,23 +370,23 @@ async function buildManifest(): Promise<ManifestLeaf[]> {
 		for (let end = 1; end < words.length; end += 1) parents.add(words.slice(0, end).join(" "));
 	}
 	const entries: ManifestLeaf[] = tops.map((top) =>
-		leafEntry([top.name], top.summary, TOP_LEVEL_USAGE[top.name], {
+		leafEntry([top.name], top.summary, top.usage, {
 			hidden: top.hidden,
 			kind: parents.has(top.name) ? "group" : "leaf",
 		}),
 	);
 	for (const key of [...nested.keys()].sort()) {
-		const [, summary, usage] = nested.get(key) ?? [key, "", ""];
+		const leaf = nested.get(key);
 		const path = key.split(" ");
 		entries.push(
-			leafEntry(path, summary, usage.length > 0 ? usage : undefined, {
+			leafEntry(path, leaf?.summary ?? "", leaf?.usage, {
 				hidden: hiddenTop.has(path[0] ?? ""),
 				kind: parents.has(key) ? "group" : "leaf",
 			}),
 		);
 	}
 	const byKey = new Map(entries.map((entry) => [entry.path.join(" "), entry]));
-	for (const [key, flags] of curated) {
+	for (const [key, flags] of leafFlags) {
 		const entry = byKey.get(key);
 		if (entry !== undefined) entry.flags = withCuratedFlags(entry.flags, flags);
 	}
@@ -426,22 +422,24 @@ function runChildHelp(path: ReadonlyArray<string>, extra: ReadonlyArray<string>)
 	return child.status ?? EXIT_CODES.failed;
 }
 
+const HELP_FLAGS = {
+	json: { kind: "boolean" },
+	all: { kind: "boolean" },
+	topics: { kind: "boolean" },
+	help: { kind: "boolean", short: "h" },
+} as const;
+
 export async function runHelpCommand(args: ReadonlyArray<string>): Promise<number> {
-	const words: string[] = [];
-	let json = false;
-	let all = false;
-	let topics = false;
-	for (const arg of args) {
-		if (arg === "--json") json = true;
-		else if (arg === "--all") all = true;
-		else if (arg === "--topics") topics = true;
-		else if (arg === "--help" || arg === "-h") continue;
-		else if (arg.startsWith("-")) {
-			writeCliFailure({ path: HELP_PATH, slug: "unknown_flag", message: `unknown option: ${arg}`, json });
-			return EXIT_CODES.notStarted;
-		} else words.push(arg);
+	const parsed = parseCommandFlags(args, HELP_FLAGS);
+	if (!parsed.ok) {
+		writeCliFailure({ path: HELP_PATH, slug: parsed.slug, message: parsed.message, json: args.includes("--json") });
+		return EXIT_CODES.notStarted;
 	}
-	if (helpRequested(args) && words.length === 0) {
+	const words = parsed.positional;
+	const json = parsed.flags.json === true;
+	const all = parsed.flags.all === true;
+	const topics = parsed.flags.topics === true;
+	if (parsed.flags.help === true && words.length === 0) {
 		process.stdout.write(HELP);
 		return EXIT_CODES.success;
 	}

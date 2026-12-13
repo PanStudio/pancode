@@ -8,20 +8,12 @@
  * (schemaVersion 3 `entry.json`, `run.stdout.log`, `run.stderr.log`, `home/`).
  */
 import { randomBytes } from "node:crypto";
-import {
-	closeSync,
-	existsSync,
-	openSync,
-	readdirSync,
-	readFileSync,
-	readSync,
-	renameSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { makeDirectorySync } from "../../core/make-directory.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { isRecord } from "../../core/type-guards.js";
+import { projectDataDir } from "../project-data-dir.js";
 
 const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
 const isValidRouteSetName = (name: string): boolean =>
@@ -46,7 +38,6 @@ import {
 	type CampaignTotals,
 } from "./types.js";
 
-const CAMPAIGN_DATA_REL = join(".pancode", "data", "campaign");
 const ROSTER_MAX_BYTES = 64 * 1024;
 const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@/:+-]{0,79}$/u;
 const ENTRY_KEYS = new Set(["connection", "model", "thinking", "routeSet", "label"]);
@@ -154,9 +145,6 @@ function toCampaignLiveStream(state: CampaignStreamCacheEntry, bytes: number): C
 	};
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
-
 const finite = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
 function measured(fact: unknown): number | null {
@@ -168,7 +156,7 @@ function bump(counts: Record<string, number>, key: string, by = 1): void {
 }
 
 export function campaignDataDir(workspace: string): string {
-	return join(workspace, CAMPAIGN_DATA_REL);
+	return projectDataDir(workspace, "campaign");
 }
 
 export function newCampaignId(now: Date = new Date()): string {
@@ -258,20 +246,12 @@ export function parseCampaignRosterYaml(source: string): CampaignRosterEntry[] {
 	});
 }
 
-function writeJsonAtomic(filePath: string, value: unknown): void {
-	const tmp = `${filePath}.${process.pid}.tmp`;
-	writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-	renameSync(tmp, filePath);
-}
-
 export function writeCampaignManifest(dir: string, record: CampaignRecord): void {
-	makeDirectorySync(dir);
-	writeJsonAtomic(join(dir, "campaign.json"), record);
+	safeResourceWrite(join(dir, "campaign.json"), `${JSON.stringify(record, null, 2)}\n`, { encoding: "utf8" });
 }
 
 export function writeCampaignEntry(entryDir: string, entry: CampaignEntryResult): void {
-	makeDirectorySync(entryDir);
-	writeJsonAtomic(join(entryDir, "entry.json"), entry);
+	safeResourceWrite(join(entryDir, "entry.json"), `${JSON.stringify(entry, null, 2)}\n`, { encoding: "utf8" });
 }
 
 const VALID_STATUSES = new Set<CampaignEntryStatus>([

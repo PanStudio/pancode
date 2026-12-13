@@ -28,7 +28,7 @@ const modulePath = path.join(root, "src", "acp", "upstream-schema.ts");
 const moduleRelative = "src/acp/upstream-schema.ts";
 
 /** The v1 definitions generated as exported schemas; everything they reference is generated alongside. */
-const ROOTS = ["InitializeResponse", "NewSessionResponse", "LoadSessionResponse", "ResumeSessionResponse"] as const;
+const ROOTS = ["LoadSessionResponse", "ResumeSessionResponse"] as const;
 /** String unions emitted as const value lists (an open `other` member is left out). */
 const ENUMS = ["ToolCallStatus"] as const;
 const PIN_FILES = ["schema.json", "meta.json"] as const;
