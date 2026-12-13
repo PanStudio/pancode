@@ -228,17 +228,7 @@ describe("release-plan", () => {
 
 		it("pins one Node archive by SHA-256 for every bundle target", async () => {
 			const { runtime, TARGETS, bundleName } = await import(bundleModule);
-			deepStrictEqual(TARGETS, [
-				"linux-x64",
-				"linux-arm64",
-				"linux-x64-glibc-217",
-				"linux-x64-musl",
-				"linux-arm64-musl",
-				"darwin-x64",
-				"darwin-arm64",
-				"win-x64",
-				"win-arm64",
-			]);
+			deepStrictEqual(TARGETS, ["linux-x64", "darwin-arm64", "win-x64"]);
 			for (const target of TARGETS) {
 				const pin = runtime.targets[target];
 				strictEqual(pin.url.includes(`/v${runtime.version}/node-v${runtime.version}-`), true, target);
@@ -1014,23 +1004,6 @@ if (action === "activate") {
 			strictEqual(existsSync(join(badHome, "pancode", "install", "install.json")), false);
 			writeFileSync(join(vdir, "SHA256SUMS"), `${sha256(bundlePath)}  ${bundleName}\n${ptSha}  ${ptAsset}\n`);
 
-			// 4. Unsupported Linux targets (musl, glibc-217, arm64) skip quietly without internal branding.
-			for (const unsupported of ["linux-x64-musl", "linux-x64-glibc-217", "linux-arm64"]) {
-				const u = makeSyntheticRelease(scratch, version, unsupported);
-				writeFileSync(join(u.vdir, "SHA256SUMS"), `${sha256(u.bundlePath)}  ${u.bundleName}\n`);
-				const uHome = join(scratch, `home-${unsupported}`);
-				const uRes = runSh(["--no-modify-path", "--no-post-install", "--yes"], {
-					HOME: uHome,
-					PANCODE_HOME: join(uHome, "pancode"),
-					PANCODE_TARGET: unsupported,
-					PANCODE_RELEASE_MIRROR: `file://${u.mirror}`,
-				});
-				strictEqual(uRes.status, 0, `${unsupported}: ${uRes.stdout}\n${uRes.stderr}`);
-				match(uRes.stdout, /PanCode will open in your terminal/u);
-				assertNoInternalBrand(uRes, unsupported);
-				strictEqual(existsSync(join(uHome, "pancode", "data", "tools", "panterm")), false);
-			}
-
 			// 5. --bundle offline mode: verifies sibling archive via SHA256SUMS or .sha256 sidecar, skips unverified, quiet when absent.
 			const offWith = join(scratch, "home-bundle-with");
 			const withRes = runSh(["--bundle", bundlePath, "--no-modify-path", "--no-post-install", "--yes"], {
@@ -1194,10 +1167,8 @@ if (action === "activate") {
 		strictEqual(parsePantermArchiveName("panterm-..-linux-x64.tar.gz"), null);
 
 		deepStrictEqual(requiredPantermTargets(["linux-x64"]), ["linux-x64", "win-x64"]);
-		deepStrictEqual(requiredPantermTargets(["linux-arm64", "linux-x64-musl", "linux-x64-glibc-217"]), []);
-		deepStrictEqual(requiredPantermTargets(["linux-x64", "win-x64", "darwin-arm64", "darwin-x64"]), [
+		deepStrictEqual(requiredPantermTargets(["linux-x64", "win-x64", "darwin-arm64"]), [
 			"darwin-arm64",
-			"darwin-x64",
 			"linux-x64",
 			"win-x64",
 		]);
@@ -1211,8 +1182,6 @@ if (action === "activate") {
 		mkdirSync(macDir, { recursive: true });
 		mkdirSync(assetsDir, { recursive: true });
 
-		// Unsupported targets require no PanTerm directory.
-		strictEqual(ingestPantermAssets({ pantermDirs: [], bundleTargets: ["linux-arm64"], assetsDir }), null);
 		// linux-x64 requires BOTH linux-x64 and win-x64 (WSL) regardless of build host env.
 		throws(
 			() => ingestPantermAssets({ pantermDirs: [], bundleTargets: ["linux-x64"], assetsDir }),

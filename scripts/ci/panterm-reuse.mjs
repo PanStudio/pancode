@@ -51,7 +51,7 @@ export function readPantermPins(path = PINS_PATH) {
 		throw new Error(`invalid treeSha: ${pins.treeSha}`);
 	if (!Number.isSafeInteger(pins.sourceRunId) || pins.sourceRunId <= 0)
 		throw new Error(`invalid sourceRunId: ${pins.sourceRunId}`);
-	const required = ["darwin-arm64", "darwin-x64", "linux-x64", "win-x64"];
+	const required = ["darwin-arm64", "linux-x64", "win-x64"];
 	for (const target of required) {
 		const entry = pins.archives?.[target];
 		if (!entry || typeof entry.file !== "string" || !SHA256_RE.test(entry.sha256 ?? ""))

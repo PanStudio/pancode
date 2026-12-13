@@ -8,8 +8,9 @@
 #   curl -fsSL https://pancode.dev/install.sh | sh -s -- --version 0.9.0
 #
 # What it does, in order:
-#   1. Detects OS, CPU and C library (glibc version or musl) and picks the
-#      bundle built for them.
+#   1. Detects the OS, CPU and glibc version and picks the bundle built for
+#      them: Linux x64 on glibc 2.28 or newer, or an Apple Silicon Mac. Any
+#      other system is told to install the npm package.
 #   2. Reads the channel's version from pancode.dev and that release's
 #      SHA256SUMS from GitHub, downloads the bundle and verifies its SHA-256.
 #      A mismatch stops the install.
@@ -103,9 +104,7 @@ Environment:
   PANCODE_RELEASE_MIRROR  Base URL (https:// or file://) of a mirror laid out as
                           <base>/channel/<latest|beta> and
                           <base>/v<version>/<release asset>
-  PANCODE_TARGET          Force a bundle: linux-x64, linux-arm64,
-                          linux-x64-glibc-217, linux-x64-musl, linux-arm64-musl,
-                          darwin-x64, darwin-arm64
+  PANCODE_TARGET          Force a bundle: linux-x64 or darwin-arm64
 
 Remove everything later with:
   pancode uninstall
@@ -253,61 +252,40 @@ sha256_of() {
 }
 
 detect_platform() {
-	case "$(uname -s 2>/dev/null || echo unknown)" in
+	os="$(uname -s 2>/dev/null || echo unknown)"
+	case "$os" in
 		Linux) os=linux ;;
 		Darwin) os=darwin ;;
 		MINGW* | MSYS* | CYGWIN*) fail "this installer targets Linux and macOS; on Windows, run in PowerShell: irm https://pancode.dev/install.ps1 | iex" ;;
-		*) fail "unsupported operating system: $(uname -s 2>/dev/null || echo unknown). Supported: Linux and macOS." ;;
 	esac
-	case "$(uname -m 2>/dev/null || echo unknown)" in
+	arch="$(uname -m 2>/dev/null || echo unknown)"
+	case "$arch" in
 		x86_64 | amd64) arch=x64 ;;
 		aarch64 | arm64) arch=arm64 ;;
-		*) fail "unsupported CPU: $(uname -m). Supported: x86_64 and arm64. Install Node $NODE_MIN or newer yourself (conda-forge builds more CPUs), then: npm install -g $NPM_PACKAGE" ;;
 	esac
 	# An x64 shell under Rosetta on Apple silicon should still get native Node.
 	if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
 		arch=arm64
 	fi
-	libc=""
 	glibc=""
 	[ "$os" = linux ] || return 0
-	# Ask glibc first: only glibc answers GNU_LIBC_VERSION, while a glibc host
-	# can also carry the musl loader (Debian's musl package installs
-	# /lib/ld-musl-*.so.1) and must still get a glibc Node.
+	# Only glibc names a version here: getconf first, then the first line of its ldd. musl leaves it empty.
 	glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')" || glibc=""
-	if [ -n "$glibc" ]; then
-		libc=glibc
-		return 0
-	fi
-	if ls /lib/ld-musl-*.so.1 >/dev/null 2>&1 || (ldd --version 2>&1 | grep -qi musl); then
-		libc=musl
-		return 0
-	fi
-	libc=glibc
-	glibc="$(ldd --version 2>&1 | head -n 1 | grep -Eo '[0-9]+\.[0-9]+' | tail -n 1)" || glibc=""
-	[ -n "$glibc" ] || fail "could not determine the glibc version (getconf GNU_LIBC_VERSION and ldd --version both failed); set PANCODE_TARGET to pick a bundle"
+	[ -n "$glibc" ] || glibc="$(ldd --version 2>&1 | head -n 1 | grep -Eo '[0-9]+\.[0-9]+' | tail -n 1)" || glibc=""
 }
 
-# Sets target, the bundle built for this OS, CPU and C library.
+# Sets target, the bundle built for this system. Every other system is refused with the npm route.
 select_target() {
-	if [ -n "${PANCODE_TARGET:-}" ]; then
-		target="$PANCODE_TARGET"
-	elif [ "$os" = darwin ]; then
-		target="darwin-$arch"
-	elif [ "$libc" = musl ]; then
-		target="linux-$arch-musl"
-	elif version_ge "$glibc" 2.28; then
-		target="linux-$arch"
-	elif [ "$arch" = x64 ] && version_ge "$glibc" 2.17; then
-		target="linux-x64-glibc-217"
-	elif [ "$arch" = arm64 ]; then
-		fail "glibc $glibc is older than 2.28, which arm64 Node.js builds need, and no older-glibc arm64 bundle exists. Use conda-forge nodejs (conda create -n node -c conda-forge 'nodejs>=22'), then run npm install -g $NPM_PACKAGE with that Node."
-	else
-		fail "glibc $glibc is older than 2.17, the oldest any Node.js 22+ build supports"
+	target="${PANCODE_TARGET:-}"
+	if [ -z "$target" ]; then
+		case "$os-$arch" in
+			darwin-arm64) target=darwin-arm64 ;;
+			linux-x64) if version_ge "$glibc" 2.28; then target=linux-x64; fi ;;
+		esac
 	fi
 	case "$target" in
-		linux-x64 | linux-arm64 | linux-x64-glibc-217 | linux-x64-musl | linux-arm64-musl | darwin-x64 | darwin-arm64) ;;
-		*) fail "unknown bundle target '$target'; see --help for PANCODE_TARGET values" ;;
+		linux-x64 | darwin-arm64) ;;
+		*) fail "no PanCode bundle for ${target:-$os $arch${glibc:+ with glibc $glibc}}; bundles cover Linux x64 on glibc 2.28 or newer and Apple Silicon Macs. Install Node $NODE_MIN or newer yourself, then: npm install -g $NPM_PACKAGE" ;;
 	esac
 }
 
@@ -372,13 +350,7 @@ fetch_bundle() {
 
 check_node_runs() {
 	if ! ran="$("$node_bin" -e 'process.stdout.write(process.versions.node)' 2>"$work/node.err")"; then
-		detail="$(head -n 3 "$work/node.err")"
-		hint=""
-		case "$detail" in
-			*GLIBC* | *libstdc* | *CXXABI*) hint=" This bundle needs a newer C or C++ runtime than this system has; on x64, PANCODE_TARGET=linux-x64-glibc-217 selects the older-glibc bundle." ;;
-		esac
-		if [ "$libc" = musl ]; then hint=" musl bundles need libstdc++ and libgcc (apk add libstdc++)."; fi
-		fail "the bundled Node at $node_bin does not run: $detail.$hint"
+		fail "the bundled Node at $node_bin does not run: $(head -n 3 "$work/node.err"). Install Node $NODE_MIN or newer yourself, then: npm install -g $NPM_PACKAGE"
 	fi
 	ok "Node v$ran runs ($target)"
 }
@@ -814,8 +786,8 @@ EOF
 # Decides whether and where PanTerm is provisioned on this host:
 #   - Linux x64 (glibc >= 2.28): <data>/tools/panterm/<version>/panterm
 #   - WSL x64: %LOCALAPPDATA%\PanCode\PanTerm\panterm.exe (Windows side)
-#   - macOS (arm64, x64): <data>/tools/panterm/<version>/bundle.noindex/PanTerm.app
-#   - Linux glibc < 2.28, musl, arm64 (and WSL arm64): skipped; default terminal fallback
+#   - Apple Silicon macOS: <data>/tools/panterm/<version>/bundle.noindex/PanTerm.app
+#   - a forced PANCODE_TARGET that does not match this host: skipped; default terminal fallback
 plan_panterm() {
 	panterm_mode=none
 	panterm_target=""
@@ -833,7 +805,7 @@ plan_panterm() {
 	case "$os" in
 		darwin)
 			case "$target" in
-				darwin-arm64 | darwin-x64)
+				darwin-arm64)
 					panterm_mode=darwin
 					panterm_target="$target"
 					panterm_ext=tar.gz
@@ -843,14 +815,14 @@ plan_panterm() {
 			esac
 			;;
 		linux)
-			if is_wsl_host && [ "$arch" = x64 ] && { [ -z "${PANCODE_TARGET:-}" ] || [ "$target" = linux-x64 ]; }; then
+			if is_wsl_host && [ "$arch" = x64 ] && [ "$target" = linux-x64 ]; then
 				panterm_mode=wsl
 				panterm_target=win-x64
 				panterm_ext=zip
 				panterm_bin_name=panterm.exe
 				return 0
 			fi
-			if [ "$target" = linux-x64 ] && [ "$arch" = x64 ] && [ "$libc" = glibc ] && version_ge "$glibc" 2.28; then
+			if [ "$target" = linux-x64 ] && [ "$arch" = x64 ] && version_ge "$glibc" 2.28; then
 				panterm_mode=linux
 				panterm_target=linux-x64
 				panterm_ext=tar.gz
@@ -1222,7 +1194,7 @@ function isThinMachOForCpu(buf, expectedCpu) {
 }
 
 function isMachOForTarget(buf, targetName) {
-	const expectedCpu = targetName === "darwin-arm64" ? 0x0100000c : (targetName === "darwin-x64" ? 0x01000007 : 0);
+	const expectedCpu = targetName === "darwin-arm64" ? 0x0100000c : 0;
 	if (!expectedCpu || !buf || buf.length < 8) return false;
 	if (isThinMachOForCpu(buf, expectedCpu)) return true;
 	const magic = buf.readUInt32BE(0);
@@ -1984,7 +1956,7 @@ main() {
 		source_label="PanCode $version for $target from $release_base"
 	fi
 
-	log "platform:     $os-$arch${libc:+ ($libc${glibc:+ $glibc})}"
+	log "platform:     $os-$arch${glibc:+ (glibc $glibc)}"
 	log "bundle:       $source_label"
 	log "install root: $install_root"
 	log "launcher:     $launcher"

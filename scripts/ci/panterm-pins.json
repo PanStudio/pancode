@@ -13,12 +13,6 @@
 			"file": "panterm-0.5.32-13-darwin-arm64.tar.gz",
 			"sha256": "ff2bd38ed5fcac9c985ebd13b0e3e75db8816ba9a6b832fb9b87b621d9c94fbc"
 		},
-		"darwin-x64": {
-			"group": "macos",
-			"artifact": "panterm-macos",
-			"file": "panterm-0.5.32-13-darwin-x64.tar.gz",
-			"sha256": "a0019127887b014e485f55c39bf9214988ff89ee6de04db894e7923a25c159a6"
-		},
 		"linux-x64": {
 			"group": "linux-win",
 			"artifact": "panterm-linux-win",

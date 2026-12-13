@@ -20,7 +20,7 @@ installing and first run. The package routes require Node.js `>=22.19.0`,
 including installations managed by Bun; the installer satisfies that itself. On
 an older Node, the package's `pancode` command says so before loading anything
 else and names the installer, or a newer Node given by `PANCODE_NODE`.
-[HPC clusters](hpc-clusters.md) covers cluster login nodes, old glibc, proxies and
+[HPC clusters](hpc-clusters.md) covers cluster login nodes, proxies and
 airgapped sites.
 
 Windows supports two equal installation paths:
@@ -45,8 +45,8 @@ Windows supports two equal installation paths:
 - **WSL 2 with the native PanCode window:** run
   `curl -fsSL https://pancode.dev/install.sh | sh` inside a WSL 2 distribution.
   PanCode, `/bin/bash`, your Linux development toolchain and the bubblewrap OS
-  sandbox run in Linux while on WSL x64 the PanCode window runs natively on
-  Windows (WSL ARM64 runs PanCode in your own terminal). Native Windows and WSL
+  sandbox run in Linux while the PanCode window runs natively on
+  Windows. Native Windows and WSL
   installations keep separate homes, credentials, workspace trust and session
   history.
 
@@ -60,22 +60,22 @@ development tree is becoming.
 
 ### What the installer downloads
 
-The installer downloads one bundle for your platform from the GitHub release,
+The installer downloads one bundle for your system from the GitHub release,
 `https://github.com/PanStudio/pancode/releases/download/v<version>/pancode-<version>-<target>.tar.gz`,
 and unpacks it. A bundle holds Node.js (24.22.3 in PanCode 0.9.0), npm, and PanCode
 with the dependency tree the release was tested with, so nothing is resolved from
 a package registry when you install. A bundle is about 85 MB and unpacks to about
 330 MB.
 
-| Target | Platform |
+| Target | System |
 | --- | --- |
-| `linux-x64`, `linux-arm64` | Linux with glibc 2.28 or newer |
-| `linux-x64-glibc-217` | x64 Linux with glibc 2.17 to 2.27 |
-| `linux-x64-musl`, `linux-arm64-musl` | Alpine and other musl systems |
-| `darwin-arm64`, `darwin-x64` | macOS; an x64 shell under Rosetta gets `darwin-arm64` |
-| `win-x64`, `win-arm64` | Windows, installed by `install.ps1` |
+| `linux-x64` | x64 Linux with glibc 2.28 or newer, WSL 2 included |
+| `darwin-arm64` | Apple Silicon macOS; an x64 shell under Rosetta gets it too |
+| `win-x64` | Windows x64, installed by `install.ps1` |
 
-The PanCode window is packaged for native `linux-x64` (glibc 2.28 or newer), `win-x64` (native Windows x64 and auto-detected WSL x64, selected before any Linux libc check), `darwin-arm64` and `darwin-x64` only; Windows ARM64, WSL ARM64, and native Linux ARM64, older-glibc or musl hosts run PanCode in your own terminal.
+On any other system (Linux on ARM, an older glibc or musl, an Intel Mac, Windows on ARM) the installer stops and names the npm route: install Node.js 22.19 or newer yourself, then `npm install -g @panstudio/pancode`.
+
+Every bundle comes with the PanCode window: `linux-x64` on native Linux, `win-x64` on native Windows and for a `linux-x64` install under WSL, and `darwin-arm64` on macOS. An npm install runs PanCode in your own terminal.
 
 Before unpacking, the installer reads that release's `SHA256SUMS` and compares the
 bundle's SHA-256 with the line for it. A mismatch stops the install with
@@ -292,7 +292,7 @@ inputs preserves the recorded choice.
 | `PANCODE_INSTALL_GUI` | `install.sh`, `install.ps1` | `1` or `0`, as `--gui`/`-Gui` and `--no-gui`/`-NoGui`; unset sets up the graphical app on an interactive desktop session and skips otherwise. Any other value stops the run with `PANCODE_INSTALL_GUI must be 1 or 0, got '<value>'`. |
 | `PANCODE_INSTALL_ALLOW_SUDO` | `install.sh` | Any non-empty value lets root install when `SUDO_USER` is set. Without it the installer refuses to run under `sudo`, because it installs into the invoking home directory. |
 | `PANCODE_RELEASE_MIRROR` | both | Base URL of a mirror of the releases, laid out as `<base>/channel/<latest\|beta>` and `<base>/v<version>/<release asset>`. Both installers take `https://`, `http://` and `file://`. With it set, the channel file and every download come from the mirror. |
-| `PANCODE_TARGET` | `install.sh` | Force a bundle: `linux-x64`, `linux-arm64`, `linux-x64-glibc-217`, `linux-x64-musl`, `linux-arm64-musl`, `darwin-x64` or `darwin-arm64`. |
+| `PANCODE_TARGET` | `install.sh` | Force a bundle: `linux-x64` or `darwin-arm64`. |
 | `PANCODE_INSTALL_MANAGER` | `native-install.cjs` | Records a wrapping package manager such as `winget` in the manifest. |
 | `https_proxy`, `http_proxy` | `curl`, `wget` | Proxies for the downloads. |
 

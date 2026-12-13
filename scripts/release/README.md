@@ -9,13 +9,13 @@ One commit, built once, published to four places:
 | Where | What |
 | --- | --- |
 | npm | `@panstudio/pancode@<version>` under both `latest` and `beta`, for people who bring their own Node.js |
-| GitHub release `v<version>` | Marked Latest; one bundle per platform (`pancode-<version>-<target>.tar.gz`), PanTerm archives (`panterm-<panterm-version>-linux-x64.tar.gz`, `win-x64.zip`, `darwin-arm64.tar.gz`, `darwin-x64.tar.gz`), the npm tarball, `install.sh`, `install.ps1`, `install.cmd` and `SHA256SUMS` over all of them |
+| GitHub release `v<version>` | Marked Latest; one bundle for each of `linux-x64`, `darwin-arm64` and `win-x64` (`pancode-<version>-<target>.tar.gz`), PanTerm archives (`panterm-<panterm-version>-linux-x64.tar.gz`, `win-x64.zip`, `darwin-arm64.tar.gz`), the npm tarball, `install.sh`, `install.ps1`, `install.cmd` and `SHA256SUMS` over all of them |
 | `main` | Fast-forwarded to the released commit |
 | `gh-pages` | The website (including the hosted installers) and `channel/latest` and `channel/beta`, one line each naming the released version |
 
 A bundle is the Node.js pinned in `scripts/release/node-runtime.json`, npm, and the packed package with the production dependencies `pnpm-lock.yaml` names. The installers and `pancode upgrade` read a channel file, check the bundle against `SHA256SUMS` and unpack it; they resolve nothing from a package registry. Published tags, npm versions and release assets never change.
 
-The package carries two prebuilt native binaries, so neither a checkout nor a release build needs a C compiler: the Windows launchers in `assets/windows-launcher/` and the Linux egress setup helpers in `assets/egress-setup/linux-x64/` and `linux-arm64/`, which every bundle carries. The x64 helper serves the `linux-x64`, `linux-x64-glibc-217` and `linux-x64-musl` targets, and the arm64 helper serves `linux-arm64` and `linux-arm64-musl`; it is static and links no C library. Each is pinned by SHA-256 in its directory's `pins.json` and rebuilds byte for byte with the zig pinned in `scripts/build/pinned-zig.mjs` (`node scripts/build/build-egress-setup.mjs --check` and `node scripts/build/build-windows-launcher.mjs --check`, which the `build` job runs, with the zig archive cached in `$TMPDIR/pancode-zig-cache` and checked against its pin on every use). `build.mjs` stops when a committed helper is not its pinned bytes or not executable, and records both pins in `release.json` as `egressSetup`. `check-release.mjs` requires both helpers to be `-rwxr-xr-x` in the tarball. `SHA256SUMS` covers the tarball and bundles that carry them.
+The package carries two prebuilt native binaries, so neither a checkout nor a release build needs a C compiler: the Windows launchers in `assets/windows-launcher/` and the Linux egress setup helpers in `assets/egress-setup/linux-x64/` and `linux-arm64/`, which every bundle carries. The x64 helper serves the `linux-x64` bundle and both serve npm installs; each is static and links no C library. Each is pinned by SHA-256 in its directory's `pins.json` and rebuilds byte for byte with the zig pinned in `scripts/build/pinned-zig.mjs` (`node scripts/build/build-egress-setup.mjs --check` and `node scripts/build/build-windows-launcher.mjs --check`, which the `build` job runs, with the zig archive cached in `$TMPDIR/pancode-zig-cache` and checked against its pin on every use). `build.mjs` stops when a committed helper is not its pinned bytes or not executable, and records both pins in `release.json` as `egressSetup`. `check-release.mjs` requires both helpers to be `-rwxr-xr-x` in the tarball. `SHA256SUMS` covers the tarball and bundles that carry them.
 
 A version with no suffix (`0.9.9`) or ending in `-rc.N` (`0.9.9-rc.2`) publishes the same way everywhere: npm `latest` and `beta`, a GitHub release marked Latest (never pre-release), `main`, the website and both channel files. Any other version, such as `0.9.10-dev`, is a development version: it is built and tested on every push and never published.
 
@@ -28,11 +28,11 @@ A version with no suffix (`0.9.9`) or ending in `-rc.N` (`0.9.9-rc.2`) publishes
 | `check` | Typecheck, lint, GUI check and hub check |
 | `build-npm` | `scripts/release/build.mjs --npm-only` builds `dist/`, packs and audits the npm tarball once, and uploads it as `npm-tarball` so the test jobs start without waiting for platform bundles or the website |
 | `test` | The core and GUI test tiers on Node 24 against the `dist/` inside `npm-tarball`. Version-branch pushes only; the release requires it |
-| `panterm (macos)` | `apps/panterm/macos/build.sh --target all` builds, ad-hoc signs and checks `darwin-arm64` and `darwin-x64` PanTerm archives and uploads them as `panterm-macos` |
+| `panterm (macos)` | `apps/panterm/macos/build.sh --target aarch64-apple-darwin` builds, ad-hoc signs and checks the `darwin-arm64` PanTerm archive and uploads it as `panterm-macos` |
 | `panterm (linux, windows)` | `apps/panterm/build.sh` and `apps/panterm/scripts/pack-archive.py` build, verify and pack `linux-x64` and `win-x64` PanTerm archives and upload them as `panterm-linux-win` |
 | `build` | `scripts/release/build.mjs --from-npm` builds every bundle, ingests the `panterm-macos` and `panterm-linux-win` artifacts via `--panterm-dir`, writes the installers, `SHA256SUMS` and the website from `npm-tarball`, and uploads them as the `release` artifact, kept for 14 days |
 | `ci (22)`, `ci (24)` | The package tier and the packed npm install of `npm-tarball` on Node 22 and Node 24. They run even when `build-npm` fails and fail first in that case, because GitHub counts a skipped required check as passed. These are the branch-protection check names |
-| `install (<target>)` | `scripts/release/smoke.mjs` installs that target's bundle with the release's own installer in a throwaway home, runs the three commands, upgrades to a next version through `pancode upgrade`, rolls back and uninstalls. It runs on Linux x64 and arm64, Alpine (musl) x64 and arm64, CentOS 7 (glibc 2.17), macOS arm64 and x64, and Windows x64 and arm64 |
+| `install (<target>)` | `scripts/release/smoke.mjs` installs that target's bundle with the release's own installer in a throwaway home, runs the three commands, upgrades to a next version through `pancode upgrade`, rolls back and uninstalls. It runs on Linux x64, Apple Silicon macOS and Windows x64 |
 
 A dispatch with `release` checked builds and tests nothing. It runs two jobs, and publishes the files the push run of the same commit built and tested:
 
@@ -94,7 +94,7 @@ The rehearsal publishes to that registry, fast-forwards `main` and writes `gh-pa
 node scripts/release/pin-node.mjs <version>
 ```
 
-It rewrites `scripts/release/node-runtime.json` with the archive URL and SHA-256 for every target, after checking the official checksum file against the Node.js release keys with `gpgv`. The musl and glibc 2.17 archives come from unofficial-builds.nodejs.org and are unsigned; review their hashes in the diff. Every build checks each archive against its pin.
+It rewrites `scripts/release/node-runtime.json` with the archive URL and SHA-256 for every target, after checking the checksum file against the Node.js release keys with `gpgv`. Every build checks each archive against its pin.
 
 ## Checking a release as a user
 

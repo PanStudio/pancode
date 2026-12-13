@@ -245,17 +245,11 @@ export async function buildBundles({ tarball, out, targets = TARGETS, cache, mti
 	}
 }
 
-/** The bundle target of this machine, as scripts/install.sh detects it. */
+/** The bundle target of this machine. A machine no bundle is built for has none; the npm package serves it. */
 export function hostTarget() {
-	const arch = { x64: "x64", arm64: "arm64" }[process.arch];
-	if (!arch) throw new Error(`no bundle for ${process.arch}`);
-	if (process.platform === "darwin") return `darwin-${arch}`;
-	if (process.platform === "win32") return `win-${arch}`;
-	if (process.platform !== "linux") throw new Error(`no bundle for ${process.platform}`);
-	const glibc = process.report.getReport().header.glibcVersionRuntime;
-	if (!glibc) return `linux-${arch}-musl`;
-	const [major, minor] = glibc.split(".").map(Number);
-	return major === 2 && minor < 28 && arch === "x64" ? "linux-x64-glibc-217" : `linux-${arch}`;
+	const target = `${process.platform === "win32" ? "win" : process.platform}-${process.arch}`;
+	if (!runtime.targets[target]) throw new Error(`no bundle for ${target}; known: ${TARGETS.join(", ")}`);
+	return target;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

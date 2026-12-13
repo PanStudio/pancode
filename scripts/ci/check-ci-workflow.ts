@@ -111,15 +111,11 @@ export function checkCiWorkflow(): void {
 		!pantermMacos?.steps?.some(
 			(step) =>
 				step.run?.includes("apps/panterm/macos/build.sh") &&
-				step.run.includes("--target all") &&
-				step.run.includes("darwin-arm64") &&
-				step.run.includes("darwin-x64"),
+				step.run.includes("--target aarch64-apple-darwin") &&
+				step.run.includes("darwin-arm64"),
 		)
 	)
-		fail(
-			"ci-scripts",
-			"panterm-macos must support SHA-256-pinned reuse and build/check both darwin-arm64 and darwin-x64 archives",
-		);
+		fail("ci-scripts", "panterm-macos must support SHA-256-pinned reuse and build/check the darwin-arm64 archive");
 	if (
 		!pantermMacos?.steps?.some(
 			(step) => step.uses?.startsWith("actions/upload-artifact@") && step.with?.name === "panterm-macos",
