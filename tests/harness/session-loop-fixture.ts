@@ -40,8 +40,8 @@ export interface MemorySessionStub {
 
 /**
  * Compact in-memory `SessionContract` stub backing `current`, `pendingCreate`,
- * `tree`, `leafId`, `readEntries`, `append`, `appendEntry`, `replaceEntries`,
- * `checkpoint`, and `close`.
+ * `tree`, `leafId`, `readEntries`, `append`, `appendEntry`, `checkpoint`, and
+ * `close`.
  */
 export function createMemorySessionStub(options: MemorySessionStubOptions = {}): MemorySessionStub {
 	const entries: SessionEntry[] = options.entries ?? [];
@@ -79,9 +79,6 @@ export function createMemorySessionStub(options: MemorySessionStubOptions = {}):
 			} as SessionEntry;
 			entries.push(row);
 			return row;
-		},
-		replaceEntries(next: ReadonlyArray<SessionEntry>) {
-			entries.splice(0, entries.length, ...next);
 		},
 		checkpoint: async () => {},
 		close: async () => {},

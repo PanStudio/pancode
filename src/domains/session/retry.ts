@@ -12,8 +12,9 @@
  *
  * This module is the pure building block for the PanCode equivalent. It:
  *   1. Declares the RetrySettings shape and sensible defaults.
- *   2. Routes generic provider classification through pi-ai 0.87.1's
- *      `isRetryableAssistantError`, retaining only PanCode's local-model delta.
+ *   2. Classifies recovery failures (`classifyRecoveryFailure`), routing generic
+ *      provider classification through `isEngineRetryableAssistantError` while
+ *      retaining PanCode's route policy and local-model delta.
  *   3. Computes the backoff delay for a given attempt (`recoveryRetryDelayMs`)
  *      with the cap the settings declare; callers schedule the wait.
  *   4. Provides `createRetryCountdown` so the TUI can show seconds remaining
@@ -190,23 +191,6 @@ function isSubscriptionRateLimitOrQuotaSignal(errorMessage: string | null | unde
 		isProviderQuotaExhausted(errorMessage) ||
 		NAMED_RATE_LIMIT_PATTERN.test(errorMessage) ||
 		SUBSCRIPTION_QUOTA_PATTERN.test(errorMessage)
-	);
-}
-
-/**
- * True when an error message looks like a transient failure worth retrying
- * (provider backoff, subscription seat rate-limit/quota window, or model load).
- * Context-overflow errors route through compaction + one-shot recovery instead.
- */
-export function isRetryableErrorMessage(errorMessage: string | null | undefined, runtimeId?: string): boolean {
-	if (!errorMessage || isHarmonyTerminalFailure(errorMessage) || isCopilotRefusal(errorMessage)) return false;
-	if (isSubscriptionRuntime(runtimeId)) {
-		if (isSubscriptionRateLimitOrQuotaSignal(errorMessage)) return true;
-	} else if (isProviderQuotaExhausted(errorMessage)) return false;
-	return (
-		isEngineRetryableAssistantError(errorMessage) ||
-		MODEL_LOADING_PATTERN.test(errorMessage) ||
-		isCopilotTransientFailure(errorMessage)
 	);
 }
 

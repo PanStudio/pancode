@@ -104,16 +104,6 @@ export type SessionEntryInput = SessionEntry extends infer T
 		: never
 	: never;
 
-export interface DeleteSessionOptions {
-	/**
-	 * When true, retain current.jsonl on disk and only tombstone meta.json
-	 * (renamed to meta.deleted.json) so `history()` drops the session from
-	 * listings without destroying the transcript. Default false wipes the
-	 * entire session directory.
-	 */
-	keepFiles?: boolean;
-}
-
 export interface SessionCreateInput {
 	/** An existing goal header the new session joins with its first meta write; absent starts its own singleton. */
 	threadId?: string;
@@ -141,12 +131,6 @@ export interface SessionContract {
 	 * modelChange and the like) to the current session.
 	 */
 	appendEntry(entry: SessionEntryInput): SessionEntry;
-	/**
-	 * Atomically replace the current session's rich entry list. Used by
-	 * observation masking to rewrite persisted payload bodies without
-	 * changing turn ids or tree shape.
-	 */
-	replaceEntries(entries: ReadonlyArray<SessionEntry>): void;
 	/** Append a skill activation ledger entry and mirror it into meta.json. */
 	recordSkillActivation(activation: SkillActivation): SkillActivation;
 	/**
@@ -202,11 +186,10 @@ export interface SessionContract {
 	 */
 	switchTurn(turnId: string): SessionMeta;
 	/**
-	 * Persist a display-only label for `turnId`. The marker is a
-	 * SessionInfoEntry with `targetTurnId` + `label` written to the target
-	 * session's current.jsonl. Empty `label` clears the marker. If the target
-	 * session is the current one, writes flow through the live writer;
-	 * otherwise the helper appends directly to that session's transcript.
+	 * Persist a display-only label for `turnId` in the current session. The
+	 * marker is a label entry with `targetTurnId` + `label` written through the
+	 * live writer to the current session's current.jsonl. Empty `label` clears
+	 * the marker.
 	 */
 	editLabel(turnId: string, label: string, sessionId?: string): void;
 	/**
@@ -217,7 +200,7 @@ export interface SessionContract {
 	 */
 	setName(name: string, sessionId?: string): void;
 	/** Refuses the session that is open; `close()` it first. */
-	deleteSession(id: string, opts?: DeleteSessionOptions): void;
+	deleteSession(id: string): void;
 	/** List readable sessions for the current session's working directory, else the process cwd (most-recent first). */
 	history(): ReadonlyArray<SessionMeta>;
 	/** Readable and unreadable sessions for the current session's working directory, else the process cwd. */
