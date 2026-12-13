@@ -824,8 +824,8 @@ describe("safety gate boundary", () => {
 			if (confined) strictEqual(safety.evaluate(plain).policy?.ruleId, "worker-sandbox-contained");
 			strictEqual((await registry.invoke(outward)).kind, "blocked");
 			const escaped = safety.evaluate({ ...readback, args: { ...readback.args, cwd: tmpdir() } });
-			strictEqual(escaped.kind, confined ? "block" : "ask");
-			if (confined) strictEqual(escaped.policy?.ruleId, "bash-cwd-escape");
+			strictEqual(escaped.kind, "block");
+			strictEqual(escaped.policy?.ruleId, "bash-cwd-escape");
 			strictEqual(safety.evaluate({ tool: ToolNames.Bash, args: { command: "git reset --hard" } }).kind, "block");
 			strictEqual(executed(), confined ? 2 : 0);
 		}

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Workspace trust lookup for `.pancode/safety.yaml` now uses the same bounded directory walk as safety policy loading instead of climbing to the filesystem root.
+- Old-style `tar` flag words such as `tar cLf` are now parsed the same way as dash-clustered `tar -cLf` for symlink following and archive operands.
+- Bash policy evaluation now checks trusted project commands and working-directory boundaries before raising the hidden-content confirmation prompt.
+
 - PATH and vendored program resolution on POSIX now verifies execute access for the current user instead of accepting any execute bit.
 - Extension run answer files are now staged under `run-answers/` in the state directory instead of the system temp directory.
 - Path-scoped project rules using negated glob character classes such as `[!a]` now activate properly for directory working paths.

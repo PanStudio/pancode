@@ -71,42 +71,6 @@ export function evaluateBashPolicy(
 		};
 	}
 
-	// A recognized read-only loop proves every value its variable and its `$(find ...)` list can take, so the
-	// hidden-content and substitution rails judge the command with those words masked: any other variable or
-	// substitution still asks.
-	const loopChain =
-		typeof input === "string" &&
-		/(?:^|[\s;&|])for\s/u.test(command) &&
-		bareInlineShellScript(command) === null &&
-		decodedAnsiCCommand(command) === null
-			? { chain: recognizeCommandChain(command, callCwd, workspaceRoot, policy, readScope) }
-			: null;
-	const railCommand = maskSpans(command, loopChain?.chain?.provenSpans ?? []);
-	if (
-		typeof input === "string" &&
-		posture !== "confirmed" &&
-		!contained &&
-		!hiddenContentContained &&
-		hidesShellContent(railCommand, posture)
-	) {
-		return {
-			kind: "ask",
-			reasonCode: HIDDEN_CONTENT_RULE_ID,
-			ruleId: HIDDEN_CONTENT_RULE_ID,
-			reasons: [
-				"shell variables, unparsed shell scripts or interpreter source hide which paths it touches from the safety net, so each such command needs your approval",
-				// A loop over files was the common case in recorded Opus runs; one
-				// command over literal operands does the same without the variable.
-				...(/\bfor\s+[A-Za-z_]\w*\s+in\b/u.test(command)
-					? [
-							"Instead of a loop variable, pass the files as literal operands: `tail -n +1 a.js b.js` prints a header before each file.",
-						]
-					: []),
-			],
-			policySource: "builtin-command-allowlist",
-			execRecognition: "unrecognized",
-		};
-	}
 	const projectMatch = matchingProjectCommand(policy, command, callCwd);
 	if (projectMatch) {
 		const base: Omit<
@@ -142,6 +106,42 @@ export function evaluateBashPolicy(
 				`bash cwd '${callCwd}' escapes workspace root '${workspaceRoot}'; use a typed tool or a project policy entry with explicit cwd`,
 			],
 			policySource: "builtin-command-allowlist",
+		};
+	}
+	// A recognized read-only loop proves every value its variable and its `$(find ...)` list can take, so the
+	// hidden-content and substitution rails judge the command with those words masked: any other variable or
+	// substitution still asks.
+	const loopChain =
+		typeof input === "string" &&
+		/(?:^|[\s;&|])for\s/u.test(command) &&
+		bareInlineShellScript(command) === null &&
+		decodedAnsiCCommand(command) === null
+			? { chain: recognizeCommandChain(command, callCwd, workspaceRoot, policy, readScope) }
+			: null;
+	const railCommand = maskSpans(command, loopChain?.chain?.provenSpans ?? []);
+	if (
+		typeof input === "string" &&
+		posture !== "confirmed" &&
+		!contained &&
+		!hiddenContentContained &&
+		hidesShellContent(railCommand, posture)
+	) {
+		return {
+			kind: "ask",
+			reasonCode: HIDDEN_CONTENT_RULE_ID,
+			ruleId: HIDDEN_CONTENT_RULE_ID,
+			reasons: [
+				"shell variables, unparsed shell scripts or interpreter source hide which paths it touches from the safety net, so each such command needs your approval",
+				// A loop over files was the common case in recorded Opus runs; one
+				// command over literal operands does the same without the variable.
+				...(/\bfor\s+[A-Za-z_]\w*\s+in\b/u.test(command)
+					? [
+							"Instead of a loop variable, pass the files as literal operands: `tail -n +1 a.js b.js` prints a header before each file.",
+						]
+					: []),
+			],
+			policySource: "builtin-command-allowlist",
+			execRecognition: "unrecognized",
 		};
 	}
 	// Command substitution is the content-hiding channel: the net cannot scan
