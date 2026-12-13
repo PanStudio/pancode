@@ -82,12 +82,7 @@ async function readSessionMetaString(source: string, key: "pinnedLeafTurnId" | "
 	}
 }
 
-function formatWorkingSet(
-	id: string,
-	source: string,
-	entries: ReadonlyArray<SessionEntry>,
-	index: PathIndex,
-): string {
+function formatWorkingSet(id: string, source: string, entries: ReadonlyArray<SessionEntry>, index: PathIndex): string {
 	const view = foldWorkingSet(entries);
 	const evictedTokens = [...view.evicted.values()].reduce((sum, state) => sum + state.tokensFreed, 0);
 	const churn = view.itemsEvicted === 0 ? "n/a" : (view.recalls / view.itemsEvicted).toFixed(3);

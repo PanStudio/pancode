@@ -15,12 +15,7 @@ import { makeOraclePolicy, makeRandomPolicy, nonePolicy, resolveReplayPolicy } f
 import { loadPancodeTraces, type ReplayLoadCascade } from "./load-pancode.js";
 import { aggregateReplayMetrics, type ReplayMeasurement } from "./metrics.js";
 import { buildReferenceGraph, type ReferenceGraph } from "./reference-graph.js";
-import {
-	type ReplayPolicyResult,
-	type ReplayReportInput,
-	renderReplayJson,
-	renderReplayMarkdown,
-} from "./report.js";
+import { type ReplayPolicyResult, type ReplayReportInput, renderReplayJson, renderReplayMarkdown } from "./report.js";
 import { replayTrace } from "./runner.js";
 import { generateSyntheticCorpora, SYNTHETIC_CORPORA } from "./synthetic.js";
 
