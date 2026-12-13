@@ -505,6 +505,8 @@ async function executeRunCommand(
 						return 2;
 					}
 				}
+				const reviewSubject = parsed.agentId === undefined ? undefined : await enterReviewSubject(parsed, parsed.agentId);
+				if (typeof reviewSubject === "number") return reviewSubject;
 				if (parsed.steerChannel !== undefined) {
 					const channel = path.resolve(parsed.steerChannel);
 					const refusal = steerChannelRefusal(channel);
@@ -513,8 +515,6 @@ async function executeRunCommand(
 						return 2;
 					}
 				}
-				const reviewSubject = parsed.agentId === undefined ? undefined : await enterReviewSubject(parsed, parsed.agentId);
-				if (typeof reviewSubject === "number") return reviewSubject;
 
 				const noSkills = options.noSkills === true || parsed.noSkills === true;
 				const skillPaths = Array.from(new Set([...(options.skillPaths ?? []), ...parsed.skillPaths]));

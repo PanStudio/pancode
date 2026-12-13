@@ -388,6 +388,17 @@ async function identitySettingsFor(io: Io): Promise<IdentitySettings> {
 	}
 }
 
+async function runtimeConnectionsFor(io: Io): Promise<IdentitySettings["connections"]> {
+	if (io.deps.identitySettings !== undefined) return io.deps.identitySettings.connections;
+	try {
+		const { effectiveSettings } = await import("../core/settings-layers.js");
+		return effectiveSettings(undefined, io.cwd).connections;
+	} catch {
+		// Fall back to user settings when layered project settings cannot be read.
+		return (await identitySettingsFor(io)).connections;
+	}
+}
+
 async function identityFor(io: Io): Promise<LocalIdentity> {
 	const settings = await identitySettingsFor(io);
 	return localIdentity(io.cwd, settings, {
@@ -430,7 +441,7 @@ async function sessionFor(
 	const observations = observeSession(io.stateDir, id);
 	if (observations.length === 0 && meta === undefined) return `no session ${id} in this directory`;
 	const runtime = meta?.connection
-		? (await identitySettingsFor(io)).connections?.find((c) => c.id === meta.connection)?.runtime
+		? (await runtimeConnectionsFor(io))?.find((c) => c.id === meta.connection)?.runtime
 		: undefined;
 	return {
 		id,

@@ -620,7 +620,7 @@ function parseTerminate(args: ReadonlyArray<string>): TerminateArgs | { slug: Er
 	const parsed = parseCommandFlags(args, {
 		force: { kind: "boolean" },
 		json: { kind: "boolean" },
-		reason: { kind: "value" },
+		reason: { kind: "value", freeText: true },
 	});
 	if (!parsed.ok) return { slug: parsed.slug, message: parsed.message };
 	const [id, extra] = parsed.positional;

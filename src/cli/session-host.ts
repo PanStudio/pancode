@@ -158,6 +158,19 @@ function sweepExpiredStartReceipts(activeReceiptPath: string): void {
 		if (filePath === activeReceiptPath) continue;
 		try {
 			if (statSync(filePath).mtimeMs < cutoff) {
+				let keepLive = false;
+				try {
+					const raw = asRecord(readJsonFile(filePath));
+					const sessionId = typeof raw?.sessionId === "string" && raw.sessionId.length > 0 ? raw.sessionId : null;
+					if (sessionId !== null) {
+						const live = liveSessionView(sessionId);
+						keepLive = live !== null && ownerOnThisHost(live) !== "gone";
+					}
+				} catch {
+					// Unreadable or malformed receipts are still swept.
+					keepLive = false;
+				}
+				if (keepLive) continue;
 				rmSync(filePath, { force: true });
 				clearAbandonedStateLock(`${filePath}.lock`);
 			}

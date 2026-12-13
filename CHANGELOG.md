@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `pancode session start --request-id` no longer sweeps the receipt of a session that is still running, `pancode run --review` checks a relative `--steer-channel` in the review worktree it opens, `pancode session terminate --reason` accepts a reason that starts with `--`, `pancode hub update --all` again refuses a package reference given beside it, `pancode verifiers` reads package scripts from the working directory as the verify tool does, and `pancode report` takes the Runtime field from the connection list the session used.
 - Remote-lane sends still queued when the target session resets or the lane bridge disconnects now report a not-delivered notice, the rail's Copy path notice shows the path without terminal control sequences, and wrapped diff lines on approval cards keep their original line's addition or removal color.
 - Delegated ACP calls now fail within a second when the peer exits while a child process keeps its output open instead of waiting for the turn watchdog, steering triage sends chat requests to a decide-capable connection declared `systemOne.engines` kind `llm`, and cancelling `/context recover` no longer holds back idle agent mail.
 - Sessions started in a repository subdirectory now guard ancestor `.pancode/` authority files, load `.pancode/quality.yaml`, `.pancode/validation.yaml` and `.pancode/verifiers.yaml` from the project root across verify, safety and `pancode verifiers`, and ignore task worktrees through `.pancode/.gitignore` instead of editing `.git/info/exclude`.
