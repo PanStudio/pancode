@@ -117,35 +117,40 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-  ci-22:
-    name: ci (22)
+  ci:
+    name: ci (${{ matrix.node }})
     # A skipped required check counts as passed, so this runs even when upstream jobs fail and reports that failure.
     if: ${{ always() && !inputs.release }}
     needs: [classify, check, build-npm]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
     steps:
       - name: Require upstream checks and npm build
         env:
+          NODE_MAJOR: ${{ matrix.node }}
           SCOPE: ${{ needs.classify.outputs.scope }}
           CLASSIFY_RESULT: ${{ needs.classify.result }}
           CHECK_RESULT: ${{ needs.check.result }}
           BUILD_RESULT: ${{ needs.build-npm.result }}
         run: |
           if [ "$CLASSIFY_RESULT" != "success" ]; then
-            echo "ci (22) failed: classify=$CLASSIFY_RESULT" >&2
+            echo "ci ($NODE_MAJOR) failed: classify=$CLASSIFY_RESULT" >&2
             exit 1
           fi
           if [ "$SCOPE" != "full" ]; then
             if [ "$CHECK_RESULT" != "success" ]; then
-              echo "ci (22) failed: check=$CHECK_RESULT (scope=$SCOPE)" >&2
+              echo "ci ($NODE_MAJOR) failed: check=$CHECK_RESULT (scope=$SCOPE)" >&2
               exit 1
             fi
-            echo "ci (22): $SCOPE change verified by check; skipping tarball smoke"
+            echo "ci ($NODE_MAJOR): $SCOPE change verified by check; skipping tarball smoke"
             exit 0
           fi
           if [ "$CHECK_RESULT" != "success" ] || [ "$BUILD_RESULT" != "success" ]; then
-            echo "ci (22) failed: check=$CHECK_RESULT build-npm=$BUILD_RESULT" >&2
+            echo "ci ($NODE_MAJOR) failed: check=$CHECK_RESULT build-npm=$BUILD_RESULT" >&2
             exit 1
           fi
       - name: Use runner scratch for temporary files
@@ -160,7 +165,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ needs.classify.outputs.scope == 'full' }}
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - if: ${{ needs.classify.outputs.scope == 'full' }}
         run: pnpm install --frozen-lockfile
@@ -175,69 +180,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/pancode-search-tools
           key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/ci-tools.mjs') }}
-      - name: Verify package smoke and packed npm install on Node 22
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier package --packed-install
-
-  ci-24:
-    name: ci (24)
-    # A skipped required check counts as passed, so this runs even when upstream jobs fail and reports that failure.
-    if: ${{ always() && !inputs.release }}
-    needs: [classify, check, build-npm]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Require upstream checks and npm build
-        env:
-          SCOPE: ${{ needs.classify.outputs.scope }}
-          CLASSIFY_RESULT: ${{ needs.classify.result }}
-          CHECK_RESULT: ${{ needs.check.result }}
-          BUILD_RESULT: ${{ needs.build-npm.result }}
-        run: |
-          if [ "$CLASSIFY_RESULT" != "success" ]; then
-            echo "ci (24) failed: classify=$CLASSIFY_RESULT" >&2
-            exit 1
-          fi
-          if [ "$SCOPE" != "full" ]; then
-            if [ "$CHECK_RESULT" != "success" ]; then
-              echo "ci (24) failed: check=$CHECK_RESULT (scope=$SCOPE)" >&2
-              exit 1
-            fi
-            echo "ci (24): $SCOPE change verified by check; skipping tarball smoke"
-            exit 0
-          fi
-          if [ "$CHECK_RESULT" != "success" ] || [ "$BUILD_RESULT" != "success" ]; then
-            echo "ci (24) failed: check=$CHECK_RESULT build-npm=$BUILD_RESULT" >&2
-            exit 1
-          fi
-      - name: Use runner scratch for temporary files
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        with:
-          node-version: 24
-          cache: pnpm
-      - if: ${{ needs.classify.outputs.scope == 'full' }}
-        run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        with:
-          name: npm-tarball
-          path: ${{ runner.temp }}/npm-tarball
-      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci/ci-tools.mjs, never from apt.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        with:
-          path: ${{ runner.temp }}/pancode-search-tools
-          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/ci-tools.mjs') }}
-      - name: Verify package smoke and packed npm install on Node 24
+      - name: Verify package smoke and packed npm install on Node ${{ matrix.node }}
         if: ${{ needs.classify.outputs.scope == 'full' }}
         run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier package --packed-install
 

@@ -83,10 +83,21 @@ function exactNodeSpec(spec: string): boolean {
 	return !!match?.[1] && EXACT_VERSION.test(match[1]);
 }
 
+const UVX_REFUSED_FLAGS = ["--index-url", "--extra-index-url", "--default-index", "--with-requirements"] as const;
+
+function matchedFlag(arg: string, flags: readonly string[]): { flag: string; inlineValue?: string } | undefined {
+	for (const flag of flags) {
+		if (arg === flag) return { flag };
+		if (arg.startsWith(`${flag}=`)) return { flag, inlineValue: arg.slice(flag.length + 1) };
+	}
+	return undefined;
+}
+
 /**
- * Every `uvx` or `npx` launch in a pack's `mcp.json` that does not name an exact
- * version: `pkg==x.y.z`, `--from pkg==x.y.z`, or `pkg@x.y.z`. Shared by `hub:pin`,
- * `refreshCommunityRow`, and `hub-review`.
+ * Every `uvx` or `npx` launch in a pack's `mcp.json` that uses a disallowed
+ * index/registry/requirements flag or does not name an exact version:
+ * `pkg==x.y.z`, `--from pkg==x.y.z`, `--with pkg==x.y.z`, or `pkg@x.y.z`.
+ * Shared by `hub:pin`, `refreshCommunityRow`, and `hub-review`.
  */
 export function unpinnedLaunches(root: string): string[] {
 	const file = path.join(root, "mcp.json");
@@ -103,17 +114,111 @@ export function unpinnedLaunches(root: string): string[] {
 		const launcher = path.basename(server.command);
 		if (launcher !== "uvx" && launcher !== "npx") continue;
 		const args = Array.isArray(server.args) ? server.args.map(String) : [];
-		let spec: string | undefined;
 		if (launcher === "uvx") {
-			const from = args.indexOf("--from");
-			spec = from >= 0 ? args[from + 1] : args.find((arg) => !arg.startsWith("-"));
-			if (!spec || !exactPythonSpec(spec))
-				problems.push(`mcpServers.${id}: uvx ${spec ?? "(no package)"} names no exact version`);
+			const specs: string[] = [];
+			let sawFrom = false;
+			let firstPositional: string | undefined;
+			let afterDoubleDash = false;
+			for (let i = 0; i < args.length; i++) {
+				const arg = args[i];
+				if (arg === undefined) continue;
+				if (afterDoubleDash) {
+					if (firstPositional === undefined) firstPositional = arg;
+					continue;
+				}
+				if (arg === "--") {
+					afterDoubleDash = true;
+					continue;
+				}
+				const refused = matchedFlag(arg, UVX_REFUSED_FLAGS);
+				if (refused) {
+					problems.push(`mcpServers.${id}: uvx ${refused.flag} is not allowed`);
+					if (refused.inlineValue === undefined && !(args[i + 1] ?? "-").startsWith("-")) i++;
+					continue;
+				}
+				const specFlag = matchedFlag(arg, ["--from", "--with"]);
+				if (specFlag) {
+					if (specFlag.flag === "--from") sawFrom = true;
+					if (specFlag.inlineValue !== undefined) {
+						if (specFlag.inlineValue.length === 0) {
+							problems.push(`mcpServers.${id}: uvx ${specFlag.flag} requires a package spec`);
+						} else {
+							specs.push(specFlag.inlineValue);
+						}
+					} else {
+						const next = args[i + 1];
+						if (next === undefined || next.startsWith("-")) {
+							problems.push(`mcpServers.${id}: uvx ${specFlag.flag} requires a package spec`);
+						} else {
+							i++;
+							specs.push(next);
+						}
+					}
+					continue;
+				}
+				if (!arg.startsWith("-") && firstPositional === undefined) firstPositional = arg;
+			}
+			for (const spec of specs) {
+				if (!exactPythonSpec(spec)) problems.push(`mcpServers.${id}: uvx ${spec} names no exact version`);
+			}
+			if (!sawFrom && (!firstPositional || !exactPythonSpec(firstPositional))) {
+				problems.push(`mcpServers.${id}: uvx ${firstPositional ?? "(no package)"} names no exact version`);
+			}
 		} else {
-			const flag = args.findIndex((arg) => arg === "-p" || arg === "--package");
-			spec = flag >= 0 ? args[flag + 1] : args.find((arg) => !arg.startsWith("-"));
-			if (!spec || !exactNodeSpec(spec))
-				problems.push(`mcpServers.${id}: npx ${spec ?? "(no package)"} names no exact version`);
+			const specs: string[] = [];
+			let sawPackage = false;
+			let firstPositional: string | undefined;
+			let afterDoubleDash = false;
+			for (let i = 0; i < args.length; i++) {
+				const arg = args[i];
+				if (arg === undefined) continue;
+				if (afterDoubleDash) {
+					if (firstPositional === undefined) firstPositional = arg;
+					continue;
+				}
+				if (arg === "--") {
+					afterDoubleDash = true;
+					continue;
+				}
+				const refused = matchedFlag(arg, ["--registry"]);
+				if (refused) {
+					problems.push(`mcpServers.${id}: npx ${refused.flag} is not allowed`);
+					if (refused.inlineValue === undefined && !(args[i + 1] ?? "-").startsWith("-")) i++;
+					continue;
+				}
+				const specFlag = matchedFlag(arg, ["-p", "--package"]);
+				if (specFlag) {
+					sawPackage = true;
+					if (specFlag.inlineValue !== undefined) {
+						if (specFlag.inlineValue.length === 0) {
+							problems.push(`mcpServers.${id}: npx ${specFlag.flag} requires a package spec`);
+						} else {
+							specs.push(specFlag.inlineValue);
+						}
+					} else {
+						const next = args[i + 1];
+						if (next === undefined || next.startsWith("-")) {
+							problems.push(`mcpServers.${id}: npx ${specFlag.flag} requires a package spec`);
+						} else {
+							i++;
+							specs.push(next);
+						}
+					}
+					continue;
+				}
+				if (arg.startsWith("-p") && arg.length > 2) {
+					sawPackage = true;
+					specs.push(arg.slice(2));
+					continue;
+				}
+				if (!arg.startsWith("-") && firstPositional === undefined) firstPositional = arg;
+			}
+			for (const spec of specs) {
+				if (!exactNodeSpec(spec)) problems.push(`mcpServers.${id}: npx ${spec} names no exact version`);
+			}
+			if (!sawPackage && (!firstPositional || !exactNodeSpec(firstPositional))) {
+				problems.push(`mcpServers.${id}: npx ${firstPositional ?? "(no package)"} names no exact version`);
+			}
 		}
 	}
 	return problems;
@@ -477,7 +582,7 @@ function sameValue(a: unknown, b: unknown): boolean {
  * digest differs from the row's `sha256`, and verifies exact launcher pins,
  * required review digests, and every field stated in the row file.
  */
-export function refreshCommunityRow(
+function refreshCommunityRow(
 	row: RegistryRow,
 	deps: CommunityFetchDeps = defaultDeps,
 	options: { publishers?: PublisherRegistry } = {},
@@ -562,11 +667,13 @@ export function mergeCommunityRows(
 	files: ReadonlyArray<CommunityRowFile>,
 	options: {
 		committedRows: ReadonlyMap<string, RegistryRow>;
-		/** Exact rows from the protected accepted baseline; required in check mode unless `bootstrap` is explicit. */
+		/** Exact rows from the protected accepted baseline; required in check mode when `requireBaseline` is set unless `bootstrap` is explicit. */
 		baselineRows?: ReadonlyMap<string, RegistryRow>;
 		/** Identities already taken by first-party rows; extended with the community rows. */
 		identities: Set<string>;
 		check: boolean;
+		/** When true in check mode, refuse to verify unchanged remote rows without `baselineRows` unless `bootstrap` is explicit. */
+		requireBaseline?: boolean;
 		/** When true in check mode (protected promotion), connected-verify every new or changed remote row against its signed commit. */
 		verifyChanged?: boolean;
 		/** Explicit initial-publication override when no prior published baseline exists. */
@@ -577,7 +684,13 @@ export function mergeCommunityRows(
 ): CommunityMergeResult {
 	const result: CommunityMergeResult = { entries: [], errors: [], failures: [], fetched: 0 };
 	const hasCommunityRows = files.some((file) => file.rows.length > 0);
-	if (options.check && hasCommunityRows && options.baselineRows === undefined && !options.bootstrap) {
+	if (
+		options.check &&
+		options.requireBaseline &&
+		hasCommunityRows &&
+		options.baselineRows === undefined &&
+		!options.bootstrap
+	) {
 		result.errors.push("offline check requires an accepted baseline to verify unchanged remote rows");
 		return result;
 	}

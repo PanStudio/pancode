@@ -116,7 +116,7 @@ export function labelsFor(issue, found = {}) {
 		if (formSection(body, "What happened") !== null) isBug = true;
 	}
 	if (isBug) {
-		const steps = formSection(body, "Steps, if you have them");
+		const steps = formSection(body, "Steps") ?? formSection(body, "Steps, if you have them");
 		if (!steps || steps === "_No response_") add.push("needs-repro");
 	}
 	if (!TRUSTED_ASSOCIATIONS.has(issue.author_association)) add.push("needs-triage");

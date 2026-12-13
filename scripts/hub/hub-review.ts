@@ -3,7 +3,7 @@
 /**
  * Review every community row file that differs from a base ref.
  *
- *   node --import tsx scripts/hub/hub-review.ts --base <ref> [--submission] [--json]
+ *   node --import tsx scripts/hub/hub-review.ts --base <ref> [--head <ref>] [--submission] [--json]
  *
  * Each row's commit is fetched as untrusted data (hooks off, nothing in the
  * tree runs), validated, and its digests recomputed. Schema, path, digest,
@@ -512,21 +512,41 @@ function git(root: string, args: string[]): string {
 	return result.stdout;
 }
 
-/** Paths that differ between the merge base with `base` and the working tree, with both contents. */
-export function changedSince(root: string, base: string): ChangedFile[] {
-	const mergeBase = git(root, ["merge-base", base, "HEAD"]).trim();
-	const names = new Set(
-		[
-			...git(root, ["diff", "--name-only", "--no-renames", mergeBase, "--"]).split("\n"),
-			...git(root, ["ls-files", "--others", "--exclude-standard", "--", "hub/community"]).split("\n"),
-		].filter(Boolean),
-	);
+/**
+ * Paths that differ between the merge base with `base` and `head` (or the working tree when `head` is `"HEAD"`),
+ * with both contents.
+ */
+export function changedSince(root: string, base: string, head = "HEAD"): ChangedFile[] {
+	const mergeBase = git(root, ["merge-base", base, head]).trim();
+	const fromRef = head !== "HEAD";
+	const changedNames = fromRef
+		? git(root, ["diff", "--name-only", "--no-renames", `${base}...${head}`, "--"]).split("\n")
+		: [
+				...git(root, ["diff", "--name-only", "--no-renames", mergeBase, "--"]).split("\n"),
+				...git(root, ["ls-files", "--others", "--exclude-standard", "--", "hub/community"]).split("\n"),
+			];
+	const names = new Set(changedNames.filter(Boolean));
 	return [...names].sort().map((file) => {
-		const full = path.join(root, file);
-		const shown = spawnSync("git", ["show", `${mergeBase}:${file}`], { cwd: root, encoding: "utf8" });
+		const shown = spawnSync("git", ["show", `${mergeBase}:${file}`], {
+			cwd: root,
+			encoding: "utf8",
+			maxBuffer: 64 * 1024 * 1024,
+		});
+		let content: string | undefined;
+		if (fromRef) {
+			const atHead = spawnSync("git", ["show", `${head}:${file}`], {
+				cwd: root,
+				encoding: "utf8",
+				maxBuffer: 64 * 1024 * 1024,
+			});
+			if (atHead.status === 0) content = atHead.stdout;
+		} else {
+			const full = path.join(root, file);
+			if (existsSync(full)) content = readFileSync(full, "utf8");
+		}
 		return {
 			file,
-			...(existsSync(full) ? { content: readFileSync(full, "utf8") } : {}),
+			...(content !== undefined ? { content } : {}),
 			...(shown.status === 0 ? { baseContent: shown.stdout } : {}),
 		};
 	});
@@ -550,8 +570,8 @@ function renderReview(result: HubReviewResult): string {
 	return `${lines.join("\n")}\n`;
 }
 
-function baseCatalogAt(root: string, base: string): HubReviewBaseCatalog | undefined {
-	const mergeBase = git(root, ["merge-base", base, "HEAD"]).trim();
+function baseCatalogAt(root: string, base: string, head = "HEAD"): HubReviewBaseCatalog | undefined {
+	const mergeBase = git(root, ["merge-base", base, head]).trim();
 	const shown = spawnSync("git", ["show", `${mergeBase}:hub/index.yaml`], {
 		cwd: root,
 		encoding: "utf8",
@@ -564,8 +584,8 @@ function baseCatalogAt(root: string, base: string): HubReviewBaseCatalog | undef
  * Publisher enrollment authority comes ONLY from the protected base ref. A candidate PR cannot establish its own
  * signing authority by adding or editing `hub/community/publishers.yaml` in the same change that submits rows.
  */
-function basePublishersAt(root: string, base: string): PublisherRegistry {
-	const mergeBase = git(root, ["merge-base", base, "HEAD"]).trim();
+function basePublishersAt(root: string, base: string, head = "HEAD"): PublisherRegistry {
+	const mergeBase = git(root, ["merge-base", base, head]).trim();
 	const shown = spawnSync("git", ["show", `${mergeBase}:${PUBLISHERS_FILE}`], { cwd: root, encoding: "utf8" });
 	if (shown.status === 0) {
 		try {
@@ -584,11 +604,13 @@ function basePublishersAt(root: string, base: string): PublisherRegistry {
 function main(argv: string[]): number {
 	keepFrontmatterCacheInMemory();
 	let base: string | undefined;
+	let head = "HEAD";
 	let submission = false;
 	let json = false;
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === "--base") base = argv[++i];
+		else if (arg === "--head") head = argv[++i] ?? "";
 		else if (arg === "--submission") submission = true;
 		else if (arg === "--json") json = true;
 		else {
@@ -596,14 +618,14 @@ function main(argv: string[]): number {
 			return 2;
 		}
 	}
-	if (!base) {
-		process.stderr.write("usage: hub-review --base <ref> [--submission] [--json]\n");
+	if (!base || !head) {
+		process.stderr.write("usage: hub-review --base <ref> [--head <ref>] [--submission] [--json]\n");
 		return 2;
 	}
 	const root = path.resolve(import.meta.dirname, "../..");
-	const baseCatalog = baseCatalogAt(root, base);
-	const publishers = basePublishersAt(root, base);
-	const result = reviewHubChanges(changedSince(root, base), {
+	const baseCatalog = baseCatalogAt(root, base, head);
+	const publishers = basePublishersAt(root, base, head);
+	const result = reviewHubChanges(changedSince(root, base, head), {
 		submission,
 		...(baseCatalog ? { baseCatalog } : {}),
 		publishers,

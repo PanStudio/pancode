@@ -29,6 +29,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { egressSetupPinProblems, egressSetupPins } from "../build/build-egress-setup.mjs";
+import { sha256File } from "../build/pinned-zig.mjs";
 import { pnpmArgv } from "../ci/pnpm.mjs";
 import { buildBundles, hostTarget, runtime, TARGETS } from "./bundle.mjs";
 import { ingestPantermAssets, readPantermLockVersion, resolvePantermDirs } from "./panterm.mjs";
@@ -40,7 +41,6 @@ const PUBLISHABLE = /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/u;
 const run = (command, args, options = {}) => execFileSync(command, args, { cwd: root, stdio: "inherit", ...options });
 const read = (command, args, options = {}) =>
 	execFileSync(command, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], ...options }).trim();
-const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 /** The channel a version publishes to, or null for a development version, which is built and tested but never published. */
 export function releaseChannel(version) {
@@ -197,15 +197,24 @@ export async function buildRelease({ out, targets, site, fromNpm, pantermDirs })
 		cache: join(tmpdir(), "pancode-node-cache"),
 		mtime,
 	});
-	const panterm = ingestPantermAssets({
-		pantermDirs: resolvePantermDirs({ cliDirs: pantermDirs ?? [] }),
-		bundleTargets: targets,
-		assetsDir: assets,
-		expectedVersion: readPantermLockVersion(),
-	});
+	const resolvedPantermDirs = resolvePantermDirs({ cliDirs: pantermDirs ?? [] });
+	let panterm = null;
+	if (resolvedPantermDirs.length > 0 || process.env.CI) {
+		panterm = ingestPantermAssets({
+			pantermDirs: resolvedPantermDirs,
+			bundleTargets: targets,
+			assetsDir: assets,
+			expectedVersion: readPantermLockVersion(),
+		});
+	} else {
+		console.log("Skipping PanTerm asset ingestion: no --panterm-dir or PANCODE_PANTERM_DIR provided outside CI.");
+	}
 
 	const names = [tarballName, ...bundles, ...(panterm ? panterm.files : []), ...INSTALLERS].sort();
-	writeFileSync(join(assets, "SHA256SUMS"), names.map((name) => `${sha256(join(assets, name))}  ${name}\n`).join(""));
+	writeFileSync(
+		join(assets, "SHA256SUMS"),
+		names.map((name) => `${sha256File(join(assets, name))}  ${name}\n`).join(""),
+	);
 	writeFileSync(join(out, "release-notes.md"), releaseNotes());
 	if (site) {
 		const staged = join(out, "site.staging");

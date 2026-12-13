@@ -69,7 +69,7 @@ use system `/tmp` or commit run output under `scripts/`.
 - `ci/typecheck-compare.mjs`: `pnpm run typecheck:compare`.
 - `ci/check-hygiene.ts`: thin entrypoint `pnpm run lint` runs after Biome, dispatching the checks in `hygiene/`:
   - `hygiene/context.ts`: shared repo root, process runner, file scanners, and failure accumulator.
-  - `hygiene/code-contracts.ts`: boundaries, case-portable paths, export hygiene, theme/tier/glyph discipline, recursive mkdir.
+  - `hygiene/code-contracts.ts`: boundaries, case-portable paths, export hygiene, theme/glyph discipline, recursive mkdir.
   - `hygiene/docs-and-inventories.ts`: documentation links, settings/env/state-root inventories, README install block, prompts and preconditions.
   - `hygiene/hub-spec.ts`: validates every hub `SKILL.md` and `plugin.json` against the Agent Skills and Agent Plugins specifications.
   - `hygiene/packaging.ts`: `package.json` allowlist vs `release-manifest.json` and `resolvePackageRoot()` call sites.

@@ -63,7 +63,7 @@ export function pollChoiceProblem(choice: string): string | undefined {
 }
 
 /** The ask every participant receives, before the council's own vote directive is appended. */
-export function renderPollQuestion(options: PollCommandOptions): string {
+function renderPollQuestion(options: PollCommandOptions): string {
 	const parts = [
 		"You are one participant in an opinion poll. Answer from your own judgment, independently; do not search the workspace unless the question is about it.",
 		`Question: ${options.question}`,

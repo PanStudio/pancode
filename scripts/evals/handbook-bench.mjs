@@ -199,7 +199,7 @@ function treeFacts(tree) {
 }
 
 /** What a rule asserts that the tree's facts deny; empty when it asserts nothing the table holds. */
-export function contradictions(rule, facts) {
+function contradictions(rule, facts) {
 	const found = [];
 	for (const match of rule.matchAll(/`(pnpm|npm|yarn|bun)(?: run)? ([a-z][\w:.-]*)[^`]*`/g)) {
 		const [, manager, script] = match;
@@ -253,7 +253,7 @@ async function workerCoverage(handbook, reference, tree) {
 }
 
 /** Score `handbook` against `reference` in `tree`. Pure: reads only the tree and the two texts. */
-export async function scoreHandbook({ handbook, reference, tree }) {
+async function scoreHandbook({ handbook, reference, tree }) {
 	const rules = handbookRules(handbook);
 	const vocabulary = checkerVocabulary(tree);
 	const invalid = rules.filter((rule) => missingCitations(tree, rule).length > 0);
@@ -325,7 +325,7 @@ const PATHISH = /`[^`]*`|(?:[\w.@-]+\/)+[\w.*-]+|\b[\w-]+\.(?:[cm]?[jt]sx?|json|
  * A task from one commit: its message with trailers and file names removed, run at the parent, keyed by the
  * files the commit touched. Null when the message is mostly a file list, since the task would leak the key.
  */
-export function replayTask(commit, message, files) {
+function replayTask(commit, message, files) {
 	const lines = message.split("\n").filter((line) => !TRAILER.test(line.trim()));
 	const words = lines.join(" ").split(/\s+/).filter(Boolean);
 	const pathWords = words.filter((word) => /\/|\.(?:[cm]?[jt]sx?|json|md|ya?ml|mjs)\b/.test(word));
@@ -340,7 +340,7 @@ export function replayTask(commit, message, files) {
 }
 
 /** Share of the commit's files the run touched, less a tenth for each file the commit did not need. */
-export function scoreReplay(key, touched) {
+function scoreReplay(key, touched) {
 	const wanted = new Set(key);
 	const hit = touched.filter((file) => wanted.has(file)).length;
 	const extra = touched.filter((file) => !wanted.has(file)).length;
@@ -362,7 +362,7 @@ function replayTasks(commits) {
 // ---------------------------------------------------------------------------
 
 /** Why the environment may not run live arms, or null. The real home and the host's `/tmp` are refused. */
-export function unsafeEnvironment(env, home = homedir()) {
+function unsafeEnvironment(env, home = homedir()) {
 	const tmp = env.TMPDIR;
 	if (!tmp || resolve(tmp) === "/tmp" || resolve(tmp).startsWith("/tmp/")) return "export TMPDIR to a scratch directory";
 	const real = [
@@ -417,7 +417,7 @@ function tokenTotals(frame) {
  * The tool calls a main run made, counted as the harness counts them: one per settled call, a call the output limit
  * cut off is none, and a gateway chain counts as its settled steps (each names the chain in `parentToolCallId`).
  */
-export function mainToolCalls(frames) {
+function mainToolCalls(frames) {
 	const settled = frames.filter((frame) => frame.type === "tool_execution_end" && frame.notRun === undefined);
 	const chains = new Set(settled.map((frame) => frame.parentToolCallId).filter((id) => typeof id === "string"));
 	return settled.filter((frame) => frame.parentToolCallId !== undefined || !chains.has(frame.toolCallId)).length;
@@ -558,7 +558,7 @@ function runOne({ arm, task, round, options, scratch }) {
 }
 
 /** Per arm totals and per task mean and range; a difference is called only when it holds in every round. */
-export function summarize(rows) {
+function summarize(rows) {
 	const arms = [...new Set(rows.map((row) => row.arm))];
 	const tasks = [...new Set(rows.map((row) => row.task))];
 	const cell = (arm, task) => rows.filter((row) => row.arm === arm && row.task === task);

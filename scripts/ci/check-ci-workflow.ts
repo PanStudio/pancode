@@ -26,6 +26,7 @@ export function checkCiWorkflow(): void {
 		environment?: string;
 		permissions?: Record<string, string>;
 		"continue-on-error"?: boolean;
+		strategy?: { "fail-fast"?: boolean; matrix?: { node?: unknown } };
 		steps?: Step[];
 	};
 	const ci = parseYaml(readRoot(".github/workflows/ci.yml")) as {
@@ -60,7 +61,7 @@ export function checkCiWorkflow(): void {
 				);
 			}
 			const expectedIf =
-				name === "ci-22" || name === "ci-24"
+				name === "ci"
 					? requiredCheckIf
 					: fullPushOnlyJobs.has(name)
 						? fullPushIf
@@ -79,21 +80,23 @@ export function checkCiWorkflow(): void {
 		}
 	}
 
-	if (jobs["ci-22"]?.name !== "ci (22)" || jobs["ci-24"]?.name !== "ci (24)")
+	const ciJob = jobs.ci;
+	if (
+		ciJob?.name !== "ci (${{ matrix.node }})" ||
+		ciJob?.strategy?.["fail-fast"] !== false ||
+		!isDeepStrictEqual(ciJob?.strategy?.matrix?.node, [22, 24])
+	)
 		fail("ci-scripts", "preserve the branch-protection check names ci (22) and ci (24)");
-	for (const major of ["22", "24"] as const) {
-		const job = jobs[`ci-${major}`];
-		const needed = Array.isArray(job?.needs) ? job.needs : job?.needs ? [job.needs] : [];
-		if (!needed.includes("build-npm") || !needed.includes("classify") || !needed.includes("check"))
-			fail("ci-scripts", `ci (${major}) must consume classify, check and build-npm`);
-		const first = job?.steps?.[0];
-		if (first?.env?.BUILD_RESULT !== `\${{ needs.build-npm.result }}` || !first.run?.includes("exit 1"))
-			fail("ci-scripts", `ci (${major}) must fail first when upstream checks or build-npm did not succeed`);
-		if (
-			!job?.steps?.some((step) => step.run?.includes("scripts/ci/ci.mjs test") && step.run.includes("--packed-install"))
-		)
-			fail("ci-scripts", `ci (${major}) must verify the built npm tarball with --packed-install`);
-	}
+	const ciNeeds = Array.isArray(ciJob?.needs) ? ciJob.needs : ciJob?.needs ? [ciJob.needs] : [];
+	if (!ciNeeds.includes("build-npm") || !ciNeeds.includes("classify") || !ciNeeds.includes("check"))
+		fail("ci-scripts", "ci must consume classify, check and build-npm");
+	const first = ciJob?.steps?.[0];
+	if (first?.env?.BUILD_RESULT !== `\${{ needs.build-npm.result }}` || !first.run?.includes("exit 1"))
+		fail("ci-scripts", "ci must fail first when upstream checks or build-npm did not succeed");
+	if (
+		!ciJob?.steps?.some((step) => step.run?.includes("scripts/ci/ci.mjs test") && step.run.includes("--packed-install"))
+	)
+		fail("ci-scripts", "ci must verify the built npm tarball with --packed-install");
 
 	const testJobTiers = new Set(
 		(jobs.test?.steps ?? []).flatMap((step) => {

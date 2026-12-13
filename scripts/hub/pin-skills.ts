@@ -24,17 +24,15 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import yaml from "yaml";
-import { ALL_TOOL_NAMES, isMcpToolName } from "../../src/core/tool-names.js";
-import { splitToolList } from "../../src/domains/hub/common-loader.js";
 import { SKILL_BODY_LINE_BUDGET } from "../../src/domains/hub/skills/authoring-check.js";
 import { normalizedSkillHash } from "../../src/domains/hub/skills/content-hash.js";
 import { metadataField, skillMetadata, skillTriggers } from "../../src/domains/hub/skills/skill-metadata.js";
+import { toolSurfaceErrors } from "../hygiene/hub-spec.js";
 
 /** Top-level frontmatter every published catalog skill must carry (hub/_authoring/templates/skill/README.md). */
 const REQUIRED_CORE_KEYS = ["name", "description", "license"] as const;
 /** `metadata` keys every published catalog skill must carry. */
 const REQUIRED_METADATA_KEYS = ["pancode-registry-id", "pancode-source-url"] as const;
-const PANCODE_TOOL_NAMES = new Set<string>(ALL_TOOL_NAMES);
 
 interface PinSkillsOptions {
 	catalogDir?: string;
@@ -88,45 +86,6 @@ function collectPackageDirs(dir: string, rel: string): string[] {
 		else found.push(...collectPackageDirs(child, childRel));
 	}
 	return found;
-}
-
-/**
- * Catalog `allowed-tools` must name PanCode tools in canonical lowercase spelling.
- *
- * Not style enforcement. Claude Code reads the same key with the opposite
- * meaning: it merges the listed names into `alwaysAllowRules.command`, so a
- * declaration there *grants* pre-approval instead of narrowing, and its rule
- * matching is exact string equality with no case folding. PanCode's lowercase
- * names therefore match no Claude tool and stay inert when a catalog skill is
- * dropped into `.claude/skills`. Spelling one of them `Bash` would silently
- * auto-approve Bash in Claude Code for anyone who installed the skill. See
- * hub/packs/skills/README.md, "Claude Code interop".
- */
-function toolSurfaceErrors(skillPath: string, fm: Record<string, unknown>, metadata: Record<string, string>): string[] {
-	const errors: string[] = [];
-	const surfaces: Array<[string, unknown]> = [
-		["allowed-tools", fm["allowed-tools"]],
-		["pancode-disallowed-tools", metadata["pancode-disallowed-tools"]],
-	];
-	for (const [key, value] of surfaces) {
-		if (value === undefined) continue;
-		if (typeof value !== "string" || value.includes(",")) {
-			errors.push(`${skillPath}: ${key} must be one space-separated string`);
-			continue;
-		}
-		for (const entry of splitToolList(value)) {
-			// A full MCP capability name (`mcp_<id>__<tool>`) is PanCode's own spelling;
-			// Claude Code names MCP tools `mcp__<server>__<tool>`, so it stays inert there.
-			if (PANCODE_TOOL_NAMES.has(entry) || isMcpToolName(entry)) continue;
-			const canonical = ALL_TOOL_NAMES.find((tool) => tool === entry.toLowerCase());
-			errors.push(
-				canonical
-					? `${skillPath}: ${key} entry "${entry}" must be spelled "${canonical}"; a capitalized name grants tool approval in Claude Code instead of narrowing`
-					: `${skillPath}: ${key} entry "${entry}" is not a PanCode tool name`,
-			);
-		}
-	}
-	return errors;
 }
 
 function collectEntries(catalogDir: string): { entries: CatalogEntry[]; errors: string[] } {
@@ -198,7 +157,7 @@ function collectEntries(catalogDir: string): { entries: CatalogEntry[]; errors: 
 				triggers = null;
 			}
 		}
-		errors.push(...toolSurfaceErrors(skillPath, fm, metadata));
+		for (const error of toolSurfaceErrors(fm, metadata)) errors.push(`${skillPath}: ${error}`);
 		// The package version lives only in plugin.json; it is what an installed copy compares.
 		const manifestPath = path.join(catalogDir, relPath, "plugin.json");
 		const manifestVersion = existsSync(manifestPath)

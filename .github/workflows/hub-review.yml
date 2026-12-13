@@ -20,8 +20,13 @@ jobs:
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
           fetch-depth: 0
+      - name: Fetch PR head without checking it out
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/heads/pr-head"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -29,9 +34,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Review the changed row files
         env:
-          BASE_REF: ${{ github.base_ref }}
           FROM_FORK: ${{ github.event.pull_request.head.repo.fork }}
         run: >-
           node --import tsx scripts/hub/hub-review.ts
-          --base "origin/$BASE_REF"
+          --base HEAD
+          --head pr-head
           $([ "$FROM_FORK" = "true" ] && echo --submission)

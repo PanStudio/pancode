@@ -21,30 +21,6 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 /** Variables a git-driven runner exports that make a fixture write the shared repository config. */
 const REPOSITORY_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"];
 
-const CONTRACT_SOURCES = [
-	"src/core/telemetry/context-schemas.ts",
-	"src/core/telemetry/dto.ts",
-	"src/core/telemetry/enums.ts",
-	"src/core/telemetry/evidence-schemas.ts",
-	"src/core/telemetry/fact.ts",
-	"src/core/telemetry/host-schemas.ts",
-	"src/core/telemetry/id-schemas.ts",
-	"src/core/telemetry/memory-schemas.ts",
-	"src/core/telemetry/run-schemas.ts",
-	"src/core/telemetry/schemas.ts",
-	"src/core/telemetry/session-schemas.ts",
-	"src/core/telemetry/surface-schemas.ts",
-	"src/core/telemetry/tool-schemas.ts",
-	"src/acp/types.ts",
-	"src/acp/types-capabilities.ts",
-	"src/acp/types-fleet.ts",
-	"src/acp/types-readouts.ts",
-	"src/acp/types-session.ts",
-	"src/acp/types-settings.ts",
-	"src/acp/types-tools.ts",
-	"src/acp/types-views.ts",
-	"src/acp/runtime.ts",
-];
 const TEST_FILE = /\.test\.tsx?$/u;
 const RELATIVE_IMPORT = /(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/gu;
 const MAX_TESTS = 40;
@@ -205,7 +181,15 @@ async function main() {
 		runPnpm("check:gui", ["run", "check:gui"]);
 
 	// 4. Contract freshness.
-	if (changed.some((path) => CONTRACT_SOURCES.includes(path) || /^apps\/pancode-gui\/contracts\/.*\.ts$/u.test(path))) {
+	if (
+		changed.some(
+			(path) =>
+				path.startsWith("src/core/") ||
+				path.startsWith("src/acp/") ||
+				path.startsWith("apps/pancode-gui/contracts/") ||
+				path.startsWith("apps/pancode-gui/server/pancode/"),
+		)
+	) {
 		const generated = spawnSync(
 			process.execPath,
 			[

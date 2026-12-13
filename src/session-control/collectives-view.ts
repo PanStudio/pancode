@@ -161,7 +161,7 @@ export function isCollectiveSettled(collective: CollectiveView): boolean {
 }
 
 /** Derive separate read, collect, and control rights for a collective under D16. */
-export function collectiveRights(
+function collectiveRights(
 	collective: Pick<CollectiveView, "collectedBy">,
 	reader: LedgerReader,
 	inherited: boolean,
@@ -178,7 +178,7 @@ export function collectiveRights(
  * Keeping a contiguous prefix preserves dense sequence indexing for kernel `snapshot` and `deltas` while ensuring
  * no entry appended after the fork turn ever enters a forked session's view.
  */
-export function sliceSourceAtCutoff(source: LedgerSource, cutoff: ForkCutoff): LedgerSource {
+function sliceSourceAtCutoff(source: LedgerSource, cutoff: ForkCutoff): LedgerSource {
 	const cutoffSeq = cutoff.cutoffSeq ?? Number.POSITIVE_INFINITY;
 	const hasCutoffAt = cutoff.cutoffAt !== undefined;
 	const cutoffMs = hasCutoffAt ? Date.parse(cutoff.cutoffAt) : Number.POSITIVE_INFINITY;
@@ -208,7 +208,7 @@ export function sliceSourceAtCutoff(source: LedgerSource, cutoff: ForkCutoff): L
  * (matching the boundary walk in `src/domains/session/fork-journal.ts`). Returns oldest-first so ancestor collectives
  * appear before newer descendant collectives.
  */
-export function readSessionForkAncestors(stateDir: string, sessionId: string): InheritedLedgerSpec[] {
+function readSessionForkAncestors(stateDir: string, sessionId: string): InheritedLedgerSpec[] {
 	const chain: InheritedLedgerSpec[] = [];
 	const seen = new Set<string>([sessionId]);
 	let currentId = sessionId;

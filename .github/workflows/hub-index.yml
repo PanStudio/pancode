@@ -1,20 +1,20 @@
 name: hub index
 
-# Signs and publishes the hub index under /hub-index/ on gh-pages after a change to hub/ lands on the version branch
-# or main. `check` installs dependencies and runs hub:check with no secrets; `publish` runs in the protected
-# hub-signing environment (owner required reviewer, v[0-9][0-9][0-9]* and main branch policy) with no dependency
-# install, signing and verifying with bare Node before minting the pancode-agent App token to push gh-pages.
+# Signs and publishes the hub index under /hub-index/ on gh-pages after a change to hub/ lands on main.
+# `check` installs dependencies and runs hub:check with no secrets; `publish` runs in the protected
+# hub-signing environment (owner required reviewer, main branch policy) with no dependency install,
+# signing and verifying with bare Node before minting the pancode-agent App token to push gh-pages.
 # The checked-out tree is data: this workflow runs hub:check and scripts/hub/hub-sign.mjs, never a script from hub/.
 on:
   push:
-    branches: ['v[0-9][0-9][0-9]*', main]
+    branches: [main]
     # Markdown under hub/ changes no signed bytes, so editing it signs nothing.
     paths: ['hub/**', '!hub/**/*.md']
 
 permissions:
   contents: read
 
-# One queue for every branch, since all of them publish to /hub-index/ on gh-pages.
+# One queue for publications to /hub-index/ on gh-pages.
 concurrency:
   group: hub-index
   cancel-in-progress: false
@@ -24,8 +24,7 @@ jobs:
     name: check hub index
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Off until the repository variable HUB_SIGNING is 'on': 0.9.0 compiles no hub root key, so no client could
-    # verify a signed index, and the hub-signing environment and its key do not exist yet.
+    # Off until the repository variable HUB_SIGNING is 'on' and the hub-signing environment is configured.
     if: vars.HUB_SIGNING == 'on'
     # No environment and no secrets: installs dependencies only to check that hub/index.yaml matches its packs.
     permissions:
