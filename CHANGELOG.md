@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `/campaign` keeps a run's scripted answers under PanCode's own state directory instead of the shared temporary directory.
 - Over ACP, `/fleet share` with no run id picks only from the current session's runs, and a long-lived ACP host no longer keeps every finished worker run's output in memory.
 - A steer or follow-up typed while a run waits on its tools no longer turns off the prompt cache keepalive for the rest of that run.
 - Agent mail that waits on a paused YOLO run or a deferred ACP turn no longer keeps a CPU core busy; it retries once a second.

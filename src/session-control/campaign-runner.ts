@@ -28,7 +28,6 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import os from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import type { ExtensionRunCommandResult, ExtensionRunEnd, ExtensionWorkPlace } from "@pancode/sdk/extension";
 import { makeDirectorySync } from "../core/make-directory.js";
@@ -47,7 +46,7 @@ const isValidRouteSetName = (name: string): boolean =>
 	name !== "prototype";
 
 import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
-import { pancodeConfigDir } from "../core/xdg.js";
+import { pancodeConfigDir, pancodeStateDir } from "../core/xdg.js";
 import {
 	type PancodeLaunch,
 	type RunEnvPolicy,
@@ -702,7 +701,8 @@ export function createCampaignRunner(workspace: string, options?: CampaignRunner
 				const resolved = resolveRunPlace(place);
 				return { cwd: resolved.cwd, root: resolved.workspaceRoot };
 			};
-			const tempRoot = join(os.tmpdir(), "pancode-tui-campaign");
+			// Scripted answers stay in PanCode's own per-user state root, never a fixed directory under the shared temp root.
+			const tempRoot = join(pancodeStateDir(), "run-answers");
 			makeDirectorySync(tempRoot, 0o700);
 			const runs = createExtensionRunService({
 				ceilings: {
