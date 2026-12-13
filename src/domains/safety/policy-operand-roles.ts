@@ -100,11 +100,11 @@ export function bashOperandRoles(command: string): BashOperandRoles {
 	const inner = inlineShellScript(command);
 	if (inner !== null && inner !== command) {
 		const nested = bashOperandRoles(inner);
-		roles.reads.push(...nested.reads);
+		for (const read of nested.reads) roles.reads.push(read);
 		for (const operand of nested.pathOperands) roles.pathOperands.add(operand);
 		for (const operand of nested.opened) roles.opened.add(operand);
-		roles.writes.push(...nested.writes);
-		roles.searches.push(...nested.searches);
+		for (const write of nested.writes) roles.writes.push(write);
+		for (const search of nested.searches) roles.searches.push(search);
 	}
 	let segment: ShellToken[] = [];
 	const flush = () => {

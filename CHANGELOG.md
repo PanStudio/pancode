@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A bash check moved to the background with Alt+B or `background: true` no longer settles as passed on hand-over; its exit status settles the check once `monitor` collects the finished command.
 - Saving settings through the full-settings path now patches only the fields that changed instead of copying project or host layer values into user settings.
 - Dispatch results now report a partly finished worker whose changes were kept as `partial, changes kept` with its own `partial=` header count, matching `collect` and `monitor`.
 - Tailscale peer names, OS labels, tailnet names and display owner logins are now stripped of ANSI escapes, control bytes and bidi marks and capped at 128 characters; the owner login used for Tailscale Serve auth keeps its full length.

@@ -348,8 +348,13 @@ export async function collectBackgroundShell(
 			timedOut: false,
 			waitedMs,
 			command: shell.command,
+			...(shell.cwd !== undefined ? { cwd: shell.cwd } : {}),
 			...(result.details?.exitCode !== undefined ? { exitCode: result.details.exitCode } : {}),
 			...(result.details?.outcome !== undefined ? { outcome: result.details.outcome } : {}),
+			...(result.kind === "error" ? { shellFailed: true } : {}),
+			...(result.details?.checkExitCode !== undefined ? { checkExitCode: result.details.checkExitCode } : {}),
+			...(result.details?.timedOut === true ? { shellTimedOut: true } : {}),
+			...(result.details?.aborted === true ? { shellAborted: true } : {}),
 		},
 	};
 }

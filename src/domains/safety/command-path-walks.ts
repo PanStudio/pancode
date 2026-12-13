@@ -423,8 +423,9 @@ function collectSegmentPathEvents(
 	if (
 		walk.pipedFrom !== null &&
 		walk.events.slice(deletesFrom).some((event) => event.kind === "delete" && event.scope === "input")
-	)
-		walk.events.push(...pipedDeletes(walk.pipedFrom));
+	) {
+		for (const event of pipedDeletes(walk.pipedFrom)) walk.events.push(event);
+	}
 	if (env?.split !== undefined) collectChildScript(env.split, depth, walk);
 	const hiddenScript = hidden === null ? null : segmentShellScript(hidden);
 	if (typeof hiddenScript === "string") collectChildScript(hiddenScript, depth, walk);
@@ -640,7 +641,7 @@ function collectDeleteEvents(argv: ReadonlyArray<string>, out: CommandPathEvent[
 	// misread option value can only add a judged path, never hide the
 	// destination. A remote operand cannot be placed.
 	if (outerIndex !== null && outerCommand === "find" && argv.includes("-delete")) {
-		out.push(...findRootDeletes(argv.slice(outerIndex + 1)));
+		for (const event of findRootDeletes(argv.slice(outerIndex + 1))) out.push(event);
 	}
 	if (outerIndex !== null && outerCommand === "rsync" && argv.some((word) => /^--delete(?:-|$)/u.test(word))) {
 		for (const operand of pathArgs(argv, outerIndex)) {
@@ -657,7 +658,7 @@ function collectDeleteEvents(argv: ReadonlyArray<string>, out: CommandPathEvent[
 	}
 	const outer = commandTokenIndex(argv);
 	if (outer !== null && basenameToken(argv[outer]) === "find") {
-		out.push(...findRootDeletes(argv.slice(outer + 1)));
+		for (const event of findRootDeletes(argv.slice(outer + 1))) out.push(event);
 		return;
 	}
 	out.push({ kind: "delete", target: "<input>", scope: "input" });

@@ -398,11 +398,15 @@ export function unpackedTargets(command: string): UnpackedTarget[] {
 				const dirs = tar.dirs.length > 0 ? tar.dirs.map((entry) => entry.value) : ["."];
 				for (const dir of dirs) targets.push({ path: dir, scope: "tree" });
 			}
-		} else if (step.executable === "unzip") targets.push(...unzipTargets(step.args));
-		else if (step.executable === "git") targets.push(...gitTargets(step.args));
-		else if (step.executable === "patch") targets.push(...patchTargets(step.args));
-		else if (step.executable === "scp" || step.executable === "rsync")
-			targets.push(...copyTargets(step.executable, step.args));
+		} else if (step.executable === "unzip") {
+			for (const target of unzipTargets(step.args)) targets.push(target);
+		} else if (step.executable === "git") {
+			for (const target of gitTargets(step.args)) targets.push(target);
+		} else if (step.executable === "patch") {
+			for (const target of patchTargets(step.args)) targets.push(target);
+		} else if (step.executable === "scp" || step.executable === "rsync") {
+			for (const target of copyTargets(step.executable, step.args)) targets.push(target);
+		}
 	}
 	return targets;
 }
