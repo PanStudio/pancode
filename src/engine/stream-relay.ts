@@ -183,7 +183,8 @@ export function relayStream<O extends StreamOptions>(
 	};
 	const fail = (cause: unknown, phase: RelayPhase, from: number): void => {
 		if (finished) return;
-		const aborted = cause instanceof Error && cause.name === "AbortError";
+		// A cancelled call often dies with a plain network error, so the caller's own signal decides too.
+		const aborted = (cause instanceof Error && cause.name === "AbortError") || callerSignal?.aborted === true;
 		const base: AssistantMessage = {
 			role: "assistant",
 			content: [],

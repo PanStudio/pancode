@@ -40,8 +40,6 @@ interface FleetHostSetupResult {
 	steps?: string[];
 }
 
-const LEGACY_MANAGED_ENTRY_RE =
-	/^"\$HOME\/\.local\/share\/pancode\/workers\/[0-9a-f]{64}\/node_modules\/\.bin\/pancode" worker$/u;
 const MANAGED_CLI_PATH_RE = /^\/.*\/workers\/[0-9a-f]{64}\/node_modules\/\.bin\/pancode$/u;
 const CONTROL_CHARS = /\p{Cc}/u;
 
@@ -49,7 +47,6 @@ const CONTROL_CHARS = /\p{Cc}/u;
 function setupManagesEntry(host: FleetHostSettings): boolean {
 	const entry = host.pancodeEntry?.trim();
 	if (entry === undefined || entry === "" || entry === "pancode worker") return true;
-	if (LEGACY_MANAGED_ENTRY_RE.test(entry)) return true;
 	if (!entry.endsWith(" worker")) return false;
 	const cliPart = entry.slice(0, -" worker".length);
 	if (cliPart.length < 2 || !cliPart.startsWith("'") || !cliPart.endsWith("'")) return false;
