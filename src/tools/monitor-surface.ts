@@ -18,7 +18,7 @@ export const monitorToolSurface = {
 		mode: Type.Optional(
 			StringEnum(["status", "peek", "record", "answer", "list", "wait", "collect", "tools"], {
 				description:
-					"Defaults to status with run_id and list without. answer returns a run's whole sealed answer. tools lists a run's tool calls with outcomes and per-tool totals.",
+					"Defaults to status with run_id and list without. answer returns a run's sealed answer paged by byte offset (pass offset to continue). tools lists a run's tool calls with outcomes and per-tool totals.",
 			}),
 		),
 		batch_id: Type.Optional(Type.String({ description: "Detached batch id (mode=collect)." })),
@@ -26,6 +26,12 @@ export const monitorToolSurface = {
 		timeout_ms: Type.Optional(
 			Type.Number({
 				description: "Max ms to block, at most 600000: mode=wait default 60000, mode=collect default 600000.",
+			}),
+		),
+		offset: Type.Optional(
+			Type.Integer({
+				minimum: 0,
+				description: "UTF-8 byte offset to start reading from (mode=answer, default 0).",
 			}),
 		),
 	}),
