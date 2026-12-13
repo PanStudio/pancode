@@ -1117,12 +1117,13 @@ async function runProofCheck(
 	const proof = check.proof;
 	if (proof === undefined || check.proofCatalogDigest === undefined)
 		return { kind: "error", message: "verify: proof declaration or catalog fingerprint is missing" };
+	const workspace = options?.workspaceRoot ?? process.cwd();
 	let scratch: string | undefined;
 	try {
-		const snapshot = captureProofSnapshot(process.cwd(), proof.inputs, check.proofCatalogDigest);
+		const snapshot = captureProofSnapshot(workspace, proof.inputs, check.proofCatalogDigest);
 		scratch = await mkdtemp(path.join(tmpdir(), "pancode-proof-"));
 		const sandbox = readOnlyMainSandboxPolicy({
-			workspace: process.cwd(),
+			workspace,
 			scratchRoots: [],
 			scratchDir: scratch,
 			...(options?.shellSandbox?.homeReads !== undefined ? { homeReads: options.shellSandbox.homeReads } : {}),
@@ -1141,7 +1142,7 @@ async function runProofCheck(
 			result.details.aborted === true ||
 			result.details.timedOut === true ||
 			result.details.outputCapped === true ||
-			captureProofSnapshot(process.cwd(), proof.inputs) !== snapshot
+			captureProofSnapshot(workspace, proof.inputs) !== snapshot
 		)
 			return {
 				kind: "error",

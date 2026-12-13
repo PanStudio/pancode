@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A proof verification check run against another checkout or worktree now snapshots its inputs and binds its read-only sandbox to that checkout instead of the session directory.
 - A tool result carrying an information-flow label no longer drops its instruction-shaped content warning.
 - A git hook file written after a safety-judge approval no longer joins the hook baseline, so the next git command still asks the operator before running it outside the sandbox.
 - `verify(check="frontend")` now passes network-blocking flags to its headless browser on every platform and, in main sessions where bubblewrap with network isolation is available, runs it inside a read-only, network-disabled OS sandbox while keeping the browser's own renderer sandbox on other hosts.
