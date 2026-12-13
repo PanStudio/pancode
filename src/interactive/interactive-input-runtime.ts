@@ -89,7 +89,7 @@ export interface InteractiveInputRuntimeDeps {
 		onCycleThinking(): void;
 		cycleScopedModelForward(): void;
 		cycleScopedModelBackward(): void;
-		/** Convert the newest attached dispatch into a detached batch and notice the outcome. */
+		/** Send the innermost running command or attached dispatch to the background and notice the outcome (#58). */
 		backgroundActiveDispatch(): void;
 		/**
 		 * Expand or collapse the managed-window Projects/Fleet side rail; absent when unmounted. With `focus` it enters

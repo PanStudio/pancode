@@ -40,6 +40,7 @@ import {
 	RUNTIME_REACH_WORDS,
 	type RunEvidencePresentation,
 	retryCountdown,
+	rowOutcomeCode,
 	runOriginWords,
 	SEP,
 	terminalDetail,
@@ -284,8 +285,10 @@ export function dispatchCardBody(
 	// The card says what went wrong in plain words, folded or open; the receipt's own words are the record's, in /views.
 	const detail = workerFailureHeadline(terminalDetail(row));
 
+	const outcomeCode = rowOutcomeCode(row);
 	const presentation = dispatchStatusPresentation(row.status, {
 		...(row.status === "running" ? { tick: animationStep(Date.now()) } : {}),
+		...(outcomeCode !== null ? { outcomeCode } : {}),
 	});
 	// The function phase is orange, while identity, cost and TTFT keep their own roles.
 	const failure = completedRunFailure(row);

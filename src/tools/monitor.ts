@@ -9,6 +9,7 @@ import {
 	formatEffectiveBudget,
 } from "../core/run-budget-envelope.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { collectiveGrants, pendingGrants } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
@@ -20,6 +21,8 @@ import { isTerminalRunEnvelope, type RunEnvelope } from "../domains/dispatch/typ
 import { summarizeTrustStatus, trustStateWord } from "../domains/evidence/trust-projection.js";
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
+import type { BackgroundWork } from "./background-work.js";
+import { BACKGROUND_SHELL_PREFIX, backgroundShellLabel } from "./background-work.js";
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import {
 	collectiveRequestsAwaitingMain,
@@ -28,7 +31,7 @@ import {
 	requestsAwaitingMain,
 } from "./grant-request-text.js";
 import type { JobOperations } from "./job-types.js";
-import { collectRuns, durableRunEvidence } from "./monitor-collect.js";
+import { collectBackgroundShell, collectRuns, durableRunEvidence } from "./monitor-collect.js";
 import { monitorFleetRoot } from "./monitor-fleet.js";
 import { listJobMonitor, runJobMonitor } from "./monitor-jobs.js";
 import { monitorToolSurface } from "./monitor-surface.js";
@@ -83,6 +86,8 @@ export interface MonitorToolDeps {
 	jobs?: JobOperations;
 	/** The session's fleet launcher, told when a model-started root's result is collected. */
 	fleetRuns?: Pick<FleetRunLauncher, "markCollected">;
+	/** Background `bash` commands owned by this session (#58). */
+	backgroundWork?: BackgroundWork;
 }
 
 /** A revision fence retains changes that land while a durable snapshot is being read. */
@@ -144,7 +149,7 @@ function observeDispatchChanges(
 }
 
 function runLine(run: RunEnvelope): string {
-	const state = run.outcome ?? run.status;
+	const state = isPartialWorkOutcomeCode(run.outcomeCode) ? PARTIAL_WORK_SHORT_LABEL : (run.outcome ?? run.status);
 	return `- ${run.id} agent=${run.agentId} state=${state} host=${run.host?.id ?? "local"} started=${run.startedAt} tokens=${renderFactField(run.spend.totalTokens)}`;
 }
 
@@ -230,7 +235,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 				]
 			: []),
 		`run ${run.id} (${run.agentId})`,
-		`state: ${run.status}${run.outcome ? ` outcome=${run.outcome}` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
+		`state: ${run.status}${run.outcome ? ` outcome=${run.outcome}` : ""}${isPartialWorkOutcomeCode(run.outcomeCode) ? ` (${PARTIAL_WORK_LABEL})` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
 		`connection=${run.connectionId} model=${run.wireModelId} runtime=${run.runtimeKind} host=${run.host?.id ?? "local"}${reroutes}`,
 		`started=${run.startedAt} ended=${run.endedAt ?? "n/a"} exit=${run.exitCode ?? "n/a"}`,
 		`tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}`,
@@ -852,12 +857,32 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolSpec {
 				});
 			}
 			if (mode === "list") {
-				const runs = listRuns(deps, options);
-				if (!deps.jobs || runs.kind === "error") return runs;
-				const jobs = listJobMonitor(deps.jobs);
-				return jobs.kind === "error"
-					? runs
-					: { kind: "ok", output: `${runs.output}\n\n${jobs.output}`, details: { ...runs.details, ...jobs.details } };
+				let listed = listRuns(deps, options);
+				if (listed.kind === "error") return listed;
+				if (deps.jobs) {
+					const jobs = listJobMonitor(deps.jobs);
+					if (jobs.kind === "ok") {
+						listed = {
+							kind: "ok",
+							output: `${listed.output}\n\n${jobs.output}`,
+							details: { ...listed.details, ...jobs.details },
+						};
+					}
+				}
+				const shells = deps.backgroundWork?.list(options?.sessionId) ?? [];
+				if (shells.length > 0) {
+					const shellLines = shells.map((shell) => `${shell.id} ${shell.state}  ${backgroundShellLabel(shell.command)}`);
+					listed = {
+						kind: "ok",
+						output: `${listed.output}\n\nbackground commands:\n${shellLines.join("\n")}`,
+						details: {
+							...listed.details,
+							shellCount: shells.length,
+							shells: shells.map((shell) => ({ id: shell.id, state: shell.state, command: shell.command })),
+						},
+					};
+				}
+				return listed;
 			}
 			if (mode === "collect") {
 				const batchId = batchArg;
@@ -867,11 +892,15 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolSpec {
 				if (batchId.length === 0 && runIds.length === 0) {
 					return { kind: "error", message: "monitor: mode=collect requires batch_id or a non-empty run_ids array" };
 				}
+				const timeoutMs = boundedTimeout(args.timeout_ms, COLLECT_DEFAULT_TIMEOUT_MS);
+				if (batchId.startsWith(BACKGROUND_SHELL_PREFIX)) {
+					return collectBackgroundShell(deps.backgroundWork, batchId, timeoutMs, options?.signal, options?.operatorMail);
+				}
 				return runCollect(
 					deps,
 					batchId,
 					runIds,
-					boundedTimeout(args.timeout_ms, COLLECT_DEFAULT_TIMEOUT_MS),
+					timeoutMs,
 					options?.signal,
 					ownershipFor(deps, options),
 					options?.operatorMail,

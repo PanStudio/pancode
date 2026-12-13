@@ -7,7 +7,8 @@ import { formatElapsed } from "../core/format-time.js";
 import type { RunToolBudgetEnvelope } from "../core/run-budget-envelope.js";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import type { Quantity } from "../core/telemetry/dto-quantities.js";
-import type { HostVerificationStatus } from "../core/telemetry/run-vocabulary.js";
+import type { HostVerificationStatus, RunOutcomeCode } from "../core/telemetry/run-vocabulary.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../core/views/run-lifecycle.js";
 import type { AgentAudience } from "../domains/agents/spec.js";
 import type { CompletedRunCaveat } from "../domains/dispatch/failure-headline.js";
 import { completedRunCaveat, trustSummaryBesideReviewVerdict } from "../domains/dispatch/failure-headline.js";
@@ -79,6 +80,7 @@ export interface DispatchBoardRow {
 	ttft: string | null;
 	/** This session's worker calls on the run's route, for saying whether a silent wait is unusual; running rows only. */
 	routeFirstOutput?: RouteFirstOutput | null;
+	outcomeCode?: RunOutcomeCode | null;
 	outcomeDetail?: string | null;
 	/** Fleet host id; absent renders as the local host. */
 	host?: string;
@@ -338,6 +340,16 @@ export interface DispatchStatusPresentation {
 	token: PancodeToken;
 }
 
+/** The settled run's typed outcome code, from the row itself or its telemetry record. */
+export function rowOutcomeCode(row: Pick<DispatchBoardRow, "outcomeCode" | "telemetry">): RunOutcomeCode | null {
+	return row.outcomeCode ?? row.telemetry?.settled?.outcomeCode ?? null;
+}
+
+/** True when the run settled as declared partial work with kept changes rather than a crash or timeout. */
+export function isPartialWorkRow(row: Pick<DispatchBoardRow, "status" | "outcomeCode" | "telemetry">): boolean {
+	return row.status === "failed" && isPartialWorkOutcomeCode(rowOutcomeCode(row));
+}
+
 /**
  * One presentation per run status, shared by the dispatch cards, the task
  * island, and the footer worker lines so a status never changes glyph or color
@@ -346,7 +358,7 @@ export interface DispatchStatusPresentation {
  */
 export function dispatchStatusPresentation(
 	status: DispatchBoardStatus,
-	options: { compact?: boolean; tick?: number } = {},
+	options: { compact?: boolean; tick?: number; outcomeCode?: RunOutcomeCode | null } = {},
 ): DispatchStatusPresentation {
 	const compact = options.compact === true;
 	switch (status) {
@@ -366,6 +378,14 @@ export function dispatchStatusPresentation(
 		case "completed":
 			return { glyph: GLYPH.ok, label: compact ? "done" : "completed", token: "success" };
 		case "failed":
+			// Declared partial work kept its edits on disk, so it draws as a warning rather than a crash.
+			if (isPartialWorkOutcomeCode(options.outcomeCode)) {
+				return {
+					glyph: GLYPH.warn,
+					label: compact ? PARTIAL_WORK_SHORT_LABEL : PARTIAL_WORK_LABEL,
+					token: "warning",
+				};
+			}
 			return { glyph: GLYPH.error, label: compact ? "fail" : "failed", token: "error" };
 		case "dead":
 			// The watchdog stopped a worker whose heartbeat went silent: the inline card's words, not the ledger's.

@@ -38,8 +38,8 @@ import {
 import type { createLoopGuardRegistration } from "../../engine/loop-guard.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { type AskUserHandler, cancelledAskUserResult } from "../../tools/ask-user.js";
+import { createBackgroundWork } from "../../tools/background-work.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
-import { createDispatchBackgroundRegistry } from "../../tools/dispatch-background.js";
 import { acpHostReadOnlySource } from "../../tools/registry/verdicts.js";
 import { createRegistry } from "../../tools/registry.js";
 import type { BootOptions } from "../boot-options.js";
@@ -155,7 +155,7 @@ interface BootRegistryInput {
 
 /**
  * Stage P8: the main tool registry and its permission bridge, the ask_user and report seams, the task and decision
- * boards with their run links, and dispatch backgrounding.
+ * boards with their run links, and the background-work registry.
  */
 export function buildBootRegistry(stageInput: BootRegistryInput) {
 	const {
@@ -395,13 +395,13 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		// needs the provenance for, and the receipt already carried it here.
 		foldDispatchSkillActivations(session, payload);
 	});
-	// Operator-initiated backgrounding is a TUI affordance: the registry is the
-	// one object the dispatch tool and the keypress both hold.
-	const dispatchBackground = createDispatchBackgroundRegistry();
+	// Shared across bash, dispatch, monitor, turn hooks and the TUI keypress so
+	// both background levels and their shell records live in one registry (#58).
+	const backgroundWork = createBackgroundWork();
 	return {
 		askUserBridge,
+		backgroundWork,
 		decisionBoard,
-		dispatchBackground,
 		reportSession,
 		taskBoard,
 		toolRegistry,

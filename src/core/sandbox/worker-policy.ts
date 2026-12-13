@@ -3,6 +3,7 @@
 
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { isDirectorySync } from "../make-directory.js";
 import { isSameOrDescendant } from "../path-containment.js";
 import { sandboxUsable } from "./availability.js";
 import type { SandboxLaunchTally } from "./launch-record.js";
@@ -316,11 +317,21 @@ export function workerSandboxLine(spec: WorkerSandboxSpec | undefined, availabil
 	// bwrap binds a missing exact-file root with --bind-try, which skips it, so
 	// a command can never create that file. The native write tool can, inside
 	// the same boundary, so the worker is told to seed the file with it first.
-	const missing = spec.writableRoots.filter((root) => !root.endsWith("/") && !existsSync(root));
+	// Directory roots such as cwd and isolated worktrees lack a trailing slash,
+	// so `isDirectorySync` separates them from exact-file roots.
+	const exactFileRoots = spec.writableRoots.filter((root) => !root.endsWith("/") && !isDirectorySync(root));
+	const missing = exactFileRoots.filter((root) => !existsSync(root));
 	const seed =
 		missing.length === 0
 			? ""
 			: ` These write-root files do not exist yet and shell commands cannot create them, so create each with the write tool before any command writes to it: ${missing.join(", ")}.`;
+	// bwrap mounts an exact-file write root inside a read-only parent directory,
+	// so shell unlink fails with EROFS; the host removes admitted paths requested
+	// through limitation(reason: "remove") when the attempt ends.
+	const removeExactFiles =
+		exactFileRoots.length === 0
+			? ""
+			: ' Shell commands cannot remove exact-file writable roots; to remove one, call limitation with reason "remove" and paths naming it, and PanCode removes it when the run ends.';
 	const backend = seatbelt ? "seatbelt (experimental, unverified macOS profile)" : availability.backend;
 	const partial =
 		availability.degraded !== undefined ? ` It is partial: no seccomp baseline (${availability.degraded}).` : "";
@@ -330,7 +341,7 @@ export function workerSandboxLine(spec: WorkerSandboxSpec | undefined, availabil
 			: "";
 	const distReadOnly = spec.readOnlyPaths.some((entry) => path.basename(entry.replace(/\/+$/u, "")) === "dist");
 	const protectedNames = distReadOnly ? ".git, .pancode and dist" : ".git and .pancode";
-	return `Shell sandbox: ${backend}.${partial} Commands you run can write ${writes}; ${protectedNames} stay read-only; ${workerNetworkPhrase(spec, availability)}; credential variables are unset and secret files such as .env and private keys cannot be read, so name a command that needs one in your result instead of working around it.${home}${seed}`;
+	return `Shell sandbox: ${backend}.${partial} Commands you run can write ${writes}; ${protectedNames} stay read-only; ${workerNetworkPhrase(spec, availability)}; credential variables are unset and secret files such as .env and private keys cannot be read, so name a command that needs one in your result instead of working around it.${home}${seed}${removeExactFiles}`;
 }
 
 function workerNetworkPhrase(spec: WorkerSandboxSpec, availability: SandboxAvailability): string {

@@ -71,6 +71,7 @@ function historyRow(run: RunEnvelope, status: DispatchBoardStatus, read: RunResu
 	const startedAt = Date.parse(run.startedAt);
 	const endedAt = Date.parse(run.endedAt ?? run.startedAt);
 	const facts = read.facts;
+	const outcomeCode = run.outcomeCode ?? read.record?.settled?.outcomeCode ?? null;
 	const contract =
 		facts?.contractKind !== undefined && facts.contract !== undefined
 			? { resultContract: { kind: facts.contractKind, conformance: facts.contract } }
@@ -95,6 +96,7 @@ function historyRow(run: RunEnvelope, status: DispatchBoardStatus, read: RunResu
 		...(Number.isFinite(endedAt) ? { settledAtMs: endedAt } : {}),
 		usage: usageOf(read.record),
 		ttft: null,
+		...(outcomeCode !== null ? { outcomeCode } : {}),
 		...(run.outcomeDetail ? { outcomeDetail: run.outcomeDetail } : {}),
 		...(run.host !== undefined ? { host: run.host.id } : {}),
 		// A council's runs fold into one group on a restarted board too, rather than reading as stray researchers.

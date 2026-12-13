@@ -5,6 +5,7 @@ import type { CommsRoundOutcome, CommsRoundRequest } from "../domains/attach/ind
 import type { AutonomyBoundaryAbortReason } from "../domains/safety/index.js";
 import { createConversationEggs } from "../domains/session/easter-eggs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
+import type { BackgroundWork } from "../tools/background-work.js";
 import type { SealedCompletion } from "../tools/finish.js";
 import { type AttachController, type AttachScreenPorts, createAttachController } from "./attach-host.js";
 import type { MachineTurnProjectionHost, MachineTurnRequest, MachineTurnResult } from "./job-turn-types.js";
@@ -941,6 +942,8 @@ export interface CreateChatLoopDeps {
 	 * background registry, which holds exactly the attached calls.
 	 */
 	hasAttachedDispatch?: () => boolean;
+	/** The main session's background registry, passed into tool invocations and read by cancel notices (#58). */
+	backgroundWork?: BackgroundWork;
 	/**
 	 * True on a surface where a person is about to type the next turn. The
 	 * orchestrator wires this false for headless `run`: the pre-warm buys latency
