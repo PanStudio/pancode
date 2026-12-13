@@ -719,7 +719,7 @@ function withBuiltinMetadata<T extends ToolSpec>(spec: T): T {
 export type BuiltinToolSurface = Omit<ToolSpec, "baseActionClass" | "executionMode"> & { name: BuiltinToolName };
 
 export function builtin(spec: BuiltinToolSurface, sourceInfo: ToolSourceInfo): ToolSpec {
-	const row = BUILTIN_TOOLS[spec.name];
+	const row = BUILTIN_TOOLS[spec.name as BuiltinToolName];
 	return withBuiltinMetadata(
 		withSourceInfo({ ...spec, baseActionClass: row.actionClass, executionMode: row.executionMode }, sourceInfo),
 	);

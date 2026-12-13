@@ -9,12 +9,8 @@ export const spec = defineCommandSpec({
 	hidden: false,
 });
 
-const leaf = (
-	path: readonly [string, ...string[]],
-	usage: string,
-	summary = "",
-	effects?: CommandSpec["effects"],
-) => defineCommandSpec({ path, summary, hidden: false, usage, ...(effects !== undefined ? { effects } : {}) });
+const leaf = (path: readonly [string, ...string[]], usage: string, summary = "", effects?: CommandSpec["effects"]) =>
+	defineCommandSpec({ path, summary, hidden: false, usage, ...(effects !== undefined ? { effects } : {}) });
 
 /** Every hub leaf in the order `pancode hub --help` lists them; that list, `--help --all` and `help --json` read these. */
 export const leaves = [
@@ -88,12 +84,9 @@ export const leaves = [
 		"fetch the signed hub index and keep it only when its signatures verify",
 		["read", "write-local", "network"],
 	),
-	leaf(
-		["hub", "status"],
-		"hub status [--json]",
-		"show the kept hub index, its sequences, expiry and revocations",
-		["read"],
-	),
+	leaf(["hub", "status"], "hub status [--json]", "show the kept hub index, its sequences, expiry and revocations", [
+		"read",
+	]),
 	leaf(["hub", "remote", "confirm"], "hub remote confirm <url> [--json]"),
 	leaf(["hub", "sync"], "hub sync [--json]", "", ["read", "write-local", "network"]),
 	leaf(["hub", "push"], "hub push [--json]", "", ["read", "write-local", "network"]),

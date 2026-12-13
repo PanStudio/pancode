@@ -185,7 +185,7 @@ function tokenSubstitutionSegments(tokens: ReadonlyArray<ShellToken>): ShellToke
 		(token.substitutions ?? []).flatMap((script) =>
 			readCommand(script)
 				.nest.filter((entry) => entry.depth < INNER_SHELL_MAX_DEPTH)
-				.map((entry) => entry.tokens),
+				.map((entry) => [...entry.tokens]),
 		),
 	);
 }
@@ -201,19 +201,19 @@ function classifyDestructiveCommand(
 	// C-7: a here-document the parsed call proves is data is content, not shell text (row 287).
 	const text = heredocDataText(command) ?? command;
 	const reading = readCommand(text);
-	const scanned = reading.tokens;
+	const scanned = [...reading.tokens];
 	// Top-level segments plus their command substitutions (not top-level `sh -c` scripts).
 	let inTopLevelScript = false;
 	const segments: ShellToken[][] = [];
 	for (const entry of reading.nest) {
 		if (entry.depth === 0) {
 			inTopLevelScript = false;
-			segments.push(entry.tokens);
+			segments.push([...entry.tokens]);
 		} else if (entry.depth === 1) {
 			inTopLevelScript = entry.via === "script";
-			if (!inTopLevelScript) segments.push(entry.tokens);
+			if (!inTopLevelScript) segments.push([...entry.tokens]);
 		} else if (!inTopLevelScript) {
-			segments.push(entry.tokens);
+			segments.push([...entry.tokens]);
 		}
 	}
 	// FX-1: a `>` in a here-document body is input text, not a redirect, unless a shell may still read that body.

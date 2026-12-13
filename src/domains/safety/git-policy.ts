@@ -640,7 +640,9 @@ export function classifyBashGit(command: string): GitCommandVerdict | null {
 		if (strictest === null || SEVERITY[verdict.class] > SEVERITY[strictest.class]) strictest = verdict;
 	}
 	if (strictest === null) return null;
-	const candidates = invocations.flatMap((invocation) => (invocation.normalized === null ? [] : [invocation.normalized]));
+	const candidates = invocations.flatMap((invocation) =>
+		invocation.normalized === null ? [] : [invocation.normalized],
+	);
 	return {
 		...strictest,
 		effects: computeGitEffects(candidates, strictest.class === "inspect"),

@@ -88,9 +88,7 @@ export function damageControlScans(call: ClassifierCall, classification: Classif
 			command,
 			...(decoded === null ? [] : [decoded]),
 			...shellCommandSegments(command),
-			...readCommand(command).git.flatMap((invocation) =>
-				invocation.normalized === null ? [] : [invocation.normalized],
-			),
+			...readCommand(command).git.flatMap((invocation) => (invocation.normalized === null ? [] : [invocation.normalized])),
 		];
 	}
 	return [serializeArgs(call.args)];

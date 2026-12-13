@@ -484,9 +484,7 @@ function gitTargets(args: ReadonlyArray<string>): string[] {
 	let dir = ".";
 	for (const value of git.chdirs) {
 		dir =
-			path.posix.isAbsolute(value) || value.startsWith("~") || value.startsWith("$")
-				? value
-				: path.posix.join(dir, value);
+			path.posix.isAbsolute(value) || value.startsWith("~") || value.startsWith("$") ? value : path.posix.join(dir, value);
 		out.push(dir);
 	}
 	const globals = args.slice(0, git.subcommandAt);

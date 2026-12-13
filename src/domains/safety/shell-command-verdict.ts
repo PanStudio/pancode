@@ -44,7 +44,8 @@ export type CheckCommandShape = "pure" | "after-change" | "mixed";
 
 export function isCheckStep(step: CommandStepReading): boolean {
 	return (
-		typeof step.check === "number" && checkStepMatch(basenameToken(step.argv[step.check]), step.argv.slice(step.check + 1))
+		typeof step.check === "number" &&
+		checkStepMatch(basenameToken(step.argv[step.check]), step.argv.slice(step.check + 1))
 	);
 }
 

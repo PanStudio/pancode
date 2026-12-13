@@ -45,7 +45,7 @@ function bodiesStayData(script: string): boolean {
 /** Deep token scan skipping quoted inert here-document bodies (FX-9), matching `scanShellLikeDeep(text, 0, true)`. */
 function deepTokensSkippingInertHeredocs(text: string, depth = 0): ShellToken[] {
 	const inert = heredocInertRedirectTokens(text);
-	const tokens = inert === null ? readCommand(text).tokens : [...inert];
+	const tokens = [...(inert ?? readCommand(text).tokens)];
 	if (depth >= INNER_SHELL_MAX_DEPTH) return tokens;
 	const inner = tokens.flatMap((token) =>
 		(token.substitutions ?? []).flatMap((script) => [

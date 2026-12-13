@@ -74,10 +74,7 @@ export function classifyGitOperation(
 		const reason = "git clean -x or -X can delete protected artifacts";
 		// No pathspec, a magic one (`:!src`, `:/`, `:(top)`), a cd or the call's own cwd, or a global option: every path.
 		const matches =
-			clean.paths.length === 0 ||
-			clean.paths.some((spec) => spec.startsWith(":")) ||
-			reading.moved ||
-			git.subcommandAt > 0
+			clean.paths.length === 0 || clean.paths.some((spec) => spec.startsWith(":")) || reading.moved || git.subcommandAt > 0
 				? artifacts.map(({ artifact }) => ({ artifactPath: artifact.path, commandPath: ".", reason }))
 				: matchesForPaths(clean.paths, artifacts, "intersects", reason);
 		if (matches.length > 0) return { kind: "destructive", operation: "git_clean", matches };

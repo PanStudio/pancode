@@ -38,7 +38,7 @@ export function inertQuotedMatch(command: string, pattern: RegExp, ruleId = ""):
 	const tokens = readCommand(command).tokens;
 	if (tokens.some((token) => EXECUTORS.has(token.value))) return false;
 	const ranges: Array<[number, number]> = [];
-	let words: typeof tokens = [];
+	let words: ShellToken[] = [];
 	const flush = (): void => {
 		const program = words[0]?.value;
 		for (let i = 1; i < words.length; i++) {
@@ -344,7 +344,7 @@ interface TextLine {
 /** The simple commands of a line the scanner reads the way bash does, or null when it may not. */
 function readTextLine(command: string, depth: number): TextLine | null {
 	const source = withoutHeredocBodies(command, true);
-	const tokens = readCommand(source).tokens;
+	const tokens = [...readCommand(source).tokens];
 	for (const [index, token] of tokens.entries()) {
 		if (token.unterminated || token.hiddenContent) return null;
 		// A here-document left in place has a body no reader can bound.

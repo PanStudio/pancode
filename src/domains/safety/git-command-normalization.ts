@@ -67,10 +67,7 @@ const GIT_WRAPPER_VALUE_OPTIONS: ReadonlyMap<string, ReadonlySet<string>> = new 
 	["doas", new Set(["-u", "-C"])],
 	["timeout", TRANSPARENT_WRAPPERS.get("timeout") ?? new Set<string>()],
 	["stdbuf", new Set([...(TRANSPARENT_WRAPPERS.get("stdbuf") ?? []), "--input", "--output", "--error"])],
-	[
-		"ionice",
-		new Set([...(TRANSPARENT_WRAPPERS.get("ionice") ?? []), "-p", "--pid", "-P", "--pgid", "-u", "--uid"]),
-	],
+	["ionice", new Set([...(TRANSPARENT_WRAPPERS.get("ionice") ?? []), "-p", "--pid", "-P", "--pgid", "-u", "--uid"])],
 	["taskset", new Set<string>()],
 	["chrt", new Set(["-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"])],
 	[

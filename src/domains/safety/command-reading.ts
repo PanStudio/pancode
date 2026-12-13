@@ -3,8 +3,8 @@
 import { basenameToken, commandTokenIndex, isEnvAssignment, isRelativeCommandPath } from "../../core/command-token.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import {
-	cachedShellScan,
 	COMMAND_SEPARATORS,
+	cachedShellScan,
 	scanShellText,
 	shellCommandArguments,
 	shellCommandWords,
@@ -22,7 +22,7 @@ import { checkStepMatch } from "./validation-check-match.js";
 
 /** One simple-command segment produced by walking the command and its nested substitutions and `-c` scripts. */
 export interface NestedSegment {
-	readonly tokens: ShellToken[];
+	readonly tokens: ReadonlyArray<ShellToken>;
 	readonly depth: number;
 	readonly via: "top" | "substitution" | "script";
 }
@@ -74,15 +74,15 @@ export interface CommandStepReading {
 /** Shared, lazily computed reading of a single bash command string. */
 export interface CommandReading {
 	readonly text: string;
-	readonly tokens: ShellToken[];
-	readonly bodyless: ShellToken[];
+	readonly tokens: ReadonlyArray<ShellToken>;
+	readonly bodyless: ReadonlyArray<ShellToken>;
 	readonly nest: ReadonlyArray<NestedSegment>;
 	readonly nestBodyless: ReadonlyArray<NestedSegment>;
-	readonly deep: ShellToken[];
+	readonly deep: ReadonlyArray<ShellToken>;
 	readonly unparsed: boolean;
-	steps(home?: string): CommandStepReading[];
-	readonly checkSteps: CommandStepReading[];
-	readonly git: GitInvocation[];
+	steps(home?: string): ReadonlyArray<CommandStepReading>;
+	readonly checkSteps: ReadonlyArray<CommandStepReading>;
+	readonly git: ReadonlyArray<GitInvocation>;
 	readonly syntax: ShellScript | null;
 }
 
@@ -118,14 +118,7 @@ function walkLevel(
 				if (depth >= INNER_SHELL_MAX_DEPTH) {
 					state.unparsed = true;
 				} else {
-					const subTokens = walkLevel(
-						substitution,
-						undefined,
-						depth + 1,
-						"substitution",
-						skipHeredocBodies,
-						state,
-					);
+					const subTokens = walkLevel(substitution, undefined, depth + 1, "substitution", skipHeredocBodies, state);
 					if (!skipHeredocBodies) subDeeps.push({ start: token.start, tokens: subTokens });
 				}
 			}
@@ -347,9 +340,9 @@ class LazyCommandReading implements CommandReading {
 		if (/<<(?!<)/u.test(body)) {
 			segments = splitSegments(body === this.text ? this.tokens : scanShellText(body));
 		} else if (body === this.text) {
-			segments = this.nest.map((entry) => entry.tokens);
+			segments = this.nest.map((entry) => [...entry.tokens]);
 		} else {
-			segments = walkNest(body, undefined, false).nest.map((entry) => entry.tokens);
+			segments = walkNest(body, undefined, false).nest.map((entry) => [...entry.tokens]);
 		}
 		for (const segment of segments) {
 			const truncatingRedirects = truncatingRedirectsOf(segment, home);
