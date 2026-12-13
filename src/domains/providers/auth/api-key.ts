@@ -9,6 +9,15 @@ interface EnvironmentApiKeyResolution {
 	source: string | null;
 }
 
+/**
+ * Where a copy of a key variable is stored for a process that cannot see the shell's environment (the desktop
+ * app's background service). Only a connection naming that variable reads it, and only while the variable is unset,
+ * so the copy goes nowhere the variable itself would not.
+ */
+export function envKeyCopyRef(envVar: string): string {
+	return `env:${envVar}`;
+}
+
 export function resolveStoredApiKey(key: string, providerId = "stored-api-key"): string | undefined {
 	const trimmed = key.trim();
 	if (trimmed.length === 0) return undefined;

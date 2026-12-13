@@ -24,7 +24,7 @@ import type { AuthOperationOptions } from "../../../engine/types.js";
 import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import type { RuntimeAuth, RuntimeDescriptor } from "../types/runtime-descriptor.js";
 
-import { normalizeStoredApiKeyRef, resolveEnvironmentApiKey, resolveStoredApiKey } from "./api-key.js";
+import { envKeyCopyRef, normalizeStoredApiKeyRef, resolveEnvironmentApiKey, resolveStoredApiKey } from "./api-key.js";
 
 // Refresh before clock skew or request latency can make a locally valid token fail (#427).
 const OAUTH_EXPIRY_MARGIN_MS = 5 * 60_000;
@@ -301,15 +301,6 @@ function projectKeyResolution(providerId: string, envVar: string, connectionId: 
 				detail: unsetKeyVariableSentence(connectionId, envVar),
 				refused: true,
 			};
-}
-
-/**
- * Where a copy of a key variable is stored for a process that cannot see the shell's environment (the desktop
- * app's background service). Only a connection naming that variable reads it, and only while the variable is unset,
- * so the copy goes nowhere the variable itself would not.
- */
-export function envKeyCopyRef(envVar: string): string {
-	return `env:${envVar}`;
 }
 
 function envKeyCopyDetail(envVar: string): string {
