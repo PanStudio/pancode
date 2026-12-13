@@ -48,8 +48,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 	): BudgetPoolView | string {
 		const shared = readSharedQuotaState(quotaSharedStatePath(), nowMs);
 		const entry = shared.entries.get(provider.id);
-		if (entry === undefined || entry.storedAtMs <= (shared.cleared.get(provider.id) ?? Number.NEGATIVE_INFINITY))
-			return "no cached quota reading";
+		if (entry === undefined) return "no cached quota reading";
 		if (scope === null || scope === undefined || entry.scope !== scope)
 			return "no quota reading for the route's current credential";
 		const view = budgetPoolView(entry.snapshot, nowMs, DEFAULT_QUOTA_CACHE_TTL_MS, "poll");

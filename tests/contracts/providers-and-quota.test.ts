@@ -2575,7 +2575,7 @@ describe("quota poll loop", () => {
 		deepStrictEqual([journaled.get("fp-failed"), journaled.get("fp-ok")], [1, 3]);
 	});
 
-	test("a fresh process serves the shared reading and hold of the same credential only; holds clamp, clears stick, text is redacted (C-19)", async () => {
+	test("a fresh process serves the shared reading and hold of the same credential only; holds clamp, text is redacted (C-19)", async () => {
 		const sharedStatePath = join(mkdtempSync(join(tmpdir(), "pancode-quota-shared-")), "quota-cache.json");
 		let now = 1_000_000;
 		const as = (fake: ReturnType<typeof fakeProvider>, scope: string): QuotaProvider => ({
@@ -2595,13 +2595,6 @@ describe("quota poll loop", () => {
 		await second.resolve(as(good, "acct-b"));
 		await second.resolve(as(limited, "acct-b"));
 		deepStrictEqual([good.fetches(), limited.fetches()], [2, 2]);
-
-		now += 1;
-		second.clear("shared-limited");
-		now += 1;
-		await first.resolve(as(fakeProvider("shared-other", { credential: true }), "acct-a"));
-		await createQuotaCache({ now: () => now, sharedStatePath }).resolve(as(limited, "acct-a"));
-		strictEqual(limited.fetches(), 3);
 
 		const leaky = fakeProvider("shared-leaky", {
 			credential: true,
@@ -2624,7 +2617,6 @@ describe("quota poll loop", () => {
 				version: 2,
 				entries: {},
 				misses: { "shared-good": miss(now, 1e15), "shared-other": miss(now + 3_600_000, 60_000) },
-				cleared: {},
 			}),
 		);
 		const future = fakeProvider("shared-other", { credential: true });

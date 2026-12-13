@@ -55,14 +55,8 @@ interface QuotaCacheOptions {
 }
 
 export interface QuotaCache {
-	/** The cached snapshot when it is still inside the TTL, otherwise null. */
-	read(providerId: string): UsageSnapshot | null;
 	/** The last good snapshot regardless of age, marked stale when expired. */
 	readLastGood(providerId: string): UsageSnapshot | null;
-	/** Store a successful snapshot as the new last good value. */
-	write(snapshot: UsageSnapshot): void;
-	/** Drop one provider's reading and hold, or every one when no id is given, here and in the shared file. */
-	clear(providerId?: string): void;
 	/**
 	 * Serve a fresh snapshot, reading from the provider only when the cached
 	 * value has expired. A failed read falls back to the last good snapshot
@@ -193,35 +187,10 @@ export function createQuotaCache(options: QuotaCacheOptions = {}): QuotaCache {
 	};
 
 	return {
-		read(providerId) {
-			const entry = state.entries.get(providerId);
-			return fresh(entry) ? entry.snapshot : null;
-		},
-
 		readLastGood(providerId) {
 			const entry = state.entries.get(providerId);
 			if (entry === undefined) return null;
 			return within(entry.storedAtMs, ttlMs) ? entry.snapshot : { ...entry.snapshot, stale: true };
-		},
-
-		write(snapshot) {
-			state.misses.delete(snapshot.providerId);
-			state.entries.set(snapshot.providerId, { snapshot, storedAtMs: now() });
-			noteQuotaRead(snapshot, ttlMs, now());
-		},
-
-		clear(providerId) {
-			if (providerId === undefined && sharedStatePath !== undefined) adopt(readSharedQuotaState(sharedStatePath, now()));
-			const ids =
-				providerId === undefined ? [...new Set([...state.entries.keys(), ...state.misses.keys()])] : [providerId];
-			const at = now();
-			for (const id of ids) {
-				state.entries.delete(id);
-				state.misses.delete(id);
-				state.cleared.set(id, at);
-			}
-			// The clear stamp travels with the file, so another process cannot write the cleared reading or hold back.
-			publish();
 		},
 
 		async resolve(provider) {
