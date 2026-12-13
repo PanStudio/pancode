@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { isRecord } from "../../core/type-guards.js";
 import { createRedactionTally, redactSecretsPreservingMarkers } from "../../lib/secrets/redact.js";
 import {
@@ -181,7 +182,7 @@ function seedTaskMemoryBank(bank: TaskMemoryBank, snapshot: TaskMemoryHandoffSna
 
 /** Read only the newest handoff; an older embedded snapshot never shadows a newer brief. */
 function readNewestTaskMemoryHandoff(cwd: string): TaskMemoryHandoffArtifact | null {
-	const directory = join(cwd, ".pancode", "handoffs");
+	const directory = join(pancodeProjectRoot(cwd, "handoffs"), ".pancode", "handoffs");
 	if (!existsSync(directory)) return null;
 	let candidates: Array<{ path: string; mtimeMs: number }>;
 	try {

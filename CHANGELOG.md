@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Task memory handoff seeding and its startup notice now resolve `.pancode/handoffs` from the project root, so sessions started inside a subdirectory find handoffs written at the repository root.
 - A failed memory store write no longer parks the memory guardian as a budget skip: saved-history replay now defers failed files to the next process while continuing, and history mining backs off without repeating the model call, so lesson capture, hygiene and remaining history work keep running between turns.
 - Guardian-approved command lessons now stay approved after many reminder-confirmed sessions instead of being demoted back to notes when newer reminder confirmations push their original approving verdicts out of the 32-verdict window.
 - Conversational lines such as "Forget about it" no longer match and forget a memory that happens to contain those letters inside another word, because non-exact typed forget requests now require at least one content term and whole-word matching.
