@@ -44,12 +44,8 @@ const THREAD_HEADER_EVENTS = [
 	"session.created",
 	"session.renamed",
 	"session.title_changed",
-	"run.enqueued",
 	"run.started",
-	"run.completed",
-	"run.failed",
 	"run.settled",
-	"run.aborted",
 	"approval.requested",
 	"approval.resolved",
 ] as const;

@@ -1224,10 +1224,8 @@ async function executeHubCommand(
 	try {
 		if (args[0] === "inventory") return (await import("./skills-inventory.js")).runSkillsInventory(args.slice(1));
 		let parsed: Parsed;
-		let parsedJson = false;
 		try {
 			parsed = parse(args);
-			parsedJson = parsed.json;
 			if (parsed.help) {
 				process.stdout.write(HELP);
 				return 0;
@@ -1247,8 +1245,7 @@ async function executeHubCommand(
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			const dashDash = args.indexOf("--");
-			const jsonRequested =
-				parsedJson || (dashDash === -1 ? args.includes("--json") : args.slice(0, dashDash).includes("--json"));
+			const jsonRequested = args.slice(0, dashDash === -1 ? undefined : dashDash).includes("--json");
 			writeCliFailure({ path: ["hub"], slug: "usage", message, json: jsonRequested });
 			return 2;
 		}
