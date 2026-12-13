@@ -8,15 +8,16 @@
  * one refresh and one overflow retry a round may earn.
  */
 
-import {
-	type AnthropicMessagesCompat,
-	type Context,
-	getToolStateChanges,
-	isContextOverflow,
-	type OpenAIResponsesCompat,
-	type SystemMessage,
-	type Tool,
+import type {
+	AnthropicMessagesCompat,
+	AssistantMessage,
+	AssistantMessageEvent,
+	Context,
+	OpenAIResponsesCompat,
+	SystemMessage,
+	Tool,
 } from "@earendil-works/pi-ai";
+import { getToolStateChanges, isContextOverflow } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { trackCallFetch } from "../../core/call-failure.js";
 import { createHostPolicyMessage } from "../../core/host-policy-message.js";
@@ -38,9 +39,10 @@ import {
 	withRequestTailDirective,
 } from "../loop-guard-synthesis.js";
 import { applyToolRounds, deterministicSampling, streamToolRound } from "../provider-payload.js";
-import { retryStreamOnce } from "../retry-stream.js";
+import type { RetryHooks } from "../stream-relay.js";
+import { relayStream, retryOnce } from "../stream-relay.js";
 import type { AgentMessage } from "../types.js";
-import { boundWorkerResponse } from "../worker-response-stream.js";
+import { workerResponseStage } from "../worker-response-stream.js";
 import { withResultContractReminder } from "../worker-result-contract.js";
 import { exhaustedChangesDetail, THRASH_CONTEXT_FRACTION } from "../worker-thrash-note.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../worker-tools.js";
@@ -57,6 +59,20 @@ const REASONING_PREFIX_APIS: ReadonlySet<string> = new Set([
 	"azure-openai-responses",
 	"copilot-sdk",
 ]);
+
+/** Match a first-attempt error event before any non-start event reached the caller. */
+const preContentError =
+	(matches: (error: AssistantMessage) => boolean) =>
+	(event: AssistantMessageEvent, forwarded: boolean): true | null =>
+		!forwarded && event.type === "error" && event.reason === "error" && matches(event.error) ? true : null;
+
+/** Replace the deciding error message when recovery throws (e.g. an OAuth refresh remedy). */
+const replaceRecoverError: Pick<RetryHooks<never>, "failed"> = {
+	failed: (cause, phase, event) =>
+		phase === "again" && event?.type === "error"
+			? { ...event.error, stopReason: "error", errorMessage: cause instanceof Error ? cause.message : String(cause) }
+			: undefined,
+};
 
 export function createWorkerStreamFn(scope: WorkerRunScope) {
 	const {
@@ -439,22 +455,11 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 					// (and no encrypted reasoning) when the level is dropped, so a locked round there keeps the run's level:
 					// dropping it made a Codex round miss every cached token and turned thinking off mid-run (FL-16). On copilot-sdk
 					// the dropped level became a setModel on the live session, which read none of its cached prefix (M-20).
-					const source = boundWorkerResponse(
+					const chosenOptions =
+						lockedRound && !REASONING_PREFIX_APIS.has(currentModel.api) ? thinkingOffOptions : attemptOptions;
+					const source = relayStream(
 						currentModel,
-						attemptContext,
-						lockedRound && !REASONING_PREFIX_APIS.has(currentModel.api) ? thinkingOffOptions : attemptOptions,
-						{
-							locked: lockedRound,
-							responseSeconds:
-								input.limits !== undefined
-									? input.limits.time.responseMs / 1000
-									: workerSettings.safety.limits.workerResponseTimeoutMs / 1000,
-							round,
-							onLimit: (outcomeCode, detail) => {
-								phase.seal(detail);
-								emit({ type: "pancode_run_outcome", payload: { outcomeCode, detail } });
-							},
-						},
+						chosenOptions,
 						(boundedOptions) =>
 							engineStreamSimple(currentModel, attemptContext, {
 								...boundedOptions,
@@ -481,6 +486,20 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 									await boundedOptions?.onProviderStreamEvent?.(data, eventModel);
 								},
 							}),
+						[
+							workerResponseStage(currentModel, attemptContext, {
+								locked: lockedRound,
+								responseSeconds:
+									input.limits !== undefined
+										? input.limits.time.responseMs / 1000
+										: workerSettings.safety.limits.workerResponseTimeoutMs / 1000,
+								round,
+								onLimit: (outcomeCode, detail) => {
+									phase.seal(detail);
+									emit({ type: "pancode_run_outcome", payload: { outcomeCode, detail } });
+								},
+							}),
+						],
 					);
 					return (
 						scope.workerTelemetry?.observe(source, (message) => {
@@ -500,16 +519,16 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 		// retry of the same request, as the main turn does; a failed refresh ends
 		// the round with the login remedy (#427).
 		const admitted = contextGuard.inputTokens + handbackSurfaceTokens;
-		const authRetried = retryStreamOnce(
+		const authRetried = retryOnce(
 			request(messages, admitted),
-			(error) => isProviderAuthRejection(error.errorMessage, scope.callTracking?.httpStatus()),
+			preContentError((error) => isProviderAuthRejection(error.errorMessage, scope.callTracking?.httpStatus())),
 			async () => {
 				const apiKey = await refreshWorkerOAuthKey();
 				if (apiKey === null) return null;
 				roundApiKey = apiKey;
 				return request(messages, admitted);
 			},
-			{ onRecoverError: "replace" },
+			replaceRecoverError,
 		);
 		// A server that refuses the contract's schema before answering gets the
 		// same round once without it; the prompt and validator still hold the
@@ -517,29 +536,24 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 		const first =
 			contractFormat === undefined
 				? authRetried
-				: retryStreamOnce(
+				: retryOnce(
 						authRetried,
-						(error) => isResponseSchemaRejection(error.errorMessage),
+						preContentError((error) => isResponseSchemaRejection(error.errorMessage)),
 						async () => {
 							scope.contractResponseFormat = undefined;
 							requestOptions = optionsWith(workerResponseFormat);
 							return request(messages, admitted);
 						},
-						{ onRecoverError: "replace" },
+						replaceRecoverError,
 					);
 		// The server is the authority on its own limit. An unreported window, a
 		// window that changed since it was resolved, or a server tokenizer that
 		// counts above PanCode's estimate all surface as a server overflow. It earns
 		// one reversible eviction and one retry; a second overflow is final.
-		return retryStreamOnce(
-			first,
-			isContextOverflow,
-			() => {
-				const projected = contextGuard.recover(pressure);
-				return projected ? request(projected, contextGuard.inputTokens) : null;
-			},
-			{ onRecoverError: "keep" },
-		);
+		return retryOnce(first, preContentError(isContextOverflow), () => {
+			const projected = contextGuard.recover(pressure);
+			return projected ? request(projected, contextGuard.inputTokens) : null;
+		});
 	};
 	return streamFn;
 }

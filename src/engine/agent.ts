@@ -40,11 +40,13 @@ export { bindCodexUserTurn as setEngineCodexUserTurn } from "./apis/codex-turn-s
 import { settleEngineTerminalTurn } from "./ai.js";
 import { engineMainStreamSimple, engineStreamSimple } from "./api-registry.js";
 import type { PinnedPromptPrefix } from "./apis/anthropic-system-split.js";
-import { filterAssistantProseStream } from "./assistant-prose-stream.js";
+import { proseStage } from "./assistant-prose-stream.js";
 import { LoopAgent } from "./loop.js";
-import { guardToolArgumentStream } from "./tool-argument-stream.js";
+import type { RelayStage } from "./stream-relay.js";
+import { relayStream, retryOnce } from "./stream-relay.js";
+import { toolArgumentStage } from "./tool-argument-stream.js";
 import { LLM_MESSAGE_ROLES, zeroUsage } from "./types.js";
-import { routeUnattachedToolCalls } from "./unattached-tool-call.js";
+import { unattachedStage } from "./unattached-tool-call.js";
 
 type EngineStreamFn = (...args: Parameters<typeof engineStreamSimple>) => ReturnType<StreamFn>;
 
@@ -119,13 +121,12 @@ function batchAwareBeforeToolCall(
 	};
 }
 
-function refusedStream(
+function refusedMessage(
 	request: EngineStreamRequest,
 	reason: string,
 	aborted = false,
 	modelRouteRefusal?: ModelRouteRefusal,
-): ReturnType<StreamFn> {
-	const stream = createAssistantMessageEventStream();
+): AssistantMessage {
 	const message: AssistantMessage = {
 		role: "assistant",
 		content: [],
@@ -138,6 +139,17 @@ function refusedStream(
 		timestamp: Date.now(),
 	};
 	if (modelRouteRefusal !== undefined) Object.assign(message, { modelRouteRefusal });
+	return message;
+}
+
+function refusedStream(
+	request: EngineStreamRequest,
+	reason: string,
+	aborted = false,
+	modelRouteRefusal?: ModelRouteRefusal,
+): ReturnType<StreamFn> {
+	const stream = createAssistantMessageEventStream();
+	const message = refusedMessage(request, reason, aborted, modelRouteRefusal);
 	stream.push({ type: "error", reason: aborted ? "aborted" : "error", error: message });
 	return stream;
 }
@@ -245,23 +257,18 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 			pancodeProviderCompaction: () => providerCompactionPolicies.get(agent)?.() === true,
 			...(authResolvedByHost ? { pancodeAuthResolved: true } : {}),
 		} as typeof streamOptions;
+		// The main session's transcript stream already runs prose and tool-argument guards inside the engine registry's
+		// relay, so only a custom streamFn needs them here.
+		const guardCustomDelegate = streamFn !== undefined && !delegateGuardsToolArguments;
 		const delegate = (guarded: typeof streamOptions) =>
 			streamFn ? streamFn(model, resolvedRequestContext(context), guarded) : transcriptStreamFn(model, context, guarded);
-		const open = async () =>
-			refuseOnServedModelMismatch(
-				routeUnattachedToolCalls(
-					filterAssistantProseStream(
-						await ((streamFn || transcriptStreamFn !== engineStreamSimple) && !delegateGuardsToolArguments
-							? guardToolArgumentStream(model, context, streamOptions, delegate)
-							: delegate(streamOptions)),
-						model,
-					),
-					resolvedRequestContext(context).tools,
-					model,
-				),
-				model.id,
-				refuseServedModelMismatch?.(model) === true,
-			);
+		const open = () =>
+			relayStream(model, streamOptions, delegate, [
+				refuseServedModelMismatch?.(model) === true && servedModelMismatchStage(model.id),
+				unattachedStage(resolvedRequestContext(context).tools),
+				guardCustomDelegate && proseStage(model),
+				guardCustomDelegate && toolArgumentStage(model, context),
+			]);
 		const marker = normalizeContext(context)
 			.messages.map(providerCheckpointFromMessage)
 			.find((handle) => handle !== undefined);
@@ -281,50 +288,27 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 				? providerCheckpointCompatibility(marker, model, streamOptions?.apiKey)
 				: "setting-off";
 		if (preflight !== null) await rebuild(preflight);
-		const output = createAssistantMessageEventStream();
-		void (async () => {
-			let retried = preflight !== null;
-			try {
-				for (;;) {
-					let retryReason: string | null = null;
-					let start:
-						| Extract<Awaited<ReturnType<typeof open>> extends AsyncIterable<infer E> ? E : never, { type: "start" }>
-						| undefined;
-					try {
-						const source = await open();
-						for await (const event of source) {
-							if (event.type === "start") {
-								start = event;
-								continue;
-							}
-							if (!retried && event.type === "error") retryReason = portableReplayReason(event.error.errorMessage ?? "");
-							if (retryReason !== null) break;
-							if (start) {
-								output.push(start);
-								start = undefined;
-							}
-							output.push(event);
-						}
-					} catch (error) {
-						retryReason = !retried ? portableReplayReason(error instanceof Error ? error.message : String(error)) : null;
-						if (retryReason === null) throw error;
-					}
-					if (retryReason === null) break;
-					retried = true;
-					await rebuild(retryReason);
-				}
-				output.end();
-			} catch (error) {
-				const failure = await refusedStream(
-					{ model, context, options: streamOptions },
-					error instanceof Error ? error.message : String(error),
-					streamOptions?.signal?.aborted,
-				);
-				for await (const event of failure) output.push(event);
-				output.end();
-			}
-		})();
-		return output;
+		const alreadyRetried = preflight !== null;
+		return retryOnce(
+			open(),
+			(event) => (!alreadyRetried && event.type === "error" ? portableReplayReason(event.error.errorMessage ?? "") : null),
+			async (reason) => {
+				await rebuild(reason);
+				return open();
+			},
+			{
+				thrown: (cause) =>
+					alreadyRetried ? null : portableReplayReason(cause instanceof Error ? cause.message : String(cause)),
+				failed: (cause, phase) =>
+					phase === "attempt" || phase === "again"
+						? refusedMessage(
+								{ model, context, options: streamOptions },
+								cause instanceof Error ? cause.message : String(cause),
+								streamOptions?.signal?.aborted,
+							)
+						: undefined,
+			},
+		);
 	};
 	const admit: StreamFn = (model, context, streamOptions) => {
 		if (!beforeStreamRequest) return invoke(model, context, streamOptions);
@@ -420,27 +404,16 @@ const PROVIDER_FALLBACK = "pancodeProviderFallback";
  * and no surface grades the turn done. Ids are compared after `sameServedModel`'s canonicalization; a response that
  * reports no id passes unchanged.
  */
-function refuseOnServedModelMismatch(
-	source: ReturnType<typeof createAssistantMessageEventStream>,
-	requestedModelId: string,
-	guarded: boolean,
-): ReturnType<typeof createAssistantMessageEventStream> {
-	if (!guarded) return source;
-	const output = createAssistantMessageEventStream();
-	void (async () => {
-		// The upstream stream turns its own failures into an error event (`routeUnattachedToolCalls`), so iteration ends.
-		for await (const event of source) {
-			const served =
-				event.type === "done"
-					? servedModelMismatch(
-							requestedModelId,
-							(event.message as { responseModelIdObservation?: unknown }).responseModelIdObservation,
-						)
-					: null;
-			if (event.type !== "done" || served === null) {
-				output.push(event);
-				continue;
-			}
+function servedModelMismatchStage(requestedModelId: string): RelayStage {
+	return {
+		name: "served-model-mismatch",
+		event(event) {
+			if (event.type !== "done") return event;
+			const served = servedModelMismatch(
+				requestedModelId,
+				(event.message as { responseModelIdObservation?: unknown }).responseModelIdObservation,
+			);
+			if (served === null) return event;
 			const refusal: ModelRouteRefusal = { code: "served_model_mismatch", requested: requestedModelId, served };
 			const error = {
 				...event.message,
@@ -451,11 +424,9 @@ function refuseOnServedModelMismatch(
 				// The call itself completed: its settlement records this stop and the usage kept above, not an unsettled error.
 				settledStopReason: event.message.stopReason,
 			};
-			output.push({ type: "error", reason: "error", error });
-		}
-		output.end();
-	})();
-	return output;
+			return { type: "error", reason: "error", error };
+		},
+	};
 }
 
 /** The reason the adapter replayed a native checkpoint portably for the request these options send, if it did. */

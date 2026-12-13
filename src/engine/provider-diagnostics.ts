@@ -3,13 +3,14 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import type { Api, AssistantMessageEventStream, Model, StreamOptions } from "@earendil-works/pi-ai";
-import type { ConnectionCacheSettings } from "../domains/providers/types/connection-descriptor.js";
+import type { Api, Model, StreamOptions } from "@earendil-works/pi-ai";
 import type { PinnedPromptPrefix } from "./apis/anthropic-system-split.js";
 import { splitAnthropicSystem } from "./apis/anthropic-system-split.js";
 import { splitCodexInstructions } from "./apis/codex-instructions-split.js";
 import { splitOpenAISystem } from "./apis/openai-system-split.js";
+import { modelRoute } from "./apis/route.js";
 import { findEngineEnvKeys } from "./env-api-keys.js";
+import type { RelayStage } from "./stream-relay.js";
 
 /** GPT-5.6 and later on the public Responses API: cache lookup at breakpoints, explicit marks accepted (PV-3). */
 function explicitPromptCacheMode(model: Model<Api>): boolean {
@@ -26,8 +27,6 @@ function explicitPromptCacheMode(model: Model<Api>): boolean {
  */
 export type ProviderCallScope = "main" | "side";
 
-type PancodeCacheMetadata = { pancode?: { cache?: ConnectionCacheSettings; mainThreadCacheRetention?: "long" } };
-
 /**
  * The cache retention a request takes once the request, the connection, the Anthropic environment override and the
  * main-thread default have spoken, in that order (#422). The cache keepalive reads the same answer (#423).
@@ -37,7 +36,7 @@ export function effectiveCacheRetention(
 	options: StreamOptions | undefined,
 	scope: ProviderCallScope,
 ): StreamOptions["cacheRetention"] {
-	const metadata = (model as Model<Api> & PancodeCacheMetadata).pancode;
+	const metadata = modelRoute(model);
 	const requested = options?.cacheRetention ?? metadata?.cache?.retention;
 	if (requested !== undefined || model.api !== "anthropic-messages") return requested;
 	const retention = process.env.PANCODE_ANTHROPIC_CACHE_RETENTION;
@@ -58,120 +57,140 @@ function isValidCopilotBillableOption(value: unknown): value is CopilotBillableO
 }
 
 /** Process-owned opt-in reaches every native engine call, including prewarm and workers. */
-export function instrumentProviderCall<T extends StreamOptions>(
-	model: Model<Api>,
-	options: T | undefined,
-	invoke: (options: T | undefined) => AssistantMessageEventStream,
-	scope: ProviderCallScope = "side",
-): AssistantMessageEventStream {
-	const retention = effectiveCacheRetention(model, options, scope);
-	let effective =
-		options?.cacheRetention !== undefined || retention === undefined
-			? options
-			: ({ ...options, cacheRetention: retention } as T);
-	if (effective !== undefined) {
-		const { pancodePinnedPrefix, pancodeCopilotBillable, ...rest } = effective as T & {
-			pancodePinnedPrefix?: PinnedPromptPrefix;
-			pancodeCopilotBillable?: unknown;
-		};
-		const keepBillable = model.api === "copilot-sdk" && isValidCopilotBillableOption(pancodeCopilotBillable);
-		const providerOptions = keepBillable ? { ...rest, pancodeCopilotBillable } : rest;
-		if (pancodePinnedPrefix !== undefined) {
-			// PanCode's compiler metadata never reaches Pi or a provider option surface (#423). PanCode's own Copilot adapter
-			// builds the session's system message itself, so a main call hands it the boundary (row 335).
-			effective = (
-				scope === "main" && model.api === "copilot-sdk"
-					? { ...providerOptions, pancodeCopilotPinnedPrefix: pancodePinnedPrefix }
-					: providerOptions
-			) as T;
-			const longRetention = effective.cacheRetention === "long";
-			// Only the main thread splits; workers, side calls and any other API keep the request Pi built.
-			const split =
-				scope !== "main"
-					? undefined
-					: model.api === "anthropic-messages"
-						? splitAnthropicSystem
-						: model.api === "openai-codex-responses"
-							? splitCodexInstructions
-							: model.api === "openai-responses" && explicitPromptCacheMode(model)
-								? (payload: unknown, prefix: PinnedPromptPrefix) => splitOpenAISystem(payload, prefix, longRetention)
-								: undefined;
-			if (split !== undefined) {
-				const onPayload = effective.onPayload;
-				effective = {
-					...effective,
-					onPayload: async (payload: unknown, currentModel: Model<Api>) => {
-						const replacement = await onPayload?.(payload, currentModel);
-						return split(replacement === undefined ? payload : replacement, pancodePinnedPrefix);
-					},
-				} as T;
+export function providerCallStage(model: Model<Api>, scope: ProviderCallScope = "side"): RelayStage {
+	let finish: ((terminal: { response: unknown } | { error: string }) => void) | undefined;
+	let closeDump: (() => void) | undefined;
+	return {
+		name: "provider-diagnostics",
+		options(options) {
+			const retention = effectiveCacheRetention(model, options, scope);
+			let effective: StreamOptions | undefined =
+				options?.cacheRetention !== undefined || retention === undefined
+					? options
+					: { ...options, cacheRetention: retention };
+			if (effective !== undefined) {
+				const { pancodePinnedPrefix, pancodeCopilotBillable, ...rest } = effective as StreamOptions & {
+					pancodePinnedPrefix?: PinnedPromptPrefix;
+					pancodeCopilotBillable?: unknown;
+				};
+				const keepBillable = model.api === "copilot-sdk" && isValidCopilotBillableOption(pancodeCopilotBillable);
+				const providerOptions = keepBillable ? { ...rest, pancodeCopilotBillable } : rest;
+				if (pancodePinnedPrefix !== undefined) {
+					// PanCode's compiler metadata never reaches Pi or a provider option surface (#423). PanCode's own Copilot adapter
+					// builds the session's system message itself, so a main call hands it the boundary (row 335).
+					const pinned: StreamOptions & { pancodeCopilotPinnedPrefix?: PinnedPromptPrefix } =
+						scope === "main" && model.api === "copilot-sdk"
+							? { ...providerOptions, pancodeCopilotPinnedPrefix: pancodePinnedPrefix }
+							: providerOptions;
+					effective = pinned;
+					const longRetention = pinned.cacheRetention === "long";
+					// Only the main thread splits; workers, side calls and any other API keep the request Pi built.
+					const split =
+						scope !== "main"
+							? undefined
+							: model.api === "anthropic-messages"
+								? splitAnthropicSystem
+								: model.api === "openai-codex-responses"
+									? splitCodexInstructions
+									: model.api === "openai-responses" && explicitPromptCacheMode(model)
+										? (payload: unknown, prefix: PinnedPromptPrefix) => splitOpenAISystem(payload, prefix, longRetention)
+										: undefined;
+					if (split !== undefined) {
+						const onPayload = pinned.onPayload;
+						effective = {
+							...pinned,
+							onPayload: async (payload: unknown, currentModel: Model<Api>) => {
+								const replacement = await onPayload?.(payload, currentModel);
+								return split(replacement === undefined ? payload : replacement, pancodePinnedPrefix);
+							},
+						};
+					}
+				} else if ("pancodeCopilotBillable" in effective && !keepBillable) {
+					effective = providerOptions;
+				}
 			}
-		} else if ("pancodeCopilotBillable" in effective && !keepBillable) {
-			effective = providerOptions as T;
-		}
-	}
-	const path = process.env.PANCODE_PROVIDER_DUMP_PATH;
-	if (!path) return invoke(effective);
-	let sink: number;
-	try {
-		sink = openDump(path);
-	} catch (error) {
-		// A dump that cannot be opened (a directory, a refused file) never fails the call it would have recorded.
-		if (!unopenableDumpPaths.has(path)) {
-			unopenableDumpPaths.add(path);
-			process.emitWarning(
-				`Provider diagnostic dump could not be opened: ${error instanceof Error ? error.message : String(error)}`,
-				{ code: "PANCODE_PROVIDER_DUMP_FAILED" },
-			);
-		}
-		return invoke(effective);
-	}
-	const payloads: unknown[] = [];
-	const redact = diagnosticSerializer(model, effective);
-	const callId = randomUUID();
-	const onPayload = effective?.onPayload;
-	const instrumented = {
-		...effective,
-		onPayload: async (payload: unknown, currentModel: Model<Api>) => {
-			// Caller-owned thinking/tool/schema patches finish first. Snapshot now:
-			// providers and callbacks can retain or mutate their objects afterward.
-			const replacement = await onPayload?.(payload, currentModel);
+			const path = process.env.PANCODE_PROVIDER_DUMP_PATH;
+			if (!path) return effective;
+			let sink: number;
 			try {
-				payloads.push(JSON.parse(redact(replacement === undefined ? payload : replacement)));
-			} catch {
-				payloads.push({ diagnosticError: "payload could not be serialized" });
+				sink = openDump(path);
+			} catch (error) {
+				// A dump that cannot be opened (a directory, a refused file) never fails the call it would have recorded.
+				if (!unopenableDumpPaths.has(path)) {
+					unopenableDumpPaths.add(path);
+					process.emitWarning(
+						`Provider diagnostic dump could not be opened: ${error instanceof Error ? error.message : String(error)}`,
+						{ code: "PANCODE_PROVIDER_DUMP_FAILED" },
+					);
+				}
+				return effective;
 			}
-			return replacement;
+			const payloads: unknown[] = [];
+			const redact = diagnosticSerializer(model, effective);
+			const callId = randomUUID();
+			const onPayload = effective?.onPayload;
+			let finished = false;
+			closeDump = () => {
+				if (finished) return;
+				finished = true;
+				try {
+					closeSync(sink);
+				} catch {
+					process.emitWarning("Provider diagnostic dump could not be closed", {
+						code: "PANCODE_PROVIDER_DUMP_FAILED",
+					});
+				}
+			};
+			finish = (terminal: { response: unknown } | { error: string }) => {
+				if (finished) return;
+				finished = true;
+				try {
+					writeFileSync(sink, `${redact({ callId, api: model.api, model: model.id, payloads, ...terminal })}\n`, "utf8");
+				} catch {
+					// Diagnostics must not turn a completed provider call into a retry or
+					// inject content into the ledger. Report only the sink failure category.
+					process.emitWarning("Provider diagnostic dump could not be written", {
+						code: "PANCODE_PROVIDER_DUMP_FAILED",
+					});
+				} finally {
+					try {
+						closeSync(sink);
+					} catch {
+						process.emitWarning("Provider diagnostic dump could not be closed", {
+							code: "PANCODE_PROVIDER_DUMP_FAILED",
+						});
+					}
+				}
+			};
+			return {
+				...effective,
+				onPayload: async (payload: unknown, currentModel: Model<Api>) => {
+					// Caller-owned thinking/tool/schema patches finish first. Snapshot now:
+					// providers and callbacks can retain or mutate their objects afterward.
+					const replacement = await onPayload?.(payload, currentModel);
+					try {
+						payloads.push(JSON.parse(redact(replacement === undefined ? payload : replacement)));
+					} catch {
+						payloads.push({ diagnosticError: "payload could not be serialized" });
+					}
+					return replacement;
+				},
+			};
 		},
-	} as T;
-	const finish = (terminal: { response: unknown } | { error: string }) => {
-		try {
-			writeFileSync(sink, `${redact({ callId, api: model.api, model: model.id, payloads, ...terminal })}\n`, "utf8");
-		} catch {
-			// Diagnostics must not turn a completed provider call into a retry or
-			// inject content into the ledger. Report only the sink failure category.
-			process.emitWarning("Provider diagnostic dump could not be written", { code: "PANCODE_PROVIDER_DUMP_FAILED" });
-		} finally {
-			try {
-				closeSync(sink);
-			} catch {
-				process.emitWarning("Provider diagnostic dump could not be closed", { code: "PANCODE_PROVIDER_DUMP_FAILED" });
-			}
-		}
+		terminal(message) {
+			finish?.({ response: message });
+			return undefined;
+		},
+		thrown(base, phase) {
+			// Today a dispatch throw wrote the dump and rethrew; a stream throw passes outward untouched.
+			if (phase === "open") finish?.({ error: base.errorMessage ?? "" });
+			return false;
+		},
+		dispose() {
+			// Close the fd if an outer stage settled the call before a terminal reached this stage.
+			closeDump?.();
+		},
 	};
-	try {
-		const stream = invoke(instrumented);
-		// result() observes the existing terminal promise; it never consumes the
-		// event iterator that the agent and durable ledger projection own.
-		void stream.result().then(
-			(response) => finish({ response }),
-			(error) => finish({ error: String(error) }),
-		);
-		return stream;
-	} catch (error) {
-		finish({ error: error instanceof Error ? error.message : String(error) });
-		throw error;
-	}
 }
 
 /** Dump paths that failed to open, so a misconfigured path warns once per process rather than on every call. */

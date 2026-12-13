@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type {
-	Api,
-	AssistantMessage,
-	AssistantMessageEventStream,
-	Context,
-	Model,
-	StreamOptions,
-} from "@earendil-works/pi-ai";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import { assistantOutputBlockChars } from "../core/assistant-output.js";
 import { readDiffusionFrame } from "./apis/diffusion-frames.js";
 import { remainingContextMaxTokens } from "./apis/output-budget.js";
+import type { RelayControl, RelayStage } from "./stream-relay.js";
 import { zeroUsage } from "./types.js";
 
 // CLB-1: silence timers cannot bound an actively repeating argument stream.
@@ -118,23 +111,20 @@ function argumentBytes(message: AssistantMessage): number {
 }
 
 /** Bound tool generation before any surface or tool-dispatch barrier sees completion. */
-export function guardToolArgumentStream<T extends StreamOptions>(
+export function toolArgumentStage(
 	model: Model<Api>,
 	context: Context,
-	options: T | undefined,
-	invoke: (options: T) => AssistantMessageEventStream | Promise<AssistantMessageEventStream>,
 	monotonicNow: () => number = () => performance.now(),
-): AssistantMessageEventStream {
-	const output = createAssistantMessageEventStream();
-	const controller = new AbortController();
-	const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
-	const byteLimit = remainingContextMaxTokens(model, context, options) * ARGUMENT_BYTES_PER_OUTPUT_TOKEN;
+): RelayStage {
+	let byteLimit = 0;
+	let control: RelayControl | undefined;
 	const repeats = new Map<number, RepeatedArgumentRun>();
 	const trailing = new Map<number, TrailingArguments>();
 	const generatedChars = new Map<number, number>();
 	let totalChars = 0;
 	let bytes = 0;
 	let lastPartial: AssistantMessage | undefined;
+
 	const counted = (message: AssistantMessage, final = false): AssistantMessage & { pancodeOutputChars: number } => ({
 		...message,
 		pancodeOutputChars: final
@@ -159,96 +149,92 @@ export function guardToolArgumentStream<T extends StreamOptions>(
 		stopReason: "aborted",
 		errorMessage: reason,
 	});
-	const stop = (detail: string): void => {
+	const stop = (detail: string, ctl: RelayControl): null => {
 		const reason = `Tool argument generation stopped: ${detail}. No tools from this response were executed.`;
 		const message = { ...aborted(reason), pancodeAbortReason: "tool_argument_generation" };
 		// Settle immediately even if a provider ignores abort or sends a late
 		// successful terminal event. "aborted" bypasses both Pi dispatch and the
 		// host transient retry ladder; this is not a retryable stream timeout.
-		output.push({ type: "error", reason: "aborted", error: message });
-		output.end(message);
-		controller.abort(reason);
+		ctl.settle(message);
+		return null;
 	};
-	void (async () => {
-		try {
-			if (signal.aborted) {
-				const message = aborted("Request was aborted.");
-				output.push({ type: "error", reason: "aborted", error: message });
-				output.end(message);
-				return;
+
+	return {
+		name: "toolArgument",
+		options(options, ctl) {
+			control = ctl;
+			byteLimit = remainingContextMaxTokens(model, context, options) * ARGUMENT_BYTES_PER_OUTPUT_TOKEN;
+			if (ctl.signal.aborted) {
+				ctl.settle(aborted("Request was aborted."));
+				return options;
 			}
-			const source = await invoke({ ...options, signal } as T);
-			for await (const event of source) {
-				if ("partial" in event) lastPartial = event.partial;
-				if (event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_delta") {
-					const before = generatedChars.get(event.contentIndex) ?? 0;
-					// Diffusion frames replace the current answer; repeated frames are
-					// not additional output occupying the window or final tokens.
-					const frame = event.type === "text_delta" ? readDiffusionFrame(event) : null;
-					const after = frame ? frame.text.length : before + event.delta.length;
-					generatedChars.set(event.contentIndex, after);
-					totalChars += after - before;
-				}
-				if (event.type === "toolcall_delta") {
-					bytes += Buffer.byteLength(event.delta, "utf8");
-					if (bytes > byteLimit) {
-						stop(`arguments exceeded the ${byteLimit}-byte safety ceiling for this response's output allowance`);
-						return;
-					}
-					const run = repeats.get(event.contentIndex) ?? new RepeatedArgumentRun();
-					repeats.set(event.contentIndex, run);
-					const repeated = run.observe(event.delta, monotonicNow());
-					if (repeated) {
-						stop(
-							`arguments repeated a ${repeated.period}-character cycle for ${repeated.chars} characters over ${Math.round(repeated.elapsedMs / 1000)}s`,
-						);
-						return;
-					}
-					const tail = trailing.get(event.contentIndex) ?? new TrailingArguments();
-					trailing.set(event.contentIndex, tail);
-					const trailingBytes = tail.observe(event.delta);
-					if (trailingBytes > TRAILING_ARGUMENT_SLACK_BYTES) {
-						stop(`arguments kept streaming ${trailingBytes} bytes after they formed a complete JSON value`);
-						return;
-					}
-				}
-				if (event.type === "toolcall_end") {
-					repeats.delete(event.contentIndex);
-					trailing.delete(event.contentIndex);
-				}
-				if (event.type === "done" || event.type === "error") {
-					lastPartial = event.type === "done" ? event.message : event.error;
-					if (argumentBytes(lastPartial) > byteLimit) {
-						stop(`arguments exceeded the ${byteLimit}-byte safety ceiling for this response's output allowance`);
-						return;
-					}
-					// A provider's late success must not execute a cancelled partial
-					// batch. Retain its usage if it reported any before settlement.
-					if (signal.aborted && event.type === "done") {
-						const message = aborted("Request was aborted.");
-						output.push({ type: "error", reason: "aborted", error: message });
-						output.end(message);
-						return;
-					}
-					const message = counted(lastPartial, true);
-					output.push(event.type === "done" ? { ...event, message } : { ...event, error: message });
-					return;
-				}
-				output.push("partial" in event ? { ...event, partial: counted(event.partial) } : event);
+			return { ...options, signal: ctl.signal };
+		},
+		event(event, ctl) {
+			if ("partial" in event) lastPartial = event.partial;
+			if (event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_delta") {
+				const before = generatedChars.get(event.contentIndex) ?? 0;
+				// Diffusion frames replace the current answer; repeated frames are
+				// not additional output occupying the window or final tokens.
+				const frame = event.type === "text_delta" ? readDiffusionFrame(event) : null;
+				const after = frame ? frame.text.length : before + event.delta.length;
+				generatedChars.set(event.contentIndex, after);
+				totalChars += after - before;
 			}
-			lastPartial = await source.result();
+			if (event.type === "toolcall_delta") {
+				bytes += Buffer.byteLength(event.delta, "utf8");
+				if (bytes > byteLimit) {
+					return stop(`arguments exceeded the ${byteLimit}-byte safety ceiling for this response's output allowance`, ctl);
+				}
+				const run = repeats.get(event.contentIndex) ?? new RepeatedArgumentRun();
+				repeats.set(event.contentIndex, run);
+				const repeated = run.observe(event.delta, monotonicNow());
+				if (repeated) {
+					return stop(
+						`arguments repeated a ${repeated.period}-character cycle for ${repeated.chars} characters over ${Math.round(repeated.elapsedMs / 1000)}s`,
+						ctl,
+					);
+				}
+				const tail = trailing.get(event.contentIndex) ?? new TrailingArguments();
+				trailing.set(event.contentIndex, tail);
+				const trailingBytes = tail.observe(event.delta);
+				if (trailingBytes > TRAILING_ARGUMENT_SLACK_BYTES) {
+					return stop(`arguments kept streaming ${trailingBytes} bytes after they formed a complete JSON value`, ctl);
+				}
+			}
+			if (event.type === "toolcall_end") {
+				repeats.delete(event.contentIndex);
+				trailing.delete(event.contentIndex);
+			}
+			if (event.type === "done" || event.type === "error") {
+				lastPartial = event.type === "done" ? event.message : event.error;
+				if (argumentBytes(lastPartial) > byteLimit) {
+					return stop(`arguments exceeded the ${byteLimit}-byte safety ceiling for this response's output allowance`, ctl);
+				}
+				// A provider's late success must not execute a cancelled partial
+				// batch. Retain its usage if it reported any before settlement.
+				if (ctl.signal.aborted && event.type === "done") {
+					ctl.settle(aborted("Request was aborted."));
+					return null;
+				}
+				const message = counted(lastPartial, true);
+				return event.type === "done" ? { ...event, message } : { ...event, error: message };
+			}
+			return "partial" in event ? { ...event, partial: counted(event.partial) } : event;
+		},
+		terminal(message, via, ctl) {
+			if (via !== "result") return undefined;
+			lastPartial = message;
 			if (argumentBytes(lastPartial) > byteLimit) {
-				stop(`arguments exceeded the ${byteLimit}-byte safety ceiling for this response's output allowance`);
-				return;
+				stop(`arguments exceeded the ${byteLimit}-byte safety ceiling for this response's output allowance`, ctl);
+				return undefined;
 			}
-			output.end(signal.aborted ? aborted("Request was aborted.") : counted(lastPartial, true));
-		} catch (cause) {
-			const message = aborted(cause instanceof Error ? cause.message : String(cause));
-			const reason = signal.aborted || (cause instanceof Error && cause.name === "AbortError") ? "aborted" : "error";
-			message.stopReason = reason;
-			output.push({ type: "error", reason, error: message });
-			output.end(message);
-		}
-	})();
-	return output;
+			return ctl.signal.aborted ? aborted("Request was aborted.") : counted(lastPartial, true);
+		},
+		thrown(base) {
+			const message = aborted(base.errorMessage ?? "");
+			message.stopReason = control?.signal.aborted || base.stopReason === "aborted" ? "aborted" : "error";
+			return message;
+		},
+	};
 }

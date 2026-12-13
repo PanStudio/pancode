@@ -7,31 +7,9 @@ import { hintCapabilities, mergeCapabilities } from "../../capabilities.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
-import { extractLocalModelQuirks, type LocalModelQuirks } from "../../types/local-model-quirks.js";
+import { extractLocalModelQuirks } from "../../types/local-model-quirks.js";
+import type { ModelRoute, RoutedModel } from "../../types/model-route.js";
 import type { RuntimeApiFamily } from "../../types/runtime-descriptor.js";
-
-type LocalModelLifecycle = "user-managed" | "pancode-managed";
-
-interface PancodeLocalModelMetadata {
-	pancode?: {
-		connectionId: string;
-		runtimeId: string;
-		/**
-		 * Present only when settings set the connection's lifecycle explicitly. An
-		 * explicit "user-managed" forces the residency layer to observe-only;
-		 * absent means the operator made no choice and PanCode manages by default.
-		 */
-		lifecycle?: LocalModelLifecycle;
-		modelRouter?: boolean;
-		family?: string;
-		quirks?: LocalModelQuirks;
-		chatTemplateKwargsUnsupported?: boolean;
-		lmstudio?: ConnectionDescriptor["lmstudio"];
-		litellm?: ConnectionDescriptor["litellm"];
-		ollama?: ConnectionDescriptor["ollama"];
-		cache?: ConnectionDescriptor["cache"];
-	};
-}
 
 interface LocalSynthesisInput {
 	connection: ConnectionDescriptor;
@@ -41,6 +19,8 @@ interface LocalSynthesisInput {
 	apiFamily: RuntimeApiFamily;
 	provider: string;
 	baseUrlForConnection: (connectionUrl: string) => string;
+	/** Route facts a runtime adds to what synthesis writes, so the model is built once (#39). */
+	route?: Partial<ModelRoute>;
 }
 
 function openAIThinkingFormat(
@@ -98,7 +78,7 @@ export function synthLocalModel(input: LocalSynthesisInput): Model<Api> {
 	const pricing = connection.pricing === "free" ? undefined : connection.pricing;
 	const headers = connection.auth?.headers;
 	const quirks = extractLocalModelQuirks(kb?.entry.quirks);
-	const model: Model<Api> & PancodeLocalModelMetadata = {
+	const model: RoutedModel = {
 		id: wireModelId,
 		name: `${wireModelId} (${connection.id})`,
 		api: apiFamily,
@@ -125,6 +105,7 @@ export function synthLocalModel(input: LocalSynthesisInput): Model<Api> {
 			...(connection.litellm ? { litellm: connection.litellm } : {}),
 			...(connection.ollama ? { ollama: connection.ollama } : {}),
 			...(connection.cache ? { cache: structuredClone(connection.cache) } : {}),
+			...input.route,
 		},
 	};
 	if (headers) model.headers = headers;

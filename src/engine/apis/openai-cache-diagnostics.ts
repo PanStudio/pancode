@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type {
-	Api,
-	AssistantMessage,
-	AssistantMessageEventStream,
-	Context,
-	Model,
-	StreamOptions,
-} from "@earendil-works/pi-ai";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import { isRecord } from "../../core/type-guards.js";
+import type { RelayStage } from "../stream-relay.js";
 import type { ResponsesCacheDiagnostic } from "../types.js";
 
 /** Diagnostics exist on the public Responses API for GPT-5.6 and later only; compatible servers need not accept them. */
@@ -57,43 +50,37 @@ function diagnosticOf(value: unknown): ResponsesCacheDiagnostic | undefined {
  * `response.completed` rides on the terminal message as `responsesCacheDiagnostic`. Asking costs nothing and never
  * changes caching or generation; a first request has no comparison and sends none.
  */
-export function observeResponsesCacheDiagnostics<T extends StreamOptions>(
-	model: Model<Api>,
-	context: Context,
-	options: T | undefined,
-	invoke: (options: T | undefined) => AssistantMessageEventStream,
-): AssistantMessageEventStream {
-	if (!diagnosable(model)) return invoke(options);
+export function cacheDiagnosticStage(model: Model<Api>, context: Context): RelayStage | undefined {
+	if (!diagnosable(model)) return undefined;
 	const comparison = previousResponseId(model, context);
-	if (comparison === undefined) return invoke(options);
+	if (comparison === undefined) return undefined;
 	let diagnostic: ResponsesCacheDiagnostic | undefined;
-	const onPayload = options?.onPayload;
-	const onProviderStreamEvent = options?.onProviderStreamEvent;
-	const source = invoke({
-		...options,
-		onPayload: async (payload: unknown, currentModel: Model<Api>) => {
-			const base = (await onPayload?.(payload, currentModel)) ?? payload;
-			if (!isRecord(base)) return base;
-			const cacheOptions = isRecord(base.prompt_cache_options) ? base.prompt_cache_options : {};
-			return { ...base, prompt_cache_options: { ...cacheOptions, comparison_response_id: comparison } };
+	return {
+		name: "openai-cache-diagnostics",
+		options(options) {
+			const onPayload = options?.onPayload;
+			const onProviderStreamEvent = options?.onProviderStreamEvent;
+			return {
+				...options,
+				onPayload: async (payload: unknown, currentModel: Model<Api>) => {
+					const base = (await onPayload?.(payload, currentModel)) ?? payload;
+					if (!isRecord(base)) return base;
+					const cacheOptions = isRecord(base.prompt_cache_options) ? base.prompt_cache_options : {};
+					return { ...base, prompt_cache_options: { ...cacheOptions, comparison_response_id: comparison } };
+				},
+				onProviderStreamEvent: async (event: unknown, eventModel: Model<Api>) => {
+					if (isRecord(event) && event.type === "response.completed" && isRecord(event.response))
+						diagnostic = diagnosticOf(event.response.prompt_cache_diagnostics);
+					await onProviderStreamEvent?.(event, eventModel);
+				},
+			};
 		},
-		onProviderStreamEvent: async (event: unknown, eventModel: Model<Api>) => {
-			if (isRecord(event) && event.type === "response.completed" && isRecord(event.response))
-				diagnostic = diagnosticOf(event.response.prompt_cache_diagnostics);
-			await onProviderStreamEvent?.(event, eventModel);
-		},
-	} as T);
-	const output = createAssistantMessageEventStream();
-	void (async () => {
-		for await (const event of source) {
-			if ((event.type === "done" || event.type === "error") && diagnostic !== undefined) {
-				const terminal = event.type === "done" ? event.message : event.error;
-				(terminal as AssistantMessage & { responsesCacheDiagnostic?: ResponsesCacheDiagnostic }).responsesCacheDiagnostic =
+		terminal(message, via) {
+			if (via === "event" && diagnostic !== undefined) {
+				(message as AssistantMessage & { responsesCacheDiagnostic?: ResponsesCacheDiagnostic }).responsesCacheDiagnostic =
 					diagnostic;
 			}
-			output.push(event);
-		}
-		output.end();
-	})();
-	return output;
+			return undefined;
+		},
+	};
 }

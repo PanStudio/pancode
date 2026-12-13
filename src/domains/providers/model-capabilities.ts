@@ -7,6 +7,7 @@ import { acceptsImageInput } from "./image-input.js";
 import { type CapabilityFlags, EMPTY_CAPABILITIES } from "./types/capability-flags.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
 import { extractLocalModelQuirks } from "./types/local-model-quirks.js";
+import type { ModelRoute, ProbedRouteHints } from "./types/model-route.js";
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
 function normalizedModelId(wireModelId: string | null | undefined): string | null {
@@ -41,7 +42,29 @@ interface ModelCapabilityPatchTarget {
 	maxTokens?: number;
 	reasoning?: boolean;
 	input?: Array<"text" | "image">;
-	pancode?: Record<string, unknown>;
+	pancode?: ModelRoute;
+}
+
+/** The probe-only route-control hints the patch carries, copied so a later patch never shares its arrays. */
+function probedRouteHints(caps: Partial<CapabilityFlags>): ProbedRouteHints | undefined {
+	const probed: ProbedRouteHints = {
+		...(caps.thinkingControlRuntime !== undefined ? { thinkingControlRuntime: caps.thinkingControlRuntime } : {}),
+		...(caps.reasoningLevels !== undefined ? { reasoningLevels: [...caps.reasoningLevels] } : {}),
+		...(caps.reasoningDefaultLevel !== undefined ? { reasoningDefaultLevel: caps.reasoningDefaultLevel } : {}),
+		...(caps.reasoningOffReachable !== undefined ? { reasoningOffReachable: caps.reasoningOffReachable } : {}),
+		...(caps.reasoningNumericEffort !== undefined ? { reasoningNumericEffort: caps.reasoningNumericEffort } : {}),
+		...(caps.reasoningBudgetCap !== undefined ? { reasoningBudgetCap: caps.reasoningBudgetCap } : {}),
+		...(caps.allowedOpenAIParams !== undefined ? { allowedOpenAIParams: [...caps.allowedOpenAIParams] } : {}),
+		...(caps.chatTemplateKwargsAllowed !== undefined
+			? { chatTemplateKwargsAllowed: caps.chatTemplateKwargsAllowed }
+			: {}),
+		...(caps.preserveThinking !== undefined ? { preserveThinking: caps.preserveThinking } : {}),
+		...(caps.toolCallArgumentsFormat !== undefined ? { toolCallArgumentsFormat: caps.toolCallArgumentsFormat } : {}),
+		...(caps.outputLimitSource !== undefined ? { outputLimitSource: caps.outputLimitSource } : {}),
+		...(caps.servedSamplingDefaults !== undefined ? { servedSamplingDefaults: { ...caps.servedSamplingDefaults } } : {}),
+		...(caps.recommendedSampling !== undefined ? { recommendedSampling: structuredClone(caps.recommendedSampling) } : {}),
+	};
+	return Object.keys(probed).length > 0 ? probed : undefined;
 }
 
 /**
@@ -63,51 +86,10 @@ export function applyModelCapabilityPatch<T extends ModelCapabilityPatchTarget>(
 	}
 	// Refresh the probe-only control hints together with the capability snapshot.
 	// Missing metadata after a later probe must not retain an earlier route claim.
-	const hasRouteControlHints =
-		caps.thinkingControlRuntime !== undefined ||
-		caps.reasoningLevels !== undefined ||
-		caps.reasoningDefaultLevel !== undefined ||
-		caps.reasoningOffReachable !== undefined ||
-		caps.reasoningNumericEffort !== undefined ||
-		caps.reasoningBudgetCap !== undefined ||
-		caps.allowedOpenAIParams !== undefined ||
-		caps.chatTemplateKwargsAllowed !== undefined ||
-		caps.preserveThinking !== undefined ||
-		caps.toolCallArgumentsFormat !== undefined ||
-		caps.outputLimitSource !== undefined ||
-		caps.servedSamplingDefaults !== undefined ||
-		caps.recommendedSampling !== undefined;
-	if (model.pancode || hasRouteControlHints) {
-		const metadata = { ...model.pancode };
-		delete metadata.thinkingControlRuntime;
-		delete metadata.reasoningLevels;
-		delete metadata.reasoningDefaultLevel;
-		delete metadata.reasoningOffReachable;
-		delete metadata.reasoningNumericEffort;
-		delete metadata.reasoningBudgetCap;
-		delete metadata.allowedOpenAIParams;
-		delete metadata.chatTemplateKwargsAllowed;
-		delete metadata.preserveThinking;
-		delete metadata.toolCallArgumentsFormat;
-		delete metadata.outputLimitSource;
-		delete metadata.servedSamplingDefaults;
-		delete metadata.recommendedSampling;
-		if (caps.thinkingControlRuntime !== undefined) metadata.thinkingControlRuntime = caps.thinkingControlRuntime;
-		if (caps.reasoningLevels !== undefined) metadata.reasoningLevels = [...caps.reasoningLevels];
-		if (caps.reasoningDefaultLevel !== undefined) metadata.reasoningDefaultLevel = caps.reasoningDefaultLevel;
-		if (caps.reasoningOffReachable !== undefined) metadata.reasoningOffReachable = caps.reasoningOffReachable;
-		if (caps.reasoningNumericEffort !== undefined) metadata.reasoningNumericEffort = caps.reasoningNumericEffort;
-		if (caps.reasoningBudgetCap !== undefined) metadata.reasoningBudgetCap = caps.reasoningBudgetCap;
-		if (caps.allowedOpenAIParams !== undefined) metadata.allowedOpenAIParams = [...caps.allowedOpenAIParams];
-		if (caps.chatTemplateKwargsAllowed !== undefined) {
-			metadata.chatTemplateKwargsAllowed = caps.chatTemplateKwargsAllowed;
-		}
-		if (caps.preserveThinking !== undefined) metadata.preserveThinking = caps.preserveThinking;
-		if (caps.toolCallArgumentsFormat !== undefined) metadata.toolCallArgumentsFormat = caps.toolCallArgumentsFormat;
-		if (caps.outputLimitSource !== undefined) metadata.outputLimitSource = caps.outputLimitSource;
-		if (caps.servedSamplingDefaults !== undefined) metadata.servedSamplingDefaults = { ...caps.servedSamplingDefaults };
-		if (caps.recommendedSampling !== undefined) metadata.recommendedSampling = structuredClone(caps.recommendedSampling);
-		model.pancode = metadata;
+	const probed = probedRouteHints(caps);
+	if (model.pancode || probed) {
+		const { probed: _earlier, ...route } = model.pancode ?? {};
+		model.pancode = probed ? { ...route, probed } : route;
 	}
 	return model;
 }

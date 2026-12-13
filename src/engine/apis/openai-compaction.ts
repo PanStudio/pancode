@@ -21,6 +21,7 @@ import { isRecord } from "../../core/type-guards.js";
 import { normalizeContext } from "../context.js";
 import type { ProviderCheckpointHandle, ProviderCompactionResult } from "../types.js";
 import { effortChangeKeepsCache } from "./cache-family.js";
+import { modelRoute } from "./route.js";
 
 type Item = Record<string, unknown>;
 type CompactionOptions = {
@@ -152,8 +153,7 @@ export async function compactOpenAI(input: {
 	const accountScope = codexAccountScope(options.apiKey);
 	if (
 		model.api !== "openai-codex-responses" ||
-		(model as Model<Api> & { pancode?: { nativeCompactionProtocol?: string } }).pancode?.nativeCompactionProtocol !==
-			"codex-responses-trigger-v1" ||
+		modelRoute(model)?.nativeCompactionProtocol !== "codex-responses-trigger-v1" ||
 		!accountScope
 	)
 		throw new ProviderCompactionError("native-unsupported-route");

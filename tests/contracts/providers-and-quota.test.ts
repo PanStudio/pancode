@@ -95,7 +95,7 @@ import {
 } from "../../src/engine/copilot/quota.js";
 import { registerPancodeOAuthProviders } from "../../src/engine/oauth.js";
 import { restoreTruncatedErrorBody } from "../../src/engine/provider-error-body.js";
-import { retryStreamOnce } from "../../src/engine/retry-stream.js";
+import { retryOnce } from "../../src/engine/stream-relay.js";
 import type { Component, OverlayHandle, OverlayOptions, TUI } from "../../src/engine/tui.js";
 import { stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import type { AgentMessage } from "../../src/engine/types.js";
@@ -622,14 +622,29 @@ describe("auth oauth refresh", () => {
 		const rejected = "Your authentication token has expired. Please try refreshing it.";
 		const run = async (source: ReturnType<typeof stream>, recover: () => Promise<ReturnType<typeof stream> | null>) => {
 			let recovers = 0;
-			const out = retryStreamOnce(
+			const out = retryOnce(
 				source,
-				(e) => isProviderAuthRejection(e.errorMessage),
+				(event, forwarded) =>
+					!forwarded &&
+					event.type === "error" &&
+					event.reason === "error" &&
+					isProviderAuthRejection(event.error.errorMessage)
+						? true
+						: null,
 				() => {
 					recovers++;
 					return recover();
 				},
-				{ onRecoverError: "replace" },
+				{
+					failed: (cause, phase, event) =>
+						phase === "again" && event?.type === "error"
+							? {
+									...event.error,
+									stopReason: "error",
+									errorMessage: cause instanceof Error ? cause.message : String(cause),
+								}
+							: undefined,
+				},
 			);
 			const events: string[] = [];
 			for await (const event of out) events.push(event.type);

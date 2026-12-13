@@ -71,10 +71,10 @@ import litellmRuntime from "../../src/domains/providers/runtimes/protocol/litell
 import openAICompatRuntime from "../../src/domains/providers/runtimes/protocol/openai-compat.js";
 import { cleanupEngineSessionResources, streamSimple } from "../../src/engine/ai.js";
 import { engineStreamSimple } from "../../src/engine/api-registry.js";
-import { observeAnthropicResponse } from "../../src/engine/apis/anthropic-response.js";
+import { anthropicResponseStage } from "../../src/engine/apis/anthropic-response.js";
 import { withProxyConnectionNote } from "../../src/engine/apis/proxy-connection-error.js";
-import { observeResponsesModelId } from "../../src/engine/apis/responses-model-id.js";
-import { observeResponsesTransport } from "../../src/engine/apis/responses-transport.js";
+import { modelIdStage } from "../../src/engine/apis/responses-model-id.js";
+import { transportStage } from "../../src/engine/apis/responses-transport.js";
 import { copyToSystemClipboard } from "../../src/engine/clipboard.js";
 import {
 	BRANCH_SUMMARY_PREFIX,
@@ -87,6 +87,7 @@ import { engineModels } from "../../src/engine/models.js";
 import { parseCommandArgs, substituteArgs } from "../../src/engine/prompt-templates.js";
 import type { ToolRound } from "../../src/engine/provider-payload.js";
 import { applyToolRounds, streamToolRound } from "../../src/engine/provider-payload.js";
+import { relayStream } from "../../src/engine/stream-relay.js";
 import { truncateHead, truncateLine, truncateTail } from "../../src/engine/truncate.js";
 import type { Api, EngineModel, Model } from "../../src/engine/types.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
@@ -1521,9 +1522,9 @@ describe("proxy env bypass", () => {
 		const responses = failing("openai-responses");
 		const codex = failing("openai-codex-responses");
 		const results = [
-			await observeAnthropicResponse(anthropic.model, undefined, anthropic.invoke).result(),
-			await observeResponsesModelId(responses.model, undefined, responses.invoke).result(),
-			await observeResponsesTransport(codex.model, undefined, codex.invoke).result(),
+			await relayStream(anthropic.model, undefined, anthropic.invoke, [anthropicResponseStage(anthropic.model)]).result(),
+			await relayStream(responses.model, undefined, responses.invoke, [modelIdStage(responses.model)]).result(),
+			await relayStream(codex.model, undefined, codex.invoke, [transportStage(codex.model)]).result(),
 		];
 		for (const message of results) {
 			strictEqual(
