@@ -85,6 +85,11 @@
 - `pancode claims list --check <id>` no longer filters disputes by comparing the check id to a file path; disputes name no check, so it lists none and the help says so. With `--json` it now selects disputes and imported claims by the check as the text listing does.
 - `pancode doctor` no longer fails its storage check when a running session renames a state file while doctor measures it. `pancode fleet status` on a host that shares its state directory with another no longer shows the other host's running runs as `dead`.
 - `pancode fleet --help` lists `transfer` with the other subcommands.
+- When you have connections but no chat route, a chat-capable connection you add through Guided setup in `pancode configure` becomes your chat connection, so the bare `pancode` start that sent you to setup goes on into the session instead of stopping with "Configuration did not complete". A chat route you turned off stays off, and the review before Save says which of the two happens.
+- `pancode configure` no longer stops answering keys in PowerShell and Windows Terminal after you press Esc on one screen and move on: arrows, Enter, Esc, q and Ctrl+C keep working on every screen.
+- The numbered `pancode configure` menus without arrow keys (a pipe or `TERM=dumb`) list one way out at the top level instead of both "b. quit" and "q. Quit".
+- When a Guided setup test request fails, the key legend says Esc goes back, which is what it does; it said "Esc review".
+- After a connection is saved, `pancode configure` lists the computed default routes one per line instead of running them together in one paragraph, and no longer shows a new connection as the saved chat route when you turned chat off.
 
 ## 0.9.10 - 2026-12-13
 

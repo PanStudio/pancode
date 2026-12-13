@@ -26,6 +26,7 @@
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings, settingsPath, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
+import { mainRoute, routeOf } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
@@ -145,14 +146,20 @@ function applyAnswers(
 	} else if (current && JSON.stringify(current) !== JSON.stringify(answers.detectedChatRoute?.connection)) {
 		throw new Error(`Connection '${descriptor.id}' already exists; use Edit a connection.`);
 	}
-	assertOrchestratorReplacementEligible(settings, descriptor);
-	applyConnection(settings, descriptor);
 	// The first connection is the one everything points at. A second connection is a
 	// choice, and that is what the settings menu is for; asking a new user
-	// which of their one connection should answer chat is not a question.
+	// which of their one connection should answer chat is not a question. A connection
+	// added while chat is unrouted takes chat too: otherwise the save the bare `pancode`
+	// start waited on leaves chat unrouted and startup stops (#53). A main set to `off`
+	// is the operator's own choice and stays.
+	const takesChat =
+		chatEligible &&
+		(answers.mode === "first" || (answers.mode === "add" && routeOf(settings, "main").status === "unrouted"));
+	assertOrchestratorReplacementEligible(settings, descriptor);
+	applyConnection(settings, descriptor);
 	const model = answers.model ?? descriptor.defaultModel ?? null;
 	const thinkingLevel = answers.thinking ?? null;
-	if (answers.mode === "first" && chatEligible) {
+	if (takesChat) {
 		settings.routes.main = formatRouteTarget({ connection: descriptor.id, model, thinkingLevel });
 	}
 	const runtime = answers.runtime;
@@ -479,7 +486,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 	}
 
 	presenter.completedStep(`connection ${connectionId} saved, runtime ${runtime.id}`);
-	if (answers.mode === "first" && chatEligible)
+	if (answers.mode !== "edit" && chatEligible && mainRoute(readSettings())?.connection === connectionId)
 		presenter.completedStep(`chat runs on ${connectionId}${answers.model ? `, model ${answers.model}` : ""}`);
 	else if (!chatEligible)
 		presenter.completedStep(`${runtime.id} cannot answer chat; ${connectionId} is registered for dispatch only`);

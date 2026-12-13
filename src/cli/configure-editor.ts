@@ -9,6 +9,7 @@ import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import type { ConfigurePrompts } from "./configure-prompts.js";
+import { releaseRawMode } from "./select.js";
 
 /** Edit a draft, validate it, then replace the file only if it has not changed meanwhile. */
 export async function editSettings(prompts: ConfigurePrompts): Promise<boolean> {
@@ -17,6 +18,8 @@ export async function editSettings(prompts: ConfigurePrompts): Promise<boolean> 
 	let draft = original ?? SETTINGS_SCAFFOLD_YAML;
 	const editor = resolveExternalEditor();
 	for (;;) {
+		// The editor reads this terminal in its own mode, not the raw mode a Windows prompt held (#53).
+		releaseRawMode();
 		const result = editTextExternally(draft, editor, ".yaml");
 		if (!result.ok || result.text === undefined) throw new Error(result.error ?? "Editor did not return a draft");
 		draft = `${result.text}\n`;
