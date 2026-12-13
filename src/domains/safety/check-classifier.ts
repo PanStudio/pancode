@@ -24,7 +24,7 @@ import {
 	extractCommandDeleteTargets,
 	extractCommandWriteTargets,
 } from "./command-path-walks.js";
-import { type DeclaredVerifierCommand, declaredCheckRuns } from "./declared-checks.js";
+import { type DeclaredCheckRun, type DeclaredVerifierCommand, declaredCheckRuns } from "./declared-checks.js";
 import { typedValidationSummary } from "./finish-validation-evidence.js";
 import {
 	checkIdentity,
@@ -38,6 +38,7 @@ import { runScriptCommand } from "./run-script-command.js";
 import {
 	type CheckCommandShape,
 	type CommandVerdict,
+	commandSteps,
 	shellCommandVerdict,
 	shellWritesOnlyNamedTargets,
 } from "./shell-command-verdict.js";
@@ -290,6 +291,54 @@ export function callVerdict(
 }
 
 /**
+ * Whether every check step in `command` is an exact declared project-catalog check running at its declaring catalog's
+ * root. A subdirectory session running `cd .. && <root catalog check>` is then credited at that catalog root without
+ * relaxing `outsideCwd` for undeclared commands or runs outside the catalog root.
+ */
+function runsOnlyDeclaredCatalogChecksAtRoot(
+	command: string,
+	base: string,
+	declaredRuns: ReadonlyArray<DeclaredCheckRun>,
+	gitHelpers: boolean,
+): boolean {
+	const catalogRuns = declaredRuns.filter((run) => !run.check.session && run.check.catalogRoot !== undefined);
+	if (catalogRuns.length === 0) return false;
+	const catalogRoot = catalogRuns[0]?.check.catalogRoot;
+	const targetCwd = catalogRuns[0]?.check.cwd;
+	if (catalogRoot === undefined || targetCwd === undefined) return false;
+	if (
+		!catalogRuns.every(
+			(run) =>
+				run.check.catalogRoot === catalogRoot &&
+				run.check.cwd === targetCwd &&
+				isSameOrDescendant(run.check.cwd, catalogRoot),
+		)
+	)
+		return false;
+	if (checkRunsOutside(command, base, catalogRoot)) return false;
+	const steps = commandSteps(command);
+	if (steps.length === 0 || steps.some((step) => step.grouped)) return false;
+	const catalogStepIndices = new Set(catalogRuns.flatMap((run) => run.steps));
+	const [first] = steps;
+	const hasLeadingCd =
+		first?.argv[0] === "cd" &&
+		first.argv.length === 2 &&
+		first.literal &&
+		first.joinedBy === "&&" &&
+		steps.length > 1 &&
+		!first.argv[1]?.startsWith("-") &&
+		path.resolve(base, first.argv[1] as string) === targetCwd;
+	for (const [index, step] of steps.entries()) {
+		if (catalogStepIndices.has(index)) continue;
+		if (index === 0 && hasLeadingCd) continue;
+		const head = step.argv[0];
+		if (head === "cd" || head === "pushd" || head === "popd") return false;
+		if (shellCommandVerdict(shellJoin(step.argv), gitHelpers) === "check") return false;
+	}
+	return true;
+}
+
+/**
  * A bash command's {@link ShellCheckReading}, each facet read from the command on first use: only a check, or a call a
  * vocabulary names, ever asks, so a large write never pays for them (x6-7).
  */
@@ -298,6 +347,8 @@ function shellCheckReading(
 	base: string,
 	cwd: string,
 	declaredSteps: ReadonlySet<number>,
+	declaredRuns: ReadonlyArray<DeclaredCheckRun>,
+	gitHelpers: boolean,
 ): ShellCheckReading {
 	let statusAttributable: boolean | undefined;
 	let failureAttributable: boolean | undefined;
@@ -316,7 +367,9 @@ function shellCheckReading(
 			return failureAttributable;
 		},
 		get outsideCwd() {
-			outsideCwd ??= checkRunsOutside(command, base, cwd);
+			outsideCwd ??=
+				checkRunsOutside(command, base, cwd) &&
+				!runsOnlyDeclaredCatalogChecksAtRoot(command, base, declaredRuns, gitHelpers);
 			return outsideCwd;
 		},
 		get outsideLockedEnv() {
@@ -448,7 +501,7 @@ export function classifyCall(
 		paths,
 		changedPaths,
 		shellCommand,
-		shell: command === null ? null : shellCheckReading(command, base, cwd, declaredSteps),
+		shell: command === null ? null : shellCheckReading(command, base, cwd, declaredSteps, declaredRuns, gitHelpers),
 		// A verify call that only lists the declared checks runs nothing, so it leaves the write record whole.
 		opaque: toolWritesOpaquely(toolName) && !(toolName === ToolNames.Verify && isVerifyListing(rawArgs ?? {})),
 		shape,

@@ -32,7 +32,7 @@ import { buildSshArgs } from "./transport.js";
  */
 const REMOTE_OPERATION = `
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
-const input=JSON.parse(fs.readFileSync(0,'utf8')),w=input.worktree,NUL=String.fromCharCode(0);
+const input=JSON.parse(fs.readFileSync(0,'utf8')),w=input.worktree,NUL=String.fromCharCode(0),NL=String.fromCharCode(10);
 function run(env,cwd,args){const r=cp.spawnSync('git',['-C',cwd,'-c','core.hooksPath=/dev/null',...args],{env,encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024});if(r.status!==0)throw Error(r.stderr||'remote git failed');return r.stdout;}
 function raw(cwd,...args){return run(process.env,cwd,args);}
 function git(cwd,...args){return raw(cwd,...args).trim();}
@@ -41,6 +41,8 @@ function untrackedState(){const paths=untracked(),h=crypto.createHash('sha256');
 function authoredSet(){if(input.authored===null)return null;const roots=[w.path];try{roots.push(fs.realpathSync(w.path));}catch{}const set=new Set();for(const p of input.authored)for(const r of roots){const x=path.relative(r,path.resolve(p));if(x&&x!=='..'&&!x.startsWith('..'+path.sep)&&!path.isAbsolute(x))set.add(x.split(path.sep).join('/'));}return set;}
 let out;
 function safeParent(){const rel=path.relative(w.root,w.path);if(!rel||rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel))throw Error('remote worktree must be inside project');let current=w.root;for(const part of rel.split(path.sep).slice(0,-1)){current=path.join(current,part);if(fs.existsSync(current)){if(fs.lstatSync(current).isSymbolicLink()||!fs.statSync(current).isDirectory())throw Error('unsafe worktree parent');}else fs.mkdirSync(current,{mode:448});}}
+function coversWorktrees(text){const rules=new Set(['*','/*','**','/**','worktrees','worktrees/','/worktrees','/worktrees/','worktrees/*','/worktrees/*','worktrees/**','/worktrees/**']);let ok=false;for(const raw of text.split(/\\r?\\n/)){const line=raw.trimEnd();if(!line||line.startsWith('#'))continue;if(line.startsWith('!')){if(rules.has(line.slice(1)))ok=false;}else if(rules.has(line))ok=true;}return ok;}
+function ensureWorktreesExclude(){const exclude=git(w.root,'rev-parse','--path-format=absolute','--git-path','info/exclude');const rules=fs.existsSync(exclude)?fs.readFileSync(exclude,'utf8'):'';if(!rules.split(/\\r?\\n/).includes('/.pancode/worktrees/')){fs.mkdirSync(path.dirname(exclude),{recursive:true});fs.appendFileSync(exclude,(rules.length===0||rules.endsWith(NL)?'':NL)+'/.pancode/worktrees/'+NL);}}
 const owner=path.join(path.dirname(w.path),w.runId+'.remote-owner.json');
 function ownership(){const found=JSON.parse(fs.readFileSync(owner,'utf8'));for(const key of ['root','path','branch','base','ownerToken'])if(found[key]!==w[key])throw Error('remote worktree ownership changed');if(git(w.path,'symbolic-ref','HEAD')!=='refs/heads/'+w.branch)throw Error('remote worktree branch changed');}
 try {
@@ -49,6 +51,7 @@ try {
   safeParent();
   const ignoreDir=path.join(w.root,'.pancode'),ignoreFile=path.join(ignoreDir,'.gitignore');
   if(!fs.existsSync(ignoreFile)){try{fs.mkdirSync(ignoreDir,{mode:448});}catch(e){if(e.code!=='EEXIST')throw e;}if(!fs.lstatSync(ignoreDir).isSymbolicLink()&&fs.statSync(ignoreDir).isDirectory()){try{fs.writeFileSync(ignoreFile,input.projectIgnore,{mode:384,flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;}}}
+  if(fs.existsSync(ignoreFile)&&!coversWorktrees(fs.readFileSync(ignoreFile,'utf8')))ensureWorktreesExclude();
   fs.writeFileSync(owner,JSON.stringify(w),{mode:384,flag:'wx'});
   git(w.root,'worktree','add','-b',w.branch,w.path,w.base);
  }else{

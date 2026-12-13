@@ -604,12 +604,19 @@ export function userHookToRegistration(
 			if (!shouldRun(input)) return [];
 			const base = baseReceipt(input);
 			if (hook.spec.kind === "command") {
-				if (drainingCompactionHooks) return [];
+				if (drainingCompactionHooks) {
+					deps.recordReceipt({ ...base, outcome: "skipped" });
+					return [];
+				}
 				const spec = hook.spec;
 				const runOptions = commandRunOptions(hook, spec, input);
 				const settled = compactionTail
 					.then(async () => {
-						if (drainingCompactionHooks) return;
+						// Recheck drain and project hook trust right before launch, since either may change while queued.
+						if (drainingCompactionHooks || deps.isTrusted?.() === false) {
+							deps.recordReceipt({ ...base, outcome: "skipped" });
+							return;
+						}
 						const startedAt = performance.now();
 						const result = await deps.runCommand(spec.argv, runOptions);
 						settleCommandResult(hook, spec, deps, base, result, startedAt);

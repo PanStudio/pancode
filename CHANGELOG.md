@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+- Path-scoped project rules with a negated character class such as `[!!-~]` apply to directories again, removing a nested project settings file right after a settings save reloads, and a sent duplicate-issue comment no longer leaves its local body file behind.
+- An unpriced local model on a pool `pancode configure` detected is no longer refused at the session spend ceiling; a connection with explicit rates still counts against it.
+- Default route planning no longer gives `side` an unavailable `main` model, and the Ollama `cloud` naming rule no longer marks other local servers' models as hosted.
+- Route rows show the data class of the model dispatch actually sends, `pancode doctor` no longer warns of a model swap for `qwen3` versus `qwen3:latest`, and Ollama discovery keeps the model list when the residency answer is malformed.
+- System One status reports a chat-engine route with no model as unavailable instead of active.
+- Read-only shell commands such as `git show HEAD@{0}`, `rg "TODO$" src`, `git branch --list`, `rg --pretty` and `git status && (git diff --stat)` count as reading again, so repeated identical reads are caught.
+- GNU `tar` commands whose bundled flags include `H` or `L` again name the right archive and directory to the safety checks.
+- A native background update records its result before restarting the idle desktop app, so a successful install is no longer lost, and a failed restart stays visible in `pancode doctor`.
+- A deferred update that cannot take its install lease, for example on a full disk quota, records the failure and keeps the manual upgrade command.
+- A missing Claude SDK under `PANCODE_CLAUDE_SDK_DIR` keeps its own remedy instead of suggesting `pancode programs install claude-sdk`.
+- Attach protocol v2 no longer advertises `control.rescue`, and a phone approver asking for work is told it cannot hand work over instead of being promised it.
+- A compete winner whose merge was refused stays available for another `apply_winner` after its runs age out, and a discarded winner's decision records are pruned.
+- Repeating an identical dispatch is recognized as a duplicate even after route history changes between the calls.
+- An outside Scout dispatched with `agent: "auto"` and `review: false` runs as a read-only Scout again.
+- From a repository subdirectory, each declared check now resolves its interpreter, runs, records its proof and counts as evidence at the root that declared it: a nested package's test no longer satisfies a root quality rule, the approval card shows the interpreter that actually runs, and a bare `validation.yaml` in the subdirectory raises rigor again.
+- Telemetry pruning keeps a run while a session that cites it is still alive, even when that session came back to life during the prune.
+- The claims audit log trim keeps the newest whole lines as one contiguous tail again.
+- Live quota views keep each account's baseline reading in the reset window, so they report the same consumption as the stored history.
+- Extension packages declaring `runtime.config` load again, and extension commands always receive `ctx.options`.
+- Starting PanCode no longer stalls when the dev-extensions cache directory cannot be created, and `pancode extensions init` from a subdirectory scaffolds into the dev tree the session watches.
+- A queued `on_compaction` command hook checks project hook trust again right before it runs, and a hook skipped at shutdown leaves a skipped receipt.
+- A timed-out hook command's whole process group is still killed when its direct child exits first.
+- Asking to forget something like "port 80" no longer deletes a different memory such as "port 8080".
+- A retried history-mining filing checks its quoted files again before storing the lesson.
+- Memory records whose evidence uses a short source hash are set aside again instead of being delivered unchecked.
+- Memory stores larger than 16 MiB again give workers their approved rules, count their records and support semantic search.
+- A path starting with `~/` keeps its `..` parts when tools resolve it through symlinks, so `~/link/../notes` again names the file beside the link's target, and a shell variable set to `~/` keeps its trailing slash.
+- Under tmux, contained shell commands can write PanCode's private tmux socket directory again, and when that directory cannot be verified a bare `tmux` fails instead of reaching your own tmux server.
+- Contained browser sessions can write their screenshots and offloaded snapshots again.
+- Fleet host preflight now removes credentials from the SSH error it shows and records for an unreachable host.
+- Finding machines keeps an SSH config alias that matches a Tailscale machine, so the alias's user and port still apply.
+- Host verification judges which worker a failed check implicates, and whether a test run found no tests, from the full command output rather than its redacted excerpt.
+- A dispatched run's time limit now starts when it gets a worker slot, so time spent waiting for a slot no longer cuts its run short.
+- Provider checkpoint cleanup no longer keeps every unused checkpoint forever when one session record is longer than 1 MiB, and a cleanup pass interrupted by a session change runs again instead of being skipped.
+- A dispatch of several workers now starts its first workers as soon as slots free up, instead of waiting until every worker in it has a free slot; later single runs no longer queue behind such a plan.
+- Sessions started in a repository subdirectory now guard ancestor `.pancode/` authority files, load `.pancode/quality.yaml`, `.pancode/validation.yaml` and `.pancode/verifiers.yaml` from the project root across verify, safety and `pancode verifiers`, and ignore task worktrees through `.pancode/.gitignore`, adding the rule to `.git/info/exclude` only when an existing `.pancode/.gitignore` does not cover them.
 - Accepting a discovered model server during setup or in Settings now saves it under a new connection id when the proposed one is already taken instead of replacing that connection, IPv6-only Tailscale computers are probed at a valid address, and the phone sign-in QR code in terminal Settings grows the panel to show the whole code or says the terminal is too short instead of drawing a clipped code.
 - `pancode session start --request-id` no longer sweeps the receipt of a session that is still running, `pancode run --review` checks a relative `--steer-channel` in the review worktree it opens, `pancode session terminate --reason` accepts a reason that starts with `--`, `pancode hub update --all` again refuses a package reference given beside it, `pancode verifiers` reads package scripts from the working directory as the verify tool does, and `pancode report` takes the Runtime field from the connection list the session used.
 - Remote-lane sends still queued when the target session resets or the lane bridge disconnects now report a not-delivered notice, the rail's Copy path notice shows the path without terminal control sequences, and wrapped diff lines on approval cards keep their original line's addition or removal color.
@@ -11,7 +47,7 @@
 - `pancode session attach --json` now speaks attach protocol v2 unconditionally (removing protocol v1 and `--protocol`), and `/archive import` writes only `PANCODE.md` at the project root while reporting `AGENTS.md`, `CLAUDE.md`, `CODEX.md` and `GEMINI.md` as diagnostics to copy by hand.
 - Terminal slash completion now completes `/views verify <runId>`, `/run --route`, `/research start --connection` and `--model`, and `/campaign run --routes`, and `/memory` defers reading retained telemetry spend until the diagnostics row is opened.
 - In the desktop app, typing `/research` navigates to Research, the System One Settings note names `routes.decide`, run traces label permission windows, peer questions, steer refusals and other worker events instead of showing "Other worker event" or duplicate model-call rows, and `tasks` tool calls render with the tasks chip.
-- `pancode report` now populates the Runtime field from the session connection's runtime, deleting a session removes its telemetry directory when unlocked, `web_read` results now pass through the instruction-shaped content screen, steering triage honors the declared `systemOne.engines` kind, and native updates record any post-update GUI restart error in the update status file.
+- `pancode report` now populates the Runtime field from the session connection's runtime, `web_read` results now pass through the instruction-shaped content screen, steering triage honors the declared `systemOne.engines` kind, and native updates record any post-update GUI restart error in the update status file.
 - The `beta` update channel is gone: `install.sh`, `install.ps1`, `pancode upgrade` and the update check follow `latest` only, `--channel`, `-Channel`, `PANCODE_CHANNEL` and `--version` accept `latest` (or an exact version), and release candidates are reached with `--version <version>`.
 - The desktop app's Models settings page now provides a data-class control for each configured connection (`connections[].data`).
 - Multi-word search in the desktop app's Settings, Hub, Programs, System health, External coding agents, Effective settings and setup wizard now matches separate terms in any order across fields.
@@ -48,8 +84,9 @@
 - The git hook drift check now also notices git config that names a program for `git mergetool` and `git difftool` (`.path`), `git send-email` (`sendemail.sendmailCmd`, or an `smtpServer` that is an absolute path), `git help` and `git web--browse` (`man.<tool>` and `browser.<tool>` `.cmd` and `.path`) and git gui tools (`guitool.<name>.cmd`).
 - `pancode doctor` now matches Ollama model aliases (`:latest` and untagged names) while Ollama probes read `/api/tags` once.
 - Delegated ACP `execute` calls now judge array-shaped `command` inputs directly instead of falling back to `input` or `description`, fall back to `title` or `"unknown"` when `kind` is empty, and drain stdout before failing pending replies when a peer exits right after replying.
-- Remote MCP servers in `mcp.yaml` that declare `headers` or carry credentials in `url` now mark `mcp.yaml` as a secret path in the path policy.
+- Remote MCP servers in the user `mcp.yaml` that declare `headers` or carry credentials in `url` now mark `mcp.yaml` as a secret path in the path policy.
 - Campaign, arena and research stores now share one project-root `.pancode/data/<id>` helper with `safeResourceWrite`, and session boot ensures `.pancode/.gitignore` at the project root instead of the process working directory.
+- `pancode --help` now lists `systemone`, `pancode help --json` reports accurate command effects and exit code 75 for `fleet wait` and `upgrade`, and the command manifest now includes `gui --tailnet`, and `gui background install --tailnet`.
 - `pancode --help` now lists `systemone`, `pancode help --json` reports accurate command effects and exit code 75 for `fleet wait` and `upgrade`, and the command manifest now includes `gui --tailnet` and `gui background install --tailnet`.
 - `pancode memory list --approved-by operator` now includes unstamped approved lessons as documented, `pancode session export --format jsonl` resolves its default `.pancode/exports/` target from the project root, `pancode playbook new --from` discovers built-in playbooks from disk, and `pancode telemetry verify` resolves session names and prefixes and exits 1 on a missing or unreadable scope.
 - `pancode session start --request-id` now removes ended start receipts and sweeps expired receipts older than 24 hours from the live-session directory.

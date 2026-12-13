@@ -771,7 +771,6 @@ function heldReservationUsage(
 		const byWave = new Map<number, number>();
 		const byHostWave = new Map<string, Map<number, number>>();
 		const byEndpointWave = new Map<string, Map<number, number>>();
-		let transferringWave: number | undefined;
 		if (transferring !== undefined && record.ownerId === transferring.ownerId) {
 			const member = record.members.find(
 				(raw) => typeof raw === "object" && raw !== null && raw.memberId === transferring.memberId,
@@ -780,7 +779,11 @@ function heldReservationUsage(
 			// A retry's existing lease also carries that validated identity.
 			if (member?.status !== "consumed" || !Number.isInteger(member.wave))
 				throw new Error("dispatch: capacity transfer requires a consumed reservation member");
-			transferringWave = member.wave;
+			// A member competes with leases and with earlier plans' holds only. Its own plan's held peers are slots
+			// the plan reserved for itself; counting them made a plan of N start nobody until N slots were free,
+			// and later runs then waited behind a plan that never started. Members already running hold leases,
+			// which still count.
+			continue;
 		}
 		for (const raw of record.members) {
 			if (typeof raw !== "object" || raw === null)
@@ -797,10 +800,7 @@ function heldReservationUsage(
 			const wave = member.wave as number;
 			if (member.endpointKey !== undefined && typeof member.endpointKey !== "string")
 				throw new Error("dispatch capacity store has invalid reservation records");
-			// Waves reuse the owner's reserved slots. Only its same-wave peers
-			// compete with this lease; other waves stay held in durable state and
-			// still count at their full peak against every other owner.
-			if (transferringWave !== undefined && wave !== transferringWave) continue;
+			// Waves reuse the owner's reserved slots: a plan counts at its widest wave against every other owner.
 			if (countsInGlobalCap(host)) {
 				byWave.set(wave, (byWave.get(wave) ?? 0) + 1);
 			}

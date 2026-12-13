@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import { resolvePackageRoot } from "../../../core/package-root.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
+import { devExtensionsDir } from "../dev-scope.js";
 import { parseExtensionManifest } from "../discovery.js";
 
 const TEMPLATES = ["status", "hook", "panel", "tool", "workspace"] as const;
@@ -23,7 +24,9 @@ export function scaffoldExtension(
 	if (!TEMPLATES.includes(template as (typeof TEMPLATES)[number]))
 		throw new Error(`unknown template '${template}'; choose ${TEMPLATES.join(", ")}`);
 	const workspace = options.workspace ?? process.cwd();
-	const target = resolve(workspace, options.dir ?? join(".pancode", "dev", "extensions", id));
+	// Scaffold into the dev tree the session watches, which from a subdirectory is the project root's when it has one.
+	const target =
+		options.dir !== undefined ? resolve(workspace, options.dir) : join(devExtensionsDir(resolve(workspace)), id);
 	const existing = lstatSync(target, { throwIfNoEntry: false });
 	if (existing && (!existing.isDirectory() || existing.isSymbolicLink() || readdirSync(target).length > 0))
 		throw new Error(`refusing non-empty or non-directory target: ${target}`);

@@ -9,7 +9,7 @@ import { pancodeDataDir } from "../../core/xdg.js";
 import type { DispatchContract, DispatchRequest } from "../dispatch/contract.js";
 import { canonicalMemoryRepositoryIdentity } from "./operations.js";
 import { buildMemoryPromptSection } from "./prompt-section.js";
-import { readMemoryStoreSnapshot } from "./store.js";
+import { loadMemoryRecordsSync } from "./store.js";
 import type { MemoryScope } from "./types.js";
 
 const DISPATCH_MEMORY_SCOPES: ReadonlyArray<MemoryScope> = ["global", "repo", "runtime", "agent"];
@@ -75,7 +75,7 @@ export function buildDispatchMemorySection(input: {
 	route: DispatchMemoryRoute;
 }): string {
 	if (!input.settings.context.memory.enabled) return "";
-	const records = readMemoryStoreSnapshot(input.dataDir).records;
+	const records = loadMemoryRecordsSync(input.dataDir);
 	const runtimeId = dispatchMemoryRuntimeId(input.settings, input.route);
 	return buildMemoryPromptSection(records, {
 		scopes: DISPATCH_MEMORY_SCOPES,

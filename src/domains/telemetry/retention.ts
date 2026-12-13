@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { lstat, readdir, readFile, rmdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
@@ -21,7 +21,6 @@ import {
 	telemetryRoot,
 	telemetryRunsDirectory,
 	telemetrySealMarkerPath,
-	telemetrySessionDirectory,
 	telemetrySessionsDirectory,
 } from "../../core/telemetry/paths.js";
 import { scanTelemetrySegment } from "../../core/telemetry/segment.js";
@@ -58,7 +57,7 @@ interface PruneAction {
 	/** The session, run or process whose ownership is re-checked immediately before the delete. */
 	owner:
 		| { kind: "session"; sessionId: string; directory: string; meta: string | null; journalStamp: JournalStamp }
-		| { kind: "run"; directory: string }
+		| { kind: "run"; directory: string; citedByDoomedSessions?: readonly string[] }
 		| { kind: "process"; directory: string };
 }
 
@@ -176,19 +175,6 @@ function journalLock(directory: string): string {
 function locked(directory: string): boolean {
 	const lock = journalLock(directory);
 	return existsSync(lock) && !stateLockIsAbandoned(lock);
-}
-
-/**
- * Remove one deleted session's telemetry directory (`telemetry/sessions/<sessionId>`).
- * Skips when the directory is absent, passes through a symlink outside the state root,
- * or currently holds a live journal lock.
- */
-export function removeSessionTelemetryDirectory(stateDir: string, sessionId: string): void {
-	if (!SAFE_ID.test(sessionId)) return;
-	const directory = telemetrySessionDirectory(stateDir, sessionId);
-	if (!unlinkedStateDirectory(stateDir, directory)) return;
-	if (locked(directory)) return;
-	rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
 }
 
 /** Whether the session's store records a live owner; an incomplete store scan or unreadable meta cannot rule one out. */
@@ -464,8 +450,14 @@ export async function planTelemetryPrune(
 	}
 	standing = plan.standardBytes - [...doomed].reduce((sum, session) => sum + sessionBytes(session), 0);
 	for (const session of sessions) if (session.hold) plan.held.push({ path: session.directory, reason: session.hold });
+	const doomedRunCiters = new Map<string, string[]>();
 	for (const session of [...doomed].sort((a, b) => a.lastWriteMs - b.lastWriteMs)) {
 		if (session.journalStamp === null) continue;
+		for (const runId of session.runs) {
+			const citers = doomedRunCiters.get(runId);
+			if (citers) citers.push(session.sessionId);
+			else doomedRunCiters.set(runId, [session.sessionId]);
+		}
 		const reason: PruneReason = session.lastWriteMs < cutoff ? "expired" : "over-size";
 		const owner = {
 			kind: "session" as const,
@@ -499,7 +491,12 @@ export async function planTelemetryPrune(
 		if (scope.lastWriteMs >= cutoff && standing <= policy.maxBytes) continue;
 		standing -= scope.bytes;
 		const reason: PruneReason = scope.lastWriteMs < cutoff ? "expired" : "over-size";
-		for (const file of scope.files) plan.remove.push({ ...file, reason, owner: { kind, directory: scope.directory } });
+		const citers = kind === "run" ? doomedRunCiters.get(scope.id) : undefined;
+		const owner: PruneAction["owner"] =
+			kind === "run"
+				? { kind, directory: scope.directory, ...(citers !== undefined ? { citedByDoomedSessions: citers } : {}) }
+				: { kind, directory: scope.directory };
+		for (const file of scope.files) plan.remove.push({ ...file, reason, owner });
 	}
 
 	// Kept, readable, idle sessions: research content past its window, then objects no record cites.
@@ -570,12 +567,19 @@ export async function applyTelemetryPrune(
 		const key = `${action.owner.kind}:${action.owner.directory}`;
 		batches.set(key, [...(batches.get(key) ?? []), action]);
 	}
+	// Track doomed sessions whose batch was skipped so runs they cite stay intact when those sessions survive.
+	const skippedSessions = new Set<string>();
 	for (const batch of batches.values()) {
 		// A budgeted sweep leaves the rest for its next run; nothing half of one owner is ever left behind by choice.
 		if (options.stopped?.()) break;
 		const owner = (batch[0] as PruneAction).owner;
+		if (owner.kind === "run" && owner.citedByDoomedSessions?.some((sessionId) => skippedSessions.has(sessionId))) {
+			for (const action of batch) result.skipped.push({ path: action.path, reason: "citing session was skipped" });
+			continue;
+		}
 		const expectedJournal = owner.kind === "session" ? { ...owner.journalStamp } : null;
 		if (await live(owner)) {
+			if (owner.kind === "session") skippedSessions.add(owner.sessionId);
 			for (const action of batch) result.skipped.push({ path: action.path, reason: "became live" });
 			continue;
 		}
@@ -584,19 +588,23 @@ export async function applyTelemetryPrune(
 			// Containment is proven after the last await, and nothing yields before the unlink: a directory swapped for a
 			// link during that read must not redirect the delete. Node has no unlinkat to pin the directory itself.
 			if (!unlinkedStateDirectory(plan.stateDir, dirname(action.path))) {
+				if (owner.kind === "session") skippedSessions.add(owner.sessionId);
 				result.skipped.push({ path: action.path, reason: "directory is no longer contained" });
 				continue;
 			}
 			if (expectedJournal !== null && !sameJournalStamp(expectedJournal, sessionJournalStamp(owner.directory))) {
+				if (owner.kind === "session") skippedSessions.add(owner.sessionId);
 				result.skipped.push({ path: action.path, reason: "journal changed since planning" });
 				continue;
 			}
 			if (!current || current.bytes !== action.bytes || current.mtimeMs !== action.mtimeMs) {
+				if (current && owner.kind === "session") skippedSessions.add(owner.sessionId);
 				result.skipped.push({ path: action.path, reason: current ? "changed since planning" : "already gone" });
 				continue;
 			}
 			// A writer creates its lock before it opens the journal, so a lock seen here means a session just started.
 			if (locked(owner.directory)) {
+				if (owner.kind === "session") skippedSessions.add(owner.sessionId);
 				result.skipped.push({ path: action.path, reason: "became live" });
 				continue;
 			}
@@ -607,6 +615,7 @@ export async function applyTelemetryPrune(
 				if (expectedJournal !== null && dirname(action.path) === owner.directory)
 					delete expectedJournal[basename(action.path)];
 			} catch (error) {
+				if (owner.kind === "session") skippedSessions.add(owner.sessionId);
 				result.skipped.push({ path: action.path, reason: error instanceof Error ? error.message : String(error) });
 			}
 		}

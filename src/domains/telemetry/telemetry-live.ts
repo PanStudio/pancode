@@ -249,6 +249,8 @@ interface Binding {
 	cut: ReturnType<typeof cutPublishedTelemetry>;
 	/** Settles when the seed installs, or when the binding is replaced before it does. */
 	seeded: { promise: Promise<void>; resolve: () => void };
+	/** Quota readings delivered while `root` is null so they are not dropped before nodes exist. */
+	pendingQuota: TelemetryRecord[];
 }
 
 function owned(owner: string): Owned {
@@ -494,7 +496,8 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 			return node;
 		};
 		binding.root = build(source);
-		mergeAccountQuota(binding);
+		const pending = binding.pendingQuota.splice(0);
+		mergeAccountQuota(binding, pending.length > 0 ? [...processFollower.quotaValues(), ...pending] : undefined);
 		// Batches that landed after the cold read may reference runs it never saw; their buffers are kept and read.
 		const late: Array<{ entry: Owned; runId: string }> = [];
 		for (const node of binding.nodes.values())
@@ -562,6 +565,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 			// Taken in the same tick as the subscription, so the cut ends exactly where the subscription's batches begin.
 			cut: cutPublishedTelemetry(),
 			seeded: { promise, resolve },
+			pendingQuota: [],
 		};
 		current = binding;
 		binding.off.push(subscribeAllPersistedTelemetry(onEvent(binding)));
@@ -632,6 +636,10 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 	};
 
 	const mergeAccountQuota = (binding: Binding, records?: Iterable<TelemetryRecord>): void => {
+		if (binding.root === null) {
+			if (records !== undefined) for (const record of records) binding.pendingQuota.push(record);
+			return;
+		}
 		let changed = false;
 		const source = records ?? processFollower.quotaValues();
 		const processQuota = Array.isArray(source) ? source : [...source];

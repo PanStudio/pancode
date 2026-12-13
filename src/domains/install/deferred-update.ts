@@ -86,6 +86,8 @@ interface DeferredResult {
 	pid?: number;
 	/** The native update attempt that started the run; only its lease is released by this result. */
 	attempt?: string;
+	/** Post-update background GUI restart failure recorded by the native wrapper, at most 160 characters. */
+	restartError?: string;
 }
 
 function real(path: string): string | null {
@@ -430,7 +432,17 @@ const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 const hold = holdOf({ hold: p.hold, root: p.root, skip: [process.pid] });
 const record = (r) => JSON.stringify(Object.assign({ at: Date.now(), pid: process.pid, from: p.from, to: p.to, log: p.log, manager: p.manager }, r)) + "\n";
 const tmp = p.result + "." + process.pid + ".tmp";
-const finish = (r) => { fs.writeFileSync(tmp, record(r), { mode: 0o600 }); fs.renameSync(tmp, p.result); hold.unstake(); process.exit(0); };
+const finish = (r) => {
+	try {
+		fs.writeFileSync(tmp, record(r), { mode: 0o600 });
+		fs.renameSync(tmp, p.result);
+	} catch (e) {
+		try { fs.unlinkSync(tmp); } catch {}
+		say("could not write update result: " + (e instanceof Error ? e.message : String(e)));
+	}
+	hold.unstake();
+	process.exit(0);
+};
 const yieldTo = (holder) => {
 	say("deferred: " + holder + " already holds this install");
 	try { fs.writeFileSync(tmp, record({ ok: false, deferred: true, exitCode: null, detail: holder }), { mode: 0o600 }); fs.linkSync(tmp, p.result); } catch {}
@@ -456,7 +468,17 @@ for (;;) {
 	const lease = hold.lease();
 	if (lease?.readable) yieldTo(lease.holder);
 	if (held.length === 0) {
-		if (hold.stake({ manager: p.manager, log: p.log, result: p.result })) {
+		let staked = false;
+		try {
+			staked = hold.stake({ manager: p.manager, log: p.log, result: p.result });
+		} catch (e) {
+			// Permission checks do not catch inode quota or full-disk failures; record the failure so the next probe falls back to the manual command.
+			const msg = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim();
+			const detail = ("could not create update lease: " + (msg || "unknown error")).slice(0, 160);
+			say("update failed: " + detail);
+			finish({ ok: false, exitCode: null, detail });
+		}
+		if (staked) {
 			const late = hold.holders();
 			if (late.length === 0) break;
 			hold.unstake();
@@ -578,7 +600,13 @@ export function spawnDeferredUpdate(
 export function readDeferredResult(path: string): DeferredResult | null {
 	try {
 		const value = JSON.parse(readFileSync(path, "utf8")) as DeferredResult;
-		return typeof value?.at === "number" && typeof value.ok === "boolean" && typeof value.to === "string" ? value : null;
+		if (typeof value?.at !== "number" || typeof value.ok !== "boolean" || typeof value.to !== "string") return null;
+		const restartError =
+			typeof value.restartError === "string"
+				? value.restartError.replace(/\s+/gu, " ").trim().slice(0, 160) || undefined
+				: undefined;
+		const { restartError: _ignored, ...rest } = value;
+		return { ...rest, ...(restartError !== undefined ? { restartError } : {}) };
 	} catch {
 		return null;
 	}

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { accessSync, constants } from "node:fs";
 import { isAbsolute, sep } from "node:path";
-import { expandHome } from "../core/expand-home.js";
+import { expandHomeLiteral } from "../core/expand-home.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
 
 /**
@@ -64,7 +64,7 @@ export function runScriptCwd(cwd: unknown): string | undefined {
 }
 
 export function expandPath(filePath: string): string {
-	return expandHome(normalizeToolPath(filePath));
+	return expandHomeLiteral(normalizeToolPath(filePath));
 }
 
 /**

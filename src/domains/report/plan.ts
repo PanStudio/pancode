@@ -18,7 +18,14 @@ import { reportFingerprint } from "./fingerprint.js";
 import type { ReportObservation } from "./observe.js";
 import { outboxEntry, readOutbox, recentSends, updateOutbox } from "./outbox.js";
 import { type IdentitySettings, type LocalIdentity, localIdentity, type MaskKind, type ReportMask } from "./scrub.js";
-import { deleteReportDraft, listReportDrafts, readReportDraft, saveReportDraft, writeReportMarkdown } from "./store.js";
+import {
+	deleteReportCommentDraft,
+	deleteReportDraft,
+	listReportDrafts,
+	readReportDraft,
+	saveReportDraft,
+	writeReportMarkdown,
+} from "./store.js";
 import {
 	checkLastAttempt,
 	detectTransport,
@@ -508,7 +515,7 @@ export async function runReportSend(
 		credit: final.credit === true,
 		...(deps.replyCheck === true && filed ? { replyCheck: (deps.now ?? (() => new Date()))().toISOString() } : {}),
 	};
-	if (result.status === "commented" || result.status === "reacted")
+	if (result.status === "commented" || result.status === "reacted") {
 		updateOutbox(deps.stateDir, final.id, {
 			...facts,
 			route: "issue",
@@ -518,7 +525,9 @@ export async function runReportSend(
 			number: result.number,
 			sentAt: now,
 		});
-	else if (result.status !== "failed") updateOutbox(deps.stateDir, final.id, facts);
+		// Remove the transient comment body file once posted; failed sends keep it so the reporter can reuse it.
+		if (result.status === "commented") deleteReportCommentDraft(deps.stateDir, final.id);
+	} else if (result.status !== "failed") updateOutbox(deps.stateDir, final.id, facts);
 	return {
 		kind: "sent",
 		result,

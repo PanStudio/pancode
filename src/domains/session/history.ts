@@ -29,6 +29,7 @@ import {
 	type SessionEntry,
 	type SessionInfoEntry,
 } from "./entries.js";
+import { sessionActivityAt } from "./home-entries.js";
 import { type ListingCache, type ListingFacts, openListingCache } from "./listing-cache.js";
 import { payloadText } from "./message-projection.js";
 import { resumedSessionRoute } from "./resumed-route.js";
@@ -201,7 +202,7 @@ export function listWorkspaceSessions(cwd: string): WorkspaceSessionListing {
 		const owner: PancodeSessionOwner | null = liveAlive
 			? { host: live.record.host, pid: live.record.pid, birth: live.record.birth }
 			: sessionLiveOwner(meta);
-		const savedAt = meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt;
+		const savedAt = sessionActivityAt(meta);
 		const liveAt = liveAlive ? live.record.at || live.record.startedAt : "";
 		const lastActivityAt = liveAt > savedAt ? liveAt : savedAt;
 		entries.set(meta.id, {

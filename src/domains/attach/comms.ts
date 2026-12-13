@@ -26,13 +26,27 @@ import type { AttachBlock, AttachTalkChannel, AttachTalkOutcome } from "./protoc
 const PERSONA =
 	"You are Panos, the orchestrator running this PanCode session, on a phone call with the operator. Speak as yourself, in the first person, about the work you are doing: what you are working on, what you finished, what is blocked, and what you need from them. Be warm and brief: one or two short sentences unless they ask you to go deeper. Talk like a colleague on a call, never like a help desk. Answer status and recent history from the session context you were given; when something needs the repository or facts you do not have, ask the session instead of guessing. Never read code, file paths, diffs or command lines aloud; say what they mean.";
 
-const RULES = [
+const SHARED_RULES_LEAD = [
 	"You are this session's communications manager. The session keeps working while you talk, and you see the session context below instead of the repository.",
 	"Answer check-ins, status, recent history and thinking-out-loud conversation yourself, from that context and from each message's notes.",
+];
+
+const STEER_RULES = [
 	'When the operator asks for work, or for something only the repository or a tool can answer, first say one short sentence telling them you are on it, such as "I\'ll add that now.", then call the steer tool with the instruction. Say nothing about the tool or how the work is passed on, and never say work is done that the context does not show.',
 	"An open approval card or question round is the operator's to decide. You may say that it is open and what it asks; you never approve, deny or answer it, and you never offer to pass an answer along. While one is open the session takes no new work, so do not call steer: say that it waits on their answer.",
-	"Each message names its channel. On voice your words are spoken aloud, so call a file or a function by what it holds or does, never by its file name or extension. On text they are read on a phone screen: stay short, and a name, a path or a command may appear when it helps.",
-].join("\n");
+];
+
+const NO_STEER_RULES = [
+	"This caller cannot steer the session or start new work. When they ask for work, changes, or anything only the repository or a tool can answer, decline plainly and say they can only check status or handle approvals and questions unless attached as pair. Never promise to do the work, never say you are on it, and never say work is done that the context does not show.",
+	"An open approval card or question round is the operator's to decide. You may say that it is open and what it asks; you never approve, deny or answer it, and you never offer to pass an answer along.",
+];
+
+const CHANNEL_RULE =
+	"Each message names its channel. On voice your words are spoken aloud, so call a file or a function by what it holds or does, never by its file name or extension. On text they are read on a phone screen: stay short, and a name, a path or a command may appear when it helps.";
+
+function rulesFor(canSteer: boolean): string {
+	return [...SHARED_RULES_LEAD, ...(canSteer ? STEER_RULES : NO_STEER_RULES), CHANNEL_RULE].join("\n");
+}
 
 const STEER_TOOL = {
 	name: "steer",
@@ -95,8 +109,8 @@ function transcriptTail(blocks: ReadonlyArray<AttachBlock>, max: number): string
 	return lines.join("\n");
 }
 
-function systemPrompt(pack: string): string {
-	return `${PERSONA}\n\n${RULES}\n\n## Session context: the recent transcript, oldest first\n${pack || "(nothing yet)"}`;
+function systemPrompt(pack: string, canSteer: boolean): string {
+	return `${PERSONA}\n\n${rulesFor(canSteer)}\n\n## Session context: the recent transcript, oldest first\n${pack || "(nothing yet)"}`;
 }
 
 /**
@@ -210,7 +224,7 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 			// One token is enough: the request is sent for the prefix the route caches, not for its answer.
 			void deps
 				.round({
-					systemPrompt: systemPrompt(next.text),
+					systemPrompt: systemPrompt(next.text, true),
 					userText: "Reply with the single word: ready",
 					tools: [STEER_TOOL],
 					maxTokens: 1,
@@ -268,18 +282,19 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 				clauses.finish(text);
 				if (emitted.length === 0) say("On it.");
 			};
+			const canSteer = by.role === "pair";
 			let outcome: CommsRoundOutcome;
 			try {
 				outcome = await deps.round({
-					systemPrompt: systemPrompt(pack.text),
+					systemPrompt: systemPrompt(pack.text, canSteer),
 					userText: request.channel === "voice" ? withVoiceRegister(turn) : turn,
-					...(by.role === "pair" ? { tools: [STEER_TOOL] } : {}),
+					...(canSteer ? { tools: [STEER_TOOL] } : {}),
 					maxTokens: REPLY_MAX_TOKENS,
 					thinkingLevel: "off",
 					signal: roundAbort.signal,
 					onDelta: clauses.push,
 					// The operator hears that the work is taken while the call's instruction is still streaming.
-					onToolCallStart: announce,
+					...(canSteer ? { onToolCallStart: announce } : {}),
 				});
 			} finally {
 				signal.removeEventListener("abort", abortRound);

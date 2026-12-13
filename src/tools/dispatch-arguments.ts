@@ -52,9 +52,14 @@ export function councilVoterPersona(spec: Pick<AgentSpec, "resultContract"> | nu
 /** Last-resort baseline when the job's recipe is not installed. */
 const JOB_BASELINE_FALLBACK_AGENT_ID = "scout";
 
+/** True when `review` asks for a review gate; `review: false` disables it like an omitted review. */
+function hasReviewGateArg(args: Record<string, unknown>): boolean {
+	return args.review !== undefined && args.review !== false;
+}
+
 /** The typed arguments that say a run writes: declared write scope, or the builder seat of a review or compete. */
 function declaresWrites(args: Record<string, unknown>): boolean {
-	if (args.review !== undefined || args.mode === "compete") return true;
+	if (hasReviewGateArg(args) || args.mode === "compete") return true;
 	const intent = args.intent;
 	if (!isRecord(intent)) return false;
 	const nonEmpty = (value: unknown) => Array.isArray(value) && value.length > 0;
@@ -524,7 +529,7 @@ export function dispatchRequestsFromArgs(
 	const rejectedTasks: DispatchRejectedTask[] = [];
 	// Independent intent failures cannot strand valid siblings (#433). Coupled
 	// modes retain atomic admission because removing a step changes their work.
-	const isolateIntentFailures = (args.mode === undefined || args.mode === "parallel") && args.review === undefined;
+	const isolateIntentFailures = (args.mode === undefined || args.mode === "parallel") && !hasReviewGateArg(args);
 	const isPipeline = args.mode === "pipeline";
 	// A member that writes nothing drops an inherited apply, and a read-only one an inherited worktree, so one
 	// shared worktree/apply covers a mixed batch (329). A single task keeps its own; compete refuses apply.

@@ -89,6 +89,21 @@ function isOwnTmuxDir(dir: string): boolean {
 	}
 }
 
+/**
+ * The canonical path for this user's private tmux socket directory under `stateDir`, without creating it.
+ */
+function toolTmuxDirPath(stateDir: string = pancodeStatePath()): string {
+	return path.join(stateDir, "run", `pancode-tool-tmux-${process.getuid?.() ?? "user"}`);
+}
+
+/**
+ * Non-existing path under the state run directory so a bare `tmux` fails closed rather than falling back to the
+ * host's default server when the private socket directory cannot be created or verified as owner-only.
+ */
+function unavailableToolTmuxDir(): string {
+	return path.join(pancodeStatePath(), "run", "pancode-tool-tmux-unavailable", "socket");
+}
+
 /** The private socket directory a tool command's tmux uses so a bare `tmux` never reaches the host server. */
 function toolTmuxDir(): string | null {
 	const removed = stateRootRemoved();
@@ -105,7 +120,7 @@ function toolTmuxDir(): string | null {
 			writable = false;
 		}
 	}
-	const dir = path.join(stateDir, "run", `pancode-tool-tmux-${process.getuid?.() ?? "user"}`);
+	const dir = toolTmuxDirPath(stateDir);
 	if (cachedTmuxDir?.stateDir === stateDir && isOwnTmuxDir(cachedTmuxDir.dir)) return cachedTmuxDir.dir;
 	cachedTmuxDir = undefined;
 	if (writable) {
@@ -121,6 +136,23 @@ function toolTmuxDir(): string | null {
 }
 
 /**
+ * The private tmux socket directory the main sandbox binds writable when running under tmux, without creating it
+ * while describing policy. Returns undefined outside tmux, when the state root was removed, or when an existing
+ * entry fails the owner-only directory check.
+ */
+export function toolEnvTmuxDirectory(): string | undefined {
+	if (process.env.TMUX === undefined || process.env.TMUX === "") return undefined;
+	const dir = toolTmuxDirPath();
+	try {
+		const info = lstatSync(dir, { throwIfNoEntry: false });
+		if (info !== undefined) return isOwnTmuxDir(dir) ? dir : undefined;
+	} catch {
+		return undefined;
+	}
+	return stateRootRemoved() ? undefined : dir;
+}
+
+/**
  * Drops the host terminal's coordinates from a tool command's environment, in place. Under tmux, a private socket
  * directory stops a bare `tmux` from reaching the host server.
  */
@@ -128,9 +160,7 @@ export function dropHostTerminalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	for (const key of Object.keys(env)) if (key.startsWith("HERDR_")) Reflect.deleteProperty(env, key);
 	for (const key of HOST_TERMINAL_ENV_KEYS) Reflect.deleteProperty(env, key);
 	if (process.env.TMUX !== undefined && process.env.TMUX !== "") {
-		const tmuxDir = toolTmuxDir();
-		if (tmuxDir !== null) env.TMUX_TMPDIR = tmuxDir;
-		else Reflect.deleteProperty(env, "TMUX_TMPDIR");
+		env.TMUX_TMPDIR = toolTmuxDir() ?? unavailableToolTmuxDir();
 	}
 	return env;
 }

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { pancodeProjectRoot } from "../../../core/project-root.js";
 import { shellJoin } from "../../../core/shell-quote.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { resolveProjectVerifierExecutionCwd } from "../../../tools/verify/catalog.js";
-import { resolveVerifyCall, verifyResolutionArgv } from "../../../tools/verify/resolve.js";
+import { declaredCheckRoot, resolveVerifyCall, verifyResolutionArgv } from "../../../tools/verify/resolve.js";
 import { prepareVerifyArguments } from "../../../tools/verify/surface.js";
 import type { Classification, ClassifierCall } from "../action-classifier.js";
 import { cwdArg } from "../policy-call-args.js";
@@ -31,10 +30,14 @@ export function resolveVerifyJudgment(
 	const verifyResolution = verifyArgs === null ? null : resolveVerifyCall(cwd, verifyArgs);
 	const resolvedCheckCwd =
 		verifyResolution?.kind === "catalog"
-			? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, pancodeProjectRoot(cwd, "verifiers.yaml"))
-			: verifyResolution?.kind === "toolchain" || verifyResolution?.kind === "task"
-				? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, cwd)
-				: null;
+			? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, declaredCheckRoot(cwd, verifyResolution.check))
+			: verifyResolution?.kind === "package"
+				? verifyResolution.packageRoot
+				: verifyResolution?.kind === "toolchain"
+					? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, verifyResolution.root ?? cwd)
+					: verifyResolution?.kind === "task"
+						? resolveProjectVerifierExecutionCwd(verifyResolution.check.cwd, cwd)
+						: null;
 	const verifyArgv =
 		verifyResolution === null || verifyArgs === null ? null : verifyResolutionArgv(verifyResolution, verifyArgs, cwd);
 	return {

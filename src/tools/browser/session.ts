@@ -131,12 +131,13 @@ class BrowserWorker {
 			throw new Error("the browser driver cannot start uncontained inside a sandboxed worker");
 		}
 		const argv = browserDriverArgv();
-		const plan = sandbox !== undefined ? planMainSandboxSpawn(sandbox, { argv }, workspace) : null;
-		if (plan?.kind === "refused") throw new Error(plan.message);
-		let scratchDir: string | undefined;
+		const scratchDir = createBrowserScratchDir(sessionId);
+		let plan: ReturnType<typeof planMainSandboxSpawn> | null = null;
 		let child: ChildProcessWithoutNullStreams;
 		try {
-			scratchDir = createBrowserScratchDir(sessionId);
+			const driverSandbox = sandbox !== undefined ? sandboxWithScratch(sandbox, scratchDir) : undefined;
+			plan = driverSandbox !== undefined ? planMainSandboxSpawn(driverSandbox, { argv }, workspace) : null;
+			if (plan?.kind === "refused") throw new Error(plan.message);
 			child = spawn(plan ? plan.file : (argv[0] as string), plan ? plan.args : argv.slice(1), {
 				cwd: workspace,
 				env: buildSafeToolEnv({ TMPDIR: scratchDir }),
@@ -144,11 +145,11 @@ class BrowserWorker {
 				stdio: ["pipe", "pipe", "pipe"],
 			});
 		} catch (error) {
-			plan?.afterExit?.();
-			if (scratchDir !== undefined) removeScratchDir(scratchDir);
+			if (plan?.kind === "sandboxed") plan.afterExit();
+			removeScratchDir(scratchDir);
 			throw error;
 		}
-		if (plan?.afterExit) child.once("exit", plan.afterExit);
+		if (plan?.kind === "sandboxed") child.once("exit", plan.afterExit);
 		const worker = new BrowserWorker(child, key, scratchDir, hermetic, sandbox !== undefined, onGone);
 		try {
 			const reply = await worker.request(
@@ -311,6 +312,17 @@ class BrowserWorker {
 		}
 		this.cleanupScratch();
 	}
+}
+
+/**
+ * Grants the browser driver writable access to its own scratch directory under PanCode's read-only cache root.
+ * Read-only sandboxes omit late writable paths and bind only `writableRoots`, so the scratch directory goes there.
+ */
+function sandboxWithScratch(sandbox: MainSandboxPolicy, scratchDir: string): MainSandboxPolicy {
+	if (sandbox.readOnly === true) {
+		return { ...sandbox, writableRoots: [...new Set([...sandbox.writableRoots, scratchDir])] };
+	}
+	return { ...sandbox, lateWritableRoots: [...new Set([...(sandbox.lateWritableRoots ?? []), scratchDir])] };
 }
 
 /**
