@@ -20,7 +20,7 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { ensureProjectIgnore } from "../core/project-root.js";
+import { ensureProjectIgnore } from "../core/project-ignore.js";
 import { TASK_WORKTREE_KIND } from "../core/task-worktree-claim.js";
 import { currentProcessLease } from "./process-lease.js";
 import { workHeldBy } from "./task-worktree-claims.js";

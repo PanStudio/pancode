@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { BASH_HARD_CAP_BYTES } from "../core/bash-exec.js";
-import { BUILTIN_TOOLS, type BuiltinToolName, type ToolName, ToolNames } from "../core/tool-names.js";
+import { BUILTIN_TOOLS } from "../core/builtin-tools.js";
+import { type BuiltinToolName, type ToolName, ToolNames } from "../core/tool-names.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
 import { BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import { BASH_DEFAULT_RESULT_DISPOSITION } from "./bash.js";

@@ -7,6 +7,7 @@ import {
 	type TurnAnswerEntry,
 	turnAnswer,
 } from "../../core/answer-segments.js";
+import { BUILTIN_TOOLS } from "../../core/builtin-tools.js";
 import {
 	openRouterUpstreamSummary,
 	type ProviderQuotaKind,
@@ -16,7 +17,7 @@ import {
 } from "../../core/quota-exhaustion.js";
 import { modelRouteRefusalOf } from "../../core/response-model-id.js";
 import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
-import { BUILTIN_TOOLS, type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
+import { type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts, isRefusedToolError } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import { settledVerifyCall, verifyCallStart } from "../../domains/dispatch/run-findings.js";

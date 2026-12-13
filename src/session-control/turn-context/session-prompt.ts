@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomUUID } from "node:crypto";
+import { BUILTIN_TOOLS } from "../../core/builtin-tools.js";
 import { semanticUsable } from "../../core/config.js";
 import { formatElapsed } from "../../core/format-time.js";
 import { isHostPolicyMessage } from "../../core/host-policy-message.js";
@@ -9,7 +10,7 @@ import { providerFallbackDigests } from "../../core/provider-checkpoint-handle.j
 import { hostFramedTexts, neutralizeFraming } from "../../core/reminder-framing.js";
 import { formatReplyLanguage } from "../../core/reply-language.js";
 import { mainSessionShellSandboxed } from "../../core/sandbox/main-session.js";
-import { BUILTIN_TOOLS, isBuiltinToolName, isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
+import { isBuiltinToolName, isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import type { MemoryPromptRequest } from "../../domains/memory/prompt-cache.js";
 import { memoryCarried, memorySectionBlocks, memorySectionDelta } from "../../domains/memory/prompt-section.js";
 import type { CompiledSessionPrompt, SessionPromptInputs } from "../../domains/prompts/compiler.js";

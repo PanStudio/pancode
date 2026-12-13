@@ -16,9 +16,9 @@
  * compiler and by ledger consumers, so it depends on core leaves only.
  */
 
+import { BUILTIN_TOOLS } from "./builtin-tools.js";
 import { normalizeGatewayArguments } from "./gateway-envelope.js";
 import {
-	BUILTIN_TOOLS,
 	type BuiltinToolName,
 	isBuiltinToolName,
 	isHarnessExtensionToolName,

@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
-import { ensureProjectIgnore } from "../../core/project-root.js";
+import { ensureProjectIgnore } from "../../core/project-ignore.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { enumerateWorkspaceFiles } from "../../core/workspace-files.js";
 import { scanAgentConfigs } from "./adoption.js";

@@ -38,7 +38,7 @@ import { parse as parseYaml } from "yaml";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { readPancodeVersion, resolvePackageRoot } from "../../core/package-root.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { ensureProjectIgnore } from "../../core/project-root.js";
+import { ensureProjectIgnore } from "../../core/project-ignore.js";
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import type { SandboxMode, UnixSocketMode } from "../../core/sandbox/types.js";
 import { isTimeoutError, timeoutAbortReason } from "../../core/timeout-reason.js";

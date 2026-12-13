@@ -7,7 +7,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { gitVia } from "../../core/internal-git-run.js";
 import { writeRootsCover } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
-import { PROJECT_IGNORE } from "../../core/project-root.js";
+import { PROJECT_IGNORE } from "../../core/project-ignore.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { shellQuote } from "../../core/shell-quote.js";

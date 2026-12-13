@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "../../../core/hash.js";
-import { ensureProjectIgnore } from "../../../core/project-root.js";
+import { ensureProjectIgnore } from "../../../core/project-ignore.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { grammarNowCached } from "./fetched-grammars.js";
 import {

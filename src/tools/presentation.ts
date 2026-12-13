@@ -18,9 +18,10 @@
 
 import os from "node:os";
 import path from "node:path";
+import { BUILTIN_TOOLS } from "../core/builtin-tools.js";
 import { normalizeGatewayArguments } from "../core/gateway-envelope.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { BUILTIN_TOOLS, type BuiltinToolName, ToolNames } from "../core/tool-names.js";
+import { type BuiltinToolName, ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import {
 	argText,

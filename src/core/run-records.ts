@@ -19,7 +19,7 @@ import path from "node:path";
 import { makeDirectorySync } from "./make-directory.js";
 import { canonicalizePath } from "./path-canonical.js";
 import { relativePathEscapes } from "./path-containment.js";
-import { ensureProjectIgnore } from "./project-root.js";
+import { ensureProjectIgnore } from "./project-ignore.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 
 /**
