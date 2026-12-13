@@ -241,14 +241,14 @@ function foldCapacity(capacities: Record<string, EndpointCapacity>, candidate: E
 	}
 }
 
-/** Resolve one conservative limit per scheduler, preferring an explicit override. */
+/**
+ * Resolve one conservative limit per scheduler, preferring an explicit override, with the per-model bounds behind a
+ * model router that dispatch admits against, so every reader shows the bounds that throttle.
+ */
 export function endpointCapacitiesForStatuses(
 	statuses: ReadonlyArray<ConnectionStatus>,
 ): Readonly<Record<string, EndpointCapacity>> {
-	const priors = readDiscoveredEndpointSlots();
-	const capacities: Record<string, EndpointCapacity> = {};
-	for (const status of statuses) foldCapacity(capacities, endpointCapacityForStatus(status, priors));
-	return capacities;
+	return resolveEndpointCapacities({ statuses });
 }
 
 /**
