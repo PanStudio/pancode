@@ -197,6 +197,10 @@ export type PantermAttachmentState = "connecting" | "attached" | "disconnected" 
 
 export type PantermAttachmentActivity = "idle" | "working" | "waiting" | "done" | "failed" | "unknown";
 
+export type PantermRemoteActionName = "detach" | "reattach" | "end" | "orphans";
+
+export type PantermRemoteActionResult = PantermControlResult<{ readonly action: PantermRemoteActionName | null }>;
+
 export interface PantermAttachmentStateRequest {
 	readonly paneId: string;
 	readonly capability: string;
