@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { GIT_GLOBAL_VALUE_OPTIONS } from "../../core/internal-git.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { ActionClass, ClassifierCall } from "../safety/action-classifier.js";
 import { extractCommandPathWalks } from "../safety/command-path-walks.js";
 import type { SafetyDecision } from "../safety/contract.js";
-import { normalizedGitCommands } from "../safety/git-command-normalization.js";
+import { gitCommandArgv, normalizedGitCommands } from "../safety/git-command-normalization.js";
 import type { RefsAtRisk } from "./pins.js";
 
 /**
@@ -58,11 +59,163 @@ const GIT_DISCARD_RULE_IDS: ReadonlySet<string> = new Set([
  */
 const GIT_DISCARD_COMMANDS: ReadonlyArray<RegExp> = [
 	/^git checkout\b.*\s(?:--\s|\.|:\/|-f\b|--force\b)/u,
+	/^git switch\b.*\s(?:-f\b|--force\b|--discard-changes\b)/u,
 	/^git restore\b/u,
 	/^git clean\b/u,
 	/^git reset\b.*\s--(?:hard|merge|keep)\b/u,
 	/^git stash\s+(?:drop|clear|pop)\b/u,
 ];
+
+const SHELL_PREFIX_WORDS: ReadonlySet<string> = new Set([
+	"if",
+	"then",
+	"elif",
+	"else",
+	"do",
+	"while",
+	"until",
+	"!",
+	"{",
+]);
+
+const MAX_SWITCH_NESTING_DEPTH = 3;
+
+/**
+ * Quote-aware shell segmenter for `git switch` discard detection until
+ * `normalizedGitCommands` in the safety domain includes `switch`.
+ */
+function shellSegments(command: string): string[][] {
+	const segments: string[][] = [];
+	let current: string[] = [];
+	let word = "";
+	let hasWord = false;
+	let quote: "'" | '"' | null = null;
+	const pushWord = (): void => {
+		if (!hasWord) return;
+		current.push(word);
+		word = "";
+		hasWord = false;
+	};
+	const pushSegment = (): void => {
+		pushWord();
+		while (current.length > 0 && SHELL_PREFIX_WORDS.has(current[0] ?? "")) current.shift();
+		if (current.length > 0) {
+			segments.push(current);
+			current = [];
+		}
+	};
+	for (let i = 0; i < command.length; i++) {
+		const ch = command[i] ?? "";
+		if (quote === "'") {
+			if (ch === "'") quote = null;
+			else word += ch;
+			continue;
+		}
+		if (quote === '"') {
+			if (ch === "\\" && i + 1 < command.length) {
+				const next = command[++i] ?? "";
+				if (next !== "\n") word += next;
+			} else if (ch === '"') {
+				quote = null;
+			} else {
+				word += ch;
+			}
+			continue;
+		}
+		if (ch === "\\" && i + 1 < command.length) {
+			const next = command[++i] ?? "";
+			if (next === "\n") continue;
+			hasWord = true;
+			word += next;
+		} else if (ch === "'" || ch === '"') {
+			hasWord = true;
+			quote = ch;
+		} else if (ch === "\n" || ch === ";" || ch === "&" || ch === "|" || ch === "(" || ch === ")") {
+			pushSegment();
+			if ((ch === "&" || ch === "|") && command[i + 1] === ch) i++;
+		} else if (/\s/u.test(ch)) {
+			pushWord();
+		} else {
+			hasWord = true;
+			word += ch;
+		}
+	}
+	pushSegment();
+	return segments;
+}
+
+function nestedShellScript(segment: ReadonlyArray<string>): string | null {
+	const executable = (segment[0] ?? "").split(/[\\/]/u).pop()?.toLowerCase() ?? "";
+	if (!/^(?:sh|bash|zsh|dash|ksh|ash)(?:\.exe)?$/u.test(executable)) return null;
+	for (let i = 1; i < segment.length; i++) {
+		const token = segment[i] ?? "";
+		if (token === "--") return null;
+		if (!token.startsWith("-") || token === "-") return null;
+		if (token === "-c" || (token.startsWith("-") && !token.startsWith("--") && token.slice(1).includes("c"))) {
+			return segment[i + 1] ?? null;
+		}
+		if (token === "-o" || token === "+o") i++;
+	}
+	return null;
+}
+
+function gitSwitchDiscards(command: string, depth = 0): boolean {
+	for (const segment of shellSegments(command)) {
+		if (depth < MAX_SWITCH_NESTING_DEPTH) {
+			const nested = nestedShellScript(segment);
+			if (nested !== null && gitSwitchDiscards(nested, depth + 1)) return true;
+		}
+		const parsed = gitCommandArgv(segment);
+		if (parsed === null) continue;
+		const argv = parsed.argv;
+		const aliases = new Map<string, string>();
+		let index = 0;
+		while (index < argv.length) {
+			const token = argv[index] ?? "";
+			if (!token.startsWith("-")) break;
+			if (token === "-c" && index + 1 < argv.length) {
+				const setting = argv[index + 1] ?? "";
+				const eq = setting.indexOf("=");
+				if (eq > 6 && setting.slice(0, 6).toLowerCase() === "alias.") {
+					aliases.set(setting.slice(6, eq).toLowerCase(), setting.slice(eq + 1));
+				}
+			}
+			index += GIT_GLOBAL_VALUE_OPTIONS.has(token) ? 2 : 1;
+		}
+		let subWords = argv.slice(index);
+		const sub = (subWords[0] ?? "").toLowerCase();
+		const aliasTarget = aliases.get(sub);
+		if (aliasTarget !== undefined) {
+			const trimmed = aliasTarget.trim();
+			if (trimmed.startsWith("!")) {
+				if (depth < MAX_SWITCH_NESTING_DEPTH && gitSwitchDiscards(trimmed.slice(1), depth + 1)) return true;
+				continue;
+			}
+			const expanded = shellSegments(trimmed)[0] ?? [];
+			subWords = [...expanded, ...subWords.slice(1)];
+		}
+		if (subWords[0] !== "switch") continue;
+		for (let i = 1; i < subWords.length; i++) {
+			const token = subWords[i] ?? "";
+			if (token === "--") break;
+			if (!token.startsWith("-") || token === "-") continue;
+			if (token.startsWith("--")) {
+				if (token === "--force" || (token.length >= 4 && "--discard-changes".startsWith(token))) return true;
+				if (token === "--create" || token === "--force-create" || token === "--orphan" || token === "--conflict") i++;
+				continue;
+			}
+			for (let j = 1; j < token.length; j++) {
+				const flag = token[j];
+				if (flag === "f") return true;
+				if (flag === "c" || flag === "C") {
+					if (j === token.length - 1) i++;
+					break;
+				}
+			}
+		}
+	}
+	return false;
+}
 
 /**
  * Bash recognized as read-only by the policy engine: the read-only inspection
@@ -106,7 +259,10 @@ function gitDiscards(decision: SafetyDecision, command: string | null): boolean 
 	];
 	if (ruleIds.some((id) => id !== undefined && GIT_DISCARD_RULE_IDS.has(id))) return true;
 	if (command === null) return false;
-	return normalizedGitCommands(command).some((candidate) => GIT_DISCARD_COMMANDS.some((re) => re.test(candidate)));
+	return (
+		normalizedGitCommands(command).some((candidate) => GIT_DISCARD_COMMANDS.some((re) => re.test(candidate))) ||
+		gitSwitchDiscards(command)
+	);
 }
 
 /**
