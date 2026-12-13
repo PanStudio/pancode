@@ -54,8 +54,6 @@ export const REVIEW_STEP: Step = {
 		const chatEligible = answers.runtime !== undefined && isOrchestratorEligibleRuntime(answers.runtime);
 		const sendTest = chatEligible ? wizard.sendTest : null;
 		const unmediated = answers.runtime !== undefined && !runtimeEnforcement(answers.runtime).perCallMediation;
-		// An added connection takes chat while chat has no route (#53), so the review must not say routes stay.
-		const addTakesChat = chatEligible && answers.mode === "add" && routeOf(readSettings(), "main").status === "unrouted";
 		// With the test request on, setup ends on the test; the review sits behind "Connection and machine details".
 		if (sendTest && !answers.reviewing) {
 			const tested = await testBeforeSave(wizard, answers, sendTest);
@@ -67,6 +65,9 @@ export const REVIEW_STEP: Step = {
 		// The dock has 16 body rows and may be only 40 columns wide. Keep the
 		// summary compact; detailed observations are reachable before Save.
 		for (;;) {
+			// An added connection takes chat while chat has no route (#53), so the review must not say routes stay. Read on
+			// each draw: another window can route chat while this screen waits.
+			const addTakesChat = chatEligible && answers.mode === "add" && routeOf(readSettings(), "main").status === "unrouted";
 			const result = await wizard.select({
 				heading: [
 					"",
