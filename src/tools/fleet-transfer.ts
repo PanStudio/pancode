@@ -6,7 +6,7 @@ import { shellQuote } from "../core/shell-quote.js";
 import { ToolNames } from "../core/tool-names.js";
 import { type FleetTransferEndpoint, parseFleetTransferEndpoint } from "../domains/dispatch/fleet-transfer-endpoint.js";
 import { LOCAL_HOST_ID } from "../domains/dispatch/transport.js";
-import type { ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 
 /** Both sides as `<host>:<path>` endpoints, or null when either is missing. */
 function endpoints(args: Record<string, unknown>): { from: FleetTransferEndpoint; to: FleetTransferEndpoint } | null {
@@ -35,7 +35,7 @@ function transferSafetyCommand(args: Record<string, unknown>): string {
 }
 
 /** Copy between this machine and fleet hosts, or host to host, through the same primitive as `pancode fleet transfer`. */
-export function createFleetTransferTool(): ToolSpec {
+export function createFleetTransferTool(): BuiltinToolSurface {
 	return {
 		name: ToolNames.FleetTransfer,
 		description:
@@ -44,8 +44,6 @@ export function createFleetTransferTool(): ToolSpec {
 			from: Type.String({ description: 'Source as "<host>:<path>", e.g. "gpu-01:/data/run1"' }),
 			to: Type.String({ description: 'Destination as "<host>:<path>", or "<host>:" for the same path' }),
 		}),
-		baseActionClass: "execute",
-		executionMode: "sequential",
 		safetyCall(args) {
 			return { tool: ToolNames.Bash, args: { command: transferSafetyCommand(args) } };
 		},

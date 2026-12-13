@@ -96,6 +96,7 @@ import { createTurnControlRunner } from "../../src/session-control/turn-control-
 import { DispatchArtifactProvider } from "../../src/session-control/view-artifacts/dispatch-results.js";
 import { verifyRunRecordReport } from "../../src/session-control/view-artifacts/run-verification.js";
 import { registerAllTools } from "../../src/tools/bootstrap.js";
+import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import type { RegisteredDispatchToolDeps } from "../../src/tools/dispatch-call.js";
 import { runWriterLimitedBatch } from "../../src/tools/dispatch-modes.js";
 import { describeDispatchPlan, RESOLVED_DISPATCH_PLAN_ARGUMENT } from "../../src/tools/dispatch-plan.js";
@@ -2233,7 +2234,7 @@ describe("detail ledger resume", () => {
 		ok(safety);
 		// A session with no extensions now: no runtime tool, so nothing registered the detail capability.
 		const registry = createRegistry({ safety, autonomy: () => "default" });
-		registry.register(createGatewayTool({ registry }));
+		registry.register(builtin(createGatewayTool({ registry }), { path: "src/tools/gateway/index.ts", scope: "core" }));
 		const loop = createChatLoop({
 			getSettings: () => settings,
 			providers: context.getContract("providers") as ProvidersContract,

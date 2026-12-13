@@ -6,10 +6,10 @@
  */
 
 import { GLYPH } from "../core/glyphs.js";
+import { BUILTIN_TOOLS, type BuiltinToolName } from "../core/tool-names.js";
 import type { BoardViewSource } from "../core/views/board-source.js";
 import type { BoardViewDocument } from "../core/views/board-view.js";
 import { boardFactViews } from "../domains/board-facts/index.js";
-import { TOOL_PLANES } from "../tools/policy.js";
 import type { ArtifactProvider, ViewArtifact } from "./view-artifacts.js";
 
 interface BoardViewContext {
@@ -27,7 +27,7 @@ export function boardViewSources(context: BoardViewContext): BoardViewSource[] {
  * Built-in observe, retrieve and interact tools cannot; anything else (writes, shell, MCP and extension tools) may.
  */
 export function toolMayChangeFiles(tool: string): boolean {
-	const plane = (TOOL_PLANES as Readonly<Record<string, { plane: string }>>)[tool]?.plane;
+	const plane = Object.hasOwn(BUILTIN_TOOLS, tool) ? BUILTIN_TOOLS[tool as BuiltinToolName].plane : undefined;
 	return plane !== "observe" && plane !== "retrieve" && plane !== "interact";
 }
 

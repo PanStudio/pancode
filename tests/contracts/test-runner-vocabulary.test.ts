@@ -24,6 +24,7 @@ import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import { mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
 import { bashTool } from "../../src/tools/bash.js";
+import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import type { PermissionRequiredMeta } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
@@ -451,13 +452,18 @@ describe("test runner vocabulary (#377)", () => {
 		const consent = createSessionCodeConsent();
 		const registry = createRegistry({ safety, autonomy: () => "default", sessionCodeConsent: consent });
 		let runs = 0;
-		registry.register({
-			...bashTool,
-			run: async () => {
-				runs += 1;
-				return { kind: "ok", output: "ran" };
-			},
-		});
+		registry.register(
+			builtin(
+				{
+					...bashTool,
+					run: async () => {
+						runs += 1;
+						return { kind: "ok", output: "ran" };
+					},
+				},
+				{ path: "src/tools/bash.ts", scope: "core" },
+			),
+		);
 		const asks: PermissionRequiredMeta[] = [];
 		let answer: "deny" | "grant" = "deny";
 		registry.onPermissionRequired((_call, decision, meta) => {
@@ -496,7 +502,12 @@ describe("test runner vocabulary (#377)", () => {
 		const pytest = { tool: ToolNames.Bash, args: { command: "pytest -q tests", cwd: scratch } };
 		const consent = createSessionCodeConsent({ headless: true });
 		const registry = createRegistry({ safety, autonomy: () => "default", sessionCodeConsent: consent });
-		registry.register({ ...bashTool, run: async () => ({ kind: "ok", output: "ran" }) });
+		registry.register(
+			builtin(
+				{ ...bashTool, run: async () => ({ kind: "ok", output: "ran" }) },
+				{ path: "src/tools/bash.ts", scope: "core" },
+			),
+		);
 		const asks: PermissionRequiredMeta[] = [];
 		registry.onPermissionRequired((_call, _decision, meta) => {
 			asks.push(meta);

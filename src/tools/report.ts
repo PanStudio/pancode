@@ -35,8 +35,9 @@ import {
 } from "../domains/report/index.js";
 import { isOneOf, REPORT_AREAS, REPORT_KINDS } from "../domains/report/vocabulary.js";
 import type { AskUserHandler, AskUserQuestion } from "./ask-user.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { reportToolSurface } from "./report-surface.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 const REPORT_OFFER_REFUSED = "Do not offer or mention reporting again in this session.";
 /** No send command reaches the model: the agent drafts, the operator sends (R2b-report-04). */
@@ -140,7 +141,7 @@ function unsentAgentDrafts(stateDir: string): ReportDraft[] {
 	return drafts.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-export function createReportTool(deps: ReportToolDeps): ToolSpec {
+export function createReportTool(deps: ReportToolDeps): BuiltinToolSurface {
 	const now = deps.now ?? (() => new Date());
 
 	const fingerprintFor = (sessionId: string | null, title: string): string => {
@@ -157,7 +158,7 @@ export function createReportTool(deps: ReportToolDeps): ToolSpec {
 		return reportFingerprint({ trigger: "agent", cause: title.toLowerCase().replace(/\s+/gu, " "), version });
 	};
 
-	const offer = async (args: ReportArgs, options: Parameters<ToolSpec["run"]>[1]): Promise<ToolResult> => {
+	const offer = async (args: ReportArgs, options: Parameters<BuiltinToolSurface["run"]>[1]): Promise<ToolResult> => {
 		const session = deps.session();
 		const sessionId = session?.id ?? null;
 		const fingerprint = fingerprintFor(sessionId, args.title);

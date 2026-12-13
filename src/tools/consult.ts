@@ -43,6 +43,7 @@ import { pick, pointQuestion, rate, yesNo } from "../domains/system-one/question
 import type { Question, SystemOne } from "../domains/system-one/types.js";
 import { StringEnum } from "../engine/ai.js";
 import { createRedactionTally, redactSecretsText } from "../lib/secrets/redact.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { ObservationReservation } from "./observation.js";
 import {
 	commitObservationReservation,
@@ -55,7 +56,7 @@ import {
 import { resolveReadPath, toPosixPath } from "./path-utils.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import { isSessionOffloadPath } from "./result-shaping.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 const CONSULT_LIMITS = {
 	callsPerTurn: 3,
@@ -1020,15 +1021,13 @@ function prepareConsultArguments(args: Record<string, unknown>): Record<string, 
 	return prepared;
 }
 
-export function createConsultTool(deps: ConsultDeps): ToolSpec {
+export function createConsultTool(deps: ConsultDeps): BuiltinToolSurface {
 	let turn: { id: string; calls: number } = { id: "", calls: 0 };
 	return {
 		name: ToolNames.Consult,
 		description: DESCRIPTION,
 		parameters: consultParameters,
 		prepareArguments: prepareConsultArguments,
-		baseActionClass: "read",
-		executionMode: "parallel",
 		async run(args, options): Promise<ToolResult> {
 			const turnId = options?.turnId ?? options?.runId ?? "";
 			if (turn.id !== turnId) turn = { id: turnId, calls: 0 };

@@ -1,10 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { GIT_GLOBAL_VALUE_OPTIONS } from "../../core/internal-git.js";
-import { scanShellLike } from "../../core/shell-scan.js";
-import { classify } from "./action-classifier.js";
-import { gitCommandArgv } from "./git-command-normalization.js";
-import { scanShellLikeDeep } from "./heredoc-scan.js";
+import type { ShellToken } from "../../core/shell-scan.js";
+import { scanShellLike, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
+import { readCommand } from "./command-reading.js";
+import type { GitArgv } from "./git-command-normalization.js";
+import {
+	commandWordIndex,
+	GIT_NORMALIZED_SUBCOMMANDS,
+	isGitExecutable,
+	KNOWN_GIT_BUILTINS,
+	normalizeGitFlags,
+	readGitArgv,
+} from "./git-command-normalization.js";
+import { inertQuotedMatch } from "./literal-exemption.js";
+import { segmentShellScript } from "./shell-segments.js";
+
+export type { GitArgv } from "./git-command-normalization.js";
+export { readGitArgv } from "./git-command-normalization.js";
 
 /**
  * The one Git classifier (Codex review, "Task-worktree Git contract"). Bash
@@ -26,13 +38,34 @@ import { scanShellLikeDeep } from "./heredoc-scan.js";
  * evaluator's business.
  */
 
-type GitCommandClass = "inspect" | "task-mutation" | "other-local-mutation" | "outward" | "destructive";
+export type GitCommandClass = "inspect" | "task-mutation" | "other-local-mutation" | "outward" | "destructive";
 
-interface GitArgvVerdict {
+export interface GitArgvVerdict {
 	class: GitCommandClass;
 	/** The Git subcommand, or null when the argv names none. */
 	subcommand: string | null;
 	reason: string;
+}
+
+export interface GitEffects {
+	pushes: boolean;
+	discards: boolean;
+	cleansIgnored: boolean;
+	deletedBranches: string[] | null;
+	movesHead: boolean;
+	losesStash: boolean;
+	leavesWorktree: boolean;
+}
+
+export type GitCommandVerdict = GitArgvVerdict & { argv: string[]; effects: GitEffects };
+
+export interface GitInvocation {
+	argv: GitArgv;
+	/** Exactly `git ...` at top level with no wrapper, assignment, keyword or path-spelled executable. */
+	bare: boolean;
+	depth: number;
+	viaAlias: boolean;
+	normalized: string | null;
 }
 
 const SEVERITY: Readonly<Record<GitCommandClass, number>> = {
@@ -43,21 +76,33 @@ const SEVERITY: Readonly<Record<GitCommandClass, number>> = {
 	destructive: 4,
 };
 
+const MAX_NESTED_GIT_SHELL_DEPTH = 3;
+
+const GIT_DESTRUCTIVE_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> = [
+	{ name: "git-push-force-long", re: /\bgit\s+push\s+--force(?![\w-])/i },
+	{ name: "git-push-force-short", re: /\bgit\s+push\s+-f(?![\w-])/i },
+	{ name: "git-reset-hard", re: /\bgit\s+reset\s+--hard\b/i },
+	// Preview flags can follow force flags; the damage-control rule checks the whole clean command.
+	{ name: "git-checkout-dot", re: /\bgit\s+checkout\s+--\s+\./i },
+	{ name: "git-branch-D", re: /\bgit\s+branch\s+-D\b/i },
+	// A source ref changes which content is restored; whole-tree pathspecs own the confirmation rail.
+];
+
 /**
- * Global options that change nothing a verdict depends on. Every other global
- * option can name another repository, working tree, configuration, executable
- * directory, namespace or pager, so it lifts the verdict to at least
- * other-local-mutation: `-C`, `-c` (core.hooksPath among others), `--git-dir`,
- * `--work-tree`, `--exec-path`, `--namespace`, `--config-env`, `-p`.
+ * Discard commands read from normalized Git invocations, so a project policy or
+ * a confirmed rail that admitted the call under another rule id still snapshots.
+ * Deliberately wider than the rules: any checkout or restore with a pathspec
+ * overwrites worktree files, and a snapshot that turns out unneeded is reused.
  */
-const NEUTRAL_GLOBAL_OPTIONS = new Set([
-	"--no-pager",
-	"-P",
-	"--no-optional-locks",
-	"--no-replace-objects",
-	"--literal-pathspecs",
-	"--no-advice",
-]);
+const GIT_DISCARD_COMMANDS: ReadonlyArray<RegExp> = [
+	/^git checkout\b.*\s(?:--\s|\.|:\/|-f\b|--force\b)/u,
+	// Match `git switch` discard flags only among options before `--`, skipping values of `-c`/`-C`/`--create`/`--force-create`/`--orphan`/`--conflict`.
+	/^git switch(?:\s+(?:(?:-[cC]|--(?:create|force-create|orphan|conflict))\s+\S+|(?!(?:--|-c|-C|--create|--force-create|--orphan|--conflict)(?:\s|$))\S+))*\s+(?:-f|--force|--discard-changes)(?:\s|$)/u,
+	/^git restore\b/u,
+	/^git clean\b/u,
+	/^git reset\b.*\s--(?:hard|merge|keep)\b/u,
+	/^git stash\s+(?:drop|clear|pop)\b/u,
+];
 
 /** Subcommands that only read. Helper-invoking flags still lift them (see {@link helperFlag}). */
 const INSPECT_SUBCOMMANDS = new Set([
@@ -321,67 +366,29 @@ export function gitArgvCommand(argv: ReadonlyArray<string>): string {
 }
 
 /**
- * Splits the leading `-C <dir>` global options off a Git argv. `dirs` are the
- * directories in the order Git changes into them, each relative to the one
- * before; `rest` is the argv with those pairs removed and every other word,
- * global option included, untouched so {@link classifyGitArgv} still judges
- * it. Null when a `-C` has no value or an empty one (Git ignores an empty
- * value, which is not worth modelling). Git reads `-C` only as a separate
- * word, so `-Cdir` stays an unknown global option and lifts the verdict.
- */
-export function splitGitChdir(argv: ReadonlyArray<string>): { dirs: string[]; rest: string[] } | null {
-	const dirs: string[] = [];
-	const rest: string[] = [];
-	let index = 0;
-	while (index < argv.length) {
-		const word = argv[index] ?? "";
-		if (!word.startsWith("-") || word === "-" || word === "--") break;
-		if (word === "--version" || word === "--help" || word === "-h") break;
-		if (word === "-C") {
-			const dir = argv[index + 1];
-			if (dir === undefined || dir.length === 0) return null;
-			dirs.push(dir);
-			index += 2;
-			continue;
-		}
-		const width = GIT_GLOBAL_VALUE_OPTIONS.has(word) ? 2 : 1;
-		rest.push(...argv.slice(index, index + width));
-		index += width;
-	}
-	rest.push(...argv.slice(index));
-	return { dirs, rest };
-}
-
-/**
  * Classify the argv Git reads after its executable. `-C <dir>` only moves
  * where Git runs, so it leaves an inspection an inspection: the worker Git
- * gate then defers to command recognition, whose {@link splitGitChdir} caller
+ * gate then defers to command recognition, whose {@link readGitArgv} caller
  * holds every `-C` directory to the workspace, instead of asking for
  * `git -C . diff` as a repository mutation. A task mutation behind `-C` still
  * escalates, since the task set is judged in the run's own cwd.
  */
 export function classifyGitArgv(argv: ReadonlyArray<string>): GitArgvVerdict {
-	let index = 0;
-	let redirect: string | null = null;
-	let chdir = false;
-	while (index < argv.length) {
-		const word = argv[index] ?? "";
-		if (!word.startsWith("-") || word === "-" || word === "--") break;
-		if (word === "--version" || word === "--help" || word === "-h") {
-			return { class: "inspect", subcommand: null, reason: `git ${word} prints information` };
-		}
-		if (word === "-C") chdir = true;
-		else if (!NEUTRAL_GLOBAL_OPTIONS.has(word)) redirect ??= word;
-		index += GIT_GLOBAL_VALUE_OPTIONS.has(word) ? 2 : 1;
+	const parsed = readGitArgv(argv);
+	const stoppedAt = parsed.argv[parsed.subcommandAt];
+	if (stoppedAt === "--version" || stoppedAt === "--help" || stoppedAt === "-h") {
+		return { class: "inspect", subcommand: null, reason: `git ${stoppedAt} prints information` };
 	}
-	const subcommand = argv[index] ?? null;
 	let verdict: GitArgvVerdict;
-	if (subcommand === null || subcommand === "--" || subcommand === "-") {
+	if (parsed.subcommand === null) {
 		verdict = { class: "inspect", subcommand: null, reason: "git with no subcommand prints usage" };
 	} else {
-		verdict = { subcommand, ...subcommandClass(subcommand, argv.slice(index + 1)) };
+		verdict = { subcommand: parsed.subcommand, ...subcommandClass(parsed.subcommand, parsed.rest) };
 	}
-	if (redirect === null && chdir && verdict.class === "task-mutation") redirect = "-C";
+	let redirect = parsed.redirect;
+	if (redirect === null && (parsed.chdirs.length > 0 || parsed.invalidChdir) && verdict.class === "task-mutation") {
+		redirect = "-C";
+	}
 	if (redirect !== null && SEVERITY[verdict.class] < SEVERITY["other-local-mutation"]) {
 		verdict = {
 			...verdict,
@@ -390,46 +397,218 @@ export function classifyGitArgv(argv: ReadonlyArray<string>): GitArgvVerdict {
 		};
 	}
 	// The damage-control hard blocks stay the classifier's, read on the same spelling.
-	const damage = classify({ tool: "bash", args: { command: gitArgvCommand(argv) } });
-	if (damage.actionClass === "git_destructive") {
-		return { ...verdict, class: "destructive", reason: `damage control: ${damage.reasons.join(", ")}` };
+	const spelled = gitArgvCommand(argv);
+	const hit = gitDestructiveHit(spelled, spelled);
+	if (hit !== null) {
+		return { ...verdict, class: "destructive", reason: `damage control: pattern:${hit}` };
 	}
 	return verdict;
 }
 
-interface BashGitInvocation {
-	argv: string[];
-	/** Exactly `git ...` with no wrapper, assignment, or path-spelled executable. */
-	bare: boolean;
+function normalizeCandidate(words: string[]): string | null {
+	return GIT_NORMALIZED_SUBCOMMANDS.has(words[0] ?? "") ? ["git", ...normalizeGitFlags(words)].join(" ") : null;
 }
 
-/** Leading shell reserved words a segment may start with before its command. */
-const RESERVED_PREFIXES = new Set(["{", "!", "if", "then", "elif", "else", "do", "while", "until"]);
+function gitShellAliasBody(rest: ReadonlyArray<string>, trimmedAlias: string): string {
+	const restArgs = rest.join(" ");
+	return restArgs.length > 0 ? `${trimmedAlias.slice(1)} ${restArgs}` : trimmedAlias.slice(1);
+}
+
+function walkGitNest(
+	command: string,
+	depth: number,
+	viaAlias: boolean,
+	invocations: GitInvocation[],
+	initialTokens?: ReadonlyArray<ShellToken>,
+): boolean {
+	let exceededDepth = false;
+	const tokens =
+		depth === 0 && initialTokens !== undefined ? initialTokens : scanShellLike(command.replace(/\\\r?\n/gu, ""));
+	for (const segment of splitSegments(tokens)) {
+		if (depth < MAX_NESTED_GIT_SHELL_DEPTH) {
+			for (const token of segment) {
+				for (const sub of token.substitutions ?? []) {
+					if (sub.trim().length > 0 && walkGitNest(sub, depth + 1, viaAlias, invocations)) {
+						exceededDepth = true;
+					}
+				}
+			}
+		}
+		const words = shellCommandArguments(segment);
+		const start = commandWordIndex(words);
+		const commandWords = words.slice(start);
+		const nested = segmentShellScript(commandWords);
+		if (typeof nested === "string" && nested.trim().length > 0) {
+			if (depth >= MAX_NESTED_GIT_SHELL_DEPTH) {
+				exceededDepth = true;
+			} else if (walkGitNest(nested, depth + 1, viaAlias, invocations)) {
+				exceededDepth = true;
+			}
+		}
+		const executable = words[start] ?? "";
+		if (!isGitExecutable(executable)) continue;
+		const parsed = readGitArgv(words.slice(start + 1));
+		const bare = depth === 0 && !viaAlias && start === 0 && executable === "git";
+		const aliasTarget = parsed.subcommand === null ? undefined : parsed.aliases.get(parsed.subcommand.toLowerCase());
+		if (aliasTarget === undefined) {
+			const resolvedWords = parsed.subcommand === null ? [] : [parsed.subcommand, ...parsed.rest];
+			invocations.push({
+				argv: parsed,
+				bare,
+				depth,
+				viaAlias,
+				normalized: normalizeCandidate(resolvedWords),
+			});
+			continue;
+		}
+		invocations.push({
+			argv: parsed,
+			bare,
+			depth,
+			viaAlias,
+			normalized: null,
+		});
+		const trimmed = aliasTarget.trim();
+		if (trimmed.startsWith("!")) {
+			if (depth >= MAX_NESTED_GIT_SHELL_DEPTH) {
+				exceededDepth = true;
+			} else if (walkGitNest(gitShellAliasBody(parsed.rest, trimmed), depth + 1, true, invocations)) {
+				exceededDepth = true;
+			}
+		} else {
+			const expanded = scanShellLike(trimmed)
+				.filter((token) => !token.operator)
+				.map((token) => token.value);
+			const resolvedWords = [...expanded, ...parsed.rest];
+			if (resolvedWords.length > 0) {
+				invocations.push({
+					argv: readGitArgv(resolvedWords),
+					bare: false,
+					depth,
+					viaAlias: true,
+					normalized: normalizeCandidate(resolvedWords),
+				});
+			}
+		}
+	}
+	return exceededDepth;
+}
 
 /**
- * Every Git invocation a bash command runs, substitutions included, and
- * whether the command is one simple command: no operator, redirection,
- * newline or substitution anywhere.
+ * Every Git invocation a bash command runs, walking `sh/bash -c` scripts,
+ * command substitutions and inline `-c alias.*` definitions up to depth 3.
  */
-function bashGitInvocations(command: string): { invocations: BashGitInvocation[]; simple: boolean } {
-	const joined = command.replace(/\\\r?\n/gu, "");
-	const surface = scanShellLike(joined);
-	const simple = !surface.some((token) => token.operator || (token.substitutions?.length ?? 0) > 0);
-	const invocations: BashGitInvocation[] = [];
-	let words: string[] = [];
-	const flush = (): void => {
-		let start = 0;
-		while (start < words.length && RESERVED_PREFIXES.has(words[start] ?? "")) start += 1;
-		const git = gitCommandArgv(words.slice(start));
-		if (git !== null) invocations.push({ argv: git.argv, bare: git.bare && start === 0 });
-		words = [];
-	};
-	for (const token of scanShellLikeDeep(joined)) {
-		if (token.operator) flush();
-		else words.push(token.value);
+export function gitInvocations(command: string, initialTokens?: ReadonlyArray<ShellToken>): GitInvocation[] {
+	const invocations: GitInvocation[] = [];
+	walkGitNest(command, 0, false, invocations, initialTokens);
+	return invocations;
+}
+
+/**
+ * True when any Git invocation (including inside nested `sh/bash -c`,
+ * substitutions or inline aliases) runs a non-builtin subcommand.
+ */
+export function invokesUnknownGitSubcommand(command: string): boolean {
+	return readCommand(command).git.some(
+		(invocation) =>
+			invocation.argv.subcommand !== null && !KNOWN_GIT_BUILTINS.has(invocation.argv.subcommand.toLowerCase()),
+	);
+}
+
+/** True when nested `sh/bash -c` scripts or `!shell` git aliases exceed `MAX_NESTED_GIT_SHELL_DEPTH` (fail closed). */
+export function exceedsGitShellNestingDepth(command: string): boolean {
+	const reading = readCommand(command);
+	return walkGitNest(command, 0, false, [], /\\\r?\n/u.test(command) ? undefined : reading.tokens);
+}
+
+function matchGitDestructive(haystack: string, command = haystack): string | null {
+	for (const pattern of GIT_DESTRUCTIVE_PATTERNS) {
+		if (pattern.re.test(haystack) && !inertQuotedMatch(command, pattern.re)) return pattern.name;
 	}
-	flush();
-	return { invocations, simple };
+	return null;
+}
+
+/**
+ * First destructive Git pattern matching `scan` (with the quoted-argument
+ * exemption on `command`) or any normalized Git invocation of `command`, or null.
+ */
+export function gitDestructiveHit(scan: string, command: string): string | null {
+	const rawHit = matchGitDestructive(scan, command);
+	if (rawHit !== null) return rawHit;
+	for (const invocation of readCommand(command).git) {
+		if (invocation.normalized === null) continue;
+		const hit = matchGitDestructive(invocation.normalized);
+		if (hit !== null) return hit;
+	}
+	return null;
+}
+
+/**
+ * Local branches a `git branch` delete names (`-d`, `-D`, `--delete`, alone or
+ * in a flag cluster), or null when no segment deletes a branch. A deleted
+ * branch takes its reflog with it, so nothing but a pin keeps its commits. A
+ * remote-tracking delete (`-r`) is still a ref delete but pins nothing: the
+ * next fetch brings those refs back.
+ */
+function deletedBranches(candidates: ReadonlyArray<string>): string[] | null {
+	let found: string[] | null = null;
+	for (const candidate of candidates) {
+		const words = candidate.split(/\s+/u);
+		if (words[1] !== "branch") continue;
+		let deletes = false;
+		let remote = false;
+		let operands = false;
+		const names: string[] = [];
+		for (const word of words.slice(2)) {
+			if (operands || !word.startsWith("-") || word === "-") {
+				names.push(word);
+			} else if (word === "--") {
+				operands = true;
+			} else if (word.startsWith("--")) {
+				// Git takes any unique prefix: `--d` is already --delete, while `--r`
+				// and `--re` could still be --recurse-submodules.
+				const option = word.split("=")[0] ?? word;
+				if (option.length >= 3 && "--delete".startsWith(option)) deletes = true;
+				if (option.length >= 5 && "--remotes".startsWith(option)) remote = true;
+			} else {
+				if (/[dD]/u.test(word)) deletes = true;
+				if (word.includes("r")) remote = true;
+			}
+		}
+		if (deletes) found = [...(found ?? []), ...(remote ? [] : names)];
+	}
+	return found;
+}
+
+/**
+ * A reset whose first operand is not HEAD moves the branch tip. A path
+ * operand reads as a commit here; the only cost of that is a pin.
+ */
+function movesBranchTip(candidate: string): boolean {
+	const words = candidate.split(/\s+/u);
+	if (words[1] !== "reset") return false;
+	for (const word of words.slice(2)) {
+		if (word === "--") return false;
+		if (word.startsWith("-")) continue;
+		return word !== "HEAD" && word !== "@";
+	}
+	return false;
+}
+
+function computeGitEffects(candidates: ReadonlyArray<string>, leavesWorktree: boolean): GitEffects {
+	return {
+		pushes: candidates.some(
+			(candidate) => /^git push(?:\s|$)/u.test(candidate) && !/(?:^|\s)--dry-run(?:\s|$)/u.test(candidate),
+		),
+		discards: candidates.some((candidate) => GIT_DISCARD_COMMANDS.some((re) => re.test(candidate))),
+		cleansIgnored: candidates.some(
+			(candidate) => /^git clean\b/u.test(candidate) && /\s-(?!-)[A-Za-z]*[xX]/u.test(candidate),
+		),
+		deletedBranches: deletedBranches(candidates),
+		movesHead: candidates.some(movesBranchTip),
+		losesStash: candidates.some((candidate) => /^git stash\s+(?:drop|clear|pop)\b/u.test(candidate)),
+		leavesWorktree,
+	};
 }
 
 /**
@@ -438,11 +617,19 @@ function bashGitInvocations(command: string): { invocations: BashGitInvocation[]
  * simple `git` command: a task mutation inside a compound command, behind a
  * wrapper, or through a path-spelled executable is other-local-mutation.
  */
-export function classifyBashGit(command: string): (GitArgvVerdict & { argv: string[] }) | null {
-	const { invocations, simple } = bashGitInvocations(command);
+export function classifyBashGit(command: string): GitCommandVerdict | null {
+	const reading = readCommand(command);
+	const joined = command.replace(/\\\r?\n/gu, "");
+	const surface = joined === command ? reading.tokens : scanShellLike(joined);
+	const simple = !surface.some((token) => token.operator || (token.substitutions?.length ?? 0) > 0);
+	const invocations = reading.git;
+	if (invocations.length === 0) return null;
 	let strictest: (GitArgvVerdict & { argv: string[] }) | null = null;
 	for (const invocation of invocations) {
-		let verdict: GitArgvVerdict & { argv: string[] } = { ...classifyGitArgv(invocation.argv), argv: invocation.argv };
+		let verdict: GitArgvVerdict & { argv: string[] } = {
+			...classifyGitArgv(invocation.argv.argv),
+			argv: invocation.argv.argv,
+		};
 		if (verdict.class === "task-mutation" && (!simple || !invocation.bare || invocations.length > 1)) {
 			verdict = {
 				...verdict,
@@ -452,5 +639,12 @@ export function classifyBashGit(command: string): (GitArgvVerdict & { argv: stri
 		}
 		if (strictest === null || SEVERITY[verdict.class] > SEVERITY[strictest.class]) strictest = verdict;
 	}
-	return strictest;
+	if (strictest === null) return null;
+	const candidates = invocations.flatMap((invocation) =>
+		invocation.normalized === null ? [] : [invocation.normalized],
+	);
+	return {
+		...strictest,
+		effects: computeGitEffects(candidates, strictest.class === "inspect"),
+	};
 }

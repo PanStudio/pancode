@@ -126,6 +126,7 @@ settings:
       enabled: true
   interface:
     exitSummary: 'on'
+    whatsNew: true
     terminalProgress: false
     outputDetail: standard
     mode: regular

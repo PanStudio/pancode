@@ -8,9 +8,10 @@ import { pancodeStateDir } from "../core/xdg.js";
 import { usageReportWindow } from "../domains/telemetry/usage-window.js";
 import { printError } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
+import { spec as usageSpec } from "./specs/usage.js";
 import { economyLines } from "./telemetry-read.js";
 
-const HELP = `pancode usage [report] [--repo <path>] [--days <n>] [--json]
+const HELP = `pancode ${usageSpec.usage}
 
 Sessions, worker runs, tool and permission decisions, tokens and spend over the
 last days, read from PanCode's telemetry. Nothing is written. Input counts the

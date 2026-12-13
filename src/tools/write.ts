@@ -4,12 +4,13 @@ import { open, stat } from "node:fs/promises";
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import { DIFF_SKIPPED_NOTE } from "../core/views/diff-rows.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { type EditDiffResult, generateDiffString } from "./edit-diff.js";
 import { PublishError, publishFileAtomically, withFileMutationQueue } from "./file-mutation-queue.js";
 import { harnessRecipeWriteNote } from "./harness-note.js";
 import { absolutePathMissingRoot, resolveMutationTarget } from "./path-utils.js";
 import { hookLandingRefusal, publishTargetAdmission } from "./tool-landing.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /** Below this many lines a whole-file rewrite costs about as much as an edit. */
 const PARTIAL_REWRITE_MIN_LINES = 20;
@@ -29,7 +30,7 @@ function partialRewriteNote(previousContent: string, diff: EditDiffResult): stri
 	return `${kept} of ${oldLines} lines were unchanged. For a partial change to an existing file use edit, which sends only the replaced text; keep write for new files and full rewrites.`;
 }
 
-export const writeTool: ToolSpec = {
+export const writeTool: BuiltinToolSurface = {
 	name: ToolNames.Write,
 	description:
 		"Write a UTF-8 text file, creating parent directories and overwriting an existing file. Use edit for a partial change. Publishes atomically through symlinks, preserving mode bits. External writers are not locked and the last rename wins.",
@@ -37,8 +38,6 @@ export const writeTool: ToolSpec = {
 		path: Type.String({ description: "File path (relative or absolute)." }),
 		content: Type.String({ description: "Full UTF-8 file contents." }),
 	}),
-	baseActionClass: "write",
-	executionMode: "sequential",
 	async run(args, options): Promise<ToolResult> {
 		const pathArg = typeof args.path === "string" ? args.path : null;
 		if (!pathArg) return { kind: "error", message: "write: missing path argument" };

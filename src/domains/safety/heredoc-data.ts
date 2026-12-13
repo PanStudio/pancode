@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import {
-	commandHasPart,
-	parseShellScript,
-	type ShellRedirect,
-	type ShellScript,
-	type ShellSimpleCommand,
-	staticCommandName,
-	staticWordValue,
-	stripShellHeredocs,
-} from "./shell-syntax.js";
+import { readCommand } from "./command-reading.js";
+import { readGitArgv } from "./git-command-normalization.js";
+import type { ShellRedirect, ShellScript, ShellSimpleCommand } from "./shell-syntax.js";
+import { commandHasPart, staticCommandName, staticWordValue, stripShellHeredocs } from "./shell-syntax.js";
 
 /**
  * Quoted here-documents the protected-artifact rail (C-7) and the secret-path
@@ -164,7 +158,9 @@ export function gitCommitReadsStdinAsMessage(args: ReadonlyArray<string>): boole
 }
 
 function readsAsMessage(args: ReadonlyArray<string>): boolean {
-	return args[0] === "commit" && gitCommitReadsStdinAsMessage(args.slice(1));
+	const parsed = readGitArgv(args);
+	// Require no preceding global option so `git -c ... commit -F -` never becomes inert.
+	return parsed.subcommandAt === 0 && parsed.subcommand === "commit" && gitCommitReadsStdinAsMessage(parsed.rest);
 }
 
 interface DataReading {
@@ -222,9 +218,13 @@ function readStep(command: ShellSimpleCommand, alone: boolean, negated: boolean,
 		return name === "cat" || name === "tee";
 	}
 	if (INERT_STEPS.has(name)) return true;
-	if (name === "git" && GIT_INERT_SUBCOMMANDS.has(words[0] ?? "")) {
-		reading.git = true;
-		return true;
+	if (name === "git") {
+		const parsed = readGitArgv(words);
+		// Require no preceding global option so `git -c core.pager=x status` does not become inert.
+		if (parsed.subcommandAt === 0 && parsed.subcommand !== null && GIT_INERT_SUBCOMMANDS.has(parsed.subcommand)) {
+			reading.git = true;
+			return true;
+		}
 	}
 	return words.length === 1 && VERSION_ONLY.has(words[0] ?? "") && VERSION_PROGRAMS.has(name);
 }
@@ -257,7 +257,7 @@ function proven(script: ShellScript): boolean {
  */
 export function heredocDataText(command: string): string | null {
 	if (!command.includes("<<")) return null;
-	const script = parseShellScript(command);
+	const script = readCommand(command).syntax;
 	if (script === null || script.heredocs.length === 0 || !proven(script)) return null;
 	return stripShellHeredocs(command, script);
 }

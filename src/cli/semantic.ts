@@ -10,20 +10,26 @@ import { formatRouteTarget } from "../core/routes.js";
 import { SEMANTIC_MODALITIES } from "../core/settings-schema.js";
 import { SEMANTIC_SOURCE_KINDS, type SemanticSourceKind } from "../domains/semantic/types.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
-import { helpRequested } from "./lib/help.js";
+import { helpRequested, leafUsage } from "./lib/help.js";
+import { leaves as semanticLeaves } from "./specs/semantic.js";
+
+/** Look up one leaf's synopsis and strip the trailing `[--json]` that SEMANTIC_HELP factors into its footer note. */
+function semanticHelpLine(path: string): string {
+	return `pancode ${leafUsage(semanticLeaves, path).replace(/ \[--json\]$/u, "")}`;
+}
 
 const SEMANTIC_HELP = `pancode semantic configure --connection <id> --model <id> --asset-identity <identity>
                             [--projector-identity <identity>] [--profile <id>] [--modality text|image|audio|mixed ...]
                             [--qualify] [--background]
-pancode semantic inbox add <root> --id <id> [--scope project|user]
-pancode semantic inbox list
-pancode semantic inbox remove <id>
-pancode semantic inbox preview <root>
-pancode semantic refresh [--rebuild]
-pancode semantic reembed --profile <id> [--from <old-profile-sha256>]
+${semanticHelpLine("semantic inbox add")}
+${semanticHelpLine("semantic inbox list")}
+${semanticHelpLine("semantic inbox remove")}
+${semanticHelpLine("semantic inbox preview")}
+${semanticHelpLine("semantic refresh")}
+${semanticHelpLine("semantic reembed")}
 pancode semantic search <query> [--limit <1..20>] [filters]
-pancode semantic status
-pancode semantic qualify
+${semanticHelpLine("semantic status")}
+${semanticHelpLine("semantic qualify")}
 
 Opt-in semantic indexing beta. Configure pins an explicit connection, model and asset
 identity. Prefer sha256:<hash> for the GGUF/checkpoint and multimodal projector.

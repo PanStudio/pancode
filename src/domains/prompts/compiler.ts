@@ -53,7 +53,7 @@ interface CapabilityMapEntry {
 	argumentShape?: string;
 	/** The registry's one-line `objective` for this capability. */
 	objective: string;
-	/** The registry plane (`TOOL_PLANES`), which picks the map group. */
+	/** The builtin plane (`BUILTIN_TOOLS`), which picks the map group. */
 	plane: string;
 }
 

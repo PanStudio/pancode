@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Safety checks read Git commands one way everywhere: a redirect such as `2>/dev/null` after `git remote -v` no longer makes it look like a remote change, `git --attr-source <tree> reset --hard` is recognized as a reset, and `git add` inside `sh -c` is no longer treated as a plain task commit.
+- `pancode fleet run` with no playbook prints the same `--var k=v` usage line its `--help` shows.
 - An `agy acp` peer's private launch directories now live under PanCode's cache directory (`run/agy/`) instead of the system temp directory; an entry `TMPDIR` still relocates them.
 - A worker run that declared part of its assignment open and kept its changes reads `partial, changes kept` in `/fleet`, the footer, `monitor` and `collect` (with its own `partial=` count), instead of the red `failed` a crashed run shows.
 - A worker that finished everything its task asked for no longer settles as failed for listing checks the task forbade: its guidance says excluded work is not open work, and a partly done declaration whose every item is typed `out_of_scope` settles as done with those items kept in the detail.

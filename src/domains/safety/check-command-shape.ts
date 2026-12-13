@@ -10,8 +10,9 @@ import {
 	PRIVILEGE_VALUE_OPTIONS,
 } from "../../core/command-token.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { scanShellLike, shellCommandArguments, shellCommandWords } from "../../core/shell-scan.js";
+import { shellCommandArguments, shellCommandWords } from "../../core/shell-scan.js";
 import { cdTarget, findExpressionFilters, findRoots } from "./command-path-walks.js";
+import { type CommandStepReading, readCommand, stepsOf } from "./command-reading.js";
 import { collectRedirectTargets, isInterestingWriteTarget } from "./command-write-targets.js";
 import { READ_ONLY_INSPECTION_REFUSALS, readOnlyInspectionStep } from "./read-only-steps.js";
 import type { CheckCommandShape } from "./shell-command-verdict.js";
@@ -26,14 +27,7 @@ import {
 	stepGitCwd,
 	stepVerdict,
 } from "./shell-command-verdict.js";
-import type { ShellStep } from "./shell-segments.js";
-import {
-	expandedShellSegments,
-	hasUnparsedShellScript,
-	SHELL_SETUP_STEPS,
-	segmentShellScript,
-	shellSteps,
-} from "./shell-segments.js";
+import { SHELL_SETUP_STEPS, segmentShellScript } from "./shell-segments.js";
 import { checkWritesTree, pathArgs, validationMatch } from "./validation-check-match.js";
 
 /**
@@ -41,8 +35,8 @@ import { checkWritesTree, pathArgs, validationMatch } from "./validation-check-m
  * the command word of a check, or of an inspection no argument turns into a writer, with a script that only reads; in a
  * redirect, an assignment, a wrapper or the command word, word splitting could run or set anything.
  */
-function stepHasOpaqueSubstitution(step: ShellStep, check: boolean, gitHelpersConfigured: boolean): boolean {
-	const command = check ? step.check : step.index;
+function stepHasOpaqueSubstitution(step: CommandStepReading, check: boolean, gitHelpersConfigured: boolean): boolean {
+	const command = check ? (step.check ?? null) : step.index;
 	const firstArgument =
 		command !== null && (check || READ_ONLY_INSPECTION_REFUSALS.get(step.argv[command] ?? "")?.length === 0)
 			? command + 1
@@ -96,41 +90,41 @@ export function checkCommandShape(
 	/** Read a substitution {@link stepHasOpaqueSubstitution} clears as part of its step, not as opaque. */
 	allowReadOnlySubstitutions = false,
 ): CheckCommandShape | null {
-	const tokens = scanShellLike(command, true);
-	const parsed = shellSteps(tokens);
+	const tokens = readCommand(command).bodyless;
+	const parsed = stepsOf(tokens);
 	const gitCwd = shellGitCwd(parsed, recorderCwd);
-	const isCheck = (step: ShellStep, index: number) => isCheckStep(step) || declaredSteps.has(index);
+	const isCheck = (step: CommandStepReading, index: number) => isCheckStep(step) || declaredSteps.has(index);
 	if (!parsed.some(isCheck)) return null;
 	const steps = parsed.map((step, index) => {
+		const stepCheck = step.check ?? null;
 		const writes: string[] = [];
 		collectRedirectTargets(step.tokens, writes);
 		const check = isCheck(step, index);
 		const argv = step.index === null ? [] : step.argv.slice(step.index);
 		// The check's own words decide what it writes; the step's words, wrapper included, decide everything else (FX-44).
-		const checkArgv = step.check === null ? [] : step.argv.slice(step.check);
+		const checkArgv = stepCheck === null ? [] : step.argv.slice(stepCheck);
 		// A declared wrapper is a program of the repository's that may write, so its step is never read-only (FX-44).
-		const declared = check && step.declared;
+		const declared = check && step.declared === true;
 		// A report, coverage directory or binary the check writes by its own options is judged as its logs are (SF-2).
 		if (check) writes.push(...checkReportTargets(checkArgv, directory));
 		const readOnly =
 			!declared &&
 			(step.index === null ||
-				(check && !checkWritesTree(checkArgv) && !updatesGoldensByEnv(step.argv.slice(0, step.check ?? 0))) ||
+				(check && !checkWritesTree(checkArgv) && !updatesGoldensByEnv(step.argv.slice(0, stepCheck ?? 0))) ||
 				SHELL_SETUP_STEPS.has(argv[0] ?? "") ||
 				(basenameToken(argv[0]) === "tee" && pathArgs(argv, 0).every(isOutput)) ||
 				readOnlyInspectionStep(argv, gitHelpersConfigured, stepGitCwd(step, gitCwd)));
 		const changes = readOnly
 			? writes.some((target) => isInterestingWriteTarget(target) && !isOutput(target))
 			: check || stepWritesTree(command.slice(step.tokens[0]?.start ?? 0, step.tokens.at(-1)?.end ?? 0));
-		return { check, changes, joinedBy: step.joinedBy, declared };
+		return { check, changes, joinedBy: step.joinedBy ?? null, declared };
 	});
 	// A recognized check step such as `bash scripts/check.sh` or a declared shell verifier
 	// intentionally invokes a script file; only non-check steps stay subject to unparsed-script opacity.
-	const hasUnparsedStep = parsed.some(
-		(step, index) =>
-			!isCheck(step, index) &&
-			hasUnparsedShellScript(command.slice(step.tokens[0]?.start ?? 0, step.tokens.at(-1)?.end ?? 0)),
-	);
+	const hasUnparsedStep = parsed.some((step, index) => {
+		if (isCheck(step, index)) return false;
+		return readCommand(command.slice(step.tokens[0]?.start ?? 0, step.tokens.at(-1)?.end ?? 0)).unparsed;
+	});
 	const opaque =
 		tokens.some((token) => token.hiddenContent === true || token.unterminated) ||
 		(allowReadOnlySubstitutions
@@ -166,7 +160,7 @@ export function checkLogTargets(
 ): ReadonlySet<string> {
 	const logs = new Set<string>();
 	let checked = false;
-	for (const [index, step] of shellSteps(scanShellLike(command, true)).entries()) {
+	for (const [index, step] of stepsOf(readCommand(command).bodyless).entries()) {
 		const check = isCheckStep(step) || declaredSteps.has(index);
 		checked ||= check;
 		const argv = step.index === null ? [] : step.argv.slice(step.index);
@@ -306,7 +300,7 @@ function updatesGoldensByEnv(prefix: ReadonlyArray<string>): boolean {
 }
 
 /** Pipeline stages that read their input to its end and exit 0, so the pipeline's status is the stage feeding them. */
-function drainsInput(step: ShellStep): boolean {
+function drainsInput(step: CommandStepReading): boolean {
 	if (step.index === null) return false;
 	const [executable, ...args] = step.argv.slice(step.index);
 	if (executable === "cat" || executable === "tee") return true;
@@ -324,7 +318,7 @@ function drainsInput(step: ShellStep): boolean {
  * `declaredSteps` count as check steps, as in {@link checkCommandShape}.
  */
 export function checkFailureAttributable(command: string, declaredSteps: ReadonlySet<number> = new Set()): boolean {
-	const steps = shellSteps(scanShellLike(command, true));
+	const steps = stepsOf(readCommand(command).bodyless);
 	return steps.every((step, position) => {
 		if (!isCheckStep(step) && !declaredSteps.has(position)) return true;
 		for (let next = position; ; next += 1) {
@@ -342,7 +336,7 @@ export function checkFailureAttributable(command: string, declaredSteps: Readonl
  * an expansion. Quoting is read the way the shell reads it, so a quoted option name still counts.
  */
 export function shellStatusMasked(command: string): boolean {
-	return shellSteps(scanShellLike(command, true)).some((step) => {
+	return stepsOf(readCommand(command).bodyless).some((step) => {
 		if (step.argv.slice(0, step.index ?? step.argv.length).includes("!")) return true;
 		if (step.index === null) return false;
 		const [executable, ...args] = step.argv.slice(step.index);
@@ -364,14 +358,14 @@ export function finalListAfterPlainSteps(
 	command: string,
 	declaredSteps: ReadonlySet<number> = new Set(),
 ): string | null {
-	const steps = shellSteps(scanShellLike(command, true));
+	const steps = stepsOf(readCommand(command).bodyless);
 	let last = -1;
 	for (let position = 1; position < steps.length; position += 1)
 		if (steps[position - 1]?.joinedBy === ";") last = position;
-	const tail = steps[last]?.tokens[0];
+	const tail = steps[last]?.tokens?.[0];
 	if (tail === undefined) return null;
-	const plain = (step: ShellStep, position: number): boolean => {
-		if (step.opens > 0 || step.closes > 0 || step.index === null) return false;
+	const plain = (step: CommandStepReading, position: number): boolean => {
+		if ((step.opens ?? 0) > 0 || (step.closes ?? 0) > 0 || step.index === null) return false;
 		if (position < last && (step.joinedBy === "&" || step.joinedBy === "")) return false;
 		if (position >= last) return true;
 		if (isCheckStep(step) || declaredSteps.has(position)) return false;
@@ -408,8 +402,8 @@ function statusStepWord(raw: string): string | null {
 }
 
 /** What an `echo`, `printf` or `true` step prints, `\0` where it prints `$?`, or null for any other step or spelling. */
-function statusStepOutput(command: string, step: ShellStep): string | null {
-	if (step.opens > 0 || step.closes > 0 || step.index !== 0) return null;
+function statusStepOutput(command: string, step: CommandStepReading): string | null {
+	if ((step.opens ?? 0) > 0 || (step.closes ?? 0) > 0 || step.index !== 0) return null;
 	const words: string[] = [];
 	for (const token of step.tokens) {
 		if (token.operator || token.hiddenContent === true || token.unterminated === true || token.substitutions) return null;
@@ -446,14 +440,15 @@ function statusStepOutput(command: string, step: ShellStep): string | null {
  */
 export function echoedCheckStatus(command: string, stdout: string): number | null {
 	if (shellStatusMasked(command)) return null;
-	const steps = shellSteps(scanShellLike(command, true));
+	const steps = stepsOf(readCommand(command).bodyless);
 	const [check, reporter, ...rest] = steps;
 	if (check === undefined || reporter === undefined || check.joinedBy !== ";") return null;
-	if (check.opens > 0 || check.closes > 0 || !isCheckStep(check)) return null;
+	if ((check.opens ?? 0) > 0 || (check.closes ?? 0) > 0 || !isCheckStep(check)) return null;
 	if (check.tokens.some((token) => token.hiddenContent === true || token.unterminated === true)) return null;
 	const printed: string[] = [];
 	for (const step of [reporter, ...rest]) {
-		if (step.joinedBy !== null && step.joinedBy !== ";" && step.joinedBy !== "&&") return null;
+		const joinedBy = step.joinedBy ?? null;
+		if (joinedBy !== null && joinedBy !== ";" && joinedBy !== "&&") return null;
 		const output = statusStepOutput(command, step);
 		if (output === null) return null;
 		printed.push(output);
@@ -516,8 +511,10 @@ function someCheckStep(
 	let directory: string | null = base;
 	let pushed: Array<string | null> = [];
 	const subshells: Array<{ directory: string | null; pushed: Array<string | null> }> = [];
-	for (const step of shellSteps(scanShellLike(command, true))) {
-		for (let open = 0; open < step.opens; open += 1) subshells.push({ directory, pushed: [...pushed] });
+	for (const step of stepsOf(readCommand(command).bodyless)) {
+		const opens = step.opens ?? 0;
+		const closes = step.closes ?? 0;
+		for (let open = 0; open < opens; open += 1) subshells.push({ directory, pushed: [...pushed] });
 		const executable = step.index === null ? "" : basenameToken(step.argv[step.index]);
 		const target = cdTarget(step.argv);
 		if (isCheckStep(step)) {
@@ -529,7 +526,7 @@ function someCheckStep(
 			if (executable === "pushd") pushed.push(directory);
 			directory = directory === null || /^[~+]|[$`]/u.test(target) ? null : path.resolve(directory, target);
 		}
-		for (let close = 0; close < step.closes; close += 1) {
+		for (let close = 0; close < closes; close += 1) {
 			const outer = subshells.pop();
 			directory = outer?.directory ?? null;
 			pushed = outer?.pushed ?? [];
@@ -637,7 +634,7 @@ function checkReachesOutside(argv: ReadonlyArray<string>, directory: string, roo
  */
 export function extractFilteredFindDeleteRoots(command: string): string[] {
 	const roots: string[] = [];
-	for (const tokens of expandedShellSegments(command)) {
+	for (const { tokens } of readCommand(command).nest) {
 		const segment = shellCommandArguments(tokens);
 		const commandIndex = commandTokenIndex(segment);
 		if (commandIndex === null || basenameToken(segment[commandIndex]) !== "find" || !segment.includes("-delete"))

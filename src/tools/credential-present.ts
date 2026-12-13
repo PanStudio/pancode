@@ -5,8 +5,9 @@ import { createInterface } from "node:readline";
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import { StringEnum } from "../engine/ai.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { resolveReadPath } from "./path-utils.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 type CredentialPresenceSource = "auto" | "environment" | "file";
 type CredentialPresenceResultSource = "environment" | "file" | "both" | "none";
@@ -86,7 +87,7 @@ function ok(summary: CredentialPresenceSummary): ToolResult {
 	};
 }
 
-export const credentialPresentTool: ToolSpec = {
+export const credentialPresentTool: BuiltinToolSurface = {
 	name: ToolNames.CredentialPresent,
 	description:
 		"Check whether a named credential key is present in the process environment or an env-style file. Returns only present/absent metadata, never the credential value.",
@@ -100,8 +101,6 @@ export const credentialPresentTool: ToolSpec = {
 		),
 		file: Type.Optional(Type.String({ description: "Env-style file to check for NAME=, e.g. .env." })),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 	async run(args): Promise<ToolResult> {
 		const name = trimString(args.name);
 		if (name === null) return { kind: "error", message: "credential_present: name is required" };

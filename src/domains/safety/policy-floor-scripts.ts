@@ -6,7 +6,8 @@ import { bashSearchPath } from "../../core/bash-exec.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { expandPath } from "../../tools/path-utils.js";
 import type { RunScriptInterpreter } from "../../tools/run-script.js";
-import { extractCommandWriteTargets, shellCommandSteps } from "./command-path-walks.js";
+import { extractCommandWriteTargets } from "./command-path-walks.js";
+import { readCommand } from "./command-reading.js";
 import { downloadedFiles, unpackedTargets } from "./command-readings.js";
 import type { DamageControlMatch } from "./damage-control.js";
 import type { SafetyPolicyDecision, SafetyPolicySource } from "./policy-engine.js";
@@ -165,14 +166,16 @@ function runTimeName(operand: string): boolean {
 export function commandMayChangeHome(command: string): boolean {
 	const unquoted = command.replace(/["'\\]/gu, "");
 	if (/HOME/u.test(unquoted.replace(/\$(?:HOME(?!\w)|\{HOME\})/gu, ""))) return true;
-	return shellCommandSteps(command).some((step) => {
-		if (step.executable === "eval") return true;
-		if (/^(?:declare|typeset|local|export|readonly|let)$/u.test(step.executable))
-			return step.args.some((arg) => !arg.startsWith("-") && !/^[A-Za-z_]\w*(?:\+?=|$)/u.test(arg));
-		if (/^(?:read|mapfile|readarray|unset|getopts)$/u.test(step.executable))
-			return step.args.some((arg) => arg.includes("$") || arg.includes("`"));
-		return step.executable === "printf" && step.args.some((arg) => arg.startsWith("-v"));
-	});
+	return readCommand(command)
+		.steps()
+		.some((step) => {
+			if (step.executable === "eval") return true;
+			if (/^(?:declare|typeset|local|export|readonly|let)$/u.test(step.executable))
+				return step.args.some((arg) => !arg.startsWith("-") && !/^[A-Za-z_]\w*(?:\+?=|$)/u.test(arg));
+			if (/^(?:read|mapfile|readarray|unset|getopts)$/u.test(step.executable))
+				return step.args.some((arg) => arg.includes("$") || arg.includes("`"));
+			return step.executable === "printf" && step.args.some((arg) => arg.startsWith("-v"));
+		});
 }
 
 /** True for an operand that starts with the home directory: `~` or `~/`, as the parse writes a placed `$HOME` too. */

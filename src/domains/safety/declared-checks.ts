@@ -4,17 +4,16 @@ import { relative, resolve, sep } from "node:path";
 import { expandHome } from "../../core/expand-home.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
-import { scanShellLike } from "../../core/shell-scan.js";
 import {
 	loadProjectVerifierCatalog,
 	PROJECT_VERIFIER_CATALOG_RELATIVE_PATH,
 	resolveProjectVerifierExecutionCwd,
 } from "../../tools/verify/catalog.js";
 import type { UserTaskAcceptance } from "../user-tasks/acceptance.js";
+import type { CommandStepReading } from "./command-reading.js";
+import { readCommand } from "./command-reading.js";
 import type { FinishContractEvidence, SessionVerifier } from "./finish-contract.js";
 import { validationCheckId } from "./finish-entries.js";
-import type { CommandStep } from "./shell-command-verdict.js";
-import { commandSteps } from "./shell-command-verdict.js";
 
 /** A declared check as the `&&` segments a shell run must contain, in the cwd it must run from. */
 export interface DeclaredVerifierCommand {
@@ -75,7 +74,7 @@ export function declaredVerifierCommands(
  */
 function shellAndSegments(command: string): string[][] | null {
 	const segments: string[][] = [[]];
-	for (const token of scanShellLike(command)) {
+	for (const token of readCommand(command).tokens) {
 		const current = segments[segments.length - 1] as string[];
 		if (token.operator) {
 			if (token.value !== "&&" || current.length === 0) return null;
@@ -156,10 +155,10 @@ const COMMAND_PREFIX_WORDS = new Set([
 
 export const SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/u;
 
-function changesShellState(step: CommandStep): boolean {
+function changesShellState(step: CommandStepReading): boolean {
 	if (!step.literal) return true;
 	// A bare assignment persists for the rest of the chain; one before a command applies to that command only.
-	const word = step.argv.slice(step.command).find((candidate) => !SHELL_ASSIGNMENT.test(candidate));
+	const word = step.argv.slice(step.command ?? 0).find((candidate) => !SHELL_ASSIGNMENT.test(candidate));
 	if (word === undefined || SHELL_STATE_WORDS.has(word)) return true;
 	const name = word.slice(word.lastIndexOf("/") + 1);
 	return COMMAND_PREFIX_WORDS.has(name) || SHELL_STATE_WORDS.has(name);
@@ -173,7 +172,7 @@ export interface DeclaredCheckRun {
 
 /**
  * Every declared check a shell command runs whole, each as a contiguous `&&` run
- * of the classifier's own steps ({@link commandSteps}) that no earlier step could
+ * of the classifier's own steps (`readCommand(command).checkSteps`) that no earlier step could
  * have skipped, redirected or moved to another cwd. A step runs a declared
  * segment when its words, or the command a leading `time`, `timeout`, `nice` or
  * `xvfb-run` runs, are exactly that segment's, so `make ci FOO=1` runs no `make
@@ -188,20 +187,21 @@ export function declaredCheckRuns(
 	declared: ReadonlyArray<DeclaredVerifierCommand>,
 ): DeclaredCheckRun[] {
 	if (declared.length === 0) return [];
-	let steps = commandSteps(command);
+	let steps = readCommand(command).checkSteps;
 	if (steps.length === 0 || steps.some((step) => step.grouped)) return [];
 	let ranIn = resolve(base);
 	let offset = 0;
 	const [first] = steps;
+	const firstArgv = first?.argv ?? [];
 	if (
-		first?.argv[0] === "cd" &&
-		first.argv.length === 2 &&
-		first.literal &&
+		firstArgv[0] === "cd" &&
+		firstArgv.length === 2 &&
+		first?.literal === true &&
 		first.joinedBy === "&&" &&
 		steps.length > 1 &&
-		!first.argv[1]?.startsWith("-")
+		!firstArgv[1]?.startsWith("-")
 	) {
-		ranIn = resolve(base, first.argv[1] as string);
+		ranIn = resolve(base, firstArgv[1] as string);
 		offset = 1;
 		steps = steps.slice(1);
 	}
@@ -210,8 +210,10 @@ export function declaredCheckRuns(
 		const right = packageScriptWords(ranWords);
 		return left.length === right.length && left.every((word, index) => word === right[index]);
 	};
-	const runs = (segment: ReadonlyArray<string>, step: CommandStep | undefined) =>
-		step?.literal === true && (same(segment, step.argv) || same(segment, step.argv.slice(step.command)));
+	const runs = (segment: ReadonlyArray<string>, step: CommandStepReading | undefined) => {
+		if (step?.literal !== true) return false;
+		return same(segment, step.argv) || same(segment, step.argv.slice(step.command ?? 0));
+	};
 	const firstStateChange = steps.findIndex(changesShellState);
 	const reachable = firstStateChange === -1 ? steps.length : firstStateChange + 1;
 	const matches: DeclaredCheckRun[] = [];

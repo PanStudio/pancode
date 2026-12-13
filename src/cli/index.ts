@@ -73,6 +73,7 @@ import { incompleteInstallationAdvice } from "../core/incomplete-installation.js
 import { installProxyFromEnv } from "../core/proxy-env.js";
 import { extractGlobalFlags, parseFlags, printError } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
+import type { CommandSpecLoader, CommandSpecLoaders } from "./lib/help.js";
 
 const HELP = `PanCode command line
 
@@ -125,20 +126,22 @@ Run 'pancode <command> --help' for one command, 'pancode --help --all' for every
 `;
 
 /**
- * `--help --all`: the root help, then every non-hidden command path, read from the light specs and the manifest
- * alone so it loads no command implementation.
+ * `--help --all`: the root help, then every non-hidden command path, read from the light specs alone so it loads
+ * no command implementation.
  */
 async function fullHelpText(): Promise<string> {
-	const { tops, nested } = await (await import("./specs/table.js")).specTree();
+	const { tops, nested } = await (await import("./lib/spec-tree.js")).specTree(commandSpecs());
 	const sortedNested = [...nested].sort(([a], [b]) => a.localeCompare(b));
 	const listed: string[] = [];
 	for (const top of tops) {
-		if (top.hidden) continue;
-		const entries = [{ path: top.name, summary: top.summary, usage: top.usage ?? top.name }];
+		if (top.spec.hidden) continue;
+		const topUsage = top.spec.usage !== undefined && top.spec.usage.length > 0 ? top.spec.usage : undefined;
+		const entries = [{ path: top.name, summary: top.spec.summary, usage: topUsage ?? top.name }];
 		for (const [path, leaf] of sortedNested) {
 			const words = path.split(" ");
 			if (words[0] !== top.name) continue;
-			entries.push({ path, summary: leaf.summary, usage: leaf.usage ?? path });
+			const leafUsage = leaf.usage !== undefined && leaf.usage.length > 0 ? leaf.usage : undefined;
+			entries.push({ path, summary: leaf.summary, usage: leafUsage ?? path });
 		}
 		// A group and its leaves can share one usage line (`config inspect`, `tasks hand|done|drop`); print it once.
 		const printed = new Set<string>();
@@ -217,6 +220,11 @@ function unhonoredBootFlag(command: string | undefined, bootFlags: ReadonlyArray
 }
 
 type CommandHandler = (subArgs: string[], bootOptions: CliBootOptions) => Promise<number>;
+
+interface CommandEntry {
+	readonly run: CommandHandler;
+	readonly spec: CommandSpecLoader;
+}
 
 function nodeVersionError(): { message: string; detail: string } | null {
 	const parts = process.versions.node.split(".").map((part) => Number.parseInt(part, 10));
@@ -413,128 +421,378 @@ async function enableBootCompileCache(subArgs: ReadonlyArray<string> = []): Prom
 }
 
 /**
- * The dispatcher is also the command-recognition source used by top-level
- * value flags. Every dynamic import stays a literal so tsup can split command
- * graphs, while adding a command in one place cannot leave --api-key/--skill
- * free to swallow it as a value.
+ * The dispatcher is the single command registry: each row pairs a lazy handler with its lazy spec loader, and also
+ * serves as the command-recognition source for top-level value flags and the order `--help --all` and `help --json`
+ * list top-level commands. Every dynamic import stays a literal so tsup splits each command and spec into its own
+ * chunk, while adding a command in one place keeps recognition, dispatch and help in sync.
  */
-const COMMAND_HANDLERS = new Map<string, CommandHandler>([
+const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 	[
 		"acp",
-		async (subArgs, bootOptions) => {
-			await enableBootCompileCache(subArgs);
-			return (await import("./acp.js")).runAcpCommand(subArgs, bootOptions);
+		{
+			run: async (subArgs, bootOptions) => {
+				await enableBootCompileCache(subArgs);
+				return (await import("./acp.js")).runAcpCommand(subArgs, bootOptions);
+			},
+			spec: () => import("./specs/acp.js"),
 		},
 	],
-	["auth", async (subArgs) => (await import("./auth.js")).runAuthCommand(subArgs)],
-	["config", async (subArgs) => (await import("./config.js")).runConfigCommand(subArgs)],
-	["configure", async (subArgs) => (await import("./configure.js")).runConfigureCommand(subArgs)],
-	["connections", async (subArgs) => (await import("./connections.js")).runConnectionsCommand(subArgs)],
-	["routes", async (subArgs) => (await import("./routes.js")).runRoutesCommand(subArgs)],
-	["models", async (subArgs) => (await import("./models.js")).runModelsCommand(subArgs)],
-	["agents", async (subArgs) => (await import("./agents.js")).runAgentsCommand(subArgs)],
-	["evidence", async (subArgs) => (await import("./evidence.js")).runEvidenceCommand(subArgs)],
-	["memory", async (subArgs) => (await import("./memory.js")).runMemoryCommand(subArgs)],
-	["claims", async (subArgs) => (await import("./claims.js")).runClaimsCommand(subArgs)],
-	["semantic", async (subArgs) => (await import("./semantic.js")).runSemanticCommand(subArgs)],
-	["usage", async (subArgs) => (await import("./usage.js")).runUsageCommand(subArgs)],
-	["analytics", async (subArgs) => (await import("./analytics.js")).runAnalyticsCommand(subArgs)],
-	["telemetry", async (subArgs) => (await import("./telemetry.js")).runTelemetryCommand(subArgs)],
-	["report", async (subArgs) => (await import("./report.js")).runReport(subArgs)],
-	["session", async (subArgs) => (await import("./session.js")).runSessionCommand(subArgs)],
-	["systemone", async (subArgs) => (await import("./system-one.js")).runSystemOneCommand(subArgs)],
-	["extensions", async (subArgs) => (await import("./extensions.js")).runExtensionsCommand(subArgs)],
+	[
+		"auth",
+		{
+			run: async (subArgs) => (await import("./auth.js")).runAuthCommand(subArgs),
+			spec: () => import("./specs/auth.js"),
+		},
+	],
+	[
+		"config",
+		{
+			run: async (subArgs) => (await import("./config.js")).runConfigCommand(subArgs),
+			spec: () => import("./specs/config.js"),
+		},
+	],
+	[
+		"configure",
+		{
+			run: async (subArgs) => (await import("./configure.js")).runConfigureCommand(subArgs),
+			spec: () => import("./specs/configure.js"),
+		},
+	],
+	[
+		"connections",
+		{
+			run: async (subArgs) => (await import("./connections.js")).runConnectionsCommand(subArgs),
+			spec: () => import("./specs/connections.js"),
+		},
+	],
+	[
+		"routes",
+		{
+			run: async (subArgs) => (await import("./routes.js")).runRoutesCommand(subArgs),
+			spec: () => import("./specs/routes.js"),
+		},
+	],
+	[
+		"models",
+		{
+			run: async (subArgs) => (await import("./models.js")).runModelsCommand(subArgs),
+			spec: () => import("./specs/models.js"),
+		},
+	],
+	[
+		"agents",
+		{
+			run: async (subArgs) => (await import("./agents.js")).runAgentsCommand(subArgs),
+			spec: () => import("./specs/agents.js"),
+		},
+	],
+	[
+		"evidence",
+		{
+			run: async (subArgs) => (await import("./evidence.js")).runEvidenceCommand(subArgs),
+			spec: () => import("./specs/evidence.js"),
+		},
+	],
+	[
+		"memory",
+		{
+			run: async (subArgs) => (await import("./memory.js")).runMemoryCommand(subArgs),
+			spec: () => import("./specs/memory.js"),
+		},
+	],
+	[
+		"claims",
+		{
+			run: async (subArgs) => (await import("./claims.js")).runClaimsCommand(subArgs),
+			spec: () => import("./specs/claims.js"),
+		},
+	],
+	[
+		"semantic",
+		{
+			run: async (subArgs) => (await import("./semantic.js")).runSemanticCommand(subArgs),
+			spec: () => import("./specs/semantic.js"),
+		},
+	],
+	[
+		"usage",
+		{
+			run: async (subArgs) => (await import("./usage.js")).runUsageCommand(subArgs),
+			spec: () => import("./specs/usage.js"),
+		},
+	],
+	[
+		"analytics",
+		{
+			run: async (subArgs) => (await import("./analytics.js")).runAnalyticsCommand(subArgs),
+			spec: () => import("./specs/analytics.js"),
+		},
+	],
+	[
+		"telemetry",
+		{
+			run: async (subArgs) => (await import("./telemetry.js")).runTelemetryCommand(subArgs),
+			spec: () => import("./specs/telemetry.js"),
+		},
+	],
+	[
+		"report",
+		{
+			run: async (subArgs) => (await import("./report.js")).runReport(subArgs),
+			spec: () => import("./specs/report.js"),
+		},
+	],
+	[
+		"session",
+		{
+			run: async (subArgs) => (await import("./session.js")).runSessionCommand(subArgs),
+			spec: () => import("./specs/session.js"),
+		},
+	],
+	[
+		"systemone",
+		{
+			run: async (subArgs) => (await import("./system-one.js")).runSystemOneCommand(subArgs),
+			spec: () => import("./specs/systemone.js"),
+		},
+	],
+	[
+		"extensions",
+		{
+			run: async (subArgs) => (await import("./extensions.js")).runExtensionsCommand(subArgs),
+			spec: () => import("./specs/extensions.js"),
+		},
+	],
 	[
 		"fleet",
-		async (subArgs) => {
-			if (subArgs[0] === "hosts") return (await import("./fleet-hosts.js")).runFleetHosts(subArgs.slice(1));
-			if (subArgs[0] === "land") return (await import("./fleet-land.js")).runFleetLand(subArgs.slice(1));
-			if (subArgs[0] === "transfer") return (await import("./fleet-transfer.js")).runFleetTransfer(subArgs.slice(1));
-			// The group help answers from a leaf, before fleet.js and its domain graph load.
-			const help = (await import("./fleet-help.js")).answerFleetHelp(subArgs);
-			if (help !== null) return help;
-			// Status answers from a leaf too, ledger rows and their run journals included.
-			if (subArgs[0] === "status") return (await import("./fleet-status.js")).runFleetStatus(subArgs.slice(1));
-			return (await import("./fleet.js")).runFleetCommand(subArgs);
+		{
+			run: async (subArgs) => {
+				if (subArgs[0] === "hosts") return (await import("./fleet-hosts.js")).runFleetHosts(subArgs.slice(1));
+				if (subArgs[0] === "land") return (await import("./fleet-land.js")).runFleetLand(subArgs.slice(1));
+				if (subArgs[0] === "transfer") return (await import("./fleet-transfer.js")).runFleetTransfer(subArgs.slice(1));
+				// The group help answers from a leaf, before fleet.js and its domain graph load.
+				const help = (await import("./fleet-help.js")).answerFleetHelp(subArgs);
+				if (help !== null) return help;
+				// Status answers from a leaf too, ledger rows and their run journals included.
+				if (subArgs[0] === "status") return (await import("./fleet-status.js")).runFleetStatus(subArgs.slice(1));
+				return (await import("./fleet.js")).runFleetCommand(subArgs);
+			},
+			spec: () => import("./specs/fleet.js"),
 		},
 	],
-	["playbook", async (subArgs) => (await import("./playbook.js")).runPlaybookCommand(subArgs)],
-	["hub", async (subArgs) => (await import("./hub.js")).runHubCommand(subArgs)],
-	["tasks", async (subArgs) => (await import("./tasks.js")).runTasksCommand(subArgs)],
-	["mcp", async (subArgs) => (await import("./mcp.js")).runMcpCommand(subArgs)],
-	["store", async (subArgs) => (await import("./store.js")).runStoreCommand(subArgs)],
-	["verifiers", async (subArgs) => (await import("./verifiers.js")).runVerifiersCommand(subArgs)],
-	["gui", async (subArgs) => (await import("./gui.js")).runGuiCommand(subArgs)],
-	["archive", async (subArgs) => (await import("./archive.js")).runArchiveCommand(subArgs)],
-	["context", async (subArgs) => (await import("./context.js")).runContextCommand(subArgs)],
+	[
+		"playbook",
+		{
+			run: async (subArgs) => (await import("./playbook.js")).runPlaybookCommand(subArgs),
+			spec: () => import("./specs/playbook.js"),
+		},
+	],
+	[
+		"hub",
+		{
+			run: async (subArgs) => (await import("./hub.js")).runHubCommand(subArgs),
+			spec: () => import("./specs/hub.js"),
+		},
+	],
+	[
+		"tasks",
+		{
+			run: async (subArgs) => (await import("./tasks.js")).runTasksCommand(subArgs),
+			spec: () => import("./specs/tasks.js"),
+		},
+	],
+	[
+		"mcp",
+		{
+			run: async (subArgs) => (await import("./mcp.js")).runMcpCommand(subArgs),
+			spec: () => import("./specs/mcp.js"),
+		},
+	],
+	[
+		"store",
+		{
+			run: async (subArgs) => (await import("./store.js")).runStoreCommand(subArgs),
+			spec: () => import("./specs/store.js"),
+		},
+	],
+	[
+		"verifiers",
+		{
+			run: async (subArgs) => (await import("./verifiers.js")).runVerifiersCommand(subArgs),
+			spec: () => import("./specs/verifiers.js"),
+		},
+	],
+	[
+		"gui",
+		{
+			run: async (subArgs) => (await import("./gui.js")).runGuiCommand(subArgs),
+			spec: () => import("./specs/gui.js"),
+		},
+	],
+	[
+		"archive",
+		{
+			run: async (subArgs) => (await import("./archive.js")).runArchiveCommand(subArgs),
+			spec: () => import("./specs/archive.js"),
+		},
+	],
+	[
+		"context",
+		{
+			run: async (subArgs) => (await import("./context.js")).runContextCommand(subArgs),
+			spec: () => import("./specs/context.js"),
+		},
+	],
 	[
 		"run",
-		async (subArgs, bootOptions) => {
-			const runHelp = await import("./run-help.js");
-			const help = runHelp.answerRunHelp(subArgs);
-			if (help !== null) return help;
-			if (!runWantsJsonOutput(subArgs)) {
-				// Text mode refuses usage errors here, from the light parser, before run.js and its graph load.
-				// JSON modes go on to run.js, whose writer frames the same refusal as a result document.
-				const { parseRunCliArgs } = await import("./args.js");
-				const { diagnostics } = parseRunCliArgs(subArgs);
-				if (diagnostics.some((diagnostic) => diagnostic.type === "error")) {
-					for (const diagnostic of diagnostics) process.stderr.write(`pancode run: ${diagnostic.message}\n`);
-					process.stderr.write(runHelp.RUN_USAGE);
-					return 2;
+		{
+			run: async (subArgs, bootOptions) => {
+				const runHelp = await import("./run-help.js");
+				const help = runHelp.answerRunHelp(subArgs);
+				if (help !== null) return help;
+				if (!runWantsJsonOutput(subArgs)) {
+					// Text mode refuses usage errors here, from the light parser, before run.js and its graph load.
+					// JSON modes go on to run.js, whose writer frames the same refusal as a result document.
+					const { parseRunCliArgs } = await import("./args.js");
+					const { diagnostics } = parseRunCliArgs(subArgs);
+					if (diagnostics.some((diagnostic) => diagnostic.type === "error")) {
+						for (const diagnostic of diagnostics) process.stderr.write(`pancode run: ${diagnostic.message}\n`);
+						process.stderr.write(runHelp.RUN_USAGE);
+						return 2;
+					}
 				}
-			}
-			await enableBootCompileCache(subArgs);
-			return (await import("./run.js")).runPancodeRun(subArgs, bootOptions);
+				await enableBootCompileCache(subArgs);
+				return (await import("./run.js")).runPancodeRun(subArgs, bootOptions);
+			},
+			spec: () => import("./specs/run.js"),
 		},
 	],
-	["programs", async (subArgs) => (await import("./programs.js")).runProgramsCommand(subArgs)],
-	["interop", async (subArgs) => (await import("./interop.js")).runInteropCommand(subArgs)],
-	["doctor", async (subArgs) => (await import("./doctor.js")).runDoctorCommand(subArgs)],
-	["paths", async (subArgs) => (await import("./paths.js")).runPathsCommand(subArgs)],
+	[
+		"programs",
+		{
+			run: async (subArgs) => (await import("./programs.js")).runProgramsCommand(subArgs),
+			spec: () => import("./specs/programs.js"),
+		},
+	],
+	[
+		"interop",
+		{
+			run: async (subArgs) => (await import("./interop.js")).runInteropCommand(subArgs),
+			spec: () => import("./specs/interop.js"),
+		},
+	],
+	[
+		"doctor",
+		{
+			run: async (subArgs) => (await import("./doctor.js")).runDoctorCommand(subArgs),
+			spec: () => import("./specs/doctor.js"),
+		},
+	],
+	[
+		"paths",
+		{
+			run: async (subArgs) => (await import("./paths.js")).runPathsCommand(subArgs),
+			spec: () => import("./specs/paths.js"),
+		},
+	],
 	// Hidden: the installers' closing message.
-	["setup", async (subArgs) => (await import("./setup-next.js")).runSetupCommand(subArgs)],
-	["reset", async (subArgs) => (await import("./reset.js")).runResetCommand(subArgs)],
-	["uninstall", async (subArgs) => (await import("./uninstall.js")).runUninstallCommand(subArgs)],
-	["upgrade", async (subArgs) => (await import("./upgrade.js")).runUpgradeCommand(subArgs)],
-	["version", async (subArgs) => (await import("./version.js")).runVersionCommand(subArgs)],
-	["help", async (subArgs) => (await import("./help-command.js")).runHelpCommand(subArgs)],
-	["schema", async (subArgs) => (await import("./schema.js")).runSchemaCommand(subArgs)],
-	// Hidden: internal host-owned persistent remote-tab session lifecycle.
-	["remote-tab", async (subArgs) => (await import("./remote-tab.js")).runRemoteTabCommand(subArgs)],
+	[
+		"setup",
+		{
+			run: async (subArgs) => (await import("./setup-next.js")).runSetupCommand(subArgs),
+			spec: () => import("./specs/setup.js"),
+		},
+	],
+	[
+		"reset",
+		{
+			run: async (subArgs) => (await import("./reset.js")).runResetCommand(subArgs),
+			spec: () => import("./specs/reset.js"),
+		},
+	],
+	[
+		"uninstall",
+		{
+			run: async (subArgs) => (await import("./uninstall.js")).runUninstallCommand(subArgs),
+			spec: () => import("./specs/uninstall.js"),
+		},
+	],
+	[
+		"upgrade",
+		{
+			run: async (subArgs) => (await import("./upgrade.js")).runUpgradeCommand(subArgs),
+			spec: () => import("./specs/upgrade.js"),
+		},
+	],
+	[
+		"version",
+		{
+			run: async (subArgs) => (await import("./version.js")).runVersionCommand(subArgs),
+			spec: () => import("./specs/version.js"),
+		},
+	],
 	[
 		"worker",
-		async (subArgs) => {
-			if (subArgs.includes("--help") || subArgs.includes("-h")) {
-				process.stdout.write(
-					"usage: pancode worker\n  internal: reads one WorkerSpec on stdin and streams NDJSON events on stdout\n",
-				);
+		{
+			run: async (subArgs) => {
+				if (subArgs.includes("--help") || subArgs.includes("-h")) {
+					process.stdout.write(
+						"usage: pancode worker\n  internal: reads one WorkerSpec on stdin and streams NDJSON events on stdout\n",
+					);
+					return 0;
+				}
+				if (subArgs[0] === "--attach") {
+					return (await import("../worker/detach-spool.js")).runWorkerAttach();
+				}
+				if (subArgs[0] === "--reap") {
+					return (await import("../worker/detach-spool.js")).runWorkerReap();
+				}
+				// Internal: the native worker stream server (WorkerSpec on stdin,
+				// NDJSON on stdout). The entry module runs main() on import and owns
+				// process exit; this settles only on a pre-run import failure.
+				// This is how SSH placement launches a worker on the remote install,
+				// where no local spawn boundary injected NODE_COMPILE_CACHE, so the
+				// worker graph enables the remote cache itself before it loads. The
+				// enable is in-process only: no environment variable is set, so the
+				// worker's own children inherit nothing. Nothing on this path
+				// injected the provenance pair either, so any marker present is
+				// foreign; strip it (and only it) so the entry's consume can never
+				// match and delete an operator's own NODE_COMPILE_CACHE.
+				Reflect.deleteProperty(process.env, "PANCODE_INJECTED_COMPILE_CACHE");
+				await enableBootCompileCache();
+				await import("../worker/entry.js");
 				return 0;
-			}
-			if (subArgs[0] === "--attach") {
-				return (await import("../worker/detach-spool.js")).runWorkerAttach();
-			}
-			if (subArgs[0] === "--reap") {
-				return (await import("../worker/detach-spool.js")).runWorkerReap();
-			}
-			// Internal: the native worker stream server (WorkerSpec on stdin,
-			// NDJSON on stdout). The entry module runs main() on import and owns
-			// process exit; this settles only on a pre-run import failure.
-			// This is how SSH placement launches a worker on the remote install,
-			// where no local spawn boundary injected NODE_COMPILE_CACHE, so the
-			// worker graph enables the remote cache itself before it loads. The
-			// enable is in-process only: no environment variable is set, so the
-			// worker's own children inherit nothing. Nothing on this path
-			// injected the provenance pair either, so any marker present is
-			// foreign; strip it (and only it) so the entry's consume can never
-			// match and delete an operator's own NODE_COMPILE_CACHE.
-			Reflect.deleteProperty(process.env, "PANCODE_INJECTED_COMPILE_CACHE");
-			await enableBootCompileCache();
-			await import("../worker/entry.js");
-			return 0;
+			},
+			spec: () => import("./specs/worker.js"),
+		},
+	],
+	// Hidden: internal host-owned persistent remote-tab session lifecycle.
+	[
+		"remote-tab",
+		{
+			run: async (subArgs) => (await import("./remote-tab.js")).runRemoteTabCommand(subArgs),
+			spec: () => import("./specs/remote-tab.js"),
+		},
+	],
+	[
+		"help",
+		{
+			run: async (subArgs) => (await import("./help-command.js")).runHelpCommand(subArgs, commandSpecs()),
+			spec: () => import("./specs/help.js"),
+		},
+	],
+	[
+		"schema",
+		{
+			run: async (subArgs) => (await import("./schema.js")).runSchemaCommand(subArgs),
+			spec: () => import("./specs/schema.js"),
 		},
 	],
 ]);
+
+function commandSpecs(): CommandSpecLoaders {
+	return new Map([...COMMAND_HANDLERS.entries()].map(([name, entry]) => [name, entry.spec]));
+}
 
 function isCommandToken(token: string): boolean {
 	return COMMAND_HANDLERS.has(token);
@@ -550,11 +808,11 @@ async function dispatch(
 	bootOptions: CliBootOptions,
 	bootFlags: ReadonlyArray<string>,
 ): Promise<number> {
-	const handler = COMMAND_HANDLERS.get(subcommand);
-	if (handler) {
+	const entry = COMMAND_HANDLERS.get(subcommand);
+	if (entry) {
 		installHumanStdoutHandler(subcommand, subArgs);
 		try {
-			return await handler(subArgs, bootOptions);
+			return await entry.run(subArgs, bootOptions);
 		} catch (err) {
 			const advice = incompleteInstallationAdvice(err);
 			if (advice === null) throw err;

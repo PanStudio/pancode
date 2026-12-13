@@ -18,9 +18,10 @@ import {
 	skillCatalogValidity,
 } from "../domains/hub/index.js";
 import { parseCommandFlags } from "./lib/flags.js";
-import { helpRequested } from "./lib/help.js";
+import { helpRequested, leafUsage } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { formatSkillTable } from "./skills.js";
+import { leaves as hubLeaves } from "./specs/hub.js";
 
 /** Wire bound on the emitted skill list. */
 const MAX_SKILLS_INVENTORY_SKILLS = 64;
@@ -163,7 +164,7 @@ function skillsInventorySnapshot(now: () => number = Date.now, cwd: string = pro
 	};
 }
 
-const INVENTORY_HELP = `pancode hub inventory [--all] [--json]
+const INVENTORY_HELP = `pancode ${leafUsage(hubLeaves, "hub inventory")}
 
 Report skill admission for this workspace. Without --json, prints the table of
 discovered runtime skills (--all includes untrusted, manual, compatibility, and

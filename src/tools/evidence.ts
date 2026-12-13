@@ -7,7 +7,8 @@ import { pancodeStateDir } from "../core/xdg.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import type { RunEvidence } from "../domains/evidence/types.js";
 import { StringEnum } from "../engine/ai.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import type { ToolResult } from "./tool-spec.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 
 const EVIDENCE_TOOL_MAX_BYTES = 16_384;
@@ -57,7 +58,7 @@ async function visibleRuns(sessionId: string | undefined): Promise<{
 	};
 }
 
-export const evidenceTool: ToolSpec = {
+export const evidenceTool: BuiltinToolSurface = {
 	name: ToolNames.Evidence,
 	description:
 		"Read canonical run evidence as JSON. List recent runs' assessments, inspect one run's trust status, findings and gate verdicts, or get a bounded summary for this session.",
@@ -67,8 +68,6 @@ export const evidenceTool: ToolSpec = {
 		sessionId: Type.Optional(Type.String({ description: "This session's id for a bounded session summary." })),
 		cursor: Type.Optional(Type.String({ description: "Next cursor from a prior evidence list page." })),
 	}),
-	baseActionClass: "read",
-	executionMode: "sequential",
 	async run(args, options): Promise<ToolResult> {
 		const mode = args.mode;
 		if (mode !== "list" && mode !== "inspect" && mode !== "session") {

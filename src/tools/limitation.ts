@@ -3,7 +3,8 @@
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import { StringEnum } from "../engine/ai.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /**
  * The typed limitation signal the finish contract reads. Calling the tool
@@ -132,7 +133,7 @@ function offEnumRefusal(text: string): string {
 	return `limitation: reason ${JSON.stringify(text)} is not a reason value and nothing was recorded. The reason must be one of: ${values}. Call limitation again with reason set to exactly one of these values and the explanation in scope.`;
 }
 
-export const limitationTool: ToolSpec = {
+export const limitationTool: BuiltinToolSurface = {
 	name: ToolNames.Limitation,
 	description:
 		"Record a check this turn needed but could not run here, and why: call it once before your final reply, including when you changed files but could not run validation. The receipt stands in for validation evidence at the finish gate.",
@@ -148,8 +149,6 @@ export const limitationTool: ToolSpec = {
 			}),
 		),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 	// Small models write the reason as prose ("safety posture restricts git"),
 	// fail validation, repeat it, and then invent a report file in the task
 	// worktree instead. Keep the prose in scope and file it under the closest

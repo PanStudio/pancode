@@ -3,7 +3,8 @@
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import { MEMORY_NOTE_MAX_CHARS, type MemoryNoteArgs, type MemoryNoteWritten } from "../domains/memory/notes.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import type { ToolResult } from "./tool-spec.js";
 
 export interface MemoryNoteDeps {
 	/** `context.memory.surfaces.lessons` is still `agent` or `side` and memory is on; the tool refuses otherwise. */
@@ -23,7 +24,7 @@ const EVIDENCE_TEXT: Readonly<Record<MemoryNoteWritten["evidence"], string>> = {
  * (DESIGN 4.4). It writes one unverified note; it never approves, promotes or rewrites a lesson or an operator's
  * decision.
  */
-export function createMemoryNoteTool(deps: MemoryNoteDeps): ToolSpec {
+export function createMemoryNoteTool(deps: MemoryNoteDeps): BuiltinToolSurface {
 	return {
 		name: ToolNames.MemoryNote,
 		description:
@@ -45,8 +46,6 @@ export function createMemoryNoteTool(deps: MemoryNoteDeps): ToolSpec {
 			),
 			applies_when: Type.Optional(Type.String({ minLength: 1, description: "The condition the note holds under." })),
 		}),
-		baseActionClass: "read",
-		executionMode: "sequential",
 		async run(args): Promise<ToolResult> {
 			if (!deps.enabled()) return { kind: "error", message: "memory_note: note writing is off for this session" };
 			const note = typeof args.note === "string" ? args.note.trim() : "";

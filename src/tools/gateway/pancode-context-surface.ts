@@ -20,8 +20,6 @@ export const pancodeDocsToolSurface = {
 		query: Type.Optional(Type.String({ description: "Question or terms; omit to list the corpus." })),
 		limit: Type.Optional(Type.Number({ description: "Max sections (default 5, max 12)." })),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 } satisfies ToolSurface;
 
 export const pancodeHubToolSurface: ToolSurface = {
@@ -39,6 +37,4 @@ export const pancodeHubToolSurface: ToolSurface = {
 		limit: Type.Optional(Type.Number({ description: "Max rows (default 20, max 50)." })),
 		offset: Type.Optional(Type.Number({ description: "Zero-based offset; follow nextOffset (default 0)." })),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 };

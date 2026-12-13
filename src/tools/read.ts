@@ -17,6 +17,7 @@ import { WORKSPACE_EXCLUDED_DIRS } from "../core/workspace-files.js";
 import { isIndexablePath } from "../domains/context/codewiki/paths.js";
 import type { ReadRecallPort } from "../domains/context/working-set/reread.js";
 import { ceilChars } from "../domains/session/context-accounting.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { DocsHeadingState } from "./docs-headings.js";
 import { docsHeading } from "./docs-headings.js";
 import { detectDocumentKind, detectSupportedImageMimeType, prepareBoundedImage } from "./file-references.js";
@@ -36,7 +37,7 @@ import type { ToolInvokeOptions } from "./registry/contract.js";
 import { toolResultContextText } from "./result-disposition.js";
 import { isSessionOffloadPath } from "./result-shaping.js";
 import { hookLandingRefusal } from "./tool-landing.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 import {
 	DEFAULT_MAX_LINES,
 	formatSize,
@@ -901,7 +902,7 @@ function locateAdvice(options: ToolInvokeOptions | undefined): string {
 	return `The path may be wrong. Try: ${named} to locate it.`;
 }
 
-export const readTool: ToolSpec = {
+export const readTool: BuiltinToolSurface = {
 	name: ToolNames.Read,
 	description: `Read a UTF-8 text file or a PNG, JPEG, GIF, or WebP image when the routed model supports vision; notebooks, PDFs (pages) and zip/tar archives (member) render as text. Output is capped at ${DEFAULT_MAX_LINES} lines or ${
 		DEFAULT_READ_MAX_BYTES / 1024
@@ -924,8 +925,6 @@ export const readTool: ToolSpec = {
 		pages: Type.Optional(Type.String({ description: 'PDF page range, e.g. "3-7".' })),
 		member: Type.Optional(Type.String({ description: "Archive member to read." })),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 	async run(args, options): Promise<ToolResult> {
 		// The registry expands `paths` into single-path reads before admission, so each path meets the safety
 		// policy as its own call. A caller that reaches the body with the array still set never went through that.
@@ -1144,7 +1143,7 @@ export const readTool: ToolSpec = {
  * ref, so provenance is exact and the churn pin can see the second reread.
  * Without a port, or without a session, this is `readTool` unchanged.
  */
-export function createReadTool(port?: ReadRecallPort): ToolSpec {
+export function createReadTool(port?: ReadRecallPort): BuiltinToolSurface {
 	if (port === undefined) return readTool;
 	return {
 		...readTool,

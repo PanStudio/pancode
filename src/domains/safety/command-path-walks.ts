@@ -1,40 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import {
-	basenameToken,
-	commandTokenIndex,
-	isEnvAssignment,
-	isRelativeCommandPath,
-	SHELL_RESERVED_PREFIXES,
-} from "../../core/command-token.js";
+import { basenameToken, commandTokenIndex, SHELL_RESERVED_PREFIXES } from "../../core/command-token.js";
 import type { ShellToken } from "../../core/shell-scan.js";
-import {
-	COMMAND_SEPARATORS,
-	scanShellLike,
-	shellCommandArguments,
-	shellCommandWords,
-	splitSegments,
-} from "../../core/shell-scan.js";
+import { COMMAND_SEPARATORS, scanShellLike, shellCommandArguments, shellCommandWords } from "../../core/shell-scan.js";
+import { readCommand } from "./command-reading.js";
 import {
 	collectInPlaceEditTargets,
 	collectInvokedWriteTargets,
 	collectRedirectTargets,
 	hasSedInPlaceFlag,
 	isInterestingWriteTarget,
-	redirectWriteTarget,
 	sedFileOperands,
 } from "./command-write-targets.js";
 import type { HeredocReader } from "./heredoc-bodies.js";
 import { removeHeredocBodies, withoutHeredocBodies } from "./heredoc-bodies.js";
 import { heredocDataTrusted, mayRunHeredocOutputs } from "./heredoc-scan.js";
-import {
-	expandedShellSegments,
-	hasStandardInputRedirect,
-	homeExpanded,
-	INNER_SHELL_MAX_DEPTH,
-	segmentShellScript,
-} from "./shell-segments.js";
+import { hasStandardInputRedirect, INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
 import { pathArgs } from "./validation-check-match.js";
 
 /**
@@ -55,75 +37,13 @@ import { pathArgs } from "./validation-check-match.js";
  */
 export function extractCommandWriteTargets(command: string): string[] {
 	const targets: string[] = [];
-	for (const segment of expandedShellSegments(command, 0, true)) {
+	for (const { tokens: segment } of readCommand(command).nestBodyless) {
 		collectRedirectTargets(segment, targets);
 		const argv = shellCommandArguments(segment);
 		collectInvokedWriteTargets(argv, targets);
 		collectInPlaceEditTargets(argv, targets);
 	}
 	return targets.filter(isInterestingWriteTarget);
-}
-
-/** One simple command: its executable, the words after it, and the files its redirects truncate. */
-export interface ShellCommandStep {
-	/** Lowercased basename of the command word, or "" for a redirect with no command. */
-	executable: string;
-	/** The command word is a relative path such as `./sbatch` or `bin/ssh`: a workspace file, not the CLI on PATH. */
-	relativePath?: true;
-	/** The command word as written, home expanded, when it names a file by path (`./x.sh`, `/opt/run`, `~/bin/x`). */
-	commandPath?: string;
-	/** Literal words after the command word, redirections removed. */
-	args: string[];
-	/** Targets of `>`-style redirects that replace the file's contents. `>>` is not listed. */
-	truncatingRedirects: string[];
-	/** `NAME=value` words before the command word (after an `env` too), as written; absent when none. */
-	assignments?: string[];
-}
-
-/**
- * The simple commands of a command line in order, following `sh -c` scripts and
- * substitutions the way the write and delete scanners do. Presentation callers
- * read this instead of re-tokenizing, so the words they describe are the words
- * admission already scanned.
- */
-export function shellCommandSteps(command: string, home?: string): ShellCommandStep[] {
-	const steps: ShellCommandStep[] = [];
-	// A here-document body is data for the command, not commands: admission
-	// removes the bodies before it reads, and so does the card. A here-document
-	// that survives (inside a substitution or an `sh -c` script) cannot be told
-	// from commands, so only the top-level commands are described then.
-	const body = withoutHeredocBodies(command);
-	const segments = /<<(?!<)/u.test(body) ? splitSegments(scanShellLike(body)) : expandedShellSegments(body);
-	for (const segment of segments) {
-		const truncatingRedirects: string[] = [];
-		for (let index = 0; index < segment.length - 1; index += 1) {
-			const operator = segment[index];
-			// `<>` opens read-write and does not truncate.
-			if (operator === undefined || [">>", "&>>", "<>"].includes(operator.value)) continue;
-			const target = redirectWriteTarget(operator, segment[index + 1]);
-			const targetToken = segment[index + 1];
-			if (target !== null && targetToken !== undefined && isInterestingWriteTarget(target)) {
-				truncatingRedirects.push(homeExpanded(targetToken, home));
-			}
-		}
-		const argv = shellCommandWords(segment).map((token) => homeExpanded(token, home));
-		const commandIndex = commandTokenIndex(argv);
-		if (commandIndex === null) {
-			if (truncatingRedirects.length > 0) steps.push({ executable: "", args: [], truncatingRedirects });
-			continue;
-		}
-		const commandWord = argv[commandIndex] ?? "";
-		const assignments = argv.slice(0, commandIndex).filter(isEnvAssignment);
-		steps.push({
-			executable: basenameToken(argv[commandIndex]),
-			args: argv.slice(commandIndex + 1),
-			truncatingRedirects,
-			...(assignments.length > 0 ? { assignments } : {}),
-			...(isRelativeCommandPath(argv[commandIndex]) ? { relativePath: true as const } : {}),
-			...(commandWord.includes("/") ? { commandPath: commandWord } : {}),
-		});
-	}
-	return steps;
 }
 
 /** File operands of `sed -i`, or null when these `sed` arguments do not edit in place. */
@@ -143,7 +63,7 @@ export function sedInPlaceOperands(args: ReadonlyArray<string>): string[] | null
  */
 export function extractCommandCdTargets(command: string): string[] {
 	const targets: string[] = [];
-	for (const tokens of expandedShellSegments(command)) {
+	for (const { tokens } of readCommand(command).nest) {
 		const target = cdTarget(shellCommandArguments(tokens));
 		if (target !== null) targets.push(target);
 	}
@@ -319,7 +239,7 @@ function extractCommandPathWalk(
 function selectHeredocWalks(command: string, reader: HeredocReader) {
 	const { text: withoutBodies, dataOutputs } = removeHeredocBodies(command, false);
 	if (withoutBodies === command) return { single: command, baseStrips: false, removedAll: true, withoutBodies };
-	const removedAll = !scanShellLike(withoutBodies).some((token) => token.operator && token.value === "<<");
+	const removedAll = !readCommand(withoutBodies).tokens.some((token) => token.operator && token.value === "<<");
 	const baseStrips = removedAll && dataOutputs !== null && !mayRunHeredocOutputs(withoutBodies, dataOutputs);
 	const single =
 		baseStrips && (reader === "base" || heredocDataTrusted(withoutBodies, dataOutputs ?? [])) ? withoutBodies : null;
@@ -380,7 +300,7 @@ export function heredocDataWriteTargets(command: string): string[] {
 }
 
 function collectPathWalk(command: string, depth: number, walk: CommandPathWalkState): void {
-	const tokens = scanShellLike(command);
+	const tokens = depth === 0 ? readCommand(command).tokens : scanShellLike(command);
 	let segment: ShellToken[] = [];
 	let precededBy = "";
 	for (const [index, token] of tokens.entries()) {
@@ -873,7 +793,7 @@ function collectLinkEvents(argv: ReadonlyArray<string>, out: CommandPathEvent[])
 export function extractCommandCdScopedTargets(command: string): Array<{ operation: "write" | "delete"; path: string }> {
 	const out: Array<{ operation: "write" | "delete"; path: string }> = [];
 	let cdDir: string | null = null;
-	for (const tokens of expandedShellSegments(command, 0, true)) {
+	for (const { tokens } of readCommand(command).nestBodyless) {
 		const argv = shellCommandArguments(tokens);
 		const cd = cdTarget(argv);
 		if (cd !== null) {
@@ -911,7 +831,7 @@ export function extractCommandCdScopedTargets(command: string): Array<{ operatio
 
 export function extractCommandDeleteTargets(command: string): string[] {
 	const targets: string[] = [];
-	for (const tokens of expandedShellSegments(command)) {
+	for (const { tokens } of readCommand(command).nest) {
 		const segment = shellCommandArguments(tokens);
 		const commandIndex = commandTokenIndex(segment);
 		if (commandIndex === null) continue;

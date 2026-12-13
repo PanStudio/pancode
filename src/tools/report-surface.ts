@@ -25,6 +25,4 @@ export const reportToolSurface = {
 		}),
 		area: Type.Optional(StringEnum([...REPORT_AREAS], { description: "The part of PanCode it concerns." })),
 	}),
-	baseActionClass: "read",
-	executionMode: "sequential",
 } satisfies ToolSurface;

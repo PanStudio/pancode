@@ -3,7 +3,8 @@
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import { isToolDetailRef, readToolDetail } from "../domains/session/tool-details.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /** One page of a stored detail stays under the tool's exact result ceiling with room for its header. */
 const DETAIL_PAGE_BYTES = 12_000;
@@ -28,7 +29,7 @@ function utf8PageEnd(bytes: Buffer, offset: number, maxBytes: number): number {
  * behind the gateway so registering it adds no schema to the session's attached
  * tool set.
  */
-export function createDetailTool(): ToolSpec {
+export function createDetailTool(): BuiltinToolSurface {
 	return {
 		name: ToolNames.Detail,
 		description: "Returns the full result a compact tool result stored under its detail_ref, paged by byte offset.",
@@ -36,8 +37,6 @@ export function createDetailTool(): ToolSpec {
 			ref: Type.String({ description: "A tool result's detail_ref, e.g. xd_0123456789abcdef." }),
 			offset: Type.Optional(Type.Number({ description: "Byte offset of the page to return." })),
 		}),
-		baseActionClass: "read",
-		executionMode: "parallel",
 		async run(args, options): Promise<ToolResult> {
 			const ref = typeof args.ref === "string" ? args.ref.trim() : "";
 			if (!isToolDetailRef(ref)) {

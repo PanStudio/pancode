@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+export type { ActionClass, ClassifierCall } from "./action-classifier.js";
 export {
 	AUTONOMOUS_CAP_REASON,
 	type AutonomyBoundaryAbortReason,
 	BUDGET_ROLL_REASON,
 	EXPLORATION_STALLED_REASON,
 } from "./autonomy-window.js";
-export type { SafetyContract } from "./contract.js";
+export { extractCommandPathWalks } from "./command-path-walks.js";
+export type { SafetyContract, SafetyDecision } from "./contract.js";
 export { executedFiles } from "./finish-executed-files.js";
+export type { GitArgvVerdict, GitCommandClass, GitCommandVerdict, GitEffects } from "./git-policy.js";
+export { classifyBashGit } from "./git-policy.js";
 export type { FlowDestination, FlowRestrictionSet, InformationFlowPolicy } from "./information-flow.js";
 export {
 	EMPTY_INFORMATION_FLOW_POLICY,

@@ -28,6 +28,7 @@ export function useOperation(client: Client, id: string | null) {
 export const SESSION_HISTORY_FRESHNESS = {
 	staleTime: 15_000,
 	refetchInterval: 30_000,
+	refetchOnWindowFocus: "always",
 	retry: false,
 	retryOnMount: false,
 } as const;

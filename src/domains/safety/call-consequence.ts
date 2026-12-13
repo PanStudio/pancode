@@ -12,7 +12,9 @@ import type { AutonomyExposure } from "../../lib/autonomy/autonomy.js";
 import type { ClassifierCall } from "./action-classifier.js";
 import { autonomyCallInputs } from "./autonomy-inputs.js";
 import { describeBashCallConsequences, type PathKind } from "./command-consequence.js";
-import { extractCommandPathWalks, type ShellCommandStep, shellCommandSteps } from "./command-path-walks.js";
+import { extractCommandPathWalks } from "./command-path-walks.js";
+import type { CommandStepReading } from "./command-reading.js";
+import { readCommand } from "./command-reading.js";
 import { outwardShellReason } from "./containment.js";
 import type { SafetyDecision } from "./contract.js";
 import { pathPolicyTargets } from "./policy-bash-paths.js";
@@ -112,7 +114,7 @@ export function projectScriptConsequences(
 	const command = effective.args?.command;
 	if (typeof command !== "string") return [];
 	const names: string[] = [];
-	for (const step of shellCommandSteps(command)) {
+	for (const step of readCommand(command).steps()) {
 		if (!PACKAGE_RUNNERS.has(step.executable)) continue;
 		const words = step.args.filter((word) => !word.startsWith("-"));
 		const verb = words[0];
@@ -193,7 +195,7 @@ const SCRIPTS_READ = 2;
  * returns undefined for inline flags or long code-loading options before the script; `strict` mode (for
  * session grants) returns undefined when any flag precedes the script.
  */
-export function stepScriptOperand(step: ShellCommandStep, strict = false): string | undefined {
+export function stepScriptOperand(step: CommandStepReading, strict = false): string | undefined {
 	if (step.commandPath !== undefined) return step.commandPath;
 	const executable = basename(step.executable);
 	if (!SCRIPT_INTERPRETERS.has(executable)) return undefined;
@@ -232,7 +234,7 @@ export function scriptFilesRun(
 	if (effective.tool === ToolNames.RunScript && typeof effective.args?.script === "string")
 		spelled.push(effective.args.script);
 	else if (effective.tool === ToolNames.Bash && typeof effective.args?.command === "string") {
-		for (const step of shellCommandSteps(effective.args.command)) {
+		for (const step of readCommand(effective.args.command).steps()) {
 			const operand = stepScriptOperand(step);
 			if (operand !== undefined) spelled.push(operand);
 		}

@@ -4,9 +4,10 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { resolveReadPath } from "./path-utils.js";
 import { hookLandingRefusal } from "./tool-landing.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /** ASCII whitespace, the separators `wc -w` splits words on in the C locale. */
 function isSpaceByte(byte: number): boolean {
@@ -51,15 +52,13 @@ async function countFile(filePath: string, signal: AbortSignal | undefined): Pro
  * counts them; an extension that counts by its own rule (markup excluded, say)
  * stays the authority for its budgets.
  */
-export const countTool: ToolSpec = {
+export const countTool: BuiltinToolSurface = {
 	name: ToolNames.Count,
 	description:
 		"Count a file's words (whitespace-separated runs, as wc -w), lines and bytes without reading it into context.",
 	parameters: Type.Object({
 		path: Type.String({ description: "File to count." }),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 	async run(args, options): Promise<ToolResult> {
 		if (typeof args.path !== "string" || args.path.length === 0) {
 			return { kind: "error", message: "count: path is required" };
