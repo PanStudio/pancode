@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A dev extension folder held by a session on another host that shares the state directory, or in another pid namespace, stays held, so a second session no longer loads and writes the same folder.
 - On hosts without `/bin/bash`, such as NixOS, the bash tool, `!` shell lines and `--verify` checks run the first `bash` on `PATH`, and say that no bash was found when there is none.
 - Local times render when `TZ` is empty or is not a zone name, such as `TZ=:/etc/localtime`. PanCode falls back to the system zone where the clock, receipts and the local-time reminder used to fail.
 - Installing or updating an extension or plugin no longer fails and rolls back when `hub-receipts.json` in the state directory is damaged. PanCode says once that it is replacing the file, and the install goes through.
