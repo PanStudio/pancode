@@ -76,7 +76,7 @@ export type PancodeKeybinding = keyof PancodeAppKeybindings;
  *   - `pancode.exit`              : Ctrl+D (second route: `/quit`).
  *   - `pancode.suspend`           : Ctrl+Z (Unix job control; unavailable on Windows).
  *   - pi-tui readline Alt editing keys:
- *     - `tui.editor.cursorWordLeft`     : Alt+B, Alt+Left (Ctrl route: Ctrl+Left).
+ *     - `tui.editor.cursorWordLeft`     : Alt+Left (Ctrl route: Ctrl+Left).
  *     - `tui.editor.cursorWordRight`    : Alt+F, Alt+Right (Ctrl route: Ctrl+Right).
  *     - `tui.editor.deleteWordBackward` : Alt+Backspace (Ctrl routes: Ctrl+W, Ctrl+Backspace).
  *     - `tui.editor.deleteWordForward`  : Alt+D, Alt+Delete (Ctrl route: Ctrl+Delete).
@@ -292,9 +292,9 @@ export const PANCODE_APP_KEYBINDINGS = {
 		repeat: false,
 	},
 	"pancode.dispatch.background": {
-		defaultKeys: [],
-		label: "Background worker",
-		description: "Move the newest attached dispatch to the background",
+		defaultKeys: "alt+b",
+		label: "Background",
+		description: "Send the innermost running command or dispatch to the background",
 		scope: "composer",
 		kind: "send",
 		repeat: false,
@@ -392,6 +392,11 @@ export const PANCODE_KEYBINDINGS = {
 	...TUI_KEYBINDINGS,
 	"tui.editor.historyPrevious": { ...TUI_KEYBINDINGS["tui.editor.historyPrevious"], defaultKeys: "ctrl+p" },
 	"tui.editor.historyNext": { ...TUI_KEYBINDINGS["tui.editor.historyNext"], defaultKeys: "ctrl+n" },
+	// Frees Alt+B for pancode.dispatch.background while keeping Alt+Left and Ctrl+Left (#58).
+	"tui.editor.cursorWordLeft": {
+		...TUI_KEYBINDINGS["tui.editor.cursorWordLeft"],
+		defaultKeys: ["alt+left", "ctrl+left"],
+	},
 	"tui.editor.cursorLineStart": {
 		...TUI_KEYBINDINGS["tui.editor.cursorLineStart"],
 		defaultKeys: ["home", "ctrl+home", "ctrl+a"],

@@ -40,6 +40,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 					getWorkspaceLine: (width: number) => deps.workspaceSurfaces?.footerLine(width) ?? null,
 				}
 			: {}),
+		...(deps.backgroundWork ? { getBackgroundShells: () => deps.backgroundWork?.list() ?? [] } : {}),
 		getTerminalColumns: () => deps.terminal.columns,
 		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
 		onHeightChange: (rows) => {
@@ -78,9 +79,11 @@ export function createPresentationFooter(scope: PresentationScope) {
 				(dispatchBoardStore.plans?.live().length ?? 0) > 0 ||
 				scope.panelsStage.hasPlanHistory?.() === true ||
 				(dispatchBoardStore.workerRows?.() ?? dispatchBoardStore.rows()).length > 0;
+			const fg = deps.backgroundWork?.foreground();
 			return {
 				...(deps.getQueuedMessageCount ? { queued: deps.getQueuedMessageCount() } : {}),
 				workers: hasBoardRows ? 1 : 0,
+				backgroundable: fg !== null && fg !== undefined,
 				thinkingCycles: mechanism === "effort-levels" || mechanism === "budget-tokens",
 				learned: (feature: string) => (peekHarnessProfile().profile.features[feature] ?? 0) > 0,
 				...railFacts(),
@@ -127,6 +130,39 @@ export function createPresentationFooter(scope: PresentationScope) {
 		scope.dropCheck.unref();
 	};
 	unsubscribeTelemetry.push(deps.telemetry.read?.subscribe("health", checkDrops) ?? (() => {}));
+	if (deps.backgroundWork) {
+		const bg = deps.backgroundWork;
+		let shellTicker: NodeJS.Timeout | undefined;
+		// Keep the open deck's elapsed counter advancing while a background shell runs even during an idle turn (#58).
+		const syncShellTicker = (): void => {
+			const hasRunning = bg.list().some((shell) => shell.state === "running");
+			if (hasRunning && shellTicker === undefined) {
+				shellTicker = setInterval(() => {
+					if (!bg.list().some((shell) => shell.state === "running")) {
+						syncShellTicker();
+						return;
+					}
+					if (scope.footer.isExpanded()) requestRender();
+				}, 1_000);
+				shellTicker.unref();
+			} else if (!hasRunning && shellTicker !== undefined) {
+				clearInterval(shellTicker);
+				shellTicker = undefined;
+			}
+		};
+		const unsubscribeShells = bg.subscribe(() => {
+			syncShellTicker();
+			repaintSpend();
+		});
+		syncShellTicker();
+		unsubscribeTelemetry.push(() => {
+			unsubscribeShells();
+			if (shellTicker !== undefined) {
+				clearInterval(shellTicker);
+				shellTicker = undefined;
+			}
+		});
+	}
 	const foreignSession = (context?: { sessionId?: string | null }): boolean =>
 		Boolean(context?.sessionId && scope.sessionId() && context.sessionId !== scope.sessionId());
 	// A compaction's end is the rail's newest fact until a turn or shell line replaces it.

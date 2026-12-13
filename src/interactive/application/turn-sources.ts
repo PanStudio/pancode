@@ -103,17 +103,32 @@ export function createAppTurnSources(scope: ApplicationScope) {
 			);
 		},
 	});
-	// A detached batch that settles, or stops on a decision for the main agent,
+	// A detached batch or background shell that settles, or stops on a decision for the main agent,
 	// after its turn ended starts a turn of its own once the operator is not
 	// mid-draft, so its results never wait for someone to type.
-	const detachedBatchWake = createDetachedBatchWake({
-		openBatches: () => [...openDetachedBatchViews(deps.dispatch), ...uncollectedFleetRootViews(deps.fleetRuns)],
+	const rawDetachedBatchWake = createDetachedBatchWake({
+		openBatches: () => [
+			...openDetachedBatchViews(deps.dispatch),
+			...uncollectedFleetRootViews(deps.fleetRuns),
+			...(deps.backgroundWork?.views() ?? []),
+		],
 		pendingDecisions: () => detachedBatchDecisions(deps.dispatch),
 		chat: deps.chat,
 		operatorIdle: () => operatorIdle(scope, { turn: false }),
 		showTurn: showMachineTurn,
 		...(deps.fleetRuns !== undefined ? { onUnsavedNotified: deps.fleetRuns.markCollected } : {}),
 	});
+	// Poke only on finish so a shell that settled inside its own turn stays with the turn-end nudge (#58).
+	const unsubscribeBackgroundWake = deps.backgroundWork?.subscribe((_shell, change) => {
+		if (change === "finished") rawDetachedBatchWake.poke();
+	});
+	const detachedBatchWake = {
+		poke: () => rawDetachedBatchWake.poke(),
+		dispose: () => {
+			unsubscribeBackgroundWake?.();
+			rawDetachedBatchWake.dispose();
+		},
+	};
 	// Alt+O from the composer and focused cards: one tier cycle (FX-13).
 	const cycleOutputStyle = (): void => {
 		const settings = deps.getSettings?.();

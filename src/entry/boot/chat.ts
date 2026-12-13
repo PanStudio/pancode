@@ -61,7 +61,7 @@ import type { BUILTIN_SLASH_NAMES } from "../../session-control/slash-commands.j
 import type { TurnControlRunner } from "../../session-control/turn-control-runner.js";
 import type { TurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
-import { backgroundShellLabel, type BackgroundWork } from "../../tools/background-work.js";
+import { type BackgroundWork, backgroundShellLabel } from "../../tools/background-work.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
 import { mcpSubmitReader } from "../../tools/gateway/mcp-submit-reader.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";

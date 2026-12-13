@@ -16,7 +16,7 @@ Named exceptions to that rule, with each action's second route:
 - `pancode.leader`: `Ctrl+G` (`Ctrl+\` on hosts that intercept `Ctrl+G`)
 - `pancode.exit`: `Ctrl+D` (`/quit`)
 - `pancode.suspend`: `Ctrl+Z` (Unix job control; unavailable on Windows)
-- Readline `Alt` editing keys from `pi-tui`: `Alt+B`/`Alt+Left` (`Ctrl+Left`), `Alt+F`/`Alt+Right` (`Ctrl+Right`), `Alt+Backspace` (`Ctrl+W`, `Ctrl+Backspace`), `Alt+D`/`Alt+Delete` (`Ctrl+Delete`), `Alt+Y` (Alt-only readline exception), and `Alt+Enter` (`Ctrl+J`, `Shift+Enter`)
+- Readline `Alt` editing keys from `pi-tui`: `Alt+Left` (`Ctrl+Left`), `Alt+F`/`Alt+Right` (`Ctrl+Right`), `Alt+Backspace` (`Ctrl+W`, `Ctrl+Backspace`), `Alt+D`/`Alt+Delete` (`Ctrl+Delete`), `Alt+Y` (Alt-only readline exception), and `Alt+Enter` (`Ctrl+J`, `Shift+Enter`)
 
 On an unidentified terminal (such as an SSH session with no `LC_TERMINAL`), PanCode assumes `Alt` arrives; `/doctor` shows what was detected, and `Ctrl+G` covers any key that does not arrive.
 
@@ -32,7 +32,7 @@ On an unidentified terminal (such as an SSH session with no `LC_TERMINAL`), PanC
 | `Alt+Q` | `q` | Queue navigator | |
 | `Alt+G` | `g` | Edit draft in `$VISUAL` or `$EDITOR` | |
 | `Ctrl+X` | | Clear draft (`Ctrl+_` undoes) | |
-| | `d` | Background newest attached worker | |
+| `Alt+B` | `d` | Send the innermost running command or dispatch to the background | |
 | | `x` | Dismiss oldest notification | |
 | | `y` | Toggle default / YOLO autonomy for this session | |
 

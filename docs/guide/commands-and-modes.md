@@ -826,7 +826,7 @@ Three rules cover every key:
 | `Alt+Q` | `q` | Open the queue navigator over the queued messages | |
 | `Alt+G` | `g` | Edit the expanded draft in `$VISUAL`/`$EDITOR` | |
 | `Alt+C` | `c` | Copy the proposed approval command to the system clipboard | |
-| — | `d` | Move the newest attached dispatch to the background | |
+| `Alt+B` | `d` | Send the innermost running command or dispatch to the background | |
 | — | `x` | Dismiss one notification | |
 | — | `y` | Toggle default and yolo autonomy for this session. Lowering is immediate. Raising opens a review that starts on keeping the current level and changes it only on **Raise to YOLO for this session**; the first switch to yolo shows its acceptance card instead | |
 <!-- keyboard-model:end -->
@@ -843,7 +843,7 @@ On an empty composer: `?` key card, `/` commands, `!` shell command, `@` file me
 | --- | --- |
 | `Enter` | Accept completion first, otherwise send idle input or queue at the next steering slot |
 | `Ctrl+J`, `Shift+Enter`, `Alt+Enter` | Composer newline; distinct Shift+Enter delivery is optional |
-| `Alt+B`/`Alt+F`, Ctrl+Left/Right, Alt+Left/Right | Word movement |
+| `Alt+F`, Ctrl+Left/Right, Alt+Left/Right | Word movement |
 | `Alt+D`, Alt+Delete, Ctrl+Delete | Delete the next word |
 | Ctrl+W, Alt+Backspace, Ctrl+Backspace | Delete the previous word; Ctrl+Backspace covers Windows Terminal's BS encoding |
 | Home/End, Ctrl+A/E | Composer line bounds, including fullscreen |

@@ -75,9 +75,7 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 				}
 				const allowCollect = deps.getTurnConstraints() === undefined;
 				const ready = dispatch !== undefined && allowCollect ? deps.finishedDetachedBatchIds(snapshot) : [];
-				const readyShellViews = allowCollect
-					? (backgroundShells?.views().filter((view) => view.terminal >= 1) ?? [])
-					: [];
+				const readyShellViews = allowCollect ? (backgroundShells?.views().filter((view) => view.terminal >= 1) ?? []) : [];
 				if (snapshot.length === 0 && ready.length === 0 && readyShellViews.length === 0) return empty;
 				const owner =
 					dispatch !== undefined && (snapshot.length > 0 || ready.length > 0)

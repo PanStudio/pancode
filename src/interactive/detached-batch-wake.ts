@@ -31,6 +31,7 @@ import type { DetachedBatchNudgeView } from "../domains/dispatch/nudges/dispatch
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import { WRITE_ROOTS_GRANT_TOOL } from "../domains/dispatch/write-root-requests.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
+import { BACKGROUND_SHELL_PREFIX } from "../tools/background-work.js";
 import { grantRequestLines, requestsAwaitingMain } from "../tools/grant-request-text.js";
 
 /**
@@ -104,12 +105,18 @@ function buildDetachedBatchWakeMessage(
 	decisions: ReadonlyArray<DetachedBatchDecision> = [],
 	unsaved: ReadonlyArray<DetachedBatchNudgeView> = [],
 ): string {
-	const parts = ["[PanCode] Detached dispatch work changed while this session was idle."];
+	const parts = ["[PanCode] Background work changed while this session was idle."];
 	if (ready.length > 0)
 		parts.push(
-			`${ready.length} batch(es) settled:\n` +
-				ready.map((view) => `  - batch ${view.id}: ${view.terminal}/${view.total} run(s) finished`).join("\n") +
-				`\nTheir results are collected into this turn. Any batch that is not, collect with monitor mode="collect" batch_id=<id>. Act on the results and continue the work they were dispatched for.`,
+			`${ready.length} background item(s) settled:\n` +
+				ready
+					.map((view) =>
+						view.id.startsWith(BACKGROUND_SHELL_PREFIX)
+							? `  - ${view.id}: finished`
+							: `  - batch ${view.id}: ${view.terminal}/${view.total} run(s) finished`,
+					)
+					.join("\n") +
+				`\nTheir results are collected into this turn. Any item that is not, collect with monitor mode="collect" batch_id=<id>. Act on the results and continue the work they were started for.`,
 		);
 	if (unsaved.length > 0)
 		parts.push(
@@ -123,7 +130,7 @@ function buildDetachedBatchWakeMessage(
 				decisions.map((decision) => `batch ${decision.batchId}: ${decision.lines.join("\n")}`).join("\n"),
 		);
 	const others = running.length - new Set(decisions.map((decision) => decision.batchId)).size;
-	if (others > 0) parts.push(`${others} other detached batch(es) are still running; leave those for later.`);
+	if (others > 0) parts.push(`${others} other background item(s) are still running; leave those for later.`);
 	return parts.join("\n");
 }
 

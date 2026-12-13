@@ -323,7 +323,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 	const backgroundActiveDispatch = (): void => {
 		const outcome = deps.onBackgroundDispatch?.() ?? {
 			ok: false,
-			message: "background: dispatch backgrounding is unavailable in this session",
+			message: "background: nothing running can be sent back",
 		};
 		notify(outcome.ok ? "success" : "info", outcome.message, "dispatch:background");
 	};
