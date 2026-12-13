@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { homedir, userInfo } from "node:os";
+import { homedir } from "node:os";
 import path from "node:path";
 import { canonicalizeRawPath, type PathWalkMemo } from "../../core/path-canonical.js";
 import { xdgBaseDir } from "../../core/xdg.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
 import { commandAssignments } from "./command-pins.js";
 import type { PathPolicyOperation } from "./path-policy.js";
+import { expandHome } from "./skill-authority.js";
 import { expandBraces, segmentNames } from "./yolo-floor-delete.js";
 
 /**
@@ -106,20 +107,6 @@ function normalizedForms(word: string): string[] {
 	});
 }
 
-/** `~` and `~name` for the running account, expanded; any other `~word` stays as written. */
-function expandTilde(word: string): string {
-	if (!word.startsWith("~")) return word;
-	if (word === "~" || word.startsWith("~/")) return path.join(homedir(), word.slice(1));
-	let account: { username: string; homedir: string } | null = null;
-	try {
-		account = userInfo();
-	} catch {
-		return word;
-	}
-	const prefix = `~${account.username}`;
-	return word === prefix || word.startsWith(`${prefix}/`) ? path.join(account.homedir, word.slice(prefix.length)) : word;
-}
-
 /** Every spelling of a written word the floor judges: its brace words, normalized forms, and known values expanded. */
 function pancodeFloorSpellings(word: string): string[] {
 	if (!/[{$~]/u.test(word) && !word.includes("//") && !word.includes("/.")) return [word];
@@ -127,7 +114,7 @@ function pancodeFloorSpellings(word: string): string[] {
 	for (const braced of expandBraces(word) ?? [word]) {
 		for (const form of normalizedForms(braced)) {
 			out.add(form);
-			const expanded = expandTilde(form);
+			const expanded = expandHome(form);
 			out.add(expanded);
 			const leading = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/u.exec(expanded);
 			const name = leading?.[1] ?? leading?.[2];

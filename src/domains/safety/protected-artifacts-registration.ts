@@ -16,6 +16,7 @@
 import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareHookRegistration } from "../middleware/index.js";
 import { classify } from "./action-classifier.js";
 import {
+	cloneArtifact,
 	type ProtectedArtifact,
 	type ProtectedArtifactState,
 	protectArtifact,
@@ -182,16 +183,4 @@ function cloneState(state: ProtectedArtifactState): ProtectedArtifactState {
 		next = protectArtifact(next, artifact);
 	}
 	return next;
-}
-
-function cloneArtifact(artifact: ProtectedArtifact): ProtectedArtifact {
-	const clone: ProtectedArtifact = {
-		path: artifact.path,
-		protectedAt: artifact.protectedAt,
-		reason: artifact.reason,
-		source: artifact.source,
-	};
-	if (artifact.validationCommand !== undefined) clone.validationCommand = artifact.validationCommand;
-	if (artifact.validationExitCode !== undefined) clone.validationExitCode = artifact.validationExitCode;
-	return clone;
 }
