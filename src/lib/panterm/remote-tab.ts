@@ -45,11 +45,13 @@ export interface RemoteTabSshEndpoint {
 }
 
 export type RemoteTabHostAction =
-	| { readonly kind: "create"; readonly cwd?: string; readonly memberId?: string }
+	| { readonly kind: "identity" }
+	| { readonly kind: "create"; readonly cwd?: string; readonly memberId?: string; readonly ticketStdin?: boolean }
 	| { readonly kind: "attach"; readonly ref: string }
 	| { readonly kind: "status"; readonly ref: string }
 	| { readonly kind: "detach"; readonly ref: string }
 	| { readonly kind: "end"; readonly ref: string }
+	| { readonly kind: "lane-bridge"; readonly ref: string }
 	| { readonly kind: "list" }
 	| { readonly kind: "cleanup" };
 
@@ -76,9 +78,19 @@ export interface RemoteTabViewerSpawnSpec {
 	readonly env?: NodeJS.ProcessEnv;
 }
 
+export type RemoteTabPrepareAttemptResult =
+	| { readonly ok: true; readonly spawnSpec: RemoteTabViewerSpawnSpec }
+	| { readonly ok: false; readonly retryable: boolean };
+
 export interface RemoteTabViewerLoopOptions {
 	readonly ref: string;
 	readonly spawnSpec: RemoteTabViewerSpawnSpec;
+	/**
+	 * Optional per-attempt preparation hook returning fresh verified spawn arguments before each viewer launch.
+	 * Returning `{ ok: false, retryable: true }` backs off within the existing reconnect budget without spawning
+	 * stale arguments; `{ ok: false, retryable: false }` terminates retries immediately.
+	 */
+	readonly prepareAttempt?: (attempt: number) => Promise<RemoteTabPrepareAttemptResult>;
 	/** Optional post-exit host status check to distinguish clean detach from ended. */
 	readonly inspectStatus?: () => Promise<RemoteTabLifecycleState>;
 	/** Optional hook run immediately after a retryable viewer drop to fence any orphaned viewer child before backoff. */
@@ -114,16 +126,21 @@ export function buildRemoteTabHostArgv(action: RemoteTabHostAction): string[] {
 				if (!isSafeId(action.memberId)) throw new Error(`unsafe session member id: ${action.memberId}`);
 				args.push("--member", action.memberId);
 			}
+			if (action.ticketStdin === true) args.push("--ticket-stdin");
 			return args;
 		}
 		case "attach":
 			assertSafeRef(action.ref);
 			return ["remote-tab", "attach", action.ref];
+		case "lane-bridge":
+			assertSafeRef(action.ref);
+			return ["remote-tab", "lane-bridge", action.ref];
 		case "status":
 		case "detach":
 		case "end":
 			assertSafeRef(action.ref);
 			return ["remote-tab", action.kind, action.ref, "--json"];
+		case "identity":
 		case "list":
 		case "cleanup":
 			return ["remote-tab", action.kind, "--json"];
@@ -134,6 +151,14 @@ function remotePancodeBinary(endpoint: RemoteTabSshEndpoint): string {
 	const bin = endpoint.pancodeBinary?.trim() || "pancode";
 	if (!SAFE_REMOTE_PANCODE_RE.test(bin)) throw new Error(`unsafe remote pancode binary: ${bin}`);
 	return bin;
+}
+
+/**
+ * Fixed shell-quoted remote command string for one `pancode remote-tab` verb, shared by Phase 1's SSH builder and
+ * Phase 2's trust-constrained SSH builder (`buildConstrainedRemoteTabSshArgs`).
+ */
+export function buildRemoteTabHostCommand(endpoint: RemoteTabSshEndpoint, action: RemoteTabHostAction): string {
+	return shellJoin([remotePancodeBinary(endpoint), ...buildRemoteTabHostArgv(action)]);
 }
 
 /**
@@ -166,7 +191,7 @@ export function buildRemoteTabSshArgs(endpoint: RemoteTabSshEndpoint, action: Re
 	if (endpoint.port !== undefined) args.push("-p", String(endpoint.port));
 	if (endpoint.identityFile) args.push("-i", endpoint.identityFile);
 	if (endpoint.user) args.push("-l", endpoint.user);
-	const remoteCommand = shellJoin([remotePancodeBinary(endpoint), ...buildRemoteTabHostArgv(action)]);
+	const remoteCommand = buildRemoteTabHostCommand(endpoint, action);
 	// Terminate OpenSSH options before destination so host cannot be parsed as a flag and `--` is not sent to remote sh.
 	args.push("--", endpoint.host, remoteCommand);
 	return args;
@@ -371,10 +396,36 @@ export async function runRemoteTabViewerLoop(options: RemoteTabViewerLoopOptions
 			incidentAttempts += 1;
 			const currentAttempt = attempts;
 			const probeStartup = options.inspectStatus !== undefined;
-			if (probeStartup) ttyDiscarder.start();
-			else ttyDiscarder.restore();
-			options.onStateChange?.(currentAttempt === 1 ? "attaching" : "reconnecting", currentAttempt);
-			const viewerRun = await spawnViewerOnce(options.spawnSpec, {
+			const attemptState: RemoteTabViewerState = currentAttempt === 1 ? "attaching" : "reconnecting";
+			let activeSpawnSpec = options.spawnSpec;
+			if (options.prepareAttempt !== undefined) {
+				ttyDiscarder.start();
+				options.onStateChange?.(attemptState, currentAttempt);
+				const prepared = await options.prepareAttempt(currentAttempt);
+				if (options.signal?.aborted) return finish("detached");
+				if (!prepared.ok) {
+					if (!prepared.retryable || incidentAttempts >= maxAttempts) return finish("disconnected");
+					const now = performance.now();
+					reconnectDeadline ??= now + budgetMs;
+					const remaining = reconnectDeadline - now;
+					if (remaining <= 0 || delayMs >= remaining) return finish("disconnected");
+					try {
+						await sleep(delayMs, undefined, options.signal ? { signal: options.signal } : undefined);
+					} catch {
+						return finish("detached");
+					}
+					if (performance.now() >= reconnectDeadline) return finish("disconnected");
+					delayMs = Math.min(maxDelayMs, delayMs * 2);
+					continue;
+				}
+				activeSpawnSpec = prepared.spawnSpec;
+				if (!probeStartup) ttyDiscarder.restore();
+			} else {
+				if (probeStartup) ttyDiscarder.start();
+				else ttyDiscarder.restore();
+				options.onStateChange?.(attemptState, currentAttempt);
+			}
+			const viewerRun = await spawnViewerOnce(activeSpawnSpec, {
 				...(options.signal !== undefined ? { signal: options.signal } : {}),
 				...(probeStartup
 					? {

@@ -6,7 +6,7 @@
  * use, and turns any refusal or transport error into one plain notice with ordinary startup and no later binds.
  */
 
-import { queryPantermWorkspaceTarget } from "../lib/panterm/control.js";
+import { PANTERM_REMOTE_ENV, queryPantermWorkspaceTarget } from "../lib/panterm/control.js";
 import { directPantermWorkspacePaneId, validateWorkspaceTargetPaths } from "../lib/panterm/workspace-recovery.js";
 
 export type StartupPantermWorkspace =
@@ -28,6 +28,10 @@ export type StartupPantermWorkspace =
 export async function resolveStartupPantermWorkspace(
 	env: NodeJS.ProcessEnv = process.env,
 ): Promise<StartupPantermWorkspace> {
+	// Marked remote panes must never query local `workspace-target` or fall back to local workspace recovery.
+	if (Object.hasOwn(env, PANTERM_REMOTE_ENV) && env[PANTERM_REMOTE_ENV] !== undefined) {
+		return { kind: "invalid", message: "marked remote tab pane cannot use local workspace recovery" };
+	}
 	const paneId = directPantermWorkspacePaneId(env);
 	if (paneId === null) return { kind: "ineligible" };
 

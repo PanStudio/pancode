@@ -7,7 +7,9 @@
  */
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { managedHerdrRef } from "../core/terminal-host.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
+import { isManagedRemoteTabSession } from "../lib/herdr/remote-tab-host.js";
 import {
 	closePantermSurface,
 	focusPantermTab,
@@ -23,7 +25,8 @@ import {
 	titlePantermTab,
 } from "../lib/panterm/control.js";
 import { pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
-import type { PantermClient, TerminalBinding, TerminalProgram } from "./terminal-host.js";
+import { createRemoteLaneClient } from "./remote-lane-client.js";
+import type { PantermClient, StageSessionLaunch, TerminalBinding, TerminalProgram } from "./terminal-host.js";
 
 /** The variables that move PanCode's home (`src/core/xdg.ts`). */
 const HOME_VARIABLES = [
@@ -82,12 +85,53 @@ function idFrom(env: NodeJS.ProcessEnv, key: string): string | null {
 	return value !== undefined && /^\d+$/u.test(value) ? value : null;
 }
 
+function createMailLaunchHooks(): Pick<TerminalBinding, "stageLaunch" | "awaitLaunch"> {
+	const stageLaunch: StageSessionLaunch = async (creatorSessionId, first) => {
+		try {
+			const { prepareSessionLaunch } = await import("../domains/agentives/index.js");
+			return { ok: true, launch: await prepareSessionLaunch(creatorSessionId, first) };
+		} catch (error) {
+			return { ok: false, error: error instanceof Error ? error.message : String(error) };
+		}
+	};
+	return {
+		stageLaunch,
+		async awaitLaunch(creatorSessionId, token, timeoutMs, signal) {
+			try {
+				const { launchedChild } = await import("../domains/agentives/index.js");
+				return await launchedChild(creatorSessionId, token, timeoutMs, signal);
+			} catch {
+				// Failing to observe check-in never turns an opened tab into a failed launch.
+				return null;
+			}
+		},
+	};
+}
+
 export async function bindTerminal(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 ): Promise<TerminalBinding | { readonly unavailable: string }> {
-	if (process.stdout.isTTY !== true || !isPantermControlAvailable(env))
+	if (process.stdout.isTTY !== true) return { unavailable: "tab and pane control is unavailable in this session" };
+	const entry = process.argv[1];
+	const pancode = entry !== undefined && entry !== process.execPath ? [process.execPath, entry] : [process.execPath];
+	const mailHooks = createMailLaunchHooks();
+
+	if (!isPantermControlAvailable(env)) {
+		const remoteRef = managedHerdrRef(env);
+		if (remoteRef !== null && isManagedRemoteTabSession(env)) {
+			return {
+				client: null,
+				remoteLane: createRemoteLaneClient(remoteRef),
+				self: { tabId: null, paneId: null },
+				pancode,
+				homeEnv: homeEnv(env),
+				...mailHooks,
+				program: () => ({ error: "remote tab lane launches fixed PanCode tabs through the local window bridge only" }),
+			};
+		}
 		return { unavailable: "tab and pane control is unavailable in this session" };
+	}
 	const controlOptions = { env, platform };
 	const client: PantermClient = {
 		list: () => listPantermSurfaces(controlOptions),
@@ -127,29 +171,12 @@ export async function bindTerminal(
 			};
 		},
 	};
-	const entry = process.argv[1];
 	return {
 		client,
 		self: { tabId: idFrom(env, PANTERM_TAB_ENV), paneId: idFrom(env, PANTERM_PANE_ENV) },
-		pancode: entry !== undefined && entry !== process.execPath ? [process.execPath, entry] : [process.execPath],
+		pancode,
 		homeEnv: homeEnv(env),
-		async stageLaunch(creatorSessionId, first) {
-			try {
-				const { prepareSessionLaunch } = await import("../domains/agentives/index.js");
-				return { ok: true, launch: await prepareSessionLaunch(creatorSessionId, first) };
-			} catch (error) {
-				return { ok: false, error: error instanceof Error ? error.message : String(error) };
-			}
-		},
-		async awaitLaunch(creatorSessionId, token, timeoutMs, signal) {
-			try {
-				const { launchedChild } = await import("../domains/agentives/index.js");
-				return await launchedChild(creatorSessionId, token, timeoutMs, signal);
-			} catch {
-				// Failing to observe check-in never turns an opened tab into a failed launch.
-				return null;
-			}
-		},
+		...mailHooks,
 		program(vector, tab, extraEnv): TerminalProgram | { readonly error: string } {
 			const [program, ...args] = vector;
 			if (program === undefined) return { error: "nothing to run" };

@@ -13,6 +13,7 @@ import { readWorkerRunResultFacts } from "../../session-control/worker-run-resul
 import { appendNotice, appendOperatorAside } from "../command-output.js";
 import { createDetachedBatchWake, detachedBatchDecisions } from "../detached-batch-wake.js";
 import { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
+import { createRemoteLaneReceiver } from "../remote-lane-receiver.js";
 import { renderContextOperationResult } from "../renderers/context-operation.js";
 import { createUserTasksInbox } from "../user-tasks-inbox.js";
 import { WORKER_SETTLED_ENTRY } from "../worker-replay.js";
@@ -58,6 +59,50 @@ export function createAppTurnSources(scope: ApplicationScope) {
 				},
 			})
 		: null;
+	// Managed-only remote-tab receiver: registers this live TUI owner with the ref-private host lane bridge
+	// independent of any terminal tool call, and admits approved non-PTY remote sends strictly into the queue.
+	const remoteLaneReceiver = createRemoteLaneReceiver({
+		bus: deps.bus,
+		chat: deps.chat,
+		showTurn: showMachineTurn,
+		resolveSession: (allowReserve) => {
+			const currentId = deps.chat.getSessionId() ?? deps.session?.current()?.id ?? null;
+			if (currentId !== null) return { id: currentId, reserved: false };
+			if (
+				!allowReserve ||
+				deps.startsResumed ||
+				deps.opensResumePicker ||
+				deps.startupAttach ||
+				deps.session === undefined ||
+				deps.session.pendingCreate() !== null ||
+				deps.session.reserveId === undefined
+			) {
+				return null;
+			}
+			try {
+				return { id: deps.session.reserveId(), reserved: true };
+			} catch {
+				// Session creation is in flight; wait for session.created / session.reattached.
+				return null;
+			}
+		},
+		isUiBlocked: () => {
+			const overlays = scope.overlayLifecycle;
+			if (overlays === undefined) return true;
+			return (
+				overlays.getState() !== "closed" ||
+				overlays.permissionCards().cardOnScreen() !== null ||
+				overlays.isAskUserWaiting() ||
+				overlays.askUserQuestions().questionOnScreen() !== null ||
+				scope.arcade?.isOpen() === true ||
+				scope.leaderArmed ||
+				scope.shutdownArmed !== false ||
+				operatorExtensions?.busy === true ||
+				scope.upgradeFlow?.isRunning() === true ||
+				editorSubmit.hasActiveEditorBash()
+			);
+		},
+	});
 	// A detached batch that settles, or stops on a decision for the main agent,
 	// after its turn ended starts a turn of its own once the operator is not
 	// mid-draft, so its results never wait for someone to type.
@@ -151,6 +196,7 @@ export function createAppTurnSources(scope: ApplicationScope) {
 	return {
 		showMachineTurn,
 		userTasksInbox,
+		remoteLaneReceiver,
 		detachedBatchWake,
 		cycleOutputStyle,
 		interactiveSubscriptions,

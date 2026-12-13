@@ -519,7 +519,8 @@ export function createAppInput(scope: ApplicationScope) {
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
 	} = scope.appOverlays;
-	const { userTasksInbox, detachedBatchWake, cycleOutputStyle, interactiveSubscriptions } = scope.appTurnSources;
+	const { userTasksInbox, remoteLaneReceiver, detachedBatchWake, cycleOutputStyle, interactiveSubscriptions } =
+		scope.appTurnSources;
 	const exitBlocker = (): "editor" | "work" | "settling" | null => {
 		if (editor.getText().length > 0) return "editor";
 		const queue = deps.chat.queuedMessages();
@@ -838,6 +839,7 @@ export function createAppInput(scope: ApplicationScope) {
 				terminalColors.dispose();
 				terminalRefresh.dispose();
 				userTasksInbox?.dispose();
+				remoteLaneReceiver?.dispose();
 				attachController.dispose();
 				removeVoiceReleaseListener();
 				unsubscribeSessionVoice?.();

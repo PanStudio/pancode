@@ -20,6 +20,8 @@
 - The Windows Start Menu entry now opens the PanCode installation it was installed with. Opening folders from WSL or a Linux desktop launcher keeps your home folder and handles spaces in Windows paths.
 - On first start, import the skills you use in one step. Each hook, server and instruction file needs your approval. If you have both Windows and WSL installs, choose once which one the Start Menu opens.
 - The PanCode window (0.5.32-13) opens tabs on another machine over SSH. After a dropped connection it reconnects to the same remote session, and `pancode remote-tab` exits with code 4 once that session has ended.
+- Added local SSH host-key and Tailscale peer verification and lane policy checks in preparation for upcoming remote tab controls.
+- Before reconnecting an SSH tab, PanCode verifies that it’s still connecting to the same machine.
 
 ### Work that no longer gets lost
 

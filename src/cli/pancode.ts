@@ -275,15 +275,79 @@ async function runHomeWithFocusRelaunch(
 	}
 }
 
+type StartupWorkspaceOutcome =
+	| {
+			readonly ok: true;
+			readonly options: BootOptions;
+			readonly launchCwd: string;
+			readonly savedWorkspaceTarget: boolean;
+			readonly notice: string | null;
+	  }
+	| { readonly ok: false; readonly exitCode: number };
+
+async function applyStartupPantermWorkspace(
+	options: BootOptions,
+	launchCwd: string,
+	env: NodeJS.ProcessEnv,
+): Promise<StartupWorkspaceOutcome> {
+	const { resolveStartupPantermWorkspace } = await import("./panterm-workspace.js");
+	const workspace = await resolveStartupPantermWorkspace(env);
+	if (workspace.kind === "unresolved") {
+		return { ok: true, options, launchCwd, savedWorkspaceTarget: false, notice: workspace.notice };
+	}
+	if (workspace.kind === "ordinary") {
+		return {
+			ok: true,
+			options: { ...options, pantermWorkspace: { paneId: workspace.paneId, savedTarget: false } },
+			launchCwd,
+			savedWorkspaceTarget: false,
+			notice: null,
+		};
+	}
+	if (workspace.kind === "invalid") {
+		process.stderr.write(`pancode: cannot open saved workspace tab: ${workspace.message}\n`);
+		return { ok: false, exitCode: 2 };
+	}
+	if (workspace.kind === "target") {
+		try {
+			process.chdir(workspace.realCwd);
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			process.stderr.write(`pancode: cannot open saved workspace folder ${workspace.realCwd}: ${detail}\n`);
+			return { ok: false, exitCode: 2 };
+		}
+		const { resume: _ignoredResume, ...restOptions } = options;
+		return {
+			ok: true,
+			options: {
+				...restOptions,
+				pantermWorkspace: {
+					paneId: workspace.paneId,
+					savedTarget: true,
+					...(workspace.session.length > 0 ? { savedSessionId: workspace.session } : {}),
+				},
+			},
+			launchCwd: workspace.realCwd,
+			savedWorkspaceTarget: true,
+			notice: null,
+		};
+	}
+	return { ok: true, options, launchCwd, savedWorkspaceTarget: false, notice: null };
+}
+
 export async function runPancodeCommand(
 	requested: BootOptions = {},
 	dependencies: Partial<PancodeCommandDependencies> = {},
 ): Promise<number> {
 	const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
 	reportHomeSession(false);
-	// Consume and delete the one-launch window marker and launcher notice unconditionally so no child pane, tool,
-	// subshell, or restart handoff ever inherits them.
+	// Consume and delete the one-launch window marker, remote-tab capability, and launcher notice unconditionally so
+	// no child pane, tool, subshell, SSH leg, or restart handoff ever inherits them.
 	const launcherWindow = consumeLauncherWindowMarker(process.env);
+	const remotePaneMarker =
+		Object.hasOwn(process.env, "PANTERM_REMOTE") && process.env.PANTERM_REMOTE !== undefined
+			? (await import("../lib/panterm/control.js")).consumePantermRemoteCapability(process.env)
+			: { present: false, capability: null };
 	const pantermHost = terminalHost(process.env).panterm !== null;
 	let pendingLauncherNotice = consumeLauncherNotice(process.env);
 	let launchCwd = process.cwd();
@@ -323,40 +387,30 @@ export async function runPancodeCommand(
 		process.stderr.write("pancode: --attach requires an interactive terminal\n");
 		return 2;
 	}
+	// Marked remote-tab panes enter the SSH remote launcher before local workspace recovery or project selection
+	// and never fall back to local startup.
+	if (remotePaneMarker.present) {
+		if (!interactive) {
+			process.stderr.write("pancode: remote tab launch requires an interactive terminal\n");
+			return 2;
+		}
+		const { runRemoteTabLauncher } = await import("./remote-lane-launcher.js");
+		return await runRemoteTabLauncher({
+			capability: remotePaneMarker.capability,
+			env: process.env,
+		});
+	}
 	// Query PanTerm for a saved workspace target before any folder, Home, `last-project`, restart, or `--resume`
 	// selection runs. Only directly hosted, attended PanCode processes with their own decimal `PANTERM_PANE` ask.
 	let savedWorkspaceTarget = false;
 	let pendingWorkspaceRecoveryNotice: string | null = null;
 	if (interactive && pantermHost && process.env.PANTERM_CONTROL?.trim() && process.env.PANTERM_PANE) {
-		const { resolveStartupPantermWorkspace } = await import("./panterm-workspace.js");
-		const workspace = await resolveStartupPantermWorkspace(process.env);
-		if (workspace.kind === "unresolved") {
-			pendingWorkspaceRecoveryNotice = workspace.notice;
-		} else if (workspace.kind === "ordinary") {
-			options = { ...options, pantermWorkspace: { paneId: workspace.paneId, savedTarget: false } };
-		} else if (workspace.kind === "invalid") {
-			process.stderr.write(`pancode: cannot open saved workspace tab: ${workspace.message}\n`);
-			return 2;
-		} else if (workspace.kind === "target") {
-			try {
-				process.chdir(workspace.realCwd);
-			} catch (error) {
-				const detail = error instanceof Error ? error.message : String(error);
-				process.stderr.write(`pancode: cannot open saved workspace folder ${workspace.realCwd}: ${detail}\n`);
-				return 2;
-			}
-			launchCwd = workspace.realCwd;
-			savedWorkspaceTarget = true;
-			const { resume: _ignoredResume, ...restOptions } = options;
-			options = {
-				...restOptions,
-				pantermWorkspace: {
-					paneId: workspace.paneId,
-					savedTarget: true,
-					...(workspace.session.length > 0 ? { savedSessionId: workspace.session } : {}),
-				},
-			};
-		}
+		const resolved = await applyStartupPantermWorkspace(options, launchCwd, process.env);
+		if (!resolved.ok) return resolved.exitCode;
+		options = resolved.options;
+		launchCwd = resolved.launchCwd;
+		savedWorkspaceTarget = resolved.savedWorkspaceTarget;
+		pendingWorkspaceRecoveryNotice = resolved.notice;
 	}
 	const restartHandoff =
 		!options.headless && !options.acp && !savedWorkspaceTarget && hasPendingRestartIntent(pancodeStatePath(), launchCwd);

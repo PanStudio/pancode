@@ -26,12 +26,21 @@ import { statOrNull } from "../programs/paths.js";
 import { findExecutableOnPath } from "../programs/resolve.js";
 import { deriveWslMountRoot, resolveWindowsPantermLocation } from "./config.js";
 import type {
+	PantermAttachmentActivity,
+	PantermAttachmentState,
+	PantermAttachmentStateRequest,
 	PantermControlErrorKind,
 	PantermControlFailure,
 	PantermControlResult,
 	PantermEvent,
+	PantermLaneOutcome,
+	PantermLanePolicy,
+	PantermLaneRequest,
+	PantermLaneResult,
 	PantermOpenTabRequest,
 	PantermSplitRequest,
+	PantermSshWorkspaceBindRequest,
+	PantermSshWorkspaceTargetResult,
 	PantermSurface,
 	PantermSurfaceKind,
 	PantermWorkspaceTarget,
@@ -44,6 +53,8 @@ export const PANTERM_CONTROL_ENV = "PANTERM_CONTROL";
 export const PANTERM_TAB_ENV = "PANTERM_TAB";
 /** Environment variable naming the pane a PanTerm pane's child runs in. */
 export const PANTERM_PANE_ENV = "PANTERM_PANE";
+/** Per-launch 128-bit hex capability handed only to the local launcher for marked SSH panes. */
+export const PANTERM_REMOTE_ENV = "PANTERM_REMOTE";
 /** Internal `fleet view` flag activating PanTerm lane-tab ergonomics (title updates, auto-close, parent jump). */
 export const PANTERM_LANE_FLAG = "--panterm-lane";
 /** Internal `fleet view` flag naming the Panos tab id to focus on `p` or approval-needed. */
@@ -54,7 +65,31 @@ const MAX_CONTROL_FRAME_BYTES = 1 << 20;
 const MAX_RELAY_FRAME_BYTES = MAX_CONTROL_FRAME_BYTES + 32;
 /** Default per-request timeout, matching `TIMEOUT` in `0010-control.patch`. */
 const DEFAULT_TIMEOUT_MS = 5_000;
+/** Default bounded lifetime for a pending `lane-ssh` request that may wait on native operator consent. */
+const DEFAULT_LANE_TIMEOUT_MS = 120_000;
+const MAX_LANE_TIMEOUT_MS = 300_000;
 const RECORD_FIELDS = 9;
+const REMOTE_CAPABILITY_RE = /^[0-9a-f]{32}$/u;
+const TAB_HOST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+const LANE_REQUEST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+const LANE_OPAQUE_HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+const VALID_LANE_POLICIES: ReadonlySet<PantermLanePolicy> = new Set(["tailnet-yolo", "normal", "outside"]);
+const VALID_LANE_OUTCOMES: ReadonlySet<PantermLaneOutcome> = new Set(["opened", "allowed", "denied", "failed"]);
+const VALID_ATTACHMENT_STATES: ReadonlySet<PantermAttachmentState> = new Set([
+	"connecting",
+	"attached",
+	"disconnected",
+	"detached",
+	"ended",
+]);
+const VALID_ATTACHMENT_ACTIVITIES: ReadonlySet<PantermAttachmentActivity> = new Set([
+	"idle",
+	"working",
+	"waiting",
+	"done",
+	"failed",
+	"unknown",
+]);
 
 const WINDOWS_NAMED_PIPE_PREFIX = "\\\\.\\pipe\\";
 // The channel belongs to the PanTerm process, so a missing one means that PanTerm has exited.
@@ -439,6 +474,113 @@ async function relayFor(
 	return { ok: true, transport };
 }
 
+/**
+ * Open one isolated `panterm.exe --control-relay` child for a private long-lived request stream (`lane-ssh`).
+ * Unlike the shared relay pool, closing this request immediately terminates the relay child and tears down its
+ * Windows named pipe connection so PanTerm cancels any pending modal without waiting on other traffic.
+ */
+async function openPrivateRelayRequest(
+	channel: string,
+	env: NodeJS.ProcessEnv,
+	binaryPath: string | undefined,
+	fields: ReadonlyArray<string>,
+	sink: ReplySink,
+): Promise<{ readonly ok: true; readonly request: OpenRequest } | PantermControlFailure> {
+	const binary = await resolveNamedPipeClientBinary(env, binaryPath);
+	if (binary === null) return failure("not-found", "panterm.exe not found for named-pipe control channel");
+	const { buildSafeToolEnv } = await import("../../core/safe-exec.js");
+	let child: ChildProcessWithoutNullStreams;
+	try {
+		child = spawn(binary, ["--control-relay"], {
+			stdio: "pipe",
+			shell: false,
+			windowsHide: true,
+			env: {
+				...buildSafeToolEnv({}, env),
+				...wslInteropEnv(env),
+				[PANTERM_CONTROL_ENV]: channel,
+				WSLENV: PANTERM_CONTROL_ENV,
+			},
+		});
+	} catch (error) {
+		return spawnFailure(error, binary);
+	}
+	const seq = "1";
+	let closed = false;
+	let stderr = "";
+	const stopChild = (): void => {
+		try {
+			child.stdin.end();
+		} catch {
+			// Best-effort EOF when closing a dedicated relay.
+		}
+		if (child.exitCode === null && child.signalCode === null) child.kill();
+	};
+	const end = (why: PantermControlFailure): void => {
+		if (closed) return;
+		closed = true;
+		stopChild();
+		sink.onEnd(why);
+	};
+	const read = frameReader(
+		MAX_RELAY_FRAME_BYTES,
+		([replySeq, ...reply]) => {
+			if (closed || replySeq !== seq) return;
+			if (reply[0] === "unreachable") end(unreachable(reply[1]));
+			else if (reply.length > 0) sink.onFrame(reply);
+			else end(failure("failed", "the PanCode window closed the control connection"));
+		},
+		(message) => end(failure("failed", message)),
+	);
+	child.stdout.on("data", read);
+	child.stderr.on("data", (chunk: Buffer) => {
+		if (stderr.length < 4096) stderr += chunk.subarray(0, 4096 - stderr.length).toString("utf8");
+	});
+	child.unref();
+	for (const stream of [child.stdin, child.stdout, child.stderr]) {
+		if (stream instanceof Socket) stream.unref();
+		stream.on("error", (error) => end(failure("failed", errorText(error))));
+	}
+	child.on("error", (error) => end(spawnFailure(error, binary)));
+	child.on("close", (code) => {
+		end(failure("failed", stderr.trim() || `panterm.exe --control-relay exited with code ${code}`));
+	});
+	try {
+		child.stdin.write(encodeControlFrame(fields, seq));
+	} catch (error) {
+		end(failure("failed", errorText(error)));
+	}
+	return {
+		ok: true,
+		request: {
+			close: () => {
+				if (closed) return;
+				closed = true;
+				stopChild();
+			},
+		},
+	};
+}
+
+async function openPrivateControlStream(
+	fields: ReadonlyArray<string>,
+	sink: ReplySink,
+	options: PantermControlOptions,
+): Promise<{ readonly ok: true; readonly request: OpenRequest } | PantermControlFailure> {
+	const env = options.env ?? process.env;
+	if (!isPantermControlAvailable(env)) return failure("unavailable", "window control channel is unavailable");
+	const channel = (env[PANTERM_CONTROL_ENV] ?? "").trim();
+	const platform = options.platform ?? process.platform;
+	if (isWindowsNamedPipeChannel(channel) && platform !== "win32") {
+		return openPrivateRelayRequest(channel, env, options.binaryPath, fields, sink);
+	}
+	try {
+		return { ok: true, request: openSocketRequest(channel, encodeControlFrame(fields), sink) };
+	} catch (error) {
+		return failure("failed", errorText(error));
+	}
+}
+
 async function connectTransport(
 	options: PantermControlOptions,
 ): Promise<{ readonly ok: true; readonly transport: Transport } | PantermControlFailure> {
@@ -669,6 +811,370 @@ const MAX_WORKSPACE_SESSION_BYTES = 256;
 /** True when `paneId` is a non-empty decimal PanTerm pane identifier. */
 export function isPantermDecimalPaneId(paneId: string): boolean {
 	return DECIMAL_PANE_ID.test(paneId);
+}
+
+function isPantermRemoteCapability(value: string): boolean {
+	return REMOTE_CAPABILITY_RE.test(value);
+}
+
+function isPantermTabHostId(id: string): boolean {
+	return id.toLowerCase() !== "local" && TAB_HOST_ID_RE.test(id);
+}
+
+/**
+ * Consume and immediately delete `PANTERM_REMOTE` from `env` so no child process, tool command, SSH invocation, or
+ * restart handoff ever inherits the per-launch capability. Distinguishes an unmarked pane (`present: false`) from a
+ * marked pane whose capability is malformed (`present: true, capability: null`) so callers never fall back to local.
+ */
+export function consumePantermRemoteCapability(env: NodeJS.ProcessEnv = process.env): {
+	readonly present: boolean;
+	readonly capability: string | null;
+} {
+	const present = Object.hasOwn(env, PANTERM_REMOTE_ENV) && env[PANTERM_REMOTE_ENV] !== undefined;
+	const raw = env[PANTERM_REMOTE_ENV];
+	Reflect.deleteProperty(env, PANTERM_REMOTE_ENV);
+	if (!present) return { present: false, capability: null };
+	const trimmed = typeof raw === "string" ? raw.trim() : "";
+	return {
+		present: true,
+		capability: isPantermRemoteCapability(trimmed) ? trimmed : null,
+	};
+}
+
+function sshWorkspaceTargetSyntaxError(cwd: string, member: string): string | null {
+	if (CONTROL_CHAR.test(cwd)) return "remote workspace folder path contains control characters";
+	if (Buffer.byteLength(cwd, "utf8") > MAX_WORKSPACE_CWD_BYTES) {
+		return "remote workspace folder path exceeds the 4096-byte limit";
+	}
+	if (CONTROL_CHAR.test(member)) return "remote workspace session ID contains control characters";
+	if (Buffer.byteLength(member, "utf8") > MAX_WORKSPACE_SESSION_BYTES) {
+		return "remote workspace session ID exceeds the 256-byte limit";
+	}
+	if (cwd.length === 0) {
+		return member.length === 0 ? null : "remote workspace session ID requires a folder path";
+	}
+	if (!cwd.startsWith("/")) return "remote workspace folder must be an absolute Linux path";
+	if (member.length > 0 && !isSafeId(member)) return "remote workspace session ID is invalid";
+	return null;
+}
+
+/** Query PanTerm's saved or fresh SSH target for a marked remote pane. */
+export async function queryPantermSshWorkspaceTarget(
+	paneId: string,
+	capability: string,
+	options: PantermControlOptions = {},
+): Promise<PantermSshWorkspaceTargetResult> {
+	if (!isPantermDecimalPaneId(paneId)) {
+		return failure("refused", "remote workspace request requires a decimal pane id");
+	}
+	if (!isPantermRemoteCapability(capability)) {
+		return failure("refused", "remote workspace request requires a valid launch capability");
+	}
+	const reply = await sendPantermControl(["workspace-target-ssh", paneId, capability], options);
+	if (!reply.ok) return reply;
+	if (reply.value.length !== 9) {
+		return {
+			ok: false,
+			kind: "invalid-reply",
+			fieldCount: reply.value.length,
+			error: `workspace-target-ssh returned ${reply.value.length} fields instead of 9`,
+		};
+	}
+	const [protocol, windowVersion, generation, hostId, peer, ref, cwd, member, ticket] = reply.value;
+	if (
+		protocol !== "1" ||
+		windowVersion === undefined ||
+		windowVersion.length === 0 ||
+		generation === undefined ||
+		!DECIMAL_PANE_ID.test(generation) ||
+		hostId === undefined ||
+		!isPantermTabHostId(hostId) ||
+		peer === undefined ||
+		ref === undefined ||
+		cwd === undefined ||
+		member === undefined ||
+		ticket === undefined
+	) {
+		return {
+			ok: false,
+			kind: "invalid-reply",
+			fieldCount: reply.value.length,
+			error: "workspace-target-ssh returned malformed target fields",
+		};
+	}
+	return {
+		ok: true,
+		target: { protocol: 1, windowVersion, generation, hostId, peer, ref, cwd, member, ticket },
+	};
+}
+
+/** Record a marked remote pane's verified peer, host ref, folder, and member with strictly increasing `seq`. */
+export async function bindPantermSshWorkspace(
+	request: PantermSshWorkspaceBindRequest,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	if (!isPantermDecimalPaneId(request.paneId)) {
+		return failure("refused", "remote workspace bind requires a decimal pane id");
+	}
+	if (!isPantermRemoteCapability(request.capability)) {
+		return failure("refused", "remote workspace bind requires a valid launch capability");
+	}
+	if (!DECIMAL_PANE_ID.test(request.generation)) {
+		return failure("refused", "remote workspace bind requires a decimal generation");
+	}
+	if (!Number.isSafeInteger(request.seq) || request.seq <= 0) {
+		return failure("refused", "remote workspace bind requires a positive integer seq");
+	}
+	if (!isPantermTabHostId(request.hostId)) {
+		return failure("refused", "remote workspace bind requires a valid fleet host id");
+	}
+	if (request.peer.length === 0 || CONTROL_CHAR.test(request.peer)) {
+		return failure("refused", "remote workspace bind requires a non-empty peer identity");
+	}
+	if (request.ref.length === 0 || CONTROL_CHAR.test(request.ref)) {
+		return failure("refused", "remote workspace bind requires a non-empty host ref");
+	}
+	const syntaxError = sshWorkspaceTargetSyntaxError(request.cwd, request.member);
+	if (syntaxError !== null) return failure("refused", syntaxError);
+	const reply = await sendPantermControl(
+		[
+			"workspace-bind-ssh",
+			request.paneId,
+			request.capability,
+			request.generation,
+			String(request.seq),
+			request.hostId,
+			request.peer,
+			request.ref,
+			request.cwd,
+			request.member,
+		],
+		options,
+	);
+	if (!reply.ok) return reply;
+	return reply.value.length === 0 ? { ok: true } : failure("failed", "malformed window control reply");
+}
+
+/** Report a marked remote pane's attachment lifecycle and activity state to PanTerm. */
+export async function reportPantermAttachmentState(
+	request: PantermAttachmentStateRequest,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	if (!isPantermDecimalPaneId(request.paneId)) {
+		return failure("refused", "attachment-state requires a decimal pane id");
+	}
+	if (!isPantermRemoteCapability(request.capability)) {
+		return failure("refused", "attachment-state requires a valid launch capability");
+	}
+	if (!DECIMAL_PANE_ID.test(request.generation)) {
+		return failure("refused", "attachment-state requires a decimal generation");
+	}
+	if (!Number.isSafeInteger(request.seq) || request.seq <= 0) {
+		return failure("refused", "attachment-state requires a positive integer seq");
+	}
+	if (!VALID_ATTACHMENT_STATES.has(request.state) || !VALID_ATTACHMENT_ACTIVITIES.has(request.activity)) {
+		return failure("refused", "attachment-state requires valid state and activity values");
+	}
+	const reply = await sendPantermControl(
+		[
+			"attachment-state",
+			request.paneId,
+			request.capability,
+			request.generation,
+			String(request.seq),
+			request.state,
+			request.activity,
+		],
+		options,
+	);
+	if (!reply.ok) return reply;
+	return reply.value.length === 0 ? { ok: true } : failure("failed", "malformed window control reply");
+}
+
+function clampLaneTimeoutMs(timeoutMs: number | undefined): number {
+	if (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return DEFAULT_LANE_TIMEOUT_MS;
+	return Math.min(MAX_LANE_TIMEOUT_MS, Math.max(100, Math.floor(timeoutMs)));
+}
+
+function buildLaneFields(
+	request: PantermLaneRequest,
+): { readonly ok: true; readonly fields: string[] } | PantermControlFailure {
+	if (!isPantermDecimalPaneId(request.paneId)) return failure("refused", "lane-ssh requires a decimal pane id");
+	if (!isPantermRemoteCapability(request.capability)) {
+		return failure("refused", "lane-ssh requires a valid launch capability");
+	}
+	if (!DECIMAL_PANE_ID.test(request.generation)) return failure("refused", "lane-ssh requires a decimal generation");
+	if (!LANE_REQUEST_ID_RE.test(request.requestId)) return failure("refused", "lane-ssh requires a valid request id");
+	if (!VALID_LANE_POLICIES.has(request.policy)) return failure("refused", "lane-ssh requires a valid local policy");
+
+	const prefix = [
+		"lane-ssh",
+		request.paneId,
+		request.capability,
+		request.generation,
+		request.requestId,
+		request.policy,
+		request.op,
+	];
+	switch (request.op) {
+		case "open": {
+			if (request.destination !== "local" && !isPantermTabHostId(request.destination)) {
+				return failure("refused", "lane-ssh open requires destination 'local' or a valid fleet host id");
+			}
+			if (CONTROL_CHAR.test(request.cwd) || Buffer.byteLength(request.cwd, "utf8") > MAX_WORKSPACE_CWD_BYTES) {
+				return failure("refused", "lane-ssh open cwd is invalid");
+			}
+			if (CONTROL_CHAR.test(request.ticket) || Buffer.byteLength(request.ticket, "utf8") > MAX_WORKSPACE_SESSION_BYTES) {
+				return failure("refused", "lane-ssh open ticket is invalid");
+			}
+			return { ok: true, fields: [...prefix, "", request.destination, request.cwd, request.ticket] };
+		}
+		case "split": {
+			if (request.handle.length > 0 && !LANE_OPAQUE_HANDLE_RE.test(request.handle)) {
+				return failure("refused", "lane-ssh split requires an empty or opaque target handle");
+			}
+			if (request.direction !== "right" && request.direction !== "down") {
+				return failure("refused", "lane-ssh split direction must be 'right' or 'down'");
+			}
+			if (CONTROL_CHAR.test(request.cwd) || Buffer.byteLength(request.cwd, "utf8") > MAX_WORKSPACE_CWD_BYTES) {
+				return failure("refused", "lane-ssh split cwd is invalid");
+			}
+			if (CONTROL_CHAR.test(request.ticket) || Buffer.byteLength(request.ticket, "utf8") > MAX_WORKSPACE_SESSION_BYTES) {
+				return failure("refused", "lane-ssh split ticket is invalid");
+			}
+			return { ok: true, fields: [...prefix, request.handle, request.direction, request.cwd, request.ticket] };
+		}
+		case "close": {
+			if (!LANE_OPAQUE_HANDLE_RE.test(request.handle)) {
+				return failure("refused", "lane-ssh close requires a non-empty opaque handle");
+			}
+			return { ok: true, fields: [...prefix, request.handle] };
+		}
+		case "send": {
+			if (!LANE_OPAQUE_HANDLE_RE.test(request.handle)) {
+				return failure("refused", "lane-ssh send requires a non-empty opaque handle");
+			}
+			if (request.text.length === 0 || request.text.includes("\0")) {
+				return failure("refused", "lane-ssh send requires non-empty text without NUL bytes");
+			}
+			return { ok: true, fields: [...prefix, request.handle, request.text] };
+		}
+	}
+}
+
+export interface PantermLaneControlOptions extends PantermControlOptions {
+	/** Bounded wait for the initial `ok,pending,<request>` acknowledgement. */
+	readonly ackTimeoutMs?: number;
+	/** Cancels the pending request immediately by closing the private connection. */
+	readonly signal?: AbortSignal;
+}
+
+/**
+ * Send one private `lane-ssh` request and await its exact matching `ok,pending,<request>` ack followed by its single
+ * terminal `lane-result,<request>,<outcome>,<value>` frame on that private connection only (including WSL relay
+ * sequencing). Never broadcasts, reuses, or replays a request; closes the private connection immediately on terminal
+ * reply, timeout, malformed frame, or abort.
+ */
+export async function requestPantermLane(
+	request: PantermLaneRequest,
+	options: PantermLaneControlOptions = {},
+): Promise<PantermLaneResult> {
+	if (options.signal?.aborted) return failure("failed", "lane request was cancelled");
+	const built = buildLaneFields(request);
+	if (!built.ok) return built;
+	const ackTimeoutMs = clampTimeoutMs(options.ackTimeoutMs);
+	const totalTimeoutMs = clampLaneTimeoutMs(options.timeoutMs);
+
+	return await new Promise<PantermLaneResult>((resolve) => {
+		let settled = false;
+		let pendingAcked = false;
+		let openRequest: OpenRequest | null = null;
+
+		const settle = (result: PantermLaneResult): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(ackTimer);
+			clearTimeout(totalTimer);
+			options.signal?.removeEventListener("abort", onAbort);
+			openRequest?.close();
+			openRequest = null;
+			resolve(result);
+		};
+
+		const onAbort = (): void => {
+			settle(failure("failed", "lane request was cancelled"));
+		};
+		options.signal?.addEventListener("abort", onAbort, { once: true });
+
+		const ackTimer = setTimeout(
+			() => settle(failure("timeout", "window did not acknowledge lane-ssh request in time")),
+			ackTimeoutMs,
+		);
+		const totalTimer = setTimeout(
+			() => settle(failure("timeout", "lane-ssh request timed out waiting for lane-result")),
+			totalTimeoutMs,
+		);
+
+		void openPrivateControlStream(
+			built.fields,
+			{
+				onFrame: (fields) => {
+					if (settled) return;
+					if (!pendingAcked) {
+						clearTimeout(ackTimer);
+						const ack = parseControlReply(fields);
+						if (!ack.ok) {
+							settle(ack);
+							return;
+						}
+						if (ack.value.length !== 2 || ack.value[0] !== "pending" || ack.value[1] !== request.requestId) {
+							settle(failure("failed", "malformed lane-ssh pending acknowledgement"));
+							return;
+						}
+						pendingAcked = true;
+						return;
+					}
+					if (fields.length !== 4 || fields[0] !== "lane-result" || fields[1] !== request.requestId) {
+						settle(failure("failed", "malformed or mismatched lane-result frame"));
+						return;
+					}
+					const outcome = fields[2] as PantermLaneOutcome;
+					const value = fields[3] ?? "";
+					if (!VALID_LANE_OUTCOMES.has(outcome)) {
+						settle(failure("failed", "invalid lane-result outcome"));
+						return;
+					}
+					if (outcome === "opened") {
+						if (!LANE_OPAQUE_HANDLE_RE.test(value)) {
+							settle(failure("failed", "lane-result opened returned an invalid handle"));
+							return;
+						}
+					} else if (outcome === "allowed") {
+						if (value.length !== 0) {
+							settle(failure("failed", "lane-result allowed must carry an empty value"));
+							return;
+						}
+					}
+					settle({ ok: true, requestId: request.requestId, outcome, value });
+				},
+				onEnd: (why) => settle(why),
+			},
+			options,
+		).then(
+			(opened) => {
+				if (settled) {
+					if (opened.ok) opened.request.close();
+					return;
+				}
+				if (!opened.ok) {
+					settle(opened);
+					return;
+				}
+				openRequest = opened.request;
+			},
+			(error: unknown) => settle(failure("failed", errorText(error))),
+		);
+	});
 }
 
 /**
