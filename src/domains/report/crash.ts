@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { readPancodeVersion, resolvePackageRoot } from "../../core/package-root.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { reportFingerprint } from "./fingerprint.js";
 
@@ -131,7 +132,7 @@ export function writeCrashRecord(
 		const dir = crashesDirectory(stateDir);
 		makeDirectorySync(dir, 0o700);
 		const file = join(dir, `${now.getTime()}-${process.pid}.json`);
-		writeFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+		safeResourceWrite(file, `${JSON.stringify(record)}\n`, { mode: 0o600, durable: false });
 		pruneCrashRecords(dir);
 		return file;
 	} catch {

@@ -8,12 +8,12 @@ import path from "node:path";
 import { gitSpawnSync } from "../../core/internal-git-run.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSkippedSecretScanDirectory, SECRET_SCAN_LIMITS } from "../../core/sandbox/secret-files.js";
+import type { ShellToken } from "../../core/shell-scan.js";
 import { heredocDataText } from "./heredoc-data.js";
 import { scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import type { CompiledPathPolicy } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
 import { abbreviatesLongOption, recursesDirectories } from "./policy-read-only-inspectors.js";
-import type { ShellToken } from "./shell-scan.js";
 import { inlineShellScript } from "./shell-segments.js";
 
 export interface BashZeroAccessHit {

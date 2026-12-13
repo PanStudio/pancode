@@ -66,7 +66,7 @@ import { copilotStreamReading } from "../../src/domains/quota/reading.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
-import { isRetryableErrorMessage } from "../../src/domains/session/retry.js";
+import { classifyRecoveryFailure, isRetryableRecoveryFailure } from "../../src/domains/session/retry.js";
 import { callSettlementFromMessage, reportedModelFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { noteCallStarted, stampCallEconomics } from "../../src/domains/telemetry/economy-settlement.js";
@@ -2925,7 +2925,12 @@ test("a Copilot refusal is surfaced and never retried or moved to another target
 	strictEqual(refused.stopReason, "error");
 	ok(isCopilotRefusal(refused.errorMessage));
 	match(refused.errorMessage ?? "", /quota_exceeded/);
-	strictEqual(isRetryableErrorMessage(refused.errorMessage), false);
+	strictEqual(
+		isRetryableRecoveryFailure(
+			classifyRecoveryFailure({ message: refused.errorMessage ?? "", runtimeId: "copilot-sdk" }),
+		),
+		false,
+	);
 	strictEqual(
 		classifyFailure(
 			{

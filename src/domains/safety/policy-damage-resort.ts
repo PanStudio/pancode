@@ -4,6 +4,7 @@ import path from "node:path";
 import { canonicalizePath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { ActionClass, Classification, ClassifierCall } from "./action-classifier.js";
+import { ACTION_CLASSES } from "./action-classifier.js";
 import { extractCommandPathWalks } from "./command-path-walks.js";
 import { findDeletesNotFollowing, removedAbsolutePaths } from "./command-readings.js";
 import {
@@ -293,21 +294,15 @@ export function matchSourcedRule(candidates: ReadonlyArray<string>, rules: Reado
 }
 
 // Excludes "unknown" because damage control overrides must classify actions into concrete, actionable categories.
-const ACTION_CLASSES = new Set<ActionClass>([
-	"read",
-	"write",
-	"execute",
-	"system_modify",
-	"git_destructive",
-	"destructive",
-	"dispatch",
-]);
+const OVERRIDABLE_ACTION_CLASSES: ReadonlySet<ActionClass> = new Set(
+	ACTION_CLASSES.filter((actionClass) => actionClass !== "unknown"),
+);
 
 export function effectiveClassification(
 	classification: Classification,
 	match: DamageControlMatch | undefined,
 ): Classification {
-	if (!match || !ACTION_CLASSES.has(match.actionClass as ActionClass)) return classification;
+	if (!match || !OVERRIDABLE_ACTION_CLASSES.has(match.actionClass as ActionClass)) return classification;
 	const actionClass = match.actionClass as ActionClass;
 	if (actionClass === classification.actionClass) return classification;
 	return {

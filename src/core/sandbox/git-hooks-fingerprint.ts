@@ -77,7 +77,7 @@ export interface GitHooksFingerprint {
 	capped: boolean;
 }
 
-export type GitHookChangeKind = "added" | "changed" | "removed";
+type GitHookChangeKind = "added" | "changed" | "removed";
 
 export interface GitHookChange {
 	path: string;

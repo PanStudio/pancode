@@ -69,8 +69,8 @@ export function createAppPresentation(scope: ApplicationScope) {
 	// The in-session trust card: `/trust`, a `/reload` that finds new project configuration, and the header reminder.
 	const projectTrust = createProjectTrustSession({
 		cwd: () => process.cwd(),
-		openCard: (model, done) => scope.overlayLifecycle.openProjectTrustState(model, done),
-		restart: () => scope.interactiveRestart(),
+		openCard: (model, done, action) => scope.overlayLifecycle.openProjectTrustState(model, done, action),
+		restart: () => scope.interactiveRestart.restart(),
 		notice: (level, text) => {
 			notify(level === "warn" ? "warning" : "info", text, "project-trust");
 			appendNotice(level, text, busNoticeSink);

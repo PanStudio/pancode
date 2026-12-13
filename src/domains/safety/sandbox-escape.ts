@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import path from "node:path";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { scanShellLike, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
 	extractCommandCdScopedTargets,
@@ -10,7 +11,6 @@ import {
 	extractCommandWriteTargets,
 } from "./command-path-walks.js";
 import type { SafetyDecision } from "./contract.js";
-import { scanShellLike, shellCommandArguments, splitSegments } from "./shell-scan.js";
 import { INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
 
 /** Rule id of the ask for a call the operator's default would contain that sets `unsandboxed: true`. */

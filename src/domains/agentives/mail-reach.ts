@@ -25,7 +25,7 @@ import type { SessionAddress } from "../../lib/mailbox/envelope.js";
 export type ReachOp = "message" | "reply" | "assign" | "receipt" | "close";
 
 /** How another session stands to this one on the one-hop graph: its boss, a direct child, or anything else. */
-export type Kin = "creator" | "child" | "unrelated";
+type Kin = "creator" | "child" | "unrelated";
 
 /** One session's view of the creation tree, from its own ledger and the live heartbeats. */
 export interface CreationTree {

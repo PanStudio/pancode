@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
+import type { ShellToken, ShellWordSpan } from "../../core/shell-scan.js";
 import { extractScopedReadWalks, findRootTokens } from "./command-path-walks.js";
-import { basenameToken, commandTokenIndex } from "./command-token.js";
+import { readTarArgs } from "./command-readings.js";
 import { GREP_SEARCH_NAMES, GREP_SEARCH_SYNTAX, parseSearchArgs, RG_SEARCH_SYNTAX } from "./policy-operand-roles.js";
 import { abbreviatesLongOption } from "./policy-read-only-inspectors.js";
-import type { ShellToken, ShellWordSpan } from "./shell-scan.js";
 
 export interface ReadWord {
 	value: string;
@@ -23,10 +25,6 @@ const STDIN_CONSUMERS = set("xargs cpio parallel");
 const FIND_EXEC = set("-exec -execdir -ok -okdir");
 const FIND_PRINT = set("-print -print0 -printf -ls");
 const RG_SKIP = set("--files --type-list --version -V --help");
-const TAR_VALUE_SHORT = "fCbTXIHLVgNK";
-const TAR_LONG = set(
-	"--file --directory --files-from --exclude-from --exclude --use-compress-program --blocking-factor --tape-length --transform --xform --owner --group --mtime --format --label --add-file --newer --newer-mtime --listed-incremental --checkpoint-action",
-);
 const RG_SYNTAX = {
 	...RG_SEARCH_SYNTAX,
 	valueLetters: `${RG_SEARCH_SYNTAX.valueLetters}d`,
@@ -101,56 +99,19 @@ function extractCommandReads(
 			: { immediate: dot(true, follow) };
 	}
 	if (exe === "tar" && args.length > 0) {
-		let creating = false;
-		let recurse = true;
-		let follows = false;
-		const chdirs: ReadWord[] = [];
-		const roots: Array<{ word: ReadWord; chdirs: ReadWord[] }> = [];
-		let i = 0;
-		const first = args[0]?.value ?? "";
-		if (first && !first.startsWith("-") && /^[A-Za-z0-9]+$/u.test(first)) {
-			i = 1;
-			creating = /[cru]/u.test(first);
-			follows = first.includes("h");
-			for (const ch of first)
-				if (TAR_VALUE_SHORT.includes(ch)) {
-					const tok = args[i++];
-					if (ch === "C" && tok) chdirs.push(readWord(tok));
-				}
-		}
-		let ended = false;
-		for (; i < args.length; i += 1) {
-			const tok = args[i] as ShellToken;
-			const arg = tok.value;
-			if (ended || !arg.startsWith("-") || arg === "-") {
-				if (recurse) roots.push({ word: readWord(tok), chdirs: [...chdirs] });
-			} else if (arg === "--") ended = true;
-			else if (arg.startsWith("--")) {
-				const eq = arg.indexOf("=");
-				const name = eq === -1 ? arg : arg.slice(0, eq);
-				if (name === "--create" || name === "--append" || name === "--update") creating = true;
-				else if (name === "--no-recursion") recurse = false;
-				else if (name === "--recursion") recurse = true;
-				else if (name === "--dereference") follows = true;
-				else if (name === "--no-dereference") follows = false;
-				else if (name === "--directory") {
-					const valTok = eq !== -1 ? tok : args[++i];
-					if (valTok) chdirs.push(readWord(valTok, eq !== -1 ? eq + 1 : 0));
-				} else if (eq === -1 && TAR_LONG.has(name)) i += 1;
-			} else {
-				for (let at = 1; at < arg.length; at += 1) {
-					const ch = arg[at] ?? "";
-					if ("cru".includes(ch)) creating = true;
-					else if (ch === "h") follows = true;
-					if (!TAR_VALUE_SHORT.includes(ch)) continue;
-					const attached = at + 1 < arg.length;
-					const valTok = attached ? tok : args[++i];
-					if (ch === "C" && valTok) chdirs.push(readWord(valTok, attached ? at + 1 : 0));
-					break;
-				}
-			}
-		}
-		return { immediate: creating ? roots.map((r) => ({ ...r, followsRoot: follows, followsInterior: follows })) : [] };
+		const tar = readTarArgs(args.map((token) => token.value));
+		if (!tar.create) return { immediate: [] };
+		const chdirs = tar.dirs.map(({ index, offset }) => readWord(args[index] as ShellToken, offset));
+		return {
+			immediate: tar.operands
+				.filter((operand) => operand.recurse)
+				.map((operand) => ({
+					word: readWord(args[operand.index] as ShellToken, operand.offset),
+					chdirs: chdirs.slice(0, operand.dirs),
+					followsRoot: tar.follows,
+					followsInterior: tar.follows,
+				})),
+		};
 	}
 	if (exe === "zip" || exe === "cp") {
 		const isZip = exe === "zip";

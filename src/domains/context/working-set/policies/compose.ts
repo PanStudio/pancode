@@ -27,7 +27,7 @@ import { protectionCutoffIndex } from "../horizon.js";
 import { buildPathIndex, type ChainMember, callPathsByToolCallId, type PathObservation } from "../path-index.js";
 import { isProtected } from "../protect.js";
 import { dropUnpricedHead } from "./cache-price.js";
-import { profilePins, resolveWorkingSetProfile, settingsUnderProfile, type WorkingSetProfile } from "./profiles.js";
+import { profilePins, resolveWorkingSetProfile } from "./profiles.js";
 import { isRungId, RUNGS, type RungEmitter, type RungId } from "./rungs.js";
 
 /** Rungs that look at pressure or that a composition keeps last; `+rung` inserts before them. */
@@ -70,11 +70,6 @@ const SHIPPED: ReadonlyMap<string, ReadonlyArray<RungId>> = new Map([
 	["structural-v1", STRUCTURAL_V1_RUNGS],
 	["structural-v2", STRUCTURAL_V2_RUNGS],
 ]);
-
-interface ComposedPolicyOptions {
-	/** Fixed profile; absent means the profile named by the policy input's settings. */
-	profile?: WorkingSetProfile;
-}
 
 interface ComposedWorkingSetPolicy extends WorkingSetPolicy {
 	/** Effective churn pin, exposed so replay reports the same rule selection uses. */
@@ -120,11 +115,7 @@ function settleChain(
 	return chosen;
 }
 
-export function composePolicy(
-	id: string,
-	rungIds: ReadonlyArray<RungId>,
-	options: ComposedPolicyOptions = {},
-): ComposedWorkingSetPolicy {
+export function composePolicy(id: string, rungIds: ReadonlyArray<RungId>): ComposedWorkingSetPolicy {
 	const rungs = rungIds.map((rungId) => {
 		const rung = RUNGS.get(rungId);
 		if (rung === undefined) throw new Error(`unknown working-set rung: ${rungId}`);
@@ -134,17 +125,16 @@ export function composePolicy(
 	const policy: ComposedWorkingSetPolicy = {
 		// The live enum is the shipped ids; a composed id only ever reaches the replay harness.
 		id: id as WorkingSetPolicyId,
-		pinRecalledTwice: options.profile?.pinRecalledTwice ?? pinsChurn,
+		pinRecalledTwice: pinsChurn,
 		select: (input) => dropUnpricedHead(policy.selectCandidates(input), input, callPathsByToolCallId(input.entries)),
-		selectCandidates(raw: PolicyInput): ReadonlyArray<EvictionCandidate> {
-			const profile = options.profile ?? resolveWorkingSetProfile(raw.settings);
-			const input: PolicyInput = { ...raw, settings: settingsUnderProfile(raw.settings, profile) };
+		selectCandidates(input: PolicyInput): ReadonlyArray<EvictionCandidate> {
+			const profile = resolveWorkingSetProfile(input.settings);
 			const { entries, view } = input;
 			const index = buildPathIndex(entries, { cwd: input.cwd });
 			const callPaths = callPathsByToolCallId(entries);
 			const cutoffIndex = protectionCutoffIndex(entries, input.settings);
 			const pins = profilePins(profile, entries, index);
-			const pinRecalledTwice = profile.pinRecalledTwice ?? pinsChurn;
+			const pinRecalledTwice = pinsChurn;
 			const candidates: EvictionCandidate[] = [];
 			const claimed = new Set<string>();
 			let freed = 0;
@@ -214,12 +204,9 @@ function withoutTail(ids: ReadonlyArray<RungId>): { head: RungId[]; tail: RungId
  * Resolve a composition id. Returns null for an id this module does not
  * spell (`age-horizon` and the replay controls live elsewhere).
  */
-export function resolveComposedPolicy(
-	id: string,
-	options: ComposedPolicyOptions = {},
-): ComposedWorkingSetPolicy | null {
+export function resolveComposedPolicy(id: string): ComposedWorkingSetPolicy | null {
 	const shipped = SHIPPED.get(id);
-	if (shipped !== undefined) return composePolicy(id, shipped, options);
+	if (shipped !== undefined) return composePolicy(id, shipped);
 	if (id.startsWith("rungs:")) {
 		const ids = id
 			.slice("rungs:".length)
@@ -227,7 +214,7 @@ export function resolveComposedPolicy(
 			.map((part) => part.trim())
 			.filter((part) => part.length > 0);
 		if (ids.length === 0 || !ids.every(isRungId)) return null;
-		return composePolicy(id, ids as RungId[], options);
+		return composePolicy(id, ids as RungId[]);
 	}
 	const derived = /^([a-z0-9-]+?)([+-])([a-z_]+)$/.exec(id);
 	if (derived === null) return null;
@@ -238,9 +225,8 @@ export function resolveComposedPolicy(
 		return composePolicy(
 			id,
 			base.filter((existing) => existing !== rungId),
-			options,
 		);
-	if (base.includes(rungId)) return composePolicy(id, base, options);
+	if (base.includes(rungId)) return composePolicy(id, base);
 	const { head, tail } = withoutTail(base);
-	return composePolicy(id, [...head, rungId, ...tail], options);
+	return composePolicy(id, [...head, rungId, ...tail]);
 }

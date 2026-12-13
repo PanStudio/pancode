@@ -352,15 +352,16 @@ export function readCommitBaseline(dir: string): WorkspaceChangeSnapshot | null 
 			root: string;
 			prefix: string;
 			paths: Array<[string, string]>;
-			ignored?: string[];
+			ignored: string[];
 		};
+		if (!Array.isArray(record.ignored)) return null;
 		return {
 			checkout: { root: record.root, paths: new Map(record.paths) },
 			prefix: record.prefix,
-			...(record.ignored !== undefined ? { ignored: record.ignored } : {}),
+			ignored: record.ignored,
 		};
 	} catch {
-		// Absent for a run that predates baselines or died before writing one; the caller stages no changes.
+		// Absent for a run that died before writing one; the caller stages no changes.
 		return null;
 	}
 }

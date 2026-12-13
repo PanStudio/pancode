@@ -33,16 +33,37 @@ export function contentBlocks(payload: unknown): ReadonlyArray<Record<string, un
  * with newlines; non-text blocks contribute nothing. "" for an unrecognized
  * shape, so a serializer drops it rather than embedding JSON noise.
  */
-export function messageText(entry: MessageEntry): string {
-	const payload = entry.payload;
+export function payloadText(payload: unknown): string {
 	if (typeof payload === "string") return payload;
 	const record = payloadObject(payload);
 	if (record === null) return "";
-	if (typeof record.text === "string") return record.text;
-	return contentBlocks(payload)
+	if (typeof record.text === "string" && record.text.trim().length > 0) return record.text;
+	const blocks = contentBlocks(payload)
 		.filter((block) => block.type === "text" && typeof block.text === "string")
-		.map((block) => block.text as string)
-		.join("\n");
+		.map((block) => block.text as string);
+	if (blocks.length > 0) return blocks.join("\n");
+	if (typeof record.text === "string") return record.text;
+	return "";
+}
+
+export function messageText(entry: MessageEntry): string {
+	return payloadText(entry.payload);
+}
+
+/** Plain text of a tool result in every supported shape: bare string, text blocks, `{ text }`, or `{ output }`, or null when absent. */
+export function toolResultText(result: unknown): string | null {
+	if (typeof result === "string") return result;
+	const record = payloadObject(result);
+	if (record === null) return null;
+	if (Array.isArray(record.content)) {
+		const blocks = contentBlocks(result)
+			.filter((block) => (block.type === "text" || block.type === undefined) && typeof block.text === "string")
+			.map((block) => block.text as string);
+		if (blocks.length > 0) return blocks.join("\n");
+	}
+	if (typeof record.text === "string") return record.text;
+	if (typeof record.output === "string") return record.output;
+	return null;
 }
 
 /** The operator's own words for a user message: `operatorText` when composed text carries reminders. */

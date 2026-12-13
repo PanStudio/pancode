@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
+import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { cachedShellScan, scanShellLike, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
 import type { ProtectedArtifactSource } from "../../core/telemetry/session-vocabulary.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { checkWordOf } from "./check-prefix.js";
-import { basenameToken, commandTokenIndex } from "./command-token.js";
 import {
 	classifyFindDelete,
 	classifyGitOperation,
@@ -21,7 +22,6 @@ import {
 import { heredocDataText } from "./heredoc-data.js";
 import { heredocInertRedirectTokens } from "./heredoc-scan.js";
 import { commandSteps } from "./shell-command-verdict.js";
-import { cachedShellScan, scanShellLike, shellCommandArguments, splitSegments } from "./shell-scan.js";
 import { substitutionSegments } from "./shell-segments.js";
 import type { PackageManager } from "./validation-check-match.js";
 import {
@@ -408,7 +408,7 @@ function normalizedArtifacts(artifacts: ReadonlyArray<ProtectedArtifact>): Norma
 	return out;
 }
 
-function cloneArtifact(artifact: ProtectedArtifact): ProtectedArtifact {
+export function cloneArtifact(artifact: ProtectedArtifact): ProtectedArtifact {
 	const cloned: ProtectedArtifact = {
 		path: artifact.path,
 		protectedAt: artifact.protectedAt,

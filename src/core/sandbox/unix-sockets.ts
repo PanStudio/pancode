@@ -231,7 +231,7 @@ function scanSockets(
 function discoverUnixSocketMasks(
 	roots: UnixSocketRoots,
 	existing: ReadonlyArray<SandboxMaskedPath> = [],
-	now: number = Date.now(),
+	now: number = performance.now(),
 ): UnixSocketMaskScan {
 	const uid = typeof process.getuid === "function" ? process.getuid() : -1;
 	const { env, ...walked } = roots;

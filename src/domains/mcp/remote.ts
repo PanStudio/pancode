@@ -80,7 +80,7 @@ export function mcpWellKnownIssuer(url: URL): string | null {
 	return path.endsWith(suffix) ? `${url.origin}${path.slice(0, -suffix.length)}`.replace(/\/+$/u, "") : null;
 }
 
-/** `scheme://host[:port]`, the unit a header credential is bound to and an era is cached for. */
+/** `scheme://host[:port]`, the unit a header credential is bound to. */
 export function mcpOriginOf(url: URL | string): string {
 	return (typeof url === "string" ? new URL(url) : url).origin;
 }

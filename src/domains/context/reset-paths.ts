@@ -6,41 +6,29 @@ import { pancodeProjectRoot } from "../../core/project-root.js";
 import { realpathInside } from "./contained-path.js";
 
 export type ResetPathKind = "file" | "dir";
-type ResetPathOwner = "cwd" | "projectRoot" | "both";
+type ResetPathOwner = "cwd" | "projectRoot";
 
 /**
  * What `/context reset` removes: context PanCode generated for this project,
- * with expected entry kind and owning root (`compiled-handbook*` always lives
- * at `pancodeProjectRoot(cwd)`; `handbook-ledger.json` is written at `cwd` by
- * `context init` and at `pancodeProjectRoot(cwd)` by `context init --verify`).
+ * with expected entry kind and owning root (`compiled-handbook*` and
+ * `handbook-ledger.json` always live at `pancodeProjectRoot(cwd)`).
  * `.pancode/proposals` stays scoped to `cwd` because proposals written at a
  * parent root (`--propose` there or `--verify --apply`, which instructs
  * `--accept` from that root) belong to the parent root, not subdirectories.
  */
 const ACCUMULATED_CONTEXT_SPECS = [
 	{ path: ".pancode/codemap.json", kind: "file", owner: "cwd" },
-	{ path: ".pancode/codewiki.json", kind: "file", owner: "cwd" },
 	{ path: ".pancode/state.json", kind: "file", owner: "cwd" },
 	{ path: ".pancode/state/compiled-handbook.md", kind: "file", owner: "projectRoot" },
 	{ path: ".pancode/state/compiled-handbook.json", kind: "file", owner: "projectRoot" },
 	{ path: ".pancode/state/compiled-handbook-timeout.json", kind: "file", owner: "projectRoot" },
-	{ path: ".pancode/state/handbook-ledger.json", kind: "file", owner: "both" },
+	{ path: ".pancode/state/handbook-ledger.json", kind: "file", owner: "projectRoot" },
 	{ path: ".pancode/handoffs", kind: "dir", owner: "cwd" },
 	{ path: ".pancode/proposals", kind: "dir", owner: "cwd" },
 ] as const satisfies ReadonlyArray<{ path: string; kind: ResetPathKind; owner: ResetPathOwner }>;
 
 /** What `/context reset` removes: context PanCode generated for this project. */
-export const ACCUMULATED_CONTEXT_PATHS = [
-	".pancode/codemap.json",
-	".pancode/codewiki.json",
-	".pancode/state.json",
-	".pancode/state/compiled-handbook.md",
-	".pancode/state/compiled-handbook.json",
-	".pancode/state/compiled-handbook-timeout.json",
-	".pancode/state/handbook-ledger.json",
-	".pancode/handoffs",
-	".pancode/proposals",
-] as const;
+export const ACCUMULATED_CONTEXT_PATHS: ReadonlyArray<string> = ACCUMULATED_CONTEXT_SPECS.map((spec) => spec.path);
 
 /**
  * Kept, and said to be kept. `.pancode/wiki` and `.pancode/artifacts` are
@@ -116,32 +104,22 @@ interface RemovableContextTarget {
 export function resolveAccumulatedContextTargets(cwd: string): RemovableContextTarget[] {
 	const resolvedCwd = resolve(cwd);
 	const projectRoot = resolve(pancodeProjectRoot(resolvedCwd));
-	const sameRoot = projectRoot === resolvedCwd;
 	const seen = new Set<string>();
 	const targets: RemovableContextTarget[] = [];
 	for (const entry of ACCUMULATED_CONTEXT_SPECS) {
-		const roots =
-			entry.owner === "cwd"
-				? [resolvedCwd]
-				: entry.owner === "projectRoot"
-					? [projectRoot]
-					: sameRoot
-						? [resolvedCwd]
-						: [resolvedCwd, projectRoot];
-		for (const ownerRoot of roots) {
-			const absPath = resolveRemovableContextPath(ownerRoot, entry.path, entry.kind);
-			if (absPath === null) continue;
-			let key = absPath;
-			try {
-				key = realpathSync(absPath);
-			} catch {
-				// `resolveRemovableContextPath` already checked `realpathInside`; fall back to lexical path.
-			}
-			if (seen.has(key)) continue;
-			seen.add(key);
-			const displayPath = ownerRoot === resolvedCwd ? entry.path : relative(resolvedCwd, absPath).split(sep).join("/");
-			targets.push({ ownerRoot, relPath: entry.path, displayPath, absPath, kind: entry.kind });
+		const ownerRoot = entry.owner === "cwd" ? resolvedCwd : projectRoot;
+		const absPath = resolveRemovableContextPath(ownerRoot, entry.path, entry.kind);
+		if (absPath === null) continue;
+		let key = absPath;
+		try {
+			key = realpathSync(absPath);
+		} catch {
+			// `resolveRemovableContextPath` already checked `realpathInside`; fall back to lexical path.
 		}
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const displayPath = ownerRoot === resolvedCwd ? entry.path : relative(resolvedCwd, absPath).split(sep).join("/");
+		targets.push({ ownerRoot, relPath: entry.path, displayPath, absPath, kind: entry.kind });
 	}
 	return targets;
 }

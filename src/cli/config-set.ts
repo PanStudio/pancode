@@ -16,9 +16,15 @@ import { readSettings, settingsPath, updateSavedSettingsDocument, updateSettings
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { redactedUpstreamProxy } from "../core/sandbox/egress/policy.js";
 import { getAtPath } from "../core/session-routing.js";
-import { applyControlValue, type SettingControl, settingControl } from "../core/settings-controls.js";
-import { type SettingsIssue, SettingsValidationError } from "../core/settings-issues.js";
+import {
+	applyControlValue,
+	REDACTED_PROXY_PATH,
+	type SettingControl,
+	settingControl,
+} from "../core/settings-controls.js";
+import { type SettingsIssue, SettingsValidationError, yamlErrorSummary } from "../core/settings-issues.js";
 import {
 	readLayeredSettings,
 	readStrictLayeredSettings,
@@ -110,7 +116,8 @@ function parseDocument(text: string | null, file: string): Record<string, unknow
 	try {
 		parsed = parseYaml(text);
 	} catch (error) {
-		throw new Error(`${file} cannot be parsed: ${describe(error)}`);
+		// The parser's excerpt quotes the file, which can hold the proxy's credentials; the summary names the line.
+		throw new Error(`${file} cannot be parsed: ${yamlErrorSummary(error)}`);
 	}
 	if (parsed === null || parsed === undefined) return {};
 	if (typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${file} does not hold a settings map`);
@@ -297,6 +304,13 @@ function unsetProject(path: string, cwd: string): string {
 	});
 }
 
+/** The proxy's credentials are never printed; every other surface shows it through the same redaction. */
+function redactSettingValue(path: string, value: unknown): unknown {
+	if (path !== REDACTED_PROXY_PATH || value === null || value === undefined) return value;
+	// An unvalidated project file can hold any shape here, so only a string is shown, and only redacted.
+	return typeof value === "string" ? redactedUpstreamProxy(value) : "[hidden]";
+}
+
 function renderValue(value: unknown): string {
 	return JSON.stringify(value);
 }
@@ -347,11 +361,12 @@ export async function runConfigSettingCommand(
 		if (verb === "get") {
 			const reading =
 				scope === "user" ? getUser(path) : scope === "project" ? getProject(path, cwd) : getEffective(path, cwd);
-			if (json) writeJson(process.stdout, jsonDocument(reading));
+			const redacted: Reading = { ...reading, value: redactSettingValue(path, reading.value) };
+			if (json) writeJson(process.stdout, jsonDocument(redacted));
 			else {
-				const where = reading.file !== undefined ? `${reading.source}: ${reading.file}` : reading.source;
-				const untrusted = reading.trusted === false ? ", untrusted and not applied" : "";
-				process.stdout.write(`${path} = ${renderValue(reading.value)}  [${where}${untrusted}]\n`);
+				const where = redacted.file !== undefined ? `${redacted.source}: ${redacted.file}` : redacted.source;
+				const untrusted = redacted.trusted === false ? ", untrusted and not applied" : "";
+				process.stdout.write(`${path} = ${renderValue(redacted.value)}  [${where}${untrusted}]\n`);
 			}
 			return EXIT_CODES.success;
 		}
@@ -374,7 +389,10 @@ export async function runConfigSettingCommand(
 		if (verb === "set") {
 			const text = valueText(control, parsed.positional[1] as string);
 			const file = scope === "project" ? setProject(path, text, cwd) : setUser(path, text);
-			const value = getAtPath(scope === "project" ? readLayeredSettings(cwd).settings : readSettings(), path) ?? null;
+			const value = redactSettingValue(
+				path,
+				getAtPath(scope === "project" ? readLayeredSettings(cwd).settings : readSettings(), path) ?? null,
+			);
 			return emit({ path, scope, value, file }, `Saved ${path} = ${renderValue(value)} in ${file}.`, await syncWindow());
 		}
 		const file = scope === "project" ? unsetProject(path, cwd) : unsetUser(path);

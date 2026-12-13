@@ -10,6 +10,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
 import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareHookRegistration } from "../middleware/index.js";
 import { type ClaimSealBinding, claimSealReader } from "./binding.js";
+import { short } from "./capture.js";
 import { claimStatuses, contradictionConditions, supersedeConditions } from "./edges.js";
 import { hypothesisStatuses, latestHypotheses } from "./hypotheses.js";
 import { type ClaimsLogRead, claimsLogPath, readClaims } from "./store.js";
@@ -40,10 +41,6 @@ const CLAIM_TEXT_MAX_CHARS = 280;
 
 function clip(text: string, max: number): string {
 	return text.length <= max ? text : `${text.slice(0, max - 3)}...`;
-}
-
-function short(id: string): string {
-	return id.slice(0, 12);
 }
 
 /**
@@ -110,7 +107,7 @@ function claimsDeliveryState(
  * One check's delivery, or null when none of its claims is contested or superseded. Names the latest claim's status,
  * the open contradiction (both sides, never a merged verdict), and how many earlier verdicts were superseded and why.
  */
-export function claimsDeliveryMessage(
+function claimsDeliveryMessage(
 	check: string,
 	read: Pick<ClaimsLogRead, "records" | "edges">,
 	statuses: ReadonlyMap<string, ClaimStatus> = claimStatuses(read.records, read.edges),

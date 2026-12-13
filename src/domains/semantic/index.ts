@@ -12,23 +12,4 @@ export {
 	searchSemantic,
 	statusSemantic,
 } from "./app.js";
-export {
-	extractInbox,
-	extractProjectSources,
-	extractRecording,
-	previewInbox,
-} from "./ingestion.js";
-export { SemanticIndex } from "./service.js";
-export {
-	embeddingProfileToSemanticProfile,
-	semanticProfileKey,
-} from "./storage.js";
-export type {
-	SemanticEmbed,
-	SemanticFilters,
-	SemanticHit,
-	SemanticProfile,
-	SemanticRecord,
-	SemanticSearchResult,
-	SemanticSourceKind,
-} from "./types.js";
+export type { SemanticFilters, SemanticSearchResult, SemanticSourceKind } from "./types.js";

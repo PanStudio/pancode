@@ -180,7 +180,7 @@ export async function measureSandboxCache(cacheDir: string = sandboxCacheDir()):
 	};
 }
 
-export type SandboxCacheSkip = "in-use" | "leases-unreadable" | "busy" | "stopped";
+type SandboxCacheSkip = "in-use" | "leases-unreadable" | "busy" | "stopped";
 
 export interface SandboxCachePruneResult {
 	cacheDir: string;

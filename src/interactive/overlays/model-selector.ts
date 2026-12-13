@@ -69,9 +69,9 @@ const plural = (count: number, one: string, many: string): string => `${count} $
 
 /**
  * The picker's summary row, fitted from whole units so it never ends on a cut chip: the mode leads in the accent
- * because Tab changes it and never drops; the local and cloud split (shown only when both are present) goes first,
- * then the connection count, then the current route, and the match count last. The current route is printed whole or
- * not at all; the selection's status row prints whichever route the cursor is on.
+ * because Tab changes it and never drops; the data-class counts go first when space tightens, then the connection
+ * count, then the current route, and the match count last. The current route is printed whole or not at all; the
+ * selection's status row prints whichever route the cursor is on (#50).
  */
 function summaryLine(
 	summary: ModelOverlaySummary,
@@ -82,7 +82,13 @@ function summaryLine(
 ): string {
 	const theme = pancodeTheme();
 	const muted = (text: string): string => chip(theme, text, "muted");
-	const split = summary.localModels > 0 && summary.cloudModels > 0;
+	const classUnits: SideUnit[] = [
+		...(summary.yoursModels > 0 ? [{ text: `${summary.yoursModels} yours`, drop: 1, paint: muted }] : []),
+		...(summary.noRetentionModels && summary.noRetentionModels > 0
+			? [{ text: `${summary.noRetentionModels} nothing kept`, drop: 1, paint: muted }]
+			: []),
+		...(summary.hostedModels > 0 ? [{ text: `${summary.hostedModels} hosted`, drop: 1, paint: muted }] : []),
+	];
 	const units: SideUnit[] = [
 		{ text: mode, paint: (text) => chip(theme, text, "accent") },
 		{
@@ -92,12 +98,7 @@ function summaryLine(
 			shorter: [{ text: `${matches} of ${summary.totalModels}`, rank: 4.5 }],
 		},
 		{ text: plural(summary.connections, "connection", "connections"), drop: 2, paint: muted },
-		...(split
-			? [
-					{ text: `${summary.localModels} local`, drop: 1, paint: muted },
-					{ text: `${summary.cloudModels} cloud`, drop: 1, paint: muted },
-				]
-			: []),
+		...classUnits,
 		{ text: `${GLYPH.ok} current ${active}`, drop: 3, paint: muted },
 	];
 	return fitSides(theme, units, [], width).trimEnd();

@@ -120,6 +120,14 @@ function gateSpeaksFor(record: MemoryRecord): boolean {
 	);
 }
 
+function recordAuthorSessions(record: MemoryRecord): Set<string> {
+	const authors = new Set<string>();
+	if (record.provenance?.sourceSessionId !== undefined) authors.add(record.provenance.sourceSessionId);
+	const reviser = revisionAuthor(record);
+	if (reviser !== undefined) authors.add(reviser);
+	return authors;
+}
+
 /**
  * Pure verdict over one record's retained verdicts. `store` is the rest of the
  * store as read inside the same locked mutation, so a record approved a moment
@@ -149,7 +157,7 @@ export function evaluateMemoryGate(
 	const current = observations.filter((item) => item.revision === revision);
 	// Held and contradicted on one revision is contested: it waits for the operator.
 	if (current.some((item) => item.kind === "contradicted")) return "hold";
-	const authors = new Set([record.provenance?.sourceSessionId, revisionAuthor(record)]);
+	const authors = recordAuthorSessions(record);
 	const demonstrations = new Set(
 		current
 			.filter((item) => item.kind === "held" && !authors.has(item.sessionId))
@@ -257,17 +265,69 @@ export function observeMemoryRecord(
 		...(input.head !== undefined ? { head: input.head } : {}),
 		...(input.prompted !== undefined ? { prompted: input.prompted } : {}),
 	};
-	record.observations = boundedVerdicts([...(record.observations ?? []), observation]);
+	record.observations = boundedVerdicts([...(record.observations ?? []), observation], record);
 }
 
-/** The newest verdicts, at most `MEMORY_OBSERVATIONS_MAX`, with the newest contradiction pinned in. */
-export function boundedVerdicts(verdicts: ReadonlyArray<MemoryObservation>): MemoryObservation[] {
+/**
+ * The newest verdicts, at most `MEMORY_OBSERVATIONS_MAX`, pinning the newest
+ * contradiction (overall and on the current revision when `record` is given)
+ * and the approving unprompted `held` demonstrations so reminder-confirmed
+ * sessions cannot push them out of the window.
+ */
+export function boundedVerdicts(
+	verdicts: ReadonlyArray<MemoryObservation>,
+	record?: MemoryRecord,
+): MemoryObservation[] {
 	if (verdicts.length <= MEMORY_OBSERVATIONS_MAX) return [...verdicts];
-	const pinned = [...verdicts].reverse().find((item) => item.kind === "contradicted");
-	const recent = verdicts.slice(-MEMORY_OBSERVATIONS_MAX);
-	if (pinned === undefined || recent.includes(pinned)) return recent;
-	const rest = new Set(verdicts.filter((item) => item !== pinned).slice(-(MEMORY_OBSERVATIONS_MAX - 1)));
-	return verdicts.filter((item) => item === pinned || rest.has(item));
+	const pinned = new Set<MemoryObservation>();
+	const newestContradiction = [...verdicts].reverse().find((item) => item.kind === "contradicted");
+	if (newestContradiction !== undefined) pinned.add(newestContradiction);
+	if (record !== undefined) {
+		const revision = memoryRevision(record);
+		const authors = recordAuthorSessions(record);
+		const currentContradiction = [...verdicts]
+			.reverse()
+			.find((item) => item.kind === "contradicted" && item.revision === revision);
+		if (currentContradiction !== undefined && pinned.size < MEMORY_OBSERVATIONS_MAX) pinned.add(currentContradiction);
+		pinHeldDemonstrations(verdicts, revision, authors, pinned);
+	} else {
+		const seenRevisions = new Set<string>();
+		const noAuthors = new Set<string>();
+		for (const item of [...verdicts].reverse()) {
+			if (pinned.size >= MEMORY_OBSERVATIONS_MAX) break;
+			if (seenRevisions.has(item.revision)) continue;
+			seenRevisions.add(item.revision);
+			pinHeldDemonstrations(verdicts, item.revision, noAuthors, pinned);
+		}
+	}
+	const remaining = MEMORY_OBSERVATIONS_MAX - pinned.size;
+	const rest =
+		remaining > 0
+			? new Set(verdicts.filter((item) => !pinned.has(item)).slice(-remaining))
+			: new Set<MemoryObservation>();
+	return verdicts.filter((item) => pinned.has(item) || rest.has(item));
+}
+
+function pinHeldDemonstrations(
+	verdicts: ReadonlyArray<MemoryObservation>,
+	revision: string,
+	authors: ReadonlySet<string>,
+	pinned: Set<MemoryObservation>,
+): void {
+	const sessions = new Set<string>();
+	for (const item of verdicts) {
+		if (sessions.size >= MEMORY_GATE_DEMONSTRATIONS || pinned.size >= MEMORY_OBSERVATIONS_MAX) break;
+		if (
+			item.kind !== "held" ||
+			item.prompted === true ||
+			item.revision !== revision ||
+			authors.has(item.sessionId) ||
+			sessions.has(item.sessionId)
+		)
+			continue;
+		sessions.add(item.sessionId);
+		pinned.add(item);
+	}
 }
 
 /**

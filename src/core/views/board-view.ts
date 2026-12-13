@@ -24,7 +24,7 @@ export interface BoardStatusRow {
 	open?: string;
 }
 
-export interface BoardKeyValueRow {
+interface BoardKeyValueRow {
 	key: string;
 	value: string;
 }

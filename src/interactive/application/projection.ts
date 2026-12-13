@@ -10,6 +10,7 @@ import { GLYPH } from "../../core/glyphs.js";
 import { scheduleHarnessFeature } from "../../core/harness-profile.js";
 import { firePendingModelRestart } from "../../core/restart-request.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
+import { openDetachedBatchViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
 import { isArcadeTrigger } from "../../domains/session/easter-eggs.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { ARCADE_PAUSED_NOTICE, openArcadeOverlay } from "../arcade-overlay.js";
@@ -63,6 +64,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		}
 	};
 	const {
+		projectTrust,
 		keybindings,
 		editor,
 		notify,
@@ -258,15 +260,19 @@ export function createAppProjection(scope: ApplicationScope) {
 			interactiveRestartBusyReason({
 				chat: deps.chat,
 				dispatch: deps.dispatch,
+				...(deps.jobs ? { jobs: deps.jobs } : {}),
 				operator: operatorExtensions,
 				editorBash: scope.editorSubmit.hasActiveEditorBash(),
 				reloading: deps.reloadClasses?.active === true,
 				shuttingDown: scope.shutdownArmed !== false || getTerminationCoordinator().getPhase() !== "idle",
 			}),
 		settle: () => deps.chat.whenSettled(),
-		armHandoff: (target) => deps.armRestartHandoff?.(target),
+		confirmFolder: projectTrust.confirmFolder,
+		openBatchCount: () => openDetachedBatchViews(deps.dispatch).length,
+		armHandoff: (target, cwd) => deps.armRestartHandoff?.(target, cwd),
 		shutdown: () => scope.applicationController.shutdown(),
 		notify,
+		answer: (text) => appendNotice("info", text, busNoticeSink),
 	});
 
 	return {

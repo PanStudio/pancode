@@ -44,9 +44,9 @@ export interface BuiltBriefing {
 /** Notice for an abbreviated body: the bytes it omitted and the body's whole size. */
 export type BriefingNotice = (omitted: number, total: number) => string;
 
-export const BRIEFING_SEPARATOR = "\n\n";
+const BRIEFING_SEPARATOR = "\n\n";
 /** Each seat's body keeps at least this many bytes, notice included, before the task takes its share. */
-export const BRIEFING_MIN_EXCERPT_BYTES = 512;
+const BRIEFING_MIN_EXCERPT_BYTES = 512;
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
 

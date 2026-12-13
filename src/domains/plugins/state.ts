@@ -80,7 +80,7 @@ const PLUGIN_STATE: InstallStateLayout<PluginInstallRecord> = {
 	isId: isPluginId,
 };
 
-export function pluginStatePath(scope: PluginScope, cwd = process.cwd()): string {
+function pluginStatePath(scope: PluginScope, cwd = process.cwd()): string {
 	return installStatePath(PLUGIN_STATE, scope, cwd);
 }
 

@@ -44,7 +44,11 @@ export interface OverlayResourceOpeners {
 	openExtensionsOverlayState(): void;
 	openInteropOverlayState(): void;
 	/** The project trust card; `done` runs once when it closes, true for Trust all. False while another overlay is up. */
-	openProjectTrustState(model: ProjectTrustCardModel, done: (trusted: boolean) => void): boolean;
+	openProjectTrustState(
+		model: ProjectTrustCardModel,
+		done: (trusted: boolean) => void,
+		action?: "restart" | "move",
+	): boolean;
 }
 
 /**
@@ -176,18 +180,23 @@ export function createOverlayResourceOpeners(deps: OverlayResourceOpenersDeps): 
 			deps.tui.requestRender();
 			return true;
 		},
-		openProjectTrustState(model, done) {
+		openProjectTrustState(model, done, action) {
 			if (deps.transitions.state !== "closed") return false;
 			deps.transitions.state = "project-trust";
 			let trusted = false;
 			let closed = false;
-			const handle = openProjectTrustOverlay(deps.tui, model, {
-				onTrust: () => {
-					trusted = true;
-					deps.closeOverlay();
+			const handle = openProjectTrustOverlay(
+				deps.tui,
+				model,
+				{
+					onTrust: () => {
+						trusted = true;
+						deps.closeOverlay();
+					},
+					onClose: deps.closeOverlay,
 				},
-				onClose: deps.closeOverlay,
-			});
+				action,
+			);
 			// Every way out (Esc, Not now, a session change that closes all overlays) settles the card once.
 			deps.transitions.handle = {
 				...handle,

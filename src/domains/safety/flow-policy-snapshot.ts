@@ -14,10 +14,12 @@
  * that exists but cannot be used is a provenance failure the policy engine
  * must refuse on, never a quiet fallback to fewer rules.
  */
-import { readFileSync, unlinkSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { lstatSync, readFileSync, unlinkSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import { sha256Hex } from "../../core/hash.js";
+import { canonicalizePath } from "../../core/path-canonical.js";
+import { pancodeProjectRoot, projectLookupDirs } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -48,6 +50,14 @@ interface SnapshotRecord {
 	policyPath: string;
 	policyHash: string;
 	informationFlow: InformationFlowPolicyInput;
+}
+
+function canonicalDir(dir: string): string {
+	return canonicalizePath(resolve(dir)) ?? resolve(dir);
+}
+
+function snapshotRoot(dir: string): string {
+	return pancodeProjectRoot(canonicalDir(dir), "safety.yaml");
 }
 
 function snapshotPath(canonicalRoot: string): string {
@@ -97,9 +107,12 @@ function isFlowInput(value: unknown): value is InformationFlowPolicyInput {
 	);
 }
 
-/** The approved snapshot for a workspace: absent, approved by the trust record, or unavailable with the reason. */
-export function recallApprovedFlowPolicy(workspaceRoot: string, policyPath?: string): ApprovedFlowPolicyRecall {
-	const root = resolve(workspaceRoot);
+/**
+ * The approved snapshot for a workspace: absent, approved by the trust record, or unavailable with the reason.
+ * `cwd` may be any directory inside the project.
+ */
+export function recallApprovedFlowPolicy(cwd: string, policyPath?: string): ApprovedFlowPolicyRecall {
+	const root = snapshotRoot(cwd);
 	if (!hasProjectSurfaceTrust(root, "safety")) return { kind: "absent" };
 	const file = snapshotPath(root);
 	const defaultPolicyFile = policyPath ?? join(root, ".pancode", "safety.yaml");
@@ -148,40 +161,77 @@ export function recallApprovedFlowPolicy(workspaceRoot: string, policyPath?: str
 	return { kind: "approved", approved: { policyHash: raw.policyHash, informationFlow: raw.informationFlow } };
 }
 
-/**
- * Drop the snapshot when an approved policy no longer carries any source rule,
- * so a later unapproved edit cannot resurrect rules the operator removed.
- * Returns the failure reason when a stale snapshot could not be removed.
- */
-export function forgetApprovedFlowPolicy(workspaceRoot: string): string | null {
-	// A nested process started under a PanCode agent reads config/workspace-trust read-only and never mutates it.
-	if (startedUnderPancodeAgent()) return null;
-	const file = snapshotPath(resolve(workspaceRoot));
+function unlinkSnapshot(dir: string): string | null {
+	const file = snapshotPath(dir);
 	try {
 		unlinkSync(file);
 		return null;
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-		return `stale approved information-flow snapshot ${file} could not be removed (${error instanceof Error ? error.message : String(error)})`;
+		const detail = error instanceof Error ? error.message : String(error);
+		return `stale approved information-flow snapshot ${file} could not be removed (${detail})`;
 	}
 }
 
 /**
+ * Remove snapshots for lookup directories strictly nearer than the active policy `root`.
+ * Only directories where `.pancode/safety.yaml` is confirmed absent are cleared, because a policy that cannot be
+ * reached is not a deleted one.
+ */
+function clearStaleNestedSnapshots(start: string, root: string): string | null {
+	let firstError: string | null = null;
+	for (const dir of projectLookupDirs(start)) {
+		if (dir === root) break;
+		try {
+			lstatSync(join(dir, ".pancode", "safety.yaml"));
+			continue;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "ENOENT" && code !== "ENOTDIR") continue;
+		}
+		const error = unlinkSnapshot(dir);
+		if (error !== null && firstError === null) firstError = error;
+	}
+	return firstError;
+}
+
+/**
+ * Drop the snapshot when an approved policy no longer carries any source rule,
+ * so a later unapproved edit cannot resurrect rules the operator removed.
+ * Clears stale snapshots strictly nearer than the active policy root along with
+ * the root's own snapshot, leaving ancestors above the active root alone.
+ * Returns the first failure reason when a stale snapshot could not be removed.
+ */
+export function forgetApprovedFlowPolicy(cwd: string): string | null {
+	// A nested process started under a PanCode agent reads config/workspace-trust read-only and never mutates it.
+	if (startedUnderPancodeAgent()) return null;
+	const start = canonicalDir(cwd);
+	const root = pancodeProjectRoot(start, "safety.yaml");
+	const nestedError = clearStaleNestedSnapshots(start, root);
+	const rootError = unlinkSnapshot(root);
+	return nestedError ?? rootError;
+}
+
+/**
  * Record the flow section of a policy the operator approved. Idempotent for
- * the same hash. Returns the failure reason when the snapshot could not be
- * written; the caller must then withhold the durable protection it promises.
+ * the same hash. `cwd` may be any directory inside the project. Also clears
+ * stale snapshots strictly nearer than the active policy root before returning
+ * or writing, and returns the failure reason when writing or cleanup fails; the
+ * caller must then withhold the durable protection it promises.
  */
 export function rememberApprovedFlowPolicy(
-	workspaceRoot: string,
+	cwd: string,
 	policyPath: string,
 	policyHash: string,
 	informationFlow: InformationFlowPolicyInput,
 ): string | null {
 	// A nested process started under a PanCode agent reads config/workspace-trust read-only and never writes it.
 	if (startedUnderPancodeAgent()) return null;
-	const root = resolve(workspaceRoot);
+	const start = canonicalDir(cwd);
+	const root = pancodeProjectRoot(start, "safety.yaml");
+	const cleanupError = clearStaleNestedSnapshots(start, root);
 	const existing = recallApprovedFlowPolicy(root);
-	if (existing.kind === "approved" && existing.approved.policyHash === policyHash) return null;
+	if (existing.kind === "approved" && existing.approved.policyHash === policyHash) return cleanupError;
 	if (stateRootRemoved()) return "PanCode state was removed; the approved information-flow snapshot cannot be written";
 	try {
 		pancodeStateDir();
@@ -190,7 +240,7 @@ export function rememberApprovedFlowPolicy(
 			const record: SnapshotRecord = { version: 1, workspaceRoot: root, policyPath, policyHash, informationFlow };
 			safeResourceWrite(snapshotPath(root), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
 		});
-		return null;
+		return cleanupError;
 	} catch (error) {
 		return `approved information-flow snapshot could not be written (${error instanceof Error ? error.message : String(error)})`;
 	}
@@ -201,7 +251,7 @@ export function projectDeclaresFlowRules(cwd: string): boolean {
 	const policy = loadProjectSafetyPolicy(cwd);
 	if (policy.path === null) return false;
 	if (!policy.valid || (policy.informationFlow.sources?.length ?? 0) > 0) return true;
-	const recalled = recallApprovedFlowPolicy(dirname(dirname(policy.path)));
+	const recalled = recallApprovedFlowPolicy(cwd);
 	if (recalled.kind === "unavailable") return true;
 	return recalled.kind === "approved" && (recalled.approved.informationFlow.sources?.length ?? 0) > 0;
 }

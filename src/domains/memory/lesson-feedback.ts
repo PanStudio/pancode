@@ -266,9 +266,11 @@ export class MemoryLessonFeedback {
 		return this.#pendingHistoryFiles(1).length > 0;
 	}
 
-	async replayHistory(): Promise<number> {
+	async replayHistory(): Promise<{ filed: number; attempted: number }> {
 		let filed = 0;
+		let attempted = 0;
 		for (const path of this.#pendingHistoryFiles(HISTORY_REPLAY_BATCH)) {
+			attempted += 1;
 			const saved = readHistoryCandidates(path);
 			if (saved === "corrupt") {
 				// Nothing in it can be filed, and keeping it would be retried forever.
@@ -293,7 +295,7 @@ export class MemoryLessonFeedback {
 				this.#replayFailed.add(path);
 			}
 		}
-		return filed;
+		return { filed, attempted };
 	}
 
 	#historyDirectory(): string {
@@ -378,8 +380,10 @@ export class MemoryLessonFeedback {
 	#removeCandidates(path: string): void {
 		try {
 			unlinkSync(path);
-		} catch {
-			// Already gone: another process replayed it, or the state root was removed.
+		} catch (error) {
+			// ENOENT means another process replayed it or the state root was removed; any other
+			// unlink failure leaves the file on disk, so skip it in this process to avoid looping.
+			if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT") this.#replayFailed.add(path);
 		}
 	}
 

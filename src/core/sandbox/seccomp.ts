@@ -23,17 +23,20 @@ import { pancodeStateDir } from "../xdg.js";
  * and the language runtimes take as "this kernel has no clone3" and retry with
  * clone, whose flags are checked.
  *
- * Under `block` the program also refuses `socket(AF_UNIX, ...)` (socketpair
- * stays allowed, so pipes between a command's own processes keep working),
- * i386 socketcall(SYS_SOCKET), whose arguments sit behind a pointer the filter
- * cannot read, and the keyring calls add_key, request_key and keyctl. A
- * sandboxed process keeps the session keyring of the login that started
- * PanCode, so without these it reads, adds and clears the operator's Kerberos
- * tickets and AFS tokens there; the kernel still uses the keyring on the
- * process's behalf, so NFS, CIFS and AFS file access keeps working.
+ * i386 socketcall(SYS_SOCKET) is refused in every program: its socket domain
+ * sits behind a pointer the filter cannot read, so it is the one way to open a
+ * vsock socket past the domain check, from i386 code or from 64-bit code
+ * entering the i386 ABI through int 0x80. i386 libc has called socket(2)
+ * directly since Linux 4.3; an older static i386 binary that still uses
+ * socketcall loses socket creation under the sandbox.
  *
- * An i386 process that reaches socket(2) through socketcall is not checked for
- * AF_VSOCK outside `block`: the domain sits behind the same pointer.
+ * Under `block` the program also refuses `socket(AF_UNIX, ...)` (socketpair
+ * stays allowed, so pipes between a command's own processes keep working) and
+ * the keyring calls add_key, request_key and keyctl. A sandboxed process keeps
+ * the session keyring of the login that started PanCode, so without these it
+ * reads, adds and clears the operator's Kerberos tickets and AFS tokens there;
+ * the kernel still uses the keyring on the process's behalf, so NFS, CIFS and
+ * AFS file access keeps working.
  */
 
 // seccomp_data layout: int nr, u32 arch, u64 instruction_pointer, u64 args[6].
@@ -207,17 +210,15 @@ export function sandboxFilterProgram(
 		// sends both through the same comparisons.
 		if ("x32" in abi) steps.push({ code: BPF_ALU_AND_K, k: ~X32_SYSCALL_BIT >>> 0 });
 		steps.push(jeq(abi.socket, "domain"));
-		if (rules.unixSockets) {
-			if ("socketcall" in abi) steps.push(jeq(abi.socketcall, "socketcall"));
-			for (const key of abi.keys) steps.push(jeq(key, "deny"));
-		}
+		if ("socketcall" in abi) steps.push(jeq(abi.socketcall, "socketcall"));
+		if (rules.unixSockets) for (const key of abi.keys) steps.push(jeq(key, "deny"));
 		for (const nr of abi.denied) steps.push(jeq(nr, "deny"));
 		steps.push(jeq(abi.clone3, "enosys"), jeq(abi.clone, "clone"), jeq(abi.unshare, "unshare", "allow"));
 	}
 	steps.push(ld(SECCOMP_DATA_ARG0_LOW, "domain"));
 	if (rules.unixSockets) steps.push(jeq(AF_UNIX, "deny"));
 	steps.push(jeq(AF_VSOCK, "deny", "allow"));
-	if (rules.unixSockets) steps.push(ld(SECCOMP_DATA_ARG0_LOW, "socketcall"), jeq(SYS_SOCKET, "deny", "allow"));
+	steps.push(ld(SECCOMP_DATA_ARG0_LOW, "socketcall"), jeq(SYS_SOCKET, "deny", "allow"));
 	steps.push(
 		ld(SECCOMP_DATA_ARG0_LOW, "clone"),
 		{ code: BPF_JMP_JSET_K, k: rules.namespaces === true ? 0 : CLONE_NAMESPACE_FLAGS, jt: "deny", jf: "allow" },

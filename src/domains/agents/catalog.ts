@@ -19,7 +19,7 @@ interface AgentCatalogSections {
  * run is about the work, and the model needs somewhere else to go than a sixth
  * dispatch.
  */
-export const FLEET_ANTI_CHURN_RULE =
+const FLEET_ANTI_CHURN_RULE =
 	"Fleet anti-churn guard: do not repeat the same target files and goal while an identical run is pending or after an unresolved identical failure; collect its result, address the failure, or change approach. Once earlier runs have settled and the operator merged, discarded, or kept their work, a new operator request may dispatch the same task again. Past session runs alone do not block a new request. If a tool guard blocks a call, report its guard name and the action it requires.";
 
 /**

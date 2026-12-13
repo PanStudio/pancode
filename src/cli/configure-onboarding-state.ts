@@ -196,16 +196,19 @@ export function draftDescriptor(
 			: answers.credential === "keep" && runtime.auth === "api-key"
 				? (answers.existing?.auth?.apiKeyRef ?? runtime.id)
 				: undefined;
+	const sameRuntime = answers.existing?.runtime === runtime.id;
 	const configured = buildDescriptor(runtime, answers.connectionId ?? runtime.id, {
 		...(answers.url !== undefined ? { url: answers.url } : {}),
 		...(withModel && answers.model !== undefined ? { model: answers.model } : {}),
 		...(answers.apiKeyEnv !== undefined ? { apiKeyEnv: answers.apiKeyEnv } : {}),
 		...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
 		...(runtime.auth === "oauth"
-			? { oauthProfile: answers.existing?.auth?.oauthProfile ?? runtime.oauthProviderId ?? runtime.id }
+			? {
+					oauthProfile:
+						(sameRuntime ? answers.existing?.auth?.oauthProfile : undefined) ?? runtime.oauthProviderId ?? runtime.id,
+				}
 			: {}),
 	});
-	const sameRuntime = answers.existing?.runtime === runtime.id;
 	const descriptor = { ...(sameRuntime ? answers.existing : {}), ...configured };
 	if (!supportFor(runtime).supportsCustomUrl) delete descriptor.url;
 	if (!withModel) delete descriptor.defaultModel;

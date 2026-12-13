@@ -84,20 +84,6 @@ function renderReportBlock(draft: ReportDraft, share?: ReportSharePointer): stri
 	return `<details><summary>${REPORT_DETAILS_SUMMARY}</summary>\n\n\`\`\`${REPORT_BLOCK_TAG}\n${lines.join("\n")}\n\`\`\`\n</details>`;
 }
 
-/** The first `pancode-report` block's `key: value` lines, as R-05's labeler reads them; null when there is none. */
-export function parseReportBlock(body: string): Record<string, string> | null {
-	const lines = body.split(/\r?\n/u);
-	const start = lines.findIndex((line) => line.trim() === `\`\`\`${REPORT_BLOCK_TAG}`);
-	if (start < 0) return null;
-	const fields: Record<string, string> = {};
-	for (const line of lines.slice(start + 1)) {
-		if (line.trim().startsWith("```")) return fields;
-		const match = /^([a-z][a-z0-9_-]*):\s*(.*?)\s*$/u.exec(line);
-		if (match?.[1] !== undefined && !(match[1] in fields)) fields[match[1]] = match[2] ?? "";
-	}
-	return null;
-}
-
 /** The identity a draft renders under: this machine's now, plus whatever the draft recorded where it was composed. */
 export function draftIdentity(draft: Pick<ReportDraft, "identity">, current: LocalIdentity): LocalIdentity {
 	const saved = draft.identity;

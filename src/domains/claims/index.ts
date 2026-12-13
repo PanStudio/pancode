@@ -2,15 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export type { ClaimSealBinding } from "./binding.js";
 export { claimSealReader } from "./binding.js";
-export { claimCheckLabel, claimFromVerifyResult, claimRecordId } from "./capture.js";
-export { claimsDeliveryMessage, createClaimsDeliveryRegistrations } from "./delivery.js";
-export {
-	claimStatuses,
-	contradictionConditions,
-	deriveClaimEdges,
-	overturnedAgreements,
-	supersedeConditions,
-} from "./edges.js";
+export { claimCheckLabel, claimFromVerifyResult } from "./capture.js";
+export { createClaimsDeliveryRegistrations } from "./delivery.js";
+export { claimStatuses, contradictionConditions, supersedeConditions } from "./edges.js";
 export type { CheckRun, HypothesisState } from "./hypotheses.js";
 export { hypothesesFromSlate, hypothesisStatuses } from "./hypotheses.js";
 export type { AcceptedWorkerSlates, AgentLedgerPostView } from "./record.js";
@@ -28,14 +22,11 @@ export {
 export type { ClaimsLogRead } from "./store.js";
 export {
 	appendCheckStarts,
-	appendClaims,
 	appendHypotheses,
 	appendHypothesisTests,
 	CLAIMS_LOG_MAX_CLAIMS,
 	claimsCaptureCheckout,
 	claimsEvicted,
-	claimsIndexPath,
-	claimsLogPath,
 	claimsProjectRoot,
 	compactClaimsLog,
 	readClaims,

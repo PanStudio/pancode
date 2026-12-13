@@ -4,8 +4,6 @@ import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
 
 import { readSettings } from "../core/config.js";
-import { canOpenBrowser, openBrowser } from "../core/open-browser.js";
-import { proxyEnvSummary } from "../core/proxy-env.js";
 import { mainRoute } from "../core/route-layers.js";
 import {
 	authNotRequiredStatus,
@@ -21,18 +19,11 @@ import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { askYesNo } from "./ask.js";
 import { railPrefix } from "./configure-connection.js";
+import { loginOAuthRuntime } from "./configure-oauth.js";
 import { offerCopilotSignIn } from "./copilot-sign-in.js";
 import { createInstallPresenter } from "./install-presenter.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
-import { createDelayedManualCodeInput } from "./oauth-manual-input.js";
-import {
-	chooseOAuthMethod,
-	describeOAuthError,
-	NO_LOCAL_BROWSER_LINE,
-	type OAuthMethodPreference,
-	oauthUrlLines,
-	promptOAuthSelection,
-} from "./oauth-select.js";
+import type { OAuthMethodPreference } from "./oauth-select.js";
 import {
 	CONNECTABLE_LIST_CAPTION,
 	type ConnectableProviderRow,
@@ -373,56 +364,20 @@ async function runLogin(args: ReadonlyArray<string>): Promise<number> {
 	}
 
 	if (resolved.runtime.id === "copilot-sdk") return loginCopilotSdk();
-	const auth = openAuthStorage();
-	if (resolved.runtime.authNotice) process.stdout.write(`note: ${resolved.runtime.authNotice}\n`);
 	if (resolved.runtime.auth === "oauth") {
 		const rl = createInterface({ input, output });
-		const preference = parsed.method ?? (canOpenBrowser() ? "browser" : "device");
-		const manualCodeInput = createDelayedManualCodeInput(
-			rl,
-			"Paste verification code if the browser flow does not return automatically: ",
-		);
 		try {
-			await auth.login(resolved.authConnection.providerId, {
-				onAuth: ({ url, instructions }) => {
-					const opened = preference === "browser" && openBrowser(url);
-					process.stdout.write(`${oauthUrlLines(url, instructions, opened).join("\n")}\n`);
-					if (preference === "browser")
-						process.stdout.write("Waiting for the browser callback. A manual code prompt will appear if needed.\n");
-				},
-				onDeviceCode: ({ verificationUri, userCode }) => {
-					process.stdout.write(`${verificationUri}\n`);
-					process.stdout.write(`Enter code: ${userCode}\n`);
-				},
-				onPrompt: async (prompt) => {
-					const answer = await rl.question(`${prompt.message}${prompt.allowEmpty ? " " : ": "}`);
-					return prompt.allowEmpty ? answer : answer.trim();
-				},
-				onSelect: (prompt) => {
-					const method = chooseOAuthMethod(prompt, preference);
-					if (method === undefined) return promptOAuthSelection(rl, prompt);
-					if (method !== "browser" && parsed.method === undefined) process.stdout.write(`${NO_LOCAL_BROWSER_LINE}\n`);
-					return Promise.resolve(method);
-				},
-				onManualCodeInput: manualCodeInput.onManualCodeInput,
-				onProgress: (message) => {
-					process.stderr.write(`${message}\n`);
-				},
+			const connected = await loginOAuthRuntime(rl, resolved.runtime, {
+				profile: resolved.authConnection.providerId,
+				...(parsed.method !== undefined ? { method: parsed.method } : {}),
 			});
-			// The OAuth handshake succeeding says nothing about the credential
-			// reaching disk; auth.login() writes through the same swallowing
-			// persist() the API-key path uses.
-			if (credentialWriteFailed(auth, `credential for ${resolved.authConnection.providerId} was not stored`)) return 1;
-			printOk(`authenticated ${resolved.authConnection.providerId}`);
-			return 0;
-		} catch (error) {
-			printError(describeOAuthError(error, proxyEnvSummary()));
-			return 1;
+			return connected ? 0 : 1;
 		} finally {
-			manualCodeInput.cancel();
 			rl.close();
 		}
 	}
+	const auth = openAuthStorage();
+	if (resolved.runtime.authNotice) process.stdout.write(`note: ${resolved.runtime.authNotice}\n`);
 
 	if (resolved.runtime.auth !== "api-key") {
 		// Where a runtime id copied off `pancode configure --list` lands when it is

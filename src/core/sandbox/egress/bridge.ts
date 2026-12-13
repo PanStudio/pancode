@@ -47,9 +47,6 @@ export interface EgressReport {
 
 /** One proxied launch's host side, alive until the command exits. */
 export interface EgressSession {
-	receipts(): EgressReceipt[];
-	/** Loopback ports a process in the launch's namespace is listening on, other than the proxy's. */
-	listeningPorts(): number[];
 	/** Records the listening ports now, before a stop kills the namespace. */
 	sampleListeners(): void;
 	report(exitCode: number | null): EgressReport;
@@ -106,6 +103,7 @@ export function bridgeEgress(child: ChildProcess, plan: EgressBridgePlan): Egres
 		child.removeListener("message", onMessage);
 		proxy?.close();
 	};
+	// Loopback ports a process in the launch's namespace is listening on, other than the proxy's.
 	const listeningPorts = (): number[] =>
 		child.pid === undefined ? [] : namespaceListeningPorts(child.pid, EGRESS_PROXY_PORT);
 	// The namespace is gone by the time the launch exits, so the servers still listening at its end are the
@@ -125,8 +123,6 @@ export function bridgeEgress(child: ChildProcess, plan: EgressBridgePlan): Egres
 		close();
 	});
 	return {
-		receipts: () => proxy?.receipts() ?? [],
-		listeningPorts,
 		sampleListeners,
 		report: (exitCode) => ({
 			receipts: proxy?.receipts() ?? [],

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawnSync } from "node:child_process";
 import { findExecutableOnPath } from "../lib/programs/resolve.js";
+import { releaseRawMode } from "./select.js";
 
 interface SignInPrompt {
 	confirm(question: string): Promise<boolean>;
@@ -28,6 +29,7 @@ export async function offerCopilotSignIn(prompt: SignInPrompt): Promise<boolean>
 	const shown = copilot ? "copilot login" : "gh auth login";
 	if (!(await prompt.confirm(`GitHub Copilot is not signed in. Run \`${shown}\` now?`))) return false;
 	prompt.pause?.();
+	releaseRawMode();
 	try {
 		const run = spawnSync(command.file, command.args, { stdio: "inherit" });
 		return run.status === 0;

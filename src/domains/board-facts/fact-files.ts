@@ -17,7 +17,7 @@ import {
 } from "./types.js";
 
 /** A fact file above this size is not read. */
-export const FACT_FILE_MAX_BYTES = 64 * 1024;
+const FACT_FILE_MAX_BYTES = 64 * 1024;
 /** Only the newest fact files by modification time are read. */
 const FACT_FILES_MAX = 500;
 const STRING_MAX = 200;

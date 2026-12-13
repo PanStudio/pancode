@@ -114,7 +114,7 @@ function escapeReach(call: ClassifierCall, roots: ReadonlyArray<string>, cwdBase
 		if (steps.length === 0) return "PanCode cannot read its command as steps";
 		for (const step of steps) {
 			if (step.truncatingRedirects.length > 0) return "it redirects output into a file";
-			const operand = stepScriptOperand(step);
+			const operand = stepScriptOperand(step, true);
 			if (operand === undefined) return "a step of its command runs something other than a script file";
 			spelled.push(operand);
 			for (const assignment of step.assignments ?? []) {

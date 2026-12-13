@@ -7,6 +7,7 @@ import type { ObservedProof } from "../../core/hoare.js";
 import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { shellJoin } from "../../core/shell-quote.js";
+import { scanShellLike } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
@@ -28,7 +29,6 @@ import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
 import { detectAllValidationCommands, observedValidationCommand } from "./protected-artifacts.js";
 import { COMPOUND_COMMAND_WORDS } from "./shell-command-verdict.js";
-import { scanShellLike } from "./shell-scan.js";
 import { type ShellStep, shellSteps } from "./shell-segments.js";
 
 /**

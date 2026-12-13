@@ -3,8 +3,10 @@
 import { COMMAND_EVIDENCE_REF_PREFIX } from "./command-evidence.js";
 import { recordClaim } from "./promotion.js";
 import { memoryTerms, rankMemoryByRelevance } from "./relevance.js";
+import { hasNoteEvidence } from "./store.js";
 import type { TaskMemoryEntry, TaskMemorySnapshot } from "./task-bank.js";
-import { AGENT_NOTE_EVIDENCE_PREFIX, type MemoryRecord, type MemoryRetrievalOptions } from "./types.js";
+import type { MemoryRecord, MemoryRetrievalOptions } from "./types.js";
+import { collapseWhitespace } from "./util.js";
 
 export const MEMORY_RECALL_DEFAULT_LIMIT = 8;
 export const MEMORY_RECALL_MAX_LIMIT = 20;
@@ -79,15 +81,15 @@ export function renderMemoryRecall(hits: ReadonlyArray<MemoryRecallHit>): string
 	if (hits.length === 0) return "No task memory, lesson or note matched the query.";
 	const lines: string[] = [];
 	for (const hit of hits) {
-		const text = compact(hit.text);
+		const text = collapseWhitespace(hit.text);
 		if (hit.source === "task") {
 			lines.push(`- [${hit.id}] task ${hit.kind}: ${text}`);
 			continue;
 		}
 		const layer = hit.layer === "note" ? "note, unverified" : "lesson";
 		lines.push(`- [${hit.id}] durable scope=${hit.scope} ${layer}, ${EVIDENCE_LABEL[hit.evidence]}: ${text}`);
-		if (hit.appliesWhen.length > 0) lines.push(`  Applies when: ${hit.appliesWhen.map(compact).join("; ")}.`);
-		if (hit.avoidWhen.length > 0) lines.push(`  Avoid when: ${hit.avoidWhen.map(compact).join("; ")}.`);
+		if (hit.appliesWhen.length > 0) lines.push(`  Applies when: ${hit.appliesWhen.map(collapseWhitespace).join("; ")}.`);
+		if (hit.avoidWhen.length > 0) lines.push(`  Avoid when: ${hit.avoidWhen.map(collapseWhitespace).join("; ")}.`);
 	}
 	return lines.join("\n");
 }
@@ -107,11 +109,7 @@ const EVIDENCE_LABEL: Readonly<Record<MemoryRecallEvidence, string>> = {
  */
 function memoryNoteRecord(record: MemoryRecord): boolean {
 	return (
-		!record.approved &&
-		(record.regressions?.length ?? 0) === 0 &&
-		record.scope === "repo" &&
-		(record.evidenceRefs.some((ref) => /^(?:command|source):/u.test(ref)) ||
-			record.provenance?.evidenceId?.startsWith(AGENT_NOTE_EVIDENCE_PREFIX) === true)
+		!record.approved && (record.regressions?.length ?? 0) === 0 && record.scope === "repo" && hasNoteEvidence(record)
 	);
 }
 
@@ -127,8 +125,4 @@ function recallEvidence(record: MemoryRecord): MemoryRecallEvidence {
 function clampLimit(limit: number | undefined): number {
 	if (limit === undefined || !Number.isFinite(limit)) return MEMORY_RECALL_DEFAULT_LIMIT;
 	return Math.min(MEMORY_RECALL_MAX_LIMIT, Math.max(1, Math.floor(limit)));
-}
-
-function compact(value: string): string {
-	return value.replace(/\s+/g, " ").trim();
 }

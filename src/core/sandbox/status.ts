@@ -41,8 +41,12 @@ interface SandboxStatus {
 	degraded: string | null;
 	unixSockets: UnixSocketMode;
 	wsl: "wsl1" | "wsl2" | null;
-	/** Default-autonomy shell commands of the main session: in the sandbox, on the approval rails only, or setting off. */
-	main: "contained" | "rails" | "off";
+	/**
+	 * Default-autonomy shell commands of the main session: in the sandbox, on the approval rails only, setting off,
+	 * or `refused`: admitted as contained, then refused at spawn because `safety.egress.main.mode` needs bubblewrap
+	 * to isolate their network and it cannot here.
+	 */
+	main: "contained" | "rails" | "off" | "refused";
 	/** A native worker dispatched to this host: in the sandbox, refused at admission, allowed to run unconfined, or off. */
 	localWorker: "contained" | "refused" | "unconfined" | "off";
 	/**
@@ -62,6 +66,8 @@ interface SandboxStatusInput {
 	unconfinedLocalWorkers: boolean;
 	/** Worker commands keep the open host network (`safety.egress.workers.mode: open`), so they need no network isolation. */
 	workerNetwork: boolean;
+	/** Main-session commands keep the open host network (`safety.egress.main.mode: open`), so they need no network isolation. */
+	mainNetwork: boolean;
 	workerIsolationMode?: WorkerIsolationMode;
 }
 
@@ -78,6 +84,7 @@ function sandboxStatus(input: SandboxStatusInput): SandboxStatus {
 	const outcome = sandboxOutcome(setting, availability);
 	const usable = sandboxUsable(setting, availability);
 	const workerUsable = usable && (input.workerNetwork || input.networkIsolation === null);
+	const mainUsable = usable && (input.mainNetwork || input.networkIsolation === null);
 	// Process isolation needs bwrap with its seccomp baseline and a network namespace whatever the egress mode.
 	const isolable =
 		usable && availability.backend === "bwrap" && availability.degraded === undefined && input.networkIsolation === null;
@@ -98,7 +105,7 @@ function sandboxStatus(input: SandboxStatusInput): SandboxStatus {
 		degraded: availability.degraded ?? null,
 		unixSockets: input.unixSockets,
 		wsl: input.wsl,
-		main: setting === "off" ? "off" : usable ? "contained" : "rails",
+		main: setting === "off" ? "off" : mainUsable ? "contained" : usable ? "refused" : "rails",
 		localWorker:
 			setting === "off"
 				? "off"
@@ -116,7 +123,7 @@ export function hostSandboxStatus(safety: {
 	sandbox: SandboxMode;
 	sandboxUnixSockets: UnixSocketMode;
 	sandboxUnconfinedLocalWorkers: boolean;
-	egress: { workers: { mode: EgressMode } };
+	egress: { main: { mode: EgressMode }; workers: { mode: EgressMode } };
 	workerIsolation?: WorkerIsolationMode;
 }): SandboxStatus {
 	const availability = sandboxAvailability();
@@ -128,6 +135,7 @@ export function hostSandboxStatus(safety: {
 		wsl: process.platform === "linux" ? wslKind() : null,
 		unconfinedLocalWorkers: safety.sandboxUnconfinedLocalWorkers,
 		workerNetwork: safety.egress.workers.mode === "open",
+		mainNetwork: safety.egress.main.mode === "open",
 		...(safety.workerIsolation !== undefined ? { workerIsolationMode: safety.workerIsolation } : {}),
 	});
 }
@@ -159,7 +167,9 @@ export function sandboxStatusLine(status: SandboxStatus): string {
 			? "main shell contained"
 			: status.main === "rails"
 				? "main shell not sandboxed (approval rails only)"
-				: "main shell not sandboxed (safety.sandbox off)",
+				: status.main === "refused"
+					? "main shell commands refused: safety.egress.main.mode needs bubblewrap network isolation (set it to open to run them unmonitored)"
+					: "main shell not sandboxed (safety.sandbox off)",
 	);
 	parts.push(
 		status.localWorker === "contained"

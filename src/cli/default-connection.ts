@@ -46,17 +46,17 @@ export type RuntimeComponentInspector = (id: RuntimeComponentId) => RuntimeCompo
  * Whether a user has made a route choice in this home before the current launch.
  *
  * The file's existence cannot say so: the installer's post-install step,
- * `doctor --fix` and a non-TTY first boot all write the scaffold. A choice
- * leaves a connection or a chat route behind, so the raw file is read for either;
- * adopting a detected route adds a connection, so a home that adopted once stays
- * returning. Call this before `initializePancodeHome()`, which writes the file.
+ * `doctor --fix` and a non-TTY first boot all write the scaffold. A route choice
+ * needs a connection, so the raw file is read for one; adopting a detected route
+ * adds a connection, so a home that adopted once stays returning. Call this
+ * before `initializePancodeHome()`, which writes the file.
  */
 export function homeIsReturning(): boolean {
 	const read = readSettingsDocument(join(resolvePancodeDirs().config, "settings.yaml"));
 	if (read.kind !== "parsed") return false;
-	const raw = read.document as { connections?: unknown; chat?: { connection?: unknown } } | null;
+	const raw = read.document as { connections?: unknown } | null;
 	if (!raw || typeof raw !== "object") return false;
-	return (Array.isArray(raw.connections) && raw.connections.length > 0) || (raw.chat?.connection ?? null) !== null;
+	return Array.isArray(raw.connections) && raw.connections.length > 0;
 }
 
 /**

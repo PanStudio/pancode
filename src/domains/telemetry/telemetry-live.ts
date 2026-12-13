@@ -631,9 +631,10 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 		};
 	};
 
-	const mergeAccountQuota = (binding: Binding): void => {
+	const mergeAccountQuota = (binding: Binding, records?: Iterable<TelemetryRecord>): void => {
 		let changed = false;
-		const processQuota = processFollower.quotaValues();
+		const source = records ?? processFollower.quotaValues();
+		const processQuota = Array.isArray(source) ? source : [...source];
 		for (const node of binding.nodes.values()) changed = mergeNodeAccountQuota(node, processQuota) || changed;
 		if (changed) {
 			binding.version += 1;
@@ -647,8 +648,8 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 	 */
 	const processFollower = createProcessFollower({
 		loadHostQuotaRecords: async () => (await load()).loadHostQuotaRecordsAsync?.(options.stateDir()),
-		onQuotaUpdated: () => {
-			if (current) mergeAccountQuota(current);
+		onQuotaUpdated: (records) => {
+			if (current) mergeAccountQuota(current, records);
 		},
 		markDirty,
 	});
@@ -669,7 +670,7 @@ export function createLiveTelemetryModel(options: LiveTelemetryOptions): LiveTel
 	};
 	const open = async (sessionId: string): Promise<TelemetryView | null> => {
 		const source = await (await load()).loadSessionTelemetrySourceAsync(options.stateDir(), sessionId);
-		return source ? telemetryView(source, scope, verifiedRuns) : null;
+		return source ? telemetryView(source, scope) : null;
 	};
 
 	return {

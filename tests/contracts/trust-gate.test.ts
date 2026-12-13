@@ -24,7 +24,7 @@ import {
 import { runDoctorHarnessChecks } from "../../src/domains/install/doctor/harness.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import { loadUserHooks, userHookToRegistration } from "../../src/domains/middleware/hooks.js";
-import { buildUserHookRegistrations, spawnSyncCommandRunner } from "../../src/domains/middleware/hooks-io.js";
+import { buildUserHookRegistrations, spawnAsyncCommandRunner } from "../../src/domains/middleware/hooks-io.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { createExtensionReloadCoordinator } from "../../src/entry/extension-reload.js";
 import { middlewareOwner } from "../harness/middleware-owner.js";
@@ -499,11 +499,14 @@ test("S3-02: a registered command hook receives a safe environment and preserves
 		const workspace = join(home.dir, "workspace");
 		mkdirSync(workspace, { recursive: true });
 		try {
-			const host = spawnSyncCommandRunner(workspace, () => [])(dial, { timeoutMs: 10_000, origin: "project" });
+			const host = await spawnAsyncCommandRunner(workspace, () => [])(dial, { timeoutMs: 10_000, origin: "project" });
 			strictEqual(host.code, 0, host.stderr);
 			strictEqual(host.launch?.confinement, "unconfined");
 			strictEqual(host.launch?.why, "not-opted-in");
-			const confined = spawnSyncCommandRunner(workspace, () => ["hooks"])(dial, { timeoutMs: 10_000, origin: "project" });
+			const confined = await spawnAsyncCommandRunner(workspace, () => ["hooks"])(dial, {
+				timeoutMs: 10_000,
+				origin: "project",
+			});
 			if (sandboxAvailability().available) {
 				strictEqual(confined.code, 3, confined.stderr);
 				strictEqual(confined.launch?.confinement, "sandboxed");
@@ -535,10 +538,7 @@ test("after_tool and turn_end await mixed user declarations in order, once per o
 			registrations: hooks.map((hook) =>
 				userHookToRegistration(hook, {
 					recordReceipt: (receipt) => receipts.push(receipt.hookId),
-					runCommand: () => {
-						throw new Error("unexpected synchronous command");
-					},
-					runCommandAsync: async () => ({ code: 0, stdout: "first", stderr: "", timedOut: false }),
+					runCommand: async () => ({ code: 0, stdout: "first", stderr: "", timedOut: false }),
 				}),
 			),
 		});

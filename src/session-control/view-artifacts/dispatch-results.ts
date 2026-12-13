@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { join } from "node:path";
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { renderCompactCount, renderPricing } from "../../core/telemetry/render.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -7,7 +8,7 @@ import type { SessionEntry } from "../../domains/session/entries.js";
 import { readRunRecordAsync, telemetryJournalPath, telemetryRunDirectory } from "../../domains/telemetry/index.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import type { ArtifactProvider, ArtifactProviderDeps, ViewArtifact } from "../view-artifacts.js";
-import { listRunEnvelopes, runLedgerPath } from "./run-ledger.js";
+import { listRunEnvelopes } from "./run-ledger.js";
 import { formatLocalTime, renderRunChanges, runTitle, settledRunView } from "./run-records.js";
 import {
 	maybeSizeBytes,
@@ -53,7 +54,7 @@ export class DispatchArtifactProvider implements ArtifactProvider {
 	async list(): Promise<ViewArtifact[]> {
 		const runs = listRunEnvelopes(this.deps);
 		const entries = sessionEntries(this.deps);
-		const ledgerPath = runLedgerPath(this.deps.stateDir);
+		const ledgerPath = join(this.deps.stateDir, "runs.json");
 		return runs.map((env) => {
 			const journalPath = telemetryJournalPath(telemetryRunDirectory(this.deps.stateDir, env.id));
 			const path = maybeSizeBytes(journalPath) !== undefined ? journalPath : ledgerPath;

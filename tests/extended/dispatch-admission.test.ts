@@ -25,20 +25,21 @@ import {
 } from "../../src/domains/dispatch/admission.js";
 import { AdmissionCanceledError, AdmissionTimedOutError } from "../../src/domains/dispatch/admission-error.js";
 import type { AdmissionQueueRequest } from "../../src/domains/dispatch/admission-queue.js";
-import { createAdmissionQueue, orderAdmissionRequests } from "../../src/domains/dispatch/admission-queue.js";
+import { createAdmissionQueue } from "../../src/domains/dispatch/admission-queue.js";
 import { admissionWriteBoundaries } from "../../src/domains/dispatch/admission-scope.js";
 import { routeValidationProjection } from "../../src/domains/dispatch/attempt-admit.js";
 import { failAttemptSeat, seatAttempt } from "../../src/domains/dispatch/attempt-ledger.js";
 import { assessCapabilityMismatch } from "../../src/domains/dispatch/capability-match.js";
 import type { CapacityLease, LeaseOwnerProbe } from "../../src/domains/dispatch/capacity-lease.js";
 import {
-	acquireCapacityLease,
+	acquireCapacityLeaseUnsafe,
 	capacityLeaseUsage,
 	capacityStateLockPath,
 	claimLeaseCacheLane,
 	claimMainCacheLane,
 	readCapacityStateUnsafe,
 	releaseMainCacheLanes,
+	withAdmissionLockSync,
 } from "../../src/domains/dispatch/capacity-lease.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { type AgentRoleFacts, agentRoleFactsResolver } from "../../src/domains/dispatch/execution-role.js";
@@ -499,8 +500,12 @@ describe("dispatch admission boundary", () => {
 		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1);
 		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1, "a held lane is kept");
 		strictEqual(claimMainCacheLane({ key: "other head", conversation: "elsewhere", probe }), 0);
-		const peerLease = acquireCapacityLease({ assignmentId: "peer-worker", hostId: "local", limits, ...asPeer });
-		const ownLease = acquireCapacityLease({ assignmentId: "own-worker", hostId: "local", limits, probe });
+		const peerLease = withAdmissionLockSync(() =>
+			acquireCapacityLeaseUnsafe({ assignmentId: "peer-worker", hostId: "local", limits, ...asPeer }),
+		);
+		const ownLease = withAdmissionLockSync(() =>
+			acquireCapacityLeaseUnsafe({ assignmentId: "own-worker", hostId: "local", limits, probe }),
+		);
 		strictEqual(await claimLeaseCacheLane(peerLease.leaseId, "worker head", { probe }), 0);
 		strictEqual(await claimLeaseCacheLane(ownLease.leaseId, "worker head", { probe }), 1);
 		deepStrictEqual(readCapacityStateUnsafe().leases.find((l) => l.leaseId === ownLease.leaseId)?.cacheLane, {
@@ -510,7 +515,9 @@ describe("dispatch admission boundary", () => {
 		strictEqual(capacityLeaseUsage({ probe }).global, 2);
 		peerAlive = false;
 		strictEqual(claimMainCacheLane({ key: "head", conversation: "next", probe }), 0);
-		const later = acquireCapacityLease({ assignmentId: "later-worker", hostId: "local", limits, probe });
+		const later = withAdmissionLockSync(() =>
+			acquireCapacityLeaseUnsafe({ assignmentId: "later-worker", hostId: "local", limits, probe }),
+		);
 		strictEqual(await claimLeaseCacheLane(later.leaseId, "worker head", { probe }), 0);
 		releaseMainCacheLanes(undefined);
 		strictEqual(claimMainCacheLane({ key: "head", conversation: "ours", probe }), 1);
@@ -1243,10 +1250,13 @@ describe("dispatch admission boundary", () => {
 	});
 
 	it("orders capacity requests deterministically and fails closed at the queue bound", async () => {
+		const ordered = createAdmissionQueue<string>({ maxSize: 8, now: () => 10 });
+		const orderedPending = [queued("b"), queued("a"), queued("urgent", 1)].map((request) => ordered.enqueue(request));
 		deepStrictEqual(
-			orderAdmissionRequests([queued("b"), queued("a"), queued("urgent", 1)]).map((entry) => entry.requestId),
-			["urgent", "a", "b"],
+			orderedPending.map(() => ordered.admitNext(10)?.requestId),
+			["urgent", "b", "a"],
 		);
+		await Promise.all(orderedPending);
 		const queue = createAdmissionQueue<string>({ maxSize: 1, now: () => 10 });
 		const first = queue.enqueue(queued("first"));
 		await rejects(queue.enqueue(queued("second")), /queue full/u);

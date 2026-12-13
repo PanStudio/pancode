@@ -237,14 +237,6 @@ export function appendEntry(state: SessionManagerState, input: SessionEntryInput
 	return entry;
 }
 
-export function replaceEntries(state: SessionManagerState, entries: ReadonlyArray<SessionEntry>): void {
-	for (const entry of entries) {
-		if (!isSessionEntry(entry)) throw new Error("session.replaceEntries: invalid entry");
-	}
-	// The rewrite is a new inode, so the index's next read reparses it.
-	state.writer.replaceEntries(entries);
-}
-
 function currentEntriesIndex(state: SessionManagerState): SessionEntriesIndex {
 	state.entriesIndex ??= new SessionEntriesIndex(sessionPaths(state.meta).current);
 	return state.entriesIndex;

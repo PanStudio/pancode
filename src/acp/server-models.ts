@@ -6,6 +6,7 @@
  * model selection errors.
  */
 
+import { dataClassOf } from "../core/data-class.js";
 import { sandboxAvailability } from "../core/sandbox/availability.js";
 import { mainShellContained } from "../core/sandbox/main-session.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
@@ -199,6 +200,7 @@ export function safeConnectionProjection(
 		...(typeof status.available === "boolean" ? { available: status.available } : {}),
 		...(status.health?.status !== undefined ? { health: status.health.status } : {}),
 		...(status.runtime?.tier !== undefined ? { tier: status.runtime.tier } : {}),
+		data: dataClassOf(status.connection, status.connection.defaultModel ?? null, status.runtime?.tier),
 		...(window !== undefined ? { contextWindow: known ? window : null } : {}),
 		modelsTruncated: allModels.length > models.length,
 	};

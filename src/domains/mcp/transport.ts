@@ -67,11 +67,11 @@ export interface McpTransportEvents {
  * answer is retried once after listing again.
  */
 export interface McpHttpBinding {
-	/** The era this server's origin answered in earlier in this process, or null when it must be probed. */
+	/** The era this endpoint URL answered in earlier in this process, or null when it must be probed. */
 	cachedEra(): "modern" | "legacy" | null;
 	/** The era the client settled on; the legacy era also names the revision the handshake negotiated. */
 	settleEra(era: "modern" | "legacy", protocolVersion: string): void;
-	/** The cached era proved wrong, so the next connection to the origin probes again. */
+	/** The cached era proved wrong, so the next connection to this endpoint URL probes again. */
 	forgetEra(): void;
 	/** The MCP address after the same-origin redirects the latest request followed. */
 	address(): URL;

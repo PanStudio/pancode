@@ -133,7 +133,7 @@ export function structuredContentJson(result: object): string | undefined {
 }
 
 /** Classify one decoded JSON value as a request, notification, or response, or name why it is none of them. */
-export function classifyJsonRpcMessage(value: unknown): JsonRpcMessage | McpError {
+function classifyJsonRpcMessage(value: unknown): JsonRpcMessage | McpError {
 	if (!isRecord(value)) return new McpError("protocol", "message is not a JSON object");
 	if (value.jsonrpc !== "2.0") return new McpError("protocol", 'message lacks jsonrpc: "2.0"');
 	if (typeof value.method === "string") {

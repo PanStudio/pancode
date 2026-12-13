@@ -348,7 +348,7 @@ export function createMcpClient(spec: McpServerSpec, options: McpClientOptions):
 	return "url" in spec ? createMcpHttpClient(spec, options) : createMcpStdioClient(spec, options);
 }
 
-export function createMcpHttpClient(spec: McpHttpServerSpec, options: McpClientOptions): McpClient {
+function createMcpHttpClient(spec: McpHttpServerSpec, options: McpClientOptions): McpClient {
 	return createMcpProtocolClient(
 		spec.id,
 		(events) =>
@@ -366,7 +366,7 @@ export function createMcpHttpClient(spec: McpHttpServerSpec, options: McpClientO
 	);
 }
 
-export function createMcpStdioClient(spec: McpStdioServerSpec, options: McpClientOptions): McpClient {
+function createMcpStdioClient(spec: McpStdioServerSpec, options: McpClientOptions): McpClient {
 	const initialCwd = containedCwd(spec, options.workspaceRoot);
 	if (initialCwd instanceof Error) throw new McpError("spawn", `mcp server ${spec.id}: ${initialCwd.message}`);
 	return createMcpProtocolClient(
@@ -396,7 +396,7 @@ export function createMcpStdioClient(spec: McpStdioServerSpec, options: McpClien
  * creation, with the events the transport reports; nothing is sent until the
  * first initialize starts it.
  */
-export function createMcpProtocolClient(
+function createMcpProtocolClient(
 	id: string,
 	openTransport: (events: McpTransportEvents) => McpTransport,
 	options: McpProtocolClientOptions,

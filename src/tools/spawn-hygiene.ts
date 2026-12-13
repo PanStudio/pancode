@@ -22,7 +22,7 @@ import { truncateUtf8 } from "./truncate-utf8.js";
 
 const SEARCH_SPAWN_TIMEOUT_MS = 30_000;
 const KILL_GRACE_MS = 3_000;
-export const SEARCH_STDERR_CAP_BYTES = 16 * 1024;
+const SEARCH_STDERR_CAP_BYTES = 16 * 1024;
 /** Stdout lines longer than this are dropped unbuffered (e.g. rg --json over a minified bundle). */
 const SEARCH_STDOUT_LINE_CAP_BYTES = 1024 * 1024;
 
@@ -33,7 +33,7 @@ function decodeBoundedUtf8(buffer: Buffer, capBytes = SEARCH_STDERR_CAP_BYTES): 
 }
 
 /** Decode UTF-8 lines incrementally with one fixed-size byte buffer, including without newlines. */
-export class BoundedDiagnosticDecoder {
+class BoundedDiagnosticDecoder {
 	private readonly buffer: Buffer;
 	private used = 0;
 	private truncated = false;

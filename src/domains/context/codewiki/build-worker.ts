@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { parentPort, workerData } from "node:worker_threads";
 import { gunzip } from "node:zlib";
 import { buildProjectOrientation } from "../orientation.js";
+import { wikiStaleness } from "../wiki/staleness.js";
 import { codemapPath, codewikiArtifactSummary, parseCodewikiRaw, readCodewiki, writeCodewiki } from "./artifact.js";
 import { executeCodewikiBuildOutcome } from "./build-operation.js";
 import type {
@@ -25,11 +26,7 @@ if (!port) throw new Error("codewiki build worker requires a worker_threads pare
 const data = workerData as CodewikiBuildWorkerData;
 
 const NAV_CACHE_LIMIT = 4;
-const PANCODE_MAP_PATHS = [
-	join("dist", "assets", "codemap.json.gz"),
-	join("dist", "assets", "codemap.json"),
-	join("dist", "assets", "codewiki.json"),
-];
+const PANCODE_MAP_PATHS = [join("dist", "assets", "codemap.json.gz"), join("dist", "assets", "codemap.json")];
 const gunzipAsync = promisify(gunzip);
 
 async function readPancodeCodewikiText(packageRoot: string): Promise<string> {
@@ -41,7 +38,7 @@ async function readPancodeCodewikiText(packageRoot: string): Promise<string> {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
 	}
-	return readFile(join(packageRoot, PANCODE_MAP_PATHS[0] as string), "utf8");
+	throw new Error(`bundled codemap not found at ${join(packageRoot, PANCODE_MAP_PATHS[0] as string)}`);
 }
 
 function errorFields(error: unknown): { ok: false; error: string; stack?: string } {
@@ -70,6 +67,9 @@ if ("resident" in data) {
 		}
 	};
 	const handle = async (request: NavWorkerRequest): Promise<{ result: NavWorkerOutcome; transfer?: [ArrayBuffer] }> => {
+		if (request.kind === "wiki-staleness") {
+			return { result: { navIndex: null, wikiStaleness: wikiStaleness(request.cwd) } };
+		}
 		if (request.kind === "pancode") {
 			const parsed = parseCodewikiRaw(await readPancodeCodewikiText(request.packageRoot));
 			if (!parsed) throw new Error("bundled artifact is not a valid codemap");

@@ -16,6 +16,7 @@ import {
 	createBackgroundCallJournal,
 	createBackgroundMemoryRouting,
 	createMemoryFlowAdmission,
+	memoryDataRefusal,
 	memoryRouteConfigured,
 } from "../../domains/memory/background-route.js";
 import type { MemoryGuardian } from "../../domains/memory/guardian.js";
@@ -127,7 +128,12 @@ export function wireBootMemory(input: BootMemoryInput) {
 		else writeDiagnostic(`[pancode:memory] ${line}\n`);
 	};
 	const memoryDiagnostic = (line: string): void => writeDiagnostic(`[pancode:memory] ${line}\n`);
-	const admitMemoryFlow = createMemoryFlowAdmission(admitModelFlow, () => session?.current()?.id ?? null, bus);
+	const admitMemoryFlow = createMemoryFlowAdmission(
+		admitModelFlow,
+		() => session?.current()?.id ?? null,
+		bus,
+		memoryDataRefusal(() => cells.effectiveSettingsForDispatch?.()),
+	);
 	const getCurrentMemoryEnabled = (): boolean =>
 		(cells.effectiveSettingsForDispatch?.().context.memory ?? memorySettings).enabled;
 	const memoryTelemetry = createTaskMemoryTelemetrySink();

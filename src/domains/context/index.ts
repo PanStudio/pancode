@@ -23,11 +23,9 @@ export {
 	codemapPath,
 	codewikiEntries,
 	readCodewiki,
-	writeCodewiki,
 } from "./codewiki/artifact.js";
 export { renderCodewikiDigest } from "./codewiki/digest.js";
 export { lazyCodeSkeleton } from "./codewiki/lazy-skeleton.js";
-export { CODEWIKI_VERSION } from "./codewiki/schema.js";
 export { renderEffectivePromptContext } from "./compiled-handbook.js";
 export type {
 	ContextContract,
@@ -39,8 +37,6 @@ export {
 	isStale,
 } from "./fingerprint.js";
 export {
-	BRIEFING_MIN_EXCERPT_BYTES,
-	BRIEFING_SEPARATOR,
 	type BriefingNotice,
 	type BriefingPart,
 	type BuiltBriefing,
@@ -54,10 +50,7 @@ export {
 	loadOperatorProfile,
 	renderOperatorProfile,
 } from "./operator-profile.js";
-export {
-	loadProjectPancodeMd,
-	serializePancodeMd,
-} from "./pancode-md.js";
+export { loadProjectPancodeMd } from "./pancode-md.js";
 export { compilePeerHandbook } from "./peer-handbook.js";
 export { type ProjectPreloadClass, selectProjectPreload } from "./preload.js";
 export {

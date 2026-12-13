@@ -12,15 +12,15 @@ import {
 	hubOriginLabel,
 } from "./hub-words.js";
 
-export type CatalogCopyMatch = "verified" | "changed" | "unverified" | "different";
+type CatalogCopyMatch = "verified" | "changed" | "unverified" | "different";
 
-export interface HubLineageFact {
+interface HubLineageFact {
 	readonly label: string;
 	readonly value: string;
 	readonly secondary?: true;
 }
 
-export interface CopyLineageEvidence {
+interface CopyLineageEvidence {
 	readonly ref: string;
 	readonly scope: string;
 	readonly state: string;
@@ -30,7 +30,7 @@ export interface CopyLineageEvidence {
 	readonly observedDigest?: string | undefined;
 }
 
-export interface CatalogLineageEvidence {
+interface CatalogLineageEvidence {
 	readonly ref: string;
 	readonly catalogOrigin: string;
 	readonly lineage?: HubLineage | undefined;
@@ -39,7 +39,7 @@ export interface CatalogLineageEvidence {
 	readonly version?: string | undefined;
 }
 
-export interface HubDiscoveryPackage extends CatalogLineageEvidence {
+interface HubDiscoveryPackage extends CatalogLineageEvidence {
 	readonly kind: HubEntryKind;
 	readonly name: string;
 	readonly category?: HubDomain | undefined;

@@ -66,7 +66,7 @@ function bashContextDisposition(policy: BashOutputPolicy): ToolResultContextDisp
 /** Canonical default attached by the builtin catalog and reused by direct registries. */
 export const BASH_DEFAULT_RESULT_DISPOSITION: ToolResultDisposition = {
 	presentation: {
-		...toolPresentationPolicy(ToolNames.Bash, undefined),
+		...toolPresentationPolicy(ToolNames.Bash),
 		maxBytes: BASH_DISPLAY_MAX_BYTES,
 		overflow: "tail",
 	},

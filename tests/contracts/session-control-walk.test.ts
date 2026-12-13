@@ -5,7 +5,7 @@
  * Slice 1 host session control (one test file, zero mocks of the logic under test).
  *
  * Exercises the real production modules:
- * - `createSessionControlMachine` & `canResumeSessionOwner` (`src/core/session-control-machine.ts`)
+ * - `createSessionControlMachine` (`src/core/session-control-machine.ts`)
  * - `foldSessionControlView`, `HEADLESS_TAKEOVER_EXIT_CODE`, `formatHeadlessTakeoverNotice` (`src/core/views/session-control.ts`)
  * - `createAttachHost` (`src/domains/attach/host.ts`) & `createAttachClientView`/`applyAttachEvent`/`attachInputCommand` (`src/domains/attach/client.ts`)
  *
@@ -20,7 +20,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-	canResumeSessionOwner,
 	createSessionControlMachine,
 	type HeadlessCallerExitEvent,
 	type SessionControlLinkConfig,
@@ -1739,11 +1738,6 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 		assert.notEqual(m1.incarnation, m2.incarnation);
 		assert.notEqual(m1.initialLinkId, m2.initialLinkId);
 		assert.notEqual(m1.initialGrantId, m2.initialGrantId);
-		assert.equal(canResumeSessionOwner("alive", false), false);
-		assert.equal(canResumeSessionOwner("foreign", false), false);
-		assert.equal(canResumeSessionOwner("unknown", false), false);
-		assert.equal(canResumeSessionOwner("gone", false), true);
-		assert.equal(canResumeSessionOwner("alive", true), true);
 
 		// Non-independent headless host refuses rescue.
 		const jobStarter: SessionControlLinkConfig = {

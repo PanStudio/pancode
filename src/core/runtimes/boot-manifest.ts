@@ -5,9 +5,10 @@
  *
  * Keep this module data-only. Importing full runtime descriptors here pulls
  * every probe, provider adapter, and completion implementation in front of the
- * first interactive frame. `builtin-runtime-boot-manifest.test.ts` compares
- * this projection with the canonical descriptors so the cheap copy cannot
- * silently drift.
+ * first interactive frame. Nothing compares this projection with the
+ * canonical descriptors since the test that did was removed (9902c3470e), so
+ * a descriptor change to an id, `credentialsEnvVar`, `decide()` or `chat: false`
+ * is copied here by hand.
  */
 
 import type {
@@ -28,6 +29,8 @@ export interface RuntimeBootMetadata {
 	oauthProviderId?: string;
 	/** The descriptor implements `decide()`. */
 	decides?: true;
+	/** The descriptor declares `defaultCapabilities.chat: false`. */
+	chat?: false;
 	decisionAlias?: DecisionAlias;
 }
 
@@ -57,21 +60,22 @@ export const BUILTIN_RUNTIME_BOOT_MANIFEST: ReadonlyArray<RuntimeBootMetadata> =
 		auth: "api-key",
 		credentialsEnvVar: "TYPESAFE_API_KEY",
 		decides: true,
+		chat: false,
 		decisionAlias: { name: "jev", defaultModel: TYPESAFE_DEFAULT_MODEL, profile: "jev" },
 	},
 	{ id: "lemonade-anthropic", kind: "http", tier: "local-native", auth: "api-key" },
 	{ id: "lemonade", kind: "http", tier: "local-native", auth: "api-key" },
 	{ id: "llamacpp", kind: "http", tier: "local-native", auth: "api-key" },
 	{ id: "llamacpp-anthropic", kind: "http", tier: "local-native", auth: "api-key" },
-	{ id: "llamacpp-completion", kind: "http", tier: "local-native", auth: "api-key" },
-	{ id: "llamacpp-embed", kind: "http", tier: "local-native", auth: "api-key" },
-	{ id: "llamacpp-rerank", kind: "http", tier: "local-native", auth: "api-key" },
+	{ id: "llamacpp-completion", kind: "http", tier: "local-native", auth: "api-key", chat: false },
+	{ id: "llamacpp-embed", kind: "http", tier: "local-native", auth: "api-key", chat: false },
+	{ id: "llamacpp-rerank", kind: "http", tier: "local-native", auth: "api-key", chat: false },
 	{ id: "lmstudio", kind: "http", tier: "local-native", auth: "api-key" },
 	{ id: "ollama", kind: "http", tier: "local-native", auth: "none" },
 	{ id: "anthropic-compat", kind: "http", tier: "protocol", auth: "api-key" },
 	{ id: "litellm", kind: "http", tier: "protocol", auth: "api-key" },
 	{ id: "openai-compat", kind: "http", tier: "protocol", auth: "api-key" },
-	{ id: "systemone", kind: "http", tier: "protocol", auth: "api-key", decides: true },
+	{ id: "systemone", kind: "http", tier: "protocol", auth: "api-key", decides: true, chat: false },
 	{ id: "sglang", kind: "http", tier: "local-native", auth: "api-key" },
 	{ id: "vllm", kind: "http", tier: "local-native", auth: "api-key" },
 	{ id: "claude-code", kind: "subprocess", tier: "subscription", auth: "claude-cli" },

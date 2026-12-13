@@ -28,7 +28,7 @@ import {
 /** Which caller's ceilings: the main session's agent commands, or a dispatched worker's. */
 type ResourceLimitScope = "main" | "workers";
 
-export type ResourceLimitState = { state: "enforced" } | { state: "unavailable" | "unsupported"; reason: string };
+type ResourceLimitState = { state: "enforced" } | { state: "unavailable" | "unsupported"; reason: string };
 
 /** What this host can bound per launch, limit by limit. */
 interface ResourceCapability {
