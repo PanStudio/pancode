@@ -50,6 +50,7 @@ import {
 	listSessionTargetsForCwd,
 	listSessionWorkspaces,
 } from "../domains/session/history.js";
+import { sessionActivityAt } from "../domains/session/index.js";
 import { resolveSessionTarget } from "../domains/session/names.js";
 import { foldSessionArtifacts, resolveSessionArtifactPath } from "../domains/session/session-artifacts.js";
 import {
@@ -249,15 +250,16 @@ function history(flags: Record<string, string | boolean | undefined>, allProject
 	const listing = allProjects ? allListing() : listSessionListing(process.cwd());
 	const readableItems = listing.sessions.map((meta) => {
 		const owner = sessionLiveOwner(meta);
+		const updatedAt = sessionActivityAt(meta);
 		return {
 			kind: "session" as const,
-			updatedAt: meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt,
+			updatedAt,
 			row: {
 				id: meta.id,
 				name: meta.name ?? null,
 				cwd: meta.cwd,
 				createdAt: meta.createdAt,
-				updatedAt: meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt,
+				updatedAt,
 				endedAt: meta.endedAt,
 				parentSessionId: meta.parentSessionId ?? null,
 				preview: meta.firstMessagePreview ?? null,
