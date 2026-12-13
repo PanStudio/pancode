@@ -63,18 +63,10 @@ export function connectionEndpoint(connection: Pick<CliConnection, "url" | "buil
 	return connection.url ?? (connection.builtIn ? "Built-in endpoint" : "Endpoint not reported");
 }
 
-/** Runtimes whose models route to separate backends, matching `MODEL_ROUTED_RUNTIMES` in `src/domains/providers/model-routed-provider.ts` (#50). */
-const MODEL_ROUTED_RUNTIMES: ReadonlySet<string> = new Set(["litellm", "openrouter"]);
-
 /**
- * Single data-class label for a connection card (#50).
- *
- * `CliConnections` carries one `DataClassFact` computed for the default model and does not carry
- * `modelRouter` or per-model data maps, so known router runtimes qualify the word as the default
- * model's rather than appearing to cover sibling models.
+ * Data-class label for a connection card (#50). The contract carries the default model's class only, so the card shows it
+ * beside the default model, where it cannot read as covering a router's other models.
  */
-export function connectionDataLabel(connection: Pick<CliConnection, "runtime" | "data">): string | null {
-	if (!connection.data) return null;
-	const word = dataClassWord(connection.data);
-	return MODEL_ROUTED_RUNTIMES.has(connection.runtime) ? `${word} (default model)` : word;
+export function connectionDataLabel(connection: Pick<CliConnection, "data">): string | null {
+	return connection.data ? dataClassWord(connection.data) : null;
 }

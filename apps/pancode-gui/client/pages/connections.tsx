@@ -176,7 +176,6 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 									<h2>{connection.id}</h2>
 									<p>
 										{connection.runtime} · {connection.tier}
-										{dataLabel ? ` · ${dataLabel}` : ""}
 									</p>
 									<p className="panel-marks">
 										<StatusMark {...connectionAvailability(connection)} />
@@ -185,7 +184,10 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 									<p className="config-path">{connectionEndpoint(connection)}</p>
 									<dl className="connection-card__model">
 										<dt>Default model</dt>
-										<dd>{connection.defaultModel ?? "Not reported"}</dd>
+										<dd>
+											{connection.defaultModel ?? "Not reported"}
+											{dataLabel ? ` · ${dataLabel}` : ""}
+										</dd>
 									</dl>
 									<details>
 										<summary>

@@ -526,13 +526,20 @@ function connectionDataClass(status: ConnectionStatus): DataClassFact {
 	return dataClassOf(status.connection, status.connection.defaultModel ?? null, status.runtime?.tier);
 }
 
-/** True when models on `status` can belong to different data classes (#50). */
+/** True when models on `status` can belong to different data classes, or the known models already do (#50). */
 function hasPerModelDataClass(status: ConnectionStatus): boolean {
-	return (
+	if (
 		status.connection.modelRouter === true ||
 		isModelRoutedRuntime(status.connection.runtime) ||
 		(status.connection.data !== undefined && typeof status.connection.data === "object")
+	) {
+		return true;
+	}
+	// A loopback Ollama serves local models beside `:cloud` ones, so classes can differ without a router (#50).
+	const classes = new Set(
+		knownModelsForStatus(status).map((model) => dataClassOf(status.connection, model, status.runtime?.tier).class),
 	);
+	return classes.size > 1;
 }
 
 /** Every configured and discovered model id the listing knows for `status`, deduplicated in order (#50). */
@@ -610,15 +617,14 @@ function connectionTableRow(
 	status: ConnectionStatus,
 	dataFact: DataClassFact,
 ): ConnectionTableRow {
-	const word = dataClassWord(dataFact);
 	return {
 		id: status.connection.id,
 		runtime: status.runtime ? status.runtime.id : status.connection.runtime,
 		auth: formatAuth(providers, status),
 		url: formatUrl(status),
 		model: status.connection.defaultModel ?? "-",
-		// Qualify routers and per-model data maps so the single cell never appears to cover sibling models (#50).
-		data: hasPerModelDataClass(status) ? `${word} (default model)` : word,
+		// The cell sits beside the default model it describes; other models get their own classes in the notes (#50).
+		data: dataClassWord(dataFact),
 		health: status.health.status,
 		caps: capabilityBadges(status.capabilities),
 		notes: formatNotes(status),
