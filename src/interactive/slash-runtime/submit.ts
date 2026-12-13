@@ -69,11 +69,23 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 			// is in the ledger yet, and a refused preflight must not leave a row
 			// that reads like a committed turn (issue #251).
 			let rowStatus: UserTurnStatus = "pending";
+			let settled: "pending" | "admitted" | "queued" = "pending";
+			let draftRestored: boolean | undefined;
+			// Restore at most once so a constrained-turn `onRefused` and the settlement `finally` never double-restore.
+			const restoreDraftOnce = (): boolean => {
+				if (draftRestored !== undefined) return draftRestored;
+				draftRestored = draft !== undefined && deps.restoreRefusedDraft?.(draft) === true;
+				return draftRestored;
+			};
 			if (!willQueue) {
 				deps.chatPanel.appendUser(sub.display?.text ?? sub.text, () => rowStatus);
 				if (sub.display?.note !== undefined) {
 					appendOperatorAside(sub.display.note, {
-						appendReplayBlock: (renderBlock) => deps.chatPanel.appendReplayBlock(renderBlock),
+						appendReplayBlock: (renderBlock) =>
+							deps.chatPanel.appendReplayBlock(
+								(width, detail, unbounded) => (rowStatus === "queued" ? [] : renderBlock(width, detail, unbounded)),
+								() => rowStatus === "pending",
+							),
 						requestRender: deps.requestRender,
 					});
 				}
@@ -109,15 +121,27 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 					: {}),
 				// Enter cleared the editor before this constrained turn was refused
 				// for the live run; the operator keeps the line to resend.
-				...(draft !== undefined && deps.restoreRefusedDraft ? { onRefused: () => deps.restoreRefusedDraft?.(draft) } : {}),
+				...(draft !== undefined && deps.restoreRefusedDraft
+					? {
+							onRefused: () => {
+								restoreDraftOnce();
+							},
+						}
+					: {}),
 				...(localGrant?.ok === true && deps.chat.attach !== undefined
 					? {
 							isAdmissionCurrent: () => deps.chat.attach?.checkInputGrant(localGrant.linkId, localGrant.grantId).ok === true,
 						}
 					: {}),
+				onQueued: () => {
+					settled = "queued";
+					if (!willQueue) rowStatus = "queued";
+					deps.requestRender();
+				},
 				onAdmitted: () => {
 					stamp("admission");
-					rowStatus = "committed";
+					settled = "admitted";
+					if (!willQueue) rowStatus = "committed";
 					deps.requestRender();
 					if (awaitAdmission) acknowledgeAdmission();
 				},
@@ -129,10 +153,12 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 					deps.io.stderr(`[interactive] chat failed: ${msg}\n`);
 				})
 				.finally(() => {
-					// Settlement without admission is a refusal: the probe failed, the
-					// overflow preflight blocked the request, or the submit became a
-					// steer. Say so on the row rather than leaving a phantom turn.
-					if (rowStatus === "pending") rowStatus = willQueue ? "committed" : "refused";
+					// Settlement without admission or queueing is a real refusal: restore the
+					// draft when the editor is empty and tell the operator where the text is.
+					if (settled === "pending") {
+						const restored = restoreDraftOnce();
+						if (!willQueue) rowStatus = restored ? "refused-restored" : "refused";
+					}
 					deps.requestRender();
 				});
 			return awaitAdmission ? Promise.race([admitted, settlement]) : settlement;

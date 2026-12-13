@@ -37,6 +37,19 @@ const OUTPUT_STYLE_CYCLE: readonly OutputStyle[] = ["compact", "standard", "deta
 /** The key of the run standing in for history a first layout has not laid out yet; it matches no layout. */
 const COLD_KEY = "cold";
 
+/**
+ * The closest rendered predecessor before `index`, skipping pending user rows hidden as `queued`
+ * so an entry after a hidden row neither opens a stray leading gap nor breaks card stacking.
+ */
+function previousVisibleEntry(transcript: readonly TranscriptEntry[], index: number): TranscriptEntry | undefined {
+	for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+		const candidate = transcript[cursor];
+		if (candidate?.role === "user" && candidate.status?.() === "queued") continue;
+		return candidate;
+	}
+	return undefined;
+}
+
 function shouldResetColdRelayout(
 	scope: ChatPanelScope,
 	runList: readonly EntryRun[],
@@ -138,7 +151,7 @@ function createIdleLayout(scope: ChatPanelScope) {
 				if (performance.now() >= deadline) return true;
 				const index = building.next;
 				const entry = transcript[index] as TranscriptEntry;
-				const previous = index > 0 ? transcript[index - 1] : undefined;
+				const previous = previousVisibleEntry(transcript, index);
 				const key = entry.role === "replayBlock" ? job.heightKey : job.key;
 				let rows = entryRenderCache.get(entry)?.get(key);
 				if (rows === undefined) {
@@ -161,7 +174,7 @@ function createIdleLayout(scope: ChatPanelScope) {
 					);
 					if (index >= transcript.length - capacity) rememberRender(entry, key, rows);
 				}
-				const gap = index > 0 && rows.length > 0 && !stacksUnder(entry, previous, job.detail);
+				const gap = previous !== undefined && rows.length > 0 && !stacksUnder(entry, previous, job.detail);
 				building.starts.push(building.rows);
 				if (gap) building.parts.push(GAP_ROW);
 				building.parts.push(rows);
@@ -216,7 +229,7 @@ function createIdleLayout(scope: ChatPanelScope) {
 			const done = prerenderEntryOtherStyles(
 				scope,
 				entry,
-				transcript[index - 1],
+				previousVisibleEntry(transcript, index),
 				job.width,
 				job.terminalRows,
 				job.style,
@@ -508,8 +521,8 @@ export function createChatFrame(scope: ChatPanelScope) {
 			// Cards of one council round, of one fan-out, and helper rows are a
 			// list, not a series of blocks, and so is every run of cards in
 			// Compact. Anything else keeps the blank line between entries.
-			const previous = i > 0 ? transcript[i - 1] : undefined;
-			const separated = i > 0 && !stacksUnder(entry, previous, detail);
+			const previous = previousVisibleEntry(transcript, i);
+			const separated = previous !== undefined && !stacksUnder(entry, previous, detail);
 			const split: LiveSplit = { heads: undefined };
 			const renders = entryRenderCache.get(entry);
 			const renderKey =
@@ -727,7 +740,7 @@ function stageScrollbackRender(
 		options.copyMarks === true && !bareFences,
 		frame.detail,
 		frame.terminalRows,
-		index > 0 ? transcript[index - 1] : undefined,
+		previousVisibleEntry(transcript, index),
 		scope.workers.workerRenderOptions(entry),
 		options.getStopRequestedAt?.() ?? null,
 		undefined,
@@ -763,7 +776,7 @@ function coldTail(
 		tail -= 1;
 		const entry = transcript[tail] as TranscriptEntry;
 		if (!entryIsStable(entry) || tail < transcript.length - capacity) continue;
-		const previous = tail > 0 ? transcript[tail - 1] : undefined;
+		const previous = previousVisibleEntry(transcript, tail);
 		const key = entry.role === "replayBlock" ? heightKey : baseKey;
 		let lines = entryRenderCache.get(entry)?.get(key);
 		if (lines === undefined) {
@@ -786,7 +799,9 @@ function coldTail(
 			rendered += 1;
 			if (split.heads === undefined) rememberRender(entry, key, lines);
 		}
-		if (lines.length > 0) rows += lines.length + (tail > 0 && !stacksUnder(entry, previous, detail) ? 1 : 0);
+		if (lines.length > 0) {
+			rows += lines.length + (previous !== undefined && !stacksUnder(entry, previous, detail) ? 1 : 0);
+		}
 	}
 	for (let index = 0; index < tail; index += 1)
 		if (!entryIsStable(transcript[index] as TranscriptEntry)) return { tail: 0, rendered };

@@ -251,8 +251,8 @@ export interface InteractiveSlashRuntimeDeps {
 		onPick: (level: string) => void,
 	) => void;
 	setEditorText: (text: string) => void;
-	/** Puts a refused submission back into the editor when the editor is still empty. */
-	restoreRefusedDraft?: (text: string) => void;
+	/** Puts a refused submission back into the editor when the editor is still empty; returns true when restored. */
+	restoreRefusedDraft?: (text: string) => boolean;
 	/** Worker blocks this session folded, oldest first; `/share` picks a finished one. */
 	listWorkerRuns?: () => ReadonlyArray<WorkerEntryState>;
 	getCwd?: () => string;

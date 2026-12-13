@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A prompt sent while the previous one is still starting (a quick second line from tmux or `herdr pane run`, for example) is no longer marked `not sent` and then painted twice: it waits in the queue like any steer and shows once when delivered. A prompt that is really refused goes back to the composer and its row says so, or says to copy it from the row when the composer already holds other text.
+
 - On macOS, `safety.egress.<main|workers>.mode: proxied` sends sandboxed commands through PanCode's egress proxy on a per-launch loopback port with a per-launch password instead of running them with the open network, `off` and `proxied` launches may reach only a short list of system services, and `/doctor` and the worker line no longer say the network is open until a macOS proxy exists. A test suite or dev server that a command starts cannot be called on `localhost` by that same command on a Mac; `safety.egress.main.mode: open` in your user settings allows it, unmonitored.
 - `pancode fleet hosts install` and `setup` put the worker install under `workers/` in the host's own PanCode data directory (`PANCODE_DATA_DIR`, else `PANCODE_HOME/data`, else the platform data root, so `~/Library/Application Support/pancode/data` on a Mac), and cleanup and the running-worker lease follow it.
 - Unknown CLI flags, missing sessions, unknown models, unknown agent recipes, and missing fleet runs now name the command to run next, and `pancode gui` exits with status 2 on invalid options.
