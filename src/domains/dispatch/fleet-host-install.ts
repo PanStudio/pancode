@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
-import { basename, join, win32 } from "node:path";
+import { basename, join, posix, win32 } from "node:path";
 import { updateSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
@@ -22,11 +22,36 @@ interface FleetHostInstallPlan {
 	version: string;
 	sha256: string;
 	bytes: number;
-	remotePrefix: string;
-	workerEntry: string;
-	versionCommand: string;
 	tarball: string;
 	cleanup(): void;
+}
+
+const CONTROL_CHARS = /\p{Cc}/u;
+
+/**
+ * Mirrors src/core/xdg.ts (`resolveRole`/`platformDefaults`) for the `data` role on
+ * the remote host so installs and pruning follow its own platform and env (#30).
+ */
+const REMOTE_WORKERS_ROOT_SNIPPET = [
+	'const root=(()=>{const p=require("node:path"),o=require("node:os"),e=process.env;',
+	'const d=(e.PANCODE_DATA_DIR||"").trim();if(d)return p.join(p.resolve(d),"workers");',
+	'const h=(e.PANCODE_HOME||"").trim();if(h)return p.join(p.resolve(h,"data"),"workers");',
+	"const home=o.homedir();",
+	'if(process.platform==="darwin")return p.join(home,"Library","Application Support","pancode","data","workers");',
+	'if(process.platform==="win32"){const a=e.APPDATA||p.join(home,"AppData","Roaming");',
+	'return p.join(a,"pancode","data","workers");}',
+	'const x=(e.XDG_DATA_HOME||"").trim();',
+	'return p.join(x&&p.isAbsolute(x)?x:p.join(home,".local","share"),"pancode","workers");})();',
+].join("");
+
+function parseRemoteWorkersRoot(stdout: string): string {
+	const root = stdout.replace(/\n$/u, "");
+	if (!posix.isAbsolute(root) || CONTROL_CHARS.test(root)) {
+		throw new Error(
+			"host returned an invalid PanCode workers root; check its noninteractive shell output and PANCODE_*_DIR settings",
+		);
+	}
+	return root;
 }
 
 /**
@@ -72,17 +97,12 @@ export async function prepareFleetHostInstall(id: string): Promise<FleetHostInst
 		const tarball = join(directory, filename);
 		const payload = readFileSync(tarball);
 		const sha256 = sha256Hex(payload);
-		const remotePrefix = `.local/share/pancode/workers/${sha256}`;
-		const cli = `"$HOME/${remotePrefix}/node_modules/.bin/pancode"`;
 		return {
 			host,
 			connectionHash: fleetConnectionHash(host),
 			version: readPancodeVersion(),
 			sha256,
 			bytes: payload.byteLength,
-			remotePrefix,
-			workerEntry: `${cli} worker`,
-			versionCommand: `${cli} --version`,
 			tarball,
 			cleanup: () => rmSync(directory, { recursive: true, force: true }),
 		};
@@ -96,10 +116,10 @@ export function describeFleetHostInstall(plan: FleetHostInstallPlan): string {
 	return [
 		`Install client PanCode ${plan.version} on ${plan.host.id} (${plan.host.host}).`,
 		`Transfer ${(plan.bytes / 1024 / 1024).toFixed(1)} MiB; SHA-256 ${plan.sha256}.`,
-		`Create ~/${plan.remotePrefix} with the package, npm dependencies, private cache and temporary files.`,
+		`Create workers/${plan.sha256} under the host's PanCode data directory (PANCODE_DATA_DIR, else PANCODE_HOME/data, else the platform data root such as ~/.local/share/pancode) with the package, npm dependencies, private cache and temporary files.`,
 		"Use the host's existing Node >=22.19 and npm. Optional SDK dependencies are omitted.",
 		"Update this client's host worker entry after verifying the installed version.",
-		"Record this client's active install on the host and remove earlier unreferenced installs under ~/.local/share/pancode/workers that are a week old, not among the newest three, and not used by any client or running worker.",
+		"Record this client's active install on the host and remove earlier unreferenced installs under workers/ in the host's PanCode data directory that are a week old, not among the newest three, and not used by any client or running worker.",
 		"No sudo, system packages, services, shell profile edits or existing launcher replacement.",
 	].join("\n");
 }
@@ -109,20 +129,26 @@ export async function executeFleetHostInstall(plan: FleetHostInstallPlan): Promi
 		throw new Error("host configuration changed since the install preview; preview again");
 	const payload = readFileSync(plan.tarball);
 	if (sha256Hex(payload) !== plan.sha256) throw new Error("client package changed since the preview");
-	const prefix = `"$HOME/${plan.remotePrefix}"`;
+	const checkAndRootScript =
+		'const v=process.versions.node.split(".").map(Number);' +
+		"if(v[0]<22||(v[0]===22&&v[1]<19))process.exit(1);" +
+		`${REMOTE_WORKERS_ROOT_SNIPPET}process.stdout.write(root+"\\n");`;
 	const check = await runCommandVector(
 		"ssh",
-		buildSshArgs(
-			plan.host,
-			`node -e ${shellQuote("const v=process.versions.node.split('.').map(Number); if(v[0]<22 || (v[0]===22 && v[1]<19)) process.exit(1)")} && command -v npm >/dev/null`,
-		),
+		buildSshArgs(plan.host, `command -v npm >/dev/null && node -e ${shellQuote(checkAndRootScript)}`),
 		{ timeoutMs: 20_000 },
 	);
 	if (check.exitCode !== 0)
 		throw new Error("host needs Node >=22.19.0 and npm on its noninteractive SSH PATH; install them at user level first");
+	const workersRoot = parseRemoteWorkersRoot(check.stdout);
+	const prefix = posix.join(workersRoot, plan.sha256);
+	const quotedPrefix = shellQuote(prefix);
+	const cli = shellQuote(`${prefix}/node_modules/.bin/pancode`);
+	const workerEntry = `${cli} worker`;
+	const versionCommand = `${cli} --version`;
 	const transfer = await runCommandVector(
 		"ssh",
-		buildSshArgs(plan.host, `umask 077; p=${prefix}; mkdir -p "$p" && cat > "$p/client.tgz"`),
+		buildSshArgs(plan.host, `umask 077; p=${quotedPrefix}; mkdir -p "$p" && cat > "$p/client.tgz"`),
 		{ input: payload, timeoutMs: 120_000 },
 	);
 	if (transfer.exitCode !== 0) throw new Error(`package transfer failed: ${transfer.stderr.trim()}`);
@@ -132,15 +158,15 @@ export async function executeFleetHostInstall(plan: FleetHostInstallPlan): Promi
 		"ssh",
 		buildSshArgs(
 			plan.host,
-			`set -e; umask 077; p=${prefix}; node -e ${shellQuote(verifyScript)} "$p/client.tgz" ${shellQuote(plan.sha256)}; ` +
+			`set -e; umask 077; p=${quotedPrefix}; node -e ${shellQuote(verifyScript)} "$p/client.tgz" ${shellQuote(plan.sha256)}; ` +
 				`mkdir -p "$p/tmp" "$p/cache"; TMPDIR="$p/tmp" npm_config_cache="$p/cache" npm install --prefix "$p" --omit=dev --omit=optional --no-audit --no-fund --no-save "$p/client.tgz"; ` +
-				`${plan.versionCommand}; rm -f "$p/client.tgz"; rm -rf "$p/cache" "$p/tmp"`,
+				`${versionCommand}; rm -f "$p/client.tgz"; rm -rf "$p/cache" "$p/tmp"`,
 		),
 		{ timeoutMs: 300_000, maxOutputBytes: 128_000 },
 	);
 	if (installed.exitCode !== 0)
-		throw new Error(`host installation failed; inspect ~/${plan.remotePrefix}: ${installed.stderr.trim()}`);
-	const verified = await runCommandVector("ssh", buildSshArgs(plan.host, plan.versionCommand), { timeoutMs: 20_000 });
+		throw new Error(`host installation failed; inspect ${prefix}: ${installed.stderr.trim()}`);
+	const verified = await runCommandVector("ssh", buildSshArgs(plan.host, versionCommand), { timeoutMs: 20_000 });
 	if (
 		verified.exitCode !== 0 ||
 		!verified.stdout
@@ -153,8 +179,8 @@ export async function executeFleetHostInstall(plan: FleetHostInstallPlan): Promi
 		const host = settings.fleet.hosts.find((item) => item.id === plan.host.id);
 		if (!host || fleetConnectionHash(host) !== plan.connectionHash)
 			throw new Error("host configuration changed during installation; register the installed worker entry explicitly");
-		host.pancodeEntry = plan.workerEntry;
-		host.pancodeVersionCommand = plan.versionCommand;
+		host.pancodeEntry = workerEntry;
+		host.pancodeVersionCommand = versionCommand;
 	});
 	await pruneFleetHostInstalls(plan);
 }
@@ -177,7 +203,7 @@ const PRUNE_SCRIPT = [
 	'const fs=require("node:fs"),path=require("node:path"),os=require("node:os"),cp=require("node:child_process");',
 	'const currentSha=process.argv[1]||"",clientId=process.argv[2]||"";',
 	"const HEX64=/^[0-9a-f]{64}$/,CLIENT_ID=/^[0-9a-f]{16,64}$/,KEEP_NEWEST=3,MAX_AGE_MS=7*24*60*60*1000;",
-	'const root=path.join(os.homedir(),".local","share","pancode","workers");',
+	REMOTE_WORKERS_ROOT_SNIPPET,
 	"if(!fs.existsSync(root))process.exit(0);",
 	'const clientsDir=path.join(root,".clients");',
 	'try{fs.mkdirSync(clientsDir,{recursive:true,mode:0o700});if(CLIENT_ID.test(clientId)&&HEX64.test(currentSha)){const tmp=path.join(clientsDir,clientId+"."+process.pid+".tmp");fs.writeFileSync(tmp,currentSha+"\\n",{mode:0o600});fs.renameSync(tmp,path.join(clientsDir,clientId));}}catch{}',
