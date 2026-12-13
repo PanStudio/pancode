@@ -30,6 +30,7 @@ import * as path from "node:path";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { PACKAGE_NAME } from "../../core/package-root.js";
+import { isSameOrDescendant } from "../../core/path-containment.js";
 import { processBirthToken } from "../../core/process-identity.js";
 import { packageManagerLaunch } from "../../core/self-update.js";
 import type { Installation } from "./install-method.js";
@@ -112,7 +113,7 @@ function userWritable(dir: string): boolean {
 /** True when `bin/pancode` is the launcher of this very package root. */
 function launcherOf(bin: string, root: string): boolean {
 	const target = real(join(bin, "pancode"));
-	return target !== null && (target === root || target.startsWith(root + sep));
+	return target !== null && isSameOrDescendant(target, root);
 }
 
 function onPath(name: string): string | null {
