@@ -44,7 +44,7 @@ interface SystemOneStatus {
 }
 
 /** A bound route reaches past the tool, so every surface that says it is on says this too. */
-export const SYSTEM_ONE_REACH =
+const SYSTEM_ONE_REACH =
 	"A route that declares real probabilities also reads web and MCP results when the safety judge reviews a call, and a route answers steering triage when chat.steering.triage is on. On a hosted route, that text and consult's evidence leave the machine";
 
 function costNote(resolved: ResolvedDecideEngine): string | null {

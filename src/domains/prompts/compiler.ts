@@ -1129,7 +1129,7 @@ function estimatePromptTokens(text: string): number {
  * path-scoped rules ride the turn reminder (bt-10). Changing a tool surface or
  * role instruction invalidates from its first changed byte, as intended.
  */
-export const SESSION_PROMPT_SECTION_ORDER: ReadonlyArray<string> = [
+const SESSION_PROMPT_SECTION_ORDER: ReadonlyArray<string> = [
 	"identity",
 	"operating-contract",
 	"delegation",

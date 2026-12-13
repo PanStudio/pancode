@@ -601,7 +601,7 @@ function workspaceRootFragment(cwd: string): RenderedPromptFragment[] {
 	return [inlineFragment(WORKSPACE_ROOT_ID, "inline/workspace-root", body)];
 }
 
-export const SESSION_START_FACTS_MAX_CHARS = 400;
+const SESSION_START_FACTS_MAX_CHARS = 400;
 const PRIOR_SESSION_FACT_PREFIX = "- Last recorded session here, ";
 
 /** The prior-session line in the bytes the session context carries, or null when it holds none. */

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 export { foreignAgentDirs, INTEROP_AGENT_KINDS, interopAgentKind } from "../../core/interop-agents.js";
-export type { AdoptionKind, InteropAdoptionPlan } from "./adopt.js";
+export type { InteropAdoptionPlan } from "./adopt.js";
 export {
 	ADOPTION_KINDS,
 	adoptionSuccess,
@@ -34,15 +34,6 @@ export {
 	renderHubImportPlan,
 } from "./import.js";
 export { discoverInteropInventory } from "./inventory.js";
-export {
-	type PeerModeCapability,
-	peerModeCapabilities,
-} from "./peer-modes.js";
+export { peerModeCapabilities } from "./peer-modes.js";
 export { interopContext, planInteropReview } from "./review.js";
-export { readInteropReport } from "./state.js";
-export type {
-	InteropAgentId,
-	InteropPresence,
-	InteropProposal,
-	InteropReport,
-} from "./types.js";
+export type { InteropAgentId, InteropProposal, InteropReport } from "./types.js";

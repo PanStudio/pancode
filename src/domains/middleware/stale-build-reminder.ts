@@ -8,7 +8,7 @@ import type { MiddlewareEffect } from "./types.js";
 
 const STALE_BUILD_REMINDER_REGISTRATION_ID = "observer.stale-build-reminder";
 
-export const STALE_BUILD_REMINDER =
+const STALE_BUILD_REMINDER =
 	"[Build] The build this session runs was replaced on disk. Code you edited is not what is running. Ask the operator to /restart before verifying behaviour in this session.";
 
 const NONE: ReadonlyArray<MiddlewareEffect> = [];
