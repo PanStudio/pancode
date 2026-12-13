@@ -165,7 +165,8 @@ export interface WatchedControlCapabilities {
 /** Projects strictly host-permitted controls for a watched live session; passive observers never acquire rights. */
 export function watchedControlCapabilities(state: LiveObserveState): WatchedControlCapabilities {
 	const control = state.control;
-	const active = state.connection === "live" && state.subscriptionId !== null && control !== null;
+	const active =
+		state.connection === "live" && state.subscriptionId !== null && state.linkId !== null && control !== null;
 	const holdsInput =
 		active &&
 		control.grantState === "held" &&
@@ -190,6 +191,84 @@ export function watchedControlCapabilities(state: LiveObserveState): WatchedCont
 		canRescueHeadless: active && control.permitted.rescueHeadless,
 		targets,
 	};
+}
+
+export interface WatchedHandoverSelection {
+	readonly subscriptionId: string;
+	readonly grantId: string;
+	readonly linkId: string;
+}
+
+/** Resolves a deliberately selected watched handover target only while subscription, grantId and target link still match. */
+export function resolveWatchedHandoverTarget(
+	selection: WatchedHandoverSelection | null,
+	state: LiveObserveState,
+	caps: WatchedControlCapabilities,
+): AcpSessionControlLink | null {
+	if (!selection || !caps.canHandover || caps.grantId === null || state.subscriptionId === null) return null;
+	if (selection.subscriptionId !== state.subscriptionId || selection.grantId !== caps.grantId) return null;
+	return caps.targets.find((target) => target.linkId === selection.linkId) ?? null;
+}
+
+export interface WatchedQuestionDraft {
+	readonly selected: readonly string[];
+	readonly text: string;
+}
+
+export type WatchedAttachQuestionItem = AcpAttachQuestion["questions"][number];
+
+export function blankWatchedQuestionDrafts(round: AcpAttachQuestion): WatchedQuestionDraft[] {
+	return round.questions.map(() => ({ selected: [], text: "" }));
+}
+
+/** Toggles one offered option label, honoring `multiSelect` and keeping labels in offered order. */
+export function toggleWatchedQuestionOption(
+	question: WatchedAttachQuestionItem,
+	draft: WatchedQuestionDraft,
+	label: string,
+): WatchedQuestionDraft {
+	const offered = question.options ?? [];
+	if (!offered.some((opt) => opt.label === label)) return draft;
+	if (draft.selected.includes(label)) {
+		return { ...draft, selected: draft.selected.filter((item) => item !== label) };
+	}
+	if (!question.multiSelect) return { ...draft, selected: [label] };
+	const chosen = new Set([...draft.selected, label]);
+	return { ...draft, selected: offered.map((opt) => opt.label).filter((item) => chosen.has(item)) };
+}
+
+export function watchedQuestionReady(
+	question: WatchedAttachQuestionItem,
+	draft: WatchedQuestionDraft | undefined,
+): boolean {
+	if (!draft) return false;
+	const offered = question.options ?? [];
+	const validSelected =
+		draft.selected.every((label) => offered.some((opt) => opt.label === label)) &&
+		(question.multiSelect === true || draft.selected.length <= 1);
+	if (!validSelected) return false;
+	const hasText = question.allowFreeText && draft.text.trim().length > 0;
+	return draft.selected.length > 0 || hasText;
+}
+
+/** Builds a host-valid `_pancode/attach/action` `reply.answers` payload, preserving both multiSelect options and free text. */
+export function watchedQuestionSubmission(
+	round: AcpAttachQuestion,
+	drafts: readonly WatchedQuestionDraft[],
+): Array<{ options?: string[]; text?: string }> | null {
+	if (round.questions.length === 0 || drafts.length !== round.questions.length) return null;
+	const answers: Array<{ options?: string[]; text?: string }> = [];
+	for (let i = 0; i < round.questions.length; i += 1) {
+		const question = round.questions[i];
+		const draft = drafts[i];
+		if (!question || !draft || !watchedQuestionReady(question, draft)) return null;
+		const text = question.allowFreeText ? draft.text.trim() : "";
+		answers.push({
+			...(draft.selected.length > 0 ? { options: [...draft.selected] } : {}),
+			...(text.length > 0 ? { text } : {}),
+		});
+	}
+	return answers;
 }
 
 const OBSERVE_RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 6_000, 8_000] as const;

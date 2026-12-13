@@ -57,6 +57,8 @@ export const Problem = Type.Object(
 		instance: Type.String(),
 		modelSelection: Type.Optional(ModelSelectionRefusal),
 		control: Type.Optional(ControlRefusal),
+		/** True when a conflict refusal came from host session-control authorization and left the pending request open. */
+		controlRefusal: Type.Optional(Type.Boolean()),
 	},
 	{ additionalProperties: false },
 );

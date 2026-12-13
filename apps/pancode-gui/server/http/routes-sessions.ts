@@ -283,9 +283,19 @@ export function sessionRoutes(
 			bindStream ? (end) => bindStream(client, end) : undefined,
 		);
 	});
-	register(app, hub, routes.observeSessionAction, ({ params, body }, context) => {
+	register(app, hub, routes.observeSessionAction, async ({ params, body }, context) => {
 		const client = requestClient(context);
-		return commands.run(`observe.action:${params.id}:${params.sessionId}`, idempotencyKey(context), body, () =>
+		await workspaces.get(params.id);
+		// Validate live viewer + subscription + watch + real bound link BEFORE command-ledger reuse.
+		const sub = sessions.requireObserveSubscription(
+			params.id,
+			params.sessionId,
+			client.clientId,
+			body.subscriptionId,
+			body.linkId,
+		);
+		const scope = `observe.action:${params.id}:${params.sessionId}:${client.clientId}:${sub.subscriptionId}:${sub.watchId}:${sub.linkId}`;
+		return commands.run(scope, idempotencyKey(context), body, () =>
 			sessions.watchedAction(params.id, params.sessionId, client.clientId, body),
 		);
 	});

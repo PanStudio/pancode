@@ -73,6 +73,12 @@ export const SessionControl = Type.Object(
 		canReclaim: Type.Boolean(),
 		/** Strictly host-reported permitted.handover for this viewer's bound link. */
 		canHandover: Type.Boolean(),
+		/** Strictly host-reported permitted.answerQuestion for this viewer's bound link. */
+		canAnswerQuestion: Type.Boolean(),
+		/** Strictly host-reported operator-only answer right while holding input. */
+		canAnswerOperatorOnly: Type.Boolean(),
+		/** Strictly host-reported permitted.approve for this viewer's bound link. */
+		canApprove: Type.Boolean(),
 		you: ClientIdentity,
 	},
 	closed,
@@ -92,7 +98,7 @@ export const WatchedSessionActionBody = Type.Union([
 	Type.Object(
 		{
 			subscriptionId: OpaqueId,
-			linkId: Type.Union([OpaqueId, Type.Null()]),
+			linkId: OpaqueId,
 			action: Type.Literal("handover"),
 			targetLinkId: OpaqueId,
 			/** Exact opaque grantId captured from the holder's `control.yourGrantId`. */
@@ -103,7 +109,7 @@ export const WatchedSessionActionBody = Type.Union([
 	Type.Object(
 		{
 			subscriptionId: OpaqueId,
-			linkId: Type.Union([OpaqueId, Type.Null()]),
+			linkId: OpaqueId,
 			action: Type.Literal("reclaim"),
 		},
 		closed,
@@ -111,7 +117,7 @@ export const WatchedSessionActionBody = Type.Union([
 	Type.Object(
 		{
 			subscriptionId: OpaqueId,
-			linkId: Type.Union([OpaqueId, Type.Null()]),
+			linkId: OpaqueId,
 			action: Type.Literal("rescue"),
 		},
 		closed,
@@ -119,7 +125,7 @@ export const WatchedSessionActionBody = Type.Union([
 	Type.Object(
 		{
 			subscriptionId: OpaqueId,
-			linkId: Type.Union([OpaqueId, Type.Null()]),
+			linkId: OpaqueId,
 			action: Type.Literal("say"),
 			grantId: OpaqueId,
 			text: Type.String({ minLength: 1, maxLength: 8_192 }),
@@ -129,7 +135,7 @@ export const WatchedSessionActionBody = Type.Union([
 	Type.Object(
 		{
 			subscriptionId: OpaqueId,
-			linkId: Type.Union([OpaqueId, Type.Null()]),
+			linkId: OpaqueId,
 			action: Type.Literal("interrupt"),
 			grantId: OpaqueId,
 		},
@@ -138,7 +144,7 @@ export const WatchedSessionActionBody = Type.Union([
 	Type.Object(
 		{
 			subscriptionId: OpaqueId,
-			linkId: Type.Union([OpaqueId, Type.Null()]),
+			linkId: OpaqueId,
 			action: Type.Literal("reply"),
 			grantId: OpaqueId,
 			requestId: OpaqueId,
@@ -149,7 +155,7 @@ export const WatchedSessionActionBody = Type.Union([
 	Type.Object(
 		{
 			subscriptionId: OpaqueId,
-			linkId: Type.Union([OpaqueId, Type.Null()]),
+			linkId: OpaqueId,
 			action: Type.Literal("approve"),
 			grantId: OpaqueId,
 			requestId: OpaqueId,
@@ -159,7 +165,7 @@ export const WatchedSessionActionBody = Type.Union([
 	Type.Object(
 		{
 			subscriptionId: OpaqueId,
-			linkId: Type.Union([OpaqueId, Type.Null()]),
+			linkId: OpaqueId,
 			action: Type.Literal("deny"),
 			grantId: OpaqueId,
 			requestId: OpaqueId,

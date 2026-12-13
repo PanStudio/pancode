@@ -36,7 +36,7 @@ export class AppProblem extends Error {
 		detail: string,
 		status = statusByCode[code],
 		instance: string = randomUUID(),
-		extensions: Pick<Problem, "modelSelection" | "control"> = {},
+		extensions: Pick<Problem, "modelSelection" | "control" | "controlRefusal"> = {},
 	) {
 		super(detail);
 		this.problem = {

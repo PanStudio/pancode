@@ -13,7 +13,7 @@ import { memo, useEffect, useId, useRef, useState, useSyncExternalStore } from "
 import type { Permission, PermissionDecision } from "../../contracts/permissions.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSnapshot, TimelineItem } from "../../contracts/sessions.js";
-import { type Client, problemCode } from "../api/client.js";
+import { ApiProblem, type Client, problemCode } from "../api/client.js";
 import { formatDuration } from "../api/clock.js";
 import { useSharedSecond } from "../api/second-clock.js";
 import { StatusMark } from "../design/status.js";
@@ -42,6 +42,8 @@ import {
 	sessionScopeRows,
 	workerAskRows,
 } from "./approval-model.js";
+import { useSessionControl } from "./ControlBanner.js";
+import { approvalAccess, type ControlState } from "./control-model.js";
 import "./approval.css";
 
 /**
@@ -183,7 +185,11 @@ export type AnswerApproval = ReturnType<typeof useAnswerApproval>;
 
 const permissionMutationKey = (sessionId: string) => ["permission-answer", sessionId] as const;
 
-/** An answered request stays disabled until the session snapshot removes it, including one the server already settled. */
+function isRetryableControlRefusal(error: unknown): boolean {
+	return error instanceof ApiProblem && (error.problem.controlRefusal === true || error.problem.control !== undefined);
+}
+
+/** An answered request stays disabled until the session snapshot removes it, except on retryable control refusals. */
 function useAnswerSent(sessionId: string, permissionId: string | undefined): boolean {
 	const answers = useMutationState({
 		filters: { mutationKey: permissionMutationKey(sessionId) },
@@ -191,33 +197,79 @@ function useAnswerSent(sessionId: string, permissionId: string | undefined): boo
 			id: (mutation.state.variables as { id?: string } | undefined)?.id,
 			status: mutation.state.status,
 			problemCode: problemCode(mutation.state.error),
+			retryable: isRetryableControlRefusal(mutation.state.error),
 		}),
 	});
 	return permissionId !== undefined && answeredPermissionIds(answers).has(permissionId);
 }
 
-/** A refusal worth showing: a conflict only says an earlier decision already settled the request. */
+/** A refusal worth showing: retryable control refusals and non-conflict errors leave the pending request open. */
 const answerRefusal = (answer: AnswerApproval, permissionId: string): Error | null =>
-	answer.error && answer.variables?.id === permissionId && problemCode(answer.error) !== "conflict"
+	answer.error &&
+	answer.variables?.id === permissionId &&
+	(problemCode(answer.error) !== "conflict" || isRetryableControlRefusal(answer.error))
 		? answer.error
 		: null;
 
-/** The one mutation both surfaces answer through, exported so a tool card can reuse it. */
+/** The one mutation both surfaces answer through, pinning the gesture-captured grant alongside the key on uncertain retries. */
 function useAnswerApproval(client: Client, sessionId: string) {
 	const queries = useQueryClient();
+	const pinned = useRef<{
+		readonly id: string;
+		readonly decision: PermissionDecision;
+		readonly key: string;
+		readonly grantId: string | null;
+	} | null>(null);
 	const refresh = () => {
 		void queries.invalidateQueries({ queryKey: ["session", sessionId] });
 		void queries.invalidateQueries({ queryKey: ["sessions"] });
 	};
-	return useMutation({
+	const mutation = useMutation({
 		mutationKey: permissionMutationKey(sessionId),
-		mutationFn: ({ id, decision }: { id: string; decision: PermissionDecision }) =>
-			client.call(routes.permission, { params: { id: sessionId, permissionId: id }, query: {}, body: { decision } }),
-		onSuccess: refresh,
+		mutationFn: ({
+			id,
+			decision,
+			key,
+			grantId,
+		}: {
+			id: string;
+			decision: PermissionDecision;
+			key: string;
+			grantId: string | null;
+		}) =>
+			client.call(
+				routes.permission,
+				{ params: { id: sessionId, permissionId: id }, query: {}, body: { decision } },
+				key,
+				undefined,
+				undefined,
+				grantId,
+			),
+		onSuccess: () => {
+			pinned.current = null;
+			refresh();
+		},
 		onError: (error) => {
-			if (problemCode(error) === "conflict") refresh();
+			if (problemCode(error) === "conflict") {
+				// Confirmed server refusal (retryable control refusal or terminal already-settled): a fresh gesture picks a new key/grant.
+				pinned.current = null;
+				refresh();
+				if (isRetryableControlRefusal(error)) {
+					void queries.invalidateQueries({ queryKey: ["session-control", sessionId] });
+				}
+			}
 		},
 	});
+	const decide = (id: string, decision: PermissionDecision, capturedGrant: string | null) => {
+		const existing = pinned.current;
+		const request =
+			existing && existing.id === id && existing.decision === decision
+				? existing
+				: { id, decision, key: crypto.randomUUID(), grantId: capturedGrant };
+		pinned.current = request;
+		mutation.mutate(request);
+	};
+	return Object.assign(mutation, { decide });
 }
 
 function Preview({ preview }: { preview: GatedPreview }) {
@@ -356,20 +408,37 @@ function ApprovalButtons({
 	sessionId,
 	permission,
 	answer,
+	controlState,
 }: {
 	sessionId: string;
 	permission: Permission;
 	answer: AnswerApproval;
+	controlState: ControlState;
 }) {
 	const answering = useIsMutating({ mutationKey: permissionMutationKey(sessionId) }) > 0;
 	const answerSent = useAnswerSent(sessionId, permission.id);
 	const describedBy = useId();
 	const reviewing = useReviewing(permission.id);
 	const actions = approvalActions(permission);
+	const access = approvalAccess(controlState, permission.worker?.approvalAuthority === "operator");
+	const capturedGrant = controlState.kind === "yours" ? controlState.grantId : null;
 	const underReview = reviewing ? actions.find((action) => action.review !== undefined) : undefined;
+	if (!access.canApprove) {
+		return (
+			<span className="approval-decision-progress" role="status">
+				{access.reason}
+			</span>
+		);
+	}
 	if (underReview !== undefined)
 		return (
-			<StandingReview permission={permission} action={underReview} answer={answer} disabled={answering || answerSent} />
+			<StandingReview
+				permission={permission}
+				action={underReview}
+				answer={answer}
+				capturedGrant={capturedGrant}
+				disabled={answering || answerSent}
+			/>
 		);
 	return (
 		<>
@@ -389,7 +458,7 @@ function ApprovalButtons({
 						disabled={answering || answerSent}
 						onClick={() =>
 							action.review === undefined
-								? answer.mutate({ id: permission.id, decision: action.decision })
+								? answer.decide(permission.id, action.decision, capturedGrant)
 								: setReviewing(permission.id)
 						}
 					>
@@ -424,11 +493,13 @@ function StandingReview({
 	permission,
 	action,
 	answer,
+	capturedGrant,
 	disabled,
 }: {
 	permission: Permission;
 	action: ApprovalAction;
 	answer: AnswerApproval;
+	capturedGrant: string | null;
 	disabled: boolean;
 }) {
 	const cancel = useRef<HTMLButtonElement>(null);
@@ -470,7 +541,7 @@ function StandingReview({
 					onClick={() => {
 						if (reviewingId !== permission.id) return;
 						setReviewing(null);
-						answer.mutate({ id: permission.id, decision: action.decision });
+						answer.decide(permission.id, action.decision, capturedGrant);
 					}}
 				>
 					Confirm: {action.label}
@@ -485,12 +556,13 @@ interface CardProps {
 	readonly permission: Permission;
 	readonly call: GatedCall | undefined;
 	readonly answer: AnswerApproval;
+	readonly controlState: ControlState;
 	readonly eyebrow: string;
 	readonly hint?: string;
 	readonly variant: "banner" | "anchored";
 }
 
-function ApprovalCard({ sessionId, permission, call, answer, eyebrow, hint, variant }: CardProps) {
+function ApprovalCard({ sessionId, permission, call, answer, controlState, eyebrow, hint, variant }: CardProps) {
 	const now = useSharedSecond(true);
 	const timings = deriveApprovalTimings(permission, now);
 	const facts = safetyFacts(permission, call?.locations, timings);
@@ -550,7 +622,7 @@ function ApprovalCard({ sessionId, permission, call, answer, eyebrow, hint, vari
 				))}
 			</ul>
 			<div className="approval-card__actions">
-				<ApprovalButtons sessionId={sessionId} permission={permission} answer={answer} />
+				<ApprovalButtons sessionId={sessionId} permission={permission} answer={answer} controlState={controlState} />
 			</div>
 			{hint === undefined ? null : <p className="approval-card__hint">{hint}</p>}
 			{refusal ? (
@@ -569,6 +641,7 @@ function ApprovalCard({ sessionId, permission, call, answer, eyebrow, hint, vari
  */
 export function ApprovalBanner({ client, session }: { client: Client; session: SessionSnapshot }) {
 	const answer = useAnswerApproval(client, session.id);
+	const { state: controlState } = useSessionControl(client, session.id, session.state === "open");
 	const answering = useIsMutating({ mutationKey: permissionMutationKey(session.id) }) > 0;
 	const queue = approvalQueue(session.permissions);
 	const permission = queue.first;
@@ -601,22 +674,27 @@ export function ApprovalBanner({ client, session }: { client: Client; session: S
 		return () => announceEscalation(null);
 	}, [escalated, escalationWindow]);
 
-	const enabled = permission !== undefined && !answering && !answerSent;
+	const access = approvalAccess(controlState, permission?.worker?.approvalAuthority === "operator");
+	const capturedGrant = controlState.kind === "yours" ? controlState.grantId : null;
+	const enabled = permission !== undefined && access.canApprove && !answering && !answerSent;
 	const anchored = useAnchored(id);
 	// Alt+A answers only a card whose choices are on screen, and only a grant that ends with this call;
 	// a wider grant opens its review instead, which a separate confirmation commits.
 	const allow = () => {
-		if (!permission) return;
+		if (!permission || !access.canApprove) return;
 		if (anchored && !choicesInView(permission.id)) return revealCard(permission.id);
 		const primary = approvalActions(permission).find((action) => action.variant === "primary");
 		if (primary === undefined) return;
 		if (primary.review !== undefined) return setReviewing(permission.id);
-		answer.mutate({ id: permission.id, decision: primary.decision });
+		answer.decide(permission.id, primary.decision, capturedGrant);
 	};
 	useShortcut("allowOnce", allow, { enabled });
-	useShortcut("reject", () => permission && answer.mutate({ id: permission.id, decision: "reject" }), { enabled });
+	useShortcut("reject", () => permission && access.canApprove && answer.decide(permission.id, "reject", capturedGrant), {
+		enabled,
+	});
 	const stoppable = enabled && permission?.canStopTurn === true;
-	const rejectAndStop = () => permission && answer.mutate({ id: permission.id, decision: "reject-and-stop" });
+	const rejectAndStop = () =>
+		permission && access.canApprove && answer.decide(permission.id, "reject-and-stop", capturedGrant);
 	useShortcut("rejectAndStop", rejectAndStop, { enabled: stoppable });
 
 	if (!permission) return null;
@@ -662,6 +740,7 @@ export function ApprovalBanner({ client, session }: { client: Client; session: S
 				permission={permission}
 				call={call}
 				answer={answer}
+				controlState={controlState}
 				eyebrow={`${bannerEyebrow(escalated)} · ${queue.position}`}
 				hint={keyboardHint(permission)}
 				variant="banner"
@@ -684,6 +763,7 @@ export function AnchoredApproval({
 	item: TimelineItem;
 }) {
 	const answer = useAnswerApproval(client, session.id);
+	const { state: controlState } = useSessionControl(client, session.id, session.state === "open");
 	const permission = permissionForCall(session, item);
 	const permissionId = permission?.id ?? null;
 	useEffect(() => (permissionId === null ? undefined : registerAnchor(permissionId)), [permissionId]);
@@ -702,6 +782,7 @@ export function AnchoredApproval({
 			permission={permission}
 			call={item}
 			answer={answer}
+			controlState={controlState}
 			eyebrow={cardEyebrow(permission.decision)}
 			variant="anchored"
 		/>

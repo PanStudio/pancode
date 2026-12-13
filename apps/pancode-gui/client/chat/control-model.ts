@@ -11,6 +11,9 @@ export type ControlState =
 			linkId: string;
 			grantId: string;
 			canHandover: boolean;
+			canAnswerQuestion: boolean;
+			canAnswerOperatorOnly: boolean;
+			canApprove: boolean;
 			targets: ReadonlyArray<ControlLink>;
 	  }
 	| { kind: "viewing"; controller: ControlLink };
@@ -56,6 +59,9 @@ export function controlState(control: SessionControl | undefined): ControlState 
 			linkId: control.linkId,
 			grantId: control.grantId,
 			canHandover: control.canHandover,
+			canAnswerQuestion: control.canAnswerQuestion,
+			canAnswerOperatorOnly: control.canAnswerOperatorOnly,
+			canApprove: control.canApprove,
 			targets: control.targets,
 		};
 	}
@@ -74,6 +80,159 @@ export function resolveHandoverTarget(
 	if (!selection || state.kind !== "yours" || !state.canHandover) return null;
 	if (selection.sessionId !== sessionId || selection.grantId !== state.grantId) return null;
 	return state.targets.find((t) => t.linkId === selection.linkId && t.label === selection.label) ?? null;
+}
+
+/**
+ * Pure access policy for a pending interview round: only the current holder with host-permitted
+ * question-answer (and operator-only, when required) rights gets actionable controls; everyone else
+ * sees a non-blocking read-only view, with explicit handover or reclaim when host-permitted.
+ */
+export function interviewAccess(
+	state: ControlState,
+	operatorOnly: boolean,
+): {
+	readonly canAnswer: boolean;
+	readonly canHandover: boolean;
+	readonly canReclaim: boolean;
+	readonly reason: string | null;
+} {
+	const canHandover = state.kind === "yours" && state.canHandover && state.targets.length > 0;
+	const canReclaim = state.kind === "reserved" && state.canReclaim;
+	if (state.kind === "yours") {
+		if (!state.canAnswerQuestion) {
+			return {
+				canAnswer: false,
+				canHandover,
+				canReclaim: false,
+				reason: "This link holds input but does not have permission to answer questions.",
+			};
+		}
+		if (operatorOnly && !state.canAnswerOperatorOnly) {
+			return {
+				canAnswer: false,
+				canHandover,
+				canReclaim: false,
+				reason: "Operator-only question: this link cannot answer it. Hand over control to an operator link.",
+			};
+		}
+		return { canAnswer: true, canHandover, canReclaim: false, reason: null };
+	}
+	if (state.kind === "reserved") {
+		return {
+			canAnswer: false,
+			canHandover: false,
+			canReclaim,
+			reason: canReclaim
+				? "Control is reserved after disconnect. Reclaim control to answer this question."
+				: "Control is reserved after disconnect. Only the verified owner can reclaim control.",
+		};
+	}
+	if (state.kind === "viewing") {
+		return {
+			canAnswer: false,
+			canHandover: false,
+			canReclaim: false,
+			reason: `${state.controller.label} controls this session. Watching this pending question read-only.`,
+		};
+	}
+	return {
+		canAnswer: false,
+		canHandover: false,
+		canReclaim: false,
+		reason: "Waiting for confirmed host control before answering this question.",
+	};
+}
+
+/**
+ * Pure access policy for a pending MCP elicitation. When ACP control v1 is active, there is no
+ * host-adjudicated elicitation decision RPC yet, so elicitation stays non-blocking and read-only
+ * rather than trapping viewers in a modal or falling back to an unverified direct reply.
+ */
+export function elicitationAccess(
+	state: ControlState,
+	hostControlled: boolean,
+): {
+	readonly canAnswer: boolean;
+	readonly canHandover: boolean;
+	readonly canReclaim: boolean;
+	readonly reason: string | null;
+} {
+	const canHandover = state.kind === "yours" && state.canHandover && state.targets.length > 0;
+	const canReclaim = state.kind === "reserved" && state.canReclaim;
+	if (hostControlled) {
+		return {
+			canAnswer: false,
+			canHandover,
+			canReclaim,
+			reason:
+				"Host-adjudicated MCP elicitation decisions are not supported by this runtime yet. This request is shown read-only.",
+		};
+	}
+	if (state.kind === "yours") return { canAnswer: true, canHandover, canReclaim: false, reason: null };
+	if (state.kind === "reserved") {
+		return {
+			canAnswer: false,
+			canHandover: false,
+			canReclaim,
+			reason: canReclaim
+				? "Control is reserved after disconnect. Reclaim control to answer this MCP request."
+				: "Control is reserved after disconnect. Only the verified owner can reclaim control.",
+		};
+	}
+	if (state.kind === "viewing") {
+		return {
+			canAnswer: false,
+			canHandover: false,
+			canReclaim: false,
+			reason: `${state.controller.label} controls this session. Watching this MCP request read-only.`,
+		};
+	}
+	return {
+		canAnswer: false,
+		canHandover: false,
+		canReclaim: false,
+		reason: "Waiting for confirmed host control before answering this MCP request.",
+	};
+}
+
+/** Pure access policy for a pending approval card, keeping separate approval and operator-only rights explicit. */
+export function approvalAccess(
+	state: ControlState,
+	operatorOnly: boolean,
+): { readonly canApprove: boolean; readonly reason: string | null } {
+	if (state.kind === "yours") {
+		if (!state.canApprove) {
+			return {
+				canApprove: false,
+				reason: "Input control does not grant approval rights for this link.",
+			};
+		}
+		if (operatorOnly && !state.canAnswerOperatorOnly) {
+			return {
+				canApprove: false,
+				reason: "Operator-only approval: this link cannot decide it.",
+			};
+		}
+		return { canApprove: true, reason: null };
+	}
+	if (state.kind === "reserved") {
+		return {
+			canApprove: false,
+			reason: state.canReclaim
+				? "Control is reserved after disconnect. Reclaim control to decide this approval."
+				: "Control is reserved after disconnect. Only the verified owner can reclaim control.",
+		};
+	}
+	if (state.kind === "viewing") {
+		return {
+			canApprove: false,
+			reason: `${state.controller.label} controls this session. Watching this approval read-only.`,
+		};
+	}
+	return {
+		canApprove: false,
+		reason: "Waiting for confirmed host control before deciding this approval.",
+	};
 }
 
 /** Banner copy when another window controls this session or control is reserved after holder loss. */

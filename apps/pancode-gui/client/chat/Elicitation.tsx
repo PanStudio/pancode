@@ -14,12 +14,15 @@ import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, problemCode } from "../api/client.js";
 import { Icon } from "../design/icons.js";
 import { useShortcutLayer } from "../interaction/use-shortcut.js";
+import { ControlTransferControls, useSessionControl } from "./ControlBanner.js";
+import { type ControlState, elicitationAccess } from "./control-model.js";
 import {
 	blankElicitation,
 	describeElicitationValue,
 	type ElicitationDraft,
 	elicitationContent,
 } from "./elicitation-model.js";
+import { ConversationBanner } from "./SessionStates.js";
 import "./interview.css";
 import "./elicitation.css";
 
@@ -162,16 +165,22 @@ function ElicitationDialog({
 	client,
 	sessionId,
 	prompt,
+	controlState,
+	transfer,
+	onDismiss,
 }: {
 	client: Client;
 	sessionId: string;
 	prompt: ElicitationPrompt;
+	controlState: ControlState;
+	transfer: ReturnType<typeof useSessionControl>["transfer"];
+	onDismiss: () => void;
 }) {
 	const queries = useQueryClient();
 	const dialog = useRef<HTMLDialogElement>(null);
 	const heading = useRef<HTMLHeadingElement>(null);
 	const submitting = useRef(false);
-	const submitted = useRef<{ body: string; key: string } | null>(null);
+	const submitted = useRef<{ body: string; key: string; grantId: string | null } | null>(null);
 	const title = useId();
 	const [draft, setDraft] = useState<ElicitationDraft>(() =>
 		prompt.mode === "form" ? blankElicitation(prompt.fields) : {},
@@ -189,15 +198,23 @@ function ElicitationDialog({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a stage change replaces the visible heading.
 	useEffect(() => heading.current?.focus(), [stage]);
 	const send = useMutation({
-		mutationFn: (body: ElicitationSubmission) => {
-			const encoded = JSON.stringify(body);
-			if (submitted.current?.body !== encoded) submitted.current = { body: encoded, key: crypto.randomUUID() };
-			return client.call(
+		mutationFn: ({
+			body,
+			key,
+			grantId,
+		}: {
+			body: ElicitationSubmission;
+			key: string;
+			grantId: string | null;
+		}) =>
+			client.call(
 				routes.answerElicitation,
 				{ params: { id: sessionId, promptId: prompt.id }, query: {}, body },
-				submitted.current.key,
-			);
-		},
+				key,
+				undefined,
+				undefined,
+				grantId,
+			),
 		onSuccess: () => {
 			queries.setQueryData<ElicitationPrompt | null>(["session-elicitation", sessionId], (current) =>
 				current?.id === prompt.id ? null : current,
@@ -205,8 +222,10 @@ function ElicitationDialog({
 			void queries.invalidateQueries({ queryKey: ["session-elicitation", sessionId] });
 		},
 		onError: (error) => {
-			if (problemCode(error) === "conflict")
+			if (problemCode(error) === "conflict") {
+				submitted.current = null;
 				void queries.invalidateQueries({ queryKey: ["session-elicitation", sessionId] });
+			}
 		},
 		onSettled: () => {
 			submitting.current = false;
@@ -214,8 +233,14 @@ function ElicitationDialog({
 	});
 	const submit = (body: ElicitationSubmission) => {
 		if (submitting.current) return;
+		const capturedGrant = controlState.kind === "yours" ? controlState.grantId : null;
+		const encoded = JSON.stringify(body);
+		if (submitted.current?.body !== encoded) {
+			submitted.current = { body: encoded, key: crypto.randomUUID(), grantId: capturedGrant };
+		}
+		const pinned = submitted.current;
 		submitting.current = true;
-		send.mutate(body);
+		send.mutate({ body, key: pinned.key, grantId: pinned.grantId });
 	};
 	const busy = send.isPending;
 	const form = prompt.mode === "form" ? elicitationContent(prompt.fields, draft) : null;
@@ -227,14 +252,21 @@ function ElicitationDialog({
 			aria-labelledby={title}
 			onCancel={(event) => {
 				event.preventDefault();
-				if (!busy) submit({ action: "cancel" });
+				// Escape dismisses the modal locally without resolving or cancelling the pending request.
+				onDismiss();
 			}}
 		>
 			<header className="interview-dialog__header">
 				<ElicitationHeading prompt={prompt} titleId={title} />
-				<button type="button" disabled={busy} onClick={() => submit({ action: "cancel" })} aria-label="Cancel request">
-					<Icon name="close" />
-				</button>
+				<div className="task-state__actions">
+					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} />
+					<button type="button" disabled={busy} onClick={onDismiss}>
+						Hide for now
+					</button>
+					<button type="button" disabled={busy} onClick={() => submit({ action: "cancel" })} aria-label="Cancel request">
+						<Icon name="close" />
+					</button>
+				</div>
 			</header>
 			<div className="interview-dialog__body">
 				<p className="elicitation__message">{prompt.message}</p>
@@ -391,13 +423,54 @@ export function Elicitation({
 	capabilities: AgentCapabilities | undefined;
 }) {
 	const enabled = sessionOpen && capabilities?.elicitation?.version === 1;
+	const [dismissedPromptId, setDismissedPromptId] = useState<string | null>(null);
+	const { state: controlState, transfer } = useSessionControl(client, sessionId, enabled);
 	const pending = useQuery({
 		queryKey: ["session-elicitation", sessionId],
 		queryFn: () => client.call(routes.sessionElicitation, { params: { id: sessionId }, query: {}, body: {} }),
 		enabled,
 		retry: false,
 	});
-	return enabled && pending.data ? (
-		<ElicitationDialog key={pending.data.id} client={client} sessionId={sessionId} prompt={pending.data} />
-	) : null;
+	if (!enabled || !pending.data) return null;
+	const prompt = pending.data;
+	const access = elicitationAccess(controlState, capabilities?.control !== undefined);
+	if (!access.canAnswer) {
+		if (dismissedPromptId === prompt.id) return null;
+		return (
+			<ConversationBanner tone="quiet" title={`Pending MCP request from ${prompt.server} (read-only)`}>
+				<p>{prompt.message}</p>
+				{access.reason ? <p>{access.reason}</p> : null}
+				<div className="task-state__actions">
+					<button type="button" onClick={() => setDismissedPromptId(prompt.id)}>
+						Hide notice
+					</button>
+					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} />
+				</div>
+			</ConversationBanner>
+		);
+	}
+	if (dismissedPromptId === prompt.id) {
+		return (
+			<ConversationBanner tone="quiet" title={`Pending MCP request from ${prompt.server} (hidden)`}>
+				<p>{prompt.message}</p>
+				<div className="task-state__actions">
+					<button type="button" className="primary" onClick={() => setDismissedPromptId(null)}>
+						Resume request
+					</button>
+					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} />
+				</div>
+			</ConversationBanner>
+		);
+	}
+	return (
+		<ElicitationDialog
+			key={prompt.id}
+			client={client}
+			sessionId={sessionId}
+			prompt={prompt}
+			controlState={controlState}
+			transfer={transfer}
+			onDismiss={() => setDismissedPromptId(prompt.id)}
+		/>
+	);
 }

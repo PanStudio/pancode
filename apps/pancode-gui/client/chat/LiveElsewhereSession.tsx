@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { WatchedSessionActionBody } from "../../contracts/control.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { LiveElsewhere } from "../../contracts/sessions.js";
-import type { AcpAttachBlock, AcpAttachJoinResult, AcpAttachUpdateNotification } from "../../contracts/wire.js";
+import type {
+	AcpAttachBlock,
+	AcpAttachJoinResult,
+	AcpAttachQuestion,
+	AcpAttachUpdateNotification,
+} from "../../contracts/wire.js";
 import type { Client } from "../api/client.js";
 import { formatTime } from "../api/clock.js";
 import { Icon } from "../design/icons.js";
@@ -16,6 +21,7 @@ import {
 	applyLiveObserveSnapshot,
 	applyLiveObserveStatus,
 	applyLiveObserveUpdate,
+	blankWatchedQuestionDrafts,
 	initialLiveObserveState,
 	liveElsewhereExplanation,
 	liveElsewhereLabel,
@@ -23,7 +29,13 @@ import {
 	observeBlockHeading,
 	observeDisplayState,
 	observePhaseLabel,
+	resolveWatchedHandoverTarget,
+	toggleWatchedQuestionOption,
+	type WatchedControlCapabilities,
+	type WatchedHandoverSelection,
+	type WatchedQuestionDraft,
 	watchedControlCapabilities,
+	watchedQuestionSubmission,
 } from "./live-elsewhere-model.js";
 import "./live-elsewhere.css";
 
@@ -44,11 +56,171 @@ function renderBlockBody(block: AcpAttachBlock) {
 	return <p className="live-elsewhere__text">{block.text}</p>;
 }
 
+function WatchedQuestionCard({
+	round,
+	canAnswer,
+	busy,
+	drafts,
+	onChange,
+	onSubmit,
+}: {
+	round: AcpAttachQuestion;
+	canAnswer: boolean;
+	busy: boolean;
+	drafts: readonly WatchedQuestionDraft[];
+	onChange: (next: WatchedQuestionDraft[]) => void;
+	onSubmit: (answers: Array<{ options?: string[]; text?: string }>) => void;
+}) {
+	const answers = watchedQuestionSubmission(round, drafts);
+	const updateAt = (idx: number, next: WatchedQuestionDraft) =>
+		onChange(drafts.map((item, at) => (at === idx ? next : item)));
+	return (
+		<div className="live-elsewhere__pending-card" role="status">
+			<strong>Pending question{canAnswer ? "" : " (read-only)"}</strong>
+			{round.questions.map((item, idx) => {
+				const draft = drafts[idx] ?? { selected: [], text: "" };
+				return (
+					<div key={`${round.requestId}:${item.header ?? ""}:${item.question}`}>
+						<p>{item.question}</p>
+						{canAnswer ? (
+							<>
+								{item.options && item.options.length > 0 ? (
+									<div className="task-state__actions">
+										{item.options.map((opt) => {
+											const picked = draft.selected.includes(opt.label);
+											return (
+												<button
+													key={opt.label}
+													type="button"
+													aria-pressed={picked}
+													className={picked ? "primary" : ""}
+													disabled={busy}
+													onClick={() => updateAt(idx, toggleWatchedQuestionOption(item, draft, opt.label))}
+												>
+													{opt.label}
+												</button>
+											);
+										})}
+									</div>
+								) : null}
+								{item.allowFreeText ? (
+									<input
+										type="text"
+										aria-label={item.question}
+										value={draft.text}
+										disabled={busy}
+										placeholder="Type your answer…"
+										onChange={(event) => updateAt(idx, { ...draft, text: event.target.value })}
+									/>
+								) : null}
+							</>
+						) : null}
+					</div>
+				);
+			})}
+			{canAnswer ? (
+				<div className="task-state__actions">
+					<button
+						type="button"
+						className="primary"
+						disabled={busy || answers === null}
+						onClick={() => answers && onSubmit(answers)}
+					>
+						Submit answer
+					</button>
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+function WatchedControlActions({
+	caps,
+	subscriptionId,
+	linkId,
+	busy,
+	chosenTarget,
+	onPickTarget,
+	onAction,
+}: {
+	caps: WatchedControlCapabilities;
+	subscriptionId: string | null;
+	linkId: string | null;
+	busy: boolean;
+	chosenTarget: ReturnType<typeof resolveWatchedHandoverTarget>;
+	onPickTarget: (selection: WatchedHandoverSelection | null) => void;
+	onAction: (body: WatchedSessionActionBody) => void;
+}) {
+	if (subscriptionId === null || linkId === null) return null;
+	return (
+		<>
+			{caps.canReclaim ? (
+				<button
+					type="button"
+					className="primary"
+					disabled={busy}
+					onClick={() => onAction({ subscriptionId, linkId, action: "reclaim" })}
+				>
+					Reclaim control
+				</button>
+			) : null}
+			{caps.canRescueHeadless ? (
+				<button
+					type="button"
+					className="primary"
+					disabled={busy}
+					onClick={() => onAction({ subscriptionId, linkId, action: "rescue" })}
+				>
+					Rescue headless run
+				</button>
+			) : null}
+			{caps.canHandover && caps.grantId !== null ? (
+				<>
+					<select
+						aria-label="Hand over control to"
+						value={chosenTarget?.linkId ?? ""}
+						disabled={busy}
+						onChange={(event) => {
+							const targetLinkId = event.target.value;
+							onPickTarget(
+								targetLinkId && caps.grantId ? { subscriptionId, grantId: caps.grantId, linkId: targetLinkId } : null,
+							);
+						}}
+					>
+						<option value="">Select handover target…</option>
+						{caps.targets.map((target) => (
+							<option key={target.linkId} value={target.linkId}>
+								{target.label?.trim() || target.surface}
+							</option>
+						))}
+					</select>
+					<button
+						type="button"
+						disabled={busy || chosenTarget === null}
+						onClick={() => {
+							if (chosenTarget && caps.grantId) {
+								onAction({
+									subscriptionId,
+									linkId,
+									action: "handover",
+									targetLinkId: chosenTarget.linkId,
+									grantId: caps.grantId,
+								});
+							}
+						}}
+					>
+						Hand over
+					</button>
+				</>
+			) : null}
+		</>
+	);
+}
+
 /**
- * A live session another process holds open. When that process admits attach observers,
- * this view subscribes read-only over the authenticated workspace observe stream for one snapshot
- * plus keyed live updates, replacing state on reconnect. When attach is unavailable it shows
- * the saved ledger history. It never terminates, force-releases, or reopens the session.
+ * A live session another process holds open. Subscribes over the authenticated workspace observe stream for
+ * one snapshot plus keyed live updates, replacing state on reconnect. Forwards host-permitted control/input
+ * actions over the same live subscription without terminating, force-releasing, or reopening the session.
  */
 export function LiveElsewhereSession({
 	client,
@@ -66,34 +238,54 @@ export function LiveElsewhereSession({
 	const params = { id: workspaceId, sessionId };
 	const [observe, setObserve] = useState(initialLiveObserveState);
 	const [draftText, setDraftText] = useState("");
-	const [handoverTarget, setHandoverTarget] = useState<{
-		readonly subscriptionId: string;
-		readonly grantId: string;
-		readonly linkId: string;
-	} | null>(null);
-	const [questionDrafts, setQuestionDrafts] = useState<Record<string, string[]>>({});
+	const [handoverTarget, setHandoverTarget] = useState<WatchedHandoverSelection | null>(null);
+	const [questionDrafts, setQuestionDrafts] = useState<Record<string, WatchedQuestionDraft[]>>({});
 	const [actionError, setActionError] = useState<string | null>(null);
+	const activeTarget = useRef({ workspaceId, sessionId, subscriptionId: observe.subscriptionId, linkId: observe.linkId });
+	activeTarget.current = { workspaceId, sessionId, subscriptionId: observe.subscriptionId, linkId: observe.linkId };
+
+	const isCurrentMutation = (sent: WatchedSessionActionBody, targetWorkspaceId: string, targetSessionId: string) => {
+		const cur = activeTarget.current;
+		return (
+			cur.workspaceId === targetWorkspaceId &&
+			cur.sessionId === targetSessionId &&
+			cur.subscriptionId === sent.subscriptionId &&
+			cur.linkId === sent.linkId
+		);
+	};
 
 	const runAction = useMutation({
-		mutationFn: (body: WatchedSessionActionBody) =>
-			client.call(routes.observeSessionAction, { params, query: {}, body }),
-		onSuccess: (result, sent) => {
+		mutationFn: (payload: {
+			readonly workspaceId: string;
+			readonly sessionId: string;
+			readonly body: WatchedSessionActionBody;
+		}) =>
+			client.call(routes.observeSessionAction, {
+				params: { id: payload.workspaceId, sessionId: payload.sessionId },
+				query: {},
+				body: payload.body,
+			}),
+		onSuccess: (result, payload) => {
+			if (!isCurrentMutation(payload.body, payload.workspaceId, payload.sessionId)) return;
 			setActionError(null);
 			setObserve((prev) => applyLiveObserveControlResult(prev, result.control, result.subscriptionId, result.linkId));
-			if (sent.action === "say") setDraftText("");
-			if (sent.action === "handover") setHandoverTarget(null);
-			if (sent.action === "reply") {
+			if (payload.body.action === "say") setDraftText("");
+			if (payload.body.action === "handover") setHandoverTarget(null);
+			if (payload.body.action === "reply") {
+				const answeredId = payload.body.requestId;
 				setQuestionDrafts((prev) => {
 					const next = { ...prev };
-					delete next[sent.requestId];
+					delete next[answeredId];
 					return next;
 				});
 			}
 		},
-		onError: (error) => {
+		onError: (error, payload) => {
+			if (!isCurrentMutation(payload.body, payload.workspaceId, payload.sessionId)) return;
 			setActionError(error instanceof Error ? error.message : String(error));
 		},
 	});
+	const sendAction = (body: WatchedSessionActionBody) => runAction.mutate({ workspaceId, sessionId, body });
 
 	useEffect(() => {
 		let cancelled = false;
@@ -151,6 +343,7 @@ export function LiveElsewhereSession({
 				attempt = 0;
 				setActionError(null);
 				setHandoverTarget(null);
+				setQuestionDrafts({});
 				setObserve(() => applyLiveObserveSnapshot(snapshot));
 			});
 			onJson<AcpAttachUpdateNotification>("attach.update", (update) => {
@@ -173,6 +366,10 @@ export function LiveElsewhereSession({
 		};
 
 		setObserve(initialLiveObserveState());
+		setDraftText("");
+		setHandoverTarget(null);
+		setQuestionDrafts({});
+		setActionError(null);
 		void connect();
 		return () => {
 			cancelled = true;
@@ -190,14 +387,9 @@ export function LiveElsewhereSession({
 		meta: { errorSurface: "inline" },
 	});
 	const caps = watchedControlCapabilities(observe);
-	const chosenHandoverTarget =
-		handoverTarget !== null &&
-		observe.subscriptionId !== null &&
-		caps.grantId !== null &&
-		handoverTarget.subscriptionId === observe.subscriptionId &&
-		handoverTarget.grantId === caps.grantId
-			? (caps.targets.find((target) => target.linkId === handoverTarget.linkId) ?? null)
-			: null;
+	const chosenHandoverTarget = resolveWatchedHandoverTarget(handoverTarget, observe, caps);
+	const boundSubId = observe.subscriptionId;
+	const boundLinkId = observe.linkId;
 	const label = liveElsewhereLabel(live, formatTime(live.since));
 	return (
 		<div className="live-elsewhere">
@@ -222,84 +414,15 @@ export function LiveElsewhereSession({
 					</p>
 				) : null}
 				<div className="task-state__actions">
-					{caps.canReclaim && observe.subscriptionId !== null ? (
-						<button
-							type="button"
-							className="primary"
-							disabled={runAction.isPending}
-							onClick={() => {
-								if (!observe.subscriptionId) return;
-								runAction.mutate({
-									subscriptionId: observe.subscriptionId,
-									linkId: observe.linkId,
-									action: "reclaim",
-								});
-							}}
-						>
-							Reclaim control
-						</button>
-					) : null}
-					{caps.canRescueHeadless && observe.subscriptionId !== null ? (
-						<button
-							type="button"
-							className="primary"
-							disabled={runAction.isPending}
-							onClick={() => {
-								if (!observe.subscriptionId) return;
-								runAction.mutate({
-									subscriptionId: observe.subscriptionId,
-									linkId: observe.linkId,
-									action: "rescue",
-								});
-							}}
-						>
-							Rescue headless run
-						</button>
-					) : null}
-					{caps.canHandover && caps.grantId !== null && observe.subscriptionId !== null ? (
-						<>
-							<select
-								aria-label="Hand over control to"
-								value={chosenHandoverTarget?.linkId ?? ""}
-								disabled={runAction.isPending}
-								onChange={(event) => {
-									const linkId = event.target.value;
-									if (!linkId || !observe.subscriptionId || !caps.grantId) {
-										setHandoverTarget(null);
-										return;
-									}
-									setHandoverTarget({
-										subscriptionId: observe.subscriptionId,
-										grantId: caps.grantId,
-										linkId,
-									});
-								}}
-							>
-								<option value="">Select handover target…</option>
-								{caps.targets.map((target) => (
-									<option key={target.linkId} value={target.linkId}>
-										{target.label?.trim() || target.surface}
-									</option>
-								))}
-							</select>
-							<button
-								type="button"
-								disabled={runAction.isPending || chosenHandoverTarget === null}
-								onClick={() => {
-									if (!observe.subscriptionId || !caps.grantId || !chosenHandoverTarget) return;
-									runAction.mutate({
-										subscriptionId: observe.subscriptionId,
-										linkId: observe.linkId,
-										action: "handover",
-										targetLinkId: chosenHandoverTarget.linkId,
-										grantId: caps.grantId,
-									});
-								}}
-							>
-								Hand over
-							</button>
-						</>
-					) : null}
+					<WatchedControlActions
+						caps={caps}
+						subscriptionId={boundSubId}
+						linkId={boundLinkId}
+						busy={runAction.isPending}
+						chosenTarget={chosenHandoverTarget}
+						onPickTarget={setHandoverTarget}
+						onAction={sendAction}
+					/>
 					<button type="button" className="primary" onClick={onRecheck}>
 						Check again
 					</button>
@@ -323,38 +446,38 @@ export function LiveElsewhereSession({
 									</strong>
 									<p>{approval.reason}</p>
 									{approval.target ? <p>Target: {approval.target}</p> : null}
-									{caps.canApprove && caps.grantId !== null && observe.subscriptionId !== null ? (
+									{caps.canApprove && caps.grantId !== null && boundSubId !== null && boundLinkId !== null ? (
 										<div className="task-state__actions">
 											<button
 												type="button"
 												className="primary"
 												disabled={runAction.isPending}
-												onClick={() => {
-													if (!observe.subscriptionId || !caps.grantId) return;
-													runAction.mutate({
-														subscriptionId: observe.subscriptionId,
-														linkId: observe.linkId,
+												onClick={() =>
+													caps.grantId &&
+													sendAction({
+														subscriptionId: boundSubId,
+														linkId: boundLinkId,
 														action: "approve",
 														requestId: approval.requestId,
 														grantId: caps.grantId,
-													});
-												}}
+													})
+												}
 											>
 												Approve
 											</button>
 											<button
 												type="button"
 												disabled={runAction.isPending}
-												onClick={() => {
-													if (!observe.subscriptionId || !caps.grantId) return;
-													runAction.mutate({
-														subscriptionId: observe.subscriptionId,
-														linkId: observe.linkId,
+												onClick={() =>
+													caps.grantId &&
+													sendAction({
+														subscriptionId: boundSubId,
+														linkId: boundLinkId,
 														action: "deny",
 														requestId: approval.requestId,
 														grantId: caps.grantId,
-													});
-												}}
+													})
+												}
 											>
 												Deny
 											</button>
@@ -362,86 +485,27 @@ export function LiveElsewhereSession({
 									) : null}
 								</div>
 							))}
-							{observe.pendingQuestions.map((round) => {
-								const values = questionDrafts[round.requestId] ?? round.questions.map(() => "");
-								const ready =
-									round.questions.length > 0 && round.questions.every((_, idx) => (values[idx] ?? "").trim().length > 0);
-								return (
-									<div key={round.requestId} className="live-elsewhere__pending-card" role="status">
-										<strong>Pending question{caps.canAnswerQuestion ? "" : " (read-only)"}</strong>
-										{round.questions.map((item, idx) => (
-											<div key={`${round.requestId}:${item.header ?? ""}:${item.question}`}>
-												<p>{item.question}</p>
-												{caps.canAnswerQuestion ? (
-													item.options && item.options.length > 0 && !item.allowFreeText ? (
-														<select
-															aria-label={item.question}
-															value={values[idx] ?? ""}
-															disabled={runAction.isPending}
-															onChange={(event) => {
-																const next = [...values];
-																next[idx] = event.target.value;
-																setQuestionDrafts((prev) => ({ ...prev, [round.requestId]: next }));
-															}}
-														>
-															<option value="">Choose an answer…</option>
-															{item.options.map((opt) => (
-																<option key={opt.label} value={opt.label}>
-																	{opt.label}
-																</option>
-															))}
-														</select>
-													) : (
-														<input
-															type="text"
-															aria-label={item.question}
-															value={values[idx] ?? ""}
-															disabled={runAction.isPending}
-															placeholder={
-																item.options && item.options.length > 0
-																	? `Options: ${item.options.map((opt) => opt.label).join(", ")}`
-																	: "Type your answer…"
-															}
-															onChange={(event) => {
-																const next = [...values];
-																next[idx] = event.target.value;
-																setQuestionDrafts((prev) => ({ ...prev, [round.requestId]: next }));
-															}}
-														/>
-													)
-												) : null}
-											</div>
-										))}
-										{caps.canAnswerQuestion && caps.grantId !== null && observe.subscriptionId !== null ? (
-											<div className="task-state__actions">
-												<button
-													type="button"
-													className="primary"
-													disabled={runAction.isPending || !ready}
-													onClick={() => {
-														if (!observe.subscriptionId || !caps.grantId || !ready) return;
-														const answers = round.questions.map((item, idx) => {
-															const raw = (values[idx] ?? "").trim();
-															const matched = item.options?.find((opt) => opt.label === raw);
-															return matched ? { options: [matched.label] } : { text: raw };
-														});
-														runAction.mutate({
-															subscriptionId: observe.subscriptionId,
-															linkId: observe.linkId,
-															action: "reply",
-															requestId: round.requestId,
-															answers,
-															grantId: caps.grantId,
-														});
-													}}
-												>
-													Submit answer
-												</button>
-											</div>
-										) : null}
-									</div>
-								);
-							})}
+							{observe.pendingQuestions.map((round) => (
+								<WatchedQuestionCard
+									key={round.requestId}
+									round={round}
+									canAnswer={caps.canAnswerQuestion && caps.grantId !== null && boundSubId !== null && boundLinkId !== null}
+									busy={runAction.isPending}
+									drafts={questionDrafts[round.requestId] ?? blankWatchedQuestionDrafts(round)}
+									onChange={(next) => setQuestionDrafts((prev) => ({ ...prev, [round.requestId]: next }))}
+									onSubmit={(answers) => {
+										if (!boundSubId || !boundLinkId || !caps.grantId) return;
+										sendAction({
+											subscriptionId: boundSubId,
+											linkId: boundLinkId,
+											action: "reply",
+											requestId: round.requestId,
+											answers,
+											grantId: caps.grantId,
+										});
+									}}
+								/>
+							))}
 						</section>
 					) : null}
 					{observe.omitted > 0 ? <p className="live-elsewhere__note">{observe.omitted} earlier blocks not shown.</p> : null}
@@ -484,14 +548,8 @@ export function LiveElsewhereSession({
 				onSubmit={(event) => {
 					event.preventDefault();
 					const text = draftText.trim();
-					if (!caps.canInput || !caps.grantId || !observe.subscriptionId || !text || runAction.isPending) return;
-					runAction.mutate({
-						subscriptionId: observe.subscriptionId,
-						linkId: observe.linkId,
-						action: "say",
-						text,
-						grantId: caps.grantId,
-					});
+					if (!caps.canInput || !caps.grantId || !boundSubId || !boundLinkId || !text || runAction.isPending) return;
+					sendAction({ subscriptionId: boundSubId, linkId: boundLinkId, action: "say", text, grantId: caps.grantId });
 				}}
 			>
 				<textarea
@@ -506,19 +564,14 @@ export function LiveElsewhereSession({
 				<button type="submit" disabled={!caps.canInput || !draftText.trim() || runAction.isPending}>
 					Send
 				</button>
-				{caps.canInterrupt && caps.grantId !== null && observe.subscriptionId !== null ? (
+				{caps.canInterrupt && caps.grantId !== null && boundSubId !== null && boundLinkId !== null ? (
 					<button
 						type="button"
 						disabled={runAction.isPending}
-						onClick={() => {
-							if (!observe.subscriptionId || !caps.grantId) return;
-							runAction.mutate({
-								subscriptionId: observe.subscriptionId,
-								linkId: observe.linkId,
-								action: "interrupt",
-								grantId: caps.grantId,
-							});
-						}}
+						onClick={() =>
+							caps.grantId &&
+							sendAction({ subscriptionId: boundSubId, linkId: boundLinkId, action: "interrupt", grantId: caps.grantId })
+						}
 					>
 						Interrupt
 					</button>

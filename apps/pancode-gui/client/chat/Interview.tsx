@@ -10,6 +10,8 @@ import { type Client, problemCode } from "../api/client.js";
 import { Icon } from "../design/icons.js";
 import { useShortcut, useShortcutLayer } from "../interaction/use-shortcut.js";
 import { MarkdownContent } from "../render/Markdown.js";
+import { ControlTransferControls, useSessionControl } from "./ControlBanner.js";
+import { type ControlState, interviewAccess } from "./control-model.js";
 import {
 	answerReady,
 	blankInterview,
@@ -18,6 +20,7 @@ import {
 	restoredAnswers,
 	selectInterviewChoice,
 } from "./interview-model.js";
+import { ConversationBanner } from "./SessionStates.js";
 import "./interview.css";
 
 function savedAnswers(round: InterviewRound): InterviewDraft[] {
@@ -83,7 +86,21 @@ export function ReviewedAnswer({
 	);
 }
 
-function InterviewDialog({ client, sessionId, round }: { client: Client; sessionId: string; round: InterviewRound }) {
+function InterviewDialog({
+	client,
+	sessionId,
+	round,
+	controlState,
+	transfer,
+	onDismiss,
+}: {
+	client: Client;
+	sessionId: string;
+	round: InterviewRound;
+	controlState: ControlState;
+	transfer: ReturnType<typeof useSessionControl>["transfer"];
+	onDismiss: () => void;
+}) {
 	const queries = useQueryClient();
 	const [answers, setAnswers] = useState(() => savedAnswers(round));
 	const [index, setIndex] = useState(0);
@@ -92,7 +109,7 @@ function InterviewDialog({ client, sessionId, round }: { client: Client; session
 	const dialog = useRef<HTMLDialogElement>(null);
 	const heading = useRef<HTMLHeadingElement>(null);
 	const submitting = useRef(false);
-	const submitted = useRef<{ body: string; key: string } | null>(null);
+	const submitted = useRef<{ body: string; key: string; grantId: string | null } | null>(null);
 	const title = useId();
 	const field = useId();
 	useShortcutLayer("interview", true);
@@ -114,15 +131,23 @@ function InterviewDialog({ client, sessionId, round }: { client: Client; session
 	const completed = round.questions.filter((question, index) => answerReady(question, answers[index])).length;
 	const submission = interviewSubmission(round.questions, answers);
 	const send = useMutation({
-		mutationFn: (body: InterviewSubmission) => {
-			const encoded = JSON.stringify(body);
-			if (submitted.current?.body !== encoded) submitted.current = { body: encoded, key: crypto.randomUUID() };
-			return client.call(
+		mutationFn: ({
+			body,
+			key,
+			grantId,
+		}: {
+			body: InterviewSubmission;
+			key: string;
+			grantId: string | null;
+		}) =>
+			client.call(
 				routes.answerInterview,
 				{ params: { id: sessionId, roundId: round.id }, query: {}, body },
-				submitted.current.key,
-			);
-		},
+				key,
+				undefined,
+				undefined,
+				grantId,
+			),
 		onSuccess: () => {
 			try {
 				sessionStorage.removeItem(`pancode-gui-interview:${round.id}`);
@@ -137,9 +162,10 @@ function InterviewDialog({ client, sessionId, round }: { client: Client; session
 		},
 		onError: (error) => {
 			if (problemCode(error) === "conflict") {
-				// A refused/stale host decision leaves the round pending; clear the old idempotency key for a fresh attempt.
+				// A refused/stale host decision leaves the round pending; clear pinned key+grant so a fresh gesture can retry.
 				submitted.current = null;
 				void queries.invalidateQueries({ queryKey: ["session-interview", sessionId] });
+				void queries.invalidateQueries({ queryKey: ["session-control", sessionId] });
 			}
 		},
 		onSettled: () => {
@@ -148,8 +174,15 @@ function InterviewDialog({ client, sessionId, round }: { client: Client; session
 	});
 	const submit = (body: InterviewSubmission) => {
 		if (submitting.current) return;
+		// Capture the specific grant synchronously at the decision gesture and pin it alongside the idempotency key.
+		const capturedGrant = controlState.kind === "yours" ? controlState.grantId : null;
+		const encoded = JSON.stringify(body);
+		if (submitted.current?.body !== encoded) {
+			submitted.current = { body: encoded, key: crypto.randomUUID(), grantId: capturedGrant };
+		}
+		const pinned = submitted.current;
 		submitting.current = true;
-		send.mutate(body);
+		send.mutate({ body, key: pinned.key, grantId: pinned.grantId });
 	};
 	useShortcut("interviewSubmit", () => {
 		if (review && submission && !cancelRequested) submit(submission);
@@ -171,19 +204,26 @@ function InterviewDialog({ client, sessionId, round }: { client: Client; session
 			aria-labelledby={title}
 			onCancel={(event) => {
 				event.preventDefault();
-				setCancelRequested(true);
+				// Escape minimizes the modal without resolving or cancelling the pending round.
+				onDismiss();
 			}}
 		>
 			<header className="interview-dialog__header">
 				<InterviewHeading round={round} titleId={title} />
-				<button
-					type="button"
-					disabled={send.isPending}
-					onClick={() => setCancelRequested(true)}
-					aria-label="Cancel interview"
-				>
-					<Icon name="close" />
-				</button>
+				<div className="task-state__actions">
+					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} />
+					<button type="button" disabled={send.isPending} onClick={onDismiss}>
+						Hide for now
+					</button>
+					<button
+						type="button"
+						disabled={send.isPending}
+						onClick={() => setCancelRequested(true)}
+						aria-label="Cancel interview"
+					>
+						<Icon name="close" />
+					</button>
+				</div>
 			</header>
 			<div className="interview-dialog__layout">
 				<nav className="interview-dialog__steps" aria-label="Interview questions">
@@ -371,13 +411,54 @@ export function Interview({
 	capabilities: AgentCapabilities | undefined;
 }) {
 	const enabled = sessionOpen && capabilities?.interviews?.version === 1;
+	const [dismissedRoundId, setDismissedRoundId] = useState<string | null>(null);
+	const { state: controlState, transfer } = useSessionControl(client, sessionId, enabled);
 	const pending = useQuery({
 		queryKey: ["session-interview", sessionId],
 		queryFn: () => client.call(routes.sessionInterview, { params: { id: sessionId }, query: {}, body: {} }),
 		enabled,
 		retry: false,
 	});
-	return enabled && pending.data ? (
-		<InterviewDialog key={pending.data.id} client={client} sessionId={sessionId} round={pending.data} />
-	) : null;
+	if (!enabled || !pending.data) return null;
+	const round = pending.data;
+	const access = interviewAccess(controlState, round.operatorOnly === true);
+	if (!access.canAnswer || dismissedRoundId === round.id) {
+		return (
+			<ConversationBanner
+				tone="quiet"
+				title={
+					access.canAnswer
+						? "Pending question (hidden)"
+						: round.operatorOnly
+							? "Pending operator-only question (read-only)"
+							: "Pending question (read-only)"
+				}
+			>
+				{access.reason ? <p>{access.reason}</p> : null}
+				{round.questions.map((question, at) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: question indices are immutable within this runtime round.
+					<p key={`${round.id}-ro-${at}`}>{question.question}</p>
+				))}
+				<div className="task-state__actions">
+					{access.canAnswer ? (
+						<button type="button" className="primary" onClick={() => setDismissedRoundId(null)}>
+							Resume question
+						</button>
+					) : null}
+					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} />
+				</div>
+			</ConversationBanner>
+		);
+	}
+	return (
+		<InterviewDialog
+			key={round.id}
+			client={client}
+			sessionId={sessionId}
+			round={round}
+			controlState={controlState}
+			transfer={transfer}
+			onDismiss={() => setDismissedRoundId(round.id)}
+		/>
+	);
 }

@@ -91,17 +91,20 @@ export interface SentAnswer {
 	readonly id: string | undefined;
 	readonly status: "idle" | "pending" | "success" | "error";
 	readonly problemCode: string | undefined;
+	/** True when a conflict refusal came from host session control and left the pending approval open. */
+	readonly retryable?: boolean;
 }
 
 /**
- * The requests this page already answered. A conflict means the server holds no waiting request under that id:
- * an earlier decision settled it (a second click raced the snapshot), so offering the buttons again only repeats it.
+ * The requests this page already answered. A terminal conflict means the server holds no waiting request under that id
+ * (already settled elsewhere), whereas a retryable control refusal leaves the same approval open for an authorized holder.
  */
 export const answeredPermissionIds = (answers: readonly SentAnswer[]): ReadonlySet<string> =>
 	new Set(
 		answers.flatMap((answer) =>
 			answer.id !== undefined &&
-			(answer.status === "success" || (answer.status === "error" && answer.problemCode === "conflict"))
+			(answer.status === "success" ||
+				(answer.status === "error" && answer.problemCode === "conflict" && answer.retryable !== true))
 				? [answer.id]
 				: [],
 		),

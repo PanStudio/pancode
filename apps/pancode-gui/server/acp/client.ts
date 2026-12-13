@@ -237,6 +237,7 @@ export function acpProblem(error: unknown) {
 			return new AppProblem("unavailable", "This session is not live for attach on this host.");
 		if (code === "session_already_bound")
 			return new AppProblem("conflict", "This session is already open in this server.");
+		if (code === "session-ended") return new AppProblem("conflict", error.message);
 		if (
 			code === "not-holder" ||
 			code === "stale-grant" ||
@@ -246,12 +247,11 @@ export function acpProblem(error: unknown) {
 			code === "invalid-target" ||
 			code === "not-eligible" ||
 			code === "not-admitted" ||
-			code === "session-ended" ||
 			code === "operator-only" ||
 			code === "not-authorized" ||
 			code === "control_unavailable"
 		)
-			return new AppProblem("conflict", error.message);
+			return new AppProblem("conflict", error.message, undefined, undefined, { controlRefusal: true });
 		return new AppProblem(
 			"upstream_acp",
 			`PanCode ACP refused the request (${typeof code === "string" && /^[a-z_]{1,80}$/.test(code) ? code : "protocol_error"}).`,

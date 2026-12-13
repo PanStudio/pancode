@@ -18,12 +18,25 @@ function operatorOnly(meta: Record<string, unknown> | undefined): boolean {
 	return typeof entry === "object" && entry !== null && (entry as { operatorOnly?: unknown }).operatorOnly === true;
 }
 
+type PendingInterview = {
+	round: InterviewRound;
+	resolveOnce: (result: InterviewResult) => void;
+	inflightDirect: number;
+	withdrawnByHost: boolean;
+	cleared: boolean;
+};
+
+export interface DirectInterviewAttempt {
+	readonly guiId: string;
+	readonly interviewId: string | undefined;
+	readonly result: InterviewResult;
+}
+
 /** A parked runtime callback, with no browser-owned decisions or automatic selection. */
 export class Interviews {
-	private pending: {
-		round: InterviewRound;
-		resolve: (result: InterviewResult) => void;
-	} | null = null;
+	private pending: PendingInterview | null = null;
+	/** Withdrawn rounds still awaiting an in-flight direct RPC reply, keyed by exact GUI round id. */
+	private readonly withdrawnInflight = new Map<string, PendingInterview>();
 	constructor(private readonly changed: (round: InterviewRound | null) => void) {}
 	current(): InterviewRound | null {
 		return this.pending ? structuredClone(this.pending.round) : null;
@@ -40,15 +53,59 @@ export class Interviews {
 			...(operatorOnly(value._meta) ? { operatorOnly: true as const } : {}),
 		};
 		return new Promise((resolve) => {
-			this.pending = { round, resolve };
+			let transportResolved = false;
+			const resolveOnce = (result: InterviewResult) => {
+				if (transportResolved) return;
+				transportResolved = true;
+				resolve(result);
+			};
+			this.pending = { round, resolveOnce, inflightDirect: 0, withdrawnByHost: false, cleared: false };
 			this.changed(round);
 		});
 	}
 	/**
 	 * Validates an interview submission against the active round without consuming it,
-	 * so a host refusal leaves the exact pending interview card open.
+	 * tracking an in-flight direct RPC so both orderings with host cancellation coordinate cleanly.
 	 */
-	prepareAnswer(
+	beginDirectAnswer(id: string, submission: InterviewSubmission): DirectInterviewAttempt {
+		const prepared = this.prepareAnswer(id, submission);
+		const pending = this.pending;
+		if (!pending || pending.round.id !== id)
+			throw new AppProblem("conflict", "This interview round is no longer waiting.");
+		pending.inflightDirect += 1;
+		return { guiId: id, ...prepared };
+	}
+	/**
+	 * Coordinates completion of `_pancode/control/interview/answer` in both orderings against host cancellation:
+	 * - Accepted (`ok: true`): clears the exact round and closes the parked transport request once as `cancelled`
+	 *   transport cleanup (never issuing a second decision and never touching any subsequent round).
+	 * - Refused/failed (`ok: false`): leaves the round open if not withdrawn; finishes cleanup only if withdrawn.
+	 */
+	finishDirectAnswer(attempt: DirectInterviewAttempt, accepted: boolean) {
+		const pending =
+			this.pending?.round.id === attempt.guiId ? this.pending : this.withdrawnInflight.get(attempt.guiId);
+		if (!pending) return;
+		pending.inflightDirect = Math.max(0, pending.inflightDirect - 1);
+		if (accepted) {
+			if (this.pending === pending) this.pending = null;
+			this.withdrawnInflight.delete(attempt.guiId);
+			pending.resolveOnce({ answers: [], cancelled: true });
+			if (!pending.cleared) {
+				pending.cleared = true;
+				this.changed(this.current());
+			}
+			return;
+		}
+		if (pending.withdrawnByHost && pending.inflightDirect === 0) {
+			this.withdrawnInflight.delete(attempt.guiId);
+			pending.resolveOnce({ answers: [], cancelled: true });
+			if (!pending.cleared) {
+				pending.cleared = true;
+				this.changed(this.current());
+			}
+		}
+	}
+	private prepareAnswer(
 		id: string,
 		submission: InterviewSubmission,
 	): { readonly interviewId: string | undefined; readonly result: InterviewResult } {
@@ -83,16 +140,6 @@ export class Interviews {
 		});
 		return { interviewId: pending.round.interviewId, result: { answers } };
 	}
-	/**
-	 * Clears the pending interview card after the real host accepted `_pancode/control/interview/answer`.
-	 * Intentionally does NOT resolve the parked `_pancode/interview/request` promise, avoiding a second decision.
-	 */
-	settleAccepted(id: string) {
-		const pending = this.pending;
-		if (!pending || pending.round.id !== id) return;
-		this.pending = null;
-		this.changed(null);
-	}
 	answer(id: string, submission: InterviewSubmission) {
 		const { result } = this.prepareAnswer(id, submission);
 		this.finish(result);
@@ -101,18 +148,35 @@ export class Interviews {
 		if (this.pending) this.finish({ answers: [], cancelled: true });
 	}
 	withdraw(sessionId: string, value: unknown): void {
+		const pending = this.pending;
 		if (
-			Value.Check(InterviewWithdrawal, value) &&
-			value.sessionId === sessionId &&
-			value.interviewId === this.pending?.round.interviewId
+			!pending ||
+			!Value.Check(InterviewWithdrawal, value) ||
+			value.sessionId !== sessionId ||
+			value.interviewId !== pending.round.interviewId
 		)
-			this.cancel();
+			return;
+		this.pending = null;
+		pending.withdrawnByHost = true;
+		pending.resolveOnce({ answers: [], cancelled: true });
+		if (pending.inflightDirect > 0) {
+			this.withdrawnInflight.set(pending.round.id, pending);
+			return;
+		}
+		if (!pending.cleared) {
+			pending.cleared = true;
+			this.changed(null);
+		}
 	}
 	private finish(result: InterviewResult) {
 		const pending = this.pending;
 		if (!pending) return;
 		this.pending = null;
-		this.changed(null);
-		pending.resolve(result);
+		pending.withdrawnByHost = true;
+		if (!pending.cleared) {
+			pending.cleared = true;
+			this.changed(null);
+		}
+		pending.resolveOnce(result);
 	}
 }

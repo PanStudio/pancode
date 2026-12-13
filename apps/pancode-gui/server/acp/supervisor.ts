@@ -468,13 +468,13 @@ export class Supervisor {
 				"validation",
 				"Attachments exceed what one request can carry. Remove one or attach smaller ones.",
 			);
+		// Capture and verify the originating control grant BEFORE mutating entry state or publishing turn.started.
+		const capturedControl = this.requireControl(entry, control);
 		entry.replay = null;
 		entry.activeAt = performance.now();
 		// Past the limit the turn is recorded at once, so the request shows in the task, and sent when a slot frees.
 		const queued = runningTurns(this) >= this.turnCapacity;
 		const turnId = begin(this, entry, text, "live", randomUUID(), images.length, files.length, queued);
-		// Capture the originating control grant before the queued closure so a delayed turn never upgrades grants.
-		const capturedControl = this.requireControl(entry, control);
 		const run = () =>
 			entry.client
 				.prompt(id, text, images, files, capturedControl)
@@ -519,7 +519,15 @@ export class Supervisor {
 		control: { readonly linkId: string; readonly grantId: string } | undefined,
 	): { readonly linkId: string; readonly grantId: string } | undefined {
 		if (!entry.client.capabilities.control) return control;
-		if (!control) throw new AppProblem("conflict", "A current host control grant is required for this action.");
+		if (!control) {
+			throw new AppProblem(
+				"conflict",
+				"A current host control grant is required for this action.",
+				undefined,
+				undefined,
+				{ controlRefusal: true },
+			);
+		}
 		return control;
 	}
 	private controlMeta(
@@ -550,26 +558,48 @@ export class Supervisor {
 			return {};
 		}
 		const required = this.requireControl(entry, control);
-		if (!required) throw new AppProblem("conflict", "A current host control grant is required to answer interviews.");
-		const { interviewId, result } = entry.interviews.prepareAnswer(roundId, submission);
-		if (!interviewId)
-			throw new AppProblem("conflict", "This interview round does not carry a host interview identifier.");
-		const raw = await entry.client.request<unknown>(controlCap.answerInterview, {
-			sessionId: id,
-			interviewId,
-			linkId: required.linkId,
-			grantId: required.grantId,
-			...(result.cancelled ? { cancelled: true } : { answers: result.answers }),
-		});
-		const settled = projected(
-			AcpControlDecisionResultSchema,
-			raw,
-			"upstream_acp",
-			"PanCode returned an invalid host interview decision result.",
-		);
-		if (!settled.ok) throw new AppProblem("conflict", settled.reason);
-		entry.interviews.settleAccepted(roundId);
-		return {};
+		if (!required) {
+			throw new AppProblem(
+				"conflict",
+				"A current host control grant is required to answer interviews.",
+				undefined,
+				undefined,
+				{ controlRefusal: true },
+			);
+		}
+		const attempt = entry.interviews.beginDirectAnswer(roundId, submission);
+		let accepted = false;
+		try {
+			if (!attempt.interviewId) {
+				throw new AppProblem("conflict", "This interview round does not carry a host interview identifier.");
+			}
+			const raw = await entry.client.request<unknown>(controlCap.answerInterview, {
+				sessionId: id,
+				interviewId: attempt.interviewId,
+				linkId: required.linkId,
+				grantId: required.grantId,
+				...(attempt.result.cancelled ? { cancelled: true } : { answers: attempt.result.answers }),
+			});
+			const settled = projected(
+				AcpControlDecisionResultSchema,
+				raw,
+				"upstream_acp",
+				"PanCode returned an invalid host interview decision result.",
+			);
+			if (!settled.ok) {
+				throw new AppProblem(
+					"conflict",
+					settled.reason,
+					undefined,
+					undefined,
+					settled.code === "stale-request" ? {} : { controlRefusal: true },
+				);
+			}
+			accepted = true;
+			return {};
+		} finally {
+			entry.interviews.finishDirectAnswer(attempt, accepted);
+		}
 	}
 	elicitation(id: string) {
 		const entry = this.active(id);
@@ -612,26 +642,48 @@ export class Supervisor {
 			return {};
 		}
 		const required = this.requireControl(entry, control);
-		if (!required) throw new AppProblem("conflict", "A current host control grant is required to decide approvals.");
-		const { hostRequestId, optionId, allowed } = permissions.prepareDecision(permissionId, decision);
-		if (!hostRequestId)
-			throw new AppProblem("conflict", "This approval request does not carry a host request identifier.");
-		const raw = await entry.client.request<unknown>(controlCap.decidePermission, {
-			sessionId: id,
-			requestId: hostRequestId,
-			optionId,
-			linkId: required.linkId,
-			grantId: required.grantId,
-		});
-		const settled = projected(
-			AcpControlDecisionResultSchema,
-			raw,
-			"upstream_acp",
-			"PanCode returned an invalid host approval decision result.",
-		);
-		if (!settled.ok) throw new AppProblem("conflict", settled.reason);
-		permissions.settleAccepted(permissionId, allowed);
-		return {};
+		if (!required) {
+			throw new AppProblem(
+				"conflict",
+				"A current host control grant is required to decide approvals.",
+				undefined,
+				undefined,
+				{ controlRefusal: true },
+			);
+		}
+		const attempt = permissions.beginDirectDecision(permissionId, decision);
+		let accepted = false;
+		try {
+			if (!attempt.hostRequestId) {
+				throw new AppProblem("conflict", "This approval request does not carry a host request identifier.");
+			}
+			const raw = await entry.client.request<unknown>(controlCap.decidePermission, {
+				sessionId: id,
+				requestId: attempt.hostRequestId,
+				optionId: attempt.optionId,
+				linkId: required.linkId,
+				grantId: required.grantId,
+			});
+			const settled = projected(
+				AcpControlDecisionResultSchema,
+				raw,
+				"upstream_acp",
+				"PanCode returned an invalid host approval decision result.",
+			);
+			if (!settled.ok) {
+				throw new AppProblem(
+					"conflict",
+					settled.reason,
+					undefined,
+					undefined,
+					settled.code === "stale-request" ? {} : { controlRefusal: true },
+				);
+			}
+			accepted = true;
+			return {};
+		} finally {
+			permissions.finishDirectDecision(attempt, accepted);
+		}
 	}
 	async cancel(id: string, turnId: string, control?: { readonly linkId: string; readonly grantId: string }) {
 		const entry = this.active(id);

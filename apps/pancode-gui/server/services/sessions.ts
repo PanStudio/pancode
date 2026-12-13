@@ -363,9 +363,35 @@ export class SessionService {
 		return true;
 	}
 	/**
+	 * Validates that the caller owns an active, non-disposed observe subscription with a real bound host link
+	 * on the live child. Called BEFORE command-ledger lookup so retries never replay across viewers or disposed links.
+	 */
+	requireObserveSubscription(
+		workspaceId: string,
+		sessionId: string,
+		clientId: string,
+		subscriptionId: string,
+		linkId: string,
+	): ObserveSubscription & { readonly linkId: string } {
+		if (this.supervisor.knows(sessionId)) {
+			throw new AppProblem("conflict", "Session is already open in this server.");
+		}
+		const sub = this.getObserveSubscription(subscriptionId, clientId, workspaceId, sessionId, linkId);
+		if (!sub || sub.linkId === null) {
+			throw new AppProblem(
+				"conflict",
+				"This live observer subscription is no longer active or has no bound host control link. Refresh before acting.",
+				undefined,
+				undefined,
+				{ controlRefusal: true },
+			);
+		}
+		return sub as ObserveSubscription & { readonly linkId: string };
+	}
+	/**
 	 * Forwards one host-adjudicated control or input action over the caller's existing live observe subscription
-	 * and ACP child without spawning a new host or reopening the session. Requires the holder's exact original
-	 * `grantId` (`control.yourGrantId`) for watched handover and `_pancode/attach/action`; never substitutes a newer grant.
+	 * and ACP child without spawning a new host or reopening the session. Requires a real bound watch link and the
+	 * holder's exact original `grantId` (`control.yourGrantId`) for watched handover and `_pancode/attach/action`.
 	 */
 	async watchedAction(
 		workspaceId: string,
@@ -373,17 +399,8 @@ export class SessionService {
 		clientId: string,
 		body: WatchedSessionActionBody,
 	): Promise<WatchedSessionActionResult> {
-		if (this.supervisor.knows(sessionId)) {
-			throw new AppProblem("conflict", "Session is already open in this server.");
-		}
 		await this.workspaces.get(workspaceId);
-		const sub = this.getObserveSubscription(body.subscriptionId, clientId, workspaceId, sessionId, body.linkId);
-		if (!sub) {
-			throw new AppProblem(
-				"conflict",
-				"This live observer subscription is no longer active or its control link changed. Refresh before acting.",
-			);
-		}
+		const sub = this.requireObserveSubscription(workspaceId, sessionId, clientId, body.subscriptionId, body.linkId);
 		const { acpClient, watchId, subscriptionId, linkId } = sub;
 		if (body.action === "handover") {
 			const raw = await acpClient.request<unknown>(ACP_CONTROL_HANDOVER_METHOD, {

@@ -83,6 +83,9 @@ function unknownView(sessionId: string, you: ClientIdentity): SessionControl {
 		targets: [],
 		canReclaim: false,
 		canHandover: false,
+		canAnswerQuestion: false,
+		canAnswerOperatorOnly: false,
+		canApprove: false,
 		you,
 	};
 }
@@ -404,10 +407,22 @@ export class SessionControls {
 		}
 		const binding = this.resolveBinding(sessionId, workspaceId, clientId, child);
 		if (!binding) {
-			throw new AppProblem("conflict", "This window does not have an active host control link for this session.");
+			throw new AppProblem(
+				"conflict",
+				"This window does not have an active host control link for this session.",
+				undefined,
+				undefined,
+				{ controlRefusal: true },
+			);
 		}
 		if (!capturedGrantId) {
-			throw new AppProblem("conflict", "A current host control grant is required for this action.");
+			throw new AppProblem(
+				"conflict",
+				"A current host control grant is required for this action.",
+				undefined,
+				undefined,
+				{ controlRefusal: true },
+			);
 		}
 		const res = parseControl(
 			AcpControlStateResultSchema,
@@ -420,13 +435,28 @@ export class SessionControls {
 			throw new AppProblem(
 				"conflict",
 				"Control of this session is reserved after the holder disconnected. Only the verified owner can reclaim it on the host.",
+				undefined,
+				undefined,
+				{ controlRefusal: true },
 			);
 		}
 		if (res.grantId !== capturedGrantId) {
-			throw new AppProblem("conflict", "This action carried a stale control grant and was refused by the host.");
+			throw new AppProblem(
+				"conflict",
+				"This action carried a stale control grant and was refused by the host.",
+				undefined,
+				undefined,
+				{ controlRefusal: true },
+			);
 		}
 		if (options?.requireApprove && res.control.you.canApprove !== true) {
-			throw new AppProblem("conflict", "Input control does not grant approval rights for this link.");
+			throw new AppProblem(
+				"conflict",
+				"Input control does not grant approval rights for this link.",
+				undefined,
+				undefined,
+				{ controlRefusal: true },
+			);
 		}
 		return { linkId: binding.linkId, grantId: capturedGrantId };
 	}
@@ -618,6 +648,9 @@ export class SessionControls {
 			targets,
 			canReclaim: control.permitted.reclaim,
 			canHandover: control.permitted.handover,
+			canAnswerQuestion: control.permitted.answerQuestion,
+			canAnswerOperatorOnly: control.you?.holdsInput === true && control.you.canAnswerOperatorOnly === true,
+			canApprove: control.permitted.approve,
 			you,
 		};
 	}
@@ -671,6 +704,6 @@ function refusal(sessionId: string, controller: ClientIdentity) {
 		`${controller.label} controls this session. Only the current holder can hand over input control.`,
 		undefined,
 		undefined,
-		{ control: { sessionId, controller } },
+		{ control: { sessionId, controller }, controlRefusal: true },
 	);
 }
