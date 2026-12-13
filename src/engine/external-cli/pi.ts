@@ -190,7 +190,7 @@ function piUsage(raw: unknown): JsonlCliState["usage"] {
 	return usage;
 }
 
-export const PI_CLI_CONNECTOR: JsonlCliConnector = {
+const PI_CLI_CONNECTOR: JsonlCliConnector = {
 	runtimeId: "pi-cli",
 	label: "Pi CLI",
 	binary: "pi",

@@ -46,16 +46,15 @@ import { guardToolArgumentStream } from "./tool-argument-stream.js";
 import { LLM_MESSAGE_ROLES, zeroUsage } from "./types.js";
 import { routeUnattachedToolCalls } from "./unattached-tool-call.js";
 
-export type EngineStreamFn = (...args: Parameters<typeof engineStreamSimple>) => ReturnType<StreamFn>;
+type EngineStreamFn = (...args: Parameters<typeof engineStreamSimple>) => ReturnType<StreamFn>;
 
 /** Pi's settled-turn port, after all awaited result listeners. Replace context, not operator messages. */
-export type EnginePrepareNextTurnContext = Parameters<NonNullable<AgentOptions["prepareNextTurnWithContext"]>>[0];
 export type EnginePrepareNextTurnUpdate = Awaited<ReturnType<NonNullable<AgentOptions["prepareNextTurnWithContext"]>>>;
-export type EngineToolBatchContext = Pick<BeforeToolCallContext, "assistantMessage" | "context">;
+type EngineToolBatchContext = Pick<BeforeToolCallContext, "assistantMessage" | "context">;
 interface EngineToolBatchRejection {
 	reason: string;
 }
-export interface EngineStreamRequest {
+interface EngineStreamRequest {
 	model: Parameters<StreamFn>[0];
 	/** Actual normalized transcript, after conversion and the final steering drain. Inspect only. */
 	context: Parameters<StreamFn>[1];

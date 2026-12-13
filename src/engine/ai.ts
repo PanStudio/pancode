@@ -346,7 +346,7 @@ interface EngineAi {
 export const ensurePiAiRegistered = registerEngineBuiltins;
 
 export function createEngineAi(): EngineAi {
-	ensurePiAiRegistered();
+	registerEngineBuiltins();
 	return {
 		listModels: (provider) => [...engineModels.getModels(provider)] as EngineModel[],
 		getModel: (provider, modelId) => {
@@ -363,7 +363,7 @@ export function getEngineSupportedThinkingLevels<TApi extends Api>(model: Model<
 	return piGetSupportedThinkingLevels(model);
 }
 
-export interface EngineSessionCleanupOptions {
+interface EngineSessionCleanupOptions {
 	/** Retain settled idle Copilot conversations on explicit same-session branch navigation. */
 	preserveIdleConversations?: boolean;
 }

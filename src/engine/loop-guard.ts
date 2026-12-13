@@ -97,7 +97,7 @@ export function workerLoopBlockBudget(toolCalls: number): number {
 const ORCH_TURN_TOOL_CALL_HARD_MARGIN = 15;
 
 /** What an api 2 extension tool declared about its effect (A1); absent for every other tool. */
-export interface DeclaredToolEffect {
+interface DeclaredToolEffect {
 	readOnly?: boolean;
 	idempotent?: boolean;
 }

@@ -19,7 +19,7 @@ export function isLockedSynthesisFallbackOnly(message: AgentMessage | undefined)
 	return text === lockedSynthesisFallbackText();
 }
 
-export const LOCKED_SYNTHESIS_REPROMPT_TOOL = "pancode_synthesis_reprompt";
+const LOCKED_SYNTHESIS_REPROMPT_TOOL = "pancode_synthesis_reprompt";
 
 const LOCKED_SYNTHESIS_PHASE = "Current execution phase: final synthesis";
 const LOCKED_SYNTHESIS_DIRECTIVE =

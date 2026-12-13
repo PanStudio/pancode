@@ -24,8 +24,8 @@ const READ_ONLY_CLAUDE_TOOLS = ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSe
 
 /** Official CLI binary, resolved from the operator's PATH. */
 const CLAUDE_BINARY = "claude";
-export const CLAUDE_MAX_STREAM_LINE_BYTES = 1024 * 1024;
-export const CLAUDE_MAX_STREAM_BYTES = 8 * 1024 * 1024;
+const CLAUDE_MAX_STREAM_LINE_BYTES = 1024 * 1024;
+const CLAUDE_MAX_STREAM_BYTES = 8 * 1024 * 1024;
 
 type ClaudeChildProcess = ChildProcessByStdio<Writable, Readable, Readable>;
 

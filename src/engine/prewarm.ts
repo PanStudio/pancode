@@ -26,7 +26,7 @@ import { LLM_MESSAGE_ROLES } from "./types.js";
  * prefix, and everything after the last shared byte is re-evaluated by the real
  * turn anyway.
  */
-export const PREWARM_USER_TEXT = ".";
+const PREWARM_USER_TEXT = ".";
 
 /** Output budget for the round. The tokens the model produces are not the point. */
 const PREWARM_MAX_TOKENS = 1;
@@ -34,7 +34,7 @@ const PREWARM_MAX_TOKENS = 1;
 /** Which trigger asked for the pre-warm. Recorded on the ledger entry. */
 export type PrewarmTrigger = "session-start" | "resume" | "compaction";
 
-export interface PrewarmRoundInput {
+interface PrewarmRoundInput {
 	telemetry?: CallJournalOptions;
 	model: EngineModel;
 	/** Live agent state the next turn would send. Read-only; the round copies it. */
