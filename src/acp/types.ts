@@ -6,6 +6,7 @@ import { Type } from "typebox";
 import { PricedByCountsSchema, QuantitySchema, TurnQuantitiesSchema } from "../core/telemetry/dto-quantities.js";
 import { TurnNoAnswerCause } from "../core/telemetry/enums.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
+import type { SessionControlView } from "../core/views/session-control.js";
 import type { ACP_V1_TOOL_CALL_STATUSES } from "./upstream-schema.js";
 
 /**
@@ -780,6 +781,18 @@ export const AcpSessionControlViewSchema = Type.Object(
 	closed,
 );
 export type AcpSessionControlView = Static<typeof AcpSessionControlViewSchema>;
+
+/** Project a readonly host `SessionControlView` onto the mutable wire schema shape. */
+export function toWireControlView(view: SessionControlView): AcpSessionControlView {
+	return {
+		...view,
+		links: view.links.map((link) => ({ ...link })),
+		transferTargets: [...view.transferTargets],
+		...(view.holder !== null ? { holder: { ...view.holder } } : { holder: null }),
+		...(view.you !== null ? { you: { ...view.you } } : { you: null }),
+		permitted: { ...view.permitted },
+	};
+}
 
 export const AcpControlStateResultSchema = Type.Object(
 	{

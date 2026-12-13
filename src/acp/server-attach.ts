@@ -50,6 +50,7 @@ import {
 	type AcpAttachLeaveResult,
 	type AcpAttachUpdateNotification,
 	type AcpControlActionResult,
+	toWireControlView,
 } from "./types.js";
 
 const JOIN_TIMEOUT_MS = 5_000;
@@ -109,7 +110,7 @@ function mapLiveAttachEvent(event: AttachServerEvent, nextKey: () => string): Ac
 			return body;
 		}
 		case "control":
-			return { type: "control", control: event.control };
+			return { type: "control", control: toWireControlView(event.control) };
 		case "event":
 			return { type: "event", kind: event.kind, payload: { ...event.payload } };
 		default:
@@ -454,7 +455,7 @@ export function registerAcpServerAttach(scope: AcpServerScope): AcpAttachObserve
 							status: view.status ?? { phase: "idle" },
 							pendingApprovals: [...view.approvals.values()].map(attachApprovalView),
 							pendingQuestions: [...view.questions.values()].map(attachQuestionView),
-							...(view.control !== null ? { control: view.control } : {}),
+							...(view.control !== null ? { control: toWireControlView(view.control) } : {}),
 						},
 					});
 					// Flush live frames arriving in the same read after the transport writes the join response.
@@ -519,7 +520,11 @@ export function registerAcpServerAttach(scope: AcpServerScope): AcpAttachObserve
 		if (!watch || watch.closed || watch.sessionId !== sessionId) {
 			return { ok: false, code: "stale-link", reason: "attach watch is not active for this session" };
 		}
-		return await watch.sendCommand(payload);
+		const outcome = await watch.sendCommand(payload);
+		return {
+			...outcome,
+			...(outcome.control !== undefined ? { control: toWireControlView(outcome.control) } : {}),
+		};
 	});
 
 	return {
@@ -539,12 +544,19 @@ export function registerAcpServerAttach(scope: AcpServerScope): AcpAttachObserve
 				return { ok: false, code: "stale-link", reason: "attach watch is not active for this session" };
 			}
 			const outcome = await watch.sendCommand(payload);
-			if (!outcome.ok) return outcome;
+			if (!outcome.ok) {
+				return {
+					ok: false,
+					code: outcome.code,
+					reason: outcome.reason,
+					...(outcome.control !== undefined ? { control: toWireControlView(outcome.control) } : {}),
+				};
+			}
 			const control = outcome.control ?? watch.latestControl();
 			if (control === null) {
 				return { ok: false, code: "stale-link", reason: "host control view is unavailable for this watch" };
 			}
-			return { ok: true, control };
+			return { ok: true, control: toWireControlView(control) };
 		},
 	};
 }

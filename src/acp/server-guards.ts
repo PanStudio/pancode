@@ -199,14 +199,39 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		}
 		requireIdle(session, action);
 	};
-	const requireInputGrant = (params: unknown, kind: "message" | "steer" | "interrupt"): void => {
+	const requireInputGrant = (
+		params: unknown,
+		kind: "message" | "steer" | "interrupt",
+	): { readonly linkId: string; readonly grantId: string } | null => {
 		const attach = options.chat.attach;
-		if (attach === undefined) return;
+		if (attach === undefined) return null;
 		const meta = extractControlMeta(params);
 		const check =
 			meta !== null
 				? attach.authorizeInput({ linkId: meta.linkId, grantId: meta.grantId, kind })
 				: attach.checkLocalInputGrant();
+		if (!check.ok) {
+			throw new AcpRequestError(-32002, check.reason, { code: check.code });
+		}
+		return { linkId: check.linkId, grantId: check.grantId };
+	};
+
+	const isInputGrantCurrent = (
+		captured: { readonly linkId: string; readonly grantId: string } | null,
+		kind: "message" | "steer" | "interrupt",
+	): boolean => {
+		const attach = options.chat.attach;
+		if (attach === undefined || captured === null) return true;
+		return attach.authorizeInput({ linkId: captured.linkId, grantId: captured.grantId, kind }).ok;
+	};
+
+	const recheckInputGrant = (
+		captured: { readonly linkId: string; readonly grantId: string } | null,
+		kind: "message" | "steer" | "interrupt",
+	): void => {
+		const attach = options.chat.attach;
+		if (attach === undefined || captured === null) return;
+		const check = attach.authorizeInput({ linkId: captured.linkId, grantId: captured.grantId, kind });
 		if (!check.ok) {
 			throw new AcpRequestError(-32002, check.reason, { code: check.code });
 		}
@@ -218,7 +243,9 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		assertCommandWithinCeiling,
 		canonicalSessionCwd,
 		getSession,
+		isInputGrantCurrent,
 		liveSessionView,
+		recheckInputGrant,
 		requireIdle,
 		requireInitialized,
 		requireInputGrant,

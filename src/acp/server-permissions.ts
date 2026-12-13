@@ -61,9 +61,71 @@ interface AcpWorkerAskPort {
 	withdraw: (sessionId: string, requestId: string, meta?: AcpPermissionWithdrawMeta) => void;
 }
 
-type PendingPermissionDecision = (
-	optionId: string,
-) => Promise<{ readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string }>;
+type DirectDecisionOutcome =
+	| { readonly ok: true }
+	| { readonly ok: false; readonly code: string; readonly reason: string };
+
+type PendingPermissionDecision = (optionId: string) => Promise<DirectDecisionOutcome>;
+
+interface DirectDecisionSlot {
+	readonly promise: Promise<{
+		readonly kind: "direct";
+		readonly optionId: string;
+		readonly reply: (outcome: DirectDecisionOutcome) => void;
+	}>;
+	readonly closeUnanswered: () => void;
+}
+
+function createDirectDecisionSlot(
+	queue: AcpPermissionQueue,
+	requestId: string,
+	isOptionValid: (optionId: string) => boolean,
+	isAlreadyClosed: () => boolean,
+): DirectDecisionSlot {
+	let taken = false;
+	let replyWaiter: ((outcome: DirectDecisionOutcome) => void) | null = null;
+	let resolveSlot: (value: {
+		readonly kind: "direct";
+		readonly optionId: string;
+		readonly reply: (outcome: DirectDecisionOutcome) => void;
+	}) => void = () => {};
+	const promise = new Promise<{
+		readonly kind: "direct";
+		readonly optionId: string;
+		readonly reply: (outcome: DirectDecisionOutcome) => void;
+	}>((res) => {
+		resolveSlot = res;
+	});
+	queue.pendingDecisions.set(requestId, (optionId) => {
+		if (taken || isAlreadyClosed()) {
+			return Promise.resolve({ ok: false, code: "stale-request", reason: "approval request is already settled" });
+		}
+		if (!isOptionValid(optionId)) {
+			return Promise.resolve({ ok: false, code: "invalid-input", reason: `unsupported permission option ${optionId}` });
+		}
+		taken = true;
+		return new Promise<DirectDecisionOutcome>((resolveReply) => {
+			let replied = false;
+			const reply = (outcome: DirectDecisionOutcome): void => {
+				if (replied) return;
+				replied = true;
+				replyWaiter = null;
+				resolveReply(outcome);
+			};
+			replyWaiter = reply;
+			resolveSlot({ kind: "direct", optionId, reply });
+		});
+	});
+	queue.onPendingChanged?.();
+	return {
+		promise,
+		closeUnanswered: () => {
+			taken = true;
+			replyWaiter?.({ ok: false, code: "stale-request", reason: "approval request was already settled" });
+			replyWaiter = null;
+		},
+	};
+}
 
 /** The one client-facing ask in flight, shared by main-agent and worker asks. */
 interface AcpPermissionQueue {
@@ -299,44 +361,38 @@ function installWorkerAskBridge(
 						(response) => ({ kind: "response" as const, response }),
 						(err: unknown) => ({ kind: "failed" as const, err }),
 					);
-				let settledDirect = false;
-				let resolveDirect: (optionId: string) => void = () => {};
-				const directDecision = new Promise<{ kind: "direct"; optionId: string }>((res) => {
-					resolveDirect = (optionId) => res({ kind: "direct", optionId });
-				});
-				queue.pendingDecisions.set(ask.requestId, async (optionId) => {
-					if (settledDirect || settledElsewhere) {
-						return { ok: false, code: "stale-request", reason: "approval request is already settled" };
-					}
-					if (!["allow-once", "reject-once", "reject-and-stop"].includes(optionId)) {
-						return { ok: false, code: "invalid-input", reason: `unsupported permission option ${optionId}` };
-					}
-					settledDirect = true;
-					resolveDirect(optionId);
-					return { ok: true };
-				});
-				queue.onPendingChanged?.();
+				const directSlot = createDirectDecisionSlot(
+					queue,
+					ask.requestId,
+					(optionId) => ["allow-once", "reject-once", "reject-and-stop"].includes(optionId),
+					() => settledElsewhere || performance.now() >= giveUpAt,
+				);
 				try {
-					const outcome = await Promise.race([answered, cancelled, settled, directDecision]);
+					const outcome = await Promise.race([answered, cancelled, settled, directSlot.promise]);
 					if (outcome.kind === "direct") {
+						if (settledElsewhere || performance.now() >= giveUpAt) {
+							workers.withdraw(sessionId, ask.requestId, { status: "expired" });
+							outcome.reply({ ok: false, code: "stale-request", reason: "worker approval already expired" });
+							return;
+						}
 						const decision = outcome.optionId === "allow-once" ? "approve" : "deny";
 						const resolved = answerWorker(decision);
+						if (!resolved) {
+							workers.withdraw(sessionId, ask.requestId, { status: "expired" });
+							outcome.reply({ ok: false, code: "stale-request", reason: "worker approval could not be settled" });
+							return;
+						}
 						if (outcome.optionId === "reject-and-stop") {
 							input.cancelActivePrompt(
 								`${askAnswerer(input.clientSurface()).name} denied a worker request and stopped the run`,
 							);
 						}
-						workers.withdraw(
-							sessionId,
-							ask.requestId,
-							resolved
-								? {
-										settled: true,
-										status: decision === "approve" ? "granted" : "denied",
-										decidedBy: askAnswerer(input.clientSurface()).decidedBy,
-									}
-								: { status: "expired" },
-						);
+						workers.withdraw(sessionId, ask.requestId, {
+							settled: true,
+							status: decision === "approve" ? "granted" : "denied",
+							decidedBy: askAnswerer(input.clientSurface()).decidedBy,
+						});
+						outcome.reply({ ok: true });
 						return;
 					}
 					if (outcome.kind === "settled") {
@@ -384,6 +440,7 @@ function installWorkerAskBridge(
 						);
 					}
 				} finally {
+					directSlot.closeUnanswered();
 					queue.pendingDecisions.delete(ask.requestId);
 					queue.onPendingChanged?.();
 					queue.cancel = null;
@@ -392,7 +449,7 @@ function installWorkerAskBridge(
 				waiting.delete(ask.requestId);
 			}
 		};
-		enqueuePermissionRequest(queue, run, () => answerWorker("deny"), input.diagnostics);
+		enqueuePermissionRequest(queue, run, () => { answerWorker("deny"); }, input.diagnostics);
 	});
 	// Any resolution of an ask this bridge has not answered itself means the
 	// person's card is stale: the worker timed out, the run ended, or the owner revoked it.
@@ -586,32 +643,6 @@ function askAnswerer(surface: AcpClientSurface): { decidedBy: string; grantReque
 		: { decidedBy: "acp-client", grantRequestedBy: "acp-client", name: "ACP client" };
 }
 
-function bindDirectMainDecision(
-	queue: AcpPermissionQueue,
-	requestId: string,
-	hasEscapeScope: boolean,
-): Promise<{ kind: "direct"; optionId: string }> {
-	let settledDirect = false;
-	let resolveDirect: (optionId: string) => void = () => {};
-	const directDecision = new Promise<{ kind: "direct"; optionId: string }>((res) => {
-		resolveDirect = (optionId) => res({ kind: "direct", optionId });
-	});
-	queue.pendingDecisions.set(requestId, async (optionId) => {
-		if (settledDirect) return { ok: false, code: "stale-request", reason: "approval request is already settled" };
-		if (
-			!ACP_PERMISSION_OPTION_IDS.some((id) => id === optionId) ||
-			(optionId === "allow-session-scope" && !hasEscapeScope)
-		) {
-			return { ok: false, code: "invalid-input", reason: `unsupported permission option ${optionId}` };
-		}
-		settledDirect = true;
-		resolveDirect(optionId);
-		return { ok: true };
-	});
-	queue.onPendingChanged?.();
-	return directDecision;
-}
-
 export function installPermissionBridge(input: {
 	transport: AcpJsonRpcPeerTransport;
 	toolRegistry: ToolRegistry | undefined;
@@ -672,6 +703,12 @@ export function installPermissionBridge(input: {
 			cancelPending: (reason) => {
 				queue.cancelWorkers?.();
 				queue.cancel?.(reason);
+			},
+			pendingApprovals: () => [...queue.pendingDecisions.keys()].map((requestId) => ({ requestId })),
+			decidePending: async (requestId: string, optionId: string) => {
+				const decide = queue.pendingDecisions.get(requestId);
+				if (!decide) return { ok: false, code: "stale-request", reason: "no pending approval matches this requestId" };
+				return await decide(optionId);
 			},
 		};
 	}
@@ -843,7 +880,14 @@ export function installPermissionBridge(input: {
 					);
 				}
 			};
-			const directDecision = bindDirectMainDecision(queue, meta.requestId, meta.escapeScope !== undefined);
+			const directSlot = createDirectDecisionSlot(
+				queue,
+				meta.requestId,
+				(optionId) =>
+					ACP_PERMISSION_OPTION_IDS.some((id) => id === optionId) &&
+					(optionId !== "allow-session-scope" || meta.escapeScope !== undefined),
+				() => input.toolRegistry !== undefined && !input.toolRegistry.isParked(meta.requestId),
+			);
 			// Settled elsewhere: the parked call left the registry without this ask
 			// answering it (its turn aborted, or another path stopped it). The registry
 			// has no event for that, so the park is polled while the request is out.
@@ -948,8 +992,13 @@ export function installPermissionBridge(input: {
 						(response) => ({ kind: "response" as const, response }),
 						(err: unknown) => ({ kind: "failed" as const, err }),
 					);
-				const outcome = await Promise.race([answered, cancelled, settledElsewhere, directDecision]);
+				const outcome = await Promise.race([answered, cancelled, settledElsewhere, directSlot.promise]);
 				if (outcome.kind === "direct") {
+					if (input.toolRegistry !== undefined && !input.toolRegistry.isParked(meta.requestId)) {
+						withdraw({ status: "expired" });
+						outcome.reply({ ok: false, code: "stale-request", reason: "approval request is no longer parked" });
+						return;
+					}
 					const opt = outcome.optionId;
 					const status = opt === "allow-once" || opt === "allow-session-scope" ? "granted" : "denied";
 					if (opt === "reject-and-stop") {
@@ -965,7 +1014,7 @@ export function installPermissionBridge(input: {
 							"grant",
 							undefined,
 							undefined,
-							opt === "allow-session-scope",
+							opt === "allow-session-scope" ? true : undefined,
 						);
 					} else {
 						await resolve({
@@ -975,6 +1024,7 @@ export function installPermissionBridge(input: {
 						});
 					}
 					withdraw({ settled: true, status, decidedBy: answerer.decidedBy });
+					outcome.reply({ ok: true });
 					return;
 				}
 				if (outcome.kind === "settled") {
@@ -1062,6 +1112,7 @@ export function installPermissionBridge(input: {
 					queuedRequestDetails.clear();
 				});
 			} finally {
+				directSlot.closeUnanswered();
 				if (settledPoll !== undefined) clearInterval(settledPoll);
 				queue.pendingDecisions.delete(meta.requestId);
 				queue.onPendingChanged?.();

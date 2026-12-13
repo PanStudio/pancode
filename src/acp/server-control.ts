@@ -51,6 +51,7 @@ import {
 	type AcpControlDecisionResult,
 	type AcpControlLinkOpenResult,
 	type AcpControlStateResult,
+	toWireControlView,
 } from "./types.js";
 import type {
 	AcpInterruptResult,
@@ -179,10 +180,10 @@ function registerHostControlRpcs(
 		const attach = requireAttach();
 		const linkId =
 			request.linkId !== undefined ? requireBoundedClientString(request.linkId, "linkId", 128) : undefined;
-		const control = attach.controlView(linkId);
+		const raw = attach.controlView(linkId);
 		return {
-			control,
-			grantId: control.yourGrantId ?? null,
+			control: toWireControlView(raw),
+			grantId: raw.yourGrantId ?? null,
 			...(linkId === undefined ? { ownerToken } : {}),
 		};
 	});
@@ -216,16 +217,18 @@ function registerHostControlRpcs(
 			throw new AcpRequestError(-32602, "invalid surface", { code: "invalid_params" });
 		}
 		const hasOwnerToken = request.ownerToken !== undefined;
-		let isOwner = false;
+		const ownerPrincipal = attach.controlMachine().state().ownerPrincipalId;
 		let principalId: string;
 		if (hasOwnerToken) {
 			if (typeof request.ownerToken !== "string" || request.ownerToken !== ownerToken) {
 				throw new AcpRequestError(-32002, "ownerToken does not match this host", { code: "not-owner" });
 			}
-			isOwner = true;
-			principalId = attach.controlView().links.find((link) => link.isOwner)?.principalId ?? "local-owner";
+			principalId = ownerPrincipal;
 		} else {
 			principalId = requireBoundedClientString(request.principalId, "principalId", 128);
+			if (principalId === ownerPrincipal) {
+				throw new AcpRequestError(-32002, "owner principal requires a valid ownerToken", { code: "not-owner" });
+			}
 		}
 		const label = request.label !== undefined ? requireBoundedClientString(request.label, "label", 80) : undefined;
 		const opened = attach.openLink({
@@ -233,7 +236,6 @@ function registerHostControlRpcs(
 			principalKind: request.principalKind as SessionPrincipalKind,
 			surface: request.surface as SessionLinkSurface,
 			...(label !== undefined ? { label } : {}),
-			isOwner,
 			inputEligible: requireControlBool(request.inputEligible, "inputEligible"),
 			canApprove: requireControlBool(request.canApprove, "canApprove"),
 			canAnswerOperatorOnly: requireControlBool(request.canAnswerOperatorOnly, "canAnswerOperatorOnly"),
@@ -241,7 +243,7 @@ function registerHostControlRpcs(
 			canStop: requireControlBool(request.canStop, "canStop"),
 		});
 		if (!opened.ok) throw new AcpRequestError(-32002, opened.reason, { code: opened.code });
-		return { linkId: opened.linkId, control: opened.control };
+		return { linkId: opened.linkId, control: toWireControlView(opened.control) };
 	});
 
 	options.transport.onRequest(ACP_CONTROL_LINK_CLOSE_METHOD, (params): AcpControlActionResult => {
@@ -252,7 +254,7 @@ function registerHostControlRpcs(
 		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
 		const reason = request.reason !== undefined ? requireBoundedClientString(request.reason, "reason", 256) : undefined;
 		const closed = attach.closeLink(linkId, reason);
-		const control = attach.controlView();
+		const control = toWireControlView(attach.controlView());
 		return closed.ok ? { ok: true, control } : { ok: false, code: closed.code, reason: closed.reason, control };
 	});
 
@@ -277,7 +279,7 @@ function registerHostControlRpcs(
 		const attach = requireAttach();
 		const fromLinkId = requireBoundedClientString(request.fromLinkId, "fromLinkId", 128);
 		const handed = attach.handoverControl(fromLinkId, grantId, targetLinkId);
-		const control = attach.controlView(fromLinkId);
+		const control = toWireControlView(attach.controlView(fromLinkId));
 		return handed.ok ? { ok: true, control } : { ok: false, code: handed.code, reason: handed.reason, control };
 	});
 
@@ -296,10 +298,9 @@ function registerHostControlRpcs(
 		const attach = requireAttach();
 		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
 		const reclaimed = attach.reclaimControl(linkId);
-		const control = attach.controlView(linkId);
 		return reclaimed.ok
-			? { ok: true, control: reclaimed.control }
-			: { ok: false, code: reclaimed.code, reason: reclaimed.reason, control };
+			? { ok: true, control: toWireControlView(reclaimed.control) }
+			: { ok: false, code: reclaimed.code, reason: reclaimed.reason, control: toWireControlView(attach.controlView(linkId)) };
 	});
 
 	options.transport.onRequest(ACP_CONTROL_STOP_METHOD, async (params): Promise<AcpControlActionResult> => {
@@ -324,7 +325,7 @@ function registerHostControlRpcs(
 		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
 		const stopped = attach.stopSession({ linkId, grantId, ...(reason !== undefined ? { reason } : {}) });
 		if (stopped.ok) cancelSession(session, reason ?? "session stopped by holder");
-		const control = attach.controlView(linkId);
+		const control = toWireControlView(attach.controlView(linkId));
 		return stopped.ok ? { ok: true, control } : { ok: false, code: stopped.code, reason: stopped.reason, control };
 	});
 
@@ -338,9 +339,11 @@ function registerHostControlRpcs(
 		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
 		const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
 		const auth = attach.authorizeApproval({ linkId, grantId });
-		if (!auth.ok) return { ok: false, code: auth.code, reason: auth.reason, control: attach.controlView(linkId) };
+		if (!auth.ok) {
+			return { ok: false, code: auth.code, reason: auth.reason, control: toWireControlView(attach.controlView(linkId)) };
+		}
 		const settled = await scope.permission.decidePending(requestId, optionId);
-		const control = attach.controlView(linkId);
+		const control = toWireControlView(attach.controlView(linkId));
 		return settled.ok ? { ok: true, control } : { ok: false, code: settled.code, reason: settled.reason, control };
 	});
 
@@ -361,7 +364,9 @@ function registerHostControlRpcs(
 			grantId,
 			...(pending?.operatorOnly === true ? { operatorOnly: true } : {}),
 		});
-		if (!auth.ok) return { ok: false, code: auth.code, reason: auth.reason, control: attach.controlView(linkId) };
+		if (!auth.ok) {
+			return { ok: false, code: auth.code, reason: auth.reason, control: toWireControlView(attach.controlView(linkId)) };
+		}
 		const answerPending = options.interviews?.answerPending;
 		if (answerPending === undefined) {
 			return { ok: false, code: "stale-request", reason: "interviews are not wired on this host" };
@@ -370,7 +375,7 @@ function registerHostControlRpcs(
 			interviewId,
 			request.cancelled === true ? { cancelled: true } : { answers: request.answers },
 		);
-		const control = attach.controlView(linkId);
+		const control = toWireControlView(attach.controlView(linkId));
 		return settled.ok ? { ok: true, control } : { ok: false, code: settled.code, reason: settled.reason, control };
 	});
 
@@ -383,8 +388,10 @@ function registerHostControlRpcs(
 		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
 		const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
 		const auth = attach.authorizeQuestionAnswer({ linkId, grantId });
-		if (!auth.ok) return { ok: false, code: auth.code, reason: auth.reason, control: attach.controlView(linkId) };
-		const view = attach.controlView(linkId);
+		if (!auth.ok) {
+			return { ok: false, code: auth.code, reason: auth.reason, control: toWireControlView(attach.controlView(linkId)) };
+		}
+		const view = toWireControlView(attach.controlView(linkId));
 		if (view.you?.principalKind !== "human") {
 			return {
 				ok: false,
@@ -398,7 +405,7 @@ function registerHostControlRpcs(
 			return { ok: false, code: "stale-request", reason: "elicitations are not wired on this host" };
 		}
 		const settled = answerPending(elicitationId, request.response);
-		const control = attach.controlView(linkId);
+		const control = toWireControlView(attach.controlView(linkId));
 		return settled.ok ? { ok: true, control } : { ok: false, code: settled.code, reason: settled.reason, control };
 	});
 
@@ -496,7 +503,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "text", "mode"]));
 		const session = scope.guards.getSession(request);
-		scope.guards.requireInputGrant(request, "steer");
+		const capturedGrant = scope.guards.requireInputGrant(request, "steer");
 		const text = requireSteerText(request.text, "text", ACP_MAX_STEER_TEXT_BYTES);
 		if (
 			request.mode !== undefined &&
@@ -514,6 +521,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		if (refusal !== null) return { accepted: false, queue, refusal };
 		if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(text)))
 			return { accepted: true, queue };
+		scope.guards.recheckInputGrant(capturedGrant, "steer");
 		// The engine's own admission is the last word: it refuses a steer whose
 		// run stopped streaming between the check above and this call.
 		if (!enqueue.call(options.chat, text)) {
@@ -698,6 +706,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		if (request.action !== "guide" && request.action !== "cancel") {
 			throw new AcpRequestError(-32602, "action must be guide or cancel", { code: "invalid_params" });
 		}
+		scope.guards.requireInputGrant(request, request.action === "cancel" ? "interrupt" : "steer");
 		if (request.action === "cancel" && request.message !== undefined) {
 			// An abort carries no operator text anywhere in dispatch, so accepting
 			// one here would promise the worker a message it never receives.
