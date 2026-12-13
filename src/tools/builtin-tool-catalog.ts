@@ -712,7 +712,7 @@ function withBuiltinMetadata<T extends ToolSpec>(spec: T): T {
 	return withMetadata(spec, {
 		...metadata,
 		...(resultSizePolicy ? { resultSizePolicy } : {}),
-		presentation: toolPresentationPolicy(spec.name, undefined),
+		presentation: toolPresentationPolicy(spec.name),
 	});
 }
 

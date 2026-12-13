@@ -150,17 +150,6 @@ const IMAGE_MAX_BYTES = 20_000_000;
  */
 export const READ_WINDOW_SLACK_BYTES = 5;
 
-/**
- * Test-only seams; production code never sets them. `afterIdentity` runs once
- * the descriptor's identity is recorded and before any window read, so a test
- * can change the file in flight deterministically. `beforeChunk` runs before
- * every scan chunk with its byte position, so a test can abort mid-scan.
- */
-export const readTestSeams: {
-	afterIdentity?: ((file: ReadFileIdentity, path: string) => Promise<void> | void) | undefined;
-	beforeChunk?: ((position: number) => void) | undefined;
-} = {};
-
 const NON_TEXT_HINT =
 	"For CSV, TSV, JSON, JSONL, or SQLite use the data capability through the gateway; for binary or other encodings use run_script with a suitable library. Do not edit it as text.";
 
@@ -227,9 +216,8 @@ class ReadCanceled extends Error {
 	}
 }
 
-/** Every scan calls this once per chunk: the seam sees the position, then an aborted signal stops the scan. */
+/** Every scan calls this once per chunk so an aborted signal stops the scan promptly. */
 function chunkBoundary(signal: AbortSignal | undefined, position: number): void {
-	readTestSeams.beforeChunk?.(position);
 	if (signal?.aborted) throw new ReadCanceled(position);
 }
 
@@ -1028,7 +1016,6 @@ export const readTool: ToolSpec = {
 			// A file that grew between the stat and the open (or a link retargeted) holds what the opened file can return.
 			const grown = opened.size > entry.size ? readReservationBytes(pathArg, request, opened.size) : undefined;
 			if (grown !== undefined) widenObservationReservation(reservation, grown);
-			await readTestSeams.afterIdentity?.(file, filePath);
 			const first = await readExact(handle, 0, Math.min(file.bytes, READ_SCAN_CHUNK_BYTES));
 			if (detectSupportedImageMimeType(first) !== null) {
 				widenObservationReservation(reservation, callCap);
