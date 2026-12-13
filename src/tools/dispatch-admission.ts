@@ -307,7 +307,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 					: {}),
 			},
 			...rest,
-			// Unset gates stay absent, so the frozen snapshot carries no undefined keys.
+			// Unset gates and writers stay absent instead of being written as undefined keys.
 			...(review !== undefined ? { review } : {}),
 			...(compete !== undefined ? { compete } : {}),
 			...(council !== undefined ? { council } : {}),
