@@ -69,7 +69,9 @@ export interface AuthorizedSendDeliveryContext {
 	readonly deliverToBoundTarget: (originLabel: string) => Promise<ChildTargetDeliverResult>;
 }
 
-export type AuthorizedSendDeliveryResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+export type AuthorizedSendDeliveryResult =
+	| { readonly ok: true }
+	| { readonly ok: false; readonly reason: string; readonly outcome?: "denied" | "failed" };
 
 export interface RemoteLaneCoordinatorOptions {
 	readonly paneId: string;

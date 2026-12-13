@@ -1916,11 +1916,7 @@ export async function verifyRemoteTabOwnerRegistration(
 	}
 	if (BIRTH_TOKEN_SOURCE_AVAILABLE) {
 		const liveBirth = processBirthToken(ownerPid);
-		if (
-			meta.ownerBirthToken === null ||
-			ownerBirthToken !== meta.ownerBirthToken ||
-			liveBirth !== meta.ownerBirthToken
-		) {
+		if (meta.ownerBirthToken === null || ownerBirthToken !== meta.ownerBirthToken || liveBirth !== meta.ownerBirthToken) {
 			return { ok: false, reason: "registering process birth token does not match managed owner" };
 		}
 	}
