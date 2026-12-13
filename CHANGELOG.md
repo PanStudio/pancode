@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- When a summary API request for an arXiv, GitHub or GitLab tree URL fails, `web_fetch` and `web_read` now fall back to fetching the requested page directly instead of failing the call.
 - `web_fetch` and `web_read` keep their default `User-Agent`, `Accept` and `Accept-Language` headers across cross-origin redirects while still dropping caller-supplied headers, so redirects such as `http://` to `https://` or an apex domain to `www.` no longer go out without a user agent.
 - The first prompt in a new terminal session is sent to the model again; since 0.9.10 it was recorded and nothing answered until a second prompt.
 - On Windows with no `VISUAL` or `EDITOR` set, PanCode picks an editor only among the file types `PATHEXT` names, so it no longer hands an extensionless script such as Git's `vi` to the command shell.

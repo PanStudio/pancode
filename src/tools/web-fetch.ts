@@ -1026,19 +1026,24 @@ export const webFetchTool: ToolSpec = {
 					: {}),
 			};
 			if (method === "GET" && body === undefined && format !== "raw" && Object.keys(userHeaders).length === 0) {
-				if (arxivApiUrl(parsed)) {
-					const arxivApiSummary = await fetchArxivApiSummary(parsed, init, maxBytes, network);
-					if (arxivApiSummary) return arxivApiSummary;
-				}
-				const arxivId = arxivIdFromUrl(parsed);
-				if (arxivId) {
-					const arxivSummary = await fetchArxivPaperSummary(arxivId, init, maxBytes, network);
-					if (arxivSummary) return arxivSummary;
-				}
-				const repoTarget = repoTreeTarget(parsed);
-				if (repoTarget) {
-					const repoSummary = await fetchRepoTreeSummary(repoTarget, init, maxBytes, network);
-					if (repoSummary) return repoSummary;
+				try {
+					if (arxivApiUrl(parsed)) {
+						const arxivApiSummary = await fetchArxivApiSummary(parsed, init, maxBytes, network);
+						if (arxivApiSummary) return arxivApiSummary;
+					}
+					const arxivId = arxivIdFromUrl(parsed);
+					if (arxivId) {
+						const arxivSummary = await fetchArxivPaperSummary(arxivId, init, maxBytes, network);
+						if (arxivSummary) return arxivSummary;
+					}
+					const repoTarget = repoTreeTarget(parsed);
+					if (repoTarget) {
+						const repoSummary = await fetchRepoTreeSummary(repoTarget, init, maxBytes, network);
+						if (repoSummary) return repoSummary;
+					}
+				} catch (err) {
+					if (controller.signal.aborted) throw err;
+					// Summary helpers are opportunistic; fall back to fetching the requested page directly.
 				}
 			}
 			const response = await fetchWebUrl(parsed, init, network);
