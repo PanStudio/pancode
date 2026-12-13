@@ -43,8 +43,8 @@ function assertNoInternalJargon(res: { stdout?: unknown; stderr?: unknown }, lab
 }
 
 /** Fake macOS uname/sysctl seam prepended to PATH so Linux CI runs the real os=darwin path in install.sh. */
-function makeFakeDarwinBin(dir: string, machine: "arm64" | "x86_64"): string {
-	const binDir = join(dir, `darwin-seam-${machine}`);
+function makeFakeDarwinBin(dir: string): string {
+	const binDir = join(dir, "darwin-seam");
 	mkdirSync(binDir, { recursive: true });
 	writeFileSync(
 		join(binDir, "uname"),
@@ -52,7 +52,7 @@ function makeFakeDarwinBin(dir: string, machine: "arm64" | "x86_64"): string {
 			"#!/bin/sh",
 			'case "$1" in',
 			"  -s) printf 'Darwin\\n' ;;",
-			`  -m) printf '${machine}\\n' ;;`,
+			"  -m) printf 'arm64\\n' ;;",
 			"  -n) printf 'test-mac\\n' ;;",
 			"  *) printf 'Darwin\\n' ;;",
 			"esac",
@@ -175,8 +175,7 @@ function makeFakePantermArchive(
 	writeFileSync(join(app, "Contents/Resources/PanCode.icns"), assets.icns);
 	writeFileSync(join(app, "Contents/PkgInfo"), "APPL????");
 	writeFileSync(join(app, "Contents/_CodeSignature/CodeResources"), "<plist/>\n");
-	const defaultCpu = target === "darwin-x64" ? CPU_TYPE_X86_64 : CPU_TYPE_ARM64;
-	const binBytes = customBinary ?? makeThinMachO(defaultCpu, payloadSeed);
+	const binBytes = customBinary ?? makeThinMachO(CPU_TYPE_ARM64, payloadSeed);
 	const binPath = join(app, "Contents/MacOS/panterm");
 	writeFileSync(binPath, binBytes, { mode: 0o755 });
 	chmodSync(binPath, 0o755);
@@ -268,7 +267,7 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 	it("silently installs hidden PanTerm.app under <data>/tools/panterm/<version>/bundle.noindex, checks fileSha256 on reuse, protects unowned version dirs without --force, runs before --gui, and resolves via findPanterm", (t) => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-install-mac-pt-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));
-		const darwinArmBin = makeFakeDarwinBin(root, "arm64");
+		const darwinArmBin = makeFakeDarwinBin(root);
 		const home = join(root, "home");
 		const dataDir = join(root, "data");
 		const installDir = join(root, "install");
@@ -492,17 +491,16 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 		assert.deepEqual(guiCalls, [{ args: ["gui", "background", "install", "--json"], pantermPresent: true }]);
 	});
 
-	it("validates SHA256SUMS, missing release assets, darwin-x64, universal fat Mach-O, wrong cputype, disallowed PAX xattrs, and chained escaping symlinks", async (t) => {
+	it("validates SHA256SUMS, missing release assets, universal fat Mach-O, wrong cputype, disallowed PAX xattrs, and chained escaping symlinks", async (t) => {
 		const root = mkdtempSync(join(tmpdir(), "pancode-install-mac-pt-edge-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));
-		const darwinArmBin = makeFakeDarwinBin(root, "arm64");
-		const darwinX64Bin = makeFakeDarwinBin(root, "x86_64");
+		const darwinArmBin = makeFakeDarwinBin(root);
 		const target = "darwin-arm64";
 		const bundle099 = makeFakeBundle(root, "0.9.9", target);
 		const panterm = makeFakePantermArchive(root, "0.5.32-1", target, "edge");
 		const homeBad = join(root, "home-bad");
 		mkdirSync(homeBad, { recursive: true });
-		const runEdge = (slug: string, sourceArgs: string[], extraEnv: Record<string, string> = {}, bin = darwinArmBin) =>
+		const runEdge = (slug: string, sourceArgs: string[], extraEnv: Record<string, string> = {}) =>
 			runInstallAsync(
 				[
 					...sourceArgs,
@@ -516,7 +514,7 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 					"--no-modify-path",
 				],
 				{ HOME: homeBad, PANCODE_DATA_DIR: join(root, `data-${slug}`), ...extraEnv },
-				bin,
+				darwinArmBin,
 			);
 
 		// 1. Tampered SHA256SUMS fails with "a PanCode component failed verification" before activation.
@@ -539,26 +537,17 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 		copyFileSync(bundle099, join(missingMirror, `v0.9.9/pancode-0.9.9-${target}.tar.gz`));
 		writeFileSync(join(missingMirror, "v0.9.9/SHA256SUMS"), `${sha256File(bundle099)}  pancode-0.9.9-${target}.tar.gz\n`);
 
-		// 3. Offline --bundle without sibling skips quietly; unverified sibling warns and skips; .sha256 sidecar installs darwin-x64 cleanly.
+		// 3. Offline --bundle without sibling skips quietly; an unverified sibling warns and skips.
 		const offlineNoPt = join(root, "offline-no-pt");
 		mkdirSync(offlineNoPt, { recursive: true });
 		const lonelyBundle = join(offlineNoPt, `pancode-0.9.9-${target}.tar.gz`);
 		copyFileSync(bundle099, lonelyBundle);
 
-		const x64Bundle = makeFakeBundle(root, "0.9.9", "darwin-x64");
-		const x64Pt = makeFakePantermArchive(root, "0.5.32-1", "darwin-x64", "x64");
-		const x64UnverifiedDir = join(root, "offline-x64-unverified");
-		const x64VerifiedDir = join(root, "offline-x64-verified");
-		mkdirSync(x64UnverifiedDir, { recursive: true });
-		mkdirSync(x64VerifiedDir, { recursive: true });
-		const x64UnvBundle = join(x64UnverifiedDir, "pancode-0.9.9-darwin-x64.tar.gz");
-		const x64VerBundle = join(x64VerifiedDir, "pancode-0.9.9-darwin-x64.tar.gz");
-		const x64VerPt = join(x64VerifiedDir, "panterm-0.5.32-1-darwin-x64.tar.gz");
-		copyFileSync(x64Bundle, x64UnvBundle);
-		copyFileSync(x64Pt.archive, join(x64UnverifiedDir, "panterm-0.5.32-1-darwin-x64.tar.gz"));
-		copyFileSync(x64Bundle, x64VerBundle);
-		copyFileSync(x64Pt.archive, x64VerPt);
-		writeFileSync(`${x64VerPt}.sha256`, `${sha256File(x64VerPt)}  panterm-0.5.32-1-darwin-x64.tar.gz\n`);
+		const unverifiedDir = join(root, "offline-unverified");
+		mkdirSync(unverifiedDir, { recursive: true });
+		const unverifiedBundle = join(unverifiedDir, `pancode-0.9.9-${target}.tar.gz`);
+		copyFileSync(bundle099, unverifiedBundle);
+		copyFileSync(panterm.archive, join(unverifiedDir, `panterm-0.5.32-1-${target}.tar.gz`));
 
 		// 4. Universal fat Mach-O, wrong-arch thin binary, corrupt fat slice, disallowed PAX xattr, and chained escaping symlinks.
 		const stageOffline = (name: string, ptArchive: string | Buffer): string => {
@@ -630,13 +619,12 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 			]),
 		);
 
-		const [badRes, missing099, offSkip, unverifiedRes, x64Ok, fatOk, wrongCpuRes, badFatRes, paxRes, evilRes] =
+		const [badRes, missing099, offSkip, unverifiedRes, fatOk, wrongCpuRes, badFatRes, paxRes, evilRes] =
 			await Promise.all([
 				runEdge("bad", ["--version", "0.9.9"], { PANCODE_RELEASE_MIRROR: `file://${badMirror}` }),
 				runEdge("miss99", ["--version", "0.9.9"], { PANCODE_RELEASE_MIRROR: `file://${missingMirror}` }),
 				runEdge("off1", ["--bundle", lonelyBundle]),
-				runEdge("x64-unverified", ["--bundle", x64UnvBundle], {}, darwinX64Bin),
-				runEdge("x64", ["--bundle", x64VerBundle], {}, darwinX64Bin),
+				runEdge("unverified", ["--bundle", unverifiedBundle]),
 				runEdge("fat", ["--bundle", fatBundle]),
 				runEdge("wrong-cpu", ["--bundle", wrongCpuBundle]),
 				runEdge("bad-fat", ["--bundle", badFatBundle]),
@@ -664,14 +652,7 @@ describe("install.sh macOS PanTerm provisioning", { concurrency: 2 }, () => {
 		assert.equal(unverifiedRes.status, 0, `${unverifiedRes.stdout}\n${unverifiedRes.stderr}`);
 		assert.match(String(unverifiedRes.stderr), /skipped an unverified optional PanCode component/);
 		assertNoInternalJargon(unverifiedRes, "offline unverified");
-		assert.equal(existsSync(join(root, "data-x64-unverified/tools/panterm")), false);
-
-		assert.equal(x64Ok.status, 0, `${x64Ok.stdout}\n${x64Ok.stderr}`);
-		assertNoInternalJargon(x64Ok, "offline darwin-x64 sidecar");
-		assert.equal(
-			sha256File(join(root, "data-x64/tools/panterm/0.5.32-1/bundle.noindex/PanTerm.app/Contents/MacOS/panterm")),
-			x64Pt.binarySha256,
-		);
+		assert.equal(existsSync(join(root, "data-unverified/tools/panterm")), false);
 
 		assert.equal(fatOk.status, 0, `${fatOk.stdout}\n${fatOk.stderr}`);
 		assertNoInternalJargon(fatOk, "universal fat Mach-O");

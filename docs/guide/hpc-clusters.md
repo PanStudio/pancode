@@ -6,9 +6,11 @@ letting the agent use the scheduler, and sharing one home directory across
 nodes and users.
 
 PanCode needs Node.js 22.19 or newer. Cluster login nodes often offer Node 18
-or 20 through `module load nodejs`, run an old glibc (RHEL and CentOS 7 ship
-2.17, while official Node 22 and 24 builds need 2.28), sit behind a proxy, or
-have no internet at all. The installer handles each of these without root.
+or 20 through `module load nodejs`, sit behind a proxy, or have no internet at
+all. On Linux x64 with glibc 2.28 or newer the installer handles each of these
+without root. A login node with an older glibc, a musl C library or an ARM CPU
+gets no bundle: install Node.js 22.19 or newer there, for example conda-forge
+`nodejs`, and run `npm install -g @panstudio/pancode` with it.
 
 Source: installer selection and verification are in
 [`scripts/install.sh`](../../scripts/install.sh); provider and proxy setup are in
@@ -73,15 +75,13 @@ for the host:
 
 | Host | Bundle |
 | --- | --- |
-| Linux x64 or arm64, glibc 2.28 or newer (a glibc host that also carries the musl loader, as Debian's `musl` package installs, still gets this bundle) | `linux-x64` or `linux-arm64` |
-| Linux x64, glibc 2.17 to 2.27 (RHEL/CentOS 7 class) | `linux-x64-glibc-217` |
-| Linux on musl (Alpine) | `linux-x64-musl` or `linux-arm64-musl`; they need `libstdc++` and `libgcc` (`apk add libstdc++`) |
-| macOS arm64 or x64 | `darwin-arm64` or `darwin-x64` |
-| Linux arm64 with glibc older than 2.28 | None exists; use conda-forge `nodejs` and `npm install -g @panstudio/pancode` with it |
+| Linux x64, glibc 2.28 or newer | `linux-x64` |
+| Apple Silicon macOS | `darwin-arm64` |
+| Any other system | None; the installer stops and names the npm route: Node.js 22.19 or newer (conda-forge `nodejs` runs on older glibc and on ARM), then `npm install -g @panstudio/pancode` |
 
 `PANCODE_TARGET` forces a bundle when detection is wrong, for example
-`PANCODE_TARGET=linux-x64-glibc-217` on a node whose `getconf` reports a
-newer glibc than its compute nodes run.
+`PANCODE_TARGET=linux-x64` on a node where neither `getconf` nor `ldd` reports
+the glibc version.
 
 Everything lands in your home directory: the installed versions under
 `~/.local/share/pancode-install` (or `--install-dir`), and the launcher in
@@ -363,7 +363,7 @@ pancode --version
 The package's `pancode` command checks the Node before loading anything else.
 When `PANCODE_NODE` is set and names a different binary, it reruns itself
 under that Node. Otherwise, on an older Node, it prints the installer command and
-these options, naming the glibc limit when the host's glibc is older than 2.28.
+these options, naming conda-forge `nodejs` when the host's glibc is older than 2.28.
 
 ## Checking the login node
 

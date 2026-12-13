@@ -6,6 +6,8 @@
 - A file written by the write, edit or artifact tool lands in the directory that was checked, even when that directory is moved or replaced by a link during the write. On Linux, a directory that cannot be opened for reading no longer takes such a write.
 - A release is live on GitHub and pancode.dev about a minute after it is approved. npm follows a few minutes later and carries `latest` only; the `beta` label on npm is gone, while `--channel beta` keeps working for installer installs.
 - The browser can take over a running session without ending it. A second tab or device joins as a read-only viewer, the holder hands control to a chosen viewer, any pending question stays open for the new holder, and only the owner can reclaim control after a disconnect.
+- The installer now covers three systems: Linux x64 with glibc 2.28 or newer (WSL included), Apple Silicon Macs and Windows x64. On Linux with an older glibc or musl, Linux on ARM, Intel Macs and Windows on ARM, the installer stops in one line and names the route that still works there: `npm install -g @panstudio/pancode`.
+- Releases reach you sooner: the Mac window is compiled for Apple Silicon only, an unchanged window is not compiled again, and a changed one recompiles only what changed.
 
 ## 0.9.10 - 2026-12-13
 

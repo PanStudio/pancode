@@ -8,7 +8,6 @@
  *   panterm-<version>-linux-x64.tar.gz       (panterm/panterm, LICENSE, README.md)
  *   panterm-<version>-win-x64.zip            (panterm/panterm.exe, LICENSE, README.md)
  *   panterm-<version>-darwin-arm64.tar.gz    (PanTerm.app/...)
- *   panterm-<version>-darwin-x64.tar.gz      (PanTerm.app/...)
  *
  * Verifies any sibling .sha256 / SHA256SUMS files, checks archive structure,
  * traversal/symlink safety and executable magic bytes, enforces a single
@@ -51,16 +50,10 @@ const PANTERM_ARCHIVE_SPECS = {
 		binary: "PanTerm.app/Contents/MacOS/panterm",
 		magic: "macho",
 	},
-	"darwin-x64": {
-		format: "tar.gz",
-		root: "PanTerm.app",
-		binary: "PanTerm.app/Contents/MacOS/panterm",
-		magic: "macho",
-	},
 };
 
 const PANTERM_FILENAME =
-	/^panterm-([0-9A-Za-z][0-9A-Za-z._-]*)-(linux-x64\.tar\.gz|win-x64\.zip|darwin-arm64\.tar\.gz|darwin-x64\.tar\.gz)$/u;
+	/^panterm-([0-9A-Za-z][0-9A-Za-z._-]*)-(linux-x64\.tar\.gz|win-x64\.zip|darwin-arm64\.tar\.gz)$/u;
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 
 const sha256Buffer = (buf) => createHash("sha256").update(buf).digest("hex");
@@ -92,22 +85,13 @@ export function resolvePantermDirs({ cliDirs = [], env = process.env } = {}) {
 }
 
 /**
- * Which PanTerm targets must be present for the requested PanCode bundle targets.
- * Unsupported Linux targets (glibc<2.28, musl, arm64) require no PanTerm asset.
- * A linux-x64 bundle serves both native Linux x64 and WSL2 x64 (which installs
- * Windows PanTerm), so win-x64 is always required alongside linux-x64 regardless
- * of what host builds the release.
+ * Which PanTerm targets must be present for the requested PanCode bundle targets: one per bundle. A linux-x64
+ * bundle also serves WSL2 x64, which installs Windows PanTerm, so it requires win-x64 whatever host builds the
+ * release.
  */
 export function requiredPantermTargets(bundleTargets) {
-	const required = new Set();
-	for (const target of bundleTargets) {
-		if (target === "linux-x64") {
-			required.add("linux-x64");
-			required.add("win-x64");
-		} else if (Object.hasOwn(PANTERM_ARCHIVE_SPECS, target)) {
-			required.add(target);
-		}
-	}
+	const required = new Set(bundleTargets);
+	if (required.has("linux-x64")) required.add("win-x64");
 	return [...required].sort();
 }
 

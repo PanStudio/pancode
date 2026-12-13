@@ -1,11 +1,12 @@
 name: ci
 run-name: ${{ inputs.release && 'release' || 'ci' }} ${{ github.ref_name }} ${{ github.sha }}
 
-# Release-focused pipeline with change classification and SHA-256-pinned PanTerm reuse.
+# Release-focused pipeline with change classification and PanTerm archive reuse.
 # - Site-only and docs-only pushes/PRs run only their own checks (never publishable).
 # - Full PRs run static gates, the npm build, and the packed npm tarball on Node 22 and Node 24.
 # - Full version-branch pushes add core and GUI tests against that tarball, PanTerm archives
-#   (reused from a green version-branch run by SHA-256 unless apps/panterm/** changed),
+#   (rebuilt only when apps/panterm/** changed: macOS restores its archive from the cache keyed on
+#   that tree, Linux and Windows reuse the SHA-256-pinned archives of a green version-branch run),
 #   the platform bundles, and their install smokes.
 # - A release publishes only from a full green push run once approved (scripts/release/tested-run.mjs).
 on:
@@ -284,59 +285,54 @@ jobs:
     name: panterm (macos)
     if: ${{ !inputs.release && github.event_name != 'pull_request' && needs.classify.outputs.scope == 'full' }}
     needs: classify
-    runs-on: ${{ needs.classify.outputs.panterm_reuse == 'true' && 'ubuntu-latest' || 'macos-latest' }}
+    runs-on: macos-latest
     timeout-minutes: 90
-    permissions:
-      contents: read
-      actions: read
     steps:
       - name: Use runner scratch for temporary files
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
-        with:
-          node-version: 24
-      - name: Reuse SHA-256-pinned macOS PanTerm archives from version-branch run
-        if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/panterm-reuse.mjs fetch macos --out "$RUNNER_TEMP/panterm-macos"
+      # Both caches are keyed on the tree hash of apps/panterm, which holds everything that goes into the archive.
+      # An unchanged window restores its finished archive and builds nothing.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ needs.classify.outputs.panterm_reuse != 'true' }}
+        id: archive
+        with:
+          path: ${{ runner.temp }}/panterm-macos
+          key: panterm-macos-archive-${{ needs.classify.outputs.panterm_tree }}
+      # A changed window restores the toolchain and the Rust packages its nearest earlier build compiled, so
+      # cargo recompiles only what changed.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ steps.archive.outputs.cache-hit != 'true' }}
         with:
           path: |
             ${{ runner.temp }}/panterm-work/dl
             ${{ runner.temp }}/panterm-work/tools
             ${{ runner.temp }}/panterm-work/cargo-home/registry
             ${{ runner.temp }}/panterm-work/cargo-home/git
-          key: panterm-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/panterm/**') }}
+            ${{ runner.temp }}/panterm-work/target
+          key: panterm-macos-build-${{ needs.classify.outputs.panterm_tree }}
           restore-keys: |
-            panterm-macos-${{ runner.os }}-${{ runner.arch }}-
-      - name: Build, codesign and smoke-test macOS PanTerm.app archives
-        if: ${{ needs.classify.outputs.panterm_reuse != 'true' }}
+            panterm-macos-build-
+      - name: Build, codesign and smoke-test the macOS PanTerm.app archive
+        if: ${{ steps.archive.outputs.cache-hit != 'true' }}
         run: |
           apps/panterm/macos/build.sh \
-            --target all \
+            --target aarch64-apple-darwin \
             --work-dir "$RUNNER_TEMP/panterm-work" \
             --out-dir "$RUNNER_TEMP/panterm-macos"
-          for arch in darwin-arm64 darwin-x64; do
-            matches=("$RUNNER_TEMP/panterm-macos"/panterm-*-"$arch".tar.gz)
-            if [ "${#matches[@]}" -ne 1 ] || [ ! -f "${matches[0]}" ] || [ ! -f "${matches[0]}.sha256" ]; then
-              echo "expected exactly one PanTerm archive and .sha256 sidecar for $arch" >&2
-              ls -la "$RUNNER_TEMP/panterm-macos" >&2 || true
-              exit 1
-            fi
-          done
+          matches=("$RUNNER_TEMP/panterm-macos"/panterm-*-darwin-arm64.tar.gz)
+          if [ "${#matches[@]}" -ne 1 ] || [ ! -f "${matches[0]}" ] || [ ! -f "${matches[0]}.sha256" ]; then
+            echo "expected exactly one PanTerm archive and .sha256 sidecar for darwin-arm64" >&2
+            ls -la "$RUNNER_TEMP/panterm-macos" >&2 || true
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: panterm-macos
           path: |
-            ${{ runner.temp }}/panterm-macos/panterm-*-darwin-*.tar.gz
-            ${{ runner.temp }}/panterm-macos/panterm-*-darwin-*.tar.gz.sha256
+            ${{ runner.temp }}/panterm-macos/panterm-*-darwin-arm64.tar.gz
+            ${{ runner.temp }}/panterm-macos/panterm-*-darwin-arm64.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -365,7 +361,7 @@ jobs:
         if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/panterm-reuse.mjs fetch linux-win --out "$RUNNER_TEMP/panterm-linux-win"
+        run: node scripts/ci/panterm-reuse.mjs fetch --out "$RUNNER_TEMP/panterm-linux-win"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
         with:
@@ -512,14 +508,8 @@ jobs:
       matrix:
         include:
           - { target: linux-x64, runner: ubuntu-latest }
-          - { target: linux-arm64, runner: ubuntu-24.04-arm }
-          - { target: linux-x64-musl, runner: ubuntu-latest, image: 'alpine:3.22', setup: 'apk add --no-cache libstdc++' }
-          - { target: linux-arm64-musl, runner: ubuntu-24.04-arm, image: 'alpine:3.22', setup: 'apk add --no-cache libstdc++' }
-          - { target: linux-x64-glibc-217, runner: ubuntu-latest, image: 'quay.io/centos/centos:centos7', setup: 'true' }
           - { target: darwin-arm64, runner: macos-latest }
-          - { target: darwin-x64, runner: macos-15-intel }
           - { target: win-x64, runner: windows-latest }
-          - { target: win-arm64, runner: windows-11-arm }
     steps:
       - name: Use runner scratch for temporary files
         if: ${{ runner.os != 'Windows' }}
@@ -535,30 +525,13 @@ jobs:
           name: release
           path: ${{ runner.temp }}/release
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: ${{ !matrix.image }}
         with:
           node-version: 24
       # Install, run, upgrade, roll back and uninstall this target's bundle in a throwaway home.
       - name: Take the bundle through its life
-        if: ${{ !matrix.image }}
         env:
           RELEASE: ${{ runner.temp }}/release
         run: node scripts/release/smoke.mjs "$RELEASE/assets"
-      # A distribution with no Node of its own: the bundle's Node runs the same script inside the container.
-      - name: Take the bundle through its life in ${{ matrix.image }}
-        if: ${{ matrix.image }}
-        env:
-          RELEASE: ${{ runner.temp }}/release
-          IMAGE: ${{ matrix.image }}
-          SETUP: ${{ matrix.setup }}
-          TARGET: ${{ matrix.target }}
-        run: |
-          docker run --rm -v "$PWD:/src:ro" -v "$RELEASE:/release:ro" -e TARGET -e SETUP "$IMAGE" sh -euc '
-            $SETUP
-            mkdir /bundle
-            tar -xzf /release/assets/pancode-*-"$TARGET".tar.gz -C /bundle
-            /bundle/bin/node /src/scripts/release/smoke.mjs /release/assets
-          '
 
   # A release dispatch starts here: the files to publish are the ones the push run of this commit built and
   # tested. No such run, or one that did not pass, stops the release before it asks for approval.

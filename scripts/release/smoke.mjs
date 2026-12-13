@@ -9,7 +9,7 @@
  *   next version -> `pancode upgrade --rollback` -> `pancode uninstall`
  *
  * The next version is this bundle with its version raised, so the upgrade runs the installed product's own
- * update path end to end. CI runs this on every target it has a runner for, on every push.
+ * update path end to end. CI runs this on every target, on every push.
  *
  *   node scripts/release/smoke.mjs <assets dir>
  */
@@ -213,32 +213,6 @@ const linuxDesktopFiles = ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.d
 const isWslHost = linux && Boolean(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP);
 const INTERNAL_BRAND_RE = /panterm|herdr|\brio\b/iu;
 
-function detectLinuxGlibcVersion() {
-	if (!linux) return null;
-	const getconf = spawnSync("getconf", ["GNU_LIBC_VERSION"], { encoding: "utf8" });
-	if (getconf.status === 0) {
-		const ver = getconf.stdout.trim().split(/\s+/u)[1];
-		if (ver && /^\d+\.\d+/u.test(ver)) return ver;
-	}
-	const ldd = spawnSync("ldd", ["--version"], { encoding: "utf8" });
-	const lddText = `${ldd.stdout ?? ""}\n${ldd.stderr ?? ""}`;
-	if (/musl/iu.test(lddText)) return null;
-	const firstLine = lddText.split(/\r?\n/u)[0] ?? "";
-	const matches = firstLine.match(/\d+\.\d+/gu);
-	if (matches && matches.length > 0) return matches.at(-1) ?? null;
-	const runtime = process.report?.getReport?.()?.header?.glibcVersionRuntime;
-	return typeof runtime === "string" && /^\d+\.\d+/u.test(runtime) ? runtime : null;
-}
-
-function versionAtLeast(actual, minMajor, minMinor) {
-	if (!actual) return false;
-	const [major = 0, minor = 0] = actual.split(".").map((part) => Number.parseInt(part, 10));
-	return major > minMajor || (major === minMajor && minor >= minMinor);
-}
-
-const linuxGlibc = detectLinuxGlibcVersion();
-const linuxGlibcSupported = versionAtLeast(linuxGlibc, 2, 28);
-
 function assertBrandClean(output, label) {
 	const combined = `${output.stdout}\n${output.stderr}`;
 	if (INTERNAL_BRAND_RE.test(combined)) throw new Error(`${label} leaked internal terminal branding:\n${combined}`);
@@ -284,7 +258,7 @@ function resolveWslLocalAppData(targetEnv = env) {
 const expectedPantermVersion = readPantermLockVersion();
 
 function resolveEmbeddedTerminalSpec(targetEnv = env) {
-	// Match the exact platform, arch, glibc and placement gates install.sh / install.ps1 apply.
+	// Match the exact platform, arch and placement gates install.sh / install.ps1 apply.
 	if (linux && isWslHost && process.arch === "x64" && target === "linux-x64") {
 		const localAppData = resolveWslLocalAppData(targetEnv);
 		if (!localAppData) {
@@ -302,12 +276,6 @@ function resolveEmbeddedTerminalSpec(targetEnv = env) {
 	}
 	const vendoredDir = join(targetEnv.PANCODE_HOME, "data", "tools", "panterm", expectedPantermVersion);
 	if (linux && !isWslHost && process.arch === "x64" && target === "linux-x64") {
-		if (!linuxGlibcSupported) {
-			return {
-				spec: null,
-				skipReason: linuxGlibc ? `glibc ${linuxGlibc} < 2.28` : "non-glibc Linux host",
-			};
-		}
 		return {
 			spec: {
 				suffix: "-linux-x64.tar.gz",
@@ -329,11 +297,11 @@ function resolveEmbeddedTerminalSpec(targetEnv = env) {
 			skipReason: null,
 		};
 	}
-	if (macos && (target === "darwin-arm64" || target === "darwin-x64")) {
+	if (macos && target === "darwin-arm64") {
 		return {
 			spec: {
-				suffix: `-${target}.tar.gz`,
-				expectedTarget: target,
+				suffix: "-darwin-arm64.tar.gz",
+				expectedTarget: "darwin-arm64",
 				bin: join("bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm"),
 				dir: vendoredDir,
 			},

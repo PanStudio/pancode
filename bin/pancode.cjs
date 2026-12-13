@@ -63,7 +63,7 @@ function tooOldAdvice(version) {
 		lines.push(
 			"This system has glibc " +
 				glibc +
-				"; official Node 22+ builds need glibc 2.28. The installer picks the unofficial glibc-2.17 build on x64, and conda-forge nodejs also works.",
+				"; official Node 22+ builds, the installer's included, need glibc 2.28. Use conda-forge nodejs, then reinstall with that Node's npm.",
 		);
 	} else {
 		lines.push("Other user-space options: nvm, fnm, or conda-forge nodejs; then reinstall with that Node's npm.");
