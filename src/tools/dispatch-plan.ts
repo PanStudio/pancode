@@ -1202,8 +1202,8 @@ function declaresWriteScope(args: Record<string, unknown>): boolean {
 	const listed = (value: unknown) => Array.isArray(value) && value.length > 0;
 	const declares = (holder: unknown) =>
 		isRecord(holder) &&
-		(listed(holder.writeRoots) ||
-			(isRecord(holder.intent) && (listed(holder.intent.write_roots) || listed(holder.intent.expected_outputs))));
+		isRecord(holder.intent) &&
+		(listed(holder.intent.write_roots) || listed(holder.intent.expected_outputs));
 	return declares(args) || (Array.isArray(args.tasks) && args.tasks.some(declares));
 }
 
