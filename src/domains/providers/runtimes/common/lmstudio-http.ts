@@ -247,7 +247,10 @@ function peerConnectionsFor(connection: ConnectionDescriptor, instanceId: string
 	const peers: string[] = [];
 	for (const catalog of catalogsByHost.values()) {
 		if (catalog.rootUrl === rootUrl) continue;
-		if (catalog.models.some((model) => model.loadedInstances.some((instance) => instance.id === instanceId))) {
+		const listed = catalog.models.some(
+			(model) => model.key === modelKey && model.loadedInstances.some((instance) => instance.id === instanceId),
+		);
+		if (listed) {
 			peers.push(catalog.connectionId);
 		}
 	}
