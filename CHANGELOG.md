@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compete runs in a directory other than the session's working directory now record their repository root on durable decision artifacts so crash reconciliation preserves their judged winner.
+- Omitted path-scoped handbook rules packed for dispatched workers now carry their path base so workers in subdirectories receive rules matching their paths.
 - After `/cwd` or Fork here into another folder, the model is told once that the conversation moved, so it does not reuse relative paths from the old folder.
 - `/cwd <folder>` moves the conversation you are in to another folder: PanCode asks you to trust that folder's project configuration first when it has any, then restarts there with the whole conversation. `/cwd` alone shows the current folder.
 - `/restart` now refuses while a scheduled job is active or paused and says how many, and after `/new` or `/resume` it reopens the conversation you are in instead of the one PanCode was started with.

@@ -77,6 +77,8 @@ export interface GateDecisionArtifact {
 	/** Prior judge decision explicitly confirmed by a supervised operator. */
 	confirmation?: GateDecisionRef;
 	detail?: string;
+	/** Repository resource owner for compete restart settlement. */
+	resourceRoot?: string;
 	createdAt: string;
 	integrity: { algorithm: "sha256"; digest: string };
 }
@@ -577,6 +579,9 @@ function semanticError(value: unknown): string | null {
 		return "gate decision confirmation is not valid for this outcome";
 	}
 	if (value.detail !== undefined && typeof value.detail !== "string") return "gate decision detail invalid";
+	if (value.resourceRoot !== undefined && (typeof value.resourceRoot !== "string" || value.resourceRoot.length === 0)) {
+		return "gate decision resource root invalid";
+	}
 	if (
 		!isRecord(value.integrity) ||
 		value.integrity.algorithm !== "sha256" ||
@@ -621,6 +626,7 @@ function decisionPayload(decision: Omit<GateDecisionArtifact, "integrity">): Rec
 			? { confirmation: { id: decision.confirmation.id, digest: decision.confirmation.digest } }
 			: {}),
 		...(decision.detail !== undefined ? { detail: decision.detail } : {}),
+		...(decision.resourceRoot !== undefined ? { resourceRoot: decision.resourceRoot } : {}),
 		createdAt: decision.createdAt,
 	};
 }
@@ -645,6 +651,7 @@ function artifactWithoutIntegrity(artifact: GateDecisionArtifact): Omit<GateDeci
 	if (artifact.winner !== undefined) result.winner = cloneWinner(artifact.winner);
 	if (artifact.confirmation !== undefined) result.confirmation = { ...artifact.confirmation };
 	if (artifact.detail !== undefined) result.detail = artifact.detail;
+	if (artifact.resourceRoot !== undefined) result.resourceRoot = artifact.resourceRoot;
 	return result;
 }
 
@@ -683,6 +690,7 @@ function buildGateDecisionArtifact(
 	if (draft.winner !== undefined) withoutIntegrity.winner = cloneWinner(draft.winner);
 	if (draft.confirmation !== undefined) withoutIntegrity.confirmation = { ...draft.confirmation };
 	if (draft.detail !== undefined) withoutIntegrity.detail = draft.detail;
+	if (draft.resourceRoot !== undefined) withoutIntegrity.resourceRoot = draft.resourceRoot;
 	const artifact: GateDecisionArtifact = {
 		...withoutIntegrity,
 		integrity: { algorithm: "sha256", digest: decisionDigest(withoutIntegrity) },
@@ -1034,7 +1042,12 @@ export function stagePendingGateDecision(
 	const stateDir = options.stateDir ?? pancodeStateDir();
 	const id = newDecisionId(draft.group);
 	const createdAt = draft.createdAt ?? new Date().toISOString();
-	const decision = buildGateDecisionArtifact(draft, id, createdAt);
+	const resourceRoot = draft.resourceRoot ?? options.resourceRoot;
+	const decision = buildGateDecisionArtifact(
+		resourceRoot !== undefined ? { ...draft, resourceRoot } : draft,
+		id,
+		createdAt,
+	);
 	return stagePendingRecord(
 		{
 			telemetry,
@@ -1043,7 +1056,7 @@ export function stagePendingGateDecision(
 			id,
 			decision,
 			...(options.finalOutput !== undefined ? { finalOutput: options.finalOutput } : {}),
-			...(options.resourceRoot !== undefined ? { resourceRoot: options.resourceRoot } : {}),
+			...(resourceRoot !== undefined ? { resourceRoot } : {}),
 			createdAt,
 		},
 		stateDir,
@@ -1062,7 +1075,12 @@ export function resolvePendingGateDecision(
 	const loaded = loadPendingGateDecision(handle);
 	if (loaded === null) throw new Error(`pending gate decision is missing: ${handle.record.id}`);
 	if (loaded.record.kind === "decision") {
-		const expected = buildGateDecisionArtifact(draft, loaded.record.id, loaded.record.createdAt);
+		const resourceRoot = draft.resourceRoot ?? loaded.record.decision.resourceRoot;
+		const expected = buildGateDecisionArtifact(
+			resourceRoot !== undefined ? { ...draft, resourceRoot } : draft,
+			loaded.record.id,
+			loaded.record.createdAt,
+		);
 		if (expected.integrity.digest !== loaded.record.decision.integrity.digest) {
 			throw new Error("pending gate decision was already resolved to a different artifact");
 		}
@@ -1083,7 +1101,12 @@ export function resolvePendingGateDecision(
 	if (draft.createdAt !== undefined && draft.createdAt !== pending.createdAt) {
 		throw new Error("resolved gate decision cannot change the staged timestamp");
 	}
-	const decision = buildGateDecisionArtifact(draft, pending.id, pending.createdAt);
+	const resourceRoot = draft.resourceRoot ?? pending.resourceRoot;
+	const decision = buildGateDecisionArtifact(
+		resourceRoot !== undefined ? { ...draft, resourceRoot } : draft,
+		pending.id,
+		pending.createdAt,
+	);
 	const withoutIntegrity: Omit<PendingGateArtifactRecord, "integrity"> = {
 		telemetry: { ...pending.telemetry },
 		version: 1,
@@ -1091,7 +1114,7 @@ export function resolvePendingGateDecision(
 		id: pending.id,
 		decision,
 		finalOutput: pending.finalOutput,
-		...(pending.resourceRoot !== undefined ? { resourceRoot: pending.resourceRoot } : {}),
+		...(resourceRoot !== undefined ? { resourceRoot } : {}),
 		createdAt: pending.createdAt,
 	};
 	const resolvedRecord: PendingGateArtifactRecord = {
