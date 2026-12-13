@@ -14,6 +14,7 @@
 - When you have connections but no chat route, a chat-capable connection you add through Guided setup in `pancode configure` becomes your chat connection, so the bare `pancode` start that sent you to setup goes on into the session instead of stopping with "Configuration did not complete". A chat route you turned off stays off.
 - `pancode configure` no longer stops answering keys in PowerShell and Windows Terminal after you press Esc on one screen and move on: arrows, Enter, Esc, q and Ctrl+C keep working on every screen.
 - The numbered `pancode configure` menus without arrow keys (a pipe or `TERM=dumb`) list one way out at the top level instead of both "b. quit" and "q. Quit".
+- When a Guided setup test request fails, the key legend says Esc goes back, which is what it does; it said "Esc review".
 
 ## 0.9.10 - 2026-12-13
 

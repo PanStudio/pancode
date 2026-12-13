@@ -224,7 +224,8 @@ async function testBeforeSave(wizard: Wizard, answers: Answers, send: SendChatTe
 				{ value: "cancel", label: "Cancel setup" },
 			],
 			railPrefix: wizard.rail,
-			backLabel: "review",
+			// Esc goes back a step like everywhere else in the wizard; the review is the details entry (#53).
+			backLabel: "back",
 			clearOnExit: true,
 			input: wizard.input,
 			output: wizard.output,
