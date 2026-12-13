@@ -8,7 +8,7 @@ import { type Client, emptyInput } from "../api/client.js";
 import { RetryAlert } from "../design/run-inspection.js";
 import { StatusMark } from "../design/status.js";
 import { setPageTitle } from "../interaction/announcer.js";
-import { useShell } from "../shell/shell-context.js";
+import { settingsDestination } from "../shell/shell-model.js";
 import { TopBar } from "../shell/TopBar.js";
 import { liveSearchWith, searchWith, useSearchDraft } from "../shell/use-search-draft.js";
 import {
@@ -19,10 +19,17 @@ import {
 	SKILL_ORIGINS,
 	skillCard,
 } from "./hub-model.js";
+import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
 import "./skills.css";
 
-function SkillRow({ skill }: { skill: Resource }) {
+function SkillRow({ skill, workspaceId }: { skill: Resource; workspaceId: string }) {
 	const card = skillCard(skill);
+	const hubParams = new URLSearchParams({
+		...(workspaceId ? { workspace: workspaceId } : {}),
+		view: "installed",
+		section: "skills",
+		q: skill.name,
+	});
 	return (
 		<li className="skill" data-reachable={card.reachable}>
 			<div className="skill__head">
@@ -69,7 +76,7 @@ function SkillRow({ skill }: { skill: Resource }) {
 						))}
 					</ul>
 				)}
-				<Link to={`/hub?view=installed&section=skills&q=${encodeURIComponent(skill.name)}`}>Inspect in the hub</Link>
+				<Link to={`/hub?${hubParams}`}>Inspect in the hub</Link>
 			</details>
 		</li>
 	);
@@ -84,8 +91,8 @@ export function SkillsPage({ client }: { client: Client }) {
 		setPageTitle("Skills");
 		return () => setPageTitle(null);
 	}, []);
-	const shell = useShell();
-	const id = shell?.activeWorkspaceId ?? "";
+	const selection = useWorkspaceSelection(client);
+	const id = selection.id;
 	const searchId = useId();
 	const [search, setSearch] = useSearchParams();
 	const filter = search.get("q") ?? "";
@@ -117,7 +124,10 @@ export function SkillsPage({ client }: { client: Client }) {
 						A skill is a set of instructions that PanCode picks by name and follows when a task fits it. You can also ask for
 						one in a message.
 					</p>
-					{id === "" ? <p className="skills__note">Open a workspace to see the skills available in it.</p> : null}
+					<WorkspacePicker selection={selection} purpose="settings" />
+					{id === "" && !selection.workspaces.isPending ? (
+						<p className="skills__note">Open a workspace to see the skills available in it.</p>
+					) : null}
 					{inventory.error ? (
 						<RetryAlert retry={() => void inventory.refetch()} buttonClassName="wb-link">
 							{inventory.error.message}
@@ -179,7 +189,7 @@ export function SkillsPage({ client }: { client: Client }) {
 					{shown.length > 0 ? (
 						<ul className="skills__list">
 							{shown.map((skill) => (
-								<SkillRow key={skill.key} skill={skill} />
+								<SkillRow key={skill.key} skill={skill} workspaceId={id} />
 							))}
 						</ul>
 					) : null}
@@ -197,7 +207,8 @@ export function SkillsPage({ client }: { client: Client }) {
 						</p>
 					) : null}
 					<p className="skills__foot">
-						Browse and manage packages (skills, plugins, extensions), agents and verifiers in <Link to="/hub">the hub</Link>.
+						Browse and manage packages (skills, plugins, extensions), agents and verifiers in{" "}
+						<Link to={settingsDestination("/hub", id || null)}>the hub</Link>.
 					</p>
 				</div>
 			</div>

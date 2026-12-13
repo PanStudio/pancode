@@ -4,6 +4,7 @@
 // list can discard a deleted task's draft without pulling the composer's policy (and the slash table it reads) into
 // the first-paint bundle.
 
+import { persistAttachments } from "./attachment-drafts.js";
 import type { DraftStore } from "./draft-store.js";
 
 /** Drafts are kept per session and capped, the same way `sessionBuffer` caps projections. */
@@ -34,6 +35,7 @@ export function discardDraftStore(id: string): void {
 	} catch {
 		/* Deletion still removes the in-memory draft when browser storage is unavailable. */
 	}
+	persistAttachments(id, []);
 }
 
 export function resetDraftStores(): void {

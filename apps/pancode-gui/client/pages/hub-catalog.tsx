@@ -318,7 +318,8 @@ function PlanDialog(p: { client: Client; workspaceId: string | null; request: Re
 			}
 		},
 		onSettled: () => {
-			for (const key of ["hub", "hub-agents", "hub-extensions"]) void queries.invalidateQueries({ queryKey: [key] });
+			for (const key of ["hub", "hub-agents", "hub-extensions", "hub-verifiers"])
+				void queries.invalidateQueries({ queryKey: [key] });
 		},
 	});
 	const plan0 = planning.mutate;

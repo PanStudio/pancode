@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In the desktop app, "Forget this browser" now clears saved prompt history, unsent attachment drafts and unsubmitted interview answers, deleting a saved task also clears its attachment draft, and hidden tabs stop refreshing session activity so idle agents can park.
+- In the desktop app, multi-edit approval previews that fill the 400-row cap now mark dropped edits as truncated, sidebar Rename and Delete menu items disable when the server would refuse them, "Report a problem" with no open project shows a notice instead of popping up later, Research and Arena cancel buttons disable while pending and show errors, Traces caps loaded pages and stops polling past page 1, Skills honours `?workspace=`, Metrics is searchable from Explore and the command palette, and applying a Hub plan refreshes the Verifiers tab.
 - The desktop app's `fleet.rosters` settings editor now edits `label`, `route`, `color` and `agent` fields matching the validator so saved rosters pass validation, the usage report omits the unused `opportunities` field, and the generated OpenAPI document keeps `properties` and `patternProperties` maps inline instead of hoisting them into `$ref` objects.
 - In the desktop app, closing a long-lived session after many newer sessions have closed no longer returns a 404 or leaves session control held, and reopening a session that was previously parked in approval-free mode no longer restores that mode after a later park and wake.
 - On the desktop app's `--listen` network listener, requests claiming a loopback `Host` header are no longer treated as loopback, and the native folder picker runs only on loopback requests.

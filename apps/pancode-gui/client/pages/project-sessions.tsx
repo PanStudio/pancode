@@ -17,15 +17,8 @@ import { HomeAside } from "../shell/HomeAside.js";
 import { InlineRename } from "../shell/InlineRename.js";
 import { PancodePulse, PULSE_SIZE } from "../shell/PancodeMark.js";
 import { useMinuteClock, useRenameSession, useSessionActions, useSessionOverview } from "../shell/sessions.js";
-import {
-	answeredInOverview,
-	READY_LABEL,
-	renameBlocker,
-	STATE_LABELS,
-	shortAge,
-	type TaskRow,
-	taskRows,
-} from "../shell/shell-model.js";
+import type { TaskRow } from "../shell/shell-model.js";
+import { READY_LABEL, STATE_LABELS, shortAge, taskRows } from "../shell/shell-model.js";
 import { TopBar } from "../shell/TopBar.js";
 import { liveSearchWith, searchWith, useSearchDraft } from "../shell/use-search-draft.js";
 import { PROJECT_SESSION_FILTERS, PROJECT_SESSION_SORTS, projectSessionInventory } from "./project-sessions-model.js";
@@ -49,7 +42,7 @@ export function SessionHistoryActions({
 	const rename = useRenameSession(client);
 	return (
 		<div className="taskpage__actions">
-			{row.unreadable ? null : editing ? (
+			{row.renameBlocked !== null ? null : editing ? (
 				<InlineRename
 					value={summary?.name ?? ""}
 					initialDraft={draft ?? summary?.name ?? ""}
@@ -78,7 +71,7 @@ export function SessionHistoryActions({
 					{rename.isPending ? "Saving…" : "Rename"}
 				</button>
 			)}
-			{!row.open && (summary?.endedAt || (row.unreadable && !row.liveElsewhere)) ? (
+			{row.deletable ? (
 				<DeleteSession client={client} id={row.id} workspaceId={row.workspaceId} name={row.title} />
 			) : null}
 			{rename.error ? <p role="alert">{rename.error.message}</p> : null}
@@ -317,7 +310,7 @@ export function Sessions({ client }: { client: Client }) {
 												{body}
 											</button>
 										)}
-										{renameBlocker({ saved: !!summary, answered: session ? answeredInOverview(session) : 0 }) === null ? (
+										{row.renameBlocked === null || row.deletable ? (
 											<SessionHistoryActions client={client} row={row} summary={summary} />
 										) : null}
 									</li>

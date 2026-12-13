@@ -16,7 +16,7 @@ import type { SessionSnapshot } from "../../contracts/sessions.js";
 import type { CommandCatalog } from "../../contracts/steering.js";
 import { menuActions, type SlashAction, UNLISTED_COMMANDS } from "../chat/slash-actions.js";
 import type { SessionControlTarget } from "../pages/session-control-model.js";
-import { taskTitle } from "../shell/shell-model.js";
+import { APP_DESTINATIONS, taskTitle } from "../shell/shell-model.js";
 import { appWindow } from "../shell/windows.js";
 import type { KeybindingId } from "./keybindings.js";
 
@@ -45,46 +45,14 @@ export interface Destination {
 }
 
 /**
- * The navigable views. Primary destinations mirror `client/design/navigation.tsx`; the rest are
- * routed views with no navigation entry, which is precisely the set a launcher earns its place on.
+ * The navigable views, built from the shell's single destination table so Explore, the command
+ * palette and document titles stay in sync.
  */
-export const DESTINATIONS: readonly Destination[] = [
-	{ label: "Traces", path: "/traces", keywords: ["runs", "forensics"] },
-	{ label: "Programs", path: "/programs", keywords: ["programs", "tools", "install"] },
-	{ label: "Sessions", path: "/sessions", keywords: ["tasks", "conversations", "history", "resume"] },
-	{ label: "Hosts", path: "/hosts", keywords: ["machines", "remote", "servers", "attach"] },
-	{ label: "Settings", path: "/settings", keywords: ["configuration", "preferences"] },
-	{ label: "General settings", path: "/settings/general", keywords: ["theme", "appearance", "install", "app"] },
-	{ label: "Model settings", path: "/settings/models", keywords: ["model", "default", "thinking", "connection"] },
-	{
-		label: "Safety and limits",
-		path: "/settings/safety",
-		keywords: ["safety", "approval", "permissions", "limits", "autonomy", "spending"],
-	},
-	{ label: "Context and memory settings", path: "/settings/context", keywords: ["compaction", "memory", "window"] },
-	{
-		label: "Advanced settings",
-		path: "/settings/advanced",
-		keywords: ["all", "advanced", "registry", "search", "everything"],
-	},
-	{ label: "Fleet", path: "/fleet", keywords: ["dispatch", "workers", "runs"] },
-	{ label: "Evidence", path: "/evidence", keywords: ["records", "trust"] },
-	{ label: "Arena", path: "/arena", keywords: ["compare", "models", "vote", "bench"] },
-	{ label: "Research", path: "/research", keywords: ["hill", "climb", "optimize", "metric", "campaign", "ratchet"] },
-	{ label: "Skills", path: "/skills", keywords: ["instructions", "components", "capabilities"] },
-	{ label: "Hub", path: "/hub", keywords: ["packages", "skills", "plugins", "components", "agents", "extensions"] },
-	{ label: "System", path: "/system", keywords: ["doctor", "health", "paths"] },
-	{ label: "Usage", path: "/usage", keywords: ["tokens", "cost", "spend", "report"] },
-	{ label: "Connections", path: "/settings/connections", keywords: ["providers", "models"] },
-	{ label: "Fleet routes", path: "/settings/routing", keywords: ["routing", "profiles", "bindings", "offline"] },
-	{ label: "Effective settings", path: "/settings/effective", keywords: ["values", "layers", "origin"] },
-	{ label: "Sources and timing", path: "/settings/why", keywords: ["why", "provenance", "source"] },
-	{
-		label: "External coding agents",
-		path: "/system/interop",
-		keywords: ["interop", "agents", "mcp", "external", "other"],
-	},
-];
+export const DESTINATIONS: readonly Destination[] = APP_DESTINATIONS.map((destination) => ({
+	label: destination.paletteLabel ?? destination.label,
+	path: destination.path,
+	keywords: destination.keywords,
+}));
 
 export interface CommandSituation {
 	/** The session the operator is looking at, or null when they are not in a conversation. */
@@ -173,13 +141,6 @@ function taskCommands(catalog: CommandCatalog): readonly TaskCommand[] {
 	}
 	return rows;
 }
-
-export const NO_SITUATION: CommandSituation = {
-	sessionId: null,
-	runningTurnId: null,
-	sessionOpen: false,
-	hasNotices: false,
-};
 
 /**
  * The palette's rows, in the order a launcher should rank ties: the conversation the operator is in,

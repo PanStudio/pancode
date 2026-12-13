@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { announce, composeTitle, useLiveState } from "../interaction/announcer.js";
 import { readPref, writePref } from "../interaction/prefs.js";
+import { destinationFor } from "../shell/shell-model.js";
 
 /** `--paper` from client/design/brand.css, light and dark. scripts/sync-brand.mjs writes and checks these two. */
 export const THEME_COLORS: Readonly<Record<"light" | "dark", string>> = {
@@ -11,21 +12,6 @@ export const THEME_COLORS: Readonly<Record<"light" | "dark", string>> = {
 	dark: "#0e1113",
 };
 
-/**
- * The places Settings mode lists. The everyday path (tasks and the new-task screen) is the rail's
- * own and is not a destination here, so the document title and the palette never name it.
- */
-export const navigation = [
-	{ label: "Traces", path: "/traces", icon: "traces", group: "more" },
-	{ label: "Fleet", path: "/fleet", icon: "fleet", group: "more" },
-	{ label: "Evidence", path: "/evidence", icon: "evidence", group: "more" },
-	{ label: "Arena", path: "/arena", icon: "arena", group: "more" },
-	{ label: "Research", path: "/research", icon: "research", group: "more" },
-	{ label: "Hub", path: "/hub", icon: "hub", group: "more" },
-	{ label: "Programs", path: "/programs", icon: "toolchain", group: "more" },
-	{ label: "Settings", path: "/settings", icon: "settings", group: "more" },
-	{ label: "System", path: "/system", icon: "system", group: "more" },
-] as const;
 const SIDEBAR_KEY = "pancode-gui-sidebar";
 
 /** The desktop sidebar's collapsed state. It is a per-browser preference, kept like the theme. */
@@ -62,7 +48,7 @@ export function RouteFocus({ connected }: { connected: boolean }) {
 		return () => cancelAnimationFrame(frame);
 	}, [location.pathname]);
 	useEffect(() => {
-		const section = navigation.find((item) => location.pathname.startsWith(item.path));
+		const section = destinationFor(location.pathname);
 		document.title = composeTitle(pageTitle ?? section?.label, approvalPending, connected);
 	}, [location.pathname, approvalPending, pageTitle, connected]);
 	return null;

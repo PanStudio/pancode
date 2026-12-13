@@ -16,12 +16,21 @@ export function useShown(client: Client, id: string, state: SessionSnapshot["sta
 	const held = state === "open" || state === "starting";
 	useEffect(() => {
 		if (!held) return;
-		const report = () =>
-			client.call(routes.viewSession, { params: { id }, query: {}, body: {} }).catch(() => {
+		const report = () => {
+			if (document.visibilityState !== "visible") return;
+			void client.call(routes.viewSession, { params: { id }, query: {}, body: {} }).catch(() => {
 				// A missed sighting is repeated a minute later; it does not change the saved conversation.
 			});
-		void report();
-		const timer = setInterval(() => void report(), SHOWN_EVERY_MS);
-		return () => clearInterval(timer);
+		};
+		const onVisibilityChange = () => {
+			if (document.visibilityState === "visible") report();
+		};
+		report();
+		const timer = setInterval(report, SHOWN_EVERY_MS);
+		document.addEventListener("visibilitychange", onVisibilityChange);
+		return () => {
+			clearInterval(timer);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
+		};
 	}, [client, id, held]);
 }

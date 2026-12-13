@@ -559,8 +559,8 @@ function TaskItem({
 			{editing ? null : (
 				<div className="wb-task__menu">
 					<Menu label={`Actions for ${row.title}`} float>
-						<MenuItem icon="pencil" disabled={busy} onClick={() => setEditing(true)}>
-							Rename
+						<MenuItem icon="pencil" disabled={busy || row.renameBlocked !== null} onClick={() => setEditing(true)}>
+							{row.renameBlocked ? (row.unreadable ? "Rename · unreadable" : "Rename · after the first answer") : "Rename"}
 						</MenuItem>
 						<MenuItem icon="external" disabled={busy} onClick={() => actions.openWindow(row.id, row.workspaceId, row.open)}>
 							Open in new window
@@ -576,8 +576,8 @@ function TaskItem({
 								Close session
 							</MenuItem>
 						) : (
-							<MenuItem icon="trash" tone="danger" disabled={busy} onClick={() => setConfirming(true)}>
-								Delete…
+							<MenuItem icon="trash" tone="danger" disabled={busy || !row.deletable} onClick={() => setConfirming(true)}>
+								{row.deletable ? "Delete…" : row.liveElsewhere ? "Delete… · live elsewhere" : "Delete… · still active"}
 							</MenuItem>
 						)}
 					</Menu>

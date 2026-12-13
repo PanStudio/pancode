@@ -7,6 +7,7 @@ import type { AgentCapabilities } from "../../contracts/capabilities.js";
 import type { InterviewRound, InterviewSubmission } from "../../contracts/interviews.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, problemCode } from "../api/client.js";
+import { INTERVIEW_DRAFT_PREFIX } from "../api/storage-keys.js";
 import { Icon } from "../design/icons.js";
 import { useShortcut, useShortcutLayer } from "../interaction/use-shortcut.js";
 import { MarkdownContent } from "../render/Markdown.js";
@@ -25,7 +26,7 @@ import "./interview.css";
 
 function savedAnswers(round: InterviewRound): InterviewDraft[] {
 	try {
-		return restoredAnswers(round.questions, sessionStorage.getItem(`pancode-gui-interview:${round.id}`));
+		return restoredAnswers(round.questions, sessionStorage.getItem(`${INTERVIEW_DRAFT_PREFIX}${round.id}`));
 	} catch {
 		/* A draft in this tab still works without storage. */
 	}
@@ -123,7 +124,7 @@ function InterviewDialog({
 	useEffect(() => heading.current?.focus(), [index, review, cancelRequested]);
 	useEffect(() => {
 		try {
-			sessionStorage.setItem(`pancode-gui-interview:${round.id}`, JSON.stringify(answers));
+			sessionStorage.setItem(`${INTERVIEW_DRAFT_PREFIX}${round.id}`, JSON.stringify(answers));
 		} catch {
 			/* The form keeps its draft. */
 		}
@@ -142,7 +143,7 @@ function InterviewDialog({
 			),
 		onSuccess: () => {
 			try {
-				sessionStorage.removeItem(`pancode-gui-interview:${round.id}`);
+				sessionStorage.removeItem(`${INTERVIEW_DRAFT_PREFIX}${round.id}`);
 			} catch {
 				/* No stored draft. */
 			}

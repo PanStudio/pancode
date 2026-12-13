@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import {
+	ATTACHMENT_DRAFT_INDEX_KEY,
+	ATTACHMENT_DRAFT_PREFIX,
+	INTERVIEW_DRAFT_PREFIX,
+	PROMPT_HISTORY_KEY,
+} from "./storage-keys.js";
+
 /** What a launch link carried: a single-use launch ticket. */
 export interface LaunchSecret {
 	ticket?: string;
@@ -67,13 +74,21 @@ export async function forgetBrowser(revoke: () => Promise<void>, others = true) 
 	try {
 		for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
 			const key = sessionStorage.key(index);
-			if (key?.startsWith("pancode-draft:") || key === "pancode-draft-index") sessionStorage.removeItem(key);
+			if (
+				key?.startsWith("pancode-draft:") ||
+				key === "pancode-draft-index" ||
+				key?.startsWith(ATTACHMENT_DRAFT_PREFIX) ||
+				key === ATTACHMENT_DRAFT_INDEX_KEY ||
+				key?.startsWith(INTERVIEW_DRAFT_PREFIX)
+			)
+				sessionStorage.removeItem(key);
 		}
 	} catch {
 		/* Browser storage may be disabled. */
 	}
 	try {
 		localStorage.removeItem(rememberedCredentialKey);
+		localStorage.removeItem(PROMPT_HISTORY_KEY);
 	} catch {
 		/* Storage may be disabled. */
 	}
