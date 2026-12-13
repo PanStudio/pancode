@@ -198,9 +198,14 @@ async function runDetachedCollective(
 			if (startedByStep.size > 0) {
 				resolveStartup();
 			} else {
-				if (providedOwnerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(providedOwnerId);
 				const firstCancel = canceledInitialSteps.values().next().value;
-				rejectStartup(firstCancel ?? new Error("detached collective canceled before any run started"));
+				try {
+					if (providedOwnerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(providedOwnerId);
+				} catch (rollbackError) {
+					reportDispatchDiagnostic("rollback unconsumed detached reservation", rollbackError);
+				} finally {
+					rejectStartup(firstCancel ?? new Error("detached collective canceled before any run started"));
+				}
 			}
 		}
 	};
@@ -430,7 +435,11 @@ export async function runDetached(
 	} catch (error) {
 		// Release reserved capacity when startup failed before any member consumed it.
 		if (options?.reservationOwnerId !== undefined) {
-			deps.dispatch.reservations?.rollbackUnconsumed(options.reservationOwnerId);
+			try {
+				deps.dispatch.reservations?.rollbackUnconsumed(options.reservationOwnerId);
+			} catch (rollbackError) {
+				reportDispatchDiagnostic("rollback unconsumed detached reservation", rollbackError);
+			}
 		}
 		throw error;
 	}
