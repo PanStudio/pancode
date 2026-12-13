@@ -19,6 +19,7 @@ import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { AgentStatusChangedPayload } from "../core/telemetry/live-events.js";
 import { managedHerdrRef } from "../core/terminal-host.js";
 import {
+	claimRemoteTabOwnerAuthToken,
 	isManagedRemoteTabSession,
 	remoteTabLaneSocketPath,
 	verifyRemoteTabOwnerLeaseNow,
@@ -37,8 +38,17 @@ import type { ChatLoop } from "../session-control/chat-loop.js";
 
 const MAX_IDLE_FIFO_ITEMS = 16;
 const MAX_SEEN_DELIVERY_IDS = 1024;
+const MAX_CANCELLED_DELIVERY_IDS = 1024;
 const RECONNECT_INITIAL_MS = 500;
 const RECONNECT_MAX_MS = 5_000;
+const CREATING_RETRY_MS = 100;
+const CREATING_MAX_RETRIES = 50;
+const MAX_DELIVER_TIMEOUT_MS = 10_000;
+
+export interface ResolvedRemoteLaneSession {
+	readonly id: string;
+	readonly reserved: boolean;
+}
 
 export interface RemoteLaneIdleQueueItem {
 	readonly deliveryId: string;
@@ -60,6 +70,11 @@ export interface RemoteLaneReceiverDeps {
 	readonly isUiBlocked: () => boolean;
 	/** Paint a remote-lane idle turn once `chat.submit` actually admits it. */
 	readonly showTurn: (text: string, origin: string) => void;
+	/**
+	 * Optional managed session resolver supporting lazily reserved fresh sessions without starting a turn.
+	 * Defaults to reading `chat.getSessionId()` only.
+	 */
+	readonly resolveSession?: (allowReserve: boolean) => ResolvedRemoteLaneSession | null;
 	readonly env?: NodeJS.ProcessEnv;
 	/** Optional override for host-local `l.sock` path (defaults to `remoteTabLaneSocketPath(ref)`). */
 	readonly socketPath?: string;
@@ -91,6 +106,92 @@ type SyncCommitOutcome =
 	| { readonly accepted: true; readonly via: RemoteLaneDeliveryVia }
 	| { readonly accepted: false; readonly reason: string };
 
+type TargetLockOutcome =
+	| { readonly ok: true; readonly result: SyncCommitOutcome }
+	| { readonly ok: false; readonly reason: string };
+
+interface InFlightDelivery {
+	readonly abort: AbortController;
+	cancelledReason: string | null;
+	committed: boolean;
+}
+
+function rememberBoundedSet(set: Set<string>, id: string, limit: number): void {
+	set.add(id);
+	if (set.size > limit) {
+		const oldest = set.values().next().value;
+		if (oldest !== undefined) set.delete(oldest);
+	}
+}
+
+function rememberBoundedMap<V>(map: Map<string, V>, key: string, value: V, limit: number): void {
+	map.set(key, value);
+	if (map.size > limit) {
+		const oldest = map.keys().next().value;
+		if (oldest !== undefined) map.delete(oldest);
+	}
+}
+
+function commitDeliverySync(
+	msg: RemoteLaneDeliverMessage,
+	entry: InFlightDelivery,
+	cancelledDeliveryIds: ReadonlyMap<string, string>,
+	deadlineAt: number,
+	state: {
+		readonly closed: boolean;
+		readonly activeIncarnation: string | null;
+		readonly sessionId: string | null;
+		readonly lastPhase: AgentStatusChangedPayload["phase"] | null;
+		readonly isUiBlocked: () => boolean;
+		readonly chat: RemoteLaneReceiverDeps["chat"];
+		readonly idleQueue: RemoteLaneIdleQueueItem[];
+	},
+): SyncCommitOutcome {
+	if (entry.cancelledReason !== null || entry.abort.signal.aborted || cancelledDeliveryIds.has(msg.deliveryId)) {
+		return {
+			accepted: false,
+			reason: entry.cancelledReason ?? cancelledDeliveryIds.get(msg.deliveryId) ?? "send delivery cancelled",
+		};
+	}
+	if (state.closed) return { accepted: false, reason: "target TUI connection invalidated" };
+	if (performance.now() >= deadlineAt) return { accepted: false, reason: "target delivery deadline expired" };
+	if (state.activeIncarnation !== msg.incarnation || state.sessionId !== msg.sessionId) {
+		return { accepted: false, reason: "target session incarnation changed before commit" };
+	}
+	if (state.lastPhase === "tool_blocked") {
+		return { accepted: false, reason: "target session is waiting on a blocked tool or approval card" };
+	}
+	if (state.isUiBlocked()) {
+		return { accepted: false, reason: "target TUI has an open card, question, modal, or busy operator state" };
+	}
+	if (state.chat.isStreaming()) {
+		const accepted = state.chat.queueFollowUp(msg.text, { text: msg.text, note: msg.origin }, msg.origin);
+		if (!accepted) return { accepted: false, reason: "target follow-up queue refused input" };
+		entry.committed = true;
+		return { accepted: true, via: "follow-up" };
+	}
+	if (state.chat.turnPreparation().phase !== "idle") {
+		return { accepted: false, reason: "target session turn state is transitioning" };
+	}
+	if (state.lastPhase !== null && state.lastPhase !== "idle" && state.lastPhase !== "ended") {
+		return { accepted: false, reason: `target session phase '${state.lastPhase}' cannot admit idle input` };
+	}
+	if (state.idleQueue.length >= MAX_IDLE_FIFO_ITEMS) {
+		return { accepted: false, reason: "target remote-lane idle queue is full" };
+	}
+	state.idleQueue.push({
+		deliveryId: msg.deliveryId,
+		text: msg.text,
+		origin: msg.origin,
+		incarnation: msg.incarnation,
+		sessionId: msg.sessionId,
+		expectedViewerPid: msg.expectedViewerPid,
+		expectedFencingSeq: msg.expectedFencingSeq,
+	});
+	entry.committed = true;
+	return { accepted: true, via: "idle-queue" };
+}
+
 /**
  * Create the managed-only remote-lane target receiver, or `null` when this process is not running inside a
  * PanCode-managed remote-tab `herdr` session (`pc-<ref>`).
@@ -104,17 +205,39 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 	const identity = ownerIdentity();
 	const disposeAbort = new AbortController();
 	const seenDeliveryIds = new Set<string>();
+	const cancelledDeliveryIds = new Map<string, string>();
+	const inFlightDeliveries = new Map<string, InFlightDelivery>();
 	const idleQueue: RemoteLaneIdleQueueItem[] = [];
 
 	let socket: Socket | null = null;
 	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	let creatingTimer: ReturnType<typeof setTimeout> | null = null;
+	let creatingRetries = 0;
 	let reconnectDelayMs = RECONNECT_INITIAL_MS;
 	let lastPhase: AgentStatusChangedPayload["phase"] | null = null;
 	let activeIncarnation: string | null = null;
 	let registeredSessionId: string | null = null;
+	let registeredReserved = false;
+	let parked = false;
+	let ownerAuthClaimed = false;
+	let cachedOwnerAuthToken: string | null = null;
 	let draining = false;
 	let shuttingDown = false;
 	let disposed = false;
+
+	const recordCancelled = (deliveryId: string, reason: string): void => {
+		rememberBoundedSet(seenDeliveryIds, deliveryId, MAX_SEEN_DELIVERY_IDS);
+		rememberBoundedMap(cancelledDeliveryIds, deliveryId, reason, MAX_CANCELLED_DELIVERY_IDS);
+	};
+
+	const cancelAllInFlight = (reason: string): void => {
+		for (const [deliveryId, entry] of inFlightDeliveries) {
+			if (entry.committed) continue;
+			entry.cancelledReason = reason;
+			recordCancelled(deliveryId, reason);
+			if (!entry.abort.signal.aborted) entry.abort.abort(reason);
+		}
+	};
 
 	const clearReconnectTimer = (): void => {
 		if (reconnectTimer !== null) {
@@ -123,10 +246,28 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 		}
 	};
 
+	const clearCreatingTimer = (): void => {
+		if (creatingTimer !== null) {
+			clearTimeout(creatingTimer);
+			creatingTimer = null;
+		}
+	};
+
+	const resolveTargetSession = (allowReserve: boolean): ResolvedRemoteLaneSession | null => {
+		if (disposed || shuttingDown || parked) return null;
+		if (deps.resolveSession !== undefined) return deps.resolveSession(allowReserve);
+		const id = deps.chat.getSessionId();
+		return id !== null ? { id, reserved: false } : null;
+	};
+
+	const currentBoundSessionId = (): string | null => resolveTargetSession(registeredReserved)?.id ?? null;
+
 	const invalidateSession = (reason: string): void => {
+		cancelAllInFlight(reason);
 		const hadRegistration = activeIncarnation !== null;
 		activeIncarnation = null;
 		registeredSessionId = null;
+		registeredReserved = false;
 		idleQueue.length = 0;
 		if (hadRegistration) {
 			writeOwnerFrame(socket, {
@@ -139,26 +280,52 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 	};
 
 	const syncRegistration = (forceRotate = false): void => {
-		if (disposed || shuttingDown) return;
-		const sessionId = deps.chat.getSessionId();
-		if (sessionId === null) {
+		if (disposed || shuttingDown || parked) return;
+		const resolved = resolveTargetSession(true);
+		if (resolved === null) {
 			invalidateSession("target session is absent");
 			return;
 		}
-		if (forceRotate || activeIncarnation === null || registeredSessionId !== sessionId) {
+		if (forceRotate || activeIncarnation === null || registeredSessionId !== resolved.id) {
+			cancelAllInFlight("target session incarnation changed");
 			idleQueue.length = 0;
 			activeIncarnation = newIncarnation();
-			registeredSessionId = sessionId;
+			registeredSessionId = resolved.id;
+			registeredReserved = resolved.reserved;
+		} else if (registeredReserved && !resolved.reserved) {
+			registeredReserved = false;
 		}
 		if (socket !== null && !socket.destroyed) {
+			if (!ownerAuthClaimed) {
+				const claim = claimRemoteTabOwnerAuthToken(ref);
+				if (claim.kind === "creating") {
+					if (creatingTimer === null && creatingRetries < CREATING_MAX_RETRIES) {
+						creatingRetries += 1;
+						creatingTimer = setTimeout(() => {
+							creatingTimer = null;
+							syncRegistration(false);
+						}, CREATING_RETRY_MS);
+						creatingTimer.unref?.();
+					}
+					return;
+				}
+				clearCreatingTimer();
+				if (claim.kind === "denied") {
+					invalidateSession(claim.reason);
+					return;
+				}
+				ownerAuthClaimed = true;
+				cachedOwnerAuthToken = claim.token;
+			}
 			writeOwnerFrame(socket, {
 				v: REMOTE_LANE_PROTOCOL_VERSION,
 				type: "owner.register",
 				ref,
 				incarnation: activeIncarnation,
-				sessionId,
+				sessionId: resolved.id,
 				ownerPid: identity.pid,
 				ownerBirthToken: identity.birthToken,
+				...(cachedOwnerAuthToken !== null ? { ownerAuthToken: cachedOwnerAuthToken } : {}),
 			});
 		}
 	};
@@ -166,8 +333,9 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 	const isItemStillValid = (item: RemoteLaneIdleQueueItem): boolean =>
 		!disposed &&
 		!shuttingDown &&
+		!parked &&
 		activeIncarnation === item.incarnation &&
-		deps.chat.getSessionId() === item.sessionId &&
+		currentBoundSessionId() === item.sessionId &&
 		lastPhase !== "tool_blocked" &&
 		!deps.isUiBlocked() &&
 		verifyRemoteTabOwnerLeaseNow(ref, item.expectedViewerPid, item.expectedFencingSeq);
@@ -241,15 +409,16 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 			sendAck({ accepted: false, reason: "target TUI is shutting down" });
 			return;
 		}
+		const priorCancelReason = cancelledDeliveryIds.get(msg.deliveryId);
+		if (priorCancelReason !== undefined) {
+			sendAck({ accepted: false, reason: priorCancelReason });
+			return;
+		}
 		if (seenDeliveryIds.has(msg.deliveryId)) {
 			sendAck({ accepted: false, reason: "duplicate delivery id" });
 			return;
 		}
-		seenDeliveryIds.add(msg.deliveryId);
-		if (seenDeliveryIds.size > MAX_SEEN_DELIVERY_IDS) {
-			const oldest = seenDeliveryIds.values().next().value;
-			if (oldest !== undefined) seenDeliveryIds.delete(oldest);
-		}
+		rememberBoundedSet(seenDeliveryIds, msg.deliveryId, MAX_SEEN_DELIVERY_IDS);
 		if (!isValidRemoteLaneSendText(msg.text)) {
 			sendAck({ accepted: false, reason: "send text must be non-empty plain text without controls within 200 chars" });
 			return;
@@ -258,67 +427,67 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 			sendAck({ accepted: false, reason: "target session incarnation mismatch" });
 			return;
 		}
-		const sessionNow = deps.chat.getSessionId();
+		const sessionNow = currentBoundSessionId();
 		if (sessionNow === null || sessionNow !== msg.sessionId) {
 			sendAck({ accepted: false, reason: "target session is absent or changed" });
 			return;
 		}
 
-		const boundedDeadlineMs = Math.max(100, Math.min(10_000, msg.deadlineMs));
-		const deadlineAt = performance.now() + boundedDeadlineMs;
+		const remainingBudgetMs = Math.min(MAX_DELIVER_TIMEOUT_MS, Math.floor(msg.deadlineMs));
+		if (remainingBudgetMs <= 0) {
+			sendAck({ accepted: false, reason: "target delivery deadline expired" });
+			return;
+		}
+		const deadlineAt = performance.now() + remainingBudgetMs;
+		const deliveryAbort = new AbortController();
+		const entry = { abort: deliveryAbort, cancelledReason: null as string | null, committed: false };
+		const onDisposeAbort = (): void => {
+			if (!entry.committed && entry.cancelledReason === null) entry.cancelledReason = "target TUI disposed";
+			if (!deliveryAbort.signal.aborted) deliveryAbort.abort("target TUI disposed");
+		};
+		if (disposeAbort.signal.aborted) {
+			sendAck({ accepted: false, reason: "target TUI is shutting down" });
+			return;
+		}
+		disposeAbort.signal.addEventListener("abort", onDisposeAbort, { once: true });
+		inFlightDeliveries.set(msg.deliveryId, entry);
 
-		const locked = await withRemoteTabTargetSendLock<SyncCommitOutcome>(
-			ref,
-			{ viewerPid: msg.expectedViewerPid, fencingSeq: msg.expectedFencingSeq },
-			(): SyncCommitOutcome => {
-				if (disposed || shuttingDown) return { accepted: false, reason: "target TUI is shutting down" };
-				if (performance.now() > deadlineAt) return { accepted: false, reason: "target delivery deadline expired" };
-				if (activeIncarnation !== msg.incarnation || deps.chat.getSessionId() !== msg.sessionId) {
-					return { accepted: false, reason: "target session incarnation changed before commit" };
-				}
-				if (lastPhase === "tool_blocked") {
-					return { accepted: false, reason: "target session is waiting on a blocked tool or approval card" };
-				}
-				if (deps.isUiBlocked()) {
-					return { accepted: false, reason: "target TUI has an open card, question, modal, or busy operator state" };
-				}
-
-				const streaming = deps.chat.isStreaming();
-				const prepPhase = deps.chat.turnPreparation().phase;
-				if (streaming) {
-					const accepted = deps.chat.queueFollowUp(msg.text, { text: msg.text, note: msg.origin }, msg.origin);
-					return accepted
-						? { accepted: true, via: "follow-up" }
-						: { accepted: false, reason: "target follow-up queue refused input" };
-				}
-				if (prepPhase !== "idle") {
-					return { accepted: false, reason: "target session turn state is transitioning" };
-				}
-				if (lastPhase !== null && lastPhase !== "idle" && lastPhase !== "ended") {
-					return { accepted: false, reason: `target session phase '${lastPhase}' cannot admit idle input` };
-				}
-				if (idleQueue.length >= MAX_IDLE_FIFO_ITEMS) {
-					return { accepted: false, reason: "target remote-lane idle queue is full" };
-				}
-				idleQueue.push({
-					deliveryId: msg.deliveryId,
-					text: msg.text,
-					origin: msg.origin,
-					incarnation: msg.incarnation,
-					sessionId: msg.sessionId,
-					expectedViewerPid: msg.expectedViewerPid,
-					expectedFencingSeq: msg.expectedFencingSeq,
-				});
-				return { accepted: true, via: "idle-queue" };
-			},
-			{
-				timeoutMs: Math.min(2_000, Math.max(100, Math.floor(deadlineAt - performance.now()))),
-				signal: disposeAbort.signal,
-			},
-		);
+		let locked: TargetLockOutcome;
+		try {
+			const lockBudgetMs = Math.floor(deadlineAt - performance.now());
+			if (lockBudgetMs <= 0) {
+				sendAck({ accepted: false, reason: "target delivery deadline expired" });
+				return;
+			}
+			locked = await withRemoteTabTargetSendLock<SyncCommitOutcome>(
+				ref,
+				{ viewerPid: msg.expectedViewerPid, fencingSeq: msg.expectedFencingSeq },
+				(): SyncCommitOutcome =>
+					commitDeliverySync(msg, entry, cancelledDeliveryIds, deadlineAt, {
+						closed: disposed || shuttingDown || socket !== targetSocket,
+						activeIncarnation,
+						sessionId: currentBoundSessionId(),
+						lastPhase,
+						isUiBlocked: deps.isUiBlocked,
+						chat: deps.chat,
+						idleQueue,
+					}),
+				{ timeoutMs: Math.min(2_000, lockBudgetMs), signal: deliveryAbort.signal },
+			);
+		} finally {
+			inFlightDeliveries.delete(msg.deliveryId);
+			disposeAbort.signal.removeEventListener("abort", onDisposeAbort);
+		}
 
 		if (!locked.ok) {
-			sendAck({ accepted: false, reason: locked.reason });
+			const reason =
+				entry.cancelledReason ??
+				(deliveryAbort.signal.aborted
+					? "send delivery cancelled"
+					: performance.now() >= deadlineAt
+						? "target delivery deadline expired"
+						: locked.reason);
+			sendAck({ accepted: false, reason });
 			return;
 		}
 		sendAck(locked.result);
@@ -370,9 +539,18 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 				buffered = buffered.slice(nl + 1);
 				if (line.length === 0) continue;
 				const msg = parseRemoteLaneLocalMessage(line);
-				if (msg === null || msg.type !== "lane.deliver") {
+				if (msg === null || (msg.type !== "lane.deliver" && msg.type !== "lane.deliver.cancel")) {
 					conn.destroy();
 					return;
+				}
+				if (msg.type === "lane.deliver.cancel") {
+					recordCancelled(msg.deliveryId, msg.reason);
+					const pending = inFlightDeliveries.get(msg.deliveryId);
+					if (pending !== undefined && !pending.committed) {
+						pending.cancelledReason = msg.reason;
+						if (!pending.abort.signal.aborted) pending.abort.abort(msg.reason);
+					}
+					continue;
 				}
 				void handleDelivery(msg, conn);
 			}
@@ -381,8 +559,11 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 		const onDisconnect = (): void => {
 			if (socket === conn) {
 				socket = null;
+				clearCreatingTimer();
+				cancelAllInFlight("target lane bridge disconnected");
 				activeIncarnation = null;
 				registeredSessionId = null;
+				registeredReserved = false;
 				idleQueue.length = 0;
 			}
 			conn.destroy();
@@ -401,12 +582,30 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 	const unsubscribers = [
 		deps.bus.subscribe("agent.status_changed", (payload) => {
 			lastPhase = payload.phase;
-			if (deps.chat.getSessionId() !== registeredSessionId) syncRegistration(true);
+			if (!parked && currentBoundSessionId() !== registeredSessionId) syncRegistration(true);
 			if (payload.phase === "idle" || payload.phase === "ended") queueMicrotask(drainIdleQueue);
 		}),
-		deps.bus.subscribe("session.created", () => onSessionRotated("target session created")),
-		deps.bus.subscribe("session.reattached", () => onSessionRotated("target session reattached")),
-		deps.bus.subscribe("session.parked", () => invalidateSession("target session parked")),
+		deps.bus.subscribe("session.created", (payload) => {
+			parked = false;
+			if (
+				registeredReserved &&
+				activeIncarnation !== null &&
+				registeredSessionId !== null &&
+				payload.sessionId === registeredSessionId
+			) {
+				registeredReserved = false;
+				return;
+			}
+			onSessionRotated("target session created");
+		}),
+		deps.bus.subscribe("session.reattached", () => {
+			parked = false;
+			onSessionRotated("target session reattached");
+		}),
+		deps.bus.subscribe("session.parked", () => {
+			parked = true;
+			invalidateSession("target session parked");
+		}),
 		deps.bus.subscribe("shutdown.requested", () => {
 			shuttingDown = true;
 			invalidateSession("target TUI shutting down");
@@ -426,6 +625,7 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 			shuttingDown = true;
 			disposeAbort.abort();
 			clearReconnectTimer();
+			clearCreatingTimer();
 			for (const unsubscribe of unsubscribers) unsubscribe();
 			invalidateSession("target TUI disposed");
 			const current = socket;

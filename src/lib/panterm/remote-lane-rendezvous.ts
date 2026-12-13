@@ -15,6 +15,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, unlinkSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { asRecord } from "../../core/type-guards.js";
@@ -31,6 +32,12 @@ const MAX_UNIX_SOCKET_BYTES = 107;
 const DEFAULT_UNCLAIMED_TIMEOUT_MS = 60_000;
 const DEFAULT_REDEEM_TIMEOUT_MS = 5_000;
 const DEFAULT_DELIVER_TIMEOUT_MS = 8_000;
+const MAX_DELIVER_TIMEOUT_MS = 10_000;
+const PARENT_ACK_GRACE_MS = 600;
+const CANCEL_ACK_GRACE_MS = 500;
+const CANCEL_CONFIRM_TIMEOUT_MS = 2_000;
+const MAX_RETIRED_DELIVERY_IDS = 1024;
+const MAX_CANCEL_REASON_CHARS = 256;
 const RENDEZVOUS_TICKET_RE = /^rtrv1:([0-9a-f]{16}):([0-9a-f]{32})$/u;
 const DECIMAL_GEN_RE = /^\d+$/u;
 const INCARNATION_RE = /^[0-9a-f]{16,64}$/u;
@@ -56,7 +63,7 @@ export interface ChildTargetDeliverInput {
 
 export type ChildTargetDeliverResult =
 	| { readonly ok: true; readonly via: RemoteLaneDeliveryVia }
-	| { readonly ok: false; readonly reason: string };
+	| { readonly ok: false; readonly reason: string; readonly outcome?: "denied" | "failed" };
 
 /** Parent-side handle for one pending or bound child launcher rendezvous. */
 export interface PendingChildRendezvous {
@@ -87,6 +94,7 @@ export interface ChildRendezvousChannel {
 			readonly origin: string;
 			readonly text: string;
 			readonly deadlineMs: number;
+			readonly signal: AbortSignal;
 		}) => Promise<ChildTargetDeliverResult>,
 	): void;
 	dispose(): void;
@@ -159,6 +167,14 @@ function secretsEqual(a: string, b: string): boolean {
 	return bufA.byteLength === bufB.byteLength && timingSafeEqual(bufA, bufB);
 }
 
+function rememberRetiredId(set: Set<string>, id: string): void {
+	set.add(id);
+	if (set.size > MAX_RETIRED_DELIVERY_IDS) {
+		const oldest = set.values().next().value;
+		if (oldest !== undefined) set.delete(oldest);
+	}
+}
+
 /** True when `ticket` carries a launcher-local rendezvous correlation token (`rtrv1:...`). */
 export function isRendezvousTicket(ticket: string): boolean {
 	return ticket.startsWith("rtrv1:");
@@ -200,20 +216,40 @@ export function createPendingChildRendezvous(options: {
 	let disposed = false;
 	let childGeneration: string | null = null;
 	let liveTarget: BoundTargetSnapshot | null = null;
+	const retiredDeliveryIds = new Set<string>();
 	const pendingDeliveries = new Map<
 		string,
 		{
 			readonly resolve: (result: ChildTargetDeliverResult) => void;
 			readonly cleanup: () => void;
+			readonly cancel: (reason: string) => void;
 		}
 	>();
 
 	const failAllDeliveries = (reason: string): void => {
-		const entries = [...pendingDeliveries.values()];
+		const entries = [...pendingDeliveries.entries()];
 		pendingDeliveries.clear();
-		for (const entry of entries) {
+		for (const [deliveryId, entry] of entries) {
+			if (childSocket !== null && !childSocket.destroyed) {
+				writeJsonLine(childSocket, {
+					v: REMOTE_LANE_PROTOCOL_VERSION,
+					type: "child.deliver.cancel",
+					deliveryId,
+					reason,
+				});
+			}
 			entry.cleanup();
-			entry.resolve({ ok: false, reason });
+			entry.resolve({
+				ok: false,
+				outcome: "failed",
+				reason: `target send delivery outcome unknown: ${reason}`,
+			});
+		}
+	};
+
+	const cancelAllDeliveries = (reason: string): void => {
+		for (const entry of [...pendingDeliveries.values()]) {
+			entry.cancel(reason);
 		}
 	};
 
@@ -231,16 +267,19 @@ export function createPendingChildRendezvous(options: {
 		clearTimeout(unclaimedTimer);
 		liveTarget = null;
 		closeServerOnly();
+		failAllDeliveries(reason);
 		if (childSocket !== null) {
 			childSocket.destroy();
 			childSocket = null;
 		}
-		failAllDeliveries(reason);
 	};
 
-	const unclaimedTimer = setTimeout(() => {
-		if (!redeemed) dispose("child rendezvous expired unclaimed");
-	}, Math.max(1_000, options.unclaimedTimeoutMs ?? DEFAULT_UNCLAIMED_TIMEOUT_MS));
+	const unclaimedTimer = setTimeout(
+		() => {
+			if (!redeemed) dispose("child rendezvous expired unclaimed");
+		},
+		Math.max(1_000, options.unclaimedTimeoutMs ?? DEFAULT_UNCLAIMED_TIMEOUT_MS),
+	);
 	unclaimedTimer.unref?.();
 
 	server = createServer((socket) => {
@@ -307,7 +346,7 @@ export function createPendingChildRendezvous(options: {
 						!isPositiveInt(fencingSeq)
 					) {
 						liveTarget = null;
-						failAllDeliveries("malformed child target update");
+						cancelAllDeliveries("malformed child target update");
 						return;
 					}
 					const prev = liveTarget;
@@ -320,14 +359,20 @@ export function createPendingChildRendezvous(options: {
 							prev.viewerPid !== viewerPid ||
 							prev.fencingSeq !== fencingSeq)
 					) {
-						failAllDeliveries("target session or host input lease changed");
+						cancelAllDeliveries("target session or host input lease changed");
 					}
 					return;
 				}
 				if (rec.type === "child.unready") {
 					liveTarget = null;
-					const reason = typeof rec.reason === "string" && rec.reason.length > 0 ? rec.reason : "target became unready";
-					failAllDeliveries(reason);
+					const reason =
+						typeof rec.reason === "string" &&
+						rec.reason.length > 0 &&
+						rec.reason.length <= MAX_CANCEL_REASON_CHARS &&
+						!hasControlChars(rec.reason)
+							? rec.reason
+							: "target became unready";
+					cancelAllDeliveries(reason);
 					return;
 				}
 				if (rec.type === "child.deliver.ack") {
@@ -341,11 +386,10 @@ export function createPendingChildRendezvous(options: {
 					if (accepted && (rec.via === "follow-up" || rec.via === "idle-queue")) {
 						entry.resolve({ ok: true, via: rec.via });
 					} else {
+						const outcome = rec.outcome === "failed" ? "failed" : "denied";
 						const reason =
-							typeof rec.reason === "string" && rec.reason.length > 0
-								? rec.reason
-								: "target refused send admission";
-						entry.resolve({ ok: false, reason });
+							typeof rec.reason === "string" && rec.reason.length > 0 ? rec.reason : "target refused send admission";
+						entry.resolve({ ok: false, outcome, reason });
 					}
 				}
 			},
@@ -393,9 +437,9 @@ export function createPendingChildRendezvous(options: {
 		snapshotTarget: () => (disposed ? null : liveTarget),
 		async deliver(input): Promise<ChildTargetDeliverResult> {
 			if (disposed || childSocket === null || childSocket.destroyed) {
-				return { ok: false, reason: "target child launcher channel is not connected" };
+				return { ok: false, outcome: "denied", reason: "target child launcher channel is not connected" };
 			}
-			if (input.signal?.aborted) return { ok: false, reason: "send delivery cancelled" };
+			if (input.signal?.aborted) return { ok: false, outcome: "denied", reason: "send delivery cancelled" };
 			const current = liveTarget;
 			if (
 				current === null ||
@@ -406,14 +450,21 @@ export function createPendingChildRendezvous(options: {
 				current.viewerPid !== input.target.viewerPid ||
 				current.fencingSeq !== input.target.fencingSeq
 			) {
-				return { ok: false, reason: "target binding or host input lease changed before commit" };
+				return { ok: false, outcome: "denied", reason: "target binding or host input lease changed before commit" };
 			}
-			if (pendingDeliveries.has(input.deliveryId)) {
-				return { ok: false, reason: "duplicate delivery id" };
+			if (retiredDeliveryIds.has(input.deliveryId) || pendingDeliveries.has(input.deliveryId)) {
+				return { ok: false, outcome: "denied", reason: "duplicate delivery id" };
 			}
-			const timeoutMs = Math.max(250, Math.min(15_000, input.timeoutMs ?? DEFAULT_DELIVER_TIMEOUT_MS));
+			rememberRetiredId(retiredDeliveryIds, input.deliveryId);
+			const totalTimeoutMs = Math.max(
+				1,
+				Math.min(MAX_DELIVER_TIMEOUT_MS, Math.floor(input.timeoutMs ?? DEFAULT_DELIVER_TIMEOUT_MS)),
+			);
+			const deadlineAt = performance.now() + totalTimeoutMs;
 			return await new Promise<ChildTargetDeliverResult>((resolveDelivery) => {
 				let done = false;
+				let cancelSent = false;
+				let graceTimer: ReturnType<typeof setTimeout> | null = null;
 				const settle = (result: ChildTargetDeliverResult): void => {
 					if (done) return;
 					done = true;
@@ -421,14 +472,55 @@ export function createPendingChildRendezvous(options: {
 					cleanup();
 					resolveDelivery(result);
 				};
-				const onAbort = (): void => settle({ ok: false, reason: "send delivery cancelled" });
-				const timer = setTimeout(() => settle({ ok: false, reason: "target send admission timed out" }), timeoutMs);
+				const requestCancel = (cancelReason: string): void => {
+					if (done || cancelSent) return;
+					cancelSent = true;
+					clearTimeout(timer);
+					const activeChild = childSocket;
+					const wroteCancel =
+						activeChild !== null &&
+						writeJsonLine(activeChild, {
+							v: REMOTE_LANE_PROTOCOL_VERSION,
+							type: "child.deliver.cancel",
+							deliveryId: input.deliveryId,
+							reason: cancelReason,
+						});
+					if (!wroteCancel) {
+						settle({
+							ok: false,
+							outcome: "failed",
+							reason: `target send delivery outcome unknown: ${cancelReason}`,
+						});
+						return;
+					}
+					const remainingMs = Math.floor(deadlineAt - performance.now());
+					const graceMs = Math.min(
+						CANCEL_CONFIRM_TIMEOUT_MS,
+						Math.max(CANCEL_ACK_GRACE_MS, remainingMs + CANCEL_ACK_GRACE_MS),
+					);
+					graceTimer = setTimeout(() => {
+						settle({
+							ok: false,
+							outcome: "failed",
+							reason: `target send delivery outcome unknown: ${cancelReason}`,
+						});
+					}, graceMs);
+				};
+				const onAbort = (): void => requestCancel("send delivery cancelled");
+				const timer = setTimeout(
+					() => requestCancel("target delivery deadline expired"),
+					totalTimeoutMs + PARENT_ACK_GRACE_MS,
+				);
 				const cleanup = (): void => {
 					clearTimeout(timer);
+					if (graceTimer !== null) {
+						clearTimeout(graceTimer);
+						graceTimer = null;
+					}
 					input.signal?.removeEventListener("abort", onAbort);
 				};
 				input.signal?.addEventListener("abort", onAbort, { once: true });
-				pendingDeliveries.set(input.deliveryId, { resolve: settle, cleanup });
+				pendingDeliveries.set(input.deliveryId, { resolve: settle, cleanup, cancel: requestCancel });
 
 				const wrote = writeJsonLine(childSocket as Socket, {
 					v: REMOTE_LANE_PROTOCOL_VERSION,
@@ -440,9 +532,11 @@ export function createPendingChildRendezvous(options: {
 					expectedFencingSeq: input.target.fencingSeq,
 					origin: input.origin,
 					text: input.text,
-					deadlineMs: timeoutMs,
+					deadlineMs: totalTimeoutMs,
 				});
-				if (!wrote) settle({ ok: false, reason: "failed to send delivery request to child launcher" });
+				if (!wrote) {
+					settle({ ok: false, outcome: "denied", reason: "failed to send delivery request to child launcher" });
+				}
 			});
 		},
 		dispose,
@@ -468,6 +562,14 @@ export async function redeemChildRendezvous(options: {
 	return await new Promise<ChildRendezvousChannel | null>((resolveRedeem) => {
 		let settled = false;
 		let disposed = false;
+		const inFlightDeliveries = new Map<string, AbortController>();
+		const retiredDeliveryIds = new Set<string>();
+		const abortAllInFlight = (reason: string): void => {
+			for (const controller of inFlightDeliveries.values()) {
+				if (!controller.signal.aborted) controller.abort(reason);
+			}
+			inFlightDeliveries.clear();
+		};
 		let deliverHandler:
 			| ((input: {
 					readonly deliveryId: string;
@@ -478,6 +580,7 @@ export async function redeemChildRendezvous(options: {
 					readonly origin: string;
 					readonly text: string;
 					readonly deadlineMs: number;
+					readonly signal: AbortSignal;
 			  }) => Promise<ChildTargetDeliverResult>)
 			| null = null;
 		const socket = createConnection({ path: sockPath });
@@ -527,11 +630,32 @@ export async function redeemChildRendezvous(options: {
 						dispose() {
 							if (disposed) return;
 							disposed = true;
+							abortAllInFlight("child rendezvous channel disposed");
 							deliverHandler = null;
 							socket.destroy();
 						},
 					};
 					finish(channel);
+					return;
+				}
+				if (rec.type === "child.deliver.cancel") {
+					const deliveryId = rec.deliveryId;
+					const reason = rec.reason;
+					if (
+						typeof deliveryId !== "string" ||
+						!SAFE_ID_RE.test(deliveryId) ||
+						typeof reason !== "string" ||
+						reason.length === 0 ||
+						reason.length > MAX_CANCEL_REASON_CHARS ||
+						hasControlChars(reason)
+					) {
+						return;
+					}
+					rememberRetiredId(retiredDeliveryIds, deliveryId);
+					const controller = inFlightDeliveries.get(deliveryId);
+					if (controller !== undefined && !controller.signal.aborted) {
+						controller.abort(reason);
+					}
 					return;
 				}
 				if (rec.type === "child.deliver") {
@@ -565,9 +689,21 @@ export async function redeemChildRendezvous(options: {
 								type: "child.deliver.ack",
 								deliveryId,
 								accepted: false,
+								outcome: "denied",
 								reason: "malformed delivery request",
 							});
 						}
+						return;
+					}
+					if (retiredDeliveryIds.has(deliveryId) || inFlightDeliveries.has(deliveryId)) {
+						writeJsonLine(socket, {
+							v: REMOTE_LANE_PROTOCOL_VERSION,
+							type: "child.deliver.ack",
+							deliveryId,
+							accepted: false,
+							outcome: "denied",
+							reason: "duplicate or retired delivery id",
+						});
 						return;
 					}
 					if (deliverHandler === null) {
@@ -576,10 +712,15 @@ export async function redeemChildRendezvous(options: {
 							type: "child.deliver.ack",
 							deliveryId,
 							accepted: false,
+							outcome: "denied",
 							reason: "child launcher delivery handler is not ready",
 						});
 						return;
 					}
+					rememberRetiredId(retiredDeliveryIds, deliveryId);
+					const deliveryAbort = new AbortController();
+					inFlightDeliveries.set(deliveryId, deliveryAbort);
+					const remainingMs = Math.max(1, Math.min(MAX_DELIVER_TIMEOUT_MS, Math.floor(deadlineMs)));
 					void deliverHandler({
 						deliveryId,
 						incarnation,
@@ -588,9 +729,11 @@ export async function redeemChildRendezvous(options: {
 						expectedFencingSeq,
 						origin,
 						text,
-						deadlineMs,
+						deadlineMs: remainingMs,
+						signal: deliveryAbort.signal,
 					}).then(
 						(result) => {
+							inFlightDeliveries.delete(deliveryId);
 							if (disposed) return;
 							writeJsonLine(
 								socket,
@@ -607,17 +750,20 @@ export async function redeemChildRendezvous(options: {
 											type: "child.deliver.ack",
 											deliveryId,
 											accepted: false,
+											outcome: result.outcome ?? "denied",
 											reason: result.reason,
 										},
 							);
 						},
 						(error: unknown) => {
+							inFlightDeliveries.delete(deliveryId);
 							if (disposed) return;
 							writeJsonLine(socket, {
 								v: REMOTE_LANE_PROTOCOL_VERSION,
 								type: "child.deliver.ack",
 								deliveryId,
 								accepted: false,
+								outcome: "failed",
 								reason: error instanceof Error ? error.message : String(error),
 							});
 						},
@@ -628,6 +774,7 @@ export async function redeemChildRendezvous(options: {
 				if (!settled) finish(null);
 				else {
 					disposed = true;
+					abortAllInFlight("malformed parent rendezvous frame");
 					socket.destroy();
 				}
 			},
@@ -649,6 +796,7 @@ export async function redeemChildRendezvous(options: {
 				return;
 			}
 			disposed = true;
+			abortAllInFlight("parent rendezvous channel closed");
 			deliverHandler = null;
 			socket.destroy();
 		};

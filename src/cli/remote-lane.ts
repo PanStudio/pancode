@@ -11,6 +11,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
+import { performance } from "node:perf_hooks";
 import {
 	inspectRemoteTabHostSession,
 	isSafeRemoteTabRef,
@@ -33,6 +34,9 @@ const MAX_UNIX_SOCKET_BYTES = 107;
 const MAX_CLIENTS = 6;
 const MAX_IN_FLIGHT = 16;
 const MAX_DELIVER_TIMEOUT_MS = 10_000;
+const MAX_SEEN_DELIVERY_IDS = 1024;
+const BRIDGE_ACK_GRACE_MS = 250;
+const BRIDGE_CANCEL_GRACE_MAX_MS = 1_200;
 
 interface PendingBridgeRequest {
 	readonly socket: Socket;
@@ -46,7 +50,19 @@ interface RegisteredOwner {
 }
 
 interface PendingDelivery {
+	readonly ownerSocket: Socket;
+	readonly deadlineAt: number;
 	readonly timer: ReturnType<typeof setTimeout>;
+	graceTimer: ReturnType<typeof setTimeout> | null;
+	cancelSent: boolean;
+}
+
+function rememberSeenDeliveryId(set: Set<string>, id: string): void {
+	set.add(id);
+	if (set.size > MAX_SEEN_DELIVERY_IDS) {
+		const oldest = set.values().next().value;
+		if (oldest !== undefined) set.delete(oldest);
+	}
 }
 
 function writeNdjson(
@@ -131,18 +147,40 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 	let closed = false;
 	let server: Server | null = null;
 
+	const clearDeliveryTimers = (entry: PendingDelivery): void => {
+		clearTimeout(entry.timer);
+		if (entry.graceTimer !== null) {
+			clearTimeout(entry.graceTimer);
+			entry.graceTimer = null;
+		}
+	};
+
+	const sendOwnerCancel = (entry: PendingDelivery, deliveryId: string, reason: string): void => {
+		if (entry.cancelSent) return;
+		entry.cancelSent = true;
+		if (!entry.ownerSocket.destroyed) {
+			writeNdjson(entry.ownerSocket, {
+				v: REMOTE_LANE_PROTOCOL_VERSION,
+				type: "lane.deliver.cancel",
+				deliveryId,
+				reason,
+			});
+		}
+	};
+
 	const failAllDeliveries = (reason: string): void => {
-		const ids = [...pendingDeliveries.keys()];
-		for (const deliveryId of ids) {
-			const entry = pendingDeliveries.get(deliveryId);
-			if (entry !== undefined) clearTimeout(entry.timer);
-			pendingDeliveries.delete(deliveryId);
+		const entries = [...pendingDeliveries.entries()];
+		pendingDeliveries.clear();
+		for (const [deliveryId, entry] of entries) {
+			clearDeliveryTimers(entry);
+			sendOwnerCancel(entry, deliveryId, reason);
 			writeNdjson(process.stdout, {
 				v: REMOTE_LANE_PROTOCOL_VERSION,
 				type: "lane.deliver.ack",
 				deliveryId,
 				accepted: false,
-				reason,
+				outcome: "failed",
+				reason: `target send delivery outcome unknown: ${reason}`,
 			});
 		}
 	};
@@ -245,7 +283,9 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 								return;
 							}
 							socketRoles.set(socket, "owner");
-							void verifyRemoteTabOwnerRegistration(ref, ownerMsg.ownerPid, ownerMsg.ownerBirthToken).then(
+							void verifyRemoteTabOwnerRegistration(ref, ownerMsg.ownerPid, ownerMsg.ownerBirthToken, {
+								...(ownerMsg.ownerAuthToken !== undefined ? { ownerAuthToken: ownerMsg.ownerAuthToken } : {}),
+							}).then(
 								(verified) => {
 									if (closed || socket.destroyed) return;
 									if (!verified.ok) {
@@ -258,8 +298,7 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 										previous.destroy();
 									} else if (
 										registeredOwner !== null &&
-										(registeredOwner.incarnation !== ownerMsg.incarnation ||
-											registeredOwner.sessionId !== ownerMsg.sessionId)
+										(registeredOwner.incarnation !== ownerMsg.incarnation || registeredOwner.sessionId !== ownerMsg.sessionId)
 									) {
 										failAllDeliveries("target session incarnation changed");
 									}
@@ -294,7 +333,7 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 						}
 						const pendingEntry = pendingDeliveries.get(ownerMsg.deliveryId);
 						if (pendingEntry === undefined) return;
-						clearTimeout(pendingEntry.timer);
+						clearDeliveryTimers(pendingEntry);
 						pendingDeliveries.delete(ownerMsg.deliveryId);
 						writeNdjson(process.stdout, {
 							v: REMOTE_LANE_PROTOCOL_VERSION,
@@ -302,6 +341,7 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 							deliveryId: ownerMsg.deliveryId,
 							accepted: ownerMsg.accepted,
 							...(ownerMsg.via !== undefined ? { via: ownerMsg.via } : {}),
+							...(!ownerMsg.accepted ? { outcome: "denied" as const } : {}),
 							...(ownerMsg.reason !== undefined ? { reason: ownerMsg.reason } : {}),
 						});
 						return;
@@ -374,13 +414,40 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 						broadcastInvalidation(incoming.reason);
 						return;
 					}
+					if (incoming.type === "lane.deliver.cancel") {
+						rememberSeenDeliveryId(seenDeliveryIds, incoming.deliveryId);
+						const entry = pendingDeliveries.get(incoming.deliveryId);
+						if (entry === undefined) return;
+						clearTimeout(entry.timer);
+						sendOwnerCancel(entry, incoming.deliveryId, incoming.reason);
+						if (entry.graceTimer === null) {
+							const remainingMs = Math.floor(entry.deadlineAt - performance.now());
+							const graceMs = Math.min(
+								BRIDGE_CANCEL_GRACE_MAX_MS,
+								Math.max(BRIDGE_ACK_GRACE_MS, remainingMs + BRIDGE_ACK_GRACE_MS),
+							);
+							entry.graceTimer = setTimeout(() => {
+								if (!pendingDeliveries.delete(incoming.deliveryId)) return;
+								writeNdjson(process.stdout, {
+									v: REMOTE_LANE_PROTOCOL_VERSION,
+									type: "lane.deliver.ack",
+									deliveryId: incoming.deliveryId,
+									accepted: false,
+									outcome: "failed",
+									reason: `target send delivery outcome unknown: ${incoming.reason}`,
+								});
+							}, graceMs);
+						}
+						return;
+					}
 					if (incoming.type === "lane.deliver") {
-						const rejectDelivery = (reason: string): void => {
+						const rejectDelivery = (reason: string, outcome: "denied" | "failed" = "denied"): void => {
 							writeNdjson(process.stdout, {
 								v: REMOTE_LANE_PROTOCOL_VERSION,
 								type: "lane.deliver.ack",
 								deliveryId: incoming.deliveryId,
 								accepted: false,
+								outcome,
 								reason,
 							});
 						};
@@ -397,18 +464,33 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 							rejectDelivery("target owner incarnation is not registered or changed");
 							return;
 						}
-						seenDeliveryIds.add(incoming.deliveryId);
-						if (seenDeliveryIds.size > 1024) {
-							const oldest = seenDeliveryIds.values().next().value;
-							if (oldest !== undefined) seenDeliveryIds.delete(oldest);
+						const remainingMs = Math.min(MAX_DELIVER_TIMEOUT_MS, Math.floor(incoming.deadlineMs));
+						if (remainingMs <= 0) {
+							rejectDelivery("target delivery deadline expired");
+							return;
 						}
-						const boundedMs = Math.max(250, Math.min(MAX_DELIVER_TIMEOUT_MS, incoming.deadlineMs));
-						const timer = setTimeout(() => {
-							if (!pendingDeliveries.delete(incoming.deliveryId)) return;
-							rejectDelivery("target owner delivery acknowledgement timed out");
-						}, boundedMs);
-						pendingDeliveries.set(incoming.deliveryId, { timer });
-						writeNdjson(registeredOwner.socket, incoming);
+						rememberSeenDeliveryId(seenDeliveryIds, incoming.deliveryId);
+						const ownerSocket = registeredOwner.socket;
+						const deadlineAt = performance.now() + remainingMs;
+						const entry: PendingDelivery = {
+							ownerSocket,
+							deadlineAt,
+							graceTimer: null,
+							cancelSent: false,
+							timer: setTimeout(() => {
+								if (pendingDeliveries.get(incoming.deliveryId) !== entry) return;
+								sendOwnerCancel(entry, incoming.deliveryId, "target delivery deadline expired");
+								entry.graceTimer = setTimeout(() => {
+									if (!pendingDeliveries.delete(incoming.deliveryId)) return;
+									rejectDelivery(
+										"target send delivery outcome unknown: target owner delivery acknowledgement timed out",
+										"failed",
+									);
+								}, BRIDGE_ACK_GRACE_MS);
+							}, remainingMs + BRIDGE_ACK_GRACE_MS),
+						};
+						pendingDeliveries.set(incoming.deliveryId, entry);
+						writeNdjson(ownerSocket, { ...incoming, deadlineMs: remainingMs });
 						return;
 					}
 					const entry = pending.get(incoming.requestId);

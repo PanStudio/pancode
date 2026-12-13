@@ -65,6 +65,27 @@ export function createAppTurnSources(scope: ApplicationScope) {
 		bus: deps.bus,
 		chat: deps.chat,
 		showTurn: showMachineTurn,
+		resolveSession: (allowReserve) => {
+			const currentId = deps.chat.getSessionId() ?? deps.session?.current()?.id ?? null;
+			if (currentId !== null) return { id: currentId, reserved: false };
+			if (
+				!allowReserve ||
+				deps.startsResumed ||
+				deps.opensResumePicker ||
+				deps.startupAttach ||
+				deps.session === undefined ||
+				deps.session.pendingCreate() !== null ||
+				deps.session.reserveId === undefined
+			) {
+				return null;
+			}
+			try {
+				return { id: deps.session.reserveId(), reserved: true };
+			} catch {
+				// Session creation is in flight; wait for session.created / session.reattached.
+				return null;
+			}
+		},
 		isUiBlocked: () => {
 			const overlays = scope.overlayLifecycle;
 			if (overlays === undefined) return true;

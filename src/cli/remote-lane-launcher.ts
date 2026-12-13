@@ -19,6 +19,7 @@ import type { FleetHostSettings } from "../core/defaults.js";
 import { readPancodeVersion, readPantermVersion } from "../core/package-root.js";
 import { asRecord } from "../core/type-guards.js";
 import {
+	hasControlChars,
 	isSafeRemoteTabRef,
 	REMOTE_TAB_EXIT_CODES,
 	REMOTE_TAB_PROTOCOL_VERSION,
@@ -270,10 +271,7 @@ function writeBridgeMessage(child: ChildProcessWithoutNullStreams, message: Remo
 
 interface ActiveLaneBridge {
 	readonly isRunning: () => boolean;
-	readonly deliverToTarget: (
-		frame: RemoteLaneDeliverMessage,
-		signal?: AbortSignal,
-	) => Promise<ChildTargetDeliverResult>;
+	readonly deliverToTarget: (frame: RemoteLaneDeliverMessage, signal?: AbortSignal) => Promise<ChildTargetDeliverResult>;
 	readonly stop: (reason: string, permanent?: boolean) => void;
 }
 
@@ -310,24 +308,45 @@ function startSshLaneBridge(
 	let readyVerified = false;
 	let readyAt: number | null = null;
 	let buffered = "";
+	const retiredDeliveryIds = new Set<string>();
 	const pendingDeliveries = new Map<
 		string,
 		{ readonly resolve: (result: ChildTargetDeliverResult) => void; readonly cleanup: () => void }
 	>();
 
-	const failBridgeDeliveries = (reason: string): void => {
-		const entries = [...pendingDeliveries.values()];
+	const rememberRetiredDeliveryId = (id: string): void => {
+		retiredDeliveryIds.add(id);
+		if (retiredDeliveryIds.size > 1024) {
+			const oldest = retiredDeliveryIds.values().next().value;
+			if (oldest !== undefined) retiredDeliveryIds.delete(oldest);
+		}
+	};
+
+	const failBridgeDeliveries = (reason: string, sendCancel: boolean): void => {
+		const entries = [...pendingDeliveries.entries()];
 		pendingDeliveries.clear();
-		for (const entry of entries) {
+		for (const [deliveryId, entry] of entries) {
+			if (sendCancel) {
+				writeBridgeMessage(child, {
+					v: REMOTE_LANE_PROTOCOL_VERSION,
+					type: "lane.deliver.cancel",
+					deliveryId,
+					reason,
+				});
+			}
 			entry.cleanup();
-			entry.resolve({ ok: false, reason });
+			entry.resolve({
+				ok: false,
+				outcome: "failed",
+				reason: `target send delivery outcome unknown: ${reason}`,
+			});
 		}
 	};
 
 	const stop = (reason: string, permanent = false): void => {
 		if (stopped) return;
 		stopped = true;
-		failBridgeDeliveries(reason);
+		failBridgeDeliveries(reason, true);
 		callbacks.onTargetUnready(reason);
 		if (permanent) coordinator.invalidate(reason);
 		else coordinator.suspend(reason);
@@ -409,7 +428,7 @@ function startSshLaneBridge(
 			}
 			if (msg.type === "target.unready") {
 				if (msg.ref === ref) {
-					failBridgeDeliveries(msg.reason);
+					failBridgeDeliveries(msg.reason, false);
 					callbacks.onTargetUnready(msg.reason);
 				}
 				continue;
@@ -422,7 +441,11 @@ function startSshLaneBridge(
 				entry.resolve(
 					msg.accepted && msg.via !== undefined
 						? { ok: true, via: msg.via }
-						: { ok: false, reason: msg.reason ?? "target refused send admission" },
+						: {
+								ok: false,
+								outcome: msg.outcome ?? "denied",
+								reason: msg.reason ?? "target refused send admission",
+							},
 				);
 				continue;
 			}
@@ -439,15 +462,22 @@ function startSshLaneBridge(
 		isRunning: () => !stopped && child.exitCode === null && child.signalCode === null,
 		deliverToTarget(frame, signal): Promise<ChildTargetDeliverResult> {
 			if (stopped || !readyVerified || child.exitCode !== null || child.signalCode !== null) {
-				return Promise.resolve({ ok: false, reason: "target lane bridge is not connected" });
+				return Promise.resolve({ ok: false, outcome: "denied", reason: "target lane bridge is not connected" });
 			}
-			if (signal?.aborted) return Promise.resolve({ ok: false, reason: "target send cancelled" });
-			if (pendingDeliveries.has(frame.deliveryId)) {
-				return Promise.resolve({ ok: false, reason: "duplicate delivery id" });
+			if (signal?.aborted) return Promise.resolve({ ok: false, outcome: "denied", reason: "send delivery cancelled" });
+			if (retiredDeliveryIds.has(frame.deliveryId) || pendingDeliveries.has(frame.deliveryId)) {
+				return Promise.resolve({ ok: false, outcome: "denied", reason: "duplicate delivery id" });
 			}
-			const timeoutMs = Math.max(250, Math.min(10_000, frame.deadlineMs));
+			const remainingMs = Math.min(10_000, Math.floor(frame.deadlineMs));
+			if (remainingMs <= 0) {
+				return Promise.resolve({ ok: false, outcome: "denied", reason: "target delivery deadline expired" });
+			}
+			rememberRetiredDeliveryId(frame.deliveryId);
+			const deadlineAt = performance.now() + remainingMs;
 			return new Promise<ChildTargetDeliverResult>((resolveDeliver) => {
 				let done = false;
+				let cancelSent = false;
+				let graceTimer: ReturnType<typeof setTimeout> | null = null;
 				const finish = (result: ChildTargetDeliverResult): void => {
 					if (done) return;
 					done = true;
@@ -455,15 +485,46 @@ function startSshLaneBridge(
 					cleanup();
 					resolveDeliver(result);
 				};
-				const onAbort = (): void => finish({ ok: false, reason: "target send cancelled" });
-				const timer = setTimeout(() => finish({ ok: false, reason: "target delivery timed out" }), timeoutMs);
+				const requestCancel = (cancelReason: string): void => {
+					if (done || cancelSent) return;
+					cancelSent = true;
+					clearTimeout(timer);
+					writeBridgeMessage(child, {
+						v: REMOTE_LANE_PROTOCOL_VERSION,
+						type: "lane.deliver.cancel",
+						deliveryId: frame.deliveryId,
+						reason: cancelReason,
+					});
+					const leftMs = Math.floor(deadlineAt - performance.now());
+					const graceMs = Math.min(1_500, Math.max(400, leftMs + 400));
+					graceTimer = setTimeout(() => {
+						finish({
+							ok: false,
+							outcome: "failed",
+							reason: `target send delivery outcome unknown: ${cancelReason}`,
+						});
+					}, graceMs);
+				};
+				const onAbort = (): void => {
+					const raw = signal?.reason;
+					const reason =
+						typeof raw === "string" && raw.length > 0 && raw.length <= 256 && !hasControlChars(raw)
+							? raw
+							: "send delivery cancelled";
+					requestCancel(reason);
+				};
+				const timer = setTimeout(() => requestCancel("target delivery deadline expired"), remainingMs + 400);
 				const cleanup = (): void => {
 					clearTimeout(timer);
+					if (graceTimer !== null) {
+						clearTimeout(graceTimer);
+						graceTimer = null;
+					}
 					signal?.removeEventListener("abort", onAbort);
 				};
 				signal?.addEventListener("abort", onAbort, { once: true });
 				pendingDeliveries.set(frame.deliveryId, { resolve: finish, cleanup });
-				writeBridgeMessage(child, frame);
+				writeBridgeMessage(child, { ...frame, deadlineMs: remainingMs });
 			});
 		},
 		stop,
@@ -492,6 +553,7 @@ interface ChildTargetState {
 			readonly origin: string;
 			readonly text: string;
 			readonly deadlineMs: number;
+			readonly signal: AbortSignal;
 		},
 		signal: AbortSignal,
 	): Promise<ChildTargetDeliverResult>;
@@ -502,6 +564,13 @@ function createChildTargetState(childChannel: ChildRendezvousChannel | null): Ch
 	let owner: { readonly ref: string; readonly incarnation: string; readonly sessionId: string } | null = null;
 	let lease: { readonly viewerPid: number; readonly fencingSeq: number } | null = null;
 	let viewerAttached = false;
+	const activeDeliveryAborts = new Set<AbortController>();
+
+	const abortActiveDeliveries = (reason: string): void => {
+		for (const controller of activeDeliveryAborts) {
+			if (!controller.signal.aborted) controller.abort(reason);
+		}
+	};
 
 	const sync = (unreadyReason?: string): void => {
 		if (childChannel === null) return;
@@ -520,6 +589,9 @@ function createChildTargetState(childChannel: ChildRendezvousChannel | null): Ch
 
 	return {
 		setOwner(next) {
+			if (owner !== null && (owner.incarnation !== next.incarnation || owner.sessionId !== next.sessionId)) {
+				abortActiveDeliveries("target session incarnation changed");
+			}
 			owner = { ref: next.ref, incarnation: next.incarnation, sessionId: next.sessionId };
 			if (next.viewerPid !== null && next.fencingSeq !== null) {
 				lease = { viewerPid: next.viewerPid, fencingSeq: next.fencingSeq };
@@ -528,47 +600,80 @@ function createChildTargetState(childChannel: ChildRendezvousChannel | null): Ch
 		},
 		clearOwner(reason) {
 			owner = null;
+			abortActiveDeliveries(reason);
 			sync(reason);
 		},
 		updateLease(viewerPid, fencingSeq) {
-			lease = viewerPid !== null && fencingSeq !== null ? { viewerPid, fencingSeq } : null;
+			const nextLease = viewerPid !== null && fencingSeq !== null ? { viewerPid, fencingSeq } : null;
+			if (
+				lease !== null &&
+				(nextLease === null || nextLease.viewerPid !== lease.viewerPid || nextLease.fencingSeq !== lease.fencingSeq)
+			) {
+				abortActiveDeliveries("target host input lease changed");
+			}
+			lease = nextLease;
 			sync("target host input lease is not active");
 		},
 		setViewerAttached(attached, reason) {
 			viewerAttached = attached;
-			if (!attached) lease = null;
+			if (!attached) {
+				lease = null;
+				abortActiveDeliveries(reason ?? "target viewer detached");
+			}
 			sync(reason);
 		},
-		async handleDeliver(bridge, invalidated, aborted, req, signal): Promise<ChildTargetDeliverResult> {
-			if (aborted || invalidated || !viewerAttached || bridge === null || !bridge.isRunning()) {
-				return { ok: false, reason: "target launcher or control bridge is not attached" };
+		async handleDeliver(bridge, invalidated, aborted, req, viewerSignal): Promise<ChildTargetDeliverResult> {
+			if (req.signal.aborted) return { ok: false, outcome: "denied", reason: "send delivery cancelled" };
+			if (aborted || viewerSignal.aborted || invalidated || !viewerAttached || bridge === null || !bridge.isRunning()) {
+				return { ok: false, outcome: "denied", reason: "target launcher or control bridge is not attached" };
 			}
 			if (owner === null || owner.incarnation !== req.incarnation || owner.sessionId !== req.sessionId) {
-				return { ok: false, reason: "target session incarnation changed or is unready" };
+				return { ok: false, outcome: "denied", reason: "target session incarnation changed or is unready" };
 			}
 			if (lease === null || lease.viewerPid !== req.expectedViewerPid || lease.fencingSeq !== req.expectedFencingSeq) {
-				return { ok: false, reason: "target host input lease changed before delivery" };
+				return { ok: false, outcome: "denied", reason: "target host input lease changed before delivery" };
 			}
-			return await bridge.deliverToTarget(
-				{
-					v: REMOTE_LANE_PROTOCOL_VERSION,
-					type: "lane.deliver",
-					deliveryId: req.deliveryId,
-					incarnation: req.incarnation,
-					sessionId: req.sessionId,
-					expectedViewerPid: req.expectedViewerPid,
-					expectedFencingSeq: req.expectedFencingSeq,
-					origin: req.origin,
-					text: req.text,
-					deadlineMs: req.deadlineMs,
-				},
-				signal,
-			);
+			const remainingMs = Math.min(10_000, Math.floor(req.deadlineMs));
+			if (remainingMs <= 0) {
+				return { ok: false, outcome: "denied", reason: "target delivery deadline expired" };
+			}
+			const deliveryAbort = new AbortController();
+			const onReqAbort = (): void => {
+				if (!deliveryAbort.signal.aborted) deliveryAbort.abort(req.signal.reason ?? "send delivery cancelled");
+			};
+			const onViewerAbort = (): void => {
+				if (!deliveryAbort.signal.aborted) deliveryAbort.abort("target launcher stopped");
+			};
+			req.signal.addEventListener("abort", onReqAbort, { once: true });
+			viewerSignal.addEventListener("abort", onViewerAbort, { once: true });
+			activeDeliveryAborts.add(deliveryAbort);
+			try {
+				return await bridge.deliverToTarget(
+					{
+						v: REMOTE_LANE_PROTOCOL_VERSION,
+						type: "lane.deliver",
+						deliveryId: req.deliveryId,
+						incarnation: req.incarnation,
+						sessionId: req.sessionId,
+						expectedViewerPid: req.expectedViewerPid,
+						expectedFencingSeq: req.expectedFencingSeq,
+						origin: req.origin,
+						text: req.text,
+						deadlineMs: remainingMs,
+					},
+					deliveryAbort.signal,
+				);
+			} finally {
+				activeDeliveryAborts.delete(deliveryAbort);
+				req.signal.removeEventListener("abort", onReqAbort);
+				viewerSignal.removeEventListener("abort", onViewerAbort);
+			}
 		},
 		dispose(reason) {
 			owner = null;
 			lease = null;
 			viewerAttached = false;
+			abortActiveDeliveries(reason);
 			if (childChannel !== null) {
 				childChannel.reportTargetUnready(reason);
 				childChannel.dispose();
@@ -928,13 +1033,7 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 		deliverAuthorizedSend,
 	});
 	childChannel?.onDeliverRequest((req) =>
-		childTarget.handleDeliver(
-			activeBridge,
-			coordinator.invalidated,
-			viewerAbort.signal.aborted,
-			req,
-			viewerAbort.signal,
-		),
+		childTarget.handleDeliver(activeBridge, coordinator.invalidated, viewerAbort.signal.aborted, req, viewerAbort.signal),
 	);
 
 	const cancelBridgeRecovery = (): void => {

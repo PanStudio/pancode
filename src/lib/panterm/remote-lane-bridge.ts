@@ -342,7 +342,8 @@ async function executeRemoteLaneSend(
 		signal,
 		deliverToBoundTarget,
 	});
-	return delivered.ok ? response(requestId, "allowed", "") : response(requestId, "denied", delivered.reason);
+	if (delivered.ok) return response(requestId, "allowed", "");
+	return response(requestId, delivered.outcome === "failed" ? "failed" : "denied", delivered.reason);
 }
 
 function response(

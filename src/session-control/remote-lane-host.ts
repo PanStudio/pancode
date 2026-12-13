@@ -303,10 +303,7 @@ export function createRemoteLaneHostAdapter(deps: RemoteLaneHostDeps): RemoteLan
 				return failure("refused", `'${entry.name}' is not an active surface owned by this remote lane generation`);
 			}
 			if (!isValidRemoteLaneSendText(text)) {
-				return failure(
-					"refused",
-					"remote send requires non-empty plain text without control characters within 200 chars",
-				);
+				return failure("refused", "remote send requires non-empty plain text without control characters within 200 chars");
 			}
 			const reply = await deps.lane.request({ op: "send", handle: target.handle, text });
 			if (!reply.ok) return reply;
