@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A dispatch of several workers now starts its first workers as soon as slots free up, instead of waiting until every worker in it has a free slot; later single runs no longer queue behind such a plan.
 - Sessions started in a repository subdirectory now guard ancestor `.pancode/` authority files, load `.pancode/quality.yaml`, `.pancode/validation.yaml` and `.pancode/verifiers.yaml` from the project root across verify, safety and `pancode verifiers`, and ignore task worktrees through `.pancode/.gitignore` instead of editing `.git/info/exclude`.
 - Browser tool scratch directories now live under PanCode's cache directory with owner-only `0700` directory and `0600` screenshot and snapshot permissions, and the private tmux socket directory checks directory ownership and mode before use.
 - `pancode session attach --json` now speaks attach protocol v2 unconditionally (removing protocol v1 and `--protocol`), and `/archive import` writes only `PANCODE.md` at the project root while reporting `AGENTS.md`, `CLAUDE.md`, `CODEX.md` and `GEMINI.md` as diagnostics to copy by hand.
