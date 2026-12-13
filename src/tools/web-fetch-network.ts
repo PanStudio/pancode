@@ -96,17 +96,17 @@ async function tunnel(proxy: { host: string; port: number }, url: URL, signal?: 
 		buffered = Buffer.concat([buffered, chunk]);
 		const end = buffered.indexOf("\r\n\r\n");
 		if (end < 0) {
-			if (buffered.length > 16_384) settle?.reject(new Error("web_fetch: oversized proxy reply"));
+			if (buffered.length > 16_384) settle?.reject(new Error("oversized proxy reply"));
 			return;
 		}
 		const rest = buffered.subarray(end + 4);
 		socket.off("data", onData);
 		// HTTP and TLS speak first, so nothing follows the reply before the request is written.
-		if (rest.length > 0) settle?.reject(new Error("web_fetch: the fetch proxy sent data before the request"));
+		if (rest.length > 0) settle?.reject(new Error("the fetch proxy sent data before the request"));
 		else settle?.resolve(buffered.subarray(0, end).toString("latin1"));
 	};
 	const onError = (error: Error): void => settle?.reject(error);
-	const onClose = (): void => settle?.reject(new Error("web_fetch: the fetch proxy closed the connection"));
+	const onClose = (): void => settle?.reject(new Error("the fetch proxy closed the connection"));
 	const onAbort = (): void => settle?.reject(signal?.reason instanceof Error ? signal.reason : new Error("aborted"));
 	try {
 		const head = await new Promise<string>((resolve, reject) => {
@@ -245,7 +245,7 @@ let hostFetchProxy: { host: string; port: number } | null = null;
  */
 export function routeWebFetchThroughHost(port: number | null): void {
 	if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65_535))
-		throw new Error(`web_fetch: invalid fetch proxy port ${port}`);
+		throw new Error(`invalid fetch proxy port ${port}`);
 	hostFetchProxy = port === null ? null : { host: "127.0.0.1", port };
 }
 
@@ -265,7 +265,7 @@ export async function fetchWebUrl(
 	for (let hop = 0; hop <= 10; hop++) {
 		init.signal?.throwIfAborted();
 		if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
-			throw new Error("web_fetch: unsupported URL scheme or embedded credentials");
+			throw new Error("unsupported URL scheme or embedded credentials");
 		const hopViolation = dependencies.admitHop?.(url) ?? null;
 		if (hopViolation !== null) throw new WebFetchNetworkError(hopViolation);
 		const hostname = url.hostname.replace(/^\[|\]$/g, "");
@@ -280,7 +280,7 @@ export async function fetchWebUrl(
 		const location = response.headers.get("location");
 		if (![301, 302, 303, 307, 308].includes(response.status) || location === null) return response;
 		await response.body?.cancel();
-		if (hop === 10) throw new Error("web_fetch: too many redirects");
+		if (hop === 10) throw new Error("too many redirects");
 		const next = new URL(location, url);
 		if (next.origin !== url.origin) {
 			// Custom headers can carry credentials too. A cross-origin redirect drops
@@ -298,7 +298,7 @@ export async function fetchWebUrl(
 		}
 		url = next;
 	}
-	throw new Error("web_fetch: too many redirects");
+	throw new Error("too many redirects");
 }
 
 async function fetchPinnedHop(
@@ -313,7 +313,7 @@ async function fetchPinnedHop(
 		: await abortableLookup((dependencies.resolve ?? ((host) => lookup(host, { all: true })))(hostname), init.signal);
 	init.signal?.throwIfAborted();
 	const address = addresses[0];
-	if (address === undefined) throw new Error("web_fetch: DNS returned no addresses");
+	if (address === undefined) throw new Error("DNS returned no addresses");
 	if (!allowPrivate && addresses.some((address) => !isPublicWebAddress(address.address)))
 		throw new WebFetchNetworkError(
 			`destination ${url.hostname} is not public; operator opt-in ${WEB_FETCH_ALLOW_PRIVATE_NETWORK_ENV}=1 is required`,
