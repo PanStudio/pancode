@@ -102,8 +102,9 @@ function visitFields(
 	raw: Record<string, unknown>,
 	target: Record<string, unknown>,
 ): void {
-	const keys = node.order ?? Object.keys(node.fields);
-	walk.issues.unknownKeys(path, raw, keys);
+	const fieldKeys = Object.keys(node.fields);
+	walk.issues.unknownKeys(path, raw, fieldKeys);
+	const keys = node.order ?? fieldKeys;
 	for (const key of keys) {
 		if (!(key in raw)) continue;
 		const child = node.fields[key] as SettingsNode;
