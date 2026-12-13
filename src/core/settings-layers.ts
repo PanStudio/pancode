@@ -61,6 +61,7 @@ import { parseRouteTable, type RouteLayer } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { homeReadList } from "./sandbox/home-read-roots.js";
 import { type HomeReadList, RESOURCE_LIMIT_KEYS, RESOURCE_LIMIT_MAX, type SandboxMode } from "./sandbox/types.js";
+import { getAtPath, settingPathSegments } from "./session-routing.js";
 import type { SettingsDocumentRead, SettingsTextRead } from "./settings-document.js";
 import {
 	attachSettingsIssueLocations,
@@ -151,20 +152,8 @@ function settingPath(segments: readonly string[]): string {
 	);
 }
 
-function settingPathSegments(path: string): string[] {
-	return Array.from(
-		path.matchAll(/([^.[\]]+)|\[("(?:[^"\\]|\\.)*"|\d+)\]/gu),
-		(match) => match[1] ?? (JSON.parse(match[2] ?? '""') as string | number).toString(),
-	);
-}
-
 export function settingsValueFor(root: unknown, path: string): unknown {
-	let current = root;
-	for (const key of settingPathSegments(path)) {
-		if (current === null || typeof current !== "object") return undefined;
-		current = (current as Record<string, unknown>)[key];
-	}
-	return current;
+	return getAtPath(root, path);
 }
 
 function pruneSources(sources: Record<string, SettingsOrigin>, path: string): void {

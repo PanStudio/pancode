@@ -231,10 +231,18 @@ export function isRoutingPath(path: string): boolean {
 	return path === "routes" || path.startsWith("routes.") || path === "chat.modelPicker.cycleSet";
 }
 
-/** Read a leaf from a settings blob by dotted object path. Missing ⇒ undefined. */
-export function getAtPath(source: Readonly<PancodeSettings>, path: string): unknown {
+/** Split a settings path into segments, decoding JSON-bracketed keys such as `routes["task.x"]`. */
+export function settingPathSegments(path: string): string[] {
+	return Array.from(
+		path.matchAll(/([^.[\]]+)|\[("(?:[^"\\]|\\.)*"|\d+)\]/gu),
+		(match) => match[1] ?? (JSON.parse(match[2] ?? '""') as string | number).toString(),
+	);
+}
+
+/** Read a leaf from a settings blob by dotted or bracketed object path. Missing ⇒ undefined. */
+export function getAtPath(source: unknown, path: string): unknown {
 	let cursor: unknown = source;
-	for (const key of path.split(".")) {
+	for (const key of settingPathSegments(path)) {
 		if (cursor === null || typeof cursor !== "object") return undefined;
 		cursor = (cursor as Record<string, unknown>)[key];
 	}
