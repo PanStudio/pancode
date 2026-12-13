@@ -427,22 +427,40 @@ function createTourOpener(
 	};
 }
 
-function localAskUserControlGuard(
+function localAskUserControlCallbacks(
 	chat: Pick<OverlayLifecycleRuntimeDeps["app"]["chat"], "attach">,
 	getAskUser: () => OverlayAskUserLifecycle | null,
-): () => { readonly ok: true } | { readonly ok: false; readonly reason: string } {
-	return () => {
-		const attach = chat.attach;
-		if (attach === undefined) return { ok: true };
-		const localGrant = attach.checkLocalInputGrant();
-		if (!localGrant.ok) return { ok: false, reason: localGrant.reason };
-		const q = getAskUser()?.questionOnScreen();
-		const auth = attach.authorizeQuestionAnswer({
-			linkId: localGrant.linkId,
-			grantId: localGrant.grantId,
-			...(q?.operatorOnly === true ? { operatorOnly: true } : {}),
-		});
-		return auth.ok ? { ok: true } : { ok: false, reason: auth.reason };
+): {
+	readonly canLocalAnswer: () => { readonly ok: true } | { readonly ok: false; readonly reason: string };
+	readonly canReclaimOnLoss: () => boolean;
+	readonly reclaimLocalControl: () => { readonly ok: true } | { readonly ok: false; readonly reason: string };
+} {
+	return {
+		canLocalAnswer: () => {
+			const attach = chat.attach;
+			if (attach === undefined) return { ok: true };
+			const localGrant = attach.checkLocalInputGrant();
+			if (!localGrant.ok) return { ok: false, reason: localGrant.reason };
+			const q = getAskUser()?.questionOnScreen();
+			const auth = attach.authorizeQuestionAnswer({
+				linkId: localGrant.linkId,
+				grantId: localGrant.grantId,
+				...(q?.operatorOnly === true ? { operatorOnly: true } : {}),
+			});
+			return auth.ok ? { ok: true } : { ok: false, reason: auth.reason };
+		},
+		canReclaimOnLoss: () => {
+			const attach = chat.attach;
+			if (attach === undefined) return false;
+			const view = attach.controlView();
+			return view.grantState === "reserved" && view.permitted.reclaim;
+		},
+		reclaimLocalControl: () => {
+			const attach = chat.attach;
+			if (attach === undefined) return { ok: false, reason: "host control is unavailable" };
+			const res = attach.reclaimControl(attach.localLinkId());
+			return res.ok ? { ok: true } : { ok: false, reason: res.reason };
+		},
 	};
 }
 
@@ -576,19 +594,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.onAskUserRoundOpened ? { onAskUserRoundOpened: deps.onAskUserRoundOpened } : {}),
 		...(deps.onAskUserRoundClosed ? { onAskUserRoundClosed: deps.onAskUserRoundClosed } : {}),
 		...(deps.openAskUserOverlay ? { openAskUserOverlay: deps.openAskUserOverlay } : {}),
-		canLocalAnswer: localAskUserControlGuard(deps.app.chat, () => overlayAskUser),
-		canReclaimOnLoss: () => {
-			const attach = deps.app.chat.attach;
-			if (attach === undefined) return false;
-			const view = attach.controlView();
-			return view.grantState === "reserved" && view.permitted.reclaim;
-		},
-		reclaimLocalControl: () => {
-			const attach = deps.app.chat.attach;
-			if (attach === undefined) return { ok: false, reason: "host control is unavailable" };
-			const res = attach.reclaimControl(attach.localLinkId());
-			return res.ok ? { ok: true } : { ok: false, reason: res.reason };
-		},
+		...localAskUserControlCallbacks(deps.app.chat, () => overlayAskUser),
 	});
 
 	const overlayModelSelectors = createOverlayModelSelectors({
