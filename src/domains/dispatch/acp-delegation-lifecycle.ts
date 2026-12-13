@@ -17,7 +17,7 @@ import type { AgentsContract } from "../agents/contract.js";
 import type { AgentProjectContextTier } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
 import type { ContextContract } from "../context/contract.js";
-import type { ProvidersContract } from "../providers/index.js";
+import { acpAgentServesRecipeClass, type ProvidersContract } from "../providers/index.js";
 import type { SafetyContract } from "../safety/contract.js";
 import { type DispatchAdmissionStage, requestOriginFor, resolveDelegationAdmissionStage } from "./admission-scope.js";
 import type { LedgerAssignment } from "./agent-ledger.js";
@@ -268,15 +268,7 @@ export function resolveAcpDelegationLifecycle(
 	if ((spec?.audience === "shadow" || spec?.audience === "internal") && !(antigravity && readOnlyShadow)) {
 		throw new Error(`dispatch: shadow or internal agent '${req.agentId}' cannot run on external ACP agent '${agentId}'`);
 	}
-	// agy serves recipes that edit the workspace or only read it. Verification needs PanCode's verify receipts,
-	// artifact-write its artifact tool and orchestration its dispatch tools, none of which reach agy's own loop.
-	if (
-		antigravity &&
-		req.agentId !== agentId &&
-		spec &&
-		spec.capabilityClass !== "workspace-edit" &&
-		spec.capabilityClass !== "read-only"
-	) {
+	if (antigravity && req.agentId !== agentId && spec && !acpAgentServesRecipeClass(spec.capabilityClass)) {
 		throw new Error(
 			`dispatch: '${req.agentId}' is a ${spec.capabilityClass} recipe and cannot run on Antigravity '${agentId}', which serves workspace-edit and read-only recipes only: agy runs its own tools, so the PanCode tools a ${spec.capabilityClass} run relies on never reach it; route '${req.agentId}' to a native connection`,
 		);

@@ -44,6 +44,7 @@ export {
 } from "./connection-model-cache.js";
 export type { ConnectionHealth, ConnectionHealthStatus, ConnectionStatus, ProvidersContract } from "./contract.js";
 export {
+	acpAgentServesRecipeClass,
 	isConnectionEligibleRuntime,
 	isFleetDefaultEligibleRuntime,
 	isOrchestratorEligibleRuntime,

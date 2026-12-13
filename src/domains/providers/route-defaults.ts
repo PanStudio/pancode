@@ -19,6 +19,7 @@ import {
 import { type RouteProbeSnapshot, routeProbeSnapshot } from "../../core/route-rows.js";
 import {
 	formatRouteTarget,
+	RESERVED_ROUTE_NAMES,
 	type RoleSpec,
 	type RoleVerb,
 	type RoleWant,
@@ -26,6 +27,7 @@ import {
 	type RouteTable,
 	type RouteTarget,
 } from "../../core/routes.js";
+import { acpFleetDefaultRefusal } from "../../core/runtime-vocabulary.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
@@ -38,7 +40,11 @@ import {
 } from "./catalog.js";
 import { readConnectionModelSnapshot } from "./connection-model-cache.js";
 import type { ConnectionStatus } from "./contract.js";
-import { isFleetDefaultEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
+import {
+	acpAgentServesRecipeClass,
+	isFleetDefaultEligibleRuntime,
+	isOrchestratorEligibleRuntime,
+} from "./eligibility.js";
 import { canonicalEndpointKey } from "./endpoint-capacity.js";
 import { acceptsImageInput, supportsVisionSidecarRuntime, visionSidecarRuntimeRefusal } from "./image-input.js";
 import { offeredAsChatModel } from "./model-discovery.js";
@@ -538,6 +544,7 @@ export function findSingleModelSwapWarnings(
 /** `RouteUnusable` predicate backed by a `RouteInventory`. */
 export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusable {
 	const byId = new Map(inventory.connections.map((c) => [c.id, c]));
+	const recipeClasses = new Map((inventory.agents ?? []).map((a) => [a.id, a.capabilityClass]));
 	return (target: RouteTarget, role: RoleSpec): string | null => {
 		const conn = byId.get(target.connection);
 		if (!conn) return `connection ${target.connection} is not configured`;
@@ -548,8 +555,18 @@ export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusa
 		if (role.group === "side" && role.verbs.every((v) => v === "chat") && !conn.chatEligible) {
 			return `connection ${target.connection} cannot serve side role ${role.id}`;
 		}
-		if (role.group === "agents" && !conn.agentEligible)
-			return `connection ${target.connection} cannot serve agent ${role.id}`;
+		if (role.group === "agents" && !conn.agentEligible) {
+			if (conn.subscriptionVendor == null || !servesFleetWorkersOnly(conn.subscriptionVendor)) {
+				return `connection ${target.connection} cannot serve agent ${role.id}`;
+			}
+			// Never the fleet default, yet it runs the recipes dispatch admits on it by name; a role with no listed
+			// recipe is left to admission (#42).
+			if (RESERVED_ROUTE_NAMES.has(role.id)) return acpFleetDefaultRefusal(target.connection);
+			const recipeClass = recipeClasses.get(role.id);
+			if (recipeClass !== undefined && !acpAgentServesRecipeClass(recipeClass)) {
+				return `connection ${target.connection} runs its own agent and serves workspace-edit and read-only recipes only; ${role.id} is a ${recipeClass} recipe, so route it to another connection`;
+			}
+		}
 		if (role.images && !supportsVisionSidecarRuntime(conn.runtimeId)) {
 			return visionSidecarRuntimeRefusal(target.connection, conn.runtimeId);
 		}
