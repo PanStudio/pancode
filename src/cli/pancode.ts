@@ -267,6 +267,8 @@ async function runHomeWithFocusRelaunch(
 		const pending = armed.value;
 		armed.value = null;
 		if (!pending) continue;
+		// The new process reads this terminal itself; a raw mode the home screen held on Windows goes back first (#53).
+		(await import("./select.js")).releaseRawMode();
 		const launched = hooks.relaunch
 			? await hooks.relaunch(pending.target, launcherWindow)
 			: await handoff.relaunchCurrentProcess({ target: pending.target, preserveLauncherWindow: launcherWindow });

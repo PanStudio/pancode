@@ -12,7 +12,7 @@
 - The agent can draft another report in the same session once the earlier one is sent or forgotten. While it still waits, the agent names that draft instead of writing a second one.
 - `pancode configure` opens on Guided setup again when you already have a connection, keeps the setup summary or error on screen when you start Guided setup from its menu, and says it is looking for models and agents while a first run inspects your computer.
 - When you have connections but no chat route, a chat-capable connection you add through Guided setup in `pancode configure` becomes your chat connection, so the bare `pancode` start that sent you to setup goes on into the session instead of stopping with "Configuration did not complete". A chat route you turned off stays off.
-- `pancode configure` no longer stops answering keys in PowerShell and Windows Terminal after you press Esc on one screen and move on: arrows, Enter, Esc, q and Ctrl+C keep working on every screen. On Windows a Ctrl+C pressed while configure is checking something now takes effect at the next question.
+- `pancode configure` no longer stops answering keys in PowerShell and Windows Terminal after you press Esc on one screen and move on: arrows, Enter, Esc, q and Ctrl+C keep working on every screen.
 
 ## 0.9.10 - 2026-12-13
 
