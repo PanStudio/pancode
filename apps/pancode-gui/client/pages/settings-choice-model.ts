@@ -5,7 +5,7 @@
 
 import { settingValueMeaning, settingValueWords } from "../../../../src/core/views/setting-value-words.js";
 import type { SettingControl } from "../../contracts/settings-controls.js";
-import { emptyMeaning } from "./settings-control-model.js";
+import { emptyMeaning, numberDraftIssue } from "./settings-control-model.js";
 
 /** True when a control opens as a preset list with an escape to type a custom value. */
 export function isOpenControl(control: SettingControl, structured: boolean): boolean {
@@ -19,7 +19,7 @@ function valueWords(control: SettingControl, value: string): string {
 
 function formatOptionLabel(control: SettingControl, value: string, isSaved: boolean, isCustom: boolean): string {
 	const words = valueWords(control, value);
-	const meaning = settingValueMeaning(control.path, value, control.valueHelp, control);
+	const meaning = selectedValueMeaning(control, value);
 	const head = isCustom ? `${words} (your value)` : words;
 	const body = meaning ? `${head} · ${meaning}` : head;
 	return isSaved ? `✓ ${body}` : body;
@@ -28,13 +28,14 @@ function formatOptionLabel(control: SettingControl, value: string, isSaved: bool
 /** Label for an unsaved typed draft that is not among the preset options. */
 export function customDraftOption(control: SettingControl, value: string): { value: string; label: string } {
 	const words = valueWords(control, value);
-	const meaning = value === "" ? undefined : settingValueMeaning(control.path, value, control.valueHelp, control);
+	const meaning = value === "" ? undefined : selectedValueMeaning(control, value);
 	const head = value === "" ? words : `${words} (your value)`;
 	return { value, label: meaning ? `${head} · ${meaning}` : head };
 }
 
-/** Plain-English meaning for the currently selected or typed value, expanding any `"*"` template. */
+/** Plain-English meaning for a valid selected or typed value, expanding any `"*"` template. */
 export function selectedValueMeaning(control: SettingControl, value: string): string | undefined {
+	if (numberDraftIssue(control, value) !== null) return undefined;
 	return settingValueMeaning(control.path, value, control.valueHelp, control);
 }
 
