@@ -114,7 +114,7 @@ export function searchedTree(searchPath: string): string {
  * exactly those files.
  */
 function rootedInPancodeProjectDir(segments: ReadonlyArray<string>): boolean {
-	return segments[0] === ".pancode";
+	return segments.includes(".pancode");
 }
 
 /** Ignore-policy argv fragment for ripgrep. */
