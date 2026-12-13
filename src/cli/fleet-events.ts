@@ -78,26 +78,35 @@ const PROCESS_IO: FleetEventsIo = {
  */
 function followDeadEnd(rootId: string, journalExists: boolean): string | null {
 	const record = readFleetRun(rootId);
-	if (record === null) return `there is no root record for ${rootId}`;
+	const root = shown(rootId);
+	if (record === null) return `there is no root record for ${root}`;
 	const unsealed = journalExists ? "its event journal is not sealed" : "it has no event journal";
-	if (record.endedAt !== null) return `${rootId} ended at ${sanitizeCallTargetText(record.endedAt)} and ${unsealed}`;
+	if (record.endedAt !== null) return `${root} ended at ${shown(record.endedAt)} and ${unsealed}`;
 	if (liveFleetRoot(rootId) === null) {
-		return `the process running ${rootId} is gone and ${unsealed}`;
+		return `the process running ${root} is gone and ${unsealed}`;
 	}
 	return null;
 }
 
+/**
+ * A journal line is hash-chained but not shape-checked (fleet-event-journal.ts), so every field, numbers included,
+ * is rendered through the sanitizer before it reaches the terminal.
+ */
+function shown(value: unknown): string {
+	return sanitizeCallTargetText(String(value));
+}
+
 function summary(line: FleetEventLine): string {
-	const head = `${line.seq} ${sanitizeCallTargetText(line.at)} ${sanitizeBounded(line.type, 32)}`;
+	const head = `${shown(line.seq)} ${shown(line.at)} ${shown(line.type)}`;
 	switch (line.type) {
 		case "fleet_started":
-			return `${head} fleet=${sanitizeBounded(line.fleet, 64)} plan=${sanitizeCallTargetText(line.planHash).slice(0, 12)} steps=${line.stepIds.length}${line.resumedFrom !== null ? ` resumed-from=${sanitizeBounded(line.resumedFrom, 64)} replayed=${line.replayedStepIds.length}` : ""}`;
+			return `${head} fleet=${shown(line.fleet)} plan=${shown(line.planHash).slice(0, 12)} steps=${shown(line.stepIds.length)}${line.resumedFrom !== null ? ` resumed-from=${shown(line.resumedFrom)} replayed=${shown(line.replayedStepIds.length)}` : ""}`;
 		case "step_dispatched":
-			return `${head} step=${sanitizeBounded(line.stepId, 64)} ${sanitizeBounded(line.kind, 16)}:${sanitizeBounded(line.agentId ?? line.commandId ?? "?", 64)} wave=${line.waveIndex} run=${sanitizeBounded(line.assignmentId, 64)}`;
+			return `${head} step=${shown(line.stepId)} ${shown(line.kind)}:${shown(line.agentId ?? line.commandId ?? "?")} wave=${shown(line.waveIndex)} run=${shown(line.assignmentId)}`;
 		case "step_settled":
-			return `${head} step=${sanitizeBounded(line.stepId, 64)} ${line.succeeded ? "succeeded" : "failed"} run=${sanitizeBounded(line.terminalRunId, 64)} record=${sanitizeCallTargetText(line.recordPath)}${line.failureReason !== undefined ? ` reason=${sanitizeBounded(line.failureReason, DETAIL_MAX_WIDTH)}` : ""} manifest=${sanitizeCallTargetText(line.manifestDigest).slice(0, 12)}`;
+			return `${head} step=${shown(line.stepId)} ${line.succeeded ? "succeeded" : "failed"} run=${shown(line.terminalRunId)} record=${shown(line.recordPath)}${line.failureReason !== undefined ? ` reason=${sanitizeBounded(String(line.failureReason), DETAIL_MAX_WIDTH)}` : ""} manifest=${shown(line.manifestDigest).slice(0, 12)}`;
 		case "fleet_sealed":
-			return `${head} ${sanitizeBounded(line.outcome, 32)} steps=${line.stepCount} manifest=${sanitizeCallTargetText(line.manifestDigest).slice(0, 12)}`;
+			return `${head} ${shown(line.outcome)} steps=${shown(line.stepCount)} manifest=${shown(line.manifestDigest).slice(0, 12)}`;
 	}
 }
 

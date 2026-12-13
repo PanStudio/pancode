@@ -196,7 +196,7 @@ async function discard(ref: string, confirmed: boolean, expected: string | undef
 				);
 			if (target.ignoredPaths.length > 0)
 				process.stdout.write(
-					`  gitignored paths that will be deleted: ${target.ignoredPaths.map((entry) => sanitizeBounded(entry, 120)).join(", ")}\n`,
+					`  gitignored paths that will be deleted: ${target.ignoredPaths.map(sanitizeCallTargetText).join(", ")}\n`,
 				);
 			process.stdout.write(`Discard it: pancode fleet land ${plan.runId} --discard --yes --plan ${plan.planId}\n`);
 			return 0;
