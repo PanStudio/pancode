@@ -72,6 +72,9 @@ export interface SettingControl {
 	description: string;
 	help?: string | undefined;
 	choices?: readonly string[] | undefined;
+	presets?: readonly string[];
+	valueHelp?: Readonly<Record<string, string>>;
+	labels?: Readonly<Record<string, string>>;
 	kind: "boolean" | "number" | "string" | "list" | "json";
 	optional: boolean;
 	readOnly: boolean;
@@ -98,6 +101,9 @@ function controlFor(path: SettingsLeafPath, node: SettingsLeafNode): SettingCont
 		description: copy?.description ?? `Configure ${path}. Changes are validated against PanCode's settings schema.`,
 		help: copy?.help,
 		choices: node.check.type === "enum" ? (node.shown ?? node.check.choices) : undefined,
+		...(node.presets ? { presets: node.presets } : {}),
+		...(copy?.values ? { valueHelp: copy.values } : {}),
+		...(node.labels ? { labels: node.labels } : {}),
 		kind,
 		optional: raw === null || node.optional === true,
 		readOnly: flags.includes("readOnly"),
@@ -395,9 +401,9 @@ export function controlInstructions(control: SettingControl, surface: "configure
 	return [
 		control.description,
 		control.help,
-		...Object.entries(SETTINGS_COPY[control.path as SettingsLeafPath]?.values ?? {}).map(
-			([value, help]) => `${value}: ${help}`,
-		),
+		...Object.entries(control.valueHelp ?? {})
+			.filter(([value]) => value !== "*")
+			.map(([value, help]) => `${value === "" ? "blank" : value}: ${help}`),
 		settingsChangeKind(control.path) === "restartRequired"
 			? "Takes effect in the next session."
 			: settingsChangeKind(control.path) === "hotReload"

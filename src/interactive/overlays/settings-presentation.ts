@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PickerDetail } from "../../core/presentation-tier.js";
-import { parseReplyLanguage } from "../../core/reply-language.js";
 import { isRoutingPath } from "../../core/session-routing.js";
 import { settingControl } from "../../core/settings-controls.js";
 import type { SettingsOrigin } from "../../core/settings-layers.js";
-import { settingsChangeKind, settingsLeaf } from "../../core/settings-schema.js";
-import { renderUsdLimit } from "../../core/telemetry/render.js";
+import { settingsChangeKind } from "../../core/settings-schema.js";
 import type { HostSettingOrigin } from "../../core/terminal-host.js";
+import { settingValueMeaning, settingValueWords } from "../../core/views/setting-value-words.js";
 import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { fitRows } from "../overlay-frame.js";
 import {
@@ -42,86 +41,7 @@ import type { SettingsCenterItem, SettingsValueSegment } from "./settings-center
 export type SettingValueOrigin = SettingsOrigin | "session" | HostSettingOrigin;
 
 export function formatSettingsValue(path: string, value: string): string {
-	if (path === "chat.replyLanguage") {
-		if (value === "" || value === "(automatic)") return "Match my language";
-		const language = parseReplyLanguage(value);
-		if (language.ok) return language.name;
-	}
-	if (path === "safety.review.cadenceToolCalls" && (value === "" || value === "(automatic)")) return "At turn end";
-	const control = settingControl(path);
-	const named = settingsLeaf(path)?.labels?.[value];
-	if (named) return named;
-	if (control?.kind === "boolean" && value === "true") return "On";
-	if (control?.kind === "boolean" && value === "false") return "Off";
-	if (path === "integrations.git.commitAttribution" && value === "enabled") return "On";
-	if (path === "integrations.git.commitAttribution" && value === "disabled") return "Off";
-	if (path.endsWith("thinkingLevel") && value && value !== "(unset)" && value !== "(automatic)")
-		return value === "xhigh" ? "Extra high" : `${value[0]?.toUpperCase()}${value.slice(1)}`;
-	if (
-		value === "(automatic)" ||
-		(value === "auto" && (control?.choices?.includes("auto") || path === "fleet.concurrency"))
-	)
-		return "Automatic";
-	if (value === "(empty)" || value === "(none)") return "None";
-	if (value === "(unset)") return "Not set";
-	if (value === "(connection default)") return "Connection default";
-	if (value === "(session connection)") return "Chat connection";
-	if (value === "(orchestrator connection)") return "Chat model";
-	if (value === "(config directory)") return "Default location";
-	if (value === "(local only)") return "Local only";
-	if (value === "(unconfirmed)") return "Not confirmed";
-	if (value === "(built-in)") return "Built in";
-	if (value === "(defaults)") return "Default keys";
-	if (value === "(turn end only)") return "At turn end";
-	if (path === "chat.maxOutputTokens" && value === "0") return "Model limit";
-	if (path === "context.workingSet.minEvictableTokens" && value === "0") return "Any size";
-	if ((path === "chat.retry.maxRetries" || path === "fleet.retry.maxRetries") && value === "0") return "No retries";
-	if (path === "chat.retry.firstTokenStallMs" && value === "0") return "Wait indefinitely";
-	if (path === "fleet.retry.routeCooldownMs" && value === "0") return "No wait";
-	if ((control?.kind === "list" || control?.kind === "json") && (value.startsWith("[") || value.startsWith("{"))) {
-		try {
-			const collection: unknown = JSON.parse(value);
-			const count = Array.isArray(collection)
-				? collection.length
-				: collection !== null && typeof collection === "object"
-					? Object.keys(collection).length
-					: 0;
-			if (path === "fleet.rosters") return count === 0 ? "No rosters" : `${count} rosters`;
-			if (path === "fleet.hosts") return count === 0 ? "No remote hosts" : `${count} remote hosts`;
-			if (path === "interface.keybindings")
-				return count === 0 ? "Default keys" : `${count} custom ${count === 1 ? "key" : "keys"}`;
-			if (path === "integrations.externalAgents.entries")
-				return count === 0 ? "No external agents" : `${count} external agents`;
-			if (path === "chat.modelPicker.favorites") return count === 0 ? "No favorites" : `${count} favorites`;
-			return `${count} ${count === 1 ? "entry" : "entries"}`;
-		} catch {
-			// The editor shows the unparsed value while an invalid draft is being corrected.
-		}
-	}
-	if (control?.kind !== "number" && path !== "fleet.concurrency") return value;
-	const number = Number(value);
-	if (!value.trim() || !Number.isFinite(number)) return value;
-	if (path.endsWith("Ms") || path.endsWith("TimeoutMs") || path.endsWith("DelayMs")) {
-		if (path === "integrations.externalAgents.defaults.turnTimeoutMs" && number === 0) return "No limit";
-		if (number >= 60_000 && number % 60_000 === 0) return `${number / 60_000} min`;
-		if (number >= 1_000 && number % 1_000 === 0) return `${number / 1_000} sec`;
-		return `${number.toLocaleString()} ms`;
-	}
-	if (path.endsWith("Seconds")) {
-		if (number >= 60 && number % 60 === 0) return `${number / 60} min`;
-		return `${number.toLocaleString()} sec`;
-	}
-	if (path.endsWith("Bytes")) return `${(number / 1024).toLocaleString()} KB`;
-	if (path === "safety.limits.sessionCostUsd") return number === 0 ? "No limit" : renderUsdLimit(number);
-	if (
-		path === "context.compaction.threshold" ||
-		path === "context.workingSet.target" ||
-		path === "context.workingSet.rearmFraction" ||
-		path === "context.memory.sideShare" ||
-		path.endsWith(".ratio")
-	)
-		return `${Math.round(number * 100)}%`;
-	return number.toLocaleString();
+	return settingValueWords(path, value, settingControl(path));
 }
 
 export function settingsPathLabel(path: string): string {
@@ -576,7 +496,12 @@ function itemFacts(theme: PancodeTheme, context: InspectorContext, item: Setting
 		const unset = context.origin === "built-in" && item.defaultValue !== undefined && !isModified(item);
 		facts.push(chip(theme, unset ? "not set in any file" : origin, context.origin === "session" ? "accent" : "muted"));
 	}
-	const meaning = item.valueHelp?.[context.previewValue ?? item.currentValue];
+	const meaning = settingValueMeaning(
+		item.configPath,
+		context.previewValue ?? item.currentValue,
+		item.valueHelp,
+		settingControl(item.configPath),
+	);
 	if (!item.readOnly && meaning) facts.push(chip(theme, meaning, "neutral"));
 	if (context.homeLabel !== undefined) facts.push(chip(theme, `in ${context.homeLabel}`, "muted"));
 	if (context.pinnable && context.pinned)
@@ -734,7 +659,12 @@ function sourceFacts(context: InspectorContext, item: SettingsCenterItem, proven
 	if (!item.readOnly && origin !== null)
 		facts.push({ label: "From", value: origin, tone: context.origin === "session" ? "accent" : "neutral" });
 	facts.push(...provenance);
-	const meaning = item.valueHelp?.[context.previewValue ?? item.currentValue];
+	const meaning = settingValueMeaning(
+		item.configPath,
+		context.previewValue ?? item.currentValue,
+		item.valueHelp,
+		settingControl(item.configPath),
+	);
 	if (!item.readOnly && meaning) facts.push({ label: "Means", value: meaning });
 	if (!item.readOnly && item.values && item.values.length > 0)
 		facts.push({

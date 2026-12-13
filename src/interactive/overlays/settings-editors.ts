@@ -131,8 +131,19 @@ export function editTextSubmenu(
 	suggestions: readonly string[] = [],
 ): SettingSubmenuBuilder {
 	return (current, done) => {
+		const theme = pancodeTheme();
+		const suggestionSet = new Set(suggestions);
+		const isCustomCurrent = current !== "" && !suggestionSet.has(current);
 		const values = new Set(["", ...suggestions, ...(current ? [current] : [])]);
-		const choices = [...values].map((value) => ({ value, label: value || defaultLabel }));
+		const choices: ChoiceItem[] = [...values].map((value) => {
+			const meta = value === "" ? "Default" : value === current && isCustomCurrent ? "Your value" : undefined;
+			return {
+				value,
+				label: value || defaultLabel,
+				...(meta ? { meta } : {}),
+				...(value === current ? { mark: theme.fg("selectedOption", GLYPH.ok) } : {}),
+			};
+		});
 		return chooseOrCustomize(
 			title,
 			note ?? "Choose a value, or enter your own.",

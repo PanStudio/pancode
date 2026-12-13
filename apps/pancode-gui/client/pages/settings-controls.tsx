@@ -15,14 +15,19 @@ import { settingsDestination } from "../shell/shell-model.js";
 import { liveSearchWith, useSearchDraft } from "../shell/use-search-draft.js";
 import { ConnectionSetup } from "./connection-onboarding.js";
 import { StructuredSettingsEditor } from "./StructuredSettingsEditor.js";
-import type { OpenChoice, SettingsScopeId } from "./settings-control-model.js";
 import {
-	emptyMeaning,
+	customDraftOption,
+	isOpenControl,
+	openChoiceInputProps,
+	readOnlyValueText,
+	selectedValueMeaning,
+	selectOptions,
+} from "./settings-choice-model.js";
+import type { SettingsScopeId } from "./settings-control-model.js";
+import {
 	groupControls,
 	groupNote,
 	numberDraftIssue,
-	OPEN_CHOICES,
-	selectOptions,
 	settingBaselineChanged,
 	settingReviewMatches,
 	settingsControlSelection,
@@ -46,27 +51,32 @@ const CONNECTION_DATA_OPTION_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * One of the engine's words, or an exact value. A saved exact value opens as the field, so the page
- * never rewrites it, and the field offers a way back to the words.
+ * Preset choices with an escape to enter a custom value. Always opens on the list so the current value
+ * stays visible in plain words, even when it was typed earlier outside the preset list.
  */
 function OpenChoiceField({
+	control,
+	options,
 	id,
 	describedBy,
-	choice,
+	ariaInvalid,
 	value,
 	disabled,
 	onChange,
 }: {
+	control: SettingControl;
+	options: ReadonlyArray<{ value: string; label: string }>;
 	id: string;
 	describedBy: string;
-	choice: OpenChoice;
+	ariaInvalid?: boolean;
 	value: string;
 	disabled: boolean;
 	onChange: (value: string) => void;
 }) {
-	const [typing, setTyping] = useState(value !== "" && !choice.words.includes(value));
+	const [typing, setTyping] = useState(false);
 	const [asked, setAsked] = useState(false);
 	const focusList = useRef(false);
+	const hasValue = options.some((option) => option.value === value);
 	if (!typing)
 		return (
 			<select
@@ -78,6 +88,7 @@ function OpenChoiceField({
 					}
 				}}
 				aria-describedby={describedBy}
+				aria-invalid={ariaInvalid ? true : undefined}
 				value={value}
 				disabled={disabled}
 				onChange={(event) => {
@@ -88,13 +99,13 @@ function OpenChoiceField({
 					}
 				}}
 			>
-				{choice.words.includes(value) ? null : <option value={value}>{value || "Not set"}</option>}
-				{choice.words.map((word) => (
-					<option key={word} value={word}>
-						{word}
+				{options.map((option) => (
+					<option key={option.value} value={option.value}>
+						{option.label}
 					</option>
 				))}
-				<option value={OTHER}>{choice.other.label}</option>
+				{hasValue ? null : <option value={value}>{customDraftOption(control, value).label}</option>}
+				<option value={OTHER}>Enter my own value…</option>
 			</select>
 		);
 	return (
@@ -102,13 +113,12 @@ function OpenChoiceField({
 			<input
 				id={id}
 				aria-describedby={describedBy}
-				value={choice.words.includes(value) ? "" : value}
+				aria-invalid={ariaInvalid ? true : undefined}
+				value={value}
 				disabled={disabled}
 				spellCheck={false}
 				autoComplete="off"
-				{...(choice.other.field === "whole-number"
-					? { type: "number", min: 1, step: 1, inputMode: "numeric" as const, placeholder: "4" }
-					: { type: "text", placeholder: "/absolute/path/to/worktrees" })}
+				{...openChoiceInputProps(control)}
 				onChange={(event) => onChange(event.target.value)}
 				// biome-ignore lint/a11y/noAutofocus: the operator just asked to type the value; the field is where they type it.
 				autoFocus={asked}
@@ -192,10 +202,13 @@ function ControlRow({
 	const isConnectionData = control.path.startsWith("connections.") && control.path.endsWith(".data");
 	const options =
 		isConnectionData && baseOptions
-			? baseOptions.map((option) => ({
-					value: option.value,
-					label: CONNECTION_DATA_OPTION_LABELS[option.value] ?? option.label,
-				}))
+			? baseOptions.map((option) => {
+					const label = CONNECTION_DATA_OPTION_LABELS[option.value];
+					if (!label) return option;
+					const meaning = control.valueHelp[option.value];
+					const body = meaning ? `${label} · ${meaning}` : label;
+					return { value: option.value, label: option.value === control.value ? `✓ ${body}` : body };
+				})
 			: baseOptions;
 	const edit = (next: string) => {
 		onDraft(next === control.value ? null : next);
@@ -208,6 +221,7 @@ function ControlRow({
 	const needsConfirm = !!control.confirm && (control.confirmValue === undefined || value === control.confirmValue);
 	const structured = control.kind === "json" && !!STRUCTURED_SETTINGS[control.path];
 	const issue = dirty ? numberDraftIssue(control, value) : null;
+	const valueMeaning = issue ? undefined : selectedValueMeaning(control, value);
 	return (
 		<div className="setting-control" data-access={control.access} data-dirty={dirty} aria-busy={write.isPending}>
 			<div className="setting-control__about">
@@ -233,7 +247,7 @@ function ControlRow({
 			<div className="setting-control__edit">
 				{!writable ? (
 					<>
-						<output>{control.value || emptyMeaning(control)}</output>
+						<output>{readOnlyValueText(control)}</output>
 						<p className="setting-control__reason">{control.reason}</p>
 					</>
 				) : (
@@ -262,15 +276,6 @@ function ControlRow({
 								onValidityChange={setStructuredValid}
 								describedBy={helpId}
 							/>
-						) : OPEN_CHOICES[control.path] ? (
-							<OpenChoiceField
-								id={fieldId}
-								describedBy={helpId}
-								choice={OPEN_CHOICES[control.path] as OpenChoice}
-								value={value}
-								disabled={write.isPending}
-								onChange={edit}
-							/>
 						) : control.kind === "boolean" ? (
 							// The same "true" and "false" the select wrote, through the same draft and save path.
 							<Switch
@@ -281,7 +286,18 @@ function ControlRow({
 								disabled={write.isPending}
 								onChange={(next) => edit(next ? "true" : "false")}
 							/>
-						) : options ? (
+						) : isOpenControl(control, structured) ? (
+							<OpenChoiceField
+								control={control}
+								options={options ?? []}
+								id={fieldId}
+								describedBy={issue ? `${issueId} ${helpId}` : helpId}
+								{...(issue ? { ariaInvalid: true } : {})}
+								value={value}
+								disabled={write.isPending}
+								onChange={edit}
+							/>
+						) : (
 							<select
 								id={fieldId}
 								aria-describedby={helpId}
@@ -289,41 +305,19 @@ function ControlRow({
 								disabled={write.isPending}
 								onChange={(event) => edit(event.target.value)}
 							>
-								{options.map((option) => (
+								{(options ?? []).map((option) => (
 									<option key={option.value} value={option.value}>
 										{option.label}
 									</option>
 								))}
 							</select>
-						) : (
-							<input
-								id={fieldId}
-								aria-describedby={issue ? `${issueId} ${helpId}` : helpId}
-								aria-invalid={issue ? true : undefined}
-								type={control.kind === "number" ? "number" : "text"}
-								disabled={write.isPending}
-								step={control.kind === "number" ? (control.integer ? 1 : "any") : undefined}
-								min={control.minimum}
-								max={control.maximum}
-								value={value}
-								placeholder={emptyMeaning(control)}
-								list={control.suggestions ? `${fieldId}-suggestions` : undefined}
-								onChange={(event) => edit(event.target.value)}
-							/>
-						)}
-						{control.suggestions && !options && (
-							<datalist id={`${fieldId}-suggestions`}>
-								{control.suggestions.map((suggestion) => (
-									<option key={suggestion} value={suggestion} />
-								))}
-							</datalist>
 						)}
 						{issue && (
 							<p id={issueId} className="setting-control__error" role="alert">
 								{issue}
 							</p>
 						)}
-						{control.valueHelp[value] && <p className="setting-control__help">{sentence(control.valueHelp[value])}</p>}
+						{valueMeaning && <p className="setting-control__help">{sentence(valueMeaning)}</p>}
 						{control.kind === "list" && <small>Separate values with commas.</small>}
 						{dirty && needsConfirm && (
 							<label className="setting-control__confirm">

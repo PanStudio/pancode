@@ -19,8 +19,10 @@ import { SETTINGS_COPY } from "../../core/settings-copy.js";
 import { SettingsValidationError } from "../../core/settings-issues.js";
 import type { SettingsLeafPath } from "../../core/settings-schema.js";
 import { settingsChangeKind, settingsLeaf } from "../../core/settings-schema.js";
+import { settingValueMeaning } from "../../core/views/setting-value-words.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { Input } from "../../engine/tui.js";
+import { GLYPH, pancodeTheme } from "../theme/index.js";
 import {
 	cycleAffordance,
 	defaultValueFor,
@@ -36,7 +38,7 @@ import {
 } from "./settings-center-model.js";
 import { DRAFT_EDITOR_KEYS, joinNotes, keepDraftOnEscape, keptSettingDrafts } from "./settings-editors.js";
 import { formatSettingsValue } from "./settings-presentation.js";
-import { SubmenuWrapper } from "./settings-submenus.js";
+import { type ChoiceItem, SubmenuWrapper } from "./settings-submenus.js";
 import { chooseOrCustomize } from "./settings-value-picker.js";
 
 interface SettingItemOptions {
@@ -91,11 +93,9 @@ export function settingItem(
 		section: sectionForSetting(id),
 		configPath: settingsPathForRow(id),
 		affordance:
-			options.affordance === "free text"
-				? "Enter to edit"
-				: options.affordance === "opens picker" || options.affordance?.startsWith("free text from ")
-					? "Enter to choose"
-					: (options.affordance ?? (values ? cycleAffordance() : "Enter to edit")),
+			options.affordance === "opens picker"
+				? "Enter to choose"
+				: (options.affordance ?? (values ? cycleAffordance() : "Enter to edit")),
 		scope: scopeForId(id),
 		readOnly: options.readOnly ?? false,
 		presentationKind: options.presentationKind ?? (options.readOnly ? "read-only-fact" : "setting"),
@@ -172,46 +172,27 @@ export function connectionUrlCta(): SettingsCenterItem {
 	};
 }
 
-const COMMON_VALUES: Readonly<Record<string, readonly string[]>> = {
-	"chat.replyLanguage": ["", "ar", "zh", "en", "fr", "de", "el", "hi", "it", "ja", "ko", "pt-BR", "es"],
-	"fleet.worktrees.root": ["disk", "auto", "tmpfs"],
-	"safety.limits.sessionCostUsd": ["1", "5", "10", "25", "50"],
-	"safety.limits.chatToolCallsPerTurn": ["20", "60", "120"],
-	"fleet.limits.toolCallsPerRun": ["100", "300", "600"],
-	"fleet.history.maxRuns": ["100", "500", "1000"],
-	"safety.limits.readBytesPerCall": ["16384", "51200", "131072"],
-	"safety.limits.observationBytesPerTurn": ["65536", "196608", "524288"],
-	"context.compaction.maxTokens": ["32000", "128000", "400000"],
-	"context.memory.sideShare": ["0.05", "0.15", "0.25"],
-	"safety.review.cadenceToolCalls": ["", "5", "10", "20"],
-	"safety.limits.autonomousMinutes": ["30", "60", "120"],
-	"safety.limits.autonomousTokens": ["100000", "1000000", "5000000"],
-	"safety.limits.autonomousToolCalls": ["100", "300", "600"],
-	"safety.sandboxCacheMaxGiB": ["1", "4", "8"],
-};
-
-function controlValueSubmenu(
-	control: SettingControl,
-	live: () => Readonly<PancodeSettings>,
-	steps?: readonly string[],
-): SettingSubmenuBuilder {
+function controlValueSubmenu(control: SettingControl, live: () => Readonly<PancodeSettings>): SettingSubmenuBuilder {
 	return (current, done) => {
+		const theme = pancodeTheme();
 		const raw = getAtPath(DEFAULT_SETTINGS, control.path);
 		const shipped = raw == null ? "" : Array.isArray(raw) ? raw.join(", ") : formatControlValue(raw, control.path);
-		const suggestions =
-			steps ??
-			COMMON_VALUES[control.path] ??
-			(control.path.endsWith(".ratio")
-				? ["0.25", "0.34", "0.5"]
-				: control.path.endsWith("Ms")
-					? ["30000", "120000", "600000", "1800000"]
-					: []);
-		const values = new Set([...suggestions, shipped, current]);
-		const choices = [...values].map((value) => ({
-			value,
-			label: formatSettingsValue(control.path, value || (control.kind === "list" ? "(none)" : "(automatic)")),
-			...(value === shipped ? { meta: "Default" } : {}),
-		}));
+		const presets = control.presets ? [...control.presets] : [];
+		if (!presets.includes(shipped)) presets.push(shipped);
+		const baseSet = new Set(presets);
+		const isCustomCurrent = !baseSet.has(current);
+		const values = isCustomCurrent ? [...baseSet, current] : [...baseSet];
+		const choices: ChoiceItem[] = values.map((value) => {
+			const description = settingValueMeaning(control.path, value, control.valueHelp, control);
+			const meta = value === shipped ? "Default" : value === current && isCustomCurrent ? "Your value" : undefined;
+			return {
+				value,
+				label: formatSettingsValue(control.path, value || (control.kind === "list" ? "(none)" : "(automatic)")),
+				...(description ? { description } : {}),
+				...(meta ? { meta } : {}),
+				...(value === current ? { mark: theme.fg("selectedOption", GLYPH.ok) } : {}),
+			};
+		});
 		return chooseOrCustomize(control.label, control.description, choices, current, done, (finish, replace) => {
 			const input = new Input();
 			input.focused = true;
@@ -272,17 +253,14 @@ function plainValueReason(message: string): string {
 	return message;
 }
 
-export function commonControlItem(
-	control: SettingControl,
-	live: () => Readonly<PancodeSettings>,
-	steps?: readonly string[],
-): SettingsCenterItem {
+export function commonControlItem(control: SettingControl, live: () => Readonly<PancodeSettings>): SettingsCenterItem {
 	const id = `setting.${control.path}` as const;
 	return {
 		id,
 		label: control.label,
 		description: control.description,
 		...(control.help ? { help: control.help } : {}),
+		...(control.valueHelp ? { valueHelp: control.valueHelp } : {}),
 		section: settingsPlacementForRow(id, control.path).area,
 		configPath: control.path,
 		currentValue: "",
@@ -294,7 +272,7 @@ export function commonControlItem(
 		valueSegments: [],
 		...(control.choices || control.kind === "boolean"
 			? { values: [...(control.choices ?? ["true", "false"])] }
-			: { submenu: controlValueSubmenu(control, live, steps) }),
+			: { submenu: controlValueSubmenu(control, live) }),
 	};
 }
 
