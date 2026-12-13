@@ -1453,7 +1453,7 @@ function resolveMainSandboxMaskBundle(
 		.filter((root) => !threadRoots.has(root))
 		.filter((root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp");
 	const cacheKey = `${mainSandboxMaskCacheKey(policy, physicalPolicy, availability, cwd, egress, tmpBind)}${JSON.stringify([...threadRoots])}`;
-	const now = Date.now();
+	const now = performance.now();
 	const cached = mainSandboxMaskCache.get(cacheKey);
 	let dynamicMasks: SandboxMaskedPath[] | undefined;
 	if (
