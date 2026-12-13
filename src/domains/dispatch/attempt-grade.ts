@@ -190,7 +190,7 @@ export async function gradeAttemptResult(
 	// task worktree. Doing this here keeps exact-file sandboxes tight while
 	// letting deletion-only runs settle as real changes.
 	let hostRemovals: HostRemoveOutcome | null = null;
-	if (outcome === "succeeded" && !activeRun.aborted && changeReturnFailure === null) {
+	if (outcome === "succeeded" && !lifecycle.readOnly && !activeRun.aborted && changeReturnFailure === null) {
 		const removeRequest = removeRequestFromEntries(finishContractEntries);
 		if (removeRequest !== null) {
 			const removalCwd = req.taskWorktree?.path ?? req.candidateWorktree?.path ?? lifecycle.cwd;
