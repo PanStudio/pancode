@@ -295,6 +295,41 @@ function everyArgIn(args: ReadonlyArray<string>, allowed: ReadonlyArray<string>)
 	return args.every((arg) => allowed.includes(arg));
 }
 
+const BRANCH_LISTING_FLAGS: ReadonlySet<string> = new Set([
+	"-a",
+	"--all",
+	"-r",
+	"--remotes",
+	"-v",
+	"-vv",
+	"--verbose",
+	"--list",
+	"-l",
+	"--show-current",
+	"--no-color",
+]);
+
+function isTagListingArgs(args: ReadonlyArray<string>): boolean {
+	if (args.length === 0) return true;
+	let hasExplicitList = false;
+	let sawOperand = false;
+	for (const arg of args) {
+		if (arg === "-l" || arg === "--list") {
+			if (sawOperand) return false;
+			hasExplicitList = true;
+			continue;
+		}
+		if (/^-n\d*$/u.test(arg)) {
+			if (sawOperand) return false;
+			continue;
+		}
+		if (arg.startsWith("-")) return false;
+		if (!hasExplicitList) return false;
+		sawOperand = true;
+	}
+	return true;
+}
+
 function subcommandClass(subcommand: string, args: ReadonlyArray<string>): { class: GitCommandClass; reason: string } {
 	const other = (reason: string) => ({ class: "other-local-mutation" as const, reason });
 	if (OUTWARD_SUBCOMMANDS.has(subcommand)) return { class: "outward", reason: `git ${subcommand} reaches a remote` };
@@ -318,15 +353,11 @@ function subcommandClass(subcommand: string, args: ReadonlyArray<string>): { cla
 	if (INSPECT_SUBCOMMANDS.has(subcommand)) return inspect(`git ${subcommand} reads repository state`);
 	switch (subcommand) {
 		case "branch":
-			if (everyArgIn(args, ["-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--list", "-l", "--show-current"]))
+			if (args.every((arg) => BRANCH_LISTING_FLAGS.has(arg) || /^-[arv]+$/u.test(arg)))
 				return inspect("git branch lists branches");
 			break;
 		case "tag":
-			if (
-				args.length === 0 ||
-				((args[0] === "-l" || args[0] === "--list") && !args.slice(1).some((a) => a.startsWith("-")))
-			)
-				return inspect("git tag lists tags");
+			if (isTagListingArgs(args)) return inspect("git tag lists tags");
 			break;
 		case "stash":
 			if (args[0] === "list" || args[0] === "show") return inspect(`git stash ${args[0]} reads the stash`);
@@ -425,12 +456,13 @@ function walkGitNest(
 	const tokens =
 		depth === 0 && initialTokens !== undefined ? initialTokens : scanShellLike(command.replace(/\\\r?\n/gu, ""));
 	for (const segment of splitSegments(tokens)) {
-		if (depth < MAX_NESTED_GIT_SHELL_DEPTH) {
-			for (const token of segment) {
-				for (const sub of token.substitutions ?? []) {
-					if (sub.trim().length > 0 && walkGitNest(sub, depth + 1, viaAlias, invocations)) {
-						exceededDepth = true;
-					}
+		for (const token of segment) {
+			for (const sub of token.substitutions ?? []) {
+				if (sub.trim().length === 0) continue;
+				if (depth >= MAX_NESTED_GIT_SHELL_DEPTH) {
+					exceededDepth = true;
+				} else if (walkGitNest(sub, depth + 1, viaAlias, invocations)) {
+					exceededDepth = true;
 				}
 			}
 		}
@@ -628,7 +660,7 @@ export function classifyBashGit(command: string): GitCommandVerdict | null {
 	for (const invocation of invocations) {
 		let verdict: GitArgvVerdict & { argv: string[] } = {
 			...classifyGitArgv(invocation.argv.argv),
-			argv: invocation.argv.argv,
+			argv: [...invocation.argv.argv],
 		};
 		if (verdict.class === "task-mutation" && (!simple || !invocation.bare || invocations.length > 1)) {
 			verdict = {
