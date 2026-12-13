@@ -149,6 +149,7 @@ export async function localTailscalePeers() {
 		timeoutMs: 1200,
 		killGraceMs: 0,
 		maxOutputBytes: 1_000_000,
+		env: tailscaleCommandEnv(process.env),
 	});
 	if (result.exitCode !== 0 || result.timedOut || result.outputCapped) throw new Error("Tailscale status unavailable.");
 	const status: unknown = JSON.parse(result.stdout);
@@ -224,9 +225,12 @@ function parseTailscaleStatus(raw: string, executable: string): TailscaleStatusR
 	};
 }
 
-function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+const TAILSCALE_PASSTHROUGH_ENV_KEYS = ["PATH", "WSL_INTEROP", "WSLENV"] as const;
+
+function tailscaleCommandEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 	const out: Record<string, string> = {};
-	for (const [key, value] of Object.entries(env)) {
+	for (const key of TAILSCALE_PASSTHROUGH_ENV_KEYS) {
+		const value = env[key];
 		if (value !== undefined) out[key] = value;
 	}
 	return out;
@@ -248,7 +252,7 @@ export async function readTailscaleStatus(
 	const result = await runCommandVector(executable, ["status", "--json"], {
 		timeoutMs: 10_000,
 		maxOutputBytes: 2_000_000,
-		env: definedEnv(env),
+		env: tailscaleCommandEnv(env),
 	});
 	if (result.exitCode !== 0) {
 		return {
@@ -343,7 +347,7 @@ export async function readTailscalePeerSnapshot(
 		timeoutMs: options.timeoutMs ?? 2_500,
 		killGraceMs: 200,
 		maxOutputBytes: 2_000_000,
-		env: definedEnv(env),
+		env: tailscaleCommandEnv(env),
 		...(options.signal !== undefined ? { signal: options.signal } : {}),
 	});
 	if (result.timedOut || result.aborted || result.outputCapped || result.exitCode !== 0) {
@@ -405,7 +409,7 @@ export async function readTailscaleServePort(
 	const result = await runCommandVector(executable, ["serve", "status", "--json"], {
 		timeoutMs: 10_000,
 		maxOutputBytes: 512_000,
-		env: definedEnv(env),
+		env: tailscaleCommandEnv(env),
 	});
 	if (result.exitCode !== 0) {
 		const combined = `${result.stderr}\n${result.stdout}`;
