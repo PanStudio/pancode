@@ -368,6 +368,8 @@ function readJsonSummary(
 	view: LogView,
 	claims: ReadonlyArray<ClaimRecord>,
 	hypotheses: ReadonlyArray<HypothesisRecord>,
+	disputes: ReadonlyArray<ClaimDisputeRecord>,
+	imports: ReadonlyArray<ClaimImportRecord>,
 ): Record<string, unknown> {
 	const read = view.read;
 	return {
@@ -375,8 +377,8 @@ function readJsonSummary(
 		path: read.path,
 		claims: claims.map((claim) => relatedJson(claim, view)),
 		hypotheses: hypotheses.map((hypothesis) => hypothesisJson(hypothesis, view)),
-		disputes: read.disputes.map((dispute) => ({ ...dispute, status: "contested" })),
-		imports: read.imports.map((record) => ({ ...record, status: "inferred", label: importOriginLabel(record) })),
+		disputes: disputes.map((dispute) => ({ ...dispute, status: "contested" })),
+		imports: imports.map((record) => ({ ...record, status: "inferred", label: importOriginLabel(record) })),
 		...(view.evicted !== null ? { evicted: view.evicted } : {}),
 		skipped: {
 			unreadable: read.unreadable,
@@ -526,8 +528,12 @@ export async function runClaimsCommand(args: string[]): Promise<number> {
 				: read.records.filter((claim) => claim.keys.check === check || claimCheckLabel(claim) === check);
 		const hypotheses =
 			check === undefined ? read.hypotheses : read.hypotheses.filter((hypothesis) => hypothesis.criterion.check === check);
+		// A dispute targets a ledger entry, not a check, so --check selects none.
+		const disputes = check === undefined ? read.disputes : [];
+		const imports =
+			check === undefined ? read.imports : read.imports.filter((record) => record.claim.keys.check === check);
 		if (json) {
-			console.log(JSON.stringify(readJsonSummary(view, claims, hypotheses), null, 2));
+			console.log(JSON.stringify(readJsonSummary(view, claims, hypotheses, disputes, imports), null, 2));
 			return 0;
 		}
 		const lines = [`project: ${read.project}`, `log: ${read.path}`];
@@ -551,8 +557,6 @@ export async function runClaimsCommand(args: string[]): Promise<number> {
 			);
 			for (const hypothesis of hypotheses) lines.push(...hypothesisListLines(hypothesis, view));
 		}
-		// A dispute targets a ledger entry, not a check, so --check selects none.
-		const disputes = check === undefined ? read.disputes : [];
 		if (disputes.length > 0) {
 			lines.push(
 				"",
@@ -561,8 +565,6 @@ export async function runClaimsCommand(args: string[]): Promise<number> {
 			);
 			for (const dispute of disputes) lines.push(...disputeLines(dispute));
 		}
-		const imports =
-			check === undefined ? read.imports : read.imports.filter((record) => record.claim.keys.check === check);
 		if (imports.length > 0) {
 			lines.push(
 				"",
