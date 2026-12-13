@@ -8,14 +8,14 @@ import {
 	workerFailureHeadline,
 } from "../domains/dispatch/failure-headline.js";
 import { failedChecks, gateVerdict, sealedReport } from "../domains/dispatch/gate-verdict.js";
-import type { RunResult, SafetyBlockedAttempt } from "../domains/dispatch/types.js";
-import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { holdCutOffText, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import {
 	responseModelIdWords,
 	runModelRoutingLabel,
 	runResponseModelIdObservationLabel,
-} from "../tools/dispatch-event-text.js";
+} from "../domains/dispatch/run-upstream.js";
+import type { RunResult, SafetyBlockedAttempt } from "../domains/dispatch/types.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { holdCutOffText, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import type { RunCompletionV2 } from "./modes/run-json-schema-v2.js";
 
 function strings(value: unknown): string[] {

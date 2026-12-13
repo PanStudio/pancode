@@ -7,7 +7,6 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { defaultRunEventJournal, type RunEventJournalSink } from "../domains/dispatch/run-event-journal.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { createRedactionTally, redactSecretsText } from "../lib/secrets/redact.js";
-import { assistantTextFromEvent } from "./dispatch-event-text.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 
 export interface DispatchEventSummary {
@@ -60,7 +59,7 @@ const RUN_TAIL_RUN_LIMIT = 64;
 const RUN_TAIL_TEXT_LIMIT = 600;
 
 function eventDetail(event: unknown): string | undefined {
-	const text = assistantTextFromEvent(event);
+	const text = durableAssistantTextFromEvent(event).trim();
 	// A bound first would cut a secret into a piece the row's own redaction cannot recognize (#446).
 	if (text.length > 0) return truncateUtf8(redactSecretsText(text, createRedactionTally()), RUN_TAIL_TEXT_LIMIT, "...");
 	if (!isRecord(event)) return undefined;
