@@ -25154,10 +25154,6 @@
 																		"valueName": {
 																			"type": "string",
 																			"maxLength": 64
-																		},
-																		"completionSlot": {
-																			"type": "string",
-																			"maxLength": 64
 																		}
 																	},
 																	"additionalProperties": false
@@ -25182,10 +25178,6 @@
 																		},
 																		"rest": {
 																			"type": "boolean"
-																		},
-																		"completionSlot": {
-																			"type": "string",
-																			"maxLength": 64
 																		}
 																	},
 																	"additionalProperties": false
@@ -25220,10 +25212,6 @@
 																						"valueName": {
 																							"type": "string",
 																							"maxLength": 64
-																						},
-																						"completionSlot": {
-																							"type": "string",
-																							"maxLength": 64
 																						}
 																					},
 																					"additionalProperties": false
@@ -25248,10 +25236,6 @@
 																						},
 																						"rest": {
 																							"type": "boolean"
-																						},
-																						"completionSlot": {
-																							"type": "string",
-																							"maxLength": 64
 																						}
 																					},
 																					"additionalProperties": false
@@ -48157,11 +48141,19 @@
 																"pancode_tool_observation",
 																"pancode_permission_escalated",
 																"pancode_permission_resolved",
+																"pancode_permission_grant_execution",
+																"pancode_permission_window",
 																"pancode_run_outcome",
 																"pancode_steer_received",
+																"pancode_steer_rejected",
+																"pancode_flow_restrictions",
 																"pancode_helper_result",
 																"pancode_helper_result_rejected",
 																"pancode_write_record_partial",
+																"pancode_repository_instructions",
+																"pancode_peer_question",
+																"pancode_peer_steer_failed",
+																"pancode_plan_update",
 																"pancode_repair_rounds_started",
 																"host_verification",
 																"unknown"

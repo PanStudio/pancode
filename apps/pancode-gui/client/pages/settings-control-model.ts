@@ -53,7 +53,7 @@ export function matchesControl(control: SettingControl, query: string): boolean 
  */
 export function groupNote(controls: ReadonlyArray<Pick<SettingControl, "path">>): string | null {
 	if (!controls.some((control) => control.path.startsWith("systemOne."))) return null;
-	return "Experimental. Engines are declared under systemOne in the settings file, and systemOne.use names the routes that answer the consult tool, in order. It applies on the next start.";
+	return "Experimental. Engines are declared under systemOne in the settings file, and routes.decide names the targets that answer the consult tool, in order. It applies on the next start.";
 }
 
 /** Groups in first-seen order, which is the engine's registry order. */
@@ -65,7 +65,6 @@ export function groupControls(controls: SettingControl[]): Array<{ group: string
 
 /** What an empty value means for this control, in the operator's words. */
 export function emptyMeaning(control: SettingControl): string {
-	if (["chat.model", "fleet.default.model"].includes(control.path)) return "Use connection default";
 	if (control.kind === "list") return "None";
 	if (control.kind === "json") return "Not set";
 	return control.optional ? "Automatic" : "Not set";

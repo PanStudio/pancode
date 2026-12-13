@@ -588,7 +588,7 @@ const KINDS: Readonly<Record<string, Kind>> = {
 	decide: { chip: "ask", body: "ask" },
 	evidence: { chip: "evidence", body: "json" },
 	ledger: { chip: "ledger", body: "json" },
-	task: { chip: "task", body: "json" },
+	tasks: { chip: "tasks", body: "json" },
 	finish: { chip: "finish", body: "json" },
 };
 
@@ -615,7 +615,7 @@ const VERBS: Readonly<Record<string, string>> = {
 	ask: "Ask",
 	evidence: "Evidence",
 	ledger: "Ledger",
-	task: "Task",
+	tasks: "Tasks",
 	finish: "Declared",
 	chain: "Chain",
 	search: "Search",
