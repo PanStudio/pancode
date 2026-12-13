@@ -21,6 +21,7 @@ import {
 } from "../policy-damage-resort.js";
 import type { DeferredAsk, SafetyPolicyDecision, SourcedRule } from "../policy-engine.js";
 import { HUB_CONFIRM_RULE_ID } from "../routing-settings.js";
+import { SANDBOX_ESCAPE_RULE_ID } from "../sandbox-escape.js";
 import { isStandaloneHubStateMutation } from "../skill-mutation-commands.js";
 import { type DecisionBase, gateDecision } from "./decisions.js";
 
@@ -144,6 +145,8 @@ export function createEngineResort(
 	 * holds the call; a contained call carries the sandbox it runs in; a call
 	 * whose discards or deletes only the snapshot taken before it undoes says
 	 * so, and the registry refuses it when that snapshot cannot be taken.
+	 * A deferred former block keeps the net's own ask reasons; a deferred
+	 * sandbox escape stays the escape-only ask a session option can answer.
 	 */
 	const settleDefault = (
 		decision: SafetyPolicyDecision,
@@ -157,7 +160,12 @@ export function createEngineResort(
 		const operatorOnly = out.kind === "ask" && out.ruleId !== undefined && OPERATOR_ONLY_ASKS.has(out.ruleId);
 		// An operator's approval of this exact call already answered the deferred ask.
 		if (deferred !== null && base.posture !== CONFIRMED_POSTURE && !operatorOnly) {
-			out = gateDecision("ask", base, deferred);
+			// Carry the net's ask reasons on former blocks; keep a sandbox escape pure for a session option.
+			if (out.kind === "ask" && deferred.ruleId !== SANDBOX_ESCAPE_RULE_ID) {
+				out = gateDecision("ask", base, { ...deferred, reasons: [...deferred.reasons, ...out.reasons] });
+			} else {
+				out = gateDecision("ask", base, deferred);
+			}
 		} else if (deferred !== null) {
 			out = { ...out, reasons: [...out.reasons, ...deferred.reasons] };
 		}
