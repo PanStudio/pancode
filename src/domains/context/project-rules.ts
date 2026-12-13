@@ -196,6 +196,28 @@ function ruleMatchesAnyPath(rule: ProjectRule, workingPaths: ReadonlyArray<strin
 	return false;
 }
 
+const CLASS_WITNESS_CANDIDATES = ["x", "a", "0", "_"] as const;
+
+function characterClassWitness(classPattern: string): string {
+	let regex: RegExp;
+	try {
+		regex = compileGlobRegex(classPattern);
+	} catch {
+		return "x";
+	}
+	for (const candidate of CLASS_WITNESS_CANDIDATES) {
+		if (regex.test(candidate)) return candidate;
+	}
+	for (let code = 33; code <= 126; code += 1) {
+		const candidate = String.fromCharCode(code);
+		if (candidate !== "/" && regex.test(candidate)) return candidate;
+	}
+	for (const candidate of classPattern.slice(1, -1)) {
+		if (candidate !== "/" && regex.test(candidate)) return candidate;
+	}
+	return "x";
+}
+
 function materializedGlobVariants(pattern: string): string[] {
 	let variants = [""];
 	const normalized = normalizeGlobInput(pattern);
@@ -218,7 +240,7 @@ function materializedGlobVariants(pattern: string): string[] {
 		}
 		if (character === "[") {
 			const end = normalized.indexOf("]", index + 1);
-			const selected = end === -1 ? "x" : (normalized[index + 1] ?? "x");
+			const selected = end === -1 ? "x" : characterClassWitness(normalized.slice(index, end + 1));
 			variants = variants.map((prefix) => `${prefix}${selected}`);
 			index = end === -1 ? index : end;
 			continue;

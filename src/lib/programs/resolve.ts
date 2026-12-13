@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync } from "node:fs";
+import { accessSync, constants, lstatSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { readPantermVersion } from "../../core/package-root.js";
 import { programRoots, programVersionDir, statOrNull } from "./paths.js";
@@ -76,6 +76,20 @@ export function win32ExecutableCandidates(name: string, pathext: string | undefi
 	return exts.map((ext) => `${name}${ext}`);
 }
 
+function isExecutableFile(full: string, stat: Stats | null, platform: NodeJS.Platform): boolean {
+	if (!stat?.isFile()) return false;
+	if (platform === "win32") return stat.size > 0;
+	if ((stat.mode & 0o111) === 0) return false;
+	if (process.platform !== "win32") {
+		try {
+			accessSync(full, constants.X_OK);
+		} catch {
+			return false;
+		}
+	}
+	return true;
+}
+
 /** First executable named `name` on PATH, or null. */
 export function findExecutableOnPath(name: string, host?: PathLookupHost): string | null {
 	const platform = host?.platform ?? process.platform;
@@ -91,7 +105,7 @@ export function findExecutableOnPath(name: string, host?: PathLookupHost): strin
 			const full = join(dir, candidate);
 			if (platform === "win32" && isWindowsAppsPythonStub(full)) continue;
 			const stat = statOrNull(full);
-			if (stat?.isFile() && (platform === "win32" ? stat.size > 0 : (stat.mode & 0o111) !== 0)) return full;
+			if (isExecutableFile(full, stat, platform)) return full;
 			if (platform === "win32" && stat === null && isWindowsAppExecAlias(full)) return full;
 		}
 	}
@@ -130,7 +144,7 @@ export function resolveProgramBinary(name: string): ProgramResolution {
 			for (const root of programRoots()) {
 				const candidate = join(root, "panterm", version, file);
 				const stat = statOrNull(candidate);
-				if (stat?.isFile() && (process.platform === "win32" ? stat.size > 0 : (stat.mode & 0o111) !== 0)) {
+				if (isExecutableFile(candidate, stat, process.platform)) {
 					return {
 						source: "vendored",
 						binaryPath: candidate,

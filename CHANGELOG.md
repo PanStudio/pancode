@@ -11,6 +11,23 @@
 - On the desktop app's `--listen` network listener, requests claiming a loopback `Host` header are no longer treated as loopback, and the native folder picker runs only on loopback requests.
 - On WSL with a custom `automount.root`, the desktop app now detects the active drive mount root from mounted Windows drives instead of assuming `/mnt`, and transcript downloads resolve `.pancode/exports` from the project root.
 - The desktop app's operation registry now drops evicted idempotency keys instead of retaining them until restart, and the Linux launcher no longer silently refreshes pre-0.9.8 unrecorded desktop entries.
+- Moving focus away from the side rail now closes any open rail or folder popup menu.
+- Agent mail delivery no longer steers or queues messages into a cancelling run or another session while a session switch is under way.
+- After `/cwd` or Fork here into another folder, the thread header above the composer now shows the new folder alongside the home folder with the live session marked.
+
+- Workspace trust lookup for `.pancode/safety.yaml` now uses the same bounded directory walk as safety policy loading instead of climbing to the filesystem root.
+- Old-style `tar` flag words such as `tar cLf` are now parsed the same way as dash-clustered `tar -cLf` for symlink following and archive operands.
+- Bash policy evaluation now checks trusted project commands and working-directory boundaries before raising the hidden-content confirmation prompt.
+
+- PATH and vendored program resolution on POSIX now verifies execute access for the current user instead of accepting any execute bit.
+- Extension run answer files are now staged under `run-answers/` in the state directory instead of the system temp directory.
+- Path-scoped project rules using negated glob character classes such as `[!a]` now activate properly for directory working paths.
+- Wiki staleness caching now inspects `skip-worktree` files alongside `assume-unchanged` files so edits to them invalidate a cached fresh verdict.
+
+- Connections bound to a detected funding pool now resolve with live local evidence in route defaults and the scheduled-job spend ceiling, matching how the economy ledger settles them.
+
+- Compete runs in a directory other than the session's working directory now record their repository root on durable decision artifacts so crash reconciliation preserves their judged winner.
+- Omitted path-scoped handbook rules packed for dispatched workers now carry their path base so workers in subdirectories receive rules matching their paths.
 - Twenty-four CLI commands now use the shared flag parser, accepting `--flag=value` consistently and offering unknown-flag suggestions.
 - The git hook drift check now also notices git config that names a program for `git mergetool` and `git difftool` (`.path`), `git send-email` (`sendemail.sendmailCmd`, or an `smtpServer` that is an absolute path), `git help` and `git web--browse` (`man.<tool>` and `browser.<tool>` `.cmd` and `.path`) and git gui tools (`guitool.<name>.cmd`).
 - `pancode doctor` and the YOLO acceptance prompt now warn accurately when main-session egress needs unavailable network isolation, and `pancode doctor` matches Ollama model aliases (`:latest` and untagged names) while Ollama probes read `/api/tags` once.

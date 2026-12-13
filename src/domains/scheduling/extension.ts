@@ -9,6 +9,7 @@
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../../core/config.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
+import { resolveFundingBinding } from "../../core/funding-config.js";
 import { mainRoute, routeOf } from "../../core/route-layers.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
@@ -16,6 +17,7 @@ import { telemetryHub } from "../../core/telemetry/hub.js";
 import type { BudgetAlertPayload, ConfigChangePayload, ConfigChangeSource } from "../../core/telemetry/live-events.js";
 import { liveAttemptConnectionId } from "../../core/telemetry/producer.js";
 import type { ConfigContract } from "../config/contract.js";
+import { connectionFundingEvidence, getRuntimeRegistry } from "../providers/index.js";
 import type { SessionSpend } from "../telemetry/contract.js";
 import {
 	type BudgetSpendPricing,
@@ -108,10 +110,16 @@ export function createSchedulingBundle(
 		const free =
 			connection.pricing === "free" ||
 			(connection.pricing !== undefined && Object.values(connection.pricing).every((rate) => (rate ?? 0) === 0));
+		const defs = current.funding;
+		const binding = connection.funding;
+		const pool = binding !== undefined && Object.hasOwn(defs, binding.pool) ? defs[binding.pool] : undefined;
+		const observation =
+			pool?.scheme === "detected"
+				? connectionFundingEvidence(connection, getRuntimeRegistry().get(connection.runtime)).observation
+				: undefined;
 		return {
 			runtime: connection.runtime,
-			definitions: current.funding,
-			...(connection.funding !== undefined ? { binding: connection.funding } : {}),
+			funding: resolveFundingBinding(defs, binding, observation),
 			...(free ? { pricedBy: "free" as const } : {}),
 		};
 	}

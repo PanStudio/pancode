@@ -141,6 +141,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		},
 		api: () => loop.api,
 		isStreaming: () => state.streaming,
+		isCancelling: () => loop.submitOwner?.signal.aborted === true || state.activeInterruptReason !== null,
 		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin })?.id ?? null,
 		steer: (text, origin) => queues.steer(text, undefined, { origin })?.id ?? null,
 		headless: deps.headless === true,
