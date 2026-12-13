@@ -19,7 +19,6 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { formatWaitClock } from "../core/format-time.js";
-import { processAlive } from "../core/process-identity.js";
 import { assertSafeId } from "../core/safe-id.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { releaseStateLocksOwnedBy, type StateLockOwner } from "../core/state-file-lock.js";
@@ -51,9 +50,9 @@ import {
 	type ReleasedFence,
 	releasedFencePath,
 	stateDirClockOffsetMs,
-	type TerminateRequest,
 	terminateRequestPath,
 } from "../lib/heartbeat/heartbeat.js";
+import { cleanupManagedRemoteTabForOwner, stopLiveSessionOwner } from "../lib/heartbeat/session-stop.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { leafUsage } from "./lib/help.js";
 import { jsonDocument, jsonFailure, writeJson } from "./lib/json-out.js";
@@ -93,8 +92,6 @@ const HISTORY_VERBS: ReadonlySet<string> = new Set([
 	"remove",
 	"compact",
 ]);
-/** A same-host SIGTERM normally ends the owner well inside this; past it the request still stands. */
-const SIGNAL_SETTLE_WAIT_MS = 5_000;
 
 export async function runSessionCommand(args: ReadonlyArray<string>): Promise<number> {
 	const [sub, ...rest] = args;
@@ -757,79 +754,23 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 		);
 	}
 
-	const request: TerminateRequest = {
-		schema: 1,
-		requestedAt: new Date().toISOString(),
-		by: currentRequester(),
-		...(reason !== null ? { reason } : {}),
-		force: false,
-	};
-	safeResourceWrite(terminateRequestPath(id), `${JSON.stringify(request)}\n`);
-	if (owner === "foreign") {
-		return emit(
-			{
-				...base,
-				action: "requested",
-				message: `request written; ${record.host} polls every ${formatWaitClock(HEARTBEAT_INTERVAL_MS)}; no signal crosses hosts (last heartbeat ${age} ago)`,
-			},
-			json,
-			0,
-		);
+	const stopped = await stopLiveSessionOwner(id, { reason, allowSelf: true });
+	if (!stopped.ok) {
+		return terminateFailure(json, stopped.kind === "malformed" ? "io" : "not_found", stopped.message, 1);
 	}
-	if (owner === "gone") {
-		return emit(
-			{
-				...base,
-				action: "requested",
-				message: `request written, but pid ${record.pid} is gone on this host; run pancode session terminate ${id} --force to release it`,
-			},
-			json,
-			0,
-		);
-	}
-	const { findManagedRemoteTabForOwner } = await import("../lib/herdr/remote-tab-host.js");
-	const managedRef = findManagedRemoteTabForOwner(ownerId);
-	try {
-		process.kill(record.pid, "SIGTERM");
-	} catch {
-		// Exited between the probe and the signal; the wait below sees the record go.
-	}
-	const exited = await waitForRecordGone(id, record.pid);
-	if (exited && managedRef !== null) await cleanupManagedRemoteTabForOwner(ownerId, managedRef);
 	return emit(
 		{
-			...base,
-			action: "signaled",
-			exited,
-			message: exited
-				? `sent SIGTERM to pid ${record.pid}; session ended`
-				: `sent SIGTERM to pid ${record.pid}; still shutting down after ${formatWaitClock(SIGNAL_SETTLE_WAIT_MS)}, request stands`,
+			id: stopped.id,
+			host: stopped.host,
+			pid: stopped.pid,
+			ageMs: stopped.ageMs,
+			action: stopped.action,
+			...(stopped.action === "signaled" || stopped.exited === true ? { exited: stopped.exited } : {}),
+			message: stopped.message,
 		},
 		json,
 		0,
 	);
-}
-
-async function cleanupManagedRemoteTabForOwner(
-	ownerId: { host: string; pid: number; birth: string | null },
-	knownRef?: string | null,
-): Promise<void> {
-	const remoteTabHost = await import("../lib/herdr/remote-tab-host.js");
-	const ref = knownRef !== undefined ? knownRef : remoteTabHost.findManagedRemoteTabForOwner(ownerId);
-	if (ref === null) return;
-	await remoteTabHost.finalizeManagedRemoteTabForOwner(ref, ownerId).catch(() => {
-		// Best-effort cleanup of the private herdr host once the owned session has ended.
-	});
-}
-
-async function waitForRecordGone(id: string, pid: number): Promise<boolean> {
-	const deadline = Date.now() + SIGNAL_SETTLE_WAIT_MS;
-	while (Date.now() < deadline) {
-		const current = liveSessionView(id);
-		if (current === null || current.record.pid !== pid || !processAlive(pid)) return true;
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	return false;
 }
 
 interface ReleaseResult {

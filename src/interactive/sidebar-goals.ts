@@ -34,10 +34,12 @@ import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
 import { otherProcessSessionState, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { openPantermTab } from "../lib/panterm/control.js";
+import type { PantermOpenTabRequest } from "../lib/panterm/control-types.js";
 import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler, AskUserResult } from "../tools/ask-user.js";
 import { completedRunFailure, type DispatchBoardRow, isTerminalStatus } from "./dispatch-row-model.js";
 import { isWithin } from "./folder-rail-ops.js";
+import { confirmAndStopLiveSession } from "./session-stop-action.js";
 import type { SidebarGoalAction, SidebarGoalActionResult } from "./sidebar-nav.js";
 import { rowNeedsInput, type SidebarGoalScope, type SidebarGoalSectionId } from "./sidebar-nav-model.js";
 
@@ -58,6 +60,8 @@ interface GoalNavDeps {
 	startNewSession(threadId: string): Promise<void>;
 	/** Re-read goals and repaint the rail. */
 	refresh(): void;
+	/** Optional info notice sink; when absent, done notices ride on `SidebarGoalActionResult`. */
+	notify?: (text: string) => void;
 	/** Test seam for the evidence reader; production loads it lazily so other surfaces never evaluate it. */
 	loadEvidence?: () => Promise<ReadThreadEvidence>;
 }
@@ -68,6 +72,8 @@ export interface GoalEntry {
 	links?: ThreadLinks;
 	/** A member is open in another process and idle there. */
 	openIdle?: true;
+	/** Live states for members currently held by another process. */
+	liveMembers?: ReadonlyMap<string, { readonly state: "running" | "waiting" | "idle"; readonly host?: string }>;
 }
 
 export interface GoalNav {
@@ -129,13 +135,24 @@ export function goalMemberToOpen(
 	return local[0] ?? preferred ?? members[0];
 }
 
-/** A live owner prevents a second resume, not a focus by heartbeat after a tab rename. */
+function isAttachLaunch(launch: PantermOpenTabRequest, sessionId: string): boolean {
+	const args = launch.args;
+	return (
+		args !== undefined &&
+		args.length >= 3 &&
+		args[args.length - 3] === "session" &&
+		args[args.length - 2] === "attach" &&
+		args[args.length - 1] === sessionId
+	);
+}
+
+/** A live owner prevents a second resume, not a focus by heartbeat after a tab rename or an attach observer. */
 export function openGoalMemberTab(row: ThreadRow, member: SessionMeta) {
 	return openThreadTab(
 		{ threadId: row.id, title: row.title, home: member.cwd, sessionId: member.id },
 		{
 			openTab: async (launch, options) =>
-				sessionLiveOwner(member) === null
+				isAttachLaunch(launch, member.id) || sessionLiveOwner(member) === null
 					? openPantermTab(launch, options)
 					: { ok: false, error: `"${row.title}" is open in another PanCode; switch to that window.` },
 		},
@@ -297,9 +314,16 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 			const live = new Set<string>();
 			const waitingHere = new Set(waiting ? [waiting] : []);
 			let openIdle = false;
+			const liveMembers = new Map<string, { readonly state: "running" | "waiting" | "idle"; readonly host?: string }>();
 			for (const meta of merged) {
 				if (meta.id === currentId) continue;
-				const state = otherProcessSessionState(liveViews.get(meta.id), meta, self);
+				const view = liveViews.get(meta.id);
+				const state = otherProcessSessionState(view, meta, self);
+				if (state !== null) {
+					const metaHost = typeof meta.owner?.host === "string" ? meta.owner.host : undefined;
+					const host = view?.record.host ?? metaHost;
+					liveMembers.set(meta.id, { state, ...(host ? { host } : {}) });
+				}
 				if (state === "waiting") waitingHere.add(meta.id);
 				else if (state === "idle") openIdle = true;
 				else if (state === "running") live.add(meta.id);
@@ -311,7 +335,13 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 				runs,
 				evidence: evidenceFor(thread, merged),
 			});
-			entries.push({ row, thread, ...(thread.links ? { links: thread.links } : {}), ...(openIdle ? { openIdle } : {}) });
+			entries.push({
+				row,
+				thread,
+				...(thread.links ? { links: thread.links } : {}),
+				...(openIdle ? { openIdle } : {}),
+				...(liveMembers.size > 0 ? { liveMembers } : {}),
+			});
 		}
 		return entries;
 	};
@@ -513,6 +543,23 @@ export function createGoalNav(deps: GoalNavDeps): GoalNav {
 				return { status: "done" };
 			case "goal-move":
 				return move(action.member);
+			case "stop-session": {
+				if (action.sessionId === deps.current()?.id) return blocked("Use /quit to end the current session.");
+				const outcome = await confirmAndStopLiveSession({
+					ask: deps.ask,
+					sessionId: action.sessionId,
+					label: action.label,
+					reason: "goal rail stop",
+				});
+				if (disposed || outcome.status === "cancelled") return { status: "cancelled" };
+				deps.refresh();
+				if (!outcome.ok) return blocked(outcome.text);
+				if (deps.notify !== undefined) {
+					deps.notify(outcome.text);
+					return { status: "done" };
+				}
+				return { status: "done", notice: outcome.text };
+			}
 			case "goal-continue": {
 				const reason = deps.leaveBlocker();
 				if (reason) return blocked(reason);

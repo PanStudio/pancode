@@ -392,15 +392,34 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			// ↑ now recalls this prompt, so the failed receipt above stops offering its own.
 			forgetPromptRecall();
 			// A prompt typed while a run is open waits its turn; only one between runs starts the next clock.
-			if (scope.runStartIndex === undefined && scope.replayStampMs === undefined)
+			// Keep an earlier pending prompt's timestamp so a prompt typed during preparation does not reset it.
+			if (
+				scope.runStartIndex === undefined &&
+				scope.replayStampMs === undefined &&
+				scope.pendingPrompt?.status?.() !== "pending"
+			)
 				scope.pendingPrompt = { at: now(), ...(status ? { status } : {}) };
-			appendRow({
+			const entry: TranscriptEntry = {
 				role: "user",
 				text,
 				at: stamp(),
 				...(status ? { status } : {}),
 				...(origin !== undefined ? { origin } : {}),
-			});
+			};
+			appendRow(entry);
+			// A pending user row can settle within one 100 ms tick without mutating the transcript array;
+			// watching it alongside live replay blocks forces the next frame to redraw its settled status.
+			if (status !== undefined && status() === "pending") {
+				liveReplayBlocks.add(() => {
+					if (status() === "pending") return true;
+					if (status() === "queued") {
+						const at = transcript.lastIndexOf(entry);
+						const behind = at >= 0 ? transcript[at + 1] : undefined;
+						if (behind !== undefined) invalidateEntryCache(behind);
+					}
+					return false;
+				});
+			}
 			markDirty();
 		},
 		appendReplayBlock(renderBlock: ReplayBlockRenderer, isLive?: () => boolean): void {

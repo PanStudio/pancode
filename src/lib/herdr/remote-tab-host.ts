@@ -52,6 +52,7 @@ import { withStateFileLock, withStateFileLockSection } from "../../core/state-fi
 import { managedHerdrRef } from "../../core/terminal-host.js";
 import { asRecord, errorText } from "../../core/type-guards.js";
 import { pancodeStateDir, pancodeStatePath, xdgBaseDir } from "../../core/xdg.js";
+import { findLiveSessionForManagedPid, gracefullyStopLiveSessionForManagedPid } from "../heartbeat/session-stop.js";
 
 export const REMOTE_TAB_PROTOCOL_VERSION = 1 as const;
 const HERDR_MANAGED_SESSION_PREFIX = "pc-";
@@ -1247,7 +1248,12 @@ export async function inspectRemoteTabHostSession(
 		return statusReport(identity, ref, "unknown", { meta, reason: "owner-identity-mismatch" });
 	}
 
-	const liveFields = { meta, livePid: meta.ownerPid, activity: probe.activity, endedAt: null };
+	const discoveredMemberId = findLiveSessionForManagedPid(meta.ownerPid, meta.ownerBirthToken, meta.cwd);
+	const effectiveMeta =
+		discoveredMemberId !== null && discoveredMemberId !== meta.memberId
+			? { ...meta, memberId: discoveredMemberId }
+			: meta;
+	const liveFields = { meta: effectiveMeta, livePid: meta.ownerPid, activity: probe.activity, endedAt: null };
 	const leaseState = readLeaseState(ref);
 	if (leaseState.kind === "malformed") {
 		return statusReport(identity, ref, "unknown", { ...liveFields, reason: "malformed-lease" });
@@ -1727,6 +1733,15 @@ export async function endRemoteTabHostSession(
 		);
 	}
 
+	// Gracefully stop the verified PanCode session running inside this managed herdr pane first
+	// so conversation history flushes and `endedAt` stamps cleanly before container teardown.
+	const stoppedMemberId = await gracefullyStopLiveSessionForManagedPid(
+		meta.ownerPid,
+		meta.ownerBirthToken,
+		meta.cwd,
+		"remote-tab end",
+	);
+
 	const stopped = await stopAndDeleteManagedHerdrSession(ref, herdrBinary, env);
 	const ownerGone = stopped.confirmed ? await waitForOwnerGone(meta) : false;
 	if (!stopped.confirmed || !ownerGone) {
@@ -1741,7 +1756,8 @@ export async function endRemoteTabHostSession(
 		);
 	}
 
-	markRemoteTabEnded(meta);
+	const finalMemberId = stoppedMemberId ?? meta.memberId;
+	markRemoteTabEnded(finalMemberId !== undefined ? { ...meta, memberId: finalMemberId } : meta);
 	removeQuietly(remoteTabLaneSocketPath(ref));
 	removeQuietly(mailLaunchTokenPathFor(ref));
 	removeQuietly(ownerAuthTokenPathFor(ref));

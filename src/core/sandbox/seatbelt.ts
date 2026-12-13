@@ -189,19 +189,22 @@ export function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: st
 	if (revealedWrite > 0) lines.push(`(allow file-write* ${paramRule("REVEAL_WRITE", revealedWrite)})`);
 	if (maskedFiles > 0) lines.push(`(deny file-read* file-write* ${literalRule("MASKED_FILE", maskedFiles)})`);
 	// Without open network (#32), `(deny default)` refuses every socket, and a loopback egress bridge
-	// re-opens only outbound IP to the launch's proxy port with no
-	// mDNSResponder rule so direct name lookups fail and the proxy resolves them.
+	// re-opens only loopback: the proxy, and the servers a command starts and calls itself. macOS has one
+	// loopback for every program, so the person's own local services are reachable too, which the maintainer
+	// chose over test suites that cannot run. No mDNSResponder rule, so direct name lookups fail and the proxy
+	// resolves them.
 	lines.push(spec.network ? "(allow mach-lookup)" : SEATBELT_RESTRICTED_MACH_RULE);
 	if (spec.egressBridge !== undefined) {
 		if (spec.network) throw new Error("sandbox: an egress bridge needs network isolation");
 		if (spec.egressBridge.kind !== "loopback") {
 			throw new Error("sandbox: seatbelt supports only a loopback egress bridge");
 		}
-		const { port } = spec.egressBridge;
-		if (!Number.isInteger(port) || port < 1 || port > 65535) {
-			throw new Error(`sandbox: invalid loopback egress port ${String(port)}`);
-		}
-		lines.push("(allow system-socket)", `(allow network-outbound (remote ip "localhost:${port}"))`);
+		lines.push(
+			"(allow system-socket)",
+			'(allow network-bind (local ip "localhost:*"))',
+			'(allow network-inbound (local ip "localhost:*"))',
+			'(allow network-outbound (remote ip "localhost:*"))',
+		);
 	} else if (spec.network) {
 		lines.push("(allow network*)", "(allow system-socket)");
 	}

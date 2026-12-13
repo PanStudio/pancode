@@ -33,7 +33,13 @@ import {
 	withPluginDiscoveryPass,
 	withPluginScopeLock,
 } from "../plugins/index.js";
-import { copyAvailableUpdate, type HubCopy, inactiveCopyRemedy, projectHubCopyBase } from "./hub-inventory.js";
+import {
+	copyAvailableUpdate,
+	delistedHubCopyNotice,
+	type HubCopy,
+	inactiveCopyRemedy,
+	projectHubCopyBase,
+} from "./hub-inventory.js";
 
 /** Hub-only projection: a standalone extension never acquires a plugin.json or plugin install record. */
 function extensionManifest(entry: Pick<InstalledExtension, "id" | "version" | "description">): PluginManifest {
@@ -235,6 +241,7 @@ export function listOperatorCopies(options: {
 						...(options.kind ? { kind: options.kind } : {}),
 					})
 				: undefined;
+		const catalogEntries = options.catalogByRef ? [...options.catalogByRef.values()] : undefined;
 		const copies: OperatorHubCopy[] = [];
 		for (const { pack, ext } of packs) {
 			const kind = pack.kind ?? "plugin";
@@ -251,9 +258,15 @@ export function listOperatorCopies(options: {
 			const tools = ext
 				? [...new Set([...(ext.capabilities?.tools ?? []), ...(ext.runtimeV2?.tools ?? [])].map((t) => t.name))]
 				: [];
+			const catalogEntry = options.catalogByRef?.get(base.ref);
 			const update = options.catalogByRef
-				? copyAvailableUpdate(base, options.catalogByRef.get(base.ref), record?.origin.kind === "catalog")
+				? copyAvailableUpdate(base, catalogEntry, record?.origin.kind === "catalog")
 				: undefined;
+			const delisted =
+				catalogEntries && (!catalogEntry || catalogEntry.origin === "installed")
+					? delistedHubCopyNotice(base, record, catalogEntries)
+					: undefined;
+			if (delisted && !base.diagnostics.includes(delisted)) base.diagnostics.push(delisted);
 			const remedy = trustBlocked
 				? inactiveCopyRemedy({ ref: base.ref, scope: base.scope, state: "untrusted" })
 				: base.state === "loadable" || base.state === "shadowed"

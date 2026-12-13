@@ -7,12 +7,14 @@
  * Outside an attended PanTerm (herdr, other terminals, headless) nothing here runs and callers keep their notice.
  */
 
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { userInfo } from "node:os";
+import { join } from "node:path";
 import { GLYPH } from "../../core/glyphs.js";
 import { sameDirectory } from "../../core/leading-cd.js";
+import { assertSafeId } from "../../core/safe-id.js";
 import type { LiveSessionRecord } from "../heartbeat/heartbeat.js";
-import { listLiveSessions, liveSessionView, ownerOnThisHost } from "../heartbeat/heartbeat.js";
+import { listLiveSessions, liveSessionsDir, liveSessionView, ownerOnThisHost } from "../heartbeat/heartbeat.js";
 import {
 	focusPantermTab,
 	isPantermControlAvailable,
@@ -163,7 +165,35 @@ async function focusPane(id: string): Promise<ThreadTabResult> {
 	return focused.ok ? { ok: true, tab: "focused" } : focused;
 }
 
-async function focusExisting(request: ThreadTabRequest, tag: string): Promise<ThreadTabResult | null> {
+function localAttachSocketExists(sessionId: string): boolean {
+	if (process.platform === "win32") return false;
+	try {
+		assertSafeId(sessionId, "session");
+		return lstatSync(join(liveSessionsDir(), `${sessionId}.attach.sock`), { throwIfNoEntry: false })?.isSocket() === true;
+	} catch {
+		return false;
+	}
+}
+
+function matchTaggedPane(
+	panes: readonly PantermSurface[],
+	tag: string,
+	sessionId: string | null,
+): PantermSurface | undefined {
+	// The launch tag survives renames and a restart of the caller, but not the pane it identifies;
+	// skip a tagged pane that another live session now occupies.
+	const tagged = panes.filter((p) => p.tag === tag || (sessionId !== null && p.tag === sessionId));
+	if (tagged.length === 0) return undefined;
+	const occupied = new Set<string>();
+	for (const view of listLiveSessions().sessions) {
+		if (view.record.id === sessionId || ownerOnThisHost(view) !== "alive") continue;
+		const pane = matchLivePane(panes, view.record);
+		if (pane) occupied.add(pane.id);
+	}
+	return tagged.find((p) => !occupied.has(p.id));
+}
+
+async function focusExisting(request: ThreadTabRequest, tag: string, open: OpenTab): Promise<ThreadTabResult | null> {
 	const listed = await listPantermSurfaces();
 	if (!listed.ok) return listed;
 	const self = process.env[PANTERM_PANE_ENV]?.trim();
@@ -172,28 +202,31 @@ async function focusExisting(request: ThreadTabRequest, tag: string): Promise<Th
 		(s) => s.kind === "pane" && !s.exited && (self ? s.id !== self : s.tabId !== tab),
 	);
 	const live = request.sessionId === null ? null : liveSessionView(request.sessionId);
-	if (live !== null) {
+	if (live !== null && request.sessionId !== null) {
 		const owner = ownerOnThisHost(live);
 		if (owner === "alive") {
 			const match = matchLivePane(panes, live.record);
 			if (match) return focusPane(match.id);
+			// Host-owned live session on this machine without a matching PanTerm pane: attach instead of spawning a second owner.
+			if (localAttachSocketExists(request.sessionId)) {
+				const existingAttach = matchTaggedPane(panes, tag, request.sessionId);
+				if (existingAttach) return focusPane(existingAttach.id);
+				const launch = pantermTabLaunch(["session", "attach", request.sessionId], {
+					cwd: request.home,
+					title: request.title,
+				});
+				const opened = await open({ ...launch, tag }, {});
+				return opened.ok ? { ok: true, tab: "opened" } : opened;
+			}
 		}
 		if (owner === "alive" || (owner === "foreign" && !live.stale))
-			return { ok: false, error: "This session is open in another terminal; switch to it there." };
+			return {
+				ok: false,
+				error: "This session is open in another terminal; switch to it there or stop it before resuming.",
+			};
 	}
-	// The launch tag survives renames and a restart of the caller, but not the pane it identifies;
-	// skip a tagged pane that another live session now occupies.
-	const tagged = panes.filter((p) => p.tag === tag || p.tag === request.sessionId);
-	if (tagged.length > 0) {
-		const occupied = new Set<string>();
-		for (const view of listLiveSessions().sessions) {
-			if (view.record.id === request.sessionId || ownerOnThisHost(view) !== "alive") continue;
-			const pane = matchLivePane(panes, view.record);
-			if (pane) occupied.add(pane.id);
-		}
-		const known = tagged.find((p) => !occupied.has(p.id));
-		if (known) return focusPane(known.id);
-	}
+	const known = matchTaggedPane(panes, tag, request.sessionId);
+	if (known) return focusPane(known.id);
 	const title = pantermTabTitle(request.title);
 	if (!title) return null;
 	const titled = new Set(
@@ -212,7 +245,7 @@ type OpenTab = (
 
 async function focusOrOpen(request: ThreadTabRequest, tag: string | null, open: OpenTab): Promise<ThreadTabResult> {
 	if (tag !== null) {
-		const focused = await focusExisting(request, tag);
+		const focused = await focusExisting(request, tag, open);
 		if (focused) return focused;
 	}
 	const launch = pantermTabLaunch(request.sessionId !== null ? ["--resume", request.sessionId] : [], {

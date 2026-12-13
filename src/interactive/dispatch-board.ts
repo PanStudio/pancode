@@ -30,6 +30,7 @@ import {
 import {
 	actionPhrase,
 	boundMark,
+	capacityWaitCardText,
 	cardUnitsLine,
 	cardWrappedValueLines,
 	completedRunFailure,
@@ -102,6 +103,10 @@ function doingLines(theme: PancodeTheme, row: DispatchBoardRow, width: number, n
 			failure === null ? theme.fg("body", "finished") : theme.fg(completedRunMark(failure).token, failure.words);
 		// A run that ended is not doing anything: the same row states how it ended under its own word.
 		return [cardUnitsLine(theme, "ended", [words], width)];
+	}
+	if (row.status === "enqueued" && row.capacityWait !== undefined) {
+		const waitText = capacityWaitCardText(row.capacityWait, false);
+		if (waitText !== null) return cardWrappedValueLines(theme, "waiting", theme.fg("body", waitText), width);
 	}
 	const cell = live ? liveActivityCell(theme, row, undefined, null) : runActivityCell(theme, row, now);
 	const text = cell.text.length > 0 ? cell.text : "starting";

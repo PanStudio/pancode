@@ -26,6 +26,7 @@ import type {
 	WorkerPermit,
 	WorkerPermitAllowance,
 } from "../safety/worker-permit.js";
+import type { CapacityRefusal } from "./admission-error.js";
 import type { AssignmentId, DispatchAssignment } from "./assignment.js";
 import type { BreakerState } from "./connection-breaker.js";
 import type { DetachedBatchRecord, RegisterDetachedBatchInput } from "./detached-batches.js";
@@ -417,6 +418,8 @@ export interface DispatchAgentPlanInput {
 	authorization: "operator-plan-approval" | "yolo-policy" | "harness-read-only";
 }
 
+export type { CapacityRefusal };
+
 /** Operator snapshot from in-memory state and the ledger mirror; no I/O, never needed for correctness. */
 export interface DispatchSnapshot {
 	generatedAt: string;
@@ -436,6 +439,8 @@ export interface DispatchSnapshot {
 		spend: RunUsageFacts;
 		/** Fleet host this run was placed on; null means the local host. */
 		host: RunHostIdentity | null;
+		/** Latest capacity dimension that kept a queued run waiting; absent once admitted or before any refusal. */
+		capacityWait?: CapacityRefusal;
 	}>;
 	retrying: Array<{ runId: string; agentId: string; task?: string; attempt: number; dueAt: string; reason: string }>;
 	/** Finalized and running runs together, one contribution per run. */

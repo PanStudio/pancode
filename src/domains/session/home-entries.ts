@@ -222,8 +222,10 @@ export type HomeEntry =
 			label: string;
 			project: string;
 			lastActivityAt: string | null;
-			/** Present when another process is actively running or waiting on operator input in this session. */
-			liveState?: "running" | "waiting";
+			/** Present when another process holds this session open (running, waiting on operator input, or idle). */
+			liveState?: "running" | "waiting" | "idle";
+			/** Host owning the live session when another process holds it. */
+			liveHost?: string;
 	  }
 	| { kind: "open-folder"; label: string; hint: string }
 	| { kind: "new-project"; label: string; hint: string }
@@ -330,7 +332,7 @@ function collectLiveEntries(input: {
 		if (seen.has(id)) continue;
 		const matched = metaById.get(id);
 		const state = otherProcessSessionState(view, matched?.meta, self);
-		if (state !== "running" && state !== "waiting") continue;
+		if (state === null) continue;
 		const dir = matched?.project.dir ?? input.folder(view.record.cwd);
 		if (dir === null || workspaceConcern(dir, input.home) !== null) continue;
 		seen.add(id);
@@ -352,15 +354,18 @@ function collectLiveEntries(input: {
 			project: matched?.project.label ?? (path.basename(dir) || dir),
 			lastActivityAt: view.record.activity?.since ?? view.record.at ?? view.record.startedAt ?? null,
 			liveState: state,
+			...(view.record.host ? { liveHost: view.record.host } : {}),
 		});
 	}
 
 	for (const [id, { meta, project }] of metaById) {
 		if (seen.has(id)) continue;
 		const state = otherProcessSessionState(liveViews.get(id), meta, self);
-		if (state !== "running" && state !== "waiting") continue;
+		if (state === null) continue;
 		seen.add(id);
 		const name = typeof meta.name === "string" ? meta.name.trim() : "";
+		const metaHost = typeof meta.owner?.host === "string" ? meta.owner.host : undefined;
+		const liveHost = liveViews.get(id)?.record.host ?? metaHost;
 		entries.push({
 			kind: "resume",
 			id,
@@ -370,11 +375,15 @@ function collectLiveEntries(input: {
 			project: project.label,
 			lastActivityAt: meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? null,
 			liveState: state,
+			...(liveHost ? { liveHost } : {}),
 		});
 	}
 
+	const liveOrder = { waiting: 0, running: 1, idle: 2 } as const;
 	entries.sort((a, b) => {
-		if (a.liveState !== b.liveState) return a.liveState === "waiting" ? -1 : 1;
+		const oa = a.liveState !== undefined ? liveOrder[a.liveState] : 3;
+		const ob = b.liveState !== undefined ? liveOrder[b.liveState] : 3;
+		if (oa !== ob) return oa - ob;
 		const aAt = a.lastActivityAt ?? "";
 		const bAt = b.lastActivityAt ?? "";
 		if (aAt !== bAt) return aAt > bAt ? -1 : 1;

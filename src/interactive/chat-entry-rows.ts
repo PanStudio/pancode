@@ -142,7 +142,8 @@ const USER_PREFIX_PENDING = () => `${SECONDARY()}${USER_BAR}${RESET} `;
  * separating space they carry when they ride on the end of a body line.
  */
 const USER_PENDING_TAIL = ` ${GLYPH.sep} sending`;
-const USER_REFUSED_TAIL = ` ${GLYPH.sep} not sent`;
+const USER_REFUSED_RESTORED_TAIL = ` ${GLYPH.sep} not sent ${GLYPH.sep} back in the composer: edit it or press Enter`;
+const USER_REFUSED_TAIL = ` ${GLYPH.sep} not sent ${GLYPH.sep} copy it from this row to send it again`;
 
 /**
  * A text segment's rows under the gutter, keeping the hung row of every row
@@ -253,14 +254,18 @@ function hangSegmentParts(
  * drops to its own hanging row when it does not, so it stays whole either way
  * rather than breaking between `·` and the word.
  */
-function appendUserRowTail(rendered: string[], tail: string, width: number): void {
+function appendUserRowTail(rendered: string[], tail: string, width: number, marks: boolean): void {
 	const last = rendered.length - 1;
 	const lastLine = rendered[last];
-	if (lastLine !== undefined && visibleWidth(lastLine) + tail.length <= width) {
+	if (lastLine !== undefined && visibleWidth(lastLine) + visibleWidth(tail) <= width) {
 		rendered[last] = `${lastLine}${SECONDARY()}${tail}${RESET}`;
 		return;
 	}
-	rendered.push(`${USER_PREFIX_PENDING()}${dimLine(tail.trimStart(), Math.max(1, width - PROSE_GUTTER_WIDTH))}`);
+	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
+	const mark = marks ? copyMark("row", PROSE_GUTTER_WIDTH) : "";
+	for (const line of wrapTextWithAnsi(tail.trimStart(), contentWidth)) {
+		rendered.push(`${mark}${USER_PREFIX_PENDING()}${SECONDARY()}${line}${RESET}`);
+	}
 }
 
 /**
@@ -278,6 +283,9 @@ export function renderUserLines(
 	origin?: string,
 	marks = false,
 ): string[] {
+	// A pending row whose submit joined the active run's queue hides here:
+	// the queue panel shows it until injection paints the turn.
+	if (status === "queued") return [];
 	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
 	const scheduled = /^job (\S+) (\S+)$/u.exec(origin ?? "");
 	if (scheduled !== null) {
@@ -331,7 +339,15 @@ export function renderUserLines(
 		}
 	}
 	if (rendered[0] !== undefined) rendered[0] = `${OSC133_PROMPT_START}${rendered[0]}`;
-	if (!committed) appendUserRowTail(rendered, status === "pending" ? USER_PENDING_TAIL : USER_REFUSED_TAIL, width);
+	if (!committed) {
+		const tail =
+			status === "pending"
+				? USER_PENDING_TAIL
+				: status === "refused-restored"
+					? USER_REFUSED_RESTORED_TAIL
+					: USER_REFUSED_TAIL;
+		appendUserRowTail(rendered, tail, width, marks);
+	}
 	if (origin) rendered.push(...wrapTextWithAnsi(`  ${sanitizeCallTargetText(origin)}`, width));
 	return rendered;
 }

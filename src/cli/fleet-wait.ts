@@ -116,7 +116,7 @@ export async function runFleetWait(args: ReadonlyArray<string>): Promise<number>
 		writeCliFailure({
 			path: PATH,
 			slug: "not_found",
-			message: `no fleet root matches '${token}'; run 'pancode fleet status' to list runs`,
+			message: `no fleet root matches '${token}'; run 'pancode fleet list' to list roots`,
 			json,
 		});
 		return 1;

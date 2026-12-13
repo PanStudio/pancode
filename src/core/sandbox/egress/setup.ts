@@ -82,17 +82,20 @@ function loopbackSetupSh(port: number): string {
 	if (!Number.isInteger(port) || port < 1 || port > 65535) {
 		throw new Error(`sandbox: invalid loopback egress port ${String(port)}`);
 	}
-	const exports = Object.entries(egressProxyEnv(port, "pancode:$T")).map(([k, v]) => `export ${k}="${v}"`);
+	const exports = Object.entries(egressProxyEnv(port, "pancode:$pancode_egress_token")).map(
+		([k, v]) => `export ${k}="${v}"`,
+	);
 	return [
-		`IFS= read -r line <&3 || exit ${EGRESS_SETUP_FAILED_EXIT}`,
-		`case $line in *'"pancode-egress-ready"'*) ;; *) exit ${EGRESS_SETUP_FAILED_EXIT} ;; esac`,
-		`case $line in *'"token":"'*'"'*) ;; *) exit ${EGRESS_SETUP_FAILED_EXIT} ;; esac`,
-		`T=\${line#*\\"token\\":\\"}`,
-		`T=\${T%%\\"*}`,
-		`[ -n "$T" ] || exit ${EGRESS_SETUP_FAILED_EXIT}`,
+		`IFS= read -r pancode_egress_line <&3 || exit ${EGRESS_SETUP_FAILED_EXIT}`,
+		`case $pancode_egress_line in *'"pancode-egress-ready"'*) ;; *) exit ${EGRESS_SETUP_FAILED_EXIT} ;; esac`,
+		`case $pancode_egress_line in *'"token":"'*'"'*) ;; *) exit ${EGRESS_SETUP_FAILED_EXIT} ;; esac`,
+		`pancode_egress_token=\${pancode_egress_line#*\\"token\\":\\"}`,
+		`pancode_egress_token=\${pancode_egress_token%%\\"*}`,
+		`[ -n "$pancode_egress_token" ] || exit ${EGRESS_SETUP_FAILED_EXIT}`,
 		...exports,
 		"exec 3>&-",
 		"unset NODE_CHANNEL_FD NODE_CHANNEL_SERIALIZATION_MODE",
+		"unset pancode_egress_line pancode_egress_token",
 		'exec "$@"',
 	].join("\n");
 }

@@ -263,7 +263,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 			}
 			return root.candidates.length === 0
 				? fail(
-						`unknown fleet run '${parsed.runId}' (no record under ${fleetRunsDir()}); run 'pancode fleet status' to list runs`,
+						`unknown fleet run '${parsed.runId}' (no record under ${fleetRunsDir()}); run 'pancode fleet list' to list roots`,
 					)
 				: fail(`fleet root id '${parsed.runId}' is ambiguous: ${root.candidates.slice(0, 8).join(", ")}`);
 		}
@@ -279,7 +279,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 			}
 		}
 		const fleetModel = loadFleetRunViewModel(root.rootId, { scope });
-		if (fleetModel === null) return fail(`unknown fleet run '${root.rootId}'; run 'pancode fleet status' to list runs`);
+		if (fleetModel === null) return fail(`unknown fleet run '${root.rootId}'; run 'pancode fleet list' to list roots`);
 		if (parsed.json) return fail("--json takes a run id; view the fleet root without it to list its step run ids");
 		if (parsed.follow) {
 			process.stderr.write("pancode fleet view: --follow applies to a run id, not a fleet root; printing the index\n");

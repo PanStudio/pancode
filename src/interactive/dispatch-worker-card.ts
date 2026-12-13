@@ -28,6 +28,7 @@ import {
 	actionPhrase,
 	boundMark,
 	CARD_KV_KEY_WIDTH,
+	capacityWaitCardText,
 	cardKvKey,
 	cardUnitsLine,
 	cardWrappedValueLines,
@@ -434,40 +435,59 @@ export function dispatchCardBody(
 		];
 		bodyLines.push(cardUnitsLine(theme, "tools", toolUnits, contentWidth));
 	}
-	if (row.status === "enqueued" && row.endpoint !== undefined) {
-		const active = options.endpointActive ?? 0;
-		const label = sanitizeCallTargetText(row.endpoint.label);
-		bodyLines.push(
-			...cardWrappedValueLines(
-				theme,
-				"waiting",
-				theme.fg(
-					"body",
-					// The main turn's stream counts and is not gated, so `in use` can pass the
-					// limit, and one settling then does not free a slot. The fold keeps the count and Enter explains it.
-					options.expanded === true
-						? `for a slot on ${label}: ${active} in use against a limit of ${row.endpoint.limit}, the main turn included. It starts once the count is under the limit.`
-						: `for a slot on ${label}: ${active} in use, limit ${row.endpoint.limit}`,
+	if (row.status === "enqueued") {
+		const waitText =
+			row.capacityWait !== undefined ? capacityWaitCardText(row.capacityWait, options.expanded === true) : null;
+		if (waitText !== null) {
+			bodyLines.push(...cardWrappedValueLines(theme, "waiting", theme.fg("body", waitText), contentWidth));
+		} else if (row.endpoint !== undefined) {
+			const active = options.endpointActive ?? 0;
+			const label = sanitizeCallTargetText(row.endpoint.label);
+			bodyLines.push(
+				...cardWrappedValueLines(
+					theme,
+					"waiting",
+					theme.fg(
+						"body",
+						// The main turn's stream counts and is not gated, so `in use` can pass the
+						// limit, and one settling then does not free a slot. The fold keeps the count and Enter explains it.
+						options.expanded === true
+							? `for a slot on ${label}: ${active} in use against a limit of ${row.endpoint.limit}, the main turn included. It starts once the count is under the limit.`
+							: `for a slot on ${label}: ${active} in use, limit ${row.endpoint.limit}`,
+					),
+					contentWidth,
 				),
-				contentWidth,
-			),
-		);
-	}
-	if (row.status === "enqueued" && row.endpoint === undefined) {
-		bodyLines.push(
-			...cardWrappedValueLines(
-				theme,
-				"waiting",
-				// The fold leaves `[x] cancel` to the rail below it.
-				theme.fg(
-					"body",
-					options.expanded === true
-						? "for a worker slot. It starts when a running worker finishes, or [x] cancels it."
-						: "until a worker slot frees",
+			);
+		} else if (row.capacityWait?.dimension === "endpoint") {
+			bodyLines.push(
+				...cardWrappedValueLines(
+					theme,
+					"waiting",
+					theme.fg(
+						"body",
+						options.expanded === true
+							? `for an endpoint slot: ${row.capacityWait.used} in use against a limit of ${row.capacityWait.limit}. It starts once the count is under the limit.`
+							: `for an endpoint slot: ${row.capacityWait.used} in use, limit ${row.capacityWait.limit}`,
+					),
+					contentWidth,
 				),
-				contentWidth,
-			),
-		);
+			);
+		} else {
+			bodyLines.push(
+				...cardWrappedValueLines(
+					theme,
+					"waiting",
+					// The fold leaves `[x] cancel` to the rail below it.
+					theme.fg(
+						"body",
+						options.expanded === true
+							? "for a worker slot. It starts when a running worker finishes, or [x] cancels it."
+							: "until a worker slot frees",
+					),
+					contentWidth,
+				),
+			);
+		}
 	}
 	if (row.retry) {
 		bodyLines.push(
