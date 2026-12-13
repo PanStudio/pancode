@@ -175,16 +175,6 @@ export async function settleSubmittedTurn(
 	// decisions persisted never answers another session's or successor turn's continuation (C-25).
 	if (ownsLiveState() && askUserPolicy?.status === "complete" && askUserPolicy.rounds.length > 0)
 		state.promptInterview = askUserPolicy;
-	// Capture this turn's own accounting before `streaming` flips to false and lets a successor turn commit in this session.
-	const retryAttempts = state.turnRetryAttempts + state.providerRetryAttempts;
-	const activeUserTurnIdAtSettle = state.activeUserTurnId;
-	const lastTurnIdAtSettle = state.lastTurnId;
-	const failureAtSettle = currentTurnFailure();
-	const guardStoppedAtSettle = owner !== null && owner === state.guardStoppedOwner;
-	const continuationStopAtSettle = state.continuation.stop as { reason: string; retryAfterMs?: number } | null;
-	const synthesisLockAtSettle = state.synthesisToolLock;
-	const toolBudgetLockAtSettle = state.toolBudgetLock;
-	const terminalFailureAtSettle = detectTerminalFailureFromState(agentRuntime.agent);
 	// A turn that ended without its turn_end hook (a throw or an abort before any reply) ended here, while this
 	// submit still owns the stream and its lease: a resubmit below can take ownership and return before its turn_start.
 	if (turn.promptStarted && ownsLiveState()) outcomeCollector.endTurn();
@@ -234,6 +224,17 @@ export async function settleSubmittedTurn(
 			clearActiveInterrupt(state);
 		}
 	}
+	// This turn's own accounting, read after the interrupt's closing message landed and before the first await below
+	// lets a successor turn commit in this session.
+	const retryAttempts = state.turnRetryAttempts + state.providerRetryAttempts;
+	const activeUserTurnIdAtSettle = state.activeUserTurnId;
+	const lastTurnIdAtSettle = state.lastTurnId;
+	const failureAtSettle = currentTurnFailure();
+	const guardStoppedAtSettle = owner !== null && owner === state.guardStoppedOwner;
+	const continuationStopAtSettle = state.continuation.stop as { reason: string; retryAfterMs?: number } | null;
+	const synthesisLockAtSettle = state.synthesisToolLock;
+	const toolBudgetLockAtSettle = state.toolBudgetLock;
+	const terminalFailureAtSettle = detectTerminalFailureFromState(agentRuntime.agent);
 	// A continuation writes its outcome too: the streak that gates the next
 	// turn's direction workflow resets on a turn that used a tool, and a
 	// continuation is exactly where an answered interview does. Without its
