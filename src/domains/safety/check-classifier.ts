@@ -26,6 +26,7 @@ import {
 } from "./command-path-walks.js";
 import { type DeclaredCheckRun, type DeclaredVerifierCommand, declaredCheckRuns } from "./declared-checks.js";
 import { typedValidationSummary } from "./finish-validation-evidence.js";
+import { readGitArgv } from "./git-policy.js";
 import {
 	checkIdentity,
 	detectValidationCommand,
@@ -200,9 +201,9 @@ function gitPathOperands(command: string): string[] {
 	const targets: string[] = [];
 	for (const segment of commandArgumentSegments(command)) {
 		if (segment[0] !== "git") continue;
-		const subcommand = segment[1];
-		if (subcommand === undefined || !GIT_PATH_MUTATIONS.has(subcommand)) continue;
-		for (const token of segment.slice(2)) {
+		const git = readGitArgv(segment.slice(1));
+		if (git.subcommand === null || !GIT_PATH_MUTATIONS.has(git.subcommand)) continue;
+		for (const token of git.rest) {
 			if (token.startsWith("-")) continue;
 			targets.push(token);
 		}

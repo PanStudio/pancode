@@ -85,7 +85,6 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/telemetry -> src/domains/quota", 2],
 		["src/domains/user-tasks -> src/domains/dispatch", 1],
 		["src/domains/user-tasks -> src/domains/session", 1],
-		["src/domains/workspace-snapshots -> src/domains/safety", 2],
 	]),
 	dependsOn: new Map(),
 };

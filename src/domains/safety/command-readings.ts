@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { homedir } from "node:os";
 import path from "node:path";
+import { GIT_GLOBAL_VALUE_OPTIONS } from "../../core/internal-git.js";
 import { shellCommandSteps } from "./command-path-walks.js";
+import { classifyBashGit, gitArgvCommand, readGitArgv } from "./git-policy.js";
 
 /**
  * Command readings the policy engine judges a shell command by beyond its
@@ -318,25 +320,27 @@ function unzipTargets(args: ReadonlyArray<string>): UnpackedTarget[] {
 }
 
 function gitTargets(args: ReadonlyArray<string>): UnpackedTarget[] {
+	const parsed = readGitArgv(args);
 	let base = ".";
-	let workTree: string | null = null;
-	let index = 0;
-	for (; index < args.length; index += 1) {
-		const arg = args[index] ?? "";
-		if (arg === "-C") {
-			const dir = args[++index] ?? ".";
-			base = dir.startsWith("/") ? dir : path.posix.join(base, dir);
-		} else if (arg === "-c" || arg === "--git-dir" || arg === "--namespace") index += 1;
-		else if (arg.startsWith("--work-tree=")) workTree = arg.slice("--work-tree=".length);
-		else if (arg === "--work-tree") workTree = args[++index] ?? null;
-		else if (!arg.startsWith("-")) break;
+	for (const dir of parsed.chdirs) {
+		base = dir.startsWith("/") ? dir : path.posix.join(base, dir);
 	}
-	const subcommand = args[index];
+	let workTree: string | null = null;
+	for (let index = 0; index < parsed.subcommandAt; index += 1) {
+		const arg = parsed.argv[index] ?? "";
+		if (arg.startsWith("--work-tree=")) workTree = arg.slice("--work-tree=".length);
+		else if (arg === "--work-tree") {
+			workTree = parsed.argv[index + 1] ?? null;
+			index += 1;
+		} else if (GIT_GLOBAL_VALUE_OPTIONS.has(arg)) {
+			index += 1;
+		}
+	}
 	const at = (target: string) => (target.startsWith("/") ? target : path.posix.join(base, target));
-	if (subcommand === "clone") {
+	if (parsed.subcommand === "clone") {
 		const operands: string[] = [];
-		for (let next = index + 1; next < args.length; next += 1) {
-			const arg = args[next] ?? "";
+		for (let next = 0; next < parsed.rest.length; next += 1) {
+			const arg = parsed.rest[next] ?? "";
 			if (GIT_CLONE_VALUE_OPTIONS.has(arg)) next += 1;
 			else if (arg === "--") continue;
 			else if (!arg.startsWith("-")) operands.push(arg);
@@ -347,55 +351,8 @@ function gitTargets(args: ReadonlyArray<string>): UnpackedTarget[] {
 			.filter((target): target is string => target !== undefined && target !== "")
 			.map((target) => ({ path: at(target), scope: "tree" }));
 	}
-	if (subcommand === undefined || gitLeavesWorktree(subcommand, args.slice(index + 1))) return [];
+	if (parsed.subcommand === null || classifyBashGit(gitArgvCommand(args))?.effects.leavesWorktree === true) return [];
 	return [workTree !== null ? { path: at(workTree), scope: "tree" } : { path: base, scope: "repository" }];
-}
-
-/** Git subcommands that only read: they never write the worktree. */
-const GIT_READ_ONLY: ReadonlySet<string> = new Set([
-	"status",
-	"log",
-	"diff",
-	"show",
-	"rev-parse",
-	"rev-list",
-	"ls-files",
-	"ls-tree",
-	"cat-file",
-	"blame",
-	"grep",
-	"describe",
-	"shortlog",
-	"show-ref",
-	"for-each-ref",
-	"merge-base",
-	"version",
-]);
-
-/** The words after `branch`, `tag`, `remote`, `stash` or `config` that only list or read. */
-const GIT_LISTING_ARGS: Readonly<Record<string, RegExp>> = {
-	branch: /^(?:-[arv]+|-vv|--all|--remotes|--verbose|--list|-l|--show-current|--no-color)$/u,
-	tag: /^(?:-l|--list|-n\d*)$/u,
-	remote: /^(?:-v|--verbose|show|get-url)$/u,
-	stash: /^(?:list|show)$/u,
-	config: /^(?:--get(?:-all|-regexp)?|--list|-l)$/u,
-};
-
-/**
- * True when a git subcommand cannot change the worktree (#419). Anything
- * else (switch, merge, rebase, am, apply, stash pop, cherry-pick, reset, an
- * alias) may rewrite a script the same command runs next. `--output` writes
- * a file from the reading ones too.
- */
-function gitLeavesWorktree(subcommand: string, rest: ReadonlyArray<string>): boolean {
-	if (rest.some((arg) => arg.startsWith("--output"))) return false;
-	if (GIT_READ_ONLY.has(subcommand)) return true;
-	const listing = GIT_LISTING_ARGS[subcommand];
-	if (listing === undefined) return false;
-	// `stash`, `remote` and `config` read only when their first word says so.
-	if (subcommand === "stash" || subcommand === "config") return listing.test(rest[0] ?? "");
-	if (subcommand === "remote") return rest.length === 0 || listing.test(rest[0] ?? "");
-	return rest.every((arg) => listing.test(arg));
 }
 
 /** `patch` writes the files its diff names, from `-d DIR` or the current directory, anywhere in that repository. */

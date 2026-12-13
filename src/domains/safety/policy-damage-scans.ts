@@ -7,7 +7,7 @@ import { scanShellLike } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { Classification, ClassifierCall } from "./action-classifier.js";
 import type { DamageControlRule } from "./damage-control.js";
-import { normalizedGitCommands } from "./git-command-normalization.js";
+import { gitInvocations } from "./git-policy.js";
 import { inlineShellScript } from "./shell-segments.js";
 
 /**
@@ -89,7 +89,9 @@ export function damageControlScans(call: ClassifierCall, classification: Classif
 			command,
 			...(decoded === null ? [] : [decoded]),
 			...shellCommandSegments(command),
-			...normalizedGitCommands(command),
+			...gitInvocations(command).flatMap((invocation) =>
+				invocation.normalized === null ? [] : [invocation.normalized],
+			),
 		];
 	}
 	return [serializeArgs(call.args)];

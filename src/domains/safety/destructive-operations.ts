@@ -7,6 +7,7 @@ import type { ShellToken } from "../../core/shell-scan.js";
 import { SHELL_WRITE_REDIRECTIONS } from "../../core/shell-scan.js";
 import { findRoots } from "./command-path-walks.js";
 import { redirectWriteTarget } from "./command-write-targets.js";
+import { readGitArgv } from "./git-policy.js";
 import type {
 	DestructiveCommandClassification,
 	DestructiveCommandOperation,
@@ -44,13 +45,14 @@ export function classifyGitOperation(
 	reading: { precise: boolean; moved: boolean },
 ): DestructiveCommandClassification {
 	const subcommand = args[0];
-	const at = gitSubcommandIndex(args);
-	const rest = args.slice(at + 1);
+	const git = readGitArgv(args);
 	// `-C` moves where git runs, which the reading of each path's own repository already covers; any other global
 	// option (`--git-dir`, `--work-tree`, `-c core.worktree=`) may point the reset elsewhere.
-	const plainGlobals = args.slice(0, at).every((word, index, globals) => word === "-C" || globals[index - 1] === "-C");
-	if (args[at] === "reset" && rest.includes("--hard")) {
-		const target = reading.precise && plainGlobals ? hardResetTarget(rest) : null;
+	const plainGlobals = args
+		.slice(0, git.subcommandAt)
+		.every((word, index, globals) => word === "-C" || globals[index - 1] === "-C");
+	if (git.subcommand === "reset" && git.rest.includes("--hard")) {
+		const target = reading.precise && plainGlobals ? hardResetTarget(git.rest) : null;
 		const reached =
 			target === null ? artifacts : artifacts.filter(({ artifact }) => !resetLeavesPath(artifact.path, target));
 		if (reached.length === 0) return { kind: "benign", matches: [] };
@@ -66,13 +68,16 @@ export function classifyGitOperation(
 	}
 
 	// `clean -x` and `-X` delete ignored files, where a desk keeps its records (M-27).
-	if (args[at] === "clean") {
-		const clean = cleanReading(rest);
+	if (git.subcommand === "clean") {
+		const clean = cleanReading(git.rest);
 		if (clean.dryRun || !clean.ignored) return { kind: "benign", matches: [] };
 		const reason = "git clean -x or -X can delete protected artifacts";
 		// No pathspec, a magic one (`:!src`, `:/`, `:(top)`), a cd or the call's own cwd, or a global option: every path.
 		const matches =
-			clean.paths.length === 0 || clean.paths.some((spec) => spec.startsWith(":")) || reading.moved || at > 0
+			clean.paths.length === 0 ||
+			clean.paths.some((spec) => spec.startsWith(":")) ||
+			reading.moved ||
+			git.subcommandAt > 0
 				? artifacts.map(({ artifact }) => ({ artifactPath: artifact.path, commandPath: ".", reason }))
 				: matchesForPaths(clean.paths, artifacts, "intersects", reason);
 		if (matches.length > 0) return { kind: "destructive", operation: "git_clean", matches };
@@ -109,27 +114,6 @@ export function classifyGitOperation(
 	}
 
 	return { kind: "benign", matches: [] };
-}
-
-/** Git global options that take the next word as their value. */
-const GIT_GLOBAL_VALUED: ReadonlySet<string> = new Set([
-	"-C",
-	"-c",
-	"--git-dir",
-	"--work-tree",
-	"--namespace",
-	"--super-prefix",
-	"--config-env",
-	"--exec-path",
-]);
-
-/** Where the subcommand stands in git's words, past its global options. */
-function gitSubcommandIndex(args: ReadonlyArray<string>): number {
-	let index = 0;
-	while (index < args.length && (args[index] as string).startsWith("-")) {
-		index += GIT_GLOBAL_VALUED.has(args[index] as string) ? 2 : 1;
-	}
-	return index;
 }
 
 /** The commit a `reset --hard` moves to, or null when its words hold anything else (a flag, a second operand). */

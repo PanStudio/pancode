@@ -14,7 +14,7 @@ import {
 } from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
 import type { DamageControlMatch } from "../damage-control.js";
-import { exceedsGitShellNestingDepth, invokesUnknownGitSubcommand } from "../git-command-normalization.js";
+import { exceedsGitShellNestingDepth, invokesUnknownGitSubcommand } from "../git-policy.js";
 import { scanShellLikeDeep } from "../heredoc-scan.js";
 import { evaluatePathPolicy } from "../path-policy.js";
 import { evaluateBashPolicy } from "../policy-bash-net.js";

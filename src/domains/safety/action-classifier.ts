@@ -26,8 +26,8 @@ import { resolvePancodeDirs } from "../../core/xdg.js";
 import { expandPath, normalizeToolPath, runScriptCwd } from "../../tools/path-utils.js";
 import type { CommandPathEvent } from "./command-path-walks.js";
 import { extractCommandPathWalks } from "./command-path-walks.js";
-import { normalizedGitCommands } from "./git-command-normalization.js";
-import { inertQuotedMatch, matchesOnlyCommandText } from "./literal-exemption.js";
+import { classifyBashGit, gitDestructiveHit } from "./git-policy.js";
+import { matchesOnlyCommandText } from "./literal-exemption.js";
 import {
 	BASH_BUILTINS,
 	commandHasPart,
@@ -79,16 +79,6 @@ interface NamedPattern {
 	name: string;
 	re: RegExp;
 }
-
-const GIT_DESTRUCTIVE_PATTERNS: ReadonlyArray<NamedPattern> = [
-	{ name: "git-push-force-long", re: /\bgit\s+push\s+--force(?![\w-])/i },
-	{ name: "git-push-force-short", re: /\bgit\s+push\s+-f(?![\w-])/i },
-	{ name: "git-reset-hard", re: /\bgit\s+reset\s+--hard\b/i },
-	// Preview flags can follow force flags; the damage-control rule checks the whole clean command.
-	{ name: "git-checkout-dot", re: /\bgit\s+checkout\s+--\s+\./i },
-	{ name: "git-branch-D", re: /\bgit\s+branch\s+-D\b/i },
-	// A source ref changes which content is restored; whole-tree pathspecs own the confirmation rail.
-];
 
 const SYSTEM_MODIFY_PATTERNS: ReadonlyArray<NamedPattern> = [
 	{ name: "sudo-or-doas", re: /\b(sudo|doas)\b/i },
@@ -208,14 +198,13 @@ function scanStringOf(args: Record<string, unknown> | undefined): string {
 
 /**
  * The first pattern the text matches outside what `exempt` proves is never
- * run. The git patterns keep the quoted-argument exemption damage control
- * shares; the system patterns read the whole line (Astra r2-8).
+ * run. The system patterns read the whole line (Astra r2-8).
  */
 function matchFirst(
 	patterns: ReadonlyArray<NamedPattern>,
 	haystack: string,
-	command = haystack,
-	exempt: (command: string, pattern: RegExp) => boolean = inertQuotedMatch,
+	command: string,
+	exempt: (command: string, pattern: RegExp) => boolean,
 ): NamedPattern | null {
 	for (const p of patterns) {
 		if (p.re.test(haystack) && !exempt(command, p.re)) return p;
@@ -1291,13 +1280,9 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 	if (call.tool === ToolNames.Bash) {
 		const scan = scanStringOf(call.args);
 		const commandText = typeof call.args?.command === "string" ? call.args.command : "";
-		const gitHit =
-			matchFirst(GIT_DESTRUCTIVE_PATTERNS, scan, commandText) ??
-			normalizedGitCommands(typeof call.args?.command === "string" ? call.args.command : "")
-				.map((candidate) => matchFirst(GIT_DESTRUCTIVE_PATTERNS, candidate))
-				.find((hit) => hit !== null);
-		if (gitHit) {
-			return { actionClass: "git_destructive", reasons: [`pattern:${gitHit.name}`] };
+		const gitHit = gitDestructiveHit(scan, commandText);
+		if (gitHit !== null) {
+			return { actionClass: "git_destructive", reasons: [`pattern:${gitHit}`] };
 		}
 		const sysHit = matchFirst(SYSTEM_MODIFY_PATTERNS, scan, commandText, matchesOnlyCommandText);
 		if (sysHit) {
@@ -1319,11 +1304,7 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 				return { actionClass: "system_modify", reasons: targetReasons };
 			}
 		}
-		if (
-			normalizedGitCommands(commandText).some(
-				(candidate) => /^git push(?:\s|$)/u.test(candidate) && !/(?:^|\s)--dry-run(?:\s|$)/u.test(candidate),
-			)
-		) {
+		if (classifyBashGit(commandText)?.effects.pushes === true) {
 			return { actionClass: "execute", reasons: ["git-push:outward"], exposure: "outward" };
 		}
 		return { actionClass: "execute", reasons };
