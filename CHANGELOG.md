@@ -12,6 +12,7 @@
 - `pancode fleet land`, `fleet events` and `fleet code-steps` print worker-written text (commit subjects, step ids, failure reasons, paths) with terminal control sequences removed, so a commit subject cannot rewrite the landing preview, retitle the terminal or set the clipboard. `--json` output is unchanged.
 - `pancode configure --import` refuses a setup file that points a sign-in profile or an OAuth runtime at its own `url`, and a connection that needs a key and has its own `url` must name its key variable in `auth.apiKeyEnvVar`. Such a connection gets a credential slot no other connection or stored key holds, so your stored login, a stored key or the runtime's default key variable is never sent to an address the file chose; only the variable the review screen names is.
 - `pancode fleet run --timeout`, and `--tools-timeout` in `pancode connections --probe --tools` and `pancode doctor --deep`, refuse a duration longer than about 596 hours with a usage error, as `pancode run --timeout` does, instead of timing out at once.
+- Reconnecting a connection that has its own sign-in profile in `pancode configure` signs in to that profile, where it used to store the login in the provider's default slot and leave the connection signed out. `pancode auth login` now runs the same sign-in as `pancode configure`, so its prompts read the same and a device code link opens in the browser when one can.
 
 ## 0.9.10 - 2026-12-13
 

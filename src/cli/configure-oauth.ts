@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The browser sign-in half of `pancode configure`.
+ * Shared OAuth sign-in flow for `pancode configure` and `pancode auth login`.
  *
  * This stays on readline rather than the arrow-key prompts: an OAuth flow ends
  * with a code the user pastes, and there is no list to choose from. It lives in
- * its own file so the first-run wizard can start a login without importing the
- * rest of configure.ts.
+ * its own file so the first-run wizard and `auth login` can start a login
+ * without importing the rest of configure.ts.
  */
 
 import type { createInterface } from "node:readline/promises";
@@ -17,6 +17,7 @@ import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descr
 import { printError, printOk } from "./argv.js";
 import type { ConfigureWizardHost } from "./configure-host.js";
 import { createDelayedManualCodeInput } from "./oauth-manual-input.js";
+import type { OAuthMethodPreference } from "./oauth-select.js";
 import {
 	chooseOAuthMethod,
 	describeOAuthError,
@@ -33,13 +34,21 @@ export async function loginOAuthRuntime(
 		host,
 		outcome,
 		note,
+		profile,
+		method,
 	}: {
 		host?: ConfigureWizardHost;
 		/** Set when the operator stopped the wait from the host, so the caller can ask again rather than move on. */
 		outcome?: { stopped: boolean };
 		note?: (text: string) => void;
+		/** The connection's own sign-in profile; without one the runtime's default slot. */
+		profile?: string;
+		/** The operator's `--method`; without one the browser when this machine can open it, else a device code. */
+		method?: OAuthMethodPreference;
 	} = {},
 ): Promise<boolean> {
+	const providerId = profile?.trim() || (runtime.oauthProviderId ?? runtime.id);
+	const targetLabel = profile?.trim() || runtime.id;
 	const auth = openAuthStorage();
 	const stop = new AbortController();
 	const signal = host ? AbortSignal.any([host.signal, stop.signal]) : undefined;
@@ -68,9 +77,9 @@ export async function loginOAuthRuntime(
 		if (note) note(text);
 		else report(`${text}\n`);
 	}
-	const browser = canOpenBrowser();
+	const preference = method ?? (canOpenBrowser() ? "browser" : "device");
 	const open = (url: string): boolean => {
-		if (!browser) return false;
+		if (preference !== "browser") return false;
 		if (host?.openUrl) {
 			host.openUrl(url);
 			return true;
@@ -82,14 +91,15 @@ export async function loginOAuthRuntime(
 		"Paste verification code if browser callback does not complete automatically: ",
 	);
 	try {
-		await auth.login(runtime.oauthProviderId ?? runtime.id, {
+		await auth.login(providerId, {
 			...(signal ? { signal } : {}),
 			onAuth: ({ url, instructions }) => {
 				report(`\n${oauthUrlLines(url, instructions, open(url)).join("\n")}\n`);
 				if (host) {
 					host.waiting?.("Waiting for your browser sign-in…");
 					offerStop();
-				} else if (browser) report("Waiting for the browser callback. A manual code prompt will appear if needed.\n");
+				} else if (preference === "browser")
+					report("Waiting for the browser callback. A manual code prompt will appear if needed.\n");
 			},
 			onDeviceCode: ({ verificationUri, userCode }) => {
 				open(verificationUri);
@@ -103,10 +113,10 @@ export async function loginOAuthRuntime(
 				return prompt.allowEmpty ? answer : answer.trim();
 			},
 			onSelect: async (prompt) => {
-				const method = chooseOAuthMethod(prompt, browser ? "browser" : "device");
-				if (method !== undefined) {
-					if (method !== "browser") report(`${NO_LOCAL_BROWSER_LINE}\n`);
-					return method;
+				const selected = chooseOAuthMethod(prompt, preference);
+				if (selected !== undefined) {
+					if (selected !== "browser" && method === undefined) report(`${NO_LOCAL_BROWSER_LINE}\n`);
+					return selected;
 				}
 				if (!host) return promptOAuthSelection(rl, prompt);
 				const result = await host.select({
@@ -123,14 +133,17 @@ export async function loginOAuthRuntime(
 				else process.stderr.write(`${message}\n`);
 			},
 		});
+		// The OAuth handshake succeeding says nothing about the credential
+		// reaching disk; auth.login() writes through the same swallowing
+		// persist() the API-key path uses.
 		if (
-			host ? auth.damageReason() !== null : credentialWriteFailed(auth, `credential for ${runtime.id} was not stored`)
+			host ? auth.damageReason() !== null : credentialWriteFailed(auth, `credential for ${targetLabel} was not stored`)
 		) {
 			if (host) host.report(`Credential not stored: ${auth.damageReason()}`);
 			return false;
 		}
-		if (host) host.report(`Authenticated ${runtime.id}`);
-		else printOk(`authenticated ${runtime.id}`);
+		if (host) host.report(`Authenticated ${targetLabel}`);
+		else printOk(`authenticated ${targetLabel}`);
 		return true;
 	} catch (error) {
 		if (host && outcome?.stopped) host.report("Sign-in stopped; nothing was stored.");

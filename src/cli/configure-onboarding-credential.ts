@@ -41,15 +41,26 @@ function defaultCredentialSource(runtime: RuntimeDescriptor, connectionId: strin
  * erase that replaces it with the answer row. So the wizard owns no readline,
  * and the one flow that needs one opens and closes it around the call.
  */
-async function connectOAuth(wizard: Wizard, runtime: RuntimeDescriptor): Promise<"connected" | "failed" | "stopped"> {
+async function connectOAuth(
+	wizard: Wizard,
+	runtime: RuntimeDescriptor,
+	profile?: string,
+): Promise<"connected" | "failed" | "stopped"> {
 	if (wizard.host) {
 		const outcome = { stopped: false };
-		const connected = await loginOAuthRuntime(null, runtime, { host: wizard.host, outcome });
+		const connected = await loginOAuthRuntime(null, runtime, {
+			host: wizard.host,
+			outcome,
+			...(profile !== undefined ? { profile } : {}),
+		});
 		return connected ? "connected" : outcome.stopped ? "stopped" : "failed";
 	}
 	const rl = createInterface({ input: wizard.streams.in, output: wizard.streams.out });
 	try {
-		const connected = await loginOAuthRuntime(rl, runtime, { note: (text) => wizard.presenter.note(text) });
+		const connected = await loginOAuthRuntime(rl, runtime, {
+			note: (text) => wizard.presenter.note(text),
+			...(profile !== undefined ? { profile } : {}),
+		});
 		return connected ? "connected" : "failed";
 	} finally {
 		rl.close();
@@ -169,7 +180,7 @@ export const CREDENTIAL_STEP: Step = {
 				return "next";
 			}
 			if (result.value === "oauth-connect") {
-				const connected = await connectOAuth(wizard, runtime);
+				const connected = await connectOAuth(wizard, runtime, answers.existing?.auth?.oauthProfile);
 				if (connected === "stopped") continue;
 				if (connected === "failed") {
 					wizard.presenter.warn(

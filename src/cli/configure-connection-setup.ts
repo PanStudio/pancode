@@ -644,7 +644,10 @@ export async function runConnectionSetupInteractive(
 			? await askYesNo(rl, `Reconnect ${runtime.displayName}?`, false)
 			: await askYesNo(rl, `Connect ${runtime.displayName} now?`, true);
 		if (connectNow) {
-			const connected = await loginOAuthRuntime(rl, runtime);
+			const existingProfile = existing?.auth?.oauthProfile;
+			const connected = await loginOAuthRuntime(rl, runtime, {
+				...(existingProfile !== undefined ? { profile: existingProfile } : {}),
+			});
 			if (!connected) return 1;
 		}
 		oauthProfile = existing?.auth?.oauthProfile ?? runtime.oauthProviderId ?? runtime.id;
