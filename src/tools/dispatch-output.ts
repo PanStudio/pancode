@@ -774,6 +774,9 @@ export function dispatchDetails(
 	envelope?: DispatchEnvelopeSummary,
 ): ToolResultDetails {
 	const failed = runs.filter((run) => run.receipt.exitCode !== 0);
+	const partial = failed.filter(
+		(run) => run.receipt.outcome !== "canceled" && isPartialWorkOutcomeCode(run.receipt.outcomeCode),
+	);
 	const failedAttempts = runs.flatMap((run) =>
 		(run.failedAttempts ?? []).map((prior) => ({ ...prior, recoveredBy: run.receipt.runId })),
 	);
@@ -812,7 +815,8 @@ export function dispatchDetails(
 		terminalRunIds: runs.map((run) => run.receipt.runId),
 		...(carried !== null ? { [FLOW_RESTRICTIONS_DETAIL]: carried } : {}),
 		runCount: runs.length,
-		failedCount: failed.length,
+		failedCount: failed.length - partial.length,
+		partialCount: partial.length,
 		...(failedAttempts.length > 0
 			? { recoveredCount: new Set(failedAttempts.map((entry) => entry.recoveredBy)).size, failedAttempts }
 			: {}),
