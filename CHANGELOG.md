@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Path-scoped project rules with a negated character class such as `[!!-~]` apply to directories again, removing a nested project settings file right after a settings save reloads, and a sent duplicate-issue comment no longer leaves its local body file behind.
 - An unpriced local model on a pool `pancode configure` detected is no longer refused at the session spend ceiling; a connection with explicit rates still counts against it.
 - Default route planning no longer gives `side` an unavailable `main` model, and the Ollama `cloud` naming rule no longer marks other local servers' models as hosted.
 - Route rows show the data class of the model dispatch actually sends, `pancode doctor` no longer warns of a model swap for `qwen3` versus `qwen3:latest`, and Ollama discovery keeps the model list when the residency answer is malformed.
