@@ -6,6 +6,7 @@ import path from "node:path";
 import type { ObservedProof } from "../../core/hoare.js";
 import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { pancodeProjectRoot, projectLookupDirs } from "../../core/project-root.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { scanShellLike } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -665,6 +666,20 @@ function resultDetails(result: unknown): Record<string, unknown> | undefined {
 }
 
 /**
+ * The root that supplied a proof check's catalog and inputs: the root carried on the host-authored proof receipt when
+ * it belongs to `cwd`'s project lookup chain, otherwise the enclosing catalog root for `cwd`.
+ */
+function proofSnapshotRoot(value: unknown, cwd: string): string | null {
+	if (value !== null && typeof value === "object" && !Array.isArray(value) && "root" in value) {
+		const rawRoot = (value as Record<string, unknown>).root;
+		if (typeof rawRoot !== "string" || rawRoot.length === 0) return null;
+		const candidate = path.resolve(rawRoot);
+		return projectLookupDirs(cwd).includes(candidate) ? candidate : null;
+	}
+	return pancodeProjectRoot(cwd, "verifiers.yaml");
+}
+
+/**
  * Fold a run's tool calls into its observed effects. A call's effects land only
  * when its result comes back clean: a blocked write and a red command are not
  * evidence that the workspace changed or that a check passed.
@@ -702,7 +717,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	// The check each standing outcome ran, so a later run of it under another spelling replaces it (SF-2).
 	const outcomeIdentity = new Map<string, string>();
 	const unclassifiedCalls: Array<{ sequence: number; label: string; failed: boolean }> = [];
-	const proofs = new Map<string, ObservedProof>();
+	const proofs = new Map<string, { observed: ObservedProof; root: string }>();
 	const latestProofCalls = new Map<string, string>();
 	return {
 		gitHelpers,
@@ -790,7 +805,8 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				const details = result !== null && typeof result === "object" && "details" in result ? result.details : undefined;
 				const value = details !== null && typeof details === "object" && "proof" in details ? details.proof : undefined;
 				const proof = readObservedProof(value, effects.proofCheck, toolCallId);
-				if (proof !== null) proofs.set(effects.proofCheck, proof);
+				const proofRoot = proof === null ? null : proofSnapshotRoot(value, cwd);
+				if (proof !== null && proofRoot !== null) proofs.set(effects.proofCheck, { observed: proof, root: proofRoot });
 			}
 			// An outcome before a later mutation judged a tree that is gone: a pass
 			// cannot settle the final tree and a red baseline cannot fail it (bt-27).
@@ -967,9 +983,10 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 		snapshot() {
 			const oldestStanding = Math.min(...outcomeSequence.values());
 			const currentProofs = new Map<string, ObservedProof>();
-			for (const [check, proof] of proofs) {
+			for (const [check, entry] of proofs) {
 				try {
-					if (captureProofSnapshot(cwd, proof.proof.inputs) === proof.snapshot) currentProofs.set(check, proof);
+					if (captureProofSnapshot(entry.root, entry.observed.proof.inputs) === entry.observed.snapshot)
+						currentProofs.set(check, entry.observed);
 				} catch {
 					// Missing or unreadable inputs cannot ground a claim; the result validator names the missing evidence.
 				}

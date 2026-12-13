@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- From a repository subdirectory, each declared check now resolves its interpreter, runs, records its proof and counts as evidence at the root that declared it: a nested package's test no longer satisfies a root quality rule, the approval card shows the interpreter that actually runs, and a bare `validation.yaml` in the subdirectory raises rigor again.
 - Telemetry pruning keeps a run while a session that cites it is still alive, even when that session came back to life during the prune.
 - The claims audit log trim keeps the newest whole lines as one contiguous tail again.
 - Live quota views keep each account's baseline reading in the reset window, so they report the same consumption as the stored history.

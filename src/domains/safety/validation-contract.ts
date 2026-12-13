@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseDocument } from "yaml";
 import { compareCodepoints } from "../../core/ordering.js";
-import { pancodeProjectRoot } from "../../core/project-root.js";
+import { projectLookupDirs } from "../../core/project-root.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { isRecord } from "../../core/type-guards.js";
 import { byteLength } from "../../tools/truncate-utf8.js";
@@ -355,13 +355,22 @@ function readContractText(absolutePath: string, workspaceRoot: string): string |
  * failure is a value, never a throw, so rigor resolution stays total.
  */
 export function loadValidationContract(workspaceRoot: string): ValidationContractLoadResult {
-	let root: string;
+	let root: string | null = null;
 	let contractPath: string | null = null;
 	try {
-		root = pancodeProjectRoot(workspaceRoot, "validation.yaml", "validation.yml");
-		contractPath = VALIDATION_CONTRACT_YAML_PATHS.find((relative) => existsSync(path.join(root, relative))) ?? null;
-		if (contractPath === null) {
-			if (existsSync(path.join(root, VALIDATION_CONTRACT_MARKDOWN_PATH))) {
+		// Walk nearest-first through project lookup directories so a bare local validation.yaml still raises rigor
+		// while a subdirectory without one still inherits an enclosing project's contract.
+		const dirs = projectLookupDirs(workspaceRoot);
+		for (const dir of dirs) {
+			const hit = VALIDATION_CONTRACT_YAML_PATHS.find((relative) => existsSync(path.join(dir, relative)));
+			if (hit !== undefined) {
+				root = dir;
+				contractPath = hit;
+				break;
+			}
+		}
+		if (root === null || contractPath === null) {
+			if (dirs.some((dir) => existsSync(path.join(dir, VALIDATION_CONTRACT_MARKDOWN_PATH)))) {
 				return { ok: true, contract: null, path: VALIDATION_CONTRACT_MARKDOWN_PATH, advisory: true };
 			}
 			return { ok: true, contract: null };

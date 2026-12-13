@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type Dirent, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { pancodeProjectRoot } from "../../core/project-root.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { isVerificationScriptName, VERIFICATION_SCRIPT_FAMILY_HINT } from "../../core/verification-scripts.js";
 import { type DeclaredCheck, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "./catalog.js";
 import { type DeclaredCheckDiscoveryResult, discoverDeclaredChecksAtRoot } from "./discovery.js";
+import { loadQualityPolicy } from "./quality-policy-load.js";
 import { isVerifyListing, prepareVerifyArguments } from "./surface.js";
 import {
 	findTaskGate,
@@ -36,7 +36,7 @@ export type VerifyResolution =
 	/** `run` is the repository-relative run directory a `runs` check judges; its argv already ends with it. */
 	| { kind: "catalog"; check: DeclaredCheck; run?: string }
 	| { kind: "package"; check: DeclaredCheck; packageRoot: string }
-	| { kind: "toolchain"; check: ToolchainCheck; argv: string[] }
+	| { kind: "toolchain"; check: ToolchainCheck; argv: string[]; root?: string }
 	/** A gate the dispatched verifier task names; `confined` is the worker's OS sandbox, read by the safety scan. */
 	| { kind: "task"; check: DeclaredCheck; confined: boolean; containable: boolean }
 	| { kind: "unavailable"; check: ToolchainCheck }
@@ -195,10 +195,10 @@ export function verifyResolutionArgv(
 ): string[] | null {
 	switch (resolution.kind) {
 		case "catalog": {
-			// A reproduce check runs its python command through the resolved
-			// interpreter; the scan and the approval card name that argv.
+			// A reproduce check runs its python command through the resolved interpreter at the declaring catalog root;
+			// the safety scan and approval card must name the exact argv execution spawns.
 			if (resolution.check.kind !== "reproduce") return resolution.check.command;
-			const clean = resolveCleanRunArgv(resolution.check.command, workspaceRoot);
+			const clean = resolveCleanRunArgv(resolution.check.command, declaredCheckRoot(workspaceRoot, resolution.check));
 			return clean.ok ? clean.argv : resolution.check.command;
 		}
 		case "toolchain":
@@ -219,8 +219,11 @@ const RUN_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/u;
 /** One run of a sweep check, resolved: the check with the run directory on its argv, and that directory. */
 type SweepRunResolution = { ok: true; check: DeclaredCheck; run: string } | { ok: false; message: string };
 
-function checkRoot(workspaceRoot: string, check: DeclaredCheck): string {
-	return check.source.kind === "project-catalog" ? pancodeProjectRoot(workspaceRoot, "verifiers.yaml") : workspaceRoot;
+/** The root directory that supplied `check`: the catalog's own root for project-catalog checks, else `workspaceRoot`. */
+export function declaredCheckRoot(workspaceRoot: string, check: DeclaredCheck): string {
+	return check.source.kind === "project-catalog"
+		? path.resolve(workspaceRoot, check.source.path, "../..")
+		: workspaceRoot;
 }
 
 /**
@@ -242,7 +245,7 @@ function resolveSweepRun(workspaceRoot: string, check: DeclaredCheck, run: strin
 		};
 	}
 	const declaredRun = path.posix.join(check.runs, run);
-	const root = checkRoot(workspaceRoot, check);
+	const root = declaredCheckRoot(workspaceRoot, check);
 	try {
 		const resolved = resolveSafeCwd(declaredRun, root);
 		if (!statSync(resolved).isDirectory()) throw new Error("not a directory");
@@ -260,7 +263,7 @@ export function sweepRunNames(workspaceRoot: string, check: DeclaredCheck): stri
 	if (check.runs === undefined) return [];
 	let entries: Dirent[];
 	try {
-		entries = readdirSync(resolveSafeCwd(check.runs, checkRoot(workspaceRoot, check)), { withFileTypes: true });
+		entries = readdirSync(resolveSafeCwd(check.runs, declaredCheckRoot(workspaceRoot, check)), { withFileTypes: true });
 	} catch {
 		return [];
 	}
@@ -296,7 +299,21 @@ function resolveWithDiscovery(
 	const check = typeof args.check === "string" ? args.check.trim() : "";
 	if (check === "frontend") return { kind: "frontend" };
 	const cwdArg = typeof args.cwd === "string" && args.cwd.length > 0 ? args.cwd : undefined;
-	const discovery = cache?.discovery ?? discoverDeclaredChecksAtRoot(workspaceRoot, cwdArg);
+	const extra = extraArgs(args);
+	// An inherited quality policy names checks declared at the policy root; resolve unqualified calls for those checks
+	// from that root so a subdirectory session without a local manifest can satisfy the gate and never runs a nested package script in its place.
+	let effectiveRoot = workspaceRoot;
+	if (cache === undefined && cwdArg === undefined && extra.length === 0) {
+		const loadedPolicy = loadQualityPolicy(workspaceRoot);
+		if (
+			loadedPolicy.ok &&
+			loadedPolicy.policy !== null &&
+			loadedPolicy.policy.rules.some((rule) => rule.checks.includes(check))
+		) {
+			effectiveRoot = loadedPolicy.policy.root;
+		}
+	}
+	const discovery = cache?.discovery ?? discoverDeclaredChecksAtRoot(effectiveRoot, cwdArg);
 	if (!discovery.ok) return { kind: "unresolved", message: discovery.reason };
 	const declared = discovery.sources.flatMap((source) => source.checks);
 	const named = declared.find((candidate) => candidate.id === check);
@@ -321,34 +338,35 @@ function resolveWithDiscovery(
 		const owner = declared.find(
 			(candidate) => candidate.source.kind === "project-catalog" && candidate.id === check.slice(0, separator),
 		);
-		if (owner !== undefined) return resolveRunCheck(workspaceRoot, owner, check.slice(separator + 1));
+		if (owner !== undefined) return resolveRunCheck(effectiveRoot, owner, check.slice(separator + 1));
 	}
 	if (hit?.source.kind === "package.json") {
 		return { kind: "package", check: hit, packageRoot: path.dirname(hit.source.path) };
 	}
 
-	const derived = cache?.derived(declared) ?? availableToolchainChecks(workspaceRoot, declared);
+	const derived = cache?.derived(declared) ?? availableToolchainChecks(effectiveRoot, declared);
 	const exact = derived.find((candidate) => candidate.id === check);
 	const owners = familyOwners(derived, check);
 	const chosen = exact ?? (owners.length === 1 ? owners[0] : undefined);
 	if (chosen !== undefined) {
 		if (chosen.availability) return { kind: "unavailable", check: chosen };
-		const argv = toolchainArgv(chosen, extraArgs(args));
+		const argv = toolchainArgv(chosen, extra);
 		if (argv instanceof Error) return { kind: "unresolved", message: argv.message };
-		return { kind: "toolchain", check: chosen, argv };
+		const root = path.resolve(effectiveRoot) === path.resolve(workspaceRoot) ? undefined : effectiveRoot;
+		return { kind: "toolchain", check: chosen, argv, ...(root !== undefined ? { root } : {}) };
 	}
 
 	const ids = [...declared.map((candidate) => candidate.id), ...derived.map((candidate) => candidate.id)];
 	if (ids.length === 0) {
-		let root = workspaceRoot;
+		let root = effectiveRoot;
 		try {
-			root = resolveSafeCwd(cwdArg, workspaceRoot);
+			root = resolveSafeCwd(cwdArg, effectiveRoot);
 		} catch {
 			// discoverDeclaredChecksAtRoot already accepted this cwd; keep the workspace root for the message.
 		}
 		// Rediscover only on this empty path, to name the files that were skipped.
 		const diagnostics = [...(discovery.diagnostics ?? [])];
-		discoverToolchainChecks(workspaceRoot, diagnostics);
+		discoverToolchainChecks(effectiveRoot, diagnostics);
 		return {
 			kind: "unresolved",
 			message: nothingDeclared(root, diagnostics),

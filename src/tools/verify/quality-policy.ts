@@ -1,35 +1,26 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import path from "node:path";
-import { parseDocument } from "yaml";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { asRecord } from "../../core/type-guards.js";
-import { createRootVerifyResolver, type VerifyResolution } from "./resolve.js";
+import {
+	boundedFile,
+	loadQualityPolicy,
+	MAX_INPUT_BYTES,
+	QUALITY_POLICY_PATH,
+	type QualityPolicy,
+	type QualityRule,
+	qualityFileExists,
+} from "./quality-policy-load.js";
+import { createRootVerifyResolver, declaredCheckRoot, type VerifyResolution } from "./resolve.js";
 
-export const QUALITY_POLICY_PATH = ".pancode/quality.yaml";
-const MAX_FILE_BYTES = 4 * 1024 * 1024;
-const MAX_INPUT_BYTES = 64 * 1024 * 1024;
+export { loadQualityPolicy, QUALITY_POLICY_PATH };
 const MAX_FILES = 10_000;
-const MAX_PATH_COMPONENTS = 50_000;
 const MAX_GLOB_COMPARISONS = 1_000_000;
-
-interface QualityRule {
-	id: string;
-	paths: string[];
-	inputs: string[];
-	checks: string[];
-	allowLimitations: boolean;
-}
-
-interface QualityPolicy {
-	root: string;
-	digest: string;
-	rules: QualityRule[];
-}
 
 export interface QualitySnapshot {
 	version: 1;
@@ -45,127 +36,6 @@ export interface QualityFinding {
 	allowLimitation: boolean;
 	state: "passed" | "failed" | "stale" | "missing" | "limited" | "unavailable";
 	message: string;
-}
-
-type PolicyLoad = { ok: true; policy: QualityPolicy | null } | { ok: false; reason: string };
-
-function fields(value: Record<string, unknown>, allowed: string[]): void {
-	const unexpected = Object.keys(value).filter((key) => !allowed.includes(key));
-	if (unexpected.length) throw new Error(`unknown fields: ${unexpected.join(", ")}`);
-}
-
-function strings(value: unknown, label: string): string[] {
-	if (!Array.isArray(value) || value.length === 0 || value.length > 32)
-		throw new Error(`${label} must contain 1–32 strings`);
-	if (!value.every((item): item is string => typeof item === "string" && item.length > 0 && item.length <= 512))
-		throw new Error(`${label} must contain nonempty strings of at most 512 characters`);
-	if (new Set(value).size !== value.length) throw new Error(`${label} contains duplicates`);
-	return value;
-}
-
-function patterns(value: unknown, label: string): string[] {
-	return strings(value, label).map((pattern) => {
-		if (
-			path.posix.isAbsolute(pattern) ||
-			path.win32.isAbsolute(pattern) ||
-			pattern.includes("\\") ||
-			pattern.split("/").some((part) => part === ".." || part === ".") ||
-			[...pattern].some((character) => character.charCodeAt(0) < 32)
-		)
-			throw new Error(`${label}: '${pattern}' must be a workspace-relative glob using forward slashes`);
-		return pattern;
-	});
-}
-
-/** Check components even for dangling links: absence must not hide a symbolic link. */
-function qualityFileExists(root: string, relative: string, components?: Map<string, boolean | Error>): boolean {
-	const parts = relative.split("/");
-	let current = root;
-	for (const part of parts) {
-		current = path.join(current, part);
-		const cached = components?.get(current);
-		if (cached instanceof Error) throw cached;
-		if (cached === false) return false;
-		if (cached === true) continue;
-		if (components && components.size >= MAX_PATH_COMPONENTS)
-			throw new Error(`quality assessment exceeds ${MAX_PATH_COMPONENTS} path components`);
-		try {
-			if (lstatSync(current).isSymbolicLink()) throw new Error(`symbolic link in quality input '${relative}'`);
-			components?.set(current, true);
-		} catch (error) {
-			if (asRecord(error)?.code === "ENOENT") {
-				components?.set(current, false);
-				return false;
-			}
-			const failure = error instanceof Error ? error : new Error(String(error));
-			components?.set(current, failure);
-			throw failure;
-		}
-	}
-	return true;
-}
-
-/** Reject links at any component: quality evidence never reads outside the workspace. */
-function boundedFile(
-	root: string,
-	relative: string,
-	remainingBytes = MAX_INPUT_BYTES,
-	components?: Map<string, boolean | Error>,
-): Buffer {
-	if (!qualityFileExists(root, relative, components)) throw new Error(`quality input '${relative}' is missing`);
-	const current = path.join(root, relative);
-	const stat = lstatSync(current);
-	if (!stat.isFile() || stat.size > MAX_FILE_BYTES)
-		throw new Error(`quality input '${relative}' must be a regular file of at most ${MAX_FILE_BYTES} bytes`);
-	if (stat.size > remainingBytes) throw new Error(`quality assessment exceeds ${MAX_INPUT_BYTES} input bytes`);
-	return readFileSync(current);
-}
-
-export function loadQualityPolicy(root: string): PolicyLoad {
-	try {
-		const policyRoot = pancodeProjectRoot(root, "quality.yaml");
-		try {
-			lstatSync(path.join(policyRoot, QUALITY_POLICY_PATH));
-		} catch (error) {
-			if (asRecord(error)?.code === "ENOENT") return { ok: true, policy: null };
-			throw error;
-		}
-		const bytes = boundedFile(policyRoot, QUALITY_POLICY_PATH);
-		if (bytes.length > 64 * 1024) throw new Error("policy exceeds 65536 bytes");
-		const document = parseDocument(bytes.toString("utf8"), { uniqueKeys: true });
-		if (document.errors.length) throw new Error(document.errors.map((error) => error.message).join("; "));
-		const raw = asRecord(document.toJS({ maxAliasCount: 0 }));
-		if (!raw) throw new Error("policy must be an object");
-		fields(raw, ["version", "rules"]);
-		if (raw.version !== 1) throw new Error("version must be 1");
-		if (!Array.isArray(raw.rules) || raw.rules.length === 0 || raw.rules.length > 32)
-			throw new Error("rules must contain 1–32 entries");
-		const ids = new Set<string>();
-		const rules = raw.rules.map((value): QualityRule => {
-			const rule = asRecord(value);
-			if (!rule) throw new Error("each rule must be an object");
-			fields(rule, ["id", "paths", "inputs", "checks", "allowLimitations"]);
-			if (typeof rule.id !== "string" || !/^[a-z][a-z0-9._-]{0,63}$/u.test(rule.id) || ids.has(rule.id))
-				throw new Error("rule ids must be unique lowercase identifiers of at most 64 characters");
-			ids.add(rule.id);
-			const paths = patterns(rule.paths, `${rule.id}.paths`);
-			const checks = strings(rule.checks, `${rule.id}.checks`);
-			if (checks.some((check) => !/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/u.test(check) || check === "frontend"))
-				throw new Error(`${rule.id}.checks must name declared command check ids`);
-			if (rule.allowLimitations !== undefined && typeof rule.allowLimitations !== "boolean")
-				throw new Error(`${rule.id}.allowLimitations must be a boolean`);
-			return {
-				id: rule.id,
-				paths,
-				inputs: rule.inputs === undefined ? paths : patterns(rule.inputs, `${rule.id}.inputs`),
-				checks,
-				allowLimitations: rule.allowLimitations === true,
-			};
-		});
-		return { ok: true, policy: { root: policyRoot, digest: sha256Hex(bytes), rules } };
-	} catch (error) {
-		return { ok: false, reason: `${QUALITY_POLICY_PATH}: ${error instanceof Error ? error.message : String(error)}` };
-	}
 }
 
 function qualityRelativePath(root: string, policyRoot: string, filename: string): string {
@@ -318,26 +188,84 @@ function inputDigest(rule: QualityRule, context: SnapshotContext): string {
 	}
 }
 
-/** Capture policy, check declaration and all scoped source inputs before and after execution. */
-export function captureQualitySnapshot(root: string, policy: QualityPolicy, check: string): QualitySnapshot {
-	const policyRoot = policy.root || pancodeProjectRoot(root, "quality.yaml");
-	return captureSnapshot(snapshotContext(policyRoot), policy, check);
+type QualifyingResolution = Extract<VerifyResolution, { kind: "catalog" | "package" | "toolchain" }>;
+
+function resolutionExecutionCwd(resolution: QualifyingResolution, policyRoot: string): string {
+	switch (resolution.kind) {
+		case "package":
+			return path.resolve(resolution.packageRoot);
+		case "catalog":
+			return path.resolve(declaredCheckRoot(policyRoot, resolution.check), resolution.check.cwd);
+		case "toolchain":
+			return path.resolve(resolution.root ?? policyRoot, resolution.check.cwd);
+	}
 }
 
-function captureSnapshot(context: SnapshotContext, policy: QualityPolicy, check: string): QualitySnapshot {
+function resolutionSourcePath(resolution: QualifyingResolution, policyRoot: string): string {
+	const base =
+		resolution.kind === "package"
+			? resolution.packageRoot
+			: resolution.kind === "toolchain"
+				? (resolution.root ?? policyRoot)
+				: policyRoot;
+	return path.resolve(base, resolution.check.source.path);
+}
+
+function receiptMatchesResolution(
+	details: Record<string, unknown>,
+	expected: QualifyingResolution,
+	policyRoot: string,
+): boolean {
+	const receiptSource = asRecord(details.source);
+	if (receiptSource !== null) {
+		if (
+			receiptSource.kind !== expected.check.source.kind ||
+			typeof receiptSource.path !== "string" ||
+			path.resolve(policyRoot, receiptSource.path) !== resolutionSourcePath(expected, policyRoot)
+		)
+			return false;
+	}
+	if (typeof details.cwd === "string" && path.resolve(details.cwd) !== resolutionExecutionCwd(expected, policyRoot))
+		return false;
+	return true;
+}
+
+/** Capture policy, check declaration and all scoped source inputs before and after execution. */
+export function captureQualitySnapshot(
+	root: string,
+	policy: QualityPolicy,
+	check: string,
+	executedResolution?: VerifyResolution,
+): QualitySnapshot {
+	const policyRoot = policy.root || pancodeProjectRoot(root, "quality.yaml");
+	return captureSnapshot(snapshotContext(policyRoot), policy, check, executedResolution);
+}
+
+function captureSnapshot(
+	context: SnapshotContext,
+	policy: QualityPolicy,
+	check: string,
+	executedResolution?: VerifyResolution,
+): QualitySnapshot {
 	const { root } = context;
-	const resolution = context.resolve(check);
+	const resolution = executedResolution ?? context.resolve(check);
 	if (resolution.kind !== "catalog" && resolution.kind !== "package" && resolution.kind !== "toolchain")
 		throw new Error(
 			`quality check '${check}' is not declared: ${resolution.kind === "unresolved" ? resolution.message : resolution.kind}`,
 		);
-	const source = path.relative(root, path.resolve(root, resolution.check.source.path)).split(path.sep).join("/");
-	if (source.startsWith("../") || path.isAbsolute(source)) throw new Error("quality check source escapes workspace");
+	const source = path.relative(root, resolutionSourcePath(resolution, root)).split(path.sep).join("/");
+	if (source === ".." || source.startsWith("../") || path.isAbsolute(source))
+		throw new Error("quality check source lies outside workspace");
+	const executionCwd = resolutionExecutionCwd(resolution, root);
+	const normalized =
+		resolution.kind === "toolchain"
+			? { kind: resolution.kind, check: resolution.check, argv: resolution.argv, executionCwd }
+			: { ...resolution, executionCwd };
 	return {
 		version: 1,
 		policyDigest: policy.digest,
 		check,
-		definitionDigest: sha256Hex(JSON.stringify(resolution) + fileDigest(context, source)),
+		definitionDigest: sha256Hex(JSON.stringify(normalized) + fileDigest(context, source)),
 		inputs: policy.rules
 			.filter((rule) => rule.checks.includes(check))
 			.map((rule) => ({ rule: rule.id, digest: inputDigest(rule, context) })),
@@ -411,7 +339,7 @@ export function assessQualityPolicy(
 			}
 		}
 	}
-	const snapshots = new Map<string, QualitySnapshot | Error>();
+	const snapshots = new Map<string, { snapshot: QualitySnapshot; resolution: QualifyingResolution } | Error>();
 	let context: SnapshotContext | Error | undefined;
 	return rules.flatMap((rule) =>
 		rule.checks.map((check): QualityFinding => {
@@ -456,7 +384,12 @@ export function assessQualityPolicy(
 						}
 					}
 					if (context instanceof Error) throw context;
-					current = captureSnapshot(context, policy, check);
+					const resolved = context.resolve(check);
+					if (resolved.kind !== "catalog" && resolved.kind !== "package" && resolved.kind !== "toolchain")
+						throw new Error(
+							`quality check '${check}' is not declared: ${resolved.kind === "unresolved" ? resolved.message : resolved.kind}`,
+						);
+					current = { snapshot: captureSnapshot(context, policy, check, resolved), resolution: resolved };
 				} catch (error) {
 					current = error instanceof Error ? error : new Error(String(error));
 				}
@@ -481,7 +414,10 @@ export function assessQualityPolicy(
 								`Changed source '${uncovered}' is outside the Git-enumerated snapshot; freshness cannot be established.`,
 							);
 			}
-			if (JSON.stringify(provenance.snapshot) !== JSON.stringify(current))
+			if (
+				!receiptMatchesResolution(details, current.resolution, policyRoot) ||
+				JSON.stringify(provenance.snapshot) !== JSON.stringify(current.snapshot)
+			)
 				return rule.allowLimitations && limited.has(check)
 					? finding("limited", "Explicit limitation recorded; snapshot is stale.")
 					: finding("stale", "Source inputs, check declaration, or policy changed since verification.");
