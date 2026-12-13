@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Removed the unreachable `PANCODE_SKILL_MARKETPLACE_INDEX` override and legacy local skill marketplace branch; `PANCODE_SKILL_CATALOG_DIR` now applies only to the skill provenance pin check.
 - Project MCP trust records written before entry-script binding now get the ordinary stale-declaration reason instead of a dedicated legacy message.
 - `pancode doctor` and update checks on package-manager installs no longer create and delete temporary probe files inside the npm, pnpm or Bun prefix to test writability.
 - Setup status and ACP now identify a missing Claude SDK component when `PANCODE_CLAUDE_SDK_DIR` points to an unprovisioned prefix instead of reporting a generic failure.
