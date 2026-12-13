@@ -518,7 +518,7 @@ A package root may contain `hooks.yaml`, either a list of declarations or a map 
 | Field | Applies to | Rule |
 | --- | --- | --- |
 | `id` | all | Optional. Defaults to `<extension-id>.<kind>.<hash>`. |
-| `on` | all | `before_tool`, `after_tool`, `turn_start`, or `turn_end`. `on_compaction` is observe-only: it accepts only a command with `as: none`, and waits synchronously for it. |
+| `on` | all | `before_tool`, `after_tool`, `turn_start`, or `turn_end`. `on_compaction` is observe-only: it accepts only a command with `as: none`, which runs in the background, one at a time in order, without holding up compaction. |
 | `tools` | all | Optional list of tool names the hook matches. |
 | `enabled` | all | Optional boolean, default true. |
 | `kind` | all | `prompt`, `effect`, or `command`. |
