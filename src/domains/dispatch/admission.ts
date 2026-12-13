@@ -253,10 +253,15 @@ function describeAdmissionFailure(input: {
 			" The budget went to work before admission, not to a busy fleet.",
 		].join("");
 	}
+	// An SSH host's own cap is its maxWorkers; the local host and the global cap follow fleet.concurrency.
+	const setting =
+		hostLimit !== undefined && hostActive >= hostLimit && input.hostId !== "local"
+			? `maxWorkers for host '${input.hostId}' in fleet.hosts`
+			: "fleet.concurrency";
 	return [
 		`dispatch: admission timed out after ${Math.round(input.waitedMs)}ms waiting for a worker slot`,
 		` (${where}${queued}).`,
-		" Wait for running work to settle, dispatch fewer runs at once, or raise fleet.concurrency.",
+		` Wait for running work to settle, dispatch fewer runs at once, or raise ${setting}.`,
 	].join("");
 }
 

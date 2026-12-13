@@ -191,13 +191,9 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 			const errorMessage = foldAssistantCall(event.message, tokenMeter, upstreamResponses, null);
 			if (errorMessage !== null) delegation.failureMessage = errorMessage;
 		}
-		if (
-			event.type === "pancode_permission_resolved" &&
-			event.payload &&
-			typeof event.payload.tool === "string" &&
-			typeof event.payload.requestId === "string"
-		) {
-			const requestId = event.payload.requestId;
+		if (event.type === "pancode_permission_resolved" && event.payload && typeof event.payload.tool === "string") {
+			const requestId =
+				typeof event.payload.requestId === "string" ? event.payload.requestId : `delegation-permission-${Date.now()}`;
 			const origin =
 				delegation.runIdForPermissionAudit !== null
 					? `delegation:${delegation.runIdForPermissionAudit}`
