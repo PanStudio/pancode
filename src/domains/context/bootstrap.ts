@@ -111,7 +111,7 @@ import {
 	type BootstrapGenerationState,
 	readPancodeState,
 	statePath as resolveStatePath,
-	writePancodeState,
+	updatePancodeState,
 } from "./state.js";
 
 function out(io: BootstrapIo | undefined, message: string): void {
@@ -597,28 +597,20 @@ function writeProjectState(
 	published: boolean,
 ): string {
 	const statePath = resolveStatePath(cwd);
-	const prev = readPancodeState(cwd);
-	// lastBootstrap describes how the PANCODE.md on disk was produced, not what the
-	// most recent run happened to do. Proposals retain their own generation record.
-	const lastBootstrap = published ? durableGenerationTelemetry(generation) : prev?.lastBootstrap;
-	const contextSources = recordAdoption ? adoption.sourceSnapshots : prev?.contextSources;
-	const contextSourceHash = contextSources ? adoptionSnapshotsHash(contextSources) : undefined;
-	writePancodeState(cwd, {
-		version: 1,
-		projectType: prev?.projectType ?? projectType,
-		fingerprint: prev?.fingerprint ?? fingerprint,
-		codewikiVersion: prev?.codewikiVersion ?? codewikiVersion,
-		...(published
-			? { bootstrapFingerprint: fingerprint }
-			: prev?.bootstrapFingerprint
-				? { bootstrapFingerprint: prev.bootstrapFingerprint }
-				: {}),
-		lastInitAt: now.toISOString(),
-		lastSessionAt: now.toISOString(),
-		lastIndexedAt: prev?.lastIndexedAt ?? indexedAt,
-		...(lastBootstrap ? { lastBootstrap } : {}),
-		...(contextSources ? { contextSources } : {}),
-		...(contextSourceHash ? { contextSourceHash } : {}),
+	updatePancodeState(cwd, (prev) => {
+		// lastBootstrap describes how the PANCODE.md on disk was produced, not what the
+		// most recent run happened to do. Proposals retain their own generation record.
+		const contextSources = recordAdoption ? adoption.sourceSnapshots : prev?.contextSources;
+		return {
+			projectType: prev?.projectType ?? projectType,
+			fingerprint: prev?.fingerprint ?? fingerprint,
+			codewikiVersion: prev?.codewikiVersion ?? codewikiVersion,
+			...(published ? { bootstrapFingerprint: fingerprint, lastBootstrap: durableGenerationTelemetry(generation) } : {}),
+			lastInitAt: now.toISOString(),
+			lastSessionAt: now.toISOString(),
+			lastIndexedAt: prev?.lastIndexedAt ?? indexedAt,
+			...(contextSources ? { contextSources, contextSourceHash: adoptionSnapshotsHash(contextSources) } : {}),
+		};
 	});
 	return statePath;
 }
@@ -636,22 +628,15 @@ function persistCodewikiForGeneration(
 	codewiki: Codewiki,
 	fingerprint: Fingerprint,
 ): void {
-	const prev = readPancodeState(cwd);
-	writePancodeState(
+	updatePancodeState(
 		cwd,
-		{
-			version: 1,
+		(prev) => ({
 			projectType,
 			fingerprint,
 			codewikiVersion: codewiki.version,
-			...(prev?.contextSources ? { contextSources: prev.contextSources } : {}),
-			...(prev?.contextSourceHash ? { contextSourceHash: prev.contextSourceHash } : {}),
-			...(prev?.lastInitAt ? { lastInitAt: prev.lastInitAt } : {}),
-			...(prev?.lastBootstrap ? { lastBootstrap: prev.lastBootstrap } : {}),
-			...(prev?.bootstrapFingerprint ? { bootstrapFingerprint: prev.bootstrapFingerprint } : {}),
 			lastSessionAt: prev?.lastSessionAt ?? indexedAt,
 			lastIndexedAt: indexedAt,
-		},
+		}),
 		codewiki,
 	);
 }

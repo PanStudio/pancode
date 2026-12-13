@@ -8,7 +8,7 @@ import { checkWikiStaleness, coordinateCodewikiWrite } from "./codewiki/coordina
 import type { Fingerprint } from "./fingerprint.js";
 import { tryReadPancodeMd } from "./pancode-md.js";
 import { indexProgressSink } from "./progress.js";
-import { readPancodeState, writePancodeState } from "./state.js";
+import { readPancodeState, updatePancodeState } from "./state.js";
 import { type RunWikiGenerateResult, runWikiGenerate, type WikiGenerate } from "./wiki/generate.js";
 import { readWikiMeta } from "./wiki/meta.js";
 import { wikiCompleteness } from "./wiki/staleness.js";
@@ -101,22 +101,15 @@ export async function runContextRefresh(input: RunContextRefreshInput = {}): Pro
 					current: entries,
 					total: entries,
 				});
-				const latest = readPancodeState(workspace);
-				writePancodeState(
+				updatePancodeState(
 					workspace,
-					{
-						version: 1,
+					(latest) => ({
 						projectType,
 						fingerprint: result.fingerprint,
 						codewikiVersion: result.codewiki.version,
-						...(latest?.contextSources ? { contextSources: latest.contextSources } : {}),
-						...(latest?.contextSourceHash ? { contextSourceHash: latest.contextSourceHash } : {}),
-						...(latest?.lastBootstrap ? { lastBootstrap: latest.lastBootstrap } : {}),
-						...(latest?.bootstrapFingerprint ? { bootstrapFingerprint: latest.bootstrapFingerprint } : {}),
-						...(latest?.lastInitAt ? { lastInitAt: latest.lastInitAt } : {}),
 						lastSessionAt: latest?.lastSessionAt ?? indexedAt,
 						lastIndexedAt: indexedAt,
-					},
+					}),
 					result.codewiki,
 				);
 			},

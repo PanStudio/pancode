@@ -17,7 +17,7 @@ import { createSemanticBackgroundRefresh } from "../semantic/background.js";
 import { readSessionEntriesForId } from "../session/archive-readers.js";
 import { foldDecisionBoard } from "../session/decision-board.js";
 import { filterEntriesToActivePath } from "../session/tree/active-path.js";
-import { detectProjectTypeHint, type ProjectType } from "../session/workspace/project-type.js";
+import { detectProjectTypeHint } from "../session/workspace/project-type.js";
 import { adoptionSourcesChanged } from "./adoption.js";
 import { runBootstrap } from "./bootstrap.js";
 import { acceptHandbookProposal, proposalId } from "./bootstrap-proposals.js";
@@ -43,43 +43,12 @@ import {
 	refreshOperationFacts,
 } from "./operation-result.js";
 import { loadOperatorProfile } from "./operator-profile.js";
-import type { ProjectOrientation } from "./orientation.js";
 import { loadProjectPancodeMd } from "./pancode-md.js";
 import { loadProjectRules } from "./project-rules.js";
 import { inspectUserHandbook, renderPromptContext } from "./prompt-context.js";
 import { runContextRefresh } from "./refresh.js";
 import { stopSisterRepositoryRefreshes } from "./sister-repository.js";
-import { type PancodeProjectState, readPancodeState, writePancodeState } from "./state.js";
-
-/**
- * Persist the current PanCode state for `cwd`, preserving imported-context source
- * tracking and stamping the supplied fingerprint/index time. Shared by the session-start
- * freshness check, in-session incremental updates, and session stop.
- */
-function persistState(
-	cwd: string,
-	fingerprint: PancodeProjectState["fingerprint"],
-	indexedAt: string,
-	prev: PancodeProjectState | null,
-	codewikiVersion: number,
-	projectType: ProjectType,
-	orientation?: ProjectOrientation,
-): void {
-	writePancodeState(cwd, {
-		version: 1,
-		...(orientation ? { orientation } : {}),
-		projectType: prev?.projectType ?? projectType,
-		fingerprint,
-		codewikiVersion,
-		...(prev?.contextSources ? { contextSources: prev.contextSources } : {}),
-		...(prev?.contextSourceHash ? { contextSourceHash: prev.contextSourceHash } : {}),
-		...(prev?.lastBootstrap ? { lastBootstrap: prev.lastBootstrap } : {}),
-		...(prev?.bootstrapFingerprint ? { bootstrapFingerprint: prev.bootstrapFingerprint } : {}),
-		...(prev?.lastInitAt ? { lastInitAt: prev.lastInitAt } : {}),
-		lastSessionAt: prev?.lastSessionAt ?? new Date().toISOString(),
-		lastIndexedAt: indexedAt,
-	});
-}
+import { readPancodeState, updatePancodeState, writePancodeState } from "./state.js";
 
 /**
  * Rebuild the codewiki when it is missing or the working tree has drifted since
@@ -112,15 +81,14 @@ async function ensureCodewikiFresh(cwd: string): Promise<boolean> {
 		},
 		{
 			afterCommit: ({ codewikiVersion, fingerprint, language, orientation }, workspace) =>
-				persistState(
-					workspace,
+				updatePancodeState(workspace, (prev) => ({
+					...(orientation ? { orientation } : {}),
+					projectType: prev?.projectType ?? language,
 					fingerprint,
-					indexedAt,
-					readPancodeState(workspace),
 					codewikiVersion,
-					language,
-					orientation,
-				),
+					lastSessionAt: prev?.lastSessionAt ?? new Date().toISOString(),
+					lastIndexedAt: indexedAt,
+				})),
 		},
 	);
 	return true;
@@ -331,15 +299,15 @@ export function createContextBundle(
 				requireExisting: true,
 				afterCommit: ({ codewikiVersion, fingerprint, changed, language, orientation }, committedWorkspace) => {
 					if (!changed) return;
-					persistState(
-						committedWorkspace,
+					const now = new Date().toISOString();
+					updatePancodeState(committedWorkspace, (prev) => ({
+						...(orientation ? { orientation } : {}),
+						projectType: prev?.projectType ?? language,
 						fingerprint,
-						new Date().toISOString(),
-						readPancodeState(committedWorkspace),
 						codewikiVersion,
-						language,
-						orientation,
-					);
+						lastSessionAt: prev?.lastSessionAt ?? now,
+						lastIndexedAt: now,
+					}));
 					semanticBackground.schedule(committedWorkspace);
 				},
 			},
