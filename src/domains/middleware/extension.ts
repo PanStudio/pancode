@@ -5,7 +5,6 @@ import type { HookBudgetTracker } from "./budget.js";
 import type { MiddlewareContract, MiddlewareRegistrar } from "./contract.js";
 import { drainBackgroundCompactionHooks } from "./hooks.js";
 import { drainActiveHookCommands } from "./hooks-io.js";
-import { MiddlewareManifest } from "./manifest.js";
 import { listMiddlewareRuleDefinitions } from "./rules.js";
 import type { MiddlewareDiagnosticSink, MiddlewareHookRegistration, MiddlewareRuleDefinition } from "./runtime.js";
 import { createSisterRepositoryReminderRegistration } from "./sister-repository-reminder.js";
@@ -84,7 +83,7 @@ export function createMiddlewareDomain(options: MiddlewareBundleOptions = {}): M
 	let registrar: MiddlewareRegistrar | undefined;
 	return {
 		module: {
-			manifest: MiddlewareManifest,
+			name: "middleware",
 			createExtension: () => {
 				const bundle = createMiddlewareBundle(options);
 				registrar = bundle.registrar;

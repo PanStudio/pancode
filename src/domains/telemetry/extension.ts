@@ -40,7 +40,6 @@ import { openCallJournalHealth } from "./call-journal.js";
 import { createConsentView } from "./consent.js";
 import type { SessionSpend, TelemetryContract, TelemetryRunReaderBinder, TelemetryView } from "./contract.js";
 import { createHealthWindows } from "./health-window.js";
-import { TelemetryManifest } from "./manifest.js";
 import type { ProcessJournal } from "./process-journal.js";
 import { createProcessJournal } from "./process-journal.js";
 import { createTelemetryProjection } from "./projection.js";
@@ -584,7 +583,7 @@ export function createTelemetryDomain(options: TelemetryBundleOptions = {}): Tel
 	let runReaders: TelemetryRunReaderBinder | undefined;
 	return {
 		module: {
-			manifest: TelemetryManifest,
+			name: "telemetry",
 			createExtension: (context) => {
 				const bundle = createTelemetryBundle(context, options);
 				runReaders = bundle.runReaders;

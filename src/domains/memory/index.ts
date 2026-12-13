@@ -21,7 +21,6 @@ export {
 } from "./forget.js";
 export { completedLessonSource } from "./history-review.js";
 export { lessonSubject } from "./lesson-evidence.js";
-export { MemoryManifest } from "./manifest.js";
 export { createTaskMemoryTelemetrySink, type TaskMemoryTelemetryDecision } from "./memory-events.js";
 export {
 	approveMemoryRecord,

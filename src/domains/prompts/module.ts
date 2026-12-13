@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DomainModule } from "../../core/domain-loader.js";
 import { createPromptsBundle, type PromptsBundleOptions } from "./extension.js";
-import { PromptsManifest } from "./manifest.js";
 
 /**
  * Build a `PromptsDomainModule` with bundle options closed over the factory
@@ -12,13 +11,7 @@ import { PromptsManifest } from "./manifest.js";
  */
 export function createPromptsDomainModule(options: PromptsBundleOptions): DomainModule<"prompts"> {
 	return {
-		manifest:
-			options.noContextFiles === true
-				? {
-						...PromptsManifest,
-						dependsOn: PromptsManifest.dependsOn.filter((name) => name !== "context"),
-					}
-				: PromptsManifest,
+		name: "prompts",
 		createExtension: (context) => createPromptsBundle(context, options),
 	};
 }
