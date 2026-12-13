@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Remote-lane sends still queued when the target session resets or the lane bridge disconnects now report a not-delivered notice, the rail's Copy path notice shows the path without terminal control sequences, and wrapped diff lines on approval cards keep their original line's addition or removal color.
 - Delegated ACP calls now fail within a second when the peer exits while a child process keeps its output open instead of waiting for the turn watchdog, steering triage sends chat requests to a decide-capable connection declared `systemOne.engines` kind `llm`, and cancelling `/context recover` no longer holds back idle agent mail.
 - Sessions started in a repository subdirectory now guard ancestor `.pancode/` authority files, load `.pancode/quality.yaml`, `.pancode/validation.yaml` and `.pancode/verifiers.yaml` from the project root across verify, safety and `pancode verifiers`, and ignore task worktrees through `.pancode/.gitignore` instead of editing `.git/info/exclude`.
 - Browser tool scratch directories now live under PanCode's cache directory with owner-only `0700` directory and `0600` screenshot and snapshot permissions, and the private tmux socket directory checks directory ownership and mode before use.
