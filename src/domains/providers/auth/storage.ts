@@ -1137,12 +1137,6 @@ export class AuthStorage {
 		}
 		const refused = this.refusedFor(connection);
 		if (refused) return refused;
-		if (opts?.rejectedApiKey !== undefined) {
-			return this.forAuthConnection(
-				connection,
-				await this.forceRefreshApiKey(connection.providerId, opts.rejectedApiKey, opts.signal),
-			);
-		}
 		const args: {
 			connectionId?: string;
 			explicitEnvVar?: string;
@@ -1153,11 +1147,19 @@ export class AuthStorage {
 		} = {};
 		if (opts?.includeFallback !== undefined) args.includeFallback = opts.includeFallback;
 		if (opts?.signal !== undefined) args.signal = opts.signal;
-		if (opts?.refresh === false) args.refresh = false;
+		if (opts?.refresh === false || opts?.rejectedApiKey !== undefined) args.refresh = false;
 		if (connection.explicitEnvVar) args.explicitEnvVar = connection.explicitEnvVar;
 		if (connection.connectionEnvVar) args.connectionEnvVar = connection.connectionEnvVar;
 		if (connection.connectionId) args.connectionId = connection.connectionId;
-		return this.forAuthConnection(connection, await this.resolveApiKey(connection.providerId, args));
+		const resolved = this.forAuthConnection(connection, await this.resolveApiKey(connection.providerId, args));
+		// Only a stored login can be refreshed: a rejected API key or `--api-key` override has no refresh to force, and
+		// the override must not be traded for the stored login. The look runs without refreshing, so the forced refresh
+		// below is the only one.
+		if (opts?.rejectedApiKey === undefined || resolved.source !== "stored-oauth") return resolved;
+		return this.forAuthConnection(
+			connection,
+			await this.forceRefreshApiKey(connection.providerId, opts.rejectedApiKey, opts.signal),
+		);
 	}
 
 	async login(providerId: string, callbacks: OAuthLoginCallbacks): Promise<void> {
