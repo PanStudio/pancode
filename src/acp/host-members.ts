@@ -340,7 +340,9 @@ export function createAcpInterviewChannel(
 	interface PendingInterview {
 		readonly interviewId: string;
 		readonly operatorOnly: boolean;
-		readonly answer: (submission: unknown) => { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
+		readonly answer: (
+			submission: unknown,
+		) => { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
 	}
 	const openInterviews = new Map<string, PendingInterview>();
 	const cancel = (): void => {
@@ -560,7 +562,9 @@ export function createAcpElicitationChannel(): AcpElicitationChannel {
 	const pending = new Set<() => void>();
 	interface PendingElicitation {
 		readonly elicitationId: string;
-		readonly answer: (response: unknown) => { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
+		readonly answer: (
+			response: unknown,
+		) => { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
 	}
 	const openElicitations = new Map<string, PendingElicitation>();
 	const cancel = (): void => {

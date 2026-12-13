@@ -214,8 +214,7 @@ export function registerAcpServerAttach(scope: AcpServerScope): AcpAttachObserve
 		const request = assertParamKeys(params, new Set(["sessionId", "cwd", "role", "label"]));
 		const sessionId = sessionIdOf(request);
 		const requestedRole = parseAttachRole(request.role);
-		const label =
-			request.label !== undefined ? requireBoundedClientString(request.label, "label", 64) : "acp-observer";
+		const label = request.label !== undefined ? requireBoundedClientString(request.label, "label", 64) : "acp-observer";
 		if (request.cwd !== undefined) scope.guards.canonicalSessionCwd(request.cwd);
 		if (scope.sessions.has(sessionId)) {
 			throw attachError("session_already_bound", `session ${sessionId} is already owned by this ACP process`, -32602);
@@ -474,9 +473,7 @@ export function registerAcpServerAttach(scope: AcpServerScope): AcpAttachObserve
 					socket.destroy();
 					return;
 				}
-				socket.write(
-					`${JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "hello", role: requestedRole, label })}\n`,
-				);
+				socket.write(`${JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "hello", role: requestedRole, label })}\n`);
 			});
 			socket.on(
 				"data",

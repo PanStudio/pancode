@@ -449,7 +449,14 @@ function installWorkerAskBridge(
 				waiting.delete(ask.requestId);
 			}
 		};
-		enqueuePermissionRequest(queue, run, () => { answerWorker("deny"); }, input.diagnostics);
+		enqueuePermissionRequest(
+			queue,
+			run,
+			() => {
+				answerWorker("deny");
+			},
+			input.diagnostics,
+		);
 	});
 	// Any resolution of an ask this bridge has not answered itself means the
 	// person's card is stale: the worker timed out, the run ended, or the owner revoked it.

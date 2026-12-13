@@ -722,11 +722,7 @@ const AcpSessionControlLinkSchema = Type.Object(
 	{
 		linkId: attachId,
 		principalId: Type.String({ minLength: 1, maxLength: 128 }),
-		principalKind: Type.Union([
-			Type.Literal("human"),
-			Type.Literal("panos-agent"),
-			Type.Literal("headless-job"),
-		]),
+		principalKind: Type.Union([Type.Literal("human"), Type.Literal("panos-agent"), Type.Literal("headless-job")]),
 		surface: Type.Union([
 			Type.Literal("tui"),
 			Type.Literal("attach"),

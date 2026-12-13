@@ -248,9 +248,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 					},
 				}
 			: {}),
-		...(options.chat.attach !== undefined
-			? { onPendingChanged: () => options.chat.attach?.bumpControlView() }
-			: {}),
+		...(options.chat.attach !== undefined ? { onPendingChanged: () => options.chat.attach?.bumpControlView() } : {}),
 		expireActivePrompt: () => {
 			if (scope.activePromptState === null) return;
 			scope.activePromptState.permissionExpired = true;

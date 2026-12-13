@@ -118,19 +118,8 @@ function queueControl(options: PancodeAcpServerOptions) {
 	};
 }
 
-const CONTROL_PRINCIPAL_KINDS: ReadonlySet<SessionPrincipalKind> = new Set([
-	"human",
-	"panos-agent",
-	"headless-job",
-]);
-const CONTROL_SURFACES: ReadonlySet<SessionLinkSurface> = new Set([
-	"tui",
-	"attach",
-	"acp",
-	"gui",
-	"headless",
-	"voice",
-]);
+const CONTROL_PRINCIPAL_KINDS: ReadonlySet<SessionPrincipalKind> = new Set(["human", "panos-agent", "headless-job"]);
+const CONTROL_SURFACES: ReadonlySet<SessionLinkSurface> = new Set(["tui", "attach", "acp", "gui", "headless", "voice"]);
 
 function requireControlBool(value: unknown, field: string): boolean {
 	if (typeof value !== "boolean") {
@@ -178,8 +167,7 @@ function registerHostControlRpcs(
 		const request = assertParamKeys(params, new Set(["sessionId", "linkId"]));
 		scope.guards.getSession(request);
 		const attach = requireAttach();
-		const linkId =
-			request.linkId !== undefined ? requireBoundedClientString(request.linkId, "linkId", 128) : undefined;
+		const linkId = request.linkId !== undefined ? requireBoundedClientString(request.linkId, "linkId", 128) : undefined;
 		const raw = attach.controlView(linkId);
 		return {
 			control: toWireControlView(raw),
@@ -300,7 +288,12 @@ function registerHostControlRpcs(
 		const reclaimed = attach.reclaimControl(linkId);
 		return reclaimed.ok
 			? { ok: true, control: toWireControlView(reclaimed.control) }
-			: { ok: false, code: reclaimed.code, reason: reclaimed.reason, control: toWireControlView(attach.controlView(linkId)) };
+			: {
+					ok: false,
+					code: reclaimed.code,
+					reason: reclaimed.reason,
+					control: toWireControlView(attach.controlView(linkId)),
+				};
 	});
 
 	options.transport.onRequest(ACP_CONTROL_STOP_METHOD, async (params): Promise<AcpControlActionResult> => {
@@ -329,23 +322,26 @@ function registerHostControlRpcs(
 		return stopped.ok ? { ok: true, control } : { ok: false, code: stopped.code, reason: stopped.reason, control };
 	});
 
-	options.transport.onRequest(ACP_CONTROL_DECIDE_PERMISSION_METHOD, async (params): Promise<AcpControlDecisionResult> => {
-		scope.guards.requireInitialized();
-		const request = assertParamKeys(params, new Set(["sessionId", "requestId", "optionId", "linkId", "grantId"]));
-		scope.guards.getSession(request);
-		const attach = requireAttach();
-		const requestId = requireBoundedClientString(request.requestId, "requestId", 128);
-		const optionId = requireBoundedClientString(request.optionId, "optionId", 64);
-		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
-		const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
-		const auth = attach.authorizeApproval({ linkId, grantId });
-		if (!auth.ok) {
-			return { ok: false, code: auth.code, reason: auth.reason, control: toWireControlView(attach.controlView(linkId)) };
-		}
-		const settled = await scope.permission.decidePending(requestId, optionId);
-		const control = toWireControlView(attach.controlView(linkId));
-		return settled.ok ? { ok: true, control } : { ok: false, code: settled.code, reason: settled.reason, control };
-	});
+	options.transport.onRequest(
+		ACP_CONTROL_DECIDE_PERMISSION_METHOD,
+		async (params): Promise<AcpControlDecisionResult> => {
+			scope.guards.requireInitialized();
+			const request = assertParamKeys(params, new Set(["sessionId", "requestId", "optionId", "linkId", "grantId"]));
+			scope.guards.getSession(request);
+			const attach = requireAttach();
+			const requestId = requireBoundedClientString(request.requestId, "requestId", 128);
+			const optionId = requireBoundedClientString(request.optionId, "optionId", 64);
+			const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
+			const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
+			const auth = attach.authorizeApproval({ linkId, grantId });
+			if (!auth.ok) {
+				return { ok: false, code: auth.code, reason: auth.reason, control: toWireControlView(attach.controlView(linkId)) };
+			}
+			const settled = await scope.permission.decidePending(requestId, optionId);
+			const control = toWireControlView(attach.controlView(linkId));
+			return settled.ok ? { ok: true, control } : { ok: false, code: settled.code, reason: settled.reason, control };
+		},
+	);
 
 	options.transport.onRequest(ACP_CONTROL_ANSWER_INTERVIEW_METHOD, (params): AcpControlDecisionResult => {
 		scope.guards.requireInitialized();
