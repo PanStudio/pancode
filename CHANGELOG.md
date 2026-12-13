@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Every model connection now has a data class, Yours, Hosted nothing kept or Hosted, which you can declare with `connections[].data`. Background memory and titles use only the session's own model or a Yours or nothing-kept connection unless you route them elsewhere, and a model that costs nothing no longer counts as local.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
 

@@ -92,6 +92,7 @@ export {
 } from "./model-discovery.js";
 export { modelLineage } from "./model-lineage.js";
 export { newerModelNotice } from "./model-recency.js";
+export { isModelRoutedRuntime } from "./model-routed-provider.js";
 export {
 	type AppliedThinking,
 	type ResolvedThinkingCapability,

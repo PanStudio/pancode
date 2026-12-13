@@ -17,9 +17,10 @@ import {
 } from "../../core/call-failure.js";
 import { codexAccountScope } from "../../core/codex-account.js";
 import type { PancodeSettings } from "../../core/config.js";
+import { conversationDataRefusal, dataClassOf } from "../../core/data-class.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
-import { keepRouteLayers, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
+import { keepRouteLayers, mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-layers.js";
 import type { BackgroundSurfaceId } from "../../core/side-surfaces.js";
 import { requestedThinking } from "../../core/telemetry/call-effort.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
@@ -43,6 +44,7 @@ import {
 	coldRouteDecision,
 	endpointThroughput,
 	firstRuntimeResolutionError,
+	isModelRoutedRuntime,
 	modelEndpointKey,
 	modelLoadAllowanceMs,
 	modelStreamUsage,
@@ -251,6 +253,7 @@ type AdmitBackgroundModelFlow = (destination: {
 	connectionId: string;
 	runtimeId: string;
 	wireModelId: string;
+	origin: CallRouteOrigin;
 }) => string | null;
 
 export function createBackgroundMemoryModelClient(
@@ -661,7 +664,8 @@ function prepareBackgroundMemoryRoute(
 					);
 					request.signal.throwIfAborted();
 					const refusal =
-						admitModelFlow?.({ connectionId, runtimeId: refined.runtimeId, wireModelId: refined.wireModelId }) ?? null;
+						admitModelFlow?.({ connectionId, runtimeId: refined.runtimeId, wireModelId: refined.wireModelId, origin }) ??
+						null;
 					if (refusal !== null) throw markRouteRefusal(new TaskMemoryInformationFlowBlockedError(refusal));
 					// Preparation yielded after the middleware's first check. The wrapper
 					// rechecks occupancy and registers the preemptible hold in one
@@ -810,18 +814,50 @@ function memoryTotalTokens(usage: CallUsage): Fact<number> {
 const emitMemoryFlowNotice = declareRuntimeNoticeProducer("background-memory-flow", ["memory-flow-blocked"]);
 
 /**
- * Information-flow admission for background memory steps. The session's own
- * flow restrictions decide; the first refusal in a session is announced once,
- * and later refusals in that session stay quiet.
+ * Conversation-data gate for background memory and title calls (#50). Reads the
+ * live settings snapshot per call so edits to `connections[].data` or routes
+ * take effect immediately without rebuilding runtime state.
+ */
+export function memoryDataRefusal(
+	getSettings: () => Readonly<PancodeSettings> | undefined,
+	providers: Pick<ProvidersContract, "getConnection" | "getRuntime">,
+): AdmitBackgroundModelFlow {
+	return (destination) => {
+		const settings = getSettings();
+		const main = settings ? mainRoute(settings) : null;
+		const conn =
+			settings?.connections.find((entry) => entry.id === destination.connectionId) ??
+			providers.getConnection(destination.connectionId);
+		const runtimeId = conn?.runtime ?? destination.runtimeId;
+		const runtimeTier = providers.getRuntime(runtimeId)?.tier;
+		const fact = dataClassOf(conn ?? { runtime: runtimeId }, destination.wireModelId, runtimeTier);
+		return conversationDataRefusal({
+			destination: {
+				connectionId: destination.connectionId,
+				model: destination.wireModelId,
+				fact,
+			},
+			main,
+			modelRouted: Boolean(conn?.modelRouter) || isModelRoutedRuntime(runtimeId),
+			originScope: destination.origin.scope,
+		});
+	};
+}
+
+/**
+ * Information-flow and data-class admission for background memory steps (#50).
+ * The conversation-data gate runs before the session's flow restrictions; the
+ * first refusal in a session is announced once, and later refusals stay quiet.
  */
 export function createMemoryFlowAdmission(
 	admitModelFlow: AdmitBackgroundModelFlow,
 	currentSessionId: () => string | null,
 	bus: Pick<TelemetryHub, "emit">,
+	dataRefusal: AdmitBackgroundModelFlow,
 ): AdmitBackgroundModelFlow {
 	const memoryFlowNoticedSessions = new Set<string | null>();
 	return (destination) => {
-		const refusal = admitModelFlow(destination);
+		const refusal = dataRefusal(destination) ?? admitModelFlow(destination);
 		const sessionId = currentSessionId();
 		if (refusal !== null && !memoryFlowNoticedSessions.has(sessionId)) {
 			memoryFlowNoticedSessions.add(sessionId);
