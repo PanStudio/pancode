@@ -40,7 +40,6 @@ import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import type { DispatchRequest, ResolvedVerificationCheck } from "../domains/dispatch/contract.js";
-import type { MeasuredDiff } from "../domains/dispatch/evidence-packet.js";
 import type { RunGateWorktreeProvenance, RunKind } from "../domains/dispatch/types.js";
 import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
 import { COMPETE_MAX_CANDIDATES, COMPETE_MAX_TEAM } from "./dispatch-admission/settings.js";
@@ -51,11 +50,6 @@ import {
 	processSnapshot,
 	validProcessLease,
 } from "./process-lease.js";
-import {
-	protectedPathsChangedByWorktreeBranch,
-	worktreeBranchDiff,
-	worktreeBranchDiffStat,
-} from "./worktree-branch-diff.js";
 import type { WorktreeCommit } from "./worktree-commit.js";
 import { commitWorktreePath } from "./worktree-commit.js";
 import { git, isCanonicalWorktreePathInside } from "./worktree-git.js";
@@ -84,8 +78,6 @@ export interface CompeteGroupOwnership {
 }
 
 interface CompeteRecoveryResult {
-	cleaned: string[];
-	preserved: string[];
 	failed: Array<{ group: string; message: string }>;
 }
 
@@ -256,15 +248,6 @@ function isCanonicalDirectoryAt(path: string): boolean {
 	} catch {
 		return false;
 	}
-}
-
-/**
- * Whether `candidate` is strictly below `parent` after canonical resolution.
- * `relative()` makes the decision by path segment, so `/group-a2` can never
- * be mistaken for a child of `/group-a` as it can with textual startsWith.
- */
-function isCanonicalPathInside(parent: string, candidate: string): boolean {
-	return isCanonicalWorktreePathInside(parent, candidate);
 }
 
 function manifestFromUnknown(value: unknown): CompeteGroupManifest | null {
@@ -531,7 +514,7 @@ export function createCandidateWorktree(
 	assertOwnership(ownership);
 	const branch = competeBranch(ownership.group, index, member);
 	const path = join(ownership.directory, candidateDirName(index, member));
-	if (!isCanonicalPathInside(ownership.directory, path)) {
+	if (!isCanonicalWorktreePathInside(ownership.directory, path)) {
 		throw new Error(`candidate ${competeCandidateTag(index, member)} path escapes compete group ${ownership.group}`);
 	}
 	git(ownership.root, ["worktree", "add", "-b", branch, path, baseline]);
@@ -561,16 +544,6 @@ export function commitCandidateWork(
 		...(agentId !== undefined ? { agentId } : {}),
 		excludedPaths: [".pancode/codemap.json", ".pancode/codewiki.json", ".pancode/state.json"],
 	});
-}
-
-/** One-line stat summary of what a candidate branch changed relative to HEAD. */
-export function candidateDiffStat(root: string, branch: string): string {
-	return worktreeBranchDiffStat(root, branch);
-}
-
-/** A candidate branch's change against HEAD as the judge's evidence packet carries it (M10); null when unmeasured. */
-export function candidateDiff(root: string, branch: string): MeasuredDiff | null {
-	return worktreeBranchDiff(root, branch);
 }
 
 /** The given absolute paths under `root` that git ignores there; exit 1 means none is. */
@@ -659,19 +632,6 @@ export function candidateVerification(
 	};
 }
 
-/**
- * Return protected parent-checkout paths changed by a candidate branch. The
- * diff disables rename detection so both sides of a rename are considered;
- * path ownership is decided by canonical path segments, never text prefixes.
- */
-export function protectedPathsChangedByCompeteBranch(
-	root: string,
-	branch: string,
-	protectedPaths: ReadonlyArray<string>,
-): string[] {
-	return protectedPathsChangedByWorktreeBranch(root, branch, protectedPaths);
-}
-
 function registeredWorktreePaths(root: string): string[] {
 	const listing = git(root, ["worktree", "list", "--porcelain", "-z"]);
 	return listing
@@ -705,7 +665,7 @@ async function preserveCandidateWorktree(
 ): Promise<void> {
 	if (
 		resolve(path) !== resolve(join(ownership.directory, candidateDirName(index, member))) ||
-		!isCanonicalPathInside(ownership.directory, path)
+		!isCanonicalWorktreePathInside(ownership.directory, path)
 	)
 		throw new Error("candidate checkpoint path is outside its proven group");
 	const tag = competeCandidateTag(index, member);
@@ -734,7 +694,7 @@ export async function removeCandidateWorktree(
 	if (
 		resolve(worktree.path) !== resolve(expectedPath) ||
 		!competeBranchMatches(worktree.branch, ownership.group, worktree.index, worktree.member) ||
-		!isCanonicalPathInside(ownership.directory, worktree.path)
+		!isCanonicalWorktreePathInside(ownership.directory, worktree.path)
 	) {
 		throw new Error(`candidate ${tag} does not belong to compete group ${ownership.group}`);
 	}
@@ -776,7 +736,7 @@ export function mergeWinnerBranch(
 export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Promise<void> {
 	assertOwnership(ownership);
 	for (const path of registeredWorktreePaths(ownership.root)) {
-		if (!isCanonicalPathInside(ownership.directory, path)) continue;
+		if (!isCanonicalWorktreePathInside(ownership.directory, path)) continue;
 		const leaf = path.split(/[\\/]/).at(-1) ?? "";
 		const parsed = leaf.startsWith("candidate-")
 			? parseCompeteCandidateSuffix(leaf.slice("candidate-".length), "-")
@@ -787,7 +747,7 @@ export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Pro
 	git(ownership.root, ["worktree", "prune"]);
 
 	const registeredRemain = registeredWorktreePaths(ownership.root).filter((path) =>
-		isCanonicalPathInside(ownership.directory, path),
+		isCanonicalWorktreePathInside(ownership.directory, path),
 	);
 	if (registeredRemain.length > 0) {
 		throw new Error(
@@ -1057,13 +1017,10 @@ export function recoverCleanupReadyCompeteGroups(
 async function recoverCompeteGroups(root: string, options: CompeteRecoveryOptions): Promise<CompeteRecoveryResult> {
 	const canonical = canonicalRoot(root);
 	const parent = competeParent(canonical);
-	const result: CompeteRecoveryResult = { cleaned: [], preserved: [], failed: [] };
-	if (!isPlainDirectory(parent)) return result;
+	const failed: Array<{ group: string; message: string }> = [];
+	if (!isPlainDirectory(parent)) return { failed };
 	for (const entry of readdirSync(parent, { withFileTypes: true })) {
-		if (!entry.isDirectory() || entry.isSymbolicLink()) {
-			result.preserved.push(entry.name);
-			continue;
-		}
+		if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
 		let ownership: CompeteGroupOwnership | null = null;
 		let manifest: CompeteGroupManifest | null = null;
 		try {
@@ -1072,45 +1029,32 @@ async function recoverCompeteGroups(root: string, options: CompeteRecoveryOption
 		} catch {
 			// Invalid directory names and malformed claims are unproven.
 		}
-		if (ownership === null || manifest === null) {
-			result.preserved.push(entry.name);
-			continue;
-		}
-		if (ownership.state === "winner-preserved") {
-			result.preserved.push(entry.name);
-			continue;
-		}
+		if (ownership === null || manifest === null) continue;
+		if (ownership.state === "winner-preserved") continue;
 		if (ownership.state === "active") {
-			if (ownerIsAlive(manifest.owner)) {
-				result.preserved.push(entry.name);
-				continue;
-			}
+			if (ownerIsAlive(manifest.owner)) continue;
 			const unterminated: CompeteRunLease[] = [];
 			for (const run of manifest.runs) if (!(await terminateRunLeaseAsync(run))) unterminated.push(run);
 			if (unterminated.length > 0) {
-				result.failed.push({
+				failed.push({
 					group: entry.name,
 					message: `could not safely terminate ${unterminated.length} leased compete worker(s)`,
 				});
 				continue;
 			}
-			if (options.preserveAllActive === true || options.preserveActiveGroups?.has(entry.name) === true) {
-				result.preserved.push(entry.name);
-				continue;
-			}
+			if (options.preserveAllActive === true || options.preserveActiveGroups?.has(entry.name) === true) continue;
 			try {
 				ownership = markCompeteGroupCleanupReady(ownership);
 			} catch (err) {
-				result.failed.push({ group: entry.name, message: errorMessage(err) });
+				failed.push({ group: entry.name, message: errorMessage(err) });
 				continue;
 			}
 		}
 		try {
 			await cleanupCompeteGroup(ownership);
-			result.cleaned.push(entry.name);
 		} catch (err) {
-			result.failed.push({ group: entry.name, message: errorMessage(err) });
+			failed.push({ group: entry.name, message: errorMessage(err) });
 		}
 	}
-	return result;
+	return { failed };
 }
