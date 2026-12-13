@@ -47,6 +47,8 @@ export interface AgentListing {
 	/** Thread title or session name, for addressing by name. */
 	name?: string;
 	cwd?: string;
+	/** Host owning the live session when its heartbeat names one. */
+	host?: string;
 	/** `ended` for an owned session that is not running. */
 	state?: "idle" | "working" | "awaiting-approval" | "awaiting-answer" | "ended";
 	surface?: "tui" | "run" | "acp" | "worker";

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The home rail, goal session lists and agents list now show when a session is open elsewhere (running, waiting or idle, with its host on another computer), offer Focus tab instead of a second tab, explain why Open here is unavailable while live, and let you stop a live session without deleting its history.
 - A bash check moved to the background with Alt+B or `background: true` no longer settles as passed on hand-over; its exit status settles the check once `monitor` collects the finished command.
 - Saving settings through the full-settings path now patches only the fields that changed instead of copying project or host layer values into user settings.
 - Dispatch results now report a partly finished worker whose changes were kept as `partial, changes kept` with its own `partial=` header count, matching `collect` and `monitor`.

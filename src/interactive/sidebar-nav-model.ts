@@ -8,6 +8,7 @@
  * assumption about persistent rail versus on-demand drawer presentation: every surface (rail, drawer, keyboard, or menu)
  * reads the same items and dispatches the same {@link SidebarMenuAction} values.
  */
+import { hostname } from "node:os";
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
 import { type AgentListing, treeOrder } from "../domains/agentives/index.js";
@@ -56,10 +57,12 @@ export type SidebarMenuAction =
 	| { kind: "goal-continue"; member: MemberRef }
 	| { kind: "goal-link"; member: MemberRef; link: SidebarGoalLink }
 	| { kind: "goal-unlink"; member: MemberRef; link: SidebarGoalLink }
+	/** Explicitly stop one live session owner (saves and ends without deleting history). */
+	| { kind: "stop-session"; sessionId: string; label: string }
 	/** An agent row's verb on `address` (`session:<id>` or `worker:<runId>`), which the row shows as `name`. */
 	| { kind: "agent"; op: SidebarAgentOp; address: string; name: string; cwd?: string };
 
-type SidebarAgentOp = "message" | "focus" | "open" | "close";
+type SidebarAgentOp = "message" | "focus" | "open" | "close" | "stop";
 
 /** One PanCode-owned menu entry attached to a run row or the app rail. */
 export interface SidebarMenuItem {
@@ -79,6 +82,10 @@ interface SidebarGoalMember {
 	current: boolean;
 	/** Context and cost of this member only, empty when unmeasured. Windows are never summed across members. */
 	usage: string;
+	/** Live state when another process holds this session open. */
+	liveState?: "running" | "waiting" | "idle";
+	/** Host owning the live session when another process holds it. */
+	liveHost?: string;
 	action: SidebarMenuAction;
 	menu: readonly SidebarMenuItem[];
 }
@@ -161,7 +168,13 @@ interface SidebarNavSnapshotInput {
 	 * Projected goals, unfiltered, with each goal's header and links. `openIdle`: a member is open in another process
 	 * and idle there by its heartbeat, so a goal with nothing else going reads idle rather than parked.
 	 */
-	goals?: ReadonlyArray<{ row: ThreadRow; thread?: Thread; links?: ThreadLinks; openIdle?: boolean }>;
+	goals?: ReadonlyArray<{
+		row: ThreadRow;
+		thread?: Thread;
+		links?: ThreadLinks;
+		openIdle?: boolean;
+		liveMembers?: ReadonlyMap<string, { readonly state: "running" | "waiting" | "idle"; readonly host?: string }>;
+	}>;
 	agents?: SidebarAgentsInput;
 	goalScope?: SidebarGoalScope;
 	expandedGoals?: ReadonlySet<string>;
@@ -290,22 +303,42 @@ function goalMenu(row: ThreadRow, links: ThreadLinks | undefined, expanded: bool
 	return items;
 }
 
-function goalMembers(row: ThreadRow, currentId: string | null, usage?: (id: string) => string): SidebarGoalMember[] {
+function goalMembers(
+	row: ThreadRow,
+	currentId: string | null,
+	usage?: (id: string) => string,
+	liveMembers?: ReadonlyMap<string, { readonly state: "running" | "waiting" | "idle"; readonly host?: string }>,
+): SidebarGoalMember[] {
 	return row.members.map((meta) => {
 		const action: SidebarMenuAction = { kind: "resume-thread", sessionId: meta.id };
 		const current = meta.id === currentId;
+		const live = !current ? liveMembers?.get(meta.id) : undefined;
+		const label =
+			sanitizeCallTargetText(meta.name ?? "") ||
+			sanitizeCallTargetText(meta.firstMessagePreview ?? "") ||
+			meta.id.slice(0, 8);
+		const folderBase = sanitizeCallTargetText(meta.cwd ? path.basename(meta.cwd) : "") || "no folder";
+		const safeHost = live?.host !== undefined && live.host !== hostname() ? sanitizeCallTargetText(live.host) : "";
+		const hostTag = safeHost.length > 0 ? `@${safeHost}` : "";
+		const folder = live !== undefined ? `${folderBase} (${live.state}${hostTag})` : folderBase;
 		return {
 			sessionId: meta.id,
-			label:
-				sanitizeCallTargetText(meta.name ?? "") ||
-				sanitizeCallTargetText(meta.firstMessagePreview ?? "") ||
-				meta.id.slice(0, 8),
-			folder: sanitizeCallTargetText(meta.cwd ? path.basename(meta.cwd) : "") || "no folder",
+			label,
+			folder,
 			current,
 			usage: usage?.(meta.id) ?? "",
+			...(live !== undefined ? { liveState: live.state, ...(live.host ? { liveHost: live.host } : {}) } : {}),
 			action,
 			menu: [
-				menuItem("resume", "Resume", action, current ? "This session is already open" : undefined),
+				menuItem(
+					"resume",
+					"Resume",
+					action,
+					current ? "This session is already open" : live !== undefined ? "Live session (stop first)" : undefined,
+				),
+				...(live !== undefined
+					? [menuItem("stop-session", "Stop session", { kind: "stop-session", sessionId: meta.id, label })]
+					: []),
 				menuItem("goal-move", `Move to another goal${GLYPH.ellipsis}`, {
 					kind: "goal-move",
 					member: memberRefOf(row, meta.id),
@@ -340,6 +373,9 @@ function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[];
 		links: ThreadLinks | undefined;
 		section: SidebarGoalSectionId | undefined;
 		openIdle: boolean;
+		liveMembers:
+			| ReadonlyMap<string, { readonly state: "running" | "waiting" | "idle"; readonly host?: string }>
+			| undefined;
 	}> = [];
 	for (const entry of visible) {
 		const section = goalSectionOf(entry.row);
@@ -352,6 +388,7 @@ function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[];
 			links: entry.links ?? entry.thread?.links,
 			section,
 			openIdle: entry.openIdle === true,
+			liveMembers: entry.liveMembers,
 		});
 	}
 	const goals = classified
@@ -361,7 +398,7 @@ function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[];
 				(a.section ? GOAL_SECTION_ORDER[a.section] : 0) - (b.section ? GOAL_SECTION_ORDER[b.section] : 0) ||
 				GOAL_STATE_ORDER[a.row.state] - GOAL_STATE_ORDER[b.row.state],
 		)
-		.map(({ row, links, openIdle }): SidebarGoalItem => {
+		.map(({ row, links, openIdle, liveMembers }): SidebarGoalItem => {
 			const expanded = input.expandedGoals?.has(row.id) === true;
 			return {
 				row,
@@ -372,7 +409,7 @@ function buildGoals(input: SidebarNavSnapshotInput): { goals: SidebarGoalItem[];
 				folderCount: row.folders.length,
 				progress: row.steps && row.steps.total > 0 ? `${row.steps.done}/${row.steps.total} goal steps` : null,
 				expanded,
-				members: expanded ? goalMembers(row, currentId, input.memberUsage) : [],
+				members: expanded ? goalMembers(row, currentId, input.memberUsage, liveMembers) : [],
 				primaryAction: { kind: "open-goal", threadId: row.id },
 				toggleAction: { kind: "toggle-goal", threadId: row.id },
 				menu: goalMenu(row, links, expanded),
@@ -413,7 +450,7 @@ function agentMark(state: AgentListing["state"]): RailMark {
 const AGENT_PREVIEW_MAX_CHARS = 80;
 const NOT_OWNED = "not owned";
 
-/** Message, then tab verbs when tab control is bound, then extras; each `off` names why an entry is disabled. */
+/** Message, then tab verbs when tab control is bound, then optional Stop session, then extras. */
 function agentMenu(
 	address: string,
 	name: string,
@@ -421,12 +458,14 @@ function agentMenu(
 	hasTabControl: boolean,
 	off: Partial<Record<SidebarAgentOp, string | undefined>>,
 	extra: readonly SidebarMenuItem[] = [],
+	includeStopSession = false,
 ): SidebarMenuItem[] {
 	const item = (op: SidebarAgentOp, label: string) =>
 		menuItem(`agent-${op}`, label, { kind: "agent", op, address, name, ...(cwd ? { cwd } : {}) }, off[op]);
 	return [
 		item("message", `Message${GLYPH.ellipsis}`),
 		...(hasTabControl ? [item("focus", "Focus tab"), item("open", "Open tab"), item("close", "Close")] : []),
+		...(includeStopSession ? [item("stop", "Stop session")] : []),
 		...extra,
 	];
 }
@@ -458,6 +497,8 @@ function sessionNode(
 		member?.title ||
 		redactedPreview(member?.meta.firstMessagePreview) ||
 		id.slice(0, 8);
+	const safeHost = !ended && listing.host !== undefined && listing.host !== hostname() ? sanitizeCallTargetText(listing.host) : "";
+	const hostTag = safeHost.length > 0 ? `@${safeHost}` : "";
 	const word = listing.task
 		? `${sanitizeCallTargetText(listing.task.id)} ${listing.task.state}`
 		: ended
@@ -481,10 +522,18 @@ function sessionNode(
 			reachable: listing.reachable && listing.relation !== "foreign",
 			mark,
 			label,
-			subtitle: `${sanitizeCallTargetText(path.basename(cwd)) || "no folder"} ${GLYPH.sep} ${word}`,
+			subtitle: `${sanitizeCallTargetText(path.basename(cwd)) || "no folder"} ${GLYPH.sep} ${word}${hostTag}`,
 			...(primaryAction !== undefined ? { primaryAction } : {}),
-			// The operator can focus, message and close any live session from the rail.
-			menu: agentMenu(listing.address, label, cwdOpt, hasTabControl, { message: off, focus: off, close: off }),
+			// The operator can focus, message, close tab view, or explicitly stop any live session from the rail.
+			menu: agentMenu(
+				listing.address,
+				label,
+				cwdOpt,
+				hasTabControl,
+				{ message: off, focus: off, close: off, stop: off },
+				[],
+				!ended,
+			),
 		},
 	};
 }
