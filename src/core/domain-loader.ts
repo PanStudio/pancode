@@ -93,7 +93,8 @@ export async function loadDomains<M extends object = DomainContractMap>(
 	modules: ReadonlyArray<AnyDomainModule<NoInfer<M>>>,
 	options: LoadDomainsOptions = {},
 ): Promise<LoadResult<M>> {
-	checkStartOrder(modules.map((mod) => mod.name));
+	const snapshot = [...modules];
+	checkStartOrder(snapshot.map((mod) => mod.name));
 	// Written only under the module's own name with the bundle its
 	// NamedDomainModule type fixes to M[name], which is what makes the read cast sound.
 	const contracts = new Map<string, unknown>();
@@ -136,7 +137,7 @@ export async function loadDomains<M extends object = DomainContractMap>(
 	let stopping: Promise<void> | undefined;
 	const stop = (signal?: AbortSignal): Promise<void> => (stopping ??= stopAll(signal));
 
-	for (const mod of modules) {
+	for (const mod of snapshot) {
 		const name = mod.name;
 		if (options.beforeEach) {
 			try {

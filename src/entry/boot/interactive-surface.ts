@@ -34,6 +34,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		clampAtScope,
 		commitExtensionHooks,
 		commitSetting,
+		commitSettings,
 		config,
 		contextDomain,
 		createRoutedSession,
@@ -385,8 +386,13 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		onSelectModel: ({ connection, model }, scope, source) =>
 			selectAtScope({ connection, model }, scope, source ?? "settings-ui"),
 		// An edit names its surface; one that names none came from an overlay.
-		writeSettings: (next) => applySettingsBlob(next, "settings-ui"),
+		writeSettings: (next, previous) => applySettingsBlob(next, "settings-ui", previous),
 		commitSetting: (id, next, scope, source) => commitSetting(id, next, scope, source ?? "settings-ui"),
+		...(commitSettings
+			? {
+					commitSettings: (ids, next, scope, source) => commitSettings(ids, next, scope, source ?? "settings-ui"),
+				}
+			: {}),
 		settingOrigin,
 		...(session
 			? {

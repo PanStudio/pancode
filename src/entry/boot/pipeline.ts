@@ -1053,6 +1053,7 @@ async function runBootRuntime(
 		commitAcpSafeSettings: settings.commitAcpSafeSettings,
 		commitExtensionHooks: extensionsBoot.commitExtensionHooks,
 		commitSetting: settings.commitSetting,
+		commitSettings: settings.commitSettings,
 		config,
 		contextDomain: sessionStart.contextDomain,
 		createRoutedSession: settings.createRoutedSession,

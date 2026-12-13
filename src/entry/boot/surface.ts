@@ -122,6 +122,7 @@ export interface BootSurfaceInput {
 	commitAcpSafeSettings: SessionSettingsView["commitAcpSafeSettings"];
 	commitExtensionHooks: () => ExtensionReloadOutcome;
 	commitSetting: SessionSettingsView["commitSetting"];
+	commitSettings?: SessionSettingsView["commitSettings"];
 	config: ConfigContract | undefined;
 	contextDomain: ContextContract | undefined;
 	createRoutedSession: SessionSettingsView["createRoutedSession"];

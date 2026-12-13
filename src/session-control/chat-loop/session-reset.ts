@@ -54,8 +54,19 @@ export function createChatLoopSessionReset(
 			// An interview another session or branch closed never answers this one's continuations (C-25).
 			state.promptInterview = undefined;
 			turnRuntime.cancelRunWatchdog();
+			state.sessionResetAtSeq = state.submitSeq;
 			state.sessionResetSettlement = state.activeSubmit;
 			state.streaming = false;
+			state.activeUserTurnId = null;
+			state.lastStepPipeline = null;
+			state.turnSealedCompletion = null;
+			state.turnCompletion = null;
+			state.stepTurnScope = null;
+			state.currentAskUserPolicy = undefined;
+			state.boundaryStop = null;
+			state.budgetRoll = null;
+			state.loopGuardFailure = null;
+			state.stepPolicyStop = null;
 			// The reset ends the run outside its settlement, so its last request is no prefix the next turn extends.
 			loop.keepalive.cancel();
 			state.pendingPreTurnRead?.abort();

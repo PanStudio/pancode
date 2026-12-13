@@ -410,6 +410,10 @@ export interface ChatTurnState {
 	stepTurnScope: { evidence: SubmitEvidence; continuation: boolean } | null;
 	/** Settlement tracking for whenSettled(): every submit still going, coerced to never reject so shutdown ordering cannot throw. */
 	activeSubmit: Promise<void>;
+	/** Monotonic sequence assigned to each tracked submit; paired with `sessionResetAtSeq` so a submit never awaits itself on reset. */
+	submitSeq: number;
+	/** `submitSeq` at the last `resetForSession`, so submits already in `sessionResetSettlement` await only their own prior submits. */
+	sessionResetAtSeq: number;
 	sessionResetSettlement: Promise<void>;
 	machinePreparation: { token: object; runtime: AgentRuntime | null } | null;
 	machineTurnRunning: object | null;
@@ -652,6 +656,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "promptToolLimits"
 	| "runEvidence"
 	| "runtime"
+	| "sessionResetAtSeq"
 	| "sessionResetSettlement"
 	| "sessionToolLimits"
 	| "submitGeneration"
@@ -713,10 +718,10 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "turnToolNames"
 >;
 
-/** chat-loop/admission: tracks every submit still going and reads the stop serial a ticket carries. */
+/** chat-loop/admission: tracks every submit still going and reads the stop serial and generation a ticket carries. */
 export type ChatLoopAdmissionState = TurnStateView<
-	"operatorStopSerial",
-	"activeSubmit" | "machinePreparation" | "turnActive"
+	"operatorStopSerial" | "submitGeneration",
+	"activeSubmit" | "machinePreparation" | "submitSeq" | "turnActive"
 >;
 
 /** chat-loop/preparation: owns the preparation phase the composer renders. */
@@ -782,23 +787,35 @@ export type ChatLoopSessionResetState = TurnStateView<
 	| "pendingVisionSidecar"
 	| "runtime"
 	| "sessionToolLimits"
-	| "submitOwner",
+	| "submitOwner"
+	| "submitSeq",
 	| "activeSkillSurface"
+	| "activeUserTurnId"
+	| "boundaryStop"
+	| "budgetRoll"
 	| "continuityAtMs"
+	| "currentAskUserPolicy"
 	| "currentPendingSkillPolicy"
 	| "currentTurnConstraints"
 	| "lastHistoricalImageNoticeKey"
 	| "lastRunSnapshot"
+	| "lastStepPipeline"
 	| "lastTurnId"
+	| "loopGuardFailure"
 	| "nextRequestNavigation"
 	| "nextRequestPrepared"
 	| "operatorTurnsBefore"
 	| "promptInterview"
 	| "queueSessionId"
 	| "replayedContextMessages"
+	| "sessionResetAtSeq"
 	| "sessionResetSettlement"
+	| "stepPolicyStop"
+	| "stepTurnScope"
 	| "streaming"
 	| "submitGeneration"
+	| "turnCompletion"
+	| "turnSealedCompletion"
 >;
 
 /** chat-loop/session-commands: reads the turn scope an operator session command narrows or resumes. */
@@ -907,6 +924,8 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		lastStepPipeline: null,
 		stepTurnScope: null,
 		activeSubmit: Promise.resolve(),
+		submitSeq: 0,
+		sessionResetAtSeq: 0,
 		sessionResetSettlement: Promise.resolve(),
 		machinePreparation: null,
 		machineTurnRunning: null,

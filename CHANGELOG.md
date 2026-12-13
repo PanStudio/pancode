@@ -9,7 +9,7 @@
 - A bash check moved to the background with Alt+B or `background: true` no longer settles as passed on hand-over; its exit status settles the check once `monitor` collects the finished command.
 - Saving settings through the full-settings path now patches only the fields that changed instead of copying project or host layer values into user settings.
 - Dispatch results now report a partly finished worker whose changes were kept as `partial, changes kept` with its own `partial=` header count, matching `collect` and `monitor`.
-- Tailscale peer names, OS labels, tailnet names and owner logins are now stripped of ANSI escapes, control bytes and bidi marks and capped at 128 characters.
+- Tailscale peer names, OS labels, tailnet names and display owner logins are now stripped of ANSI escapes, control bytes and bidi marks and capped at 128 characters; the owner login used for Tailscale Serve auth keeps its full length.
 - The fullscreen transcript search box now opens inside the primary scroll view beneath the header instead of covering it.
 - Safety checks read Git commands one way everywhere: a redirect such as `2>/dev/null` after `git remote -v` no longer makes it look like a remote change, `git --attr-source <tree> reset --hard` is recognized as a reset, and `git add` inside `sh -c` is no longer treated as a plain task commit.
 - `pancode fleet run` with no playbook prints the same `--var k=v` usage line its `--help` shows.
