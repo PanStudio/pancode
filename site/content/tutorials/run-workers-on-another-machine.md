@@ -59,14 +59,14 @@ In the terminal, `/settings workers` opens the Workers area. **Add SSH host** as
 
 Labels such as `--labels gpu,build` are your declarations. They do not prove the hardware or memory a host has. Removing a host with `pancode fleet hosts remove gpu-node` leaves its remote files in place.
 
-### Find a host with Tailscale
+### Find my machines
 
 ```sh
 pancode fleet hosts discover
 pancode fleet hosts setup gpu-node --host gpu-node.example-tailnet.ts.net
 ```
 
-Discovery reads `tailscale status --json` when Tailscale is installed and running, lists peers, and marks the ones already registered. It grants no SSH access. Prefer a LAN endpoint you have checked when both machines share a network; PanCode uses the address you configure and never switches on its own.
+`pancode fleet hosts discover` (and **Find my machines** in `/settings workers`) lists your own computers from `tailscale status --json` and SSH config aliases, and marks the ones already registered. From Tailscale it filters out other users' peers, tagged or shared peers and phones, notes that Windows computers cannot run workers, and shows online or offline status without checking SSH readiness. It grants no SSH access. Prefer a LAN endpoint you have checked when both machines share a network; PanCode uses the address you configure and never switches on its own.
 
 ## Prepare the project
 

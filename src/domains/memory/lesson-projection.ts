@@ -40,7 +40,7 @@ import type { MemoryClaimCommand, MemoryRecord } from "./types.js";
 import { collapseWhitespace } from "./util.js";
 
 /** `note`: an unpromoted fix claim a failed call matched; it rides only `_variant`, labelled unverified (DESIGN 4.4). */
-export type KeptLessonApproval = "operator" | "automatic" | "note";
+type KeptLessonApproval = "operator" | "automatic" | "note";
 
 export interface KeptLesson {
 	readonly id: string;

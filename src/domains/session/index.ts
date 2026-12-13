@@ -114,7 +114,6 @@ export {
 	attachToMemberGoal,
 	editMemberGoal,
 	effectiveThreadId,
-	GoalChangedError,
 	listGoalMembers,
 	moveGoalMember,
 	threadFolders,

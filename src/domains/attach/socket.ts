@@ -27,7 +27,7 @@ export const ATTACH_WINDOWS_ERROR = "attach needs a Unix domain socket, which th
 /** A client that reads this far behind the host is dropped rather than buffered without bound. */
 const CLIENT_BACKLOG_MAX_BYTES = 4 * 1024 * 1024;
 /** Largest single NDJSON line a client buffers from a host before treating the link as corrupt/overflowed. */
-export const ATTACH_SERVER_LINE_MAX_BYTES = 2 * 1024 * 1024;
+const ATTACH_SERVER_LINE_MAX_BYTES = 2 * 1024 * 1024;
 
 export function attachSocketPath(sessionId: string): string {
 	assertSafeId(sessionId, "session");

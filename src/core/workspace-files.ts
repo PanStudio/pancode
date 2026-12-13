@@ -55,7 +55,7 @@ const DEFAULT_WORKSPACE_FALLBACK_LIMITS: Readonly<WorkspaceFallbackLimits> = Obj
  * workspace within its resource contract. Callers must never publish the
  * partial prefix as an authoritative file set.
  */
-export class WorkspaceEnumerationLimitError extends Error {
+class WorkspaceEnumerationLimitError extends Error {
 	readonly code = "WORKSPACE_ENUMERATION_LIMIT";
 
 	constructor(

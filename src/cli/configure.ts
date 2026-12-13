@@ -153,8 +153,10 @@ async function pickEntry(
 		const hint = typeof entry.hint === "function" ? entry.hint() : entry.hint;
 		out.write(`${rail}${index + 1}. ${entry.label}${hint === undefined ? "" : `  (${hint})`}\n`);
 	});
-	out.write(`${rail}b. ${backLabel}\n${rail}q. Quit\n`);
-	const answer = await ask(rl, "\nSelection", "b");
+	// At the top level going back is quitting, so the menu lists one way out instead of two (#53).
+	const topLevel = backLabel === "quit";
+	out.write(topLevel ? `${rail}q. Quit\n` : `${rail}b. ${backLabel}\n${rail}q. Quit\n`);
+	const answer = await ask(rl, "\nSelection", topLevel ? "q" : "b");
 	if (answer === null) return { kind: "quit" };
 	const trimmed = answer.trim().toLowerCase();
 	if (trimmed === "b" || trimmed === "back" || trimmed.length === 0) return { kind: "back" };
@@ -252,7 +254,12 @@ async function runConfigSectionsMenu(
 	}
 }
 
-async function runConfigLauncher(rl: ConfigurePrompts, streams: ConfigureStreams, verify = true): Promise<number> {
+async function runConfigLauncher(
+	rl: ConfigurePrompts,
+	streams: ConfigureStreams,
+	verify: boolean,
+	startsChat: boolean,
+): Promise<number> {
 	let selected = 0;
 	const exitCode = () => (mainRoute(readSettings()) ? 0 : 130);
 	for (;;) {
@@ -278,7 +285,7 @@ async function runConfigLauncher(rl: ConfigurePrompts, streams: ConfigureStreams
 		if (selected === 0) {
 			try {
 				const mode = readSettings().connections.length === 0 ? "first" : "add";
-				if ((await runConnectionWizard(rl, streams, { mode, verify })).kind === "saved") return 0;
+				if ((await runConnectionWizard(rl, streams, { mode, verify, startsChat })).kind === "saved") return 0;
 			} catch (error) {
 				// A quit leaves like the launcher's own quit, by main route and without a second cancel note,
 				// and Esc at the failure notice comes back here (#53).
@@ -362,7 +369,7 @@ async function runInteractive(
 	// a second welcome above the wizard's own and offer three entries that lead nowhere with no connection.
 	if (canRunOnboarding(streams) && startsChat && readSettings().connections.length === 0)
 		return runOnboardingWizard(streams, { mode: "first", startsChat, verify: defaults.verify !== false });
-	if (canRunOnboarding(streams)) return runConfigLauncher(rl, streams, defaults.verify !== false);
+	if (canRunOnboarding(streams)) return runConfigLauncher(rl, streams, defaults.verify !== false, startsChat);
 
 	if (readSettings().connections.length === 0) {
 		// Dumb terminals retain the numbered setup path.

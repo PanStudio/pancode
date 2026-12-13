@@ -3,8 +3,9 @@
 /**
  * System One route resolution through role `decide` (or `triage` for typed steering triage).
  *
- * `targets` of the resolved role are the ordered engines: a target whose runtime implements `decide` runs engine kind
- * `systemone`, and any other runs `llm`. Nothing here constructs an engine, reads a credential or sends a request.
+ * `targets` of the resolved role are the ordered engines: a matching `systemOne.engines` entry sets `kind` when
+ * declared; otherwise a target whose runtime implements `decide` runs engine kind `systemone`, and any other runs
+ * `llm`. Nothing here constructs an engine, reads a credential or sends a request.
  */
 
 import type { PancodeSettings } from "../../core/config.js";
@@ -54,7 +55,8 @@ function matchingDeclaredEngine(
 
 /**
  * Resolve role `decide` (or `triage`) through `resolveSideRoute`. Each target in `targets` becomes one ordered
- * engine: a target whose runtime implements `decide` runs engine kind `systemone`, any other runs `llm`.
+ * engine: a matching `systemOne.engines` entry sets `kind` when declared; otherwise a target whose runtime implements
+ * `decide` runs engine kind `systemone`, and any other runs `llm`.
  */
 export function resolveDecideRoutes(
 	settings: Readonly<PancodeSettings>,
@@ -75,8 +77,9 @@ export function resolveDecideRoutes(
 		const decides = connectionImplementsDecide(providers, connection);
 		const declared = matchingDeclaredEngine(settings, connection.id, entry.model);
 		const bootMeta = findBuiltinRuntimeBootMetadata(connection.runtime);
-		const kind: EngineSettings["kind"] = decides ? "systemone" : "llm";
-		const model = entry.model ?? declared?.model ?? (decides ? bootMeta?.decisionAlias?.defaultModel : undefined);
+		const kind: EngineSettings["kind"] = declared?.kind ?? (decides ? "systemone" : "llm");
+		const model =
+			entry.model ?? declared?.model ?? (kind === "systemone" ? bootMeta?.decisionAlias?.defaultModel : undefined);
 		const profile =
 			kind === "systemone"
 				? ((declared?.kind === "systemone" ? declared.profile : undefined) ?? bootMeta?.decisionAlias?.profile)

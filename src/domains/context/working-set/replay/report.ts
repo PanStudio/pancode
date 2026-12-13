@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { WorkingSetSettings } from "../../../../core/defaults.js";
 import { resolveComposedPolicy } from "../policies/compose.js";
-import { resolveWorkingSetProfile, settingsUnderProfile } from "../policies/profiles.js";
+import { resolveWorkingSetProfile } from "../policies/profiles.js";
 import type { ReplayLoadCascade } from "./load-pancode.js";
 import type { ReplayMetricAggregate, ReplayMetrics } from "./metrics.js";
 
@@ -63,15 +63,14 @@ function reasonObject(result: ReplayPolicyResult): Record<string, { items: numbe
 
 function profileObject(input: ReplayReportInput) {
 	const profile = resolveWorkingSetProfile(input.config.settings);
-	const effective = settingsUnderProfile(input.config.settings, profile);
 	return {
 		id: profile.id,
-		protectLastSteps: effective.protectLastSteps,
-		minEvictableTokens: effective.minEvictableTokens,
+		protectLastSteps: input.config.settings.protectLastSteps,
+		minEvictableTokens: input.config.settings.minEvictableTokens,
 		pinLastNumericBash: profile.pinLastNumericBash ?? 0,
 		pinLastReadOfEdited: [...(profile.pinLastReadOfEdited ?? [])],
 		pinRecalledTwice: Object.fromEntries(
-			input.config.policies.map((id) => [id, resolveComposedPolicy(id, { profile })?.pinRecalledTwice ?? false]),
+			input.config.policies.map((id) => [id, resolveComposedPolicy(id)?.pinRecalledTwice ?? false]),
 		),
 		ageOrder: profile.ageOrder,
 	};

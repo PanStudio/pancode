@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
+import { scanShellLike } from "../../core/shell-scan.js";
 import { isProjectVerifierCheckId, isVerificationScriptName } from "../../core/verification-scripts.js";
 import { PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "../../tools/verify/catalog.js";
 import { trustVerdict } from "../evidence/trust-projection.js";
@@ -25,7 +26,6 @@ import {
 	validationCheckId,
 } from "./finish-entries.js";
 import { runScriptCommand } from "./run-script-command.js";
-import { scanShellLike } from "./shell-scan.js";
 
 /**
  * Receipt-based validation evidence over the recent window: shell and operator

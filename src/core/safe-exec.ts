@@ -141,8 +141,8 @@ interface SafeCommandOutputSink {
 	retainTailBytes?: number;
 }
 
-export const SAFE_EXEC_DEFAULT_RETAIN_HEAD_BYTES = 4096;
-export const SAFE_EXEC_DEFAULT_RETAIN_TAIL_BYTES = 16 * 1024;
+const SAFE_EXEC_DEFAULT_RETAIN_HEAD_BYTES = 4096;
+const SAFE_EXEC_DEFAULT_RETAIN_TAIL_BYTES = 16 * 1024;
 /** Time the process group gets after SIGTERM before SIGKILL follows. */
 export const SAFE_EXEC_DEFAULT_KILL_GRACE_MS = 3000;
 /** After SIGKILL, how long the runner waits for the group to disappear before it gives up and says so. */
@@ -1113,7 +1113,7 @@ export function runStagingCommandSync(
 		spawnOptions,
 	);
 	if (sandbox.kind === "sandboxed") sandbox.afterExit();
-	const spawnFailed = result.pid === undefined || result.pid === 0;
+	const spawnFailed = result.pid === undefined || result.pid <= 0;
 	launch.settle({
 		outcome: spawnFailed ? "launch-failed" : "ran",
 		exitCode: result.status,
@@ -1121,8 +1121,8 @@ export function runStagingCommandSync(
 			? null
 			: writeDeniedHint(facts, result.status, () => `${result.stderr ?? ""}\n${result.stdout ?? ""}`, sandboxWriteRefused),
 	});
-	// The leader is reaped, so what is left in its group is only what it started.
-	if (result.pid !== undefined && process.platform !== "win32") {
+	// The leader is reaped, so what is left in its group is only what it started; pid 0 means spawn failed.
+	if (result.pid !== undefined && result.pid > 0 && process.platform !== "win32") {
 		try {
 			process.kill(-result.pid, 0);
 			process.kill(-result.pid, "SIGKILL");

@@ -22,16 +22,14 @@ import type {
 	SessionMeta,
 	TurnInput,
 } from "./contract.js";
-import { hostSkillReceiptDigest, type LabelEntry, type SessionEntry, type SkillActivationEntry } from "./entries.js";
+import { hostSkillReceiptDigest, type SessionEntry, type SkillActivationEntry } from "./entries.js";
 import { listSessionListing, listSessionsForCwd, resolveSessionIdForCwd } from "./history.js";
 import {
 	appendEntry,
 	appendTurn,
 	buildInitialThinkingEntries,
-	newTurnId,
 	persistSessionMeta,
 	readCurrentEntries,
-	replaceEntries,
 	reserveSession,
 	resumeSessionState,
 	type SessionManagerState,
@@ -47,7 +45,7 @@ import {
 	threadStoreGeneration,
 } from "./thread-store.js";
 import { type ForkResult, forkFromState, forkSessionAtRest } from "./tree/fork.js";
-import { appendEntryToSessionFile, readTreeBundle, removeSessionDirectory, tombstoneSession } from "./tree/manager.js";
+import { readTreeBundle, removeSessionDirectory } from "./tree/manager.js";
 import {
 	activePinnedLeafTurnId,
 	buildTreeSnapshot,
@@ -576,10 +574,6 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			if (!state) throw new Error("session.appendEntry: no current session");
 			return appendEntry(state, entry);
 		},
-		replaceEntries(entries) {
-			if (!state) throw new Error("session.replaceEntries: no current session");
-			replaceEntries(state, entries);
-		},
 		recordSkillActivation: (activation) => recordSkillActivation(activation),
 		recordHostSkillActivation(activation, turnId, body) {
 			const request =
@@ -661,29 +655,19 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			return presented(state.meta);
 		},
 		editLabel(turnId, label, sessionId) {
-			const targetId = sessionId ?? state?.meta.id;
-			if (!targetId) throw new Error("session.editLabel: no sessionId provided and no current session");
+			if (!state) throw new Error("session.editLabel: no current session");
+			if (sessionId !== undefined && sessionId !== state.meta.id) {
+				throw new Error("session.editLabel: can only label turns in the current session");
+			}
 			// Label entries are side-car metadata; they do not project into
 			// tree.json (engine `appendEntry` path leaves non-message entries
 			// off the tree), so parentTurnId is left null.
-			if (state && state.meta.id === targetId) {
-				appendEntry(state, {
-					kind: "label",
-					parentTurnId: null,
-					targetTurnId: turnId,
-					label,
-				} as SessionEntryInput);
-				return;
-			}
-			const entry: LabelEntry = {
+			appendEntry(state, {
 				kind: "label",
-				turnId: newTurnId(),
 				parentTurnId: null,
-				timestamp: new Date().toISOString(),
 				targetTurnId: turnId,
 				label,
-			};
-			appendEntryToSessionFile(targetId, entry);
+			} as SessionEntryInput);
 		},
 		setName(name, sessionId) {
 			const targetId = sessionId ?? state?.meta.id;
@@ -704,13 +688,12 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			}
 			nameOtherSession(targetId, name);
 		},
-		deleteSession(id, opts) {
+		deleteSession(id) {
 			if (state?.meta.id === id) {
 				throw new Error("session.deleteSession: refusing to delete the currently open session; close() first");
 			}
 			const closing = closingWriters.get(id);
-			if (opts?.keepFiles) tombstoneSession(id, closing);
-			else removeSessionDirectory(id, closing);
+			removeSessionDirectory(id, closing);
 			noteSessionDeleted(id);
 		},
 		bindWorkingDirectory(cwd) {

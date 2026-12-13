@@ -40,7 +40,7 @@ import type {
 } from "./thread-contract.js";
 
 /** What the caller observed has moved on: the member changed goal, or the goal changed revision. Refresh and retry. */
-export class GoalChangedError extends Error {
+class GoalChangedError extends Error {
 	constructor(message = "Goal changed; refresh first") {
 		super(message);
 		this.name = "GoalChangedError";

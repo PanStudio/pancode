@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { gitCallIdentity } from "../../core/git-inspect.js";
+import { shellCommandOnlyReads } from "../../core/read-only-calls.js";
 import { isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import { dispatchMutatedParentWorkspace } from "../../domains/dispatch/workspace-mutation.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../../domains/middleware/types.js";
 import { hashToolCall } from "../../domains/safety/loop-detector.js";
-import { gitCallIdentity } from "../../tools/git-inspect.js";
 import { clipFailure, crossArgumentResultMessage } from "../loop-guard-reasons.js";
-import { callIdentity, shellCommandOnlyReads, stagnationFingerprint } from "../loop-guard-repeat.js";
+import { callIdentity, stagnationFingerprint } from "../loop-guard-repeat.js";
 import {
 	BASH_REPEAT_CREDIT_MS,
 	bumpBoundedCounter,

@@ -12,14 +12,14 @@
 
 import { sha256Hex } from "../../core/hash.js";
 import { memoryRouteJson } from "../../lib/secrets/memory-route.js";
-import { createRedactionTally, redactSecretsPreservingMarkers } from "../../lib/secrets/redact.js";
+import { createRedactionTally } from "../../lib/secrets/redact.js";
 import { MEMORY_DISTILL_SYSTEM_PROMPT } from "../prompts/memory-intervention.js";
+import { isEvidenceRef } from "./command-evidence.js";
 import {
 	distillClusterKey,
 	findBlockingTombstone,
 	isMemoryRecordExpiredByField,
 	readMemoryDecisions,
-	readMemoryTombstones,
 } from "./forget.js";
 import { operatorDecided } from "./guardian-gate.js";
 import { lessonSubject } from "./lesson-evidence.js";
@@ -27,7 +27,7 @@ import { repositoryApplies } from "./operations.js";
 import { OPERATOR_STATEMENT_MAX_CHARS, operatorStatementHoldsSecret } from "./operator-statement.js";
 import { memoryRevision } from "./promotion.js";
 import { memoryGateTerms } from "./relevance.js";
-import { mutateMemoryRecords } from "./store.js";
+import { lastObservedAt, mutateMemoryRecords } from "./store.js";
 import { rejectStoredContent } from "./task-memory-output.js";
 import type { TaskMemoryModelClient, TaskMemoryStepUsage } from "./task-memory-policy.js";
 import {
@@ -38,6 +38,7 @@ import {
 	OPERATOR_STATED_KINDS,
 	type OperatorStatedKind,
 } from "./types.js";
+import { redactedNoteText } from "./util.js";
 import { validateMemoryRecord } from "./validate.js";
 
 /** Fewer notes than this are a rewording, not a distillation. */
@@ -61,7 +62,7 @@ export interface DistillCluster {
 	readonly members: ReadonlyArray<MemoryRecord>;
 }
 
-export type DistillOutcome =
+type DistillOutcome =
 	| { readonly kind: "proposed"; readonly record: MemoryRecord }
 	/** The model answered and nothing was filed: no overlap, a refused answer, or a source changed meanwhile. */
 	| { readonly kind: "declined"; readonly why: string };
@@ -198,8 +199,8 @@ export async function distillCluster(
 	if (!checked.valid) return { kind: "declined", why: `invalid proposal: ${checked.issues[0]?.message ?? "unknown"}` };
 	return mutateMemoryRecords<DistillOutcome>(
 		dataDir,
-		(records) => {
-			if (findBlockingTombstone(readMemoryTombstones(dataDir), checked.record) !== null)
+		(records, { fold }) => {
+			if (findBlockingTombstone(fold.tombstones, checked.record) !== null)
 				return { result: { kind: "declined", why: "an operator rejected or forgot this distillation" } };
 			const stale = dropped.find((source) => {
 				const current = records.find((record) => record.id === source.id);
@@ -255,13 +256,7 @@ function unapprovable(members: ReadonlyArray<MemoryRecord>): number {
 }
 
 function newestFirst(left: MemoryRecord, right: MemoryRecord): number {
-	return lastSeen(right).localeCompare(lastSeen(left)) || left.id.localeCompare(right.id);
-}
-
-function lastSeen(record: MemoryRecord): string {
-	let latest = record.lastDeliveredAt ?? record.createdAt;
-	for (const item of record.observations ?? []) if (item.at > latest) latest = item.at;
-	return latest;
+	return lastObservedAt(right).localeCompare(lastObservedAt(left)) || left.id.localeCompare(right.id);
 }
 
 /** The newest members whose text fits one call's input, at most `MEMORY_DISTILLED_FROM_MAX`. */
@@ -345,7 +340,7 @@ function readDistillAnswer(
 	const { text, kind, drop } = value as Record<string, unknown>;
 	if (typeof text !== "string" || !Array.isArray(drop)) return { refused: "text or drop missing" };
 	const tally = createRedactionTally();
-	const words = redactSecretsPreservingMarkers(text, tally).replace(/\s+/gu, " ").trim();
+	const words = redactedNoteText(text, tally);
 	if (words.length === 0 || drop.length === 0) return { refused: "the notes do not overlap" };
 	if (words.length > OPERATOR_STATEMENT_MAX_CHARS) return { refused: `longer than ${OPERATOR_STATEMENT_MAX_CHARS}` };
 	if (tally.count > 0 || operatorStatementHoldsSecret(text)) return { refused: "it looks like a secret" };
@@ -392,8 +387,8 @@ function proposalRecord(
 		// The sources' command and source evidence, which delivery keeps checking, then the sessions they came from.
 		evidenceRefs: union(
 			[
-				...sources.flatMap((record) => record.evidenceRefs.filter((ref) => /^(?:command|source):/u.test(ref))),
-				...sources.flatMap((record) => record.evidenceRefs.filter((ref) => !/^(?:command|source):/u.test(ref))),
+				...sources.flatMap((record) => record.evidenceRefs.filter(isEvidenceRef)),
+				...sources.flatMap((record) => record.evidenceRefs.filter((ref) => !isEvidenceRef(ref))),
 			],
 			DISTILL_EVIDENCE_REFS_MAX,
 		),

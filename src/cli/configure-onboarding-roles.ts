@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
 import { readSettings } from "../core/config.js";
-import { mainRoute, type SetRouteOptions } from "../core/route-layers.js";
+import { mainRoute, routeOf, type SetRouteOptions } from "../core/route-layers.js";
 import { formatRouteTarget, type RouteTarget } from "../core/routes.js";
 import {
 	isOrchestratorEligibleRuntime,
@@ -72,7 +72,13 @@ export async function offerRoleMapAssignment(
 				thinkingLevel: answers.mode === "first" ? (answers.thinking ?? null) : null,
 			}
 		: null;
-	const main = answers.mode === "first" && target ? target : (mainRoute(settings) ?? target);
+	// A main the operator turned off stays off after an add (#53), so the plan must not show the new target as main.
+	const main =
+		answers.mode === "first" && target
+			? target
+			: routeOf(settings, "main").status === "off"
+				? null
+				: (mainRoute(settings) ?? target);
 
 	const liveStatus = onboardingStatusFor(answers, descriptor);
 	const plan = planRoutes({
@@ -94,8 +100,9 @@ export async function offerRoleMapAssignment(
 		wizard.presenter.note(`PanCode will use ${main.model} for everything. Change this later with /model.`);
 	} else {
 		const lines = formatPlanLines(plan);
-		if (lines.length)
-			wizard.presenter.note(["Computed default routes (not written unless you pin them):", ...lines].join("\n"));
+		// One note per route: a single note reflows its lines into one paragraph (#53).
+		if (lines.length) wizard.presenter.note("Computed default routes (not written unless you pin them):");
+		for (const line of lines) wizard.presenter.note(line);
 	}
 
 	if (plan.pendingProposals.length === 0) return;
@@ -106,10 +113,11 @@ export async function offerRoleMapAssignment(
 			wizard,
 			[
 				"",
-				chalk.bold(`Metered route suggestion for ${proposal.role}`),
+				chalk.bold(`Route suggestion for ${proposal.role}`),
 				`  ${proposal.role} -> ${targetText}`,
 				`  ${proposal.reason}`,
-				"  Metered providers are never enabled automatically. Saying no remembers your choice.",
+				"  PanCode never pins a metered provider, or background memory on another Hosted provider, on its own.",
+				"  Saying no remembers your choice.",
 			],
 			[
 				{ value: true, label: `Pin ${proposal.role} to ${targetText}`, hint: "writes user routes" },
@@ -129,12 +137,10 @@ export async function offerRoleMapAssignment(
 		});
 		if (outcome.applied.length > 0) {
 			const summary = outcome.applied.map((item) => `${item.role}=${formatRouteTarget(item.target)}`).join(", ");
-			wizard.presenter.completedStep(`pinned metered route suggestions (${summary})`);
+			wizard.presenter.completedStep(`pinned route suggestions (${summary})`);
 			wizard.answer("Routes", summary);
 		}
 	} catch (error) {
-		wizard.presenter.warn(
-			`Could not save metered route suggestion: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		wizard.presenter.warn(`Could not save route suggestion: ${error instanceof Error ? error.message : String(error)}`);
 	}
 }

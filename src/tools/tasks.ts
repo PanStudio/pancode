@@ -472,36 +472,6 @@ function mutationFromArgs(action: TasksAction, args: Record<string, unknown>): T
 	}
 }
 
-/** `ids` is one action per id, in order, stopping at the first failure (C-24). */
-async function runForEachId(
-	args: Record<string, unknown>,
-	options: ToolInvokeOptions | undefined,
-	runOne: ToolSpec["run"],
-): Promise<ToolResult> {
-	const { ids, ...rest } = args;
-	const action = typeof rest.action === "string" ? rest.action : "";
-	if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string")) {
-		return { kind: "error", message: 'tasks: ids must be a list of task ids, e.g. ids=["t1","t2"]' };
-	}
-	if (rest.id !== undefined) return { kind: "error", message: "tasks: send id or ids, not both" };
-	if (action !== "done" && action !== "block" && action !== "drop") {
-		return {
-			kind: "error",
-			message: `tasks: ids applies to done, block and drop; ${action || "this action"} takes one id`,
-		};
-	}
-	let last: ToolResult = { kind: "error", message: "tasks: ids named no task" };
-	for (const [index, id] of (ids as string[]).entries()) {
-		last = await runOne({ ...rest, id }, options);
-		if (last.kind !== "error") continue;
-		const applied = ids.slice(0, index).join(", ");
-		const skipped = ids.slice(index + 1).join(", ");
-		const parts = [...(applied ? [`${applied} already applied`] : []), ...(skipped ? [`${skipped} not attempted`] : [])];
-		return parts.length > 0 ? { ...last, message: `${last.message} (${parts.join("; ")})` } : last;
-	}
-	return last;
-}
-
 const THREAD_KEYS: ReadonlySet<string> = new Set(["action", "scope", "note"]);
 const NO_GOAL = "tasks: no goal is bound to this session";
 const SETTLE_OPTIONS = { settle: "Settle this goal", keep: "Keep it open" } as const;
@@ -746,7 +716,6 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 				return id;
 			};
 			if (prepared.id !== undefined) prepared.id = taskId(prepared.id);
-			if (Array.isArray(prepared.ids)) prepared.ids = prepared.ids.map(taskId);
 			// `create` with `items` is a plan with tasks under other names (C-24); `complete` aliases `done` (272).
 			if (prepared.action === "complete") prepared.action = "done";
 			if (prepared.action === "create") {
@@ -894,7 +863,7 @@ export function createTasksTool(deps: TasksToolDeps): ToolSpec {
 			if (args.scope !== undefined && args.scope !== "board") {
 				return Promise.resolve({ kind: "error", message: 'tasks: scope must be "board" or "thread"' });
 			}
-			return args.ids === undefined ? spec.run(args, options) : runForEachId(args, options, spec.run);
+			return spec.run(args, options);
 		},
 	};
 }

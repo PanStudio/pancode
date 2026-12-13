@@ -344,7 +344,7 @@ fleet:
 
 `/settings workers` opens **Settings → Workers**; the slash command `/fleet` opens the
 Fleet Runs board instead. **Add SSH host** asks for a name and SSH address, then offers
-**Set up this host** or a test. **Discover with Tailscale** offers peer endpoints.
+**Set up this host** or a test. **Find my machines** lists your own Tailscale computers and SSH config aliases.
 Each SSH row opens check evidence and timestamps plus **Set up this host**, **Test**
 and **Remove this host**. Set up runs the steps of `pancode fleet hosts setup`: it
 shows what it would change on the host (an install, a new or fast-forwarded
@@ -407,7 +407,7 @@ host reports its id through `pancode version --build`. A host too old to
 report one is compared by the commit in its version label. Project compilers,
 dependencies and datasets remain the operator's responsibility.
 
-### LAN endpoints and optional Tailscale discovery
+### LAN endpoints and Find my machines
 
 Prefer a verified LAN endpoint when the client and host share a network. Use
 Tailscale when it provides the reachable route, with an IP address or MagicDNS
@@ -421,13 +421,17 @@ pancode fleet hosts discover [--json]
 pancode fleet hosts setup host-b --host host-b.example-tailnet.ts.net
 ```
 
-Discovery explicitly reads `tailscale status --json`; Tailscale is optional.
-It requires the daemon to report `Running`, and it shows MagicDNS names, IP
-addresses and reported peer state for at most 128 peers with four addresses each. The CLI lists
-candidates for you to select with `hosts setup` and marks a peer whose name,
-MagicDNS name or address is already a host's SSH address as registered; the TUI
-provides an endpoint picker. Discovery grants no SSH access, runtime compatibility or eligibility.
-An unavailable CLI or daemon produces guidance to sign in or add a host directly.
+`fleet hosts discover` (and **Find my machines** in **Settings → Workers**) lists your own computers from
+`tailscale status --json` and literal SSH config aliases; Tailscale is optional.
+From Tailscale it keeps only peers owned by the same signed-in user, filters out
+other users' peers, tagged or shared peers and phones (reporting a phone count
+separately), notes that Windows computers can send work but cannot run workers,
+and shows each computer's online or offline status without checking SSH or worker
+readiness. The CLI marks a computer whose name, MagicDNS name or address already
+matches a host's SSH address as registered; the TUI opens a machine list picker.
+Discovery grants no SSH access, runtime compatibility or eligibility. When
+Tailscale is unavailable or signed out, discovery reports the reason and still
+lists SSH config aliases so you can add a host directly.
 
 ### Project arrangement
 
@@ -484,7 +488,7 @@ Keep your project checkout, PanCode installation, saved credentials and a termin
 
 From that workstation session you can still register additional machines as SSH
 fleet hosts (`fleet.hosts`) over LAN or Tailscale (use
-`pancode fleet hosts discover` to list Tailscale peers) to scale workers across
+`pancode fleet hosts discover` to list your own Tailscale computers and SSH config aliases) to scale workers across
 machines.
 
 #### Bare `pancode` over `ssh -tt`
@@ -2488,7 +2492,7 @@ hard block.
 - `/fleet`, `Alt+2` (`Ctrl+G` then `2`), and `↓` on an empty composer open the in-process
   Agents hub (grouped by Needs input, Running, and Completed, with
   inline `Space` steering/prompting, and `Enter`/`→` [live stream takeover](#agents-panel-live-stream-and-takeover)). Settings → Workers (`/settings workers`) holds
-  guided SSH add and optional Tailscale discovery, host rows with readiness and capacity,
+  guided SSH add and **Find my machines** (Tailscale and SSH config discovery), host rows with readiness and capacity,
   limits and retries, run history and loops. Open an SSH row for evidence, timestamps, a recorded test, installation preview or
   removal. Routes and route sets live in `/routes` (and **Settings → Models → Routes**) and are edited via `pancode routes`, `settings.yaml`, or `configure_pancode`.
 - `/fleet run <playbook> [--var k=v ...]` compiles the playbook's plan and opens

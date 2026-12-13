@@ -22,7 +22,7 @@
  * file is reported as an issue without aborting anything.
  */
 
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -51,7 +51,6 @@ import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js"
 import {
 	type HookReceiptSink,
 	loadUserHooks,
-	type UserHookAsyncCommandRunner,
 	type UserHookCommandResult,
 	type UserHookCommandRunner,
 	type UserHookDeclarationBatch,
@@ -190,7 +189,7 @@ interface BuildUserHookRegistrationsOptions {
 	workspaceRoot?: string;
 	capturedSources?: CapturedHookSourceSet;
 	recordReceipt: HookReceiptSink;
-	/** A test runner for either phase; production awaits the command except on_compaction. */
+	/** A test runner override; production runs every command hook through the async runner. */
 	runCommand?: UserHookCommandRunner;
 	now?: () => number;
 	/** Operator notice when an already published project's trust changes. */
@@ -219,8 +218,7 @@ export function buildUserHookRegistrations(
 	if (options.capturedSources !== undefined) readOptions.capturedSources = options.capturedSources;
 	const { batches, fileIssues, projectSurface } = readHookSources(readOptions);
 	const loaded = loadUserHooks(batches, { workspaceRoot });
-	const runCommand = options.runCommand ?? spawnSyncCommandRunner(workspaceRoot);
-	const runCommandAsync = options.runCommand !== undefined ? undefined : spawnAsyncCommandRunner(workspaceRoot);
+	const runCommand = options.runCommand ?? spawnAsyncCommandRunner(workspaceRoot);
 	let reportedUntrusted = false;
 	const projectStillTrusted = (): boolean => {
 		const current = captureProjectSurface(options.cwd, "hooks");
@@ -237,7 +235,6 @@ export function buildUserHookRegistrations(
 		userHookToRegistration(hook, {
 			recordReceipt: options.recordReceipt,
 			runCommand,
-			...(runCommandAsync !== undefined ? { runCommandAsync } : {}),
 			...(hook.source.origin === "project" || hook.source.origin === "project.local"
 				? { isTrusted: projectStillTrusted }
 				: {}),
@@ -316,16 +313,48 @@ function prepareHookSpawn(
 	return { launch, planned, command: command ?? "", args, cwd: options.cwd, env: attribution.env };
 }
 
+interface ActiveAsyncHookChild {
+	terminate(): Promise<void>;
+	killSync(): void;
+}
+
+const activeAsyncHookChildren = new Set<ActiveAsyncHookChild>();
+let exitCleanupRegistered = false;
+
+function cleanupActiveHookGroupsOnExit(): void {
+	for (const entry of activeAsyncHookChildren) entry.killSync();
+}
+
+function registerActiveHookChild(entry: ActiveAsyncHookChild): () => void {
+	activeAsyncHookChildren.add(entry);
+	if (!exitCleanupRegistered) {
+		exitCleanupRegistered = true;
+		process.on("exit", cleanupActiveHookGroupsOnExit);
+	}
+	return () => {
+		activeAsyncHookChildren.delete(entry);
+		if (activeAsyncHookChildren.size === 0 && exitCleanupRegistered) {
+			exitCleanupRegistered = false;
+			process.off("exit", cleanupActiveHookGroupsOnExit);
+		}
+	};
+}
+
+/** Terminate any in-flight async hook process groups and wait for them to settle before shutdown. */
+export async function drainActiveHookCommands(): Promise<void> {
+	if (activeAsyncHookChildren.size === 0) return;
+	await Promise.allSettled([...activeAsyncHookChildren].map((entry) => entry.terminate()));
+}
+
 /**
- * Asynchronous production command runner for tool and turn hooks.
- * Runs the argv with no shell, a wall-clock timeout, bounded stdout/stderr buffers, and the same
- * sandbox confinement and environment hygiene as {@link spawnSyncCommandRunner} without blocking
- * the event loop.
+ * Asynchronous production command runner for user middleware hooks.
+ * Runs the argv with no shell, a wall-clock timeout, bounded stdout/stderr buffers,
+ * sandbox confinement and environment hygiene without blocking the event loop.
  */
-function spawnAsyncCommandRunner(
+export function spawnAsyncCommandRunner(
 	workspaceRoot: string = process.cwd(),
 	confine: () => ReadonlyArray<string> = () => layeredConfineList(workspaceRoot),
-): UserHookAsyncCommandRunner {
+): UserHookCommandRunner {
 	return (argv, options): Promise<UserHookCommandResult> => {
 		const prepared = prepareHookSpawn(argv, options, workspaceRoot, confine);
 		if ("immediate" in prepared) return Promise.resolve(prepared.immediate);
@@ -340,6 +369,11 @@ function spawnAsyncCommandRunner(
 			let spawnError: Error | null = null;
 			let killGraceTimer: ReturnType<typeof setTimeout> | undefined;
 			let settleTimer: ReturnType<typeof setTimeout> | undefined;
+			let resolveDone!: () => void;
+			const done = new Promise<void>((res) => {
+				resolveDone = res;
+			});
+			let releaseActive: (() => void) | undefined;
 
 			let child: ChildProcess;
 			try {
@@ -354,6 +388,7 @@ function spawnAsyncCommandRunner(
 			} catch (err) {
 				planned?.afterExit();
 				const record = settleHostLaunch(launch.label, { outcome: "launch-failed", exitCode: null }, planned?.launch);
+				resolveDone();
 				resolve({
 					code: null,
 					timedOut: false,
@@ -386,6 +421,8 @@ function spawnAsyncCommandRunner(
 				clearTimeout(timeoutTimer);
 				if (killGraceTimer !== undefined) clearTimeout(killGraceTimer);
 				if (settleTimer !== undefined) clearTimeout(settleTimer);
+				releaseActive?.();
+				releaseActive = undefined;
 				planned?.afterExit();
 				const record = settleHostLaunch(
 					launch.label,
@@ -395,12 +432,15 @@ function spawnAsyncCommandRunner(
 				const stdout = Buffer.concat(stdoutChunks).toString("utf8");
 				const stderrText = Buffer.concat(stderrChunks).toString("utf8");
 				const stderr = stderrText.length > 0 ? stderrText : (spawnError?.message ?? "");
+				resolveDone();
 				resolve({ code: exitCode, timedOut, stdout, stderr, launch: record });
 			};
 
-			const timeoutTimer = setTimeout(() => {
+			const escalateKill = (): void => {
 				if (settled) return;
 				timedOut = true;
+				clearTimeout(timeoutTimer);
+				if (killGraceTimer !== undefined) return;
 				killGroup("SIGTERM");
 				killGraceTimer = setTimeout(() => {
 					if (settled) return;
@@ -409,7 +449,16 @@ function spawnAsyncCommandRunner(
 					child.stderr?.destroy();
 					settleTimer = setTimeout(() => finish(null, child.pid !== undefined && child.pid > 0), ASYNC_HOOK_KILL_GRACE_MS);
 				}, ASYNC_HOOK_KILL_GRACE_MS);
-			}, options.timeoutMs);
+			};
+
+			const timeoutTimer = setTimeout(escalateKill, options.timeoutMs);
+			releaseActive = registerActiveHookChild({
+				terminate: () => {
+					escalateKill();
+					return done;
+				},
+				killSync: () => killGroup("SIGKILL"),
+			});
 
 			child.stdout?.on("data", (chunk: Buffer) => {
 				if (stdoutBytes >= COMMAND_OUTPUT_MAX_BYTES) return;
@@ -437,44 +486,5 @@ function spawnAsyncCommandRunner(
 				finish(code, child.pid !== undefined && child.pid > 0);
 			});
 		});
-	};
-}
-
-/**
- * The observe-only on_compaction boundary has synchronous callers, including the recall bus subscriber.
- * A command there must finish on this stack, before the caller resumes.
- */
-export function spawnSyncCommandRunner(
-	workspaceRoot: string = process.cwd(),
-	confine: () => ReadonlyArray<string> = () => layeredConfineList(workspaceRoot),
-): UserHookCommandRunner {
-	return (argv, options): UserHookCommandResult => {
-		const prepared = prepareHookSpawn(argv, options, workspaceRoot, confine);
-		if ("immediate" in prepared) return prepared.immediate;
-		const { launch, planned, command, args, cwd, env } = prepared;
-		const result = spawnSync(command, args, {
-			...(cwd !== undefined ? { cwd } : {}),
-			timeout: options.timeoutMs,
-			...(options.input !== undefined ? { input: options.input } : {}),
-			maxBuffer: COMMAND_OUTPUT_MAX_BYTES,
-			encoding: "utf8",
-			shell: false,
-			env,
-		});
-		planned?.afterExit();
-		const record = settleHostLaunch(
-			launch.label,
-			{ outcome: result.pid === undefined || result.pid === 0 ? "launch-failed" : "ran", exitCode: result.status },
-			planned?.launch,
-		);
-		const timedOut = result.error !== undefined && (result.error as NodeJS.ErrnoException).code === "ETIMEDOUT";
-		const stderrText = typeof result.stderr === "string" ? result.stderr : "";
-		return {
-			code: result.status,
-			timedOut,
-			stdout: typeof result.stdout === "string" ? result.stdout : "",
-			stderr: stderrText.length > 0 ? stderrText : !timedOut && result.error !== undefined ? result.error.message : "",
-			launch: record,
-		};
 	};
 }

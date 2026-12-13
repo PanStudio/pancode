@@ -246,8 +246,8 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 				event.role === "observer"
 					? "watching; :brief for a status; :quit leaves"
 					: event.role === "approver"
-						? ":approve / :deny answer a card; :reply answers a question; :brief, :ask <question>; :quit leaves"
-						: "type to message the session; :approve / :deny answer a card; :reply answers a question; :brief, :ask, :interrupt; :quit leaves";
+						? "once the host hands over input control: :approve / :deny answer a card, :reply answers a question; anytime: :brief, :ask <question>, :control; :quit leaves"
+						: "once the host hands over input control: type to message, :approve / :deny, :reply, :interrupt; anytime: :brief, :ask, :control; :quit leaves";
 			const verb = view.handshakes > 1 ? "reconnected" : "attached";
 			return [`${verb} to session ${event.sessionId ?? "(none yet)"} as ${event.clientId}, ${event.role}: ${hint}`];
 		}
@@ -439,16 +439,12 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 	const text = line.replace(/\r$/u, "");
 	if (text.trim().length === 0) return { nothing: true };
 	if (!text.startsWith(":")) {
-		if (view.control !== null) {
-			const held = holderGrantId(view, "message the session");
-			if ("problem" in held) return held;
-			if (looksLikeSlashCommand(text)) return { problem: "slash commands stay with the host operator; send plain text" };
-			return { command: { type: "say", text, ...(held.grantId !== undefined ? { grantId: held.grantId } : {}) } };
-		}
-		if (view.role !== "pair")
+		if (view.role === null || !attachRoleAllows(view.role, "say"))
 			return { problem: `${view.role ?? "a client not yet attached"} cannot message the session` };
+		const held = holderGrantId(view, "message the session");
+		if ("problem" in held) return held;
 		if (looksLikeSlashCommand(text)) return { problem: "slash commands stay with the host operator; send plain text" };
-		return { command: { type: "say", text } };
+		return { command: { type: "say", text, ...(held.grantId !== undefined ? { grantId: held.grantId } : {}) } };
 	}
 	const trimmed = text.slice(1).trim();
 	const [verb = "", id, ...rest] = trimmed.split(/\s+/u);
@@ -494,14 +490,11 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 	}
 	if (verb === "interrupt") {
 		if (id !== undefined) return { problem: ":interrupt takes no arguments" };
-		if (view.control !== null) {
-			const held = holderGrantId(view, "interrupt");
-			if ("problem" in held) return held;
-			return { command: { type: "interrupt", ...(held.grantId !== undefined ? { grantId: held.grantId } : {}) } };
-		}
 		if (view.role === null || !attachRoleAllows(view.role, "interrupt"))
 			return { problem: `${view.role ?? "a client not yet attached"} cannot interrupt` };
-		return { command: { type: "interrupt" } };
+		const held = holderGrantId(view, "interrupt");
+		if ("problem" in held) return held;
+		return { command: { type: "interrupt", ...(held.grantId !== undefined ? { grantId: held.grantId } : {}) } };
 	}
 	if (verb === "ask") {
 		if (view.role === null || !attachRoleAllows(view.role, "ask"))

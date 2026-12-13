@@ -64,14 +64,21 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 	const probe = await testFleetHost(id, projectRoot, { record: false, verifyProject: false, ...ssh });
 	if (!probe.checks.reachable) {
 		write(`  ${probe.detail ?? "unreachable"}`);
-		// A name or network failure is not a key problem; sending the operator to accept a host key would not fix it.
-		write(
-			/could not resolve|name or service not known|nodename nor servname|no route to host|network is unreachable|connection refused|timed out/iu.test(
-				probe.detail ?? "",
-			)
-				? `  Check the address and that ${host.host} is on and reachable from this machine, then run 'pancode fleet hosts setup ${id}'.`
-				: `  Setup needs key-based SSH and a known host key. Run 'ssh ${destination(host)} true' once to accept the host key, then run 'pancode fleet hosts setup ${id}'.`,
-		);
+		const detail = probe.detail ?? "";
+		if (/tailscale ssh requires an additional check|login\.tailscale\.com\/a\//iu.test(detail)) {
+			write(
+				"  This computer asks you to confirm in a browser before it lets you in, so unattended work would stop. Use an SSH key, or change that rule in Tailscale.",
+			);
+		} else {
+			// A name or network failure is not a key problem; sending the operator to accept a host key would not fix it.
+			write(
+				/could not resolve|name or service not known|nodename nor servname|no route to host|network is unreachable|connection refused|timed out/iu.test(
+					detail,
+				)
+					? `  Check the address and that ${host.host} is on and reachable from this machine, then run 'pancode fleet hosts setup ${id}'.`
+					: `  Setup needs key-based SSH and a known host key. Run 'ssh ${destination(host)} true' once to accept the host key, then run 'pancode fleet hosts setup ${id}'.`,
+			);
+		}
 		return { outcome: "unreachable", record: probe, recorded: false };
 	}
 	// Installing on a machine another host holds would only end in a failed check.

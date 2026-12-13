@@ -7,6 +7,7 @@
 
 import { relative } from "../../core/format-time.js";
 import type { PickerDetail } from "../../core/presentation-tier.js";
+import { NO_CHARGE_NOTE } from "../../core/views/data-class-words.js";
 import type { CapabilityFlags } from "../../domains/providers/index.js";
 import { acceptsImageInput } from "../../domains/providers/index.js";
 import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -99,6 +100,9 @@ function selectionStatusRows(row: ModelRow, width: number): string[] {
 			...(healthy ? { drop: 2.5 } : {}),
 		},
 		{ text: selectionStateWords(row), drop: 3, paint: (text) => theme.fg("annotation", text) },
+		...(row.bucket.length > 0
+			? [{ text: row.bucket, drop: 2, paint: (text: string) => chip(theme, text, "muted") }]
+			: []),
 		{ text: authWords(row.authText), drop: 1, paint: (text) => chip(theme, text, "muted") },
 	];
 	return [fitSides(theme, units, [], width).trimEnd()];
@@ -169,6 +173,14 @@ export function formatModelDetail(
 	// In the order a switch is decided on: how much the model holds, how it thinks, what it can do.
 	const keyFacts: Fact[] = withFacts
 		? [
+				...(row.bucket.length > 0
+					? [
+							{
+								label: "data",
+								value: row.freeHosted ? `${row.bucket} ${GLYPH.sep} ${NO_CHARGE_NOTE}` : row.bucket,
+							},
+						]
+					: []),
 				known(context)
 					? { label: "context", value: `${context} tokens` }
 					: {

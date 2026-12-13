@@ -27,7 +27,7 @@ import { coordinateCodewikiWrite } from "../codewiki/coordinator.js";
 import type { Codewiki } from "../codewiki/schema.js";
 import type { Fingerprint } from "../fingerprint.js";
 import { indexProgressSink } from "../progress.js";
-import { readPancodeState, writePancodeState } from "../state.js";
+import { readPancodeState, updatePancodeState } from "../state.js";
 import { assembleWikiTree, pageSourceIndex } from "./assemble.js";
 import { inspectWikiPageEvidence } from "./evidence.js";
 import { isGeneratedWikiFile, listWikiPagesInDir, WIKI_PLAN_FILE, wikiDir, wikiMarkdownFilesInDir } from "./layout.js";
@@ -151,21 +151,15 @@ async function loadOrBuildCodewiki(
 			afterCommit: ({ codewiki, fingerprint, changed }, workspace) => {
 				const prev = readPancodeState(workspace);
 				if (!changed && prev?.orientation) return;
-				writePancodeState(
+				updatePancodeState(
 					workspace,
-					{
-						version: 1,
-						projectType: prev?.projectType ?? projectType,
+					(latest) => ({
+						projectType: latest?.projectType ?? projectType,
 						fingerprint,
 						codewikiVersion: codewiki.version,
-						...(prev?.contextSources ? { contextSources: prev.contextSources } : {}),
-						...(prev?.contextSourceHash ? { contextSourceHash: prev.contextSourceHash } : {}),
-						...(prev?.lastBootstrap ? { lastBootstrap: prev.lastBootstrap } : {}),
-						...(prev?.bootstrapFingerprint ? { bootstrapFingerprint: prev.bootstrapFingerprint } : {}),
-						...(prev?.lastInitAt ? { lastInitAt: prev.lastInitAt } : {}),
-						lastSessionAt: prev?.lastSessionAt ?? generatedAt,
+						lastSessionAt: latest?.lastSessionAt ?? generatedAt,
 						lastIndexedAt: generatedAt,
-					},
+					}),
 					codewiki,
 				);
 			},

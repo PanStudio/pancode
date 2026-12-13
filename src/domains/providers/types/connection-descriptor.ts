@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { DataDeclaration } from "../../../core/data-class.js";
 import type { FundingBinding } from "../../../core/funding-config.js";
 import type { CapabilityFlags } from "./capability-flags.js";
 
@@ -115,6 +116,8 @@ export interface ConnectionDescriptor {
 	lifecycle?: ConnectionLifecycle;
 	modelRouter?: boolean;
 	pricing?: ConnectionPricing | "free";
+	/** Where conversation bytes sent to this connection go (#50). */
+	data?: DataDeclaration;
 	funding?: FundingBinding;
 	cache?: ConnectionCacheSettings;
 	lmstudio?: LmStudioConnectionSettings;

@@ -6,10 +6,10 @@
  * `interface.launchTarget` is `last-project`. Never throws on missing or corrupt state files.
  */
 
-import { createHash } from "node:crypto";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { readBoundedFile } from "./bounded-file.js";
+import { cwdHash } from "./cwd-hash.js";
 import { workspaceConcern } from "./workspace-concern.js";
 import { resolvePancodeDirs } from "./xdg.js";
 
@@ -74,7 +74,7 @@ async function readFolderRows(stateDir: string): Promise<FolderRow[]> {
 				!meta.cwd ||
 				hasControlChars(meta.cwd) ||
 				!isAbsFolder(meta.cwd) ||
-				createHash("sha256").update(resolve(meta.cwd)).digest("hex").slice(0, 16) !== bucket.name
+				cwdHash(meta.cwd) !== bucket.name
 			)
 				continue;
 			const openedAt =

@@ -4,6 +4,7 @@ import { type Static, Type } from "typebox";
 import { Id } from "./common.js";
 import { SettingsReport } from "./settings.js";
 import {
+	AcpDataClassFactSchema,
 	AcpRouteRowSchema,
 	AcpRoutesGetResult,
 	AcpRoutesSetParams,
@@ -29,6 +30,7 @@ export const CliConnections = Type.Object(
 					available: Type.Boolean(),
 					health: text,
 					tier: text,
+					data: Type.Optional(AcpDataClassFactSchema),
 					models: Type.Array(text, { maxItems: 200 }),
 					modelsTruncated: Type.Boolean(),
 					contextWindow: Type.Union([Type.Number(), Type.Null()]),

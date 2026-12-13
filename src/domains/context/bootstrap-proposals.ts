@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, parse, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -11,6 +11,7 @@ import { ensureProjectIgnore, pancodeProjectRoot } from "../../core/project-root
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { gitOutput } from "./bootstrap-git.js";
 import type { HandbookLedgerEntry } from "./bootstrap-types.js";
+import { realpathInside } from "./contained-path.js";
 import { handbookLedgerPath } from "./handbook-ledger.js";
 import { isBootstrapGenerationState, readPancodeState, writePancodeState } from "./state.js";
 
@@ -52,9 +53,10 @@ export function writeLedgerFile(cwd: string, ledger: LedgerFile): void {
  * `--verify` record is kept.
  */
 export function writeHandbookLedger(cwd: string, entries: ReadonlyArray<HandbookLedgerEntry>): void {
-	const commit = gitOutput(cwd, ["rev-parse", "HEAD"])?.trim() || null;
-	const { verifiedCommit, verifiedAt, verification } = readLedgerFile(cwd);
-	writeLedgerFile(cwd, {
+	const root = pancodeProjectRoot(cwd);
+	const commit = gitOutput(root, ["rev-parse", "HEAD"])?.trim() || null;
+	const { verifiedCommit, verifiedAt, verification } = readLedgerFile(root);
+	writeLedgerFile(root, {
 		version: 1,
 		commit,
 		entries: entries.map((entry) => ({ ...entry, commit })),
@@ -110,16 +112,23 @@ const PROPOSAL_TARGETS: ReadonlySet<string> = new Set(["PANCODE.md", "PANCODE.ov
 
 /** The handbook a proposal's sidecar names, when it is a handbook inside the project; PANCODE.md otherwise. */
 function proposalTarget(cwd: string, named: unknown): string | null {
-	if (named === undefined) return join(cwd, "PANCODE.md");
-	if (typeof named !== "string") return null;
-	const target = resolve(named);
-	const inside = relative(resolve(cwd), target);
+	const root = resolve(cwd);
+	const target =
+		named === undefined ? join(root, "PANCODE.md") : typeof named === "string" ? resolve(root, named) : null;
+	if (target === null) return null;
+	const inside = relative(root, target);
 	if (relativePathEscapes(inside) || !PROPOSAL_TARGETS.has(basename(target))) return null;
+	if (!realpathInside(dirname(target), root)) return null;
+	try {
+		if (lstatSync(target).isSymbolicLink()) return null;
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") return null;
+	}
 	return target;
 }
 
 function proposalsDir(cwd: string): string {
-	return join(cwd, ".pancode", "proposals");
+	return resolve(cwd, ".pancode", "proposals");
 }
 
 /** A proposal's id: its file name without `PANCODE-` and `.md`, which `--accept` takes. */
@@ -186,7 +195,7 @@ export function dropVerifyVerdicts(cwd: string, handbookPath: string): void {
 function recordAcceptedProposal(cwd: string, handbookPath: string, generation: unknown): void {
 	dropVerifyVerdicts(cwd, handbookPath);
 	const state = readPancodeState(cwd);
-	if (state && handbookPath === join(cwd, "PANCODE.md") && isBootstrapGenerationState(generation))
+	if (state && handbookPath === resolve(cwd, "PANCODE.md") && isBootstrapGenerationState(generation))
 		writePancodeState(cwd, { ...state, lastBootstrap: generation });
 }
 
@@ -203,7 +212,10 @@ export function acceptHandbookProposal(cwd: string, ref?: string): AcceptProposa
 	let sidecar: { sourceHash?: unknown; proposalHash?: unknown; handbookPath?: unknown; generation?: unknown };
 	let bytes: Buffer;
 	try {
-		sidecar = JSON.parse(readFileSync(`${proposalPath}.json`, "utf8")) as typeof sidecar;
+		const parsed: unknown = JSON.parse(readFileSync(`${proposalPath}.json`, "utf8"));
+		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+			return { ok: false, proposalPath, reason: "the proposal or its .json sidecar cannot be read" };
+		sidecar = parsed as typeof sidecar;
 		bytes = readFileSync(proposalPath);
 	} catch {
 		return { ok: false, proposalPath, reason: "the proposal or its .json sidecar cannot be read" };

@@ -12,6 +12,7 @@ import { createDispatchDedupRegistration } from "../../domains/dispatch/dedup.js
 import { configureRunEventJournal } from "../../domains/dispatch/run-event-journal.js";
 import { createStaleEditGuardRegistration } from "../../domains/memory/compaction/stale-edit-guard.js";
 import type { MiddlewareRegistrar } from "../../domains/middleware/contract.js";
+import { createFolderMoveReminderRegistration } from "../../domains/middleware/folder-move-reminder.js";
 import { formatRegistrationConflict, writeMiddlewareDiagnosticToStderr } from "../../domains/middleware/index.js";
 import { createLocalClockReminderRegistration } from "../../domains/middleware/local-clock-reminder.js";
 import { createStaleBuildReminderRegistration } from "../../domains/middleware/stale-build-reminder.js";
@@ -236,6 +237,16 @@ export function buildBootGuards(input: BootGuardsInput) {
 	// local models only comply when the instruction rides the user message.
 	middlewareRegistrar.registerHook(createTaskBoardReminderRegistration());
 	middlewareRegistrar.registerHook(createStaleBuildReminderRegistration());
+	if (session) {
+		// Read full file order rather than activePath so a newly appended move record at the fork tip is always seen (#31).
+		middlewareRegistrar.registerHook(
+			createFolderMoveReminderRegistration({
+				sessionId: () => session.current()?.id,
+				sessionCwd: () => session.current()?.cwd,
+				readEntries: () => session.readEntries(),
+			}),
+		);
+	}
 	middlewareRegistrar.registerHook(createLocalClockReminderRegistration());
 	return { activePathEntries, loopGuard, protectedArtifactsGuard, resolvedSettings };
 }

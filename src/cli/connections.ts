@@ -2,16 +2,21 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
 import { readSettings, updateSettings } from "../core/config.js";
+import { type DataClassFact, dataClassOf } from "../core/data-class.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { parseDuration } from "../core/duration.js";
 import { mainRoute } from "../core/route-layers.js";
+import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
+import { dataClassWord, NO_CHARGE_NOTE } from "../core/views/data-class-words.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
 import { missingVllmHarmonyFlags } from "../domains/providers/harmony-server.js";
 import {
 	endpointCapacityForStatus,
+	isModelRoutedRuntime,
 	isOrchestratorEligibleRuntime,
+	resolveEffectivePricing,
 	runtimeEnforcement,
 	runtimeListsModelsLive,
 } from "../domains/providers/index.js";
@@ -105,6 +110,9 @@ function parseListArgs(args: ReadonlyArray<string>): ListArgs {
 			if (value === undefined) throw new Error("--tools-timeout requires a duration");
 			const duration = parseDuration(value, { bareUnit: "s" });
 			if (!duration.ok) throw new Error(`--tools-timeout: ${duration.message}`);
+			if (duration.ms > MAX_TIMER_DELAY_MS) {
+				throw new Error(`--tools-timeout must be no longer than ${Math.floor(MAX_TIMER_DELAY_MS / 1000)} seconds`);
+			}
 			parsed.toolsTimeoutMs = duration.ms;
 			i += 1;
 			continue;
@@ -388,6 +396,7 @@ interface ConnectionTableRow {
 	auth: string;
 	url: string;
 	model: string;
+	data: string;
 	health: string;
 	caps: string;
 	notes: string;
@@ -397,7 +406,16 @@ type ConnectionTableColumn = Exclude<keyof ConnectionTableRow, "notes">;
 type ConnectionTableWidths = Record<ConnectionTableColumn, number>;
 
 /** The tier is each group's heading, so it is not also a column. */
-const TABLE_COLUMNS: ReadonlyArray<ConnectionTableColumn> = ["id", "runtime", "auth", "url", "model", "health", "caps"];
+const TABLE_COLUMNS: ReadonlyArray<ConnectionTableColumn> = [
+	"id",
+	"runtime",
+	"auth",
+	"url",
+	"model",
+	"data",
+	"health",
+	"caps",
+];
 const TABLE_GAP = 1;
 
 /**
@@ -508,10 +526,74 @@ function notesLines(notes: string, width: number): string[] {
 
 const CAPABILITY_LEGEND = "caps: C chat, T tools, R reasoning, V vision, E embeddings, K rerank, F fill-in-the-middle";
 
+function connectionDataClass(status: ConnectionStatus): DataClassFact {
+	return dataClassOf(status.connection, status.connection.defaultModel ?? null, status.runtime?.tier);
+}
+
+/** True when models on `status` can belong to different data classes, or the known models already do (#50). */
+function hasPerModelDataClass(status: ConnectionStatus): boolean {
+	if (
+		status.connection.modelRouter === true ||
+		isModelRoutedRuntime(status.connection.runtime) ||
+		(status.connection.data !== undefined && typeof status.connection.data === "object")
+	) {
+		return true;
+	}
+	// A loopback Ollama serves local models beside `:cloud` ones, so classes can differ without a router. The table
+	// cell shows the default model's class (Yours when none is set), so any known model that differs needs the note (#50).
+	const shown = connectionDataClass(status).class;
+	return knownModelsForStatus(status).some(
+		(model) => dataClassOf(status.connection, model, status.runtime?.tier).class !== shown,
+	);
+}
+
+/** Every configured and discovered model id the listing knows for `status`, deduplicated in order (#50). */
+function knownModelsForStatus(status: ConnectionStatus): string[] {
+	const listed = new Set<string>();
+	if (status.connection.defaultModel) listed.add(status.connection.defaultModel);
+	for (const model of status.connection.wireModels ?? []) {
+		if (model) listed.add(model);
+	}
+	if (status.connection.data !== undefined && typeof status.connection.data === "object") {
+		for (const model of Object.keys(status.connection.data)) {
+			if (model) listed.add(model);
+		}
+	}
+	for (const model of status.discoveredModels) {
+		if (model) listed.add(model);
+	}
+	if (status.discoveredModelStates) {
+		for (const model of Object.keys(status.discoveredModelStates)) {
+			if (model) listed.add(model);
+		}
+	}
+	return [...listed];
+}
+
+/** True when `model` on `status` is priced free by connection pricing or catalog pricing (#50). */
+function isFreePricedModel(status: ConnectionStatus, model: string): boolean {
+	if (status.connection.pricing === "free") return true;
+	if (!status.runtime) return false;
+	return resolveEffectivePricing(status.connection, status.runtime, model).pricedBy === "free";
+}
+
+/** True when any listed model (or the default-model classification when none is listed) is Hosted yet priced free, so the no-charge reminder applies (#50). */
+function isFreeHostedConnection(status: ConnectionStatus, fact: DataClassFact): boolean {
+	const models = knownModelsForStatus(status);
+	if (models.length === 0) {
+		return fact.class === "hosted" && isFreePricedModel(status, status.connection.defaultModel ?? "");
+	}
+	return models.some(
+		(model) =>
+			dataClassOf(status.connection, model, status.runtime?.tier).class === "hosted" && isFreePricedModel(status, model),
+	);
+}
+
 function renderTable(providers: ProvidersContract, entries: ReadonlyArray<ConnectionStatus>): void {
 	const sorted = [...entries].sort(compareStatusByTier);
+	const dataFacts = sorted.map((status) => connectionDataClass(status));
 	const table = formatConnectionTable(
-		sorted.map((status) => connectionTableRow(providers, status)),
+		sorted.map((status, index) => connectionTableRow(providers, status, dataFacts[index] as DataClassFact)),
 		terminalColumns(),
 		// The cell is padded before it is painted, so the ansi bytes land outside
 		// the width arithmetic instead of having to be guessed at with slack.
@@ -528,17 +610,26 @@ function renderTable(providers: ProvidersContract, entries: ReadonlyArray<Connec
 		process.stdout.write(`${table.rows[index] ?? ""}\n`);
 		for (const detail of table.details[index] ?? []) process.stdout.write(`${detail}\n`);
 	}
+	if (sorted.some((status, index) => isFreeHostedConnection(status, dataFacts[index] as DataClassFact))) {
+		process.stdout.write(`${chalk.dim(NO_CHARGE_NOTE)}\n`);
+	}
 	for (const line of wrapPlain(CAPABILITY_LEGEND, Math.max(20, terminalColumns() - 6), 6))
 		process.stdout.write(`${chalk.dim(line)}\n`);
 }
 
-function connectionTableRow(providers: ProvidersContract, status: ConnectionStatus): ConnectionTableRow {
+function connectionTableRow(
+	providers: ProvidersContract,
+	status: ConnectionStatus,
+	dataFact: DataClassFact,
+): ConnectionTableRow {
 	return {
 		id: status.connection.id,
 		runtime: status.runtime ? status.runtime.id : status.connection.runtime,
 		auth: formatAuth(providers, status),
 		url: formatUrl(status),
 		model: status.connection.defaultModel ?? "-",
+		// The cell sits beside the default model it describes; other models get their own classes in the notes (#50).
+		data: dataClassWord(dataFact),
 		health: status.health.status,
 		caps: capabilityBadges(status.capabilities),
 		notes: formatNotes(status),
@@ -650,6 +741,17 @@ function unmediatedConnectionNote(status: ConnectionStatus): string | null {
 		: "unmediated CLI (PanCode does not gate this CLI's tool calls; write workers require trustedUnmediated: true)";
 }
 
+function routerModelDataSummary(status: ConnectionStatus): string | null {
+	if (!hasPerModelDataClass(status)) return null;
+	// List every configured and discovered model so no sibling hides behind the default model's class (#50).
+	const listed = knownModelsForStatus(status);
+	if (listed.length === 0) return null;
+	const entries = listed.map(
+		(model) => `${model}: ${dataClassWord(dataClassOf(status.connection, model, status.runtime?.tier))}`,
+	);
+	return `model data: ${entries.join(", ")}`;
+}
+
 function formatNotes(status: ConnectionStatus): string {
 	const parts: string[] = [];
 	const diagnostic = healthDiagnostic(status);
@@ -659,6 +761,8 @@ function formatNotes(status: ConnectionStatus): string {
 	const endpoint = endpointCapacityForStatus(status);
 	if (endpoint) parts.push(`slots ${endpoint.limit}`);
 	if (status.connection.modelRouter) parts.push("model router");
+	const routerData = routerModelDataSummary(status);
+	if (routerData) parts.push(routerData);
 	if (status.runtime?.auth === "oauth") parts.push("oauth");
 	if (status.runtime?.auth === "claude-cli") parts.push("claude-cli");
 	const unmediated = unmediatedConnectionNote(status);
@@ -750,6 +854,7 @@ interface SerializedStatus {
 	discoveredModelsSource?: ConnectionStatus["discoveredModelsSource"];
 	discoveredModelStates?: ConnectionStatus["discoveredModelStates"];
 	tier: ProviderOutputTier;
+	data: DataClassFact;
 	detectedReasoning: boolean | null;
 	reasoningCandidateModelId: string | null;
 	endpointCapacity?: ReturnType<typeof endpointCapacityForStatus>;
@@ -771,6 +876,7 @@ function serializeStatus(
 		capabilities: status.capabilities,
 		discoveredModels: status.discoveredModels,
 		tier: statusTier(status),
+		data: connectionDataClass(status),
 		detectedReasoning: extras.detectedReasoning,
 		reasoningCandidateModelId: extras.candidateModelId,
 	};

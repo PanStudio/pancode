@@ -44,13 +44,13 @@ export type TaskMemoryTelemetryTier = "rules" | "llm";
  */
 export type TaskMemoryTelemetryDecision = TaskMemoryPolicyDecision | "dropped";
 
-export interface TaskMemoryClassDelta {
+interface TaskMemoryClassDelta {
 	added: number;
 	updated: number;
 	deleted: number;
 }
 
-export interface TaskMemoryBankDelta {
+interface TaskMemoryBankDelta {
 	status: TaskMemoryClassDelta;
 	knowledge: TaskMemoryClassDelta;
 	procedural: TaskMemoryClassDelta;

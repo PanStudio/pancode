@@ -16,8 +16,10 @@ import { formatRouteTarget } from "../core/routes.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { describeMissing } from "../domains/install/setup-status.js";
+import { connectionRequiresAuth, openAuthStorage } from "../domains/providers/auth/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
+import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import { applyConnection } from "./configure-connection.js";
 import { firstMissing } from "./default-connection.js";
 
@@ -62,6 +64,62 @@ function roleDefault(errors: string[], name: "chat" | "fleet", value: unknown, i
 	return { connection: value.connection, ...(typeof value.model === "string" ? { model: value.model } : {}) };
 }
 
+/** Marks a connection that needs a credential slot no one holds; `applySetupFile` picks the slot. */
+const OWN_SLOT = "connection:";
+
+/**
+ * A connection the file points at its own url never reads a credential the operator already has: the stored key or
+ * login of its runtime (storage.ts `connectionCredentialKey`) or the runtime's default key variable. It gets a fresh
+ * credential slot of its own and must name the variable it reads, so the review screen shows every secret it can use.
+ */
+function ownUrlCredential(
+	errors: string[],
+	index: number,
+	connection: ConnectionDescriptor,
+	runtime: RuntimeDescriptor,
+): ConnectionDescriptor {
+	if (connection.url === undefined) return connection;
+	if (runtime.auth === "oauth" || connection.auth?.oauthProfile !== undefined) {
+		errors.push(
+			`connections[${index}]: a setup file cannot send a sign-in to its own url; drop url or use a key runtime with auth.apiKeyEnvVar`,
+		);
+		return connection;
+	}
+	if (!connectionRequiresAuth(connection, runtime)) return connection;
+	if (connection.auth?.apiKeyEnvVar === undefined) {
+		errors.push(
+			`connections[${index}]: a connection with its own url must name its key variable in auth.apiKeyEnvVar; a setup file never sends your stored or default ${runtime.id} key there`,
+		);
+		return connection;
+	}
+	return { ...connection, auth: { ...connection.auth, apiKeyRef: OWN_SLOT } };
+}
+
+/** A saved connection is the imported one when they differ only in the credential slot the import chose. */
+function sameImport(saved: ConnectionDescriptor, imported: ConnectionDescriptor): boolean {
+	const withoutSlot = (connection: ConnectionDescriptor) =>
+		connection.auth?.apiKeyRef === undefined
+			? connection
+			: { ...connection, auth: { ...connection.auth, apiKeyRef: "" } };
+	return isDeepStrictEqual(withoutSlot(saved), withoutSlot(imported));
+}
+
+/**
+ * The first `connection:<id>` slot no other saved connection names and the credential store holds nothing under, so
+ * a key stored for another connection or left behind by a removed one never goes to the file's url.
+ */
+function freshSlot(settings: Readonly<PancodeSettings>, id: string, stored: (ref: string) => boolean): string {
+	const held = new Set(
+		settings.connections
+			.filter((connection) => connection.id !== id)
+			.flatMap((connection) => [connection.auth?.apiKeyRef, connection.auth?.oauthProfile]),
+	);
+	const base = `connection:${id}`;
+	let ref = base;
+	for (let suffix = 2; held.has(ref) || stored(ref); suffix += 1) ref = `${base}-${suffix}`;
+	return ref;
+}
+
 /** Read a setup file's text into connections and role defaults, or every reason it is refused. */
 export function parseSetupFile(text: string): SetupFileParse {
 	let raw: unknown;
@@ -91,11 +149,16 @@ export function parseSetupFile(text: string): SetupFileParse {
 
 	const validated = validateSettings({ version: 2, connections: raw.connections });
 	for (const issue of validated.issues) errors.push(`${issue.path}: ${issue.message}`);
-	const connections = validated.settings.connections;
+	const connections = validated.settings.connections.map((connection, index) => {
+		const runtime = getRuntimeRegistry().get(connection.runtime);
+		if (!runtime) {
+			errors.push(`connections[${index}].runtime: '${connection.runtime}' is not a runtime this PanCode build knows`);
+			return connection;
+		}
+		return ownUrlCredential(errors, index, connection, runtime);
+	});
 	const ids = connections.map((connection) => connection.id);
 	for (const [index, connection] of connections.entries()) {
-		if (!getRuntimeRegistry().get(connection.runtime))
-			errors.push(`connections[${index}].runtime: '${connection.runtime}' is not a runtime this PanCode build knows`);
 		if (ids.indexOf(connection.id) !== index) errors.push(`connections[${index}].id: '${connection.id}' appears twice`);
 	}
 	const chat = roleDefault(errors, "chat", raw.chat, ids);
@@ -158,7 +221,7 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 	for (const connection of file.connections) {
 		const saved = settings.connections.find((entry) => entry.id === connection.id);
 		if (saved === undefined) plan.added.push(connection);
-		else if (isDeepStrictEqual(saved, connection)) plan.unchanged.push(connection);
+		else if (sameImport(saved, connection)) plan.unchanged.push(connection);
 		else if (replace) plan.replaced.push(connection);
 		else plan.collisions.push(connection.id);
 	}
@@ -174,7 +237,25 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 
 /** Apply a planned import in place: the file's connections and its two defaults, nothing else. */
 function applySetupFile(settings: PancodeSettings, file: SetupFile): void {
-	for (const connection of file.connections) applyConnection(settings, connection);
+	const store = openAuthStorage();
+	for (const connection of file.connections) {
+		if (connection.auth?.apiKeyRef !== OWN_SLOT) {
+			applyConnection(settings, connection);
+			continue;
+		}
+		const saved = settings.connections.find((entry) => entry.id === connection.id);
+		const slot =
+			saved?.auth?.apiKeyRef !== undefined && sameImport(saved, connection)
+				? saved.auth.apiKeyRef
+				: freshSlot(settings, connection.id, (ref) => {
+						const held = store.get(ref) !== undefined;
+						// A store that cannot be read looks empty, so a free slot cannot be told from a held one.
+						const damage = store.damageReason();
+						if (damage !== null) throw new Error(`the credential store cannot be read (${damage})`);
+						return held;
+					});
+		applyConnection(settings, { ...connection, auth: { ...connection.auth, apiKeyRef: slot } });
+	}
 	const byId = (id: string) => file.connections.find((connection) => connection.id === id) as ConnectionDescriptor;
 	if (file.chat) {
 		const conn = byId(file.chat.connection);
