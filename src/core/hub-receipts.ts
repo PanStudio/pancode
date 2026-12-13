@@ -48,11 +48,20 @@ function read(): LifecycleReceipt[] {
 	if (!existsSync(file)) return [];
 	if (statSync(file).size > MAX_BYTES) throw new Error("The hub receipt store exceeds its size limit");
 	const value = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; receipts?: unknown };
-	if (value.version !== 1 || !Array.isArray(value.receipts)) throw new Error("invalid hub receipt store");
+	if (value?.version !== 1 || !Array.isArray(value.receipts)) throw new Error("invalid hub receipt store");
 	return value.receipts.filter(
 		(row): row is LifecycleReceipt =>
 			row && typeof row.operationId === "string" && typeof row.id === "string" && typeof row.at === "string",
 	);
+}
+function readForWrite(): LifecycleReceipt[] {
+	try {
+		return read();
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		writeDiagnostic(`[pancode:hub] replacing damaged hub receipt store: ${reason}\n`);
+		return [];
+	}
 }
 export function readLifecycleReceipts(id?: string, scope?: string, kind?: string): LifecycleReceipt[] {
 	try {
@@ -84,7 +93,7 @@ export function recordLifecycleReceipt(
 		withStateFileLockSync(
 			receiptPath(),
 			() => {
-				const receipts = [...read().filter((row) => row.operationId !== receipt.operationId), receipt].slice(
+				const receipts = [...readForWrite().filter((row) => row.operationId !== receipt.operationId), receipt].slice(
 					-HUB_RECEIPT_LIMIT,
 				);
 				let text = JSON.stringify({ version: 1, receipts });
