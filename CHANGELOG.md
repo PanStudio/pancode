@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Parallel `context` tool calls now commit their observation pool reservation up front and release it on error, and `context(scope="review")` now reads fresh, credential-scoped shared quota readings polled by other PanCode processes.
+
 - Parallel dispatches with external read roots now accept `review: false` instead of rejecting the call as requesting a review gate.
 
 - A session started in a repository subdirectory now loads `.pancode/verifiers.yaml` from the enclosing project root so declared checks, sweep runs, and dispatch verification sealing resolve from that root.
