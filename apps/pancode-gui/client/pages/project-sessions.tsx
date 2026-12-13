@@ -71,9 +71,7 @@ export function SessionHistoryActions({
 					{rename.isPending ? "Saving…" : "Rename"}
 				</button>
 			)}
-			{row.deletable ? (
-				<DeleteSession client={client} id={row.id} workspaceId={row.workspaceId} name={row.title} />
-			) : null}
+			{row.deletable ? <DeleteSession client={client} id={row.id} workspaceId={row.workspaceId} name={row.title} /> : null}
 			{rename.error ? <p role="alert">{rename.error.message}</p> : null}
 		</div>
 	);

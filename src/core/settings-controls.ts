@@ -349,7 +349,7 @@ export function routeKeyOf(path: string): string | null {
 }
 
 /** `connections.<id>.data`: one connection's data class declaration (`yours`, `no-retention`, `hosted`, or a per-model map). */
-export function connectionDataIdOf(path: string): string | null {
+function connectionDataIdOf(path: string): string | null {
 	if (!path.startsWith("connections.") || !path.endsWith(".data")) return null;
 	const id = path.slice("connections.".length, -".data".length);
 	if (
@@ -492,7 +492,7 @@ export function applyControlValue(
 		const entry = candidate.connections.find((connection) => connection.id === connDataId);
 		if (!entry) throw new Error(`Unknown connection: ${connDataId}`);
 		if (value === undefined || value === null) delete entry.data;
-		else entry.data = value as PancodeSettings["connections"][number]["data"];
+		else entry.data = value as NonNullable<PancodeSettings["connections"][number]["data"]>;
 	} else setAtPath(candidate, path, value);
 	const result = validateSettings(candidate);
 	if (result.issues.length) throw new SettingsValidationError(result.issues);

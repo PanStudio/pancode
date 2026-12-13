@@ -22,14 +22,14 @@ import {
 import { planCommand } from "../client/chat/command-model.js";
 import { boardTurnEpoch } from "../client/chat/pane-model.js";
 import { activeWork } from "../client/shell/shell-model.js";
-import { Problem } from "../contracts/common.js";
+import type { Problem } from "../contracts/common.js";
 import { elicitationValueError } from "../contracts/elicitation.js";
 import type { Event } from "../contracts/events.js";
 import { INTERVIEW_META_KEY, InterviewRound } from "../contracts/interviews.js";
 import { routes } from "../contracts/routes.js";
 import { SessionOverviewItem } from "../contracts/session-overview.js";
 import { applySessionDelta, emptySession } from "../contracts/session-projection.js";
-import { SessionSnapshot, type TimelineItem } from "../contracts/sessions.js";
+import type { SessionSnapshot, TimelineItem } from "../contracts/sessions.js";
 import type { CommandDescriptor } from "../contracts/steering.js";
 import { Interviews } from "../server/acp/interviews.js";
 import { projectSessionOverview, SessionWorkers } from "../server/acp/session-overview.js";

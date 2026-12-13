@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type {
-	ResearchCampaignSummary,
-	ResearchCampaigns,
-	ResearchStartRequest,
-} from "../../contracts/research.js";
+import type { ResearchCampaignSummary, ResearchCampaigns, ResearchStartRequest } from "../../contracts/research.js";
 import { ResearchCampaign, ResearchCliList, ResearchReport } from "../../contracts/research.js";
 import { renderUsdLimit, renderUsdSpend } from "../pancode/http-shims.js";
 import type { CliRunner } from "./cli-runner.js";

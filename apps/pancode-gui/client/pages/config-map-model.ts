@@ -177,12 +177,7 @@ export function settingFamilies(rows: ReadonlyArray<SettingRow>, filter = ""): S
 	const families = new Map<string, SettingRow[]>();
 	for (const row of rows) {
 		if (
-			!matchesText(filter, [
-				row.key,
-				row.source,
-				SETTING_SOURCE_LABELS[row.source],
-				row.redacted ? "" : settingValue(row),
-			])
+			!matchesText(filter, [row.key, row.source, SETTING_SOURCE_LABELS[row.source], row.redacted ? "" : settingValue(row)])
 		)
 			continue;
 		const family = settingFamily(row.key);

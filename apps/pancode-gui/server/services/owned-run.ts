@@ -102,10 +102,7 @@ export class OwnedRun {
 				}, KILL_GRACE_MS);
 			};
 			const abort = () => stop(new AppProblem("operation_failed", messages.canceled));
-			const timer = setTimeout(
-				() => stop(new AppProblem("operation_failed", messages.timedOut)),
-				options.timeoutMs,
-			);
+			const timer = setTimeout(() => stop(new AppProblem("operation_failed", messages.timedOut)), options.timeoutMs);
 			signal.addEventListener("abort", abort, { once: true });
 			child.stdout.on("data", (chunk: Buffer) => {
 				stdoutBytes += chunk.length;

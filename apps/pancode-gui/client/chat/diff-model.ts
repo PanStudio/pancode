@@ -387,9 +387,7 @@ export function synthesizeProposedDiff(
 		rows: bounded,
 		...tally(bounded),
 		truncated,
-		truncationNote: truncated
-			? `This preview stops at ${MAX_PROPOSED_ROWS} lines. The proposal itself is longer.`
-			: null,
+		truncationNote: truncated ? `This preview stops at ${MAX_PROPOSED_ROWS} lines. The proposal itself is longer.` : null,
 		noNewlineAtEof: false,
 		rowsDropped: rows.length - bounded.length,
 		...(Array.isArray(edits) && edits.length > 0
