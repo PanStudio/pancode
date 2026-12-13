@@ -261,7 +261,9 @@ export function findRestorableSettingsChange(changeId?: string): SettingsChangeL
 			if (parsed.action === "rollback" && typeof parsed.rolledBackId === "string" && parsed.rolledBackId) {
 				rolledBackIds.add(parsed.rolledBackId);
 			}
-		} catch {}
+		} catch {
+			// A torn or foreign line is not a change record, so rollback skips it.
+		}
 	}
 	for (let i = records.length - 1; i >= 0; i -= 1) {
 		const { index, record } = records[i] as { index: number; record: Record<string, unknown> };
