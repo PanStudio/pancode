@@ -148,7 +148,8 @@ export function createAppSlash(scope: ApplicationScope) {
 			() => scope.overlayLifecycle.openExtensionsOverlayState(),
 			() => projectTrust.reloaded(),
 		),
-		restart: interactiveRestart,
+		restart: interactiveRestart.restart,
+		moveFolder: interactiveRestart.move,
 		openProjectTrust: () => projectTrust.open(),
 		startUpgrade: () => {
 			// Keep package-manager and lifecycle code out of boot. The footer does

@@ -130,7 +130,7 @@ export function createAppEditor(scope: ApplicationScope) {
 	};
 	setRestartHost((text) => {
 		const chain = nextModelRestartChain();
-		void deps.chat.whenSettled().then(() => interactiveRestart(text, chain));
+		void deps.chat.whenSettled().then(() => interactiveRestart.restart(text, chain));
 	});
 	// `/restart <text>`: the restarted session continues the task on the new build.
 	const restartSessionId = deps.startsResumed ? deps.session?.current()?.id : undefined;

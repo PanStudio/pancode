@@ -9,14 +9,19 @@ import {
 } from "../cli/project-trust-card.js";
 import { GLYPH } from "../core/glyphs.js";
 import { MCP_TRUST_ACTION_CLASSES } from "../domains/mcp/index.js";
+import { collapseHomePath } from "./theme/labels.js";
 
 const PROJECT_CONFIG_INACTIVE = `Project configuration not active ${GLYPH.sep} /trust`;
 const PROJECT_CONFIG_PENDING_RESTART = `Project configuration trusted ${GLYPH.sep} restart PanCode to apply it`;
 
+function collapseNoticeText(text: string): string {
+	return text.replace(/\s+/gu, " ").trim();
+}
+
 export interface ProjectTrustSessionDeps {
 	cwd: () => string;
 	/** Mount the card; `done(true)` is Trust all. False when another overlay holds the screen. */
-	openCard: (model: ProjectTrustCardModel, done: (trusted: boolean) => void) => boolean;
+	openCard: (model: ProjectTrustCardModel, done: (trusted: boolean) => void, action?: "restart" | "move") => boolean;
 	/** `/restart`, which refuses and says why while a turn or a dispatch is running. */
 	restart: () => void;
 	notice: (level: "info" | "warn", text: string) => void;
@@ -33,6 +38,11 @@ export interface ProjectTrustSession {
 	open(): void;
 	/** After `/reload`: raise the card when a surface is new or changed since this session last declined it. */
 	reloaded(): void;
+	/**
+	 * Review and trust any untrusted project configuration in `folder` before `/cwd` moves there (#31).
+	 * Leaves the current folder's declined map, pending-restart state and header reminder untouched.
+	 */
+	confirmFolder(folder: string): Promise<"none" | "trusted" | "declined" | "busy" | "failed">;
 }
 
 /**
@@ -124,6 +134,54 @@ export function createProjectTrustSession(deps: ProjectTrustSessionDeps): Projec
 			settle(model);
 			if (model === null) return;
 			if (model.surfaces.some((item) => declined.get(item.surface) !== item.snapshot.contentHash)) show(model);
+		},
+		async confirmFolder(folder) {
+			const shownFolder = collapseHomePath(folder);
+			try {
+				// Read the destination directly rather than through `read()`, which converts errors to null (#31).
+				const model = buildProjectTrustCard(folder);
+				if (model === null) return "none";
+				const decision = await new Promise<"trusted" | "declined" | "busy">((resolve) => {
+					let settled = false;
+					const finish = (outcome: "trusted" | "declined" | "busy"): void => {
+						if (settled) return;
+						settled = true;
+						resolve(outcome);
+					};
+					const opened = deps.openCard(model, (trusted) => finish(trusted ? "trusted" : "declined"), "move");
+					if (!opened) finish("busy");
+				});
+				if (decision === "busy") {
+					deps.notice("warn", "Close the open panel first, then run /cwd again.");
+					return "busy";
+				}
+				if (decision === "declined") {
+					deps.notice(
+						"warn",
+						collapseNoticeText(`Move cancelled: the project configuration in ${shownFolder} was not trusted.`),
+					);
+					return "declined";
+				}
+				const recorded = trustProjectCard(model);
+				const failure = formatTrustProjectCardFailure(recorded);
+				if (recorded.trusted.length === 0) {
+					deps.notice(
+						"warn",
+						collapseNoticeText(failure ?? `Project configuration in ${shownFolder} could not be trusted.`),
+					);
+					return "failed";
+				}
+				if (failure !== null) deps.notice("warn", collapseNoticeText(failure));
+				return "trusted";
+			} catch (error) {
+				deps.notice(
+					"warn",
+					collapseNoticeText(
+						`Project configuration in ${shownFolder} cannot be trusted: ${error instanceof Error ? error.message : String(error)}`,
+					),
+				);
+				return "failed";
+			}
 		},
 	};
 }
