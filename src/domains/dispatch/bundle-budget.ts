@@ -70,7 +70,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 		const nowMs = now();
 		const shared = readSharedQuotaState(quotaSharedStatePath(), nowMs);
 		const entry = shared.entries.get(providerId);
-		if (entry === undefined || entry.storedAtMs <= (shared.cleared.get(providerId) ?? Number.NEGATIVE_INFINITY)) return;
+		if (entry === undefined) return;
 		const denial = freshQuotaDenial(entry.snapshot, nowMs, DEFAULT_QUOTA_CACHE_TTL_MS);
 		if (denial === null) return;
 		const provider = buildQuotaProviders().find((candidate) => candidate.id === providerId);

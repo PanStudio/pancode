@@ -211,28 +211,6 @@ export function resolveModelCapabilities(
 		status.runtime.defaultCapabilities ?? EMPTY_CAPABILITIES,
 		modelId ? getCatalogModelForRuntime(status.runtime.id, modelId) : undefined,
 	);
-	const hasModernProbeFields = status.probeCapabilities !== undefined || status.probeModelCapabilities !== undefined;
-	if (!hasModernProbeFields) {
-		if (
-			status.capabilities !== undefined &&
-			(!modelId || modelId === normalizedModelId(status.connection.defaultModel))
-		) {
-			return applyImageTransportResolution(
-				applyReasoningResolution(status.capabilities, kbHit, detectedReasoning, answered),
-				status.runtime.id,
-			);
-		}
-		const merged = mergeCapabilities(baseCapabilities, hintCapabilities(kbHit?.entry), null, override);
-		return applyImageTransportResolution(
-			applyReasoningResolution(
-				withholdUnreportedServingWindow(status.runtime, merged, null, override).capabilities,
-				kbHit,
-				detectedReasoning,
-				answered,
-			),
-			status.runtime.id,
-		);
-	}
 	const merged = mergeCapabilities(baseCapabilities, hintCapabilities(kbHit?.entry), probe, override);
 	return applyImageTransportResolution(
 		applyReasoningResolution(

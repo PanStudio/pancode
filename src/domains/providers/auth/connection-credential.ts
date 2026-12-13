@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
-import { connectionCredentialKey, connectionRequiresAuth, envKeyCopyRef, type RuntimeAuthMetadata } from "./storage.js";
+import { envKeyCopyRef } from "./api-key.js";
+import { connectionCredentialKey, connectionRequiresAuth, type RuntimeAuthMetadata } from "./storage.js";
 
 /** What removing a connection does to the credential it read. */
 type ConnectionCredentialPlan =

@@ -20,7 +20,7 @@ export {
 	type WarmableBackend,
 	warmableBackend,
 } from "./cache-deployment.js";
-export { AGENT_ROLE_TOOLS_REQUIRED_REASON, mergeCapabilities, supportsAgentRoleTools } from "./capabilities.js";
+export { AGENT_ROLE_TOOLS_REQUIRED_REASON, supportsAgentRoleTools } from "./capabilities.js";
 export { resolveEffectivePricing } from "./catalog.js";
 export {
 	assertSideTargetAvailable,
@@ -30,14 +30,12 @@ export {
 	type ResolvedSideTarget,
 	refuseStoppedSlot,
 	resolveSideRoute,
-	type SideRoleId,
 	type SideRouteResolution,
 	walkSideRouteChain,
 } from "./cold-route.js";
 export { connectionCatalogRow, pinConnectionCatalogRow } from "./connection-catalog-rows.js";
 export { recordConnectionCheck } from "./connection-check-record.js";
 export {
-	connectionModelSnapshotPath,
 	readConnectionModelSnapshot,
 	recordConnectionModelSnapshot,
 	recordProbedModelSnapshot,
@@ -70,7 +68,6 @@ export { endpointThroughput, recordEndpointThroughput } from "./endpoint-through
 export {
 	acceptsImageInput,
 	supportsVisionSidecarRuntime,
-	VISION_SIDECAR_RUNTIME_IDS,
 	visionSidecarRuntimeRefusal,
 } from "./image-input.js";
 export {
@@ -102,60 +99,29 @@ export {
 	resolveModelRuntimeCapabilitiesForProviders,
 	thinkingEffectNote,
 	thinkingLevelDisplayWord,
-	thinkingLevelFromChoiceLabel,
 } from "./model-runtime-capabilities.js";
-export {
-	type PairedReasoningProbeOptions,
-	type PairedReasoningProbeResult,
-	probeOpenAICompatReasoningControl,
-} from "./probe/reasoning.js";
-export {
-	type CachedReasoningProbeRecord,
-	type PairedProbeLegObservation,
-	type ProbePromptSensitivity,
-	probeEvidenceFromCachedRecord,
-	REASONING_PROBE_CACHE_TTL_MS,
-	readCachedReasoningProbe,
-	routeProbeVersionKey,
-	writeCachedReasoningProbe,
-} from "./probe/reasoning-cache.js";
+export { probeOpenAICompatReasoningControl } from "./probe/reasoning.js";
+export {} from "./probe/reasoning-cache.js";
 export { getRuntimeRegistry } from "./registry.js";
 export {
 	type ResolvedModelRef,
 	resolveModelReference,
 } from "./resolver.js";
 export {
-	type DefaultRoutesResult,
-	defaultRoutes,
 	findSingleModelSwapWarnings,
-	type MeteredProposalOutcome,
-	type MeteredProposalPromptOptions,
-	type PlanRoutesOptions,
 	planRoutes,
-	ROLE_WANT_TO_MODEL_TIER,
 	type RouteInventory,
 	type RouteInventoryAgent,
-	type RouteInventoryConnection,
-	type RouteInventoryModel,
-	type RouteModelResidency,
 	type RoutePlan,
-	type RoutePricingKind,
 	type RouteProposal,
 	type RouteStatusSnapshot,
 	resolveMeteredProposals,
 	routeTableOptions,
 	routeUnusableForInventory,
-	type SingleModelSwapWarning,
-	type UnroutedRole,
 } from "./route-defaults.js";
 export {
-	buildRouteReasoningCapabilityRecord,
-	type CanonicalReasoningIntent,
-	needsReasoningAnswerHeadroom,
 	type RouteProbeEvidence,
 	type RouteReasoningCapabilityRecord,
-	type RouteReasoningOffTranslation,
-	type TranslatedReasoningIntent,
 	translateReasoningIntent,
 	translateThinkingOffForRoute,
 } from "./route-reasoning-control.js";
@@ -196,7 +162,7 @@ export {
 	EMPTY_CAPABILITIES,
 	THINKING_LEVELS,
 } from "./types/capability-flags.js";
-export type { ConnectionDescriptor, CopilotModelContextWindows } from "./types/connection-descriptor.js";
+export type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 export { copilotContextTierLabel, copilotContextTierOf } from "./types/connection-descriptor.js";
 export { type ContextWindowSlots, formatContextWindowSlots } from "./types/context-window-slots.js";
 export type {

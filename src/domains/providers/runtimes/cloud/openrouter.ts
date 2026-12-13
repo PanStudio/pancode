@@ -10,7 +10,7 @@ import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { probeWithModelListing } from "../common/probe-helpers.js";
+import { probeWithModelListing, trimTrailingSlash } from "../common/probe-helpers.js";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const OPENROUTER_HEADERS = {
@@ -36,10 +36,6 @@ const defaultCapabilities: CapabilityFlags = {
 
 interface OpenRouterModelsResponse {
 	data?: Array<{ id?: unknown }>;
-}
-
-function trimTrailingSlash(value: string): string {
-	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
 }
 
 function connectionBaseUrl(connection: ConnectionDescriptor): string {

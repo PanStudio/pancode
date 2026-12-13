@@ -14,7 +14,12 @@ import {
 	probeCapabilitiesForModel,
 	resolveModelCapabilities,
 } from "./model-capabilities.js";
-import { contextSlotsForModel, hasLiveModelCatalog, loadedContextWindowForModel } from "./model-discovery.js";
+import {
+	contextSlotsForModel,
+	hasLiveModelCatalog,
+	liveCatalogListsModel,
+	loadedContextWindowForModel,
+} from "./model-discovery.js";
 import {
 	type ReasoningClass,
 	type ResolvedModelRuntimeCapabilities,
@@ -225,6 +230,7 @@ function statusFor(
 		health: { status: "unknown", lastCheckAt: null, lastError: null, latencyMs: null },
 		capabilities,
 		probeCapabilities: null,
+		probeModelCapabilities: null,
 		probeModelId: null,
 		discoveredModels: runtime.knownModels ?? [],
 	};
@@ -395,7 +401,7 @@ function unknownModelDiagnostic(
 	const probed = hasLiveModelCatalog(status);
 	const live = probed ? status.discoveredModels : null;
 	if (configured.length === 0 && live === null) return null;
-	if (configured.includes(wireModelId) || (live?.includes(wireModelId) ?? false)) return null;
+	if (configured.includes(wireModelId) || (probed && liveCatalogListsModel(status, wireModelId))) return null;
 	const sources = [
 		...(configured.length > 0 ? ["configured wireModels"] : []),
 		...(live !== null && live.length > 0 ? ["live model catalog"] : []),
@@ -837,7 +843,7 @@ export function runtimeResolutionWarningsBesideThinkingNotice(
 	return runtimeResolutionWarnings(diagnostics.filter((entry) => !entry.code.startsWith("thinking-")));
 }
 
-function positiveWindow(value: number | null | undefined): number | undefined {
+export function positiveWindow(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 

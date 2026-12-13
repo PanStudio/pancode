@@ -6,6 +6,7 @@ import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
+import { trimTrailingSlash } from "../common/probe-helpers.js";
 
 const GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 /** One page holds every model the API serves today; the cap only bounds a runaway token chain. */
@@ -29,10 +30,6 @@ const defaultCapabilities: CapabilityFlags = {
 interface GeminiModelsPage {
 	models?: Array<{ name?: unknown; displayName?: unknown; supportedGenerationMethods?: unknown }>;
 	nextPageToken?: unknown;
-}
-
-function trimTrailingSlash(value: string): string {
-	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
 }
 
 function resolveKey(connection: ConnectionDescriptor, ctx: ProbeContext): string | undefined {

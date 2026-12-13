@@ -24,7 +24,7 @@ import type { AuthOperationOptions } from "../../../engine/types.js";
 import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import type { RuntimeAuth, RuntimeDescriptor } from "../types/runtime-descriptor.js";
 
-import { normalizeStoredApiKeyRef, resolveEnvironmentApiKey, resolveStoredApiKey } from "./api-key.js";
+import { envKeyCopyRef, normalizeStoredApiKeyRef, resolveEnvironmentApiKey, resolveStoredApiKey } from "./api-key.js";
 
 // Refresh before clock skew or request latency can make a locally valid token fail (#427).
 const OAUTH_EXPIRY_MARGIN_MS = 5 * 60_000;
@@ -301,15 +301,6 @@ function projectKeyResolution(providerId: string, envVar: string, connectionId: 
 				detail: unsetKeyVariableSentence(connectionId, envVar),
 				refused: true,
 			};
-}
-
-/**
- * Where a copy of a key variable is stored for a process that cannot see the shell's environment (the desktop
- * app's background service). Only a connection naming that variable reads it, and only while the variable is unset,
- * so the copy goes nowhere the variable itself would not.
- */
-export function envKeyCopyRef(envVar: string): string {
-	return `env:${envVar}`;
 }
 
 function envKeyCopyDetail(envVar: string): string {
@@ -610,11 +601,6 @@ export class AuthStorage {
 		const resolved = normalizeStoredApiKeyRef(apiKey);
 		if (!resolved) throw new Error(`auth.setRuntimeOverride: empty key for connection=${connectionId}`);
 		this.runtimeOverrides.set(connectionId, resolved);
-	}
-
-	clearRuntimeOverride(connectionId: string): void {
-		if (connectionId.length === 0) return;
-		this.runtimeOverrides.delete(connectionId);
 	}
 
 	setFallbackResolver(resolver: (providerId: string) => string | undefined): void {
@@ -983,7 +969,7 @@ export class AuthStorage {
 
 		const copy = this.envKeyCopy(opts?.connectionEnvVar);
 		if (copy) {
-			const apiKey = resolveStoredApiKey(copy.key, providerId);
+			const apiKey = resolveStoredApiKey(copy.key);
 			return {
 				providerId,
 				available: true,
@@ -997,7 +983,7 @@ export class AuthStorage {
 
 		const stored = this.data[providerId];
 		if (stored?.type === "api_key") {
-			const apiKey = resolveStoredApiKey(stored.key, providerId);
+			const apiKey = resolveStoredApiKey(stored.key);
 			return {
 				providerId,
 				available: true,
@@ -1137,12 +1123,6 @@ export class AuthStorage {
 		}
 		const refused = this.refusedFor(connection);
 		if (refused) return refused;
-		if (opts?.rejectedApiKey !== undefined) {
-			return this.forAuthConnection(
-				connection,
-				await this.forceRefreshApiKey(connection.providerId, opts.rejectedApiKey, opts.signal),
-			);
-		}
 		const args: {
 			connectionId?: string;
 			explicitEnvVar?: string;
@@ -1153,11 +1133,19 @@ export class AuthStorage {
 		} = {};
 		if (opts?.includeFallback !== undefined) args.includeFallback = opts.includeFallback;
 		if (opts?.signal !== undefined) args.signal = opts.signal;
-		if (opts?.refresh === false) args.refresh = false;
+		if (opts?.refresh === false || opts?.rejectedApiKey !== undefined) args.refresh = false;
 		if (connection.explicitEnvVar) args.explicitEnvVar = connection.explicitEnvVar;
 		if (connection.connectionEnvVar) args.connectionEnvVar = connection.connectionEnvVar;
 		if (connection.connectionId) args.connectionId = connection.connectionId;
-		return this.forAuthConnection(connection, await this.resolveApiKey(connection.providerId, args));
+		const resolved = this.forAuthConnection(connection, await this.resolveApiKey(connection.providerId, args));
+		// Only a stored login can be refreshed: a rejected API key or `--api-key` override has no refresh to force, and
+		// the override must not be traded for the stored login. The look runs without refreshing, so the forced refresh
+		// below is the only one.
+		if (opts?.rejectedApiKey === undefined || resolved.source !== "stored-oauth") return resolved;
+		return this.forAuthConnection(
+			connection,
+			await this.forceRefreshApiKey(connection.providerId, opts.rejectedApiKey, opts.signal),
+		);
 	}
 
 	async login(providerId: string, callbacks: OAuthLoginCallbacks): Promise<void> {

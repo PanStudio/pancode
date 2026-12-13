@@ -445,13 +445,16 @@ interface CopilotLocalSignal {
  * (never reads file bytes or credentials) and never spawns the Copilot CLI daemon.
  */
 function copilotLocalSignal(): CopilotLocalSignal {
+	// The markers copilotCliHint checks in the providers domain (copilot-setup.ts). The home stays the process's own:
+	// the SDK client this adapter polls through runs under it, so a redirected interop home would scope one account's
+	// reading to another's markers.
 	const copilotHome = explicitAgentHome("COPILOT_HOME") ?? join(homedir(), ".copilot");
-	const ghConfigDir =
-		process.env.GH_CONFIG_DIR?.trim() || join(process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "gh");
+	const xdgConfig = process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
+	const ghConfigDir = process.env.GH_CONFIG_DIR?.trim() || join(xdgConfig, "gh");
 	const markers = [
-		join(copilotHome, "config.json"),
-		join(copilotHome, "hosts.json"),
-		join(copilotHome, "apps.json"),
+		...["config.json", "hosts.json", "apps.json"].map((name) => join(copilotHome, name)),
+		join(xdgConfig, "github-copilot", "hosts.json"),
+		join(xdgConfig, "github-copilot", "apps.json"),
 		join(ghConfigDir, "hosts.yml"),
 	];
 	const stamps = markers.map((marker) => `${marker}=${statStamp(marker) ?? "missing"}`);

@@ -48,7 +48,6 @@ async function probeCodexCli(ctx: ProbeContext): Promise<ProbeResult> {
 		ok: true,
 		latencyMs: version.durationMs + login.durationMs,
 		serverVersion: version.stdout.trim(),
-		models: [CODEX_CLI_DEFAULT_MODEL],
 	};
 }
 

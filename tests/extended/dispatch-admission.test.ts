@@ -567,7 +567,7 @@ describe("dispatch admission boundary", () => {
 			mkdirSync(dirname(path), { recursive: true });
 			writeFileSync(
 				path,
-				`${JSON.stringify({ version: 2, entries: { codex: { snapshot: reading, storedAtMs: nowMs - 30_000, scope } }, misses: {}, cleared: {} })}\n`,
+				`${JSON.stringify({ version: 2, entries: { codex: { snapshot: reading, storedAtMs: nowMs - 30_000, scope } }, misses: {} })}\n`,
 			);
 		};
 		const task = "Inspect the source without editing files";

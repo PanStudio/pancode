@@ -54,7 +54,6 @@ import {
 	classifyModelId,
 	listTierModels,
 	SUBSCRIPTION_MODEL_INDEX,
-	SUBSCRIPTION_MODEL_INDEX_DATE,
 	SUBSCRIPTION_VENDORS,
 	subscriptionVendorForRuntime,
 } from "../../src/domains/providers/model-role-map.js";
@@ -103,7 +102,6 @@ import { isolatePancodeEnv } from "../harness/scratch-env.js";
 describe("model role map and default routes", () => {
 	describe("subscription model index and classification", () => {
 		it("ships dated vendor tables with source URLs, CLI discovery notes, and all 16 built-in agents", () => {
-			ok(/^\d{4}-\d{2}-\d{2}$/u.test(SUBSCRIPTION_MODEL_INDEX_DATE));
 			for (const vendor of SUBSCRIPTION_VENDORS) {
 				const entry = SUBSCRIPTION_MODEL_INDEX[vendor];
 				ok(entry.sources.length > 0 && entry.sources.every((url) => url.startsWith("https://")));

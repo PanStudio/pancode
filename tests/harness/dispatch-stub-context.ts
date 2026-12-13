@@ -89,6 +89,8 @@ export function dispatchStubContext(options: DispatchStubOptions = {}): DomainCo
 		reason: "test",
 		health: { status: "healthy", lastCheckAt: null, lastError: null, latencyMs: null },
 		capabilities: { ...runtime.defaultCapabilities },
+		probeCapabilities: null,
+		probeModelCapabilities: null,
 		discoveredModels: [],
 		discoveredModelsSource: "none",
 	}));
@@ -124,7 +126,6 @@ export function dispatchStubContext(options: DispatchStubOptions = {}): DomainCo
 			damageReason: () => null,
 			getOAuthProviders: () => [],
 			setRuntimeOverrideForConnection: () => {},
-			clearRuntimeOverrideForConnection: () => {},
 		},
 		getDetectedReasoning: () => null,
 		probeReasoningForModel: async () => null,
