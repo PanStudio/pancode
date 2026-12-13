@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomBytes } from "node:crypto";
 import {
 	chmodSync,
 	type Dirent,
@@ -1027,34 +1028,39 @@ export function mainSandboxWritableRoots(
 
 /** The one directory a read-only session's contained commands may write, under PanCode's state root. */
 export function readOnlyScratchDir(sessionId: string | undefined, stateDir: string = pancodeStatePath()): string {
-	const id = sessionId !== undefined && /^[A-Za-z0-9._-]+$/u.test(sessionId) ? sessionId : `pid-${process.pid}`;
+	const id = sessionId !== undefined && /^[A-Za-z0-9._-]+$/u.test(sessionId) ? sessionId : PROCESS_SCRATCH_ID;
 	return path.join(stateDir, "scratch", "read-only", id);
 }
 
-/** Whether this process has claimed its own `pid-N` read-only scratch directory. */
+/**
+ * Names a session-less read-only scratch directory for this process alone: a
+ * pid repeats across hosts and pid namespaces that share a state dir, and
+ * after a process dies, so the random part keeps any other process's
+ * directory out of reach of this one's exit cleanup.
+ */
+const PROCESS_SCRATCH_ID = `pid-${process.pid}-${randomBytes(8).toString("hex")}`;
+
+/** Whether this process's exit already removes its own read-only scratch directory. */
 let ownReadOnlyScratchClaimed = false;
 
 /**
- * A document reader's or session-less read-only run's scratch directory is
- * named for this process (`pid-N`), so no other live process on this host
- * uses it. Before its first launch the process empties whatever a dead
- * process with the same pid left there, and its exit removes the directory
- * and what its commands wrote. A session's own directory is not removed here:
- * the session, not the process, owns it.
+ * A document reader's or session-less read-only run's scratch directory
+ * belongs to this process alone ({@link PROCESS_SCRATCH_ID}), so its exit
+ * removes it with whatever its commands wrote, best effort and never on
+ * SIGKILL. A session's own directory is not removed here: the session, not
+ * the process, owns it.
  */
 function claimOwnReadOnlyScratch(dirs: ReadonlyArray<string>): void {
 	const own = readOnlyScratchDir(undefined);
 	if (ownReadOnlyScratchClaimed || !dirs.includes(own)) return;
 	ownReadOnlyScratchClaimed = true;
-	const remove = (): void => {
+	process.once("exit", () => {
 		try {
 			rmSync(own, { recursive: true, force: true });
 		} catch {
-			// Best effort: the launch's mkdir reports a directory it cannot use, and an exit hook must not throw.
+			// An exit hook must not throw; a directory that cannot be removed stays.
 		}
-	};
-	remove();
-	process.once("exit", remove);
+	});
 }
 
 /**
@@ -1681,7 +1687,7 @@ function planMainSandboxLaunch(
 	// A read-only bind needs its path to exist, and naming the policy created none.
 	// No existence shortcut: a recursive mkdir passes only a directory, so a
 	// dangling link or a regular file in a root's place refuses the command.
-	// A read-only run's scratch directory is created the same way, a process-owned one emptied first.
+	// A read-only run's scratch directory is created the same way; a process-owned one is removed at exit.
 	if (policy.readOnly === true) claimOwnReadOnlyScratch(policy.writableRoots);
 	for (const dir of [
 		...policy.pancodeDirs,
