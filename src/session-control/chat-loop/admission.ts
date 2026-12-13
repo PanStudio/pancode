@@ -4,7 +4,6 @@ import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
 import type { ChatLoop, ChatSubmitOptions } from "../chat-loop.js";
 import type { ChatLoopAdmissionState } from "../turn-state.js";
 import type { ChatLoopScope } from "./scope.js";
-import { attachSubmitTicketMeta } from "./submit-turn.js";
 
 /**
  * The submit admission: a tracked submit that records every run still going, behind a FIFO gate that admits one
@@ -39,14 +38,13 @@ export function createChatLoopAdmission(
 		// believing a turn is still running.
 		state.turnActive = true;
 		submitsInFlight += 1;
-		const innerOptions = attachSubmitTicketMeta(
-			{ ...options, operatorStopSerialAtTicket, priorSubmitAtTicket: priorSubmit },
-			{
-				ticketSeq,
-				...(submitGenerationAtTicket === undefined ? {} : { submitGenerationAtTicket }),
-			},
-		);
-		const run = submitInner(text, innerOptions).finally(() => {
+		const run = submitInner(text, {
+			...options,
+			operatorStopSerialAtTicket,
+			priorSubmitAtTicket: priorSubmit,
+			ticketSeq,
+			...(submitGenerationAtTicket === undefined ? {} : { submitGenerationAtTicket }),
+		}).finally(() => {
 			if (state.machinePreparation?.token === preparationToken) state.machinePreparation = null;
 			submitsInFlight -= 1;
 			if (submitsInFlight > 0) return;

@@ -312,6 +312,10 @@ export interface ChatSubmitOptions {
 	operatorStopSerialAtTicket?: number;
 	/** Internal: `activeSubmit` captured when `submitTracked` joined it; an interrupt awaits this run to settle. */
 	priorSubmitAtTicket?: Promise<void>;
+	/** Internal: monotonic sequence assigned by `submitTracked` so a submit never awaits itself in `sessionResetSettlement`. */
+	ticketSeq?: number;
+	/** Internal: `submitGeneration` pinned when a public submit took its ticket with no `pendingCreate` in flight. */
+	submitGenerationAtTicket?: number;
 	/** Host-owned run identity, scoped to this submit and its internal continuations. */
 	hostRun?: ToolInvokeOptions["hostRun"];
 	images?: ReadonlyArray<ImageContent>;

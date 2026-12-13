@@ -13,7 +13,7 @@ import { prepareSubmittedTurn } from "./submit-prepare.js";
 import { runSubmittedTurn } from "./submit-run.js";
 import { settleSubmittedTurn } from "./submit-settle.js";
 import { submitWhileStreaming } from "./submit-streaming.js";
-import { readSubmitTicketMeta, type SubmitTurn } from "./submit-turn.js";
+import type { SubmitTurn } from "./submit-turn.js";
 
 /** The chat loop's `submit`: runs one submitted turn from admission to settlement. */
 export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitState): ChatLoop["submit"] {
@@ -22,9 +22,8 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 		// An operator stop that lands while this submit waits (behind the public FIFO gate, or an interrupt awaiting the
 		// prior run) refuses it: the serial is the one read when the public submit took its ticket.
 		const stopSerialAtStart = options.operatorStopSerialAtTicket ?? state.operatorStopSerial;
-		const ticketMeta = readSubmitTicketMeta(options);
-		const ticketSeq = ticketMeta?.ticketSeq;
-		const submitGenerationAtTicket = ticketMeta?.submitGenerationAtTicket;
+		const ticketSeq = options.ticketSeq;
+		const submitGenerationAtTicket = options.submitGenerationAtTicket;
 		const pendingCreate = deps.session?.pendingCreate();
 		if (
 			pendingCreate &&

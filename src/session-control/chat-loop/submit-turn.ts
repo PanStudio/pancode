@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TelemetrySessionLease } from "../../domains/telemetry/session-journals.js";
-import type { ChatSubmitOptions } from "../chat-loop.js";
 
 /** Closing notice an operator interrupt leaves in the transcript and the ledger. */
 export const INTERRUPT_CANCEL_REASON = "[PanCode] run interrupted by operator; delivering the new message now.";
@@ -26,21 +25,4 @@ export interface SubmitTurn {
 	releaseForeground: () => void;
 	/** The session writer the turn holds open from submit to settle; `submit`'s last finally releases it. */
 	turnLease: TelemetrySessionLease | undefined;
-}
-
-/** Internal admission metadata carried from `admission.ts` into `submit.ts` on the options object. */
-interface SubmitTicketMeta {
-	ticketSeq?: number;
-	submitGenerationAtTicket?: number;
-}
-
-const submitTicketMeta = new WeakMap<ChatSubmitOptions, SubmitTicketMeta>();
-
-export function attachSubmitTicketMeta(options: ChatSubmitOptions, meta: SubmitTicketMeta): ChatSubmitOptions {
-	submitTicketMeta.set(options, meta);
-	return options;
-}
-
-export function readSubmitTicketMeta(options: ChatSubmitOptions): SubmitTicketMeta | undefined {
-	return submitTicketMeta.get(options);
 }
