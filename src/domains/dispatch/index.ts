@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export { createWorktreeBootRecovery } from "./boot-recovery.js";
 export { endpointCapacityHolders, endpointCapacityUsage } from "./capacity-lease.js";
-export type { DispatchContract, DispatchRequest } from "./contract.js";
+export type { CapacityRefusal, DispatchContract, DispatchRequest } from "./contract.js";
 export { agentRoleFactsResolver } from "./execution-role.js";
 export { describeFleetResumeDiff, planFleetResume } from "./fleet-resume.js";
 export { type FleetRootSeal, inspectFleetRootSeal } from "./fleet-root-seal.js";

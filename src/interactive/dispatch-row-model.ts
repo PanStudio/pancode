@@ -12,6 +12,7 @@ import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL 
 import type { AgentAudience } from "../domains/agents/spec.js";
 import type { CompletedRunCaveat } from "../domains/dispatch/failure-headline.js";
 import { completedRunCaveat, trustSummaryBesideReviewVerdict } from "../domains/dispatch/failure-headline.js";
+import type { CapacityRefusal } from "../domains/dispatch/index.js";
 import type { DispatchRequestOrigin, RunKind } from "../domains/dispatch/types.js";
 import { runKindSupportsLiveSteering } from "../domains/dispatch/types.js";
 import type { TrustSummaryProjection, TrustVerdict } from "../domains/evidence/trust-projection.js";
@@ -65,6 +66,8 @@ export interface DispatchBoardRow {
 	wireModelId: string;
 	/** Canonical inference scheduler and its independent request-slot bound. */
 	endpoint?: { key: string; label: string; limit: number };
+	/** Latest capacity refusal recorded while this run is queued; absent once admitted or before any refusal. */
+	capacityWait?: CapacityRefusal;
 	/** Sanitized, one-line summary of the task assigned to this run. */
 	taskSummary?: string;
 	/** Immutable budget admission provenance for this run. */
@@ -598,4 +601,70 @@ export function terminalDetail(row: DispatchBoardRow): string | null {
 
 export function isTerminalStatus(status: DispatchBoardStatus): boolean {
 	return status === "completed" || status === "failed" || status === "aborted" || status === "dead";
+}
+
+function totalWaitCore(refusal: Extract<CapacityRefusal, { dimension: "total" }>): string {
+	if (refusal.limit === 1 && refusal.used === 1) {
+		return "the 1 worker slot on this machine is busy (every session, remote work included)";
+	}
+	const slots = refusal.limit === 1 ? "slot" : "slots";
+	const count = refusal.used === refusal.limit ? `all ${refusal.limit}` : `${refusal.used} of ${refusal.limit}`;
+	return `${count} worker ${slots} on this machine are busy (every session, remote work included)`;
+}
+
+function hostWaitCore(refusal: Extract<CapacityRefusal, { dimension: "host" }>): string {
+	if (refusal.hostId === "local") {
+		if (refusal.localBound !== undefined) {
+			const bound = refusal.localBound === "cpu" ? "cpu-bound" : "memory-bound";
+			const workers = refusal.limit === 1 ? "worker" : "workers";
+			return `this machine is ${bound} at ${refusal.limit} ${workers}`;
+		}
+		return `this machine is full (${refusal.used} of ${refusal.limit})`;
+	}
+	return `host ${sanitizeCallTargetText(refusal.hostId)} is full (${refusal.used} of ${refusal.limit})`;
+}
+
+/**
+ * Plain-word single-line wait for narrow cells (run table, footer band). Returns null for endpoint waits so callers
+ * keep their existing endpoint phrasing.
+ */
+export function capacityWaitSummary(refusal: CapacityRefusal, room?: number): string | null {
+	if (refusal.dimension === "endpoint") return null;
+	let full: string;
+	let short: string;
+	if (refusal.dimension === "total") {
+		full = `waiting: ${totalWaitCore(refusal)}`;
+		short = `waiting for the ${refusal.limit}-worker total`;
+	} else if (refusal.hostId === "local" && refusal.localBound !== undefined) {
+		const bound = refusal.localBound === "cpu" ? "cpu-bound" : "memory-bound";
+		full = `waiting: ${hostWaitCore(refusal)}`;
+		short = `waiting ${GLYPH.sep} ${bound} at ${refusal.limit}`;
+	} else if (refusal.hostId === "local") {
+		full = `waiting: ${hostWaitCore(refusal)}`;
+		short = `waiting for local host (${refusal.used}/${refusal.limit})`;
+	} else {
+		const host = sanitizeCallTargetText(refusal.hostId);
+		full = `waiting: ${hostWaitCore(refusal)}`;
+		short = `waiting for host ${host} (${refusal.used}/${refusal.limit})`;
+	}
+	return room === undefined || visibleWidth(full) <= room ? full : short;
+}
+
+/** Plain-word wait for a card row whose key column already reads `waiting`; null for endpoint waits. */
+export function capacityWaitCardText(refusal: CapacityRefusal, expanded: boolean): string | null {
+	if (refusal.dimension === "endpoint") return null;
+	if (refusal.dimension === "total") {
+		const core = totalWaitCore(refusal);
+		return expanded ? `${core}. It starts when a running worker finishes, or [x] cancels it.` : core;
+	}
+	const core = hostWaitCore(refusal);
+	if (!expanded) return core;
+	if (refusal.hostId === "local" && refusal.localBound !== undefined) {
+		return `${core} (${refusal.used} of ${refusal.limit} in use). Set fleet.concurrency to pin it, or [x] cancels it.`;
+	}
+	if (refusal.hostId === "local") {
+		return `${core}. It starts when a local worker finishes, or [x] cancels it.`;
+	}
+	const host = sanitizeCallTargetText(refusal.hostId);
+	return `${core}. It starts when a worker on ${host} finishes, or [x] cancels it.`;
 }

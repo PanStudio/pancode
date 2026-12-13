@@ -19,6 +19,7 @@ import {
 	actionPhrase,
 	agentDisplayLabel,
 	boundMark,
+	capacityWaitSummary,
 	completedRunFailure,
 	type DispatchBoardRow,
 	dispatchRowPrefix,
@@ -211,14 +212,18 @@ export function runActivityCell(theme: PancodeTheme, row: DispatchBoardRow, now:
 						tone: "warning",
 					}
 				: { text: task ?? "retrying", tone: "warning" };
-		case "enqueued":
+		case "enqueued": {
 			// The wait's cause outranks the task, which the card under the table still states.
+			const wait = row.capacityWait !== undefined ? capacityWaitSummary(row.capacityWait, room) : null;
 			return {
-				text: row.endpoint
-					? `waiting for a slot on ${sanitizeCallTargetText(row.endpoint.label)}`
-					: "waiting for a worker slot",
+				text:
+					wait ??
+					(row.endpoint
+						? `waiting for a slot on ${sanitizeCallTargetText(row.endpoint.label)}`
+						: "waiting for a worker slot"),
 				tone: "muted",
 			};
+		}
 		case "failed":
 		case "dead":
 			return {
@@ -520,7 +525,8 @@ export function runTable(items: ReadonlyArray<DispatchBoardItem>, width: number,
 	items.forEach((item, index) => {
 		const cell = cells[index];
 		if (item.kind !== "run" || item.row.plan !== undefined || cell === undefined) return;
-		if (item.row.progress?.awaitingApproval !== true || isTerminalStatus(item.row.status)) return;
+		if (isTerminalStatus(item.row.status)) return;
+		if (item.row.progress?.awaitingApproval !== true && item.row.status !== "enqueued") return;
 		cell.text = runActivityCell(theme, item.row, context.now, textRoom);
 	});
 	const order: BoardColumn[] = [...kept, "text"];
@@ -573,6 +579,16 @@ export function runRuleTitle(row: DispatchBoardRow): string {
 	return `${agentDisplayLabel(row)}${SEP}${row.runId}`;
 }
 
+function capacityWaitKey(wait: NonNullable<DispatchBoardRow["capacityWait"]>): string {
+	const detail =
+		wait.dimension === "host"
+			? `${wait.hostId}:${wait.localBound ?? ""}`
+			: wait.dimension === "endpoint"
+				? wait.endpointKey
+				: "";
+	return `${wait.dimension}:${wait.used}/${wait.limit}:${detail}`;
+}
+
 export function rowSignature(row: DispatchBoardRow): string {
 	return [
 		row.runId,
@@ -586,6 +602,7 @@ export function rowSignature(row: DispatchBoardRow): string {
 		row.currentTool ?? "",
 		row.recentTools?.length ?? 0,
 		row.retry ? `${row.retry.attempt}@${row.retry.dueAtMs}` : "",
+		row.capacityWait ? capacityWaitKey(row.capacityWait) : "",
 		row.steerAcknowledgement?.receivedAtMs ?? "",
 		row.trust?.verdict ?? "",
 		row.hostVerification ?? "",

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A queued worker now says which limit it waits for instead of `waiting for a worker slot`: the machine-wide total of 16 workers (which counts every session on the machine and the remote work it started), a full fleet host, or a local host that is CPU- or memory-bound.
+
+- A prompt sent while the previous one is still starting (a quick second line from tmux or `herdr pane run`, for example) is no longer marked `not sent` and then painted twice: it waits in the queue like any steer and shows once when delivered. A prompt that is really refused goes back to the composer and its row says so, or says to copy it from the row when the composer already holds other text.
+
 - PanHub's PanStudio rows move to their new releases: `plugin:autotldr` is renamed `plugin:pantldr` (0.4.0, whose budgeted output format changed), `plugin:pancite` is 0.5.0 (`get-citation` and `paper-metrics` no longer take `scholar_id`, so pass `identifier` as `scholar:<id>`, and only `SERPAPI_API_KEY` is read, not `SERP_API_KEY` or `SERPAPI_KEY`), and `plugin:keepindex`, `plugin:panwrite` and `extension:panwrite` are 1.4.0. A copy whose row left the hub now says so in `pancode hub list`, `hub inspect`, `hub update`, `/hub` and `pancode doctor`, with the `pancode hub remove` command and, when the same source ships under a new name, the `pancode hub install` that replaces it.
 - On macOS, `safety.egress.<main|workers>.mode: proxied` sends sandboxed commands through PanCode's egress proxy on a per-launch loopback port with a per-launch password instead of running them with the open network, `off` and `proxied` launches may reach only a short list of system services, and `/doctor` and the worker line no longer say the network is open until a macOS proxy exists. A Mac has one `localhost` for every program, so a `proxied` command can call the test server it started and also every other local service, databases and Docker included; `off` closes it.
 - End and Manage orphans on a remote tab in the PanCode window now do what they say.

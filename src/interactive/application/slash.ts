@@ -272,7 +272,9 @@ export function createAppSlash(scope: ApplicationScope) {
 			scope.overlayLifecycle.openThinkingLevelOverlayState(choices, current, onPick),
 		setEditorText: (text) => editor.setText(text),
 		restoreRefusedDraft: (text) => {
-			if (editor.getText().trim().length === 0) editor.setLiteralText(text);
+			if (editor.getText().trim().length !== 0) return false;
+			editor.setLiteralText(text);
+			return true;
 		},
 		// What the operator can share is what the operator can see: the panel's
 		// blocks, live or replayed, rather than the reducer's routing table.

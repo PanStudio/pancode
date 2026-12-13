@@ -15,6 +15,7 @@ import {
 } from "../../core/state-file-lock.js";
 import { pancodeStatePath } from "../../core/xdg.js";
 import { endpointLabel, foregroundStreamUsage, maxConcurrentRequestsRemedy } from "../providers/endpoint-capacity.js";
+import type { LocalCapacityWaitBound } from "./admission-error.js";
 import { AdmissionLockBusyError, CapacityReachedError } from "./admission-error.js";
 import { capacityStatePath } from "./admission-store-path.js";
 import { isLeaseInstant, LEASE_TTL_MS, leaseInstant, leaseLapsed, leaseRenewal } from "./lease-clock.js";
@@ -85,6 +86,8 @@ export interface CapacityLimits {
 	global: number;
 	hosts: Readonly<Record<string, number>>;
 	endpoints: Readonly<Record<string, number>>;
+	/** What binds the local host under `fleet.concurrency: "auto"`, when cpu- or memory-bound. */
+	localBound?: LocalCapacityWaitBound;
 }
 export interface CapacityDrain {
 	requestedByPid: number;
@@ -930,6 +933,7 @@ function assertCapacity(
 		const ownsSlots = held.ownHeld || globalLeases.some((lease) => lease.ownerPid === process.pid);
 		throw new CapacityReachedError(
 			`dispatch: admission denied: global capacity reached (${globalUsed}/${limits.global}).${ownsSlots ? " Collect the runs already in flight before dispatching more; re-dispatching with a different agent or options does not free a slot." : ""}`,
+			{ dimension: "total", used: globalUsed, limit: limits.global },
 		);
 	}
 	const hostLimit = limits.hosts[hostId];
@@ -937,10 +941,19 @@ function assertCapacity(
 		if (hostLimit < 1) throw new Error(`dispatch: admission denied: host '${hostId}' capacity unavailable`);
 		const onHost = file.leases.filter((lease) => lease.hostId === hostId && countsOnThisHost(lease.host, lease.hostId));
 		const used = onHost.length + (held.hosts[hostId] ?? 0);
-		if (used >= hostLimit)
+		if (used >= hostLimit) {
+			const localBound = hostId === LOCAL_HOST_ID ? limits.localBound : undefined;
 			throw new CapacityReachedError(
 				`dispatch: admission denied: host '${hostId}' capacity reached (${used}/${hostLimit})${foreignHoldersNote(onHost, held.foreignOwnersByHostId.get(hostId))}`,
+				{
+					dimension: "host",
+					hostId,
+					used,
+					limit: hostLimit,
+					...(localBound !== undefined ? { localBound } : {}),
+				},
 			);
+		}
 	}
 	if (endpointKey !== undefined) {
 		const endpointLimit = limits.endpoints[endpointKey];
@@ -957,6 +970,7 @@ function assertCapacity(
 			if (used >= endpointLimit)
 				throw new CapacityReachedError(
 					`dispatch: admission denied: endpoint '${endpointLabel(endpointKey)}' capacity reached (${used}/${endpointLimit} slots): ${describeEndpointCapacityHolders(holders)}${foreignHoldersNote(onEndpoint, held.foreignEndpointHosts.get(endpointKey))}; ${endpointCapacityRemedy(endpointKey)}`,
+					{ dimension: "endpoint", endpointKey, used, limit: endpointLimit },
 				);
 		}
 	}
