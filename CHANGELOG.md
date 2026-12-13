@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Forked sessions can now read stored tool details from their parent session chain.
+- `/handoff` now matches settled decision keys on word boundaries so unrelated decisions whose words contain a short key are kept.
+- Default Markdown/HTML transcript and prompt exports now resolve `.pancode/exports/` through the project root when run from a subdirectory.
 - Share archive export and import now resolve the project root from subdirectories, import project agents and playbooks into `.pancode/`, skip broken symlinks without dropping an exported tree, and stage extension packages in the PanCode cache directory instead of the system temp directory.
 - Share archive import now accepts only the settings leaves that archive export writes and lists each changed settings leaf in the import plan even when `--force` is passed.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
