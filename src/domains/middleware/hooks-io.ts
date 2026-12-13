@@ -190,7 +190,7 @@ interface BuildUserHookRegistrationsOptions {
 	workspaceRoot?: string;
 	capturedSources?: CapturedHookSourceSet;
 	recordReceipt: HookReceiptSink;
-	/** A test runner for either phase; production awaits the command except on_compaction. */
+	/** A test runner override; production runs every command hook through the async runner. */
 	runCommand?: UserHookCommandRunner;
 	now?: () => number;
 	/** Operator notice when an already published project's trust changes. */
@@ -316,6 +316,39 @@ function prepareHookSpawn(
 	return { launch, planned, command: command ?? "", args, cwd: options.cwd, env: attribution.env };
 }
 
+interface ActiveAsyncHookChild {
+	terminate(): Promise<void>;
+	killSync(): void;
+}
+
+const activeAsyncHookChildren = new Set<ActiveAsyncHookChild>();
+let exitCleanupRegistered = false;
+
+function cleanupActiveHookGroupsOnExit(): void {
+	for (const entry of activeAsyncHookChildren) entry.killSync();
+}
+
+function registerActiveHookChild(entry: ActiveAsyncHookChild): () => void {
+	activeAsyncHookChildren.add(entry);
+	if (!exitCleanupRegistered) {
+		exitCleanupRegistered = true;
+		process.on("exit", cleanupActiveHookGroupsOnExit);
+	}
+	return () => {
+		activeAsyncHookChildren.delete(entry);
+		if (activeAsyncHookChildren.size === 0 && exitCleanupRegistered) {
+			exitCleanupRegistered = false;
+			process.off("exit", cleanupActiveHookGroupsOnExit);
+		}
+	};
+}
+
+/** Terminate any in-flight async hook process groups and wait for them to settle before shutdown. */
+export async function drainActiveHookCommands(): Promise<void> {
+	if (activeAsyncHookChildren.size === 0) return;
+	await Promise.allSettled([...activeAsyncHookChildren].map((entry) => entry.terminate()));
+}
+
 /**
  * Asynchronous production command runner for tool and turn hooks.
  * Runs the argv with no shell, a wall-clock timeout, bounded stdout/stderr buffers, and the same
@@ -340,6 +373,11 @@ function spawnAsyncCommandRunner(
 			let spawnError: Error | null = null;
 			let killGraceTimer: ReturnType<typeof setTimeout> | undefined;
 			let settleTimer: ReturnType<typeof setTimeout> | undefined;
+			let resolveDone!: () => void;
+			const done = new Promise<void>((res) => {
+				resolveDone = res;
+			});
+			let releaseActive: (() => void) | undefined;
 
 			let child: ChildProcess;
 			try {
@@ -354,6 +392,7 @@ function spawnAsyncCommandRunner(
 			} catch (err) {
 				planned?.afterExit();
 				const record = settleHostLaunch(launch.label, { outcome: "launch-failed", exitCode: null }, planned?.launch);
+				resolveDone();
 				resolve({
 					code: null,
 					timedOut: false,
@@ -386,6 +425,8 @@ function spawnAsyncCommandRunner(
 				clearTimeout(timeoutTimer);
 				if (killGraceTimer !== undefined) clearTimeout(killGraceTimer);
 				if (settleTimer !== undefined) clearTimeout(settleTimer);
+				releaseActive?.();
+				releaseActive = undefined;
 				planned?.afterExit();
 				const record = settleHostLaunch(
 					launch.label,
@@ -395,12 +436,15 @@ function spawnAsyncCommandRunner(
 				const stdout = Buffer.concat(stdoutChunks).toString("utf8");
 				const stderrText = Buffer.concat(stderrChunks).toString("utf8");
 				const stderr = stderrText.length > 0 ? stderrText : (spawnError?.message ?? "");
+				resolveDone();
 				resolve({ code: exitCode, timedOut, stdout, stderr, launch: record });
 			};
 
-			const timeoutTimer = setTimeout(() => {
+			const escalateKill = (): void => {
 				if (settled) return;
 				timedOut = true;
+				clearTimeout(timeoutTimer);
+				if (killGraceTimer !== undefined) return;
 				killGroup("SIGTERM");
 				killGraceTimer = setTimeout(() => {
 					if (settled) return;
@@ -409,7 +453,16 @@ function spawnAsyncCommandRunner(
 					child.stderr?.destroy();
 					settleTimer = setTimeout(() => finish(null, child.pid !== undefined && child.pid > 0), ASYNC_HOOK_KILL_GRACE_MS);
 				}, ASYNC_HOOK_KILL_GRACE_MS);
-			}, options.timeoutMs);
+			};
+
+			const timeoutTimer = setTimeout(escalateKill, options.timeoutMs);
+			releaseActive = registerActiveHookChild({
+				terminate: () => {
+					escalateKill();
+					return done;
+				},
+				killSync: () => killGroup("SIGKILL"),
+			});
 
 			child.stdout?.on("data", (chunk: Buffer) => {
 				if (stdoutBytes >= COMMAND_OUTPUT_MAX_BYTES) return;
@@ -441,8 +494,7 @@ function spawnAsyncCommandRunner(
 }
 
 /**
- * The observe-only on_compaction boundary has synchronous callers, including the recall bus subscriber.
- * A command there must finish on this stack, before the caller resumes.
+ * Synchronous command runner kept as the fallback when no async runner is supplied and for direct confinement tests.
  */
 export function spawnSyncCommandRunner(
 	workspaceRoot: string = process.cwd(),
@@ -455,6 +507,7 @@ export function spawnSyncCommandRunner(
 		const result = spawnSync(command, args, {
 			...(cwd !== undefined ? { cwd } : {}),
 			timeout: options.timeoutMs,
+			killSignal: "SIGKILL",
 			...(options.input !== undefined ? { input: options.input } : {}),
 			maxBuffer: COMMAND_OUTPUT_MAX_BYTES,
 			encoding: "utf8",
