@@ -54,12 +54,14 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	"chat.modelPicker.recentLimit": {
 		label: "Recent models kept",
 		description: "How many recently used models /model remembers.",
+		values: { "*": "keep up to {value} recent models in /model" },
 	},
 	"chat.maxOutputTokens": {
 		label: "Maximum answer length",
 		description: "Limit how long one answer can be. Choose Model limit to let each model use its full answer length.",
 		help:
 			"Clamped down to each model's max-output cap and the remaining context window. Set 0 to use per-model caps only.",
+		values: { "0": "let each model use its full reply length", "*": "cap each reply at {value} tokens" },
 	},
 	"chat.prewarm": {
 		label: "Prompt pre-warm",
@@ -75,16 +77,25 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Keep prompt cache warm",
 		description:
 			"While a turn waits on its own tools, such as an attached dispatch, refresh a hosted provider's prompt cache shortly before it expires when that is expected to save more than it costs. Applies to Anthropic, OpenAI and Codex routes.",
+		values: {
+			true: "refresh the prompt cache while waiting on tools",
+			false: "do not refresh the prompt cache while waiting",
+		},
 	},
 	"chat.loopsUntilStopped": {
 		label: "Loops run until canceled",
 		description:
 			"A /loop or job created without --count or --for keeps running until you run /loop cancel, or its --until condition matches. The cost ceiling and loop guard still apply.",
+		values: {
+			true: "keep open-ended loops running until canceled or finished",
+			false: "stop open-ended loops after 5 runs by default",
+		},
 	},
 	"chat.replyLanguage": {
 		label: "Reply language",
 		description:
 			"Choose the language for replies, or let PanCode match the language you write in. Code, commands and file names stay unchanged.",
+		values: { "": "match the language you write in", "*": "reply in {value}; keep code and commands unchanged" },
 	},
 	"chat.retry.enabled": {
 		label: "Retry transient errors",
@@ -94,38 +105,72 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			false: "surface transient errors immediately without retrying",
 		},
 	},
-	"chat.retry.maxRetries": { label: "Max retries", description: "Retry attempts after the initial failure." },
-	"chat.retry.baseDelayMs": { label: "Wait before first retry", description: "Initial retry delay in milliseconds." },
-	"chat.retry.maxDelayMs": { label: "Longest retry wait", description: "Maximum retry delay in milliseconds." },
+	"chat.retry.maxRetries": {
+		label: "Max retries",
+		description: "Retry attempts after the initial failure.",
+		values: {
+			"0": "no automatic retries after an error",
+			"1": "retry once after an error",
+			"*": "retry up to {value} times after an error",
+		},
+	},
+	"chat.retry.baseDelayMs": {
+		label: "Wait before first retry",
+		description: "Initial retry delay in milliseconds.",
+		values: { "*": "wait {value} before retrying, doubling each try" },
+	},
+	"chat.retry.maxDelayMs": {
+		label: "Longest retry wait",
+		description: "Maximum retry delay in milliseconds.",
+		values: { "*": "wait at most {value} between retries" },
+	},
 	"chat.retry.streamStallMs": {
 		label: "Wait for a stalled reply",
 		description: "How long PanCode waits when a model stops sending text mid-answer.",
 		help:
 			"The timer resets whenever text arrives. If it expires, PanCode can retry according to the retry settings above.",
+		values: {
+			"0": "never give up on a silent reply",
+			"*": "give up on a reply that is silent for {value}, then retry",
+		},
 	},
 	"chat.retry.firstTokenStallMs": {
 		label: "Wait for reply to start",
 		description: "How long PanCode waits for a model to start its answer.",
 		help:
 			"Time allowed before the first text arrives from a local or self-hosted endpoint, which may need to load a model first. Hosted services use the mid-stream wait. Choose 0 to wait indefinitely on every route.",
+		values: { "0": "wait forever for a reply to start", "*": "wait up to {value} for a local reply to start" },
 	},
 	"chat.steering.triage.enabled": {
 		label: "Steering triage",
 		description:
 			"Experimental. Once messages queued during a run settle, a side model reads them: an unrelated task waits for the end of the turn and a confident stop may interrupt the run. Off, every queued message lands where your key put it.",
+		values: {
+			true: "sort queued messages and detect stop requests automatically",
+			false: "deliver queued messages in the order you sent them",
+		},
 	},
 	"chat.steering.triage.minQueued": {
 		label: "Steering triage queue size",
 		description: "Queued messages that start a triage round. Fewer are delivered as queued without a round.",
+		values: {
+			"1": "sort queued messages as soon as 1 is waiting",
+			"*": "sort queued messages once {value} are waiting",
+		},
 	},
 	"chat.steering.triage.timeoutMs": {
 		label: "Steering triage timeout",
 		description: "Milliseconds a triage round may take before its answer is dropped and the queue stays as you left it.",
+		values: { "*": "stop sorting queued messages after {value} and keep order" },
 	},
 	"chat.steering.triage.autoInterrupt": {
 		label: "Steering triage may interrupt",
 		description:
 			"Let a confident stop reading cancel the run and deliver that message now. Off, it is only marked as urgent in the queue panel.",
+		values: {
+			true: "stop the current run when a message asks to stop",
+			false: "mark stop messages as urgent without stopping the run",
+		},
 	},
 	"fleet.rosters": {
 		label: "Fleet rosters",
@@ -144,11 +189,11 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		help:
 			"Safety judge reviews the call against your own messages while PanCode runs at default; it runs on an allow and is denied on a block or when the judge gives no verdict. Deny the tool lets the worker continue without it. Stop the worker ends the run. Ask me waits for your answer, then uses the fallback choice if time runs out.",
 		values: {
-			deny: "the worker skips the blocked tool and continues",
-			fail: "the worker stops and reports that permission was needed",
-			escalate: "PanCode asks you; if you do not answer in time, it uses the fallback choice below",
-			judge:
-				"the safety judge reviews the call against your own messages at autonomy default; a block or no verdict denies it, and with the judge off the call is denied",
+			deny: "skip the blocked tool and let the worker continue",
+			fail: "stop the worker and report that permission was needed",
+			escalate: "ask you, or use the fallback if time runs out",
+			judge: "let the safety judge review it against your messages",
+			main: "let the main chat decide in YOLO, else ask you",
 		},
 	},
 	"fleet.permissions.escalation.timeoutMs": {
@@ -156,6 +201,7 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		description: "How long PanCode waits for your answer when a worker asks permission.",
 		help:
 			"Used only when workers ask you. A key on the card holds it for up to 15 minutes. In sessions with nobody available to answer, the fallback applies. Enter at least 1 millisecond.",
+		values: { "*": "wait {value} for your answer, then use the fallback" },
 	},
 	"fleet.permissions.escalation.fallback": {
 		label: "If you do not answer",
@@ -171,11 +217,20 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		description: "Maximum number of workers running at the same time.",
 		help:
 			"Automatic chooses a limit from available CPU and memory, up to eight workers. Choose a number to set a fixed limit.",
+		values: {
+			auto: "pick a limit from CPU and memory, up to 16",
+			"1": "run 1 worker at a time",
+			"*": "run up to {value} workers at once",
+		},
 	},
 	"fleet.staggerSharedPrefix": {
 		label: "Stagger shared-prefix workers",
 		description:
 			"On by default; workers that share a prompt prefix start after the leader streams (at most 15 s), so they reuse its cache.",
+		values: {
+			true: "stagger similar workers briefly so they share the cache",
+			false: "start all workers right away without waiting",
+		},
 	},
 	"fleet.keepPeerInstructionFiles": {
 		label: "Peers that keep their own instruction files",
@@ -186,49 +241,74 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Where task copies live",
 		description:
 			"Choose disk for the normal location, memory for temporary RAM storage, automatic to prefer memory when available, or enter an absolute directory you control.",
+		values: {
+			disk: "store task copies on disk inside the project",
+			auto: "use memory for task copies when available, else disk",
+			tmpfs: "store task copies in temporary memory instead of disk",
+			"*": "store task copies in {value}",
+		},
 	},
-	"fleet.retry.maxRetries": { label: "Fleet retries", description: "Automatic retries for a retryable worker outcome." },
+	"fleet.retry.maxRetries": {
+		label: "Fleet retries",
+		description: "Automatic retries for a retryable worker outcome.",
+		values: {
+			"0": "do not retry failed workers automatically",
+			"1": "retry a failed worker once",
+			"*": "retry a failed worker up to {value} times",
+		},
+	},
 	"fleet.retry.routeCooldownMs": {
 		label: "Wait after a route fails",
 		description: "How long a failing connection, runtime, and model route is skipped before it is tried again.",
 		help:
 			"After repeated failures, PanCode waits before trying the same connection and model again. A successful run clears the wait. Choose 0 to disable it.",
+		values: { "0": "keep retrying a failing model with no pause", "*": "stop using a failing model for {value}" },
 	},
 	"fleet.retry.breakerThreshold": {
 		label: "Failures before cooldown",
 		description:
 			"Consecutive route failures before PanCode temporarily stops sending work to that route. A healthy request clears the failure count.",
+		values: { "1": "pause a model after 1 failure", "*": "pause a model after {value} failures in a row" },
 	},
 	"fleet.limits.toolCallsPerRun": {
 		label: "Tools per worker run",
 		description: "Maximum tool uses one worker may make during its run.",
 		help: "Only tools that actually ran count. A worker's own smaller limit still applies. Whole number of at least 1.",
+		values: { "*": "allow up to {value} tool calls per worker run" },
 	},
 	"fleet.limits.runTimeoutMs": {
 		label: "Worker run time",
 		description:
 			"Milliseconds one dispatched worker run may take, time queued for a slot included. At 85% it is told to hand back its report; at the limit it stops as timed out. A recipe or a dispatch's timeout_ms can only lower it.",
+		values: { "*": "stop a worker run after {value}" },
 	},
 	"fleet.limits.internalRunTimeoutMs": {
 		label: "Maximum internal run time",
 		description: "Maximum time for one internal worker run.",
 		help:
 			"Ends an internal worker run that never finishes, including the wiki writer and first project Scout. Enter at least 1 millisecond.",
+		values: { "*": "stop an internal helper run after {value}" },
 	},
 	"fleet.history.maxRuns": {
 		label: "Past runs to keep",
 		description: "How many finished worker runs remain in local history.",
 		help: "When history fills, the oldest run and its event log are removed. Whole number of at least 1.",
+		values: { "*": "keep up to {value} finished worker runs in history" },
 	},
 	"fleet.history.journal": {
 		label: "Run event journal",
 		description: "Save worker activity so you can inspect finished runs later.",
+		values: {
+			true: "save full worker logs to inspect later",
+			false: "keep only short summaries of finished worker runs",
+		},
 	},
 	"context.toolResultMaxBytes": {
 		label: "Maximum tool result size",
 		description: "Maximum bytes returned from one tool result before the full text spills to scratch.",
 		help:
 			"At least 4 KB. The Tool output per turn limit still caps the whole turn, even if this per-result limit is higher.",
+		values: { "*": "keep each tool result up to {value}; the rest goes to a file" },
 	},
 	"context.workingSet.enabled": {
 		label: "Clear old tool output",
@@ -267,28 +347,36 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		description: "How full the context should be after PanCode clears old output.",
 		help:
 			"Choose a percentage below the summarize threshold. PanCode keeps clearing eligible output until context use falls to this level.",
+		values: { "*": "clear old output until context drops to {value}" },
 	},
 	"context.workingSet.protectLastTurns": {
 		label: "Recent turns to keep",
 		description: "Keep tool output from this many recent user turns.",
 		help: "Counted in user turns. Whole number of at least 1 · default: 6.",
+		values: { "*": "keep tool output from the last {value} user turns" },
 	},
 	"context.workingSet.protectLastSteps": {
 		label: "Recent steps to keep",
 		description: "Keep tool output from this many recent assistant steps.",
 		help:
 			"Counted in assistant steps inside the turn window, so a long agentic turn stays evictable. Whole number of at least 1 · default: 8.",
+		values: { "*": "keep tool output from the last {value} reply steps" },
 	},
 	"context.workingSet.minEvictableTokens": {
 		label: "Smallest output to clear",
 		description: "Results below this token estimate stay; the marker would cost more than it saves.",
 		help: "Smaller outputs stay in context because replacing them saves little space. Choose 0 to allow every size.",
+		values: { "0": "allow clearing tool output of any size", "*": "keep tool outputs smaller than {value} tokens" },
 	},
 	"context.workingSet.rearmFraction": {
 		label: "Wait before clearing again",
 		description: "Wait for context use to grow by this much before clearing old output again.",
 		help:
 			"PanCode waits for context use to grow by this percentage after clearing output. Choose 0 to allow another cleanup immediately.",
+		values: {
+			"0": "allow another cleanup right away",
+			"*": "wait for context to grow {value} before cleaning again",
+		},
 	},
 	"context.compaction.auto": {
 		label: "Summarize automatically",
@@ -303,17 +391,23 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		description: "How full the model's context can get before PanCode summarizes older content.",
 		help:
 			"Choose how full the model's context may get. A higher percentage keeps more history but leaves less room for the next answer.",
+		values: { "*": "summarize older chat when context reaches {value}" },
 	},
 	"context.compaction.maxTokens": {
 		label: "Context token ceiling",
 		description: "Input token ceiling used to trigger context cleanup independently of the model's window.",
 		help:
 			"Whole number of at least 1 · default: 400000 tokens. A lower ceiling limits input cost by triggering cleanup sooner, even when the model has a larger context window.",
+		values: { "*": "summarize older chat once input nears {value} tokens" },
 	},
 	"context.compaction.provider": {
 		label: "Provider compaction",
 		description:
 			"Use private native checkpoints on compatible Codex routes. Off uses portable PanCode summaries; switching routes generates a portable summary from the retained history.",
+		values: {
+			off: "always use PanCode's own portable summaries",
+			native: "use Codex checkpoints on Codex, PanCode summaries elsewhere",
+		},
 	},
 	"context.compaction.systemPrompt": {
 		label: "Compaction prompt",
@@ -322,61 +416,105 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	"context.memory.enabled": {
 		label: "Proactive memory",
 		description: "Allow PanCode to update task memory as work progresses.",
+		values: {
+			true: "update task memory and save lessons automatically",
+			false: "turn off automatic memory updates and saved lessons",
+		},
 	},
 	"context.memory.sideShare": {
 		label: "Memory side share",
 		description:
 			"On pay-per-token routes, after three automatic memory calls a session skips more while its memory output tokens exceed this share of its main output. Subscription seats and local routes are not governed by sideShare, and calls you ask for, such as remember, are never skipped. 0 turns the governor off.",
+		values: {
+			"0": "no limit on automatic memory work",
+			"*": "keep automatic memory under {value} of main reply size",
+		},
 	},
 	"context.memory.surfaces.observe": {
 		label: "On-demand session evidence",
 		description:
 			"Reuse identical successful tool exchanges during compaction and search this session's tool evidence on explicit recall. No background model calls.",
+		values: {
+			off: "do not reuse or search earlier tool results",
+			on: "reuse matching tool results and search them on demand",
+		},
 	},
 	"context.memory.surfaces.delivery": {
 		label: "Lesson delivery",
 		description:
 			"Where kept lessons reach the model: off, the Memory section only, the section plus reminders at decision points (a failed command, a verification gap, a touched file, the turn's task), or those plus the first-change broadcast. Decision by default; memory_recall works in every mode.",
+		values: {
+			off: "never add saved lessons automatically; manual recall still works",
+			section: "show saved lessons only in the Memory section",
+			decision: "add Memory section plus reminders at key steps",
+			broadcast: "add Memory section, key-step reminders and first-edit alerts",
+		},
 	},
 	"context.memory.surfaces.lessons": {
 		label: "Note authorship",
 		description:
 			"Cumulative note writers for later sessions: off writes nothing, rules pairs a failed command with its option-only fix, agent adds memory_note (with host-bound command or read evidence), and side (default) keeps both and adds one idle lesson step per armed completed task between turns.",
+		values: {
+			off: "do not save lessons for future sessions",
+			rules: "save only automatic fixes for failed commands",
+			agent: "save command fixes and let the model write notes",
+			side: "save command fixes, model notes and post-task lessons",
+		},
 	},
 	"context.memory.surfaces.correct": {
 		label: "Correction tier",
 		description:
 			"Rules warns after a repeated failure with no model call. Model (default) also asks the memory model after two tool errors in a row or a loop-guard block.",
+		values: {
+			rules: "warn on repeated errors using rules only",
+			model: "also ask the memory model after repeated errors",
+		},
 	},
 	"context.memory.surfaces.bank": {
 		label: "Task bank tier",
 		description:
 			"Rules records failures and operator statements in the task bank with no model call. Model (default) also asks the memory model to maintain the bank every cadence of tool calls once context is approaching a fold.",
+		values: {
+			rules: "record errors and user notes using rules only",
+			model: "also update task notes with the memory model",
+		},
 	},
 	"context.memory.surfaces.history": {
 		label: "History mining",
 		description:
 			"Let the memory model read the repository's earlier sessions while this one is idle and file the lessons it finds. Off by default; pancode memory consolidate tidies the store without a model call either way.",
+		values: {
+			off: "do not scan past sessions for lessons",
+			on: "scan past project sessions for lessons while idle",
+		},
 	},
 	"context.memory.cadenceToolCalls": {
 		label: "Tools between memory updates",
 		description: "Maximum number of tool uses between memory updates.",
+		values: { "*": "update task memory at most every {value} tool calls" },
 	},
 	"context.memory.trajectorySteps": {
 		label: "Recent steps to remember",
 		description: "How many recent steps PanCode considers when updating memory.",
+		values: { "*": "review the last {value} steps when updating memory" },
 	},
 	"context.memory.maxOutputTokens": {
 		label: "Memory note length",
 		description: "Maximum length of one memory reminder, in tokens.",
+		values: { "*": "cap each memory note at {value} tokens" },
 	},
 	"context.memory.timeoutMs": {
 		label: "Memory response time",
 		description: "How long PanCode waits for a memory model response.",
+		values: { "*": "wait up to {value} for a memory update" },
 	},
 	"context.semantic.enabled": {
 		label: "Semantic search",
 		description: "Make the optional project search index available to PanCode after pinning a qualified embedding route.",
+		values: {
+			true: "enable semantic search once an embedding model is set",
+			false: "keep semantic project search turned off",
+		},
 	},
 	"context.semantic.assetIdentity": {
 		label: "Embedding asset identity",
@@ -398,6 +536,10 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	"context.semantic.background": {
 		label: "Refresh semantic index in background",
 		description: "Schedule bounded refresh at session start and after code map changes.",
+		values: {
+			true: "update the search index automatically in the background",
+			false: "update the search index only when you ask",
+		},
 	},
 	"context.semantic.inboxes": {
 		label: "Artifact inboxes",
@@ -417,54 +559,74 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Session cost limit",
 		description:
 			"Limit spending for this session on models that charge by usage. A project can lower your limit, not raise it. Subscription models are not capped.",
+		values: { "0": "no spending limit", "*": "pause paid requests after {value} in this session" },
 	},
 	"safety.limits.chatToolCallsPerTurn": {
 		label: "Tools per chat turn",
 		description: "Maximum tool uses PanCode may make during one chat turn.",
 		help: "PanCode stops using tools and summarizes the turn when it reaches this limit. Whole number of at least 1.",
+		values: { "*": "allow up to {value} tool calls per turn" },
 	},
 	"safety.limits.readBytesPerCall": {
 		label: "Maximum file read size",
 		description: "Maximum text one file read may return to the model.",
 		help: "Enter a number of bytes. PanCode reads at least 1 KB even if you choose a smaller value.",
+		values: { "*": "read up to {value} from a file at once" },
 	},
 	"safety.limits.observationBytesPerTurn": {
 		label: "Tool output per turn",
 		description: "Combined tool output PanCode may read during one turn.",
 		help:
 			"Shared by every tool in the turn. At the default, the pool grows with the model's context window above 128K tokens, up to 1 MB. Any other value applies exactly. Enter a whole number of bytes, at least 1.",
+		values: {
+			"196608": "192 KB per turn, growing to 1 MB for wide contexts",
+			"*": "keep up to {value} of tool output per turn",
+		},
 	},
 	"safety.limits.templateToolCallsPerTurnMax": {
 		label: "Template tool calls ceiling",
 		description:
 			"How many tool calls a prompt template's budget may give its turn when it asks for more than Tools per chat turn. Empty lets a template only lower that limit.",
+		values: {
+			"": "let templates only lower the turn tool limit",
+			"*": "let templates raise the turn limit to {value} tools",
+		},
 	},
 	"safety.limits.templateObservationBytesPerTurnMax": {
 		label: "Template tool output ceiling",
 		description:
 			"How many bytes of tool output a prompt template's budget may give its turn when it asks for more than Tool output per turn. Empty lets a template only lower that limit.",
+		values: {
+			"": "let templates only lower the tool output limit",
+			"*": "let templates raise the turn output limit to {value}",
+		},
 	},
 	"safety.limits.workerResponseTimeoutMs": {
 		label: "Worker response time",
 		description: "Milliseconds one native worker model response may run, including locked synthesis rounds.",
+		values: { "*": "wait up to {value} for a worker reply" },
 	},
 	"safety.limits.autonomousToolCalls": {
 		label: "YOLO stretch tool calls",
 		description: "Tool calls one YOLO stretch runs before it pauses for you to resume; 0 turns this cap off.",
+		values: { "0": "no limit", "*": "pause an unattended run after {value} tool calls" },
 	},
 	"safety.limits.autonomousMinutes": {
 		label: "YOLO stretch minutes",
 		description:
 			"Minutes of active turn time one YOLO stretch runs before it pauses for you to resume; 0 turns this cap off.",
+		values: { "0": "no limit", "*": "pause an unattended run after {value} of work" },
 	},
 	"safety.limits.autonomousTokens": {
 		label: "YOLO stretch tokens",
 		description: "Tokens one YOLO stretch spends before it pauses for you to resume; 0 turns this cap off.",
+		values: { "0": "no limit", "*": "pause an unattended run after {value} tokens" },
 	},
 	"safety.limits.bashIdleTimeoutMs": {
 		label: "Bash idle timeout",
 		description:
 			"Milliseconds a foreground bash command may run with no output and under 1% of one CPU core before it is stopped as idle; 0 turns this off.",
+		values: { "0": "no limit", "*": "stop a silent command using no CPU after {value}" },
 	},
 	"safety.review.enabled": {
 		label: "Review changed work",
@@ -472,24 +634,38 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		help:
 			"The reviewer reads the files changed during the turn and reports blockers in the transcript. It runs in interactive sessions only.",
 		values: {
-			true: "review every mutating turn with one read-only verifier run",
-			false: "no verifier run; a turn ends without a second opinion",
+			true: "check every turn that changes files with a reviewer",
+			false: "finish turns without an automatic review",
 		},
 	},
 	"safety.review.cadenceToolCalls": {
 		label: "Tools between reviews",
 		description: "Also review during a long turn after this many tool uses; leave blank for an end-of-turn review only.",
 		help: "Set a tool count to check work during a long turn. Leave blank to review only when the turn ends.",
+		values: {
+			"": "review changed work only when the turn ends",
+			"*": "also review changed work every {value} tool calls",
+		},
 	},
 	"safety.sandbox": {
 		label: "Command sandbox",
 		description:
 			"Run shell commands in an OS sandbox. At autonomy default and contained YOLO your session's commands may write the workspace, scratch roots and package caches, with network through PanCode's egress proxy and credentials hidden, and run without asking; dispatched workers' commands write only the run's writable roots and a private /tmp. auto uses it when available, required refuses worker commands without it, off never sandboxes. Unconfined YOLO runs unsandboxed whatever this says.",
+		values: {
+			auto: "sandbox commands whenever this computer supports it",
+			required: "require a full sandbox; refuse workers without one",
+			off: "run commands directly without a sandbox",
+		},
 	},
 	"safety.egress.main.mode": {
 		label: "Session shell network",
 		description:
 			"Network for your session's sandboxed commands. proxied gives them only PanCode's proxy: each host and port you have not allowed asks you once for this session, and headless runs deny it. A server a command starts listens only inside the sandbox, so your browser cannot reach it; run it from your own shell. off gives them no network; open leaves them on your network, unmonitored. A project layer may only lower it.",
+		values: {
+			proxied: "ask before a sandboxed command contacts a new host",
+			off: "block all network access for sandboxed commands",
+			open: "allow full network access for sandboxed commands",
+		},
 	},
 	"safety.egress.main.allow": {
 		label: "Session shell allowed hosts",
@@ -505,6 +681,11 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Worker shell network",
 		description:
 			"Network for dispatched workers' sandboxed commands. off, the default, gives them none, whatever web tools a worker holds. proxied lets them reach only the hosts allowed below, with no asks. open leaves them on your network, unmonitored. A project layer may only lower it.",
+		values: {
+			off: "block all network access for worker commands",
+			proxied: "allow only your pre-approved hosts for worker commands",
+			open: "allow full network access for worker commands",
+		},
 	},
 	"safety.egress.workers.allow": {
 		label: "Worker shell allowed hosts",
@@ -525,31 +706,43 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Main command memory ceiling (MiB)",
 		description:
 			"Memory, without swap, all processes of one of the main session's commands may hold together; the kernel ends the command past it. Linux with a systemd user manager only; a host that cannot enforce it refuses the command. Empty is no ceiling.",
+		values: { "": "no memory limit for session commands", "*": "limit each session command to {value} of memory" },
 	},
 	"safety.resources.main.tasks": {
 		label: "Main command process ceiling",
 		description:
 			"Processes and threads one of the main session's commands may run at once; past it the command cannot start more. Linux with a systemd user manager only; a host that cannot enforce it refuses the command. Empty is no ceiling.",
+		values: { "": "no process limit for session commands", "*": "limit each session command to {value} processes" },
 	},
 	"safety.resources.main.cpuPercent": {
 		label: "Main command CPU ceiling (%)",
 		description:
 			"CPU one of the main session's commands may use, 100 being one core. Linux with a systemd user manager only; a host that cannot enforce it refuses the command. Empty is no ceiling.",
+		values: {
+			"": "no CPU limit for session commands",
+			"*": "limit each session command to {value} of one CPU core",
+		},
 	},
 	"safety.resources.workers.memoryMiB": {
 		label: "Worker command memory ceiling (MiB)",
 		description:
 			"Memory, without swap, all processes of one of a dispatched worker's commands may hold together; the kernel ends the command past it. Linux with a systemd user manager only; a host that cannot enforce it refuses the command. Empty is no ceiling.",
+		values: { "": "no memory limit for worker commands", "*": "limit each worker command to {value} of memory" },
 	},
 	"safety.resources.workers.tasks": {
 		label: "Worker command process ceiling",
 		description:
 			"Processes and threads one of a dispatched worker's commands may run at once; past it the command cannot start more. Linux with a systemd user manager only; a host that cannot enforce it refuses the command. Empty is no ceiling.",
+		values: { "": "no process limit for worker commands", "*": "limit each worker command to {value} processes" },
 	},
 	"safety.resources.workers.cpuPercent": {
 		label: "Worker command CPU ceiling (%)",
 		description:
 			"CPU one of a dispatched worker's commands may use, 100 being one core. Linux with a systemd user manager only; a host that cannot enforce it refuses the command. Empty is no ceiling.",
+		values: {
+			"": "no CPU limit for worker commands",
+			"*": "limit each worker command to {value} of one CPU core",
+		},
 	},
 	"safety.scratchRoots": {
 		label: "Scratch roots",
@@ -570,21 +763,35 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Sandbox unix sockets",
 		description:
 			"Block stops sandboxed commands from opening Unix sockets, because a socket they can reach (tmux, an X11 display, a daemon's control socket) can run commands outside the sandbox. Database sockets, Docker and other local IPC then fail inside it, and a command that needs one runs unsandboxed after review. Owned hides only the sockets you own (tmux, an X11 socket file, your agents) and leaves other users' reachable, such as the MUNGE and SSSD sockets cluster commands need; abstract sockets stay reachable. Allow leaves every socket reachable. User settings only.",
+		values: {
+			block: "block Unix sockets inside sandboxed commands",
+			owned: "hide your own Unix sockets; leave system sockets reachable",
+			allow: "leave all Unix sockets reachable in the sandbox",
+		},
 	},
 	"safety.sandboxUnconfinedLocalWorkers": {
 		label: "Unconfined local workers",
 		description:
 			"When this host has no usable OS sandbox, lets dispatched workers here run their shell and check commands with no sandbox, under your account with your files and network. Off refuses such a worker before it starts. safety.sandbox: required ignores it; fleet hosts keep their own allowUnsandboxed. User settings only.",
+		values: {
+			true: "let local workers run directly if no sandbox exists",
+			false: "refuse local workers when no sandbox is available",
+		},
 	},
 	"safety.workerIsolation": {
 		label: "Worker isolation",
 		description:
 			"Children sandboxes the commands a dispatched worker runs and leaves the worker process itself on this host with your provider login. Process also sends the worker's model calls through a route on this host that adds the credential, so the worker never holds it; workers that cannot (Claude SDK, CLI and ACP agents, fleet hosts, local model servers, non-Linux hosts) are refused instead. User settings only.",
+		values: {
+			children: "sandbox only the commands a worker runs",
+			process: "also sandbox the worker process and hide credentials",
+		},
 	},
 	"safety.sandboxCacheMaxGiB": {
 		label: "Sandbox cache cap (GiB)",
 		description:
 			"Size the sandbox's own tool cache (npm, pnpm, pip, uv and Playwright downloads of your sandboxed commands) may reach. Once a day at startup, and on pancode doctor --fix, the least recently used tool folders are removed until it fits, never while a running session may use them. 0 is no cap. User settings only.",
+		values: { "0": "no limit on sandbox tool cache size", "*": "trim the tool cache when it passes {value}" },
 	},
 	"safety.confine": {
 		label: "Confined integrations",
@@ -595,11 +802,19 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Session shell home reads",
 		description:
 			"What your session's sandboxed commands may read under your home. open reads it all, apart from the hidden credentials. listed hides your home, and on WSL2 the Windows drives, except the workspace, scratch roots, PanCode's own files and the roots and toolchains listed below. ~/.gitconfig stays hidden unless listed, so git has no identity unless the repository sets one; ~/.ssh stays hidden in every mode. A project layer may only set listed.",
+		values: {
+			open: "read home files except hidden passwords and keys",
+			listed: "hide home files except the folders you list",
+		},
 	},
 	"safety.homeReads.workers": {
 		label: "Worker shell home reads",
 		description:
 			"What dispatched workers' sandboxed commands may read under the home of the host they run on. open reads it all, apart from the hidden credentials; listed shows only the run's own roots, PanCode's own files and the roots and toolchains listed below. A project layer may only set listed.",
+		values: {
+			open: "read home files except hidden passwords and keys",
+			listed: "hide home files except the folders you list",
+		},
 	},
 	"safety.homeReads.roots": {
 		label: "Home read roots",
@@ -615,6 +830,10 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Workspace snapshots",
 		description:
 			"Before PanCode first changes files in a turn, and before every destructive command, save the Git work tree as a private snapshot so /rewind can restore the files. Ignored files and untracked files over 16 MiB are left out. Your index, HEAD and branches are never touched. Off takes no snapshots.",
+		values: {
+			auto: "save a private backup before edits for /rewind",
+			off: "do not save private backups before edits",
+		},
 	},
 	"safety.validationWrappers": {
 		label: "Validation wrappers",
@@ -625,6 +844,10 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Unattended timeout",
 		description:
 			"Milliseconds a permission card or ask_user question waits for you before PanCode resolves it and keeps working: the parked call is denied, each unanswered question closes with no answer and no option picked, and the session summary counts both. Any key on the card or question holds it. 0 waits forever, except that a YOLO question waits 300 s at most, and after one lapses with no key pressed since, later questions wait at most 30 s. User settings only.",
+		values: {
+			"0": "wait forever on prompts (YOLO still waits 5 minutes)",
+			"*": "close unanswered prompts after {value} and continue",
+		},
 	},
 	"safety.yoloAccepted": {
 		label: "YOLO accepted",
@@ -635,6 +858,10 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "YOLO confinement",
 		description:
 			"contained keeps default's sandbox, snapshots and safety judge, and refuses back to the agent what would wait for you, so nothing stops. unconfined is the skip-permissions YOLO: no sandbox, whatever safety.sandbox says, only the YOLO floor and your approved safety.yaml rules block, and it has its own one-time card. User settings only.",
+		values: {
+			contained: "keep the sandbox and safety judge; refuse risky actions",
+			unconfined: "skip the sandbox and approvals once accepted",
+		},
 	},
 	"safety.yoloUnconfinedAccepted": {
 		label: "Unconfined YOLO accepted",
@@ -645,6 +872,10 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Safety judge",
 		description:
 			"At autonomy default, a model reviews each call that would need your approval against your own messages, then runs it or refuses it back to PanCode with a reason. It asks you when it cannot decide, and after 3 refusals in a row or 20 in a session. User settings only.",
+		values: {
+			true: "have the safety judge review risky calls automatically",
+			false: "ask you directly instead of using the safety judge",
+		},
 	},
 	"safety.judge.environment": {
 		label: "Safety judge environment",
@@ -704,6 +935,7 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	"interface.frameRate": {
 		label: "Frame rate",
 		description: "Target frames per second for terminal updates (1 to 1000). Set to your display's refresh rate.",
+		values: { "*": "update the screen at {value}" },
 	},
 	"interface.fullscreenScrollbar": {
 		label: "Fullscreen scrollbar",
@@ -735,11 +967,19 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Background updates",
 		description:
 			"A native install fetches and activates a newer release in the background; running sessions keep their version until restart, and upgrade --rollback undoes it. Off asks instead: the notice offers /upgrade, which shows its plan before installing. Package-manager installs only ever show their upgrade command.",
+		values: {
+			true: "download and install updates automatically in the background",
+			false: "show update notices without installing them automatically",
+		},
 	},
 	"interface.guiTurnCapacity": {
 		label: "Graphical app turns at once",
 		description:
 			"How many tasks in the graphical app may run a turn at the same time, from 1 to 16. Further requests are recorded in their task and start in order as running turns finish. Open tasks are not limited. A change made in the app applies to its next turn; a change made elsewhere applies when the app's server restarts.",
+		values: {
+			"1": "run 1 app task at a time; others wait",
+			"*": "run up to {value} app tasks at once; others wait",
+		},
 	},
 	"interface.home": {
 		label: "Home screen",
@@ -805,14 +1045,17 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	"integrations.externalAgents.defaults.connectTimeoutMs": {
 		label: "Time for agent to connect",
 		description: "How long to wait for a delegated agent to connect.",
+		values: { "*": "wait up to {value} for an external agent to connect" },
 	},
 	"integrations.externalAgents.defaults.turnTimeoutMs": {
 		label: "Maximum agent turn time",
 		description: "How long a single delegated turn may run.",
+		values: { "0": "no time limit for an external agent turn", "*": "stop an external agent turn after {value}" },
 	},
 	"integrations.externalAgents.defaults.permissionTimeoutMs": {
 		label: "Time for agent permission",
 		description: "How long PanCode waits for your answer to an external agent's permission request.",
+		values: { "*": "wait up to {value} for your answer to an agent" },
 	},
 	"integrations.externalAgents.defaults.toolGovernance": {
 		label: "External agent permissions",
@@ -900,36 +1143,58 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Telemetry mode",
 		description:
 			"Standard keeps call accounting and operational records without prompts, replies or other content. Research adds the capture switches below for this machine's sessions. Accountability records are kept in both modes. A project file can only lower it.",
+		values: {
+			standard: "record usage and timings only, never prompts or replies",
+			research: "also capture the extra research data turned on below",
+		},
 	},
 	"telemetry.research.content": {
 		label: "Research: capture content",
 		description:
 			"In research mode, also keep content in the session's telemetry objects with secrets removed: the text of each distinct system prompt PanCode compiles, the body of each provider request (only its first 1 MiB when larger), and the prompts, replies and facts of background memory and compaction steps. Takes effect only in a workspace you consented for with pancode telemetry consent.",
+		values: {
+			true: "save redacted prompts and requests in consented projects",
+			false: "never save prompts, replies, or request content",
+		},
 	},
 	"telemetry.research.deltas": {
 		label: "Research: token timing",
 		description:
 			"In research mode, record each provider call's streaming timing: how many deltas it produced, a histogram of the gaps between them, the longest gap and the first-to-last span. No streamed text is kept.",
+		values: {
+			true: "record reply timing gaps without saving streamed text",
+			false: "do not record streaming timing data",
+		},
 	},
 	"telemetry.research.providerHeaders": {
 		label: "Research: provider headers",
 		description:
 			"In research mode, record each provider call's response status and its allow-listed response headers: rate-limit and quota windows, request ids and server timing, each value cut to 256 characters. Cookies, auth echoes and every other header are never kept.",
+		values: {
+			true: "record response status and safe rate-limit headers",
+			false: "do not record provider response headers",
+		},
 	},
 	"telemetry.research.busTrace": {
 		label: "Research: bus trace",
 		description:
 			"In research mode, journal the name of every live event the telemetry hub delivers as a bus.traced record.",
+		values: {
+			true: "log internal event names while research mode is on",
+			false: "do not log internal event trace records",
+		},
 	},
 	"report.offers": {
 		label: "Suggest reports",
 		description:
 			"When PanCode itself fails, such as an internal error or a crash, it may suggest /report: at most once a session and once a week, and never again for a problem you declined. Off never suggests. Nothing is sent without your keypress.",
+		values: { ask: "offer /report when PanCode itself hits an error", off: "never suggest /report automatically" },
 	},
 	"prompts.profile": {
 		label: "Prompt profile",
 		description:
 			"Main-agent system prompt text: v1 is the current text, v2 the D-02 rewrite under evaluation. Applies from the next turn, which rereads the whole prompt once.",
+		values: { v1: "use the standard system prompt", v2: "use the experimental rewritten system prompt" },
 	},
 	models: {
 		label: "Model tiers",
@@ -945,6 +1210,11 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Store backend",
 		description:
 			"Where the store keeps tags, user settings only: local keeps them in directories on this host (store.roots), shared in the folder store.shared names that several hosts mount, s3 in the S3-compatible bucket store.s3 names. Applies on the next start.",
+		values: {
+			local: "keep stored files in folders on this computer",
+			shared: "keep stored files in a shared mounted folder",
+			s3: "keep stored files in an S3-compatible bucket",
+		},
 	},
 	"store.shared": {
 		label: "Shared store folder",
