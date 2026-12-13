@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Remote MCP HTTP servers that share a host under different endpoint paths no longer share a cached protocol era, so a legacy server on one path does not skip discovery for a modern server on another.
 - `pancode hub` run from a subdirectory of a project now classifies shadowed project skills, prompts and their loader diagnostics under `project` instead of `unknown-project` or `compat`.
 - `/upgrade` on a package-manager install running a pre-release version now checks the `beta` channel alongside `latest`, matching the footer update notice instead of reporting the install as current.
 - Sessions using a `shared` or `s3` store now periodically refresh the project tag listing in the background, so tags created by another process or host become visible on later turns.
