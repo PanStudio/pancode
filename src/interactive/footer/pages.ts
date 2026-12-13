@@ -50,7 +50,9 @@ export function machineBlock(resource: LocalMachineMetrics | null, now: number, 
 		value >= 1024 ** 2 ? `${(value / 1024 ** 2).toFixed(1)} MiB/s` : `${(value / 1024).toFixed(1)} KiB/s`;
 	const value = (text: string): string =>
 		theme.fg(
-			/^(unknown|unreported|unavailable|not sampled|sampling|warming up|pending|not available|not reported)/u.test(text)
+			/^(unknown|unreported|unavailable|none found|not sampled|sampling|warming up|pending|not available|not reported)/u.test(
+				text,
+			)
 				? "unknownValue"
 				: "fieldValue",
 			clean(text),
@@ -77,7 +79,7 @@ export function machineBlock(resource: LocalMachineMetrics | null, now: number, 
 	const gpu = resource?.gpu
 		? resource.gpu.busyPercent === null
 			? `${theme.fg("fieldName", "GPU")} ${value(
-					`${resource.gpu.name} ${GLYPH.sep} load unavailable${
+					`${resource.gpu.name} ${GLYPH.sep} ${resource.gpu.loadNote ?? "load unavailable"}${
 						resource.gpu.usedBytes != null && resource.gpu.totalBytes != null
 							? ` ${GLYPH.sep} ${gib(resource.gpu.usedBytes)} / ${gib(resource.gpu.totalBytes)}`
 							: ""
@@ -94,7 +96,7 @@ export function machineBlock(resource: LocalMachineMetrics | null, now: number, 
 							: ""
 					}`,
 				)
-		: `${theme.fg("fieldName", "GPU")} ${value("unavailable on this OS/driver")}`;
+		: `${theme.fg("fieldName", "GPU")} ${value(resource?.gpuAbsent ? "none found" : "unavailable on this OS/driver")}`;
 	const rss = `${theme.fg("fieldName", "PanCode RSS")} ${resource ? theme.fg("fieldValue", mib(resource.processRssBytes)) : value("sampling")}`;
 	const machine = [
 		sectionRule(theme, width, "Machine", {
