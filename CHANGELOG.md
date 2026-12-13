@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A `codex-cli`, `pi-cli` or `opencode-cli` connection set to a model other than its built-in default no longer warns on every resolution that the model is missing from its live catalog: those CLIs list no models, and their one default is now shown as the runtime's own list.
 - `PANCODE_INTEROP_HOME` now also redirects where `/usage` reads the Claude Code, Codex CLI, Antigravity and Copilot sign-ins, as documented, and the Copilot quota row detects a sign-in kept under `$XDG_CONFIG_HOME/github-copilot` the way setup does.
 - The Anthropic Max quota reading taken from response headers is no longer journaled a second time as a usage poll, and a fresh process, such as the context tool's route review, now sees the quota readings another PanCode process already polled, so a role whose first target is out of quota on a polled account is flagged.
 - `pancode` and `pancode run` now judge a stored credential at startup the way a turn does: an entry with no type, or of the wrong kind for the connection (an OAuth login under an API key connection, say), no longer passes the startup check only to fail on the first turn, and the stored copy of a connection's key variable that setup writes for the desktop app now counts when the variable is unset.

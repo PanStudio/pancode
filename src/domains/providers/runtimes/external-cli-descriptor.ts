@@ -68,7 +68,6 @@ export function createExternalCliRuntime(recipe: CliRuntimeRecipe): RuntimeDescr
 				ok: true,
 				latencyMs: result.durationMs,
 				serverVersion: result.stdout.trim(),
-				models: [recipe.defaultModel],
 			};
 		});
 	return {
