@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Fingerprint } from "../fingerprint.js";
 import type { ProjectOrientation } from "../orientation.js";
+import type { WikiStaleness } from "../wiki/staleness.js";
 import type { Codewiki } from "./schema.js";
 
 /**
@@ -72,7 +73,8 @@ export type NavWorkerRequest =
 			language?: Codewiki["language"];
 			previous: Fingerprint | null;
 	  }
-	| { kind: "pancode"; packageRoot: string };
+	| { kind: "pancode"; packageRoot: string }
+	| { kind: "wiki-staleness"; cwd: string };
 
 export interface CodewikiCommitSummary {
 	changed: boolean;
@@ -89,6 +91,7 @@ export interface NavWorkerOutcome {
 	fingerprint?: Fingerprint;
 	changed?: boolean;
 	commit?: CodewikiCommitSummary | null;
+	wikiStaleness?: WikiStaleness;
 }
 
 export type NavWorkerCall = { id: number; request: NavWorkerRequest };

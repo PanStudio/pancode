@@ -98,7 +98,7 @@ interface SlashPromptShape {
 }
 
 /** The marker a display-only template carries in a palette, beside its description. */
-export const REFERENCE_TEMPLATE_MARKER = "reference";
+const REFERENCE_TEMPLATE_MARKER = "reference";
 
 /**
  * What a prompt template's palette row says beside its name: what it does (or why it cannot run, or that it is a

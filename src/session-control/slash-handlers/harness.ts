@@ -101,6 +101,26 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 	},
 	{
+		name: "cwd",
+		rank: 2,
+		acp: false,
+		description: "Show this conversation's folder, or move the conversation to another folder and restart there",
+		group: "Session",
+		kinds: ["cwd"],
+		args: { positionals: [{ name: "folder", required: false, rest: true }] },
+		fromArgs(parsed) {
+			const folder = parsed.rest?.trim();
+			return folder ? { kind: "cwd", folder } : { kind: "cwd" };
+		},
+		handle(command, ctx) {
+			if (!ctx.moveFolder) {
+				ctx.notice("warn", "/cwd is available only in an interactive terminal.");
+				return;
+			}
+			ctx.moveFolder(command.kind === "cwd" ? command.folder : undefined);
+		},
+	},
+	{
 		name: "trust",
 		rank: 3,
 		acp: false,

@@ -30,7 +30,7 @@ export const SHARED_KEYBOARD_ACTIONS = {
 	sendNow: "pancode.message.interrupt",
 } as const;
 export type SharedKeyboardIntent = keyof typeof SHARED_KEYBOARD_ACTIONS;
-export type SharedKeyboardActionId = (typeof SHARED_KEYBOARD_ACTIONS)[SharedKeyboardIntent];
+type SharedKeyboardActionId = (typeof SHARED_KEYBOARD_ACTIONS)[SharedKeyboardIntent];
 
 /**
  * An explicit override as the GUI can honor it. `keys` are the representable `alt+<letter>` chords, lowercased; an

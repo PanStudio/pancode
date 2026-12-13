@@ -11,7 +11,6 @@
  */
 
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { landCommitAttribution } from "../core/git-commit-attribution.js";
@@ -19,8 +18,10 @@ import { copyGitIndex } from "../core/git-index-copy.js";
 import { sha256Hex } from "../core/hash.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
+import { pancodeStateDir } from "../core/xdg.js";
 import {
 	type CompeteDiscardPlan,
 	cleanupCompeteGroup,
@@ -165,7 +166,9 @@ const PATHSPEC_BATCH = 256;
  * second the index was written is rehashed, not skipped.
  */
 function snapshotTree(path: string, tip: string, untracked: ReadonlyArray<string>): string {
-	const directory = mkdtempSync(join(tmpdir(), "pancode-land-index-"));
+	const scratchRoot = join(pancodeStateDir(), "scratch", "land-index");
+	makeDirectorySync(scratchRoot, 0o700);
+	const directory = mkdtempSync(join(scratchRoot, "pancode-land-index-"));
 	try {
 		const env = { GIT_INDEX_FILE: join(directory, "index") };
 		const gitPathIndex = git(path, ["rev-parse", "--git-path", "index"]);

@@ -265,6 +265,9 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		const controller = new AbortController();
 		turnStop = controller;
 		turnInFlight = true;
+		// A refused turn stays refused while YOLO is paused or the projection is deferred; the 1 s reconcile retries it
+		// instead of an immediate re-pump that would spin.
+		let refused = false;
 		void api
 			.submitMachineTurn({
 				jobId: "mail",
@@ -287,6 +290,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			.then(
 				(result) => {
 					if (result.status === "refused") {
+						refused = true;
 						if (host === current) pending = [...batch, ...pending];
 						return;
 					}
@@ -298,6 +302,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 					for (const task of tasks) settle(current, task, outcome, note.slice(0, 2000));
 				},
 				() => {
+					refused = true;
 					if (host === current) pending = [...batch, ...pending];
 				},
 			)
@@ -308,7 +313,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				}
 				if (turnStop === controller) turnStop = null;
 				turnInFlight = false;
-				setImmediate(pump);
+				if (!refused) setImmediate(pump);
 			});
 	};
 

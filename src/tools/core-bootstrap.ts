@@ -220,7 +220,6 @@ export interface CoreToolBootstrapDeps {
 
 interface CoreToolRegistration {
 	includeNetworkTools: boolean;
-	includeSessionTools: boolean;
 	includeInteractiveTools: boolean;
 	/** True only when a worker bound its dispatch's agent-ledger port; the session never does. */
 	includeLedgerTools: boolean;
@@ -590,7 +589,6 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 	});
 	return {
 		includeNetworkTools,
-		includeSessionTools: Boolean(session),
 		includeInteractiveTools: Boolean(deps.askUser),
 		includeLedgerTools,
 		includeShellTool,

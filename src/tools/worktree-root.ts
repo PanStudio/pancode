@@ -28,7 +28,7 @@ import { taskWorktreeClaimParent } from "../core/task-worktree-claim.js";
 export type WorktreeRootSetting = "auto" | "tmpfs" | "disk" | (string & {});
 
 /** Headroom on top of twice the tracked tree: a worker builds in its worktree. */
-export const WORKTREE_FREE_SPACE_MARGIN_BYTES = 256 * 1024 * 1024;
+const WORKTREE_FREE_SPACE_MARGIN_BYTES = 256 * 1024 * 1024;
 
 /** Host facts the resolver reads, injectable so tests need no tmpfs and no full disk. */
 export interface WorktreeRootFacts {

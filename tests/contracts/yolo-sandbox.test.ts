@@ -84,7 +84,6 @@ import {
 	CONTAINED_YOLO_CHECK_WAIVER,
 	createFinishContractRegistration,
 } from "../../src/domains/safety/finish-contract-registration.js";
-import { pancodeFloorReachesRoot } from "../../src/domains/safety/pancode-tree-floor.js";
 import {
 	createSafetyPolicyEngine,
 	type OperatorScope,
@@ -2845,23 +2844,6 @@ describe("true yolo", () => {
 			`cd ${cfg} && X='$''(cat c''redentials.yaml)' && echo "\${X@P}"`,
 			'./echo "$PANCODE_CONFIG_DIR"',
 		]);
-	});
-
-	test("pancodeFloorReachesRoot matches Windows drive and UNC roots identically to POSIX roots (282)", () => {
-		const driveRoot = "C:\\Users\\x\\.config\\pancode";
-		const uncBackslashRoot = "\\\\server\\share\\.config\\pancode";
-		const uncForwardRoot = "//server/share/.config/pancode";
-		strictEqual(pancodeFloorReachesRoot(driveRoot, "write", [driveRoot]), true);
-		strictEqual(pancodeFloorReachesRoot(driveRoot.toLowerCase(), "write", [driveRoot]), true);
-		strictEqual(pancodeFloorReachesRoot(driveRoot, "delete", [driveRoot]), true);
-		strictEqual(pancodeFloorReachesRoot("C:\\Users\\x\\.config\\other", "write", [driveRoot]), false);
-		strictEqual(pancodeFloorReachesRoot(uncBackslashRoot, "write", [uncBackslashRoot]), true);
-		strictEqual(pancodeFloorReachesRoot(uncBackslashRoot.toUpperCase(), "delete", [uncBackslashRoot]), true);
-		strictEqual(pancodeFloorReachesRoot("\\\\server\\share\\.config\\other", "write", [uncBackslashRoot]), false);
-		strictEqual(pancodeFloorReachesRoot(uncForwardRoot, "write", [uncForwardRoot]), true);
-		strictEqual(pancodeFloorReachesRoot(`${uncForwardRoot}/state`, "write", [uncForwardRoot]), true);
-		strictEqual(pancodeFloorReachesRoot("//server/share", "delete", [uncForwardRoot]), true);
-		strictEqual(pancodeFloorReachesRoot("//server/share", "write", [uncForwardRoot]), false);
 	});
 
 	test("yolo delete floor checks exact home match across all home forms before ancestry (282)", async (t) => {

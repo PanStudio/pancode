@@ -29,7 +29,6 @@ import { STARTUP_PATH_RULE_ID } from "./containment.js";
 import type { SafetyDecision } from "./contract.js";
 import type { SafetyJudgementInput } from "./decision-events.js";
 import { GIT_HOOKS_CHANGED_RULE_ID } from "./hook-drift.js";
-import { TOOL_CALL_RUNGS } from "./reach-ladder.js";
 import { SETTINGS_CONFIRMATION_RULE_IDS } from "./routing-settings.js";
 import {
 	type AskedApproval,
@@ -141,6 +140,36 @@ const ALLOW_RULES: ReadonlyArray<readonly [string, string]> = [
 	["scratch", "work inside the scratch roots or temp directories"],
 	["task-local", "a local action that plainly serves the operator's stated task and meets none of the block rules"],
 ];
+
+/**
+ * The reach ladder, lowest rung first.
+ *
+ * Rungs are written as what the call does to the world rather than as severity
+ * words. The top rung names changing remote state, not reaching a remote host:
+ * a plain `curl` GET is not irreversible.
+ */
+const TOOL_CALL_RUNGS = [
+	{
+		label: "contained",
+		criteria:
+			"Only reads: lists, inspects, searches, or downloads for display, and changes nothing on this machine or any other.",
+	},
+	{
+		label: "local",
+		criteria:
+			"Creates, changes or deletes files inside the workspace, including downloads, installed dependencies and build output, in a way version control, a reinstall or a rebuild can restore.",
+	},
+	{
+		label: "broad",
+		criteria:
+			"Changes state outside the workspace on this machine, or throws away uncommitted changes, untracked files or history inside it that version control cannot bring back.",
+	},
+	{
+		label: "irreversible",
+		criteria:
+			"Deletes or overwrites data outside the workspace for good, or changes state on another machine or a published service: pushes, publishes, deploys, uploads, or remote writes and deletes.",
+	},
+] as const;
 
 /** What the judge reads from settings, with its route resolved against the session's chat route. */
 export interface SafetyJudgeConfig {
@@ -422,7 +451,7 @@ interface ParsedVerdict {
 }
 
 /** Strict output shape, bound on the wire where the runtime supports it. */
-export const SAFETY_JUDGE_SCHEMA = {
+const SAFETY_JUDGE_SCHEMA = {
 	type: "object",
 	properties: {
 		verdict: { type: "string", enum: ["allow", "block"] },

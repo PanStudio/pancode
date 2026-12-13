@@ -99,7 +99,7 @@ export function runFleetList(args: ReadonlyArray<string>): number {
 	const ledger = openRunRegistry();
 	const records = listFleetRuns(MAX_LIMIT);
 	const roots = records
-		.filter((record) => scope.seesRoot(record, (id) => ledger.get(id)))
+		.filter((record) => scope.seesRoot(record))
 		.slice(0, limit)
 		.map(rootRow);
 	if (json) {

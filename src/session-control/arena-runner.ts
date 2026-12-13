@@ -12,13 +12,13 @@
  * fully interoperable with `pancode arena` and the GUI Arena page.
  */
 import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
-import os from "node:os";
 import { join } from "node:path";
 import type { ExtensionRunEnd, ExtensionWorkPlace } from "@pancode/sdk/extension";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { mainRoute } from "../core/route-layers.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
+import { pancodeStateDir } from "../core/xdg.js";
 import { type RunEnvPolicy, selfPancodeLaunch } from "../domains/extensions/services/run-env.js";
 import { createExtensionRunService, type ExtensionRunService } from "../domains/extensions/services/runs.js";
 import {
@@ -133,7 +133,8 @@ function createServices(workspace: string, options?: ArenaRunnerOptions): Runner
 			const { cwd, root } = await resolvePlace(place);
 			return { cwd, workspaceRoot: root };
 		},
-		tempRoot: os.tmpdir(),
+		// Scripted answers stay in PanCode's own per-user state root, never a shared temp directory.
+		tempRoot: join(pancodeStateDir(), "run-answers"),
 		readOnly,
 		...(options?.standingTurnConstraints !== undefined ? { toolConstraints: options.standingTurnConstraints } : {}),
 	});

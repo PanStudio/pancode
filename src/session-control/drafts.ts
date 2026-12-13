@@ -116,24 +116,17 @@ interface DraftRequest {
 	request: string;
 }
 
+/** The `/draft --count` values, so a count outside the range is refused by the parser rather than clamped. */
+export const DRAFT_COUNT_VALUES: ReadonlyArray<string> = Array.from({ length: DRAFT_MAX - DRAFT_MIN + 1 }, (_, i) =>
+	String(DRAFT_MIN + i),
+);
+
 /**
- * Read `/draft` arguments. A leading integer is the candidate count; anything
- * else is the request. Out-of-range counts are refused rather than clamped, so
- * `/draft 9 ...` does not silently spend four rounds on a request that asked
- * for nine.
+ * Read `/draft` arguments. The count comes only from `--count`, so a request whose first word is a number
+ * (`/draft 5 ideas for the intro`) stays the operator's words.
  */
-export function parseDraftArgs(rest: string): DraftRequest | { error: string } {
-	const trimmed = rest.trim();
-	const match = /^(\d+)\s+([\s\S]+)$/u.exec(trimmed);
-	if (match) {
-		const count = Number(match[1]);
-		const request = (match[2] ?? "").trim();
-		if (count < DRAFT_MIN || count > DRAFT_MAX) {
-			return { error: `draft count must be ${DRAFT_MIN} to ${DRAFT_MAX}, got ${count}` };
-		}
-		if (request.length === 0) return { error: "a draft needs a request" };
-		return { count, request };
-	}
-	if (trimmed.length === 0) return { error: "a draft needs a request" };
-	return { count: DRAFT_DEFAULT, request: trimmed };
+export function parseDraftArgs(rest: string, count: string | undefined): DraftRequest | { error: string } {
+	const request = rest.trim();
+	if (request.length === 0) return { error: "a draft needs a request" };
+	return { count: count === undefined ? DRAFT_DEFAULT : Number(count), request };
 }

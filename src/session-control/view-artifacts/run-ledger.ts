@@ -1,30 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { isRecord } from "../../core/type-guards.js";
 import type { DispatchOwnership } from "../../domains/dispatch/ownership.js";
 import { dispatchOwnership, sessionAncestorIds } from "../../domains/dispatch/ownership.js";
+import { readLedgerSnapshot } from "../../domains/dispatch/state.js";
 import type { RunEnvelope } from "../../domains/dispatch/types.js";
 import { listRunEvidence } from "../../domains/evidence/run-evidence.js";
 import type { RunEvidence } from "../../domains/evidence/types.js";
 import { forkParentSessionId } from "../../domains/session/fork-journal.js";
 import type { ArtifactProviderDeps } from "../view-artifacts.js";
-
-export function runLedgerPath(stateDir: string): string {
-	return join(stateDir, "runs.json");
-}
-
-function readRunLedger(stateDir: string): RunEnvelope[] {
-	try {
-		const raw = readFileSync(runLedgerPath(stateDir), "utf8").trim();
-		if (raw.length === 0) return [];
-		const parsed = JSON.parse(raw) as unknown;
-		return Array.isArray(parsed) ? (parsed.filter(isRecord) as unknown as RunEnvelope[]) : [];
-	} catch {
-		return [];
-	}
-}
 
 /**
  * The session the overlay was opened in, as ownership.ts reads it. The run
@@ -57,7 +40,8 @@ function allRunEnvelopes(deps: ArtifactProviderDeps): RunEnvelope[] {
 		fromMemory = [];
 	}
 	const seen = new Set(fromMemory.map((env) => env.id));
-	const fromDisk = readRunLedger(deps.stateDir).filter((env) => !seen.has(env.id));
+	// The ledger's own reader, so a runs.json the dispatch domain refuses lists nothing here either (#434).
+	const fromDisk = readLedgerSnapshot(null, deps.stateDir).runs.filter((env) => !seen.has(env.id));
 	return [...fromMemory, ...fromDisk];
 }
 

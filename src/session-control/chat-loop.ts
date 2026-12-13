@@ -93,7 +93,6 @@ import type { AgentStatusEvent, ModelRequestFacts } from "./status-types.js";
 import type { TriageSystemOne } from "./steering-triage.js";
 import type { LiveContextUsage, TurnContextDeps } from "./turn-context.js";
 import type { TurnOutcomeCollector } from "./turn-outcome-collector.js";
-import type { PrewarmOutcome } from "./turn-prewarm.js";
 import type {
 	PromptBatch,
 	QueueContinuation,
@@ -692,12 +691,6 @@ export interface ChatLoop {
 	): void;
 	/** Synchronous reset barrier, including an empty /new; ordinary first-turn creation does not fire it. */
 	onSessionReset?(handler: () => void): () => void;
-	/**
-	 * Resolves once the queued or in-flight session pre-warm has settled, with
-	 * the outcome, or null when none ran. Diagnostics and contracts only: no
-	 * turn path waits on a pre-warm.
-	 */
-	whenPrewarmSettled(): Promise<PrewarmOutcome | null>;
 	/**
 	 * Resolves once the last navigation has built the route, tools and session prompt its next request would carry
 	 * and republished the context view from them, so a reopen reports what live would (SPEC §0). Makes no call.
@@ -1362,7 +1355,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		inspectLiveBudget: () => context.inspectLiveBudget(),
 		refreshLiveBudget: () => context.refreshLiveBudget(),
 		whenSettled: () => loop.activeSubmit,
-		whenPrewarmSettled: () => prewarm.settled(),
 		nextRequestReady: () => loop.nextRequestPrepared,
 		...createChatLoopSessionReset(loop, state),
 
@@ -1410,7 +1402,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		...createChatLoopContextCommands(loop, state),
 	};
 
-	const { submitTracked, submit } = createChatLoopAdmission(loop, api.submit.bind(api));
+	const { submitTracked, submit } = createChatLoopAdmission(loop, api.submit.bind(api), () => state.streaming);
 	api.submit = submit;
 	Object.assign(api, createChatLoopMachineTurn(loop, state));
 	if (deps.bus !== undefined) {
