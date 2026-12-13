@@ -23,7 +23,7 @@ interface TranscriptComponent extends Component {
 	renderRegions?(width: number, viewport?: TranscriptViewport, belowRows?: number): ChatPanelRegions;
 }
 
-export interface LayoutParts {
+interface LayoutParts {
 	banner: Component;
 	chat: TranscriptComponent;
 	/** Optional managed-window left side rail (fullscreen only; never mounted in regular mode). */
@@ -44,7 +44,7 @@ export interface LayoutParts {
 	footer: Component | ReadonlyArray<Component>;
 }
 
-export interface LayoutOptions {
+interface LayoutOptions {
 	mode?: TuiMode;
 	fullscreenScrollbar?: ScrollViewScrollbar;
 	onTranscript?: (view: ScrollView) => void;

@@ -40,6 +40,11 @@ import { NATIVE_UPDATE_TIMEOUT_MS, nativeAutoUpdatePolicy, runNativeBackgroundUp
 
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60_000;
 const UPDATE_NOTICE_INTERVAL_MS = 7 * UPDATE_CHECK_INTERVAL_MS;
+
+/** Environment switches that silence background update and report reply checks. */
+export function updateChecksDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return env.PANCODE_UPDATE_CHECK === "0" || Boolean(env.NO_UPDATE_NOTIFIER) || Boolean(env.CI);
+}
 /** The installer's own cap plus a grace minute; a lease never outlives a possible run. */
 const INSTALL_LEASE_MS = NATIVE_UPDATE_TIMEOUT_MS + 60_000;
 
@@ -673,7 +678,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
  */
 export function startDailyUpdates(releaseFetch: typeof fetch): void {
 	const env = process.env;
-	if (env.PANCODE_UPDATE_CHECK === "0" || env.NO_UPDATE_NOTIFIER || env.CI || env.NODE_ENV === "test") return;
+	if (updateChecksDisabled(env) || env.NODE_ENV === "test") return;
 	const run = async (): Promise<void> => {
 		const check = createUpdateCheck({
 			installation: inspectInstallation(),

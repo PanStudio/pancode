@@ -16,7 +16,7 @@ import { filterEntriesToActivePath } from "../domains/session/tree/active-path.j
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 
-export interface SessionRenameDeps {
+interface SessionRenameDeps {
 	session: Pick<SessionContract, "current" | "setName">;
 	bus?: TelemetryHub;
 	entries(): ReadonlyArray<SessionEntry>;

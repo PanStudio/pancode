@@ -35,18 +35,21 @@ export type VoiceModelSelection =
 	| { readonly kind: "pinned"; readonly id: typeof PINNED_VOICE_MODEL.id }
 	| { readonly kind: "local"; readonly path: string; readonly sha256: string };
 
-export type ReadVoiceModelResult =
+type ReadVoiceModelResult =
 	| { readonly ok: true; readonly explicit: boolean; readonly path: string; readonly selection: VoiceModelSelection }
 	| { readonly ok: false; readonly path: string; readonly error: string };
 
-export type VerifyLocalModelResult =
+type VerifyLocalModelResult =
 	| { readonly ok: true; readonly size: number }
 	| { readonly ok: false; readonly reason: "cancelled" | "missing" | "mismatch" | "io"; readonly error: string };
 
-export interface VoiceModelsPickerHost {
+export interface VoicePanelHost {
 	readonly ask: AskUserHandler;
 	readonly notify: (level: "info" | "warning", text: string) => void;
 	readonly isDisposed: () => boolean;
+}
+
+interface VoiceModelsPickerHost extends VoicePanelHost {
 	readonly isBusy: () => boolean;
 	readonly onSelectionChanged: () => void;
 }
@@ -288,14 +291,17 @@ function formatByteSize(bytes: number): string {
 	return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
 }
 
-async function askOne(
-	host: VoiceModelsPickerHost,
+const VOICE_MODELS_BUSY_TEXT = "Close the active dialog before choosing a Voice model.";
+
+export async function askVoiceQuestion(
+	host: VoicePanelHost,
 	question: AskUserQuestion,
+	busyText: string,
 ): Promise<{ status: "ok"; option?: string; text?: string } | { status: "cancelled" | "unavailable" }> {
 	const result = await host.ask([{ ...question, operator_only: true }]);
 	if (host.isDisposed()) return { status: "cancelled" };
 	if (result.unavailable === true) {
-		host.notify("info", "Close the active dialog before choosing a Voice model.");
+		host.notify("info", busyText);
 		return { status: "unavailable" };
 	}
 	if (result.cancelled === true || result.answers.length === 0) return { status: "cancelled" };
@@ -330,22 +336,26 @@ export async function openVoiceModelsPicker(host: VoiceModelsPickerHost): Promis
 		"PanCode never downloads arbitrary URLs and never copies or deletes local model files.",
 	];
 	const isPinned = loaded.ok && loaded.selection.kind === "pinned";
-	const reply = await askOne(host, {
-		header: "Voice models",
-		question: lines.join("\n"),
-		fixedChoices: true,
-		options: [
-			{
-				label: "Use pinned Moonshine",
-				description: `${PINNED_VOICE_MODEL.file} (50 MB; pinned SHA-256${isPinned ? ", current" : ""})`,
-			},
-			{
-				label: "Choose local .gguf file",
-				description: "Enter an explicit absolute path; hashed asynchronously and confirmed before saving",
-			},
-			{ label: "Close", description: "Keep current model selection unchanged" },
-		],
-	});
+	const reply = await askVoiceQuestion(
+		host,
+		{
+			header: "Voice models",
+			question: lines.join("\n"),
+			fixedChoices: true,
+			options: [
+				{
+					label: "Use pinned Moonshine",
+					description: `${PINNED_VOICE_MODEL.file} (50 MB; pinned SHA-256${isPinned ? ", current" : ""})`,
+				},
+				{
+					label: "Choose local .gguf file",
+					description: "Enter an explicit absolute path; hashed asynchronously and confirmed before saving",
+				},
+				{ label: "Close", description: "Keep current model selection unchanged" },
+			],
+		},
+		VOICE_MODELS_BUSY_TEXT,
+	);
 	if (reply.status !== "ok" || reply.option === undefined || reply.option === "Close") return;
 	if (host.isDisposed()) return;
 	if (host.isBusy()) {
@@ -365,13 +375,17 @@ export async function openVoiceModelsPicker(host: VoiceModelsPickerHost): Promis
 	}
 
 	if (reply.option !== "Choose local .gguf file") return;
-	const pathReply = await askOne(host, {
-		header: "Local voice model",
-		question: [
-			"Enter the explicit absolute path to a local streaming ASR .gguf model file.",
-			"PanCode verifies the file by streaming SHA-256 and never copies or deletes it.",
-		].join("\n"),
-	});
+	const pathReply = await askVoiceQuestion(
+		host,
+		{
+			header: "Local voice model",
+			question: [
+				"Enter the explicit absolute path to a local streaming ASR .gguf model file.",
+				"PanCode verifies the file by streaming SHA-256 and never copies or deletes it.",
+			].join("\n"),
+		},
+		VOICE_MODELS_BUSY_TEXT,
+	);
 	if (pathReply.status !== "ok") return;
 	const validated = validateLocalModelPath(pathReply.text ?? "");
 	if (!validated.ok) {
@@ -390,21 +404,25 @@ export async function openVoiceModelsPicker(host: VoiceModelsPickerHost): Promis
 		}
 		return;
 	}
-	const confirm = await askOne(host, {
-		header: "Confirm local voice model",
-		question: [
-			"Use this local GGUF file for voice dictation?",
-			`Path: ${validated.path}`,
-			`Size: ${formatByteSize(hashed.size)}`,
-			`SHA-256: ${hashed.sha256}`,
-			"Only the path and digest are saved; PanCode verifies the digest before every use and never copies or deletes the file.",
-		].join("\n"),
-		fixedChoices: true,
-		options: [
-			{ label: "Save local model", description: "Record this path and require its SHA-256 digest to match on start" },
-			{ label: "Cancel", description: "Keep current model selection unchanged" },
-		],
-	});
+	const confirm = await askVoiceQuestion(
+		host,
+		{
+			header: "Confirm local voice model",
+			question: [
+				"Use this local GGUF file for voice dictation?",
+				`Path: ${validated.path}`,
+				`Size: ${formatByteSize(hashed.size)}`,
+				`SHA-256: ${hashed.sha256}`,
+				"Only the path and digest are saved; PanCode verifies the digest before every use and never copies or deletes the file.",
+			].join("\n"),
+			fixedChoices: true,
+			options: [
+				{ label: "Save local model", description: "Record this path and require its SHA-256 digest to match on start" },
+				{ label: "Cancel", description: "Keep current model selection unchanged" },
+			],
+		},
+		VOICE_MODELS_BUSY_TEXT,
+	);
 	if (confirm.status !== "ok" || confirm.option !== "Save local model") return;
 	if (host.isDisposed()) return;
 	if (host.isBusy()) {

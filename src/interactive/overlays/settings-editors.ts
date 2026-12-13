@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { clockLocal } from "../../core/format-time.js";
 /** The editors a setting row opens: text, connection, model, enum-list and scoped-model submenus, draft keeping, and connection actions. */
 import type { InteropProposal } from "../../domains/interop/index.js";
 import {
@@ -13,7 +14,6 @@ import {
 } from "../../domains/providers/index.js";
 import type { Component } from "../../engine/tui.js";
 import { getKeybindings, Input, matchesKey, wrapTextWithAnsi } from "../../engine/tui.js";
-import { clockLocal } from "../format-time.js";
 import { localKey } from "../keyboard-owner.js";
 import { centeredWindow, type HintEntry, type RowBudgetedBody } from "../overlay-frame.js";
 import { closeWithEllipsis, emptyState, GLYPH, pancodeTheme, sectionRule, selectionRow } from "../theme/index.js";

@@ -501,11 +501,11 @@ function renderSelectControl(
 	if ((layout.rows[focusedIndex]?.length ?? 0) >= rowBudget) {
 		ctx.optionDetailRows = [
 			"",
-			...wrapTextWithAnsi(`Option details: ${selectedItem.label}`, width),
-			...wrapTextWithAnsi(selectedItem.description ?? "", width),
+			...wrapTextWithAnsi(`Option details: ${escapeTerminalControls(selectedItem.label)}`, width),
+			...wrapTextWithAnsi(escapeTerminalControls(selectedItem.description ?? ""), width),
 		];
 		layout.rows[focusedIndex] = wrapTextWithAnsi(
-			`${GLYPH.cursor} ${selectedItem.label} (details above; PgUp/PgDn)`,
+			`${GLYPH.cursor} ${escapeTerminalControls(selectedItem.label)} (details above; PgUp/PgDn)`,
 			width,
 		);
 	}

@@ -71,7 +71,7 @@ function formatModalMarkerTitle(stack: readonly string[], sessionTitle: string |
 }
 
 /** One modal's claim on the keyboard, released when the overlay goes away. */
-export interface ModalMarkerHandle {
+interface ModalMarkerHandle {
 	/** Drop this modal from the stack. Idempotent; a second call is inert. */
 	release(): void;
 	/**

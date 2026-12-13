@@ -224,7 +224,7 @@ export async function editPreviewDiff(args: unknown): Promise<string | null> {
 	}
 }
 
-export interface MutationInspectorOptions {
+interface MutationInspectorOptions {
 	/** Reads the current file bytes for an edit's effective diff. Injected so the contract test owns the filesystem. */
 	readFile?: (path: string) => string;
 }

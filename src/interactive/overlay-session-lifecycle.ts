@@ -106,7 +106,7 @@ export interface OverlaySessionLifecycleDeps {
 	openCwdFallbackOverlay?: typeof openCwdFallbackOverlay;
 }
 
-export interface OverlaySessionLifecycle {
+interface OverlaySessionLifecycle {
 	/** Resume `target` (an id, unique id prefix or exact name) directly, or open the picker. */
 	openResume(target?: string): void;
 	/** A session resumed at boot whose directory is gone offers Continue / Fork here, as `/resume` does (C199). */
@@ -676,7 +676,6 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		const review = openReview(deps.tui, {
 			document: null,
 			goal,
-			columns: deps.terminal?.columns ?? 80,
 			onEdit: (current) => editHandoffDocument(deps, current),
 			onAccept: (reviewed) => {
 				deps.transitions.close();

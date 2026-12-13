@@ -12,6 +12,7 @@ import { skinEpoch } from "../theme/tokens.js";
  */
 
 import { formatWaitClock } from "../../core/format-time.js";
+import { escapeTerminalControls } from "../../core/terminal-controls.js";
 import {
 	type Component,
 	isKeyRelease,
@@ -65,7 +66,6 @@ export interface TakenDraft {
 export interface OpenDraftOverlayOptions {
 	request: string;
 	count: number;
-	columns: number;
 	/** Live terminal height, which bounds how much of the selected draft shows. */
 	rows: number;
 	/** Esc: ask the host to close the overlay, which hides it through its own transition. */
@@ -98,7 +98,7 @@ function candidateRows(state: DraftOverlayState, width: number): string[] {
 		const routeUnit = route === undefined ? "" : theme.fg("annotation", ` ${GLYPH.sep} ${route}`);
 		let body: string;
 		if (phase.kind === "failed") {
-			body = theme.fg("error", `${GLYPH.error} ${redactUrlCredentials(phase.reason)}`);
+			body = theme.fg("error", `${GLYPH.error} ${redactUrlCredentials(escapeTerminalControls(phase.reason))}`);
 		} else {
 			body = theme.fg(
 				phase.kind === "streaming" ? "annotation" : "menuDescription",
@@ -133,7 +133,7 @@ function markdownLines(phase: Extract<DraftCandidatePhase, { kind: "drafted" }>,
 	const cached = renderedDrafts.get(phase);
 	if (cached && cached.width === width && cached.epoch === skinEpoch()) return cached.lines;
 	const theme = markdownTheme(pancodeTheme(), (code, lang) => codeInk(lang, code.split("\n")));
-	const lines = new Markdown(redactUrlCredentials(phase.text).trim(), 0, 0, theme)
+	const lines = new Markdown(redactUrlCredentials(escapeTerminalControls(phase.text)).trim(), 0, 0, theme)
 		.render(width)
 		.map((line) => line.trimEnd());
 	renderedDrafts.set(phase, { width, epoch: skinEpoch(), lines });
@@ -145,9 +145,12 @@ function selectedText(state: DraftOverlayState, width: number, maxLines: number)
 	const theme = pancodeTheme();
 	const phase = state.candidates[state.selected];
 	if (!phase) return [];
-	if (phase.kind === "failed") return wrapTextWithAnsi(theme.fg("error", redactUrlCredentials(phase.reason)), width);
+	if (phase.kind === "failed")
+		return wrapTextWithAnsi(theme.fg("error", redactUrlCredentials(escapeTerminalControls(phase.reason))), width);
 	// The trim would hide the whitespace that closes an open URL, so the streaming hold reads the raw text first (#446).
-	const text = (phase.kind === "drafted" ? phase.text : redactStreamingUrlCredentials(phase.text)).trim();
+	const text = (
+		phase.kind === "drafted" ? phase.text : redactStreamingUrlCredentials(escapeTerminalControls(phase.text))
+	).trim();
 	if (text.length === 0) return [theme.fg("annotation", GLYPH.ellipsis)];
 	// A streaming candidate is a diffusion frame: noise until it settles, so it
 	// reads dim until its round completes. A settled one renders as the

@@ -35,7 +35,7 @@ export function applyProgramStatusPolicy(env: NodeJS.ProcessEnv = process.env): 
 	else env.PI_PROGRAM_STATUS = mode === "on" ? "1" : "0";
 }
 
-export interface ProgramStatusReportDeps {
+interface ProgramStatusReportDeps {
 	bus: Pick<TelemetryHub, "subscribe">;
 	terminal: Pick<Terminal, "setProgramStatus">;
 	/** The session name is the only text a status carries; never prompt or output text. */

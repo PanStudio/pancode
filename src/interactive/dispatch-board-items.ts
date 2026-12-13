@@ -28,6 +28,7 @@ import {
 	exactWorkerAnswerObject,
 	presentWorkerContractAnswer,
 } from "./renderers/worker-answer.js";
+import { rowNeedsInput } from "./sidebar-nav-model.js";
 import type { PancodeTheme } from "./theme/index.js";
 import { animationStep, formatConnectionLabel, GLYPH } from "./theme/index.js";
 import { completedRunMark } from "./worker-activity.js";
@@ -238,15 +239,6 @@ const AGENT_GROUP_LABEL: Readonly<Record<AgentHubGroup, string>> = {
 	running: "Running",
 	completed: "Completed",
 };
-
-/** True when a worker run awaits operator approval or input. */
-export function rowNeedsInput(row: Pick<DispatchBoardRow, "status" | "progress">): boolean {
-	if (row.status !== "running") return false;
-	if (row.progress?.phase === "waiting") return true;
-	if (row.progress?.awaitingApproval !== true) return false;
-	const window = row.progress.approvalWindow;
-	return window === undefined || (window.decider === "operator" && window.owner === undefined);
-}
 
 function rowAgentGroup(row: DispatchBoardRow): AgentHubGroup {
 	if (rowNeedsInput(row)) return "needs-input";

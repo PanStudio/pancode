@@ -46,14 +46,14 @@ import {
 import type { Keybinding, KeybindingConflict, KeybindingsConfig, KeyId } from "../engine/tui.js";
 import { keyName } from "./theme/labels.js";
 
-export interface InvalidKeybinding {
+interface InvalidKeybinding {
 	/** Action id the user tried to rebind. */
 	id: string;
 	/** The exact strings that failed validation. */
 	keys: ReadonlyArray<string>;
 }
 
-export interface TerminalKeySupport {
+interface TerminalKeySupport {
 	name: string;
 	supportsCsiU: boolean;
 	reason: string;
@@ -64,7 +64,7 @@ export interface TerminalKeySupport {
 	hint?: string | null;
 }
 
-export interface PlatformKeybindingWarning {
+interface PlatformKeybindingWarning {
 	id: string;
 	keys: ReadonlyArray<string>;
 	terminal: string;
@@ -74,7 +74,7 @@ export interface PlatformKeybindingWarning {
 	hint?: string | null;
 }
 
-export interface LeaderTarget {
+interface LeaderTarget {
 	key: string;
 	/** More suffixes that select this row, which the menu lists once under `key`. */
 	aliases?: ReadonlyArray<string>;

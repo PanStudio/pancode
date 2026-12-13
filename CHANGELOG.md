@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Token and call counts in the dispatch run table now format qualified and decimal figures the same way as the worker card and footer band.
+- Rail Copy path in the FOLDERS and HOME views now copies the literal path and reports `Copied path` instead of routing through the approval-command clipboard.
+- Terminal `/export` now writes default exports under the project root's `.pancode/exports/` with `.pancode/.gitignore` ensured and atomic `0600` writes, and size-capped HTML exports keep full detail, telemetry receipts, and continuity handoff blocks.
+- `/rewind` now reads and previews snapshots from the process working directory where snapshots are taken, so sessions resumed from another folder can rewind edits made here.
+- Approval cards for worker escalations now close when the main agent or safety judge settles them, and the status rail keeps waiting-for-operator state active while other approvals remain pending.
+- Mutation previews on approval cards now wrap by display width so wide CJK and emoji lines stay visible inside the frame without splitting surrogate pairs.
+- Accepted remote-lane sends now stay queued while a turn is preparing and report a notice if delivery is refused later, instead of being dropped silently.
+- Model-authored text shown in ask_user option details, `/decisions`, `/btw`, `/draft`, handoff review, and live session wait records now neutralizes terminal control sequences before rendering.
+- The Arena overlay now caches match history in memory and refreshes it on match transitions and votes instead of reading every match from disk on each frame.
+- Dev extensions under `.pancode/dev/extensions` are now resolved from repository subdirectories through the project root and staged in PanCode's cache directory instead of the system temp directory.
+- Deleting a folder from the FOLDERS rail now refuses the folder PanCode is running in even when goal navigation is unavailable.
+- The Agents hub no longer files workers waiting between model rounds under "Needs input", matching the sidebar rail and footer count.
+- `/voice phone` now recognizes when `/attach` is off and offers to open a read-only observer line.
+- Toggling a favorite in `/model` now writes only `chat.modelPicker.favorites` to global settings instead of saving the merged project settings blob.
+- The Provider compaction setting (`context.compaction.provider`) in `/settings` now applies and saves when switched to `native`.
+- `/login` now masks pasted OAuth authorization codes and redirect URLs in the sign-in dialog.
 - Browser tool sessions now remove their temporary scratch directory on close, restart, exit, or failed startup, and treat a browser driver whose initialization fails or times out as failed to start instead of keeping it open.
 - Parallel `context` tool calls now commit their observation pool reservation up front and release it on error, and `context(scope="review")` now reads fresh, credential-scoped shared quota readings polled by other PanCode processes.
 - Parallel dispatches with external read roots now accept `review: false` instead of rejecting the call as requesting a review gate.

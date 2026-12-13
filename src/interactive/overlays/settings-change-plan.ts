@@ -3,7 +3,6 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import { removeConnectionFromSettings, useConnectionInSettings } from "../../core/config.js";
-import { MAX_FRAME_RATE, MIN_FRAME_RATE } from "../../core/frame-clock.js";
 import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
 import { settingsChangeKind } from "../../core/settings-change-kind.js";
 /** Applying a setting change to the settings draft, and the change plan with its propagation timing and confirm titles. */
@@ -16,7 +15,7 @@ import { delegationEntryForKind, interopAgentKind } from "../../domains/interop/
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import { visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "../theme/index.js";
-import { type EditableSettingId, type SettingsCenterItem, SHIPPED_ESCALATION } from "./settings-center-model.js";
+import type { EditableSettingId, SettingsCenterItem } from "./settings-center-model.js";
 import { DELEGATION_ADD_PREFIX, DELEGATION_REMOVE_PREFIX, parseScopedModelSelection } from "./settings-editors.js";
 import { formatSettingsValue } from "./settings-presentation.js";
 
@@ -44,52 +43,30 @@ function applyDelegationAgentChange(settings: PancodeSettings, value: string): v
 }
 
 function applySettingChange(settings: PancodeSettings, id: string, value: string): void {
-	if (
-		id.startsWith("setting.") ||
-		settingControl(settingsPathForRow(id))?.kind === "number" ||
-		id === "fleet.concurrency" ||
-		["chat.modelPicker.favorites", "interface.keybindings"].includes(id)
-	) {
-		applyControlValue(settings, settingsPathForRow(id), value, settingsRuntimeFacts());
-		return;
-	}
 	if (applyEntrySettingChange(settings, id, value)) return;
+	// Guided commitAttribution uses enabled/disabled rather than the catalog's boolean true/false.
+	if (id !== "integrations.git.commitAttribution") {
+		const path = settingsPathForRow(id);
+		const control = settingControl(path);
+		if (
+			id.startsWith("setting.") ||
+			control?.kind === "number" ||
+			control?.kind === "boolean" ||
+			control?.choices?.length ||
+			id === "fleet.concurrency" ||
+			id === "chat.modelPicker.favorites" ||
+			id === "interface.keybindings"
+		) {
+			applyControlValue(settings, path, value, settingsRuntimeFacts());
+			return;
+		}
+	}
 	switch (id) {
-		case "safety.autonomy":
-			if (value === "default") settings.safety.autonomy = "default";
-			else if (value === "yolo") settings.safety.autonomy = "yolo";
-			return;
-		case "fleet.permissions.mode":
-			if (value === "deny" || value === "fail" || value === "escalate" || value === "main" || value === "judge")
-				settings.fleet.permissions.mode = value;
-			return;
-		case "integrations.externalAgents.defaults.toolGovernance":
-			if (value === "pancode-policy" || value === "agent-managed" || value === "deny-all")
-				settings.integrations.externalAgents.defaults.toolGovernance = value;
-			return;
 		case "integrations.externalAgents.entries":
 			applyDelegationAgentChange(settings, value);
 			return;
-		case "integrations.hub.trustProjectImports":
-			if (value === "true" || value === "false") settings.integrations.hub.trustProjectImports = value === "true";
-			return;
 		case "integrations.git.commitAttribution":
 			if (value === "enabled" || value === "disabled") settings.integrations.git.commitAttribution = value === "enabled";
-			return;
-		case "integrations.git.commitAuthor":
-			if (value === "auto" || value === "human") settings.integrations.git.commitAuthor = value;
-			return;
-		case "context.memory.enabled":
-			if (value === "true" || value === "false") settings.context.memory.enabled = value === "true";
-			return;
-		case "fleet.staggerSharedPrefix":
-			if (value === "true" || value === "false") settings.fleet.staggerSharedPrefix = value === "true";
-			return;
-		case "fleet.history.journal":
-			if (value === "true" || value === "false") settings.fleet.history.journal = value === "true";
-			return;
-		case "context.compaction.auto":
-			if (value === "true" || value === "false") settings.context.compaction.auto = value === "true";
 			return;
 		case "context.compaction.systemPrompt": {
 			const trimmed = value.trim();
@@ -97,41 +74,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 			else delete settings.context.compaction.systemPrompt;
 			return;
 		}
-		case "chat.retry.enabled":
-			if (value === "true" || value === "false") settings.chat.retry.enabled = value === "true";
-			return;
-		case "interface.terminalProgress":
-			if (value === "true" || value === "false") settings.interface.terminalProgress = value === "true";
-			return;
-		case "interface.outputDetail":
-			if (value === "compact" || value === "standard" || value === "detailed") settings.interface.outputDetail = value;
-			return;
-		case "interface.mode":
-			if (value === "regular" || value === "fullscreen") settings.interface.mode = value;
-			return;
-		case "interface.frameRate": {
-			const parsed = Number(value.trim());
-			if (Number.isInteger(parsed) && parsed >= MIN_FRAME_RATE && parsed <= MAX_FRAME_RATE)
-				settings.interface.frameRate = parsed;
-			return;
-		}
-		case "interface.fullscreenScrollbar":
-			if (value === "hidden" || value === "auto" || value === "always") {
-				settings.interface.fullscreenScrollbar = value;
-			}
-			return;
-		case "interface.desktopNotifications":
-			if (value === "true" || value === "false") settings.interface.desktopNotifications = value === "true";
-			return;
-		case "interface.home":
-			if (value === "auto" || value === "off") settings.interface.home = value;
-			return;
-		case "safety.review.enabled":
-			if (value === "true" || value === "false") settings.safety.review.enabled = value === "true";
-			return;
-		case "interface.smoothStreaming":
-			if (value === "off" || value === "auto" || value === "on") settings.interface.smoothStreaming = value;
-			return;
 		case "integrations.providerPackages":
 			settings.integrations.providerPackages = value
 				.split(",")
@@ -146,28 +88,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 					.map((v) => v.trim())
 					.filter(Boolean);
 			return;
-		case "fleet.permissions.escalation.fallback": {
-			if (value !== "deny" && value !== "fail") return;
-			settings.fleet.permissions.escalation = {
-				...(settings.fleet.permissions.escalation ?? SHIPPED_ESCALATION),
-				fallback: value,
-			};
-			return;
-		}
-		case "chat.prewarm":
-			if (value === "true" || value === "false") settings.chat.prewarm = value === "true";
-			return;
-		case "context.workingSet.enabled":
-			if (value === "true" || value === "false") settings.context.workingSet.enabled = value === "true";
-			return;
-		case "context.workingSet.policy":
-			if (value === "structural-v1" || value === "structural-v2" || value === "age-horizon")
-				settings.context.workingSet.policy = value;
-			return;
-		case "context.workingSet.profile":
-			if (value === "default" || value === "data-analysis" || value === "web-design")
-				settings.context.workingSet.profile = value;
-			return;
 		case "integrations.hub.catalog":
 		case "integrations.hub.remote": {
 			const key = id.slice("integrations.hub.".length) as "catalog" | "remote";
@@ -175,9 +95,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 			settings.integrations.hub[key] = trimmed.length > 0 ? trimmed : null;
 			return;
 		}
-		case "integrations.hub.sync":
-			if (value === "true" || value === "false") settings.integrations.hub.sync = value === "true";
-			return;
 	}
 }
 

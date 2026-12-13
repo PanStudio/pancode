@@ -15,7 +15,7 @@ import { appendReloadReport, createInteractiveReload } from "../interactive-relo
 import { createInteractiveSlashRuntime } from "../interactive-slash-runtime.js";
 import { ambientDrawingPlace, hasExtensionDrawing, opensOwnSurface } from "../surfaces/ambient.js";
 import { markingHands } from "../user-tasks-inbox.js";
-import type { ApplicationScope } from "./scope.js";
+import { type ApplicationScope, operatorIdle } from "./scope.js";
 
 export function createAppSlash(scope: ApplicationScope) {
 	const { deps, tui, sessionTranscript, readStructuredEntries, renderTrace, liveEdge } = scope;
@@ -163,21 +163,7 @@ export function createAppSlash(scope: ApplicationScope) {
 						openAskUser: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
 						notify,
 						record: (level, text) => appendNotice(level, text, busNoticeSink),
-						isIdle: () => {
-							const queue = deps.chat.queuedMessages();
-							return (
-								scope.overlayLifecycle.getState() === "closed" &&
-								editor.getText().length === 0 &&
-								!scope.leaderArmed &&
-								!scope.shutdownArmed &&
-								!operatorExtensions?.busy &&
-								!scope.editorSubmit.hasActiveEditorBash() &&
-								!deps.chat.isStreaming() &&
-								deps.chat.turnPreparation().phase === "idle" &&
-								deps.dispatch.snapshot().running.length === 0 &&
-								queue.steer.length + queue.followUp.length === 0
-							);
-						},
+						isIdle: () => operatorIdle(scope, { background: true }),
 						dismissUpdateHint: () => scope.updateMonitor?.dismiss(),
 						shutdown: () => {
 							void scope.applicationController.shutdown();

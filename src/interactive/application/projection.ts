@@ -186,8 +186,6 @@ export function createAppProjection(scope: ApplicationScope) {
 	// any `@` or slash submit: it held the acknowledging frame 10 to 20 ms. The frame
 	// goes out on the next tick, ahead of this immediate.
 	const recordFeature = (feature: string): void => {
-		if (feature.startsWith("/")) scope.lastSlashCommand = feature;
-		else if (feature.startsWith("key:")) scope.lastSlashCommand = null;
 		if (deps.getSettings) scheduleHarnessFeature(feature);
 	};
 	// Every submit expansion in flight owns its controller, so a second submit
