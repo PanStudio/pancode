@@ -2,8 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { describeFleetTransfer, FleetTransferRefused, transferFleetPath } from "../domains/dispatch/fleet-transfer.js";
 import { parseFleetTransferEndpoint } from "../domains/dispatch/fleet-transfer-endpoint.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const HELP = `pancode fleet transfer <from> <to> [--json]
+function fleetLeafUsage(path: string): string {
+	const usage = fleetLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
+
+const HELP = `pancode ${fleetLeafUsage("fleet transfer")}
 
 Copy a file or directory between this machine and a registered fleet host, or
 straight from one host to another with rsync over SSH.

@@ -10,9 +10,10 @@ import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../
 import { printError } from "./argv.js";
 import { restoreStdout, takeOverStdout, writeRawStdout } from "./output-guard.js";
 import { runPancodeCommand } from "./pancode.js";
+import { leaves as acpLeaves, spec as acpSpec } from "./specs/acp.js";
 
-const HELP = `pancode acp [--cwd PATH] [--permission-timeout <duration>] [--autonomy LEVEL] [--allow-tools NAMES] [--delegate-tools NAMES] [--deny-tools NAMES] [--read-only]
-pancode acp [--cwd PATH] auth login
+const HELP = `pancode ${acpSpec.usage}
+${acpLeaves.map((leaf) => `pancode ${leaf.usage}`).join("\n")}
 
 Serve PanCode as an Agent Client Protocol v1 agent over stdio.
 

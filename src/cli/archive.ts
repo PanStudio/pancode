@@ -14,15 +14,20 @@ import {
 } from "../domains/share/index.js";
 import { printError, printOk } from "./argv.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { leaves as archiveLeaves } from "./specs/archive.js";
+
+function leafUsage(leafPath: string): string {
+	return `pancode ${archiveLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
+}
 
 const HELP = `pancode archive <command>
 
 Export and import portable PanCode project/resource archives.
 
 Commands:
-  pancode archive export --out <path> [--project|--user|--both] [--context] [--prompts] [--skills] [--agents] [--playbooks] [--settings] [--extensions] [--all] [--dry-run] [--json]
+  ${leafUsage("archive export")}
   pancode archive import <path> [--dry-run] [--force|-f] [--project|--user] [--json]
-  pancode archive inspect <path> [--json]
+  ${leafUsage("archive inspect")}
 
 A flag the chosen command does not use is refused rather than ignored.
 `;

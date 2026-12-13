@@ -1,15 +1,28 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { leaves as fleetLeaves } from "./specs/fleet.js";
+
+function leafUsage(path: string): string {
+	const usage = fleetLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
+
+function subUsage(path: string): string {
+	const usage = leafUsage(path);
+	return usage.startsWith("fleet ") ? usage.slice("fleet ".length) : usage;
+}
+
 export const FLEET_HELP = `pancode fleet <subcommand>
 
 Run repo-owned playbooks on the fleet, and inspect the dispatch status surface.
 Author and check playbooks with pancode playbook.
 
 Subcommands:
-  hosts setup|add|discover|install|programs|list|remove|test
+  ${subUsage("fleet hosts")}
                                 manage SSH worker hosts and project verification
-  land [<run>] [options]        list, preview or land task branches finished runs kept
-  transfer <from> <to> [--json] copy a file or directory between this machine and a host, or host to
+  ${subUsage("fleet land")}        list, preview or land task branches finished runs kept
+  ${subUsage("fleet transfer")} copy a file or directory between this machine and a host, or host to
                                 host directly with rsync over SSH (<host>:<path>; a bare path is local)
   run <playbook> [task] [--var k=v ...]
                                 preflight and execute a playbook; a task argument fills its {{task}}
@@ -23,38 +36,38 @@ Subcommands:
                                 is the lower of this and the playbook's budgetUsd
        [--detach]               start the fleet in the background and return once its root is recorded;
                                 json prints one fleet_accepted line
-  status [--json] [--all]       show running, retrying, and total dispatch state, and the run ids
+  ${subUsage("fleet status")}       show running, retrying, and total dispatch state, and the run ids
                                 the totals count
-  list [--all-projects] [--limit N] [--json]
+  ${subUsage("fleet list")}
                                 list this project's fleet roots, newest first, with each one's state
                                 (sealed, ended, running, orphaned) and sealed outcome
-  decisions --json [--all]      emit a bounded window of sealed review and compete gate verdicts
+  ${subUsage("fleet decisions")}      emit a bounded window of sealed review and compete gate verdicts
   view <runId> [--follow | --json] [--all]
                                 read one run's ledger entry, event journal, and run record
   view <fleetRootId> [--json] [--all]
                                 list a fleet run's steps and the run id to view for each
   view <ledgerId> --collective [<collectiveId>] [--follow | --json] [--all]
                                 read an agentives ledger's collectives, seats and board
-  code-steps <rootId> [--json]  list the deterministic code steps one fleet root ran, from the
+  ${subUsage("fleet code-steps")}  list the deterministic code steps one fleet root ran, from the
                                 code_step.settled records in the root's run journal
-  events <fleetRootId> [--follow] [--json] [--all]
+  ${subUsage("fleet events")}
                                 print a fleet run's live event journal of hash-chained, unsigned
                                 lines; each settled step names the manifest bytes written at that
                                 moment, and --follow exits after fleet_sealed
-  verify <runId|fleetRootId> [--json] [--exit-code]
+  ${subUsage("fleet verify")}
                                 re-verify one run's sealed scope now and print its trust state; a
                                 fleet root checks its journal chain, sealed record and step runs;
                                 --exit-code exits 0 verified, 1 failed or unavailable, 75 pending
-  admission [status|drain|open] [--json]
+  ${subUsage("fleet admission")}
                                 show the dispatch admission gate, deny new execution starts for up
                                 to one hour (drain), or reopen it (open)
-  stop <fleetRootId> [--json] [--reason <text>]
+  ${subUsage("fleet stop")}
                                 stop a fleet root: no further step starts and its running steps are canceled,
                                 leaving the root resumable with fleet run --resume; a root that already
                                 sealed exits 0 with its recorded outcome
-  cancel <runId> [--json] [--reason <text>]
+  ${subUsage("fleet cancel")}
                                 cancel one running worker run from any terminal
-  wait <fleetRootId> [--timeout <duration>] [--json]
+  ${subUsage("fleet wait")}
                                 wait for a fleet root to seal and print its fleet result; exits with the
                                 root's exit code, 1 when its owner died unsealed, 75 when --timeout expires
 
@@ -88,7 +101,7 @@ Notes:
  * in their module (view, events, hosts, land, transfer) or still answer with the group help.
  */
 const FLEET_LEAF_HELP: Readonly<Record<string, string>> = {
-	admission: `pancode fleet admission [status|drain|open] [--json]
+	admission: `pancode ${leafUsage("fleet admission")}
 
 Show the dispatch admission gate (status, the default), deny new execution starts
 for up to one hour (drain), or reopen it (open). drain preserves running work;
@@ -96,7 +109,7 @@ repeat it to renew the one-hour expiry.
 
   --json    print the admission document
 `,
-	wait: `pancode fleet wait <fleetRootId> [--timeout <duration>] [--json]
+	wait: `pancode ${leafUsage("fleet wait")}
 
 Wait for a fleet root to seal and print the fleet result its owner persisted.
 
@@ -106,7 +119,7 @@ Wait for a fleet root to seal and print the fleet result its owner persisted.
 Exit codes: the root's own exit code once it seals, 1 when its owner died
 unsealed, 2 usage, 75 when --timeout expires with the fleet still live.
 `,
-	stop: `pancode fleet stop <fleetRootId> [--json] [--reason <text>]
+	stop: `pancode ${leafUsage("fleet stop")}
 
 Stop a fleet root so no further step starts and its running steps are canceled.
 The stopped root stays resumable with pancode fleet run --resume <fleetRootId>.
@@ -120,7 +133,7 @@ run instead, use pancode fleet cancel <runId>.
 Exit codes: 0 sealed (now or already), 75 stop accepted but still settling,
 1 the stop failed or nothing matched, 2 usage.
 `,
-	cancel: `pancode fleet cancel <runId> [--json] [--reason <text>]
+	cancel: `pancode ${leafUsage("fleet cancel")}
 
 Cancel one running worker run from any terminal.
 

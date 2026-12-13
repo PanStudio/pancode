@@ -4,9 +4,12 @@ import { codemapPath, structuralCodewikiHash } from "../domains/context/codewiki
 import { coordinateCodewikiWrite } from "../domains/context/codewiki/coordinator.js";
 import { statePath, updatePancodeState } from "../domains/context/state.js";
 import { detectProjectProfile } from "../domains/session/workspace/project-type.js";
+import { leaves as contextLeaves } from "./specs/context.js";
+
+const indexUsage = contextLeaves.find((leaf) => leaf.path.join(" ") === "context index")?.usage;
 
 const HELP = `Usage:
-  pancode context index [--json]
+  pancode ${indexUsage}
 
 Build the structural codemap index for the current repository without model calls.
 Writes .pancode/codemap.json and .pancode/state.json, then prints source coverage.

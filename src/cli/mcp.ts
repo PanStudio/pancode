@@ -55,17 +55,24 @@ import type { RegistryVerdict, ToolRegistry } from "../tools/registry/contract.j
 import { printError } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { mcpEditOutput, mcpLoginOutput, mcpLogoutOutput } from "./mcp-credentials.js";
+import { leaves as mcpLeaves } from "./specs/mcp.js";
+
+function mcpLeafUsage(path: string): string {
+	const usage = mcpLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
 
 const HELP = `pancode mcp <command>
 
 Commands:
-  pancode mcp list [--refresh] [--json]
+  pancode ${mcpLeafUsage("mcp list")}
   pancode mcp add <id> [--scope user|project] --url <url> [--header <Name>=<key>]... [--json]
   pancode mcp add <id> [--scope user|project] -- <command> [args...] [--json]
-  pancode mcp remove <id> [--scope user|project] [--json]
-  pancode mcp login <id> [--client-secret] [--json]
-  pancode mcp logout <id> [--json]
-  pancode mcp test <id> [--call <tool> [--args <json>]]... [--json]
+  pancode ${mcpLeafUsage("mcp remove")}
+  pancode ${mcpLeafUsage("mcp login")}
+  pancode ${mcpLeafUsage("mcp logout")}
+  pancode ${mcpLeafUsage("mcp test")}
   pancode mcp trust <id> [--action-class <class>] [--network] [--allow <host:port>]... [--json]
   pancode mcp trust <id> --surface [--hash <sha256>] [--json]
   pancode mcp trust <id> --skill <name|uri> [--hash <manifest digest>] [--json]

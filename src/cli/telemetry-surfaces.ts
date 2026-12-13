@@ -22,9 +22,16 @@ import { formatColumns } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
-export const SURFACES_HELP = `pancode telemetry surfaces [<session> | --session <id>] [--json]
+function telemetryLeafUsage(path: string): string {
+	const usage = telemetryLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
+
+export const SURFACES_HELP = `pancode ${telemetryLeafUsage("telemetry surfaces")}
 
 surfaces lists every side surface (memory, compaction, the safety judge, triage,
 prewarm and the rest) with its calls by disposition, its output tokens and how

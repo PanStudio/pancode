@@ -13,9 +13,16 @@ import { formatColumns } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
-export const TOKENS_HELP = `pancode telemetry tokens <session> | --session <id> [--by-source] [--json]
+function telemetryLeafUsage(path: string): string {
+	const usage = telemetryLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
+
+export const TOKENS_HELP = `pancode ${telemetryLeafUsage("telemetry tokens")}
 
 tokens lists each turn of a session with its prompt tokens, split into cache read
 and fresh, and its output tokens. --by-source splits each turn's prompt by where

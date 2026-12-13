@@ -12,6 +12,13 @@ import {
 } from "../domains/dispatch/fleet-hosts.js";
 import type { FleetPreflightRecord } from "../domains/dispatch/fleet-preflight.js";
 import { fleetHostSandboxSummary } from "../domains/dispatch/fleet-preflight.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
+
+function hostSub(path: string): string {
+	const usage = fleetLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage.startsWith("fleet hosts ") ? usage.slice("fleet hosts ".length) : usage;
+}
 
 const HELP = `pancode fleet hosts <command>
 
@@ -28,13 +35,13 @@ Opening it shows its projects and sessions. Sending a worker keeps your session 
       [--labels <comma-separated labels>] [--max-workers <number>] [--test] [--record]
                                         register a host (--max-workers defaults to 1); --test
                                         probes it after adding, --record also records the check
-  discover [--json]                     list your own computers from Tailscale and SSH config
-  install <id> [--yes]                  preview a user-level install of this exact client; --yes executes
-  programs install <id> <program> [--yes]  preview a user-level remote install of asciinema, copilot-sdk or
+  ${hostSub("fleet hosts discover")}                     list your own computers from Tailscale and SSH config
+  ${hostSub("fleet hosts install")}                  preview a user-level install of this exact client; --yes executes
+  ${hostSub("fleet hosts programs install")}  preview a user-level remote install of asciinema, copilot-sdk or
                                            claude-sdk pinned by the host's PanCode; --yes executes
-  list [--json]                         show recorded readiness for this project and check age
-  remove <id>                           remove a host without deleting remote files
-  test <id> [--record] [--json]         probe without remote writes; --record updates local eligibility
+  ${hostSub("fleet hosts list")}                         show recorded readiness for this project and check age
+  ${hostSub("fleet hosts remove")}                           remove a host without deleting remote files
+  ${hostSub("fleet hosts test")}         probe without remote writes; --record updates local eligibility
 
 Only workers need a passing check for this project: the same build and path,
 with shared files or a matching clean checkout. Setup previews what is missing.

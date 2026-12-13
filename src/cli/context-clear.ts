@@ -10,12 +10,14 @@ import {
 } from "../domains/context/reset-paths.js";
 import { createContextCliOperation } from "./context-progress.js";
 import { confirmAction } from "./lib/confirm.js";
+import { leaves as contextLeaves } from "./specs/context.js";
 
 const REMOVED_LIST = ACCUMULATED_CONTEXT_PATHS.join(", ");
 const PRESERVED_LIST = PRESERVED_CONTEXT_PATHS.join(", ");
+const resetUsage = contextLeaves.find((leaf) => leaf.path.join(" ") === "context reset")?.usage;
 
 const HELP = `Usage:
-  pancode context reset [--all] [--yes]
+  pancode ${resetUsage}
 
 Clear accumulated project context owned by the context engine:
 ${REMOVED_LIST}.

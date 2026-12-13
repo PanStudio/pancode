@@ -23,6 +23,7 @@ import { printError, printOk } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { leaves as verifierLeaves } from "./specs/verifiers.js";
 import {
 	createVerifierDraft,
 	discoverVerifierAuthoring,
@@ -32,19 +33,29 @@ import {
 } from "./verifier-authoring.js";
 import { runVerifiersInspect } from "./verifiers-inspect.js";
 
+function verifierLeafUsage(path: string): string {
+	const usage = verifierLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
+
+const VERIFIER_HELP_ORDER = [
+	"verifiers discover",
+	"verifiers inspect",
+	"verifiers author",
+	"verifiers validate",
+	"verifiers dry-run",
+	"verifiers add",
+	"verifiers edit",
+	"verifiers rename",
+	"verifiers remove",
+	"verifiers baseline",
+] as const;
+
 const HELP = `Project verifier authoring
 
 Usage:
-  pancode verifiers discover [--json]
-  pancode verifiers inspect --json
-  pancode verifiers author [--exclude <id>] [--rename <old>=<new>] [--dry-run <id>] [--yes]
-  pancode verifiers validate [--json]
-  pancode verifiers dry-run <id> [--json]
-  pancode verifiers add --id <id> --description <text> --command <json-argv> [fields] [--yes]
-  pancode verifiers edit <id> [--description <text>] [--command <json-argv>] [fields] [--yes]
-  pancode verifiers rename <old> <new> [--yes]
-  pancode verifiers remove <id> [--yes]
-  pancode verifiers baseline <id> [--json]
+${VERIFIER_HELP_ORDER.map((path) => `  pancode ${verifierLeafUsage(path)}`).join("\n")}
 
 Fields:
   --check-cwd <path>      repository-relative directory the check runs in (default .)

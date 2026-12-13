@@ -37,6 +37,13 @@ import {
 import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { helpRequested } from "./lib/help.js";
+import { leaves as sessionLeaves } from "./specs/session.js";
+
+function sessionLeafUsage(path: string): string {
+	const usage = sessionLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
 
 /** Bounded backoff schedule for transient link drops while the session owner stays alive. */
 const RECONNECT_DELAYS_MS = [200, 400, 800, 1_200, 1_600, 2_000] as const;
@@ -46,7 +53,7 @@ function currentOwnerIdentity(sessionId: string): AttachOwnerIdentity | null {
 	return live === undefined ? null : { host: live.record.host, pid: live.record.pid, birth: live.record.birth };
 }
 
-const USAGE = `usage: pancode session attach <id> [--role observer|approver|pair] [--label <name>] [--json]
+const USAGE = `usage: pancode ${sessionLeafUsage("session attach")}
 
 Attach to a session running in an interactive terminal on this host, after its operator ran
 /attach observe, /attach approve or /attach pair. You hold the lower of --role (default observer)

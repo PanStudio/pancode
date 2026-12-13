@@ -32,12 +32,19 @@ import {
 } from "../domains/mcp/index.js";
 import { type McpOAuthLoginResult, mcpOAuthLogin } from "../domains/mcp/oauth-login.js";
 import type { McpCommandOutput } from "./mcp.js";
+import { leaves as mcpLeaves } from "./specs/mcp.js";
 
 type Fail = (code: number, message: string) => McpCommandOutput;
 
-const ADD_USAGE =
-	"usage: pancode mcp add <id> [--scope user|project] (--url <url> [--header <Name>=<key>]... | -- <command> [args...])";
-const REMOVE_USAGE = "usage: pancode mcp remove <id> [--scope user|project]";
+/** Look up one leaf's synopsis without `--json`, which `runMcpCommand` strips before calling these helpers. */
+function mcpUsage(path: string): string {
+	const usage = mcpLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return `usage: pancode ${usage.replace(/ \[--json\]$/u, "")}`;
+}
+
+const ADD_USAGE = mcpUsage("mcp add");
+const REMOVE_USAGE = mcpUsage("mcp remove");
 
 function parseScope(value: string | undefined): McpEditScope | null {
 	return value === "user" || value === "project" ? value : null;

@@ -14,16 +14,21 @@ import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
 import { helpRequested } from "./lib/help.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import { CliUsageError } from "./lib/usage-error.js";
+import { leaves as tasksLeaves, spec as tasksSpec } from "./specs/tasks.js";
+
+function leafUsage(leafPath: string): string {
+	return `pancode ${tasksLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
+}
 
 const USAGE = `Usage:
-  pancode tasks [list] [--all] [--json]
-  pancode tasks add [--note <text>] [--expect <path>] [--verify <checkId>[:<duration>]] [--json] <text>
-  pancode tasks edit <uN> [--title <text>] [--note <text> | --clear-note] [--expect <path>] [--verify <checkId>[:<duration>]] [--clear-acceptance] [--json] [<text>]
-  pancode tasks reorder <uN> (--before <uM> | --after <uM> | --top | --bottom) [--json]
-  pancode tasks hand <uN> [--session <id>] [--json]
-  pancode tasks block <uN> [--json] <reason>
-  pancode tasks unblock <uN> [--json]
-  pancode tasks done|remove <uN> [--json]
+  pancode ${tasksSpec.usage}
+  ${leafUsage("tasks add")}
+  ${leafUsage("tasks edit")}
+  ${leafUsage("tasks reorder")}
+  ${leafUsage("tasks hand")}
+  ${leafUsage("tasks block")}
+  ${leafUsage("tasks unblock")}
+  ${leafUsage("tasks done")}
 `;
 
 const HELP = `${USAGE}

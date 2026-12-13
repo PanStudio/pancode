@@ -29,6 +29,11 @@ import {
 import { exportClaims, importClaims, importOriginLabel } from "../domains/claims/transfer.js";
 import { printError } from "./argv.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { leaves as claimsLeaves, spec as claimsSpec } from "./specs/claims.js";
+
+function leafUsage(leafPath: string): string {
+	return `pancode ${claimsLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
+}
 
 /** One diagnostic and a pointer to help, never the whole page (C3); `--json` adds the failure document. */
 function usageError(path: ReadonlyArray<string>, message: string, json: boolean, code = 2): number {
@@ -42,11 +47,11 @@ function unexpected(operand: string): string {
 }
 
 const HELP = `Usage:
-  pancode claims [list] [--check <id>] [--json]
-  pancode claims show <id-prefix> [--json]
-  pancode claims export [--check <id>] [--out <file>]
-  pancode claims import <file> [--json]
-  pancode claims compact [--prune-superseded-before <iso-date>] [--dry-run] [--json]
+  pancode ${claimsSpec.usage}
+  ${leafUsage("claims show")}
+  ${leafUsage("claims export")}
+  ${leafUsage("claims import")}
+  ${leafUsage("claims compact")}
 
 Lists the claims recorded for the project at the current directory, oldest
 first. A claim is what one judged reproduce or numeric-compare check

@@ -17,8 +17,15 @@ import { type CodeStepRowV1, codeStepsReport } from "../domains/telemetry/read-m
 import { loadRunTelemetrySource } from "../domains/telemetry/telemetry-source.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { sanitizeBounded } from "./fleet-view-model.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const USAGE = "usage: pancode fleet code-steps <rootId> [--json]";
+function fleetLeafUsage(path: string): string {
+	const usage = fleetLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
+
+const USAGE = `usage: pancode ${fleetLeafUsage("fleet code-steps")}`;
 
 export function runFleetCodeSteps(args: readonly string[]): number {
 	if (args.includes("--help") || args.includes("-h")) {

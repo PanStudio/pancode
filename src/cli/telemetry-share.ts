@@ -24,11 +24,18 @@ import {
 import { printError } from "./argv.js";
 import { formatBytes } from "./install-presenter.js";
 import { canSelect, promptMultiSelect, promptSelect } from "./select.js";
+import { leaves as telemetryLeaves } from "./specs/telemetry.js";
+
+function telemetryLeafUsage(path: string): string {
+	const usage = telemetryLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
 
 export const SHARE_HELP = `pancode telemetry share [--session <id>]... [--run <id>]... [--process <id>]... [--repo <path>]
                            [--since <iso>] [--until <iso>] [--live]
                            [--profile content-free|report|structural|research] [--out <file>] [--dry-run]
-pancode telemetry import <archive>
+pancode ${telemetryLeafUsage("telemetry import")}
 
 share packs sealed telemetry scopes into one tar.gz for the maintainer; nothing is
 uploaded. Pick sessions, runs, a repository's sessions or a seal-time range; a

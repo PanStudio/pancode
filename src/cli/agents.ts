@@ -11,9 +11,12 @@ import { readServedPlugins } from "../domains/plugins/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { SafetyDomainModule } from "../domains/safety/module.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { leaves as agentsLeaves, spec as agentsSpec } from "./specs/agents.js";
 
-const HELP = `pancode agents [list] [--json] [--all]
-pancode agents validate [--json]
+const validateUsage = agentsLeaves.find((leaf) => leaf.path.join(" ") === "agents validate")?.usage;
+
+const HELP = `pancode ${agentsSpec.usage}
+pancode ${validateUsage}
 
 List user-facing agent specs from built-in, plugin, user, and project recipes.
 

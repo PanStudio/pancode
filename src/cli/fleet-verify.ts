@@ -19,6 +19,13 @@ import { inspectRunTrustStatus, TRUST_STATUS_AXES, type TrustStatusAxis } from "
 import { readRunRecord } from "../domains/telemetry/index.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
+
+function fleetLeafUsage(path: string): string {
+	const usage = fleetLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
 
 /** A run's trust as of this check: still pending, verified, failed, or unavailable. */
 type FleetVerifyState = "pending" | "verified" | "failed" | "unavailable";
@@ -150,7 +157,7 @@ function verdictExitCode(state: FleetVerifyState): number {
 }
 
 const VERIFY_PATH = ["fleet", "verify"] as const;
-const VERIFY_USAGE = "usage: pancode fleet verify <runId|fleetRootId> [--json] [--exit-code]";
+const VERIFY_USAGE = `usage: pancode ${fleetLeafUsage("fleet verify")}`;
 
 export function runFleetVerify(args: ReadonlyArray<string>): number {
 	const parsed = parseCommandFlags(args, { json: { kind: "boolean" }, "exit-code": { kind: "boolean" } });

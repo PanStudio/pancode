@@ -29,10 +29,13 @@ import type { SessionEntry } from "../domains/session/entries.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import type { SessionSource } from "../domains/telemetry/read-model-sources.js";
 import type { ReceiptJournalRecord } from "../session-control/attempt-receipt.js";
+import { leaves as contextLeaves } from "./specs/context.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
+const replayUsage = contextLeaves.find((leaf) => leaf.path.join(" ") === "context replay")?.usage;
+
 const REPLAY_HELP = `Usage:
-  pancode context replay (--sessions <path>... | --synthetic <corpus>...) [options]
+  pancode ${replayUsage}
 
 Options:
   --sessions <path>... PanCode session directories, sessions roots, or ledger JSONL files

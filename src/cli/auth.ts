@@ -39,12 +39,17 @@ import {
 } from "./provider-connection.js";
 import { promptText } from "./select.js";
 import { credentialWriteFailed, printPlaintextCredentialWarning } from "./shared.js";
+import { leaves as authLeaves } from "./specs/auth.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
 
-const USAGE = `usage: pancode auth list [--json]
-       pancode auth status [connection-or-runtime] [--json]
-       pancode auth login [connection-or-runtime] [--api-key <value>] [--method browser|device]
-       pancode auth logout [connection-or-runtime]
+function leafUsage(leafPath: string): string {
+	return `pancode ${authLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
+}
+
+const USAGE = `usage: ${leafUsage("auth list")}
+       ${leafUsage("auth status")}
+       ${leafUsage("auth login")}
+       ${leafUsage("auth logout")}
 `;
 
 interface ParsedAuthConnectionArgs {

@@ -95,6 +95,13 @@ import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { type RunCause, resolveRunExit, signalForExitCode } from "./modes/run-json-schema-v2.js";
 import { playbookPreflightDiagnostic, resolvedFleetAgentAuthority } from "./playbook-preflight.js";
 import { parsePlaybookVars } from "./playbook-vars.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
+
+function fleetLeafUsage(path: string): string {
+	const usage = fleetLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
 
 /** A checkout whose writer set stayed busy past the run's deadline is not a usage error, so it exits 1 like the other refusals. */
 function fleetFailureExitCode(err: unknown): number {
@@ -188,8 +195,7 @@ interface FleetRunOptions {
 	detachedRootId?: string;
 }
 
-const FLEET_RUN_USAGE =
-	"usage: pancode fleet run <playbook> [task] [--var key=value ...] [--resume <runId>] [--output-format text|json|stream-json] [--cwd <dir>] [--timeout <duration>] [--max-cost-usd <usd>] [--detach]";
+const FLEET_RUN_USAGE = `usage: pancode ${fleetLeafUsage("fleet run")}`;
 
 /** Parse `fleet run` arguments once, before anything reads the working directory `--cwd` may change. */
 function parseFleetRunArgs(args: ReadonlyArray<string>): FleetRunOptions | { error: string } {

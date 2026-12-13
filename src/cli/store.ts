@@ -23,6 +23,13 @@ import { openStoreBackend, type StoreBackend } from "../domains/store/index.js";
 import { buildPutRecord, putHashObservation } from "../domains/store/provenance.js";
 import { printError, printOk } from "./argv.js";
 import { confirmAction } from "./lib/confirm.js";
+import { leaves as storeLeaves } from "./specs/store.js";
+
+function storeLeafUsage(path: string): string {
+	const usage = storeLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
 
 /** A command run from a shell writes its records as `standalone`, whoever runs it. */
 function storeCliContext(cwd: string, openBackend: (cwd: string) => Promise<StoreBackend> = openStoreBackend) {
@@ -67,10 +74,10 @@ export function storeTags(cwd: string) {
 
 const CREDENTIAL_HELP = `
 Credentials for an s3 store (store.backend: s3):
-  pancode store login     read the secret key of store.s3.accessKeyId from a
+  pancode ${storeLeafUsage("store login")}     read the secret key of store.s3.accessKeyId from a
                           prompt or stdin, check it against the bucket, and
                           keep it in PanCode's credential store
-  pancode store logout    remove the stored secret key
+  pancode ${storeLeafUsage("store logout")}    remove the stored secret key
 `;
 
 /** `pancode store login`: check the secret key against the configured bucket, then store it. */

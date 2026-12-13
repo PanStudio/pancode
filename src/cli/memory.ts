@@ -42,17 +42,24 @@ import { FLOW_RESTRICTION_ENTRY_TYPE } from "../domains/session/history.js";
 import { openSession } from "../engine/session.js";
 import { printError, printNote, printOk } from "./argv.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
+import { leaves as memoryLeaves } from "./specs/memory.js";
 
-const HELP = `pancode memory list [--approved-by operator|guardian] [--json]
+function memoryLeafUsage(path: string): string {
+	const usage = memoryLeaves.find((leaf) => leaf.path.join(" ") === path)?.usage;
+	if (usage === undefined) throw new Error(`missing spec usage for ${path}`);
+	return usage;
+}
+
+const HELP = `pancode ${memoryLeafUsage("memory list")}
 pancode memory propose --from-evidence <runId> [scope options]
 pancode memory propose --from-claim <claim-id-prefix>
-pancode memory promote --from-handoff <path> [--entry <id>...] --scope <scope> [scope options]
-pancode memory approve <memoryId>
-pancode memory reject <memoryId>
-pancode memory forget <id...> [--purge] [--after <duration>] [--into "<text>"] [--reason <text>] [--json]
-pancode memory undo <decisionId> [--json]
-pancode memory log [--json]
-pancode memory consolidate [--distill] [--json]
+pancode ${memoryLeafUsage("memory promote")}
+pancode ${memoryLeafUsage("memory approve")}
+pancode ${memoryLeafUsage("memory reject")}
+pancode ${memoryLeafUsage("memory forget")}
+pancode ${memoryLeafUsage("memory undo")}
+pancode ${memoryLeafUsage("memory log")}
+pancode ${memoryLeafUsage("memory consolidate")}
 
 Manage scoped, approved, evidence-linked local memory records.
 

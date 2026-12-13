@@ -29,9 +29,19 @@ import { printError, printOk } from "./argv.js";
 import { inventoryNote, resolveSupportedWireModels } from "./configure-connection.js";
 import { runConnectionRemove, runConnectionRename } from "./configure-connection-setup.js";
 import { capabilityBadges } from "./models.js";
+import { leaves as connectionsLeaves, spec as connectionsSpec } from "./specs/connections.js";
 import { column, terminalColumns, truncate, wrapPlain } from "./text-layout.js";
 
 type ProviderOutputTier = RuntimeTier | "unknown";
+
+function leafUsage(leafPath: string): string {
+	return `pancode ${connectionsLeaves.find((leaf) => leaf.path.join(" ") === leafPath)?.usage ?? leafPath}`;
+}
+
+const USE_USAGE = leafUsage("connections use");
+const CONVERT_USAGE = leafUsage("connections convert");
+const REMOVE_USAGE = leafUsage("connections remove");
+const RENAME_USAGE = leafUsage("connections rename");
 
 const HELP = `pancode connections
 
@@ -40,14 +50,12 @@ List and manage configured model connections.
 that send generation requests and can load models.
 
 Usage:
-  pancode connections [--json] [--probe [--reasoning] [--tools [--tools-timeout <duration>]]] [--connection <id>]
-  pancode connections use <id> [--model <id>]
-  pancode connections convert <id> --runtime <runtimeId>
-  pancode connections remove <id>
-  pancode connections rename <old> <new>
+  pancode ${connectionsSpec.usage}
+  ${USE_USAGE}
+  ${CONVERT_USAGE}
+  ${REMOVE_USAGE}
+  ${RENAME_USAGE}
 `;
-
-const USE_USAGE = "pancode connections use <id> [--model <id>]";
 
 /**
  * `--help` anywhere on a connections subcommand is a question, not an argument.
@@ -305,9 +313,9 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 }
 
 function runRemove(args: ReadonlyArray<string>): number {
-	if (wantsHelp(args)) return printUsage("pancode connections remove <id>");
+	if (wantsHelp(args)) return printUsage(REMOVE_USAGE);
 	if (args.length !== 1 || !args[0]) {
-		printError("usage: pancode connections remove <id>");
+		printError(`usage: ${REMOVE_USAGE}`);
 		return 2;
 	}
 	ensurePancodeState();
@@ -315,16 +323,14 @@ function runRemove(args: ReadonlyArray<string>): number {
 }
 
 function runRename(args: ReadonlyArray<string>): number {
-	if (wantsHelp(args)) return printUsage("pancode connections rename <old> <new>");
+	if (wantsHelp(args)) return printUsage(RENAME_USAGE);
 	if (args.length !== 2 || !args[0] || !args[1]) {
-		printError("usage: pancode connections rename <old> <new>");
+		printError(`usage: ${RENAME_USAGE}`);
 		return 2;
 	}
 	ensurePancodeState();
 	return runConnectionRename(args[0], args[1]);
 }
-
-const CONVERT_USAGE = "pancode connections convert <id> --runtime <runtimeId>";
 
 function runConvert(args: ReadonlyArray<string>): number {
 	if (wantsHelp(args)) return printUsage(CONVERT_USAGE);
