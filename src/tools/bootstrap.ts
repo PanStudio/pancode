@@ -20,8 +20,12 @@ import { agentsToolSurface } from "./agents-surface.js";
 import type { BrowserTool } from "./browser/index.js";
 import { browserToolSurface } from "./browser/surface.js";
 import { builtin } from "./builtin-tool-catalog.js";
-import { createConfigurePancodeTool } from "./configure-pancode.js";
-import { assertRegisteredBuiltinTools, type CoreToolBootstrapDeps, registerCoreTools } from "./core-bootstrap.js";
+import {
+	assertRegisteredBuiltinTools,
+	type CoreToolBootstrapDeps,
+	configurePancodeBuiltin,
+	registerCoreTools,
+} from "./core-bootstrap.js";
 import { createDispatchTool } from "./dispatch.js";
 import type { DispatchBackgroundRegistry } from "./dispatch-background.js";
 import type { DispatchPlaybookPort } from "./dispatch-playbook.js";
@@ -168,19 +172,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 	// A headless main session has no ask_user, but it still proposes settings:
 	// the tool previews the diff and hands the operator the steps (no apply).
 	if (!askUser)
-		registry.register(
-			builtin(
-				createConfigurePancodeTool({
-					interactive: false,
-					getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
-					...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}),
-					...(deps.getSavedSettings ? { getSavedSettings: deps.getSavedSettings } : {}),
-					...(deps.updateSavedSettings ? { updateSavedSettings: deps.updateSavedSettings } : {}),
-					...(deps.updateProjectSettings ? { updateProjectSettings: deps.updateProjectSettings } : {}),
-				}),
-				{ path: "src/tools/configure-pancode.ts", scope: "core" },
-			),
-		);
+		registry.register(configurePancodeBuiltin(deps, false, () => deps.session?.current()?.cwd ?? process.cwd()));
 	// The main agent's completion declaration is always attached, so the session schema set never varies (#423).
 	registry.register(builtin(finishTool, { path: "src/tools/finish.ts", scope: "core" }));
 	if (deps.requestSelfCompact)

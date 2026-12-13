@@ -163,6 +163,8 @@ export async function runReviewGated(
 		}
 		const handle = await deps.dispatch.dispatch(request);
 		activeRunId = handle.runId;
+		// A cancel or timeout that landed during spawn missed activeRunId, so adopt aborts the run now.
+		abortGuard.adopt(handle.runId);
 		const summary = await consumeGateSensitiveDispatchEvents(deps, handle.runId, request.agentId, handle.events);
 		let pendingGate: PendingGateDecisionHandle | undefined;
 		if (request.gate?.role === "reviewer") {

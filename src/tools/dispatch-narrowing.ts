@@ -54,9 +54,8 @@ function taskViewNarrows(original: DispatchPlanTaskView, rewritten: DispatchPlan
 
 /**
  * The roots enforcement confines the worker to. With an intent that is
- * intent.writeRoots (path-scope.ts), while request.writeRoots can hold a
- * top-level `writeRoots: []` argument that would read a confined task as
- * unrestricted (WX4). Only a request with no intent uses request.writeRoots.
+ * intent.writeRoots (path-scope.ts); request.writeRoots is an internal field
+ * that can lag the intent, so only a request with no intent uses it (WX4).
  */
 const effectiveWriteRoots = (request: DispatchRequest): ReadonlyArray<string> =>
 	request.intent !== undefined ? request.intent.writeRoots : (request.writeRoots ?? []);

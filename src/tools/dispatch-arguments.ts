@@ -19,10 +19,7 @@ import { type AgentRoleFactsResolver, withRunRole } from "../domains/dispatch/ex
 import { COUNCIL_VOTER_PROMPT } from "../domains/dispatch/gate-role-prompts.js";
 import { answerBudgetForBatch, BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import type { DispatchIntent } from "../domains/dispatch/intent.js";
-import {
-	classifyDispatchIntentCompatibility,
-	dispatchIntentScopeWidening,
-} from "../domains/dispatch/intent-compatibility.js";
+import { dispatchIntentScopeWidening } from "../domains/dispatch/intent-compatibility.js";
 import { mergeOperatorNamedChecks } from "../domains/dispatch/operator-checks.js";
 import { parseRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import { repositorySpanRefusal, scoutReadWorkspace } from "../domains/dispatch/scout-workspace.js";
@@ -37,7 +34,7 @@ import { isToolProfileName, TOOL_PROFILE_NAMES } from "./profiles.js";
  * code_nav under that profile, so a member can search the code it is asked
  * about; `researcher` keeps only read under it.
  */
-export const COUNCIL_DEFAULT_AGENT_ID = "scout";
+const COUNCIL_DEFAULT_AGENT_ID = "scout";
 
 /**
  * The persona a vote member runs under. A seat on a recipe whose result is a
@@ -396,12 +393,12 @@ function dispatchRequestFromArgs(
 		...(cwd ? { cwd } : {}),
 		intent: args.intent,
 		worktree: request.worktree === true,
-		writeRoots: args.writeRoots,
+		writeRoots: undefined,
 	});
 	if (!workspace.ok) return workspace;
 	cwd = workspace.cwd;
 	request.cwd = cwd;
-	const span = repositorySpanRefusal({ cwd, intent: workspace.intent, writeRoots: args.writeRoots });
+	const span = repositorySpanRefusal({ cwd, intent: workspace.intent, writeRoots: undefined });
 	if (span !== null) return span;
 	let rawIntent = workspace.intent;
 	if (workspace.extraReadRoots !== undefined && workspace.extraReadRoots.length > 0) {
@@ -435,7 +432,6 @@ function dispatchRequestFromArgs(
 		request.worktree !== true &&
 		request.storeTags === undefined &&
 		!declaresWrites(args) &&
-		!(Array.isArray(args.writeRoots) && args.writeRoots.length > 0) &&
 		!declaresExplicitVerification(args) &&
 		(declaresNoWrites(args) || forbidsFileWrites(task) || EXPLICIT_READ_ONLY_DIAGNOSIS.test(task));
 	// External Scouts, read-only Scouts, read-only shadow agents, and explicitly read-only verification runs carry no
@@ -456,23 +452,7 @@ function dispatchRequestFromArgs(
 		request.intent = resolved.intent;
 		if (resolved.resolvedVerification.length > 0) request.resolvedVerification = resolved.resolvedVerification;
 		if (resolved.intent.writeRoots.length > 0) {
-			const topLevel = Array.isArray(args.writeRoots)
-				? args.writeRoots.filter((entry): entry is string => typeof entry === "string")
-				: undefined;
-			if (topLevel !== undefined) {
-				// Asked through the same rule the job-spec validator asks, so the two
-				// cannot disagree about the same pair. A raw string comparison here
-				// would refuse './src/tools' against 'src/tools', which name one tree.
-				const refusal = classifyDispatchIntentCompatibility({
-					intent: resolved.intent,
-					writeRoots: topLevel,
-					...(cwd !== undefined ? { cwd } : {}),
-				}).find((entry) => entry.code === "intent_write_roots_contradiction");
-				if (refusal !== undefined) return { ok: false, message: refusal.message };
-				request.writeRoots = topLevel;
-			} else {
-				request.writeRoots = resolved.intent.writeRoots;
-			}
+			request.writeRoots = resolved.intent.writeRoots;
 		}
 	}
 	const resultSummary = resultSummaryArg(args, resultSummaryScope);
@@ -520,7 +500,7 @@ export function taskForbidsWritesRefusal(
 ): string | null {
 	if (request.readOnly === true) return null;
 	if (!forbidsFileWrites(request.task) || writesArtifact?.(request.agentId) !== true) return null;
-	return `task_forbids_writes: the task forbids writing any file, but ${request.agentId} delivers a written artifact. Dispatch a read-only agent (scout, oracle, researcher) or ask the operator before widening scope — never drop or reword an operator's read-only constraint to get a task admitted.`;
+	return `task_forbids_writes: the task forbids writing any file, but ${request.agentId} delivers a written artifact. Dispatch a read-only agent (scout, oracle, researcher) or ask the operator before widening scope. Never drop or reword an operator's read-only constraint to get a task admitted.`;
 }
 
 export function dispatchRequestsFromArgs(
@@ -602,10 +582,7 @@ export function dispatchRequestsFromArgs(
 		}
 		// An explicit batch-level write_roots: [] is a no-write ceiling, not the unbounded
 		// ceiling an omitted write_roots leaves, so a member may not declare writes under it.
-		const memberWriteRoots = [
-			...(Array.isArray(itemIntent?.write_roots) ? itemIntent.write_roots : []),
-			...(isRecord(item) && Array.isArray(item.writeRoots) ? item.writeRoots : []),
-		];
+		const memberWriteRoots = Array.isArray(itemIntent?.write_roots) ? itemIntent.write_roots : [];
 		if (
 			Array.isArray(sharedIntent?.write_roots) &&
 			sharedIntent.write_roots.length === 0 &&
@@ -627,7 +604,7 @@ export function dispatchRequestsFromArgs(
 				...(parsed.request.cwd ? { cwd: parsed.request.cwd } : {}),
 				intent: sharedIntent,
 				worktree: parsed.request.worktree === true,
-				writeRoots: shared.writeRoots,
+				writeRoots: undefined,
 			});
 			const ceiling = sharedWorkspace.ok
 				? options.resolveIntent(sharedWorkspace.intent, parsed.request.cwd, parsed.request.externalReadRoot)

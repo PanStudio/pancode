@@ -470,7 +470,7 @@ it("a builder's two verdicts disagreeing seal one grade: outcome, exit code, rul
 			resolvedVerification: [{ check: "unit", argv: [process.execPath, "-e", check], cwd: root, timeoutMs: 5_000 }],
 			...(beforeExit !== undefined ? { beforeExit } : {}),
 		});
-		const summary = { count: 0, types: [], lastAssistantText: "", terminalAttemptRunId: receipt.runId };
+		const summary = { count: 0, lastAssistantText: "", terminalAttemptRunId: receipt.runId };
 		return {
 			receipt,
 			projected: projectDispatchedRunOutcome(run),

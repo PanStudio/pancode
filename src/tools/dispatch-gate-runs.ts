@@ -31,15 +31,11 @@ import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import type { RunGateSubjectRef, RunResult } from "../domains/dispatch/types.js";
 import { readVerifiedRun } from "../domains/telemetry/index.js";
-import {
-	competeCandidateTag,
-	parseCompeteBranch,
-	protectedPathsChangedByCompeteBranch,
-	settleRecoveredCompeteDecision,
-} from "./compete-worktrees.js";
+import { competeCandidateTag, parseCompeteBranch, settleRecoveredCompeteDecision } from "./compete-worktrees.js";
 import { fallbackProgressBus, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import type { EventSummary } from "./dispatch-output.js";
 import type { DispatchToolDeps } from "./dispatch-types.js";
+import { protectedPathsChangedByWorktreeBranch } from "./worktree-branch-diff.js";
 
 /** The recipe facts a gate builder's role is resolved from (DESIGN 4.2). */
 export function dispatchRoleFacts(
@@ -65,12 +61,11 @@ export async function consumeGateSensitiveDispatchEvents(
 	agentId: string,
 	events: AsyncIterableIterator<unknown>,
 ): Promise<EventSummary> {
-	const summary: EventSummary = { count: 0, types: [], lastAssistantText: "", terminalAttemptRunId: runId };
+	const summary: EventSummary = { count: 0, lastAssistantText: "", terminalAttemptRunId: runId };
 	const bus = fallbackProgressBus(deps);
 	for await (const event of events) {
 		summary.count += 1;
 		const type = isRecord(event) && typeof event.type === "string" ? event.type : "unknown";
-		summary.types.push(type);
 		if (type === "attempt_start" && isRecord(event) && typeof event.runId === "string" && event.runId.length > 0) {
 			summary.terminalAttemptRunId = event.runId;
 		}
@@ -286,7 +281,7 @@ export async function recoverPendingGateEvidence(deps: GateRecoveryDeps): Promis
 		let blockedProtected: string[] = [];
 		if (pick !== null && pickedSubject !== undefined && candidateSucceeded && pickedBranch !== null) {
 			const protectedPaths = deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? [];
-			blockedProtected = protectedPathsChangedByCompeteBranch(root, pickedBranch, protectedPaths);
+			blockedProtected = protectedPathsChangedByWorktreeBranch(root, pickedBranch, protectedPaths);
 		}
 		const validWinner =
 			pick !== null &&

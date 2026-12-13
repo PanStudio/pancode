@@ -10,7 +10,7 @@ import { StringEnum } from "../engine/ai.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 
-export const EVIDENCE_TOOL_MAX_BYTES = 16_384;
+const EVIDENCE_TOOL_MAX_BYTES = 16_384;
 
 /** Keep truncated results valid JSON and never hide an unbounded copy in details. */
 function boundedResult(value: unknown): ToolResult {

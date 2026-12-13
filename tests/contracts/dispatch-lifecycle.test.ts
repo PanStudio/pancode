@@ -2318,7 +2318,7 @@ describe("runWriterLimitedBatch (DSP-3)", () => {
 					runId: handle.runId,
 					completion: handle.promise.then((receipt) => ({
 						receipt,
-						summary: { count: 0, types: [], lastAssistantText: "", terminalAttemptRunId: handle.runId },
+						summary: { count: 0, lastAssistantText: "", terminalAttemptRunId: handle.runId },
 					})),
 				}),
 			},

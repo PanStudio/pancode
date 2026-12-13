@@ -48,12 +48,11 @@ function declaresVerification(itemArgs: Record<string, unknown>): boolean {
 	return named || (itemArgs.gate !== undefined && itemArgs.gate !== null && itemArgs.gate !== false);
 }
 
-/** intent.write_roots is an explicit empty array and no legacy writeRoots stands beside it. */
+/** intent.write_roots is an explicit empty array. */
 function declaresEmptyWriteRoots(itemArgs: Record<string, unknown>): boolean {
 	if (!isRecord(itemArgs.intent)) return false;
 	const roots = itemArgs.intent.write_roots;
-	if (!Array.isArray(roots) || roots.length > 0) return false;
-	return !(Array.isArray(itemArgs.writeRoots) && itemArgs.writeRoots.length > 0);
+	return Array.isArray(roots) && roots.length === 0;
 }
 
 /**
@@ -63,9 +62,7 @@ function declaresEmptyWriteRoots(itemArgs: Record<string, unknown>): boolean {
  */
 function declaresWriteRoots(itemArgs: Record<string, unknown>): boolean {
 	const roots = isRecord(itemArgs.intent) ? itemArgs.intent.write_roots : undefined;
-	return (
-		(Array.isArray(roots) && roots.length > 0) || (Array.isArray(itemArgs.writeRoots) && itemArgs.writeRoots.length > 0)
-	);
+	return Array.isArray(roots) && roots.length > 0;
 }
 
 /** Check ids on the parsed request: the operator's named checks parse merged in, since callers exclude a member's own. */

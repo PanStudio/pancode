@@ -36,7 +36,7 @@ import {
 	resolvedDispatchPlanFromArgs,
 	withResolvedDispatchPlan,
 } from "./dispatch-plan.js";
-import type { DispatchExecutionSnapshot, DispatchToolDeps } from "./dispatch-types.js";
+import type { DispatchExecutionSnapshot, DispatchSnapshotGateInput, DispatchToolDeps } from "./dispatch-types.js";
 import type { HostEffectCall } from "./registry/contract.js";
 import { gitCheckoutRoot } from "./task-worktree.js";
 import { runnableChecksAtRoot } from "./verify/resolve.js";
@@ -288,38 +288,37 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		args: Record<string, unknown>,
 		fields: Pick<
 			DispatchExecutionSnapshot & { kind: "dispatch" },
-			| "requests"
-			| "positions"
-			| "rejectedTasks"
-			| "notices"
-			| "mode"
-			| "review"
-			| "compete"
-			| "council"
-			| "envelope"
-			| "select"
-		>,
-	): DispatchExecutionSnapshot => ({
-		kind: "dispatch",
-		planView: {
-			// The snapshot is the view admission reads on the prepared path, so the read-only judgement is made
-			// here, on arguments whose resolved artifact this controller sealed (`markPrepared`).
-			...describeDispatchPlan(args, state.trustedResolvedPlans.has(args)),
-			...(fields.requests.some((request) => request.externalReadRoot !== undefined) &&
-			fields.requests.every((request) =>
-				isReadOnlyExplorer(deps.getAgentSpecs().find((spec) => spec.id === request.agentId)),
-			)
-				? { planScale: false }
-				: {}),
-		},
-		...fields,
-		writers: args.writers === 1 ? 1 : undefined,
-		detach: args.detach === true,
-		timeoutMs: timeoutMsArg(args),
-		maxOutputBytes: maxOutputBytesArg(args),
-		// An explicit output budget asks for the answers themselves; without one each run returns its compact form.
-		...(typeof args.max_output_bytes === "number" ? { resultForm: "full" as const } : {}),
-	});
+			"requests" | "positions" | "rejectedTasks" | "notices" | "mode" | "envelope" | "select"
+		> &
+			DispatchSnapshotGateInput,
+	): DispatchExecutionSnapshot => {
+		const { review, compete, council, ...rest } = fields;
+		return {
+			kind: "dispatch",
+			planView: {
+				// The snapshot is the view admission reads on the prepared path, so the read-only judgement is made
+				// here, on arguments whose resolved artifact this controller sealed (`markPrepared`).
+				...describeDispatchPlan(args, state.trustedResolvedPlans.has(args)),
+				...(fields.requests.some((request) => request.externalReadRoot !== undefined) &&
+				fields.requests.every((request) =>
+					isReadOnlyExplorer(deps.getAgentSpecs().find((spec) => spec.id === request.agentId)),
+				)
+					? { planScale: false }
+					: {}),
+			},
+			...rest,
+			// Unset gates and writers stay absent instead of being written as undefined keys.
+			...(review !== undefined ? { review } : {}),
+			...(compete !== undefined ? { compete } : {}),
+			...(council !== undefined ? { council } : {}),
+			...(args.writers === 1 ? { writers: 1 as const } : {}),
+			detach: args.detach === true,
+			timeoutMs: timeoutMsArg(args),
+			maxOutputBytes: maxOutputBytesArg(args),
+			// An explicit output budget asks for the answers themselves; without one each run returns its compact form.
+			...(typeof args.max_output_bytes === "number" ? { resultForm: "full" as const } : {}),
+		};
+	};
 	const markPrepared = (args: Record<string, unknown>): Record<string, unknown> => {
 		const exposed = resolvedDispatchPlanFromArgs(args);
 		if (exposed !== null) {

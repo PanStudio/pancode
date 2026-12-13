@@ -7,12 +7,10 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { defaultRunEventJournal, type RunEventJournalSink } from "../domains/dispatch/run-event-journal.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { createRedactionTally, redactSecretsText } from "../lib/secrets/redact.js";
-import { assistantTextFromEvent } from "./dispatch-event-text.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 
 export interface DispatchEventSummary {
 	count: number;
-	types: string[];
 	lastAssistantText: string;
 	terminalAttemptRunId: string;
 }
@@ -60,7 +58,7 @@ const RUN_TAIL_RUN_LIMIT = 64;
 const RUN_TAIL_TEXT_LIMIT = 600;
 
 function eventDetail(event: unknown): string | undefined {
-	const text = assistantTextFromEvent(event);
+	const text = durableAssistantTextFromEvent(event).trim();
 	// A bound first would cut a secret into a piece the row's own redaction cannot recognize (#446).
 	if (text.length > 0) return truncateUtf8(redactSecretsText(text, createRedactionTally()), RUN_TAIL_TEXT_LIMIT, "...");
 	if (!isRecord(event)) return undefined;
@@ -206,14 +204,12 @@ export function createDispatchRunEventRegistry(
 	): Promise<DispatchEventSummary> => {
 		const summary: DispatchEventSummary = {
 			count: 0,
-			types: [],
 			lastAssistantText: "",
 			terminalAttemptRunId: runId,
 		};
 		for await (const event of events) {
 			summary.count += 1;
 			const type = isRecord(event) && typeof event.type === "string" ? event.type : "unknown";
-			summary.types.push(type);
 			if (type === "attempt_start") summary.lastAssistantText = "";
 			const text = durableAssistantTextFromEvent(event);
 			if (text.trim().length > 0) summary.lastAssistantText = text;
@@ -236,13 +232,11 @@ export function createDispatchRunEventRegistry(
 			const inner = event.event;
 			const summary = summaries.get(runId) ?? {
 				count: 0,
-				types: [],
 				lastAssistantText: "",
 				terminalAttemptRunId: runId,
 			};
 			summary.count += 1;
 			const type = isRecord(inner) && typeof inner.type === "string" ? inner.type : "unknown";
-			summary.types.push(type);
 			const text = durableAssistantTextFromEvent(inner);
 			if (text.trim().length > 0) summary.lastAssistantText = text;
 			summaries.set(runId, summary);

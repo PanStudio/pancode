@@ -145,13 +145,13 @@ const NO_OPERATOR_MESSAGE =
 	"ask_user: this headless run has no operator to answer questions. Decide from the task prompt and the stated defaults, and continue without asking.";
 
 /** The answer to any ordinary question nobody answered before the unattended timer expired: no option is picked. */
-export const UNATTENDED_TIMED_OUT_ANSWER = "timed out, no answer";
+const UNATTENDED_TIMED_OUT_ANSWER = "timed out, no answer";
 /**
  * The answer to an outward question nobody answered in time. A timeout only
  * ever denies, so an unanswered question about publishing or sending
  * something is a no, whatever the model listed first.
  */
-export const UNATTENDED_OUTWARD_ANSWER = "no answer: this outward step is not approved; do not take it";
+const UNATTENDED_OUTWARD_ANSWER = "no answer: this outward step is not approved; do not take it";
 /**
  * The answer to a question whose recommended option leaves the workspace or
  * its sandbox, when nobody answered in time (bt-21). A timeout never approves

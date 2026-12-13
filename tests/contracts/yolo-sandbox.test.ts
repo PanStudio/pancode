@@ -121,7 +121,7 @@ import type { MachineTurnResult } from "../../src/session-control/job-turn-types
 import { subscribeLoopGuardStop } from "../../src/session-control/loop-guard-interrupt.js";
 import { createTurnMiddleware } from "../../src/session-control/turn-middleware.js";
 import { type AgentRuntime, createTurnState } from "../../src/session-control/turn-state.js";
-import { invokeRegisteredTool, type ToolFinishEvent } from "../../src/tools/agent-tools.js";
+import { resolveAgentTools, type ToolFinishEvent } from "../../src/tools/agent-tools.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { createGatewayTool } from "../../src/tools/gateway/index.js";
 import type {
@@ -276,7 +276,12 @@ describe("true yolo", () => {
 			const events: ToolFinishEvent[] = [];
 			const invoke = (registry: ToolRegistry, tool: ToolName, args: Record<string, unknown>) => {
 				events.length = 0;
-				return invokeRegisteredTool(registry, tool, args, { telemetry: { onFinish: (event) => events.push(event) } });
+				const agentTool = resolveAgentTools({
+					registry,
+					telemetry: { onFinish: (event) => events.push(event) },
+				}).find((entry) => entry.name === tool);
+				if (agentTool === undefined) throw new Error(`${tool} is not on the resolved tool surface`);
+				return agentTool.execute("", args);
 			};
 			return { events, invoke };
 		}

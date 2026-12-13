@@ -18,7 +18,7 @@ import { byteLength } from "./truncate-utf8.js";
  * receipt or a commit names the choices it was made under.
  */
 
-export const DECIDE_CAPS = Object.freeze({
+const DECIDE_CAPS = Object.freeze({
 	keyBytes: 64,
 	valueBytes: 512,
 	alternatives: 6,
