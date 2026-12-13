@@ -216,6 +216,10 @@ async function emptySnapshot(all: boolean, nowMs: number): Promise<StatusSnapsho
 function rowHeartbeat(row: RunEnvelope): RunningRow["heartbeat"] {
 	if (row.status === "stale") return "stale";
 	if (row.status === "dead") return "dead";
+	// Another host's pid cannot be probed from here; trust its recorded running status, as workerGone does.
+	if (row.identity !== undefined && row.identity.host !== hostname()) {
+		return row.status === "running" ? "alive" : "dead";
+	}
 	return row.pid !== null && processAlive(row.pid) ? "alive" : "dead";
 }
 
