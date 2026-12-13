@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../core/config.js";
 import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
-import { negotiateWatchedHostHandshake, runWatchedHeadlessCaller } from "../core/headless-rescue.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
@@ -22,7 +20,6 @@ import { getTerminationCoordinator } from "../core/termination.js";
 import { setRunDeadline } from "../core/termination-phase.js";
 import { pancodeDataDir } from "../core/xdg.js";
 import { autonomyCeilingRefusal, yoloRootRefusal } from "../core/yolo-host.js";
-import type { AttachRole } from "../domains/attach/protocol.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { RunResult } from "../domains/dispatch/types.js";
@@ -30,7 +27,7 @@ import { forcedAcpAgentId } from "../domains/interop/peer-modes.js";
 import { runtimeNotRegistered } from "../domains/providers/runtime-not-registered.js";
 import { SessionCostCeilingError } from "../domains/scheduling/budget.js";
 import type { ImageContent } from "../engine/types.js";
-import type { HeadlessRunDeadline, StartupAttach } from "../entry/boot-options.js";
+import type { HeadlessRunDeadline } from "../entry/boot-options.js";
 import { redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { FileReferenceError, readFileArgsAsync } from "../tools/file-references.js";
 import { isToolProfileName } from "../tools/profiles.js";
@@ -370,30 +367,6 @@ async function headlessSlashPreflight(
 	return null;
 }
 
-const STARTUP_ATTACH_ROLE: Readonly<Record<StartupAttach, AttachRole>> = {
-	observe: "observer",
-	approve: "approver",
-	pair: "pair",
-};
-
-function watchedHostGlobalArgv(options: {
-	apiKey?: string;
-	noContextFiles?: boolean;
-	noSkills?: boolean;
-	noMcp?: boolean;
-	skillPaths?: ReadonlyArray<string>;
-	attach: StartupAttach;
-}): string[] {
-	const out: string[] = [];
-	if (options.apiKey !== undefined) out.push("--api-key", options.apiKey);
-	if (options.noContextFiles) out.push("--no-context-files");
-	if (options.noSkills) out.push("--no-skills");
-	if (options.noMcp) out.push("--no-mcp");
-	for (const p of options.skillPaths ?? []) out.push("--skill", p);
-	out.push("--attach", options.attach);
-	return out;
-}
-
 export async function runPancodeRun(
 	args: ReadonlyArray<string>,
 	options: {
@@ -402,66 +375,9 @@ export async function runPancodeRun(
 		noSkills?: boolean;
 		noMcp?: boolean;
 		skillPaths?: ReadonlyArray<string>;
-		attach?: StartupAttach;
 	} = {},
 ): Promise<number> {
 	const parsed = await parseRunArgsWithTaskFile(args);
-	let independentWatchedHost = false;
-	if (options.attach !== undefined) {
-		if (parsed.agentId !== undefined) {
-			writeRunDiagnostic("pancode run: --attach applies to the main agent, not --agent dispatch\n", "flag_conflict");
-			process.stderr.write(USAGE);
-			return 2;
-		}
-		if (process.platform === "win32") {
-			const { ATTACH_WINDOWS_ERROR } = await import("../domains/attach/socket.js");
-			writeRunDiagnostic(`pancode run: ${ATTACH_WINDOWS_ERROR}\n`);
-			return 2;
-		}
-		independentWatchedHost = await negotiateWatchedHostHandshake();
-		if (
-			!parsed.help &&
-			parsed.dryRun !== true &&
-			!parsed.diagnostics.some((diagnostic) => diagnostic.type === "error") &&
-			!independentWatchedHost
-		) {
-			if (parsed.stdin === true && process.stdin.isTTY) {
-				writeRunDiagnostic("pancode run: `-` reads the task from stdin, but stdin is a terminal\n", "empty_task");
-				process.stderr.write(USAGE);
-				return 2;
-			}
-			const entry = process.argv[1];
-			const fullArgv = [
-				...process.execArgv,
-				...(entry !== undefined ? [entry] : []),
-				...watchedHostGlobalArgv({ ...options, attach: options.attach }),
-				"run",
-				...args,
-			];
-			return await runWatchedHeadlessCaller({
-				spawnHost: () =>
-					spawn(process.execPath, fullArgv, {
-						detached: true,
-						stdio: ["pipe", "pipe", "pipe", "ipc"],
-						env: process.env,
-					}),
-				...(process.stdin.isTTY !== true ? { stdin: process.stdin } : {}),
-				writeStdout: (chunk) => {
-					process.stdout.write(chunk);
-				},
-				writeStderr: (chunk) => {
-					process.stderr.write(chunk);
-				},
-				onSignal: (handler) => {
-					const signals: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
-					for (const sig of signals) process.on(sig, handler);
-					return () => {
-						for (const sig of signals) process.off(sig, handler);
-					};
-				},
-			});
-		}
-	}
 	const coordinator = getTerminationCoordinator();
 	handleRunStdoutErrors((code) => coordinator.shutdown(code));
 	// Nobody attends a headless run, so its commits are autonomous (integrations.git.commitAuthor).
@@ -477,40 +393,40 @@ export async function runPancodeRun(
 	}
 	const execute = async (): Promise<number> => {
 		try {
-			return await executeRunCommand(parsed, {
-				...options,
-				...(independentWatchedHost ? { independentWatchedHost: true } : {}),
-			});
+			return await executeRunCommand(parsed, options);
 		} catch (error) {
 			if (!(error instanceof FileReferenceError)) throw error;
 			writeRunDiagnostic(`${error.message}\n`);
 			return 2;
 		}
 	};
-	return v2Format !== undefined
-		? await withRunResultV2(
-				{
-					format: v2Format,
-					mode: parsed.agentId !== undefined ? "agent" : "main",
-					...(parsed.agentId !== undefined ? { agentId: parsed.agentId } : {}),
-					verify: parsed.verify,
-					...(parsed.outputLastMessage !== undefined ? { outputLastMessage: parsed.outputLastMessage } : {}),
-					...(parsed.steerChannel !== undefined ? { steerChannel: parsed.steerChannel } : {}),
-					...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
-					...(parsed.timeoutSeconds !== undefined ? { timeoutSeconds: parsed.timeoutSeconds } : {}),
-					limits: requestedRunLimits(parsed),
-					...(parsed.exitCodeVerdict === true ? { exitCode: true as const } : {}),
-					...(parsed.fullUsage === true ? { fullUsage: true as const } : {}),
-				},
-				execute,
-			)
-		: await withRunFailureReporting(
-				async () => completionExitCode(await execute(), parsed.exitCodeVerdict === true),
-				parsed.outputLastMessage !== undefined
-					? { path: parsed.outputLastMessage, ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}) }
-					: undefined,
-				parsed.exitCodeVerdict === true,
-			);
+	if (v2Format !== undefined) {
+		return withRunResultV2(
+			{
+				format: v2Format,
+				mode: parsed.agentId !== undefined ? "agent" : "main",
+				...(parsed.agentId !== undefined ? { agentId: parsed.agentId } : {}),
+				verify: parsed.verify,
+				...(parsed.outputLastMessage !== undefined ? { outputLastMessage: parsed.outputLastMessage } : {}),
+				...(parsed.steerChannel !== undefined ? { steerChannel: parsed.steerChannel } : {}),
+				...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
+				...(parsed.timeoutSeconds !== undefined ? { timeoutSeconds: parsed.timeoutSeconds } : {}),
+				limits: requestedRunLimits(parsed),
+				...(parsed.exitCodeVerdict === true ? { exitCode: true as const } : {}),
+				...(parsed.fullUsage === true ? { fullUsage: true as const } : {}),
+			},
+			execute,
+		);
+	}
+	// Text output: the v2 writer is the only JSON writer, so this wrapper adds only text mode's `-o`. `-o` is written
+	// only on exit 0, so `--exit-code` maps the run's exit before the wrapper settles it.
+	return withRunFailureReporting(
+		async () => completionExitCode(await execute(), parsed.exitCodeVerdict === true),
+		parsed.outputLastMessage !== undefined
+			? { path: parsed.outputLastMessage, ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}) }
+			: undefined,
+		parsed.exitCodeVerdict === true,
+	);
 }
 
 async function executeRunCommand(
@@ -521,8 +437,6 @@ async function executeRunCommand(
 		noSkills?: boolean;
 		noMcp?: boolean;
 		skillPaths?: ReadonlyArray<string>;
-		attach?: StartupAttach;
-		independentWatchedHost?: boolean;
 	},
 ): Promise<number> {
 	// One-run overrides ride the scoped run-overrides transport (restored on
@@ -838,12 +752,6 @@ async function executeRunCommand(
 										? { resumeSession: { kind: "latest" as const, ...(parsed.forkSession ? { fork: true } : {}) } }
 										: {}),
 								...(parsed.sessionName !== undefined ? { sessionName: parsed.sessionName } : {}),
-								...(options.attach !== undefined
-									? {
-											independentHost: options.independentWatchedHost === true,
-											attachCeiling: STARTUP_ATTACH_ROLE[options.attach],
-										}
-									: {}),
 							},
 						});
 						await flushRawStdout();

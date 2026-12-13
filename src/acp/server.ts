@@ -193,62 +193,11 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	// the flag still wins.
 	const permissionWindowMs = (): number => scope.handshake.permissionRequestTimeoutMs ?? permissionTimeoutMs;
 	const interviewWindowMs = (): number => scope.handshake.interviewTimeoutMs ?? permissionTimeoutMs;
-	const captureDirectGrant = (): { readonly linkId: string; readonly grantId: string | null } | null => {
-		const attach = options.chat.attach;
-		if (attach === undefined) return null;
-		return { linkId: attach.localLinkId(), grantId: attach.localGrantId() };
-	};
-	const authorizeDirectDecision = (
-		response: unknown,
-		kind: "approval" | "question" | "elicitation",
-		meta: {
-			operatorOnly: boolean;
-			capturedGrant: { readonly linkId: string; readonly grantId: string | null } | null;
-		},
-	): boolean => {
-		const attach = options.chat.attach;
-		if (attach === undefined) return true;
-		const controlMeta =
-			typeof response === "object" &&
-			response !== null &&
-			typeof (response as Record<string, unknown>)._meta === "object" &&
-			(response as Record<string, unknown>)._meta !== null
-				? ((response as Record<string, unknown>)._meta as Record<string, unknown>)["pancode/control"]
-				: undefined;
-		let linkId: string;
-		let grantId: string | null;
-		if (typeof controlMeta === "object" && controlMeta !== null) {
-			const rec = controlMeta as Record<string, unknown>;
-			if (typeof rec.linkId !== "string" || typeof rec.grantId !== "string") return false;
-			linkId = rec.linkId;
-			grantId = rec.grantId;
-		} else {
-			// Preserve the grant captured when this request opened; never fetch a fresh localGrantId on reply.
-			if (meta.capturedGrant === null) return false;
-			linkId = meta.capturedGrant.linkId;
-			grantId = meta.capturedGrant.grantId;
-		}
-		if (grantId === null) return false;
-		if (kind === "elicitation") {
-			const check = attach.authorizeQuestionAnswer({ linkId, grantId });
-			if (!check.ok) return false;
-			const view = attach.controlView(linkId);
-			return view.you?.principalKind === "human";
-		}
-		const check =
-			kind === "approval"
-				? attach.authorizeApproval({ linkId, grantId, ...(meta.operatorOnly ? { operatorOnly: true } : {}) })
-				: attach.authorizeQuestionAnswer({ linkId, grantId, ...(meta.operatorOnly ? { operatorOnly: true } : {}) });
-		return check.ok;
-	};
 	const permission = installPermissionBridge({
 		transport: options.transport,
 		toolRegistry: options.toolRegistry,
 		...(options.bus ? { bus: options.bus } : {}),
 		activeSessionId: () => scope.activeSessionId,
-		onPendingChanged: () => options.chat.attach?.bumpControlView(),
-		captureDirectGrant,
-		authorizeDirectDecision: (response, meta) => authorizeDirectDecision(response, "approval", meta),
 		resolveToolCallId: (engineToolCallId) =>
 			scope.activePromptState === null ? null : openWireIdFor(scope.activePromptState, engineToolCallId),
 		soleOpenToolCallId: () => {
@@ -293,14 +242,8 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 							}
 							return attributed ?? newestOpenToolCallId(active);
 						},
-						withdraw: (sessionId: string, requestId: string, meta) =>
-							options.transport.notify(ACP_PERMISSION_WITHDRAW_METHOD, {
-								sessionId,
-								requestId,
-								...(meta?.settled === true ? { settled: true } : {}),
-								...(meta?.status !== undefined ? { status: meta.status } : {}),
-								...(meta?.decidedBy !== undefined ? { decidedBy: meta.decidedBy } : {}),
-							}),
+						withdraw: (sessionId: string, requestId: string) =>
+							options.transport.notify(ACP_PERMISSION_WITHDRAW_METHOD, { sessionId, requestId }),
 					},
 				}
 			: {}),
@@ -342,21 +285,11 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 				(update) => options.transport.notify(ACP_TELEMETRY_UPDATE_NOTIFICATION, update),
 			)
 		: undefined;
-	options.chat.attach?.setDecisionSource({
-		pendingApprovals: () => permission.pendingApprovals(),
-		pendingQuestions: () => [
-			...(options.interviews?.pendingQuestions?.() ?? []),
-			...(options.elicitation?.pendingElicitations?.() ?? []).map((entry) => ({ requestId: entry.requestId })),
-		],
-	});
 	const detachInterviews = options.interviews?.attach({
 		transport: options.transport,
 		sessionId: () => scope.activeSessionId ?? scope.boundSessionId,
 		enabled: () => scope.handshake.initialized && scope.handshake.interviewsEnabled,
 		timeoutMs: interviewWindowMs,
-		onPendingChanged: () => options.chat.attach?.bumpControlView(),
-		captureDirectGrant,
-		authorizeDirectReply: (reply, meta) => authorizeDirectDecision(reply, "question", meta),
 		...(options.diagnostics !== undefined ? { diagnostics: options.diagnostics } : {}),
 	});
 	const detachElicitation = options.elicitation?.attach({
@@ -364,15 +297,11 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 		sessionId: () => scope.activeSessionId ?? scope.boundSessionId,
 		enabled: () => scope.handshake.initialized && scope.handshake.elicitationEnabled,
 		timeoutMs: () => scope.handshake.elicitationTimeoutMs ?? permissionTimeoutMs,
-		onPendingChanged: () => options.chat.attach?.bumpControlView(),
-		captureDirectGrant,
-		authorizeDirectReply: (reply, meta) => authorizeDirectDecision(reply, "elicitation", meta),
 		...(options.diagnostics !== undefined ? { diagnostics: options.diagnostics } : {}),
 	});
 	options.onReady?.();
 	return await new Promise<number>((resolve) => {
 		options.transport.onClose(() => {
-			options.chat.attach?.setDecisionSource(null);
 			scope.telemetry.dispose();
 			attachObserver.dispose();
 			collectives.dispose();

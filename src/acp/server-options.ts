@@ -23,7 +23,6 @@ import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import type { TelemetryReadModel } from "../domains/telemetry/contract.js";
 import type { AgentMessage, ImageContent } from "../engine/types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
-import type { AttachControlSurface } from "../session-control/attach-host.js";
 import type { MachineTurnProjectionHost } from "../session-control/job-turn-types.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { McpCapabilitySource } from "../tools/gateway/mcp-capability-types.js";
@@ -96,18 +95,6 @@ export interface AcpInterviewBinding {
 	/** The round's request window; a function when the client negotiates it after the binding attaches. */
 	timeoutMs?: number | (() => number);
 	diagnostics?: (line: string) => void;
-	/** Called when a pending interview opens or closes so host control views stay synchronized. */
-	onPendingChanged?: () => void;
-	/** Capture the host local link/grant at interview open so A-B-A transfers cannot reuse a fresh grant on reply. */
-	captureDirectGrant?: () => { readonly linkId: string; readonly grantId: string | null } | null;
-	/** Host-authoritative check before a direct ACP reply settles an open interview; false leaves it pending. */
-	authorizeDirectReply?: (
-		reply: unknown,
-		meta: {
-			operatorOnly: boolean;
-			capturedGrant: { readonly linkId: string; readonly grantId: string | null } | null;
-		},
-	) => boolean;
 }
 
 /** MCP elicitations for a client that advertised `pancode/elicitation`, bound like the interview channel. */
@@ -115,13 +102,6 @@ export interface AcpElicitationChannel {
 	/** The host the MCP capability source puts every server's elicitation to. */
 	elicit: McpElicitationHost;
 	cancel(): void;
-	/** Currently open elicitations awaiting a human holder's accept, decline, or cancel. */
-	pendingElicitations?: () => ReadonlyArray<{ readonly requestId: string; readonly mode: "form" | "url" }>;
-	/** Settle one currently open elicitation once from an authorized host control holder. */
-	answerPending?: (
-		elicitationId: string,
-		submission: unknown,
-	) => { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
 	attach(binding: AcpInterviewBinding): () => void;
 }
 
@@ -131,15 +111,6 @@ export interface AcpInterviewChannel {
 	cancel(): void;
 	/** Returns the detach function; a later attach replaces an earlier one. */
 	attach(binding: AcpInterviewBinding): () => void;
-	/** Live pending interview requests currently awaiting settlement. */
-	pendingQuestions?(): ReadonlyArray<{ readonly requestId: string; readonly operatorOnly: boolean }>;
-	/** Settle one pending interview by ID after host control authorization; invalid input leaves it open. */
-	answerPending?(
-		interviewId: string,
-		submission: unknown,
-	):
-		| { readonly ok: true }
-		| { readonly ok: false; readonly code: "stale-request" | "invalid-input"; readonly reason: string };
 }
 
 export interface AcpJobNotice {
@@ -231,8 +202,6 @@ export interface AcpServerChat {
 	autonomyStatus?(): AutonomyStatus | null;
 	/** The skills armed for the next turn, by name, for the readouts. */
 	activeSkillSurface?(): ReadonlyArray<string>;
-	/** Shared host-authoritative session control surface on the chat loop. */
-	attach?: AttachControlSurface;
 	dispose?(): void;
 }
 

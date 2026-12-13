@@ -71,7 +71,6 @@ dropInheritedTerminalHandles();
 import { traceBoot } from "../core/boot-trace.js";
 import { incompleteInstallationAdvice } from "../core/incomplete-installation.js";
 import { installProxyFromEnv } from "../core/proxy-env.js";
-import type { StartupAttach } from "../entry/boot-options.js";
 import { extractGlobalFlags, parseFlags, printError } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
 
@@ -204,7 +203,6 @@ interface CliBootOptions {
 	noSkills?: boolean;
 	noMcp?: boolean;
 	skillPaths?: string[];
-	attach?: StartupAttach;
 }
 
 /**
@@ -306,13 +304,12 @@ async function main(argv: string[]): Promise<number> {
 	}
 
 	const subArgs = subcommandIndex === -1 ? [] : rest.slice(subcommandIndex + 1);
-	const bootOptions: CliBootOptions = {
+	const bootOptions = {
 		...(apiKey === undefined ? {} : { apiKey }),
 		...(noContextFiles ? { noContextFiles: true } : {}),
 		...(noSkills ? { noSkills: true } : {}),
 		...(noMcp ? { noMcp: true } : {}),
 		...(skillPaths.length > 0 ? { skillPaths } : {}),
-		...(attach !== undefined && subcommand === "run" ? { attach } : {}),
 	};
 	if (autonomy !== undefined && subcommand) {
 		// Silently dropping a safety level would be worse than refusing it.
@@ -332,8 +329,8 @@ async function main(argv: string[]): Promise<number> {
 		);
 		return 2;
 	}
-	if (attach !== undefined && subcommand && subcommand !== "run") {
-		printError("--attach applies to the interactive session and pancode run only.");
+	if (attach !== undefined && subcommand) {
+		printError("--attach applies to the interactive session only; start pancode without a subcommand.");
 		return 2;
 	}
 	if (sessionFile !== undefined && subcommand) {

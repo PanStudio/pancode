@@ -746,12 +746,8 @@ export interface CreateChatLoopDeps {
 	 * approval ask, so the session prompt says so instead of promising a pause.
 	 */
 	headless?: boolean;
-	/** Dynamic check when a watched headless host transitions to interactive mode after rescue. */
-	isHeadless?: () => boolean;
 	/** False when no operator message can arrive mid-run (a headless run without a steer channel). */
 	liveSteering?: boolean;
-	/** Dynamic live-steering availability (flips true after watched headless rescue). */
-	isLiveSteeringEnabled?: () => boolean;
 	/** This host's sandbox backend; absent, the session prompt claims no sandbox. */
 	sandboxAvailability?: () => SandboxAvailability;
 	scheduling?: SchedulingContract;
@@ -1312,9 +1308,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		activeTurnId: () => state.activeUserTurnId,
 		eggsCommand: eggs.command,
 		discoverOperatorEgg: (text, ask) =>
-			(deps.isHeadless ? deps.isHeadless() : deps.headless === true)
-				? Promise.resolve(false)
-				: eggs.discover(text, ask ?? deps.eggAsk),
+			deps.headless ? Promise.resolve(false) : eggs.discover(text, ask ?? deps.eggAsk),
 		refuseSkillRequests: loop.refuseSkillRequests,
 		// A queued template turn returns as the line the operator typed; its text is the expanded body.
 		clearQueuedFollowUps: () => queues.clearQueuedMirror().map(restorableQueuedText),

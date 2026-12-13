@@ -46,7 +46,6 @@ interface MailDeliveryDeps {
 	queueFollowUp(text: string, origin: string): string | null;
 	steer(text: string, origin: string): string | null;
 	headless: boolean;
-	isHeadless?: () => boolean;
 	emitNotice(text: string): void;
 }
 
@@ -255,7 +254,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			});
 			return;
 		}
-		if ((deps.isHeadless ? deps.isHeadless() : deps.headless) || turnInFlight) return;
+		if (deps.headless || turnInFlight) return;
 		const api = deps.api();
 		if (api.submitMachineTurn === undefined || api.machineTurnAvailable?.() !== true) return;
 		const batch = pending;

@@ -144,7 +144,6 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin })?.id ?? null,
 		steer: (text, origin) => queues.steer(text, undefined, { origin })?.id ?? null,
 		headless: deps.headless === true,
-		...(deps.isHeadless ? { isHeadless: deps.isHeadless } : {}),
 		emitNotice: (text) => emitNotice(text, "warning"),
 	});
 	const detachPeerData = (): void => {
@@ -323,8 +322,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			emit({ type: "message_end", message, ...(forecast ? { retryPending: forecast } : {}) });
 		},
 		emitNotice,
-		compactCommand: () =>
-			compactCommandHint(deps.isHeadless ? deps.isHeadless() : deps.headless === true, deps.session?.current()?.id),
+		compactCommand: () => compactCommandHint(deps.headless === true, deps.session?.current()?.id),
 	});
 	const movedRoute = (route: { connectionId: string; wireModelId: string }): MovedRoute => ({
 		connectionId: route.connectionId,

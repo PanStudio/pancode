@@ -148,7 +148,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 					let parked: ModelRequestFacts | null = null;
 					try {
 						await deps.scheduling.admitPaidRequest({
-							waitForRaise: !(deps.isHeadless ? deps.isHeadless() : deps.headless === true),
+							waitForRaise: deps.headless !== true,
 							additionalUsd: () => scope.unsettledSpendUsd,
 							getCeilingUsd: () => deps.getSettings().safety.limits.sessionCostUsd,
 							contextTokens: input,

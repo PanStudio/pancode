@@ -165,7 +165,7 @@ export function createContinuation(scope: AgentBuildScope) {
 		// zero-tool turn the stalled-turn nudge flags counts as work there, the nudge yielding to it (memory design MD14).
 		const finishRoundFor = (calledWork: boolean): boolean =>
 			finishRoundDue({
-				headless: deps.isHeadless ? deps.isHeadless() : deps.headless === true,
+				headless: deps.headless === true,
 				origin: state.currentTurnOrigin?.origin,
 				promptOrigin: state.promptOrigin,
 				replied: state.turnReplied,

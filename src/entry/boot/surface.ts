@@ -88,8 +88,6 @@ export interface BootSurfaceCells {
 	activeAcpSessionAutonomy: "default" | "yolo" | null;
 	askUserHandler: AskUserHandler | null;
 	readonly creditedRunChecks: ReadonlySet<string>;
-	/** True while a headless `pancode run` remains unrescued; flips false once an authorized watcher rescues it. */
-	headlessActive: boolean;
 	readonly lastAutonomyHalt: AutonomyHalt | null;
 	reportReviewOpener: ((draftId: string) => void) | null;
 	readonly resumedSessionAtBoot: boolean;

@@ -1,28 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Maintainer-approved exhaustive breadth-first model check for Landing 3
- * session control (one test file, zero mocks of the logic under test).
+ * Maintainer-approved exhaustive breadth-first model check for Sessions 3
+ * Slice 1 host session control (one test file, zero mocks of the logic under test).
  *
  * Exercises the real production modules:
  * - `createSessionControlMachine` & `canResumeSessionOwner` (`src/core/session-control-machine.ts`)
  * - `foldSessionControlView`, `HEADLESS_TAKEOVER_EXIT_CODE`, `formatHeadlessTakeoverNotice` (`src/core/views/session-control.ts`)
- * - `createHeadlessHostLifetime` & `runWatchedHeadlessCaller` (`src/core/headless-rescue.ts`)
- * - `createAttachHost` (`src/domains/attach/host.ts`) & `createAttachClientView`/`applyAttachEvent` (`src/domains/attach/client.ts`)
+ * - `createAttachHost` (`src/domains/attach/host.ts`) & `createAttachClientView`/`applyAttachEvent`/`attachInputCommand` (`src/domains/attach/client.ts`)
  *
  * Enumerates every reachable equivalence-class state breadth-first from both
  * initial states (`interactive` and `headless`) with no depth limit, verifying
- * every allowed, forbidden, repeated, stale-link, stale-grant, round-trip, and
- * liveness transition before visited-state pruning, and reporting the shortest
- * failing trace on any violation.
+ * that every expected-valid transition succeeds, every forbidden/repeated/
+ * stale-link/stale-grant/round-trip/watcher-handover/wrong-id action is denied
+ * without mutating state before visited-state pruning, and every waiting state
+ * makes progress, printing the shortest failing trace on any violation.
  */
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { Readable } from "node:stream";
 import { describe, it } from "node:test";
-import { createAcpElicitationChannel, createAcpInterviewChannel } from "../../src/acp/host-members.js";
-import { createHeadlessHostLifetime, runWatchedHeadlessCaller } from "../../src/core/headless-rescue.js";
 import {
 	canResumeSessionOwner,
 	createSessionControlMachine,
@@ -31,7 +27,6 @@ import {
 	type SessionControlMachine,
 	type SessionControlRuntimeFacts,
 } from "../../src/core/session-control-machine.js";
-import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import {
 	foldSessionControlView,
 	formatHeadlessTakeoverNotice,
@@ -42,11 +37,11 @@ import { applyAttachEvent, attachInputCommand, createAttachClientView } from "..
 import { createAttachHost } from "../../src/domains/attach/host.js";
 import {
 	ATTACH_PROTOCOL_VERSION,
-	attachApprovalView,
-	attachQuestionView,
+	type AttachApprovalView,
+	type AttachQuestionAnswer,
+	type AttachQuestionView,
 	parseAttachEvent,
 } from "../../src/domains/attach/protocol.js";
-import { createRescuedHeadlessScreenPorts } from "../../src/session-control/rescued-screen-ports.js";
 
 const SESSION_ID = "sess-walk-1";
 const OTHER_SESSION_ID = "sess-other-9";
@@ -55,6 +50,7 @@ type Actor = "O" | "P1" | "P2";
 type P1Tier = "watch" | "elig" | "full";
 type P2Tier = "watch" | "agent";
 type DecisionKind = "none" | "q-norm" | "q-op" | "a-norm" | "a-op";
+type HeadlessOrdinaryReason = "completed" | "failed" | "timed_out" | "canceled";
 
 type WalkAction =
 	| { readonly op: "admit"; readonly actor: Actor }
@@ -70,7 +66,7 @@ type WalkAction =
 	| { readonly op: "open-decision"; readonly kind: Exclude<DecisionKind, "none"> }
 	| { readonly op: "resolve-decision"; readonly actor: Actor }
 	| { readonly op: "expire-decision" }
-	| { readonly op: "settle-headless"; readonly reason: "completed" | "timed_out" }
+	| { readonly op: "settle-headless"; readonly reason: HeadlessOrdinaryReason }
 	| { readonly op: "stop"; readonly actor: Actor };
 
 function formatAction(action: WalkAction): string {
@@ -130,7 +126,6 @@ interface ActorSlot {
 interface Harness {
 	readonly initialMode: "interactive" | "headless";
 	readonly machine: SessionControlMachine;
-	readonly lifetime: ReturnType<typeof createHeadlessHostLifetime>;
 	readonly callerExits: HeadlessCallerExitEvent[];
 	readonly actors: Record<Actor, ActorSlot>;
 	p1Tier: P1Tier;
@@ -140,7 +135,7 @@ interface Harness {
 	decisionSeq: number;
 	activeRequestId: string | null;
 	closedRequestId: string | null;
-	deadlineDisarmed: boolean;
+	settledDecisionIds: Set<string>;
 	facts(): SessionControlRuntimeFacts;
 	canonicalKey(): string;
 	currentHolderActor(): Actor | "job" | "reserved" | "ended";
@@ -186,8 +181,22 @@ function linkConfigFor(actor: Actor, p1Tier: P1Tier, p2Tier: P2Tier): SessionCon
 	};
 }
 
+function ordinaryExitCode(reason: HeadlessOrdinaryReason): number {
+	switch (reason) {
+		case "completed":
+			return 0;
+		case "failed":
+			return 1;
+		case "timed_out":
+			return 124;
+		case "canceled":
+			return 130;
+	}
+}
+
 function createHarness(initialMode: "interactive" | "headless"): Harness {
 	const callerExits: HeadlessCallerExitEvent[] = [];
+	const settledDecisionIds = new Set<string>();
 	const actors: Record<Actor, ActorSlot> = {
 		O: { liveLinkId: null, staleLinkId: null, staleGrantId: null, sameLinkStaleGrantId: null, foldedView: null },
 		P1: { liveLinkId: null, staleLinkId: null, staleGrantId: null, sameLinkStaleGrantId: null, foldedView: null },
@@ -200,7 +209,6 @@ function createHarness(initialMode: "interactive" | "headless"): Harness {
 	let decisionSeq = 0;
 	let activeRequestId: string | null = null;
 	let closedRequestId: string | null = null;
-	let deadlineDisarmed = false;
 
 	const facts = (): SessionControlRuntimeFacts => {
 		const pendingQuestions =
@@ -218,7 +226,6 @@ function createHarness(initialMode: "interactive" | "headless"): Harness {
 		};
 	};
 
-	let lifetimeRef: ReturnType<typeof createHeadlessHostLifetime> | null = null;
 	const machine = createSessionControlMachine({
 		sessionId: SESSION_ID,
 		ownerPrincipalId: "owner",
@@ -241,16 +248,8 @@ function createHarness(initialMode: "interactive" | "headless"): Harness {
 		readFacts: facts,
 		onHeadlessCallerExit: (event) => {
 			callerExits.push(event);
-			lifetimeRef?.handleCallerExit(event);
 		},
 	});
-	const lifetime = createHeadlessHostLifetime({
-		control: machine,
-		disarmDeadline: () => {
-			deadlineDisarmed = true;
-		},
-	});
-	lifetimeRef = lifetime;
 
 	if (initialMode === "interactive") {
 		actors.O.liveLinkId = machine.initialLinkId;
@@ -302,9 +301,9 @@ function createHarness(initialMode: "interactive" | "headless"): Harness {
 	return {
 		initialMode,
 		machine,
-		lifetime,
 		callerExits,
 		actors,
+		settledDecisionIds,
 		get p1Tier() {
 			return p1Tier;
 		},
@@ -346,9 +345,6 @@ function createHarness(initialMode: "interactive" | "headless"): Harness {
 		},
 		set closedRequestId(v: string | null) {
 			closedRequestId = v;
-		},
-		get deadlineDisarmed() {
-			return deadlineDisarmed;
 		},
 		facts,
 		canonicalKey,
@@ -398,6 +394,85 @@ function syncFoldedViews(h: Harness, path: readonly WalkAction[]): void {
 			`foreign session frame altered view for ${a}\n${trace()}`,
 		);
 		slot.foldedView = next;
+	}
+}
+
+/** Independent specification oracle: whether `action` MUST succeed from state `h`. */
+function expectedSuccess(h: Harness, action: WalkAction): boolean {
+	const st = h.machine.state();
+	if (st.mode === "ended") return false;
+	switch (action.op) {
+		case "admit":
+			return h.actors[action.actor].liveLinkId === null;
+		case "lose":
+			return h.actors[action.actor].liveLinkId !== null;
+		case "set-p1-tier":
+			return h.actors.P1.liveLinkId !== null && h.p1Tier !== action.tier;
+		case "set-p2-tier":
+			return h.actors.P2.liveLinkId !== null && h.p2Tier !== action.tier;
+		case "handover": {
+			if (st.mode !== "interactive" || st.grant.state !== "held") return false;
+			const fromId = h.actors[action.from].liveLinkId;
+			const toId = h.actors[action.to].liveLinkId;
+			if (fromId === null || toId === null || fromId === toId || st.grant.linkId !== fromId) return false;
+			return linkConfigFor(action.to, h.p1Tier, h.p2Tier).inputEligible;
+		}
+		case "reclaim":
+			return (
+				st.mode === "interactive" &&
+				st.grant.state === "reserved" &&
+				action.actor === "O" &&
+				h.actors.O.liveLinkId !== null
+			);
+		case "rescue": {
+			if (st.mode !== "headless" || st.headlessCaller.status !== "waiting") return false;
+			if (h.actors[action.actor].liveLinkId === null) return false;
+			const cfg = linkConfigFor(action.actor, h.p1Tier, h.p2Tier);
+			return cfg.inputEligible && cfg.canRescueHeadless;
+		}
+		case "start-work": {
+			const id = h.actors[action.actor].liveLinkId;
+			return (
+				st.mode === "interactive" &&
+				st.grant.state === "held" &&
+				id !== null &&
+				st.grant.linkId === id &&
+				h.work === "idle" &&
+				h.decision === "none"
+			);
+		}
+		case "finish-work":
+			return h.work === "running" && h.decision === "none";
+		case "interrupt": {
+			const id = h.actors[action.actor].liveLinkId;
+			return (
+				st.grant.state === "held" &&
+				id !== null &&
+				st.grant.linkId === id &&
+				(h.work === "running" || h.decision !== "none")
+			);
+		}
+		case "open-decision":
+			return h.work === "running" && h.decision === "none";
+		case "resolve-decision": {
+			const id = h.actors[action.actor].liveLinkId;
+			if (st.grant.state !== "held" || id === null || st.grant.linkId !== id || h.decision === "none") return false;
+			const cfg = linkConfigFor(action.actor, h.p1Tier, h.p2Tier);
+			const isApproval = h.decision === "a-norm" || h.decision === "a-op";
+			const operatorOnly = h.decision === "q-op" || h.decision === "a-op";
+			if (isApproval && !cfg.canApprove) return false;
+			if (operatorOnly && !cfg.canAnswerOperatorOnly) return false;
+			return true;
+		}
+		case "expire-decision":
+			return h.decision !== "none" && h.activeRequestId !== null;
+		case "settle-headless":
+			return st.mode === "headless" && st.headlessCaller.status === "waiting";
+		case "stop": {
+			const id = h.actors[action.actor].liveLinkId;
+			if (st.grant.state !== "held" || id === null || st.grant.linkId !== id) return false;
+			return linkConfigFor(action.actor, h.p1Tier, h.p2Tier).canStop;
+		}
 	}
 }
 
@@ -508,7 +583,7 @@ function applyAction(h: Harness, action: WalkAction): boolean {
 			if (h.machine.state().mode === "ended" || h.work !== "running" || h.decision !== "none") return false;
 			h.work = "idle";
 			if (h.machine.state().mode === "headless") {
-				h.lifetime.settleOrdinary("completed", 0);
+				h.machine.settleHeadlessCaller({ reason: "completed", exitCode: 0 });
 			} else {
 				h.machine.bumpViewSeq();
 			}
@@ -527,6 +602,7 @@ function applyAction(h: Harness, action: WalkAction): boolean {
 			});
 			if (!auth.ok) return false;
 			if (h.activeRequestId !== null) {
+				h.settledDecisionIds.add(h.activeRequestId);
 				h.closedRequestId = h.activeRequestId;
 				h.activeRequestId = null;
 				h.decision = "none";
@@ -564,6 +640,8 @@ function applyAction(h: Harness, action: WalkAction): boolean {
 						operatorOnly,
 					});
 			if (!auth.ok) return false;
+			assert.equal(h.settledDecisionIds.has(h.activeRequestId), false, "pending decision settled more than once");
+			h.settledDecisionIds.add(h.activeRequestId);
 			h.closedRequestId = h.activeRequestId;
 			h.activeRequestId = null;
 			h.decision = "none";
@@ -572,6 +650,7 @@ function applyAction(h: Harness, action: WalkAction): boolean {
 		}
 		case "expire-decision": {
 			if (h.machine.state().mode === "ended" || h.decision === "none" || h.activeRequestId === null) return false;
+			h.settledDecisionIds.add(h.activeRequestId);
 			h.closedRequestId = h.activeRequestId;
 			h.activeRequestId = null;
 			h.decision = "none";
@@ -579,8 +658,11 @@ function applyAction(h: Harness, action: WalkAction): boolean {
 			return true;
 		}
 		case "settle-headless": {
-			const settled = h.lifetime.settleOrdinary(action.reason, action.reason === "timed_out" ? 124 : 0);
-			return settled !== null;
+			const settled = h.machine.settleHeadlessCaller({
+				reason: action.reason,
+				exitCode: ordinaryExitCode(action.reason),
+			});
+			return settled.ok;
 		}
 		case "stop": {
 			const slot = h.actors[action.actor];
@@ -597,6 +679,7 @@ function applyAction(h: Harness, action: WalkAction): boolean {
 				}
 			}
 			if (h.activeRequestId !== null) {
+				h.settledDecisionIds.add(h.activeRequestId);
 				h.closedRequestId = h.activeRequestId;
 				h.activeRequestId = null;
 				h.decision = "none";
@@ -653,18 +736,25 @@ function assertInvariants(h: Harness, path: readonly WalkAction[], contextStep: 
 		assert.equal(st.grant.state, "ended", fail("ended session grant must be ended"));
 	}
 
-	// 3. Headless caller exits at most once, with exact exit code 6 + notice on rescue.
+	// 3. Headless caller exits at most once, with exact exit code 6 + notice on rescue, or exact ordinary code.
 	assert.ok(h.callerExits.length <= 1, fail(`headless caller exited ${h.callerExits.length} times`));
 	assert.equal(st.headlessCaller.exitCount, h.callerExits.length, fail("caller exitCount mismatch"));
-	if (h.callerExits[0]?.reason === "rescued") {
-		assert.equal(h.callerExits[0].exitCode, HEADLESS_TAKEOVER_EXIT_CODE, fail("rescued exit code must be 6"));
-		assert.equal(
-			h.callerExits[0].notice,
-			formatHeadlessTakeoverNotice(SESSION_ID),
-			fail("rescued notice must name session ID"),
-		);
-		assert.equal(h.deadlineDisarmed, true, fail("rescued job must disarm headless deadline"));
-		assert.equal(h.lifetime.wasRescued(), true, fail("lifetime.wasRescued must be true after rescue"));
+	const firstExit = h.callerExits[0];
+	if (firstExit !== undefined) {
+		if (firstExit.reason === "rescued") {
+			assert.equal(firstExit.exitCode, HEADLESS_TAKEOVER_EXIT_CODE, fail("rescued exit code must be 6"));
+			assert.equal(
+				firstExit.notice,
+				formatHeadlessTakeoverNotice(SESSION_ID),
+				fail("rescued notice must name session ID"),
+			);
+		} else {
+			assert.equal(
+				firstExit.exitCode,
+				ordinaryExitCode(firstExit.reason),
+				fail(`ordinary exit code mismatch for ${firstExit.reason}`),
+			);
+		}
 	}
 
 	// 4. Scoped grant secrecy & permission view consistency across every live actor.
@@ -678,12 +768,10 @@ function assertInvariants(h: Harness, path: readonly WalkAction[], contextStep: 
 		} else {
 			assert.equal(scoped.yourGrantId, undefined, fail(`non-holder ${a} leaked yourGrantId`));
 		}
-		// Never advertise input during pending decision.
 		if (h.decision !== "none") {
 			assert.equal(scoped.permitted.input, false, fail(`input advertised during ${h.decision} for ${a}`));
 			assert.equal(scoped.permitted.steer, false, fail(`steer advertised during ${h.decision} for ${a}`));
 		}
-		// Non-holders are NEVER permitted to decide approvals, answer questions, stop, input, steer, interrupt, or handover.
 		if (!isHolder) {
 			assert.equal(scoped.permitted.input, false, fail(`watcher ${a} permitted input`));
 			assert.equal(scoped.permitted.steer, false, fail(`watcher ${a} permitted steer`));
@@ -697,8 +785,8 @@ function assertInvariants(h: Harness, path: readonly WalkAction[], contextStep: 
 }
 
 /**
- * Check EVERY forbidden, repeated, stale-link, stale-grant, round-trip, and
- * cross-session edge from the current state, asserting denial AND zero state mutation.
+ * Check EVERY forbidden, repeated, stale-link, stale-grant, round-trip, watcher-handover,
+ * and cross-session edge from the current state, asserting denial AND zero state mutation.
  */
 function assertForbiddenEdgesAndNoOp(h: Harness, path: readonly WalkAction[]): number {
 	let checks = 0;
@@ -731,7 +819,7 @@ function assertForbiddenEdgesAndNoOp(h: Harness, path: readonly WalkAction[]): n
 		["session-mismatch", "session-ended"],
 	);
 
-	// 2. Per-actor forbidden edges: watcher, stale link, stale grant (including same-link round-trip!), missing rights.
+	// 2. Per-actor forbidden edges: watcher (including watcher-handover!), stale link, stale grant (A-B-A!), missing rights.
 	for (const a of ["O", "P1", "P2"] as const) {
 		const slot = h.actors[a];
 		const liveId = slot.liveLinkId;
@@ -754,9 +842,12 @@ function assertForbiddenEdgesAndNoOp(h: Harness, path: readonly WalkAction[]): n
 			);
 		}
 
-		// Same-link stale grant after control left and returned (round-trip) OR prior grant must NEVER authorize!
+		// Same-link stale grant after control left and returned (round-trip) MUST NEVER authorize!
 		if (liveId !== null && slot.sameLinkStaleGrantId !== null) {
 			const isCurrentlyHolder = st.grant.state === "held" && st.grant.linkId === liveId;
+			const expected = isCurrentlyHolder
+				? ["stale-grant", "session-ended"]
+				: ["not-holder", "not-eligible", "session-ended"];
 			assertDeniedNoOp(
 				`roundtrip-stale-grant-input(${a})`,
 				h.machine.authorizeInput({
@@ -765,7 +856,7 @@ function assertForbiddenEdgesAndNoOp(h: Harness, path: readonly WalkAction[]): n
 					grantId: slot.sameLinkStaleGrantId,
 					kind: "message",
 				}),
-				isCurrentlyHolder ? ["stale-grant", "session-ended"] : ["not-holder", "not-eligible", "session-ended"],
+				expected,
 			);
 			assertDeniedNoOp(
 				`roundtrip-stale-grant-approval(${a})`,
@@ -774,7 +865,7 @@ function assertForbiddenEdgesAndNoOp(h: Harness, path: readonly WalkAction[]): n
 					linkId: liveId,
 					grantId: slot.sameLinkStaleGrantId,
 				}),
-				isCurrentlyHolder ? ["stale-grant", "session-ended"] : ["not-holder", "not-eligible", "session-ended"],
+				expected,
 			);
 			assertDeniedNoOp(
 				`roundtrip-stale-grant-stop(${a})`,
@@ -783,15 +874,30 @@ function assertForbiddenEdgesAndNoOp(h: Harness, path: readonly WalkAction[]): n
 					linkId: liveId,
 					grantId: slot.sameLinkStaleGrantId,
 				}),
-				isCurrentlyHolder ? ["stale-grant", "session-ended"] : ["not-holder", "not-eligible", "session-ended"],
+				expected,
 			);
+			const otherLive = (["O", "P1", "P2"] as const)
+				.map((other) => h.actors[other].liveLinkId)
+				.find((id) => id !== null && id !== liveId);
+			if (otherLive !== undefined && otherLive !== null) {
+				assertDeniedNoOp(
+					`roundtrip-stale-grant-handover(${a})`,
+					h.machine.handoverControl({
+						sessionId: SESSION_ID,
+						fromLinkId: liveId,
+						grantId: slot.sameLinkStaleGrantId,
+						toLinkId: otherLive,
+					}),
+					[...expected, "headless-requires-rescue"],
+				);
+			}
 		}
 
 		if (liveId !== null) {
 			const isHolder = st.grant.state === "held" && st.grant.linkId === liveId;
 			const myGrant = h.machine.grantFor(liveId);
 
-			// Non-holder watcher cannot approve, answer, stop, input, or hand over (even if it has canApprove/canStop!).
+			// Non-holder watcher cannot approve, answer, stop, input, OR hand over control!
 			if (!isHolder) {
 				assertDeniedNoOp(
 					`watcher-approve(${a})`,
@@ -809,9 +915,18 @@ function assertForbiddenEdgesAndNoOp(h: Harness, path: readonly WalkAction[]): n
 					`watcher-input(${a})`,
 					h.machine.authorizeInput({ sessionId: SESSION_ID, linkId: liveId, grantId: activeGrantId, kind: "message" }),
 				);
+				assertDeniedNoOp(
+					`watcher-handover(${a})`,
+					h.machine.handoverControl({
+						sessionId: SESSION_ID,
+						fromLinkId: liveId,
+						grantId: activeGrantId,
+						toLinkId: activeHolderId !== liveId ? activeHolderId : "lnk-other",
+					}),
+				);
 			}
 
-			// Holder checks: self-handover, holder-without-approve, holder-without-stop, operatorOnly, pending decision input block.
+			// Holder checks: self-handover, ineligible target handover, pending decision input block, missing rights.
 			if (isHolder && myGrant !== null) {
 				assertDeniedNoOp(
 					`self-handover(${a})`,
@@ -926,7 +1041,6 @@ function assertProgressFromWaitingState(initialMode: "interactive" | "headless",
 				assert.equal(applyAction(copy, { op: "handover", from: cur, to: "O" }), true);
 			}
 		}
-		// Pending decision ID MUST stay intact across handover/reclaim until answered.
 		assert.equal(
 			copy.activeRequestId,
 			reqBefore,
@@ -995,8 +1109,9 @@ function candidateActions(h: Harness): WalkAction[] {
 		for (const actor of ["O", "P1", "P2"] as const) {
 			if (h.actors[actor].liveLinkId !== null) actions.push({ op: "rescue", actor });
 		}
-		actions.push({ op: "settle-headless", reason: "completed" });
-		actions.push({ op: "settle-headless", reason: "timed_out" });
+		for (const reason of ["completed", "failed", "timed_out", "canceled"] as const) {
+			actions.push({ op: "settle-headless", reason });
+		}
 	}
 	if (h.work === "running" && h.decision === "none") {
 		actions.push({ op: "finish-work" });
@@ -1040,12 +1155,26 @@ function runExhaustiveWalk(initialMode: "interactive" | "headless"): {
 		forbiddenChecks += assertForbiddenEdgesAndNoOp(current, node.path);
 		progressChecks += assertProgressFromWaitingState(initialMode, node.path);
 
+		const beforeDigest = stateDigest(current);
 		for (const action of candidateActions(current)) {
+			const shouldSucceed = expectedSuccess(current, action);
 			const next = replay(initialMode, node.path);
 			const nextPath = [...node.path, action];
 			const applied = applyAction(next, action);
 			transitions += 1;
-			// Check invariants BEFORE visited-state pruning on every single edge.
+			// Explicitly assert BOTH expected successes AND expected denials (with zero state mutation) BEFORE pruning!
+			assert.equal(
+				applied,
+				shouldSucceed,
+				`transition ${formatAction(action)} returned ok=${applied}, expected ${shouldSucceed}\n${formatTrace(initialMode, nextPath)}`,
+			);
+			if (!applied) {
+				assert.equal(
+					stateDigest(next),
+					beforeDigest,
+					`denied transition ${formatAction(action)} mutated host state\n${formatTrace(initialMode, nextPath)}`,
+				);
+			}
 			assertInvariants(next, nextPath, formatAction(action));
 			syncFoldedViews(next, nextPath);
 			if (!applied) continue;
@@ -1060,7 +1189,7 @@ function runExhaustiveWalk(initialMode: "interactive" | "headless"): {
 	return { states: visited.size, transitions, forbiddenChecks, progressChecks, maxDepth };
 }
 
-describe("session control exhaustive breadth-first walk (Landing 3)", () => {
+describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 	it("walks every reachable interactive state with zero violations", (t) => {
 		const stats = runExhaustiveWalk("interactive");
 		t.diagnostic(
@@ -1071,7 +1200,7 @@ describe("session control exhaustive breadth-first walk (Landing 3)", () => {
 		assert.ok(stats.progressChecks > 50);
 	});
 
-	it("walks every reachable headless state (including rescue and ordinary exit) with zero violations", (t) => {
+	it("walks every reachable headless state (including rescue and all ordinary exits) with zero violations", (t) => {
 		const stats = runExhaustiveWalk("headless");
 		t.diagnostic(
 			`headless walk: states=${stats.states} transitions=${stats.transitions} forbiddenChecks=${stats.forbiddenChecks} progressChecks=${stats.progressChecks} maxDepth=${stats.maxDepth}`,
@@ -1081,8 +1210,17 @@ describe("session control exhaustive breadth-first walk (Landing 3)", () => {
 		assert.ok(stats.progressChecks > 50);
 	});
 
-	it("enforces host grants, round-trip stale grant denial, cmdId correlation, and keyed fold over real attach host/client", () => {
+	it("enforces host grants, real pending decision settlement across transfer, round-trip stale grant, reconnect keyed replay, and owner reclaim over createAttachHost", async () => {
 		const said: string[] = [];
+		let openQuestion: {
+			readonly view: AttachQuestionView;
+			readonly resolve: (answers: ReadonlyArray<AttachQuestionAnswer>) => void;
+		} | null = null;
+		let openApproval: {
+			readonly view: AttachApprovalView;
+			readonly resolve: (decision: "approve" | "deny") => void;
+		} | null = null;
+
 		const control = createSessionControlMachine({
 			sessionId: "sess-attach-real",
 			ownerPrincipalId: "host-owner",
@@ -1091,13 +1229,20 @@ describe("session control exhaustive breadth-first walk (Landing 3)", () => {
 				principalId: "host-owner",
 				principalKind: "human",
 				surface: "tui",
+				label: "host-tui",
 				inputEligible: true,
 				canApprove: true,
 				canAnswerOperatorOnly: true,
 				canRescueHeadless: true,
 				canStop: true,
 			},
+			readFacts: () => ({
+				work: openQuestion !== null || openApproval !== null ? "waiting-decision" : "idle",
+				pendingQuestions: openQuestion !== null ? [{ requestId: openQuestion.view.requestId }] : [],
+				pendingApprovals: openApproval !== null ? [{ requestId: openApproval.view.requestId }] : [],
+			}),
 		});
+
 		const host = createAttachHost({
 			control,
 			consent: {
@@ -1106,9 +1251,6 @@ describe("session control exhaustive breadth-first walk (Landing 3)", () => {
 			},
 			notice: () => {},
 			session: {
-				sessionId: () => "sess-attach-real",
-				transcript: () => [],
-				status: () => ({ phase: "idle" }),
 				snapshot: () => ({
 					sessionId: "sess-attach-real",
 					blocks: [
@@ -1116,11 +1258,25 @@ describe("session control exhaustive breadth-first walk (Landing 3)", () => {
 						{ key: "k2", block: { kind: "request", text: "same text" } },
 					],
 					status: { phase: "idle" },
-					pendingApprovals: [],
-					pendingQuestions: [],
+					pendingApprovals: openApproval !== null ? [openApproval.view] : [],
+					pendingQuestions: openQuestion !== null ? [openQuestion.view] : [],
 				}),
-				pendingApprovals: () => [],
-				resolveApproval: () => ({ status: "stale" }),
+				pendingApprovals: () => (openApproval !== null ? [openApproval.view] : []),
+				resolveApproval: (requestId, decision) => {
+					if (openApproval === null || openApproval.view.requestId !== requestId) return { status: "stale" };
+					const current = openApproval;
+					openApproval = null;
+					current.resolve(decision);
+					return { status: "resolved" };
+				},
+				pendingQuestions: () => (openQuestion !== null ? [openQuestion.view] : []),
+				answerQuestion: (requestId, answers) => {
+					if (openQuestion === null || openQuestion.view.requestId !== requestId) return { status: "stale" };
+					const current = openQuestion;
+					openQuestion = null;
+					current.resolve(answers);
+					return { status: "resolved", answers: answers.map((a) => a.text ?? a.options?.join(",") ?? "") };
+				},
 				say: (text, by) => {
 					if (by.linkId === undefined || by.grantId === undefined) return { status: "refused", detail: "no grant" };
 					const check = control.checkInputGrant({
@@ -1139,128 +1295,248 @@ describe("session control exhaustive breadth-first walk (Landing 3)", () => {
 			},
 		});
 
-		const received: string[] = [];
-		let closed = false;
-		const channel = host.connect({
-			send: (line) => received.push(line),
-			close: () => {
-				closed = true;
-			},
-		});
-		const clientView = createAttachClientView();
-		const drainEvents = () => {
-			const out = received.splice(0).map((line) => parseAttachEvent(line));
-			for (const ev of out) {
-				if (ev !== null) applyAttachEvent(clientView, ev);
-			}
-			return out;
+		const connectClient = (label: string) => {
+			const received: string[] = [];
+			let closed = false;
+			const channel = host.connect({
+				send: (line) => received.push(line),
+				close: () => {
+					closed = true;
+				},
+			});
+			const view = createAttachClientView();
+			const drain = () => {
+				const out = received.splice(0).map((line) => parseAttachEvent(line));
+				for (const ev of out) {
+					if (ev !== null) applyAttachEvent(view, ev);
+				}
+				return out;
+			};
+			channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "hello", role: "observer", label }));
+			drain();
+			return { channel, view, drain, isClosed: () => closed };
 		};
 
-		// Passive observer join: gets keyed snapshot (equal text with distinct keys preserved) and holdsInput=false.
-		channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "hello", role: "observer", label: "viewer" }));
-		drainEvents();
-		assert.equal(clientView.blocks.length, 2);
-		assert.equal(clientView.control?.you?.holdsInput, false);
-		assert.equal(clientView.control?.yourGrantId, undefined);
-		const obsLinkId = clientView.linkId;
-		assert.ok(obsLinkId !== null);
+		const peerA = connectClient("peerA");
+		const peerB = connectClient("peerB");
+		assert.equal(peerA.view.blocks.length, 2);
+		assert.equal(peerA.view.control?.you?.holdsInput, false);
+		assert.equal(peerA.view.control?.yourGrantId, undefined);
+		const linkA = peerA.view.linkId;
+		const linkB = peerB.view.linkId;
+		assert.ok(linkA !== null && linkB !== null && linkA !== linkB);
 
-		// Unauthorized say by passive observer returns structured refusal and NEVER disconnects viewer.
-		channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "denied", cmdId: "cmd-1" }));
-		const refused = drainEvents().find((ev) => ev?.type === "error");
-		assert.equal(refused?.type, "error");
-		assert.equal(refused?.cmdId, "cmd-1");
-		assert.equal(refused?.denialCode, "not-holder");
-		assert.equal(closed, false);
-		assert.equal(said.length, 0);
+		// 1. Passive observer refused on say and handover, stays connected.
+		peerA.channel.receive(
+			JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "denied", cmdId: "cmd-1" }),
+		);
+		const refusedSay = peerA.drain().find((ev) => ev?.type === "error");
+		assert.equal(refusedSay?.type, "error");
+		assert.equal(refusedSay?.cmdId, "cmd-1");
+		assert.equal(refusedSay?.denialCode, "not-holder");
+		assert.equal(peerA.isClosed(), false);
 
-		// Explicit host-granted eligibility + handover without widening ceiling to pair!
-		assert.equal(host.grantEligibility(obsLinkId, true)?.ok, true);
-		const handover1 = control.handoverControl({
+		peerA.channel.receive(
+			JSON.stringify({
+				v: ATTACH_PROTOCOL_VERSION,
+				type: "control.handover",
+				targetLinkId: linkB,
+				grantId: control.initialGrantId,
+				cmdId: "cmd-wh",
+			}),
+		);
+		const refusedHandover = peerA.drain().find((ev) => ev?.type === "error");
+		assert.equal(refusedHandover?.type, "error");
+		assert.equal(refusedHandover?.cmdId, "cmd-wh");
+		assert.equal(refusedHandover?.denialCode, "not-holder");
+		assert.equal(peerA.isClosed(), false);
+
+		// 2. Explicit per-link eligibility + handover to peerA without widening global consent.
+		assert.equal(host.grantEligibility(linkA, true)?.ok, true);
+		assert.equal(host.grantEligibility(linkB, true)?.ok, true);
+		const ho1 = control.handoverControl({
 			sessionId: control.sessionId,
 			fromLinkId: control.initialLinkId,
 			grantId: control.initialGrantId,
-			toLinkId: obsLinkId,
+			toLinkId: linkA,
 		});
-		assert.equal(handover1.ok, true);
+		assert.equal(ho1.ok, true);
 		host.broadcastControl();
-		drainEvents();
-		const grant1 = clientView.control?.yourGrantId;
-		assert.ok(grant1 !== undefined);
+		peerA.drain();
+		peerB.drain();
+		const grantA1 = peerA.view.control?.yourGrantId;
+		assert.ok(grantA1 !== undefined);
+		assert.equal(peerB.view.control?.yourGrantId, undefined);
 
-		// Holder omitting grantId on raw attach wire MUST be refused as stale-grant (never substituted with grantFor!).
-		channel.receive(
-			JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "omitted-grant", cmdId: "cmd-omit" }),
+		// 3. Holder omitting grantId on raw attach wire refused as stale-grant.
+		peerA.channel.receive(
+			JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "omit-grant", cmdId: "cmd-omit" }),
 		);
-		const omitErr = drainEvents().find((ev) => ev?.type === "error");
+		const omitErr = peerA.drain().find((ev) => ev?.type === "error");
 		assert.equal(omitErr?.type, "error");
 		assert.equal(omitErr?.denialCode, "stale-grant");
 		assert.equal(omitErr?.cmdId, "cmd-omit");
 		assert.deepEqual(said, []);
 
-		// Attach client input parser attaches captured grantId automatically and exposes :handover/:rescue/:reclaim/:control.
-		const parsedSay = attachInputCommand("allowed-1", clientView);
-		assert.ok("command" in parsedSay && parsedSay.command.type === "say" && parsedSay.command.grantId === grant1);
-		const parsedHandover = attachInputCommand(`:handover ${control.initialLinkId}`, clientView);
-		assert.ok(
-			"command" in parsedHandover &&
-				parsedHandover.command.type === "control.handover" &&
-				parsedHandover.command.grantId === grant1 &&
-				parsedHandover.command.targetLinkId === control.initialLinkId,
-		);
-
-		// Say with current grant1 succeeds with echoed cmdId.
-		channel.receive(
-			JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "allowed-1", grantId: grant1, cmdId: "cmd-2" }),
-		);
-		const ok1 = drainEvents().find((ev) => ev?.type === "ok");
-		assert.equal(ok1?.type, "ok");
-		assert.equal(ok1?.cmdId, "cmd-2");
+		// 4. Attach client parser carries captured grantId and succeeds.
+		const parsedSay = attachInputCommand("allowed-1", peerA.view);
+		assert.ok("command" in parsedSay && parsedSay.command.type === "say" && parsedSay.command.grantId === grantA1);
+		peerA.channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, ...parsedSay.command, cmdId: "cmd-2" }));
+		assert.equal(peerA.drain().find((ev) => ev?.type === "ok")?.cmdId, "cmd-2");
 		assert.deepEqual(said, ["allowed-1"]);
 
-		// Hand control back to host and then back again to obsLinkId (round-trip -> fresh grant2).
-		const handoverBack = control.handoverControl({
-			sessionId: control.sessionId,
-			fromLinkId: obsLinkId,
-			grantId: grant1,
-			toLinkId: control.initialLinkId,
+		// 5. Real pending question opens -> wrong ID stale -> watcher peerB refused -> handover peerA -> peerB ->
+		//    old holder peerA refused -> new holder peerB resolves real promise ONCE -> repeated close stale!
+		let qResolved: ReadonlyArray<AttachQuestionAnswer> | null = null;
+		const qPromise = new Promise<ReadonlyArray<AttachQuestionAnswer>>((resolve) => {
+			openQuestion = {
+				view: {
+					requestId: "q-real-1",
+					questions: [{ question: "Choose color?", options: [{ label: "Blue" }, { label: "Red" }], allowFreeText: false }],
+				},
+				resolve: (answers) => {
+					qResolved = answers;
+					resolve(answers);
+				},
+			};
 		});
-		assert.equal(handoverBack.ok, true);
-		if (!handoverBack.ok) return;
-		const handover2 = control.handoverControl({
-			sessionId: control.sessionId,
-			fromLinkId: control.initialLinkId,
-			grantId: handoverBack.grantId,
-			toLinkId: obsLinkId,
-		});
-		assert.equal(handover2.ok, true);
+		host.publish({ type: "question.open", request: openQuestion!.view });
+		control.bumpViewSeq();
 		host.broadcastControl();
-		drainEvents();
-		const grant2 = clientView.control?.yourGrantId;
-		assert.ok(grant2 !== undefined && grant2 !== grant1);
+		peerA.drain();
+		peerB.drain();
 
-		// Late say carrying stale grant1 after round-trip MUST be rejected as stale-grant!
-		channel.receive(
-			JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "stale", grantId: grant1, cmdId: "cmd-3" }),
+		// Wrong requestId -> stale, real question stays open!
+		peerA.channel.receive(
+			JSON.stringify({
+				v: ATTACH_PROTOCOL_VERSION,
+				type: "reply",
+				requestId: "q-wrong-99",
+				answers: [{ options: ["Blue"] }],
+				grantId: grantA1,
+				cmdId: "q-wrong",
+			}),
 		);
-		const staleErr = drainEvents().find((ev) => ev?.type === "error");
-		assert.equal(staleErr?.type, "error");
-		assert.equal(staleErr?.denialCode, "stale-grant");
-		assert.equal(staleErr?.cmdId, "cmd-3");
-		assert.deepEqual(said, ["allowed-1"]);
-		assert.equal(closed, false);
+		assert.equal(peerA.drain().find((ev) => ev?.type === "error")?.code, "stale");
+		assert.notEqual(openQuestion, null);
 
-		// Replaying same block key deduplicates; distinct key with equal text is kept.
+		// Watcher peerB trying to reply -> refused, stays connected, question stays open!
+		peerB.channel.receive(
+			JSON.stringify({
+				v: ATTACH_PROTOCOL_VERSION,
+				type: "reply",
+				requestId: "q-real-1",
+				answers: [{ options: ["Red"] }],
+				grantId: grantA1,
+				cmdId: "q-watch",
+			}),
+		);
+		assert.equal(peerB.drain().find((ev) => ev?.type === "error")?.denialCode, "not-holder");
+		assert.equal(peerB.isClosed(), false);
+		assert.notEqual(openQuestion, null);
+
+		// Handover peerA -> peerB while q-real-1 is pending!
+		const parsedHo = attachInputCommand(`:handover ${linkB}`, peerA.view);
+		assert.ok("command" in parsedHo && parsedHo.command.type === "control.handover");
+		peerA.channel.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, ...parsedHo.command, cmdId: "ho-ab" }));
+		assert.equal(peerA.drain().find((ev) => ev?.type === "ok")?.cmdId, "ho-ab");
+		peerB.drain();
+		const grantB1 = peerB.view.control?.yourGrantId;
+		assert.ok(grantB1 !== undefined && grantB1 !== grantA1);
+
+		// Old holder peerA trying to answer q-real-1 with old grantA1 -> refused!
+		peerA.channel.receive(
+			JSON.stringify({
+				v: ATTACH_PROTOCOL_VERSION,
+				type: "reply",
+				requestId: "q-real-1",
+				answers: [{ options: ["Red"] }],
+				grantId: grantA1,
+				cmdId: "q-old",
+			}),
+		);
+		assert.equal(peerA.drain().find((ev) => ev?.type === "error")?.denialCode, "not-holder");
+		assert.notEqual(openQuestion, null);
+
+		// New holder peerB answers q-real-1 -> resolves real promise ONCE!
+		peerB.channel.receive(
+			JSON.stringify({
+				v: ATTACH_PROTOCOL_VERSION,
+				type: "reply",
+				requestId: "q-real-1",
+				answers: [{ options: ["Blue"] }],
+				grantId: grantB1,
+				cmdId: "q-win",
+			}),
+		);
+		assert.equal(peerB.drain().find((ev) => ev?.type === "ok")?.cmdId, "q-win");
+		assert.deepEqual(await qPromise, [{ options: ["Blue"] }]);
+		assert.deepEqual(qResolved, [{ options: ["Blue"] }]);
+
+		// Repeated reply to closed q-real-1 -> stale!
+		peerB.channel.receive(
+			JSON.stringify({
+				v: ATTACH_PROTOCOL_VERSION,
+				type: "reply",
+				requestId: "q-real-1",
+				answers: [{ options: ["Red"] }],
+				grantId: grantB1,
+				cmdId: "q-dup",
+			}),
+		);
+		assert.equal(peerB.drain().find((ev) => ev?.type === "error")?.code, "stale");
+
+		// 6. Round-trip handover peerB -> peerA: stale grantA1 MUST be refused as stale-grant!
+		peerB.channel.receive(
+			JSON.stringify({
+				v: ATTACH_PROTOCOL_VERSION,
+				type: "control.handover",
+				targetLinkId: linkA,
+				grantId: grantB1,
+				cmdId: "ho-ba",
+			}),
+		);
+		assert.equal(peerB.drain().find((ev) => ev?.type === "ok")?.cmdId, "ho-ba");
+		peerA.drain();
+		const grantA2 = peerA.view.control?.yourGrantId;
+		assert.ok(grantA2 !== undefined && grantA2 !== grantA1);
+
+		peerA.channel.receive(
+			JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "say", text: "stale-aba", grantId: grantA1, cmdId: "cmd-aba" }),
+		);
+		const abaErr = peerA.drain().find((ev) => ev?.type === "error");
+		assert.equal(abaErr?.denialCode, "stale-grant");
+		assert.equal(abaErr?.cmdId, "cmd-aba");
+		assert.deepEqual(said, ["allowed-1"]);
+
+		// 7. Holder loss (peerA disconnects) -> grantState becomes reserved -> reconnect gets keyed replay -> owner reclaims!
+		peerA.channel.close();
+		peerB.drain();
+		assert.equal(control.state().grant.state, "reserved");
+		assert.equal(peerB.view.control?.grantState, "reserved");
+
+		// Reconnect peerA2: gets keyed replay snapshot (distinct keys with equal text kept; duplicate key deduped).
+		const peerA2 = connectClient("peerA-reconnected");
+		assert.equal(peerA2.view.blocks.length, 2);
+		assert.equal(peerA2.view.control?.grantState, "reserved");
+		assert.notEqual(peerA2.view.linkId, linkA);
 		host.publish({ type: "block", key: "k1", block: { kind: "request", text: "same text" } });
 		host.publish({ type: "block", key: "k3", block: { kind: "request", text: "same text" } });
-		drainEvents();
-		assert.equal(clientView.blocks.length, 3);
+		peerA2.drain();
+		assert.equal(peerA2.view.blocks.length, 3);
+
+		// Explicit owner reclaim restores input control to host owner.
+		const reclaimed = control.reclaimControl({ sessionId: control.sessionId, linkId: control.initialLinkId });
+		assert.equal(reclaimed.ok, true);
+		host.broadcastControl();
+		peerA2.drain();
+		assert.equal(peerA2.view.control?.grantState, "held");
+		assert.equal(peerA2.view.control?.holder?.linkId, control.initialLinkId);
 
 		host.close("test done");
 	});
 
-	it("separates waiting headless caller exit 6 from real detached host lifetime and proves incarnation & resume bounds", async () => {
-		// 1. Fresh host incarnations across separate hosts & resume owner proof.
+	it("proves fresh host incarnations, owner resume bounds, non-independent rescue refusal, and all ordinary headless exit outcomes", () => {
 		const starter: SessionControlLinkConfig = {
 			principalId: "owner",
 			principalKind: "human",
@@ -1292,22 +1568,23 @@ describe("session control exhaustive breadth-first walk (Landing 3)", () => {
 		assert.equal(canResumeSessionOwner("gone", false), true);
 		assert.equal(canResumeSessionOwner("alive", true), true);
 
-		// 2. Non-independent host refuses headless rescue.
+		// Non-independent headless host refuses rescue.
+		const jobStarter: SessionControlLinkConfig = {
+			principalId: "job",
+			principalKind: "headless-job",
+			surface: "headless",
+			inputEligible: true,
+			canApprove: false,
+			canAnswerOperatorOnly: false,
+			canRescueHeadless: false,
+			canStop: false,
+		};
 		const nonIndep = createSessionControlMachine({
 			sessionId: "sess-non-indep",
 			ownerPrincipalId: "owner",
 			initialMode: "headless",
 			independentHost: false,
-			starter: {
-				principalId: "job",
-				principalKind: "headless-job",
-				surface: "headless",
-				inputEligible: true,
-				canApprove: false,
-				canAnswerOperatorOnly: false,
-				canRescueHeadless: false,
-				canStop: false,
-			},
+			starter: jobStarter,
 		});
 		const watcher = nonIndep.admitLink({ sessionId: "sess-non-indep", ...starter });
 		assert.equal(watcher.ok, true);
@@ -1317,412 +1594,31 @@ describe("session control exhaustive breadth-first walk (Landing 3)", () => {
 			if (!refused.ok) assert.equal(refused.code, "host-not-independent");
 		}
 
-		// 3. Real detached child IPC rescue with private pipes: caller exits 6 immediately with one stderr line while child stays alive.
-		let spawnedPid: number | undefined;
-		const stderrChunks: string[] = [];
-		const stdoutChunks: string[] = [];
-		const rescueCode = await runWatchedHeadlessCaller({
-			spawnHost: () => {
-				const child = spawn(
-					process.execPath,
-					[
-						"-e",
-						`process.on("message", (m) => { if (m && m.type === "watched-host-ack") { process.send({type:"rescued",sessionId:"sess-live-42",exitCode:6,notice:${JSON.stringify(formatHeadlessTakeoverNotice("sess-live-42"))}}); process.disconnect(); setTimeout(() => { try { process.stdout.write("post-rescue-leak\\n"); } catch {} }, 50); setTimeout(() => {}, 15000); } }); process.send({type:"watched-host-hello",protocol:1});`,
-					],
-					{ detached: true, stdio: ["pipe", "pipe", "pipe", "ipc"] },
-				);
-				spawnedPid = child.pid;
-				return child;
-			},
-			writeStdout: (c) => stdoutChunks.push(String(c)),
-			writeStderr: (c) => stderrChunks.push(String(c)),
-		});
-		try {
-			assert.equal(rescueCode, HEADLESS_TAKEOVER_EXIT_CODE);
-			assert.equal(stdoutChunks.join(""), "");
-			assert.equal(stderrChunks.join(""), `${formatHeadlessTakeoverNotice("sess-live-42")}\n`);
-			assert.ok(spawnedPid !== undefined);
-			// Independent host process MUST still be alive after caller exited with code 6!
-			let alive = true;
-			try {
-				process.kill(spawnedPid, 0);
-			} catch {
-				alive = false;
+		// Every ordinary headless outcome (completed, failed, timed_out, canceled) exits once and refuses late rescue.
+		for (const reason of ["completed", "failed", "timed_out", "canceled"] as const) {
+			const exits: HeadlessCallerExitEvent[] = [];
+			const hm = createSessionControlMachine({
+				sessionId: `sess-ord-${reason}`,
+				ownerPrincipalId: "owner",
+				initialMode: "headless",
+				independentHost: true,
+				starter: jobStarter,
+				onHeadlessCallerExit: (ev) => exits.push(ev),
+			});
+			const w = hm.admitLink({ sessionId: `sess-ord-${reason}`, ...starter });
+			assert.equal(w.ok, true);
+			const code = ordinaryExitCode(reason);
+			const settled = hm.settleHeadlessCaller({ reason, exitCode: code });
+			assert.equal(settled.ok, true);
+			assert.equal(exits.length, 1);
+			assert.equal(exits[0]?.reason, reason);
+			assert.equal(exits[0]?.exitCode, code);
+			// Duplicate settle and post-settlement rescue MUST both fail without emitting a second exit.
+			assert.equal(hm.settleHeadlessCaller({ reason: "completed", exitCode: 0 }).ok, false);
+			if (w.ok) {
+				assert.equal(hm.rescueHeadless({ sessionId: `sess-ord-${reason}`, linkId: w.linkId }).ok, false);
 			}
-			assert.equal(alive, true, "detached host process died when waiting caller exited on rescue");
-		} finally {
-			if (spawnedPid !== undefined) {
-				try {
-					process.kill(spawnedPid, "SIGTERM");
-				} catch {
-					// Already exited.
-				}
-			}
-		}
-
-		// 4. Ordinary completion-first over private pipes preserves piped stdin bytes, synchronous exit-hook writeSync(1), and remapped exit code.
-		const ordOut: string[] = [];
-		const ordErr: string[] = [];
-		const ordCode = await runWatchedHeadlessCaller({
-			spawnHost: () =>
-				spawn(
-					process.execPath,
-					[
-						"-e",
-						`const fs = require("node:fs"); let data = ""; process.stdin.on("data", (c) => { data += c.toString("utf8"); }); process.stdin.on("end", () => { process.once("exit", () => { process.exitCode = 4; fs.writeSync(1, JSON.stringify({ stdin: data, envelope: true }) + "\\n"); }); process.exit(0); });`,
-					],
-					{ detached: true, stdio: ["pipe", "pipe", "pipe", "ipc"] },
-				),
-			stdin: Readable.from(["verbatim-piped-task\n"]),
-			writeStdout: (c) => ordOut.push(String(c)),
-			writeStderr: (c) => ordErr.push(String(c)),
-		});
-		assert.equal(ordCode, 4);
-		assert.deepEqual(JSON.parse(ordOut.join("").trim()), { stdin: "verbatim-piped-task\n", envelope: true });
-		assert.equal(ordErr.join(""), "");
-
-		// 5. Rescued headless host screen ports resolve real approval & question IDs over attach and end on control.stop.
-		const bus = createTelemetryHub();
-		const resumedIds: string[] = [];
-		const rescuedPorts = createRescuedHeadlessScreenPorts({
-			bus,
-			registry: {
-				resumeParkedCalls: async (req: { requestId?: string }) => {
-					if (req.requestId !== undefined) resumedIds.push(req.requestId);
-				},
-				cancelParkedCall: () => {},
-				cancelParkedCalls: () => {},
-			} as unknown as Parameters<typeof createRescuedHeadlessScreenPorts>[0]["registry"],
-		});
-		const rescuedControl = createSessionControlMachine({
-			sessionId: "sess-rescued-real",
-			ownerPrincipalId: "owner",
-			initialMode: "headless",
-			independentHost: true,
-			starter: {
-				principalId: "headless-job:sess-rescued-real",
-				principalKind: "headless-job",
-				surface: "headless",
-				inputEligible: true,
-				canApprove: false,
-				canAnswerOperatorOnly: false,
-				canRescueHeadless: false,
-				canStop: false,
-			},
-		});
-		let stoppedReason: string | undefined;
-		const rescuedHost = createAttachHost({
-			control: rescuedControl,
-			onSessionStopped: (reason) => {
-				stoppedReason = reason ?? "stopped";
-			},
-			consent: { ceiling: () => "pair", subscribe: () => () => {} },
-			notice: () => {},
-			session: {
-				sessionId: () => "sess-rescued-real",
-				transcript: () => [],
-				status: () => ({ phase: "idle" }),
-				pendingApprovals: () => {
-					const card = rescuedPorts.screen.cards?.().cardOnScreen() ?? null;
-					return card === null ? [] : [attachApprovalView(card)];
-				},
-				resolveApproval: (requestId, decision, by) =>
-					rescuedPorts.screen.cards?.().answerOnScreen(requestId, decision, {
-						decidedBy: `attach:${by.clientId}`,
-						name: by.clientId,
-					})
-						? { status: "resolved" }
-						: { status: "stale" },
-				pendingQuestions: () => {
-					const q = rescuedPorts.screen.questions?.().questionOnScreen() ?? null;
-					return q === null ? [] : [attachQuestionView(q)];
-				},
-				answerQuestion: (requestId, answers, by) =>
-					rescuedPorts.screen.questions?.().answerOnScreen(requestId, answers, {
-						answeredBy: `attach:${by.clientId}`,
-					}) ?? { status: "stale" },
-				say: () => ({ status: "accepted", via: "turn" }),
-				ask: async () => ({ status: "refused", reason: "unused" }),
-				interrupt: () => ({ status: "refused", detail: "idle" }),
-				brief: () => "idle",
-				instruction: () => "",
-			},
-		});
-		const rx: string[] = [];
-		const ch = rescuedHost.connect({ send: (l) => rx.push(l), close: () => {} });
-		const cv = createAttachClientView();
-		const drain = () => {
-			const parsed = rx.splice(0).map((l) => parseAttachEvent(l));
-			for (const ev of parsed) if (ev !== null) applyAttachEvent(cv, ev);
-			return parsed;
-		};
-		ch.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "hello", role: "pair", label: "rescuer" }));
-		drain();
-		ch.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, type: "control.rescue", cmdId: "r-1" }));
-		const rescueOk = drain().find((ev) => ev?.type === "ok");
-		assert.equal(rescueOk?.type, "ok");
-		const rescuedGrant = cv.control?.yourGrantId;
-		assert.ok(rescuedGrant !== undefined);
-		assert.equal(cv.control?.permitted.stop, true);
-
-		// Enqueue a real permission card and approve it by exact requestId with the rescuer's grant.
-		rescuedPorts.enqueuePermission(
-			{ tool: "bash", args: { command: "echo hi" } },
-			{
-				kind: "ask",
-				classification: { actionClass: "shell_exec", readOnly: false, exposure: "local" },
-				rejection: { short: "shell command", detail: "shell command" },
-			} as unknown as Parameters<typeof rescuedPorts.enqueuePermission>[1],
-			{ requestId: "perm-real-77" } as unknown as Parameters<typeof rescuedPorts.enqueuePermission>[2],
-		);
-		ch.receive(
-			JSON.stringify({
-				v: ATTACH_PROTOCOL_VERSION,
-				type: "approve",
-				requestId: "perm-real-77",
-				grantId: rescuedGrant,
-				cmdId: "r-2",
-			}),
-		);
-		assert.equal(drain().find((ev) => ev?.type === "ok")?.cmdId, "r-2");
-		assert.deepEqual(resumedIds, ["perm-real-77"]);
-
-		// Open a real ask_user question and answer it by exact requestId with the rescuer's grant.
-		const questionPromise = rescuedPorts.askUser([
-			{ question: "Proceed?", options: [{ label: "Yes" }, { label: "No" }] },
-		]);
-		const openQ = rescuedPorts.screen.questions?.().questionOnScreen();
-		assert.ok(openQ !== null && openQ !== undefined);
-		ch.receive(
-			JSON.stringify({
-				v: ATTACH_PROTOCOL_VERSION,
-				type: "reply",
-				requestId: openQ.requestId,
-				answers: [{ options: ["Yes"] }],
-				grantId: rescuedGrant,
-				cmdId: "r-3",
-			}),
-		);
-		assert.equal(drain().find((ev) => ev?.type === "ok")?.cmdId, "r-3");
-		const resolvedQ = await questionPromise;
-		assert.equal(resolvedQ.answers[0]?.answer, "Yes");
-
-		// End the rescued host cleanly via :stop -> control.stop with the rescuer's grant.
-		const stopCmd = attachInputCommand(":stop", cv);
-		assert.ok(
-			"command" in stopCmd && stopCmd.command.type === "control.stop" && stopCmd.command.grantId === rescuedGrant,
-		);
-		ch.receive(JSON.stringify({ v: ATTACH_PROTOCOL_VERSION, ...stopCmd.command, cmdId: "r-4" }));
-		assert.equal(drain().find((ev) => ev?.type === "ok")?.cmdId, "r-4");
-		assert.equal(stoppedReason, "stopped");
-		assert.equal(rescuedControl.state().mode, "ended");
-		rescuedPorts.dispose();
-		rescuedHost.close("done");
-	});
-
-	it("preserves captured grant across A-B-A, original timeout window, operator-only, and first-close-wins on ACP interviews", async () => {
-		const control = createSessionControlMachine({
-			sessionId: "sess-acp-int",
-			ownerPrincipalId: "owner",
-			initialMode: "interactive",
-			starter: {
-				principalId: "owner",
-				principalKind: "human",
-				surface: "acp",
-				inputEligible: true,
-				canApprove: true,
-				canAnswerOperatorOnly: true,
-				canRescueHeadless: true,
-				canStop: true,
-			},
-		});
-		const peer = control.admitLink({
-			sessionId: "sess-acp-int",
-			principalId: "peer",
-			principalKind: "human",
-			surface: "gui",
-			inputEligible: true,
-			canApprove: true,
-			canAnswerOperatorOnly: false,
-			canRescueHeadless: false,
-			canStop: false,
-		});
-		assert.equal(peer.ok, true);
-		if (!peer.ok) return;
-
-		const channel = createAcpInterviewChannel();
-		let resolveTransportReply = null as ((value: unknown) => void) | null;
-		const detach = channel.attach({
-			transport: {
-				request: <T>() =>
-					new Promise<T>((resolve) => {
-						resolveTransportReply = (val) => resolve(val as T);
-					}),
-				notify: () => {},
-			},
-			sessionId: () => "sess-acp-int",
-			enabled: () => true,
-			timeoutMs: 120,
-			captureDirectGrant: () => ({
-				linkId: control.initialLinkId,
-				grantId: control.grantFor(control.initialLinkId),
-			}),
-			authorizeDirectReply: (_reply, meta) => {
-				if (meta.capturedGrant === null || meta.capturedGrant.grantId === null) return false;
-				return control.authorizeQuestionAnswer({
-					sessionId: "sess-acp-int",
-					linkId: meta.capturedGrant.linkId,
-					grantId: meta.capturedGrant.grantId,
-					...(meta.operatorOnly ? { operatorOnly: true } : {}),
-				}).ok;
-			},
-		});
-
-		try {
-			// 1. Open interview while owner holds initialGrantId -> A-B-A handover to peer and back -> fresh grant2.
-			const askPromise = channel.ask([{ question: "Ship it?", options: [{ label: "Yes" }, { label: "No" }] }]);
-			await Promise.resolve();
-			const open = channel.pendingQuestions?.() ?? [];
-			assert.equal(open.length, 1);
-			const interviewId = open[0]?.requestId;
-			assert.ok(interviewId !== undefined);
-
-			const toPeer = control.handoverControl({
-				sessionId: "sess-acp-int",
-				fromLinkId: control.initialLinkId,
-				grantId: control.initialGrantId,
-				toLinkId: peer.linkId,
-			});
-			assert.equal(toPeer.ok, true);
-			if (!toPeer.ok) return;
-			const backToOwner = control.handoverControl({
-				sessionId: "sess-acp-int",
-				fromLinkId: peer.linkId,
-				grantId: toPeer.grantId,
-				toLinkId: control.initialLinkId,
-			});
-			assert.equal(backToOwner.ok, true);
-
-			// Stale direct transport reply (using grant1 captured at open) MUST be rejected and keep interview open!
-			resolveTransportReply?.({ answers: [{ question: "Ship it?", answer: "No", options: ["No"] }] });
-			await Promise.resolve();
-			assert.equal(channel.pendingQuestions?.().length, 1);
-
-			// Explicit answerPending settles the exact same open interview once; second close returns stale-request.
-			const first = channel.answerPending?.(interviewId, {
-				answers: [{ question: "Ship it?", answer: "Yes", options: ["Yes"] }],
-			});
-			assert.equal(first?.ok, true);
-			const second = channel.answerPending?.(interviewId, {
-				answers: [{ question: "Ship it?", answer: "No", options: ["No"] }],
-			});
-			assert.equal(second?.ok, false);
-			if (second !== undefined && !second.ok) assert.equal(second.code, "stale-request");
-			const result = await askPromise;
-			assert.equal(result.answers[0]?.answer, "Yes");
-
-			// 2. Unauthorized direct reply on an operator_only round preserves remaining timeout expiry instead of hanging forever.
-			const toPeer2 = control.handoverControl({
-				sessionId: "sess-acp-int",
-				fromLinkId: control.initialLinkId,
-				grantId: control.grantFor(control.initialLinkId) ?? "",
-				toLinkId: peer.linkId,
-			});
-			assert.equal(toPeer2.ok, true);
-			const opAsk = channel.ask([{ question: "Hazard check?", operator_only: true }]);
-			await Promise.resolve();
-			// Direct transport reply while owner no longer holds grant is unauthorized -> falls through to remaining timeout -> timedOut.
-			resolveTransportReply?.({ answers: [{ question: "Hazard check?", answer: "ignored" }] });
-			const timedOutResult = await opAsk;
-			assert.ok(timedOutResult.timedOut !== undefined);
-		} finally {
-			detach();
-		}
-
-		// 3. MCP elicitation channel: human holder accept/cancel via answerPending emits settled:true, watcher denied, expiry preserved.
-		const elicitChannel = createAcpElicitationChannel();
-		const cancelNotifies: Array<Record<string, unknown>> = [];
-		let resolveElicitReply = null as ((value: unknown) => void) | null;
-		const detachElicit = elicitChannel.attach({
-			transport: {
-				request: <T>() =>
-					new Promise<T>((resolve) => {
-						resolveElicitReply = (val) => resolve(val as T);
-					}),
-				notify: (_method, params) => {
-					cancelNotifies.push(params as Record<string, unknown>);
-				},
-			},
-			sessionId: () => "sess-acp-int",
-			enabled: () => true,
-			timeoutMs: 120,
-			captureDirectGrant: () => ({
-				linkId: control.initialLinkId,
-				grantId: control.grantFor(control.initialLinkId),
-			}),
-			authorizeDirectReply: (_reply, meta) => {
-				if (meta.capturedGrant === null || meta.capturedGrant.grantId === null) return false;
-				const auth = control.authorizeQuestionAnswer({
-					sessionId: "sess-acp-int",
-					linkId: meta.capturedGrant.linkId,
-					grantId: meta.capturedGrant.grantId,
-				});
-				if (!auth.ok) return false;
-				return control.controlView(meta.capturedGrant.linkId).you?.principalKind === "human";
-			},
-		});
-		try {
-			// Peer currently holds control; owner's direct transport reply is unauthorized -> elicitation stays open until authorized holder answers.
-			const abort = new AbortController();
-			const elicitPromise = elicitChannel.elicit(
-				"mcp-srv",
-				{
-					mode: "url",
-					message: "Confirm link",
-					url: "https://example.test",
-					host: "example.test",
-					domain: "example.test",
-					warnings: [],
-				},
-				{ signal: abort.signal, awaitCompletion: false, consented: false },
-			);
-			await Promise.resolve();
-			const pendingElicits = elicitChannel.pendingElicitations?.() ?? [];
-			assert.equal(pendingElicits.length, 1);
-			const elicitId = pendingElicits[0]?.requestId;
-			assert.ok(elicitId !== undefined);
-
-			// Unauthorized direct reply (owner does not hold grant) is ignored and leaves elicitation open.
-			resolveElicitReply?.({ action: "accept" });
-			await Promise.resolve();
-			assert.equal(elicitChannel.pendingElicitations?.().length, 1);
-
-			// Legitimate holder settles via answerPending (decline/cancel/accept) -> settled:true distinguishes from genuine cancel; second close stale.
-			const settle1 = elicitChannel.answerPending?.(elicitId, { action: "decline" });
-			assert.equal(settle1?.ok, true);
-			const settle2 = elicitChannel.answerPending?.(elicitId, { action: "cancel" });
-			assert.equal(settle2?.ok, false);
-			if (settle2 !== undefined && !settle2.ok) assert.equal(settle2.code, "stale-request");
-			const elicitOutcome = await elicitPromise;
-			assert.deepEqual(elicitOutcome, { action: "decline" });
-			assert.equal(cancelNotifies.at(-1)?.settled, true);
-			assert.equal(cancelNotifies.at(-1)?.action, "decline");
-
-			// Genuine abort produces a cancel notification WITHOUT settled:true.
-			const abort2 = new AbortController();
-			const elicitAbortPromise = elicitChannel.elicit(
-				"mcp-srv",
-				{ mode: "form", message: "Provide key", fields: [] },
-				{ signal: abort2.signal, awaitCompletion: false, consented: false },
-			);
-			await Promise.resolve();
-			abort2.abort();
-			const abortedOutcome = await elicitAbortPromise;
-			assert.deepEqual(abortedOutcome, { action: "cancel" });
-			assert.equal(cancelNotifies.at(-1)?.settled, undefined);
-			assert.equal(cancelNotifies.at(-1)?.status, "cancelled");
-		} finally {
-			detachElicit();
+			assert.equal(exits.length, 1);
 		}
 	});
 });

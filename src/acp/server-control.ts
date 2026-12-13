@@ -7,7 +7,7 @@ import { ACP_CONTEXT_META_KEY } from "./context-ledger.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import { boundString, requireBoundedClientString } from "./server-bounds.js";
 import { ACP_MAX_DISPATCH_ID_BYTES } from "./server-event-frames.js";
-import { assertParamKeys, resolveAcpInputGrant } from "./server-guards.js";
+import { assertParamKeys } from "./server-guards.js";
 import type { AcpQueuedEntryKind, PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerScope } from "./server-scope.js";
 import type { AcpQueueEditOp, AcpSteeringMode } from "./server-session-input.js";
@@ -142,7 +142,6 @@ export function createAcpServerControl(scope: AcpServerScope) {
 
 	const cancel = (params: unknown): Record<string, unknown> => {
 		scope.guards.requireInitialized();
-		resolveAcpInputGrant(options, params);
 		const operationId = contextCancellationId(params);
 		const cancelled = cancelSession(scope.guards.getSession(params), "prompt cancelled", operationId);
 		return operationId === undefined ? {} : { _meta: { [ACP_CONTEXT_META_KEY]: { operationId, cancelled } } };
@@ -169,17 +168,16 @@ export function createAcpServerControl(scope: AcpServerScope) {
 			return true;
 		}) ?? (() => {});
 	options.transport.onNotification("session/cancel", (params) => {
-		// A notification has no reply channel, so an ordering, identity, or control
-		// grant error has nowhere to go. Dropping it silently is the only conformant option.
+		// A notification has no reply channel, so an ordering or identity error
+		// has nowhere to go. Dropping it silently is the only conformant option.
 		if (!scope.handshake.initialized) return;
 		const id = isRecord(params) && typeof params.sessionId === "string" ? params.sessionId : null;
 		const session = id === null ? undefined : scope.sessions.get(id);
 		if (session) {
 			try {
-				resolveAcpInputGrant(options, params);
 				cancelSession(session, "prompt cancelled", contextCancellationId(params));
 			} catch {
-				/* Unauthorized or malformed notifications have no reply channel and must never cancel. */
+				/* Malformed scoped notifications have no reply channel and must never become generic cancels. */
 			}
 		}
 	});
@@ -197,7 +195,6 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		}
 		const mode = (request.mode ?? "next-slot") as AcpSteeringMode;
 		const queue = mode === "next-slot" ? "steer" : "follow-up";
-		const capturedGrant = resolveAcpInputGrant(options, params);
 		const enqueue = mode === "next-slot" ? options.chat.steer : options.chat.queueFollowUp;
 		if (enqueue === undefined) {
 			return { accepted: false, queue, refusal: "this agent build does not expose the engine steering queues" };
@@ -206,10 +203,6 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		if (refusal !== null) return { accepted: false, queue, refusal };
 		if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(text)))
 			return { accepted: true, queue };
-		if (capturedGrant !== null && options.chat.attach !== undefined) {
-			const liveCheck = options.chat.attach.checkInputGrant(capturedGrant.linkId, capturedGrant.grantId);
-			if (!liveCheck.ok) return { accepted: false, queue, refusal: liveCheck.reason };
-		}
 		// The engine's own admission is the last word: it refuses a steer whose
 		// run stopped streaming between the check above and this call.
 		if (!enqueue.call(options.chat, text)) {
@@ -239,7 +232,6 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId"]));
 		scope.guards.getSession(request);
-		resolveAcpInputGrant(options, params);
 		if (options.chat.clearQueuedFollowUps === undefined) {
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
 		}
@@ -264,7 +256,6 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "id", "op", "delta", "kind"]));
 		const session = scope.guards.getSession(request);
-		resolveAcpInputGrant(options, params);
 		const queue = queueControl(options);
 		const id = requireBoundedClientString(request.id, "id", ACP_MAX_QUEUE_ENTRY_ID_BYTES);
 		if (typeof request.op !== "string" || !(ACP_QUEUE_EDIT_OPS as ReadonlyArray<string>).includes(request.op)) {
@@ -365,7 +356,6 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "reason"]));
 		const session = scope.guards.getSession(request);
-		resolveAcpInputGrant(options, params);
 		const reason =
 			request.reason === undefined
 				? null
@@ -388,7 +378,6 @@ export function createAcpServerControl(scope: AcpServerScope) {
 
 	options.transport.onRequest(ACP_DISPATCH_STEER_METHOD, (params) => {
 		scope.guards.requireInitialized();
-		resolveAcpInputGrant(options, params);
 		const request = assertParamKeys(params, new Set(["sessionId", "runId", "action", "message"]));
 		scope.guards.getSession(request);
 		const runId = requireBoundedClientString(request.runId, "runId", ACP_MAX_DISPATCH_ID_BYTES);

@@ -896,7 +896,6 @@ async function runBootRuntime(
 
 	// The last boundary before the application. Once the chat loop starts, its producers' notices reach only the
 	// built application, so the loop and the application are built in the same turn.
-	let headlessActive = options.headless !== undefined;
 	await bootPhaseBoundary?.();
 	const chatBoot = startBootChat({
 		acpInterviews: domains.acpInterviews,
@@ -976,9 +975,6 @@ async function runBootRuntime(
 			set deferredWatchdogNoticeSink(value) {
 				memory.memoryState.deferredWatchdogNoticeSink = value;
 			},
-			get headlessActive() {
-				return headlessActive;
-			},
 			get isChatStreaming() {
 				return memory.memoryState.isChatStreaming;
 			},
@@ -1021,12 +1017,6 @@ async function runBootRuntime(
 		},
 		get creditedRunChecks() {
 			return turnHooks.turnHookState.creditedRunChecks;
-		},
-		get headlessActive() {
-			return headlessActive;
-		},
-		set headlessActive(value) {
-			headlessActive = value;
 		},
 		get lastAutonomyHalt() {
 			return autonomy.autonomyState.lastAutonomyHalt;

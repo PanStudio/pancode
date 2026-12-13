@@ -49,31 +49,13 @@ export const ACP_COMMANDS_META_KEY = "pancode/commands";
 export const ACP_COMMANDS_LIST_METHOD = "_pancode/commands/list";
 export const ACP_COMMANDS_INVOKE_METHOD = "_pancode/commands/invoke";
 /**
- * Read-only live attach observer over an admitted local session's attach socket,
- * plus host-authoritative session control operations.
+ * Read-only live attach observer over an admitted local session's attach socket.
+ * Binds no ACP-owned session and exposes no remote action channel.
  */
 export const ACP_ATTACH_META_KEY = "pancode/attach";
 export const ACP_ATTACH_JOIN_METHOD = "_pancode/attach/join";
 export const ACP_ATTACH_LEAVE_METHOD = "_pancode/attach/leave";
-export const ACP_ATTACH_ACTION_METHOD = "_pancode/attach/action";
 export const ACP_ATTACH_UPDATE_NOTIFICATION = "_pancode/attach/update";
-/**
- * Host-authoritative single-input-holder control contract shared by GUI-owned
- * ACP sessions and watched external live sessions.
- */
-export const ACP_CONTROL_META_KEY = "pancode/control";
-export const ACP_CONTROL_STATE_METHOD = "_pancode/control/state";
-export const ACP_CONTROL_LINK_OPEN_METHOD = "_pancode/control/link/open";
-export const ACP_CONTROL_LINK_CLOSE_METHOD = "_pancode/control/link/close";
-export const ACP_CONTROL_ELIGIBILITY_METHOD = "_pancode/control/eligibility";
-export const ACP_CONTROL_HANDOVER_METHOD = "_pancode/control/handover";
-export const ACP_CONTROL_RECLAIM_METHOD = "_pancode/control/reclaim";
-export const ACP_CONTROL_RESCUE_METHOD = "_pancode/control/rescue";
-export const ACP_CONTROL_STOP_METHOD = "_pancode/control/stop";
-export const ACP_CONTROL_DECIDE_PERMISSION_METHOD = "_pancode/control/decision/decide";
-export const ACP_CONTROL_ANSWER_INTERVIEW_METHOD = "_pancode/control/interview/answer";
-export const ACP_CONTROL_ANSWER_ELICITATION_METHOD = "_pancode/control/elicitation/answer";
-export const ACP_CONTROL_UPDATE_NOTIFICATION = "_pancode/control/update";
 /** `_meta["pancode/prompt"]` on a prompt template's command row: the marks the terminal's palette shows on it. */
 export const ACP_PROMPT_META_KEY = "pancode/prompt";
 /**
@@ -722,181 +704,12 @@ const AcpAttachQuestionSchema = Type.Object(
 );
 export type AcpAttachQuestion = Static<typeof AcpAttachQuestionSchema>;
 
-export const AcpSessionControlLinkSchema = Type.Object(
-	{
-		linkId: attachId,
-		principalId: attachId,
-		principalKind: Type.Union([Type.Literal("human"), Type.Literal("panos-agent"), Type.Literal("headless-job")]),
-		surface: Type.Union([
-			Type.Literal("tui"),
-			Type.Literal("attach"),
-			Type.Literal("acp"),
-			Type.Literal("gui"),
-			Type.Literal("headless"),
-			Type.Literal("voice"),
-		]),
-		label: Type.Optional(Type.String({ maxLength: 64 })),
-		isOwner: Type.Boolean(),
-		inputEligible: Type.Boolean(),
-		canApprove: Type.Boolean(),
-		canAnswerOperatorOnly: Type.Boolean(),
-		canRescueHeadless: Type.Boolean(),
-		canStop: Type.Boolean(),
-		holdsInput: Type.Boolean(),
-	},
-	closed,
-);
-export type AcpSessionControlLink = Static<typeof AcpSessionControlLinkSchema>;
-
-export const AcpSessionControlPermissionsSchema = Type.Object(
-	{
-		input: Type.Boolean(),
-		steer: Type.Boolean(),
-		interrupt: Type.Boolean(),
-		answerQuestion: Type.Boolean(),
-		approve: Type.Boolean(),
-		handover: Type.Boolean(),
-		reclaim: Type.Boolean(),
-		rescueHeadless: Type.Boolean(),
-		stop: Type.Boolean(),
-	},
-	closed,
-);
-export type AcpSessionControlPermissions = Static<typeof AcpSessionControlPermissionsSchema>;
-
-export const AcpSessionControlViewSchema = Type.Object(
-	{
-		seq: attachNonNegInt,
-		sessionId,
-		mode: Type.Union([Type.Literal("interactive"), Type.Literal("headless"), Type.Literal("ended")]),
-		work: Type.Union([Type.Literal("idle"), Type.Literal("running"), Type.Literal("waiting-decision")]),
-		grantState: Type.Union([Type.Literal("held"), Type.Literal("reserved"), Type.Literal("ended")]),
-		holder: Type.Union([AcpSessionControlLinkSchema, Type.Null()]),
-		lostHolderPrincipalId: Type.Union([Type.String({ maxLength: 128 }), Type.Null()]),
-		you: Type.Union([AcpSessionControlLinkSchema, Type.Null()]),
-		yourGrantId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
-		links: Type.Array(AcpSessionControlLinkSchema, { maxItems: 64 }),
-		transferTargets: Type.Array(attachId, { maxItems: 64 }),
-		permitted: AcpSessionControlPermissionsSchema,
-	},
-	closed,
-);
-export type AcpSessionControlView = Static<typeof AcpSessionControlViewSchema>;
-
-export const AcpControlStateResultSchema = Type.Object(
-	{
-		sessionId,
-		watchId: Type.Optional(attachId),
-		control: AcpSessionControlViewSchema,
-		grantId: Type.Optional(attachId),
-		ownerToken: Type.Optional(attachId),
-	},
-	closed,
-);
-export type AcpControlStateResult = Static<typeof AcpControlStateResultSchema>;
-
-export const AcpControlDecisionResultSchema = Type.Union([
-	Type.Object(
-		{
-			ok: Type.Literal(true),
-			requestId: Type.String({ minLength: 1, maxLength: 128 }),
-			control: AcpSessionControlViewSchema,
-		},
-		closed,
-	),
-	Type.Object(
-		{
-			ok: Type.Literal(false),
-			code: Type.String({ minLength: 1, maxLength: 64 }),
-			reason: Type.String({ maxLength: 512 }),
-			control: Type.Optional(AcpSessionControlViewSchema),
-		},
-		closed,
-	),
-]);
-export type AcpControlDecisionResult = Static<typeof AcpControlDecisionResultSchema>;
-
-export const AcpControlLinkOpenResultSchema = Type.Object(
-	{
-		sessionId,
-		linkId: attachId,
-		control: AcpSessionControlViewSchema,
-	},
-	closed,
-);
-export type AcpControlLinkOpenResult = Static<typeof AcpControlLinkOpenResultSchema>;
-
-export const AcpControlLinkCloseResultSchema = Type.Object(
-	{
-		sessionId,
-		closed: Type.Boolean(),
-		wasHolder: Type.Boolean(),
-		control: AcpSessionControlViewSchema,
-	},
-	closed,
-);
-export type AcpControlLinkCloseResult = Static<typeof AcpControlLinkCloseResultSchema>;
-
-export const AcpControlActionResultSchema = Type.Union([
-	Type.Object(
-		{
-			ok: Type.Literal(true),
-			control: AcpSessionControlViewSchema,
-			grantId: Type.Optional(attachId),
-			holderLinkId: Type.Optional(attachId),
-		},
-		closed,
-	),
-	Type.Object(
-		{
-			ok: Type.Literal(false),
-			code: Type.String({ minLength: 1, maxLength: 64 }),
-			reason: Type.String({ maxLength: 512 }),
-			control: Type.Optional(AcpSessionControlViewSchema),
-		},
-		closed,
-	),
-]);
-export type AcpControlActionResult = Static<typeof AcpControlActionResultSchema>;
-
-export const AcpAttachActionResultSchema = Type.Union([
-	Type.Object(
-		{
-			ok: Type.Literal(true),
-			detail: Type.String({ maxLength: 512 }),
-			requestId: Type.Optional(attachId),
-			control: Type.Optional(AcpSessionControlViewSchema),
-		},
-		closed,
-	),
-	Type.Object(
-		{
-			ok: Type.Literal(false),
-			code: Type.String({ minLength: 1, maxLength: 64 }),
-			reason: Type.String({ maxLength: 512 }),
-			control: Type.Optional(AcpSessionControlViewSchema),
-		},
-		closed,
-	),
-]);
-export type AcpAttachActionResult = Static<typeof AcpAttachActionResultSchema>;
-
-export const AcpControlUpdateNotificationSchema = Type.Object(
-	{
-		sessionId,
-		control: AcpSessionControlViewSchema,
-	},
-	closed,
-);
-export type AcpControlUpdateNotification = Static<typeof AcpControlUpdateNotificationSchema>;
-
 export const AcpAttachJoinResultSchema = Type.Object(
 	{
 		watchId: attachId,
 		sessionId,
 		clientId: Type.String({ minLength: 1, maxLength: 64 }),
-		linkId: Type.Optional(attachId),
-		role: Type.Union([Type.Literal("observer"), Type.Literal("approver"), Type.Literal("pair")]),
+		role: Type.Literal("observer"),
 		owner: Type.Object(
 			{
 				pid: Type.Integer({ minimum: 1 }),
@@ -913,7 +726,6 @@ export const AcpAttachJoinResultSchema = Type.Object(
 				status: AcpAttachStatusSchema,
 				pendingApprovals: Type.Array(AcpAttachApprovalSchema, { maxItems: 32 }),
 				pendingQuestions: Type.Array(AcpAttachQuestionSchema, { maxItems: 32 }),
-				control: Type.Optional(AcpSessionControlViewSchema),
 			},
 			closed,
 		),
@@ -937,7 +749,6 @@ const AcpAttachEventSchema = Type.Union([
 		closed,
 	),
 	Type.Object({ type: Type.Literal("status"), status: AcpAttachStatusSchema }, closed),
-	Type.Object({ type: Type.Literal("control"), control: AcpSessionControlViewSchema }, closed),
 	Type.Object({ type: Type.Literal("approval.open"), request: AcpAttachApprovalSchema }, closed),
 	Type.Object(
 		{
