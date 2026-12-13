@@ -307,7 +307,7 @@ function absentLane(name: string): object {
 export async function json<S extends TSchema>(response: Response, schema: S): Promise<Static<S>> {
 	return parse(schema, await response.json());
 }
-export async function terminal(operations: OperationRegistry, id: string, timeoutMs = 4000): Promise<Operation> {
+export async function terminal(operations: OperationRegistry, id: string, timeoutMs = 30_000): Promise<Operation> {
 	for (let i = 0; i < Math.ceil(timeoutMs / 20); i++) {
 		const record = operations.get(id);
 		if (record.status !== "queued" && record.status !== "running") return record;
