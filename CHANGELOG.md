@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A finished background command is named once at the next tool call and collected into the next turn; Esc leaves background commands running and says so, and `/new`, `/resume` and fork stop the replaced conversation's commands with a notice.
 - `bash` takes `background: true` for a command that runs minutes: it returns at once as `sh-<n>`, keeps its sandbox and limits, and `monitor(mode="collect", batch_id="sh-<n>")` returns its exit code and output; `monitor` mode=list lists background commands.
 - `pancode configure` and the graphical app's Settings now explain what `on` and `off` mean for the session summary on exit, as terminal `/settings` already did.
 - `interface.outputDetail` and `interface.exitSummary` now report a bad value with the same "expected one of ..., got ..." wording as every other choice setting, and `exitSummary: off` written by a YAML 1.1 tool as a boolean loads as `off` (and `pancode doctor --fix` rewrites it) instead of failing validation.

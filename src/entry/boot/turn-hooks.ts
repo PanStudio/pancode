@@ -58,6 +58,7 @@ import type { ChatLoop, createTurnControlRunner } from "../../session-control/ch
 import type { createTurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
 import type { runWatchdogReview } from "../../session-control/watchdog-run.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
+import type { BackgroundWork } from "../../tools/background-work.js";
 import type { BootOptions } from "../boot-options.js";
 import type { createSessionSettingsView } from "../session-settings-view.js";
 
@@ -79,6 +80,7 @@ interface BootTurnHooksInput {
 	actionKeyLabel: typeof actionKeyLabel;
 	agents: AgentsContract | undefined;
 	autonomyWindow: AutonomyWindow;
+	backgroundWork: BackgroundWork;
 	bootStderr: (text: string) => void;
 	bus: TelemetryHub;
 	callReadWidth: typeof callReadWidth;
@@ -123,6 +125,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		actionKeyLabel,
 		agents,
 		autonomyWindow,
+		backgroundWork,
 		bootStderr,
 		bus,
 		callReadWidth,
@@ -261,7 +264,11 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	middlewareRegistrar.registerHook(createUnbackedWorkerClaimRegistration());
 	middlewareRegistrar.registerHook(
 		createDetachedDispatchNudgeRegistration({
-			getOpenBatches: (only) => [...openDetachedBatchViews(dispatch, only), ...uncollectedFleetRootViews(fleetRuns)],
+			getOpenBatches: (only) => [
+				...openDetachedBatchViews(dispatch, only),
+				...uncollectedFleetRootViews(fleetRuns),
+				...backgroundWork.views(),
+			],
 			endsWithTurn: options.headless !== undefined,
 		}),
 	);
@@ -274,6 +281,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	};
 	const turnControl = createTurnControlRunner({
 		dispatch,
+		backgroundShells: backgroundWork,
 		readSessionEntries: readCurrentSessionEntries,
 		getInvokeOptions: () => {
 			const sessionId = session?.current()?.id;

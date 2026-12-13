@@ -120,6 +120,7 @@ export function toolInvokeOptions(
 		toolResultMaxBytes: deps.getSettings().context.toolResultMaxBytes,
 		abortCause: () => state.activeInterruptReason ?? state.toolProseAbortReason,
 		operatorMail: loop.queues.operatorMail,
+		...(deps.backgroundWork !== undefined ? { backgroundWork: deps.backgroundWork } : {}),
 		...(callMatch?.toolCall.name === ToolNames.Finish
 			? { finishReplied: state.turnReplied || replySegment(callMatch.message) !== null }
 			: {}),
