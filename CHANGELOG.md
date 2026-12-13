@@ -10,6 +10,7 @@
 - The installer now covers three systems: Linux x64 with glibc 2.28 or newer (WSL included), Apple Silicon Macs and Windows x64. On Linux with an older glibc or musl, Linux on ARM, Intel Macs and Windows on ARM, the installer stops in one line and names the route that still works there: `npm install -g @panstudio/pancode`.
 - Releases reach you sooner: the Mac window is compiled for Apple Silicon only, an unchanged window is not compiled again, and a changed one recompiles only what changed.
 - The agent can draft another report in the same session once the earlier one is sent or forgotten. While it still waits, the agent names that draft instead of writing a second one.
+- `pancode configure` opens on Guided setup again when you already have a connection, keeps the setup summary or error on screen when you start Guided setup from its menu, and says it is looking for models and agents while a first run inspects your computer.
 
 ## 0.9.10 - 2026-12-13
 

@@ -139,21 +139,31 @@ async function askChoice(
 	io.ok(`${label} set to ${value}`);
 }
 
-async function runConnectionWizard(io: SectionIo, options: Parameters<typeof runOnboardingWizard>[1]): Promise<void> {
+type ConnectionWizardOutcome = { kind: "saved"; id: string } | { kind: "unchanged" } | { kind: "failed" };
+
+export async function runConnectionWizard(
+	rl: ConfigurePrompts,
+	streams: ConfigureStreams,
+	options: Parameters<typeof runOnboardingWizard>[1],
+): Promise<ConnectionWizardOutcome> {
 	const before = readSettings().connections;
-	io.rl.clearScreen();
-	const code = await runOnboardingWizard(io.streams, options);
+	rl.clearScreen();
+	const code = await runOnboardingWizard(streams, options);
 	if (code === 130) throw new ConfigureNavigation("quit");
 	if (code !== 0) {
 		// Keep the actual save error visible until the user has read it.
-		await io.rl.text("Press Enter to return");
-		io.warn("Connection settings were not saved.");
-		return;
+		await rl.text("Press Enter to return");
+		return { kind: "failed" };
 	}
 	const changed = readSettings().connections.find(
 		(connection) => JSON.stringify(connection) !== JSON.stringify(before.find((entry) => entry.id === connection.id)),
 	);
-	if (changed) io.ok(`Connection ${changed.id} saved`);
+	return changed ? { kind: "saved", id: changed.id } : { kind: "unchanged" };
+}
+
+function reportConnectionWizardOutcome(io: SectionIo, outcome: ConnectionWizardOutcome): void {
+	if (outcome.kind === "saved") io.ok(`Connection ${outcome.id} saved`);
+	else if (outcome.kind === "failed") io.warn("Connection settings were not saved.");
 }
 
 async function askFundingNumber(rl: ConfigurePrompts, label: string): Promise<number | undefined> {
@@ -306,10 +316,11 @@ const CONTENT_PARTS = {
 				hint: "register a provider endpoint",
 				run: async (io) => {
 					if (canRunOnboarding(io.streams)) {
-						await runConnectionWizard(io, {
+						const outcome = await runConnectionWizard(io.rl, io.streams, {
 							mode: readSettings().connections.length === 0 ? "first" : "add",
 							verify: io.verify,
 						});
+						reportConnectionWizardOutcome(io, outcome);
 						return;
 					}
 					const runtime = await pickRuntimeViaCategory(io.rl);
@@ -331,7 +342,8 @@ const CONTENT_PARTS = {
 					const connection = connections.find((entry) => entry.id === id);
 					if (!connection) return;
 					if (canRunOnboarding(io.streams)) {
-						await runConnectionWizard(io, { mode: "edit", connection });
+						const outcome = await runConnectionWizard(io.rl, io.streams, { mode: "edit", connection });
+						reportConnectionWizardOutcome(io, outcome);
 					} else {
 						const runtime = getRuntimeRegistry().get(connection.runtime);
 						if (runtime) await runConnectionSetupInteractive(io.rl, runtime, { ...emptyArgs(), id });
