@@ -223,8 +223,10 @@ function ElicitationDialog({
 		},
 		onError: (error) => {
 			if (problemCode(error) === "conflict") {
+				// A refused/stale decision leaves the pending elicitation open; clear pinned key+grant for a fresh gesture.
 				submitted.current = null;
 				void queries.invalidateQueries({ queryKey: ["session-elicitation", sessionId] });
+				void queries.invalidateQueries({ queryKey: ["session-control", sessionId] });
 			}
 		},
 		onSettled: () => {
@@ -433,7 +435,8 @@ export function Elicitation({
 	});
 	if (!enabled || !pending.data) return null;
 	const prompt = pending.data;
-	const access = elicitationAccess(controlState, capabilities?.control !== undefined);
+	const hostSupported = capabilities?.control === undefined || capabilities.control.answerElicitation !== undefined;
+	const access = elicitationAccess(controlState, hostSupported);
 	if (!access.canAnswer || dismissedPromptId === prompt.id) {
 		if (!access.canAnswer && dismissedPromptId === prompt.id) return null;
 		return (

@@ -148,8 +148,13 @@ export async function openSession(
 		transport.onStderr((chunk) => {
 			owned.stderrTail = `${owned.stderrTail ?? ""}${chunk}`.slice(-STDERR_TAIL_BYTES);
 		});
-		owned.interviews = new Interviews((round) =>
-			host.hub.publish({ type: "interview.changed", payload: { resource: owned.id, round } }),
+		owned.interviews = new Interviews(
+			(round) => host.hub.publish({ type: "interview.changed", payload: { resource: owned.id, round } }),
+			(outcome) => {
+				if (!outcome.settled && outcome.status === "expired") {
+					host.notice(owned, "A pending question expired before it was answered.");
+				}
+			},
 		);
 		transport.onRequest(INTERVIEW_REQUEST_METHOD, (params) => {
 			if (!owned.client.capabilities.interviews)
@@ -160,8 +165,15 @@ export async function openSession(
 			if (owned.client.capabilities.interviews?.cancel === INTERVIEW_CANCEL_METHOD)
 				owned.interviews?.withdraw(owned.id, params);
 		});
-		owned.elicitations = new Elicitations((prompt) =>
-			host.hub.publish({ type: "elicitation.changed", payload: { resource: owned.id, prompt } }),
+		owned.elicitations = new Elicitations(
+			(prompt) => host.hub.publish({ type: "elicitation.changed", payload: { resource: owned.id, prompt } }),
+			(outcome) => {
+				if (outcome.completed) {
+					host.notice(owned, `${outcome.server} confirmed the browser link completed.`);
+				} else if (!outcome.settled && outcome.status === "expired") {
+					host.notice(owned, `The MCP request from ${outcome.server} expired before it was answered.`);
+				}
+			},
 		);
 		transport.onRequest(ELICITATION_REQUEST_METHOD, (params) => {
 			if (!owned.client.capabilities.elicitation)
@@ -173,8 +185,7 @@ export async function openSession(
 				owned.elicitations?.withdraw(owned.id, params);
 		});
 		transport.onNotification(PERMISSION_WITHDRAW_METHOD, (params) => {
-			const withdrawn = record(params);
-			if (withdrawn.sessionId === owned.id) owned.permissions?.withdraw(withdrawn.requestId);
+			owned.permissions?.withdraw(owned.id, params);
 		});
 		transport.onNotification(ACP_QUEUE_CHANGED_NOTIFICATION, (params) => {
 			if (record(params).sessionId !== owned.id) return;

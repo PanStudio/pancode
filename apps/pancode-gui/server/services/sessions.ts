@@ -11,13 +11,16 @@ import {
 	ACP_ATTACH_JOIN_METHOD,
 	ACP_ATTACH_LEAVE_METHOD,
 	ACP_ATTACH_UPDATE_NOTIFICATION,
+	ACP_CONTROL_ELIGIBILITY_METHOD,
 	ACP_CONTROL_HANDOVER_METHOD,
 	ACP_CONTROL_RECLAIM_METHOD,
 	ACP_CONTROL_RESCUE_METHOD,
+	ACP_CONTROL_STOP_METHOD,
 	ACP_SESSION_LIST_METHOD,
 	ACP_SESSION_META_KEY,
 	ACP_UNREADABLE_SESSIONS_META_KEY,
 	AcpAttachActionResultSchema,
+	type AcpAttachJoinResult,
 	AcpAttachJoinResultSchema,
 	type AcpAttachOwner,
 	AcpAttachUpdateNotificationSchema,
@@ -53,6 +56,7 @@ export interface ObserveSubscription {
 	readonly sessionId: string;
 	readonly watchId: string;
 	readonly linkId: string | null;
+	readonly role: AcpAttachJoinResult["role"];
 	readonly owner: AcpAttachOwner;
 	control: AcpSessionControlView | null;
 	readonly acpClient: AcpClient;
@@ -352,13 +356,16 @@ export class SessionService {
 	}
 	/**
 	 * Monotonically folds a host-scoped control view onto an active watch subscription.
-	 * Rejects stale/equal seq (`<=`) and mismatched session/link views so an old link or late result never rolls state back.
+	 * Rejects foreign sessions, mismatched links, ended-to-live regressions, and stale/equal seq (`<=`).
 	 */
 	private foldObservedControl(sub: ObserveSubscription, incoming: AcpSessionControlView | undefined): boolean {
 		if (!incoming || sub.disposed) return false;
 		if (incoming.sessionId !== sub.sessionId) return false;
 		if (sub.linkId !== null && incoming.you !== null && incoming.you.linkId !== sub.linkId) return false;
-		if (sub.control !== null && incoming.seq <= sub.control.seq) return false;
+		if (sub.control !== null) {
+			if (sub.control.mode === "ended" && incoming.mode !== "ended") return false;
+			if (incoming.seq <= sub.control.seq) return false;
+		}
 		sub.control = incoming;
 		return true;
 	}
@@ -445,6 +452,60 @@ export class SessionService {
 				...(accepted && res.control ? { control: res.control } : {}),
 			};
 		}
+		if (body.action === "eligibility") {
+			const raw = await acpClient.request<unknown>(ACP_CONTROL_ELIGIBILITY_METHOD, {
+				sessionId,
+				watchId,
+				targetLinkId: body.targetLinkId,
+				inputEligible: body.inputEligible,
+				grantId: body.grantId,
+			});
+			const res = projected(
+				AcpControlActionResultSchema,
+				raw,
+				"upstream_acp",
+				"PanCode returned an invalid watched eligibility result.",
+			);
+			const accepted = this.foldObservedControl(sub, res.control);
+			if (!res.ok) throw new AppProblem("conflict", res.reason, undefined, undefined, { controlRefusal: true });
+			return {
+				ok: true,
+				subscriptionId,
+				linkId,
+				...(accepted && res.control ? { control: res.control } : {}),
+			};
+		}
+		if (body.action === "stop") {
+			if (sub.control?.permitted.stop !== true) {
+				throw new AppProblem(
+					"conflict",
+					"The host does not permit stopping this session from this link.",
+					undefined,
+					undefined,
+					{ controlRefusal: true },
+				);
+			}
+			const raw = await acpClient.request<unknown>(ACP_CONTROL_STOP_METHOD, {
+				sessionId,
+				watchId,
+				grantId: body.grantId,
+				...(body.reason !== undefined ? { reason: body.reason } : {}),
+			});
+			const res = projected(
+				AcpControlActionResultSchema,
+				raw,
+				"upstream_acp",
+				"PanCode returned an invalid watched stop result.",
+			);
+			const accepted = this.foldObservedControl(sub, res.control);
+			if (!res.ok) throw new AppProblem("conflict", res.reason, undefined, undefined, { controlRefusal: true });
+			return {
+				ok: true,
+				subscriptionId,
+				linkId,
+				...(accepted && res.control ? { control: res.control } : {}),
+			};
+		}
 		const action =
 			body.action === "say"
 				? { type: "say" as const, text: body.text }
@@ -486,6 +547,7 @@ export class SessionService {
 		clientId: string,
 		onFrame: (event: "attach.snapshot" | "attach.update", data: unknown) => void,
 		signal: AbortSignal,
+		options: { readonly role?: AcpAttachJoinResult["role"]; readonly label?: string } = {},
 	): Promise<void> {
 		if (this.supervisor.knows(sessionId)) {
 			throw new AppProblem("conflict", "Session is already open in this server.");
@@ -534,7 +596,14 @@ export class SessionService {
 				});
 				let closedCheck: ReturnType<typeof setInterval> | null = null;
 				try {
-					const raw = await client.request<unknown>(ACP_ATTACH_JOIN_METHOD, { sessionId, cwd });
+					const requestedRole = options.role ?? "observer";
+					const label = options.label?.trim().slice(0, 64);
+					const raw = await client.request<unknown>(ACP_ATTACH_JOIN_METHOD, {
+						sessionId,
+						cwd,
+						...(requestedRole !== "observer" ? { role: requestedRole } : {}),
+						...(label ? { label } : {}),
+					});
 					const joined = Value.Clean(AcpAttachJoinResultSchema, structuredClone(raw));
 					if (!Value.Check(AcpAttachJoinResultSchema, joined)) {
 						throw new AppProblem("upstream_acp", "PanCode returned an invalid attach snapshot.");
@@ -548,6 +617,7 @@ export class SessionService {
 						sessionId,
 						watchId,
 						linkId: joined.linkId ?? null,
+						role: joined.role,
 						owner: joined.owner,
 						control: joined.snapshot.control ?? null,
 						acpClient: client,

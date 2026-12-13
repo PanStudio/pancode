@@ -69,10 +69,11 @@ export function createClient(
 			if (after !== undefined) query.set("after", after);
 			return `${prefix}${routes.events.path}?${query}`;
 		},
-		/** Read-only observer stream for a live session held by another process, authenticated by single-use ticket. */
-		async observeSessionUrl(workspaceId: string, sessionId: string) {
+		/** Observer stream for a live session held by another process (defaults to passive observer), authenticated by single-use ticket. */
+		async observeSessionUrl(workspaceId: string, sessionId: string, role?: "observer" | "approver" | "pair") {
 			const query = boundQuery();
 			query.set("ticket", await mintStreamTicket());
+			if (role !== undefined && role !== "observer") query.set("role", role);
 			const path = routes.observeSession.path
 				.replace(":id", encodeURIComponent(workspaceId))
 				.replace(":sessionId", encodeURIComponent(sessionId));

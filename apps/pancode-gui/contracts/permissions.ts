@@ -45,6 +45,24 @@ export type WorkerAskFacts = Static<typeof WorkerAskFacts>;
  */
 export const DispatchPlanFacts = AcpDispatchPlanFactsSchema;
 export type DispatchPlanFacts = Static<typeof DispatchPlanFacts>;
+export const PermissionWithdrawal = Type.Object(
+	{
+		sessionId: Id,
+		requestId: Type.String({ minLength: 1, maxLength: 128 }),
+		settled: Type.Optional(Type.Literal(true)),
+		status: Type.Optional(
+			Type.Union([
+				Type.Literal("granted"),
+				Type.Literal("denied"),
+				Type.Literal("expired"),
+				Type.Literal("cancelled"),
+			]),
+		),
+		decidedBy: Type.Optional(Type.String({ maxLength: 128 })),
+	},
+	closed,
+);
+export type PermissionWithdrawal = Static<typeof PermissionWithdrawal>;
 export const Permission = Type.Object(
 	{
 		id: Id,

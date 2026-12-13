@@ -13,6 +13,7 @@ export type ControlState =
 			canHandover: boolean;
 			canAnswerQuestion: boolean;
 			canAnswerOperatorOnly: boolean;
+			canAnswerElicitation: boolean;
 			canApprove: boolean;
 			targets: ReadonlyArray<ControlLink>;
 	  }
@@ -37,6 +38,8 @@ export function mergeSessionControl(
 	mode: "query" | "transfer",
 ): SessionControl {
 	if (!current || current.sessionId !== incoming.sessionId || current.state === "unknown") return incoming;
+	// An ended control view cannot become live again on the same subscription/link.
+	if (current.state === "ended" && incoming.state !== "ended" && current.linkId === incoming.linkId) return current;
 	if (mode === "transfer") {
 		if (current.linkId !== null && incoming.linkId !== null && current.linkId !== incoming.linkId) return current;
 		if (incoming.state === "unknown") return current;
@@ -61,6 +64,7 @@ export function controlState(control: SessionControl | undefined): ControlState 
 			canHandover: control.canHandover,
 			canAnswerQuestion: control.canAnswerQuestion,
 			canAnswerOperatorOnly: control.canAnswerOperatorOnly,
+			canAnswerElicitation: control.canAnswerElicitation,
 			canApprove: control.canApprove,
 			targets: control.targets,
 		};
@@ -144,13 +148,13 @@ export function interviewAccess(
 }
 
 /**
- * Pure access policy for a pending MCP elicitation. When ACP control v1 is active, there is no
- * host-adjudicated elicitation decision RPC yet, so elicitation stays non-blocking and read-only
- * rather than trapping viewers in a modal or falling back to an unverified direct reply.
+ * Pure access policy for a pending MCP elicitation: requires host-adjudicated support (or a legacy
+ * non-control runtime) AND a human holder with question-answer permission. Everyone else gets a
+ * non-blocking read-only view with handover/reclaim when host-permitted.
  */
 export function elicitationAccess(
 	state: ControlState,
-	hostControlled: boolean,
+	hostSupported: boolean,
 ): {
 	readonly canAnswer: boolean;
 	readonly canHandover: boolean;
@@ -159,16 +163,26 @@ export function elicitationAccess(
 } {
 	const canHandover = state.kind === "yours" && state.canHandover && state.targets.length > 0;
 	const canReclaim = state.kind === "reserved" && state.canReclaim;
-	if (hostControlled) {
+	if (!hostSupported) {
 		return {
 			canAnswer: false,
 			canHandover,
 			canReclaim,
 			reason:
-				"Host-adjudicated MCP elicitation decisions are not supported by this runtime yet. This request is shown read-only.",
+				"Host-adjudicated MCP elicitation decisions are not supported by this runtime. This request is shown read-only.",
 		};
 	}
-	if (state.kind === "yours") return { canAnswer: true, canHandover, canReclaim: false, reason: null };
+	if (state.kind === "yours") {
+		if (!state.canAnswerElicitation) {
+			return {
+				canAnswer: false,
+				canHandover,
+				canReclaim: false,
+				reason: "Only a human input holder with question-answer permission may decide an MCP elicitation.",
+			};
+		}
+		return { canAnswer: true, canHandover, canReclaim: false, reason: null };
+	}
 	if (state.kind === "reserved") {
 		return {
 			canAnswer: false,

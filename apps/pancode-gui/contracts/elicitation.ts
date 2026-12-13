@@ -103,9 +103,19 @@ export const ElicitationRequest = Type.Union([
 	Type.Object({ sessionId: Id, elicitationId: ElicitationId, server: Server, ...urlParts }, closed),
 ]);
 export const ElicitationWithdrawal = Type.Object(
-	{ sessionId: Id, elicitationId: ElicitationId, completed: Type.Optional(Type.Literal(true)) },
+	{
+		sessionId: Id,
+		elicitationId: ElicitationId,
+		settled: Type.Optional(Type.Literal(true)),
+		completed: Type.Optional(Type.Literal(true)),
+		action: Type.Optional(
+			Type.Union([Type.Literal("accept"), Type.Literal("decline"), Type.Literal("cancel")]),
+		),
+		status: Type.Optional(Type.Union([Type.Literal("cancelled"), Type.Literal("expired")])),
+	},
 	closed,
 );
+export type ElicitationWithdrawal = Static<typeof ElicitationWithdrawal>;
 
 const promptParts = { id: Id, turnId: Id, requestedAt: Type.String(), server: Server };
 /** What the GUI shows: the oldest elicitation still waiting in this session. */

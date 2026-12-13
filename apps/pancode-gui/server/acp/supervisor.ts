@@ -607,7 +607,7 @@ export class Supervisor {
 			throw new AppProblem("conflict", "This runtime does not put MCP elicitations to the GUI.");
 		return entry.elicitations?.current() ?? null;
 	}
-	answerElicitation(
+	async answerElicitation(
 		id: string,
 		promptId: string,
 		submission: ElicitationSubmission,
@@ -616,16 +616,57 @@ export class Supervisor {
 		const entry = this.active(id);
 		if (!entry.client.capabilities.elicitation || !entry.elicitations)
 			throw new AppProblem("conflict", "This runtime does not put MCP elicitations to the GUI.");
-		if (entry.client.capabilities.control) {
-			this.requireControl(entry, control);
-			// ACP control v1 has no host-adjudicated elicitation decision RPC; refuse explicitly without consuming the card.
+		const controlCap = entry.client.capabilities.control;
+		if (!controlCap) {
+			entry.elicitations.answer(promptId, submission);
+			return {};
+		}
+		if (!controlCap.answerElicitation) {
 			throw new AppProblem(
 				"unsupported",
 				"Host-adjudicated MCP elicitation decisions are not supported by this PanCode runtime.",
 			);
 		}
-		entry.elicitations.answer(promptId, submission);
-		return {};
+		const required = this.requireControl(entry, control);
+		if (!required) {
+			throw new AppProblem(
+				"conflict",
+				"A current host control grant is required to decide MCP elicitations.",
+				undefined,
+				undefined,
+				{ controlRefusal: true },
+			);
+		}
+		const attempt = entry.elicitations.beginDirectAnswer(promptId, submission);
+		let accepted = false;
+		try {
+			const raw = await entry.client.request<unknown>(controlCap.answerElicitation, {
+				sessionId: id,
+				elicitationId: attempt.elicitationId,
+				linkId: required.linkId,
+				grantId: required.grantId,
+				response: attempt.result,
+			});
+			const settled = projected(
+				AcpControlDecisionResultSchema,
+				raw,
+				"upstream_acp",
+				"PanCode returned an invalid host elicitation decision result.",
+			);
+			if (!settled.ok) {
+				throw new AppProblem(
+					"conflict",
+					settled.reason,
+					undefined,
+					undefined,
+					settled.code === "stale-request" ? {} : { controlRefusal: true },
+				);
+			}
+			accepted = true;
+			return {};
+		} finally {
+			entry.elicitations.finishDirectAnswer(attempt, accepted);
+		}
 	}
 	async decide(
 		id: string,

@@ -77,6 +77,8 @@ export const SessionControl = Type.Object(
 		canAnswerQuestion: Type.Boolean(),
 		/** Strictly host-reported operator-only answer right while holding input. */
 		canAnswerOperatorOnly: Type.Boolean(),
+		/** Strictly host-reported human-holder elicitation decision right while holding input. */
+		canAnswerElicitation: Type.Boolean(),
 		/** Strictly host-reported permitted.approve for this viewer's bound link. */
 		canApprove: Type.Boolean(),
 		you: ClientIdentity,
@@ -169,6 +171,27 @@ export const WatchedSessionActionBody = Type.Union([
 			action: Type.Literal("deny"),
 			grantId: OpaqueId,
 			requestId: OpaqueId,
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			subscriptionId: OpaqueId,
+			linkId: OpaqueId,
+			action: Type.Literal("eligibility"),
+			grantId: OpaqueId,
+			targetLinkId: OpaqueId,
+			inputEligible: Type.Boolean(),
+		},
+		closed,
+	),
+	Type.Object(
+		{
+			subscriptionId: OpaqueId,
+			linkId: OpaqueId,
+			action: Type.Literal("stop"),
+			grantId: OpaqueId,
+			reason: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 		},
 		closed,
 	),

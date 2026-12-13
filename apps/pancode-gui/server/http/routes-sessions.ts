@@ -271,7 +271,7 @@ export function sessionRoutes(
 		);
 	});
 	register(app, hub, routes.storedTranscript, ({ params }) => sessions.transcript(params.id, params.sessionId));
-	register(app, hub, routes.observeSession, async ({ params }, context) => {
+	register(app, hub, routes.observeSession, async ({ params, query }, context) => {
 		await workspaces.get(params.id);
 		if (supervisor.knows(params.sessionId)) {
 			throw new AppProblem("conflict", "Session is already open in this server.");
@@ -279,7 +279,11 @@ export function sessionRoutes(
 		const client = requestClient(context);
 		return observeStream(
 			context,
-			(send, signal) => sessions.observe(params.id, params.sessionId, client.clientId, send, signal),
+			(send, signal) =>
+				sessions.observe(params.id, params.sessionId, client.clientId, send, signal, {
+					role: query.role ?? "observer",
+					label: client.label,
+				}),
 			bindStream ? (end) => bindStream(client, end) : undefined,
 		);
 	});

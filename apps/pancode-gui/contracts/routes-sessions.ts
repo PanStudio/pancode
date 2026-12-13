@@ -583,10 +583,16 @@ export const sessionRoutes = {
 	observeSession: defineRoute({
 		...get,
 		params: Type.Object({ id: Id, sessionId: Id }, { additionalProperties: false }),
-		query: Type.Object({ ticket: Type.Optional(Type.String({ maxLength: 64 })) }, { additionalProperties: false }),
+		query: Type.Object(
+			{
+				ticket: Type.Optional(Type.String({ maxLength: 64 })),
+				role: Type.Optional(Type.Union([Type.Literal("observer"), Type.Literal("approver"), Type.Literal("pair")])),
+			},
+			{ additionalProperties: false },
+		),
 		response: Type.String(),
 		stream: true,
-		summary: "Read-only live observer stream for a session held open by another local process",
+		summary: "Live observer stream for a session held open by another local process (defaults to passive observer)",
 		...runtimeRoutes.observeSession,
 	}),
 	observeSessionAction: defineRoute({

@@ -85,6 +85,7 @@ function unknownView(sessionId: string, you: ClientIdentity): SessionControl {
 		canHandover: false,
 		canAnswerQuestion: false,
 		canAnswerOperatorOnly: false,
+		canAnswerElicitation: false,
 		canApprove: false,
 		you,
 	};
@@ -650,6 +651,8 @@ export class SessionControls {
 			canHandover: control.permitted.handover,
 			canAnswerQuestion: control.permitted.answerQuestion,
 			canAnswerOperatorOnly: control.you?.holdsInput === true && control.you.canAnswerOperatorOnly === true,
+			canAnswerElicitation:
+				control.permitted.answerQuestion && control.you?.holdsInput === true && control.you.principalKind === "human",
 			canApprove: control.permitted.approve,
 			you,
 		};
