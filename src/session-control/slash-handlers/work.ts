@@ -11,7 +11,7 @@ import {
 	isCouncilSynthesisMode,
 	parseCouncilDeadline,
 } from "../council.js";
-import { parseDraftArgs } from "../drafts.js";
+import { DRAFT_COUNT_VALUES, parseDraftArgs } from "../drafts.js";
 import {
 	LOOP_NO_HOST_NOTICE,
 	LOOP_OBSERVE_VERBS,
@@ -196,11 +196,15 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		group: "Work",
 		kinds: ["draft"],
 		args: {
+			flags: [{ name: "--count", takesValue: true, values: DRAFT_COUNT_VALUES }],
 			positionals: [{ name: "request", required: true, rest: true }],
+			// Only a flag before the request is read; the request itself stays verbatim.
+			parseFlagsBeforeRest: true,
 		},
 		fromArgs(parsed) {
 			if (parsed.error) return usageError("draft", parsed.error);
-			const read = parseDraftArgs(parsed.rest ?? "");
+			const count = parsed.flags.get("--count");
+			const read = parseDraftArgs(parsed.rest ?? "", typeof count === "string" ? count : undefined);
 			if ("error" in read) return usageError("draft", read.error);
 			return { kind: "draft", request: read.request, count: read.count };
 		},

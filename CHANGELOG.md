@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `/draft` takes its candidate count from `--count N` (2 to 4), so a request that starts with a number, such as `/draft 5 ideas for the intro`, is drafted as typed instead of refused or cut.
 - `/campaign` keeps a run's scripted answers under PanCode's own state directory instead of the shared temporary directory.
 - Over ACP, `/fleet share` with no run id picks only from the current session's runs, and a long-lived ACP host no longer keeps every finished worker run's output in memory.
 - A steer or follow-up typed while a run waits on its tools no longer turns off the prompt cache keepalive for the rest of that run.
