@@ -17,15 +17,6 @@ export interface RuntimeLookup {
 	} | null;
 }
 
-/** Builtin runtimes whose defaultCapabilities declare `chat: false` (used on cold status without live runtimes). */
-const COLD_NO_CHAT_RUNTIMES: ReadonlySet<string> = new Set([
-	"systemone",
-	"typesafe-jev",
-	"llamacpp-completion",
-	"llamacpp-embed",
-	"llamacpp-rerank",
-]);
-
 interface StatusInput {
 	readonly settings: Readonly<PancodeSettings>;
 	readonly settingsOrigin?: string;
@@ -68,9 +59,7 @@ function routeReading(input: StatusInput, resolved: ResolvedDecideEngine): { act
 		if (!decides) return { problem: `runtime '${runtimeId}' does not answer typed decisions` };
 	} else {
 		const runtimeHasChat =
-			runtime?.defaultCapabilities?.chat !== undefined
-				? runtime.defaultCapabilities.chat
-				: !COLD_NO_CHAT_RUNTIMES.has(bootMeta?.id ?? runtimeId);
+			runtime?.defaultCapabilities?.chat !== undefined ? runtime.defaultCapabilities.chat : bootMeta?.chat !== false;
 		if (!runtimeHasChat && resolved.connection.capabilities?.chat !== true) {
 			return { problem: `runtime '${runtimeId}' has no chat wire` };
 		}
