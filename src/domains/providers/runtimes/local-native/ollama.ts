@@ -59,27 +59,33 @@ async function probeResidentModelStates(
 	ctx: ProbeContext,
 	headers: Record<string, string>,
 ): Promise<Record<string, ProbeModelStatus> | undefined> {
-	const opts = { url: `${base}/api/ps`, headers, timeoutMs: ctx.httpTimeoutMs } as const;
-	const result = await (ctx.signal
-		? probeJson<OllamaPsResponse>({ ...opts, signal: ctx.signal })
-		: probeJson<OllamaPsResponse>(opts));
-	if (!result.ok || !result.data?.models) return undefined;
-	const states: Record<string, ProbeModelStatus> = {};
-	for (const row of result.data.models) {
-		const id = typeof row?.model === "string" ? row.model : typeof row?.name === "string" ? row.name : null;
-		if (!id) continue;
-		const status: ProbeModelStatus = { state: "loaded" };
-		const sizeVram = positiveNumber(row?.size_vram);
-		if (sizeVram !== undefined) status.sizeVramBytes = sizeVram;
-		const size = positiveNumber(row?.size);
-		if (size !== undefined) status.sizeBytes = size;
-		const contextLength = positiveNumber(row?.context_length);
-		if (contextLength !== undefined) status.contextLength = contextLength;
-		for (const alias of ollamaModelIds(id, ...(typeof row.name === "string" ? [row.name] : []))) {
-			states[alias] = status;
+	try {
+		const opts = { url: `${base}/api/ps`, headers, timeoutMs: ctx.httpTimeoutMs } as const;
+		const result = await (ctx.signal
+			? probeJson<OllamaPsResponse>({ ...opts, signal: ctx.signal })
+			: probeJson<OllamaPsResponse>(opts));
+		if (!result.ok || !Array.isArray(result.data?.models)) return undefined;
+		const states: Record<string, ProbeModelStatus> = {};
+		for (const row of result.data.models) {
+			if (!row || typeof row !== "object") continue;
+			const id = typeof row.model === "string" ? row.model : typeof row.name === "string" ? row.name : null;
+			if (!id) continue;
+			const status: ProbeModelStatus = { state: "loaded" };
+			const sizeVram = positiveNumber(row.size_vram);
+			if (sizeVram !== undefined) status.sizeVramBytes = sizeVram;
+			const size = positiveNumber(row.size);
+			if (size !== undefined) status.sizeBytes = size;
+			const contextLength = positiveNumber(row.context_length);
+			if (contextLength !== undefined) status.contextLength = contextLength;
+			for (const alias of ollamaModelIds(id, ...(typeof row.name === "string" ? [row.name] : []))) {
+				states[alias] = status;
+			}
 		}
+		return Object.keys(states).length > 0 ? states : undefined;
+	} catch {
+		// Residency is optional; a malformed or failing `/api/ps` answer must not discard `/api/tags`.
+		return undefined;
 	}
-	return Object.keys(states).length > 0 ? states : undefined;
 }
 
 /**
@@ -158,7 +164,7 @@ const ollamaRuntime: RuntimeDescriptor = {
 		// (0.18.x) do not, so the default model is asked `/api/show` directly.
 		const modelCapabilities: Record<string, Partial<CapabilityFlags>> = {};
 		const models: string[] = [];
-		for (const row of result.data?.models ?? []) {
+		for (const row of Array.isArray(result.data?.models) ? result.data.models : []) {
 			if (typeof row?.name !== "string") continue;
 			models.push(row.name);
 			const window = positiveNumber(row.details?.context_length);

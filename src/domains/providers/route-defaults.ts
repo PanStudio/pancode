@@ -22,7 +22,7 @@ import {
 	type SetRouteOptions,
 	setRoute,
 } from "../../core/route-layers.js";
-import { type RouteProbeSnapshot, routeProbeSnapshot } from "../../core/route-rows.js";
+import { canonicalizeRouteModelId, type RouteProbeSnapshot, routeProbeSnapshot } from "../../core/route-rows.js";
 import {
 	formatRouteTarget,
 	RESERVED_ROUTE_NAMES,
@@ -66,6 +66,7 @@ import {
 } from "./model-role-map.js";
 import { isModelRoutedRuntime } from "./model-routed-provider.js";
 import { getRuntimeRegistry } from "./registry.js";
+import { ollamaModelIds } from "./runtimes/common/ollama-model-ids.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
@@ -143,6 +144,7 @@ export interface RouteStatusSnapshot {
 	readonly available: boolean;
 	readonly health: { readonly status: string };
 	readonly discoveredModels: ReadonlyArray<string>;
+	readonly discoveredModelsSource?: ConnectionStatus["discoveredModelsSource"];
 	readonly probeModelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>> | null;
 	readonly discoveredModelEndpoints?: Readonly<Record<string, string>> | null;
 	readonly discoveredModelStates?: ConnectionStatus["discoveredModelStates"];
@@ -389,9 +391,14 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 			reason: `${bestSide.conn.id} is Hosted; proposed for confirmation`,
 		});
 	}
+	const mainCanServeSide =
+		mainConn !== null &&
+		mainConn.available &&
+		mainConn.chatEligible &&
+		(mainModel !== null ? mainModel.verbs.includes("chat") : mainConn.verbs.includes("chat"));
 	const side = pick(chatPool.filter(sideAllowed), "fast");
 	if (side) set("side", targetOf(side), reasonFor("side", "fast", side));
-	else if (main !== null) set("side", main, "session's own model; other candidates are Hosted");
+	else if (main !== null && mainCanServeSide) set("side", main, "session's own model; other candidates are Hosted");
 	else unrouted.push({ role: "side", reason: "no available chat-capable model in auto-eligible connections" });
 
 	// `comms` speaks as Panos, so it follows `main` until the operator routes it.
@@ -539,13 +546,25 @@ export function findSingleModelSwapWarnings(
 ): SingleModelSwapWarning[] {
 	const modelEp = new Map<string, string | null>();
 	const connEp = new Map<string, string>();
+	const connRuntime = new Map<string, string>();
 	for (const conn of inventory.connections) {
+		connRuntime.set(conn.id, conn.runtimeId);
 		for (const m of conn.models) {
 			const ep = m.singleModelEndpoint ? m.endpoint : null;
-			modelEp.set(`${conn.id}\0${m.id}`, ep);
+			if (conn.runtimeId === "ollama") {
+				for (const alias of ollamaModelIds(m.id)) modelEp.set(`${conn.id}\0${alias}`, ep);
+			} else {
+				modelEp.set(`${conn.id}\0${m.id}`, ep);
+			}
 			if (ep !== null && !connEp.has(conn.id)) connEp.set(conn.id, ep);
 		}
 	}
+	const canonicalModelForSwap = (target: RouteTarget): string => {
+		if (target.model === null) return `${target.connection}/default`;
+		if (connRuntime.get(target.connection) !== "ollama") return target.model;
+		// Ollama treats an untagged name as `:latest`, so `qwen3` and `qwen3:latest` are one loaded model.
+		return ollamaModelIds(target.model).find((alias) => alias.endsWith(":latest")) ?? target.model;
+	};
 	const byEp = new Map<string, Array<{ role: string; target: RouteTarget }>>();
 	for (const item of resolvedRoles) {
 		const key = item.target.model !== null ? `${item.target.connection}\0${item.target.model}` : null;
@@ -558,7 +577,7 @@ export function findSingleModelSwapWarnings(
 	}
 	const warnings: SingleModelSwapWarning[] = [];
 	for (const [endpoint, entries] of [...byEp.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-		if (new Set(entries.map((e) => e.target.model ?? `${e.target.connection}/default`)).size < 2) continue;
+		if (new Set(entries.map((e) => canonicalModelForSwap(e.target))).size < 2) continue;
 		const sorted = [...entries].sort((a, b) => a.role.localeCompare(b.role));
 		warnings.push({
 			endpoint,
@@ -617,11 +636,35 @@ export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusa
 export function routeTableOptions(
 	options: Pick<PlanRoutesOptions, "settings" | "statuses" | "agents" | "knowledgeBase">,
 	breakers?: Parameters<typeof routeProbeSnapshot>[1],
-): { agents?: ReadonlyArray<RouteInventoryAgent>; probes?: RouteProbeSnapshot; unusable: RouteUnusable } {
+): {
+	agents?: ReadonlyArray<RouteInventoryAgent>;
+	probes?: RouteProbeSnapshot;
+	unusable: RouteUnusable;
+	canonicalizeModel?: (connectionId: string, model: string) => string;
+} {
+	const probes = options.statuses !== undefined ? routeProbeSnapshot(options.statuses, breakers) : undefined;
+	// Without live probes, still match dispatch's canonicalization over configured and cached model ids.
+	const cachedById =
+		probes === undefined
+			? new Map(
+					options.settings.connections.map((conn) => [
+						conn.id,
+						[...(conn.wireModels ?? []), conn.defaultModel ?? "", ...(readConnectionModelSnapshot(conn)?.models ?? [])],
+					]),
+				)
+			: null;
 	return {
 		...(options.agents !== undefined ? { agents: options.agents } : {}),
-		...(options.statuses !== undefined ? { probes: routeProbeSnapshot(options.statuses, breakers) } : {}),
+		...(probes !== undefined ? { probes } : {}),
 		unusable: routeUnusableForInventory(buildRouteInventory(options)),
+		...(cachedById !== null
+			? {
+					canonicalizeModel: (connectionId: string, model: string): string => {
+						const candidates = cachedById.get(connectionId);
+						return candidates !== undefined ? canonicalizeRouteModelId(model, candidates) : model;
+					},
+				}
+			: {}),
 	};
 }
 

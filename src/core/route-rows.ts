@@ -67,6 +67,8 @@ export interface RouteProbeConnection {
 	readonly available?: boolean;
 	readonly healthStatus?: string;
 	readonly modelStates?: Readonly<Record<string, { readonly state?: string }>> | null;
+	readonly models?: ReadonlyArray<string>;
+	readonly modelsSource?: "probe" | "cache" | "runtime" | "none";
 	readonly quotaExhausted?: boolean;
 }
 
@@ -92,6 +94,8 @@ interface RouteConnectionInfo {
 	readonly url?: string;
 	readonly data?: DataDeclaration;
 	readonly runtimeTier?: string;
+	readonly wireModels?: ReadonlyArray<string>;
+	readonly defaultModel?: string | null;
 }
 
 export interface BuildRouteRowsOptions {
@@ -101,6 +105,8 @@ export interface BuildRouteRowsOptions {
 	readonly orderMeasured?: MeasureRouteOrder;
 	/** Lookup for connection metadata and runtime tier so core computes data class without importing a domain (#50). */
 	readonly connectionFor?: (connectionId: string) => RouteConnectionInfo | null | undefined;
+	/** Optional wire-id canonicalizer matching dispatch when live probes are absent. */
+	readonly canonicalizeModel?: (connectionId: string, model: string) => string;
 }
 
 export interface RouteTableSnapshot {
@@ -231,12 +237,63 @@ export function inferPlanMain(
 	return null;
 }
 
+const MODEL_CANONICAL_SEPARATORS = ["-", ":", ".", "/"] as const;
+
+function uniqueTrimmedModels(ids: ReadonlyArray<string | null | undefined>): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const id of ids) {
+		const trimmed = id?.trim() ?? "";
+		if (trimmed.length === 0 || seen.has(trimmed)) continue;
+		seen.add(trimmed);
+		out.push(trimmed);
+	}
+	return out;
+}
+
+/** Match dispatch's single-candidate wire-id canonicalization (`canonicalizeWireModelId`). */
+export function canonicalizeRouteModelId(
+	requested: string,
+	rawCandidates: ReadonlyArray<string | null | undefined>,
+): string {
+	const trimmed = requested.trim();
+	if (trimmed.length === 0) return requested;
+	const candidates = uniqueTrimmedModels(rawCandidates);
+	if (candidates.includes(trimmed)) return trimmed;
+	const lower = trimmed.toLowerCase();
+	const matches = candidates.filter((candidate) => {
+		if (candidate.toLowerCase() === lower) return true;
+		return MODEL_CANONICAL_SEPARATORS.some((separator) => candidate.startsWith(`${trimmed}${separator}`));
+	});
+	return matches.length === 1 ? (matches[0] ?? requested) : requested;
+}
+
+function canonicalizeRouteModel(
+	conn: RouteConnectionInfo,
+	probeConn: RouteProbeConnection | undefined,
+	requested: string,
+): string {
+	const live =
+		probeConn?.models !== undefined &&
+		(probeConn.modelsSource === "probe" || (probeConn.modelsSource === undefined && probeConn.models.length > 0));
+	const candidates = live
+		? (probeConn?.models ?? [])
+		: [
+				...(conn.wireModels ?? []),
+				conn.defaultModel,
+				...(probeConn?.modelsSource === "cache" ? (probeConn.models ?? []) : []),
+			];
+	return canonicalizeRouteModelId(requested, candidates);
+}
+
 export function routeConnectionLookup(
 	connections: ReadonlyArray<{
 		readonly id: string;
 		readonly runtime: string;
 		readonly url?: string;
 		readonly data?: DataDeclaration;
+		readonly wireModels?: ReadonlyArray<string>;
+		readonly defaultModel?: string | null;
 	}>,
 	runtimeTierFor: (runtimeId: string) => string | undefined,
 ): NonNullable<BuildRouteRowsOptions["connectionFor"]> {
@@ -250,6 +307,8 @@ export function routeConnectionLookup(
 			...(conn.url !== undefined ? { url: conn.url } : {}),
 			...(conn.data !== undefined ? { data: conn.data } : {}),
 			...(runtimeTier !== undefined ? { runtimeTier } : {}),
+			...(conn.wireModels !== undefined ? { wireModels: conn.wireModels } : {}),
+			...(conn.defaultModel !== undefined ? { defaultModel: conn.defaultModel } : {}),
 		};
 	};
 }
@@ -259,6 +318,8 @@ export function routeProbeSnapshot(
 		readonly connection: { readonly id: string };
 		readonly available: boolean;
 		readonly health: { readonly status: string };
+		readonly discoveredModels?: ReadonlyArray<string> | undefined;
+		readonly discoveredModelsSource?: "probe" | "cache" | "runtime" | "none" | undefined;
 		readonly discoveredModelStates?: Readonly<Record<string, { readonly state?: string }>> | null | undefined;
 	}>,
 	breakers?: ReadonlyArray<RouteProbeBreaker>,
@@ -269,6 +330,8 @@ export function routeProbeSnapshot(
 			available: s.available,
 			healthStatus: s.health.status,
 			modelStates: s.discoveredModelStates ?? null,
+			...(s.discoveredModels !== undefined ? { models: s.discoveredModels } : {}),
+			...(s.discoveredModelsSource !== undefined ? { modelsSource: s.discoveredModelsSource } : {}),
 		})),
 		...(breakers !== undefined
 			? {
@@ -290,6 +353,7 @@ export function buildRouteRow(
 		unusable?: RouteUnusable;
 		orderMeasured?: MeasureRouteOrder;
 		connectionFor?: BuildRouteRowsOptions["connectionFor"];
+		canonicalizeModel?: BuildRouteRowsOptions["canonicalizeModel"];
 	} = {},
 ): RouteRow {
 	let resolution = routeOf(settings, spec, options.unusable);
@@ -302,7 +366,16 @@ export function buildRouteRow(
 	const firstRaw = resolution.targets[0];
 	const target = firstRaw === undefined ? null : targetWithDefaultModel(settings, firstRaw);
 	const conn = resolution.status === "routed" && target !== null ? options.connectionFor?.(target.connection) : null;
-	const dataClass = target !== null && conn != null ? dataClassOf(conn, target.model, conn.runtimeTier) : undefined;
+	const probeConn =
+		target !== null ? options.probes?.connections?.find((item) => item.id === target.connection) : undefined;
+	// Classify the wire model dispatch will actually send after catalog canonicalization.
+	const modelForClass =
+		target !== null && conn != null && target.model !== null
+			? (options.canonicalizeModel?.(target.connection, target.model) ??
+				canonicalizeRouteModel(conn, probeConn, target.model))
+			: (target?.model ?? null);
+	const dataClass =
+		target !== null && conn != null ? dataClassOf(conn, modelForClass, conn.runtimeTier) : undefined;
 	const origin = toRowOrigin(head);
 	return {
 		role: spec.id,
@@ -334,6 +407,7 @@ export function buildRouteRows(settings: RouteSettingsView, options: BuildRouteR
 		...(options.unusable !== undefined ? { unusable: options.unusable } : {}),
 		...(options.orderMeasured !== undefined ? { orderMeasured: options.orderMeasured } : {}),
 		...(options.connectionFor !== undefined ? { connectionFor: options.connectionFor } : {}),
+		...(options.canonicalizeModel !== undefined ? { canonicalizeModel: options.canonicalizeModel } : {}),
 	};
 	return collectRouteRoles(settings, options.agents).map((spec) => buildRouteRow(settings, spec, rowOptions));
 }

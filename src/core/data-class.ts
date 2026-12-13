@@ -50,7 +50,11 @@ export function dataClassOf(
 		}
 	}
 	const url = conn.url?.trim();
-	if (runtimeTier === "local-native" && (!url || isLoopbackUrl(url)) && !isOllamaCloudModel(model)) {
+	if (
+		runtimeTier === "local-native" &&
+		(!url || isLoopbackUrl(url)) &&
+		!(conn.runtime === "ollama" && isOllamaCloudModel(model))
+	) {
 		return { class: "yours", source: "runtime" };
 	}
 	return { class: "hosted", source: "default" };

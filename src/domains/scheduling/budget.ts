@@ -23,18 +23,22 @@ export interface RouteCostFunding extends RouteFundingFacts {
 	reportsCallCost?: boolean | undefined;
 }
 
+function isLocalNativeRoute(route: RouteCostFunding): boolean {
+	if (typeof route.runtime === "object" && route.runtime?.tier === "local-native") return true;
+	const resolved = route.funding ?? null;
+	return resolved !== null && resolved.status === "detected" && resolved.detection.signal === "local-native";
+}
+
 /**
  * True when USD spend ceilings (`safety.limits.sessionCostUsd`) apply to a route:
  * only pay-per-token routes carry a spend ceiling; subscription-funded and local/free routes do not.
  */
 export function routeCarriesSpendCeiling(route: RouteCostFunding): boolean {
-	if (
-		isSubscriptionFundedRoute(route) ||
-		isLocalFundedRoute(route) ||
-		(typeof route.runtime === "object" && route.runtime?.tier === "local-native") ||
-		route.pricedBy === "free"
-	)
-		return false;
+	if (isSubscriptionFundedRoute(route) || route.pricedBy === "free") return false;
+	// Explicit rates or catalog/provider pricing still count against spend even on a local-native runtime.
+	const priced =
+		route.pricedBy === "connection-rates" || route.pricedBy === "catalog" || route.pricedBy === "provider";
+	if (!priced && (isLocalFundedRoute(route) || isLocalNativeRoute(route))) return false;
 	return route.pricedBy === "none" ? route.reportsCallCost === true : true;
 }
 

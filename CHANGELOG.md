@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- An unpriced local model on a pool `pancode configure` detected is no longer refused at the session spend ceiling; a connection with explicit rates still counts against it.
+- Default route planning no longer gives `side` an unavailable `main` model, and the Ollama `cloud` naming rule no longer marks other local servers' models as hosted.
+- Route rows show the data class of the model dispatch actually sends, `pancode doctor` no longer warns of a model swap for `qwen3` versus `qwen3:latest`, and Ollama discovery keeps the model list when the residency answer is malformed.
+- System One status reports a chat-engine route with no model as unavailable instead of active.
 - Read-only shell commands such as `git show HEAD@{0}`, `rg "TODO$" src`, `git branch --list`, `rg --pretty` and `git status && (git diff --stat)` count as reading again, so repeated identical reads are caught.
 - GNU `tar` commands whose bundled flags include `H` or `L` again name the right archive and directory to the safety checks.
 - A native background update records its result before restarting the idle desktop app, so a successful install is no longer lost, and a failed restart stays visible in `pancode doctor`.

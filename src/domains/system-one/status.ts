@@ -63,6 +63,11 @@ function routeReading(input: StatusInput, resolved: ResolvedDecideEngine): { act
 		if (!runtimeHasChat && resolved.connection.capabilities?.chat !== true) {
 			return { problem: `runtime '${runtimeId}' has no chat wire` };
 		}
+		if ((resolved.engine.model ?? resolved.connection.defaultModel) === undefined) {
+			return {
+				problem: `no model: name one on the engine or give connection '${resolved.connection.id}' a default model`,
+			};
+		}
 	}
 	const required = bootMeta?.credentialsEnvVar;
 	if (required !== undefined && input.hasCredential?.(runtimeId, required) === false) {

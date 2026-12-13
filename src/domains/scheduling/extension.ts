@@ -110,17 +110,17 @@ export function createSchedulingBundle(
 		const free =
 			connection.pricing === "free" ||
 			(connection.pricing !== undefined && Object.values(connection.pricing).every((rate) => (rate ?? 0) === 0));
+		const priced = connection.pricing !== undefined && !free;
+		const runtime = getRuntimeRegistry().get(connection.runtime);
 		const defs = current.funding;
 		const binding = connection.funding;
 		const pool = binding !== undefined && Object.hasOwn(defs, binding.pool) ? defs[binding.pool] : undefined;
 		const observation =
-			pool?.scheme === "detected"
-				? connectionFundingEvidence(connection, getRuntimeRegistry().get(connection.runtime)).observation
-				: undefined;
+			pool?.scheme === "detected" ? connectionFundingEvidence(connection, runtime).observation : undefined;
 		return {
-			runtime: connection.runtime,
+			runtime: runtime ?? connection.runtime,
 			funding: resolveFundingBinding(defs, binding, observation),
-			...(free ? { pricedBy: "free" as const } : {}),
+			...(free ? { pricedBy: "free" as const } : priced ? { pricedBy: "connection-rates" as const } : {}),
 		};
 	}
 
@@ -169,7 +169,9 @@ export function createSchedulingBundle(
 					if (ceilingUsd <= 0) return;
 					const route =
 						routeFundingForConnection(currentSettings(), payload?.connectionId) ??
-						(payload?.runtimeId ? { runtime: payload.runtimeId } : undefined);
+						(payload?.runtimeId
+							? { runtime: getRuntimeRegistry().get(payload.runtimeId) ?? payload.runtimeId }
+							: undefined);
 					const spend = spendNow();
 					const verdict = budgetVerdict(ceilingUsd, spend.usd, route);
 					if (verdict !== "under") {

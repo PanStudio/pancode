@@ -348,9 +348,13 @@ export function routeKeyOf(path: string): string | null {
 	return key;
 }
 
+/** Matches the `SettingWrite.path` maxLength contract so oversized connection ids are marked read-only. */
+const MAX_SETTING_WRITE_PATH_LENGTH = 200;
+
 /** `connections.<id>.data`: one connection's data class declaration (`yours`, `no-retention`, `hosted`, or a per-model map). */
-function connectionDataIdOf(path: string): string | null {
+export function connectionDataIdOf(path: string): string | null {
 	if (!path.startsWith("connections.") || !path.endsWith(".data")) return null;
+	if (path.length > MAX_SETTING_WRITE_PATH_LENGTH) return null;
 	const id = path.slice("connections.".length, -".data".length);
 	if (
 		!id ||
