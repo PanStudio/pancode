@@ -256,7 +256,7 @@ function describeAdmissionFailure(input: {
 	return [
 		`dispatch: admission timed out after ${Math.round(input.waitedMs)}ms waiting for a worker slot`,
 		` (${where}${queued}).`,
-		" Wait for running work to settle, dispatch fewer runs at once, or raise budget.concurrency.",
+		" Wait for running work to settle, dispatch fewer runs at once, or raise fleet.concurrency.",
 	].join("");
 }
 

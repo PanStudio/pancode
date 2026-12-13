@@ -191,9 +191,13 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 			const errorMessage = foldAssistantCall(event.message, tokenMeter, upstreamResponses, null);
 			if (errorMessage !== null) delegation.failureMessage = errorMessage;
 		}
-		if (event.type === "pancode_permission_resolved" && event.payload && typeof event.payload.tool === "string") {
-			const requestId =
-				typeof event.payload.requestId === "string" ? event.payload.requestId : `delegation-permission-${Date.now()}`;
+		if (
+			event.type === "pancode_permission_resolved" &&
+			event.payload &&
+			typeof event.payload.tool === "string" &&
+			typeof event.payload.requestId === "string"
+		) {
+			const requestId = event.payload.requestId;
 			const origin =
 				delegation.runIdForPermissionAudit !== null
 					? `delegation:${delegation.runIdForPermissionAudit}`
@@ -207,7 +211,7 @@ export async function spawnAcpPeer(rt: DispatchRuntime, delegation: AdmittedDele
 				requestId,
 				...(req.ownerSessionId ? { sessionId: req.ownerSessionId } : {}),
 				origin,
-				requestedBy: delegation.runIdForPermissionAudit ?? undefined,
+				...(delegation.runIdForPermissionAudit !== null ? { requestedBy: delegation.runIdForPermissionAudit } : {}),
 				rejection: { short: reason, detail: reason, hints: [] },
 			});
 			emitApproval(context.bus, "approval.resolved", {

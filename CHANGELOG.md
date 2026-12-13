@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A dispatch that times out waiting for a worker slot now tells you to raise `fleet.concurrency`, the setting that sets the cap. It used to name `budget.concurrency`, which does not exist.
 - A run's owner or grant record that cannot be written, for example on a full disk, now prints a dispatch diagnostic naming the file. It used to be dropped silently, so another PanCode process never followed the run or showed its pending question.
 - `pancode fleet verify` now reports a fleet root whose owning process died before the root sealed as unavailable with reason `unsealed`, and `--exit-code` exits 1, also after startup recovery has recorded the dead owner. It used to answer pending, and `--exit-code` returned 75 on every call, so a script waiting for it to settle never ended.
 - When a dispatch's capacity slot cannot be handed back to the shared admission store, PanCode retries the release on its next heartbeat and reports it. It used to keep the slot taken until the process exited, and a run whose finish had already failed could end without its failed event.
