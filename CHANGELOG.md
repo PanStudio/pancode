@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Glob character classes work the same with or without fd installed: `[a-c]` is a range and `[!x]` or `[^x]` excludes, in find patterns, packed source members and the `paths:` of project rules.
+- Glob character classes in the built-in matcher now work as ranges and exclusions: `[a-c]` matches a, b or c and `[!x]` or `[^x]` matches any other character, in find patterns without fd, packed source members and the `paths:` of project rules.
 - Without ripgrep installed, grep with context lines no longer prints overlapping lines twice or shows a match as a context line.
 - Paging a stored tool result with `detail` no longer drops or garbles a non-ASCII character at a page boundary, and extension tool output cut at its size limit no longer ends in a broken character.
 - A scheduled `job` command starts the program through the path it was found at, so a virtualenv Python or a command such as `kubectl` that links to a multi-call program runs as itself.
