@@ -8,8 +8,6 @@
  */
 import type {
 	CollectivesAudience,
-	CollectivesCursor,
-	CollectivesDeltas,
 	CollectivesRights,
 	CollectivesSnapshot,
 	ScopedCollective,
@@ -220,37 +218,6 @@ export function summarizeSnapshot(snapshot: CollectivesSnapshot): CollectivesSna
 		totalCount: items.length,
 		damageEntries,
 		items,
-	};
-}
-
-interface CollectivesDeltaState {
-	readonly cursor: CollectivesCursor;
-	readonly needsResync: boolean;
-	readonly resyncReason: string | null;
-	readonly more: boolean;
-	readonly needsRefresh: boolean;
-	readonly newEntryCount: number;
-}
-
-/** Pure transition for a paged `/deltas` answer (or a `resync` notice). */
-export function applyDeltaPage(currentCursor: CollectivesCursor, page: CollectivesDeltas): CollectivesDeltaState {
-	if (page.resync) {
-		return {
-			cursor: currentCursor,
-			needsResync: true,
-			resyncReason: page.reason,
-			more: false,
-			needsRefresh: true,
-			newEntryCount: 0,
-		};
-	}
-	return {
-		cursor: page.cursor,
-		needsResync: false,
-		resyncReason: null,
-		more: page.more,
-		needsRefresh: page.entries.length > 0,
-		newEntryCount: page.entries.length,
 	};
 }
 

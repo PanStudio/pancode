@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ContextActivityPayload, ContextOperation, ContextOperationFact } from "../../contracts/wire.js";
 import type { StatusTone } from "../design/status.js";
+import { sentence } from "../design/text-match.js";
 
 /** One fact of the summary line: a verb and what it applied to, either counted or named. */
 export interface ContextWorkPart {
@@ -123,10 +124,6 @@ function duration(ms: number): string {
 /** Progress text can carry file names and provider output; one tidy line is all a status needs. */
 function oneLine(value: string): string {
 	return value.replace(/\s+/g, " ").trim();
-}
-
-function sentence(value: string): string {
-	return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 function factPart(fact: ContextOperationFact, previewed: boolean): Omit<ContextWorkPart, "key"> {

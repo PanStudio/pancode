@@ -6,6 +6,7 @@
 
 import type { Program } from "../../contracts/programs.js";
 import type { StatusTone } from "../design/status.js";
+import { matchesText } from "../design/text-match.js";
 
 export interface ToolResolution {
 	label: string;
@@ -53,12 +54,7 @@ export function matchesTool(tool: Program, query: string, filter: ToolFilter): b
 		(filter === "available" && available) ||
 		(filter === "missing" && !available && tool.supported) ||
 		(filter === "unsupported" && !tool.supported);
-	return (
-		matchesState &&
-		`${tool.id} ${tool.summary} ${tool.version} ${toolResolution(tool).label}`
-			.toLocaleLowerCase("en-US")
-			.includes(query.trim().toLocaleLowerCase("en-US"))
-	);
+	return matchesState && matchesText(query, [tool.id, tool.summary, tool.version, toolResolution(tool).label]);
 }
 export function operationUnsettled(operationId: string | null, status: string | undefined): boolean {
 	return operationId !== null && status !== "succeeded" && status !== "failed" && status !== "cancelled";

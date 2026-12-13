@@ -5,6 +5,7 @@
 // running tool on the collapsed summary line so a silent run still tells the operator what is
 // happening. No server field is added for any of it.
 
+import { countNoun } from "../../../../src/core/views/count-words.js";
 import type { TimelineItem } from "../../contracts/sessions.js";
 import { STATUS_GLYPHS } from "../design/status-model.js";
 import { readGateway, toolNameOf } from "./gateway-model.js";
@@ -35,8 +36,6 @@ export interface ActivitySummary {
 	/** True when something in the group needs the operator's eyes right now. */
 	readonly attention: boolean;
 }
-
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 /**
  * `TimelineItem.status` is an open string carrying the raw ACP status, so this maps the values the
@@ -106,16 +105,16 @@ export function summarizeActivity(items: readonly TimelineItem[], decisions?: Ca
 		label = `Approval needed${queued > 0 ? ` · ${queued} queued` : ""}`;
 		tone = "warning";
 	} else if (running > 0) {
-		label = `${plural(running, noun)} running${completed > 0 ? ` · ${completed} done` : ""}${queued > 0 ? ` · ${queued} queued` : ""}`;
+		label = `${countNoun(running, noun)} running${completed > 0 ? ` · ${completed} done` : ""}${queued > 0 ? ` · ${queued} queued` : ""}`;
 		tone = "action";
 	} else if (queued > 0) {
-		label = `${plural(queued, noun)} queued${completed > 0 ? ` · ${completed} done` : ""}`;
+		label = `${countNoun(queued, noun)} queued${completed > 0 ? ` · ${completed} done` : ""}`;
 		tone = "action";
 	} else if (failed > 0) {
-		label = `${plural(failed, noun)} failed${completed > 0 ? ` · ${completed} completed` : ""}`;
+		label = `${countNoun(failed, noun)} failed${completed > 0 ? ` · ${completed} completed` : ""}`;
 		tone = "error";
 	} else if (unknown > 0) {
-		label = `${plural(unknown, noun)} with no reported outcome${completed > 0 ? ` · ${completed} completed` : ""}`;
+		label = `${countNoun(unknown, noun)} with no reported outcome${completed > 0 ? ` · ${completed} completed` : ""}`;
 		tone = "warning";
 	} else {
 		const endings = (
@@ -127,10 +126,12 @@ export function summarizeActivity(items: readonly TimelineItem[], decisions?: Ca
 		).filter(([count]) => count > 0);
 		if (completed === 0 && endings.length > 0) {
 			// The first count carries the noun: "1 tool refused · 1 canceled".
-			label = endings.map(([count, word], index) => `${index === 0 ? plural(count, noun) : count} ${word}`).join(" · ");
+			label = endings.map(([count, word], index) => `${index === 0 ? countNoun(count, noun) : count} ${word}`).join(" · ");
 			tone = "neutral";
 		} else {
-			label = [`${plural(completed, noun)} completed`, ...endings.map(([count, word]) => `${count} ${word}`)].join(" · ");
+			label = [`${countNoun(completed, noun)} completed`, ...endings.map(([count, word]) => `${count} ${word}`)].join(
+				" · ",
+			);
 			tone = "success";
 		}
 	}
@@ -198,7 +199,7 @@ type Phrase = (count: number) => string;
 const counted =
 	(verb: string, singular: string, pluralNoun = `${singular}s`): Phrase =>
 	(count) =>
-		`${verb} ${count} ${count === 1 ? singular : pluralNoun}`;
+		`${verb} ${countNoun(count, singular, pluralNoun)}`;
 const DIGEST_PHRASES: Readonly<Record<string, Phrase>> = {
 	read: counted("read", "file"),
 	ls: counted("listed", "folder"),
@@ -210,18 +211,17 @@ const DIGEST_PHRASES: Readonly<Record<string, Phrase>> = {
 	dispatch: counted("delegated", "task"),
 	finish: (count) => (count === 1 ? "declared completion" : `declared completion ${count} times`),
 	"change:done": counted("changed", "file"),
-	"change:rejected": (count) => `${plural(count, "change")} denied`,
-	"change:refused": (count) => `${plural(count, "change")} refused`,
-	"change:failed": (count) => `${plural(count, "change")} failed`,
-	"change:canceled": (count) => `${plural(count, "change")} canceled`,
-	"change:open": (count) => `${plural(count, "change")} in progress`,
-	unknown: (count) => `${plural(count, "tool")} with no reported outcome`,
+	"change:rejected": (count) => `${countNoun(count, "change")} denied`,
+	"change:refused": (count) => `${countNoun(count, "change")} refused`,
+	"change:failed": (count) => `${countNoun(count, "change")} failed`,
+	"change:canceled": (count) => `${countNoun(count, "change")} canceled`,
+	"change:open": (count) => `${countNoun(count, "change")} in progress`,
+	unknown: (count) => `${countNoun(count, "tool")} with no reported outcome`,
 };
 /** Tools that share one phrase share one tally, so a grep and a find read "ran 2 searches", not the phrase twice. */
 const DIGEST_KINDS: Readonly<Record<string, string>> = {
 	bash: "command",
 	run_script: "command",
-	safe_exec: "command",
 	grep: "search",
 	find: "search",
 	code_nav: "search",
@@ -301,7 +301,7 @@ export function activityDigest(items: readonly TimelineItem[], decisions?: CallD
 			if (key === "other") return `used ${tally.calls} ${tally.calls === 1 ? "other tool" : "other tools"}`;
 			const count = BY_PATH.has(key) && tally.paths.size > 0 ? tally.paths.size : tally.calls;
 			const phrase = DIGEST_PHRASES[key]?.(count) ?? "";
-			return phrase.length > 0 && count !== tally.calls ? `${phrase} in ${plural(tally.calls, "call")}` : phrase;
+			return phrase.length > 0 && count !== tally.calls ? `${phrase} in ${countNoun(tally.calls, "call")}` : phrase;
 		})
 		.filter((phrase) => phrase.length > 0)
 		.join(", ");

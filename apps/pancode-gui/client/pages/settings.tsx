@@ -21,15 +21,13 @@ import {
 	settingFamilies,
 	settingValue,
 } from "./config-map-model.js";
-import { ConnectionSetup } from "./connection-onboarding.js";
 import { settingsScopeInput } from "./settings-control-model.js";
-import { SettingsControlsView } from "./settings-controls.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
 import "../design/facts.css";
 import "./settings.css";
 import { useRevealCurrent } from "../interaction/use-reveal-current.js";
 
-export function SettingsPage({ client, view }: { client: Client; view: "settings" | "effective" | "why" }) {
+export function SettingsPage({ client, view }: { client: Client; view: "effective" | "why" }) {
 	const selection = useWorkspaceSelection(client);
 	const { id } = selection;
 	const resolved = !selection.workspaces.isPending && !selection.missing;
@@ -45,7 +43,7 @@ export function SettingsPage({ client, view }: { client: Client; view: "settings
 		queryFn: () => client.call(routes.settingsReport, settingsScopeInput(id ?? null)),
 		// The map's first figure and its source counts are read from the same effective values. With no
 		// workspace open, both are the user layer's alone.
-		enabled: (view === "effective" || view === "why") && resolved,
+		enabled: resolved,
 	});
 	const graph = useQuery({
 		queryKey: ["config-graph", id],
@@ -56,28 +54,14 @@ export function SettingsPage({ client, view }: { client: Client; view: "settings
 				: client.call(routes.userConfigGraph, emptyInput),
 		enabled: resolved && view === "why",
 	});
-	const panel =
-		view === "settings"
-			? PANELS.settings
-			: view === "effective"
-				? PANELS.settingsEffective
-				: id
-					? PANELS.configMap
-					: PANELS.configMapUser;
+	const panel = view === "effective" ? PANELS.settingsEffective : id ? PANELS.configMap : PANELS.configMapUser;
 	const families = settings.data ? settingFamilies(settings.data.rows, filter) : [];
 	const map = graph.data ? configMap(graph.data, settings.data ?? null) : null;
 	return (
 		<section className="settings-inspection">
 			<PanelHeading panel={panel} level={1} />
 			<WorkspacePicker selection={selection} purpose="settings" />
-			{view !== "settings" && <ConfigurationTabs id={id} active={view} />}
-			{!id && view === "settings" && !selection.workspaces.isPending && (
-				<>
-					<ConnectionSetup />
-					<SettingsControlsView key="user" client={client} workspaceId={null} />
-				</>
-			)}
-			{view === "settings" && id && <SettingsControlsView key={id} client={client} workspaceId={id} />}
+			<ConfigurationTabs id={id} active={view} />
 			{view === "effective" &&
 				!selection.workspaces.isPending &&
 				(settings.isPending ? (
@@ -373,7 +357,6 @@ export function SettingsPage({ client, view }: { client: Client; view: "settings
 						<Boundary panel={panel} />
 					</>
 				) : null)}
-			{view === "settings" && id && <Boundary panel={panel} />}
 		</section>
 	);
 }

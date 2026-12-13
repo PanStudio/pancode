@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Multi-word search in the desktop app's Settings, Hub, Programs, System health, External coding agents, Effective settings and setup wizard now matches separate terms in any order across fields.
 - In the desktop app, "Forget this browser" now clears saved prompt history, unsent attachment drafts and unsubmitted interview answers, deleting a saved task also clears its attachment draft, and hidden tabs stop refreshing session activity so idle agents can park.
 - In the desktop app, multi-edit approval previews that fill the 400-row cap now mark dropped edits as truncated, sidebar Rename and Delete menu items disable when the server would refuse them, "Report a problem" with no open project shows a notice instead of popping up later, Research and Arena cancel buttons disable while pending and show errors, Traces caps loaded pages and stops polling past page 1, Skills honours `?workspace=`, Metrics is searchable from Explore and the command palette, and applying a Hub plan refreshes the Verifiers tab.
 - The desktop app's `fleet.rosters` settings editor now edits `label`, `route`, `color` and `agent` fields matching the validator so saved rosters pass validation, the usage report omits the unused `opportunities` field, and the generated OpenAPI document keeps `properties` and `patternProperties` maps inline instead of hoisting them into `$ref` objects.

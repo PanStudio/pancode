@@ -87,14 +87,6 @@ export function turnAriaLabel(turn: ChatTurn, row?: Pick<Turn, "startedAt">): st
 	return `Request: ${request.text.slice(0, 80)}`;
 }
 
-/**
- * The streaming-tail rule. Only the last segment of a live turn can still grow, so every earlier
- * segment is lexed once, canonically, even while the turn runs.
- */
-export function segmentSettled(live: boolean, index: number, total: number): boolean {
-	return !live || index < total - 1;
-}
-
 export interface ResponseAuthor {
 	readonly name: string;
 	/** True when PanCode named a delegated worker, which outranks the orchestrator. */
@@ -239,8 +231,4 @@ export function observeStart(id: string, nowMs: number, floorMs = Number.NaN): n
 	const start = Number.isFinite(floorMs) ? Math.max(nowMs, floorMs) : nowMs;
 	observedStarts.set(id, start);
 	return start;
-}
-
-export function resetObservedStarts(): void {
-	observedStarts.clear();
 }

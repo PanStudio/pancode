@@ -206,8 +206,8 @@ export function SessionOverview({
 	});
 	const branches = tree.data ? branchView(tree.data) : null;
 	const tip = branches?.rows.filter((row) => row.tip && row.active).at(-1) ?? null;
-	const ledger = useContextLedger(client, session.id, settled, active && more && open && !!capabilities.data?.context);
-	const usage = useSessionUsage(client, session.id, settled, active && more && open && !!capabilities.data?.telemetry);
+	const ledger = useContextLedger(client, session.id, active && more && open && !!capabilities.data?.context);
+	const usage = useSessionUsage(client, session.id, active && more && open && !!capabilities.data?.telemetry);
 	const view = board.data ? boardView(board.data) : null;
 	const plan = session.telemetry?.plan ? livePlanView(session.telemetry.plan) : (view?.plan ?? null);
 	const workspace = session.telemetry?.workspace;

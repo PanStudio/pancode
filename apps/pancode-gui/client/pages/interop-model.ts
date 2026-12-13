@@ -8,6 +8,7 @@
 import type { Interop } from "../../contracts/system.js";
 import { formatTime } from "../api/clock.js";
 import type { StatusTone } from "../design/status.js";
+import { matchesText } from "../design/text-match.js";
 
 export type InteropAgent = Interop["agents"][number];
 
@@ -161,12 +162,14 @@ export function matchesAgent(agent: InteropAgent, query: string, filter: Interop
 		(filter === "offers" && agent.wiring === "proposed") ||
 		(filter === "unknown" &&
 			(agent.presence === "unknown" || agent.wiring === "unknown" || agent.inventory.status === "unknown"));
-	const text = [
-		agent.label,
-		agent.kind,
-		wiringMark(agent).label,
-		presenceMark(agent).label,
-		...agent.inventory.items.map((item) => item.name),
-	].join(" ");
-	return state && text.toLocaleLowerCase("en-US").includes(query.trim().toLocaleLowerCase("en-US"));
+	return (
+		state &&
+		matchesText(query, [
+			agent.label,
+			agent.kind,
+			wiringMark(agent).label,
+			presenceMark(agent).label,
+			...agent.inventory.items.map((item) => item.name),
+		])
+	);
 }

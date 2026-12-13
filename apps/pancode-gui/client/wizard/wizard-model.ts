@@ -10,6 +10,9 @@
 // order of the steps and what each answer means. Nothing here decides what to ask next.
 
 import type { SetupAnswer, SetupState } from "../../contracts/setup.js";
+import { matchesText } from "../design/text-match.js";
+
+export { sentence } from "../design/text-match.js";
 
 export type Prompt = NonNullable<SetupState["prompt"]>;
 type SelectPrompt = Extract<Prompt, { kind: "select" }>;
@@ -676,14 +679,6 @@ function savedSummary(recap: readonly Recap[]): string[] {
 	});
 }
 
-/** A sentence from a fragment the CLI printed: capitalised, with a full stop. */
-export function sentence(text: string): string {
-	const trimmed = text.trim();
-	if (trimmed === "") return "";
-	const cap = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-	return /[.!?]$/u.test(cap) ? cap : `${cap}.`;
-}
-
 /** What the child is doing while no prompt is open, in the words the setup shows. */
 export function workingLabel(read: ReadMessages, after: WizardView | null = null): string {
 	if (read.signIn) return "Waiting for you to finish signing in";
@@ -888,10 +883,9 @@ export const textAnswer = (prompt: Prompt, value: string): SetupAnswer => ({
 });
 export const backAnswer = (prompt: Prompt): SetupAnswer => ({ promptId: prompt.id, action: "back" });
 
-/** Case-folded substring match over what a person sees on a tile. */
+/** Case-folded term match over what a person sees on a tile. */
 export function matches(text: readonly string[], query: string): boolean {
-	const needle = query.trim().toLocaleLowerCase();
-	return needle === "" || text.some((part) => part.toLocaleLowerCase().includes(needle));
+	return matchesText(query, text);
 }
 
 /** The model to start on: the CLI's own default, else the first listed. */

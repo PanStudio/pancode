@@ -10,6 +10,7 @@ import type { HubAgents, HubComponent, HubExtensions, HubVerifiers } from "../..
 import { finite } from "../api/narrow.js";
 import { humanizeKey } from "../design/facts-model.js";
 import { inspectionTabIndex } from "../design/run-inspection-model.js";
+import { matchesText } from "../design/text-match.js";
 
 export type Agent = Static<typeof HubAgents>["agents"][number];
 export type Resource = Static<typeof HubComponent>;
@@ -121,19 +122,16 @@ export function skillCard(skill: Resource): SkillCard {
 	};
 }
 
-/** Every string a record carries, at any depth, case-folded for the free-text filter. */
+/** Every string a record carries, at any depth, for the free-text filter. */
 function searchText(value: unknown, depth = 0): string {
-	if (typeof value === "string") return value.toLocaleLowerCase("en-US");
+	if (typeof value === "string") return value;
 	if (!value || typeof value !== "object" || depth > 4) return "";
 	return Object.values(value)
 		.map((item) => searchText(item, depth + 1))
 		.filter(Boolean)
 		.join(" ");
 }
-export const matchesQuery = (value: unknown, query: string): boolean => {
-	const needle = query.trim().toLocaleLowerCase("en-US");
-	return !needle || searchText(value).includes(needle);
-};
+export const matchesQuery = (value: unknown, query: string): boolean => matchesText(query, [searchText(value)]);
 
 /**
  * Where an arrow key moves a tab selection. Left and right wrap, Home and End jump, and every other

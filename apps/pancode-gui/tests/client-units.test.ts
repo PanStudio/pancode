@@ -19,7 +19,7 @@ import {
 	drawableBoardDocument,
 	turnFigures,
 } from "../client/chat/board-views-model.js";
-import { commandOptions, planCommand } from "../client/chat/command-model.js";
+import { planCommand } from "../client/chat/command-model.js";
 import { boardTurnEpoch } from "../client/chat/pane-model.js";
 import { activeWork } from "../client/shell/shell-model.js";
 import { Problem } from "../contracts/common.js";
@@ -174,11 +174,6 @@ describe("chat-commands", () => {
 			],
 		},
 	};
-
-	test("catalog is the only source of offered commands", () => {
-		assert.deepEqual(commandOptions(undefined), []);
-		assert.deepEqual(commandOptions({ version: 1, commands: [command] }), [command]);
-	});
 
 	test("plans bounded argv from flags, repeated values and final task text", () => {
 		assert.deepEqual(

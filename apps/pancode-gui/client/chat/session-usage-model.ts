@@ -126,34 +126,27 @@ function spendTotals(spend: Spend): SpendTotal[] {
 				{ label: "Model calls", value: spend.calls ?? "not recorded", factRef: spend.refs.calls },
 			];
 }
-export function usageTotals(usage: SessionUsage): SpendTotal[] {
-	return spendTotals(sessionSpend({ usage }));
-}
 export interface UsageRow {
 	key: string;
 	route: string;
 	tokens: string;
 	cost: string;
 	calls: string | null;
-	beside: string | null;
 	refs: { tokens: string | null; cost: string | null };
 }
-export function usageRows(usage: SessionUsage, _detail: "summary" | "fields" = "summary"): UsageRow[] {
+export function usageRows(usage: SessionUsage): UsageRow[] {
 	return usage.telemetry.cost.groups.map((group) => ({
 		key: group.key,
 		route: group.key,
 		tokens: tokensText(group.tokens.display),
 		cost: stripUsageClause(group.usd.display),
 		calls: group.calls.display,
-		beside: null,
 		refs: { tokens: group.tokens.ref ?? null, cost: group.usd.ref ?? null },
 	}));
 }
-export function usageCoverageNotes(_usage: SessionUsage): string[] {
-	return [
-		"Cache reads and writes are separate model prompt-cache fields. Provider token fields can overlap, so they do not establish additive shares, a cache hit rate, or cost savings.",
-	];
-}
+export const USAGE_COVERAGE_NOTES: readonly string[] = [
+	"Cache reads and writes are separate model prompt-cache fields. Provider token fields can overlap, so they do not establish additive shares, a cache hit rate, or cost savings.",
+];
 
 /**
  * The usage read asks the agent for the session fold, its cost groups and the provider quota at once; a build that

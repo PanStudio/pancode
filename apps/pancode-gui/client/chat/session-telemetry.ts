@@ -48,9 +48,8 @@ export function useContextWork(client: Client, sessionId: string) {
 	}).data;
 }
 
-// `_settled` is the callers' settled-turn count. The key reads the snapshot's settle key instead, because the count
-// stops changing in a long task.
-export function useContextLedger(client: Client, sessionId: string, _settled: number, enabled: boolean) {
+// The key reads the snapshot's settle key instead of a settled-turn count, because a count stops changing in a long task.
+export function useContextLedger(client: Client, sessionId: string, enabled: boolean) {
 	const queries = useQueryClient();
 	const settled = useSettledKey(client, sessionId);
 	const live = useSessionTelemetry(client, sessionId)?.usage?.context;
@@ -95,7 +94,7 @@ export function useContextLedger(client: Client, sessionId: string, _settled: nu
  * The session's accounting and provider quota, read only from a build that reports all of it. Its failures are shown
  * in the Usage view; the header chips and the Session column read it in the background and stay quiet.
  */
-export function useSessionUsage(client: Client, sessionId: string, _settled: number, enabled: boolean) {
+export function useSessionUsage(client: Client, sessionId: string, enabled: boolean) {
 	const scope = sessionReadScope(sessionId);
 	const settled = useSettledKey(client, sessionId);
 	const readable =

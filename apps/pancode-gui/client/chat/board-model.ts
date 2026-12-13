@@ -4,6 +4,7 @@
 // the `tasks` command family accepts for their state; the plan and the decisions are PanCode's
 // report and carry none. Pure, so the wording and the permitted actions are testable without a DOM.
 
+import { countNoun } from "../../../../src/core/views/count-words.js";
 import type { DecisionSuperseded, MemoryProposed, SessionBoard } from "../../contracts/board.js";
 import type { StatusTone } from "../design/status.js";
 
@@ -85,12 +86,10 @@ function planState(status: string): [StatusTone, string] {
 	}
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 function acceptance(task: SessionBoard["operatorTasks"][number]) {
 	const parts = [
 		task.expectedOutputs.length ? `expects ${task.expectedOutputs.join(", ")}` : "",
-		task.verificationChecks ? `${plural(task.verificationChecks, "declared check")}` : "",
+		task.verificationChecks ? countNoun(task.verificationChecks, "declared check") : "",
 	].filter(Boolean);
 	return parts.join(" · ");
 }
@@ -110,7 +109,7 @@ export function memoryLine(memory: SessionBoard["memory"]): string {
 	if (memory === null) return "PanCode does not report task memory here.";
 	if (!memory.enabled) return "Task memory is off.";
 	const tier = memory.tier === "llm" ? "model tier" : "rules tier";
-	return `Task memory is on, ${tier}, ${plural(memory.entries, "entry", "entries")}${memory.stepInFlight ? ", updating now" : ""}.`;
+	return `Task memory is on, ${tier}, ${countNoun(memory.entries, "entry", "entries")}${memory.stepInFlight ? ", updating now" : ""}.`;
 }
 
 export function boardView(board: SessionBoard): BoardView {
