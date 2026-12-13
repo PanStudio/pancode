@@ -198,17 +198,10 @@ function patchSettingsDelta(
 			continue;
 		}
 		const targetVal = target[key];
-		if (isPlainObject(prevVal) && isPlainObject(nextVal)) {
-			if (isPlainObject(targetVal)) {
-				patchSettingsDelta(targetVal, prevVal, nextVal);
-				continue;
-			}
-			if (targetVal === undefined) {
-				const created: Record<string, unknown> = {};
-				patchSettingsDelta(created, prevVal, nextVal);
-				if (Object.keys(created).length > 0) target[key] = created;
-				continue;
-			}
+		// A group the saved settings lack is written whole, so a required sibling is never left out.
+		if (isPlainObject(prevVal) && isPlainObject(nextVal) && isPlainObject(targetVal)) {
+			patchSettingsDelta(targetVal, prevVal, nextVal);
+			continue;
 		}
 		target[key] = structuredClone(nextVal);
 	}
