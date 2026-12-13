@@ -671,11 +671,14 @@ export async function runWriterLimitedBatch(
 	const board = { ledger: collective.ledger, collective: collective.collective };
 	const activeIds = new Set<string>();
 	const completed = new Map<DispatchRequest, CompletedRun>();
+	const abortGuard = createDispatchAbortGuard(deps.dispatch, () => activeIds, timeoutMs, signal);
 	const start = async (request: DispatchRequest): Promise<CompletedRun> => {
 		const ledgered = seated.get(request) ?? request;
 		const handle = await deps.dispatch.dispatch(ledgered);
 		activeIds.add(handle.runId);
 		try {
+			// A cancel or timeout that landed during spawn missed activeIds, so adopt aborts the run now.
+			abortGuard.adopt(handle.runId);
 			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
 			const value = await registered.completion;
 			const run = completeRun(deps, value.receipt, value.summary);
@@ -685,7 +688,6 @@ export async function runWriterLimitedBatch(
 			activeIds.delete(handle.runId);
 		}
 	};
-	const abortGuard = createDispatchAbortGuard(deps.dispatch, () => activeIds, timeoutMs, signal);
 	const readerSettled = Promise.allSettled(readers.map((request) => start(request)));
 	try {
 		let writerError: unknown;

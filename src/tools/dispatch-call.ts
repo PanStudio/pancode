@@ -39,19 +39,29 @@ export function createDispatchAbortGuard(
 	getRunIds: () => Iterable<string>,
 	timeoutMs: number | undefined,
 	signal: AbortSignal | undefined,
-): { isExpired(): boolean; dispose(): void } {
-	let expired = false;
+): { isExpired(): boolean; adopt(runId: string): void; dispose(): void } {
+	let expiredReason: AbortReason | undefined;
+	const aborted = new Set<string>();
+	const abortOne = (runId: string, reason: AbortReason): void => {
+		if (aborted.has(runId)) return;
+		aborted.add(runId);
+		dispatch.abort(runId, reason);
+	};
 	const abort = (bySignal: boolean): void => {
-		expired = true;
-		const reason = bySignal ? PARENT_CANCEL : ({ cause: "timeout", detail: `timed out after ${timeoutMs}ms` } as const);
-		for (const runId of getRunIds()) dispatch.abort(runId, reason);
+		// Keep the first expiry reason sticky because a second abort overwrites the receipt's cause.
+		expiredReason ??= bySignal ? PARENT_CANCEL : { cause: "timeout", detail: `timed out after ${timeoutMs}ms` };
+		const reason = expiredReason;
+		for (const runId of getRunIds()) abortOne(runId, reason);
 	};
 	const onSignalAbort = (): void => abort(true);
 	const timer = timeoutMs !== undefined ? setTimeout(() => abort(false), timeoutMs) : null;
 	signal?.addEventListener("abort", onSignalAbort, { once: true });
 	if (signal?.aborted) abort(true);
 	return {
-		isExpired: () => expired,
+		isExpired: () => expiredReason !== undefined,
+		adopt: (runId: string) => {
+			if (expiredReason !== undefined) abortOne(runId, expiredReason);
+		},
 		dispose: () => {
 			if (timer !== null) clearTimeout(timer);
 			signal?.removeEventListener("abort", onSignalAbort);
