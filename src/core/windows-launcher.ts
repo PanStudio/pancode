@@ -50,8 +50,10 @@ function windowsLauncherPin(arch: string): string | undefined {
 	}
 }
 
-/** Quote one argument so the MSVCRT rules (and Node's) read it back unchanged. */
-function quoteWindowsArgument(value: string): string {
+/** Quote one argument so CommandLineToArgvW (and MSVCRT / Node) read it back unchanged. */
+export function quoteWindowsArgument(value: string): string {
+	if ([...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+		throw new Error("Windows command-line arguments cannot contain control characters.");
 	if (value !== "" && !/[\s"]/.test(value)) return value;
 	return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 }

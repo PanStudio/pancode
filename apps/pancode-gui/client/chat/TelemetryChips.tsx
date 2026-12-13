@@ -14,7 +14,7 @@ import {
 	useTelemetrySession,
 } from "./session-telemetry.js";
 import type { Spend } from "./session-usage-model.js";
-import { chipFigures, contextFigure, quotaChip, sessionSpend, settledTurns } from "./session-usage-model.js";
+import { chipFigures, contextFigure, quotaChip, sessionSpend } from "./session-usage-model.js";
 import "./usage-panel.css";
 
 const RING = 2 * Math.PI * 6;
@@ -42,9 +42,8 @@ export const TelemetryChips = memo(function TelemetryChips({
 }) {
 	const open = state === "open";
 	const capabilities = useSessionCapabilities(client, sessionId, open);
-	const settled = settledTurns(turns);
-	const ledger = useContextLedger(client, sessionId, settled, open && !!capabilities.data?.context);
-	const usage = useSessionUsage(client, sessionId, settled, open && !!capabilities.data?.telemetry);
+	const ledger = useContextLedger(client, sessionId, open && !!capabilities.data?.context);
+	const usage = useSessionUsage(client, sessionId, open && !!capabilities.data?.telemetry);
 	const telemetry = useSessionTelemetry(client, sessionId);
 	// The live hint's ledger carries the same server displays as the ledger read (#434).
 	const live = telemetry?.usage?.context;

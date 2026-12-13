@@ -8,13 +8,13 @@ import { listableSessionId, sessionListFields } from "../../../../../src/acp/ses
 import { cwdHash } from "../../../../../src/core/cwd-hash.js";
 import { relativePathEscapes } from "../../../../../src/core/path-containment.js";
 import { pancodeStateDir } from "../../../../../src/core/xdg.js";
+import type { WorkspaceSessionEntry } from "../../../../../src/domains/session/history.js";
 import {
 	endAbandonedSession,
+	entriesHaveModelTurn,
 	listSessionWorkspaces,
 	listWorkspaceSessions,
-	type WorkspaceSessionEntry,
 } from "../../../../../src/domains/session/history.js";
-import type { SessionEntry } from "../../../../../src/domains/session/index.js";
 import {
 	readTreeBundle,
 	renderTranscriptMarkdown,
@@ -191,31 +191,6 @@ export function listSessionHistory(cwd: string): HistoryRow[] {
 }
 const TRANSCRIPT_LIMIT = 1_048_576;
 
-function entryHasAssistantContent(payload: unknown): boolean {
-	if (typeof payload === "string") return payload.trim().length > 0;
-	if (!payload || typeof payload !== "object") return false;
-	const record = payload as { text?: unknown; content?: unknown };
-	if (typeof record.text === "string" && record.text.trim().length > 0) return true;
-	if (!Array.isArray(record.content)) return false;
-	return record.content.some(
-		(block) =>
-			block &&
-			typeof block === "object" &&
-			((block as { type?: unknown }).type === "toolCall" ||
-				((block as { type?: unknown }).type === "text" &&
-					typeof (block as { text?: unknown }).text === "string" &&
-					(block as { text: string }).text.trim().length > 0)),
-	);
-}
-
-function hasModelTurn(entries: readonly SessionEntry[]): boolean {
-	return entries.some(
-		(entry) =>
-			entry.kind === "message" &&
-			(entry.role === "tool_call" || (entry.role === "assistant" && entryHasAssistantContent(entry.payload))),
-	);
-}
-
 /**
  * A saved session's history as the terminal's `/export` Markdown, read from the ledger in this thread, so a
  * session another process holds open can be read without loading it. Only a session this workspace's ledger
@@ -261,7 +236,7 @@ export function readStoredTranscript(cwd: string, id: string) {
 		if (error instanceof AppProblem) throw error;
 		throw notFound();
 	}
-	if (!hasModelTurn(bundle.entries)) throw notFound();
+	if (!entriesHaveModelTurn(bundle.entries)) throw notFound();
 	try {
 		sessionListFields(bundle.meta);
 	} catch {

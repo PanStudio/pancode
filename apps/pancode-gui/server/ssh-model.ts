@@ -11,7 +11,6 @@ export interface SshEndpoint {
 	readonly user?: string | null;
 	readonly port?: number | null;
 	readonly identityFile?: string | null;
-	readonly connectTimeoutSec?: number | null;
 	/** The host's worker entry; the CLI in front of its trailing `worker` word serves the GUI. */
 	readonly pancodeEntry?: string | null;
 }
@@ -38,19 +37,12 @@ function destination(endpoint: SshEndpoint): string[] {
 	return args;
 }
 
-function session(endpoint: SshEndpoint): string[] {
-	const timeout =
-		endpoint.connectTimeoutSec !== undefined &&
-		endpoint.connectTimeoutSec !== null &&
-		Number.isInteger(endpoint.connectTimeoutSec) &&
-		endpoint.connectTimeoutSec > 0
-			? endpoint.connectTimeoutSec
-			: DEFAULT_SSH_CONNECT_TIMEOUT_SEC;
+function session(): string[] {
 	return [
 		"-o",
 		"BatchMode=yes",
 		"-o",
-		`ConnectTimeout=${timeout}`,
+		`ConnectTimeout=${DEFAULT_SSH_CONNECT_TIMEOUT_SEC}`,
 		"-o",
 		"ServerAliveInterval=15",
 		"-o",
@@ -60,7 +52,7 @@ function session(endpoint: SshEndpoint): string[] {
 
 /** The command channel: a byte pipe, never a terminal, that carries the token in and the ready line out. */
 export function sshCommandArgs(endpoint: SshEndpoint, remoteCommand: string): string[] {
-	return [...session(endpoint), "-T", ...destination(endpoint), endpoint.host, "--", remoteCommand];
+	return [...session(), "-T", ...destination(endpoint), endpoint.host, "--", remoteCommand];
 }
 
 /** What the forward prints once ssh holds its local port; ssh runs LocalCommand only after its forwards are set up. */
@@ -72,7 +64,7 @@ export const FORWARD_HELD_LINE = "pancode-forward-held";
  */
 export function sshForwardArgs(endpoint: SshEndpoint, localPort: number, remotePort: number): string[] {
 	return [
-		...session(endpoint),
+		...session(),
 		"-N",
 		"-o",
 		"ExitOnForwardFailure=yes",

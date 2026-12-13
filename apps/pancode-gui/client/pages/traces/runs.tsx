@@ -10,6 +10,7 @@ import { tokensText } from "../../chat/session-usage-model.js";
 import { PanelEmpty } from "../../design/panel.js";
 import { InspectionError, InspectionSummary, LoadOlder } from "../../design/run-inspection.js";
 import { quantityText } from "../../telemetry/quantity-model.js";
+import { ARTIFACT_MAX_PAGES } from "../artifact-pagination.js";
 import { inspectionSort, listDestination, sortInspectionRecords } from "../run-inspection-model.js";
 import "../run-inspection.css";
 import { emptyState } from "../../design/panel-model.js";
@@ -32,7 +33,8 @@ export function TraceRuns({ client }: { client: Client }) {
 				query: { ...filter, limit: 50, ...(pageParam ? { cursor: pageParam } : {}) },
 			}),
 		getNextPageParam: (page) => page.nextCursor,
-		refetchInterval: 5000,
+		maxPages: ARTIFACT_MAX_PAGES,
+		refetchInterval: (query) => ((query.state.data?.pages.length ?? 1) > 1 ? false : 5000),
 	});
 	const loaded = runs.data?.pages.flatMap((page) => page.runs) ?? [];
 	const ordered = sortInspectionRecords(loaded, sort, (run) => ({

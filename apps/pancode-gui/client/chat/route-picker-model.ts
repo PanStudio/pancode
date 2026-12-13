@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { ACP_CONNECTION_MODEL_LIMIT } from "../../contracts/runtime.js";
 import type { SessionConfig, SetConfigOption } from "../../contracts/session-config.js";
 import type { AcpSafeSettings as SafeSettings } from "../../contracts/wire.js";
 import { formatTime } from "../api/clock.js";
-import { ACP_CONNECTION_MODEL_LIMIT, catalogMayBeCut, type ModelOption } from "../pages/model-picker-model.js";
+import type { ModelOption } from "../pages/model-picker-model.js";
+import { catalogMayBeCut } from "../pages/model-picker-model.js";
 
 export type RouteScope = "conversation" | "every-project";
 export type RouteDraft = { connection: string; model: string; thinking: string };

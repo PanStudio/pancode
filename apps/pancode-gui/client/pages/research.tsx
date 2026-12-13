@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { ResearchCampaign, ResearchCampaignSummary, ResearchStartRequest } from "../../contracts/research.js";
 import { routes } from "../../contracts/runtime-routes.js";
-import { ApiProblem, type Client } from "../api/client.js";
+import type { Client } from "../api/client.js";
+import { problemText } from "../api/client.js";
 import { connectionsQuery, useOperation } from "../api/queries.js";
 import { Boundary, PanelEmpty, PanelHeading } from "../design/panel.js";
 import { emptyState } from "../design/panel-model.js";
@@ -32,13 +33,6 @@ import {
 } from "./research-model.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
 import "./research.css";
-
-const problemText = (error: unknown) =>
-	error instanceof ApiProblem
-		? error.problem.detail || error.problem.title
-		: error instanceof Error
-			? error.message
-			: String(error);
 
 export function ResearchPage({ client }: { client: Client }) {
 	const selection = useWorkspaceSelection(client);
@@ -249,20 +243,24 @@ function CampaignView({
 }
 
 function LiveLog({ client, live }: { client: Client; live: Live }) {
+	const cancel = useMutation({
+		meta: { errorSurface: "inline" },
+		mutationFn: (id: string) => client.call(routes.cancel, { params: { id }, query: {}, body: {} }, crypto.randomUUID()),
+	});
 	const lines = live.messages.filter((message) => message.startsWith("pancode research: ")).map(logLine);
 	return (
 		<section className="research-live" aria-label="Live log">
 			<h2>{live.running ? "Running" : "Run log"}</h2>
 			<pre aria-live="polite">{lines.length > 0 ? lines.join("\n") : "Opening the campaign…"}</pre>
 			{live.running && (
-				<button
-					type="button"
-					onClick={() =>
-						void client.call(routes.cancel, { params: { id: live.operationId }, query: {}, body: {} }, crypto.randomUUID())
-					}
-				>
-					Stop campaign
+				<button type="button" disabled={cancel.isPending} onClick={() => cancel.mutate(live.operationId)}>
+					{cancel.isPending ? "Stopping…" : "Stop campaign"}
 				</button>
+			)}
+			{cancel.error && (
+				<p className="research-error" role="alert">
+					{problemText(cancel.error)}
+				</p>
 			)}
 			{live.running && (
 				<p className="panel-note">

@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Presentation metadata only. PanCode's settings parser remains the authority for every write. */
-import { THINKING_LEVELS } from "../../../src/core/views/thinking-levels.js";
 
-export type StructuredField = { key: string; label: string; kind?: "number" | "list"; choices?: readonly string[] };
+export type StructuredField = {
+	key: string;
+	label: string;
+	kind?: "number" | "list" | "route";
+	choices?: readonly string[];
+	placeholder?: string;
+};
 export type StructuredSettingEditor = {
 	kind: "map" | "values" | "list" | "rosters";
 	name: string;
@@ -15,10 +20,9 @@ export const STRUCTURED_SETTINGS: Readonly<Record<string, StructuredSettingEdito
 		name: "Roster",
 		fields: [
 			{ key: "label", label: "Member label" },
-			{ key: "connection", label: "Connection" },
-			{ key: "model", label: "Model" },
-			{ key: "thinkingLevel", label: "Thinking", choices: THINKING_LEVELS },
+			{ key: "route", label: "Route", kind: "route", placeholder: "connection/model[:thinking]" },
 			{ key: "color", label: "Member color" },
+			{ key: "agent", label: "Agent" },
 		],
 	},
 	"fleet.hosts": {

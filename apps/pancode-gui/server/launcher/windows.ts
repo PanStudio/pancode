@@ -3,17 +3,19 @@
 import { randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, join, win32 } from "node:path";
+import { basename, dirname, join, posix, win32 } from "node:path";
 import {
 	deriveWslMountRoot,
 	makeDirectory,
 	pantermConfigFiles,
 	pantermShell,
 	psSingleQuoted,
+	quoteWindowsArgument,
 	readPantermVersion,
 	readUserWindowSettings,
 	resolvePancodeDirs,
 	StateFileLockTimeoutError,
+	windowsDriveMounts,
 	withStateFileLock,
 	writePantermConfig,
 } from "../pancode/http-shims.js";
@@ -534,19 +536,33 @@ async function bytes(path: string) {
 		throw error;
 	}
 }
-/** `C:\Users\me\x` is `/mnt/c/Users/me/x` under WSL's default automount root. */
-export function windowsToWsl(path: string, mountRoot = "/mnt") {
+let cachedWslMountRoot: string | null = null;
+
+/**
+ * WSL's active drive automount root from `/proc/self/mountinfo`, falling back to `"/mnt"`.
+ * Computed once per process because `/etc/wsl.conf` `[automount] root` is fixed for a WSL instance.
+ */
+export function wslMountRoot(): string {
+	if (cachedWslMountRoot !== null) return cachedWslMountRoot;
+	const mounts = windowsDriveMounts();
+	if (!(mounts instanceof Error)) {
+		const cDrive = mounts.find((mount) => posix.basename(mount).toLowerCase() === "c");
+		const drive = cDrive ?? mounts.find((mount) => /^[a-z]$/iu.test(posix.basename(mount)));
+		if (drive !== undefined) {
+			cachedWslMountRoot = posix.dirname(drive);
+			return cachedWslMountRoot;
+		}
+	}
+	cachedWslMountRoot = "/mnt";
+	return cachedWslMountRoot;
+}
+
+/** `C:\Users\me\x` mapped under WSL's active automount root (for example `/mnt/c/Users/me/x`). */
+export function windowsToWsl(path: string, mountRoot = wslMountRoot()) {
 	const match = /^([A-Za-z]):\\(.*)$/.exec(path);
 	if (!match) throw new Error("Windows returned a path outside a drive letter.");
 	const root = mountRoot.replace(/\/+$/u, "");
 	return `${root}/${match[1]?.toLowerCase()}/${match[2]?.replace(/\\/g, "/")}`;
-}
-/** One argument in Windows command-line syntax, as the shortcut's Arguments field is parsed. */
-export function windowsArgument(value: string) {
-	if ([...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
-		throw new Error("Launcher paths cannot contain control characters.");
-	if (/^[\w@%+=:,./~-]+$/.test(value)) return value;
-	return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 }
 export function wslLaunchArguments(
 	distro: string,
@@ -574,7 +590,7 @@ export function wslLaunchArguments(
 		"--directory",
 		directory,
 	]
-		.map(windowsArgument)
+		.map(quoteWindowsArgument)
 		.join(" ");
 }
 /** A Windows host captures WSL's failure, including failure to start the distribution itself. */
@@ -593,8 +609,8 @@ export function visibleWslScript(args: string) {
 }
 
 export function visibleWslArguments(scriptPath: string, scriptArgs: readonly string[] = []) {
-	const suffix = scriptArgs.length > 0 ? ` ${scriptArgs.map(windowsArgument).join(" ")}` : "";
-	const args = `-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ${windowsArgument(scriptPath)}${suffix}`;
+	const suffix = scriptArgs.length > 0 ? ` ${scriptArgs.map(quoteWindowsArgument).join(" ")}` : "";
+	const args = `-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ${quoteWindowsArgument(scriptPath)}${suffix}`;
 	if (args.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
 	return args;
 }
@@ -621,7 +637,7 @@ export function headlessPowerShellArguments(
 		scriptPath,
 		...scriptArgs,
 	]
-		.map(windowsArgument)
+		.map(quoteWindowsArgument)
 		.join(" ");
 	if (args.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
 	return args;
@@ -731,7 +747,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		? [win32.join(sysRoot, "System32", "cmd.exe"), "/c", ...spec.fallbackCommand]
 		: [...spec.fallbackCommand];
 	const ptArgs = nativePantermArguments(spec.pantermDir);
-	const fallbackArgs = fallbackArgv.map(windowsArgument).join(" ");
+	const fallbackArgs = fallbackArgv.map(quoteWindowsArgument).join(" ");
 	const pantermVersion = readPantermVersion();
 	const resolveLines = [
 		"$pt=Find-InRoot $env:PANCODE_PROGRAMS_DIR",
@@ -1137,7 +1153,7 @@ function toLocalWindowsPath(value: string, mountRoot: string): string {
  * valid `windows.json` manifest (native Windows or WSL) exists. A directory left behind solely for PanTerm's
  * `window-state.toml` after uninstall is not live.
  */
-async function isSiblingLive(guiRoot: string, claim: MenuOwnerRecord, mountRoot = "/mnt"): Promise<boolean> {
+async function isSiblingLive(guiRoot: string, claim: MenuOwnerRecord, mountRoot = wslMountRoot()): Promise<boolean> {
 	const siblingDir = join(guiRoot, claim.id);
 	if (!(await isDirectoryPresent(siblingDir))) return false;
 	try {
@@ -1160,7 +1176,7 @@ async function isOwnedBySiblingPancodeLauncher(
 	menuLocalPath: string,
 	guiRoot: string,
 	selfId: string,
-	mountRoot = "/mnt",
+	mountRoot = wslMountRoot(),
 ): Promise<boolean> {
 	const claim = await readMenuOwner(guiRoot);
 	if (claim === null || claim.id === selfId) return false;
@@ -1214,7 +1230,7 @@ async function clearMenuOwnerIfSelf(guiRoot: string, selfId: string): Promise<vo
 
 async function inspectManifest(manifest: Manifest) {
 	const mountRoot =
-		manifest.mode === "wsl" ? deriveWslMountRoot(manifest.appDirectory, manifest.appLocalDirectory) : "/mnt";
+		manifest.mode === "wsl" ? deriveWslMountRoot(manifest.appDirectory, manifest.appLocalDirectory) : wslMountRoot();
 	const localAppDir = manifestLocalAppDir(manifest);
 	const guiRoot = dirname(localAppDir);
 	const selfId = basename(localAppDir);
@@ -1335,7 +1351,7 @@ export async function windowsMenuOwnedBySibling(
 	const platform = options.platform ?? process.platform;
 	const env = options.env ?? process.env;
 	if (platform !== "linux" || !(options.wslOptions?.wsl ?? isWsl(env, platform))) return "none";
-	const mountRoot = options.wslOptions?.mountRoot ?? "/mnt";
+	const mountRoot = options.wslOptions?.mountRoot ?? wslMountRoot();
 	let programs = options.folders?.[0];
 	let local = options.folders?.[2];
 	if (!programs || !local) {
@@ -1475,7 +1491,7 @@ function nativeAppDirectory(
 }
 
 function nativePantermArguments(pantermDirectory: string) {
-	return `--config-dir ${windowsArgument(pantermDirectory)}`;
+	return `--config-dir ${quoteWindowsArgument(pantermDirectory)}`;
 }
 
 /** Matches the Start Menu entry written by this native Windows installation (`conhost.exe --headless ... launch.ps1`). */
@@ -1547,7 +1563,7 @@ async function checkSiblingPancodeShortcut(
 	guiRoot: string,
 	selfId: string,
 	runPs: RunWindowsPowerShell,
-	mountRoot = "/mnt",
+	mountRoot = wslMountRoot(),
 ): Promise<{ actual: { target: string; args: string } | null } | null> {
 	if (await isOwnedBySiblingPancodeLauncher(menuLocalPath, guiRoot, selfId, mountRoot)) {
 		return { actual: await readShortcutTarget(menuDisplayPath, runPs) };
@@ -1878,7 +1894,7 @@ export async function installWindowsLauncher(
 ) {
 	if (platform === "win32")
 		return installNativeWindowsLauncher(directory, launch, folders, runPs, env, wslOptions?.recentFolders);
-	const mountRoot = wslOptions?.mountRoot ?? "/mnt";
+	const mountRoot = wslOptions?.mountRoot ?? wslMountRoot();
 	if (platform !== "linux" || !(wslOptions?.wsl ?? isWsl(env, platform))) return { status: "unsupported" as const };
 	const distro = env.WSL_DISTRO_NAME ?? "",
 		user = userInfo().username;
@@ -2265,7 +2281,7 @@ const loginShortcutScript =
 
 async function loginShortcutTarget(manifest: Manifest, runPs: RunWindowsPowerShell, startupHint?: string) {
 	const mountRoot =
-		manifest.mode === "wsl" ? deriveWslMountRoot(manifest.appDirectory, manifest.appLocalDirectory) : "/mnt";
+		manifest.mode === "wsl" ? deriveWslMountRoot(manifest.appDirectory, manifest.appLocalDirectory) : wslMountRoot();
 	const startup =
 		manifest.mode === "wsl"
 			? manifest.folders[1]

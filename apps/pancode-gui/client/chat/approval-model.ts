@@ -48,12 +48,10 @@ import { formatClock, formatDuration } from "../api/clock.js";
 import { fields, text } from "../api/narrow.js";
 import type { StatusTone } from "../design/status.js";
 import { readGateway } from "./gateway-model.js";
-import { dispatchTasks } from "./tool-presentation.js";
+import { dispatchTasks, formatLocation } from "./tool-presentation.js";
 
 /** The server's declared escalation window, used only when `escalateAt` does not parse. */
 export const ESCALATION_SECONDS = 45;
-/** The server's declared approval budget, used only when `expiresAt` does not parse. */
-export const BUDGET_SECONDS = 600;
 
 /** The safety posture, verbatim. It is the product's whole promise in one line. */
 export const SAFETY_POSTURE = "Nothing runs until you answer. PanCode never answers for you.";
@@ -176,12 +174,6 @@ export interface CallLocation {
 	readonly path: string;
 	readonly line?: number | null;
 }
-
-/** ACP line numbers are zero-based, so a reported line is shown one higher. */
-const formatLocation = (location: CallLocation): string =>
-	typeof location.line === "number" && Number.isInteger(location.line)
-		? `${location.path}:${location.line + 1}`
-		: location.path;
 
 /** At most three named inline; the rest are counted, never silently dropped. */
 export function formatLocations(locations: readonly CallLocation[] | undefined): string[] {
@@ -685,7 +677,7 @@ function editsFrom(input: Readonly<Record<string, unknown>>): ProposedEdit[] {
 	return edits;
 }
 
-const COMMAND_TOOLS = new Set(["bash", "run_script", "verify", "safe_exec", "git"]);
+const COMMAND_TOOLS = new Set(["bash", "run_script", "verify", "git"]);
 const EDIT_TOOLS = new Set(["edit", "artifact"]);
 const PATH_TOOLS = new Set(["read", "ls", "grep", "find", "code_nav"]);
 const PREVIEWED_TOOLS = new Set([...COMMAND_TOOLS, ...EDIT_TOOLS, ...PATH_TOOLS, "write", "web_fetch", "dispatch"]);

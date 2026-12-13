@@ -45,6 +45,10 @@ export interface TaskRow {
 	readonly state: TaskState;
 	/** ISO time of the latest activity, when one is known. */
 	readonly at: string | undefined;
+	/** Why this session cannot be renamed yet, or null when it can. */
+	readonly renameBlocked: string | null;
+	/** Whether this session can be deleted from saved history. */
+	readonly deletable: boolean;
 	/** A saved task another process holds open; opening it shows its history and lets this window watch it live. */
 	readonly liveElsewhere?: LiveElsewhere;
 	/** A saved session whose ledger or metadata this build cannot read. */
@@ -204,6 +208,8 @@ export function taskRows(
 				(latest, value) => (parsed(value) > parsed(latest) ? value : latest),
 				undefined,
 			);
+			const answered = "turnCount" in session ? answeredInOverview(session) : answeredTurns(session.turns);
+			const isSaved = !!row || ("label" in session && session.label !== null);
 			return {
 				id: session.id,
 				workspaceId,
@@ -211,6 +217,8 @@ export function taskRows(
 				open: true,
 				state: taskState(session),
 				at,
+				renameBlocked: renameBlocker({ saved: isSaved, answered }),
+				deletable: false,
 			};
 		}),
 		...history
@@ -226,6 +234,8 @@ export function taskRows(
 					open: false,
 					state: "idle",
 					at: row.lastActivityAt ?? row.createdAt,
+					renameBlocked: unreadable ? "Unreadable sessions cannot be renamed." : null,
+					deletable: Boolean((row.endedAt || unreadable) && !row.liveElsewhere),
 					...(row.liveElsewhere ? { liveElsewhere: row.liveElsewhere } : {}),
 					unreadable,
 				};
@@ -323,26 +333,37 @@ export function showsSettingsRail(pathname: string, previous: boolean | undefine
 	return (segment !== "hub" && segment !== "system") || previous !== false;
 }
 
-export interface SettingsSection {
+export type SettingsIcon =
+	| "gear"
+	| "models"
+	| "sliders"
+	| "skills"
+	| "toolchain"
+	| "usage"
+	| "traces"
+	| "fleet"
+	| "evidence"
+	| "system"
+	| "shield"
+	| "layers"
+	| "sessions"
+	| "research"
+	| "arena";
+
+export interface AppDestination {
 	readonly id: string;
 	readonly label: string;
 	readonly path: string;
-	readonly icon:
-		| "gear"
-		| "models"
-		| "sliders"
-		| "skills"
-		| "toolchain"
-		| "usage"
-		| "traces"
-		| "fleet"
-		| "evidence"
-		| "system"
-		| "shield"
-		| "layers"
-		| "sessions"
-		| "research"
-		| "arena";
+	/** Extra words searched by Explore and the command palette. */
+	readonly keywords: readonly string[];
+	/** Icon used by Explore and the settings rail. */
+	readonly icon?: SettingsIcon;
+	/** Label used by the command palette when the rail label is shortened. */
+	readonly paletteLabel?: string;
+}
+
+export interface SettingsSection extends AppDestination {
+	readonly icon: SettingsIcon;
 	readonly group: SettingsGroup;
 	/** First path segments, or full-prefix matches, that keep this section highlighted. */
 	readonly owns: readonly string[];
@@ -368,18 +389,22 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	{
 		id: "general",
 		label: "General",
+		paletteLabel: "General settings",
 		path: "/settings/general",
 		icon: "gear",
 		group: "settings",
 		owns: ["/settings/general"],
+		keywords: ["theme", "appearance", "install", "app"],
 	},
 	{
 		id: "models",
 		label: "Models",
+		paletteLabel: "Model settings",
 		path: "/settings/models",
 		icon: "models",
 		group: "settings",
 		owns: ["/settings/models", "/settings/connections", "/settings/routing"],
+		keywords: ["model", "default", "thinking", "connection"],
 	},
 	{
 		id: "safety",
@@ -388,24 +413,37 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 		icon: "shield",
 		group: "settings",
 		owns: ["/settings/safety"],
+		keywords: ["safety", "approval", "approvals", "permissions", "limits", "autonomy", "spending"],
 	},
 	{
 		id: "context",
 		label: "Context and memory",
+		paletteLabel: "Context and memory settings",
 		path: "/settings/context",
 		icon: "layers",
 		group: "settings",
 		owns: ["/settings/context"],
+		keywords: ["compaction", "memory", "window", "continuity"],
 	},
 	{
 		id: "all",
 		label: "Advanced",
+		paletteLabel: "Advanced settings",
 		path: "/settings/advanced",
 		icon: "sliders",
 		group: "settings",
 		owns: ["/settings", "/settings/advanced", "/settings/effective", "/settings/why"],
+		keywords: ["all", "advanced", "registry", "search", "everything"],
 	},
-	{ id: "hub", label: "Hub", path: "/hub", icon: "skills", group: "capabilities", owns: ["/hub"] },
+	{
+		id: "hub",
+		label: "Hub",
+		path: "/hub",
+		icon: "skills",
+		group: "capabilities",
+		owns: ["/hub"],
+		keywords: ["packages", "skills", "plugins", "components", "agents", "extensions", "recipes", "verifiers"],
+	},
 	{
 		id: "programs",
 		label: "Programs",
@@ -413,8 +451,17 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 		icon: "toolchain",
 		group: "capabilities",
 		owns: ["/programs"],
+		keywords: ["programs", "tools", "executables", "install", "setup"],
 	},
-	{ id: "usage", label: "Usage", path: "/usage", icon: "usage", group: "activity", owns: ["/usage"] },
+	{
+		id: "usage",
+		label: "Usage",
+		path: "/usage",
+		icon: "usage",
+		group: "activity",
+		owns: ["/usage"],
+		keywords: ["tokens", "cost", "costs", "spend", "spending", "calls", "models", "report"],
+	},
 	{
 		id: "metrics",
 		label: "Metrics & telemetry",
@@ -422,16 +469,131 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 		icon: "usage",
 		group: "activity",
 		owns: ["/metrics"],
+		keywords: ["metrics", "telemetry", "otel", "otlp", "prometheus", "latency", "tokens", "cost"],
 	},
-	{ id: "traces", label: "Traces", path: "/traces", icon: "traces", group: "activity", owns: ["/traces"] },
-	{ id: "fleet", label: "Fleet", path: "/fleet", icon: "fleet", group: "activity", owns: ["/fleet"] },
-	{ id: "evidence", label: "Evidence", path: "/evidence", icon: "evidence", group: "activity", owns: ["/evidence"] },
-	{ id: "research", label: "Research", path: "/research", icon: "research", group: "activity", owns: ["/research"] },
-	{ id: "arena", label: "Arena", path: "/arena", icon: "arena", group: "activity", owns: ["/arena"] },
-	{ id: "system", label: "System", path: "/system", icon: "system", group: "capabilities", owns: ["/system"] },
-	{ id: "sessions", label: "Sessions", path: "/sessions", icon: "sessions", group: "activity", owns: ["/sessions"] },
-	{ id: "hosts", label: "Hosts", path: "/hosts", icon: "system", group: "capabilities", owns: ["/hosts"] },
+	{
+		id: "traces",
+		label: "Traces",
+		path: "/traces",
+		icon: "traces",
+		group: "activity",
+		owns: ["/traces"],
+		keywords: ["runs", "forensics", "replay", "timeline", "execution", "events"],
+	},
+	{
+		id: "fleet",
+		label: "Fleet",
+		path: "/fleet",
+		icon: "fleet",
+		group: "activity",
+		owns: ["/fleet"],
+		keywords: ["dispatch", "workers", "runs", "agents", "delegation", "teamwork"],
+	},
+	{
+		id: "evidence",
+		label: "Evidence",
+		path: "/evidence",
+		icon: "evidence",
+		group: "activity",
+		owns: ["/evidence"],
+		keywords: ["records", "trust", "reports", "findings", "provenance", "checks"],
+	},
+	{
+		id: "research",
+		label: "Research",
+		path: "/research",
+		icon: "research",
+		group: "activity",
+		owns: ["/research"],
+		keywords: ["hill", "climb", "optimize", "metric", "benchmark", "campaign", "ratchet"],
+	},
+	{
+		id: "arena",
+		label: "Arena",
+		path: "/arena",
+		icon: "arena",
+		group: "activity",
+		owns: ["/arena"],
+		keywords: ["compare", "models", "vote", "bench", "blind", "side", "by", "side"],
+	},
+	{
+		id: "system",
+		label: "System",
+		path: "/system",
+		icon: "system",
+		group: "capabilities",
+		owns: ["/system"],
+		keywords: ["doctor", "health", "diagnostics", "status", "paths", "folders"],
+	},
+	{
+		id: "sessions",
+		label: "Sessions",
+		path: "/sessions",
+		icon: "sessions",
+		group: "activity",
+		owns: ["/sessions"],
+		keywords: ["tasks", "conversations", "history", "resume"],
+	},
+	{
+		id: "hosts",
+		label: "Hosts",
+		path: "/hosts",
+		icon: "system",
+		group: "capabilities",
+		owns: ["/hosts"],
+		keywords: ["machines", "remote", "servers", "attach", "ssh", "lab", "workstation", "server", "machine"],
+	},
 ];
+
+const EXTRA_DESTINATIONS: readonly AppDestination[] = [
+	{
+		id: "skills",
+		label: "Skills",
+		path: "/skills",
+		icon: "skills",
+		keywords: ["instructions", "components", "capabilities"],
+	},
+	{
+		id: "interop",
+		label: "External coding agents",
+		path: "/system/interop",
+		icon: "system",
+		keywords: ["interop", "agents", "mcp", "external", "other", "codex", "claude"],
+	},
+	{
+		id: "settings",
+		label: "Settings",
+		path: "/settings",
+		keywords: ["configuration", "preferences"],
+	},
+	{
+		id: "connections",
+		label: "Connections",
+		path: "/settings/connections",
+		keywords: ["providers", "models"],
+	},
+	{
+		id: "routing",
+		label: "Fleet routes",
+		path: "/settings/routing",
+		keywords: ["routing", "profiles", "bindings", "offline"],
+	},
+	{
+		id: "effective",
+		label: "Effective settings",
+		path: "/settings/effective",
+		keywords: ["values", "layers", "origin"],
+	},
+	{
+		id: "why",
+		label: "Sources and timing",
+		path: "/settings/why",
+		keywords: ["why", "provenance", "source"],
+	},
+];
+
+/** Single destination table shared by Explore, the command palette and document titles. */
+export const APP_DESTINATIONS: readonly AppDestination[] = [...SETTINGS_SECTIONS, ...EXTRA_DESTINATIONS];
 
 export function settingsDestination(path: string, workspaceId: string | null | undefined): string {
 	return workspaceId ? `${path}?${new URLSearchParams({ workspace: workspaceId })}` : path;
@@ -446,6 +608,18 @@ export function settingsSectionFor(pathname: string): SettingsSection | undefine
 			if (hit && (best === undefined || owned.length > best.length)) best = { section, length: owned.length };
 		}
 	return best?.section;
+}
+
+/** The destination a pathname matches, longest prefix first; returns undefined for individual session pages. */
+export function destinationFor(pathname: string): AppDestination | undefined {
+	if (sessionIdFromPath(pathname) !== null) return undefined;
+	let best: { destination: AppDestination; length: number } | undefined;
+	for (const destination of APP_DESTINATIONS) {
+		const hit = pathname === destination.path || pathname.startsWith(`${destination.path}/`);
+		if (hit && (best === undefined || destination.path.length > best.length))
+			best = { destination, length: destination.path.length };
+	}
+	return best?.destination;
 }
 
 /** `/sessions/:id` and nothing else. */

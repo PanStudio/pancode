@@ -17,6 +17,14 @@ export class ApiProblem extends Error {
 export function problemCode(error: unknown): string | undefined {
 	return error instanceof ApiProblem ? error.problem.code : undefined;
 }
+/** A readable message from an API problem or any other thrown value. */
+export function problemText(error: unknown): string {
+	return error instanceof ApiProblem
+		? error.problem.detail || error.problem.title
+		: error instanceof Error
+			? error.message
+			: String(error);
+}
 /**
  * The document's machine selection pins both API calls and event streams through `/m/<id>`;
  * this machine's own app needs no prefix or endpoint. `credentials` is the

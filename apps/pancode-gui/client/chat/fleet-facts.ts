@@ -315,9 +315,6 @@ export function fleetRunDetail(run: FleetRun): string {
 export const fleetRunTitle = (run: FleetRun): string => run.taskPreview ?? "No task preview was reported.";
 export const fleetRunNote = (run: FleetRun): string | null => (run.host === null ? null : `host ${run.host}`);
 
-export const fleetSummaryLabel = (runs: readonly FleetRun[]): string =>
-	`Fleet · ${runs.filter(isLiveRun).length} running of ${runs.length}`;
-
 export const workerCount = (count: number): string => (count === 1 ? "1 worker" : `${count} workers`);
 
 // ---- the closed fact taxonomy ----------------------------------------------------------------

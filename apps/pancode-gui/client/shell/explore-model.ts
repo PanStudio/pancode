@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { IconName } from "../design/icons.js";
 import { matchesText } from "../design/text-match.js";
-import { SETTINGS_SECTIONS } from "./shell-model.js";
+import { APP_DESTINATIONS } from "./shell-model.js";
 
 const GROUPS = [
 	{ label: "Workbench", detail: "Sessions and compute hosts", sections: ["sessions", "hosts"] },
@@ -10,7 +10,7 @@ const GROUPS = [
 	{
 		label: "Research activity",
 		detail: "Work, results and recorded evidence",
-		sections: ["fleet", "traces", "evidence", "research", "arena", "usage"],
+		sections: ["fleet", "traces", "evidence", "research", "arena", "usage", "metrics"],
 	},
 	{
 		label: "Settings",
@@ -18,35 +18,17 @@ const GROUPS = [
 		sections: ["general", "models", "safety", "context", "all", "system"],
 	},
 ];
-const EXTRA = [
-	{ id: "skills", label: "Skills", path: "/skills", icon: "skills" },
-	{ id: "interop", label: "External coding agents", path: "/system/interop", icon: "system" },
-] as const;
-const KEYWORDS: Readonly<Record<string, string>> = {
-	hosts: "ssh remote lab workstation server machine",
-	usage: "cost costs spending tokens calls models",
-	programs: "programs tools executables install setup",
-	traces: "replay timeline execution events",
-	evidence: "reports records findings provenance checks",
-	research: "hill climb optimize metric benchmark campaign ratchet",
-	arena: "compare models vote blind side by side",
-	fleet: "agents delegation workers teamwork",
-	hub: "recipes plugins extensions verifiers",
-	safety: "permissions approvals spending limits",
-	context: "memory compaction continuity",
-	system: "health diagnostics status folders",
-	interop: "codex claude external agents",
-};
 export type ExploreSection = { id: string; label: string; path: string; icon: IconName };
 
 export function exploreGroups(query: string) {
-	const sections: readonly ExploreSection[] = [...SETTINGS_SECTIONS, ...EXTRA];
 	return GROUPS.map((group) => ({
 		...group,
-		sections: group.sections.flatMap((id) => {
-			const section = sections.find((item) => item.id === id);
-			if (!section) return [];
-			return matchesText(query, [section.label, group.label, group.detail, KEYWORDS[id]]) ? [section] : [];
+		sections: group.sections.flatMap((id): ExploreSection[] => {
+			const section = APP_DESTINATIONS.find((item) => item.id === id);
+			if (!section?.icon) return [];
+			return matchesText(query, [section.label, group.label, group.detail, ...section.keywords])
+				? [{ id: section.id, label: section.label, path: section.path, icon: section.icon }]
+				: [];
 		}),
 	})).filter((group) => group.sections.length > 0);
 }

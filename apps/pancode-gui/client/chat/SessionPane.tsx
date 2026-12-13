@@ -275,7 +275,6 @@ export const SessionPane = memo(function SessionPane({
 					sessionId: pane.id,
 					sessionOpen: pane.state === "open",
 					capabilities: capabilities.data,
-					settledTurns: settledTurns(pane.turns),
 				};
 				if (id === "context")
 					return (
@@ -298,6 +297,7 @@ export const SessionPane = memo(function SessionPane({
 				return (
 					<SessionBoardPanel
 						{...facts}
+						settledTurns={settledTurns(pane.turns)}
 						running={pane.turns.at(-1)?.status === "running"}
 						section={view === "board" ? requested.section : null}
 						onSectionShown={requested.settle}

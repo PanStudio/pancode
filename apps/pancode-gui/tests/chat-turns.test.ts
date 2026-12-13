@@ -21,7 +21,6 @@ import { sessionFacts } from "../client/chat/session-facts-model.js";
 import { settledKey, settledTurns } from "../client/chat/session-usage-model.js";
 import { presentTool } from "../client/chat/tool-presentation.js";
 import {
-	activeTurn,
 	type ChatTurn,
 	endingSentence,
 	groupTurns,
@@ -204,8 +203,6 @@ test("replacing the streaming item rebuilds only its own turn", () => {
 	assert.notEqual(second, first);
 	assert.equal(second[0], first[0], "the settled turn must keep its identity");
 	assert.notEqual(second[1], first[1]);
-	assert.equal(activeTurn(second)?.turnId, "t2");
-	assert.equal(activeTurn([...second].slice(0, 1)), null);
 });
 
 test("sameTurnView shields a settled turn from the clock and from a permission elsewhere", () => {

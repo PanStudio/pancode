@@ -74,6 +74,7 @@ async function retireEntry(host: RetirementHost, entry: Entry) {
 			entry.parking &&
 			!!snapshot &&
 			(snapshot.turns.length + snapshot.timeline.length > 0 || !!snapshot.contextWork?.latest);
+		host.parkedAutonomy.delete(entry.id);
 		if (parks) {
 			host.parked.push(entry.id);
 			const level = await entry.client.autonomy(entry.id).catch(() => null);
@@ -93,7 +94,12 @@ async function retireEntry(host: RetirementHost, entry: Entry) {
  * one as its saved row in the task list, and old closed ones are forgotten.
  */
 export function prune(host: RetirementHost) {
-	host.parked = host.parked.filter((id) => host.snapshots.get(id)?.state === "parked");
+	const kept: string[] = [];
+	for (const id of host.parked) {
+		if (host.snapshots.get(id)?.state === "parked") kept.push(id);
+		else host.parkedAutonomy.delete(id);
+	}
+	host.parked = kept;
 	for (const id of host.parked.splice(0, Math.max(0, host.parked.length - PARKED_KEPT))) {
 		host.state(id, "closed");
 		host.snapshots.delete(id);

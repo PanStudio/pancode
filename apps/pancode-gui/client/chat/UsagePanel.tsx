@@ -15,7 +15,7 @@ import { useSessionUsage, useTelemetrySession } from "./session-telemetry.js";
 import {
 	quotaCards,
 	quotaTone,
-	usageCoverageNotes,
+	USAGE_COVERAGE_NOTES,
 	usageReadable,
 	usageRows,
 	usageSummary,
@@ -34,14 +34,12 @@ export const UsagePanel = memo(function UsagePanel({
 	sessionId,
 	sessionOpen,
 	capabilities,
-	settledTurns,
 	liveUsage,
 }: {
 	client: Client;
 	sessionId: string;
 	sessionOpen: boolean;
 	capabilities: AgentCapabilities | undefined;
-	settledTurns: number;
 	liveUsage?: LiveUsage;
 }) {
 	const supported = usageReadable(capabilities);
@@ -52,7 +50,7 @@ export const UsagePanel = memo(function UsagePanel({
 	// The header chips hold the same read, so opening this view costs no second request. The next settled turn
 	// changes its key; the last answer stays on screen until the new one lands, so rows (and the focus a row
 	// holds) do not vanish between the two reads.
-	const usage = useSessionUsage(client, sessionId, settledTurns, sessionOpen && supported);
+	const usage = useSessionUsage(client, sessionId, sessionOpen && supported);
 	// A closed task has no live usage read; the cold telemetry route folds its journal instead (#434).
 	const cold = useTelemetrySession(client, sessionId, !sessionOpen);
 	const costReport = useQuery({
@@ -138,14 +136,13 @@ export const UsagePanel = memo(function UsagePanel({
 						<section className="drill__section" aria-labelledby={`${id}-models`}>
 							<h3 id={`${id}-models`}>By model</h3>
 							<ul className="drill__rows usage-panel__models" aria-label="Spend by provider and model">
-								{usageRows(usage.data, "fields").map((row) => (
+								{usageRows(usage.data).map((row) => (
 									<li key={row.key}>
 										<span className="drill__main">
 											<span className="usage-panel__route">{row.route}</span>
 											<small className="drill__num">
 												<Explained client={client} label={`Tokens, ${row.route}`} value={row.tokens} factRef={row.refs.tokens} />
 											</small>
-											{row.beside ? <small>Call details: {row.beside}</small> : null}
 										</span>
 										<span className="drill__num usage-panel__cost">
 											<Explained client={client} label={`Cost, ${row.route}`} value={row.cost} factRef={row.refs.cost} />
@@ -153,7 +150,7 @@ export const UsagePanel = memo(function UsagePanel({
 									</li>
 								))}
 							</ul>
-							{usageCoverageNotes(usage.data).map((note) => (
+							{USAGE_COVERAGE_NOTES.map((note) => (
 								<p key={note} className="drill__note">
 									{note}
 								</p>

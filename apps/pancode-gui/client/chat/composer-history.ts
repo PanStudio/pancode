@@ -12,10 +12,11 @@
  * the stepping rules under plain node:test.
  */
 
+import { PROMPT_HISTORY_KEY } from "../api/storage-keys.js";
+
 const HISTORY_MAX_ENTRIES = 100;
 /** A pasted file is not a message worth recalling, and it would crowd the storage quota. */
 const HISTORY_MAX_CHARACTERS = 4000;
-const HISTORY_KEY = "pancode-prompt-history";
 
 /** Oldest first. A message sent twice in a row is kept once. */
 function appendHistory(entries: readonly string[], text: string): readonly string[] {
@@ -115,7 +116,7 @@ export function historyExcerpt(match: HistoryMatch, lead = 24): HistoryExcerpt {
 
 export function readHistory(): readonly string[] {
 	try {
-		const value: unknown = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
+		const value: unknown = JSON.parse(localStorage.getItem(PROMPT_HISTORY_KEY) ?? "[]");
 		return Array.isArray(value)
 			? value.filter((entry): entry is string => typeof entry === "string").slice(-HISTORY_MAX_ENTRIES)
 			: [];
@@ -128,7 +129,7 @@ export function rememberPrompt(text: string): void {
 	try {
 		const entries = readHistory();
 		const next = appendHistory(entries, text);
-		if (next !== entries) localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+		if (next !== entries) localStorage.setItem(PROMPT_HISTORY_KEY, JSON.stringify(next));
 	} catch {
 		// Recall is a convenience; a browser without storage still sends the message.
 	}

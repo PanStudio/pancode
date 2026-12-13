@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { ArenaMatch, ArenaMatchSummary, ArenaStartRequest } from "../../contracts/arena.js";
 import { routes } from "../../contracts/runtime-routes.js";
-import { ApiProblem, type Client, problemCode } from "../api/client.js";
+import type { Client } from "../api/client.js";
+import { problemCode, problemText } from "../api/client.js";
 import { connectionsQuery, useOperation } from "../api/queries.js";
 import { Boundary, PanelEmpty, PanelHeading } from "../design/panel.js";
 import { emptyState } from "../design/panel-model.js";
@@ -30,13 +31,6 @@ import {
 import { operationUnsettled } from "./programs-model.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
 import "./arena.css";
-
-const problemText = (error: unknown) =>
-	error instanceof ApiProblem
-		? error.problem.detail || error.problem.title
-		: error instanceof Error
-			? error.message
-			: String(error);
 
 export function ArenaPage({ client }: { client: Client }) {
 	const selection = useWorkspaceSelection(client);
@@ -442,6 +436,10 @@ function NewMatch({
 			client.call(routes.arenaStart, { params: { id: workspaceId }, query: {}, body: request }, crypto.randomUUID()),
 		onSuccess: (result) => setOperationId(result.operationId),
 	});
+	const cancel = useMutation({
+		meta: { errorSurface: "inline" },
+		mutationFn: (id: string) => client.call(routes.cancel, { params: { id }, query: {}, body: {} }, crypto.randomUUID()),
+	});
 	const status = operation.data?.status;
 	const running = start.isPending || operationUnsettled(operationId, status);
 	useEffect(() => {
@@ -466,6 +464,7 @@ function NewMatch({
 				event.preventDefault();
 				if (running || "problem" in outcome) return;
 				setOperationId(null);
+				cancel.reset();
 				start.mutate(outcome.request);
 			}}
 		>
@@ -577,13 +576,8 @@ function NewMatch({
 					{running ? "Running contenders…" : "Start match"}
 				</button>
 				{running && operationId && (
-					<button
-						type="button"
-						onClick={() =>
-							void client.call(routes.cancel, { params: { id: operationId }, query: {}, body: {} }, crypto.randomUUID())
-						}
-					>
-						Cancel match
+					<button type="button" disabled={cancel.isPending} onClick={() => cancel.mutate(operationId)}>
+						{cancel.isPending ? "Canceling…" : "Cancel match"}
 					</button>
 				)}
 				{!running && (
@@ -592,6 +586,11 @@ function NewMatch({
 					</button>
 				)}
 			</div>
+			{cancel.error && (
+				<p className="arena-error" role="alert">
+					{problemText(cancel.error)}
+				</p>
+			)}
 			{running && <p role="status">{progress ?? "Starting the contenders…"}</p>}
 			{start.error && (
 				<p className="arena-error" role="alert">

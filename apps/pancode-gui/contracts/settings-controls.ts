@@ -62,7 +62,10 @@ export const SettingsControls = Type.Object(
 );
 export const SettingWrite = Type.Object(
 	{
-		path: Type.String({ maxLength: 200, pattern: "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*){1,6}$" }),
+		path: Type.String({
+			maxLength: 200,
+			pattern: "^(?:[A-Za-z][A-Za-z0-9]*(?:\\.[A-Za-z][A-Za-z0-9]*){1,6}|connections\\.[^.\\s]+\\.data)$",
+		}),
 		value: Type.String({ maxLength: 65536 }),
 		expectedValue: Type.Optional(Type.String({ maxLength: 65536 })),
 		confirmed: Type.Optional(Type.Boolean()),

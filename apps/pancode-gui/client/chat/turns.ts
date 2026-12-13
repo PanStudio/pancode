@@ -226,12 +226,6 @@ export function groupTurns(
 	return unchanged ? previous : turns;
 }
 
-/** The turn still producing output, which is the only one a live status chip belongs to. */
-export function activeTurn(turns: readonly ChatTurn[]): ChatTurn | null {
-	const last = turns.at(-1);
-	return last !== undefined && !last.settled ? last : null;
-}
-
 /**
  * The memo comparator for a turn view. A settled turn is immune to the clock tick and to a
  * permission landing elsewhere in the conversation, which is what buys the render savings; pass

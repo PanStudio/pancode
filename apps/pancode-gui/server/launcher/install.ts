@@ -632,7 +632,6 @@ export async function installLauncher(
 			}
 		}
 
-		let skipSharedPublish = false;
 		if (
 			sharedConfigDir !== null &&
 			!isPrivatePrefix &&
@@ -640,43 +639,16 @@ export async function installLauncher(
 			hasExistingSharedArtifact &&
 			publishTargets !== undefined
 		) {
-			if (state.status === "absent") {
-				// Refuse to overwrite or adopt existing unrecorded launcher files that may belong to another desktop prefix.
-				throw new Error(
-					"Existing desktop launcher files have no exclusive ownership record and may be shared with another desktop entry. Uninstall any existing PanCode desktop launcher first, then run this command again.",
-				);
-			}
-			// On refresh of a legacy unrecorded entry, avoid mutating a possibly shared script/config unless already identical.
-			const declaredTargets = publishTargets.targets;
-			if (!declaredTargets || declaredTargets.length === 0) {
-				throw new Error(
-					"The existing desktop launcher files have no exclusive ownership record and may be shared with another desktop entry. Uninstall and reinstall this desktop entry to move it to a private launcher directory.",
-				);
-			}
-			let allTargetsMatchOnDisk = true;
-			for (const target of declaredTargets) {
-				const snap = priorSharedSnapshots.get(target.path) ?? null;
-				if (snap === null || !snap.bytes.equals(Buffer.from(target.content))) {
-					allTargetsMatchOnDisk = false;
-					break;
-				}
-				if (target.path === canonicalLauncher && !(await isExecutableByCurrentUser(target.path))) {
-					allTargetsMatchOnDisk = false;
-					break;
-				}
-			}
-			if (!allTargetsMatchOnDisk) {
-				throw new Error(
-					"The existing desktop launcher files have no exclusive ownership record and may be shared with another desktop entry. Uninstall and reinstall this desktop entry to move it to a private launcher directory.",
-				);
-			}
-			skipSharedPublish = true;
+			// Refuse to overwrite or adopt existing unrecorded launcher files that may belong to another desktop prefix.
+			throw new Error(
+				"Existing desktop launcher files have no exclusive ownership record and may be shared with another desktop entry. Uninstall any existing PanCode desktop launcher first, then run this command again.",
+			);
 		}
 
 		const writtenFiles: WrittenFileRecord[] = [];
 		const publishedSharedSnapshots = new Map<string, FileSnapshot | null>();
 		try {
-			if (sharedConfigDir !== null && publishTargets !== undefined && !skipSharedPublish) {
+			if (sharedConfigDir !== null && publishTargets !== undefined) {
 				if (publishTargets.targets && publishTargets.targets.length > 0) {
 					for (const target of publishTargets.targets) {
 						const prior = priorSharedSnapshots.get(target.path) ?? null;
@@ -706,7 +678,7 @@ export async function installLauncher(
 			for (const targetPath of sharedManagedPaths) {
 				if (!publishedSharedSnapshots.has(targetPath)) {
 					const snap =
-						publishTargets !== undefined && !skipSharedPublish && !publishTargets.targets
+						publishTargets !== undefined && !publishTargets.targets
 							? await readFileSnapshot(targetPath)
 							: (priorSharedSnapshots.get(targetPath) ?? null);
 					publishedSharedSnapshots.set(targetPath, snap);
@@ -758,10 +730,8 @@ export async function installLauncher(
 				writtenFiles.push({ path: state.manifest, prior: null, written: writtenManifest });
 			}
 			// Record exclusive single-owner proof only when creating shared launcher files from absent or already owning them.
-			// Never claim exclusive ownership on a refresh of pre-existing unrecorded (possibly shared) files.
 			const createdSharedFromAbsent =
 				publishTargets !== undefined &&
-				!skipSharedPublish &&
 				!hasExistingSharedArtifact &&
 				(publishedLauncher !== null ||
 					(sharedConfigPath !== null && (publishedSharedSnapshots.get(sharedConfigPath) ?? null) !== null));

@@ -5,7 +5,6 @@ import { test } from "node:test";
 import {
 	answeredPermissionIds,
 	approvalActions,
-	BUDGET_SECONDS,
 	deriveApprovalTimings,
 	ESCALATION_SECONDS,
 	sessionScopeRows,
@@ -24,7 +23,7 @@ function permission(overrides: Partial<Permission> = {}): Permission {
 		kind: "edit",
 		requestedAt: new Date(REQUESTED).toISOString(),
 		escalateAt: new Date(REQUESTED + ESCALATION_SECONDS * 1000).toISOString(),
-		expiresAt: new Date(REQUESTED + BUDGET_SECONDS * 1000).toISOString(),
+		expiresAt: new Date(REQUESTED + 600 * 1000).toISOString(),
 		status: "pending",
 		canStopTurn: false,
 		...overrides,
@@ -33,8 +32,8 @@ function permission(overrides: Partial<Permission> = {}): Permission {
 
 test("the budget expires exactly at expiresAt and the remaining countdown never goes negative", () => {
 	const value = permission();
-	assert.equal(deriveApprovalTimings(value, REQUESTED + BUDGET_SECONDS * 1000 - 1).expired, false);
-	const over = deriveApprovalTimings(value, REQUESTED + BUDGET_SECONDS * 1000 + 60_000);
+	assert.equal(deriveApprovalTimings(value, REQUESTED + 600 * 1000 - 1).expired, false);
+	const over = deriveApprovalTimings(value, REQUESTED + 600 * 1000 + 60_000);
 	assert.equal(over.expired, true);
 	assert.equal(over.remainingMs, 0);
 	assert.equal(over.remainingSeconds, 0);

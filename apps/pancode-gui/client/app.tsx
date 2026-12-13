@@ -95,12 +95,10 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 	const paletteFromRef = useRef<HTMLElement | null>(null);
 	useEffect(() => preloadDialogs(), []);
 	const [reportRequest, setReportRequest] = useState<ReportRequest | null>(null);
-	useEffect(() => onReportRequest((request) => setReportRequest(request)), []);
 	useEffect(() => {
 		// Help offers "Report a problem": warm its chunk so the dialog's first frame is the dialog.
 		if (helpOpen) void import("./report/ReportDialog.js");
 	}, [helpOpen]);
-	const openReport = useCallback(() => setReportRequest({}), []);
 	const [workspaceOpen, setWorkspaceOpen] = useState(false);
 	const [drawerOpener, setDrawerOpener] = useState<HTMLElement | null>(null);
 	const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
@@ -198,6 +196,18 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 	useEffect(() => {
 		if (snapshot?.workspaceId) rememberWorkspace(snapshot.workspaceId);
 	}, [snapshot?.workspaceId]);
+	const requestReport = useCallback(
+		(request: ReportRequest) => {
+			if (!(request.workspaceId ?? activeWorkspaceId)) {
+				notify({ tone: "info", title: "Open a project first to report a problem." });
+				return;
+			}
+			setReportRequest(request);
+		},
+		[activeWorkspaceId],
+	);
+	useEffect(() => onReportRequest(requestReport), [requestReport]);
+	const openReport = useCallback(() => requestReport({}), [requestReport]);
 
 	const sidebar = useRef<HTMLDivElement>(null);
 	const drawer = phone && authed && wizardMode === null && drawerOpener !== null;
@@ -499,7 +509,7 @@ function Workbench({ client, local }: { client: Client; local: Client }) {
 		<div className="app-update-notice" role="status">
 			<p>
 				{shownOffer.text}{" "}
-				<button type="button" onClick={() => setReportRequest(sessionId !== null ? { sessionId } : {})}>
+				<button type="button" onClick={() => requestReport(sessionId !== null ? { sessionId } : {})}>
 					{shownOffer.link}
 				</button>{" "}
 				<button

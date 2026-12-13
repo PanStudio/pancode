@@ -21,6 +21,7 @@ const live = (operation: Operation) => operation.status === "queued" || operatio
 export class OperationRegistry {
 	private records = new Map<string, Operation>();
 	private keys = new Map<string, { fingerprint: string; id: string }>();
+	private keyById = new Map<string, string>();
 	private omitted = new Map<string, number>();
 	private finished: string[] = [];
 	private retainedBytes = 0;
@@ -53,6 +54,7 @@ export class OperationRegistry {
 		}
 		const id = randomUUID();
 		this.keys.set(key, { fingerprint: input.fingerprint, id });
+		this.keyById.set(id, key);
 		this.records.set(id, {
 			id,
 			kind: input.kind,
@@ -151,6 +153,11 @@ export class OperationRegistry {
 				this.terminalSizes.delete(oldest);
 				this.records.delete(oldest);
 				this.omitted.delete(oldest);
+				const key = this.keyById.get(oldest);
+				if (key !== undefined) {
+					this.keys.delete(key);
+					this.keyById.delete(oldest);
+				}
 			}
 		}
 	}

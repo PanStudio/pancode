@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { CommandCatalog, CommandDescriptor, CommandRequest } from "../../contracts/steering.js";
-
-/** Only the engine's advertised commands can be selected; no slash line is sent to the model. */
-export function commandOptions(catalog: CommandCatalog | undefined): readonly CommandDescriptor[] {
-	return catalog?.commands ?? [];
-}
+import type { CommandDescriptor, CommandRequest } from "../../contracts/steering.js";
 
 export type CommandFields = Readonly<Record<string, string | boolean>>;
 export type CommandPlan = { readonly request: CommandRequest; readonly description: string };

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The desktop app's Models settings page now provides a data-class control for each configured connection (`connections[].data`).
+- Multi-word search in the desktop app's Settings, Hub, Programs, System health, External coding agents, Effective settings and setup wizard now matches separate terms in any order across fields.
+- In the desktop app, "Forget this browser" now clears saved prompt history, unsent attachment drafts and unsubmitted interview answers, deleting a saved task also clears its attachment draft, and hidden tabs stop refreshing session activity so idle agents can park.
+- In the desktop app, multi-edit approval previews that fill the 400-row cap now mark dropped edits as truncated, sidebar Rename and Delete menu items disable when the server would refuse them, "Report a problem" with no open project shows a notice instead of popping up later, Research and Arena cancel buttons disable while pending and show errors, Traces caps loaded pages and stops polling past page 1, Skills honours `?workspace=`, Metrics is searchable from Explore and the command palette, and applying a Hub plan refreshes the Verifiers tab.
+- The desktop app's `fleet.rosters` settings editor now edits `label`, `route`, `color` and `agent` fields matching the validator so saved rosters pass validation, the usage report omits the unused `opportunities` field, and the generated OpenAPI document keeps `properties` and `patternProperties` maps inline instead of hoisting them into `$ref` objects.
+- In the desktop app, closing a long-lived session after many newer sessions have closed no longer returns a 404 or leaves session control held, and reopening a session that was previously parked in approval-free mode no longer restores that mode after a later park and wake.
+- On the desktop app's `--listen` network listener, requests claiming a loopback `Host` header are no longer treated as loopback, and the native folder picker runs only on loopback requests.
+- On WSL with a custom `automount.root`, the desktop app now detects the active drive mount root from mounted Windows drives instead of assuming `/mnt`, and transcript downloads resolve `.pancode/exports` from the project root.
+- The desktop app's operation registry now drops evicted idempotency keys instead of retaining them until restart, and the Linux launcher no longer silently refreshes pre-0.9.8 unrecorded desktop entries.
 - Twenty-four CLI commands now use the shared flag parser, accepting `--flag=value` consistently and offering unknown-flag suggestions.
 - The git hook drift check now also notices git config that names a program for `git mergetool` and `git difftool` (`.path`), `git send-email` (`sendemail.sendmailCmd`, or an `smtpServer` that is an absolute path), `git help` and `git web--browse` (`man.<tool>` and `browser.<tool>` `.cmd` and `.path`) and git gui tools (`guitool.<name>.cmd`).
 - `pancode doctor` and the YOLO acceptance prompt now warn accurately when main-session egress needs unavailable network isolation, and `pancode doctor` matches Ollama model aliases (`:latest` and untagged names) while Ollama probes read `/api/tags` once.

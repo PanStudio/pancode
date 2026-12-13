@@ -58,13 +58,14 @@ export const UsagePerformance = Type.Object(
 	},
 	closed,
 );
+export const USAGE_WINDOW_DAYS = 30;
 export type UsagePerformance = Static<typeof UsagePerformance>;
 export const UsageReport = Type.Object(
 	{
 		schema: Type.Literal("experimental"),
 		/** Null for the installation-wide report, which folds every project. */
 		workspaceId: Type.Union([Id, Type.Null()]),
-		windowDays: Type.Literal(30),
+		windowDays: Type.Literal(USAGE_WINDOW_DAYS),
 		from: Type.String(),
 		to: Type.String(),
 		facts: Type.Array(Type.Object({ name: Type.String(), values: record }, closed)),
@@ -75,9 +76,6 @@ export const UsageReport = Type.Object(
 		 * rows, every figure with its own display. The browser renders those displays and never prices.
 		 */
 		economy: Type.Optional(TELEMETRY_DTO_SCHEMAS.cost.properties.economy),
-		opportunities: Type.Array(
-			Type.Object({ kind: Type.String(), suggestion: Type.String(), evidence: Type.String() }, closed),
-		),
 	},
 	closed,
 );

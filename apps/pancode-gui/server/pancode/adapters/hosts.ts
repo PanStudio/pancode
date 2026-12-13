@@ -70,7 +70,6 @@ const Endpoint = Type.Object(
 		user: nullableText,
 		port: Type.Union([Type.Integer({ minimum: 1, maximum: 65535 }), Type.Null()]),
 		identityFile: nullableText,
-		connectTimeoutSec: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
 		pancodeEntry: nullableText,
 	},
 	{ additionalProperties: false },
@@ -98,7 +97,6 @@ function projectEndpoint(host: Record<string, unknown>): HostEndpoint {
 		user: host.user ?? null,
 		port: host.port ?? null,
 		identityFile: host.identityFile ?? null,
-		connectTimeoutSec: null,
 		pancodeEntry: host.pancodeEntry ?? null,
 	});
 	if (!Value.Check(Endpoint, endpoint))
