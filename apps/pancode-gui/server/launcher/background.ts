@@ -1295,6 +1295,61 @@ export async function defaultBackgroundDir(stateDir: string = resolvePancodeDirs
 	}
 }
 
+export async function installBackgroundFromOptions(
+	directory: string,
+	launch: LaunchPaths,
+	options: { port?: number | string; listen?: string; tailnet?: boolean; prefix?: string; handover?: boolean } = {},
+	platform: NodeJS.Platform = process.platform,
+) {
+	const installed = await owned(directory, true, platform);
+	const requested = options.port;
+	let port: number;
+	if (requested !== undefined) {
+		const parsed = typeof requested === "number" ? requested : /^\d+$/.test(requested) ? Number(requested) : Number.NaN;
+		if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535)
+			throw new Error("--port must be an integer from 1 to 65535.");
+		port = parsed;
+	} else {
+		// Reinstalling keeps the stable address the app already has; only a first install picks the default.
+		port = installed.status === "installed" ? installed.config.port : DEFAULT_GUI_PORT;
+	}
+	const prefix =
+		options.prefix ??
+		(installed.status === "installed" ? installed.config.desktopPrefix : defaultDesktopPrefix(platform));
+	const listen =
+		options.listen !== undefined
+			? listenAddress(options.listen)
+			: installed.status === "installed"
+				? installed.config.listen
+				: undefined;
+	const tailnet =
+		options.tailnet !== undefined
+			? options.tailnet
+			: installed.status === "installed"
+				? installed.config.tailnet
+				: undefined;
+	const config = await newBackgroundConfig(port, launch, prefix, undefined, listen, tailnet);
+	const result = await installBackground(directory, config, undefined, undefined, {
+		handover: options.handover === true,
+		platform,
+	});
+	// Under WSL, Windows entries are a convenience around a Linux service that already works, so their failure is reported, not fatal.
+	const windows =
+		platform === "linux"
+			? await installWindowsLauncher(directory, { ...config.launch, background: directory }).catch((error: unknown) => ({
+					status: "failed" as const,
+					reason: error instanceof Error ? error.message : String(error),
+				}))
+			: platform === "win32"
+				? {
+						status: await windowsLauncherStatus(directory, "win32"),
+						...(result.warning ? { warning: result.warning } : {}),
+					}
+				: { status: "unsupported" as const };
+	const macos = platform === "darwin" ? await macosAppStatus(directory, config.desktopPrefix, "darwin") : undefined;
+	return { result, windows, ...(macos ? { macos } : {}) };
+}
+
 export async function background(args: string[], launch: LaunchPaths, platform: string = process.platform) {
 	const { values, positionals } = parseArgs({
 		args,
@@ -1367,51 +1422,18 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		return;
 	}
 	if (command === "install") {
-		const installed = await owned(directory, true, hostPlatform);
-		const requested = values.port;
-		if (requested !== undefined && (!/^\d+$/.test(requested) || Number(requested) < 1 || Number(requested) > 65535))
-			throw new Error("--port must be an integer from 1 to 65535.");
-		// Reinstalling keeps the stable address the app already has; only a first install picks the default.
-		const port =
-			requested !== undefined
-				? Number(requested)
-				: installed.status === "installed"
-					? installed.config.port
-					: DEFAULT_GUI_PORT;
-		const prefix =
-			values.prefix ??
-			(installed.status === "installed" ? installed.config.desktopPrefix : defaultDesktopPrefix(hostPlatform));
-		const listen =
-			values.listen !== undefined
-				? listenAddress(values.listen)
-				: installed.status === "installed"
-					? installed.config.listen
-					: undefined;
-		const tailnet =
-			values.tailnet !== undefined
-				? values.tailnet
-				: installed.status === "installed"
-					? installed.config.tailnet
-					: undefined;
-		const config = await newBackgroundConfig(port, launch, prefix, undefined, listen, tailnet);
-		const result = await installBackground(directory, config, undefined, undefined, {
-			handover: values.handover === true,
-			platform: hostPlatform,
-		});
-		// Under WSL, Windows entries are a convenience around a Linux service that already works, so their failure is reported, not fatal.
-		const windows =
-			hostPlatform === "linux"
-				? await installWindowsLauncher(directory, { ...config.launch, background: directory }).catch((error: unknown) => ({
-						status: "failed" as const,
-						reason: error instanceof Error ? error.message : String(error),
-					}))
-				: hostPlatform === "win32"
-					? {
-							status: await windowsLauncherStatus(directory, "win32"),
-							...(result.warning ? { warning: result.warning } : {}),
-						}
-					: { status: "unsupported" as const };
-		const macos = hostPlatform === "darwin" ? await macosAppStatus(directory, config.desktopPrefix, "darwin") : undefined;
+		const { result, windows, macos } = await installBackgroundFromOptions(
+			directory,
+			launch,
+			{
+				...(values.port !== undefined ? { port: values.port } : {}),
+				...(values.listen !== undefined ? { listen: values.listen } : {}),
+				...(values.tailnet !== undefined ? { tailnet: values.tailnet } : {}),
+				...(values.prefix !== undefined ? { prefix: values.prefix } : {}),
+				...(values.handover !== undefined ? { handover: values.handover } : {}),
+			},
+			hostPlatform,
+		);
 		console.log(JSON.stringify({ ...result, windows, ...(macos ? { macos } : {}) }, null, 2));
 		if (values.json && !values.open) return;
 		const warnings = [...new Set([result.warning, "warning" in windows ? windows.warning : undefined].filter(Boolean))];

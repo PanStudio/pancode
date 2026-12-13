@@ -79,6 +79,31 @@
 .general__report-title small {
 	color: var(--ink-muted);
 }
+.general__phone-qr {
+	display: grid;
+	gap: var(--space-3);
+	justify-items: start;
+	max-width: 100%;
+}
+.general__qr-frame {
+	padding: var(--space-2);
+	background: #ffffff;
+	border: 1px solid var(--line-strong);
+	border-radius: var(--radius-sm);
+}
+.general__qr-svg {
+	display: block;
+	width: 12rem;
+	height: 12rem;
+	max-width: 100%;
+	background: #ffffff;
+	fill: #111111;
+	shape-rendering: crispEdges;
+}
+.general__qr-url {
+	max-width: 100%;
+	overflow-wrap: anywhere;
+}
 
 .theme-choice {
 	display: grid;

@@ -32,6 +32,7 @@ export {
 	processBirthToken,
 	processIsZombie,
 } from "../../../../src/core/process-identity.js";
+export { qrMatrix } from "../../../../src/core/qr.js";
 export { recentProjectFolders } from "../../../../src/core/recent-projects.js";
 export { pendingInstalledVersion, registerRunningBuild } from "../../../../src/core/running-build.js";
 export { safeResourceWrite } from "../../../../src/core/safe-resource-write.js";
@@ -51,7 +52,9 @@ export {
 	renderUsdLimit,
 	renderUsdSpend,
 } from "../../../../src/core/telemetry/render.js";
+export { terminalBackground } from "../../../../src/core/terminal-background.js";
 export { MAX_TIMER_DELAY_MS } from "../../../../src/core/timers.js";
+export { qrTextRows } from "../../../../src/core/views/qr.js";
 export { readUserWindowSettings } from "../../../../src/core/window-settings.js";
 export { resolvePancodeDirs, xdgBaseDir } from "../../../../src/core/xdg.js";
 export { readInstallerRecord } from "../../../../src/domains/install/install-method.js";

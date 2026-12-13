@@ -14,6 +14,7 @@ export const routes = {
 	hostMutation: { method: "POST", path: "/api/workspaces/:id/hosts" },
 	installationHosts: { method: "GET", path: "/api/hosts" },
 	installationHostMutation: { method: "POST", path: "/api/hosts" },
+	hostCandidates: { method: "GET", path: "/api/hosts/candidates" },
 	hostAttachments: { method: "GET", path: "/api/hosts/attachments" },
 	hostAttach: { method: "POST", path: "/api/hosts/:id/attach" },
 	setupStatus: { method: "GET", path: "/api/setup" },

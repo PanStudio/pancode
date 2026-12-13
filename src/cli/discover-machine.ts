@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { updateSettings } from "../core/config.js";
+import { qrMatrix } from "../core/qr.js";
 import { effectiveSettings } from "../core/settings-layers.js";
+import { terminalBackground } from "../core/terminal-background.js";
+import { qrTextRows } from "../core/views/qr.js";
 import { interopUserHome } from "../core/xdg.js";
 import type { MyComputer, MyMachines } from "../domains/dispatch/fleet-host-discovery.js";
 import { detectInteropAgents, interopAgentKind } from "../domains/interop/index.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
+import { applyConnection } from "./configure-connection.js";
 import type { Wizard } from "./configure-onboarding-state.js";
+import { findHostModelServers } from "./detect-chat-routes.js";
+import { offerPhoneAccess, type PhoneAccessMode, type PhoneAccessUi } from "./gui.js";
 import type { SelectChoice } from "./select.js";
 import { displayWidth, terminalColumns, wrapCells } from "./text-layout.js";
 
@@ -111,6 +118,32 @@ export async function discoverMachine() {
 	};
 }
 
+export async function offerPhone(wizard: SetupPicker, mode: PhoneAccessMode): Promise<void> {
+	const ui: PhoneAccessUi = {
+		async choose(heading, choices) {
+			const answer = await askSetup(
+				wizard,
+				heading,
+				choices.map((choice) => ({ label: choice.label, value: choice.value })),
+			);
+			return answer.kind === "selected" ? answer.value : null;
+		},
+		say(line) {
+			wizard.presenter.note(line);
+		},
+		link(url) {
+			wizard.presenter.note(url);
+			const rows = qrTextRows(qrMatrix(url), terminalBackground() !== "light");
+			const rowWidth = rows[0]?.length ?? 0;
+			if (rows.length > 0 && terminalColumns(wizard.output) >= rowWidth + displayWidth(wizard.rail)) {
+				for (const row of rows) wizard.output.write(`${wizard.rail}${row}\n`);
+			}
+			wizard.presenter.note("Works once, within 10 minutes. If the camera does not read it, open the link on the phone.");
+		},
+	};
+	await offerPhoneAccess(ui, mode);
+}
+
 export async function offerComputers(wizard: SetupPicker, computers: readonly MyComputer[]): Promise<void> {
 	if (!computers.length) return;
 	const isEligible = (c: MyComputer, configured: ReadonlyArray<{ host: string }>) =>
@@ -187,8 +220,50 @@ export async function offerComputers(wizard: SetupPicker, computers: readonly My
 					return true;
 				},
 			});
-			if (setup.outcome === "ready") wizard.presenter.completedStep(`${host} is ready for this project.`);
-			else if (setup.recorded) {
+			if (setup.outcome === "ready") {
+				wizard.presenter.completedStep(`${host} is ready for this project.`);
+				if (computer.source === "tailscale" && !wizard.host?.cancelled()) {
+					try {
+						wizard.host?.waiting?.(`Checking for model servers on ${computer.address}...`);
+						const routes = await findHostModelServers(effectiveSettings(), { id, dnsName: computer.address });
+						wizard.host?.waiting?.(null);
+						if (routes.length === 0) {
+							if (!wizard.host?.cancelled())
+								wizard.presenter.note(
+									`No model server answered on ${computer.address}. Servers bound only to 127.0.0.1 need to listen on the network to be reached from here.`,
+								);
+						} else {
+							for (const route of routes) {
+								if (wizard.host?.cancelled()) break;
+								const model = route.model ?? route.connection.defaultModel;
+								const modelSuffix = model ? ` (${model})` : "";
+								const answer = await askSetup(
+									wizard,
+									[
+										`Add ${route.runtime.displayName} on ${id}${modelSuffix} as a connection?`,
+										`Address: ${route.source}. Saved as a connection without changing your current chat route.`,
+									],
+									[
+										{ label: "Yes, add connection", value: true },
+										{ label: "Not now", value: false },
+									],
+								);
+								if (answer.kind === "selected" && answer.value) {
+									updateSettings((draft) => {
+										applyConnection(draft, route.connection);
+									});
+									wizard.presenter.completedStep(`Added connection ${route.connection.id}${modelSuffix}.`);
+								}
+							}
+						}
+					} catch (error) {
+						const detail = display(error instanceof Error ? error.message : String(error));
+						wizard.presenter.warn(`Could not check model servers on ${computer.address}: ${detail}`);
+					} finally {
+						wizard.host?.waiting?.(null);
+					}
+				}
+			} else if (setup.recorded) {
 				const detail = display(setup.record.detail ?? `${host} needs attention.`);
 				wizard.presenter.warn(
 					`${/[.!?]$/u.test(detail) ? detail : `${detail}.`} Retry later with 'pancode fleet hosts setup ${id}'.`,

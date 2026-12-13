@@ -268,6 +268,18 @@ function fleetHostActionRows(
 						}),
 						affordance: "opens machine list",
 					}),
+					settingItem("fleet.hosts.phone", "Use PanCode from a phone", {
+						label: "Use PanCode from a phone",
+						description: "Turn on the background app's Tailscale address and show a one-time sign-in QR code.",
+						presentationKind: "action",
+						submenu: fleetHostSettingsSubmenu("phone", {
+							text: textInputSubmenu,
+							pick: selectListSubmenu,
+							refresh: () => options.requestRefresh?.(),
+							changed: options.onFleetSettingsChanged,
+						}),
+						affordance: "opens phone setup",
+					}),
 				]
 			: []),
 	];

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Host, HostAdd, HostMutation } from "../../contracts/hosts.js";
+import type { Host, HostAdd, HostCandidate, HostMutation } from "../../contracts/hosts.js";
 import type { Operation } from "../../contracts/operations.js";
 import { terminalOperation } from "../api/operation-request-model.js";
 import { matchesText } from "../design/text-match.js";
@@ -73,6 +73,26 @@ export const emptyHostDraft: HostDraft = {
 	maxWorkers: "1",
 	labels: "",
 };
+
+/** Prefill an add-host draft from a discovered computer, choosing an unused valid host ID. */
+export function draftFromCandidate(candidate: HostCandidate, takenIds: ReadonlySet<string>): HostDraft {
+	const base =
+		candidate.name
+			.replace(/[^a-z0-9_-]+/giu, "-")
+			.replace(/^[-_]+/u, "")
+			.slice(0, 58) || "worker";
+	let id = base;
+	for (let suffix = 2; id === "local" || takenIds.has(id); suffix++) id = `${base}-${suffix}`;
+	return { ...emptyHostDraft, id, host: candidate.address };
+}
+
+/** One-line source and status summary for a discovered computer. */
+export function candidateStatusLabel(candidate: HostCandidate): string {
+	if (candidate.source === "ssh-config") return "SSH config";
+	const os = candidate.os ?? "OS unknown";
+	const state = candidate.online === true ? "online" : candidate.online === false ? "offline" : "status unknown";
+	return `${os} · ${state}`;
+}
 
 export function hostDraft(draft: HostDraft): { machine: HostAdd; error?: never } | { error: string } {
 	const id = draft.id.trim();

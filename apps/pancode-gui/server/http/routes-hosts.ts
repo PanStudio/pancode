@@ -74,6 +74,7 @@ export function hostsRoutes(app: Hono, hub: EventHub, machines?: HostsService, a
 	register(app, hub, routes.installationHostMutation, async ({ body }, context) => ({
 		operationId: await service().mutate(null, body, idempotencyKey(context)),
 	}));
+	register(app, hub, routes.hostCandidates, () => service().candidates());
 	register(app, hub, routes.hostAttachments, async () => ({ attachments: await attached().list() }));
 	register(app, hub, routes.hostAttach, async ({ params, body }) => {
 		if (body.workspaceId) await service().checkOpen(body.workspaceId, params.id, body.endpointKey);
