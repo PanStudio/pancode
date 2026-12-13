@@ -57,6 +57,16 @@ export function renderUsdSetting(value: number): string {
 	return String(Math.ceil(value * 10_000 - 1e-6) / 10_000);
 }
 
+function renderRatePerMillion(value: number): string {
+	if (!Number.isFinite(value) || value <= 0) return "$0";
+	return `$${value.toFixed(2).replace(/\.00$/u, "").replace(/(\.\d)0$/u, "$1")}`;
+}
+
+/** Input and output USD rates per million tokens, trimmed to at most two decimals (`$3/$15`, `$0.15/$0.6`, #61). */
+export function renderRatesPerMillion(rates: { input: number; output: number }): string {
+	return `${renderRatePerMillion(rates.input)}/${renderRatePerMillion(rates.output)}`;
+}
+
 function renderDurationMs(value: number): string {
 	const ms = Math.max(0, value);
 	if (ms < 1000) return `${Math.round(ms)}ms`;

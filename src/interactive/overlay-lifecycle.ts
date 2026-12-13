@@ -956,6 +956,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			overlayAuth.finish(true);
 			overlayAskUser?.dispose();
 			overlayPermission?.dispose();
+			overlayModelSelectors.dispose();
 			overlayTransitions.dispose?.();
 			overlayGeneralOpeners.dispose?.();
 			permissionSettle.dispose();

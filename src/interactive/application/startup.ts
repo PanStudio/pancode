@@ -176,6 +176,19 @@ export function createAppStartup(scope: ApplicationScope) {
 				.catch(() => {
 					// Background worker prewarm is optional; foreground admission prepares connections on demand.
 				});
+		if (settings)
+			// Refresh provider catalogs once while idle after boot so opening /model reads warm rows without probing (#61).
+			void deps.providers
+				.probeAllLive()
+				.then(async () => {
+					if (isBusy()) return;
+					const { warmPickerRows } = await import("../../domains/providers/index.js");
+					const current = deps.getSettings?.();
+					if (current) warmPickerRows(() => ({ settings: deps.getSettings?.() ?? current, providers: deps.providers }));
+				})
+				.catch(() => {
+					// Startup provider probe is best-effort; cached catalogs and explicit r/R refresh remain available (#61).
+				});
 	};
 	void shell.nextCommittedFrame().then((frame) => {
 		if (startupAbort.signal.aborted) return;

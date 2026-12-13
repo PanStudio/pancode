@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The model picker (`/model`, `Alt+M`) opens on rows that are already built and no longer moves or redraws while open: favourites, recents, the active model and each connection's default come first, `Tab` shows every model grouped by connection and keeps your filter and row, each row shows its price or funding, context, capabilities and data class, and `Left`/`Right` choose the thinking level before `Enter`.
 - `/help` marks each key that does not arrive in this terminal and names the `Ctrl+G` route that does, `Ctrl+G R` reclaims a lost ask-user prompt where `Alt+R` cannot arrive, `Ctrl+Delete` deletes the next word, and headless runs no longer print the keyboard notice to stderr.
 - `pancode configure` and the graphical app's Settings now explain what `on` and `off` mean for the session summary on exit, as terminal `/settings` already did.
 - `interface.outputDetail` and `interface.exitSummary` now report a bad value with the same "expected one of ..., got ..." wording as every other choice setting, and `exitSummary: off` written by a YAML 1.1 tool as a boolean loads as `off` (and `pancode doctor --fix` rewrites it) instead of failing validation.
