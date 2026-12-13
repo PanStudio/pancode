@@ -7,6 +7,36 @@ import { resolvePackageRoot } from "../core/package-root.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { printError } from "./argv.js";
 
+export interface PhoneAccessChoice {
+	label: string;
+	value: string;
+}
+
+export interface PhoneAccessUi {
+	choose(heading: string[], choices: ReadonlyArray<PhoneAccessChoice>): Promise<string | null>;
+	say(line: string): void;
+	link(url: string): void;
+}
+
+export type PhoneAccessMode = "suggest" | "asked";
+export type PhoneAccessOutcome = "on" | "declined" | "unavailable";
+
+export async function offerPhoneAccess(
+	ui: PhoneAccessUi,
+	mode: PhoneAccessMode,
+	packageRoot?: string,
+): Promise<PhoneAccessOutcome> {
+	const entry = join(packageRoot ?? resolvePackageRoot(), "dist/gui/server.js");
+	if (!existsSync(entry)) return "unavailable";
+	try {
+		const server = await import(pathToFileURL(entry).href);
+		if (typeof server.offerPhoneAccess !== "function") return "unavailable";
+		return (await server.offerPhoneAccess(ui, mode)) as PhoneAccessOutcome;
+	} catch {
+		return "unavailable";
+	}
+}
+
 export async function inspectGuiBackground(fix: boolean): Promise<DoctorFinding[]> {
 	const root = resolvePackageRoot();
 	const entry = join(root, "dist/gui/server.js");
@@ -58,7 +88,9 @@ background app cannot be used.
 --tailnet publishes this machine's loopback app over HTTPS on your Tailscale
 network through foreground tailscale serve, accepting only this machine's
 published tailnet name and owner login. Sign-ins at that address survive
-restarts for up to 7 days of silence and can be revoked in Settings.
+restarts for up to 7 days of silence and can be revoked in Settings. You can
+also turn on phone access and show a sign-in QR code from pancode configure
+(Workspace, Use PanCode from a phone) or terminal Settings.
 
 --listen <ip> also serves the app on that address of this machine, such as its
 tailnet address, so a browser on another machine of your tailnet, homelab or

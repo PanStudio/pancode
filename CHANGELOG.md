@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- First-run setup, `pancode configure` (Workspace) and terminal Settings (Workers -> Hosts) now offer "Use PanCode from a phone" with a scannable one-time Tailscale sign-in QR code, and saved Tailscale computers can be probed on demand for model servers to save as connections without changing the active chat route.
 - Turning on Tailscale phone access now prints a scannable sign-in QR code in interactive terminals, and web Settings under Signed-in devices offers an "Add a phone" QR code on demand when a Tailscale address is published.
 - The web app's Hosts page now includes a "Find my machines" action that lists your own Tailscale computers and SSH config aliases on demand and prefills the Add host dialog.
 - Browser tool sessions now remove their temporary scratch directory on close, restart, exit, or failed startup, and treat a browser driver whose initialization fails or times out as failed to start instead of keeping it open.
