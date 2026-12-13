@@ -181,6 +181,9 @@ export function createConfigBundle(
 			reloadPending = true;
 			return;
 		}
+		// Reconcile watched project roots before reading disk, so any nearer settings
+		// layer read by an explicit or released reload is watched if removed next.
+		watcher?.reconcile();
 		let next: PancodeSettings;
 		let nextSources: Record<string, SettingsOrigin>;
 		try {

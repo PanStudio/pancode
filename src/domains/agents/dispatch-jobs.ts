@@ -47,7 +47,7 @@ const DISPATCH_JOBS: ReadonlyArray<DispatchJobRow> = [
 ];
 
 /** Default-layer `tasks` map derived from `DISPATCH_JOBS`. */
-export const DEFAULT_TASK_ROUTES: Readonly<Record<string, string>> = Object.freeze(
+const DEFAULT_TASK_ROUTES: Readonly<Record<string, string>> = Object.freeze(
 	Object.fromEntries(DISPATCH_JOBS.map((row) => [row.job, row.recipe])),
 );
 

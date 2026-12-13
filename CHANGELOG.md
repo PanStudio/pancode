@@ -22,6 +22,10 @@
 - Guardian-approved command lessons now stay approved after many reminder-confirmed sessions instead of being demoted back to notes when newer reminder confirmations push their original approving verdicts out of the 32-verdict window.
 - Conversational lines such as "Forget about it" no longer match and forget a memory that happens to contain those letters inside another word, because non-exact typed forget requests now require at least one content term and whole-word matching.
 - Hourly memory hygiene now preserves unknown or damaged lines in `decisions.jsonl` instead of dropping them when trimming old undo snapshots, and new memory decisions start on a fresh line if the file ended with an incomplete line.
+- `systemOne.engines.<name>.kind` now selects the engine wire kind in System One route resolution, so declaring `kind: llm` on a decide-capable connection uses the chat wire and declaring an incompatible kind on a runtime reports it as unavailable.
+- Observe-only `on_compaction` command hooks now run through the asynchronous process-group command runner instead of blocking the event loop synchronously, so a slow hook, a grandchild holding stdout or a child that ignores `SIGTERM` no longer freezes the TUI during compaction.
+- `git switch -f`, `git switch --force` and `git switch --discard-changes` now take an immediate workspace snapshot before running, so `/rewind` keeps edits made earlier in the turn.
+- Project settings hot reload now works when PanCode starts in a subfolder of a repository, watching the project `.pancode/` directory that the layered settings reader resolves rather than only `cwd/.pancode`.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
 

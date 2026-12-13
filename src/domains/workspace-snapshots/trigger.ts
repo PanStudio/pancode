@@ -58,6 +58,8 @@ const GIT_DISCARD_RULE_IDS: ReadonlySet<string> = new Set([
  */
 const GIT_DISCARD_COMMANDS: ReadonlyArray<RegExp> = [
 	/^git checkout\b.*\s(?:--\s|\.|:\/|-f\b|--force\b)/u,
+	// Match `git switch` discard flags only among options before `--`, skipping values of `-c`/`-C`/`--create`/`--force-create`/`--orphan`/`--conflict`.
+	/^git switch(?:\s+(?:(?:-[cC]|--(?:create|force-create|orphan|conflict))\s+\S+|(?!(?:--|-c|-C|--create|--force-create|--orphan|--conflict)(?:\s|$))\S+))*\s+(?:-f|--force|--discard-changes)(?:\s|$)/u,
 	/^git restore\b/u,
 	/^git clean\b/u,
 	/^git reset\b.*\s--(?:hard|merge|keep)\b/u,

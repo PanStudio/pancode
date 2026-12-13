@@ -221,13 +221,6 @@ export function createPromptsBundle(
 		}
 	}
 
-	function diffTouchesFragments(paths: ReadonlyArray<string>): boolean {
-		for (const p of paths) {
-			if (p.includes("prompt") || p.includes("fragment")) return true;
-		}
-		return false;
-	}
-
 	function sessionSourceKey(sessionId: string, cwd: string): string {
 		return `${sessionId}\0${cwd}`;
 	}
@@ -461,12 +454,8 @@ export function createPromptsBundle(
 			unsubscribeContextSources = context.bus.subscribe("context.sources_changed", ({ cwd }) => {
 				invalidateSessionSources(cwd);
 			});
-			unsubscribeHotReload = context.bus.subscribe("config.hot_reloaded", (payload: unknown) => {
+			unsubscribeHotReload = context.bus.subscribe("config.hot_reloaded", () => {
 				invalidateSessionSources();
-				const diff = (payload as { diff?: { hotReload?: string[] } } | undefined)?.diff;
-				const paths = diff?.hotReload ?? [];
-				if (!diffTouchesFragments(paths)) return;
-				reload();
 			});
 			const unsubscribePlugins = context.bus.subscribe("plugin.reloaded", () => {
 				reload();
@@ -612,7 +601,7 @@ function workspaceRootFragment(cwd: string): RenderedPromptFragment[] {
 	return [inlineFragment(WORKSPACE_ROOT_ID, "inline/workspace-root", body)];
 }
 
-export const SESSION_START_FACTS_MAX_CHARS = 400;
+const SESSION_START_FACTS_MAX_CHARS = 400;
 const PRIOR_SESSION_FACT_PREFIX = "- Last recorded session here, ";
 
 /** The prior-session line in the bytes the session context carries, or null when it holds none. */

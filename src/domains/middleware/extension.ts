@@ -3,6 +3,8 @@
 import type { DomainBundle, DomainModule } from "../../core/domain-loader.js";
 import type { HookBudgetTracker } from "./budget.js";
 import type { MiddlewareContract, MiddlewareRegistrar } from "./contract.js";
+import { drainBackgroundCompactionHooks } from "./hooks.js";
+import { drainActiveHookCommands } from "./hooks-io.js";
 import { MiddlewareManifest } from "./manifest.js";
 import { listMiddlewareRuleDefinitions } from "./rules.js";
 import type { MiddlewareDiagnosticSink, MiddlewareHookRegistration, MiddlewareRuleDefinition } from "./runtime.js";
@@ -58,6 +60,9 @@ export function createMiddlewareBundle(options: MiddlewareBundleOptions = {}): M
 		extension: {
 			start() {
 				return undefined;
+			},
+			async stop() {
+				await drainBackgroundCompactionHooks(drainActiveHookCommands);
 			},
 		},
 		...host,
