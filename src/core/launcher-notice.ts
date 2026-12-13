@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * One-shot startup notice handed by a desktop launcher (Linux desktop entry, Windows Start Menu / Jump List)
- * when a launch falls back — for example, when a recent project folder no longer exists and PanCode opens in
- * the default folder instead. Consumed and deleted from `process.env` at boot so no tool command or
+ * when a launch falls back. For example, a recent project folder no longer exists and PanCode opens in the
+ * default folder instead. Consumed and deleted from `process.env` at boot so no tool command or
  * `/restart` handoff inherits it.
  */
 

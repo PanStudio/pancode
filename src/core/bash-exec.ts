@@ -37,7 +37,7 @@ import { signalWin32ProcessTree } from "./win32-taskkill.js";
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
 // bash.ts, ~16 KB): output is retained and spilled to an offload file up to
 // this bound, and only a runaway command that blows past it gets the child
-// killed. Never truncate merely because the *display* cap was hit — the tail
+// killed. Never truncate merely because the *display* cap was hit. The tail
 // (failing assertion, compiler error, exit summary) must survive.
 export const BASH_HARD_CAP_BYTES = 16 * 1024 * 1024;
 
@@ -304,7 +304,7 @@ function buildToolEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
 // a lean profile, hundreds of ms with nvm/conda in it). The profile exists to
 // shape the environment, so capture that environment once per process and
 // spawn every subsequent command as `bash -o pipefail -c` with the snapshot. Each
-// call still gets a fresh shell — only the env composition is cached, so
+// call still gets a fresh shell. Only the env composition is cached, so
 // there is no state bleed and cancellation semantics are untouched. When the
 // capture fails (profile error, timeout, no PATH), every call falls back to
 // the filtered non-login environment; failed capture must not source secrets again.
@@ -756,7 +756,9 @@ function onlyDetachedSetsidHolders(groupId: number): boolean {
 				pgid: Number(fields[2]),
 				sid: Number(fields[3]),
 			});
-		} catch {}
+		} catch {
+			// The process exited between readdir and read.
+		}
 	}
 	const groupMembers = [...procs.entries()].filter(([, info]) => info.pgid === groupId);
 	if (groupMembers.length === 0) return false;
