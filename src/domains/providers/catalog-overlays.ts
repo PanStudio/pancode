@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { captureProjectSurface } from "../../core/workspace-trust.js";
@@ -74,7 +74,9 @@ function projectOverlayTrusted(cwd: string, dir: string): boolean {
 export function untrustedProjectModelCatalog(options: { cwd?: string } = {}): string | null {
 	const cwd = options.cwd ?? process.cwd();
 	const dir = projectOverlayDir(cwd);
-	return dir !== null && !projectOverlayTrusted(cwd, dir) ? dir : null;
+	if (dir === null || projectOverlayTrusted(cwd, dir)) return null;
+	// Listed in PANCODE_MODEL_CATALOG_DIRS, the operator loads it on purpose.
+	return envOverlayDirs().some((entry) => resolve(entry) === resolve(dir)) ? null : dir;
 }
 
 /** Existing overlay roots, lowest precedence first: config dir, trusted project, then the env list in order. */
@@ -102,6 +104,7 @@ export class ModelCatalogOverlays {
 	private readonly roots: () => KnowledgeBaseRoot[];
 	private loaded: KnowledgeBaseEntry[] = [];
 	private skipped: ModelCatalogOverlayProblem[] = [];
+	private loadedRoots = "";
 
 	/** A function of roots is asked again on every reload, so trust withdrawn since construction takes effect. */
 	constructor(roots: ReadonlyArray<string | KnowledgeBaseRoot> | (() => ReadonlyArray<string | KnowledgeBaseRoot>)) {
@@ -109,11 +112,19 @@ export class ModelCatalogOverlays {
 		this.reload();
 	}
 
-	/** Rereads every root; a root that cannot be listed leaves the previous entries in place. */
+	/** Rereads every root; a root that cannot be listed leaves the previous entries in place while the roots are the same. */
 	reload(): void {
+		const roots = this.roots();
+		const rootSet = roots.map((root) => root.dir).join("\u0000");
+		// A root withdrawn since the last load (trust revoked, say) must not survive a failure to list another root.
+		if (rootSet !== this.loadedRoots) {
+			this.loaded = [];
+			this.skipped = [];
+			this.loadedRoots = rootSet;
+		}
 		const next: KnowledgeBaseEntry[] = [];
 		const skipped: ModelCatalogOverlayProblem[] = [];
-		for (const root of this.roots()) {
+		for (const root of roots) {
 			for (const file of collectYamlFiles(root.dir)) {
 				try {
 					const parsed = parseYaml(readFileSync(file.path, "utf8"));
