@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Hourly memory hygiene now preserves unknown or damaged lines in `decisions.jsonl` instead of dropping them when trimming old undo snapshots, and new memory decisions start on a fresh line if the file ended with an incomplete line.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
 
