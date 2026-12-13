@@ -252,7 +252,12 @@ async function runConfigSectionsMenu(
 	}
 }
 
-async function runConfigLauncher(rl: ConfigurePrompts, streams: ConfigureStreams, verify = true): Promise<number> {
+async function runConfigLauncher(
+	rl: ConfigurePrompts,
+	streams: ConfigureStreams,
+	verify: boolean,
+	startsChat: boolean,
+): Promise<number> {
 	let selected = 0;
 	const exitCode = () => (mainRoute(readSettings()) ? 0 : 130);
 	for (;;) {
@@ -278,7 +283,7 @@ async function runConfigLauncher(rl: ConfigurePrompts, streams: ConfigureStreams
 		if (selected === 0) {
 			try {
 				const mode = readSettings().connections.length === 0 ? "first" : "add";
-				if ((await runConnectionWizard(rl, streams, { mode, verify })).kind === "saved") return 0;
+				if ((await runConnectionWizard(rl, streams, { mode, verify, startsChat })).kind === "saved") return 0;
 			} catch (error) {
 				// A quit leaves like the launcher's own quit, by main route and without a second cancel note,
 				// and Esc at the failure notice comes back here (#53).
@@ -362,7 +367,7 @@ async function runInteractive(
 	// a second welcome above the wizard's own and offer three entries that lead nowhere with no connection.
 	if (canRunOnboarding(streams) && startsChat && readSettings().connections.length === 0)
 		return runOnboardingWizard(streams, { mode: "first", startsChat, verify: defaults.verify !== false });
-	if (canRunOnboarding(streams)) return runConfigLauncher(rl, streams, defaults.verify !== false);
+	if (canRunOnboarding(streams)) return runConfigLauncher(rl, streams, defaults.verify !== false, startsChat);
 
 	if (readSettings().connections.length === 0) {
 		// Dumb terminals retain the numbered setup path.
