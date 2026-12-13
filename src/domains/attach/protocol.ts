@@ -4,10 +4,7 @@
  * The attach wire: what a second terminal attached to a running PanCode
  * session receives, and the few commands it may send back.
  *
- * Every message is one JSON object on one line, `{ v, type, ... }`. A client
- * speaks the version its hello carried, and the host answers it in that
- * version: a v1 client never receives a v2-only event or a hello manifest, and
- * may not send a v2-only command. The
+ * Every message is one JSON object on one line, `{ v: 2, type, ... }`. The
  * protocol is pure data and knows nothing about how the bytes travel or who
  * opened the door; the transport and the consent source sit behind their own
  * interfaces in host.ts. Anything a client sends that is not exactly one of the
@@ -24,33 +21,6 @@ import { isRecord } from "../../core/type-guards.js";
 import type { SessionControlDenialCode, SessionControlView } from "../../core/views/session-control.js";
 
 export const ATTACH_PROTOCOL_VERSION = 2;
-/** Every version this host speaks; the newest is {@link ATTACH_PROTOCOL_VERSION}. */
-export type AttachProtocolVersion = 1 | 2;
-const V2_COMMANDS: ReadonlySet<string> = new Set([
-	"ask",
-	"interrupt",
-	"brief",
-	"reply",
-	"page.ack",
-	"talk",
-	"talk.cancel",
-	"control.view",
-	"control.handover",
-	"control.reclaim",
-	"control.rescue",
-	"control.stop",
-]);
-const V2_EVENTS: ReadonlySet<string> = new Set([
-	"answer",
-	"brief",
-	"control",
-	"event",
-	"question.open",
-	"question.closed",
-	"page",
-	"talk.delta",
-	"talk.done",
-]);
 
 /**
  * The client label PanVoice attaches with. Its `say` turns are answered in
@@ -156,11 +126,9 @@ const COMMAND_ORDER: ReadonlyArray<AttachCommandType> = [
 	"bye",
 ];
 
-/** The commands `role` may send at `version`, in a stable order. */
-export function attachRoleCommands(role: AttachRole, version: AttachProtocolVersion): AttachCommandType[] {
-	return COMMAND_ORDER.filter(
-		(command) => (version >= 2 || !V2_COMMANDS.has(command)) && attachRoleAllows(role, command),
-	);
+/** The commands `role` may send, in a stable order. */
+export function attachRoleCommands(role: AttachRole): AttachCommandType[] {
+	return COMMAND_ORDER.filter((command) => attachRoleAllows(role, command));
 }
 
 /** One transcript block as a client sees it, the shape the session's transcript export lays out. */
@@ -224,13 +192,13 @@ export interface AttachQuestionViewInput {
 	operatorOnly?: boolean;
 }
 
-/** One question's answer inside a v2 `reply` command; maps 1:1 onto AskUserAnswer.options and value. */
+/** One question's answer inside a `reply` command; maps 1:1 onto AskUserAnswer.options and value. */
 export interface AttachQuestionAnswer {
 	options?: ReadonlyArray<string>;
 	text?: string;
 }
 
-/** One spoken push alert from Panos to the operator, delivered to v2 approver and pair clients. */
+/** One spoken push alert from Panos to the operator, delivered to approver and pair clients. */
 export interface AttachPage {
 	pageId: string;
 	text: string;
@@ -243,9 +211,9 @@ export interface AttachPage {
 export interface AttachStatus {
 	/** The agent status machine's phase (`idle`, `streaming`, `tool_blocked`, ...). */
 	phase: string;
-	/** Active turn id when running, or null between turns (v2). */
+	/** Active turn id when running, or null between turns. */
 	turnId?: string | null;
-	/** Active branch leaf turn id on the ledger, or null when none yet (v2). */
+	/** Active branch leaf turn id on the ledger, or null when none yet. */
 	leafTurnId?: string | null;
 }
 
@@ -257,7 +225,7 @@ export interface AttachPresenceEntry {
 }
 
 /**
- * What a v2 hello (and a v2 role change) tells the client: the commands its
+ * What a hello (and a role change) tells the client: the commands its
  * role may send now, and how a voice front-agent speaks for Panos in this
  * session. The client needs nothing else about PanCode to drive it.
  */
@@ -271,7 +239,7 @@ export type AttachAnswer =
 	| { status: "answered" | "aborted"; text: string; truncated: boolean }
 	| { status: "refused" | "failed"; reason: string };
 
-/** The live kinds forwarded to every v2 client, named exactly as `_pancode/event` names them. */
+/** The live kinds forwarded to every client, named exactly as `_pancode/event` names them. */
 const ATTACH_EVENT_KINDS = ["run.completed", "run.failed", "job.changed"] as const;
 export type AttachEventKind = (typeof ATTACH_EVENT_KINDS)[number];
 
@@ -299,10 +267,8 @@ export type AttachTalkOutcome =
 	| { text: string; action: "steered"; turnId: string };
 
 /**
- * An event without its version; the host stamps each client's own `v` on the
+ * An event without its version; the host stamps `v: ATTACH_PROTOCOL_VERSION` on the
  * way out. `replay` and `block` carry the transcript; the rest are state.
- * v2 only: `manifest` on hello and role, `question.open`, `question.closed`,
- * `page`, `talk.delta`, `talk.done`, `answer`, `brief` and `event`.
  * Every `talk` ends with exactly one terminal event, a `talk.done` or an `error` carrying the talk's `id`; nothing
  * more is sent for that id after it.
  */
@@ -361,9 +327,9 @@ export type AttachEventBody =
 	| { type: "bye"; reason: string };
 
 /** Events the host sends, as they travel. */
-export type AttachServerEvent = { v: AttachProtocolVersion } & AttachEventBody;
+export type AttachServerEvent = { v: typeof ATTACH_PROTOCOL_VERSION } & AttachEventBody;
 
-/** Live events the host session publishes to every attached client; `question.*` and `event` reach v2 clients only. */
+/** Live events the host session publishes to every attached client. */
 export type AttachLiveEvent = Extract<
 	AttachEventBody,
 	{
@@ -379,20 +345,15 @@ export type AttachLiveEvent = Extract<
 	}
 >;
 
-/** Whether a client at `version` receives an event of this type. */
-export function attachEventReaches(type: AttachEventBody["type"], version: AttachProtocolVersion): boolean {
-	return version >= 2 || !V2_EVENTS.has(type);
-}
-
 /**
- * Commands a client sends. Nothing else is accepted. v2 adds `ask` (a side
+ * Commands a client sends. Nothing else is accepted. Includes `ask` (a side
  * question that never enters the transcript; approver and pair), `talk` (the
  * operator's words to the comms manager, which answers beside the main loop or
  * steers it; approver and pair) and `talk.cancel` (stops that reply; a finished
- * or unknown id is ignored), `reply` (answers an open
- * `ask_user` question; approver and pair), `page.ack` (acknowledges a pending
- * `page`; approver and pair), `interrupt` (the terminal's interrupt, refused
- * where it refuses; pair) and `brief` (a short spoken status; every role).
+ * or unknown id is ignored), `reply` (answers an open `ask_user` question;
+ * approver and pair), `page.ack` (acknowledges a pending `page`; approver and
+ * pair), `interrupt` (the terminal's interrupt, refused where it refuses; pair)
+ * and `brief` (a short spoken status; every role).
  */
 export type AttachCommand =
 	| { type: "hello"; role: AttachRole; label?: string }
@@ -444,10 +405,8 @@ function onlyKeys(record: Record<string, unknown>, allowed: ReadonlyArray<string
 	return Object.keys(record).every((key) => key === "v" || key === "type" || allowed.includes(key));
 }
 
-/** Parse one client line, with the version it was sent at. Every failure is an answer, never a throw. */
-export function parseAttachCommand(
-	line: string,
-): AttachParse<{ version: AttachProtocolVersion; command: AttachCommand }> {
+/** Parse one client line at attach protocol v2. Every failure is an answer, never a throw. */
+export function parseAttachCommand(line: string): AttachParse<AttachCommand> {
 	const fail = (code: AttachErrorCode, message: string): AttachParse<never> => ({ ok: false, code, message });
 	if (Buffer.byteLength(line, "utf8") > ATTACH_CLIENT_LINE_MAX_BYTES)
 		return fail("malformed", `a command line is at most ${ATTACH_CLIENT_LINE_MAX_BYTES} bytes`);
@@ -458,12 +417,9 @@ export function parseAttachCommand(
 		return fail("malformed", "a command is one JSON object per line");
 	}
 	if (!isRecord(value)) return fail("malformed", "a command is one JSON object per line");
-	const version = value.v;
-	if (version !== 1 && version !== 2) return fail("unsupported-version", "this host speaks attach protocol v1 and v2");
-	if (version < 2 && V2_COMMANDS.has(String(value.type)))
-		return fail("unknown-type", `${String(value.type)} needs attach protocol v2; say hello with v: 2`);
-	const command = parseCommand(value, fail);
-	return command.ok ? { ok: true, value: { version, command: command.value } } : command;
+	if (value.v !== ATTACH_PROTOCOL_VERSION)
+		return fail("unsupported-version", `this host speaks attach protocol v${ATTACH_PROTOCOL_VERSION}`);
+	return parseCommand(value, fail);
 }
 
 function parseOptionalToken(
@@ -746,7 +702,7 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 	} catch {
 		return null;
 	}
-	if (!isRecord(value) || (value.v !== 1 && value.v !== 2) || typeof value.type !== "string") return null;
+	if (!isRecord(value) || value.v !== ATTACH_PROTOCOL_VERSION || typeof value.type !== "string") return null;
 	if (!SERVER_TYPES.has(value.type)) return null;
 	switch (value.type) {
 		case "hello":
@@ -755,7 +711,6 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			break;
 		case "control":
 			if (
-				value.v !== 2 ||
 				!isRecord(value.control) ||
 				typeof value.control.sessionId !== "string" ||
 				typeof value.control.seq !== "number"
@@ -860,7 +815,6 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			break;
 		case "page":
 			if (
-				value.v !== 2 ||
 				typeof value.pageId !== "string" ||
 				!REQUEST_ID.test(value.pageId) ||
 				typeof value.text !== "string" ||
@@ -877,7 +831,6 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			break;
 		case "talk.delta":
 			if (
-				value.v !== 2 ||
 				typeof value.id !== "string" ||
 				!REQUEST_ID.test(value.id) ||
 				typeof value.text !== "string" ||
@@ -888,7 +841,6 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			break;
 		case "talk.done":
 			if (
-				value.v !== 2 ||
 				typeof value.id !== "string" ||
 				!REQUEST_ID.test(value.id) ||
 				typeof value.text !== "string" ||

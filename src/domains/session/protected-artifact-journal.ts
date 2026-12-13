@@ -15,9 +15,9 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir } from "../../core/xdg.js";
-import { atomicWrite } from "../../engine/session.js";
 import type { ProtectedArtifact } from "../safety/protected-artifacts.js";
 import type { ProtectedArtifactProtectEvent } from "../safety/protected-artifacts-registration.js";
 import type { SessionContract } from "./contract.js";
@@ -167,7 +167,7 @@ export function stagePendingProtectedArtifact(
 	const directory = journalDirectory(sessionId);
 	makeDirectorySync(directory);
 	const path = join(directory, `${id}.json`);
-	atomicWrite(path, JSON.stringify(record, null, 2));
+	safeResourceWrite(path, JSON.stringify(record, null, 2));
 	return { record, path };
 }
 

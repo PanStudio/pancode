@@ -26,7 +26,7 @@
 import { isAbsolute, normalize, relative, resolve } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { effectiveToolCall, expandChainMessages } from "../../core/tool-surface.js";
-import { isRecord } from "../../core/type-guards.js";
+import { errorText, isRecord } from "../../core/type-guards.js";
 import { decisionRationale } from "./decision-board.js";
 import type { DecisionLedgerEntry, SessionEntry } from "./entries.js";
 import { filterEntriesToActivePath } from "./tree/active-path.js";
@@ -263,7 +263,7 @@ export function parseHandoffExtraction(text: string): HandoffParseOutcome {
 	try {
 		parsed = JSON.parse(json);
 	} catch (error) {
-		return { ok: false, reason: `the extraction round returned invalid JSON: ${(error as Error).message}` };
+		return { ok: false, reason: `the extraction round returned invalid JSON: ${errorText(error)}` };
 	}
 	if (!isRecord(parsed)) return { ok: false, reason: "the extraction round returned a non-object" };
 

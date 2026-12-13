@@ -7,10 +7,10 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
-	atomicWrite,
 	findSessionDir,
 	noteSessionDeleted,
 	type PancodeSessionOwner,
@@ -90,7 +90,7 @@ function writeSessionName(sessionId: string, metaPath: string, meta: SessionMeta
 	const trimmed = name.trim();
 	if (trimmed) meta.name = trimmed;
 	else delete meta.name;
-	atomicWrite(metaPath, JSON.stringify(meta, null, 2), SESSION_FILE_MODE);
+	safeResourceWrite(metaPath, JSON.stringify(meta, null, 2), { mode: SESSION_FILE_MODE });
 }
 
 type SessionRemovalRefusal =

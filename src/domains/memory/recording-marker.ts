@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SessionContract } from "../session/contract.js";
+import { MEMORY_OFF_ENTRY_TYPE } from "../session/index.js";
 import { filterEntriesToActivePath } from "../session/tree/active-path.js";
 
 /**
@@ -8,7 +9,7 @@ import { filterEntriesToActivePath } from "../session/tree/active-path.js";
  * readers treat it like a flow restriction and read nothing past it, including what is recorded after memory comes
  * back on.
  */
-export const MEMORY_OFF_ENTRY_TYPE = "pancode_memory_off";
+export { MEMORY_OFF_ENTRY_TYPE };
 
 export function isMemoryOffEntry(entry: { kind?: unknown; customType?: unknown } | null | undefined): boolean {
 	return entry?.kind === "custom" && entry.customType === MEMORY_OFF_ENTRY_TYPE;

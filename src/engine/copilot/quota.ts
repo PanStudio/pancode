@@ -9,7 +9,7 @@
  */
 
 import { sha256Hex } from "../../core/hash.js";
-import { isRecord } from "../../core/type-guards.js";
+import { errorText, isRecord } from "../../core/type-guards.js";
 import { COPILOT_LOGIN_MESSAGE, copilotClient, heldCopilotClient, holdCopilotClient } from "./client.js";
 
 const COPILOT_QUOTA_TIMEOUT_MS = 15_000;
@@ -393,20 +393,16 @@ function errorCode(error: unknown): string | number | undefined {
 	return typeof code === "string" || typeof code === "number" ? code : undefined;
 }
 
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 function isUnsupportedRpcError(error: unknown): boolean {
 	const code = errorCode(error);
 	if (code === -32601) return true;
-	return /method not found|unknown method|not supported|not implemented|unsupported/i.test(errorMessage(error));
+	return /method not found|unknown method|not supported|not implemented|unsupported/i.test(errorText(error));
 }
 
 function isAuthError(error: unknown): boolean {
 	const code = errorCode(error);
 	if (code === "COPILOT_LOGIN_REQUIRED" || code === "COPILOT_SDK_UNAVAILABLE") return true;
-	return /not authenticated|not signed in|unauthenticated|login required/i.test(errorMessage(error));
+	return /not authenticated|not signed in|unauthenticated|login required/i.test(errorText(error));
 }
 
 /**
@@ -471,15 +467,15 @@ export async function readCopilotQuota(options: CopilotQuotaReadOptions = {}): P
 		);
 	} catch (error) {
 		if (isAuthError(error)) {
-			return { kind: "no_credentials", message: errorMessage(error) };
+			return { kind: "no_credentials", message: errorText(error) };
 		}
 		if (isUnsupportedRpcError(error)) {
 			return {
 				kind: "unsupported",
-				message: `GitHub Copilot account.getQuota unavailable (quota unknown): ${errorMessage(error)}`,
+				message: `GitHub Copilot account.getQuota unavailable (quota unknown): ${errorText(error)}`,
 			};
 		}
-		return { kind: "error", message: `GitHub Copilot quota poll failed (quota unknown): ${errorMessage(error)}` };
+		return { kind: "error", message: `GitHub Copilot quota poll failed (quota unknown): ${errorText(error)}` };
 	} finally {
 		release?.();
 	}

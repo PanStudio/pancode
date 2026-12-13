@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { stateRootRemoved } from "../../core/xdg.js";
-import { atomicWrite, SESSION_FILE_MODE, sessionPaths } from "../../engine/session.js";
+import { SESSION_FILE_MODE, sessionPaths } from "../../engine/session.js";
 import type { SessionMeta } from "./contract.js";
 import type { SessionManagerState } from "./manager.js";
 
@@ -36,7 +37,7 @@ export async function prepareCheckpoint(
  *  1. current.jsonl appends are fsync'd by writer.flushAppends() (the engine
  *     writer debounces fsync between checkpoints).
  *  2. meta.json is rewritten with lastCheckpointAt / lastCheckpointReason via
- *     atomicWrite so the on-disk marker survives crashes.
+ *     safeResourceWrite so the on-disk marker survives crashes.
  *
  * The engine writer closes over the same meta reference we hold in
  * SessionManagerState.meta. Mutating it here keeps the writer's eventual
@@ -51,6 +52,6 @@ export async function performCheckpoint(state: SessionManagerState, reason?: str
 		...state.meta,
 		...updates,
 	};
-	atomicWrite(paths.meta, JSON.stringify(enriched, null, 2), SESSION_FILE_MODE);
+	safeResourceWrite(paths.meta, JSON.stringify(enriched, null, 2), { mode: SESSION_FILE_MODE });
 	Object.assign(state.meta, enriched);
 }

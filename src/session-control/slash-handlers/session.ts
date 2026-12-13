@@ -49,6 +49,7 @@ export const SESSION_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "new",
 		rank: 1,
+		// Deliberate familiarity alias for people coming from other agents, not compatibility code.
 		aliases: [{ name: "clear" }],
 		acp: false,
 		description: "Start a fresh session",
@@ -232,6 +233,7 @@ export const SESSION_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "rewind",
 		rank: 1,
+		// Deliberate familiarity alias for people coming from other agents, not compatibility code.
 		aliases: [{ name: "undo" }],
 		acp: false,
 		description: "Restore workspace files from a snapshot taken before PanCode's changes; /tree rewinds the conversation",

@@ -28,7 +28,7 @@ import {
 	looksLikeSlashCommand,
 } from "./protocol.js";
 
-/** Deduplicate a replay frame's blocks by stable ledger key (falling back to omitted+index for v1 hosts). */
+/** Deduplicate a replay frame's blocks by stable ledger key. */
 export function attachReplayBlocks(
 	blocks: ReadonlyArray<AttachBlock>,
 	omitted: number,

@@ -19,6 +19,7 @@ import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from "nod
 import { join } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
+import { errorText } from "../../core/type-guards.js";
 import { commandSegment, parseSourceEvidenceRef, sourceEvidenceRef } from "./command-evidence.js";
 import { recordUnsettled } from "./delivery-ledger.js";
 import { forgetKey, forgetTextKey, readMemoryTombstones } from "./forget.js";
@@ -632,8 +633,4 @@ function entryClaimForTombstone(entry: TaskMemoryEntry, root: string): MemoryCla
 		if (parsed !== null) return { kind: "source", path: parsed.path, spanHash: parsed.spanHash };
 	}
 	return null;
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }

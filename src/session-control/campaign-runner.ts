@@ -35,6 +35,7 @@ import { resolvePackageRoot } from "../core/package-root.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { mainRoute } from "../core/route-layers.js";
+import { isValidRouteSetName } from "../core/routes.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 
 import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
@@ -83,7 +84,6 @@ import {
 	type CampaignUnscriptedQuestion,
 } from "../lib/campaign/types.js";
 import { OPERATOR_PROGRAMS_ENV, operatorProgramsRoot } from "../lib/programs/paths.js";
-import { isValidRouteSetName } from "./slash-handlers/fleet.js";
 
 const RUN_END_SCHEMA_VERSION = 3;
 const RUN_TIMEOUT_EXIT = 124;

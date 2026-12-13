@@ -9,7 +9,7 @@ import type { BackgroundSurfaceId, MemorySurfaceId } from "../../core/side-surfa
 import type { Fact } from "../../core/telemetry/fact.js";
 import type { CallMessageObserver } from "../../core/telemetry/producer.js";
 import type { CallUsage, Pricing } from "../../core/telemetry/schemas.js";
-import { isRecord } from "../../core/type-guards.js";
+import { errorText, isRecord } from "../../core/type-guards.js";
 import { type MemoryRouteText, memoryRouteJson, redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import type { ToolResultDigestProvenance } from "../../tools/result-disposition.js";
 import {
@@ -612,7 +612,7 @@ export async function runTaskMemoryPolicy(
 		if (error instanceof TaskMemoryEndpointPreemptedError) return settle("silent", "endpoint_preempted");
 		if (error instanceof TaskMemoryBudgetSkipError)
 			return settle("silent", error.reason, error.resumeAt === undefined ? {} : { resumeAt: error.resumeAt });
-		clientError = errorMessage(error);
+		clientError = errorText(error);
 		if (error instanceof TaskMemoryInformationFlowBlockedError)
 			return settle("silent", "information_flow_blocked", { refusalReason: clientError });
 		// A transport that aborted at its own deadline spent the whole budget and
@@ -1091,9 +1091,4 @@ function isTimeoutError(error: unknown): boolean {
 	if (name === "AbortError" || name === "TimeoutError") return true;
 	const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
 	return /\b(abort(ed)?|timed out|timeout)\b/iu.test(message);
-}
-
-function errorMessage(error: unknown): string {
-	if (error instanceof Error) return error.message.length > 0 ? error.message : error.name;
-	return typeof error === "string" && error.length > 0 ? error : "an unknown client failure";
 }

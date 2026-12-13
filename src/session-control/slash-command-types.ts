@@ -787,7 +787,7 @@ export interface BuiltinSlashCommand {
 	group: SlashCommandGroup;
 	/** Palette order: 1 everyday, 2 regular, 3 rare. Required so a new command cannot be left unranked. */
 	rank: CommandRank;
-	/** Names other agents taught people, each resolving to this command with optional leading args. */
+	/** Deliberate familiarity names from other agents, not compatibility code; optional leading args prepend. */
 	aliases?: ReadonlyArray<CommandAlias>;
 	/** Excluded from /help, autocomplete, and the docs command table. */
 	hidden?: boolean;

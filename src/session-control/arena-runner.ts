@@ -286,7 +286,7 @@ export function createArenaRunner(workspace: string, options?: ArenaRunnerOption
 		contender.status = "running";
 		save();
 		emitNow();
-		const startedAt = Date.now();
+		const startedAtMs = performance.now();
 		let end: ExtensionRunEnd | null = null;
 		let error: string | null = null;
 		try {
@@ -312,7 +312,7 @@ export function createArenaRunner(workspace: string, options?: ArenaRunnerOption
 		} catch (caught) {
 			error = errorText(caught);
 		}
-		const durationMs = Date.now() - startedAt;
+		const durationMs = Math.max(0, Math.round(performance.now() - startedAtMs));
 		let stream = readArenaStream("");
 		try {
 			stream = readArenaStream(readFileSync(contenderStreamPath(dir, contender.index), "utf8"));

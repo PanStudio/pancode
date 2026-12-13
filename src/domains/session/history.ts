@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
-	atomicWrite,
 	cwdHash,
 	defaultSessionJsonlWarning,
 	formatUnreadableSessionMessage,
@@ -658,7 +658,7 @@ export function endAbandonedSession(cwd: string, sessionId: string, owner: Panco
 			// A session that never wrote a transcript is dated by its own creation.
 			endedAt = meta.createdAt;
 		}
-		atomicWrite(metaPath, JSON.stringify({ ...meta, endedAt }, null, 2), SESSION_FILE_MODE);
+		safeResourceWrite(metaPath, JSON.stringify({ ...meta, endedAt }, null, 2), { mode: SESSION_FILE_MODE });
 		return true;
 	});
 }
@@ -763,8 +763,8 @@ export function latestPriorSession(
 const PREVIEW_MAX_CHARS = 240;
 /** Persisted flow labels; the same custom entry type `src/entry/flow-ledger.ts` writes. */
 export const FLOW_RESTRICTION_ENTRY_TYPE = "pancode_flow_restrictions";
-/** The custom entry `src/domains/memory/recording-marker.ts` writes; memory imports session, not the reverse. */
-const MEMORY_OFF_ENTRY_TYPE = "pancode_memory_off";
+/** The custom entry `src/domains/memory/recording-marker.ts` writes when recording with memory off. */
+export const MEMORY_OFF_ENTRY_TYPE = "pancode_memory_off";
 
 function collapseWhitespace(text: string): string {
 	return text.replace(/\s+/g, " ").trim();

@@ -654,11 +654,8 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			context.bus.emit("session.turn_switched", { sessionId: state.meta.id, turnId, at: Date.now() });
 			return presented(state.meta);
 		},
-		editLabel(turnId, label, sessionId) {
+		editLabel(turnId, label) {
 			if (!state) throw new Error("session.editLabel: no current session");
-			if (sessionId !== undefined && sessionId !== state.meta.id) {
-				throw new Error("session.editLabel: can only label turns in the current session");
-			}
 			// Label entries are side-car metadata; they do not project into
 			// tree.json (engine `appendEntry` path leaves non-message entries
 			// off the tree), so parentTurnId is left null.

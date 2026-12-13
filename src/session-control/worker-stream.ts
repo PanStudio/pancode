@@ -50,8 +50,6 @@ import {
 	type WorkerProgressSnapshot,
 } from "../domains/telemetry/worker-progress.js";
 
-export { boundSettledText } from "../domains/telemetry/worker-progress.js";
-
 export interface WorkerAttempt {
 	runId: string;
 	connectionLabel: string;
