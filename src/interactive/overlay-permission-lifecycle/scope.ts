@@ -124,6 +124,8 @@ export interface OverlayPermissionLifecycleDeps {
 	unattendedTimers?: UnattendedTimers;
 	/** Drains the card's timer bar on every frame. */
 	motion?: MotionClock;
+	/** Host control check before local TUI keyboard approval/denial/stop commits. */
+	canLocalDecide?(): { readonly ok: true } | { readonly ok: false; readonly reason: string };
 }
 
 /** Who answered a card from somewhere other than this terminal's keys: the journal's id and the row's words for it. */

@@ -82,19 +82,35 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		group: "PanCode",
 		kinds: ["attach"],
 		args: {
-			subcommands: { observe: {}, approve: {}, pair: {}, off: {} },
+			subcommands: {
+				observe: {},
+				approve: {},
+				pair: {},
+				off: {},
+				handover: { positionals: [{ name: "link-id", required: true }] },
+				reclaim: {},
+			},
 		},
 		subcommandDescriptions: {
 			observe: "Open attach for watchers only",
 			approve: "Also let attached clients answer the approval card",
 			pair: "Also let attached clients steer or start turns with plain text",
 			off: "Close the attach socket and drop every client",
+			handover: "Hand input control from this host to one live eligible link",
+			reclaim: "Reclaim input control for the owner after confirmed holder loss",
 		},
 		fromArgs(parsed) {
 			if (parsed.error) return usageError("attach", parsed.error, parsed.subcommand);
-			if (parsed.positionals.length > 0) return usageError("attach", `Unexpected argument: ${parsed.positionals[0]}`);
 			const action = parsed.subcommand;
-			if (action === "observe" || action === "approve" || action === "pair" || action === "off")
+			if (action === "handover") {
+				const targetLinkId = parsed.positionals[0];
+				if (!targetLinkId) return usageError("attach", `${action} requires a live target linkId`, action);
+				if (parsed.positionals.length > 1)
+					return usageError("attach", `Unexpected argument: ${parsed.positionals[1]}`, action);
+				return { kind: "attach", action, targetLinkId };
+			}
+			if (parsed.positionals.length > 0) return usageError("attach", `Unexpected argument: ${parsed.positionals[0]}`);
+			if (action === "observe" || action === "approve" || action === "pair" || action === "off" || action === "reclaim")
 				return { kind: "attach", action };
 			return { kind: "attach", action: "status" };
 		},
@@ -106,6 +122,37 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			}
 			if (command.action === "status") {
 				ctx.notice("info", ctx.attach.status());
+				return;
+			}
+			if (command.action === "reclaim") {
+				if (!ctx.attach.localLinkId || !ctx.attach.reclaimControl) {
+					ctx.notice("warn", "host session control is unavailable on this surface");
+					return "rejected";
+				}
+				const res = ctx.attach.reclaimControl(ctx.attach.localLinkId());
+				if (!res.ok) {
+					ctx.notice("warn", `attach reclaim refused (${res.code}): ${res.reason}`);
+					return "rejected";
+				}
+				ctx.notice("info", "reclaimed input control for this terminal");
+				return;
+			}
+			if (command.action === "handover") {
+				if (!ctx.attach.localLinkId || !ctx.attach.localGrantId || !ctx.attach.handoverControl || !command.targetLinkId) {
+					ctx.notice("warn", "host session control is unavailable on this surface");
+					return "rejected";
+				}
+				const grantId = ctx.attach.localGrantId();
+				if (grantId === null) {
+					ctx.notice("warn", "attach handover refused (not-holder): this terminal does not currently hold input control");
+					return "rejected";
+				}
+				const res = ctx.attach.handoverControl(ctx.attach.localLinkId(), grantId, command.targetLinkId);
+				if (!res.ok) {
+					ctx.notice("warn", `attach handover refused (${res.code}): ${res.reason}`);
+					return "rejected";
+				}
+				ctx.notice("info", `handed input control to ${res.holderLinkId}`);
 				return;
 			}
 			const ceiling =

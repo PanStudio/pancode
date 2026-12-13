@@ -21,6 +21,7 @@
  */
 
 import { isRecord } from "../../core/type-guards.js";
+import type { SessionControlDenialCode, SessionControlView } from "../../core/views/session-control.js";
 
 export const ATTACH_PROTOCOL_VERSION = 2;
 /** Every version this host speaks; the newest is {@link ATTACH_PROTOCOL_VERSION}. */
@@ -33,10 +34,16 @@ const V2_COMMANDS: ReadonlySet<string> = new Set([
 	"page.ack",
 	"talk",
 	"talk.cancel",
+	"control.view",
+	"control.handover",
+	"control.reclaim",
+	"control.rescue",
+	"control.stop",
 ]);
 const V2_EVENTS: ReadonlySet<string> = new Set([
 	"answer",
 	"brief",
+	"control",
 	"event",
 	"question.open",
 	"question.closed",
@@ -103,12 +110,17 @@ export function effectiveAttachRole(asked: AttachRole, ceiling: AttachRole | nul
 	return ROLE_RANK[asked] <= ROLE_RANK[ceiling] ? asked : ceiling;
 }
 
-/** Whether `role` may send `command`. Hello, bye and brief are open to every role. */
+/** Whether `role` may send `command`. Hello, bye, brief and control commands are gated by host control. */
 export function attachRoleAllows(role: AttachRole, command: AttachCommandType): boolean {
 	switch (command) {
 		case "hello":
 		case "bye":
 		case "brief":
+		case "control.view":
+		case "control.handover":
+		case "control.reclaim":
+		case "control.rescue":
+		case "control.stop":
 			return true;
 		case "approve":
 		case "deny":
@@ -127,6 +139,10 @@ export function attachRoleAllows(role: AttachRole, command: AttachCommandType): 
 const COMMAND_ORDER: ReadonlyArray<AttachCommandType> = [
 	"hello",
 	"brief",
+	"control.view",
+	"control.handover",
+	"control.reclaim",
+	"control.rescue",
 	"ask",
 	"talk",
 	"talk.cancel",
@@ -167,6 +183,7 @@ export interface AttachApprovalView {
 	target?: string;
 	consequence?: string[];
 	mutation?: { kind: "write" | "edit"; bytes: number; replacements: number; digest: string };
+	operatorOnly?: boolean;
 }
 
 export interface AttachQuestionOption {
@@ -190,6 +207,7 @@ export interface AttachQuestionItem {
 export interface AttachQuestionView {
 	requestId: string;
 	questions: AttachQuestionItem[];
+	operatorOnly?: boolean;
 }
 
 /** Readonly input accepted at the host screen boundary before projecting to wire `AttachQuestionView`. */
@@ -202,6 +220,7 @@ export interface AttachQuestionViewInput {
 		allowFreeText: boolean;
 		multiSelect?: boolean;
 	}>;
+	operatorOnly?: boolean;
 }
 
 /** One question's answer inside a v2 `reply` command; maps 1:1 onto AskUserAnswer.options and value. */
@@ -231,6 +250,7 @@ export interface AttachStatus {
 
 export interface AttachPresenceEntry {
 	clientId: string;
+	linkId?: string;
 	role: AttachRole;
 	label?: string;
 }
@@ -286,8 +306,16 @@ export type AttachTalkOutcome =
  * more is sent for that id after it.
  */
 export type AttachEventBody =
-	| { type: "hello"; clientId: string; sessionId: string | null; role: AttachRole; manifest?: AttachManifest }
+	| {
+			type: "hello";
+			clientId: string;
+			linkId?: string;
+			sessionId: string | null;
+			role: AttachRole;
+			manifest?: AttachManifest;
+	  }
 	| { type: "role"; role: AttachRole; manifest?: AttachManifest }
+	| { type: "control"; control: SessionControlView }
 	| { type: "presence"; clients: AttachPresenceEntry[] }
 	| { type: "replay"; blocks: AttachBlock[]; omitted: number; keys?: string[] }
 	| { type: "block"; block: AttachBlock; key?: string }
@@ -304,8 +332,31 @@ export type AttachEventBody =
 	| { type: "brief"; text: string }
 	/** `payload` is the one `_pancode/event` carries for that kind. */
 	| { type: "event"; kind: AttachEventKind; payload: Readonly<Record<string, unknown>> }
-	| { type: "ok"; command: "approve" | "deny" | "reply" | "say" | "interrupt"; detail: string; requestId?: string }
-	| { type: "error"; code: AttachErrorCode; message: string; command?: string; id?: string }
+	| {
+			type: "ok";
+			command:
+				| "approve"
+				| "deny"
+				| "reply"
+				| "say"
+				| "interrupt"
+				| "control.handover"
+				| "control.reclaim"
+				| "control.rescue"
+				| "control.stop";
+			detail: string;
+			requestId?: string;
+			cmdId?: string;
+	  }
+	| {
+			type: "error";
+			code: AttachErrorCode;
+			denialCode?: SessionControlDenialCode;
+			message: string;
+			command?: string;
+			id?: string;
+			cmdId?: string;
+	  }
 	| { type: "bye"; reason: string };
 
 /** Events the host sends, as they travel. */
@@ -344,16 +395,21 @@ export function attachEventReaches(type: AttachEventBody["type"], version: Attac
  */
 export type AttachCommand =
 	| { type: "hello"; role: AttachRole; label?: string }
-	| { type: "approve"; requestId: string }
-	| { type: "deny"; requestId: string }
-	| { type: "reply"; requestId: string; answers: ReadonlyArray<AttachQuestionAnswer> }
+	| { type: "approve"; requestId: string; grantId?: string; cmdId?: string }
+	| { type: "deny"; requestId: string; grantId?: string; cmdId?: string }
+	| { type: "reply"; requestId: string; answers: ReadonlyArray<AttachQuestionAnswer>; grantId?: string; cmdId?: string }
 	| { type: "page.ack"; pageId: string }
-	| { type: "talk"; id: string; text: string; channel: AttachTalkChannel }
+	| { type: "talk"; id: string; text: string; channel: AttachTalkChannel; grantId?: string }
 	| { type: "talk.cancel"; id: string }
-	| { type: "say"; text: string }
+	| { type: "say"; text: string; grantId?: string; cmdId?: string }
 	| { type: "ask"; question: string }
-	| { type: "interrupt" }
+	| { type: "interrupt"; grantId?: string; cmdId?: string }
 	| { type: "brief" }
+	| { type: "control.view" }
+	| { type: "control.handover"; targetLinkId: string; grantId?: string; cmdId?: string }
+	| { type: "control.reclaim"; cmdId?: string }
+	| { type: "control.rescue"; cmdId?: string }
+	| { type: "control.stop"; grantId?: string; reason?: string; cmdId?: string }
 	| { type: "bye" };
 export type AttachCommandType = AttachCommand["type"];
 
@@ -409,11 +465,31 @@ export function parseAttachCommand(
 	return command.ok ? { ok: true, value: { version, command: command.value } } : command;
 }
 
+function parseOptionalToken(
+	value: Record<string, unknown>,
+	key: "grantId" | "cmdId",
+	malformed: (what: string) => AttachParse<never>,
+): AttachParse<string | undefined> {
+	const raw = value[key];
+	if (raw === undefined) return { ok: true, value: undefined };
+	if (typeof raw !== "string" || !REQUEST_ID.test(raw)) return malformed(`${key} must be a valid identifier`);
+	return { ok: true, value: raw };
+}
+
 function parseCommand(
 	value: Record<string, unknown>,
 	fail: (code: AttachErrorCode, message: string) => AttachParse<never>,
 ): AttachParse<AttachCommand> {
 	const malformed = (what: string) => fail("malformed", `${String(value.type)}: ${what}`);
+	const cmdIdParsed = parseOptionalToken(value, "cmdId", malformed);
+	if (!cmdIdParsed.ok) return cmdIdParsed;
+	const grantIdParsed = parseOptionalToken(value, "grantId", malformed);
+	if (!grantIdParsed.ok) return grantIdParsed;
+	const extra = {
+		...(grantIdParsed.value !== undefined ? { grantId: grantIdParsed.value } : {}),
+		...(cmdIdParsed.value !== undefined ? { cmdId: cmdIdParsed.value } : {}),
+	};
+	const cmdExtra = cmdIdParsed.value !== undefined ? { cmdId: cmdIdParsed.value } : {};
 	switch (value.type) {
 		case "hello": {
 			if (!onlyKeys(value, ["role", "label"])) return malformed("unknown field");
@@ -424,13 +500,13 @@ function parseCommand(
 		}
 		case "approve":
 		case "deny": {
-			if (!onlyKeys(value, ["requestId"])) return malformed("unknown field");
+			if (!onlyKeys(value, ["requestId", "grantId", "cmdId"])) return malformed("unknown field");
 			if (typeof value.requestId !== "string" || !REQUEST_ID.test(value.requestId))
 				return malformed("requestId names one pending approval");
-			return { ok: true, value: { type: value.type, requestId: value.requestId } };
+			return { ok: true, value: { type: value.type, requestId: value.requestId, ...extra } };
 		}
 		case "reply": {
-			if (!onlyKeys(value, ["requestId", "answers"])) return malformed("unknown field");
+			if (!onlyKeys(value, ["requestId", "answers", "grantId", "cmdId"])) return malformed("unknown field");
 			if (typeof value.requestId !== "string" || !REQUEST_ID.test(value.requestId))
 				return malformed("requestId names one pending question round");
 			if (!Array.isArray(value.answers) || value.answers.length === 0 || value.answers.length > 16)
@@ -462,7 +538,7 @@ function parseCommand(
 					...(text !== undefined ? { text } : {}),
 				});
 			}
-			return { ok: true, value: { type: "reply", requestId: value.requestId, answers } };
+			return { ok: true, value: { type: "reply", requestId: value.requestId, answers, ...extra } };
 		}
 		case "page.ack": {
 			if (!onlyKeys(value, ["pageId"])) return malformed("unknown field");
@@ -471,12 +547,21 @@ function parseCommand(
 			return { ok: true, value: { type: "page.ack", pageId: value.pageId } };
 		}
 		case "talk": {
-			if (!onlyKeys(value, ["id", "text", "channel"])) return malformed("unknown field");
+			if (!onlyKeys(value, ["id", "text", "channel", "grantId"])) return malformed("unknown field");
 			if (typeof value.id !== "string" || !REQUEST_ID.test(value.id)) return malformed("id names this talk request");
 			if (typeof value.text !== "string" || !validSayText(value.text))
 				return malformed(`text is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
 			if (!isAttachTalkChannel(value.channel)) return malformed("channel is voice or text");
-			return { ok: true, value: { type: "talk", id: value.id, text: value.text, channel: value.channel } };
+			return {
+				ok: true,
+				value: {
+					type: "talk",
+					id: value.id,
+					text: value.text,
+					channel: value.channel,
+					...(grantIdParsed.value !== undefined ? { grantId: grantIdParsed.value } : {}),
+				},
+			};
 		}
 		case "talk.cancel": {
 			if (!onlyKeys(value, ["id"])) return malformed("unknown field");
@@ -485,12 +570,12 @@ function parseCommand(
 			return { ok: true, value: { type: "talk.cancel", id: value.id } };
 		}
 		case "say": {
-			if (!onlyKeys(value, ["text"])) return malformed("unknown field");
+			if (!onlyKeys(value, ["text", "grantId", "cmdId"])) return malformed("unknown field");
 			if (typeof value.text !== "string" || !validSayText(value.text))
 				return malformed(`text is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
 			if (looksLikeSlashCommand(value.text))
 				return fail("refused", "slash commands stay with the host operator; a pair message is plain text");
-			return { ok: true, value: { type: "say", text: value.text } };
+			return { ok: true, value: { type: "say", text: value.text, ...extra } };
 		}
 		case "ask": {
 			if (!onlyKeys(value, ["question"])) return malformed("unknown field");
@@ -498,7 +583,33 @@ function parseCommand(
 				return malformed(`question is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
 			return { ok: true, value: { type: "ask", question: value.question } };
 		}
+		case "control.handover": {
+			if (!onlyKeys(value, ["targetLinkId", "grantId", "cmdId"])) return malformed("unknown field");
+			if (typeof value.targetLinkId !== "string" || !REQUEST_ID.test(value.targetLinkId))
+				return malformed("targetLinkId names one live input-eligible target link");
+			return { ok: true, value: { type: "control.handover", targetLinkId: value.targetLinkId, ...extra } };
+		}
+		case "control.stop": {
+			if (!onlyKeys(value, ["grantId", "reason", "cmdId"])) return malformed("unknown field");
+			if (value.reason !== undefined && (typeof value.reason !== "string" || !validSayText(value.reason)))
+				return malformed(`reason is non-empty plain text of at most ${ATTACH_SAY_MAX_BYTES} bytes`);
+			return {
+				ok: true,
+				value: {
+					type: "control.stop",
+					...extra,
+					...(typeof value.reason === "string" ? { reason: value.reason } : {}),
+				},
+			};
+		}
 		case "interrupt":
+			if (!onlyKeys(value, ["grantId", "cmdId"])) return malformed("unknown field");
+			return { ok: true, value: { type: "interrupt", ...extra } };
+		case "control.reclaim":
+		case "control.rescue":
+			if (!onlyKeys(value, ["cmdId"])) return malformed("unknown field");
+			return { ok: true, value: { type: value.type, ...cmdExtra } };
+		case "control.view":
 		case "brief":
 		case "bye":
 			if (!onlyKeys(value, [])) return malformed("unknown field");
@@ -506,7 +617,7 @@ function parseCommand(
 		default:
 			return fail(
 				"unknown-type",
-				"commands are hello, approve, deny, reply, page.ack, talk, talk.cancel, say, ask, interrupt, brief and bye",
+				"commands are hello, approve, deny, reply, page.ack, talk, talk.cancel, say, ask, interrupt, brief, control.view, control.handover, control.reclaim, control.rescue, control.stop and bye",
 			);
 	}
 }
@@ -552,6 +663,7 @@ export function attachApprovalView(view: {
 	target?: string;
 	consequence?: ReadonlyArray<string>;
 	mutation?: { kind: "write" | "edit"; bytes: number; replacements: number; digest: string };
+	operatorOnly?: boolean;
 }): AttachApprovalView {
 	const mutation = view.mutation;
 	return {
@@ -575,6 +687,7 @@ export function attachApprovalView(view: {
 					},
 				}
 			: {}),
+		...(view.operatorOnly === true ? { operatorOnly: true } : {}),
 	};
 }
 
@@ -582,6 +695,7 @@ export function attachApprovalView(view: {
 export function attachQuestionView(view: AttachQuestionViewInput): AttachQuestionView {
 	return {
 		requestId: view.requestId,
+		...(view.operatorOnly === true ? { operatorOnly: true } : {}),
 		questions: view.questions.map((item) => {
 			const options = item.options?.length
 				? item.options.map((o) => ({
@@ -603,6 +717,7 @@ export function attachQuestionView(view: AttachQuestionViewInput): AttachQuestio
 const SERVER_TYPES: ReadonlySet<string> = new Set([
 	"hello",
 	"role",
+	"control",
 	"presence",
 	"replay",
 	"block",
@@ -636,6 +751,15 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 		case "hello":
 		case "role":
 			if (!isAttachRole(value.role)) return null;
+			break;
+		case "control":
+			if (
+				value.v !== 2 ||
+				!isRecord(value.control) ||
+				typeof value.control.sessionId !== "string" ||
+				typeof value.control.seq !== "number"
+			)
+				return null;
 			break;
 		case "replay":
 			if (!Array.isArray(value.blocks)) return null;

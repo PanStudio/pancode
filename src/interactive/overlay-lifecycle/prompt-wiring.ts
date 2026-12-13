@@ -140,6 +140,14 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 			}),
 		...(ctx.onOperatorParked ? { onOperatorParked: ctx.onOperatorParked } : {}),
 		getUnattendedWindowMs: () => unattendedWindowMs(app.getSettings?.().safety.unattendedAfterMs),
+		canLocalDecide: () => {
+			const attach = app.chat.attach;
+			if (attach === undefined) return { ok: true };
+			const localGrant = attach.checkLocalInputGrant();
+			if (!localGrant.ok) return { ok: false, reason: localGrant.reason };
+			const auth = attach.authorizeApproval({ linkId: localGrant.linkId, grantId: localGrant.grantId });
+			return auth.ok ? { ok: true } : { ok: false, reason: auth.reason };
+		},
 	});
 	// A worker row names `[Enter] on the card` only for the run whose approval card is docked here.
 	bindDockedWorkerApproval(() => {
@@ -161,6 +169,9 @@ export interface WireAskUserOverlayContext {
 	onAskUserRoundOpened?: OverlayAskUserLifecycleDeps["onRoundOpened"];
 	onAskUserRoundClosed?: OverlayAskUserLifecycleDeps["onRoundClosed"];
 	openAskUserOverlay?: OverlayAskUserLifecycleDeps["openAskUserOverlay"];
+	canLocalAnswer?: OverlayAskUserLifecycleDeps["canLocalAnswer"];
+	canReclaimOnLoss?: OverlayAskUserLifecycleDeps["canReclaimOnLoss"];
+	reclaimLocalControl?: OverlayAskUserLifecycleDeps["reclaimLocalControl"];
 }
 
 export function wireAskUserOverlay(ctx: WireAskUserOverlayContext): OverlayAskUserLifecycle {
@@ -192,6 +203,15 @@ export function wireAskUserOverlay(ctx: WireAskUserOverlayContext): OverlayAskUs
 		requestRender: () => tui.requestRender(),
 		...(ctx.registerAskUserHandler ? { registerHandler: ctx.registerAskUserHandler } : {}),
 		...(ctx.openAskUserOverlay ? { openAskUserOverlay: ctx.openAskUserOverlay } : {}),
+		...(ctx.canLocalAnswer ? { canLocalAnswer: ctx.canLocalAnswer } : {}),
+		...(ctx.canReclaimOnLoss ? { canReclaimOnLoss: ctx.canReclaimOnLoss } : {}),
+		...(ctx.reclaimLocalControl ? { reclaimLocalControl: ctx.reclaimLocalControl } : {}),
+		onLocalReclaimed: (message) => {
+			appendNotice("info", message, busNoticeSink);
+		},
+		onLocalBlocked: (reason) => {
+			appendNotice("warn", `Input control is held elsewhere: ${reason}`, busNoticeSink);
+		},
 		...(ctx.onOperatorParked ? { onOperatorParked: ctx.onOperatorParked } : {}),
 		...(ctx.onAskUserRoundOpened ? { onRoundOpened: ctx.onAskUserRoundOpened } : {}),
 		...(ctx.onAskUserRoundClosed ? { onRoundClosed: ctx.onAskUserRoundClosed } : {}),

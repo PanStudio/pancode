@@ -39,6 +39,7 @@ import type { CampaignOpenRequest } from "../lib/campaign/types.js";
 import type { ResearchOpenRequest } from "../lib/research/types.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolProfileName } from "../tools/profiles.js";
+import type { AttachControlSurface } from "./attach-host.js";
 import type { CouncilCommandOptions, CouncilRosters } from "./council.js";
 import type { LoopCommand } from "./loop-command.js";
 import type { NoticeLevel, NoticeOptions } from "./notice-source.js";
@@ -227,8 +228,12 @@ type SlashCommandVariant =
 	  }
 	| { kind: "view"; filter?: string }
 	| { kind: "view-verify"; runId: string }
-	/** `/attach`: open, narrow, widen or close this session's attach socket. */
-	| { kind: "attach"; action: "observe" | "approve" | "pair" | "off" | "status" }
+	/** `/attach`: open, narrow, widen, control handover/reclaim or close this session's attach socket. */
+	| {
+			kind: "attach";
+			action: "observe" | "approve" | "pair" | "off" | "status" | "reclaim" | "handover";
+			targetLinkId?: string;
+	  }
 	/** `/voice`: open the voice menu, inspect readiness, or control local dictation. */
 	| { kind: "voice"; action: VoiceSlashAction }
 	| { kind: "board"; action: "toggle" | "hide" | "close" | { view: string } }
@@ -642,7 +647,7 @@ interface SessionCommandContext {
 	/** Open `/views`, the full observability artifact viewer. */
 	openView?: (filter?: string) => void;
 	/** The attach socket behind `/attach`. Absent outside the interactive terminal. */
-	attach?: AttachOperations;
+	attach?: AttachOperations & Partial<AttachControlSurface>;
 	/** Local dictation control behind `/voice`. Absent outside the interactive terminal. */
 	voice?: (action: VoiceSlashAction) => void;
 	/** Open this session on the web (`/web`). Absent outside interactive mode. */

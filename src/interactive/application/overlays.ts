@@ -6,6 +6,7 @@
  * new-session path and the model-cycle and background-dispatch notices.
  */
 
+import { getTerminationCoordinator } from "../../core/termination.js";
 import { createArcadePhraseScreen } from "../arcade-overlay.js";
 import { emitCommandNotice } from "../command-fallbacks.js";
 import { createDispatchSteering } from "../dispatch-steering.js";
@@ -22,6 +23,25 @@ export const REPORT_OFFER_NOTICE_KEY = "report-offer";
 export const REPORT_OFFER_AWAY_MS = 2 * 60_000;
 /** The offer fades like any notice, a little slower so it can be read; it stays answerable through /report. */
 export const REPORT_OFFER_TTL_MS = 60_000;
+
+/**
+ * Compose two key screens (`arcadeScreen` and a host-control `guardScreen`) so
+ * neither overwrites the other. An empty return from either screen refuses the
+ * key, and each overlay keeps its own stateful arcade screen instance.
+ */
+export function composeAskUserKeyScreens(
+	arcadeScreen: (data: string) => readonly string[],
+	guardScreen?: (data: string) => readonly string[],
+): (data: string) => readonly string[] {
+	if (guardScreen === undefined) return arcadeScreen;
+	return (data) => {
+		const passed = arcadeScreen(data);
+		if (passed.length === 0) return [];
+		const out: string[] = [];
+		for (const key of passed) out.push(...guardScreen(key));
+		return out;
+	};
+}
 
 export function createAppOverlays(scope: ApplicationScope) {
 	const { deps, tui, terminal, exitSummary, readStructuredEntries, slashRuntime } = scope;
@@ -54,15 +74,18 @@ export function createAppOverlays(scope: ApplicationScope) {
 			if (!scope.goalNav) throw new Error("goals are unavailable without a session");
 			return scope.goalNav.rowsFor(sessions);
 		},
-		// While the game is paused for a card, its phrase is held back from the card.
-		openAskUserOverlay: (host, card) =>
-			openAskUserOverlay(host, {
+		// While the game is paused for a card, its phrase is held back from the card;
+		// compose with the lifecycle's host-control screen so local holder guards stay enforced.
+		openAskUserOverlay: (host, card) => {
+			const arcadeScreen = createArcadePhraseScreen({
+				active: () => scope.arcade?.isPaused() === true,
+				onPhrase: noticeArcadePaused,
+			});
+			return openAskUserOverlay(host, {
 				...card,
-				screenKeys: createArcadePhraseScreen({
-					active: () => scope.arcade?.isPaused() === true,
-					onPhrase: noticeArcadePaused,
-				}),
-			}),
+				screenKeys: composeAskUserKeyScreens(arcadeScreen, card.screenKeys),
+			});
+		},
 		lastOperatorInputAt: () => scope.lastOperatorInputAt,
 		dismissNotification: (key) => notifications.dismiss(key),
 		takeReportOffer: () => {
@@ -146,6 +169,12 @@ export function createAppOverlays(scope: ApplicationScope) {
 		},
 		getSidebarRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
 	});
+	// Bind attach screen ports only after `scope.overlayLifecycle` exists so `bindControlScreen`
+	// and `--attach` startup never dereference `overlayLifecycle` before it is constructed.
+	const unbindAttachScreen =
+		deps.chat.bindAttachScreen?.(scope.appPresentation.attachScreenPorts) ??
+		scope.appPresentation.attachController.bindScreen(scope.appPresentation.attachScreenPorts);
+	getTerminationCoordinator().onDrain(unbindAttachScreen);
 	const { closeOverlay, openResumeOverlayState } = scope.overlayLifecycle;
 	const toggleDispatchBoardOverlay = (): void => scope.overlayLifecycle.toggleDispatchBoardOverlay();
 
@@ -199,6 +228,12 @@ export function createAppOverlays(scope: ApplicationScope) {
 	};
 
 	const cancelActiveRun = (): void => {
+		const localGrant = deps.chat.attach?.checkLocalInputGrant();
+		if (localGrant !== undefined && !localGrant.ok) {
+			notify("warning", `Input control is held elsewhere: ${localGrant.reason}`, "control:not-holder");
+			tui.requestRender();
+			return;
+		}
 		operatorExtensions?.cancel();
 		// The stop holds the queue as separate entries and announces it once the run settles (#447).
 		chatRenderer.flush();

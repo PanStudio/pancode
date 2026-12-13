@@ -6,6 +6,7 @@
 
 - Install PanCode on your phone over HTTPS on Tailscale with `pancode gui background install --tailnet`. Only your own Tailscale account can reach it, and `pancode gui --no-open` prints each device's one-time sign-in link.
 - Phone and browser sign-ins over Tailscale survive restarts for up to 7 days of silence. **Settings -> General -> Signed-in devices** lists every remembered device with a **Sign out** button.
+- You can hand control of a running session to another screen without restarting it. Any pending question stays open for the new holder.
 - Narrow phone screens keep headers, approval marks, composer buttons and keyboard navigation usable.
 - An idle browser window reloads by itself after an upgrade, and waits while a turn is running or you have unsent text or attachments.
 - Saved screenshots and images now open right inside the session's Artifacts panel.

@@ -102,7 +102,7 @@ type EditorSubmitChat = Pick<
 	| "submit"
 	| "whenSettled"
 > &
-	Partial<Pick<ChatLoop, "resumeAutonomy" | "takeQueuedBatch">>;
+	Partial<Pick<ChatLoop, "resumeAutonomy" | "takeQueuedBatch" | "attach">>;
 
 /** What the operator chose when a send-now found a tool still running. */
 type SendNowChoice = "stop" | "wait" | "cancelled";

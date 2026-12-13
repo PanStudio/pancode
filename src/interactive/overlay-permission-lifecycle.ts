@@ -299,26 +299,40 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 		retryPending();
 	};
 
+	const requireLocalControl = (): boolean => {
+		const check = deps.canLocalDecide?.();
+		if (check !== undefined && !check.ok) {
+			deps.appendNotice("warn", `Input control is held elsewhere: ${check.reason}`);
+			deps.requestRender();
+			return false;
+		}
+		return true;
+	};
+
 	return {
 		confirm: () => {
 			if (state.pendingPermission === null && state.pendingWorker === null) return;
+			if (!requireLocalControl()) return;
 			state.confirmed = true;
 			deps.closeOverlay();
 		},
 		canConfirmForSession: () => state.pendingWorker === null && state.pendingPermission?.meta?.escapeScope !== undefined,
 		confirmForSession: () => {
 			if (state.pendingWorker !== null || state.pendingPermission?.meta?.escapeScope === undefined) return;
+			if (!requireLocalControl()) return;
 			state.confirmed = true;
 			state.confirmedForSession = true;
 			deps.closeOverlay();
 		},
 		cancel: () => {
 			if (state.pendingPermission === null && state.pendingWorker === null) return;
+			if (!requireLocalControl()) return;
 			state.denied = true;
 			deps.closeOverlay();
 		},
 		stopTurn: () => {
 			if (state.pendingPermission === null && state.pendingWorker === null) return;
+			if (!requireLocalControl()) return;
 			const tool =
 				state.pendingPermission?.call.tool ??
 				(state.pendingWorker === null ? undefined : `${state.pendingWorker.agentId}'s ${state.pendingWorker.tool} call`);

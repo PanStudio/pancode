@@ -135,6 +135,12 @@ export function createEditorInterrupt(deps: EditorSubmitDeps, submitEditorText: 
 			// loop rather than queued; the operator keeps the draft and sees no
 			// queued notice for it.
 			let refused = false;
+			const localGrant = deps.chat.attach?.checkLocalInputGrant();
+			if (localGrant !== undefined && !localGrant.ok) {
+				restoreDraft();
+				deps.notify("warning", `Input control is held elsewhere: ${localGrant.reason}`, "control:not-holder");
+				return;
+			}
 			const paths = submitted.workingContextPaths ?? [];
 			const skillRequests = submitted.pendingSkillRequests ?? [];
 			const common = {
@@ -142,6 +148,11 @@ export function createEditorInterrupt(deps: EditorSubmitDeps, submitEditorText: 
 				...(paths.length > 0 ? { workingContextPaths: paths } : {}),
 				...(skillRequests.length > 0 ? { pendingSkillRequests: skillRequests } : {}),
 				...(submitted.constraints ? { constraints: submitted.constraints } : {}),
+				...(localGrant?.ok === true && deps.chat.attach !== undefined
+					? {
+							isAdmissionCurrent: () => deps.chat.attach?.checkInputGrant(localGrant.linkId, localGrant.grantId).ok === true,
+						}
+					: {}),
 				onRefused: () => {
 					refused = true;
 				},
