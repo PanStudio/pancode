@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { homedir } from "node:os";
 import path from "node:path";
+import { expandHome } from "../../core/expand-home.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { scanShellLike, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -144,7 +145,7 @@ export function operatorNamedOutsideTargets(
 	}
 	const outside = new Map<string, Set<string>>();
 	for (const raw of spelled) {
-		const resolved = raw === "~" || raw.startsWith("~/") ? path.join(home, raw.slice(1)) : path.resolve(base, raw);
+		const resolved = path.resolve(base, expandHome(raw, home));
 		if (isSameOrDescendant(resolved, workspace)) continue;
 		const spellings = outside.get(resolved) ?? new Set([resolved]);
 		if (raw.includes("/")) spellings.add(raw.replace(/\/+$/u, ""));

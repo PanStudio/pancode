@@ -22,8 +22,10 @@ import type { ClassifierCall } from "./action-classifier.js";
  * outside PanCode. So the guard does not ask how a hook got there. The main
  * session takes a baseline of every hook file git could run in the workspace
  * (src/core/sandbox/git-hooks-fingerprint.ts) when it starts, and before a
- * git command runs outside the sandbox at autonomy default any file added or
- * changed since then makes the call an operator-only ask under
+ * git-invoking call runs outside the sandbox under the operator's default
+ * scope (autonomy default, or a read-only main session at any autonomy level)
+ * or when a worker requests a git grant outside main-session yolo, any file
+ * added or changed since then makes the call an operator-only ask under
  * `git-hooks-changed`. The operator's allow accepts exactly the files the
  * card named; an approved or judge-allowed `git-control-file` write, or an
  * approved `startup-path-confirm` write, accepts the file it wrote. An

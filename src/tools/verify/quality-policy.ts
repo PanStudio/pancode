@@ -6,6 +6,7 @@ import path from "node:path";
 import { parseDocument } from "yaml";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { asRecord } from "../../core/type-guards.js";
 import { createRootVerifyResolver, type VerifyResolution } from "./resolve.js";
 
@@ -25,6 +26,7 @@ interface QualityRule {
 }
 
 interface QualityPolicy {
+	root: string;
 	digest: string;
 	rules: QualityRule[];
 }
@@ -121,13 +123,14 @@ function boundedFile(
 
 export function loadQualityPolicy(root: string): PolicyLoad {
 	try {
+		const policyRoot = pancodeProjectRoot(root, "quality.yaml");
 		try {
-			lstatSync(path.join(root, QUALITY_POLICY_PATH));
+			lstatSync(path.join(policyRoot, QUALITY_POLICY_PATH));
 		} catch (error) {
 			if (asRecord(error)?.code === "ENOENT") return { ok: true, policy: null };
 			throw error;
 		}
-		const bytes = boundedFile(root, QUALITY_POLICY_PATH);
+		const bytes = boundedFile(policyRoot, QUALITY_POLICY_PATH);
 		if (bytes.length > 64 * 1024) throw new Error("policy exceeds 65536 bytes");
 		const document = parseDocument(bytes.toString("utf8"), { uniqueKeys: true });
 		if (document.errors.length) throw new Error(document.errors.map((error) => error.message).join("; "));
@@ -159,15 +162,24 @@ export function loadQualityPolicy(root: string): PolicyLoad {
 				allowLimitations: rule.allowLimitations === true,
 			};
 		});
-		return { ok: true, policy: { digest: sha256Hex(bytes), rules } };
+		return { ok: true, policy: { root: policyRoot, digest: sha256Hex(bytes), rules } };
 	} catch (error) {
 		return { ok: false, reason: `${QUALITY_POLICY_PATH}: ${error instanceof Error ? error.message : String(error)}` };
 	}
 }
 
-function qualityPathMatches(root: string, filename: string, patterns: string[]): boolean {
-	const relative = path.relative(root, path.resolve(root, filename)).split(path.sep).join("/");
-	return !relative.startsWith("../") && patterns.some((pattern) => path.posix.matchesGlob(relative, pattern));
+function qualityRelativePath(root: string, policyRoot: string, filename: string): string {
+	return path.relative(policyRoot, path.resolve(root, filename)).split(path.sep).join("/");
+}
+
+function qualityPathMatches(root: string, policyRoot: string, filename: string, patterns: string[]): boolean {
+	const relative = qualityRelativePath(root, policyRoot, filename);
+	return (
+		relative !== ".." &&
+		!relative.startsWith("../") &&
+		!path.isAbsolute(relative) &&
+		patterns.some((pattern) => path.posix.matchesGlob(relative, pattern))
+	);
 }
 
 /** Git provides ignored-file semantics and includes untracked inputs, additions and deletions. */
@@ -308,7 +320,8 @@ function inputDigest(rule: QualityRule, context: SnapshotContext): string {
 
 /** Capture policy, check declaration and all scoped source inputs before and after execution. */
 export function captureQualitySnapshot(root: string, policy: QualityPolicy, check: string): QualitySnapshot {
-	return captureSnapshot(snapshotContext(root), policy, check);
+	const policyRoot = policy.root || pancodeProjectRoot(root, "quality.yaml");
+	return captureSnapshot(snapshotContext(policyRoot), policy, check);
 }
 
 function captureSnapshot(context: SnapshotContext, policy: QualityPolicy, check: string): QualitySnapshot {
@@ -361,10 +374,11 @@ export function assessQualityPolicy(
 	paths: readonly string[],
 	entries: readonly unknown[],
 ): QualityFinding[] {
+	const policyRoot = policy.root || pancodeProjectRoot(root, "quality.yaml");
 	const rules = policy.rules.filter(
 		(rule) =>
-			paths.some((filename) => qualityPathMatches(root, filename, rule.paths)) ||
-			paths.some((filename) => path.resolve(root, filename) === path.resolve(root, QUALITY_POLICY_PATH)),
+			paths.some((filename) => qualityPathMatches(root, policyRoot, filename, rule.paths)) ||
+			paths.some((filename) => path.resolve(root, filename) === path.resolve(policyRoot, QUALITY_POLICY_PATH)),
 	);
 	const calls = new Map<string, { name: string; args: Record<string, unknown> }>();
 	const latest = new Map<string, Record<string, unknown>>();
@@ -436,7 +450,7 @@ export function assessQualityPolicy(
 				try {
 					if (!context) {
 						try {
-							context = snapshotContext(root);
+							context = snapshotContext(policyRoot);
 						} catch (error) {
 							context = error instanceof Error ? error : new Error(String(error));
 						}
@@ -456,8 +470,8 @@ export function assessQualityPolicy(
 				const activeContext = context;
 				const uncovered = paths.find(
 					(filename) =>
-						qualityPathMatches(root, filename, rule.paths) &&
-						!activeContext.enumerated.has(path.relative(root, path.resolve(root, filename)).split(path.sep).join("/")),
+						qualityPathMatches(root, policyRoot, filename, rule.paths) &&
+						!activeContext.enumerated.has(qualityRelativePath(root, policyRoot, filename)),
 				);
 				if (uncovered !== undefined)
 					return rule.allowLimitations && limited.has(check)

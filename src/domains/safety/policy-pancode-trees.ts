@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
+import { expandHome } from "../../core/expand-home.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
@@ -228,8 +229,8 @@ export function sameCommandWriteTargets(
 ): Array<{ operation: PathPolicyOperation; path: string }> {
 	const found: Array<{ operation: PathPolicyOperation; path: string }> = [];
 	const home = homedir();
-	const expand = (word: string) =>
-		accountHomeExpanded(word === "~" || word.startsWith("~/") ? path.join(home, word.slice(1)) : word);
+	// Expand `~`/`~/` via expandHome and also `~<ownUser>` against the passwd home so floor guards catch both spellings.
+	const expand = (word: string) => accountHomeExpanded(expandHome(word, home));
 	const linked = (source: string, base: string) => {
 		const raw = expand(source);
 		if (/[$`]/u.test(raw)) {

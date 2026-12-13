@@ -4,6 +4,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseDocument } from "yaml";
 import { compareCodepoints } from "../../core/ordering.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { isRecord } from "../../core/type-guards.js";
 import { byteLength } from "../../tools/truncate-utf8.js";
@@ -354,12 +355,13 @@ function readContractText(absolutePath: string, workspaceRoot: string): string |
  * failure is a value, never a throw, so rigor resolution stays total.
  */
 export function loadValidationContract(workspaceRoot: string): ValidationContractLoadResult {
+	let root: string;
 	let contractPath: string | null = null;
 	try {
-		contractPath =
-			VALIDATION_CONTRACT_YAML_PATHS.find((relative) => existsSync(path.join(workspaceRoot, relative))) ?? null;
+		root = pancodeProjectRoot(workspaceRoot, "validation.yaml", "validation.yml");
+		contractPath = VALIDATION_CONTRACT_YAML_PATHS.find((relative) => existsSync(path.join(root, relative))) ?? null;
 		if (contractPath === null) {
-			if (existsSync(path.join(workspaceRoot, VALIDATION_CONTRACT_MARKDOWN_PATH))) {
+			if (existsSync(path.join(root, VALIDATION_CONTRACT_MARKDOWN_PATH))) {
 				return { ok: true, contract: null, path: VALIDATION_CONTRACT_MARKDOWN_PATH, advisory: true };
 			}
 			return { ok: true, contract: null };
@@ -371,7 +373,7 @@ export function loadValidationContract(workspaceRoot: string): ValidationContrac
 			reason: `cannot inspect workspace root (${error instanceof Error ? error.message : String(error)})`,
 		};
 	}
-	const text = readContractText(path.join(workspaceRoot, contractPath), workspaceRoot);
+	const text = readContractText(path.join(root, contractPath), root);
 	if (text instanceof Error) return { ok: false, path: contractPath, reason: text.message };
 	return parseValidationContractText(text, contractPath);
 }

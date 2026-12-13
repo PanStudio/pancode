@@ -17,7 +17,11 @@ import { withoutHeredocBodies } from "./heredoc-bodies.js";
 import { checkStepMatch } from "./validation-check-match.js";
 
 /** Shells whose `-c` argument is a script this scanner has to read as a command line. */
-const INNER_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+const INNER_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash"]);
+
+function shellName(token: string | undefined): string {
+	return basenameToken(token).replace(/\.exe$/iu, "");
+}
 
 /** Depth cap for `sh -c 'sh -c "..."'`; three levels is far past anything real. */
 export const INNER_SHELL_MAX_DEPTH = 3;
@@ -58,7 +62,7 @@ const NEXT_WORD_OPTION_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "das
 function segmentShellInvocation(segment: ReadonlyArray<string>): ShellInvocation {
 	const commandIndex = commandTokenIndex(segment);
 	if (commandIndex === null) return { kind: "none" };
-	const shell = basenameToken(segment[commandIndex]);
+	const shell = shellName(segment[commandIndex]);
 	if (!INNER_SHELLS.has(shell)) return { kind: "none" };
 	const nextWordOptions = NEXT_WORD_OPTION_SHELLS.has(shell);
 	for (let index = commandIndex + 1; index < segment.length; index += 1) {
@@ -194,7 +198,7 @@ function collectScriptSources(
 				const target = argv[next];
 				// `exec >log` only redirects; `exec node app.js` runs a program found on PATH.
 				if (target === undefined) continue;
-				if (!INNER_SHELLS.has(basenameToken(target))) {
+				if (!INNER_SHELLS.has(shellName(target))) {
 					if (target.includes("/")) sources.push({ path: target, program: true, sourced: false, stdin: false });
 					continue;
 				}

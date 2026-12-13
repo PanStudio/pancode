@@ -15,8 +15,8 @@
  */
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { expandHome } from "../../core/expand-home.js";
 import { sha256Hex } from "../../core/hash.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
@@ -136,8 +136,7 @@ function pathState(abs: string): string {
 }
 
 function resolveTarget(raw: string, base: string): string {
-	if (raw === "~") return homedir();
-	return raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : resolve(base, raw);
+	return resolve(base, expandHome(raw));
 }
 
 export function createFinishContractRegistration(

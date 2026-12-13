@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lstatSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
+import { expandHome } from "../../core/expand-home.js";
 import type { PathWalkMemo } from "../../core/path-canonical.js";
 import { createPathWalkMemo } from "../../core/path-canonical.js";
 import { COMMAND_SEPARATORS, scanShellLike } from "../../core/shell-scan.js";
@@ -239,9 +239,8 @@ export function bashZeroAccessReason(hit: BashZeroAccessHit): string {
 }
 
 function pathExistsAt(target: string, cwd: string): boolean {
-	const expanded = target === "~" ? homedir() : target.startsWith("~/") ? path.join(homedir(), target.slice(2)) : target;
 	try {
-		lstatSync(path.resolve(cwd, expanded));
+		lstatSync(path.resolve(cwd, expandHome(target)));
 		return true;
 	} catch {
 		return false;
