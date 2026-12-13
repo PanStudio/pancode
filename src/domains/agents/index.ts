@@ -17,6 +17,7 @@ export type {
 	PlaybookStepScope,
 } from "./playbook.js";
 export {
+	builtinPlaybooksDir,
 	listPlaybooks,
 	loadPlaybook,
 	PLAYBOOK_COMMANDS_REMEDY,
@@ -25,11 +26,13 @@ export {
 	parsePlaybook,
 	playbookCommandsFor,
 	playbookStepBoundaries,
+	projectPlaybooksDir,
 	renderPlaybookPrompt,
 	validatePlaybookCommands,
 	validatePlaybookGraph,
 } from "./playbook.js";
 export type { PlaybookCommandRegistry } from "./playbook-commands.js";
+export { playbookCommandsPath } from "./playbook-commands.js";
 export { parseAgentRecipeSchema } from "./recipe-schema.js";
 export { discoverAgentRecipes } from "./registry.js";
 export type { OracleResult } from "./result-contract.js";

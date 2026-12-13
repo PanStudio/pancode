@@ -152,15 +152,16 @@ function restartFallbackAdvice(
 	windowMs = 15_000,
 ): string | null {
 	if (code === 0 || elapsedMs >= windowMs) return null;
+	const intentFile = restartIntentPath(stateDir, process.pid);
 	let intent: { sessionId?: unknown; cwd?: unknown };
 	try {
-		const parsed: unknown = JSON.parse(readFileSync(restartIntentPath(stateDir), "utf8"));
+		const parsed: unknown = JSON.parse(readFileSync(intentFile, "utf8"));
 		if (parsed === null || typeof parsed !== "object") return null;
 		intent = parsed as { sessionId?: unknown; cwd?: unknown };
 	} catch {
 		return null;
 	}
-	rmSync(restartIntentPath(stateDir), { force: true });
+	rmSync(intentFile, { force: true });
 	const resume = typeof intent.sessionId === "string" ? ` --resume ${intent.sessionId}` : "";
 	// Prefix `cd` against the guardian's original folder because the user's shell never moved (#31).
 	const cd =
@@ -222,7 +223,7 @@ async function runRelaunch(
 	options: { stateDir?: string; preserveLauncherWindow?: boolean; execve?: Execve; cwd?: string },
 ): Promise<{ started: boolean; code: number }> {
 	if (target.execPath === null) {
-		if (options.stateDir !== undefined) rmSync(restartIntentPath(options.stateDir), { force: true });
+		if (options.stateDir !== undefined) rmSync(restartIntentPath(options.stateDir, process.pid), { force: true });
 		process.stderr.write("Restart failed: the activated installation's Node runtime is missing.\n");
 		return { started: false, code: 1 };
 	}
@@ -278,7 +279,7 @@ async function runRelaunch(
 				cleanup();
 				const status = exitCode ?? (signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : signal === "SIGHUP" ? 129 : 1);
 				const advice =
-					options.stateDir !== undefined && existsSync(restartIntentPath(options.stateDir))
+					options.stateDir !== undefined && existsSync(restartIntentPath(options.stateDir, process.pid))
 						? restartFallbackAdvice(options.stateDir, from, status, Math.max(0, Math.round(performance.now() - started)))
 						: null;
 				if (advice) process.stderr.write(advice);
@@ -287,7 +288,7 @@ async function runRelaunch(
 		});
 		return { started: true, code };
 	} catch (error) {
-		if (options.stateDir !== undefined) rmSync(restartIntentPath(options.stateDir), { force: true });
+		if (options.stateDir !== undefined) rmSync(restartIntentPath(options.stateDir, process.pid), { force: true });
 		process.stderr.write(`Restart failed: ${error instanceof Error ? error.message : String(error)}\n`);
 		return { started: spawned, code: 1 };
 	}

@@ -3,9 +3,9 @@
 import path from "node:path";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
+import { COMMAND_SEPARATORS, type ShellToken, scanShellLike } from "../../core/shell-scan.js";
 import { commandAssignments, setsVariablesAtRunTime } from "./command-pins.js";
 import { heredocInertRedirectTokens, scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
-import { COMMAND_SEPARATORS, type ShellToken, scanShellLike } from "./shell-scan.js";
 import { inlineShellScript } from "./shell-segments.js";
 
 /**

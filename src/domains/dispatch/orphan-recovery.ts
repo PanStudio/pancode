@@ -8,7 +8,16 @@
  */
 
 import { hostname } from "node:os";
-import { processAlive } from "../../core/process-identity.js";
+import {
+	ownerIdentity,
+	ownerInSameEnvironment,
+	ownerIsThisProcess,
+	ownerState,
+	processAlive,
+	processIdentityAlive,
+	processIsZombie,
+	processStartedAtMs,
+} from "../../core/process-identity.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import { spendSumsOf, unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -102,6 +111,34 @@ export function isOpenRunRow(row: RunEnvelope): boolean {
 	return row.endedAt === null && NON_TERMINAL_STATUSES.has(row.status);
 }
 
+function workerPidAlive(row: RunEnvelope, localHost: string, localPidNs: string | null): boolean {
+	if (row.pid === null) return false;
+	if (row.owner !== undefined) {
+		const state = ownerState({ ...row.owner, pid: row.pid, birthToken: row.pidBirthToken ?? null });
+		if (state === "gone") return false;
+		if (state === "unknown") return true;
+		const samePidNs = !row.owner.pidNs || localPidNs === null || row.owner.pidNs === localPidNs;
+		if (samePidNs && processIsZombie(row.pid)) return false;
+		if (row.pidBirthToken == null && samePidNs) {
+			const startedAtMs = processStartedAtMs(row.pid);
+			const anchorMs = Date.parse(row.heartbeatAt ?? row.startedAt);
+			if (startedAtMs !== null && Number.isFinite(anchorMs) && startedAtMs > anchorMs + 5_000) return false;
+		}
+		return true;
+	}
+	if (row.pidBirthToken !== undefined && row.pidBirthToken !== null) {
+		return (
+			processIdentityAlive({ host: localHost, pid: row.pid, birthToken: row.pidBirthToken }) === true &&
+			!processIsZombie(row.pid)
+		);
+	}
+	if (!processAlive(row.pid) || processIsZombie(row.pid)) return false;
+	const startedAtMs = processStartedAtMs(row.pid);
+	const anchorMs = Date.parse(row.heartbeatAt ?? row.startedAt);
+	if (startedAtMs !== null && Number.isFinite(anchorMs) && startedAtMs > anchorMs + 5_000) return false;
+	return true;
+}
+
 /**
  * Close abandoned ledger rows: a non-terminal row whose recorded worker pid
  * no longer exists belongs to an orchestrator that died mid-run.
@@ -134,16 +171,27 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 	const unsettled: RunRecoverySummary["unsettled"] = [];
 	const remoteOrphans: RemoteOrphanTarget[] = [];
 	const localHost = hostname();
+	const localPidNs = ownerIdentity().pidNs;
 	// Only open rows can be abandoned; selecting them first spares cloning every finished row in the ring.
 	for (const row of ledger.list({ where: isOpenRunRow })) {
 		// Transport-scoped liveness: the recorded pid is always a process on
 		// the orchestrator host that created the row (for ssh runs it is the
 		// local ssh client, i.e. the channel itself). On a shared filesystem
 		// the ledger is visible from other hosts, where a local pid probe would
-		// adjudicate the wrong process; rows created by another host are left
-		// for that host's own recovery pass.
-		if (row.identity !== undefined && row.identity.host !== localHost) continue;
-		if (row.pid !== null && processAlive(row.pid)) continue;
+		// adjudicate the wrong process; rows created by another host or pid
+		// namespace are left for that environment's own recovery pass.
+		if (row.owner !== undefined) {
+			const state = ownerState(row.owner);
+			if (state === "unknown") continue;
+			const samePidNs = !row.owner.pidNs || localPidNs === null || row.owner.pidNs === localPidNs;
+			const ownerAlive = state === "alive" && (!samePidNs || !processIsZombie(row.owner.pid));
+			// Spare rows owned by a live sibling orchestrator, and any row owned by this live process that has no worker pid yet.
+			// When this process tests recovery on its own row with a dead worker pid patched in, fall through to the worker pid check.
+			if (ownerAlive && (row.pid === null || !ownerIsThisProcess(row.owner))) continue;
+		} else if (row.identity !== undefined && row.identity.host !== localHost) {
+			continue;
+		}
+		if (workerPidAlive(row, localHost, localPidNs)) continue;
 		if (sealRowFromSettledRun(ledger, row.id, stateDir)) {
 			sealed += 1;
 			continue;
@@ -202,11 +250,13 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 	const unsealed: RunRecoverySummary["unsealed"] = [];
 	const journalUnsealed = options.journalUnsealed;
 	if (journalUnsealed === undefined) return { abandoned, sealed, unsettled, unsealed, remoteOrphans };
-	const terminalUnsealed = (row: RunEnvelope): boolean =>
-		!isOpenRunRow(row) &&
-		!settling.has(row.id) &&
-		(row.identity === undefined || row.identity.host === localHost) &&
-		journalUnsealed(row.id);
+	const terminalUnsealed = (row: RunEnvelope): boolean => {
+		const sameHost =
+			row.owner !== undefined
+				? ownerInSameEnvironment(row.owner)
+				: row.identity === undefined || row.identity.host === localHost;
+		return !isOpenRunRow(row) && !settling.has(row.id) && sameHost && journalUnsealed(row.id);
+	};
 	for (const row of ledger.list({ where: terminalUnsealed })) {
 		const run = readSettledRun(stateDir, row.id);
 		if (run !== null) {

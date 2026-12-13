@@ -28,7 +28,6 @@ import {
 } from "../lib/herdr/remote-tab-host.js";
 import {
 	bindPantermSshWorkspace,
-	type PantermControlOptions,
 	queryPantermSshWorkspaceTarget,
 	reportPantermAttachmentState,
 } from "../lib/panterm/control.js";
@@ -69,7 +68,6 @@ import {
 	type RemoteTabLocalAuthorization,
 	revalidateRemoteTabEndpoint,
 	type VerifiedRemoteTabPeer,
-	type VerifyRemoteTabEndpointOptions,
 	verifyRemoteTabEndpoint,
 } from "../lib/panterm/remote-tab-trust.js";
 import { directPantermWorkspacePaneId } from "../lib/panterm/workspace-recovery.js";
@@ -83,18 +81,10 @@ const BRIDGE_RECOVERY_MAX_DELAY_MS = 5_000;
 const BRIDGE_RECOVERY_BUDGET_MS = 30_000;
 const BRIDGE_RECOVERY_HEALTHY_MS = 10_000;
 
-export interface RemoteTabLauncherOptions {
+interface RemoteTabLauncherOptions {
 	/** Consumed 128-bit lowercase hex capability from `PANTERM_REMOTE`, or null if malformed. */
 	readonly capability: string | null;
 	readonly env?: NodeJS.ProcessEnv;
-	readonly platform?: NodeJS.Platform;
-	readonly readUserFleetHosts?: () => ReadonlyArray<FleetHostSettings>;
-	readonly readLocalAuth?: () => RemoteTabLocalAuthorization;
-	readonly verifyOptions?: Omit<
-		VerifyRemoteTabEndpointOptions,
-		"endpointSource" | "registeredEndpoints" | "expectedBinding" | "signal"
-	>;
-	readonly controlOptions?: PantermControlOptions;
 }
 
 function readLocalUserFleetHosts(): ReadonlyArray<FleetHostSettings> {
@@ -859,11 +849,7 @@ async function openOrInspectRemoteTabSession(
  */
 export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): Promise<number> {
 	const env = options.env ?? process.env;
-	const controlOpts: PantermControlOptions = {
-		env,
-		...(options.platform !== undefined ? { platform: options.platform } : {}),
-		...(options.controlOptions ?? {}),
-	};
+	const controlOpts = { env };
 	const fail = (message: string, code: number = REMOTE_TAB_EXIT_CODES.usage): number => {
 		process.stderr.write(`pancode: remote tab launch refused: ${message}\n`);
 		return code;
@@ -900,8 +886,8 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 		);
 	}
 
-	const readHosts = options.readUserFleetHosts ?? readLocalUserFleetHosts;
-	const readUserFleetEndpoints = (): ReadonlyArray<RemoteTabSshEndpoint> => readHosts().map(fleetHostToEndpoint);
+	const readUserFleetEndpoints = (): ReadonlyArray<RemoteTabSshEndpoint> =>
+		readLocalUserFleetHosts().map(fleetHostToEndpoint);
 	const initialEndpoints = readUserFleetEndpoints();
 	const endpoint = initialEndpoints.find((entry) => entry.id === target.hostId);
 	if (endpoint === undefined) {
@@ -932,11 +918,7 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 
 	await pushAttachmentState("connecting", "unknown");
 
-	const verifyBase = {
-		env,
-		...(options.platform !== undefined ? { platform: options.platform } : {}),
-		...(options.verifyOptions ?? {}),
-	};
+	const verifyBase = { env };
 	const verifiedResult =
 		target.peer.length > 0
 			? await revalidateRemoteTabEndpoint(
@@ -1027,7 +1009,7 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 		originEndpoint: endpoint,
 		originPeer: verifiedPeer,
 		readUserFleetEndpoints,
-		readLocalAuth: options.readLocalAuth ?? (() => readLocalSettingsAuth(env)),
+		readLocalAuth: () => readLocalSettingsAuth(env),
 		verifyOptions: verifyBase,
 		controlOptions: controlOpts,
 		deliverAuthorizedSend,

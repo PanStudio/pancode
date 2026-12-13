@@ -60,7 +60,7 @@ export interface TurnSpend {
 }
 
 /** What the worker runs of a turn that left some running spent so far, as the read model folds them. */
-export interface TurnWorkerSpend {
+interface TurnWorkerSpend {
 	/** Every worker run the turn started. */
 	runs: number;
 	/** How many of those have not settled. */
@@ -106,7 +106,8 @@ export function positiveDuration(quantity: Quantity | null | undefined): string 
 }
 
 /** Shown when it holds something other than a measured zero. */
-function nonZero(quantity: Quantity): boolean {
+export function nonZero(quantity: Quantity | null | undefined): quantity is Quantity {
+	if (!quantity) return false;
 	const fact = quantity.fact;
 	return (
 		contributed(quantity) &&

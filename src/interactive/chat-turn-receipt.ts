@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { formatCount, formatElapsed } from "../core/format-time.js";
+import { formatCount, formatElapsed, wallClockLocal } from "../core/format-time.js";
 /** The receipt row under a finished turn: outcome, duration, spend, cache and worker facts. */
 import { renderCalls } from "../core/telemetry/render.js";
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
@@ -9,7 +9,6 @@ import { turnNoAnswerSentence, writtenCallsFact } from "../session-control/chat-
 import { coldReasonList } from "../session-control/cold-reasons.js";
 import { AMBER_WARN, GREEN_OK, hangProseLines, PROSE_GUTTER_WIDTH, RED_CRIT, RESET, SECONDARY } from "./chat-ink.js";
 import { type ChatPanelTurnUsage, reasoningFromTurnUsage } from "./chat-transcript-model.js";
-import { wallClockLocal } from "./format-time.js";
 import { MOTION_BASE_MS, tuiMotionAllowed } from "./motion.js";
 import {
 	GLYPH,

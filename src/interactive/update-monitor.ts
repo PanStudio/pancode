@@ -5,7 +5,7 @@ import { resolvePancodeDirs } from "../core/xdg.js";
 import { inspectInstallation } from "../domains/install/install-method.js";
 import { createUpdateCheck, type UpdateNotice } from "../domains/install/update-check.js";
 
-export interface UpdateMonitorOptions {
+interface UpdateMonitorOptions {
 	runningVersion: string;
 	isIdle: () => boolean;
 	onChange: () => void;
@@ -18,14 +18,12 @@ export interface UpdateMonitorOptions {
 	 */
 	onDeferredUpdate?: (start: () => boolean) => void;
 	check?: Pick<UpdateCheck, "probe" | "claim"> & Partial<Pick<UpdateCheck, "maybeInstall" | "spawnDeferred">>;
-	now?: () => number;
 }
 
 type UpdateCheck = ReturnType<typeof createUpdateCheck>;
 
 /** Starts only after hydration. Timers are unref'ed and all failures are silent. */
 export function startUpdateMonitor(options: UpdateMonitorOptions) {
-	const now = options.now ?? Date.now;
 	const check =
 		options.check ??
 		createUpdateCheck({
@@ -37,7 +35,6 @@ export function startUpdateMonitor(options: UpdateMonitorOptions) {
 		});
 	let pending: UpdateNotice | null = null;
 	let displayed: UpdateNotice | null = null;
-	let expiresAt = 0;
 	let nextProbe = 0;
 	let inFlight = false;
 	let offeredUpdate = false;
@@ -45,15 +42,15 @@ export function startUpdateMonitor(options: UpdateMonitorOptions) {
 	let deferredArmed = false;
 	const seen = new Set<string>();
 	function text(): string | null {
-		if (!displayed || options.signal.aborted || now() >= expiresAt) return null;
+		if (!displayed || options.signal.aborted) return null;
 		return options.isIdle() ? displayed.text : null;
 	}
 	async function tick(): Promise<void> {
 		if (options.signal.aborted || inFlight) return;
 		inFlight = true;
 		try {
-			if (now() >= nextProbe) {
-				nextProbe = now() + 60_000;
+			if (Date.now() >= nextProbe) {
+				nextProbe = Date.now() + 60_000;
 				pending = await check.probe(options.signal);
 				// The install does not wait for idle and does not hold the tick:
 				// probes and notices keep running while it works, and its outcome
@@ -83,18 +80,13 @@ export function startUpdateMonitor(options: UpdateMonitorOptions) {
 					if (options.signal.aborted || !options.isIdle()) return;
 					seen.add(notice.key);
 					if (notice.kind === "available") offeredUpdate = true;
-					displayed = notice;
 					// Lifecycle action remains discoverable after the first nudge. It is
 					// still rendered only while the whole application is idle and can be
 					// dismissed with the ordinary notification action, so persistence
 					// does not turn it into a modal or steal space during work.
-					expiresAt = Number.POSITIVE_INFINITY;
+					displayed = notice;
 					options.onChange();
 				} else if (options.isIdle()) seen.add(notice.key);
-			}
-			if (displayed && now() >= expiresAt) {
-				displayed = null;
-				options.onChange();
 			}
 		} catch {
 			// Advisory work cannot produce diagnostics or break a session.

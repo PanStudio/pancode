@@ -487,19 +487,12 @@ export type UserHookCommandRunner = (
 		/** Whose hooks file declared the command: the operator's own run on the host, the rest as `safety.confine` says. */
 		origin?: UserHookOrigin;
 	},
-) => UserHookCommandResult;
-
-export type UserHookAsyncCommandRunner = (
-	argv: string[],
-	options: Parameters<UserHookCommandRunner>[1],
 ) => Promise<UserHookCommandResult>;
 
 interface UserHookRegistrationDeps {
 	recordReceipt: HookReceiptSink;
-	/** Synchronous command runner. Injected so tests need no real subprocess. */
+	/** Runs commands asynchronously without blocking the host event loop. */
 	runCommand: UserHookCommandRunner;
-	/** Runs commands without blocking the host except at the synchronous on_compaction boundary. */
-	runCommandAsync?: UserHookAsyncCommandRunner;
 	now?: () => number;
 	/** Published project hooks stop executing after their approved surface changes or is revoked. */
 	isTrusted?: () => boolean;
@@ -512,6 +505,22 @@ function reminderEffect(message: string, severity: MiddlewareReminderSeverity): 
 function commandEffect(hook: NormalizedCommandHook, output: string): MiddlewareEffect {
 	const message = output.slice(0, USER_HOOK_COMMAND_OUTPUT_MAX_CHARS);
 	return hook.as === "reminder" ? { kind: "inject_reminder", message } : { kind: "annotate_tool_result", message };
+}
+
+const activeCompactionHooks = new Set<Promise<void>>();
+let drainingCompactionHooks = false;
+
+/** Wait for any in-flight background `on_compaction` hooks to record their terminal receipts. */
+export async function drainBackgroundCompactionHooks(terminateActive?: () => Promise<void>): Promise<void> {
+	drainingCompactionHooks = true;
+	try {
+		if (terminateActive !== undefined) await terminateActive();
+		while (activeCompactionHooks.size > 0) {
+			await Promise.allSettled([...activeCompactionHooks]);
+		}
+	} finally {
+		drainingCompactionHooks = false;
+	}
 }
 
 /**
@@ -589,9 +598,37 @@ export function userHookToRegistration(
 		// The middleware runtime isolates the throw and reports its message as hook_failed, so the turn continues.
 		throw err;
 	};
+	let compactionTail: Promise<void> = Promise.resolve();
 	const runSync = (input: MiddlewareHookInput): MiddlewareEffect[] => {
 		try {
-			return shouldRun(input) ? evaluateHook(hook, deps, baseReceipt(input), input) : [];
+			if (!shouldRun(input)) return [];
+			const base = baseReceipt(input);
+			if (hook.spec.kind === "command") {
+				if (drainingCompactionHooks) return [];
+				const spec = hook.spec;
+				const runOptions = commandRunOptions(hook, spec, input);
+				const settled = compactionTail
+					.then(async () => {
+						if (drainingCompactionHooks) return;
+						const startedAt = performance.now();
+						const result = await deps.runCommand(spec.argv, runOptions);
+						settleCommandResult(hook, spec, deps, base, result, startedAt);
+					})
+					.catch((err) => {
+						try {
+							recordAndHandleError(input, err);
+						} catch {
+							// Observe-only on_compaction failure is recorded in the receipt; never reject unhandled.
+						}
+					})
+					.finally(() => {
+						activeCompactionHooks.delete(settled);
+					});
+				compactionTail = settled;
+				activeCompactionHooks.add(settled);
+				return [];
+			}
+			return evaluateNonCommandHook(hook.spec, deps, base);
 		} catch (err) {
 			return recordAndHandleError(input, err);
 		}
@@ -600,9 +637,9 @@ export function userHookToRegistration(
 		try {
 			if (!shouldRun(input)) return [];
 			const base = baseReceipt(input);
-			if (hook.spec.kind !== "command" || !deps.runCommandAsync) return evaluateHook(hook, deps, base, input);
+			if (hook.spec.kind !== "command") return evaluateNonCommandHook(hook.spec, deps, base);
 			const startedAt = performance.now();
-			const result = await deps.runCommandAsync(hook.spec.argv, commandRunOptions(hook, hook.spec, input));
+			const result = await deps.runCommand(hook.spec.argv, commandRunOptions(hook, hook.spec, input));
 			return settleCommandResult(hook, hook.spec, deps, base, result, startedAt);
 		} catch (err) {
 			return recordAndHandleError(input, err);
@@ -610,7 +647,8 @@ export function userHookToRegistration(
 	};
 	// At after_tool and turn_end synchronous rules go first, then all user declarations in registration order.
 	// At admission only commands move to the awaited gate: before_tool fails closed on timeout or launch failure
-	// (SAF-13), and in-run continuations still receive their synchronous turn_start reminders. Compaction has no gate.
+	// (SAF-13), and in-run continuations still receive their synchronous turn_start reminders. Observe-only
+	// on_compaction commands fire through runCommand without blocking the host.
 	const awaited =
 		hook.on === "after_tool" || hook.on === "turn_end" || (hook.spec.kind === "command" && hook.on !== "on_compaction");
 	const registration: MiddlewareHookRegistration = {
@@ -795,22 +833,16 @@ function settleCommandResult(
 	return effect !== undefined ? [effect] : [];
 }
 
-function evaluateHook(
-	hook: NormalizedUserHook,
+function evaluateNonCommandHook(
+	spec: NormalizedPromptHook | NormalizedEffectHook,
 	deps: UserHookRegistrationDeps,
 	base: Omit<HookReceipt, "outcome">,
-	input: MiddlewareHookInput,
 ): MiddlewareEffect[] {
-	if (hook.spec.kind === "prompt") {
-		const effect = reminderEffect(hook.spec.message, hook.spec.severity);
+	if (spec.kind === "prompt") {
+		const effect = reminderEffect(spec.message, spec.severity);
 		deps.recordReceipt({ ...base, outcome: "emitted", effectKinds: ["inject_reminder"] });
 		return [effect];
 	}
-	if (hook.spec.kind === "effect") {
-		deps.recordReceipt({ ...base, outcome: "emitted", effectKinds: [hook.spec.effect.kind] });
-		return [hook.spec.effect];
-	}
-	const startedAt = performance.now();
-	const result = deps.runCommand(hook.spec.argv, commandRunOptions(hook, hook.spec, input));
-	return settleCommandResult(hook, hook.spec, deps, base, result, startedAt);
+	deps.recordReceipt({ ...base, outcome: "emitted", effectKinds: [spec.effect.kind] });
+	return [spec.effect];
 }

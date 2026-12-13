@@ -45,12 +45,12 @@ const CREATING_RETRY_MS = 100;
 const CREATING_MAX_RETRIES = 50;
 const MAX_DELIVER_TIMEOUT_MS = 10_000;
 
-export interface ResolvedRemoteLaneSession {
+interface ResolvedRemoteLaneSession {
 	readonly id: string;
 	readonly reserved: boolean;
 }
 
-export interface RemoteLaneIdleQueueItem {
+interface RemoteLaneIdleQueueItem {
 	readonly deliveryId: string;
 	readonly text: string;
 	readonly origin: string;
@@ -60,16 +60,19 @@ export interface RemoteLaneIdleQueueItem {
 	readonly expectedFencingSeq: number;
 }
 
-export interface RemoteLaneReceiverDeps {
+interface RemoteLaneReceiverDeps {
 	readonly bus: Pick<TelemetryHub, "subscribe">;
 	readonly chat: Pick<
 		ChatLoop,
 		"submit" | "queueFollowUp" | "isStreaming" | "turnPreparation" | "getSessionId" | "onSessionReset"
-	>;
+	> &
+		Partial<Pick<ChatLoop, "onTurnPreparation">>;
 	/** Live UI blocker check: true when any approval card, ask_user question, modal, or shutdown guard is active. */
 	readonly isUiBlocked: () => boolean;
 	/** Paint a remote-lane idle turn once `chat.submit` actually admits it. */
 	readonly showTurn: (text: string, origin: string) => void;
+	/** Optional notice sink for surfacing delivery failures of already-acknowledged idle-queue items. */
+	readonly notify?: (level: "info" | "warn" | "error", text: string) => void;
 	/**
 	 * Optional managed session resolver supporting lazily reserved fresh sessions without starting a turn.
 	 * Defaults to reading `chat.getSessionId()` only.
@@ -82,7 +85,7 @@ export interface RemoteLaneReceiverDeps {
 	readonly ref?: string;
 }
 
-export interface RemoteLaneReceiver {
+interface RemoteLaneReceiver {
 	readonly ref: string;
 	readonly activeIncarnation: () => string | null;
 	readonly snapshotIdleQueue: () => ReadonlyArray<RemoteLaneIdleQueueItem>;
@@ -330,15 +333,23 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 		}
 	};
 
-	const isItemStillValid = (item: RemoteLaneIdleQueueItem): boolean =>
-		!disposed &&
-		!shuttingDown &&
-		!parked &&
-		activeIncarnation === item.incarnation &&
-		currentBoundSessionId() === item.sessionId &&
-		lastPhase !== "tool_blocked" &&
-		!deps.isUiBlocked() &&
-		verifyRemoteTabOwnerLeaseNow(ref, item.expectedViewerPid, item.expectedFencingSeq);
+	const notifyUndelivered = (origin: string, reason: string): void => {
+		deps.notify?.("warn", `remote send from ${origin} was not delivered: ${reason}`);
+	};
+
+	const itemInvalidReason = (item: RemoteLaneIdleQueueItem): string | null => {
+		if (disposed || shuttingDown) return "target TUI is shutting down";
+		if (parked) return "target session is parked";
+		if (activeIncarnation !== item.incarnation || currentBoundSessionId() !== item.sessionId) {
+			return "target session changed";
+		}
+		if (lastPhase === "tool_blocked") return "target session is waiting on a blocked tool or approval card";
+		if (deps.isUiBlocked()) return "target TUI has an open card, question, modal, or busy operator state";
+		if (!verifyRemoteTabOwnerLeaseNow(ref, item.expectedViewerPid, item.expectedFencingSeq)) {
+			return "target host input lease expired";
+		}
+		return null;
+	};
 
 	const drainIdleQueue = (): void => {
 		if (disposed || shuttingDown || draining || idleQueue.length === 0) return;
@@ -347,32 +358,30 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 
 		// Re-verify session incarnation, host input lease, and live UI guards before starting a deferred turn.
 		// Discard invalidated or card-blocked items rather than deferring input across an open approval/question card.
-		if (!isItemStillValid(next)) {
+		const invalidReason = itemInvalidReason(next);
+		if (invalidReason !== null) {
 			idleQueue.shift();
+			notifyUndelivered(next.origin, invalidReason);
 			if (idleQueue.length > 0) queueMicrotask(drainIdleQueue);
 			return;
 		}
 
 		if (deps.chat.isStreaming()) {
-			// A turn started before drain: try follow-up queue only while still valid; discard on refusal.
+			// A turn started before drain: try follow-up queue only while still valid; notify on refusal.
 			idleQueue.shift();
-			deps.chat.queueFollowUp(next.text, { text: next.text, note: next.origin }, next.origin);
+			const queued = deps.chat.queueFollowUp(next.text, { text: next.text, note: next.origin }, next.origin);
+			if (!queued) notifyUndelivered(next.origin, "target follow-up queue refused input");
 			if (idleQueue.length > 0) queueMicrotask(drainIdleQueue);
 			return;
 		}
-		if (deps.chat.turnPreparation().phase !== "idle") {
-			idleQueue.shift();
-			if (idleQueue.length > 0) queueMicrotask(drainIdleQueue);
-			return;
-		}
-		if (lastPhase !== null && lastPhase !== "idle" && lastPhase !== "ended") {
-			idleQueue.shift();
-			if (idleQueue.length > 0) queueMicrotask(drainIdleQueue);
-			return;
-		}
+		// Wait in place when the turn state is still transitioning; the idle subscription re-drains it.
+		if (deps.chat.turnPreparation().phase !== "idle") return;
+		if (lastPhase !== null && lastPhase !== "idle" && lastPhase !== "ended") return;
 
 		idleQueue.shift();
 		draining = true;
+		let admitted = false;
+		let admissionRefusedReason: string | null = null;
 		let released = false;
 		const release = (): void => {
 			if (released) return;
@@ -385,13 +394,35 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 			.submit(next.text, {
 				display: { text: next.text, note: next.origin },
 				origin: next.origin,
-				isAdmissionCurrent: () => isItemStillValid(next),
+				isAdmissionCurrent: () => {
+					const reason = itemInvalidReason(next);
+					if (reason !== null) {
+						admissionRefusedReason = reason;
+						return false;
+					}
+					return true;
+				},
 				onAdmitted: () => {
+					admitted = true;
 					deps.showTurn(next.text, next.origin);
 					release();
 				},
 			})
-			.then(release, release);
+			.then(
+				() => {
+					if (!admitted) {
+						notifyUndelivered(next.origin, admissionRefusedReason ?? "target session refused submission");
+					}
+					release();
+				},
+				(error: unknown) => {
+					if (!admitted) {
+						const message = error instanceof Error ? error.message : String(error);
+						notifyUndelivered(next.origin, admissionRefusedReason ?? message);
+					}
+					release();
+				},
+			);
 	};
 
 	const handleDelivery = async (msg: RemoteLaneDeliverMessage, targetSocket: Socket): Promise<void> => {
@@ -579,6 +610,9 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 	};
 
 	const unsubscribeReset = deps.chat.onSessionReset?.(() => onSessionRotated("target session reset"));
+	const unsubscribePreparation = deps.chat.onTurnPreparation?.((phase) => {
+		if (phase === "idle") queueMicrotask(drainIdleQueue);
+	});
 	const unsubscribers = [
 		deps.bus.subscribe("agent.status_changed", (payload) => {
 			lastPhase = payload.phase;
@@ -611,6 +645,7 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 			invalidateSession("target TUI shutting down");
 		}),
 		...(unsubscribeReset ? [unsubscribeReset] : []),
+		...(unsubscribePreparation ? [unsubscribePreparation] : []),
 	];
 
 	connect();

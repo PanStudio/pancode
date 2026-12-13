@@ -56,7 +56,7 @@ import { type MiddlewareEffect, type MiddlewareHookInput, metadataNumber } from 
  * neither see nor trigger offers.
  */
 
-export const MARKETPLACE_OFFER_REGISTRATION_ID = "observer.marketplace-offer";
+const MARKETPLACE_OFFER_REGISTRATION_ID = "observer.marketplace-offer";
 
 interface MarketplaceOfferInstallResult {
 	path: string;

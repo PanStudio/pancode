@@ -194,7 +194,7 @@ export type MoneyFact = CallEconomics["additive"]["providerCharge"] | CallEconom
 
 type Missing = Extract<Fact<number>, { kind: "unknown" | "absent" }>;
 
-function missingEconomics(fact: Missing): CallEconomics & RunEconomics {
+export function missingEconomics(fact: Missing): CallEconomics & RunEconomics {
 	return {
 		additive: {
 			providerCharge: { amount: fact },

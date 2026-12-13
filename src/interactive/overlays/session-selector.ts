@@ -2,9 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { hostname } from "node:os";
 import { basename } from "node:path";
+import { relative } from "../../core/format-time.js";
 import { tierPolicy } from "../../core/presentation-tier.js";
 import { processAlive } from "../../core/process-identity.js";
-import type { SessionContract, SessionListing, SessionMeta, UnreadableSession } from "../../domains/session/index.js";
+import {
+	type SessionContract,
+	type SessionListing,
+	type SessionMeta,
+	sessionActivityAt,
+	type UnreadableSession,
+} from "../../domains/session/index.js";
 import type { ThreadRow, ThreadState } from "../../domains/session/thread-contract.js";
 import type { TuiMouseEvent, TuiMouseEventResult } from "../../engine/tui.js";
 import {
@@ -22,7 +29,6 @@ import {
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { liveSessionOwner } from "../../lib/heartbeat/live-owner.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "../escape-layers.js";
-import { relative } from "../format-time.js";
 import {
 	buildResponsiveHint,
 	centeredWindow,
@@ -271,7 +277,7 @@ function presentSession(
 		description: join(metaStrip(meta, "glyph", owner, currentCwd)),
 		status: join(metaStrip(meta, "words", owner, currentCwd)),
 		facts: sessionFacts(meta, owner),
-		when: relative(activityAt(meta), now, { fallback: GLYPH.none }),
+		when: relative(sessionActivityAt(meta), now, { fallback: GLYPH.none }),
 	};
 }
 
@@ -281,10 +287,6 @@ function buildSessionItems(entries: ReadonlyArray<PickerSessionEntry>): SessionI
 			? { value: entry.session.id, label: "", present: (now) => presentUnreadableSession(entry.session, now) }
 			: { value: entry.meta.id, label: "", present: (now, owners) => presentSession(entry.meta, now, owners) },
 	);
-}
-
-function activityAt(meta: SessionMeta): string {
-	return meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? "";
 }
 
 /** A goal the picker lists: its row and its resumable members, most recently active first. */
@@ -312,14 +314,14 @@ function pickerGoals(rows: readonly ThreadRow[]): PickerGoal[] {
 			if (row.state === "Archived") return [];
 			const members = row.members
 				.filter((meta) => meta.hasModelTurn !== false)
-				.sort((a, b) => byRecency(activityAt(a), activityAt(b)));
+				.sort((a, b) => byRecency(sessionActivityAt(a), sessionActivityAt(b)));
 			return members.length > 0 ? [{ row, members }] : [];
 		})
 		.sort(
 			(a, b) =>
 				Number(b.row.current) - Number(a.row.current) ||
 				GOAL_STATE_ORDER.indexOf(a.row.state) - GOAL_STATE_ORDER.indexOf(b.row.state) ||
-				byRecency(activityAt(a.members[0] as SessionMeta), activityAt(b.members[0] as SessionMeta)),
+				byRecency(sessionActivityAt(a.members[0] as SessionMeta), sessionActivityAt(b.members[0] as SessionMeta)),
 		);
 }
 
@@ -360,7 +362,7 @@ function presentGoal(goal: PickerGoal, now: number, owners: OwnerSnapshot, curre
 					{ label: "folders", value: [...folders].map(sanitizeCallTargetText).join(", ") || "no folder", fit: "clip" },
 					{ label: "state", value: strip, fit: "clip" },
 				],
-		when: relative(activityAt(members[0] as SessionMeta), now, { fallback: GLYPH.none }),
+		when: relative(sessionActivityAt(members[0] as SessionMeta), now, { fallback: GLYPH.none }),
 	};
 }
 
@@ -470,9 +472,7 @@ function pickerEntryId(entry: PickerSessionEntry): string {
 }
 
 function pickerEntryActivityAt(entry: PickerSessionEntry): string {
-	return entry.kind === "session"
-		? (entry.meta.lastActivityAt ?? entry.meta.endedAt ?? entry.meta.createdAt ?? "")
-		: entry.session.lastActivityAt;
+	return entry.kind === "session" ? sessionActivityAt(entry.meta) : entry.session.lastActivityAt;
 }
 
 /** @internal */

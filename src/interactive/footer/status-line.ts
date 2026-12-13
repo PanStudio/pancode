@@ -1319,17 +1319,3 @@ export function renderStatusLineParts(
 	}
 	return parts;
 }
-
-/**
- * Render the Hybrid B->A status line region (alert row if live, status bar, and key/whisper row).
- * Memoized by width x tier x facts revision when `state.factsRevision` is supplied.
- */
-export function renderStatusLine(
-	state: FooterDashboardRenderState,
-	width: number,
-	terminalRows = Number.POSITIVE_INFINITY,
-	themeOverride?: PancodeTheme,
-): string[] {
-	const { alertRows, bodyRows } = renderStatusLineParts(state, width, terminalRows, themeOverride);
-	return [...alertRows, ...bodyRows];
-}

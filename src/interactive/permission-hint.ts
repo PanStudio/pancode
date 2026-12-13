@@ -104,7 +104,7 @@ export function permissionHintEntries(
 }
 
 /** What the card's Esc backs out of, in the order it does: details, then terms, then the call itself. */
-export interface PermissionEscapeActions {
+interface PermissionEscapeActions {
 	hideDetails(): void;
 	hideTerms(): void;
 	deny(): void;

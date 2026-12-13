@@ -64,11 +64,7 @@ export {
 	inspectHubCopy,
 	readHubInventory,
 } from "./hub-inventory.js";
-export {
-	describeHubPair,
-	type HubPairs,
-	readHubPairs,
-} from "./hub-pairing.js";
+export { describeHubPair } from "./hub-pairing.js";
 export {
 	expandPromptTemplateInput,
 	loadPromptTemplates,

@@ -17,6 +17,8 @@ import { bootstrapOperationFacts } from "../domains/context/operation-result.js"
 import { THINKING_LEVELS, type ThinkingLevel } from "../domains/providers/index.js";
 import { modelBootstrapGenerate } from "./bootstrap-generate.js";
 import { createContextCliOperation, createContextCliProgress } from "./context-progress.js";
+import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
+import { helpRequested } from "./lib/help.js";
 
 const HELP = `Usage:
   pancode context init [--preview] [--heuristic] [--json] [--adopt] [--global] [--propose|--apply|--rewrite]
@@ -58,7 +60,7 @@ Options:
 `;
 
 /** Where the command writes; tests pass their own instead of replacing process.stdout. */
-export interface InitCommandIo {
+interface InitCommandIo {
 	stdout(text: string): void;
 	stderr(text: string): void;
 }
@@ -75,16 +77,24 @@ const PROCESS_IO: InitCommandIo = {
 const VERDICT_ORDER = ["verified", "stale", "contradicted", "unverifiable"] as const;
 
 async function runVerifyCommand(args: ReadonlyArray<string>, io: InitCommandIo): Promise<number> {
-	const extra = args.filter((arg) => arg !== "--verify" && arg !== "--json" && arg !== "--apply");
-	if (extra.length > 0) {
-		io.stderr(`pancode context init: --verify takes only --apply and --json, not ${extra.join(" ")}\n`);
+	const parsed = parseCommandFlags(args, {
+		verify: { kind: "boolean" },
+		apply: { kind: "boolean" },
+		json: { kind: "boolean" },
+	});
+	if (!parsed.ok) {
+		io.stderr(`pancode context init: ${parsed.message}\n`);
 		return 2;
 	}
-	const json = args.includes("--json");
+	if (parsed.positional.length > 0) {
+		io.stderr(`pancode context init: --verify takes only --apply and --json, not ${parsed.positional.join(" ")}\n`);
+		return 2;
+	}
+	const json = parsed.flags.json === true;
 	const cwd = process.cwd();
 	const verification = await verifyHandbook(cwd);
 	const flagged = verification.entries.filter((entry) => entry.verdict === "stale" || entry.verdict === "contradicted");
-	const proposals = args.includes("--apply") && flagged.length > 0 ? proposeHandbookVerification(verification) : [];
+	const proposals = parsed.flags.apply === true && flagged.length > 0 ? proposeHandbookVerification(verification) : [];
 	if (json) {
 		io.stdout(
 			`${JSON.stringify({
@@ -135,13 +145,22 @@ async function runVerifyCommand(args: ReadonlyArray<string>, io: InitCommandIo):
 }
 
 function runAcceptCommand(args: ReadonlyArray<string>, io: InitCommandIo): number {
-	const json = args.includes("--json");
-	const rest = args.filter((arg) => arg !== "--accept" && arg !== "--json");
-	if (rest.length > 1 || rest.some((arg) => arg.startsWith("-"))) {
-		io.stderr(`pancode context init: --accept takes one proposal path or id and --json, not ${rest.join(" ")}\n`);
+	const parsed = parseCommandFlags(args, {
+		accept: { kind: "boolean" },
+		json: { kind: "boolean" },
+	});
+	if (!parsed.ok) {
+		io.stderr(`pancode context init: ${parsed.message}\n`);
 		return 2;
 	}
-	const result = acceptHandbookProposal(process.cwd(), rest[0]);
+	if (parsed.positional.length > 1) {
+		io.stderr(
+			`pancode context init: --accept takes one proposal path or id and --json, not ${parsed.positional.join(" ")}\n`,
+		);
+		return 2;
+	}
+	const json = parsed.flags.json === true;
+	const result = acceptHandbookProposal(process.cwd(), parsed.positional[0]);
 	if (json) io.stdout(`${JSON.stringify({ version: 1, ...result })}\n`);
 	else if (result.ok) io.stdout(`Wrote ${result.handbookPath} from ${result.proposalPath}\n`);
 	else
@@ -150,6 +169,20 @@ function runAcceptCommand(args: ReadonlyArray<string>, io: InitCommandIo): numbe
 		);
 	return result.ok ? 0 : 1;
 }
+
+const CONTEXT_INIT_FLAGS: FlagDeclarations = {
+	help: { kind: "boolean", short: "h" },
+	json: { kind: "boolean" },
+	connection: { kind: "value" },
+	model: { kind: "value" },
+	thinking: { kind: "value" },
+	depth: { kind: "value" },
+	...Object.fromEntries(
+		CONTEXT_INIT_FLAG_TABLE.flatMap((row) =>
+			[row.flag, ...(row.aliases ?? [])].map((flag) => [flag.slice(2), { kind: "boolean" }] as const),
+		),
+	),
+};
 
 function parseContextInitArgs(args: ReadonlyArray<string>): {
 	options: ContextInitOptions;
@@ -160,41 +193,39 @@ function parseContextInitArgs(args: ReadonlyArray<string>): {
 	error: string | null;
 } {
 	const options: ContextInitOptions = {};
-	let json = false;
-	let connection: string | undefined;
-	let model: string | undefined;
+	const parsed = parseCommandFlags(args, CONTEXT_INIT_FLAGS);
+	if (!parsed.ok) return { options, json: args.includes("--json"), error: parsed.message };
+	const json = parsed.flags.json === true;
+	if (parsed.positional.length > 0) {
+		return { options, json, error: `unexpected argument: ${parsed.positional[0]}` };
+	}
+	for (const row of CONTEXT_INIT_FLAG_TABLE) {
+		const names = [row.flag, ...(row.aliases ?? [])].map((flag) => flag.slice(2));
+		if (names.some((name) => parsed.flags[name] === true)) options[row.field] = true;
+	}
+	const connection = typeof parsed.flags.connection === "string" ? parsed.flags.connection : undefined;
+	const model = typeof parsed.flags.model === "string" ? parsed.flags.model : undefined;
+	const rawDepth = typeof parsed.flags.depth === "string" ? parsed.flags.depth : undefined;
+	const rawThinking = typeof parsed.flags.thinking === "string" ? parsed.flags.thinking : undefined;
+	if (connection !== undefined && connection.length === 0) {
+		return { options, json, error: "--connection requires a value" };
+	}
+	if (model !== undefined && model.length === 0) {
+		return { options, json, error: "--model requires a value" };
+	}
+	if (rawDepth !== undefined) {
+		if (rawDepth !== "quick" && rawDepth !== "standard" && rawDepth !== "deep") {
+			return { options, json, error: "--depth must be quick, standard, or deep" };
+		}
+		options.depth = rawDepth;
+	}
 	let thinkingLevel: ThinkingLevel | undefined;
-	const thinkingLevels = new Set<ThinkingLevel>(THINKING_LEVELS);
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index] as string;
-		if (arg === "--help" || arg === "-h") continue;
-		if (arg === "--json") {
-			json = true;
-			continue;
+	if (rawThinking !== undefined) {
+		const thinkingLevels = new Set<ThinkingLevel>(THINKING_LEVELS);
+		if (!thinkingLevels.has(rawThinking as ThinkingLevel)) {
+			return { options, json, error: `--thinking must be one of: ${[...thinkingLevels].join("|")}` };
 		}
-		if (arg === "--connection" || arg === "--model" || arg === "--thinking" || arg === "--depth") {
-			const value = args[index + 1];
-			if (!value || value.startsWith("-")) return { options, json, error: `${arg} requires a value` };
-			index += 1;
-			if (arg === "--connection") connection = value;
-			else if (arg === "--model") model = value;
-			else if (arg === "--depth") {
-				if (value !== "quick" && value !== "standard" && value !== "deep")
-					return { options, json, error: "--depth must be quick, standard, or deep" };
-				options.depth = value;
-			} else {
-				if (!thinkingLevels.has(value as ThinkingLevel)) {
-					return { options, json, error: `--thinking must be one of: ${[...thinkingLevels].join("|")}` };
-				}
-				thinkingLevel = value as ThinkingLevel;
-			}
-			continue;
-		}
-		const row = CONTEXT_INIT_FLAG_TABLE.find((candidate) => candidate.flag === arg || candidate.aliases?.includes(arg));
-		if (!row) {
-			return { options, json, error: arg.startsWith("-") ? `unknown flag: ${arg}` : `unexpected argument: ${arg}` };
-		}
-		options[row.field] = true;
+		thinkingLevel = rawThinking as ThinkingLevel;
 	}
 	if (!connection && (model || thinkingLevel)) {
 		return { options, json, error: "--model and --thinking require --connection" };
@@ -215,12 +246,14 @@ interface InitPhaseTiming {
 }
 
 export async function runInitCommand(args: string[], io: InitCommandIo = PROCESS_IO): Promise<number> {
-	if (args.includes("--help") || args.includes("-h")) {
+	if (helpRequested(args)) {
 		io.stdout(HELP);
 		return 0;
 	}
-	if (args.includes("--verify")) return runVerifyCommand(args, io);
-	if (args.includes("--accept")) return runAcceptCommand(args, io);
+	const end = args.indexOf("--");
+	const flagArgs = end === -1 ? args : args.slice(0, end);
+	if (flagArgs.some((arg) => arg === "--verify" || arg.startsWith("--verify="))) return runVerifyCommand(args, io);
+	if (flagArgs.some((arg) => arg === "--accept" || arg.startsWith("--accept="))) return runAcceptCommand(args, io);
 	const parsed = parseContextInitArgs(args);
 	if (parsed.error) {
 		io.stderr(`pancode context init: ${parsed.error}\n`);

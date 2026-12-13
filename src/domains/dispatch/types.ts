@@ -16,6 +16,7 @@ import type { RunVerdict } from "./grading.js";
  */
 
 import type { ModelRoutingObservation } from "../../core/model-router-routing.js";
+import type { OwnerIdentity } from "../../core/process-identity.js";
 import type { ResponseModelIdObservation } from "../../core/response-model-id.js";
 import type { RunToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
 import type { WorkerSandboxReceipt } from "../../core/sandbox/worker-policy.js";
@@ -503,6 +504,8 @@ export interface RunEnvelope {
 	outcomeCode?: RunOutcomeCode | null;
 	lineage?: RunLineage;
 	identity?: RunIdentity;
+	/** Orchestrator process that created the row. */
+	owner?: OwnerIdentity;
 	/** Fleet host placement; absent when no fleet placement resolved this run. */
 	host?: RunHostIdentity;
 	/** Dead-host failover hops, oldest first; absent when the run was never rerouted. */
@@ -520,6 +523,8 @@ export interface RunEnvelope {
 	decisionRefs?: ReadonlyArray<string>;
 	exitCode: number | null;
 	pid: number | null;
+	/** Birth token of the worker `pid`, when captured at spawn or update. */
+	pidBirthToken?: string | null;
 	/** Remote worker pid/pgid attested on SSH runs, so startup orphan recovery can reap abandoned remote work. */
 	remotePid?: number | null;
 	remoteProcessGroupId?: number | null;

@@ -231,7 +231,10 @@ function sandboxStatusFinding(safety: SafetySettings): DoctorFinding {
 		ok: true,
 		name: "OS sandbox",
 		level:
-			status.outcome === "available" && status.localWorker === "contained" && status.workerIsolation !== "refused"
+			status.outcome === "available" &&
+			status.main !== "refused" &&
+			status.localWorker === "contained" &&
+			status.workerIsolation !== "refused"
 				? "ok"
 				: status.outcome === "off"
 					? "info"

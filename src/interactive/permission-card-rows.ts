@@ -148,7 +148,7 @@ function planTaskRows(theme: PancodeTheme, plan: PlanSummary, routesDiffer: bool
 const WORKER_HOOK_DRIFT_FACE_TEXT = "git hooks changed; only you decide this call; allowing accepts them";
 
 /** The island face: who asks for what at what risk, the exact call, the agent's reason, and the answer buttons. */
-export interface IslandParts {
+interface IslandParts {
 	callRows: string[];
 	verdict: string[];
 	/** The call and the facts that change per call, in reading order: the window when the island is short. */

@@ -18,7 +18,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import { isSameOrDescendantResolved } from "../core/path-containment.js";
-import { type ShellToken, scanShellLike } from "../domains/safety/shell-scan.js";
+import { type ShellToken, scanShellLike } from "../core/shell-scan.js";
 
 const GREP_COMMANDS: ReadonlySet<string> = new Set(["grep", "egrep", "fgrep", "rg"]);
 const LINE_FILTERS: ReadonlySet<string> = new Set(["head", "tail"]);

@@ -35,7 +35,7 @@ import type {
 } from "./types.js";
 
 /** Consecutive timed-out calls that stop an engine being asked. */
-export const BREAKER_THRESHOLD = 3;
+const BREAKER_THRESHOLD = 3;
 /** How long a tripped engine is left alone before one call probes it again. */
 const BREAKER_COOLDOWN_MS = 5 * 60_000;
 

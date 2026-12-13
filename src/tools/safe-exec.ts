@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import type { PancodeSettings } from "../core/config.js";
+import { checkGitFields, GIT_OPS, gitInspectArgv, isGitInspectOp } from "../core/git-inspect.js";
 import {
 	combineSafeOutput,
 	resolveSafeCwd,
@@ -40,7 +41,6 @@ import {
 	typedGitInspectEnv,
 	typedGitMutationArgv,
 } from "./git-exec.js";
-import { checkGitFields, GIT_OPS, gitInspectArgv, isGitInspectOp } from "./git-inspect.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult, ToolResultDetails, ToolSpec } from "./tool-spec.js";
 import { byteLength, truncateUtf8, utf8Prefix, utf8Suffix } from "./truncate-utf8.js";

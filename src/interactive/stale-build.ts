@@ -5,7 +5,7 @@ import { GLYPH } from "../core/glyphs.js";
 import { activatedNativeSwitch, runningBuildIsStale } from "../core/running-build.js";
 
 /** One footer notice; `ttlMs: 0` pins it until the process ends. */
-export type StaleBuildNotify = (notice: { level: "warning"; text: string; key: string; ttlMs?: number }) => void;
+type StaleBuildNotify = (notice: { level: "warning"; text: string; key: string; ttlMs?: number }) => void;
 
 /**
  * Checks at a turn boundary whether the build this session loaded was

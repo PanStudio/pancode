@@ -15,18 +15,7 @@ export function loopResolved(run: SchedulerRun, loop: ExecutionPlanLoop): boolea
 }
 
 export async function replayPrefix(run: SchedulerRun): Promise<void> {
-	const {
-		plan,
-		replayed,
-		checkPassed,
-		attemptsRun,
-		loopsById,
-		adapter,
-		results,
-		loopFindings,
-		needsDecision,
-		repairsRun,
-	} = run;
+	const { plan, replayed, repairsRun } = run;
 	for (const step of plan.steps) {
 		const result = replayed.get(step.id);
 		if (result === undefined) continue;
@@ -34,30 +23,11 @@ export async function replayPrefix(run: SchedulerRun): Promise<void> {
 			throw new Error(`execution plan: replayed step '${step.id}' is not a completed successful step`);
 		}
 		recordCompletion(run, step, result);
-		if (step.loop?.role === "check" && step.kind === "code") {
-			checkPassed.set(step.id, result.succeeded);
-			attemptsRun.set(step.loop.loopId, (attemptsRun.get(step.loop.loopId) ?? 0) + 1);
-		}
-		if (step.loop?.role === "check" && step.kind === "agent") {
-			const loop = loopsById.get(step.loop.loopId);
-			const decide = adapter.decideLoop;
-			if (loop === undefined || decide === undefined) {
+		if (step.loop?.role === "check") {
+			if (step.kind === "agent" && loopOf(run, step) === null) {
 				throw new Error(`execution plan: replayed loop check '${step.id}' has no decider`);
 			}
-			const decision = await decide({
-				loop,
-				step,
-				attempt: step.loop.attempt,
-				terminalAttempt: step.loop.attempt >= loop.maxAttempts,
-				result,
-				priorResults: results,
-			});
-			checkPassed.set(step.id, decision.resolved);
-			attemptsRun.set(step.loop.loopId, (attemptsRun.get(step.loop.loopId) ?? 0) + 1);
-			if (decision.findings !== null) loopFindings.set(`${loop.id}:${step.loop.attempt}`, decision.findings);
-			if (decision.needsDecision !== undefined && decision.needsDecision !== null) {
-				needsDecision.push(decision.needsDecision);
-			}
+			await settleCheck(run, step, result);
 		}
 		if (step.loop?.role === "repair") {
 			repairsRun.set(step.loop.loopId, (repairsRun.get(step.loop.loopId) ?? 0) + 1);

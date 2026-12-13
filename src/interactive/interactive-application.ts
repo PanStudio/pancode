@@ -21,6 +21,7 @@ import { createAppSlash } from "./application/slash.js";
 import { createAppStartup } from "./application/startup.js";
 import { createAppTurnSources } from "./application/turn-sources.js";
 import type { ApplicationController } from "./application-controller.js";
+import { copyPlainPath, createTerminalClipboardCopy } from "./command-clipboard.js";
 import { createContextBoard } from "./context-board.js";
 import { presentContextCommands } from "./context-command-presentation.js";
 import { isTerminalStatus } from "./dispatch-row-model.js";
@@ -290,7 +291,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		scheduleOperatorMaintenance: (): void => {},
 		operatorTimer: undefined,
 		finishExtensionStartup: (): void => {},
-		lastSlashCommand: null,
 		adoptLiveWorker: () => undefined,
 		arcade: null,
 		reportOffers: null,
@@ -407,6 +407,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			(scope.appPresentation?.panelRouter.canSwitch() ?? overlays.getState() === "closed")
 		);
 	};
+	const copyPathWriter = createTerminalClipboardCopy((sequence) => terminal.write(sequence));
 	let agentNav: ReturnType<typeof createAgentNav> | null = null;
 	sidebarRail =
 		tui instanceof TuiAltScreen && isSidebarRailEligible(initialInterface?.mode ?? "regular")
@@ -433,7 +434,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 							tui.setFocus(editor);
 							editor.insertTextAtCursor(text);
 						},
-						copy: (text) => void appPresentation.commandClipboard.copy(text),
+						copy: (text) => void copyPlainPath(text, { copyText: copyPathWriter, notify }),
 						reveal: (folder) => sidebarRail?.revealFolder(folder),
 					}),
 					onError: (message) => notify("error", message, "sidebar:error"),

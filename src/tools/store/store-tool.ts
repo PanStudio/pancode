@@ -44,7 +44,9 @@ import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import {
 	prepareStoreAdmissionArguments,
 	prepareStoreArguments,
+	READ_ONLY_REFUSAL,
 	STORE_OPS,
+	STORE_TAG_CLASSES,
 	STORE_TOOL_NAME,
 	type StoreOp,
 	storeAccessRefusal,
@@ -72,13 +74,10 @@ interface StoreToolDeps {
 	openBackend?: (cwd: string) => Promise<StoreBackend>;
 }
 
-const READ_ONLY_REFUSAL =
-	"store: this session can read the store but not write to it; the dispatching session puts results";
 const LIST_DEFAULT_LIMIT = 100;
 const LIST_MAX_LIMIT = 500;
-const TAG_CLASSES: ReadonlySet<string> = new Set<StoreTagClass>(["input", "output", "cache", "archive"]);
+const TAG_CLASSES: ReadonlySet<string> = new Set<string>(STORE_TAG_CLASSES);
 
-/** One lock per blob, held across its bytes and the record that describes them. */
 interface OpResult {
 	payload: unknown;
 	unit: ObservationUnit;

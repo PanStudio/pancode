@@ -140,7 +140,7 @@ export async function runHeadlessSurface(
 				resources?.prompts(process.cwd()).items ?? [],
 			);
 			if (answer !== null) {
-				if (answer.ok) writeLocalAnswer(answer.text, (headless.mode ?? "text") !== "text");
+				if (answer.ok) writeLocalAnswer(answer.text);
 				else writeRunDiagnostic(`pancode: ${answer.message}\n`);
 				await termination.shutdown(answer.ok ? 0 : 1);
 				return { exitCode: answer.ok ? 0 : 1, bootTimeMs: timer.snapshot().totalMs };
@@ -172,7 +172,7 @@ export async function runHeadlessSurface(
 		// most of them earlier) is printed for the operator and the run ends;
 		// its body was never model text.
 		if (promptExpansion?.expanded === false && promptExpansion.display) {
-			writeLocalAnswer(promptExpansion.display.text, (headless.mode ?? "text") !== "text");
+			writeLocalAnswer(promptExpansion.display.text);
 			await termination.shutdown(0);
 			return { exitCode: 0, bootTimeMs: timer.snapshot().totalMs };
 		}

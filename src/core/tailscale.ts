@@ -24,6 +24,7 @@ const OPERATOR_ERROR_RE =
 const HTTPS_OFF_RE = /https is not enabled|enable https|certdomains|magicdns|certificate/iu;
 const SIGNED_OUT_RE =
 	/logged out|needslogin|not logged in|failed to connect to local tailscaled|tailscaled is not running|stopped/iu;
+const PHONE_OS_RE = /^(?:android|ios)$/iu;
 
 export type TailscaleFailureCode =
 	| "missing"
@@ -38,6 +39,7 @@ export interface TailscaleStatus {
 	dnsName: string;
 	ownerLogin: string;
 	httpsEnabled: boolean;
+	ownPhone: boolean;
 }
 
 export type TailscaleStatusResult =
@@ -51,15 +53,20 @@ export type TailscaleServePortResult =
 export interface TailscalePeerRecord {
 	readonly id: string;
 	readonly publicKey: string;
+	readonly hostName: string | null;
 	readonly dnsName: string | null;
 	readonly tailscaleIps: readonly string[];
+	readonly os: string | null;
 	readonly online: boolean | null;
+	readonly userId: string | null;
+	readonly tagged: boolean;
 	readonly shareeNode: boolean;
 }
 
 export interface TailscalePeerSnapshot {
 	readonly executable: string;
 	readonly tailnetName: string | null;
+	readonly ownerLogin: string | null;
 	readonly self: TailscalePeerRecord;
 	readonly peers: readonly TailscalePeerRecord[];
 }
@@ -141,28 +148,19 @@ function normalizeDnsName(raw: unknown): string | null {
 	return clean;
 }
 
-/** The welcome screen needs peer addresses, not a signed-in Serve owner or HTTPS setup. */
-export async function localTailscalePeers() {
-	const executable = findTailscaleExecutable();
-	if (!executable) return [];
-	const result = await runCommandVector(executable, ["status", "--json"], {
-		timeoutMs: 1200,
-		killGraceMs: 0,
-		maxOutputBytes: 1_000_000,
-	});
-	if (result.exitCode !== 0 || result.timedOut || result.outputCapped) throw new Error("Tailscale status unavailable.");
-	const status: unknown = JSON.parse(result.stdout);
-	if (!isRecord(status) || status.BackendState !== "Running" || !isRecord(status.Peer)) return [];
-	return Object.values(status.Peer)
-		.slice(0, 128)
-		.flatMap((peer) => {
-			if (!isRecord(peer)) return [];
-			const addresses = Array.isArray(peer.TailscaleIPs)
-				? peer.TailscaleIPs.filter((ip): ip is string => typeof ip === "string" && isIP(ip) !== 0)
-				: [];
-			const host = normalizeDnsName(peer.DNSName) ?? addresses[0];
-			return host ? [{ host, aliases: [host, normalizeDnsName(peer.HostName) ?? "", ...addresses] }] : [];
-		});
+function normalizeUserId(raw: unknown): string | null {
+	if (typeof raw === "string") {
+		const trimmed = raw.trim();
+		return trimmed.length > 0 && trimmed !== "0" ? trimmed : null;
+	}
+	if (typeof raw === "number" && Number.isSafeInteger(raw) && raw !== 0) {
+		return String(raw);
+	}
+	return null;
+}
+
+function hasPeerTags(raw: unknown): boolean {
+	return raw !== undefined && raw !== null && (!Array.isArray(raw) || raw.length > 0);
 }
 
 /** Parse `tailscale status --json` into this computer's tailnet name, owner login and HTTPS readiness. */
@@ -213,6 +211,20 @@ function parseTailscaleStatus(raw: string, executable: string): TailscaleStatusR
 		? data.CertDomains.map((domain) => normalizeDnsName(domain)).filter((domain): domain is string => domain !== null)
 		: [];
 	const httpsEnabled = certDomains.includes(dnsName);
+	const selfUserId = normalizeUserId(self?.UserID);
+	let ownPhone = false;
+	if (selfUserId !== null && isRecord(data.Peer)) {
+		for (const entry of Object.values(data.Peer)) {
+			if (!isRecord(entry)) continue;
+			const os = typeof entry.OS === "string" ? entry.OS.trim() : "";
+			if (!PHONE_OS_RE.test(os)) continue;
+			if (normalizeUserId(entry.UserID) !== selfUserId) continue;
+			if (hasPeerTags(entry.Tags)) continue;
+			if (entry.ShareeNode === true) continue;
+			ownPhone = true;
+			break;
+		}
+	}
 	return {
 		ok: true,
 		status: {
@@ -220,13 +232,17 @@ function parseTailscaleStatus(raw: string, executable: string): TailscaleStatusR
 			dnsName,
 			ownerLogin,
 			httpsEnabled,
+			ownPhone,
 		},
 	};
 }
 
-function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+const TAILSCALE_PASSTHROUGH_ENV_KEYS = ["PATH", "WSL_INTEROP", "WSLENV"] as const;
+
+function tailscaleCommandEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 	const out: Record<string, string> = {};
-	for (const [key, value] of Object.entries(env)) {
+	for (const key of TAILSCALE_PASSTHROUGH_ENV_KEYS) {
+		const value = env[key];
 		if (value !== undefined) out[key] = value;
 	}
 	return out;
@@ -248,7 +264,7 @@ export async function readTailscaleStatus(
 	const result = await runCommandVector(executable, ["status", "--json"], {
 		timeoutMs: 10_000,
 		maxOutputBytes: 2_000_000,
-		env: definedEnv(env),
+		env: tailscaleCommandEnv(env),
 	});
 	if (result.exitCode !== 0) {
 		return {
@@ -270,12 +286,20 @@ function parseTailscalePeerRecord(raw: unknown): TailscalePeerRecord | null {
 			)
 		: [];
 	if (!id || !publicKey || tailscaleIps.length === 0) return null;
+	const hostName = typeof raw.HostName === "string" && raw.HostName.trim().length > 0 ? raw.HostName.trim() : null;
+	const os = typeof raw.OS === "string" && raw.OS.trim().length > 0 ? raw.OS.trim() : null;
+	const userId = normalizeUserId(raw.UserID);
+	const tagged = hasPeerTags(raw.Tags);
 	return {
 		id,
 		publicKey,
+		hostName,
 		dnsName: normalizeDnsName(raw.DNSName),
 		tailscaleIps,
+		os,
 		online: typeof raw.Online === "boolean" ? raw.Online : null,
+		userId,
+		tagged,
 		shareeNode: raw.ShareeNode === true,
 	};
 }
@@ -307,6 +331,14 @@ function parseTailscalePeerSnapshot(raw: string, executable: string): TailscaleP
 	const currentTailnet = isRecord(parsed.CurrentTailnet) ? parsed.CurrentTailnet : null;
 	const tailnetName =
 		typeof currentTailnet?.Name === "string" && currentTailnet.Name.trim().length > 0 ? currentTailnet.Name.trim() : null;
+	const ownerEntry =
+		self.userId !== null && isRecord(parsed.User) && Object.hasOwn(parsed.User, self.userId)
+			? parsed.User[self.userId]
+			: undefined;
+	const ownerLogin =
+		isRecord(ownerEntry) && typeof ownerEntry.LoginName === "string" && ownerEntry.LoginName.trim().length > 0
+			? ownerEntry.LoginName.trim()
+			: null;
 	const peers: TailscalePeerRecord[] = [];
 	if (isRecord(parsed.Peer)) {
 		for (const entry of Object.values(parsed.Peer)) {
@@ -319,6 +351,7 @@ function parseTailscalePeerSnapshot(raw: string, executable: string): TailscaleP
 		snapshot: {
 			executable,
 			tailnetName,
+			ownerLogin,
 			self,
 			peers,
 		},
@@ -343,7 +376,7 @@ export async function readTailscalePeerSnapshot(
 		timeoutMs: options.timeoutMs ?? 2_500,
 		killGraceMs: 200,
 		maxOutputBytes: 2_000_000,
-		env: definedEnv(env),
+		env: tailscaleCommandEnv(env),
 		...(options.signal !== undefined ? { signal: options.signal } : {}),
 	});
 	if (result.timedOut || result.aborted || result.outputCapped || result.exitCode !== 0) {
@@ -405,7 +438,7 @@ export async function readTailscaleServePort(
 	const result = await runCommandVector(executable, ["serve", "status", "--json"], {
 		timeoutMs: 10_000,
 		maxOutputBytes: 512_000,
-		env: definedEnv(env),
+		env: tailscaleCommandEnv(env),
 	});
 	if (result.exitCode !== 0) {
 		const combined = `${result.stderr}\n${result.stdout}`;

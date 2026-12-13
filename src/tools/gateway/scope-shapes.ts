@@ -9,7 +9,7 @@ import type { ToolRegistry } from "../registry/contract.js";
 import type { ToolSpec } from "../tool-spec.js";
 
 /** UTF-8 bytes the whole block may take, header and overflow line included; past it the rest are counted for describe. */
-export const SCOPE_SHAPES_MAX_BYTES = 1600;
+const SCOPE_SHAPES_MAX_BYTES = 1600;
 const SHAPE_LINE_MAX_BYTES = 280;
 
 const SHAPES_HEADER =

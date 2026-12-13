@@ -32,7 +32,10 @@ interface SkillPinEntry {
 
 type SkillDriftVerdict = "match" | "mismatch";
 
-/** Resolve the manifest path using the same catalog resolution as the marketplace. */
+/**
+ * Resolve the local `registry.yaml` pin manifest from `PANCODE_SKILL_CATALOG_DIR`,
+ * the workspace checkout, or the bundled package root (marketplace discovery uses `discoverHub`).
+ */
 function resolveSkillPinManifestPath(cwd: string): string | null {
 	const fromEnv = process.env.PANCODE_SKILL_CATALOG_DIR;
 	if (fromEnv && fromEnv.trim().length > 0) {

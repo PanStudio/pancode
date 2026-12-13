@@ -5,8 +5,10 @@
  * PanTerm tab/pane, opening (resuming an ended child via `launchPancode`, focusing a live tab or opening an observer
  * / worker-view tab), and closing a PanTerm surface (confirming before closing a tab this session did not open).
  */
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
+import { resolve } from "node:path";
+import { realpathOrNull } from "../core/path-canonical.js";
 import { attachSocketReady } from "../domains/attach/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { liveSessionView } from "../lib/heartbeat/heartbeat.js";
@@ -22,7 +24,7 @@ const WORKER_PREFIX = "worker:";
 const SESSION_PREFIX = "session:";
 const CONFIRM_NAME_CELLS = 40;
 
-export interface AgentTabsDeps {
+interface AgentTabsDeps {
 	defaultCwd(): string;
 	/** Operator confirmation before closing a tab this session did not open (or holding foreign panes). */
 	confirm?: (question: string, yes: string) => Promise<boolean>;
@@ -30,12 +32,7 @@ export interface AgentTabsDeps {
 
 function canonicalDir(dir: string | undefined): string | null {
 	if (!dir) return null;
-	let real: string;
-	try {
-		real = realpathSync(dir);
-	} catch {
-		real = dir;
-	}
+	const real = realpathOrNull(dir) ?? resolve(dir);
 	// Windows PanTerm reports an OSC 7 folder as `C:/Users/...`; Windows paths compare without case or slash style.
 	if (process.platform === "win32") {
 		return real

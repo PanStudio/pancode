@@ -101,6 +101,7 @@ Setup:
   pancode auth <verb>          list, check, sign in to or sign out of connections and runtimes
   pancode config inspect [--json]  inspect effective customization and provenance
   pancode analytics <verb>     inspect or opt in to product analytics (off by default)
+  pancode systemone <verb>     choose and check a System One engine (experimental)
   pancode doctor [--fix]       diagnose state; --fix creates or repairs it
   pancode paths|reset|uninstall|upgrade  directories, state recovery, removal, upgrade
   pancode gui                  open the alpha graphical application
@@ -128,28 +129,16 @@ Run 'pancode <command> --help' for one command, 'pancode --help --all' for every
  * alone so it loads no command implementation.
  */
 async function fullHelpText(): Promise<string> {
-	const [{ COMMAND_SPECS }, { NESTED_LEAVES, TOP_LEVEL_USAGE }] = await Promise.all([
-		import("./specs/table.js"),
-		import("./specs/manifest.js"),
-	]);
-	const nested = new Map<string, { summary: string; usage: string }>();
-	for (const [path, summary, usage] of NESTED_LEAVES) nested.set(path, { summary, usage });
+	const { tops, nested } = await (await import("./specs/table.js")).specTree();
+	const sortedNested = [...nested].sort(([a], [b]) => a.localeCompare(b));
 	const listed: string[] = [];
-	for (const [name, load] of Object.entries(COMMAND_SPECS)) {
-		const module: { spec: { summary: string; hidden: boolean } } & Record<string, unknown> = await load();
-		if (module.spec.hidden) continue;
-		for (const list of [module.leaves, module.leafSpecs]) {
-			if (!Array.isArray(list)) continue;
-			for (const leaf of list as Array<{ path: string[]; summary: string; usage?: string }>) {
-				const key = leaf.path.join(" ");
-				nested.set(key, { summary: leaf.summary, usage: leaf.usage ?? nested.get(key)?.usage ?? key });
-			}
-		}
-		const entries = [{ path: name, summary: module.spec.summary, usage: TOP_LEVEL_USAGE[name] ?? name }];
-		for (const [path, leaf] of [...nested].sort(([a], [b]) => a.localeCompare(b))) {
+	for (const top of tops) {
+		if (top.hidden) continue;
+		const entries = [{ path: top.name, summary: top.summary, usage: top.usage ?? top.name }];
+		for (const [path, leaf] of sortedNested) {
 			const words = path.split(" ");
-			if (words[0] !== name) continue;
-			entries.push({ path, summary: leaf.summary, usage: leaf.usage.length > 0 ? leaf.usage : path });
+			if (words[0] !== top.name) continue;
+			entries.push({ path, summary: leaf.summary, usage: leaf.usage ?? path });
 		}
 		// A group and its leaves can share one usage line (`config inspect`, `tasks hand|done|drop`); print it once.
 		const printed = new Set<string>();
@@ -551,17 +540,6 @@ function isCommandToken(token: string): boolean {
 	return COMMAND_HANDLERS.has(token);
 }
 
-/**
- * Turn a missing command chunk into a repair instruction.
- *
- * Every subcommand is a dynamic import of a code-split chunk beside this
- * entry, so an install that was interrupted between unpacking the entry and
- * unpacking the rest produces a `pancode` that starts, parses flags, prints
- * `--version`, and then dies on `Cannot find module` the moment it is asked to
- * do anything. That message names an internal build artifact nobody outside
- * this repository can act on. The filter on our own output directory keeps a
- * module error raised by a user's extension or hook reporting itself normally.
- */
 /**
  * Route a subcommand to its registered handler, importing only that command's
  * module. Unknown names fail before loading any command graph.

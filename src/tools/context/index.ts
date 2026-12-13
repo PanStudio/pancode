@@ -42,15 +42,18 @@ import {
 import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
 import { guidanceForSettings } from "../../domains/prompts/runtime-guidance.js";
 import { type RouteInventoryAgent, type RoutePlan, routeUnusableForInventory } from "../../domains/providers/index.js";
+import type { UsageSnapshot } from "../../domains/quota/types.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
 import type { SessionEntryInput } from "../../domains/session/contract.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
 import {
+	commitObservationReservation,
 	finalizeObservation,
 	OBSERVE_SELF_CAPS,
 	type ObservationReservation,
 	observationBudgetExhausted,
+	releaseObservation,
 	reserveObservation,
 } from "../observation.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
@@ -1191,6 +1194,37 @@ async function runPlanScope(
 	);
 }
 
+async function peekReviewQuotaSnapshots(): Promise<UsageSnapshot[]> {
+	const [
+		{ createQuotaService },
+		{ quotaSharedStatePath, readSharedQuotaState },
+		{ buildQuotaProviders },
+		{ DEFAULT_QUOTA_CACHE_TTL_MS },
+	] = await Promise.all([
+		import("../../domains/quota/service.js"),
+		import("../../domains/quota/shared-state.js"),
+		import("../../domains/quota/registry.js"),
+		import("../../domains/quota/cache.js"),
+	]);
+	const inProcess = createQuotaService().peek();
+	const seen = new Set(inProcess.map((snapshot) => snapshot.providerId));
+	const nowMs = Date.now();
+	const shared = readSharedQuotaState(quotaSharedStatePath(), nowMs);
+	const sharedSnapshots: UsageSnapshot[] = [];
+	for (const provider of buildQuotaProviders()) {
+		if (seen.has(provider.id)) continue;
+		const entry = shared.entries.get(provider.id);
+		if (entry === undefined) continue;
+		const elapsed = nowMs - entry.storedAtMs;
+		if (elapsed < 0 || elapsed >= DEFAULT_QUOTA_CACHE_TTL_MS) continue;
+		const scope = provider.credentialScope === undefined ? undefined : await provider.credentialScope().catch(() => null);
+		if (scope !== null && scope !== undefined && entry.scope === scope) {
+			sharedSnapshots.push(entry.snapshot);
+		}
+	}
+	return [...inProcess, ...sharedSnapshots];
+}
+
 async function runReviewScope(
 	deps: ContextToolDeps,
 	getSettings: () => Readonly<PancodeSettings>,
@@ -1200,7 +1234,7 @@ async function runReviewScope(
 	const settings = getSettings();
 	const [plan, quotaSnapshots, doctorFindings] = await Promise.all([
 		resolvePlanForContext(deps, settings),
-		import("../../domains/quota/service.js").then((mod) => mod.createQuotaService().peek()).catch(() => []),
+		peekReviewQuotaSnapshots().catch(() => []),
 		import("../../domains/install/doctor/connections.js")
 			.then((mod) => mod.runDoctorModelChecks({ fix: false }))
 			.catch(() => []),
@@ -1363,44 +1397,52 @@ export function createContextTool(
 					hint: "Continue in a follow-up turn.",
 				});
 			}
-			if (scope === "semantic" && deps.semantic) {
-				return runSemanticScope(deps.semantic, args, cwdFromDeps(deps), reservation, options);
+			// Async scopes await below, so charge the cap now: parallel siblings
+			// reserving meanwhile must see this spend. Finalize reconciles it to the
+			// bytes returned and the finally block refunds every error return.
+			commitObservationReservation(reservation);
+			try {
+				if (scope === "semantic" && deps.semantic) {
+					return await runSemanticScope(deps.semantic, args, cwdFromDeps(deps), reservation, options);
+				}
+				if (scope === "settings" && getSettings && typeof offset === "number" && typeof limit === "number") {
+					const settings = getSettings();
+					const plan = sessionRoutePlan(deps);
+					const agents = agentRolesFromDeps(deps);
+					const snapshot = settingsAwareness(settings, typeof args.query === "string" ? args.query : "", offset, limit, {
+						...(agents ? { agents } : {}),
+						...(plan
+							? {
+									inventory: projectRouteInventory(plan.inventory),
+									unusable: routeUnusableForInventory(plan.inventory),
+								}
+							: {}),
+					});
+					return finalizeObservation({
+						tool: ToolNames.Context,
+						unit: "entries",
+						format: "json",
+						output: JSON.stringify({ ...snapshot, guidance: guidanceForSettings() }, null, 2),
+						shownCount: snapshot.rows.length,
+						totalCount: snapshot.total,
+						truncated: snapshot.nextOffset !== null,
+						reservation,
+						...(options ? { options } : {}),
+					});
+				}
+				if (scope === "plan" && getSettings) return await runPlanScope(deps, getSettings, reservation, options);
+				if (scope === "review" && getSettings) return await runReviewScope(deps, getSettings, reservation, options);
+				if (scope === "keys")
+					return runKeysScope(deps, typeof args.query === "string" ? args.query : "", reservation, options);
+				if (scope === "budget") return await runBudgetScope(deps, reservation, options);
+				// Both scopes read the skill catalog and installed packages several
+				// times; one discovery pass verifies each plugin tree once for all of it.
+				if (scope === "workspace") return withPluginDiscoveryPass(() => runWorkspaceScope(deps, reservation, options));
+				if (scope === "recall") return runRecallScope(deps, args, reservation, options);
+				return await runRankedSkillsScope(deps, args, reservation, options, mcp);
+			} finally {
+				releaseObservation(reservation);
 			}
-			if (scope === "settings" && getSettings && typeof offset === "number" && typeof limit === "number") {
-				const settings = getSettings();
-				const plan = sessionRoutePlan(deps);
-				const agents = agentRolesFromDeps(deps);
-				const snapshot = settingsAwareness(settings, typeof args.query === "string" ? args.query : "", offset, limit, {
-					...(agents ? { agents } : {}),
-					...(plan
-						? {
-								inventory: projectRouteInventory(plan.inventory),
-								unusable: routeUnusableForInventory(plan.inventory),
-							}
-						: {}),
-				});
-				return finalizeObservation({
-					tool: ToolNames.Context,
-					unit: "entries",
-					format: "json",
-					output: JSON.stringify({ ...snapshot, guidance: guidanceForSettings() }, null, 2),
-					shownCount: snapshot.rows.length,
-					totalCount: snapshot.total,
-					truncated: snapshot.nextOffset !== null,
-					reservation,
-					...(options ? { options } : {}),
-				});
-			}
-			if (scope === "plan" && getSettings) return runPlanScope(deps, getSettings, reservation, options);
-			if (scope === "review" && getSettings) return runReviewScope(deps, getSettings, reservation, options);
-			if (scope === "keys")
-				return runKeysScope(deps, typeof args.query === "string" ? args.query : "", reservation, options);
-			if (scope === "budget") return runBudgetScope(deps, reservation, options);
-			// Both scopes read the skill catalog and installed packages several
-			// times; one discovery pass verifies each plugin tree once for all of it.
-			if (scope === "workspace") return withPluginDiscoveryPass(() => runWorkspaceScope(deps, reservation, options));
-			if (scope === "recall") return runRecallScope(deps, args, reservation, options);
-			return runRankedSkillsScope(deps, args, reservation, options, mcp);
 		},
 	};
 }

@@ -120,6 +120,7 @@ async function runResolvedVerify(
 			// The route's image capability and result cap size the screenshot the check attaches on a vision route.
 			const result = await runFrontendCheck(args, {
 				...(options.signal !== undefined ? { signal: options.signal } : {}),
+				...(options.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
 				...(invoke?.supportsImages !== undefined ? { supportsImages: invoke.supportsImages } : {}),
 				...(invoke?.toolResultMaxBytes !== undefined ? { toolResultMaxBytes: invoke.toolResultMaxBytes } : {}),
 			});

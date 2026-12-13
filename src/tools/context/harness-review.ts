@@ -72,7 +72,7 @@ type ReviewFix =
 	  }
 	| { readonly kind: "action"; readonly action: string; readonly detail: string };
 
-export interface HarnessReviewFinding {
+interface HarnessReviewFinding {
 	readonly id: string;
 	readonly source:
 		| "differs-from-plan"
@@ -93,7 +93,7 @@ export interface HarnessReviewFinding {
 	readonly fix: ReviewFix;
 }
 
-export interface HarnessReviewInput {
+interface HarnessReviewInput {
 	readonly settings: Readonly<PancodeSettings>;
 	readonly plan: RoutePlan;
 	readonly agents?: ReadonlyArray<SettingsAwarenessAgent>;

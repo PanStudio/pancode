@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
+import { scanShellLike, shellCommandWords, splitSegments } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { SHELL_ASSIGNMENT } from "./declared-checks.js";
 import { asRecord, capabilityEntries, stringFromFirst, successfulToolResultId, turnIdOf } from "./finish-entries.js";
 import { bashExecutionMutationPaths, mutatingToolCall } from "./finish-mutations.js";
 import { runScriptCommand } from "./run-script-command.js";
-import { scanShellLike, shellCommandWords, splitSegments } from "./shell-scan.js";
 
 /** A changed file a command ran after its last edit, and the command that ran it. */
 interface ChangedFileRun {

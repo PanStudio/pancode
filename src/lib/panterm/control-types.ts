@@ -208,8 +208,6 @@ export interface PantermAttachmentStateRequest {
 
 export type PantermLanePolicy = "tailnet-yolo" | "normal" | "outside";
 
-export type PantermLaneOp = "open" | "split" | "close" | "send";
-
 export type PantermLaneOutcome = "opened" | "allowed" | "denied" | "failed";
 
 interface PantermLaneRequestBase {

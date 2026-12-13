@@ -11,7 +11,7 @@ import { type EffectivePricing, resolveEffectivePricing } from "../domains/provi
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
 import { canonicalEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
 import type { CallJournalOptions } from "../domains/telemetry/call-scope.js";
-import { type PrewarmRoundResult, runPrewarmRound } from "../engine/prewarm.js";
+import { runPrewarmRound } from "../engine/prewarm.js";
 
 interface StartupPreparation {
 	settings: Readonly<PancodeSettings>;
@@ -69,9 +69,8 @@ async function warmWorkerConnection(
 		runtime.id,
 		resolveEffectivePricing(connection, runtime, modelId).pricedBy,
 	);
-	let result: PrewarmRoundResult;
 	try {
-		result = await (input.warm ?? runPrewarmRound)({
+		await (input.warm ?? runPrewarmRound)({
 			...(telemetry ? { telemetry } : {}),
 			model,
 			state: { systemPrompt: "", messages: [], tools: [], thinkingLevel: "off" },
@@ -84,7 +83,6 @@ async function warmWorkerConnection(
 	} finally {
 		release();
 	}
-	void result;
 }
 
 /** Post-paint, bounded work. No model requests unless the connection explicitly opts in. */

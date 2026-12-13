@@ -162,7 +162,7 @@ const INPUT_WEDGE_DUMP_RETAINED = 5;
  */
 type InputWedgeClassification = "no-input-recorded" | "input-not-committed" | "input-committed";
 
-export interface InputWedgeSnapshot {
+interface InputWedgeSnapshot {
 	version: typeof RENDER_TRACE_VERSION;
 	capacity: number;
 	pid: number;

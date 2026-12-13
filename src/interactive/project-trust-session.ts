@@ -18,7 +18,7 @@ function collapseNoticeText(text: string): string {
 	return text.replace(/\s+/gu, " ").trim();
 }
 
-export interface ProjectTrustSessionDeps {
+interface ProjectTrustSessionDeps {
 	cwd: () => string;
 	/** Mount the card; `done(true)` is Trust all. False when another overlay holds the screen. */
 	openCard: (model: ProjectTrustCardModel, done: (trusted: boolean) => void, action?: "restart" | "move") => boolean;

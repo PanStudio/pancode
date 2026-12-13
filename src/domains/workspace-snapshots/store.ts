@@ -5,7 +5,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { recordedSessionIds } from "../../engine/session.js";
+import { recordedSessionIds, sessionRecorded } from "../../engine/session.js";
 import { GITLINK_MODE, type GitCall, parseRawDiff, runGit, SnapshotUnavailableError } from "./git.js";
 import {
 	pinIdentity,
@@ -699,28 +699,37 @@ export async function pruneWorkspaceSnapshots(
 	} catch {
 		// No snapshot state yet.
 	}
+	const readSessionAge = (dir: string): { log: SnapshotLog | null; touched: number } | null => {
+		const log = readLog(dir);
+		let touched = log === null ? Number.NaN : Date.parse(log.updatedAt);
+		if (Number.isNaN(touched)) {
+			try {
+				touched = statSync(dir).mtimeMs;
+			} catch {
+				return null;
+			}
+		}
+		return { log, touched };
+	};
 	// A session that no longer exists has no rewind left to serve, so its state goes whatever its age (C-35). The
 	// shared directory of sessions whose ids name no ref is never an orphan: a live session may write it.
 	const recorded = recordedSessionIds(options.stateDir);
 	for (const name of entries) {
 		if (name === options.keepSessionId) continue;
 		const dir = path.join(root, name);
-		const log = readLog(dir);
+		const initial = readSessionAge(dir);
+		if (initial === null) continue;
 		const orphaned = recorded !== null && name !== INVALID_SESSION_DIR && !recorded.has(name);
-		let touched = log === null ? Number.NaN : Date.parse(log.updatedAt);
-		if (Number.isNaN(touched)) {
-			try {
-				touched = statSync(dir).mtimeMs;
-			} catch {
-				continue;
-			}
-		}
-		if (touched >= cutoff && !orphaned) continue;
+		if (initial.touched >= cutoff && !orphaned) continue;
 		await withSessionLock(dir, async () => {
-			if (log !== null && sessionIdProblem(name) === null && existsSync(log.commonDir)) {
+			// Re-check age and orphan status under the session lock so a snapshot written while waiting is kept.
+			const current = readSessionAge(dir);
+			if (current === null) return;
+			if (current.touched >= cutoff && (!orphaned || sessionRecorded(options.stateDir, name))) return;
+			if (current.log !== null && sessionIdProblem(name) === null && existsSync(current.log.commonDir)) {
 				try {
-					const stale = await sessionRefs(log.commonDir, name, deadline, log.commonDir);
-					await deleteRefs(log.commonDir, stale, deadline, log.commonDir);
+					const stale = await sessionRefs(current.log.commonDir, name, deadline, current.log.commonDir);
+					await deleteRefs(current.log.commonDir, stale, deadline, current.log.commonDir);
 					refs += stale.length;
 				} catch {
 					// The repository moved or Git failed; the state still goes.

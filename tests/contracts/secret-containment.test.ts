@@ -62,7 +62,7 @@ import { drainDeferredWritesSync } from "../../src/domains/dispatch/deferred-wri
 import type { RunEventJournalBody } from "../../src/domains/dispatch/run-event-journal.js";
 import { attachRunEventJournalBridge } from "../../src/domains/dispatch/run-event-journal-bridge.js";
 import { appendRunFeed, holdBack, runFeedPath } from "../../src/domains/dispatch/run-feed.js";
-import { MCP_USER_CONFIG_FILENAME } from "../../src/domains/mcp/index.js";
+import { MCP_USER_CONFIG_FILENAME } from "../../src/domains/mcp/config.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import {
 	createWorkerProgressFold,

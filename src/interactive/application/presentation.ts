@@ -146,7 +146,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 	if (threadHeader) getTerminationCoordinator().onDrain(() => threadHeader.dispose());
 	const presentation = createInteractivePresentation({
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
-		getLastCommand: () => scope.lastSlashCommand,
 		getProjectConfigReminder: () => projectTrust.reminder(),
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
 		getQueuedMessageCount: () => {

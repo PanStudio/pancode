@@ -19,7 +19,6 @@ export type {
 	TelemetrySnapshot,
 	TokenThroughputSnapshot,
 } from "./contract.js";
-export { foldDecisions } from "./fact-folds.js";
 export { publishGateDecision } from "./gate-publication.js";
 export { readTaskMemorySpendSummary } from "./memory-spend.js";
 export { READ_MODEL_FOLD } from "./read-model/primitives.js";
@@ -38,9 +37,7 @@ export { whyStopped } from "./read-model-why-stopped.js";
 export type { RetentionPruners } from "./retention.js";
 export type {
 	RouteHistoryFold,
-	RouteHistoryKey,
 	RouteResolutionHistoryEntry,
-	SettledRouteResolution,
 	SettledRunFacts,
 } from "./route-history.js";
 export { createRouteHistoryFold, routeSettledLabel } from "./route-history.js";

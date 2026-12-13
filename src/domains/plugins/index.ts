@@ -36,7 +36,6 @@ export {
 export { pluginContentDigest } from "./integrity.js";
 export { pluginBaseDir, pluginDataDir } from "./paths.js";
 export {
-	clearPluginSnapshots,
 	committedPluginResourceRoots,
 	committedPluginSnapshot,
 	enabledPluginResourceRoots,
@@ -56,7 +55,6 @@ export {
 	observePluginCopy,
 	type PluginDependentBreak,
 	PluginWriterRefusal,
-	pluginStatePath,
 	readPluginInstallRecord,
 	readPluginInstallState,
 	recordPluginEgressPresetsAdded,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isAbsolute, relative, resolve } from "node:path";
+import { dateLocal, stampLocal } from "../core/format-time.js";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import type { SessionArtifact } from "../domains/session/session-artifacts.js";
 import type {
@@ -21,7 +22,6 @@ import {
 import type { UserTask } from "../domains/user-tasks/store.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
-import { dateLocal, stampLocal } from "./format-time.js";
 import type { RowBudgetedBody } from "./overlay-frame.js";
 import {
 	buildHint,
@@ -159,7 +159,7 @@ function taskTitle(text: string, selected: boolean, settled = false): string {
 }
 
 /** Wrap entries that exceed the viewport width so narrow boards reflow instead of clipping off the right edge. */
-function entryRows(prefix: string, value: string, width: number, _page: boolean): string[] {
+function entryRows(prefix: string, value: string, width: number): string[] {
 	const row = `${prefix}${value}`;
 	if (!row.includes("\n") && visibleWidth(row) <= width) return [row];
 	return visibleWidth(prefix) < width ? wrapTaskProse(prefix, value, width) : wrapTextWithAnsi(row, width);
@@ -463,7 +463,7 @@ type TasksOverlaySelection =
 	/** The one row that folds the done and dropped operator tasks; Enter opens or closes it. */
 	| { kind: "settled" };
 
-export interface CompositeTasksOverlayState {
+interface CompositeTasksOverlayState {
 	board: TaskBoardSnapshot | null;
 	history: ReadonlyArray<SessionTaskHistoryBoard>;
 	artifacts: ReadonlyArray<SessionArtifact>;
@@ -788,7 +788,6 @@ function formatArtifactRow(
 	workspaceRoot: string,
 	selected: boolean,
 	width: number,
-	page: boolean,
 ): string[] {
 	const theme = pancodeTheme();
 	const kind = artifact.artifactKind ? `:${artifact.artifactKind}` : "";
@@ -798,7 +797,6 @@ function formatArtifactRow(
 		`${selectionMark(selected)} ${theme.fg("menuDescription", GLYPH.toolHeader)} `,
 		`${taskTitle(display, selected)} ${dim(`${GLYPH.sep} ${artifact.tool}${kind} ${GLYPH.sep} ${stampLocal(artifact.timestamp)}`)}`,
 		width,
-		page,
 	);
 }
 
@@ -807,7 +805,6 @@ function formatSelectionRow(
 	state: CompositeTasksOverlayState,
 	workspaceRoot: string,
 	width: number,
-	page: boolean,
 	detail: RowDetail,
 	selected: boolean,
 ): string[] {
@@ -821,7 +818,7 @@ function formatSelectionRow(
 		case "history":
 			return boardTaskRows(selection.task, [], width, selected, detail, false);
 		case "artifact":
-			return formatArtifactRow(selection.artifact, workspaceRoot, selected, width, page);
+			return formatArtifactRow(selection.artifact, workspaceRoot, selected, width);
 	}
 }
 
@@ -855,7 +852,7 @@ function buildBaseTaskSections(
 		if (!row) continue;
 		const prefixLines =
 			row.kind === "history" && row.board !== lastBoard
-				? entryRows(SECTION_GUTTER, theme.fg("sectionHeading", row.board.title), width, page)
+				? entryRows(SECTION_GUTTER, theme.fg("sectionHeading", row.board.title), width)
 				: [];
 		if (row.kind === "history") {
 			lastBoard = row.board;
@@ -873,7 +870,7 @@ function buildBaseTaskSections(
 			selectionIndex: i,
 			selection: row,
 			prefixLines,
-			unselectedLines: formatSelectionRow(row, state, workspaceRoot, width, page, detail, false),
+			unselectedLines: formatSelectionRow(row, state, workspaceRoot, width, detail, false),
 		});
 	}
 	const historySummary = `${historyBoards.size} settled ${historyBoards.size === 1 ? "board" : "boards"}`;
@@ -887,7 +884,6 @@ function materializeTaskSections(
 	state: CompositeTasksOverlayState,
 	selectedIndex: number,
 	width: number,
-	page: boolean,
 ): TaskSection[] {
 	const detail = rowDetail();
 	const workspaceRoot = resolve(state.workspace ?? process.cwd());
@@ -899,7 +895,7 @@ function materializeTaskSections(
 			for (const line of item.prefixLines) lines.push(line);
 			const rowLines =
 				item.selectionIndex === selectedIndex
-					? formatSelectionRow(item.selection, state, workspaceRoot, width, page, detail, true)
+					? formatSelectionRow(item.selection, state, workspaceRoot, width, detail, true)
 					: item.unselectedLines;
 			for (const line of rowLines) lines.push(line);
 			spans.push({
@@ -930,7 +926,7 @@ function layoutCompositeTasksOverlay(
 	let layout: TasksOverlayLayout | undefined;
 	if (page && rows.length < budget) {
 		// Wrap first, including each full title, at the width between the two rails and pads.
-		const sections = materializeTaskSections(baseFor(width - 4, true), state, selectedIndex, width - 4, true);
+		const sections = materializeTaskSections(baseFor(width - 4, true), state, selectedIndex, width - 4);
 		if (sections.reduce((count, section) => count + section.lines.length, 0) < budget) {
 			const boxed = composeTaskSections(sections, width, "boxed");
 			if (boxed.lines.length <= budget) layout = boxed;
@@ -938,7 +934,7 @@ function layoutCompositeTasksOverlay(
 	}
 	// If the cards would force a scroll, reflow at the real unboxed width, spans included.
 	layout ??= composeTaskSections(
-		materializeTaskSections(baseFor(width, page), state, selectedIndex, width, page),
+		materializeTaskSections(baseFor(width, page), state, selectedIndex, width),
 		width,
 		page ? "ruled" : "compact",
 	);

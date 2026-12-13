@@ -6,9 +6,9 @@
  * without deciding persistent rail vs drawer layout or host pointer menus.
  */
 import path from "node:path";
+import { realpathOrNull } from "../core/path-canonical.js";
 import { factRef } from "../core/telemetry/dto-refs.js";
 import type { SessionMeta } from "../domains/session/contract.js";
-import { existingProjectDir } from "../domains/session/recent-projects.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
 import type { OverlayState } from "./overlay-key-routing.js";
@@ -29,13 +29,13 @@ const DEFAULT_SAFE_READONLY_OVERLAYS: ReadonlySet<OverlayState> = new Set<Overla
 	"usage",
 ]);
 
-export type SidebarInspectRunResult =
+type SidebarInspectRunResult =
 	| { status: "inspected"; runId: string }
 	| { status: "not-found"; runId: string }
 	| { status: "blocked"; reason: string }
 	| { status: "unavailable"; reason: string };
 
-export type SidebarSettingsActionResult =
+type SidebarSettingsActionResult =
 	| { status: "opened"; area?: SettingsSectionId }
 	| { status: "already-open" }
 	| { status: "blocked"; reason: string }
@@ -59,7 +59,7 @@ export type SidebarGoalAction = Exclude<
 	{ kind: "inspect-run" | "resume-thread" | "open-settings" | "agent" }
 >;
 
-export interface SidebarNavControllerDeps {
+interface SidebarNavControllerDeps {
 	getCwd: () => string;
 	getRows: () => ReadonlyArray<DispatchBoardRow>;
 	getCurrentSession: () => SessionMeta | null;
@@ -67,7 +67,6 @@ export interface SidebarNavControllerDeps {
 	openThread: (id: string) => void;
 	/** Why the current conversation cannot be left for another session now, or null. */
 	workspaceActionBlocker: () => string | null;
-	getNeedsInputRunIds?: () => ReadonlySet<string>;
 	getOverlayState: () => OverlayState;
 	/**
 	 * True when fullscreen transcript search currently owns keyboard focus
@@ -120,7 +119,7 @@ export interface SidebarNavController {
 }
 
 function canonicalOrResolved(dir: string): string {
-	return existingProjectDir(dir) ?? path.resolve(dir);
+	return realpathOrNull(dir) ?? path.resolve(dir);
 }
 
 export function sidebarThreadUsage(view: TelemetryView | null, id: string): string {
@@ -239,7 +238,6 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 		const cwd = deps.getCwd();
 		if (activeDir?.cwd !== cwd) activeDir = { cwd, dir: currentCwd() };
 		const currentSession = deps.getCurrentSession();
-		const needsInputRunIds = deps.getNeedsInputRunIds?.();
 		const goals = deps.goals;
 		return buildSidebarNavSnapshot({
 			...(goals
@@ -257,7 +255,6 @@ export function createSidebarNavController(deps: SidebarNavControllerDeps): Side
 			settingsAvailable: deps.canOpenSettings(),
 			runSelectionAvailable: deps.selectRun !== undefined,
 			rows: deps.getRows(),
-			...(needsInputRunIds !== undefined ? { needsInputRunIds } : {}),
 		});
 	};
 

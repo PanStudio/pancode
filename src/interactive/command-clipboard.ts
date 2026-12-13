@@ -206,3 +206,30 @@ export function createCommandClipboard(options: {
 		copyLatest,
 	};
 }
+
+/**
+ * Copy a literal filesystem path to the system clipboard without secret redaction,
+ * control-character refusal, or interfering with approval-command copy generations.
+ */
+export async function copyPlainPath(
+	pathText: string,
+	options: {
+		copyText: ClipboardCopyWriter;
+		notify: (level: NotificationLevel, text: string, key?: string, ttlMs?: number) => void;
+	},
+): Promise<boolean | string> {
+	let result: boolean | string;
+	try {
+		result = await options.copyText(pathText);
+	} catch (err) {
+		result = `Copy failed: ${err instanceof Error ? err.message : String(err)}`;
+	}
+	if (result === true) {
+		options.notify("info", `Copied path: ${pathText}`, CLIPBOARD_NOTICE_KEY, 4_000);
+		return true;
+	}
+	const fallback =
+		typeof result === "string" && result.trim().length > 0 ? result.trim() : "Could not copy path to clipboard";
+	options.notify("error", fallback, CLIPBOARD_NOTICE_KEY, 5_000);
+	return fallback;
+}

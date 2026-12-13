@@ -3,10 +3,10 @@
 import { homedir } from "node:os";
 import path from "node:path";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
+import { type ShellToken, scanShellLike } from "../../core/shell-scan.js";
 import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
 import { SHELL_MOVES } from "./command-readings.js";
 import { scanShellLikeDeep } from "./heredoc-scan.js";
-import { type ShellToken, scanShellLike } from "./shell-scan.js";
 
 /**
  * What the floor's script scan knows about the shell that runs a scanned

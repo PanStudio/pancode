@@ -11,11 +11,11 @@ import { runTelemetryShare } from "../../src/cli/telemetry-share.js";
 import type { TelemetryContext } from "../../src/core/telemetry/context.js";
 import { newAttemptId, newCallId } from "../../src/core/telemetry/ids.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
+import { isFixedPoint } from "../../src/domains/report/body.js";
+import { newReportId } from "../../src/domains/report/draft.js";
 import {
-	isFixedPoint,
 	type LocalIdentity,
 	maskSummary,
-	newReportId,
 	openShare,
 	planReport,
 	REPORT_SHARING_OFF,

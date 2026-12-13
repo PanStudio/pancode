@@ -31,7 +31,7 @@ import type { AskUserAnswer, AskUserHandler, AskUserQuestion, AskUserResult } fr
  */
 
 /** The question an answers file could not answer, as the run's closing message names it. */
-export interface UnscriptedQuestion {
+interface UnscriptedQuestion {
 	question: string;
 	header?: string;
 	checkpoint?: string;
@@ -40,7 +40,7 @@ export interface UnscriptedQuestion {
 }
 
 /** One question answered from `--answers`, naming the rule that matched it. */
-export interface MatchedScriptedAnswer {
+interface MatchedScriptedAnswer {
 	rule: string;
 	file: string;
 	question: string;
@@ -50,7 +50,7 @@ export interface MatchedScriptedAnswer {
 }
 
 /** One rule from `--answers` that matched no question during the run. */
-export interface UnusedScriptedAnswer {
+interface UnusedScriptedAnswer {
 	rule: string;
 	file: string;
 	unused: true;

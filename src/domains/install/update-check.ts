@@ -38,8 +38,13 @@ import {
 } from "./install-method.js";
 import { NATIVE_UPDATE_TIMEOUT_MS, nativeAutoUpdatePolicy, runNativeBackgroundUpdate } from "./native-update.js";
 
-export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60_000;
-export const UPDATE_NOTICE_INTERVAL_MS = 7 * UPDATE_CHECK_INTERVAL_MS;
+const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60_000;
+const UPDATE_NOTICE_INTERVAL_MS = 7 * UPDATE_CHECK_INTERVAL_MS;
+
+/** Environment switches that silence background update and report reply checks. */
+export function updateChecksDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return env.PANCODE_UPDATE_CHECK === "0" || Boolean(env.NO_UPDATE_NOTIFIER) || Boolean(env.CI);
+}
 /** The installer's own cap plus a grace minute; a lease never outlives a possible run. */
 const INSTALL_LEASE_MS = NATIVE_UPDATE_TIMEOUT_MS + 60_000;
 
@@ -189,7 +194,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 	const installPolicy = () => nativeAutoUpdatePolicy(installation, options.autoUpdate?.() ?? true);
 	const recent = (at: unknown, interval: number) => typeof at === "number" && at <= now() && now() - at < interval;
 	const resultPath = deferredResultPath(installation, options.cacheDir);
-	// Detection write-tests two directories; once per version is enough for a session.
+	// Detection checks prefix directory permissions without writing; once per version is enough for a session.
 	const targets = new Map<string, DeferredTarget | null>();
 	const targetFor = (version: string): DeferredTarget | null => {
 		if (!targets.has(version)) targets.set(version, deferredUpdateTarget(installation, version));
@@ -673,7 +678,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
  */
 export function startDailyUpdates(releaseFetch: typeof fetch): void {
 	const env = process.env;
-	if (env.PANCODE_UPDATE_CHECK === "0" || env.NO_UPDATE_NOTIFIER || env.CI || env.NODE_ENV === "test") return;
+	if (updateChecksDisabled(env) || env.NODE_ENV === "test") return;
 	const run = async (): Promise<void> => {
 		const check = createUpdateCheck({
 			installation: inspectInstallation(),

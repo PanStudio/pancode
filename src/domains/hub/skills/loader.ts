@@ -716,10 +716,6 @@ function canonicalizePath(filePath: string): string {
 	}
 }
 
-function pathIsInside(candidate: string, anchor: string): boolean {
-	return candidate === anchor || candidate.startsWith(anchor + path.sep);
-}
-
 /**
  * The directory this root's skills must resolve inside, canonicalized once so
  * every later comparison is against real paths on both sides.
@@ -733,7 +729,7 @@ function containmentAnchor(root: SkillRoot): string | null {
 	const anchor = canonicalizePath(root.containment);
 	if (root.strictContainment) return anchor;
 	const rootReal = canonicalizePath(root.path);
-	return pathIsInside(rootReal, anchor) ? anchor : rootReal;
+	return isSameOrDescendant(rootReal, anchor) ? anchor : rootReal;
 }
 
 /**
@@ -747,7 +743,7 @@ function containmentAnchor(root: SkillRoot): string | null {
 function escapesContainment(fullPath: string, anchor: string | null, diagnostics: ResourceDiagnostic[]): boolean {
 	if (anchor === null) return false;
 	const resolved = canonicalizePath(fullPath);
-	if (pathIsInside(resolved, anchor)) return false;
+	if (isSameOrDescendant(resolved, anchor)) return false;
 	diagnostics.push({
 		type: "warning",
 		message: `skill path resolves to ${resolved}, outside ${anchor}; a skill root may not leave its scope through a symlink`,

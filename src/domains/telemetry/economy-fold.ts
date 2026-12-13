@@ -119,7 +119,7 @@ function snapshots(funding: CallEconomics["funding"] | RunEconomics["funding"]):
 }
 
 /** The UTC calendar period holding `at`; null for a period kind with no calendar. */
-function calendarPeriod(kind: string, at: number): { start: number; end: number } | null {
+export function calendarPeriod(kind: string, at: number): { start: number; end: number } | null {
 	const date = new Date(at);
 	const year = date.getUTCFullYear();
 	const month = date.getUTCMonth();
