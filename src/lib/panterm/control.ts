@@ -830,8 +830,10 @@ export function consumePantermRemoteCapability(env: NodeJS.ProcessEnv = process.
 	readonly present: boolean;
 	readonly capability: string | null;
 } {
-	const present = Object.hasOwn(env, PANTERM_REMOTE_ENV) && env[PANTERM_REMOTE_ENV] !== undefined;
 	const raw = env[PANTERM_REMOTE_ENV];
+	// WSLENV forwards the name for every pane, so a local pane on Windows arrives with an empty value. Empty is
+	// an unmarked pane, never a malformed capability; refusing it locked the Start Menu launch out of PanCode.
+	const present = typeof raw === "string" && raw.trim() !== "";
 	Reflect.deleteProperty(env, PANTERM_REMOTE_ENV);
 	if (!present) return { present: false, capability: null };
 	const trimmed = typeof raw === "string" ? raw.trim() : "";
