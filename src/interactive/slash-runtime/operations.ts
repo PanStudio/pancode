@@ -6,12 +6,12 @@
  * verification, and the chat submissions a command hands to the chat loop.
  */
 
-import { writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { GLYPH } from "../../core/glyphs.js";
-import { makeDirectory } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { ensureProjectIgnore, pancodeProjectRoot } from "../../core/project-root.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import { isRecord } from "../../core/type-guards.js";
 import { runOperatorRecall } from "../../domains/context/working-set/operator-recall.js";
@@ -25,7 +25,7 @@ import { verifyRunRecordReport } from "../../session-control/view-artifacts/run-
 import { createChatPanel } from "../chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "../chat-renderer.js";
 import { type HtmlSessionExportTurn, renderSessionHtmlWithStatsAsync } from "../export-html/index.js";
-import { dateLocal } from "../format-time.js";
+import { dateLocal } from "../../core/format-time.js";
 import type { SlashRuntimeScope } from "./scope.js";
 
 const EXPORT_RENDER_WIDTH = 100;
@@ -130,14 +130,14 @@ export function createSlashOperations(
 				// date in it is their calendar date. The header below keeps the ISO
 				// instant, which is the machine-readable half of the same fact.
 				const exportedAt = deps.now?.() ?? new Date();
+				const workspace = resolve(cwd());
 				const requestedPath = pathArg?.trim() ?? "";
 				const markdown = requestedPath.toLowerCase().endsWith(".md");
-				const target = resolve(
-					requestedPath.length > 0
-						? requestedPath
-						: join(".pancode", "exports", `${sessionId}-${dateLocal(exportedAt)}.html`),
-				);
-				const workspace = resolve(cwd());
+				const projectRoot = requestedPath.length === 0 ? pancodeProjectRoot(workspace, "exports") : null;
+				const target =
+					projectRoot !== null
+						? join(projectRoot, ".pancode", "exports", `${sessionId}-${dateLocal(exportedAt)}.html`)
+						: resolve(workspace, requestedPath);
 				appendCommandNotice("info", `[/export] exporting session ${sessionId}${GLYPH.ellipsis}`);
 				// Commit the notice frame before synchronous transcript rendering holds the event loop.
 				await deps.settleVisibleFrame?.("export-notice");
@@ -150,29 +150,28 @@ export function createSlashOperations(
 				// prior plain-text fenced transcript. Code blocks drop Pi's fence
 				// rows, which the live transcript keeps, so they neither show as
 				// border characters in HTML nor widen the Markdown outer fence.
-				const exportPanel = createChatPanel({
+				const exportPanelOptions: Parameters<typeof createChatPanel>[0] = {
 					unboundedToolBodies: true,
 					bareCodeFences: true,
 					getOutputStyle: () => "detailed",
 					...(deps.getTelemetry ? { getTelemetry: () => telemetry } : {}),
-				});
+				};
+				const exportPanel = createChatPanel(exportPanelOptions);
+				const replaySession = deps.session ? { current: () => sessionMeta } : undefined;
+				const fullReplayOptions = withContinuityReplay(
+					turns,
+					{
+						unboundedToolBodies: true,
+						includePreCompaction: true,
+						...(leafTurnId ? { activeLeafTurnId: leafTurnId } : {}),
+					},
+					replaySession,
+				);
 				// The export shows the same continuity the model sees, resolved from
 				// the same ledger through the same helper, so the two cannot drift.
 				// It is labelled as assistant handoff text and is never rendered as an
 				// operator turn.
-				rehydrateChatPanelFromTurns(
-					exportPanel,
-					turns,
-					withContinuityReplay(
-						turns,
-						{
-							unboundedToolBodies: true,
-							includePreCompaction: true,
-							...(leafTurnId ? { activeLeafTurnId: leafTurnId } : {}),
-						},
-						deps.session ? { current: () => sessionMeta } : undefined,
-					),
-				);
+				rehydrateChatPanelFromTurns(exportPanel, turns, fullReplayOptions);
 				// Each phase below hands the loop back before it starts, so keys typed meanwhile are read between them (TUI-10).
 				await nextTurn();
 				const ansiLines = exportPanel.render(EXPORT_RENDER_WIDTH);
@@ -201,11 +200,14 @@ export function createSlashOperations(
 						if (turnGroups.length > 1) {
 							const renderedTurns: HtmlSessionExportTurn[] = [];
 							for (const [index, group] of turnGroups.entries()) {
-								const panel = createChatPanel({ unboundedToolBodies: true, bareCodeFences: true });
+								const panel = createChatPanel(exportPanelOptions);
 								const sliceEntries = index === 0 ? group.entries.slice(0, 1) : group.entries;
 								rehydrateChatPanelFromTurns(panel, sliceEntries, {
 									unboundedToolBodies: true,
 									includePreCompaction: true,
+									...(index === 0 && fullReplayOptions.continuityBlocks !== undefined
+										? { continuityBlocks: fullReplayOptions.continuityBlocks }
+										: {}),
 								});
 								renderedTurns.push({ lines: panel.render(EXPORT_RENDER_WIDTH), ...(group.at ? { at: group.at } : {}) });
 								if (index % 32 === 31) await nextTurn();
@@ -225,9 +227,9 @@ export function createSlashOperations(
 					}
 					body = rendered.html;
 				}
-				await makeDirectory(resolve(target, ".."));
+				if (projectRoot !== null) ensureProjectIgnore(projectRoot);
 				// A transcript is as private as the session file it copies.
-				await writeFile(target, body, { encoding: "utf8", mode: 0o600 });
+				safeResourceWrite(target, body, { encoding: "utf8", mode: 0o600 });
 				const fromWorkspace = relative(workspace, target);
 				const shownPath = relativePathEscapes(fromWorkspace) ? target : fromWorkspace || ".";
 				appendCommandNotice(

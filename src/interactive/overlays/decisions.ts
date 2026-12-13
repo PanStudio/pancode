@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
+import { escapeTerminalControls } from "../../core/terminal-controls.js";
 import { classifyDecisionPresentation, decisionFactsForAnswer } from "../../domains/safety/decision-presentation.js";
 import type { DecisionLedgerEntry, DecisionRecord } from "../../domains/session/entries.js";
 import {
@@ -15,7 +16,7 @@ import {
 } from "../../engine/tui.js";
 import type { DecisionSelection } from "../../session-control/decision-correction.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "../escape-layers.js";
-import { relative } from "../format-time.js";
+import { relative } from "../../core/format-time.js";
 import {
 	fitHintEntries,
 	fitHintEntryList,
@@ -125,7 +126,11 @@ function interviewHeader(interview: DecisionLedgerEntry, width: number, now: num
 		),
 	];
 	if (interview.summary && detail !== "status") {
-		lines.push(...wrapTextWithAnsi(theme.fg("annotation", interview.summary), width).map((line) => fitRow(line, width)));
+		lines.push(
+			...wrapTextWithAnsi(theme.fg("annotation", escapeTerminalControls(interview.summary)), width).map((line) =>
+				fitRow(line, width),
+			),
+		);
 	}
 	return lines;
 }
@@ -147,33 +152,36 @@ function decisionLines(
 	const theme = pancodeTheme();
 	const cursor = selectionMark(selected);
 	const status = decision.status === "active" ? theme.fg("success", GLYPH.ok) : theme.fg("annotation", GLYPH.cancelled);
-	const labelText = decision.label ?? decision.key;
+	const labelText = escapeTerminalControls(decision.label ?? decision.key);
 	const label = selected
 		? selectionLabel(true, labelText)
 		: decision.status === "superseded"
 			? theme.fg("annotation", labelText)
 			: theme.fg("menuDescription", labelText);
-	const value = decision.status === "superseded" ? theme.fg("annotation", decision.value) : decision.value;
+	const valueText = escapeTerminalControls(decision.value);
+	const value = decision.status === "superseded" ? theme.fg("annotation", valueText) : valueText;
 	const lines = [fitRow(`${cursor} ${status} ${label}${theme.fg("annotation", ":")} ${value}`, width)];
 	// The indent belongs to the container, so these facts lay out inside what
 	// is left of the row, never cut at a column the row never had.
 	const indent = "    ";
 	const facts: Array<{ label: string; value: string }> = [];
 	if (decision.status === "superseded" && decision.correction) {
-		facts.push({ label: "correction", value: decision.correction });
+		facts.push({ label: "correction", value: escapeTerminalControls(decision.correction) });
 	}
-	if (draft !== undefined) facts.push({ label: "draft kept", value: draft });
+	if (draft !== undefined) facts.push({ label: "draft kept", value: escapeTerminalControls(draft) });
 	if (selected && (expanded || detail === "pane")) {
-		if (decision.source_question) facts.push({ label: "question", value: decision.source_question });
-		facts.push({ label: "answer", value: decision.value });
+		if (decision.source_question)
+			facts.push({ label: "question", value: escapeTerminalControls(decision.source_question) });
+		facts.push({ label: "answer", value: valueText });
 		// PanCode's own choices, an absent operator's question included (#421), say why.
 		if (decision.source === "agent" && decision.rationale)
-			facts.push({ label: "chosen by PanCode", value: decision.rationale });
+			facts.push({ label: "chosen by PanCode", value: escapeTerminalControls(decision.rationale) });
 		if (decision.operator_choice === true) facts.push({ label: "chosen by", value: "you, as your own choice" });
 		if (decision.source === "operator-message" && decision.quote)
-			facts.push({ label: "from your message", value: decision.quote });
+			facts.push({ label: "from your message", value: escapeTerminalControls(decision.quote) });
 	} else if (selected && detail === "facts") {
-		if (decision.source_question) facts.push({ label: "question", value: decision.source_question });
+		if (decision.source_question)
+			facts.push({ label: "question", value: escapeTerminalControls(decision.source_question) });
 		facts.push({ label: "chosen by", value: decisionSource(decision) });
 	}
 	if (facts.length > 0) {
@@ -234,7 +242,7 @@ function formatDecisionsOverlayBodyLines(
 						theme,
 						asked.map((question, index) => ({
 							label: index === 0 ? "asked" : "",
-							value: question,
+							value: escapeTerminalControls(question),
 							tone: "muted" as const,
 						})),
 						Math.max(1, width - 4),
@@ -351,7 +359,9 @@ class DecisionsOverlayBody implements Component {
 					"  ",
 					[
 						theme.fg("annotation", `chosen by ${decisionSource(decision)}`),
-						...(decision.source_question ? [theme.fg("menuDescription", decision.source_question)] : []),
+						...(decision.source_question
+							? [theme.fg("menuDescription", escapeTerminalControls(decision.source_question))]
+							: []),
 					],
 					width,
 				),
@@ -518,7 +528,8 @@ class DecisionsOverlayBody implements Component {
 		const history = this.historyEntry();
 		if (selected === undefined) return history === null ? [esc] : [history, esc];
 		const rowKey = decisionRowKey(selected.interview.interviewId, selected.decision.key);
-		if (this.armedSupersede === rowKey) return confirmOnceRail("x", "supersede", selected.decision.key);
+		if (this.armedSupersede === rowKey)
+			return confirmOnceRail("x", "supersede", escapeTerminalControls(selected.decision.key));
 		const drafted = keptCorrections.has(rowKey);
 		// At detailed the selection's record is already whole, so Enter, which still toggles, is not advertised.
 		const whole = tierPolicy().pickerDetail === "pane";

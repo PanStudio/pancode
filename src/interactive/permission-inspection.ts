@@ -16,6 +16,8 @@ import { actionConsequence, permissionDecisionPresentation, taskRowValue } from 
 import type { Fact, PancodeTheme } from "./theme/index.js";
 import { factRows, GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /**
  * Hard wrap for mutation text. Prose wraps on words; a proposed file line and a
  * diff row do not, because the column a character sits in is part of what the
@@ -23,15 +25,40 @@ import { factRows, GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme
  * than cut, which is the difference between a wrap and unmarked truncation.
  */
 function wrapMutationLine(value: string, max: number): string[] {
-	if (max <= 1) return [value];
-	if (value.length <= max) return [value];
-	const lines: string[] = [];
-	let remaining = value;
-	while (remaining.length > max) {
-		lines.push(`${remaining.slice(0, max - 1)}${GLYPH.codeWrap}`);
-		remaining = remaining.slice(max - 1);
+	const wrapMark = GLYPH.codeWrap;
+	const wrapMarkWidth = Math.max(1, visibleWidth(wrapMark));
+	if (max <= wrapMarkWidth || visibleWidth(value) <= max) return [value];
+	const segments: Array<{ text: string; width: number }> = [];
+	let remainingWidth = 0;
+	for (const { segment } of GRAPHEME_SEGMENTER.segment(value)) {
+		const width = visibleWidth(segment);
+		segments.push({ text: segment, width });
+		remainingWidth += width;
 	}
-	lines.push(remaining);
+	const wrapBudget = max - wrapMarkWidth;
+	const lines: string[] = [];
+	let index = 0;
+	while (index < segments.length && remainingWidth > max) {
+		let line = "";
+		let lineWidth = 0;
+		while (index < segments.length) {
+			const seg = segments[index];
+			if (seg === undefined) break;
+			if (lineWidth > 0 && lineWidth + seg.width > wrapBudget) break;
+			line += seg.text;
+			lineWidth += seg.width;
+			remainingWidth -= seg.width;
+			index += 1;
+		}
+		lines.push(index < segments.length ? `${line}${wrapMark}` : line);
+	}
+	if (index < segments.length) {
+		let tail = "";
+		for (; index < segments.length; index += 1) {
+			tail += segments[index]?.text ?? "";
+		}
+		lines.push(tail);
+	}
 	return lines;
 }
 

@@ -38,7 +38,6 @@ import {
 	permissionSessionMenuLabel,
 	REVIEW_CONFIRM_KEY,
 } from "./permission-hint.js";
-import type { PancodeToken } from "./theme/index.js";
 import { type choiceRows, GLYPH, pancodeTheme, toneRole } from "./theme/index.js";
 
 /** Milliseconds before an unanswered card denies itself (#421), `held` once present, null without a window. */
@@ -136,10 +135,6 @@ export function permissionRailTitle(
 	// The card's keys always win the rail: when not even one chip fits, the queue shrinks to its count, then to nothing.
 	const count = `1/${waiting.length}`;
 	return visibleWidth(count) <= context.room ? theme.fg("annotation", count) : "";
-}
-
-export function permissionOverlayTone(_view: ApprovalRequestView): PancodeToken {
-	return "pendingAnswer";
 }
 
 /** While the island's buttons are on screen they are the keys; with a view open or buttons scrolled away the rail carries them. */

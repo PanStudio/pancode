@@ -30,7 +30,7 @@ import {
 	islandVerdict,
 } from "../decision-island.js";
 import { displaySafe } from "../display-safe.js";
-import { clockLocal, dateLocal } from "../format-time.js";
+import { clockLocal, dateLocal } from "../../core/format-time.js";
 import { buildResponsiveHint, FocusBox, type RowBudgetedBody, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	chip,
@@ -349,7 +349,6 @@ function buildRewindIslandParts(
 export interface OpenRewindConfirmOptions {
 	record: WorkspaceSnapshotRecord;
 	plan: RewindPlan;
-	columns: number;
 	/** Enter: restore. Never called when the plan changes nothing. */
 	onConfirm: () => void;
 	/** Esc: nothing is written. */

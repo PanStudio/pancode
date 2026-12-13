@@ -109,6 +109,13 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	let abortCeilingTimer: unknown = null;
 	const listeners = new Set<(status: AgentStatus) => void>();
 	const unsubscribes: Array<() => void> = [];
+	const pendingApprovalIds = new Set<string>();
+	let pendingUnnamedApprovals = 0;
+
+	const clearPendingApprovals = (): void => {
+		pendingApprovalIds.clear();
+		pendingUnnamedApprovals = 0;
+	};
 
 	const currentRoute = () => {
 		const settings = deps.getSettings?.();
@@ -239,9 +246,36 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 		unsubscribes.push(
 			// A worker ask with the safety judge or the main agent is not waiting on the person yet.
 			deps.bus.subscribe("approval.requested", (payload) => {
-				if (payload.escalation !== false) apply({ type: "overlay_push", overlay: "tool_blocked" }, true);
+				if (payload.escalation === false) return;
+				const requestId =
+					typeof payload.requestId === "string" && payload.requestId.trim().length > 0
+						? payload.requestId.trim()
+						: undefined;
+				if (requestId !== undefined) pendingApprovalIds.add(requestId);
+				else pendingUnnamedApprovals += 1;
+				apply({ type: "overlay_push", overlay: "tool_blocked" }, true);
 			}),
-			deps.bus.subscribe("approval.resolved", () => apply({ type: "overlay_pop", overlay: "tool_blocked" }, true)),
+			deps.bus.subscribe("approval.resolved", (payload) => {
+				const hadPending = pendingApprovalIds.size + pendingUnnamedApprovals > 0;
+				const requestId =
+					typeof payload.requestId === "string" && payload.requestId.trim().length > 0
+						? payload.requestId.trim()
+						: undefined;
+				if (requestId !== undefined) {
+					const deleted = pendingApprovalIds.delete(requestId);
+					if (!deleted && pendingUnnamedApprovals > 0 && pendingApprovalIds.size === 0) {
+						pendingUnnamedApprovals -= 1;
+					}
+				} else if (pendingUnnamedApprovals > 0) {
+					pendingUnnamedApprovals -= 1;
+				} else {
+					pendingApprovalIds.clear();
+				}
+				const hasPending = pendingApprovalIds.size + pendingUnnamedApprovals > 0;
+				if (!hasPending && (hadPending || requestId === undefined)) {
+					apply({ type: "overlay_pop", overlay: "tool_blocked" }, true);
+				}
+			}),
 			deps.bus.subscribe("context.activity_changed", (event) => {
 				if (event.kind !== "compaction" || !event.operation) return;
 				if (event.operation.sessionId !== deps.chat.getSessionId() || event.operation.cwd !== process.cwd()) return;
@@ -304,6 +338,7 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 			if (disposed) return;
 			clearSettle();
 			clearAbortCeiling();
+			clearPendingApprovals();
 			const prev = status;
 			status = { ...INITIAL_STATUS, localRuntime: currentRoute().localRuntime };
 			notify(prev, status, true);
@@ -312,6 +347,7 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 			disposed = true;
 			clearSettle();
 			clearAbortCeiling();
+			clearPendingApprovals();
 			clearIntervalFn(interval);
 			for (const unsubscribe of unsubscribes) unsubscribe();
 			unsubscribes.length = 0;

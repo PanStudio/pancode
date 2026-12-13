@@ -17,7 +17,7 @@ import { createRemoteLaneReceiver } from "../remote-lane-receiver.js";
 import { renderContextOperationResult } from "../renderers/context-operation.js";
 import { createUserTasksInbox } from "../user-tasks-inbox.js";
 import { WORKER_SETTLED_ENTRY } from "../worker-replay.js";
-import type { ApplicationScope } from "./scope.js";
+import { type ApplicationScope, operatorIdle } from "./scope.js";
 
 export function createAppTurnSources(scope: ApplicationScope) {
 	const { deps, tui, exitSummary, sessionTranscript } = scope;
@@ -28,7 +28,6 @@ export function createAppTurnSources(scope: ApplicationScope) {
 		footer,
 		notifications,
 		notify,
-		editor,
 		chatRenderer,
 		settingActions,
 		desktopNotifications,
@@ -65,6 +64,7 @@ export function createAppTurnSources(scope: ApplicationScope) {
 		bus: deps.bus,
 		chat: deps.chat,
 		showTurn: showMachineTurn,
+		notify: (level, text) => appendNotice(level, text, busNoticeSink),
 		resolveSession: (allowReserve) => {
 			const currentId = deps.chat.getSessionId() ?? deps.session?.current()?.id ?? null;
 			if (currentId !== null) return { id: currentId, reserved: false };
@@ -110,13 +110,7 @@ export function createAppTurnSources(scope: ApplicationScope) {
 		openBatches: () => [...openDetachedBatchViews(deps.dispatch), ...uncollectedFleetRootViews(deps.fleetRuns)],
 		pendingDecisions: () => detachedBatchDecisions(deps.dispatch),
 		chat: deps.chat,
-		operatorIdle: () =>
-			scope.overlayLifecycle.getState() === "closed" &&
-			editor.getText().length === 0 &&
-			!scope.leaderArmed &&
-			!scope.shutdownArmed &&
-			!operatorExtensions?.busy &&
-			!editorSubmit.hasActiveEditorBash(),
+		operatorIdle: () => operatorIdle(scope, { turn: false }),
 		showTurn: showMachineTurn,
 		...(deps.fleetRuns !== undefined ? { onUnsavedNotified: deps.fleetRuns.markCollected } : {}),
 	});
