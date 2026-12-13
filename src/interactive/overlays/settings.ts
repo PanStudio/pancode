@@ -22,16 +22,18 @@ import {
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { getKeybindings, Input, isKeyRelease, matchesKey, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { type ConnectionWizardOptions, openConnectionWizard } from "../connection-wizard.js";
-import { dockBodyRows } from "../dock.js";
+import { decisionRows, dockBodyRows, setDockGrowthFloor } from "../dock.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry, innermostEscapeLayer } from "../escape-layers.js";
 import { localKey } from "../keyboard-owner.js";
 import {
 	buildResponsiveHint,
 	centeredWindow,
 	fitRows,
+	type GrowableBody,
 	type HintEntry,
 	isRowBudgeted,
 	pageVerb,
+	type RowBudgetedBody,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
 import { editSettingsFile } from "../settings-file-edit.js";
@@ -89,6 +91,12 @@ export type { SettingsSectionId };
 
 interface SettingsCenterOptions {
 	getBodyHeight: () => number;
+	/** Ceiling when an open submenu asks for more rows than `getBodyHeight` (defaults to `getBodyHeight`). */
+	getMaxBodyHeight?: () => number;
+	/** Live dock content width for computing submenu row requests before `render` runs. */
+	getContentWidth?: () => number;
+	/** Notify the dock when an open submenu asks for more than `getBodyHeight` rows (or `null` when it stops). */
+	onWantBodyRows?: (rows: number | null) => void;
 	prepareChange: (item: SettingsCenterItem, newValue: string) => SettingsChangePlan | null;
 	onApply: (plan: SettingsChangePlan, scope: "session" | "project" | "global") => void;
 	onCancel: () => void;
@@ -162,7 +170,19 @@ function settingsFilterTerms(query: string): string[] {
 	return meaningful.length > 0 ? meaningful : words;
 }
 
-export class SettingsCenter implements Component {
+interface RowRequestingSubmenu {
+	wantsRows(width: number): number | undefined;
+}
+
+function submenuWantedRows(component: Component | null, width: number): number | undefined {
+	if (component === null) return undefined;
+	const fn = (component as Partial<RowRequestingSubmenu>).wantsRows;
+	return typeof fn === "function" ? fn.call(component, width) : undefined;
+}
+
+export class SettingsCenter implements Component, RowBudgetedBody, GrowableBody {
+	/** Rows the dock granted for this render pass, or 0 when rendered outside the dock frame. */
+	private dockBodyRows = 0;
 	/** The stack level that owns input; "detail" is implied by an open submenu. */
 	private level: SettingsCenterLane = "rows";
 	/**
@@ -278,9 +298,48 @@ export class SettingsCenter implements Component {
 		this.normalizeSelection();
 	}
 
+	setBodyRows(rows: number): void {
+		this.dockBodyRows = Math.max(0, Math.floor(rows));
+	}
+
+	/** Total body rows needed when an open submenu asks for more than the shared height. */
+	wantsRows(width: number): number | undefined {
+		const submenu = this.submenuComponent;
+		if (submenu === null) return undefined;
+		const safeWidth = Math.max(1, width);
+		const narrow = safeWidth < WIDE_LAYOUT_MIN_WIDTH;
+		const headRows =
+			(narrow ? 1 : 0) +
+			(this.filterDraft !== null ? this.filterEditorLines(safeWidth).length : this.filterQuery.length > 0 ? 1 : 0);
+		const laneWidth = narrow
+			? safeWidth
+			: Math.max(1, safeWidth - this.laneWidths(safeWidth).left - this.laneWidths(safeWidth).separatorWidth);
+		const requested = submenuWantedRows(submenu, laneWidth);
+		if (requested === undefined || requested <= 0) return undefined;
+		return Math.ceil(requested) + headRows;
+	}
+
+	/** Ask the dock for more than `dockBodyRows` while an open submenu needs extra rows. */
+	wantsGrowth(): boolean {
+		const width = this.options.getContentWidth?.() ?? (this.renderedWidth > 0 ? this.renderedWidth : 80);
+		const wanted = this.wantsRows(width);
+		const baseHeight = Math.max(1, this.options.getBodyHeight());
+		if (wanted !== undefined && wanted > baseHeight) {
+			this.options.onWantBodyRows?.(wanted);
+			return true;
+		}
+		this.options.onWantBodyRows?.(null);
+		return false;
+	}
+
 	render(width: number): string[] {
-		// Category, filter, and submenu changes share one viewport. Only terminal size changes its height.
-		const bodyHeight = Math.max(1, this.options.getBodyHeight());
+		// Category, filter, and submenu changes share one viewport. Only terminal size changes its height,
+		// unless an open submenu asks for more rows to keep unclippable content whole.
+		const baseHeight = Math.max(1, this.options.getBodyHeight());
+		const wanted = this.wantsRows(width);
+		const maxHeight = Math.max(baseHeight, this.options.getMaxBodyHeight?.() ?? baseHeight);
+		const requestedHeight = wanted !== undefined ? Math.max(baseHeight, Math.min(maxHeight, wanted)) : baseHeight;
+		const bodyHeight = this.dockBodyRows > 0 ? Math.min(this.dockBodyRows, requestedHeight) : requestedHeight;
 		const cacheable = this.filterDraft === null && this.submenuComponent === null;
 		const memoKey = cacheable ? `${width}|${bodyHeight}|${skinEpoch()}|${tierRevision()}|${this.stateEpoch}` : null;
 		if (memoKey !== null && this.renderMemo?.key === memoKey) {
@@ -1529,6 +1588,9 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 	const items = buildSettingItems(deps.getSettings(), buildOptions);
 	const center = new SettingsCenter(items, {
 		getBodyHeight: () => dockBodyRows(tui),
+		getMaxBodyHeight: () => decisionRows(tui),
+		getContentWidth: () => Math.max(1, (tui.terminal?.columns ?? 80) - 4),
+		onWantBodyRows: (rows) => setDockGrowthFloor(tui, "settings", rows),
 		prepareChange: (item, value) =>
 			createSettingsChangePlan(deps.getSettings(), item, value, Boolean(deps.commitSetting)),
 		shortcuts: listSettingsShortcuts(),
@@ -1607,6 +1669,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		...handle,
 		refreshRows,
 		hide() {
+			setDockGrowthFloor(tui, "settings", null);
 			wizard?.hide();
 			wizard = null;
 			handle.hide();
