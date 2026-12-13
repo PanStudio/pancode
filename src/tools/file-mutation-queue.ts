@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { lstat, open, realpath, rename, stat, unlink } from "node:fs/promises";
+import { type FileHandle, lstat, open, readlink, realpath, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { makeDirectory } from "../core/make-directory.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
@@ -63,8 +63,10 @@ export interface AtomicPublishResult {
 }
 
 interface AtomicPublishOptions {
-	/** Test seam. Must either perform the rename or throw before publishing. */
+	/** Test seam. Must either perform the rename or throw before publishing. It gets both files by path. */
 	rename?: (tempPath: string, targetPath: string) => Promise<void>;
+	/** Test seam. Runs after the temporary file is written, before the rename. */
+	beforeRename?: () => void | Promise<void>;
 	/**
 	 * Check against the physical target, returning the refusal or null.
 	 * Admission and the extension hooks judged the path earlier; a link swapped
@@ -100,6 +102,82 @@ async function resolvePublishTarget(
 	return target;
 }
 
+interface Inode {
+	dev: number;
+	ino: number;
+}
+
+function sameInode(a: Inode, b: Inode): boolean {
+	return a.dev === b.dev && a.ino === b.ino;
+}
+
+function directoryChanged(filePath: string): Error {
+	return new Error(`Refusing to publish ${filePath}: its directory changed after it was checked`);
+}
+
+/**
+ * The checked directory and how names in it are reached. The check judged a
+ * path, and Node has no openat or renameat: were a directory on that path
+ * replaced by a link afterwards, a step taken by path would follow the link.
+ */
+interface PublishDirectory {
+	/** Its real path, which held no links when it was checked. */
+	path: string;
+	id: Inode;
+	/** Prefix for names in it: `/proc/self/fd/<fd>` when pinned, otherwise `path`. */
+	via: string;
+	/** Open from the start when the directory is pinned, otherwise only for the fsync. */
+	handle?: FileHandle;
+}
+
+/**
+ * On Linux the directory is opened once and the descriptor is confirmed to be
+ * the checked directory: its /proc link names the checked path and its inode
+ * matches. Every later step then goes through `/proc/self/fd/<fd>/`, which
+ * reaches that directory wherever its path leads by then. Without /proc, on
+ * macOS and on Windows the steps use the path, and
+ * `assertDirectoryUnchanged` rechecks it before the rename.
+ */
+async function openPublishDirectory(path: string, filePath: string): Promise<PublishDirectory> {
+	const unpinned = { path, id: await stat(path), via: path };
+	if (process.platform !== "linux") return unpinned;
+	const handle = await open(path, "r");
+	try {
+		const via = `/proc/self/fd/${handle.fd}`;
+		const opened = await readlink(via).catch(() => null);
+		if (opened === path && sameInode(await handle.stat(), unpinned.id)) return { ...unpinned, via, handle };
+		if (opened !== null) throw directoryChanged(filePath);
+	} catch (error) {
+		await handle.close();
+		throw error;
+	}
+	await handle.close();
+	return unpinned;
+}
+
+/**
+ * Where the directory is not pinned: refuses unless its path still leads to
+ * the checked directory and the temporary file is in it. This narrows the
+ * window and does not close it. rename looks its two paths up separately, so
+ * a link put in place after this check and before the second lookup is
+ * followed.
+ */
+async function assertDirectoryUnchanged(
+	directory: PublishDirectory,
+	tempPath: string,
+	temp: Inode,
+	filePath: string,
+): Promise<void> {
+	const found = await lstat(tempPath).catch(() => null);
+	if (
+		found === null ||
+		!sameInode(found, temp) ||
+		(await realpath(directory.path)) !== directory.path ||
+		!sameInode(await stat(directory.path), directory.id)
+	)
+		throw directoryChanged(filePath);
+}
+
 /**
  * Atomically replaces the resolved target, preserving symlinks and existing mode bits.
  * Call inside withFileMutationQueue when a read/modify/write transaction is needed.
@@ -113,14 +191,18 @@ export async function publishFileAtomically(
 	options: AtomicPublishOptions = {},
 ): Promise<AtomicPublishResult> {
 	let tempPath: string | undefined;
+	let directory: PublishDirectory | undefined;
 	try {
 		const target = await resolvePublishTarget(filePath, options.admitTarget);
-		const previous = await stat(target).catch((error: NodeJS.ErrnoException) => {
+		directory = await openPublishDirectory(dirname(target), filePath);
+		const targetVia = join(directory.via, basename(target));
+		const previous = await stat(targetVia).catch((error: NodeJS.ErrnoException) => {
 			if (error.code === "ENOENT") return null;
 			throw error;
 		});
 		if (previous && !previous.isFile()) throw new Error(`Refusing directory or non-file target: ${filePath}`);
-		tempPath = join(dirname(target), `.pancode-publish-${randomUUID()}.tmp`);
+		const tempName = `.pancode-publish-${randomUUID()}.tmp`;
+		tempPath = join(directory.via, tempName);
 		const handle = await open(tempPath, "wx", previous ? previous.mode & 0o7777 : 0o666);
 		let after: FileIdentity;
 		let published: AuthoredFileIdentity;
@@ -134,7 +216,10 @@ export async function publishFileAtomically(
 		} finally {
 			await handle.close();
 		}
-		await (options.rename ?? rename)(tempPath, target);
+		await options.beforeRename?.();
+		if (!directory.handle) await assertDirectoryUnchanged(directory, tempPath, published, filePath);
+		if (options.rename) await options.rename(join(directory.path, tempName), target);
+		else await rename(tempPath, targetVia);
 		tempPath = undefined;
 		recordAuthoredPublish(target, previous, published);
 		const result: AtomicPublishResult = {
@@ -147,12 +232,8 @@ export async function publishFileAtomically(
 		// the attempt there only puts a warning on every write.
 		if (process.platform !== "win32")
 			try {
-				const directory = await open(dirname(target), "r");
-				try {
-					await directory.sync();
-				} finally {
-					await directory.close();
-				}
+				directory.handle ??= await open(directory.path, "r");
+				await directory.handle.sync();
 			} catch (error) {
 				result.durabilityWarning = `Published, but directory fsync was unavailable or failed: ${String(error)}`;
 			}
@@ -168,7 +249,12 @@ export async function publishFileAtomically(
 				}
 			}
 		}
-		throw new PublishError(`${error instanceof Error ? error.message : String(error)}.${cleanup}`, error);
+		// A failed step names the file by the path the user gave, never by the descriptor.
+		const detail = `${error instanceof Error ? error.message : String(error)}.${cleanup}`;
+		throw new PublishError(directory ? detail.replaceAll(directory.via, directory.path) : detail, error);
+	} finally {
+		// The outcome is already decided, and a failed close does not change it.
+		await directory?.handle?.close().catch(() => undefined);
 	}
 }
 
