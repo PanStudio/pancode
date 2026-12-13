@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { dataClassWord } from "../../../../src/core/views/data-class-words.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { AcpRoutesSetParams } from "../../contracts/wire.js";
 import { type Client, emptyInput } from "../api/client.js";
@@ -168,6 +169,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 								<h2>{connection.id}</h2>
 								<p>
 									{connection.runtime} · {connection.tier}
+									{connection.data ? ` · ${dataClassWord(connection.data)}` : ""}
 								</p>
 								<p className="panel-marks">
 									<StatusMark {...connectionAvailability(connection)} />
@@ -335,6 +337,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 															<code>{row.targetText}</code>
 															{row.fallbacks.length > 0 ? <small> (+{row.fallbacks.length})</small> : null}
 															{row.hosts.length > 0 ? <small> [{row.hosts.join(", ")}]</small> : null}
+															{row.dataClass ? <small> · {dataClassWord(row.dataClass)}</small> : null}
 															<br />
 															<small>{row.originText || "unrouted"}</small>
 															{isWhyOpen && <pre className="routing-why">{row.explanation.join("\n")}</pre>}

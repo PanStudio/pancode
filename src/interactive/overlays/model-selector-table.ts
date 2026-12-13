@@ -22,6 +22,9 @@ const MODEL_COL_GUTTER = 1;
 const CONTEXT_COL_WIDTH = 7;
 const CAPS_COL_WIDTH = 5;
 const STATE_COL_WIDTH = 8;
+const DATA_COL_WIDTH_NARROW = 6;
+const DATA_COL_WIDTH_WIDE = 22;
+const DATA_COL_WIDTH_MAX = 24;
 const CONNECTION_COL_WIDTH_NARROW = 8;
 const CONNECTION_COL_WIDTH_WIDE = 12;
 const RUNTIME_COL_WIDTH_NARROW = 10;
@@ -34,8 +37,10 @@ const SELECTED_PREFIX_WIDTH = 4;
 interface ModelLayout {
 	modelWidth: number;
 	showState: boolean;
+	showData: boolean;
 	showConnection: boolean;
 	showRuntime: boolean;
+	dataWidth: number;
 	connectionWidth: number;
 	runtimeWidth: number;
 }
@@ -46,16 +51,17 @@ const MODEL_TABLE_GAP = 2;
 /**
  * Which columns a width can carry. The model id is the column the operator
  * reads, so it is sized last from what the fixed columns leave, and runtime,
- * then connection, drop whole when it would fall under `MODEL_MIN_WIDTH`.
+ * data, then connection, drop whole when it would fall under `MODEL_MIN_WIDTH`.
  */
 function modelLayout(
 	width: number,
 	hasState: boolean,
-	content?: { model: number; connection: number; runtime: number },
+	content?: { model: number; data: number; connection: number; runtime: number },
 ): ModelLayout {
 	const fixed = columnLayout(
 		width,
 		hasState,
+		Math.min(content?.data ?? DATA_COL_WIDTH_WIDE, width >= 100 ? DATA_COL_WIDTH_WIDE : DATA_COL_WIDTH_NARROW),
 		width >= 92 ? CONNECTION_COL_WIDTH_WIDE : CONNECTION_COL_WIDTH_NARROW,
 		width >= 96 ? RUNTIME_COL_WIDTH_WIDE : width >= 78 ? RUNTIME_COL_WIDTH_MEDIUM : RUNTIME_COL_WIDTH_NARROW,
 	);
@@ -66,6 +72,7 @@ function modelLayout(
 	const fitted = columnLayout(
 		width,
 		hasState,
+		Math.min(content.data, DATA_COL_WIDTH_MAX),
 		Math.min(content.connection, CONNECTION_COL_WIDTH_MAX),
 		Math.min(content.runtime, RUNTIME_COL_WIDTH_MAX),
 	);
@@ -73,13 +80,21 @@ function modelLayout(
 	return fitted.showConnection && fitted.showRuntime && idsWhole ? fitted : fixed;
 }
 
-function columnLayout(width: number, hasState: boolean, connectionWidth: number, runtimeWidth: number): ModelLayout {
+function columnLayout(
+	width: number,
+	hasState: boolean,
+	dataWidth: number,
+	connectionWidth: number,
+	runtimeWidth: number,
+): ModelLayout {
 	let showConnection = width >= 58;
+	let showData = width >= 72;
 	let showRuntime = width >= 68;
 	let showState = hasState;
 	const modelWidthFor = (): number => {
 		let fixed = SELECTED_PREFIX_WIDTH + MODEL_TABLE_GAP + CONTEXT_COL_WIDTH + MODEL_TABLE_GAP + CAPS_COL_WIDTH;
 		if (showState) fixed += MODEL_TABLE_GAP + STATE_COL_WIDTH;
+		if (showData) fixed += MODEL_TABLE_GAP + dataWidth;
 		if (showConnection) fixed += MODEL_TABLE_GAP + connectionWidth;
 		if (showRuntime) fixed += MODEL_TABLE_GAP + runtimeWidth;
 		return width - fixed;
@@ -87,6 +102,10 @@ function columnLayout(width: number, hasState: boolean, connectionWidth: number,
 	let modelWidth = modelWidthFor();
 	if (modelWidth < MODEL_MIN_WIDTH && showRuntime) {
 		showRuntime = false;
+		modelWidth = modelWidthFor();
+	}
+	if (modelWidth < MODEL_MIN_WIDTH && showData) {
+		showData = false;
 		modelWidth = modelWidthFor();
 	}
 	// Whether the pick will wait on a load outlasts which connection serves it only once the id itself is at stake.
@@ -98,7 +117,16 @@ function columnLayout(width: number, hasState: boolean, connectionWidth: number,
 		showState = false;
 		modelWidth = modelWidthFor();
 	}
-	return { modelWidth: Math.max(1, modelWidth), showState, showConnection, showRuntime, connectionWidth, runtimeWidth };
+	return {
+		modelWidth: Math.max(1, modelWidth),
+		showState,
+		showData,
+		showConnection,
+		showRuntime,
+		dataWidth,
+		connectionWidth,
+		runtimeWidth,
+	};
 }
 
 // The active, favorite and recent marks keep one fixed column. Scoped and
@@ -162,6 +190,10 @@ export function modelTableLines(rows: ReadonlyArray<ModelRow>, selectedIndex: nu
 				rows.map((row) => modelLabelParts(row).plain),
 				"model",
 			),
+			data: longest(
+				rows.map((row) => row.bucket),
+				"data",
+			),
 			connection: longest(
 				rows.map((row) => row.connection),
 				"connection",
@@ -179,6 +211,9 @@ export function modelTableLines(rows: ReadonlyArray<ModelRow>, selectedIndex: nu
 		{ label: "caps", min: CAPS_COL_WIDTH, max: CAPS_COL_WIDTH, priority: 3 },
 		...(layout.showState
 			? [{ label: "state", min: STATE_COL_WIDTH, max: STATE_COL_WIDTH, priority: 3 } satisfies TableColumn]
+			: []),
+		...(layout.showData
+			? [{ label: "data", min: layout.dataWidth, max: layout.dataWidth, priority: 2 } satisfies TableColumn]
 			: []),
 		...(layout.showConnection
 			? [
@@ -203,6 +238,7 @@ export function modelTableLines(rows: ReadonlyArray<ModelRow>, selectedIndex: nu
 			contextCell(row),
 			{ text: row.badges, tone: "muted" },
 			...(layout.showState ? [residencyCell(row)] : []),
+			...(layout.showData ? [theme.fg("annotation", row.bucket)] : []),
 			...(layout.showConnection ? [theme.fg("modelIdentity", row.connection)] : []),
 			...(layout.showRuntime ? [{ text: row.runtimeShortName, tone: "muted" } satisfies TableCell] : []),
 		];
@@ -280,6 +316,7 @@ function selectedRowLines(
 	const modelCell = idFits ? padAnsi(model, drawn.model) : `${model}${" ".repeat(MODEL_COL_GUTTER)}`;
 	const facts = [alignRight(contextCell(row), drawn.context), padAnsi(chip(theme, row.badges, "muted"), drawn.caps)];
 	const state = layout.showState ? padAnsi(residencyCell(row), STATE_COL_WIDTH) : null;
+	const data = layout.showData ? padAnsi(theme.fg("annotation", row.bucket), layout.dataWidth) : null;
 	const runtime = layout.showRuntime ? chip(theme, row.runtimeShortName, "muted") : null;
 	const fit = (line: string): boolean => visibleWidth(line) <= width;
 	const join = (cells: ReadonlyArray<string | null>): string =>
@@ -288,7 +325,8 @@ function selectedRowLines(
 			.join(gap)
 			.trimEnd();
 	for (const line of [
-		join([`${lead}${modelCell}`, ...facts, state, connection, runtime]),
+		join([`${lead}${modelCell}`, ...facts, state, data, connection, runtime]),
+		join([`${lead}${modelCell}`, ...facts, state, data, connection]),
 		join([`${lead}${modelCell}`, ...facts, state, connection]),
 		join([`${lead}${modelCell}`, ...facts, connection]),
 	]) {

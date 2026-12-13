@@ -26,6 +26,7 @@ import {
 	formatRowTarget,
 	inferPlanMain,
 	type RouteRow,
+	routeConnectionLookup,
 } from "../core/route-rows.js";
 import { formatRouteTarget, parseRouteTable, ROLE_WANTS, SIDE_ROLES } from "../core/routes.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
@@ -34,6 +35,7 @@ import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { withStateFileLockSync } from "../core/state-file-lock.js";
 import { isRecord } from "../core/type-guards.js";
+import { dataClassWord } from "../core/views/data-class-words.js";
 import {
 	assertOperatorTrustWriter,
 	captureProjectSurface,
@@ -227,6 +229,10 @@ function formatTable(
 	activeSet: string | null,
 	isTty = process.stdout.isTTY === true,
 ): string {
+	const targetWithData = (r: RouteRow): string => {
+		const target = formatRowTarget(r);
+		return r.dataClass !== undefined ? `${target} · ${dataClassWord(r.dataClass)}` : target;
+	};
 	const roleW = Math.max(8, ...rows.map((r) => displayWidth(r.role))) + 2;
 	let targetW: number;
 	let originW: number;
@@ -236,14 +242,14 @@ function formatTable(
 		originW = Math.max(14, remaining - targetW);
 	} else {
 		// Redirected or piped output keeps full target and source text without 80-column truncation.
-		targetW = Math.max(6, ...rows.map((r) => displayWidth(formatRowTarget(r)))) + 2;
+		targetW = Math.max(6, ...rows.map((r) => displayWidth(targetWithData(r)))) + 2;
 		originW = Math.max(6, ...rows.map((r) => displayWidth(formatRowOrigin(r)))) + 2;
 	}
 	return `${[
 		...(activeSet !== null ? [`Active route set: ${activeSet}`] : []),
 		`${column("ROLE", roleW - 2)}  ${column("TARGET", targetW - 2)}  ${column("SOURCE", originW - 2)}  STATE`,
 		...rows.map((r) =>
-			`${column(r.role, roleW - 2)}  ${column(formatRowTarget(r), targetW - 2)}  ${column(formatRowOrigin(r), originW - 2)}  ${r.state ?? ""}`.trimEnd(),
+			`${column(r.role, roleW - 2)}  ${column(targetWithData(r), targetW - 2)}  ${column(formatRowOrigin(r), originW - 2)}  ${r.state ?? ""}`.trimEnd(),
 		),
 	].join("\n")}\n`;
 }
@@ -258,7 +264,7 @@ function formatPlanOutput(plan: RoutePlan): string {
 		...(plan.pendingProposals.length > 0
 			? [
 					"",
-					"Metered suggestions (pin manually with `pancode routes set`):",
+					"Suggestions to confirm, metered or Hosted (pin manually with `pancode routes set`):",
 					...plan.pendingProposals.map((p) => `  ${p.role} -> ${formatRouteTarget(p.target)}  (${p.reason})`),
 				]
 			: []),
@@ -532,7 +538,12 @@ export async function runRoutesCommand(args: ReadonlyArray<string>, cwd = proces
 		json,
 		(env) => {
 			const orderMeasured = createMeasuredRouteOrderer();
-			const options = { ...routeTableOptions(env), orderMeasured };
+			const registry = getRuntimeRegistry();
+			const options = {
+				...routeTableOptions(env),
+				connectionFor: routeConnectionLookup(env.settings.connections, (id) => registry.get(id)?.tier),
+				orderMeasured,
+			};
 			if (whyRole !== undefined) {
 				const row = buildRouteRow(env.settings, findRoleSpec(whyRole, env.agents), options);
 				if (json) writeJson(process.stdout, jsonDocument({ row, explanation: row.explanation }));

@@ -20,8 +20,10 @@ import {
 	inferPlanMain,
 	type RouteProbeState,
 	type RouteRow,
+	routeConnectionLookup,
 } from "../../core/route-rows.js";
 import { formatRouteTarget, type RouteScope } from "../../core/routes.js";
+import { dataClassWord } from "../../core/views/data-class-words.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
 import {
@@ -142,7 +144,14 @@ class RoutesOverlayView implements Component {
 			},
 			this.deps.getRouteBreakers?.(),
 		);
-		this.rows = buildRouteRows(settings, { ...this.rowOptions, orderMeasured: createMeasuredRouteOrderer() });
+		this.rows = buildRouteRows(settings, {
+			...this.rowOptions,
+			connectionFor: routeConnectionLookup(
+				settings.connections,
+				(id) => this.deps.providers.getRuntime(id)?.tier ?? getRuntimeRegistry().get(id)?.tier,
+			),
+			orderMeasured: createMeasuredRouteOrderer(),
+		});
 		if (preferredRole) {
 			const idx = this.rows.findIndex((row) => row.role === preferredRole);
 			if (idx >= 0) this.selectedIndex = idx;
@@ -216,7 +225,7 @@ class RoutesOverlayView implements Component {
 					const selected = win.start + offset === this.selectedIndex;
 					const cursor = selected ? theme.fg("accent", `${GLYPH.cursor} `) : "  ";
 					const targetText = formatRowTarget(row);
-					const targetCell =
+					const baseTargetCell =
 						row.status === "unrouted"
 							? theme.fg("warning", targetText)
 							: row.status === "off"
@@ -224,6 +233,10 @@ class RoutesOverlayView implements Component {
 								: selected
 									? theme.style("activeModelIdentity", targetText, { bold: true })
 									: theme.fg("body", targetText);
+					const targetCell =
+						row.dataClass !== undefined
+							? `${baseTargetCell} ${theme.fg("annotation", `${GLYPH.sep} ${dataClassWord(row.dataClass)}`)}`
+							: baseTargetCell;
 					return [
 						`${cursor}${selected ? theme.style("accent", row.role, { bold: true }) : theme.fg("body", row.role)}`,
 						targetCell,
