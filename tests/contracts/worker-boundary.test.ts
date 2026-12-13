@@ -209,9 +209,9 @@ describe("worker boundary", () => {
 			approved,
 		);
 		strictEqual(schemaDrift.ok, false);
-		// A peer from before the schema field announces names only and is still admitted on the name check.
+		// A peer omitting the schema digest is refused instead of admitted on tool names alone.
 		const { toolSchemaSignature: _omitted, ...namesOnly } = attestation;
-		deepStrictEqual(verifyWorkerAttestation(namesOnly as never, approved), { ok: true });
+		strictEqual(verifyWorkerAttestation(namesOnly as never, approved).ok, false);
 	});
 
 	it("emits canonical hash domains", () => {
