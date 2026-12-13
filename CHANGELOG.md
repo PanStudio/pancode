@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Project settings hot reload now works when PanCode starts in a subfolder of a repository, watching the project `.pancode/` directory that the layered settings reader resolves rather than only `cwd/.pancode`.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
 
