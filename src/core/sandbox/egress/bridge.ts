@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ChildProcess, IOType, StdioOptions } from "node:child_process";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
-import type net from "node:net";
+import net from "node:net";
 import { recordedEgressHost } from "../launch-record.js";
 import type { EgressReason } from "../types.js";
 import type { EgressGrants, EgressPresetPacks } from "./policy.js";
@@ -10,7 +10,12 @@ import { egressRefusalHint } from "./policy.js";
 import type { EgressAsk, EgressProxy, EgressReceipt } from "./proxy.js";
 import { EGRESS_PROXY_PORT, EGRESS_SETUP_FAILED_EXIT, EGRESS_UNGRANTED as UNGRANTED } from "./setup.js";
 
-/** What the plan carries to the exec seam for a proxied launch: the caller's grants, fixed at plan time. */
+/**
+ * What the plan carries to the exec seam for a proxied launch: the caller's grants, fixed at plan time.
+ * On Linux, the in-sandbox setup helper binds loopback inside its network namespace and hands the listener over IPC.
+ * When `loopback` is set (macOS seatbelt), the host binds `127.0.0.1:<port>` directly and requires `token` as
+ * proxy authentication (#32).
+ */
 export interface EgressBridgePlan {
 	grants: EgressGrants;
 	/** Attended main shell only. */
@@ -21,6 +26,11 @@ export interface EgressBridgePlan {
 	presetPacks?: EgressPresetPacks;
 	/** `safety.egress.upstreamProxy`, credentials included; never shown. */
 	upstreamProxy?: string;
+	/**
+	 * Host-side loopback listener for sandboxes sharing host loopback (#32).
+	 * Absent on Linux, where the in-sandbox helper binds inside its own network namespace and sends the listener.
+	 */
+	loopback?: { port: number; token: string };
 }
 
 /** The stdio a proxied launch spawns with: the caller's, plus the IPC channel on descriptor 3. */
@@ -56,12 +66,14 @@ export interface EgressSession {
 const LISTENER_SAMPLE_MS = 500;
 
 /**
- * Serves one proxied launch: takes the listener the in-sandbox setup sends,
- * tells it to finish, and closes the listener and every
- * proxied connection when the command exits. A launch the setup never reaches
- * fails on its own; nothing here can select `open`.
+ * Serves one proxied launch and closes its listener and every proxied connection when the command exits.
+ * On Linux, it receives the in-sandbox setup helper's listener over IPC and replies with ready once served.
+ * When `plan.loopback` is set (macOS seatbelt), it listens on `127.0.0.1:<port>` with the per-launch token,
+ * sends the token over IPC once listening, or sends failed so the launch exits without running (#32).
+ * Nothing here can select `open`.
  */
 export function bridgeEgress(child: ChildProcess, plan: EgressBridgePlan): EgressSession {
+	const loopback = plan.loopback;
 	// The proxy pulls in node:http, so it loads with the first proxied launch, not with the shell tools.
 	let proxy: EgressProxy | null = null;
 	let closed = false;
@@ -72,54 +84,102 @@ export function bridgeEgress(child: ChildProcess, plan: EgressBridgePlan): Egres
 			...(plan.presetPacks !== undefined ? { presetPacks: plan.presetPacks } : {}),
 			...(plan.ask !== undefined ? { ask: plan.ask } : {}),
 			...(plan.upstreamProxy !== undefined ? { upstreamProxy: plan.upstreamProxy } : {}),
+			...(loopback !== undefined ? { credential: loopback.token } : {}),
 		});
 		if (closed) proxy.close();
 		return proxy;
 	});
 	let received = false;
-	const onMessage = (message: unknown, handle: unknown): void => {
-		if (received || typeof message !== "object" || message === null) return;
-		if ((message as { t?: unknown }).t !== "pancode-egress-listener" || handle === undefined) return;
-		received = true;
-		const listener = handle as net.Server;
-		// The host never disconnects the channel itself: Node then never emits the child's 'close', which the
-		// executors settle on. The setup disconnects its end, and the channel ends when the launcher exits.
+	let loopbackServer: net.Server | null = null;
+	let onMessage: ((message: unknown, handle: unknown) => void) | null = null;
+	if (loopback !== undefined) {
+		const notifyFailed = (): void => {
+			if (!closed && child.connected) child.send({ t: "pancode-egress-failed" });
+		};
+		// On macOS seatbelt the host binds loopback directly and delivers the per-launch token over IPC (#32).
 		loading.then(
 			(served) => {
-				served.serve(listener);
-				if (closed || !child.connected) return;
-				child.send({ t: "pancode-egress-ready" });
+				if (closed) return;
+				const listener = net.createServer();
+				loopbackServer = listener;
+				const onListening = (): void => {
+					listener.removeListener("error", onListenError);
+					if (closed) {
+						loopbackServer = null;
+						listener.close();
+						return;
+					}
+					served.serve(listener);
+					loopbackServer = null;
+					received = true;
+					if (child.connected) child.send({ t: "pancode-egress-ready", token: loopback.token });
+				};
+				const onListenError = (): void => {
+					listener.removeListener("listening", onListening);
+					loopbackServer = null;
+					listener.close();
+					notifyFailed();
+				};
+				listener.once("error", onListenError);
+				listener.once("listening", onListening);
+				try {
+					listener.listen(loopback.port, "127.0.0.1");
+				} catch {
+					// A synchronous listen failure (e.g. invalid port) fails closed the same way as EADDRINUSE (#32).
+					onListenError();
+				}
 			},
 			() => {
-				// Without its proxy the setup times out and the launch fails closed.
-				listener.close();
+				notifyFailed();
 			},
 		);
-	};
-	child.on("message", onMessage);
+	} else {
+		onMessage = (message: unknown, handle: unknown): void => {
+			if (received || typeof message !== "object" || message === null) return;
+			if ((message as { t?: unknown }).t !== "pancode-egress-listener" || handle === undefined) return;
+			received = true;
+			const listener = handle as net.Server;
+			// The host never disconnects the channel itself: Node then never emits the child's 'close', which the
+			// executors settle on. The setup disconnects its end, and the channel ends when the launcher exits.
+			loading.then(
+				(served) => {
+					served.serve(listener);
+					if (closed || !child.connected) return;
+					child.send({ t: "pancode-egress-ready" });
+				},
+				() => {
+					// Without its proxy the setup times out and the launch fails closed.
+					listener.close();
+				},
+			);
+		};
+		child.on("message", onMessage);
+	}
 	const close = (): void => {
 		if (closed) return;
 		closed = true;
-		child.removeListener("message", onMessage);
+		if (onMessage !== null) child.removeListener("message", onMessage);
+		loopbackServer?.close();
+		loopbackServer = null;
 		proxy?.close();
 	};
 	// Loopback ports a process in the launch's namespace is listening on, other than the proxy's.
 	const listeningPorts = (): number[] =>
-		child.pid === undefined ? [] : namespaceListeningPorts(child.pid, EGRESS_PROXY_PORT);
+		loopback !== undefined || child.pid === undefined ? [] : namespaceListeningPorts(child.pid, EGRESS_PROXY_PORT);
 	// The namespace is gone by the time the launch exits, so the servers still listening at its end are the
 	// last sample's: one the command started and left behind dies with it, and the result says so.
 	let sampled: number[] = [];
 	const sampleListeners = (): void => {
 		if (!closed) sampled = listeningPorts();
 	};
-	const sampler = setInterval(sampleListeners, LISTENER_SAMPLE_MS);
-	sampler.unref();
+	const sampler = loopback === undefined ? setInterval(sampleListeners, LISTENER_SAMPLE_MS) : null;
+	sampler?.unref();
 	child.once("exit", () => {
-		clearInterval(sampler);
+		if (sampler !== null) clearInterval(sampler);
 		close();
 	});
 	child.once("error", () => {
-		clearInterval(sampler);
+		if (sampler !== null) clearInterval(sampler);
 		close();
 	});
 	return {

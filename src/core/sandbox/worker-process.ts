@@ -24,7 +24,8 @@ import { adoptProbedSandboxBackend, sandboxAvailability, sandboxNetworkIsolation
 import type { EgressBridgePlan } from "./egress/bridge.js";
 import { egressSetupHelper } from "./egress/helper.js";
 import { egressGrants } from "./egress/policy.js";
-import { EGRESS_PROXY_PORT, egressProxyEnv } from "./egress/setup.js";
+import type { EgressBridgeSetup } from "./egress/setup.js";
+import { EGRESS_PROXY_PORT, egressProxyEnv, loopbackEgressSetup } from "./egress/setup.js";
 import { pancodeOwnPaths, planHomeReads } from "./home-reads.js";
 import { buildSandboxInvocation } from "./invocation.js";
 import type { SandboxPlanFacts } from "./launch-record.js";
@@ -448,8 +449,8 @@ export function composeWorkerSandboxInvocation(
 	cwd: string,
 	availability: SandboxAvailability,
 	maskedPaths: ReadonlyArray<SandboxMaskedPath> = workerSandboxMasks(),
-	/** Bubblewrap, network off: run the egress setup that hands the proxy its listener. */
-	egressBridge = false,
+	/** Network off: egress bridge setup (`namespace` on bwrap, `loopback` on seatbelt, #32). */
+	egressBridge: EgressBridgeSetup | null = null,
 	startup: ((writableRoots: ReadonlyArray<string>, backend: SandboxBackend) => StartupPathProtection) | null = null,
 	/**
 	 * The isolated worker's own launch (D14): the setup also hands over these loopback listeners, and the seccomp
@@ -482,7 +483,9 @@ export function composeWorkerSandboxInvocation(
 	if (aliased instanceof Error)
 		throw new Error(`sandbox: no worker sandbox is available (${aliased.message}); the command was not run`);
 	const corepackHome =
-		!policy.network && !egressBridge ? hostCorepackHome([...writableRoots, ...gitWritablePaths], physCwd) : undefined;
+		!policy.network && egressBridge === null
+			? hostCorepackHome([...writableRoots, ...gitWritablePaths], physCwd)
+			: undefined;
 	const homeReads =
 		policy.homeReads === undefined
 			? undefined
@@ -500,8 +503,12 @@ export function composeWorkerSandboxInvocation(
 					cwd: physCwd,
 				});
 	if (homeReads instanceof Error) throw new Error(`sandbox: ${homeReads.message}`);
-	const helper = egressBridge ? egressSetupHelper() : null;
-	if (helper instanceof Error) throw new Error(`sandbox: ${helper.message}; the command was not run`);
+	const bridge: EgressBridgeSetup | undefined =
+		egressBridge === null
+			? undefined
+			: egressBridge.kind === "namespace" && outer !== undefined
+				? { ...egressBridge, extraPorts: outer.extraPorts }
+				: egressBridge;
 	const protectedStartup = startup?.(writableRoots, availability.backend) ?? {
 		readOnlyPaths: [],
 		masks: [],
@@ -546,15 +553,7 @@ export function composeWorkerSandboxInvocation(
 		...sockets.fields,
 		...(readRestriction !== undefined ? { readRestriction } : {}),
 		unsetEnv: SANDBOX_UNSET_ENV,
-		...(helper !== null
-			? {
-					egressBridge: {
-						helper,
-						port: EGRESS_PROXY_PORT,
-						...(outer !== undefined ? { extraPorts: outer.extraPorts } : {}),
-					},
-				}
-			: {}),
+		...(bridge !== undefined ? { egressBridge: bridge } : {}),
 		// Under bubblewrap the private /tmp is the only scratch space outside the
 		// writable roots, and inherited temp/tool cache paths under the read-only
 		// home (such as ~/.cache/uv or ~/.config/matplotlib) fail with EROFS.
@@ -575,7 +574,7 @@ export function composeWorkerSandboxInvocation(
 						JUPYTER_CONFIG_DIR: "/tmp/jupyter",
 						IPYTHONDIR: "/tmp/ipython",
 						...(policy.sharedVenv === true ? { UV_OFFLINE: "1", UV_NO_SYNC: "1" } : {}),
-						...(egressBridge ? egressProxyEnv(EGRESS_PROXY_PORT) : {}),
+						...(egressBridge?.kind === "namespace" ? egressProxyEnv(egressBridge.port) : {}),
 					},
 				}
 			: {}),
@@ -901,19 +900,17 @@ function reportSocketFallback(policy: WorkerSandboxSpec, availability: SandboxAv
 }
 
 /**
- * How one worker launch reaches the network. A proxied policy needs
- * bubblewrap's network namespace and a caller that serves the bridge; under
- * seatbelt it stays open, as the worker's line says, and a synchronous caller
- * gets none.
+ * How one worker launch reaches the network (#32). A proxied policy needs
+ * a caller that serves the bridge; a synchronous caller gets no network, and
+ * nothing here turns proxied into open on any backend.
  */
 function launchNetwork(
 	policy: WorkerSandboxSpec,
-	availability: SandboxAvailability,
 	options: { network?: boolean; bridge?: boolean },
 ): "off" | "proxied" | "open" {
 	if (options.network === true) return "open";
 	if (!policy.network) return "off";
-	if (policy.egress === undefined || availability.backend === "seatbelt") return "open";
+	if (policy.egress === undefined) return "open";
 	return options.bridge === true ? "proxied" : "off";
 }
 
@@ -924,12 +921,13 @@ function launchNetwork(
 export const admitPublicOrigin = async (): Promise<true> => true;
 
 /** A proxied worker launch's grants: its sealed origins, with no asks (headless), or every public origin when open. */
-function workerEgressPlan(policy: WorkerSandboxSpec): EgressBridgePlan {
+function workerEgressPlan(policy: WorkerSandboxSpec, loopback?: { port: number; token: string }): EgressBridgePlan {
 	return {
 		grants: egressGrants(policy.egress?.origins ?? [], []),
 		...(policy.egress?.open === true ? { ask: admitPublicOrigin } : {}),
 		denyHint: "the operator grants it in safety.egress.workers.allow or presets",
 		...(policy.egress?.upstreamProxy !== undefined ? { upstreamProxy: policy.egress.upstreamProxy } : {}),
+		...(loopback !== undefined ? { loopback } : {}),
 	};
 }
 
@@ -966,13 +964,13 @@ export function planSandboxedSpawn(
 	if (policy === null) return { kind: "direct" };
 	const probe = (): SandboxAvailability => {
 		const found = sandboxAvailability();
-		return withNetworkIsolation(found, launchNetwork(policy, found, options) === "open");
+		return withNetworkIsolation(found, launchNetwork(policy, options) === "open");
 	};
 	let availability = probe();
 	// The orchestrator saw the backend work here; one failed local probe (a
 	// timeout is not cached) gets one retry before the command is refused.
 	if (!availability.available && policy.backendExpected === true) availability = probe();
-	const mode = launchNetwork(policy, availability, options);
+	const mode = launchNetwork(policy, options);
 	const network = mode === "open";
 	const launch: SandboxPlanFacts = {
 		caller: "worker",
@@ -988,6 +986,21 @@ export function planSandboxedSpawn(
 			message: `sandbox: safety.sandbox is "required" but the worker sandbox is partial (${missingBaselineLine(availability.degraded)}); the command was not run`,
 		};
 	}
+	let egressBridge: EgressBridgeSetup | null = null;
+	let loopback: { port: number; token: string } | undefined;
+	if (mode === "proxied" && availability.available && availability.backend !== null) {
+		if (availability.backend === "bwrap") {
+			const helper = egressSetupHelper();
+			if (helper instanceof Error) {
+				return { kind: "refused", launch, message: `sandbox: ${helper.message}; the command was not run` };
+			}
+			egressBridge = { kind: "namespace", helper, port: EGRESS_PROXY_PORT };
+		} else {
+			const generated = loopbackEgressSetup();
+			egressBridge = generated.setup;
+			loopback = { port: generated.setup.port, token: generated.token };
+		}
+	}
 	// v060 review F1: only the typed Git seam supplies metadata writes, scoped
 	// to this invocation; ordinary commands cannot inherit them from a spec.
 	let invocation: SandboxInvocation | null;
@@ -1001,7 +1014,7 @@ export function planSandboxedSpawn(
 			cwd,
 			availability,
 			availability.available ? workerSpawnMasks(policy, availability.backend, cwd) : workerSandboxMasks(),
-			mode === "proxied",
+			egressBridge,
 			(roots, backend) => {
 				const base = startupPathProtection(roots, backend);
 				if (backend === "bwrap") {
@@ -1035,7 +1048,7 @@ export function planSandboxedSpawn(
 			file: invocation.file,
 			args: invocation.args,
 			env: { passEnv: policy.passEnv ?? [], secretNames: policy.secretEnv ?? [] },
-			...(mode === "proxied" ? { egress: workerEgressPlan(policy) } : {}),
+			...(mode === "proxied" ? { egress: workerEgressPlan(policy, loopback) } : {}),
 			afterExit: releaseStartup,
 		};
 	}

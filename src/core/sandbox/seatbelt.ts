@@ -3,6 +3,7 @@
 import path from "node:path";
 import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
 import { sandboxCommandArgv } from "./bwrap.js";
+import { loopbackSetupArgv } from "./egress/setup.js";
 import type { SandboxInvocation, SandboxInvocationSpec } from "./types.js";
 
 export const SEATBELT_EXECUTABLE = "/usr/bin/sandbox-exec";
@@ -29,13 +30,45 @@ const SEATBELT_BASE_POLICY = [
 	"(allow signal (target same-sandbox))",
 	"(allow process-info* (target same-sandbox))",
 	"(allow sysctl-read)",
-	"(allow mach-lookup)",
 	"(allow ipc-posix-shm)",
 	"(allow pseudo-tty)",
 	'(allow file-ioctl (literal "/dev/tty"))',
 	"(allow file-read*)",
 	'(allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$"))',
 ];
+
+/**
+ * UNVERIFIED: starting Mach service allowlist for network-off and proxied
+ * launches (#32); the macOS proof job's sandbox denial log refines it.
+ * Unrestricted `(allow mach-lookup)` lets tools such as `open` ask
+ * LaunchServices to fetch outside socket rules, so LaunchServices
+ * (`com.apple.coreservices.launchservicesd`, `com.apple.lsd.*`),
+ * `nsurlsessiond` and `mDNSResponder`/`dnssd` stay absent here.
+ */
+const SEATBELT_RESTRICTED_MACH_SERVICES = [
+	"com.apple.system.opendirectoryd.libinfo",
+	"com.apple.system.opendirectoryd.membership",
+	"com.apple.system.logger",
+	"com.apple.logd",
+	"com.apple.diagnosticd",
+	"com.apple.system.notification_center",
+	"com.apple.bsd.dirhelper",
+	"com.apple.cfprefsd.daemon",
+	"com.apple.cfprefsd.agent",
+	"com.apple.trustd",
+	"com.apple.trustd.agent",
+	"com.apple.SecurityServer",
+	"com.apple.securityd.xpc",
+	"com.apple.ocspd",
+	"com.apple.SystemConfiguration.configd",
+	"com.apple.SystemConfiguration.DNSConfiguration",
+	"com.apple.PowerManagement.control",
+	"com.apple.FSEvents",
+] as const;
+
+const SEATBELT_RESTRICTED_MACH_RULE = `(allow mach-lookup ${SEATBELT_RESTRICTED_MACH_SERVICES.map(
+	(name) => `(global-name "${name}")`,
+).join(" ")})`;
 
 /**
  * UNVERIFIED like the rest of this profile. A granted network otherwise lets
@@ -62,7 +95,7 @@ function literalRule(prefix: string, count: number): string {
 	return Array.from({ length: count }, (_, index) => `(literal (param "${prefix}_${index}"))`).join(" ");
 }
 
-function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: string; params: string[] } {
+export function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: string; params: string[] } {
 	const params: string[] = [];
 	const define = (prefix: string, values: ReadonlyArray<string>): number => {
 		values.forEach((value, index) => {
@@ -155,9 +188,24 @@ function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: string; p
 	if (revealedRead > 0) lines.push(`(allow file-read* ${paramRule("REVEAL_READ", revealedRead)})`);
 	if (revealedWrite > 0) lines.push(`(allow file-write* ${paramRule("REVEAL_WRITE", revealedWrite)})`);
 	if (maskedFiles > 0) lines.push(`(deny file-read* file-write* ${literalRule("MASKED_FILE", maskedFiles)})`);
-	// Without a network grant, `(deny default)` already refuses every socket,
-	// Unix-domain ones included.
-	if (spec.network) lines.push("(allow network*)", "(allow system-socket)");
+	// UNVERIFIED until the macOS proof job runs (#32): without open network,
+	// `(deny default)` refuses every socket, and a loopback egress bridge
+	// re-opens only outbound IP to the launch's proxy port with no
+	// mDNSResponder rule so direct name lookups fail and the proxy resolves them.
+	lines.push(spec.network ? "(allow mach-lookup)" : SEATBELT_RESTRICTED_MACH_RULE);
+	if (spec.egressBridge !== undefined) {
+		if (spec.network) throw new Error("sandbox: an egress bridge needs network isolation");
+		if (spec.egressBridge.kind !== "loopback") {
+			throw new Error("sandbox: seatbelt supports only a loopback egress bridge");
+		}
+		const { port } = spec.egressBridge;
+		if (!Number.isInteger(port) || port < 1 || port > 65535) {
+			throw new Error(`sandbox: invalid loopback egress port ${String(port)}`);
+		}
+		lines.push("(allow system-socket)", `(allow network-outbound (remote ip "localhost:${port}"))`);
+	} else if (spec.network) {
+		lines.push("(allow network*)", "(allow system-socket)");
+	}
 	if (spec.denyUnixSockets === true) lines.push(...seatbeltUnixSocketRules(spec.network));
 	return { profile: lines.join("\n"), params };
 }
@@ -206,5 +254,9 @@ export function buildSeatbeltInvocation(
 		for (const key of spec.unsetEnv ?? []) envPrefix.push("-u", key);
 		for (const [key, value] of setEnv) envPrefix.push(`${key}=${value}`);
 	}
-	return { file: executable, args: ["-p", profile, ...params, ...envPrefix, ...argv] };
+	const egressPrefix =
+		spec.egressBridge !== undefined && spec.egressBridge.kind === "loopback"
+			? loopbackSetupArgv(spec.egressBridge.port)
+			: [];
+	return { file: executable, args: ["-p", profile, ...params, ...envPrefix, ...egressPrefix, ...argv] };
 }

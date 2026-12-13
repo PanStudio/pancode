@@ -3,6 +3,7 @@
 import type { ChildProcess } from "node:child_process";
 import type net from "node:net";
 import { sandboxAvailability, sandboxNetworkIsolation } from "./availability.js";
+import { egressSetupHelper } from "./egress/helper.js";
 import { egressGrants } from "./egress/policy.js";
 import type { EgressProxy, EgressReceipt } from "./egress/proxy.js";
 import { EGRESS_PROXY_PORT, MODEL_ROUTE_PORT, WEB_FETCH_PROXY_PORT } from "./egress/setup.js";
@@ -87,6 +88,8 @@ export function planIsolatedWorkerLaunch(input: IsolatedWorkerLaunchInput): Isol
 	} catch (error) {
 		return { kind: "refused", message: message(error) };
 	}
+	const helper = egressSetupHelper();
+	if (helper instanceof Error) return refused(`sandbox: ${helper.message}; the command was not run`);
 	let invocation: ReturnType<typeof composeWorkerSandboxInvocation>;
 	try {
 		invocation = composeWorkerSandboxInvocation(
@@ -95,7 +98,7 @@ export function planIsolatedWorkerLaunch(input: IsolatedWorkerLaunchInput): Isol
 			input.cwd,
 			availability,
 			masks,
-			true,
+			{ kind: "namespace", helper, port: EGRESS_PROXY_PORT },
 			null,
 			{ extraPorts: [MODEL_ROUTE_PORT, WEB_FETCH_PROXY_PORT] },
 		);

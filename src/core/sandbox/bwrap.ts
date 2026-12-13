@@ -250,8 +250,12 @@ export function buildBwrapInvocation(
 		if (aliased !== null) pushMask(mask, aliased);
 	}
 	for (const dir of hidden) args.push("--remount-ro", dir);
+	const namespaceBridge = spec.egressBridge?.kind === "namespace" ? spec.egressBridge : undefined;
+	if (spec.egressBridge !== undefined && namespaceBridge === undefined) {
+		throw new Error("sandbox: bubblewrap supports only a namespace egress bridge");
+	}
 	// Last, so no mount shadows it: only the verified helper file, read-only, at a path every launch has.
-	if (spec.egressBridge !== undefined) args.push("--ro-bind", spec.egressBridge.helper, EGRESS_SETUP_SANDBOX_PATH);
+	if (namespaceBridge !== undefined) args.push("--ro-bind", namespaceBridge.helper, EGRESS_SETUP_SANDBOX_PATH);
 	for (const [key, value] of Object.entries(spec.setEnv ?? {})) args.push("--setenv", key, value);
 	for (const key of spec.unsetEnv ?? []) args.push("--unsetenv", key);
 	if (spec.seccompFilter !== undefined) args.push("--seccomp", String(SECCOMP_FILTER_FD));
@@ -262,9 +266,9 @@ export function buildBwrapInvocation(
 	if (retry) args.push("--json-status-fd", String(STATUS_FD));
 	args.push("--chdir", spec.cwd, "--");
 	if (retry) args.push("/bin/sh", "-c", STDERR_HANDOFF, "pancode-sandbox");
-	if (spec.egressBridge !== undefined) {
+	if (namespaceBridge !== undefined) {
 		if (spec.network) throw new Error("sandbox: an egress bridge needs an isolated network namespace");
-		args.push(...egressSetupArgv(spec.egressBridge, EGRESS_SETUP_SANDBOX_PATH));
+		args.push(...egressSetupArgv(namespaceBridge, EGRESS_SETUP_SANDBOX_PATH));
 	}
 	args.push(...sandboxCommandArgv(spec.command));
 	if (spec.seccompFilter === undefined && !retry) return { file: bwrapPath, args };

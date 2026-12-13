@@ -366,11 +366,15 @@ shown. A project layer may only lower a mode (`open`, then `proxied`, then
 settings.
 
 A connection that does not honor the proxy variables, such as SSH or a raw
-socket, fails. A server a command starts listens inside the sandbox, so
-another command in the same call can reach it on `localhost`, but your
+socket, fails. On Linux, a server a command starts listens inside the sandbox,
+so another command in the same call can reach it on `localhost`, but your
 browser cannot; start a dev server you want to open from your own shell, or
-with `unsandboxed: true`. On macOS `proxied` runs as `open`, unmonitored,
-until egress is supported there, and `/doctor` says so.
+with `unsandboxed: true`. On macOS, `proxied` commands reach the network only
+through PanCode's proxy on a per-launch loopback port with a per-launch
+password that other users' programs do not have; other loopback services and
+direct name lookups are unreachable, so a test server a command starts cannot
+be called by its own client. This macOS egress path has not yet been proven on
+a Mac.
 
 ## Workers
 
