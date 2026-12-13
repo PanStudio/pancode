@@ -5,9 +5,10 @@
  *
  * Keep this module data-only. Importing full runtime descriptors here pulls
  * every probe, provider adapter, and completion implementation in front of the
- * first interactive frame. `builtin-runtime-boot-manifest.test.ts` compares
- * this projection with the canonical descriptors so the cheap copy cannot
- * silently drift.
+ * first interactive frame. Nothing compares this projection with the
+ * canonical descriptors since the test that did was removed (9902c3470e), so
+ * a descriptor change to an id, `credentialsEnvVar` or `decide()` is copied
+ * here by hand.
  */
 
 import type {
