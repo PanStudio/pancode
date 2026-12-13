@@ -17,8 +17,10 @@ import { type CodeStepRowV1, codeStepsReport } from "../domains/telemetry/read-m
 import { loadRunTelemetrySource } from "../domains/telemetry/telemetry-source.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { sanitizeBounded } from "./fleet-view-model.js";
+import { leafUsage } from "./lib/help.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const USAGE = "usage: pancode fleet code-steps <rootId> [--json]";
+const USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet code-steps")}`;
 
 export function runFleetCodeSteps(args: readonly string[]): number {
 	if (args.includes("--help") || args.includes("-h")) {

@@ -3,10 +3,11 @@
 import { formatElapsed } from "../core/format-time.js";
 import type { JobRecord } from "../core/job-types.js";
 import { jobIsComplete } from "../domains/scheduling/index.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { JobOperations } from "./job-types.js";
 import { monitorToolSurface } from "./monitor-surface.js";
 import { OPERATOR_MAIL_YIELD_TEXT, type ToolInvokeOptions } from "./registry/contract.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 function jobLine(job: JobRecord): string {
 	const deliveryDuration = job.delivery?.durationMs !== undefined ? ` (${formatElapsed(job.delivery.durationMs)})` : "";
@@ -143,7 +144,7 @@ export async function runJobMonitor(
 	};
 }
 
-export function createJobMonitorTool(jobs: JobOperations): ToolSpec {
+export function createJobMonitorTool(jobs: JobOperations): BuiltinToolSurface {
 	return {
 		...monitorToolSurface,
 		async run(args, options) {

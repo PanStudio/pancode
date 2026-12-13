@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isRelativeCommandPath } from "../../core/command-token.js";
-import { type ShellCommandStep, shellCommandSteps } from "./command-path-walks.js";
-import { normalizedGitCommands } from "./git-command-normalization.js";
+import type { CommandStepReading } from "./command-reading.js";
+import { readCommand } from "./command-reading.js";
+import { classifyBashGit } from "./git-policy.js";
 
 /**
  * Containment at autonomy default: containment first, judgment second, asking
@@ -229,7 +230,7 @@ function nameOutwardReason(name: string, args: ReadonlyArray<string>): string | 
  * hash entry rebinds the name it defines. Such a name is not read as that CLI,
  * so at default and contained yolo the line stays sandboxed.
  */
-function reboundNames(command: string, steps: ReadonlyArray<ShellCommandStep>): (name: string) => boolean {
+function reboundNames(command: string, steps: ReadonlyArray<CommandStepReading>): (name: string) => boolean {
 	if (
 		PATH_ASSIGNMENT.test(command) ||
 		LOADER_ASSIGNMENT.test(command) ||
@@ -255,14 +256,9 @@ function reboundNames(command: string, steps: ReadonlyArray<ShellCommandStep>): 
  * only sends the call through the safety judge.
  */
 export function outwardShellReason(command: string): string | null {
-	const steps = shellCommandSteps(command);
+	const steps = readCommand(command).steps();
 	const rebound = reboundNames(command, steps);
-	if (
-		!rebound("git") &&
-		normalizedGitCommands(command).some(
-			(candidate) => /^git push(?:\s|$)/u.test(candidate) && !/(?:^|\s)--dry-run(?:\s|$)/u.test(candidate),
-		)
-	) {
+	if (!rebound("git") && classifyBashGit(command)?.effects.pushes === true) {
 		return "git push publishes commits";
 	}
 	for (const step of steps) {
@@ -340,7 +336,5 @@ export const SNAPSHOT_RECOVERABLE_GIT_PATTERNS: ReadonlySet<string> = new Set([
 
 /** True when a `git clean` in the command also removes ignored files, which no snapshot keeps. */
 export function cleansIgnoredFiles(command: string): boolean {
-	return normalizedGitCommands(command).some(
-		(candidate) => /^git clean\b/u.test(candidate) && /\s-(?!-)[A-Za-z]*[xX]/u.test(candidate),
-	);
+	return classifyBashGit(command)?.effects.cleansIgnored === true;
 }

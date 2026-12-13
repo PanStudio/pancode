@@ -7,6 +7,7 @@ import { isSameOrDescendant } from "../core/path-containment.js";
 import { ToolNames } from "../core/tool-names.js";
 import { DIFF_SKIPPED_NOTE } from "../core/views/diff-rows.js";
 import { StringEnum } from "../engine/ai.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import {
 	applyEditsToNormalizedContent,
 	applyLargeExactEdits,
@@ -30,7 +31,7 @@ import {
 } from "./notebook-edit.js";
 import { resolveMutationTarget } from "./path-utils.js";
 import { hookLandingRefusal, publishTargetAdmission } from "./tool-landing.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 const DIFF_LIMIT = 1024 * 1024;
 const VALIDATION_CHUNK = 64 * 1024;
@@ -106,7 +107,7 @@ const CELLS_SHAPE_REFUSAL =
 const EDITS_SHAPE_REFUSAL =
 	'edit: nothing changed. edits must be an array of objects, each with exactly two string fields: [{"oldText":"<exact text now in the file>","newText":"<replacement>"}]. Example: {"path":"src/app.py","edits":[{"oldText":"retries = 3","newText":"retries = 5"}]}. Send the array itself, with every oldText and newText inside its own object.';
 
-export const editTool: ToolSpec = {
+export const editTool: BuiltinToolSurface = {
 	name: ToolNames.Edit,
 	description:
 		"Edit one file with exact text replacements. Each oldText must match a unique region of the original file; matching tries exact text first, then quote/dash/NFKC and trailing-space normalization, then indentation relaxation. Several non-overlapping edits to one file go in one call. Files above 1 MiB require exact matches and skip diffs to bound allocation. Refuses NUL bytes, invalid UTF-8, and mixed or bare-CR line endings. LF replacement text adopts the file's LF or CRLF endings; the UTF-8 BOM is preserved. On a .ipynb notebook oldText matches cell source as read shows it, cells replaces, inserts or deletes whole cells, and a changed code cell loses its stale outputs. Publishes atomically through symlinks with mode bits preserved. External writers are not locked; the last rename wins. Returned file identities describe publication, not a precondition on an earlier model read.",
@@ -115,8 +116,6 @@ export const editTool: ToolSpec = {
 		edits: Type.Optional(Type.Array(editEntrySchema, { description: "One or more targeted replacements." })),
 		cells: Type.Optional(Type.Array(cellOperationSchema, { description: "Notebook cell changes." })),
 	}),
-	baseActionClass: "write",
-	executionMode: "sequential",
 	prepareArguments: prepareEditArguments,
 	async run(rawArgs, options): Promise<ToolResult> {
 		// Normalize here too so direct run() callers (not just registry-admitted

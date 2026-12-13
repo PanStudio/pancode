@@ -6,4 +6,6 @@ export const spec = defineCommandSpec({
 	path: ["models"],
 	summary: "list models for configured connections",
 	hidden: false,
+	usage: "models [<search>] [--connection <id>] [--json] [--offline]",
+	effects: ["read", "network"],
 });

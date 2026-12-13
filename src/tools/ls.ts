@@ -7,6 +7,7 @@ import { Type } from "typebox";
 import { packedSourceDirectory, packedSourcePathsUnder } from "../core/source-pack.js";
 import { ToolNames } from "../core/tool-names.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import {
 	commitObservationReservation,
 	finalizeObservation,
@@ -18,7 +19,7 @@ import {
 import { resolveReadPath } from "./path-utils.js";
 import { newSearchCompleteness, skipSearchPath } from "./spawn-hygiene.js";
 import { hookLandingRefusal } from "./tool-landing.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 import { truncateHead } from "./truncate.js";
 
 const DEFAULT_LIMIT = 500;
@@ -190,7 +191,7 @@ async function selectListing(
 	};
 }
 
-export const lsTool: ToolSpec = {
+export const lsTool: BuiltinToolSurface = {
 	name: ToolNames.Ls,
 	description:
 		'List directory entries alphabetically, "/" after directories, dotfiles included; symlinks render as name@ -> target, broken links as name@ (broken), and inaccessible entries are marked and counted.',
@@ -198,8 +199,6 @@ export const lsTool: ToolSpec = {
 		path: Type.Optional(Type.String({ description: "Directory to list." })),
 		limit: Type.Optional(Type.Number({ description: `Max entries (default ${DEFAULT_LIMIT}).` })),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 	async run(args, options): Promise<ToolResult> {
 		const rootArg = typeof args.path === "string" ? args.path : ".";
 		const root = resolveReadPath(rootArg);

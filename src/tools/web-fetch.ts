@@ -3,7 +3,8 @@
 import { neutralizeFraming } from "../core/reminder-framing.js";
 import { timeoutAbortReason } from "../core/timeout-reason.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import type { ToolResult } from "./tool-spec.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 import type { WebFetchNetworkDependencies } from "./web-fetch-network.js";
 import { fetchWebUrl } from "./web-fetch-network.js";
@@ -947,7 +948,7 @@ function formatOutput(args: {
 	return capOutput(`${UNTRUSTED_CONTENT_BANNER}\n${lines.join("\n")}`, args.maxBytes);
 }
 
-export const webFetchTool: ToolSpec = {
+export const webFetchTool: BuiltinToolSurface = {
 	...webFetchToolSurface,
 	async run(args, options): Promise<ToolResult> {
 		const urlArg = typeof args.url === "string" ? args.url : null;
@@ -1118,7 +1119,7 @@ const WEB_READ_ARGUMENT_KEYS = ["url", "timeout_ms", "max_bytes", "format"] as c
  * caps apply. Only the message prefix changes, so an error names the tool
  * that was called.
  */
-export const webReadTool: ToolSpec = {
+export const webReadTool: BuiltinToolSurface = {
 	...webReadToolSurface,
 	async run(args, options): Promise<ToolResult> {
 		const projected: Record<string, unknown> = {};

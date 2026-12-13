@@ -61,7 +61,5 @@ export function createContextToolSurface(
 			include_tree: Type.Optional(Type.Boolean({ description: "skills: list files." })),
 			file: Type.Optional(Type.String({ description: "skills: MCP skill file path." })),
 		}),
-		baseActionClass: "read",
-		executionMode: "parallel",
 	};
 }

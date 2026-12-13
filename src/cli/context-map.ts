@@ -13,9 +13,11 @@ import type { Codewiki } from "../domains/context/codewiki/schema.js";
 import { updatePancodeState } from "../domains/context/state.js";
 import { buildRepoMap, renderRepoMap } from "../domains/context/wiki/repo-map.js";
 import { publishFileAtomically, withFileMutationQueue } from "../tools/file-mutation-queue.js";
+import { leafUsage } from "./lib/help.js";
+import { leaves as contextLeaves } from "./specs/context.js";
 
 const HELP = `Usage:
-  pancode context map [--out <path>] [--json]
+  pancode ${leafUsage(contextLeaves, "context map")}
 
 Create a standalone interactive HTML map from current repository evidence,
 without model calls or a separate renderer. Builds or refreshes the index.

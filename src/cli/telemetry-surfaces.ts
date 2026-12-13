@@ -20,11 +20,13 @@ import {
 } from "../domains/telemetry/read-model-side-surfaces.js";
 import { formatColumns } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
-export const SURFACES_HELP = `pancode telemetry surfaces [<session> | --session <id>] [--json]
+export const SURFACES_HELP = `pancode ${leafUsage(telemetryLeaves, "telemetry surfaces")}
 
 surfaces lists every side surface (memory, compaction, the safety judge, triage,
 prewarm and the rest) with its calls by disposition, its output tokens and how

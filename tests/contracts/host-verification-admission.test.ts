@@ -17,6 +17,7 @@ import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispa
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { createSessionCodeConsent } from "../../src/domains/safety/session-code-consent.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { formatDispatchOutput } from "../../src/tools/dispatch-output.js";
 import type { PermissionRequiredMeta } from "../../src/tools/registry/contract.js";
@@ -88,10 +89,13 @@ it("refuses a dispatch whose host check the direct verify call would not admit, 
 			},
 		} as unknown as DispatchContract;
 		registry.register(
-			createDispatchTool({
-				dispatch: contract,
-				getAgentSpecs: () => [{ id: "coder", capabilityClass: "workspace-edit" }] as never,
-			}),
+			builtin(
+				createDispatchTool({
+					dispatch: contract,
+					getAgentSpecs: () => [{ id: "coder", capabilityClass: "workspace-edit" }] as never,
+				}),
+				{ path: "src/tools/dispatch.ts", scope: "core" },
+			),
 		);
 		const dispatchWith = (checks: string[]) =>
 			registry.invoke({
@@ -197,10 +201,13 @@ it("parks an attended dispatch whose test-runner check needs the session's conse
 			},
 		} as unknown as DispatchContract;
 		registry.register(
-			createDispatchTool({
-				dispatch: contract,
-				getAgentSpecs: () => [{ id: "coder", capabilityClass: "workspace-edit" }] as never,
-			}),
+			builtin(
+				createDispatchTool({
+					dispatch: contract,
+					getAgentSpecs: () => [{ id: "coder", capabilityClass: "workspace-edit" }] as never,
+				}),
+				{ path: "src/tools/dispatch.ts", scope: "core" },
+			),
 		);
 		const asks: PermissionRequiredMeta[] = [];
 		const details: string[] = [];
@@ -256,10 +263,13 @@ it("asks once for a multi-task dispatch that needs the session's test-runner con
 			},
 		} as unknown as DispatchContract;
 		registry.register(
-			createDispatchTool({
-				dispatch: contract,
-				getAgentSpecs: () => [{ id: "coder", capabilityClass: "workspace-edit" }] as never,
-			}),
+			builtin(
+				createDispatchTool({
+					dispatch: contract,
+					getAgentSpecs: () => [{ id: "coder", capabilityClass: "workspace-edit" }] as never,
+				}),
+				{ path: "src/tools/dispatch.ts", scope: "core" },
+			),
 		);
 		const asks: Array<{ meta: PermissionRequiredMeta; actionClass: string; detail: string }> = [];
 		registry.onPermissionRequired((_call, decision, meta) => {
@@ -350,13 +360,16 @@ it("admits a compete whose operator turn names `npm test`, moving the check and 
 			},
 		} as unknown as DispatchContract;
 		registry.register(
-			createDispatchTool({
-				dispatch: contract,
-				getAgentSpecs: () => [{ id: "coder", capabilityClass: "workspace-edit" }] as never,
-				getAutonomy: () => "yolo",
-				captureWorkerContext: () =>
-					({ messages: [{ role: "user", content: "Run npm test to verify, and compete on this edit." }] }) as never,
-			}),
+			builtin(
+				createDispatchTool({
+					dispatch: contract,
+					getAgentSpecs: () => [{ id: "coder", capabilityClass: "workspace-edit" }] as never,
+					getAutonomy: () => "yolo",
+					captureWorkerContext: () =>
+						({ messages: [{ role: "user", content: "Run npm test to verify, and compete on this edit." }] }) as never,
+				}),
+				{ path: "src/tools/dispatch.ts", scope: "core" },
+			),
 		);
 		const verdict = await registry.invoke({
 			tool: "dispatch",
@@ -422,10 +435,13 @@ it("admits a toolchain check verify lists in a Python project and seals the argv
 			},
 		} as unknown as DispatchContract;
 		registry.register(
-			createDispatchTool({
-				dispatch: contract,
-				getAgentSpecs: () => [{ id: "coder", capabilityClass: "workspace-edit" }] as never,
-			}),
+			builtin(
+				createDispatchTool({
+					dispatch: contract,
+					getAgentSpecs: () => [{ id: "coder", capabilityClass: "workspace-edit" }] as never,
+				}),
+				{ path: "src/tools/dispatch.ts", scope: "core" },
+			),
 		);
 		const verdict = await registry.invoke({
 			tool: "dispatch",

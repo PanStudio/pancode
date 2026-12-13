@@ -20,10 +20,10 @@ import {
 } from "../domains/evidence/index.js";
 import { formatColumns, printError } from "./argv.js";
 import { runEvidenceDetail } from "./evidence-detail.js";
+import { leaves as evidenceLeaves } from "./specs/evidence.js";
 import { truncate } from "./text-layout.js";
 
-const HELP = `pancode evidence inspect <runId> [--json] [--exit-code]
-pancode evidence list [--json]
+const HELP = `${evidenceLeaves.map((leaf) => `pancode ${leaf.usage}`).join("\n")}
 
 Inspect a finished run's evidence: its seal's verdict and the assessment the run
 journaled before sealing. Each run is assessed when it settles; there is nothing

@@ -9,6 +9,7 @@ import { relativePathEscapes } from "../core/path-containment.js";
 import type { SandboxLaunchRecord } from "../core/sandbox/launch-record.js";
 import { ToolNames } from "../core/tool-names.js";
 import { StringEnum } from "../engine/ai.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { resolveRgBinary } from "./executables.js";
 import {
 	compileGlobRegex,
@@ -44,7 +45,7 @@ import {
 	validateSearchPatternSize,
 } from "./spawn-hygiene.js";
 import { hookLandingRefusal } from "./tool-landing.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 import { GREP_MAX_LINE_LENGTH, truncateHead, truncateLine } from "./truncate.js";
 
 const DEFAULT_LIMIT = 100;
@@ -613,7 +614,7 @@ async function fallbackGrep(input: FallbackSearchInput): Promise<ToolResult> {
 	});
 }
 
-export const grepTool: ToolSpec = {
+export const grepTool: BuiltinToolSurface = {
 	name: ToolNames.Grep,
 	description: `Search file contents with ripgrep. mode=content (default): matching lines with path and line number; files: matching paths; count: per-file counts. Respects .gitignore and skips generated dirs unless include_ignored=true (the no-rg fallback skips generated dirs only). Unreadable, binary, over-20MB files and symlinks are reported skipped. ${DEFAULT_LIMIT} matches by default; a truncated result says how to continue.`,
 	parameters: Type.Object({
@@ -627,8 +628,6 @@ export const grepTool: ToolSpec = {
 		limit: Type.Optional(Type.Number({ description: "Max matches." })),
 		include_ignored: Type.Optional(Type.Boolean({ description: "Also search gitignored and generated paths." })),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 	async run(args, options): Promise<ToolResult> {
 		const pattern = typeof args.pattern === "string" && args.pattern.length > 0 ? args.pattern : null;
 		if (!pattern) return { kind: "error", message: "grep: missing pattern argument" };

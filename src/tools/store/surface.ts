@@ -137,8 +137,6 @@ export const storeToolSurface: ToolSurface = {
 			Type.Array(Type.String(), { description: "put and note: the <tag>:<blob> refs this blob was made from." }),
 		),
 	}),
-	baseActionClass: "read",
-	executionMode: "sequential",
 	prepareArguments: prepareStoreArguments,
 	prepareAdmissionArguments: (args) => prepareStoreAdmissionArguments(args),
 };

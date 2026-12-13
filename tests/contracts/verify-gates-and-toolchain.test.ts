@@ -48,6 +48,7 @@ import { transcriptDetail } from "../../src/interactive/transcript-detail.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import { mapAutonomy } from "../../src/lib/autonomy/autonomy.js";
 import { bashTool } from "../../src/tools/bash.js";
+import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { runVectorTool } from "../../src/tools/safe-exec.js";
 import { discoverDeclaredChecks } from "../../src/tools/verify/discovery.js";
@@ -118,8 +119,8 @@ describe("sandbox trojan", () => {
 			scratchRoots: () => [],
 			containment: () => ({ sandbox: true, snapshots: false }),
 		});
-		registry.register(bashTool);
-		registry.register(verifyTool);
+		registry.register(builtin(bashTool, { path: "src/tools/bash.ts", scope: "core" }));
+		registry.register(builtin(verifyTool, { path: "src/tools/verify/index.ts", scope: "core" }));
 		const verdict = await registry.invoke(call);
 		const label = JSON.stringify(call.args);
 		strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? `${label}: ${verdict.reason}` : label);
@@ -445,7 +446,7 @@ describe("task gates", () => {
 				containable: true,
 			});
 			const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), principal: "worker" });
-			registry.register(verifyTool);
+			registry.register(builtin(verifyTool, { path: "src/tools/verify/index.ts", scope: "core" }));
 			const inside = await registry.invoke({ tool: ToolNames.Verify, args: { check: "gate-1" } });
 			const ran = (verdict: typeof inside) => (verdict.kind === "ok" ? verdict.result.kind : verdict.kind);
 			strictEqual(ran(inside), "ok", JSON.stringify(inside));
@@ -484,13 +485,18 @@ describe("task gates", () => {
 				readOnly: true,
 				readOnlyShellConfined: () => false,
 			});
-			registry.register({
-				...verifyTool,
-				run: async (args) => {
-					ran.push(args);
-					return { kind: "ok", output: "" };
-				},
-			});
+			registry.register(
+				builtin(
+					{
+						...verifyTool,
+						run: async (args) => {
+							ran.push(args);
+							return { kind: "ok", output: "" };
+						},
+					},
+					{ path: "src/tools/verify/index.ts", scope: "core" },
+				),
+			);
 			const verdict = await registry.invoke(call);
 			strictEqual(verdict.kind, "blocked");
 			if (verdict.kind === "blocked") match(verdict.reason, /unverified: no OS sandbox/u);

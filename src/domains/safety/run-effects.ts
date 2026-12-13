@@ -8,7 +8,6 @@ import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.j
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot, projectLookupDirs } from "../../core/project-root.js";
 import { shellJoin } from "../../core/shell-quote.js";
-import { scanShellLike } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
@@ -26,11 +25,11 @@ import {
 	validationCommandOf,
 } from "./check-classifier.js";
 import { shellStatusMasked } from "./check-command-shape.js";
+import { type CommandStepReading, readCommand, stepsOf } from "./command-reading.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
 import { detectAllValidationCommands, observedValidationCommand } from "./protected-artifacts.js";
 import { COMPOUND_COMMAND_WORDS } from "./shell-command-verdict.js";
-import { type ShellStep, shellSteps } from "./shell-segments.js";
 
 /**
  * What a run's own tool calls show it did to the workspace.
@@ -603,17 +602,17 @@ function splitGroundingBashChecks(
 	if (all.length === 0) return { attributable: [], unattributable: [] };
 	if (statusAttributable) return { attributable: all, unattributable: [] };
 	if (shellStatusMasked(command)) return { attributable: [], unattributable: all };
-	const tokens = scanShellLike(command, true);
+	const tokens = readCommand(command).bodyless;
 	if (tokens.at(-1)?.operator === true && tokens.at(-1)?.value === "&") {
 		return { attributable: [], unattributable: all };
 	}
-	const steps = shellSteps(tokens);
+	const steps = stepsOf(tokens);
 	if (
 		steps.length === 0 ||
 		steps.some(
 			(step) =>
-				step.opens > 0 ||
-				step.closes > 0 ||
+				(step.opens ?? 0) > 0 ||
+				(step.closes ?? 0) > 0 ||
 				step.tokens.some((token) => token.hiddenContent === true || token.unterminated === true) ||
 				step.argv.slice(0, (step.index ?? step.argv.length) + 1).some((word) => COMPOUND_COMMAND_WORDS.has(word)) ||
 				(step.index !== null && ERREXIT_ABORTING_BUILTINS.has(step.argv[step.index] ?? "")),
@@ -621,11 +620,12 @@ function splitGroundingBashChecks(
 	) {
 		return { attributable: [], unattributable: all };
 	}
-	const lists: ShellStep[][] = [];
-	let current: ShellStep[] = [];
+	const lists: CommandStepReading[][] = [];
+	let current: CommandStepReading[] = [];
 	for (const step of steps) {
 		current.push(step);
-		if (step.joinedBy === ";" || step.joinedBy === null) {
+		const joinedBy = step.joinedBy ?? null;
+		if (joinedBy === ";" || joinedBy === null) {
 			lists.push(current);
 			current = [];
 		}

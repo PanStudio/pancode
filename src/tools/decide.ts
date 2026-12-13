@@ -4,7 +4,8 @@ import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import type { DecisionBoardStore } from "../domains/session/decision-board.js";
 import { decisionRef } from "../domains/session/entries.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import type { ToolResult } from "./tool-spec.js";
 import { byteLength } from "./truncate-utf8.js";
 
 /**
@@ -64,7 +65,7 @@ function boundedAlternatives(value: unknown): string[] | Error {
 	return alternatives;
 }
 
-export function createDecideTool(deps: DecideToolDeps = {}): ToolSpec {
+export function createDecideTool(deps: DecideToolDeps = {}): BuiltinToolSurface {
 	return {
 		name: ToolNames.Decide,
 		description:
@@ -101,10 +102,6 @@ export function createDecideTool(deps: DecideToolDeps = {}): ToolSpec {
 				}),
 			),
 		}),
-		// Read class on purpose: the only effect is one session-ledger append,
-		// so it must stay available at every autonomy level without a prompt.
-		baseActionClass: "read",
-		executionMode: "sequential",
 		async run(args): Promise<ToolResult> {
 			const given = boundedText(args.key, "key", DECIDE_CAPS.keyBytes);
 			if (given instanceof Error) return { kind: "error", message: given.message };

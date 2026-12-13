@@ -23,6 +23,7 @@ import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
 import type { BackgroundWork } from "./background-work.js";
 import { BACKGROUND_SHELL_PREFIX, backgroundShellLabel } from "./background-work.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import {
 	collectiveRequestsAwaitingMain,
@@ -36,7 +37,7 @@ import { monitorFleetRoot } from "./monitor-fleet.js";
 import { listJobMonitor, runJobMonitor } from "./monitor-jobs.js";
 import { monitorToolSurface } from "./monitor-surface.js";
 import { OPERATOR_MAIL_YIELD_TEXT, type OperatorMailChannel, type ToolInvokeOptions } from "./registry/contract.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 import type { FinishedRun } from "./worker-evidence.js";
 
@@ -815,7 +816,7 @@ async function runCollect(
 	}
 }
 
-export function createMonitorTool(deps: MonitorToolDeps): ToolSpec {
+export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 	return {
 		...monitorToolSurface,
 		async run(args, options): Promise<ToolResult> {

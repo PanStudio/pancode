@@ -5,16 +5,13 @@ import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import {
 	BARE_WRAPPER_SHELLS,
-	COMMAND_SEPARATORS,
 	SHELL_REDIRECTIONS,
 	scanShellLike,
 	shellCommandArguments,
 	shellCommandWords,
 	splitSegments,
 } from "../../core/shell-scan.js";
-import { checkWordOf } from "./check-prefix.js";
-import { withoutHeredocBodies } from "./heredoc-bodies.js";
-import { checkStepMatch } from "./validation-check-match.js";
+import { readCommand } from "./command-reading.js";
 
 /** Shells whose `-c` argument is a script this scanner has to read as a command line. */
 const INNER_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash"]);
@@ -174,7 +171,8 @@ function collectScriptSources(
 		if (script === undefined || depth >= INNER_SHELL_MAX_DEPTH) named = false;
 		else if (!collectScriptSources(script, depth + 1, sourced, sources, home)) named = false;
 	};
-	for (const segment of splitSegments(scanShellLike(command))) {
+	const tokens = depth === 0 ? readCommand(command).tokens : scanShellLike(command);
+	for (const segment of splitSegments(tokens)) {
 		for (const token of segment) {
 			for (const substitution of token.substitutions ?? []) nested(substitution);
 		}
@@ -254,48 +252,13 @@ function standardInputFile(segment: ReadonlyArray<ShellToken>): ShellToken | nul
 	return input;
 }
 
-/** Shell source that cannot be inspected must keep the one-shot confirmation rail. */
-export function hasUnparsedShellScript(command: string, depth = 0): boolean {
-	for (const segment of splitSegments(scanShellLike(command))) {
-		const script = segmentShellScript(shellCommandArguments(segment));
-		if (script === undefined) return true;
-		if (script !== null && (depth >= INNER_SHELL_MAX_DEPTH || hasUnparsedShellScript(script, depth + 1))) return true;
-		for (const token of segment) {
-			for (const substitution of token.substitutions ?? []) {
-				if (depth >= INNER_SHELL_MAX_DEPTH || hasUnparsedShellScript(substitution, depth + 1)) return true;
-			}
-		}
-	}
-	return false;
-}
-
-/**
- * A command's segments, with every `sh -c '<script>'` wrapper followed by the
- * segments of the script it runs. The wrapper segment itself is kept: a
- * scanner that reads its operands (`cp`, `tee`) must still see them.
- */
-export function expandedShellSegments(command: string, depth = 0, skipHeredocBodies = false): ShellToken[][] {
-	const segments = splitSegments(scanShellLike(skipHeredocBodies ? withoutHeredocBodies(command, true) : command));
-	if (depth >= INNER_SHELL_MAX_DEPTH) return segments;
-	const out: ShellToken[][] = [];
-	for (const segment of segments) {
-		out.push(segment);
-		for (const nested of substitutionSegments(segment, depth, skipHeredocBodies)) out.push(nested);
-		const script = segmentShellScript(shellCommandArguments(segment));
-		if (typeof script === "string") {
-			for (const nested of expandedShellSegments(script, depth + 1, skipHeredocBodies)) out.push(nested);
-		}
-	}
-	return out;
-}
-
 /**
  * The script when the whole command is one `sh -c '<script>'` invocation and
  * nothing else. The policy engine recognizes such a command by its inner
  * script rather than treating `sh` as an unrecognized executable.
  */
 export function inlineShellScript(command: string): string | null {
-	const segments = splitSegments(scanShellLike(command));
+	const segments = splitSegments(readCommand(command).tokens);
 	if (segments.length !== 1) return null;
 	const segment = segments[0];
 	if (segment === undefined) return null;
@@ -311,7 +274,7 @@ export function inlineShellScript(command: string): string | null {
  * would run unexamined.
  */
 export function bareInlineShellScript(command: string): string | null {
-	const segments = splitSegments(scanShellLike(command));
+	const segments = splitSegments(readCommand(command).tokens);
 	if (segments.length !== 1) return null;
 	const segment = segments[0];
 	if (segment === undefined || segment.some((token) => token.operator)) return null;
@@ -333,93 +296,10 @@ export function bareInlineShellScript(command: string): string | null {
  */
 export const SHELL_SETUP_STEPS: ReadonlySet<string> = new Set(["cd", "pushd", "popd", "source", ".", "export", "set"]);
 
-export interface ShellStep {
-	tokens: ShellToken[];
-	argv: string[];
-	/** The command word: what the step runs as written, wrappers included, for every reader but a check's. */
-	index: number | null;
-	/**
-	 * The word a check reader judges: past every built-in prefix ({@link builtinCommandIndex}), and past a declared
-	 * wrapper when the command behind it is a check (FX-44). It names the check only; what the step writes or deletes is
-	 * read from `index`.
-	 */
-	check: number | null;
-	/** `check` stands behind a declared wrapper, a program that may write before the check it runs (FX-44). */
-	declared: boolean;
-	/** The separator joining this step to the next; `""` where two separators meet, null for the last step. */
-	joinedBy: string | null;
-	/** Subshells `(` opened right before this step, and closed `)` right after it. */
-	opens: number;
-	closes: number;
-}
-
-export function shellSteps(tokens: ReadonlyArray<ShellToken>): ShellStep[] {
-	const steps: ShellStep[] = [];
-	let current: ShellToken[] = [];
-	let separator: string | null = null;
-	let opens = 0;
-	const endStep = () => {
-		if (current.length === 0) return;
-		const previous = steps.at(-1);
-		if (previous !== undefined) previous.joinedBy = separator;
-		separator = null;
-		const argv = shellCommandArguments(current);
-		const index = commandTokenIndex(argv);
-		// A step that runs a check behind a built-in prefix or a declared wrapper is read as that check (FX-44).
-		const check = checkWordOf(argv, checkStepMatch);
-		steps.push({
-			tokens: current,
-			argv,
-			index,
-			check: check.index,
-			declared: check.declared,
-			joinedBy: null,
-			opens,
-			closes: 0,
-		});
-		opens = 0;
-		current = [];
-	};
-	for (const token of tokens) {
-		if (token.operator && COMMAND_SEPARATORS.has(token.value)) {
-			endStep();
-			// A subshell's status is its last command's, so `(cd lib && make) && npm test` joins `make` to the check by `&&`.
-			if (token.value === "(") opens += 1;
-			else if (token.value === ")") {
-				const last = steps.at(-1);
-				if (opens > 0) opens -= 1;
-				else if (last !== undefined) last.closes += 1;
-			}
-			if (token.value === "(" || token.value === ")") continue;
-			// Two separators in a row (`) ;`) join no simple pair, so neither can hand a change to a check.
-			separator = separator === null && steps.length > 0 ? token.value : "";
-			continue;
-		}
-		current.push(token);
-	}
-	endStep();
-	return steps;
-}
-
 /** A word with its leading home reference replaced by `home`, when the shell would expand it. */
 export function homeExpanded(token: ShellToken, home: string | undefined): string {
 	if (home === undefined || token.homeRelative !== true) return token.value;
 	const reference = /^(?:\$\{HOME\}|\$HOME|~)/u.exec(token.value)?.[0] ?? "";
 	// HOME=/ leaves an empty base, and `~` alone would then expand to nothing.
 	return `${home.replace(/\/+$/u, "")}${token.value.slice(reference.length)}` || "/";
-}
-
-/**
- * The segments of the substitutions a segment's words carry, read as child
- * commands; they run before the segment's own command does.
- */
-export function substitutionSegments(
-	tokens: ReadonlyArray<ShellToken>,
-	depth: number,
-	skipHeredocBodies = false,
-): ShellToken[][] {
-	if (depth >= INNER_SHELL_MAX_DEPTH) return [];
-	return tokens.flatMap((token) =>
-		(token.substitutions ?? []).flatMap((script) => expandedShellSegments(script, depth + 1, skipHeredocBodies)),
-	);
 }

@@ -18,6 +18,7 @@
 
 import { normalizeGatewayArguments } from "./gateway-envelope.js";
 import {
+	BUILTIN_TOOLS,
 	type BuiltinToolName,
 	isBuiltinToolName,
 	isHarnessExtensionToolName,
@@ -77,65 +78,9 @@ export function coordinatorToolPlacement(name: string, tui: boolean): ToolPlacem
 	return COORDINATOR_DIRECT_TOOLS.has(name) || (tui && TUI_COORDINATOR_DIRECT_TOOLS.has(name)) ? "direct" : "gateway";
 }
 
-/**
- * Builtin placement. Direct: the fundamental coding operations, context and
- * repository understanding, executable verification, the script runner, the
- * gateway itself, and the ORCHESTRATE and INTERACT planes (operator decision,
- * v0.4.9 handoff §5). Gateway: everything secondary, discovered on demand.
- */
-export const TOOL_PLACEMENT: Readonly<Record<BuiltinToolName, ToolPlacement>> = {
-	[ToolNames.Read]: "direct",
-	[ToolNames.Evidence]: "gateway",
-	[ToolNames.Detail]: "gateway",
-	[ToolNames.Grep]: "direct",
-	[ToolNames.Find]: "direct",
-	[ToolNames.Ls]: "direct",
-	[ToolNames.Count]: "direct",
-	[ToolNames.CodeNav]: "direct",
-	[ToolNames.Context]: "direct",
-	[ToolNames.SelfCompact]: "direct",
-	[ToolNames.CredentialPresent]: "gateway",
-	[ToolNames.PancodeDocs]: "gateway",
-	[ToolNames.PancodeHub]: "gateway",
-	[ToolNames.Data]: "gateway",
-	[ToolNames.Store]: "gateway",
-	[ToolNames.MemoryRecall]: "gateway",
-	[ToolNames.Write]: "direct",
-	[ToolNames.Edit]: "direct",
-	[ToolNames.Bash]: "direct",
-	[ToolNames.Git]: "gateway",
-	[ToolNames.Verify]: "direct",
-	[ToolNames.RunScript]: "direct",
-	[ToolNames.Dispatch]: "direct",
-	[ToolNames.Job]: "gateway",
-	[ToolNames.Monitor]: "direct",
-	[ToolNames.Steer]: "direct",
-	[ToolNames.Tasks]: "direct",
-	[ToolNames.Ledger]: "direct",
-	[ToolNames.Terminal]: "direct",
-	[ToolNames.Agents]: "gateway",
-	[ToolNames.Limitation]: "direct",
-	[ToolNames.Finish]: "direct",
-	[ToolNames.Decide]: "direct",
-	[ToolNames.Consult]: "direct",
-	[ToolNames.MemoryNote]: "direct",
-	[ToolNames.Vision]: "gateway",
-	[ToolNames.Browser]: "gateway",
-	[ToolNames.FleetTransfer]: "gateway",
-	[ToolNames.WebRead]: "gateway",
-	[ToolNames.WebFetch]: "gateway",
-	[ToolNames.AskUser]: "direct",
-	[ToolNames.PageOperator]: "direct",
-	[ToolNames.ConfigurePancode]: "gateway",
-	[ToolNames.RestartSession]: "gateway",
-	[ToolNames.Report]: "gateway",
-	[ToolNames.Artifact]: "gateway",
-	[ToolNames.Gateway]: "direct",
-};
-
 /** Placement of a tool by name: the builtin table, then the dynamic namespaces. Unknown names are direct. */
 export function toolPlacement(name: string): ToolPlacement {
-	if (isBuiltinToolName(name as ToolName)) return TOOL_PLACEMENT[name as BuiltinToolName];
+	if (isBuiltinToolName(name as ToolName)) return BUILTIN_TOOLS[name as BuiltinToolName].placement;
 	if (isHarnessExtensionToolName(name) || isMcpToolName(name)) return "gateway";
 	return "direct";
 }

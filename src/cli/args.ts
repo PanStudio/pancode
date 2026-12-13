@@ -13,7 +13,7 @@ import { globalFlagPositionHint, parseMaxContextTokens } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import type { RunLimitsV2 } from "./modes/run-json-schema-v2.js";
-import { RUN_FLAGS } from "./specs/manifest.js";
+import { RUN_FLAGS } from "./specs/run.js";
 
 export interface CliArgDiagnostic {
 	type: "warning" | "error";

@@ -1057,7 +1057,7 @@ describe("the limitation tool", () => {
 	it("refuses the first off-enum reason in a session with every reason listed, then files later ones (row 382)", async () => {
 		// The wave-69 luna h4 shape: prose in reason. The registry prepares the args before run, as both call paths do.
 		const call = (args: Record<string, unknown>, sessionId: string) =>
-			limitationTool.run(prepareToolArgs(limitationTool, args), { sessionId });
+			limitationTool.run(prepareToolArgs(builtin(limitationTool, SOURCE), args), { sessionId });
 		const prose = { scope: "hello.txt check", reason: "checks are not applicable to this task" };
 		const refused = await call(prose, "s382-a");
 		ok(refused.kind === "error", JSON.stringify(refused));
@@ -1120,9 +1120,10 @@ describe("the limitation tool", () => {
 	});
 
 	it("is read class, parallel, and agrees with the classifier and plane table", () => {
-		strictEqual(limitationTool.baseActionClass, "read");
-		strictEqual(limitationTool.executionMode, "parallel");
-		const errors = validateBuiltinToolPolicy([builtin(limitationTool, SOURCE)]).filter((error: string) =>
+		const registered = builtin(limitationTool, SOURCE);
+		strictEqual(registered.baseActionClass, "read");
+		strictEqual(registered.executionMode, "parallel");
+		const errors = validateBuiltinToolPolicy([registered]).filter((error: string) =>
 			error.includes(ToolNames.Limitation),
 		);
 		deepStrictEqual(errors, []);

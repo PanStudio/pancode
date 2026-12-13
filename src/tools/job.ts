@@ -26,6 +26,7 @@ import { JOB_CONDITION_LIMIT, jobExecutionTimeoutMs, normalizeJobSpec } from "..
 import type { JobController, JobExecutionContext, JobRunResult } from "../domains/scheduling/job-types.js";
 import { StringEnum } from "../engine/ai.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import {
 	attestJobCommand,
 	canonicalJobCwd,
@@ -37,7 +38,7 @@ import {
 	prepareJobConditions,
 } from "./job-command.js";
 import type { ToolInvokeOptions, ToolRegistry } from "./registry/contract.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 export interface JobToolDeps {
 	/** Read at each occurrence; absent reads as below yolo (#445). */
@@ -94,7 +95,7 @@ function jobToolResult(job: JobRecord): ToolResult {
 
 /** One parent capability; prepared arguments carry authority, never model JSON (#411). */
 export function createJobTool(deps: JobToolDeps): {
-	spec: ToolSpec;
+	spec: BuiltinToolSurface;
 	invoke(args: Record<string, unknown>, options?: { sessionId?: string }): Promise<ToolResult>;
 	runCommand(context: JobExecutionContext): Promise<JobRunResult>;
 } {
@@ -309,7 +310,7 @@ export function createJobTool(deps: JobToolDeps): {
 		}
 		return args;
 	};
-	const spec: ToolSpec = {
+	const spec: BuiltinToolSurface = {
 		name: ToolNames.Job,
 		placement: "gateway",
 		description:
@@ -379,8 +380,6 @@ export function createJobTool(deps: JobToolDeps): {
 				),
 			),
 		}),
-		baseActionClass: "dispatch",
-		executionMode: "sequential",
 		prepareAdmissionArguments: prepare,
 		disposeAdmissionArguments: (args) => {
 			prepared.delete(args);

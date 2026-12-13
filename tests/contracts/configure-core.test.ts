@@ -34,6 +34,7 @@ import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createPermissionOverlayBody } from "../../src/interactive/permission-overlay.js";
 import { admissionAutonomy } from "../../src/lib/autonomy/autonomy.js";
 import { mainApprovalRequestView } from "../../src/session-control/approval-request-facts.js";
+import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { configurePancodeApplyRefusal, createConfigurePancodeTool } from "../../src/tools/configure-pancode.js";
 import type { RegistryVerdict } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
@@ -735,7 +736,7 @@ test("configure_pancode fleet routing apply parks for the operator while its pre
 test("a headless edit of project routing settings is refused with the dispatch pin hint", async (t) => {
 	const workspace = await scratchProject(t, "pancode-configure-routing-headless-");
 	const registry = settingsRegistry(workspace, "yolo");
-	registry.register(writeTool);
+	registry.register(builtin(writeTool, { path: "src/tools/write.ts", scope: "core" }));
 	registry.onPermissionRequired(() => registry.cancelParkedCalls(HEADLESS_PERMISSION_DENIED_REASON));
 	const local = join(workspace, ".pancode", "settings.local.yaml");
 	writeFileSync(local, "fleet: {}\n");
@@ -774,16 +775,28 @@ test("headless and read-only configure_pancode only propose, while attended defa
 		ok(!/proposalId=/.test(text), text);
 	};
 	const headlessDefault = settingsRegistry(env.dir);
-	headlessDefault.register(createConfigurePancodeTool({ interactive: false, getAutonomy: () => "default" }));
+	headlessDefault.register(
+		builtin(createConfigurePancodeTool({ interactive: false, getAutonomy: () => "default" }), {
+			path: "src/tools/configure-pancode.ts",
+			scope: "core",
+		}),
+	);
 	const headlessYolo = createRegistry({
 		safety: createWorkerSafety({ cwd: env.dir }),
 		autonomy: () => "yolo",
 		scratchRoots: () => [],
 		operatorAttends: () => false,
 	});
-	headlessYolo.register(createConfigurePancodeTool({ interactive: false, getAutonomy: () => "yolo" }));
+	headlessYolo.register(
+		builtin(createConfigurePancodeTool({ interactive: false, getAutonomy: () => "yolo" }), {
+			path: "src/tools/configure-pancode.ts",
+			scope: "core",
+		}),
+	);
 	const attendedRegistry = settingsRegistry(env.dir);
-	attendedRegistry.register(createConfigurePancodeTool(attended));
+	attendedRegistry.register(
+		builtin(createConfigurePancodeTool(attended), { path: "src/tools/configure-pancode.ts", scope: "core" }),
+	);
 	let asked = 0;
 	for (const registry of [headlessDefault, headlessYolo, attendedRegistry]) {
 		registry.onPermissionRequired(() => {
@@ -841,7 +854,12 @@ test("configure_pancode apply parks on the operator card in both contained and u
 			operatorAttends: () => operatorAttends,
 			safetyJudge: judge,
 		});
-		registry.register(createConfigurePancodeTool({ interactive: true, getAutonomy: () => "yolo" }));
+		registry.register(
+			builtin(createConfigurePancodeTool({ interactive: true, getAutonomy: () => "yolo" }), {
+				path: "src/tools/configure-pancode.ts",
+				scope: "core",
+			}),
+		);
 		const asked: Array<{ actionClass: ActionClass; requestId: string }> = [];
 		registry.onPermissionRequired((_call, decision, meta) => {
 			asked.push({ actionClass: decision.classification.actionClass, requestId: meta.requestId });
@@ -886,7 +904,7 @@ test("unconfined yolo asks for project settings, mcp.yaml and hooks.yaml while w
 		scratchRoots: () => [],
 		operatorAttends: () => true,
 	});
-	unconfined.register(writeTool);
+	unconfined.register(builtin(writeTool, { path: "src/tools/write.ts", scope: "core" }));
 	let parks = 0;
 	unconfined.onPermissionRequired((_call, _decision, meta) => {
 		parks += 1;
@@ -992,7 +1010,9 @@ test("configure_pancode sets a connection's routing fields, keeps the rest, and 
 
 function createApprovalHarness(cwd: string) {
 	const registry = settingsRegistry(cwd);
-	registry.register(createConfigurePancodeTool(attended));
+	registry.register(
+		builtin(createConfigurePancodeTool(attended), { path: "src/tools/configure-pancode.ts", scope: "core" }),
+	);
 	type Card = { detail: string; card: string; terms: () => string };
 	let pending: (Card & { actionClass: ActionClass; requestId: string }) | null = null;
 	let cancelNext = false;

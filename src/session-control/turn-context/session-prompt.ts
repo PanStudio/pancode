@@ -9,7 +9,7 @@ import { providerFallbackDigests } from "../../core/provider-checkpoint-handle.j
 import { hostFramedTexts, neutralizeFraming } from "../../core/reminder-framing.js";
 import { formatReplyLanguage } from "../../core/reply-language.js";
 import { mainSessionShellSandboxed } from "../../core/sandbox/main-session.js";
-import { isBuiltinToolName, isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
+import { BUILTIN_TOOLS, isBuiltinToolName, isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import type { MemoryPromptRequest } from "../../domains/memory/prompt-cache.js";
 import { memoryCarried, memorySectionBlocks, memorySectionDelta } from "../../domains/memory/prompt-section.js";
 import type { CompiledSessionPrompt, SessionPromptInputs } from "../../domains/prompts/compiler.js";
@@ -21,7 +21,6 @@ import { engineInitialSystemPrompt, replaceEngineMessages, setEngineSystemPrompt
 import { providerCheckpointCompatibility } from "../../engine/ai.js";
 import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { capabilityArgumentShape, capabilityStarterArgs } from "../../tools/gateway/guidance.js";
-import { TOOL_PLANES } from "../../tools/policy.js";
 import { declaredCheckIds } from "../../tools/verify/resolve.js";
 import { HOST_STATUS_NOTICE_KEY, runtimeSupportsTools, toolNamesFromAgentState } from "../chat-loop/messages.js";
 import { contextOperationAwareness } from "../context-operation-awareness.js";
@@ -53,7 +52,7 @@ function collectBuiltinPromptCapabilities(toolRegistry: TurnContextScope["deps"]
 	// Every builtin's registry objective, grouped by plane in the pinned map.
 	// The compiler filters it to what this surface reaches.
 	const capabilityMap = builtinTools.flatMap((spec) => {
-		const plane = isBuiltinToolName(spec.name) ? TOOL_PLANES[spec.name]?.plane : undefined;
+		const plane = isBuiltinToolName(spec.name) ? BUILTIN_TOOLS[spec.name].plane : undefined;
 		return plane === undefined
 			? []
 			: [

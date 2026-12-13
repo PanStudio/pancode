@@ -57,21 +57,23 @@ import {
 	updateOutbox,
 } from "../domains/report/index.js";
 import { parseCommandFlags } from "./lib/flags.js";
+import { leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
 import { canSelect, promptSelect, releaseRawMode } from "./select.js";
+import { leaves as reportLeaves } from "./specs/report.js";
 
 const REPORT_HELP = `pancode report [bug|feature|question] [--title <t>] [--body-file <f> | -] [--session <id> | --last]
                   [--bundle none|mechanics [--consent debug|dataset] [--transcript [N]] [--with-tool-output]
                   [--anonymize-models]] [--credit] [--dry-run] [--yes] [--json]
                   [--on-duplicate comment|new|stop]
                   [--reply-check]
-pancode report status [--refresh] [--json]
-pancode report show <id> [--bundle]
-pancode report send <id> [--yes] [--dry-run] [--json] [--on-duplicate comment|new|stop] [--reply-check]
-pancode report forget <id>
-pancode report sweep [--json]
-pancode report selftest [--session <id>] [--consent debug|dataset] [--transcript [N]] [--with-tool-output] [--anonymize-models]
-pancode report security
+pancode ${leafUsage(reportLeaves, "report status")}
+pancode ${leafUsage(reportLeaves, "report show")}
+pancode ${leafUsage(reportLeaves, "report send")}
+pancode ${leafUsage(reportLeaves, "report forget")}
+pancode ${leafUsage(reportLeaves, "report sweep")}
+pancode ${leafUsage(reportLeaves, "report selftest")}
+pancode ${leafUsage(reportLeaves, "report security")}
 
 report files a bug, a feature request or a question with PanCode's
 maintainers at github.com/PanStudio/pancode. It always prints the exact title

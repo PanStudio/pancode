@@ -33,9 +33,10 @@ import {
 } from "../lib/programs/index.js";
 import { formatColumns, printError, printNote, printOk } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
-import { helpRequested } from "./lib/help.js";
+import { helpRequested, leafUsage } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { leaves as programsLeaves } from "./specs/programs.js";
 
 const HELP = `pancode programs <command>
 
@@ -45,13 +46,13 @@ Each is pinned to an exact upstream version and checksum. A copy already on
 PATH wins over PanCode's own as long as it clears the pinned minimum.
 
 Commands:
-  pancode programs list [--json]           the pinned table, the components, and where each resolves
-  pancode programs status <id> [--json]    one program or component in detail
+  pancode ${leafUsage(programsLeaves, "programs list")}           the pinned table, the components, and where each resolves
+  pancode ${leafUsage(programsLeaves, "programs status")}    one program or component in detail
   pancode programs install claude-sdk [--json]   provision the separate Claude SDK component
   pancode programs install copilot-sdk [--json]  provision the separate GitHub Copilot SDK component
   pancode programs install browser [--json]      provision the browser tool's playwright-core and headless shell
   pancode programs install <id> [--force|-f] [--json]  download, verify, and vendor a program
-  pancode programs remove <id>|--all [--json]  delete every vendored version of a program
+  pancode ${leafUsage(programsLeaves, "programs remove")}  delete every vendored version of a program
 
 Tools download only through \`pancode programs install\`.
 

@@ -63,6 +63,7 @@ import {
 	bashTool,
 	lastActivePytestTest,
 } from "../../src/tools/bash.js";
+import { type BuiltinToolSurface, builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { countTool } from "../../src/tools/count.js";
 import { editTool } from "../../src/tools/edit.js";
 import { publishFileAtomically, withFileMutationQueue } from "../../src/tools/file-mutation-queue.js";
@@ -82,6 +83,8 @@ import {
 	makeScratchHome,
 	type ScratchHome,
 } from "../harness/scratch-env.js";
+
+const asBuiltin = (spec: BuiltinToolSurface) => builtin(spec, { path: `src/tools/${spec.name}.ts`, scope: "core" });
 
 /** Gives each test in the calling describe its own scratch PanCode home; the hooks stay scoped to that describe. */
 function isolateEachTest(prefix: string): void {
@@ -780,7 +783,12 @@ describe("bash-output-cap", () => {
 			const result = await bashTool.run({ command, timeout_ms: 2000 });
 			strictEqual(result.details?.exitCode, exitCode, command);
 			strictEqual(result.details?.exitScope, lastOnly ? "last-command" : undefined, command);
-			const shaped = shapeToolResult(bashTool, result, { sessionId: "exit-scope" }, BASH_DEFAULT_RESULT_DISPOSITION);
+			const shaped = shapeToolResult(
+				asBuiltin(bashTool),
+				result,
+				{ sessionId: "exit-scope" },
+				BASH_DEFAULT_RESULT_DISPOSITION,
+			);
 			const context = shaped.kind === "ok" ? (shaped.modelContext ?? "") : shaped.message;
 			strictEqual(context.includes('"exitScope":"last-command"'), lastOnly, command);
 		}
@@ -789,7 +797,7 @@ describe("bash-output-cap", () => {
 	it("keeps both bash output ends in a 16 KiB model context including multibyte text", () => {
 		const output = `HEAD matches\n${"€ x ".repeat(6000)}\nTAIL diagnostic`;
 		const result = shapeToolResult(
-			bashTool,
+			asBuiltin(bashTool),
 			{ kind: "ok", output },
 			{ sessionId: "head-tail" },
 			BASH_DEFAULT_RESULT_DISPOSITION,
@@ -822,7 +830,7 @@ describe("bash-output-cap", () => {
 		match(result.message, /stdout: \d+ bytes, stderr: \d+ bytes/);
 		match(result.message, /Partial output offloaded to/);
 		match(result.message, /run_script.*unbounded.*\.pancode\/runs\/<runId>\//);
-		const shaped = shapeToolResult(bashTool, result, { sessionId: "cap" }, BASH_DEFAULT_RESULT_DISPOSITION);
+		const shaped = shapeToolResult(asBuiltin(bashTool), result, { sessionId: "cap" }, BASH_DEFAULT_RESULT_DISPOSITION);
 		strictEqual(shaped.kind, "error");
 		if (shaped.kind !== "error") return;
 		const path = (shaped.details?.resultSize as { offloadPath?: string } | undefined)?.offloadPath;
@@ -881,7 +889,12 @@ describe("bash-output-cap", () => {
 			const retention = result.details?.retention as { offloadPath: string; discardedBytes: number };
 			strictEqual(readFileSync(retention.offloadPath, "utf8"), raw);
 			strictEqual(retention.discardedBytes, 0);
-			const shaped = shapeToolResult(bashTool, result, { sessionId: "retention" }, BASH_DEFAULT_RESULT_DISPOSITION);
+			const shaped = shapeToolResult(
+				asBuiltin(bashTool),
+				result,
+				{ sessionId: "retention" },
+				BASH_DEFAULT_RESULT_DISPOSITION,
+			);
 			strictEqual(shaped.modelContext, result.message);
 			ok(shaped.modelContext?.includes(retention.offloadPath));
 			if (policy === "summary" || policy === "metadata-only") strictEqual(shaped.modelContext?.includes(raw), false);
@@ -890,7 +903,7 @@ describe("bash-output-cap", () => {
 		ok(inline.kind === "error");
 		match(inline.message, /^small\n/);
 		strictEqual(
-			shapeToolResult(bashTool, inline, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
+			shapeToolResult(asBuiltin(bashTool), inline, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
 			inline.message,
 		);
 		match(inline.message, /Partial output shown inline \(6 decoded output bytes\)/);
@@ -898,7 +911,7 @@ describe("bash-output-cap", () => {
 		const truncated = bashOutputCapResult(capped(raw), "metadata-only");
 		ok(truncated.kind === "error");
 		strictEqual(
-			shapeToolResult(bashTool, truncated, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
+			shapeToolResult(asBuiltin(bashTool), truncated, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
 			truncated.message,
 		);
 		match(truncated.message, /17 decoded output bytes discarded from the offload/);
@@ -912,7 +925,7 @@ describe("bash-output-cap", () => {
 			const failed = bashOutputCapResult(capped("x".repeat(20_000)), policy, { sessionId: "blocked" });
 			ok(failed.kind === "error");
 			strictEqual(
-				shapeToolResult(bashTool, failed, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
+				shapeToolResult(asBuiltin(bashTool), failed, undefined, BASH_DEFAULT_RESULT_DISPOSITION).modelContext,
 				failed.message,
 			);
 			match(failed.message, /retention failed; no offload was written/);
@@ -1157,7 +1170,7 @@ describe("read scope admission", () => {
 		strictEqual(write.actionClass, "system_modify");
 		strictEqual(write.kind, "ask");
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => "default" });
-		registry.register(writeTool);
+		registry.register(asBuiltin(writeTool));
 		registry.onPermissionRequired((_call, _decision, meta) => {
 			registry.cancelParkedCall(meta.requestId, "contract: denied");
 		});
@@ -1297,7 +1310,7 @@ describe("read scope admission", () => {
 
 	function registryAt(level: AutonomyLevel, readOnly = false) {
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => level, readOnly });
-		for (const entry of SCOPED) registry.register(entry.spec);
+		for (const entry of SCOPED) registry.register(asBuiltin(entry.spec));
 		return registry;
 	}
 
