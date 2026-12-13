@@ -906,6 +906,9 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				signal: signalName,
 				afterMs: Math.max(0, Math.round(performance.now() - spawnedAt)),
 			};
+			// Output pipes can hold settlement open after the shell exits, so record the survivors (`sleep 60 &`) now:
+			// the exit-time kill accepts only recorded members. An empty group costs one signal-0 probe and no scan.
+			if (groupId !== undefined) refreshLiveCommandGroup(groupId);
 			if (groupId !== undefined && process.platform === "linux" && !settled && !killSent) {
 				detachedPipeTimer = setTimeout(() => {
 					detachedPipeTimer = null;
