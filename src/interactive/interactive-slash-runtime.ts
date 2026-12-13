@@ -240,6 +240,7 @@ export interface InteractiveSlashRuntimeDeps {
 	openMessagePicker: (name?: string) => void;
 	openHelp: (query?: string) => void;
 	openTour?: () => void;
+	openWhatsNew?: () => void;
 	openExtensions: () => void;
 	openInterop?: () => void;
 	openContextReset: () => void;

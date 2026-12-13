@@ -1173,6 +1173,7 @@ export const SETTINGS_SCHEMA = {
 				"openAtLogin",
 				"outputDetail",
 				"exitSummary",
+				"whatsNew",
 				"smoothStreaming",
 				"mode",
 				"fullscreenScrollbar",
@@ -1191,6 +1192,14 @@ export const SETTINGS_SCHEMA = {
 					place: at("chat", "Transcript"),
 					flags: ["menu", "portable"],
 					labels: ON_OFF,
+				},
+				// Read once on interactive startup after an upgrade (#54).
+				whatsNew: {
+					check: BOOL,
+					default: true,
+					kind: "restartRequired",
+					place: at("chat", "Transcript"),
+					flags: ["menu", "portable"],
 				},
 				terminalProgress: {
 					check: BOOL,

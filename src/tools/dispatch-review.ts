@@ -161,7 +161,7 @@ export async function runReviewGated(
 				`review dispatch stopped after ${runs.length} run(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
 			);
 		}
-		const handle = await deps.dispatch.dispatch(request);
+		const handle = await deps.dispatch.dispatch(request, undefined, { signal: abortGuard.signal });
 		activeRunId = handle.runId;
 		// A cancel or timeout that landed during spawn missed activeRunId, so adopt aborts the run now.
 		abortGuard.adopt(handle.runId);

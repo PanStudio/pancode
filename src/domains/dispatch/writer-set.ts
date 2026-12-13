@@ -385,7 +385,7 @@ interface JoinInput {
 
 type JoinAttempt = { lease: WriterSetLease } | { waitingOn: string };
 
-async function tryJoin(input: JoinInput, checkout: string, path: string): Promise<JoinAttempt> {
+async function tryJoin(input: JoinInput, checkout: string, path: string, signal?: AbortSignal): Promise<JoinAttempt> {
 	const member = input.member === undefined ? undefined : { ...input.member };
 	// The record is exclusive, so a run that writes nothing never takes it (#420).
 	if (member === undefined) return { lease: { checkout, path, bindRun: () => {}, release: () => {} } };
@@ -429,6 +429,7 @@ async function tryJoin(input: JoinInput, checkout: string, path: string): Promis
 		let stopHeartbeat: (() => void) | undefined;
 		let entry: { count: number; path: string; members: Set<WriterSetMember>; stopHeartbeat: () => void } | undefined;
 		try {
+			const lockOptions = signal !== undefined ? { signal } : undefined;
 			const prepared = await withStateFileLockSection(
 				path,
 				(): { waitingOn: string } | { before: string | null; contents: string } => {
@@ -452,21 +453,26 @@ async function tryJoin(input: JoinInput, checkout: string, path: string): Promis
 					};
 					return { before, contents: JSON.stringify(record, null, 2) };
 				},
+				lockOptions,
 			);
 			if ("waitingOn" in prepared) return prepared;
 			await safeResourceWriteAsync(path, prepared.contents, {
 				durable: false,
 				withRename: (commit) =>
-					withStateFileLockSection(path, () => {
-						if ((localOwner && held.has(checkout)) || readRaw() !== prepared.before) throw conflict;
-						commit();
-						stopHeartbeat = startHeartbeat(path, checkout, ownerPid, token);
-						if (localOwner) {
-							entry = { count: 1, path, members: new Set<WriterSetMember>([member]), stopHeartbeat };
-							held.set(checkout, entry);
-							installExitHooks();
-						}
-					}),
+					withStateFileLockSection(
+						path,
+						() => {
+							if ((localOwner && held.has(checkout)) || readRaw() !== prepared.before) throw conflict;
+							commit();
+							stopHeartbeat = startHeartbeat(path, checkout, ownerPid, token);
+							if (localOwner) {
+								entry = { count: 1, path, members: new Set<WriterSetMember>([member]), stopHeartbeat };
+								held.set(checkout, entry);
+								installExitHooks();
+							}
+						},
+						lockOptions,
+					),
 			});
 		} catch (error) {
 			if (error === conflict) continue;
@@ -507,13 +513,20 @@ export async function joinWriterSet(
 	let queued = false;
 	for (;;) {
 		input.signal?.throwIfAborted();
-		const attempt = await tryJoin(input, checkout, path);
-		if ("lease" in attempt) return attempt.lease;
+		const attempt = await tryJoin(input, checkout, path, input.signal);
+		if ("lease" in attempt) {
+			if (input.signal?.aborted) {
+				attempt.lease.release();
+				input.signal.throwIfAborted();
+			}
+			return attempt.lease;
+		}
 		const agent = input.member?.agentId ?? "writer";
 		if (!queued) {
 			queued = true;
 			input.onQueued?.(attempt.waitingOn);
 		}
+		input.signal?.throwIfAborted();
 		const remaining = deadline - performance.now();
 		if (remaining <= 0) {
 			throw new WriterSetBusyError(
@@ -531,6 +544,7 @@ export async function joinWriterSet(
 			const timer = setTimeout(done, Math.min(remaining, input.pollMs ?? WRITER_SET_POLL_MS));
 			waiters.add(done);
 			input.signal?.addEventListener("abort", done, { once: true });
+			if (input.signal?.aborted) done();
 		});
 	}
 }

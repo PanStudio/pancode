@@ -26,7 +26,7 @@ import { BranchRequest, BranchSwitched, Forked, SessionTree } from "./branches.j
 import { AgentCapabilities } from "./capabilities.js";
 import { CollectivesDeltas, CollectivesDeltasRequest, CollectivesSnapshot } from "./collectives.js";
 import { Empty, Id } from "./common.js";
-import { ConnectionProbe, SessionConnections } from "./connections.js";
+import { ConnectionProbe, SessionConnections, SessionModels } from "./connections.js";
 import { ContextLedger } from "./context-ledger.js";
 import { ContextOperationStatus } from "./context-work.js";
 import {
@@ -490,6 +490,13 @@ export const sessionWorkRoutes = {
 		response: SessionConnections,
 		summary: "Connections available to this ACP session",
 		...runtimeRoutes.sessionConnections,
+	}),
+	sessionModels: defineRoute({
+		...get,
+		params: operationParams,
+		response: SessionModels,
+		summary: "Ordered model picker rows for this ACP session",
+		...runtimeRoutes.sessionModels,
 	}),
 	probeSessionConnection: defineRoute({
 		...post,

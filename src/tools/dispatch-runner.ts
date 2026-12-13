@@ -4,7 +4,7 @@ import { evaluateSkillToolSurface } from "../core/skill-activation.js";
 import { type TelemetryContext, telemetryContext, withToolTelemetryContext } from "../core/telemetry/context.js";
 import { ToolNames } from "../core/tool-names.js";
 import { turnAllowsTool, turnDelegatesTool } from "../core/turn-constraints.js";
-import type { DispatchRequest } from "../domains/dispatch/contract.js";
+import type { DispatchPreparationOptions, DispatchRequest } from "../domains/dispatch/contract.js";
 import { compileExecutionPlan, requireAgentSteps } from "../domains/dispatch/execution-plan.js";
 import { editableCollective, liveEditApproval } from "../domains/dispatch/live-collectives.js";
 import { newRunId } from "../domains/dispatch/state.js";
@@ -14,7 +14,12 @@ import { describeReadRoots, sanitizeCallTargetText } from "../lib/call-target/ca
 import { COMPETE_NO_REVIEW_MESSAGE, COMPETE_SINGLE_TASK_MESSAGE } from "./dispatch-admission/settings.js";
 import type { DispatchAdmissionState } from "./dispatch-admission.js";
 import type { DispatchRejectedTask } from "./dispatch-arguments.js";
-import { fallbackProgressBus, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
+import {
+	createStartupAbortScope,
+	fallbackProgressBus,
+	mergeDispatchPreparation,
+	type RegisteredDispatchToolDeps,
+} from "./dispatch-call.js";
 import { competeErrorMessage, competeResult, runApplyWinner, runCompete } from "./dispatch-compete.js";
 import { councilResult, runCouncil } from "./dispatch-council.js";
 import {
@@ -477,19 +482,19 @@ export async function runDispatchTool(
 	// All modes, including derived Scout/review runs, share the invocation's
 	// admission bounds. Keep these off the serializable approved request.
 	const dispatch = deps.dispatch;
-	const preparation = {
-		...(snapshot.detach ? { detached: true } : {}),
-		...(options?.turnConstraints === undefined ? {} : { turnConstraints: structuredClone(options.turnConstraints) }),
-		...(options?.hostRun === undefined ? {} : { hostRun: structuredClone(options.hostRun) }),
-		// #425: detached admission and its retries belong to the batch, beyond the main turn's signal.
-		...(snapshot.detach || options?.signal === undefined ? {} : { signal: options.signal }),
-		...(deadlineAt === undefined ? {} : { deadlineAt }),
-	};
-	deps.dispatch = {
-		...dispatch,
-		dispatch: (request, observer) => dispatch.dispatch(request, observer, preparation),
-		dispatchBatch: (requests) => dispatch.dispatchBatch(requests, preparation),
-	};
+	const invocation = invocationDispatch(
+		dispatch,
+		{
+			...(snapshot.detach ? { detached: true } : {}),
+			...(options?.turnConstraints === undefined ? {} : { turnConstraints: structuredClone(options.turnConstraints) }),
+			...(options?.hostRun === undefined ? {} : { hostRun: structuredClone(options.hostRun) }),
+			// Detached runs observe the turn signal only while initial admission is in flight (see invocationDispatch).
+			...(snapshot.detach || options?.signal === undefined ? {} : { signal: options.signal }),
+			...(deadlineAt === undefined ? {} : { deadlineAt }),
+		},
+		snapshot.detach ? options?.signal : undefined,
+	);
+	deps.dispatch = invocation.dispatch;
 	let review = snapshot.review === undefined ? undefined : structuredClone(snapshot.review);
 	let council = snapshot.council === undefined ? undefined : structuredClone(snapshot.council);
 
@@ -917,6 +922,38 @@ export async function runDispatchTool(
 			...(result.modelContext === undefined ? {} : { modelContext: `${externalFailures}\n\n${result.modelContext}` }),
 		};
 	} finally {
+		invocation.settleStartup();
 		releaseBackground();
 	}
+}
+
+/**
+ * The dispatch contract one invocation uses: every call carries the invocation's admission bounds merged with its own.
+ * A detached invocation's members hear the turn's cancel only until startup settles, so Escape releases members still
+ * queued for a slot while workers already running, and steps added later by graph edits, outlive the turn (#425).
+ */
+function invocationDispatch(
+	dispatch: RegisteredDispatchToolDeps["dispatch"],
+	basePreparation: DispatchPreparationOptions,
+	detachedTurnSignal: AbortSignal | undefined,
+): { dispatch: RegisteredDispatchToolDeps["dispatch"]; settleStartup(): void } {
+	const startupAbort = createStartupAbortScope(detachedTurnSignal);
+	let startupSettled = false;
+	const preparation = (): DispatchPreparationOptions =>
+		!startupSettled && startupAbort.signal !== undefined
+			? { ...basePreparation, signal: startupAbort.signal }
+			: basePreparation;
+	return {
+		dispatch: {
+			...dispatch,
+			dispatch: (request, observer, callPreparation) =>
+				dispatch.dispatch(request, observer, mergeDispatchPreparation(preparation(), callPreparation)),
+			dispatchBatch: (requests, callPreparation) =>
+				dispatch.dispatchBatch(requests, mergeDispatchPreparation(preparation(), callPreparation)),
+		},
+		settleStartup: () => {
+			startupSettled = true;
+			startupAbort.detach();
+		},
+	};
 }

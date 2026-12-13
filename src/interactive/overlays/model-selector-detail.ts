@@ -2,12 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The model picker's detail for the selected row: its status row, its key facts and the full pane, as deep as the
- * presentation tier asks.
+ * presentation tier asks (#61).
  */
 
-import { relative } from "../../core/format-time.js";
+import { formatCount, relative } from "../../core/format-time.js";
 import type { PickerDetail } from "../../core/presentation-tier.js";
 import { NO_CHARGE_NOTE } from "../../core/views/data-class-words.js";
+import type { ThinkingLevel } from "../../core/views/thinking-levels.js";
 import type { CapabilityFlags } from "../../domains/providers/index.js";
 import { acceptsImageInput } from "../../domains/providers/index.js";
 import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -16,6 +17,7 @@ import type { Fact, SideUnit, StatusKind } from "../theme/index.js";
 import { chip, closeWithEllipsis, factRows, fitSides, GLYPH, pancodeTheme } from "../theme/index.js";
 import type { ModelRow, ModelSource } from "./model-selector-model.js";
 import { modelRefWords, modelResidencySentence, RESIDENCY_TONES } from "./model-selector-model.js";
+import { healthToken } from "./model-selector-table.js";
 
 function capabilityNames(caps: CapabilityFlags): string {
 	const names: string[] = [];
@@ -29,12 +31,12 @@ function capabilityNames(caps: CapabilityFlags): string {
 }
 
 function healthStatus(row: ModelRow): StatusKind {
-	switch (row.healthToken) {
-		case "success":
+	switch (row.healthStatus) {
+		case "healthy":
 			return "ok";
-		case "warning":
+		case "degraded":
 			return "warning";
-		case "error":
+		case "down":
 			return "error";
 		default:
 			return "info";
@@ -57,11 +59,11 @@ function statusGlyph(status: StatusKind): string {
 /** What the selected model is to the operator, in words: in use, a default, in the cycle, or none of those. */
 function selectionStateWords(row: ModelRow): string {
 	const tags: string[] = [];
-	if (row.active) tags.push("in use");
-	if (row.defaultModel) tags.push("its connection's default");
+	if (row.mark === "active") tags.push("in use");
+	if (row.mark === "default" || row.defaultModel) tags.push("its connection's default");
 	if (row.scoped) tags.push("in the model cycle");
-	if (row.favorite) tags.push("favorite");
-	if (row.recent) tags.push("used recently");
+	if (row.mark === "favorite" || row.favorite) tags.push("favorite");
+	if (row.mark === "recent") tags.push("used recently");
 	return tags.length > 0 ? tags.join(", ") : row.selectable ? "not in use" : "cannot be picked";
 }
 
@@ -73,6 +75,7 @@ function selectionStateWords(row: ModelRow): string {
  */
 function selectionStatusRows(row: ModelRow, width: number): string[] {
 	const theme = pancodeTheme();
+	const token = healthToken(row.healthStatus);
 	const status = healthStatus(row);
 	const glyph = statusGlyph(status);
 	const route = modelRefWords(row.connection, row.model);
@@ -83,18 +86,15 @@ function selectionStatusRows(row: ModelRow, width: number): string[] {
 	const healthWord = unprobed ? health : (row.healthText.split(/[:\s]/u)[0] ?? row.healthText);
 	const healthy = status === "ok" && row.available;
 	if (visibleWidth(`${glyph} ${route}`) > width) {
-		const lines = wrapTextWithAnsi(
-			`${theme.fg(row.healthToken, glyph)} ${theme.fg("activeModelIdentity", route)}`,
-			width,
-		);
-		return healthy ? lines : [...lines, ...wrapTextWithAnsi(theme.fg(row.healthToken, healthWord), width)];
+		const lines = wrapTextWithAnsi(`${theme.fg(token, glyph)} ${theme.fg("activeModelIdentity", route)}`, width);
+		return healthy ? lines : [...lines, ...wrapTextWithAnsi(theme.fg(token, healthWord), width)];
 	}
 	const units: SideUnit[] = [
-		{ text: glyph, lead: true, paint: (text) => theme.fg(row.healthToken, text) },
+		{ text: glyph, lead: true, paint: (text) => theme.fg(token, text) },
 		{ text: route, paint: (text) => theme.fg("activeModelIdentity", text) },
 		{
 			text: availability,
-			paint: (text) => theme.fg(row.healthToken, text),
+			paint: (text) => theme.fg(token, text),
 			...(availability !== healthWord ? { shorter: [{ text: healthWord, rank: 2 }] } : {}),
 			// A healthy route's word is the reassuring fact, so it gives way before what the model is to you.
 			...(healthy ? { drop: 2.5 } : {}),
@@ -122,13 +122,32 @@ function signInWords(authText: string): string {
 		: `${words} ${GLYPH.sep} ${authText}`;
 }
 
+function formatTokenCount(value: number | null | undefined): string | null {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? formatCount(value) : null;
+}
+
+/** Rendered rates beside how the route is paid for (#61). */
+function priceFactValue(row: ModelRow): string {
+	return row.price.length > 0 ? `${row.price} ${GLYPH.sep} ${row.funding}` : row.funding;
+}
+
+/** Thinking control for the selected row: `<level> ‹ › of <levels>` when levels exist (#61). */
+function thinkingFactValue(row: ModelRow, selectedThinkingLevel?: ThinkingLevel): string {
+	const note = row.thinkingNote ? `; ${row.thinkingNote}, your setting is kept` : "";
+	if (row.thinkingLevels.length > 0) {
+		const level = selectedThinkingLevel ?? row.thinkingLevels[0];
+		return `${level} ‹ › of ${row.thinkingLevels.join(", ")}${note}`;
+	}
+	return `${row.thinking ?? "not reported"}${note}`;
+}
+
 /**
  * The selected row, explained, as deep as the tier's `pickerDetail` reaches. Every tier leads with the status row
  * (health, the route whole, what it is to you, sign-in), then what blocks it: an unreachable route's next step and
  * any warning or error the resolution raised, which no tier hides. Standard adds the facts a switch is decided on
- * (residency, what the switch costs the cache, context and thinking); detailed adds the full pane (capabilities,
- * replies, load state, runtime, the health check's history and the sign-in source). `maxRows` is what the body can
- * spare; the facts give way first and say where they were cut.
+ * (residency, what the switch costs the cache, data, price, context and thinking); detailed adds the full pane
+ * (capabilities, replies, load state, runtime, the health check's history and the sign-in source). `maxRows` is what
+ * the body can spare; the facts give way first and say where they were cut (#61).
  */
 export function formatModelDetail(
 	row: ModelRow,
@@ -136,6 +155,7 @@ export function formatModelDetail(
 	maxRows: number,
 	switchCost: string | null | undefined,
 	detail: PickerDetail,
+	selectedThinkingLevel?: ThinkingLevel,
 ): string[] {
 	const theme = pancodeTheme();
 	const status = selectionStatusRows(row, width);
@@ -168,9 +188,9 @@ export function formatModelDetail(
 				width,
 			);
 		});
-	const known = (value: string): boolean => value !== "?" && value !== "-" && value.length > 0;
-	const context = row.context.replace(/ctx$/u, "");
-	// In the order a switch is decided on: how much the model holds, how it thinks, what it can do.
+	const context = formatTokenCount(row.contextWindow);
+	const maxTokens = formatTokenCount(row.capabilityDecisions?.maxTokens);
+	// In the order a switch is decided on: where data goes, price, how much the model holds, how it thinks.
 	const keyFacts: Fact[] = withFacts
 		? [
 				...(row.bucket.length > 0
@@ -181,7 +201,8 @@ export function formatModelDetail(
 							},
 						]
 					: []),
-				known(context)
+				{ label: "price", value: priceFactValue(row) },
+				context !== null
 					? { label: "context", value: `${context} tokens` }
 					: {
 							label: "context",
@@ -191,10 +212,7 @@ export function formatModelDetail(
 								: "unknown",
 							tone: contextNote ? "warning" : "muted",
 						},
-				{
-					label: "thinking",
-					value: `${row.thinking ?? "not reported"}${row.thinkingNote ? `; ${row.thinkingNote}, your setting is kept` : ""}`,
-				},
+				{ label: "thinking", value: thinkingFactValue(row, selectedThinkingLevel) },
 			]
 		: [];
 	const paneFacts: Fact[] =
@@ -203,13 +221,13 @@ export function formatModelDetail(
 					// Health history and sign-in lead the pane: they are what detailed adds, so a short body cuts runtime first.
 					{ label: "health", value: healthHistoryWords(row) },
 					{ label: "sign-in", value: signInWords(row.authText) },
-					{ label: "can use", value: capabilityNames(row.caps) },
+					{ label: "can use", value: capabilityNames(row.capabilities) },
 					{
 						label: "replies",
 						value: [
-							known(row.maxTokens) ? `up to ${row.maxTokens} tokens` : "no reported length limit",
+							maxTokens !== null ? `up to ${maxTokens} tokens` : "no reported length limit",
 							row.streaming === false ? "whole, not streamed" : "streamed",
-							acceptsImageInput({ vision: row.caps.vision }) ? "takes images" : "text only",
+							acceptsImageInput({ vision: row.capabilities.vision }) ? "takes images" : "text only",
 						].join(` ${GLYPH.sep} `),
 					},
 					...(residency === null && row.loadState

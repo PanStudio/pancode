@@ -2,13 +2,23 @@
 
 This guide explains how PanCode's global shortcuts work across terminal emulators, integrated editor terminals, multiplexers, and US or Greek keyboard layouts. For the full keybinding inventory, editor keys, and `Ctrl+C` semantics, see [Commands and modes](commands-and-modes.md#keybindings).
 
+PanCode works in any terminal. Its keys are complete in the PanCode window; elsewhere a host may take a key, and PanCode then spells the actions menu route in hints and in `/help`, and says so once at start.
+
 ## Global shortcuts on the `?` card
 
-Press `?` on an empty composer to open the key card. Three rules govern every global shortcut:
+Press `?` on an empty composer to open the key card. One rule governs the key map: `Alt+<letter>` is PanCode's modifier for actions and each such action has the same `Ctrl+G` menu letter (`Ctrl+\` in hosts that intercept `Ctrl+G`), while `Ctrl` edits text and talks to the terminal, and empty-composer prefixes stay single characters or arrows without `Alt`.
 
-1. **`Alt+<letter>`** runs a PanCode action directly (with `Shift+Tab` for thinking effort and `Ctrl+X` to clear the draft).
-2. **The actions menu key** (`Ctrl+G`, or `Ctrl+\` in hosts that intercept `Ctrl+G`) followed by the same letter runs the action in any terminal, including hosts that do not pass `Alt` through.
-3. **Composer prefixes and empty-composer keys** stay single characters or arrows without `Alt`.
+Named exceptions to that rule, with each action's second route:
+
+- `pancode.thinking.cycle`: `Shift+Tab` (menu `t`, `/thinking`)
+- `pancode.editor.clear`: `Ctrl+X` (control byte, every terminal)
+- `pancode.dictation.toggle`: `Ctrl+Space` (`/voice start|stop`)
+- `pancode.leader`: `Ctrl+G` (`Ctrl+\` on hosts that intercept `Ctrl+G`)
+- `pancode.exit`: `Ctrl+D` (`/quit`)
+- `pancode.suspend`: `Ctrl+Z` (Unix job control; unavailable on Windows)
+- Readline `Alt` editing keys from `pi-tui`: `Alt+B`/`Alt+Left` (`Ctrl+Left`), `Alt+F`/`Alt+Right` (`Ctrl+Right`), `Alt+Backspace` (`Ctrl+W`, `Ctrl+Backspace`), `Alt+D`/`Alt+Delete` (`Ctrl+Delete`), `Alt+Y` (Alt-only readline exception), and `Alt+Enter` (`Ctrl+J`, `Shift+Enter`)
+
+On an unidentified terminal (such as an SSH session with no `LC_TERMINAL`), PanCode assumes `Alt` arrives; `/doctor` shows what was detected, and `Ctrl+G` covers any key that does not arrive.
 
 | Direct key | Menu letter | Action | Slash command |
 | --- | --- | --- | --- |
@@ -116,4 +126,4 @@ On macOS hosts where Option composes characters by default (Terminal.app, iTerm2
 
 - **Reattached multiplexer sessions:** A tmux, screen, zellij, or herdr session reattached from another terminal inherits the environment variables of the terminal where the session started. Host detection reflects that original terminal until the multiplexer's environment is updated.
 - **`Cmd` shortcuts on macOS:** In most terminal emulators, Command (`⌘`) chords are handled by macOS and the terminal and never reach the TUI. In the PanCode window, only the ten allowlisted actions above stay with the window; unbound `Cmd` chords (including `Cmd+Q`, `Cmd+H`, `Cmd+Option+H`, `Cmd+D` and `Cmd+Shift+D`) pass through to PanCode.
-- **Remote SSH sessions:** Most terminals do not forward `TERM_PROGRAM` over SSH (iTerm2 forwards `LC_TERMINAL=iTerm2`). When the outer terminal cannot be identified, PanCode falls back to `Ctrl+G` and native `Alt+<letter>`.
+- **Remote SSH sessions:** Most terminals do not forward `TERM_PROGRAM` over SSH (iTerm2 forwards `LC_TERMINAL=iTerm2`). On an unidentified terminal, PanCode assumes `Alt` arrives and keeps `Ctrl+G`; run `/doctor` to inspect what was detected and use `Ctrl+G` for any key that does not arrive.

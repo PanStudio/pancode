@@ -121,7 +121,9 @@ composer. Right-clicking a row (or pressing `m`, Menu, `Shift+F10` or `→` whil
 focused) opens its context menu; in **HOME**, project and session row menus
 offer **Open in new tab** (when tab control is active), **Open here** and
 **Copy path** (**Start here** offers **Open in new tab** when active and
-**Copy path**).
+**Copy path**). Drag the rail's right edge to resize it (saved across tabs and
+restarts), double-click the edge to return to the default width, and hover or
+select a clipped row to show the hidden part of its name on the selection band.
 
 ### First-run tour
 

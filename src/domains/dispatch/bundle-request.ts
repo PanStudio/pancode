@@ -15,7 +15,7 @@ import {
 import { keptTaskWorktreeDetail } from "../../tools/task-worktree-preview.js";
 import { prepareWorktreeRootAsync } from "../../tools/worktree-root.js";
 import { normalizeAgentSpec } from "../agents/spec.js";
-import { asDispatchAdmissionError, DispatchAdmissionError } from "./admission-error.js";
+import { AdmissionCanceledError, asDispatchAdmissionError, DispatchAdmissionError } from "./admission-error.js";
 import { withStoreGrantBoundaries } from "./admission-scope.js";
 import type { AdmissionOrderTicket } from "./bundle-capacity.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -34,6 +34,13 @@ import { resolveRunWall, runWallCapMs } from "./run-limits.js";
 import { newRunId } from "./state.js";
 import type { RunResult } from "./types.js";
 import { canonicalWriteRoots, joinWriterSet, type WriterSetLease } from "./writer-set.js";
+
+function combineAbortSignals(a: AbortSignal | undefined, b: AbortSignal | undefined): AbortSignal | undefined {
+	if (a === undefined) return b;
+	if (b === undefined) return a;
+	if (a === b) return a;
+	return AbortSignal.any([a, b]);
+}
 
 export function createDispatchRequests(rt: DispatchRuntime) {
 	const { options } = rt;
@@ -225,18 +232,36 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		};
 		let createdWorktree: DispatchRequest["taskWorktree"];
 		let writerLease: WriterSetLease | undefined;
-		const writerRecipe = agents.get(req.agentId);
-		if (writerRecipe !== null && normalizeAgentSpec(writerRecipe).capabilityClass === "workspace-edit") {
-			const checkout = req.taskWorktree?.root ?? checkoutRoot(req.cwd ?? process.cwd());
-			if (checkout !== null) {
-				const roots = canonicalWriteRoots(req);
-				const runId = req.runIdHint ?? req.lineage?.rootRunId;
-				try {
+		let reservationSettled = false;
+		const controlRootFor = (target: DispatchRequest): string | undefined => {
+			if (target.lineage !== undefined) {
+				return target.runIdHint === undefined
+					? target.lineage.rootRunId
+					: rt.control.controlRootForAttempt(target, target.runIdHint);
+			}
+			return target.runIdHint;
+		};
+		// Combine the caller's turn/drain signal with the member's own control-root cancellation so
+		// both turn Escape and dispatch.abort(runId) wake queued writer-set and capacity waits.
+		let controlRoot = controlRootFor(prepared);
+		let admissionSignal = combineAbortSignals(
+			preparation?.signal,
+			controlRoot === undefined ? undefined : rt.control.cancellationFor(controlRoot).signal,
+		);
+		let handle: Awaited<ReturnType<typeof dispatchAttempt>>;
+		try {
+			admissionSignal?.throwIfAborted();
+			const writerRecipe = agents.get(req.agentId);
+			if (writerRecipe !== null && normalizeAgentSpec(writerRecipe).capabilityClass === "workspace-edit") {
+				const checkout = req.taskWorktree?.root ?? checkoutRoot(req.cwd ?? process.cwd());
+				if (checkout !== null) {
+					const roots = canonicalWriteRoots(req);
+					const runId = req.runIdHint ?? req.lineage?.rootRunId;
 					// A writer that would overlap a live set queues behind it until its run's deadline (DESIGN 4.5).
 					writerLease = await joinWriterSet({
 						checkout,
 						deadlineAt: wallClock.deadlineAt,
-						...(preparation?.signal !== undefined ? { signal: preparation.signal } : {}),
+						...(admissionSignal !== undefined ? { signal: admissionSignal } : {}),
 						onQueued: (waitingOn) => {
 							// Release early so later dispatches may overtake a writer queued behind a live set (intended).
 							admissionTicket.release();
@@ -263,43 +288,32 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 									},
 								}),
 					});
-				} catch (error) {
-					// A refused writer never reaches the attempt below, whose failure
-					// path returns the plan's reservation, so return it here.
-					if (req.reservation !== undefined && req.lineage === undefined) {
-						rollbackDispatchReservation(req.reservation.ownerId, now());
-					}
-					throw error;
 				}
 			}
-		}
-		if (req.worktree === true && req.taskWorktree === undefined) {
-			const requestedCwd = resolvePath(req.cwd ?? process.cwd());
-			const root = checkoutRoot(requestedCwd);
-			if (root === null) throw new DispatchAdmissionError("worktree_non_git_checkout");
-			if (req.taskWorktreeDestination !== undefined && root !== req.taskWorktreeDestination) {
-				writerLease?.release();
-				throw new DispatchAdmissionError(
-					"dispatch: worktree merge destination differs from the approved execution snapshot",
-				);
-			}
-			// Admission sealed each check's cwd in the source checkout, before any
-			// worktree existed. Verifying there judges the operator's tree, not the
-			// candidate the worker produced (F6), so each check moves with the
-			// worker. Sealed reference and baseline files stay where admission read them.
-			const verificationRelatives = (req.resolvedVerification ?? []).map((check) => {
-				const rel = relative(root, resolvePath(root, check.cwd));
-				if (relativePathEscapes(rel)) {
-					writerLease?.release();
+			if (req.worktree === true && req.taskWorktree === undefined) {
+				admissionSignal?.throwIfAborted();
+				const requestedCwd = resolvePath(req.cwd ?? process.cwd());
+				const root = checkoutRoot(requestedCwd);
+				if (root === null) throw new DispatchAdmissionError("worktree_non_git_checkout");
+				if (req.taskWorktreeDestination !== undefined && root !== req.taskWorktreeDestination) {
 					throw new DispatchAdmissionError(
-						`dispatch: host verification check '${check.check}' runs outside the task worktree's checkout`,
+						"dispatch: worktree merge destination differs from the approved execution snapshot",
 					);
 				}
-				return rel;
-			});
-			const runId = newRunId();
-			let taskWorktree: NonNullable<DispatchRequest["taskWorktree"]>;
-			try {
+				// Admission sealed each check's cwd in the source checkout, before any
+				// worktree existed. Verifying there judges the operator's tree, not the
+				// candidate the worker produced (F6), so each check moves with the
+				// worker. Sealed reference and baseline files stay where admission read them.
+				const verificationRelatives = (req.resolvedVerification ?? []).map((check) => {
+					const rel = relative(root, resolvePath(root, check.cwd));
+					if (relativePathEscapes(rel)) {
+						throw new DispatchAdmissionError(
+							`dispatch: host verification check '${check.check}' runs outside the task worktree's checkout`,
+						);
+					}
+					return rel;
+				});
+				const runId = newRunId();
 				// fleet.worktrees.root moves the working tree for local placement
 				// only: with fleet hosts the run may land on another host, which
 				// reaches the worktree by the project-root path alone.
@@ -312,7 +326,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				if (worktreeRoot.notice !== undefined) {
 					reportDispatchDiagnostic(`task worktree root for ${runId}`, new Error(worktreeRoot.notice));
 				}
-				taskWorktree = await createTaskWorktree(
+				const taskWorktree = await createTaskWorktree(
 					root,
 					runId,
 					req.taskWorktreeBase,
@@ -320,33 +334,38 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 					worktreeRoot.parent,
 					req.taskWorktreeLandBase,
 				);
-			} catch (error) {
-				writerLease?.release();
-				throw error;
+				createdWorktree = taskWorktree;
+				const cwdRelative = relative(root, requestedCwd);
+				const workerCwd = resolvePath(taskWorktree.path, cwdRelative);
+				const resolvedVerification = req.resolvedVerification?.map((check, index) => ({
+					...check,
+					argv: [...check.argv],
+					cwd: resolvePath(taskWorktree.path, verificationRelatives[index] ?? "."),
+				}));
+				prepared = {
+					...prepared,
+					runIdHint: runId,
+					taskWorktree,
+					cwd: workerCwd,
+					protectedArtifactRemap: { sourceRoot: root, workerRoot: taskWorktree.path },
+					...(resolvedVerification === undefined ? {} : { resolvedVerification }),
+				};
+				if (controlRoot === undefined) {
+					controlRoot = controlRootFor(prepared);
+					admissionSignal = combineAbortSignals(
+						preparation?.signal,
+						controlRoot === undefined ? undefined : rt.control.cancellationFor(controlRoot).signal,
+					);
+				}
+				// Seed the new worktree's cwd asynchronously so envelope-stage never forks git synchronously (265c).
+				checkoutRoot = await createAsyncCheckoutRootLookup([workerCwd], new Map([[resolvePath(requestedCwd), root]]));
 			}
-			createdWorktree = taskWorktree;
-			const cwdRelative = relative(root, requestedCwd);
-			const workerCwd = resolvePath(taskWorktree.path, cwdRelative);
-			const resolvedVerification = req.resolvedVerification?.map((check, index) => ({
-				...check,
-				argv: [...check.argv],
-				cwd: resolvePath(taskWorktree.path, verificationRelatives[index] ?? "."),
-			}));
-			prepared = {
-				...prepared,
-				runIdHint: runId,
-				taskWorktree,
-				cwd: workerCwd,
-				protectedArtifactRemap: { sourceRoot: root, workerRoot: taskWorktree.path },
-				...(resolvedVerification === undefined ? {} : { resolvedVerification }),
-			};
-			// Seed the new worktree's cwd asynchronously so envelope-stage never forks git synchronously (265c).
-			checkoutRoot = await createAsyncCheckoutRootLookup([workerCwd], new Map([[resolvePath(requestedCwd), root]]));
-		}
-		let handle: Awaited<ReturnType<typeof dispatchAttempt>>;
-		try {
-			preparation?.signal?.throwIfAborted();
-			handle = await dispatchAttempt(prepared, observer, preparation, settlement, checkoutRoot, admissionTicket);
+			admissionSignal?.throwIfAborted();
+			const effectivePreparation: DispatchPreparationOptions | undefined =
+				admissionSignal === preparation?.signal
+					? preparation
+					: { ...preparation, ...(admissionSignal !== undefined ? { signal: admissionSignal } : {}) };
+			handle = await dispatchAttempt(prepared, observer, effectivePreparation, settlement, checkoutRoot, admissionTicket);
 			writerLease?.bindRun(handle.runId);
 		} catch (error) {
 			writerLease?.release();
@@ -367,8 +386,28 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 					reportDispatchDiagnostic(`clean task worktree ${createdWorktree.runId} after admission failure`, cleanupError);
 				}
 			}
-			if (req.reservation !== undefined && req.lineage === undefined) {
-				rollbackDispatchReservation(req.reservation.ownerId, now());
+			if (req.reservation !== undefined && req.lineage === undefined && !reservationSettled) {
+				reservationSettled = true;
+				if (preparation?.detached === true) {
+					try {
+						// A detached sibling may already be running under this owner; release only this canceled member.
+						await rt.runs.trackDurableWrite(
+							releaseDispatchReservationMemberAsync(req.reservation.ownerId, req.reservation.memberId, now()),
+						);
+					} catch (releaseError) {
+						reportDispatchDiagnostic(`release reservation member ${req.reservation.memberId}`, releaseError);
+					}
+				} else {
+					rollbackDispatchReservation(req.reservation.ownerId, now());
+				}
+			}
+			if (controlRoot !== undefined) rt.control.clearCancellation(controlRoot);
+			if (
+				admissionSignal?.aborted &&
+				!(error instanceof AdmissionCanceledError) &&
+				(error === admissionSignal.reason || (error instanceof Error && error.name === "AbortError"))
+			) {
+				throw new AdmissionCanceledError();
 			}
 			throw error;
 		}

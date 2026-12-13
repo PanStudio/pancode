@@ -58,10 +58,7 @@ import type { wrapTextWithAnsi } from "../../engine/text-wrap.js";
 import type * as InteractiveIndexModule from "../../interactive/index.js";
 import type {
 	actionKeyLabel,
-	detectPlatformKeybindingWarnings,
-	detectTerminalKeySupport,
 	formatInvalidKeybindingNotice,
-	formatPlatformKeybindingNotice,
 	validateKeybindings,
 } from "../../interactive/keybinding-manager.js";
 import type { BootInteractivity } from "../../interactive/terminal-lease.js";
@@ -122,13 +119,10 @@ export interface BootPipelineSeams {
 	createTurnControlRunner: typeof createTurnControlRunner;
 	createTurnOutcomeCollector: typeof createTurnOutcomeCollector;
 	cwdHash: typeof cwdHash;
-	detectPlatformKeybindingWarnings: typeof detectPlatformKeybindingWarnings;
-	detectTerminalKeySupport: typeof detectTerminalKeySupport;
 	emitQuotaNotice: ReturnType<typeof declareRuntimeNoticeProducer<"stress">>;
 	EXIT_RELEASE_MS: typeof EXIT_RELEASE_MS;
 	formatExtensionReloadNotice: typeof formatExtensionReloadNotice;
 	formatInvalidKeybindingNotice: typeof formatInvalidKeybindingNotice;
-	formatPlatformKeybindingNotice: typeof formatPlatformKeybindingNotice;
 	INTERACTIVE_LOOP_BLOCK_BUDGET: typeof INTERACTIVE_LOOP_BLOCK_BUDGET;
 	INTERACTIVE_SAME_CALL_BLOCK_LIMIT: typeof INTERACTIVE_SAME_CALL_BLOCK_LIMIT;
 	loadInteractiveIndex: () => Promise<typeof InteractiveIndexModule>;
@@ -772,15 +766,12 @@ async function runBootRuntime(
 		config,
 		createRoutedSession: settings.createRoutedSession,
 		decisionBoard: registry.decisionBoard,
-		detectPlatformKeybindingWarnings: seams.detectPlatformKeybindingWarnings,
-		detectTerminalKeySupport: seams.detectTerminalKeySupport,
 		dispatch,
 		dispatchBackground: registry.dispatchBackground,
 		extensionReload: extensionsBoot.extensionReload,
 		flowLedger: sessionStart.flowLedger,
 		flowPort: sessionStart.flowPort,
 		formatInvalidKeybindingNotice: seams.formatInvalidKeybindingNotice,
-		formatPlatformKeybindingNotice: seams.formatPlatformKeybindingNotice,
 		getCurrentSettings: settings.getCurrentSettings,
 		initialNotices: sessionStart.initialNotices,
 		interactive,

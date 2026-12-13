@@ -221,6 +221,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				: Promise.resolve(null);
 		const control = rt.control.cancellationFor(launch.lease.assignmentId).signal;
 		const signal = preparation?.signal ? AbortSignal.any([control, preparation.signal]) : control;
+		// Once a detached follower returns its handle, it belongs to its batch rather than the dispatching turn.
+		const followerSignal = preparation?.detached === true ? control : signal;
 		const spawnNow = (lane: { lane: number; release: () => void } | null): SpawnedWorker => {
 			// Nothing waits between here and spawn: the worker launches at the dispatcher's level now.
 			if (narrowPermitToLiveLevel()) attempt.spec = buildSpec();
@@ -246,6 +248,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			}
 		};
 		if (prefixClaim?.role === "follower") {
+			signal.throwIfAborted();
 			// The handle returns now; only the worker's start waits for the leader, so a slow leader holds no caller.
 			const group = prefixClaim.group;
 			heldFollower = true;
@@ -257,7 +260,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			};
 			worker = startAfterPrefixHold(
 				async (local) => {
-					const waitSignal = AbortSignal.any([signal, local]);
+					const waitSignal = AbortSignal.any([followerSignal, local]);
 					const hold = await waitForPrefixLeader(group, { signal: waitSignal });
 					if (hold?.role === "follower") {
 						timing.prefixHoldMs = hold.heldMs;
@@ -269,7 +272,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				},
 				() => {
 					const lane = takeLane();
-					if (signal.aborted) {
+					if (followerSignal.aborted) {
 						lane?.release();
 						return null;
 					}

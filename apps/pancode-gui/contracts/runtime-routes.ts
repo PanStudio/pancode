@@ -178,6 +178,7 @@ export const routes = {
 	setSessionConfig: { method: "POST", path: "/api/sessions/:id/config" },
 	patchSessionSettings: { method: "PATCH", path: "/api/sessions/:id/settings" },
 	sessionConnections: { method: "GET", path: "/api/sessions/:id/connections" },
+	sessionModels: { method: "GET", path: "/api/sessions/:id/models" },
 	probeSessionConnection: {
 		method: "POST",
 		path: "/api/sessions/:id/connections/:connectionId/probe",
@@ -234,6 +235,7 @@ export const routes = {
 	telemetryRunCost: { method: "GET", path: "/api/telemetry/runs/:runId/cost" },
 	telemetryExplain: { method: "GET", path: "/api/telemetry/explain" },
 	meta: { method: "GET", path: "/api/meta" },
+	whatsNew: { method: "GET", path: "/api/whats-new" },
 	openapi: { method: "GET", path: "/api/openapi.json" },
 	authChallenge: { method: "POST", path: "/api/auth/challenge" },
 	authClients: { method: "POST", path: "/api/auth/clients" },

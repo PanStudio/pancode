@@ -5,8 +5,7 @@ import type { DomainContractMap } from "../../core/domain-contracts.js";
 import type { LoadResult } from "../../core/domain-loader.js";
 import { captureAdmits } from "../../core/telemetry/capture.js";
 import { registerResearchTraceSink } from "../../core/telemetry/research-trace.js";
-import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
-import { describeUpgradeNotice, takeUpgradeNotice } from "../../domains/install/index.js";
+import { pancodeDataDir } from "../../core/xdg.js";
 import { isMemoryRecordExpired } from "../../domains/memory/index.js";
 import { readMemoryStoreSnapshot } from "../../domains/memory/store.js";
 import type { MiddlewareDomain } from "../../domains/middleware/extension.js";
@@ -54,7 +53,7 @@ export function pendingDistillationNotice(dataDir: string = pancodeDataDir()): s
 
 /**
  * Stage P2: the loaded contracts, the research trace sink, the session flow ledger and model flow admission, and the
- * initial notices with the once-per-version upgrade notice.
+ * initial notices.
  */
 export async function startBootSession(input: BootSessionInput) {
 	const {
@@ -137,15 +136,6 @@ export async function startBootSession(input: BootSessionInput) {
 				...(contextDomain?.startupHints() ?? []).map((hint) => hint.text),
 			]
 		: [];
-	// Once per version, interactive only: headless and ACP have no operator at
-	// the keyboard to tell, and the record is left unclaimed for the boot that does.
-	const upgrade = interactive ? takeUpgradeNotice() : null;
-	if (upgrade !== null) {
-		initialNotices.push(describeUpgradeNotice(upgrade));
-		// No network: the packaged changelog says whether this upgrade fixes something the operator reported (R-14).
-		const { takeFixedReportNotices } = await import("../../domains/report/index.js");
-		initialNotices.push(...takeFixedReportNotices(pancodeStateDir(), upgrade));
-	}
 	return {
 		admitModelFlow,
 		agents,
