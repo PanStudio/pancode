@@ -53,6 +53,10 @@ export interface FleetRootSeal {
 /** Null when the id is not a root id or no root record by it exists. Any other read failure throws. */
 export function inspectFleetRootSeal(rootId: string): FleetRootSeal | null {
 	if (!isFleetRootId(rootId)) return null;
+	// The owner's state is read before the journal: a terminal state seen first means its seal, if it wrote one, has
+	// already landed, so a root that settles during this read is pending, never unsealed.
+	const ownerRecord = readFleetRootRecord(rootId);
+	const ownerState = ownerRecord === null ? null : fleetRootState(ownerRecord, readFleetResult(rootId) !== null);
 	const record = readFleetRun(rootId);
 	if (record === null) return null;
 	const journal = readFleetEventJournal(rootId);
@@ -85,10 +89,7 @@ export function inspectFleetRootSeal(rootId: string): FleetRootSeal | null {
 	): FleetRootSeal => ({ ...base, state, reason, detail });
 	if (journal?.broken != null) return verdict("failed", "chain-mismatch", `event journal ${journal.broken}`);
 	if (sealLine === null) {
-		const ownerRecord = record.endedAt === null ? readFleetRootRecord(rootId) : null;
-		const ownerState =
-			ownerRecord === null ? null : fleetRootState(ownerRecord, readFleetResult(rootId) !== null);
-		if (ownerState === "orphaned")
+		if (record.endedAt === null && ownerState === "orphaned")
 			return verdict("unsealed", "unsealed", "the owning process exited before the root sealed");
 		// A saved result, including the owner_gone one startup recovery writes, ends the root as surely as endedAt.
 		if (record.endedAt === null && ownerState !== "sealed" && ownerState !== "result_not_saved")
