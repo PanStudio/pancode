@@ -4,14 +4,6 @@
 import { formatRouteTarget, parseRouteTarget } from "../../core/routes.js";
 import { bindPlaybookTask } from "../../domains/agents/playbook-task.js";
 
-const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
-const isValidRouteSetName = (name: string): boolean =>
-	ROUTE_SET_NAME_PATTERN.test(name) &&
-	name !== "use" &&
-	name !== "__proto__" &&
-	name !== "constructor" &&
-	name !== "prototype";
-
 import { acceptanceFromTaskFlags } from "../../domains/dispatch/task-acceptance.js";
 import { formatUserTaskHandoff } from "../../domains/user-tasks/handoff.js";
 import type { UserTaskEdit, UserTaskPlacement } from "../../domains/user-tasks/store.js";
@@ -39,6 +31,19 @@ import type { BuiltinSlashCommand, SlashCommand, SlashCommandContext } from "../
 import type { ParsedArgs } from "../slash-spec.js";
 import { shareWorkerRun } from "./run.js";
 import { fromArgsOrUsage, usageError } from "./usage-error.js";
+
+const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
+
+/** A `--route-set` name a fleet run or a campaign may select: route-set key syntax, never a reserved key. */
+export function isValidRouteSetName(name: string): boolean {
+	return (
+		ROUTE_SET_NAME_PATTERN.test(name) &&
+		name !== "use" &&
+		name !== "__proto__" &&
+		name !== "constructor" &&
+		name !== "prototype"
+	);
+}
 
 export const FLEET_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{

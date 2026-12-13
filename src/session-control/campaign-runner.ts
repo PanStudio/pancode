@@ -37,14 +37,6 @@ import { relativePathEscapes } from "../core/path-containment.js";
 import { mainRoute } from "../core/route-layers.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 
-const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
-const isValidRouteSetName = (name: string): boolean =>
-	ROUTE_SET_NAME_PATTERN.test(name) &&
-	name !== "use" &&
-	name !== "__proto__" &&
-	name !== "constructor" &&
-	name !== "prototype";
-
 import { type TurnConstraints, turnDelegatesTool } from "../core/turn-constraints.js";
 import { pancodeConfigDir, pancodeStateDir } from "../core/xdg.js";
 import {
@@ -91,6 +83,7 @@ import {
 	type CampaignUnscriptedQuestion,
 } from "../lib/campaign/types.js";
 import { OPERATOR_PROGRAMS_ENV, operatorProgramsRoot } from "../lib/programs/paths.js";
+import { isValidRouteSetName } from "./slash-handlers/fleet.js";
 
 const RUN_END_SCHEMA_VERSION = 3;
 const RUN_TIMEOUT_EXIT = 124;
