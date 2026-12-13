@@ -8,6 +8,7 @@
 - The browser can take over a running session without ending it. A second tab or device joins as a read-only viewer, the holder hands control to a chosen viewer, any pending question stays open for the new holder, and only the owner can reclaim control after a disconnect.
 - The installer now covers three systems: Linux x64 with glibc 2.28 or newer (WSL included), Apple Silicon Macs and Windows x64. On Linux with an older glibc or musl, Linux on ARM, Intel Macs and Windows on ARM, the installer stops in one line and names the route that still works there: `npm install -g @panstudio/pancode`.
 - Releases reach you sooner: the Mac window is compiled for Apple Silicon only, an unchanged window is not compiled again, and a changed one recompiles only what changed.
+- A session option that lets a script run outside the sandbox no longer covers the same interpreter started with flags before the script, such as `node --require=./other.js ./script.js`; such a call asks again. The safety judge also stops showing that script as what runs when a flag such as `-c`, `-e` or `--import=` runs other code.
 
 ## 0.9.10 - 2026-12-13
 
