@@ -34,7 +34,6 @@ import { EXECUTION_ROLE_VOCABULARY, gatePositionRole } from "../../core/telemetr
 import { RunSpendSumsSchema, RunUsageFactsSchema } from "../../core/telemetry/schemas.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
-import { atomicWrite } from "../../engine/session.js";
 import type { ExecutionRole } from "./execution-role.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
 import type { DispatchIntent } from "./intent.js";
@@ -170,17 +169,10 @@ export function readFleetRun(runId: string, stateDir = pancodeStateDir()): Fleet
 }
 
 /**
- * Write the root record and return the exact text written, so a digest of it
- * names the bytes a reader of the file sees. The text is fixed before the first
- * await, so a caller that mutates the record afterwards does not change it.
+ * Write the root record with mode 0o600 and return the exact text written,
+ * so a digest of it names the bytes on disk.
  */
-export async function writeFleetRun(record: FleetRunRecord): Promise<string> {
-	const text = `${JSON.stringify(record, null, 2)}\n`;
-	await atomicWrite(fleetRunPath(record.id), text);
-	return text;
-}
-
-export function writeFleetRunSync(record: FleetRunRecord): string {
+export function writeFleetRun(record: FleetRunRecord): string {
 	const text = `${JSON.stringify(record, null, 2)}\n`;
 	safeResourceWrite(fleetRunPath(record.id), text, { mode: 0o600 });
 	return text;
