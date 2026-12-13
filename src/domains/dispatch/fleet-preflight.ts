@@ -124,11 +124,22 @@ function storePath(): string {
 	return join(resolvePancodeDirs().state, "fleet-preflight.json");
 }
 
+function isBuildIdentity(value: unknown): value is FleetBuildIdentity {
+	if (typeof value !== "object" || value === null) return false;
+	const candidate = value as Partial<Record<keyof FleetBuildIdentity, unknown>>;
+	return (
+		(candidate.id === null || typeof candidate.id === "string") &&
+		(candidate.commit === null || typeof candidate.commit === "string") &&
+		typeof candidate.dirty === "boolean"
+	);
+}
+
 function hasValidConnectionFacts(record: unknown): record is FleetPreflightRecord {
 	if (typeof record !== "object" || record === null) return false;
 	const candidate = record as Partial<Record<keyof FleetPreflightRecord, unknown>>;
 	if (typeof candidate.hostId !== "string" || typeof candidate.connectionHash !== "string") return false;
-	if (typeof candidate.localBuild !== "object" || candidate.localBuild === null) return false;
+	if (!isBuildIdentity(candidate.localBuild)) return false;
+	if (candidate.remoteBuild !== null && !isBuildIdentity(candidate.remoteBuild)) return false;
 	const connections = candidate.connections;
 	return (
 		Array.isArray(connections) &&
@@ -217,7 +228,8 @@ export function fleetPreflightVerdict(
 		return deny(
 			`host '${host.id}' preflight predates a local pancode upgrade (${record.localVersion} -> ${readPancodeVersion()}); run 'pancode fleet hosts setup ${host.id} --yes'`,
 		);
-	if (sameFleetBuild(record.localBuild, localFleetBuild()) === false)
+	const localBuild = localFleetBuild();
+	if (sameFleetBuild(record.localBuild, localBuild) === false)
 		return deny(
 			`host '${host.id}' preflight predates a local rebuild of ${record.localVersion}; run 'pancode fleet hosts setup ${host.id} --yes'`,
 		);
@@ -232,6 +244,14 @@ export function fleetPreflightVerdict(
 		);
 	if (!record.ok)
 		return deny(`host '${host.id}' failed its last fleet preflight: ${record.detail ?? "see pancode doctor"}`);
+	if (
+		pancodeEntryCliBase(host) !== null &&
+		hasBuildIdentity(localBuild) &&
+		(record.remoteBuild === null || sameFleetBuild(localBuild, record.remoteBuild) !== true)
+	)
+		return deny(
+			`host '${host.id}' preflight did not verify this build of ${record.localVersion}; run 'pancode fleet hosts setup ${host.id} --yes'`,
+		);
 	return { ok: true, reason: null };
 }
 
@@ -276,6 +296,10 @@ export function fleetHostSandboxSummary(sandbox: FleetHostSandbox | null): strin
 function localFleetBuild(): FleetBuildIdentity {
 	const provenance = readBuildProvenance();
 	return { id: installedBuildId(), commit: provenance?.commit ?? null, dirty: provenance?.dirty ?? false };
+}
+
+function hasBuildIdentity(build: FleetBuildIdentity): boolean {
+	return build.id !== null || build.commit !== null;
 }
 
 /**
@@ -575,11 +599,14 @@ export async function runFleetHostPreflight(
 	}
 	if (notes.length > 0) record.note = notes.join("; ");
 	const packageMatch = checks.versionMatch;
+	const cliEntry = pancodeEntryCliBase(host) !== null;
 	// A checkout builds its next release under the last release's version, so the version alone cannot tell two
 	// builds apart; the host must run this exact build. A release's npm package and bundles share one build id.
 	let buildMismatch: string | null = null;
 	if (packageMatch && record.remoteBuild !== null) {
-		if (sameFleetBuild(record.localBuild, record.remoteBuild) === false) {
+		const buildMatch = sameFleetBuild(record.localBuild, record.remoteBuild);
+		const requireProvenBuild = cliEntry && hasBuildIdentity(record.localBuild);
+		if (buildMatch === false || (requireProvenBuild && buildMatch !== true)) {
 			// One commit built twice from a dirty tree differs only by build id.
 			const sameCommit = record.localBuild.commit !== null && record.localBuild.commit === record.remoteBuild.commit;
 			const describe = (build: FleetBuildIdentity) =>
@@ -587,7 +614,12 @@ export async function runFleetHostPreflight(
 					...(build.commit !== null ? [`${build.commit}${build.dirty ? "-dirty" : ""}`] : []),
 					...(build.commit === null || sameCommit ? [`build ${build.id?.slice(0, 8) ?? "unknown"}`] : []),
 				].join(" ");
-			buildMismatch = `the host runs another build of ${localVersion} (remote ${describe(record.remoteBuild)}, local ${describe(record.localBuild)})`;
+			buildMismatch =
+				buildMatch === false
+					? `the host runs another build of ${localVersion} (remote ${describe(record.remoteBuild)}, local ${describe(record.localBuild)})`
+					: hasBuildIdentity(record.remoteBuild)
+						? `could not verify the host runs this build of ${localVersion} (remote ${describe(record.remoteBuild)}, local ${describe(record.localBuild)})`
+						: `the host did not report a build identity for ${localVersion} (local ${describe(record.localBuild)})`;
 			checks.versionMatch = false;
 		}
 	}

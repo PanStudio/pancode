@@ -12,6 +12,7 @@ import { runCommandVector } from "../../core/safe-exec.js";
 import { packageManagerLaunch } from "../../core/self-update.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { pancodeCacheDir, pancodeConfigPath } from "../../core/xdg.js";
+import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { fleetHost } from "./fleet-hosts.js";
 import { fleetConnectionHash } from "./fleet-preflight.js";
 import { buildSshArgs } from "./transport.js";
@@ -29,24 +30,56 @@ interface FleetHostInstallPlan {
 const CONTROL_CHARS = /\p{Cc}/u;
 
 /**
- * Mirrors src/core/xdg.ts (`resolveRole`/`platformDefaults`) for the `data` role on
- * the remote host so installs and pruning follow its own platform and env (#30).
+ * Mirrors `physicalPath` and `atOrAbove` from src/core/xdg.ts for remote Node
+ * snippets so symlink aliases and home-ancestor roots are caught on the host.
+ */
+const REMOTE_PATH_SAFETY_SNIPPET = [
+	"const physicalPath=(target)=>{",
+	"let cursor=path.resolve(target);const suffix=[];",
+	"while(!fs.existsSync(cursor)){",
+	"const parent=path.dirname(cursor);if(parent===cursor)break;",
+	'suffix.unshift(cursor.slice(parent.length).replace(/^[/\\\\]+/u,""));cursor=parent;}',
+	"try{cursor=fs.realpathSync(cursor);}catch{}",
+	"const joined=path.resolve(cursor,...suffix);",
+	'return process.platform==="win32"?joined.toLowerCase():joined;};',
+	"const atOrAbove=(a,b)=>{",
+	"if(a===b)return true;",
+	"const rel=path.relative(a,b);",
+	'return rel!==""&&rel!==".."&&!rel.startsWith("../")&&!rel.startsWith(".."+path.sep)&&!path.isAbsolute(rel);};',
+].join("");
+
+/**
+ * Mirrors src/core/xdg.ts (`resolveRole`/`platformDefaults` and
+ * `pancodeDirLayoutProblems`) for the `data` role on the remote host so
+ * installs follow its own platform and env while rejecting relative roots and
+ * roots at or above the remote home directory (#30).
  */
 const REMOTE_WORKERS_ROOT_SNIPPET = [
-	'const root=(()=>{const p=require("node:path"),o=require("node:os"),e=process.env;',
-	'const d=(e.PANCODE_DATA_DIR||"").trim();if(d)return p.join(p.resolve(d),"workers");',
-	'const h=(e.PANCODE_HOME||"").trim();if(h)return p.join(p.resolve(h,"data"),"workers");',
-	"const home=o.homedir();",
-	'if(process.platform==="darwin")return p.join(home,"Library","Application Support","pancode","data","workers");',
-	'if(process.platform==="win32"){const a=e.APPDATA||p.join(home,"AppData","Roaming");',
-	'return p.join(a,"pancode","data","workers");}',
-	'const x=(e.XDG_DATA_HOME||"").trim();',
-	'return p.join(x&&p.isAbsolute(x)?x:p.join(home,".local","share"),"pancode","workers");})();',
+	'const root=(()=>{const fs=require("node:fs"),path=require("node:path"),os=require("node:os"),env=process.env;',
+	REMOTE_PATH_SAFETY_SNIPPET,
+	'const fail=(msg)=>{process.stderr.write(msg+"\\n");process.exit(3);};',
+	'const d=(env.PANCODE_DATA_DIR||"").trim(),h=(env.PANCODE_HOME||"").trim(),home=os.homedir();',
+	"let dataDir,pancodeHome=null;",
+	'if(d){if(!path.isAbsolute(d))fail("PANCODE_DATA_DIR is relative: "+d);dataDir=d;}',
+	'else if(h){if(!path.isAbsolute(h))fail("PANCODE_HOME is relative: "+h);pancodeHome=h;dataDir=path.join(h,"data");}',
+	'else if(process.platform==="darwin"){dataDir=path.join(home,"Library","Application Support","pancode","data");}',
+	'else if(process.platform==="win32"){const a=env.APPDATA||path.join(home,"AppData","Roaming");dataDir=path.join(a,"pancode","data");}',
+	'else{const x=(env.XDG_DATA_HOME||"").trim();dataDir=path.join(x&&path.isAbsolute(x)?x:path.join(home,".local","share"),"pancode");}',
+	'if(!path.isAbsolute(dataDir))fail("data root is relative: "+dataDir);',
+	"const physHome=physicalPath(home),physData=physicalPath(dataDir);",
+	'if(atOrAbove(physData,physHome))fail("data root is the home directory or above it: "+dataDir);',
+	'if(pancodeHome!==null&&atOrAbove(physicalPath(pancodeHome),physHome))fail("PANCODE_HOME is the home directory or above it: "+pancodeHome);',
+	'return path.join(path.resolve(dataDir),"workers");})();',
 ].join("");
+
+function sanitizeRemoteDetail(stderr: string): string {
+	const cleaned = stderr.replace(/\p{Cc}+/gu, " ").trim().slice(0, 300);
+	return cleaned.length > 0 ? redactSecretsText(cleaned, createRedactionTally()) : "";
+}
 
 function parseRemoteWorkersRoot(stdout: string): string {
 	const root = stdout.replace(/\n$/u, "");
-	if (!posix.isAbsolute(root) || CONTROL_CHARS.test(root)) {
+	if (!posix.isAbsolute(root) || CONTROL_CHARS.test(root) || posix.basename(root) !== "workers") {
 		throw new Error(
 			"host returned an invalid PanCode workers root; check its noninteractive shell output and PANCODE_*_DIR settings",
 		);
@@ -131,13 +164,19 @@ export async function executeFleetHostInstall(plan: FleetHostInstallPlan): Promi
 	if (sha256Hex(payload) !== plan.sha256) throw new Error("client package changed since the preview");
 	const checkAndRootScript =
 		'const v=process.versions.node.split(".").map(Number);' +
-		"if(v[0]<22||(v[0]===22&&v[1]<19))process.exit(1);" +
+		"if(v[0]<22||(v[0]===22&&v[1]<19))process.exit(2);" +
 		`${REMOTE_WORKERS_ROOT_SNIPPET}process.stdout.write(root+"\\n");`;
 	const check = await runCommandVector(
 		"ssh",
 		buildSshArgs(plan.host, `command -v npm >/dev/null && node -e ${shellQuote(checkAndRootScript)}`),
 		{ timeoutMs: 20_000 },
 	);
+	if (check.exitCode === 3) {
+		const detail = sanitizeRemoteDetail(check.stderr);
+		throw new Error(
+			`unsafe remote PanCode data directory layout on ${plan.host.id}${detail ? `: ${detail}` : ""}; set an absolute PANCODE_DATA_DIR or PANCODE_HOME below the home directory`,
+		);
+	}
 	if (check.exitCode !== 0)
 		throw new Error("host needs Node >=22.19.0 and npm on its noninteractive SSH PATH; install them at user level first");
 	const workersRoot = parseRemoteWorkersRoot(check.stdout);
@@ -182,7 +221,7 @@ export async function executeFleetHostInstall(plan: FleetHostInstallPlan): Promi
 		host.pancodeEntry = workerEntry;
 		host.pancodeVersionCommand = versionCommand;
 	});
-	await pruneFleetHostInstalls(plan);
+	await pruneFleetHostInstalls(plan, workersRoot);
 }
 
 /** Stable host-side key for this client's settings home so multiple clients sharing a host keep their own installs (#30). */
@@ -201,9 +240,14 @@ function fleetClientInstallId(): string {
  */
 const PRUNE_SCRIPT = [
 	'const fs=require("node:fs"),path=require("node:path"),os=require("node:os"),cp=require("node:child_process");',
-	'const currentSha=process.argv[1]||"",clientId=process.argv[2]||"";',
+	'const currentSha=process.argv[1]||"",clientId=process.argv[2]||"",rawRoot=process.argv[3]||"";',
 	"const HEX64=/^[0-9a-f]{64}$/,CLIENT_ID=/^[0-9a-f]{16,64}$/,KEEP_NEWEST=3,MAX_AGE_MS=7*24*60*60*1000;",
-	REMOTE_WORKERS_ROOT_SNIPPET,
+	REMOTE_PATH_SAFETY_SNIPPET,
+	"if(!rawRoot||!path.isAbsolute(rawRoot))process.exit(0);",
+	"const root=path.resolve(rawRoot);",
+	'if(path.basename(root)!=="workers")process.exit(0);',
+	"const physHome=physicalPath(os.homedir());",
+	"if(atOrAbove(physicalPath(path.dirname(root)),physHome)||atOrAbove(physicalPath(root),physHome))process.exit(0);",
 	"if(!fs.existsSync(root))process.exit(0);",
 	'const clientsDir=path.join(root,".clients");',
 	'try{fs.mkdirSync(clientsDir,{recursive:true,mode:0o700});if(CLIENT_ID.test(clientId)&&HEX64.test(currentSha)){const tmp=path.join(clientsDir,clientId+"."+process.pid+".tmp");fs.writeFileSync(tmp,currentSha+"\\n",{mode:0o600});fs.renameSync(tmp,path.join(clientsDir,clientId));}}catch{}',
@@ -225,13 +269,13 @@ const PRUNE_SCRIPT = [
 	'for(let i=KEEP_NEWEST;i<entries.length;i+=1){const entry=entries[i];if(pinned.has(entry.name)||running.has(entry.name)||entry.mtimeMs>=cutoff)continue;try{fs.rmSync(path.join(root,entry.name),{recursive:true,force:true});console.log("pruned="+entry.name);}catch{}}',
 ].join("\n");
 
-async function pruneFleetHostInstalls(plan: FleetHostInstallPlan): Promise<void> {
+async function pruneFleetHostInstalls(plan: FleetHostInstallPlan, workersRoot: string): Promise<void> {
 	try {
 		await runCommandVector(
 			"ssh",
 			buildSshArgs(
 				plan.host,
-				`umask 077; node -e ${shellQuote(PRUNE_SCRIPT)} ${shellQuote(plan.sha256)} ${shellQuote(fleetClientInstallId())}`,
+				`umask 077; node -e ${shellQuote(PRUNE_SCRIPT)} ${shellQuote(plan.sha256)} ${shellQuote(fleetClientInstallId())} ${shellQuote(workersRoot)}`,
 			),
 			{ timeoutMs: 60_000, maxOutputBytes: 64_000 },
 		);
