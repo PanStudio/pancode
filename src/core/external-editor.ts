@@ -3,12 +3,12 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findExecutableOnPath, vscodeCliCandidates } from "./editor-opener.js";
 import { detectEditorTerminal } from "./editor-terminal.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { shellQuote } from "./shell-quote.js";
+import { pancodeStateDir } from "./xdg.js";
 
 type ExternalEditorProbe = (candidates: ReadonlyArray<string>) => string | null;
 
@@ -65,18 +65,19 @@ export function resolveExternalEditor(
 }
 
 /**
- * Open the text in the operator's editor through a 0600 file in `directory`. Text with its own containment rule
- * passes its directory, so a killed editor does not leave it in the shared temp dir.
+ * Open the text in the operator's editor through a 0600 file in `directory`, by default `editor-drafts` under the
+ * state dir. Drafts such as the whole settings document never go to the shared temp dir, where a killed editor
+ * would leave them outside PanCode's own directories.
  */
 export function editTextExternally(
 	initialText: string,
 	command: string | null,
 	extension = ".md",
-	directory?: string,
+	directory: string = join(pancodeStateDir(), "editor-drafts"),
 ): ExternalEditResult {
 	if (!command) return { ok: false, error: "no external editor configured; set VISUAL or EDITOR" };
-	if (directory !== undefined) makeDirectorySync(directory, 0o700);
-	const tmpFile = join(directory ?? tmpdir(), `pancode-editor-${process.pid}-${randomUUID()}${extension}`);
+	makeDirectorySync(directory, 0o700);
+	const tmpFile = join(directory, `pancode-editor-${process.pid}-${randomUUID()}${extension}`);
 	try {
 		writeFileSync(tmpFile, initialText, { encoding: "utf8", mode: 0o600, flag: "wx" });
 		const result = runEditor(command, tmpFile);
