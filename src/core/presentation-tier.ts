@@ -49,8 +49,6 @@ export interface TierPolicy {
 	 * lists the calls under one header, and null never stacks them, so each call keeps its own row.
 	 */
 	exploreBurstRows: number | null;
-	/** Blank rows between two tool rows that carry no body. */
-	toolInterGap: number;
 	/** Answer preview rows of a worker card. */
 	workerRows: number;
 	workerActivity: boolean;
@@ -110,7 +108,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		toolDurations: "never",
 		toolArgRow: false,
 		exploreBurstRows: 0,
-		toolInterGap: 0,
 		workerRows: 0,
 		workerActivity: false,
 		runSubRows: 0,
@@ -151,7 +148,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		toolDurations: "long",
 		toolArgRow: false,
 		exploreBurstRows: 6,
-		toolInterGap: 0,
 		workerRows: 3,
 		workerActivity: false,
 		runSubRows: 0,
@@ -192,7 +188,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		toolDurations: "always",
 		toolArgRow: true,
 		exploreBurstRows: null,
-		toolInterGap: 0,
 		workerRows: 8,
 		workerActivity: true,
 		runSubRows: 1,

@@ -22,7 +22,6 @@ export interface TranscriptDetailPolicy
 		| "errorRows"
 		| "receipt"
 		| "exploreBurstRows"
-		| "toolInterGap"
 	> {
 	style: OutputStyle;
 }
@@ -46,7 +45,6 @@ function slice(tier: OutputStyle): TranscriptDetailPolicy {
 		errorRows: policy.errorRows,
 		receipt: policy.receipt,
 		exploreBurstRows: policy.exploreBurstRows,
-		toolInterGap: policy.toolInterGap,
 	};
 }
 
