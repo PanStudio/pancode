@@ -3,6 +3,7 @@
 /** The protected-artifact state a session's `protectedArtifact` entries fold to, taken by timestamp, then turn, then position. */
 
 import type { ProtectedArtifactEntry, ProtectedArtifactEntryArtifact, SessionEntry } from "../session/entries.js";
+import { compareStrings } from "./destructive-operations.js";
 import { type ProtectedArtifact, type ProtectedArtifactState, protectArtifact } from "./protected-artifacts.js";
 
 export function protectedArtifactStateFromSessionEntries(entries: ReadonlyArray<SessionEntry>): ProtectedArtifactState {
@@ -39,10 +40,4 @@ function compareProtectedEntryPositions(
 		compareStrings(left.entry.turnId, right.entry.turnId) ||
 		left.index - right.index
 	);
-}
-
-function compareStrings(left: string, right: string): number {
-	if (left < right) return -1;
-	if (left > right) return 1;
-	return 0;
 }

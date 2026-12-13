@@ -50,6 +50,11 @@
 - On a host where bubblewrap runs but cannot isolate the network, the `pancode doctor` sandbox line and the first yolo notice now say that main-session shell commands are refused under `safety.egress.main.mode` `proxied` or `off`, and that setting it to `open` runs them, and `pancode version --sandbox` reports `"main":"refused"`; they used to say the main shell is contained.
 - On a host whose bubblewrap is older than 0.3.2, such as Debian 10's 0.3.1, PanCode now reports the sandbox unavailable and says to install 0.3.2 or newer, where it used to pass the sandbox probe and then fail to start sandboxed commands.
 - The scratch directory the PDF and SQLite readers and a read-only run without a session id write under PanCode's state directory is now this process's alone, and PanCode removes it, with whatever its commands left there, when the process exits; a process stopped with SIGKILL still leaves its directory behind.
+- A session option that lets a script run outside the sandbox no longer covers the same interpreter started with flags before the script, such as `node --require=./other.js ./script.js`; such a call asks again. The safety judge also stops showing that script as what runs when an option before it, such as `--require=` or `--import=`, loads other code.
+- At the default autonomy level, a command run outside the sandbox that another rule asks about, for a reason other than shell content PanCode cannot see, now asks under that rule, so a session option to run outside the sandbox no longer answers it.
+- PanCode now looks for `.pancode/safety.yaml` the way it looks for every other `.pancode` file: from the session folder up to the repository root. A `safety.yaml` in a folder above the project, such as your home folder, no longer applies.
+- Information-flow rules you approved in `.pancode/safety.yaml` now hold for a session started in any folder that uses that file, not only the folder the approval was made from. After you delete a nested `safety.yaml`, a session in that folder clears the rules it carried once it loads an approved policy or none.
+- PanCode now reads an old-style `tar xfC archive.tar dir` as extracting into `dir`, so the safety rails judge the folder it really writes to.
 
 ## 0.9.10 - 2026-12-13
 
