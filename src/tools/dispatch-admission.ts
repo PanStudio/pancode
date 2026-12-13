@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
+import { pancodeProjectRoot } from "../core/project-root.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
@@ -216,10 +217,12 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 					resolvedVerification: normalized.intent.verification.map((entry) => {
 						const check = byId.get(entry.check);
 						if (check === undefined) throw new Error(`resolved verification check '${entry.check}' disappeared`);
+						const checkRoot =
+							check.source.kind === "project-catalog" ? pancodeProjectRoot(workspaceRoot, "verifiers.yaml") : workspaceRoot;
 						return {
 							check: entry.check,
 							argv: [...check.command],
-							cwd: resolve(workspaceRoot, check.cwd),
+							cwd: resolve(checkRoot, check.cwd),
 							timeoutMs: entry.timeoutMs,
 							// A judged check seals its kind, absolute file paths and the digest of
 							// each reference or baseline here. Host verification reads the file
@@ -229,11 +232,11 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 							...(check.numeric !== undefined
 								? {
 										numeric: {
-											reference: resolve(workspaceRoot, check.numeric.reference),
+											reference: resolve(checkRoot, check.numeric.reference),
 											tolerance: { ...check.numeric.tolerance },
-											referenceSha256: judgedFileSha256(readJudgedFile(resolve(workspaceRoot, check.numeric.reference))),
+											referenceSha256: judgedFileSha256(readJudgedFile(resolve(checkRoot, check.numeric.reference))),
 											...(check.numeric.inputs !== undefined
-												? { inputs: check.numeric.inputs.map((input) => resolve(workspaceRoot, input)) }
+												? { inputs: check.numeric.inputs.map((input) => resolve(checkRoot, input)) }
 												: {}),
 											...(check.numeric.provenance !== undefined
 												? { provenance: check.numeric.provenance.map((probe) => [...probe]) }
@@ -249,8 +252,8 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 											...(check.perf.budget !== undefined ? { budget: structuredClone(check.perf.budget) } : {}),
 											...(check.perf.baseline !== undefined
 												? {
-														baseline: resolve(workspaceRoot, check.perf.baseline),
-														baselineSha256: judgedFileSha256(readJudgedFile(resolve(workspaceRoot, check.perf.baseline))),
+														baseline: resolve(checkRoot, check.perf.baseline),
+														baselineSha256: judgedFileSha256(readJudgedFile(resolve(checkRoot, check.perf.baseline))),
 													}
 												: {}),
 											...(check.perf.tolerance !== undefined ? { tolerance: { ...check.perf.tolerance } } : {}),
@@ -264,9 +267,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 												? {
 														spec: { ...structuredClone(check.reproduce), compare: { ...check.reproduce.compare } },
 														declaredCwd: check.cwd,
-														referenceSha256: judgedFileSha256(
-															readJudgedFile(resolve(workspaceRoot, check.reproduce.compare.reference)),
-														),
+														referenceSha256: judgedFileSha256(readJudgedFile(resolve(checkRoot, check.reproduce.compare.reference))),
 													}
 												: {
 														spec: { ...structuredClone(check.reproduce), compare: { ...check.reproduce.compare } },

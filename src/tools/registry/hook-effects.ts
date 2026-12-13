@@ -30,6 +30,17 @@ import { shellExitSpeaksForCommand } from "../shell-exit-scope.js";
 import type { ToolMetadata, ToolResult, ToolResultDetails, ToolSpec } from "../tool-spec.js";
 import type { ToolInvokeOptions } from "./contract.js";
 
+const UNTRUSTED_MARKER_TOOLS: ReadonlySet<string> = new Set([
+	ToolNames.WebFetch,
+	ToolNames.WebRead,
+	ToolNames.Read,
+	ToolNames.Grep,
+	ToolNames.Find,
+	ToolNames.Bash,
+	ToolNames.Dispatch,
+	ToolNames.Monitor,
+]);
+
 export function buildToolHookInput(
 	hook: "before_tool" | "after_tool",
 	spec: ToolSpec,
@@ -100,10 +111,7 @@ export function buildToolHookInput(
 		if (files.length > 0) metadata.hostFiles = JSON.stringify(files);
 	}
 	if (result !== undefined) {
-		if (
-			hook === "after_tool" &&
-			["web_fetch", "read", "grep", "find", "bash", "dispatch", "monitor"].includes(spec.name)
-		) {
+		if (hook === "after_tool" && UNTRUSTED_MARKER_TOOLS.has(spec.name)) {
 			const text = result.kind === "ok" ? result.output : result.kind === "error" ? result.message : "";
 			// Read, grep and find quote file bytes or names that must stay exact
 			// for edit anchors, so framing there is flagged, not rewritten.
@@ -180,22 +188,16 @@ export function firstBlockToolEffect(
 	return null;
 }
 
-/**
- * `bannered` means System One already put its own untrusted-content banner in
- * front of the output. The deterministic marker warning carries the same
- * header, so it is dropped rather than shown twice.
- */
 export function applyToolResultEffects(
 	result: ToolResult,
 	effects: ReadonlyArray<MiddlewareEffect>,
-	bannered = false,
 	nested: "call" | "chain" | null = null,
 ): ToolResult {
 	const inherited = inheritedHostNotes(result, nested);
 	const annotations = annotationMessages(effects);
 	if (annotations.length === 0) return withHostNotes(result, inherited);
 	const warning = INSTRUCTION_SHAPED_NOTE;
-	const prefix = !bannered && annotations.includes(warning) ? `${warning}\n\n` : "";
+	const prefix = annotations.includes(warning) ? `${warning}\n\n` : "";
 	const remaining = annotations.filter((annotation) => annotation !== warning);
 	const suffix = remaining.length > 0 ? `${TOOL_RESULT_NOTES_SEPARATOR}${remaining.join("\n")}` : "";
 	// A nested result already shaped keeps its model projection, which can say

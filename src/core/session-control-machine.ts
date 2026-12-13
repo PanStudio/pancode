@@ -124,11 +124,10 @@ export interface SessionControlMachine {
 	controlView(forLinkId?: string, facts?: SessionControlRuntimeFacts): SessionControlView;
 	/** Advance view sequence and notify observers when external runtime facts (work/decisions) changed. */
 	bumpViewSeq(): void;
-	/** Returns the active grantId only when `linkId` currently holds input; otherwise null. */
 	/** A machine built before the host's session existed takes the first real id, keeping its links and grants. Returns false unless it is still "pending". */
 	adoptSessionId(sessionId: string): boolean;
+	/** Returns the active grantId only when `linkId` currently holds input; otherwise null. */
 	grantFor(linkId: string): string | null;
-	hasLiveLink(linkId: string): boolean;
 	admitLink(
 		input: SessionControlLinkConfig & { readonly sessionId: string },
 	): SessionControlResult<{ readonly linkId: string; readonly control: SessionControlView }>;
@@ -423,11 +422,6 @@ function finalizeSessionEnd(
 	return callerExit !== null ? { callerExit } : {};
 }
 
-/** Resume requires proof the previous owner ended; an unreachable or foreign host is never proof. */
-export function canResumeSessionOwner(ownerState: "alive" | "gone" | "foreign" | "unknown", ended: boolean): boolean {
-	return ended || ownerState === "gone";
-}
-
 export function createSessionControlMachine(config: SessionControlMachineConfig): SessionControlMachine {
 	if (!config.starter.inputEligible) {
 		throw new Error("initial session starter link must be input-eligible");
@@ -510,7 +504,6 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 			return true;
 		},
 		grantFor: (linkId) => (m.grant.state === "held" && m.grant.linkId === linkId ? m.grant.grantId : null),
-		hasLiveLink: (linkId) => m.links.has(linkId),
 		admitLink: (input) => {
 			const sessionErr = checkSession(m, input.sessionId);
 			if (sessionErr !== null) return sessionErr;

@@ -26,9 +26,11 @@ import {
 	telemetrySessionDirectory,
 	telemetrySessionsDirectory,
 } from "../../core/telemetry/paths.js";
+import type { ObjectRef } from "../../core/telemetry/schemas.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { CallJournalRead, JournalPosition } from "./call-journal.js";
 import { readCallJournal, readCallJournalSync } from "./call-journal.js";
+import { readTelemetryObjectSync } from "./objects.js";
 import type { JournalSource, ProcessIdentity, SessionSource } from "./read-model-sources.js";
 import { journalSourceFromRead, sessionAccountQuotaWindow, withSettledCalls } from "./read-model-sources.js";
 import type { TelemetryScopeFiles } from "./seal.js";
@@ -53,7 +55,8 @@ type Io =
 	| { op: "exists"; path: string }
 	| { op: "mtime"; path: string }
 	| { op: "writtenSince"; paths: readonly string[]; since: number }
-	| { op: "scope"; directory: string };
+	| { op: "scope"; directory: string }
+	| { op: "object"; directory: string; ref: ObjectRef };
 type Load<T> = Generator<Io, T, unknown>;
 /** Where the live model's seed cuts a journal directory it also follows; the CLI passes none and reads every byte. */
 export type JournalCut = (directory: string) => JournalPosition | undefined;
@@ -94,6 +97,11 @@ function* scopeFiles(directory: string): Load<TelemetryScopeFiles | null> {
 	return (yield { op: "scope", directory }) as TelemetryScopeFiles | null;
 }
 
+/** One verified retained object from a scope's object store; null when missing, commitment-only or corrupt. */
+function* scopeObject(directory: string, ref: ObjectRef): Load<unknown> {
+	return yield { op: "object", directory, ref };
+}
+
 const EMPTY_READ: CallJournalRead = { records: [], skipped: 0, damaged: 0 };
 
 /**
@@ -109,6 +117,15 @@ function performSync(stateDir: string, io: Io): unknown {
 				return readTelemetryScopeFilesSync(io.directory);
 			} catch {
 				// No readable scope: the run DTO reports no seal verdict rather than a failed one.
+				return null;
+			}
+		case "object":
+			if (!withinStateRoot(stateDir, io.directory)) return null;
+			try {
+				const read = readTelemetryObjectSync(io.directory, io.ref);
+				return read.kind === "resolved" ? read.value : null;
+			} catch {
+				// A corrupt or unreadable retained object cannot attribute a run; callers treat it as absent.
 				return null;
 			}
 		case "journal":
@@ -151,6 +168,14 @@ async function performAsync(stateDir: string, io: Io, upTo: JournalCut | undefin
 		case "scope":
 			if (!(await withinStateRootAsync(stateDir, io.directory))) return null;
 			return readTelemetryScopeFiles(io.directory).catch(() => null);
+		case "object":
+			if (!(await withinStateRootAsync(stateDir, io.directory))) return null;
+			try {
+				const read = readTelemetryObjectSync(io.directory, io.ref);
+				return read.kind === "resolved" ? read.value : null;
+			} catch {
+				return null;
+			}
 		case "journal":
 			return (await withinStateRootAsync(stateDir, io.directory))
 				? readCallJournal(io.directory, io.wanted, upTo && (() => upTo(io.directory)))
@@ -561,13 +586,23 @@ export interface RepoTelemetryWindow {
 	owns?: (cwd: string) => boolean;
 	from: number;
 	to: number;
-	/** Run journals with no session that count toward the window: every one, or only the ids the caller attributes. */
-	standaloneRuns: "all" | ReadonlySet<string>;
+	/**
+	 * Run journals with no session that count toward the window: every one (`"all"`), only the ids the caller
+	 * attributes (a set), or workspace attribution (`"by-workspace"` using `runLedger` first, then retained objects).
+	 */
+	standaloneRuns: "all" | ReadonlySet<string> | "by-workspace";
+	/** Known `runs.json` rows keyed by run id: fast path for `"by-workspace"` before reading a run's retained objects. */
+	runLedger?: ReadonlyMap<string, { cwd: string | null }>;
 }
 export interface RepoTelemetrySources {
 	sessions: SessionSource[];
 	/** Standalone run journals, windowed. */
 	runs: Map<string, JournalSource>;
+	/**
+	 * Standalone runs with reportable in-window records that were evicted from `runs.json` and carried no recoverable
+	 * workspace `cwd` in their retained objects, so `--repo` could not attribute them.
+	 */
+	unattributedStandaloneRuns?: number;
 }
 
 const isCall = (record: TelemetryRecord) => record.k === "call.started" || record.k === "call.settled";
@@ -672,6 +707,55 @@ function metaCwd(raw: string | null): string | null {
 	}
 }
 
+function nonEmptyString(value: unknown): string | null {
+	return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** Workspace path recoverable from a `run-result` object when `evidence-findings` has no `cwd`. */
+function resultObjectCwd(result: unknown): string | null {
+	if (!isRecord(result)) return null;
+	if (isRecord(result.checkoutChanges)) {
+		const cwd = nonEmptyString(result.checkoutChanges.cwd);
+		if (cwd !== null) return cwd;
+	}
+	if (isRecord(result.worktree)) {
+		const cwd = nonEmptyString(result.worktree.path);
+		if (cwd !== null) return cwd;
+	}
+	if (isRecord(result.hostVerification) && Array.isArray(result.hostVerification.checks)) {
+		for (const check of result.hostVerification.checks) {
+			if (!isRecord(check)) continue;
+			const cwd = nonEmptyString(check.cwd);
+			if (cwd !== null) return cwd;
+		}
+	}
+	return null;
+}
+
+/**
+ * Recover a standalone run's workspace from its retained objects once the bounded run ledger drops its row (#434).
+ * Checks `evidence.assessed` (`evidence-findings` `cwd`) first, then `run.settled` (`run-result` checkout/worktree/check `cwd`).
+ */
+function* resolveRunCwd(directory: string, records: readonly TelemetryRecord[]): Load<string | null> {
+	for (let i = records.length - 1; i >= 0; i -= 1) {
+		const record = records[i];
+		if (record?.k !== "evidence.assessed") continue;
+		const findings = yield* scopeObject(directory, record.data.text);
+		if (isRecord(findings)) {
+			const cwd = nonEmptyString(findings.cwd);
+			if (cwd !== null) return cwd;
+		}
+	}
+	for (let i = records.length - 1; i >= 0; i -= 1) {
+		const record = records[i];
+		if (record?.k !== "run.settled") continue;
+		const result = yield* scopeObject(directory, record.data.result);
+		const cwd = resultObjectCwd(result);
+		if (cwd !== null) return cwd;
+	}
+	return null;
+}
+
 function* loadRepo(stateDir: string, window: RepoTelemetryWindow): Load<RepoTelemetrySources> {
 	const { from, to } = window;
 	const root = join(stateDir, "sessions");
@@ -719,17 +803,52 @@ function* loadRepo(stateDir: string, window: RepoTelemetryWindow): Load<RepoTele
 		}
 	}
 	const runs = new Map<string, JournalSource>();
+	let unattributedStandaloneRuns = 0;
 	for (const runId of ((yield* list(telemetryRunsDirectory(stateDir))) ?? []).filter(safeId).sort()) {
-		if (referenced.has(runId) || (window.standaloneRuns !== "all" && !window.standaloneRuns.has(runId))) continue;
+		if (referenced.has(runId)) continue;
+		let needsObjectCwd = false;
+		if (window.standaloneRuns === "by-workspace") {
+			const owns = window.owns;
+			if (!owns) continue;
+			const ledgerRow = window.runLedger?.get(runId);
+			if (ledgerRow !== undefined) {
+				if (ledgerRow.cwd !== null) {
+					if (!owns(ledgerRow.cwd)) continue;
+				} else {
+					needsObjectCwd = true;
+				}
+			} else {
+				needsObjectCwd = true;
+			}
+		} else if (window.standaloneRuns !== "all" && !window.standaloneRuns.has(runId)) {
+			continue;
+		}
+		const runDirectory = telemetryRunDirectory(stateDir, runId);
 		// A run directory with no journal was never written, so no window holds it.
-		if ((yield* newestWrite(telemetryRunDirectory(stateDir, runId), isTelemetryJournalFile)) < from) continue;
+		if ((yield* newestWrite(runDirectory, isTelemetryJournalFile)) < from) continue;
 		const source = yield* loadRun(stateDir, runId);
 		// A run a session owns belongs to that session's accounting, in or out of this window (#434).
 		if (source.records.some((record) => record.ctx.sessionId !== null)) continue;
 		const windowed = { ...source, records: windowRecords(source.records, from, to) };
-		if (windowed.records.some(reportableRun) || !source.present) runs.set(runId, windowed);
+		const inWindow = windowed.records.some(reportableRun);
+		if (needsObjectCwd) {
+			if (!inWindow) continue;
+			const cwd = yield* resolveRunCwd(runDirectory, source.records);
+			if (cwd === null) {
+				unattributedStandaloneRuns += 1;
+				continue;
+			}
+			if (!window.owns?.(cwd)) continue;
+			runs.set(runId, windowed);
+			continue;
+		}
+		if (inWindow || !source.present) runs.set(runId, windowed);
 	}
-	return { sessions, runs };
+	return {
+		sessions,
+		runs,
+		...(unattributedStandaloneRuns > 0 ? { unattributedStandaloneRuns } : {}),
+	};
 }
 
 /** Every session and standalone run a `usage report` window covers, windowed; a cold, synchronous read for the CLI. */

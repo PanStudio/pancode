@@ -476,7 +476,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		(INTERNAL_HELPER_RESULT_KINDS as readonly string[]).includes(workerResultContract.kind)
 	)
 		spec.helperResult = true;
-	const product = input.req.product ?? input.recipe?.product;
+	const product = input.recipe?.product;
 	if (product) spec.product = product;
 	spec.role = input.role;
 	// The orchestrator's tool decision is the one the run was admitted under and

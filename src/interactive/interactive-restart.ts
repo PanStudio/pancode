@@ -108,7 +108,7 @@ function rollbackFailedMove(
 ): void {
 	if (intentWritten) {
 		try {
-			rmSync(restartIntentPath(stateDir), { force: true });
+			rmSync(restartIntentPath(stateDir, process.pid), { force: true });
 		} catch {
 			// Best effort: the next launch ignores stale intents, and the rollback notice below still runs.
 		}

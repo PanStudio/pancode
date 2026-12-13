@@ -170,14 +170,19 @@ export function createSessionJournals(
 	const origins = new Map<string, TelemetrySessionOrigin>();
 	let versions: Promise<SegmentHeader["writer"]> | undefined;
 	const writer = () =>
-		(versions ??= readFile(join(resolvePackageRoot(), "package.json"), "utf8").then((text) => {
-			const pkg = JSON.parse(text) as { version?: string; dependencies?: Record<string, string> };
-			return {
-				pancodeVersion: pkg.version ?? "unknown",
-				piVersion: pkg.dependencies?.["@earendil-works/pi-ai"] ?? "unknown",
-				...withBuildStamp(),
-			};
-		}));
+		(versions ??= readFile(join(resolvePackageRoot(), "package.json"), "utf8")
+			.then((text) => {
+				const pkg = JSON.parse(text) as { version?: string; dependencies?: Record<string, string> };
+				return {
+					pancodeVersion: pkg.version ?? "unknown",
+					piVersion: pkg.dependencies?.["@earendil-works/pi-ai"] ?? "unknown",
+					...withBuildStamp(),
+				};
+			})
+			.catch((err) => {
+				versions = undefined;
+				throw err;
+			}));
 	const report = () => {
 		try {
 			unavailable();
@@ -283,6 +288,7 @@ export function createSessionJournals(
 						return journal;
 					})
 					.catch(() => {
+						if (entries.get(origin.id) === created) entries.delete(origin.id);
 						report();
 						return null;
 					}),
@@ -367,7 +373,7 @@ export function createSessionJournals(
 				} catch {
 					report();
 				}
-				if (owned.users !== 0 || owned.closing || owned.idle) return;
+				if (owned.users !== 0 || owned.closing || owned.idle || entries.get(origin.id) !== owned) return;
 				owned.quietSince = performance.now();
 				if (owned.sealRequested) {
 					// The last lease drained: seal and close at once, since an idle writer still receives health samples

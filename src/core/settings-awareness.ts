@@ -2,20 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "./config.js";
 import type { ModelTier } from "./model-tier.js";
-import { type RouteUnusable, routeLayersOf, routeOf, targetWithDefaultModel } from "./route-layers.js";
+import { type RouteUnusable, routeOf, targetWithDefaultModel } from "./route-layers.js";
+import { collectAllRouteRoles } from "./route-rows.js";
 import {
-	agentRole,
 	formatRouteTarget,
-	MAIN_ROLE,
-	RESERVED_ROUTE_NAMES,
-	ROLE_WANTS,
 	type RoleSpec,
 	type RoleVerb,
 	type RoleWant,
 	type RouteOrigin,
 	type RouteResolution,
 	type RouteTable,
-	SIDE_ROLES,
 } from "./routes.js";
 import { getAtPath } from "./session-routing.js";
 import { resolveSharedSettingsArea, settingsAreaForPath } from "./settings-areas.js";
@@ -52,7 +48,7 @@ export interface SettingsAwarenessOptions {
 	readonly unusable?: RouteUnusable;
 }
 
-export const AUTONOMY_HELP = {
+const AUTONOMY_HELP = {
 	default:
 		"Edit the workspace and scratch roots, read anywhere outside secret paths, run recognized checks, and delegate routine work without repeated approval. Changes outside the workspace and scratch roots, uncontained unfamiliar commands and declared outward actions go to the safety judge, which runs or refuses them against your own messages; larger dispatch plans ask you. Safety rules still apply.",
 	yolo:
@@ -85,25 +81,7 @@ export function routeRoleSpecsFor(
 	agents?: ReadonlyArray<SettingsAwarenessAgent>,
 	extraTable?: RouteTable,
 ): RoleSpec[] {
-	const agentWants = new Map<string, RoleWant>();
-	for (const agent of agents ?? []) {
-		if (!RESERVED_ROUTE_NAMES.has(agent.id)) agentWants.set(agent.id, agent.wants);
-	}
-	const tables = [
-		...routeLayersOf(settings).flatMap((layer) => (layer.set ? [layer.table, layer.set.table] : [layer.table])),
-		...(extraTable ? [extraTable] : []),
-	];
-	for (const table of tables) {
-		for (const key of Object.keys(table.routes)) {
-			if (!RESERVED_ROUTE_NAMES.has(key) && !agentWants.has(key)) agentWants.set(key, "balanced");
-		}
-	}
-	return [
-		MAIN_ROLE,
-		...SIDE_ROLES,
-		...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)),
-		...[...agentWants.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([id, want]) => agentRole(id, want)),
-	];
+	return collectAllRouteRoles(settings, agents, extraTable);
 }
 
 function projectResolution(settings: Readonly<PancodeSettings>, resolution: RouteResolution) {

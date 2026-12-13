@@ -35,9 +35,9 @@ import {
 } from "./verdicts.js";
 
 /**
- * Approval rules after which a landed typed write refreshes the git hook drift baseline: git-control-file, which the
- * operator approves or the judge allows, and startup-path-confirm, which only the operator approves. A hooks
- * directory such as .husky is both, and the startup-path rule asks first.
+ * Approval rules after which an operator-approved typed write refreshes the git hook drift baseline:
+ * git-control-file and startup-path-confirm. A hooks directory such as .husky is both, and the startup-path rule
+ * asks first.
  */
 const HOOK_REFRESH_RAILS: ReadonlySet<string> = new Set([GIT_CONTROL_FILE_RULE_ID, STARTUP_PATH_RULE_ID]);
 

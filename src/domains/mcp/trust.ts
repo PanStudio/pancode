@@ -35,11 +35,14 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import {
+	isActionClass,
 	loadMcpServerConfig,
+	MCP_TRUST_ACTION_CLASSES,
 	type McpConfigDiagnostic,
 	type McpServerDeclaration,
 	type McpServerEntryScript,
 	type McpToolPathArguments,
+	type McpTrustActionClass,
 	mcpProjectRoot,
 	mcpWritePathOnReadTool,
 	readBoundedFileText,
@@ -58,8 +61,7 @@ export const MCP_TRUST_CAPS = Object.freeze({
 	records: 256,
 });
 
-export const MCP_TRUST_ACTION_CLASSES = ["read", "execute", "destructive", "unknown"] as const;
-export type McpTrustActionClass = (typeof MCP_TRUST_ACTION_CLASSES)[number];
+export { MCP_TRUST_ACTION_CLASSES, type McpTrustActionClass };
 
 interface McpTrustRecord {
 	/** Canonical (realpath) project root the record applies to. */
@@ -156,10 +158,6 @@ interface McpTrustReadResult {
 	state: McpTrustState;
 	/** Non-empty when the file exists but could not be used; the state is then empty. */
 	diagnostics: string[];
-}
-
-function isActionClass(value: unknown): value is McpTrustActionClass {
-	return typeof value === "string" && (MCP_TRUST_ACTION_CLASSES as ReadonlyArray<string>).includes(value);
 }
 
 export function mcpTrustPath(configDir?: string): string {
@@ -375,10 +373,6 @@ function unreadableEntry(entries: ReadonlyArray<McpServerEntryScript>): { path: 
 	return undefined;
 }
 
-function entryPathList(entries: ReadonlyArray<McpServerEntryScript>): string {
-	return entries.map((entry) => `'${entry.path}'`).join(", ");
-}
-
 function unreadableEntryMessage(id: string, entry: { path: string; error: string }): string {
 	return `project-scope server '${id}' runs entry script '${entry.path}', which cannot be read to bind its trust (${entry.error})`;
 }
@@ -414,14 +408,6 @@ function trustStatusFor(server: McpServerDeclaration, projectRoot: string, state
 		};
 	}
 	if (record.digest !== server.digest) {
-		if (entries.length > 0 && record.digest === server.digestWithoutEntryScript) {
-			// Trusted before entry binding (386f1fea6): nothing changed but what the trust covers.
-			return {
-				status: "stale",
-				actionClass: "unknown",
-				reason: `trust of '${server.id}' now also covers the entry script${entries.length === 1 ? "" : "s"} ${entryPathList(entries)}; review ${entries.length === 1 ? "it" : "them"} and run pancode mcp trust ${server.id} again`,
-			};
-		}
 		const hashes = record.entryScriptHashes;
 		const changed =
 			hashes === undefined

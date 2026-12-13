@@ -18,34 +18,15 @@
  * a reader nothing the run id does not.
  */
 
-import { join } from "node:path";
-import { listStateDirectorySync, readStateFileSync, withinStateRoot } from "../../core/state-boundary.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { GateRouteCorrelation } from "./execution-role.js";
-import {
-	type GateDecisionArtifact,
-	type GateDecisionOutcome,
-	gateDecisionsDirectory,
-	verifyGateDecisionArtifact,
-} from "./gate-decisions.js";
+import { type GateDecisionArtifact, type GateDecisionOutcome, scanGateDecisionArtifacts } from "./gate-decisions.js";
 
 /** How many decisions one projection reports, newest first. */
 const GATE_TOPOLOGY_MAX_DECISIONS = 8;
 
 /** Subject receipts named per decision. A compete gate judges at most four. */
 const GATE_TOPOLOGY_MAX_SUBJECTS = 6;
-
-/**
- * How many artifact files one listing will open.
- *
- * The directory is unbounded and a decision id sorts by its group before its
- * timestamp, so the newest decision is only discoverable by reading each file's
- * `createdAt`. The cap keeps the scan proportional on an installation that has
- * accumulated gates for months, at the cost of missing a decision older than
- * the cap. That is the right trade here, the same one {@link listFleetRuns}
- * takes, because this window only ever wants the recent end.
- */
-const GATE_TOPOLOGY_MAX_SCAN = 128;
 
 /**
  * Why a gate ended the way it did, as a closed set.
@@ -149,10 +130,10 @@ interface GateTopologyResult {
 	 */
 	readonly present: boolean;
 	readonly decisions: readonly GateTopologyDecision[];
-	/** True when the scanned window held decisions older than the reported ones. */
+	/** True when the decision store held decisions older than the reported ones. */
 	readonly truncated: boolean;
 	/**
-	 * Files in the scanned window whose integrity did not verify.
+	 * Files in the decision store whose integrity did not verify.
 	 *
 	 * The store's own read API drops these silently, which is right for a
 	 * consumer that must not act on untrusted evidence and wrong for an operator
@@ -174,47 +155,6 @@ function safeIdentifier(value: unknown): string | null {
 /** Newest decision first. An unparseable stamp sorts oldest rather than throwing. */
 function byNewest(a: GateDecisionArtifact, b: GateDecisionArtifact): number {
 	return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
-}
-
-/**
- * Read a bounded window of verified decision artifacts, counting the rest.
- *
- * Reads defensively per file for the same reason the ledger scan does: one
- * artifact written by another build, half-written, or removed between the
- * listing and the open must cost that decision its row, never the whole
- * listing. A file that parses but fails its own integrity check is a different
- * state and is counted rather than dropped.
- */
-function readDecisionWindow(stateDir: string): {
-	present: boolean;
-	artifacts: GateDecisionArtifact[];
-	unverifiable: number;
-} {
-	const directory = gateDecisionsDirectory(stateDir);
-	// A store that is symlinked or resolves outside the state root is not this host's and reads as absent (#434).
-	if (!withinStateRoot(stateDir, directory)) return { present: false, artifacts: [], unverifiable: 0 };
-	let entries: string[];
-	try {
-		entries = listStateDirectorySync(stateDir, directory).filter((name) => name.endsWith(".json"));
-	} catch {
-		// The directory is there and unreadable, which is not the same as absent.
-		return { present: true, artifacts: [], unverifiable: 0 };
-	}
-	const artifacts: GateDecisionArtifact[] = [];
-	let unverifiable = 0;
-	for (const name of entries.slice(0, GATE_TOPOLOGY_MAX_SCAN)) {
-		let artifact: GateDecisionArtifact;
-		try {
-			artifact = JSON.parse(readStateFileSync(stateDir, join(directory, name)).toString("utf8")) as GateDecisionArtifact;
-		} catch {
-			unverifiable += 1;
-			continue;
-		}
-		if (verifyGateDecisionArtifact(artifact).ok) artifacts.push(artifact);
-		else unverifiable += 1;
-	}
-	artifacts.sort(byNewest);
-	return { present: true, artifacts, unverifiable };
 }
 
 function projectDecision(artifact: GateDecisionArtifact): GateTopologyDecision | null {
@@ -263,7 +203,8 @@ export function gateTopology(
 	stateDir: string = pancodeStateDir(),
 	include?: (artifact: GateDecisionArtifact) => boolean,
 ): GateTopologyResult {
-	const { present, artifacts, unverifiable } = readDecisionWindow(stateDir);
+	const scanned = scanGateDecisionArtifacts(stateDir);
+	const artifacts = [...scanned.artifacts.map((entry) => entry.artifact)].sort(byNewest);
 	const visible = include === undefined ? artifacts : artifacts.filter(include);
 	const window = visible.slice(0, GATE_TOPOLOGY_MAX_DECISIONS);
 	const decisions: GateTopologyDecision[] = [];
@@ -272,9 +213,9 @@ export function gateTopology(
 		if (decision !== null) decisions.push(decision);
 	}
 	return {
-		present: include === undefined ? present : visible.length > 0,
+		present: include === undefined ? scanned.present : visible.length > 0,
 		decisions,
 		truncated: visible.length > window.length || decisions.length !== window.length,
-		unverifiable: include === undefined ? unverifiable : 0,
+		unverifiable: include === undefined ? scanned.unverifiable : 0,
 	};
 }

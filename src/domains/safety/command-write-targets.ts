@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { basenameToken, commandTokenIndex } from "./command-token.js";
+import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
+import type { ShellToken } from "../../core/shell-scan.js";
+import { SHELL_WRITE_REDIRECTIONS } from "../../core/shell-scan.js";
 import { collectScriptWriteTargets } from "./read-only-steps.js";
-import type { ShellToken } from "./shell-scan.js";
-import { SHELL_WRITE_REDIRECTIONS } from "./shell-scan.js";
 import { pathArgs } from "./validation-check-match.js";
 
 const STANDARD_DEV_TARGETS = new Set(["/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/zero"]);

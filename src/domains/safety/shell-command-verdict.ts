@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { basenameToken, isEnvAssignment } from "../../core/command-token.js";
+import { cachedShellScan, scanShellLike, shellCommandWords } from "../../core/shell-scan.js";
 import { FILE_WRITER_COMMANDS } from "../../lib/validation-wrappers/validation-wrappers.js";
 import { pastIdentityPrefix } from "./check-prefix.js";
 import { extractCommandDeleteTargets, extractCommandWriteTargets } from "./command-path-walks.js";
-import { basenameToken, isEnvAssignment } from "./command-token.js";
 import {
 	nonWorktreeGitStep,
 	READ_ONLY_FILTERS,
 	READ_ONLY_INSPECTION_REFUSALS,
 	readOnlyInspectionStep,
 } from "./read-only-steps.js";
-import { cachedShellScan, scanShellLike, shellCommandWords } from "./shell-scan.js";
 import type { ShellStep } from "./shell-segments.js";
 import { INNER_SHELL_MAX_DEPTH, SHELL_SETUP_STEPS, segmentShellScript, shellSteps } from "./shell-segments.js";
 import {

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { GIT_GLOBAL_VALUE_OPTIONS } from "../../core/internal-git.js";
+import { scanShellLike } from "../../core/shell-scan.js";
 import { classify } from "./action-classifier.js";
 import { gitCommandArgv } from "./git-command-normalization.js";
 import { scanShellLikeDeep } from "./heredoc-scan.js";
-import { scanShellLike } from "./shell-scan.js";
 
 /**
  * The one Git classifier (Codex review, "Task-worktree Git contract"). Bash

@@ -42,7 +42,7 @@ export function routeFor(key: ReportKind | "security"): ReportRoute {
 export const REPORT_DETECT_TIMEOUT_MS = 10_000;
 export const REPORT_GH_TIMEOUT_MS = 30_000;
 /** GitHub rejects longer new-issue links; the budget leaves room for the browser's own limits. */
-export const REPORT_URL_BUDGET = 6_000;
+const REPORT_URL_BUDGET = 6_000;
 
 const GH_PASSTHROUGH = ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_CONFIG_DIR", "GH_ENTERPRISE_TOKEN"] as const;
 
@@ -118,7 +118,7 @@ interface PrefillLink {
 }
 
 /** A new-issue link with the form prefilled, at most `budget` bytes long. */
-export function prefillLink(
+function prefillLink(
 	rendered: RenderedReport,
 	route: ReportRoute,
 	budget: number = REPORT_URL_BUDGET,

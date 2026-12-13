@@ -253,8 +253,8 @@ export function gitInspectArgv(op: GitInspectOp, args: Record<string, unknown>):
  * argv and cwd. Null for a mutation or a refused call, whose raw arguments
  * already are its identity.
  */
-export function gitCallIdentity(args: Record<string, unknown>): Record<string, unknown> | null {
-	const check = checkGitFields(args);
+export function gitCallIdentity(args: Readonly<Record<string, unknown>>): Record<string, unknown> | null {
+	const check = checkGitFields({ ...args });
 	if (!check.ok || !isGitInspectOp(check.op)) return null;
 	const cwd = typeof args.cwd === "string" && args.cwd.length > 0 ? args.cwd : undefined;
 	return { argv: gitInspectArgv(check.op, check.args), ...(cwd !== undefined ? { cwd } : {}) };

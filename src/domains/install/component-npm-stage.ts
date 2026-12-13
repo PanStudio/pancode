@@ -54,11 +54,18 @@ export async function ensureNpmComponent(input: EnsureNpmComponentInput): Promis
 	const target = input.target();
 	let attempt = input.attempts.get(target);
 	if (!attempt) {
-		attempt = (async () => {
-			if (!(await confirm(input.confirmPrompt))) throw input.unavailableError();
-			await input.install(input.options);
+		let settled = false;
+		const created = (async () => {
+			try {
+				if (!(await confirm(input.confirmPrompt))) throw input.unavailableError();
+				await input.install(input.options);
+			} finally {
+				settled = true;
+				if (input.attempts.get(target) === attempt) input.attempts.delete(target);
+			}
 		})();
-		input.attempts.set(target, attempt);
+		attempt = created;
+		if (!settled) input.attempts.set(target, attempt);
 	}
 	await attempt;
 	input.options.signal?.throwIfAborted();

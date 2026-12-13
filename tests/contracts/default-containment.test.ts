@@ -29,7 +29,7 @@ import {
 	resolveMainSandboxPolicy,
 } from "../../src/core/sandbox/main-session.js";
 import { runtimeEscapeMasksUnder } from "../../src/core/sandbox/worker-process.js";
-import { AUTONOMY_HELP } from "../../src/core/settings-awareness.js";
+import { settingsAwareness } from "../../src/core/settings-awareness.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeConfigDir, resetXdgCache } from "../../src/core/xdg.js";
 import { PLAYWRIGHT_CORE_VERSION, resolveBrowserComponent } from "../../src/domains/install/browser-component.js";
@@ -764,8 +764,9 @@ test("at default the main session reads outside the workspace, and replacing an 
 	strictEqual(replace.decision.policy?.reasonCode, "outside-file-replacement");
 	strictEqual(admit({ tool: ToolNames.Write, args: { path: join(cwd, "a.txt"), content: "x" } }).kind, "allow");
 	// The posture the model is told states the same thing.
-	match(AUTONOMY_HELP.default, /read anywhere outside secret paths/);
-	ok(!/reads outside the workspace/.test(AUTONOMY_HELP.default));
+	const posture = settingsAwareness(DEFAULT_SETTINGS).posture;
+	match(posture, /read anywhere outside secret paths/);
+	ok(!/reads outside the workspace/.test(posture));
 });
 
 test("a typed write to the workspace repository's hooks asks at default, and an ordinary workspace file runs", (t) => {

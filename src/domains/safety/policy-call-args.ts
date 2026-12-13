@@ -3,7 +3,7 @@
 import path from "node:path";
 import { canonicalizeExistingPath, canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { type ShellToken, scanShellLike } from "./shell-scan.js";
+import { type ShellToken, scanShellLike } from "../../core/shell-scan.js";
 
 function hasOperatorToken(token: ShellToken): boolean {
 	return token.operator || token.unterminated === true;

@@ -6,6 +6,7 @@ import { parseDocument } from "yaml";
 import { sha256Hex } from "../../core/hash.js";
 import type { DeclaredProof } from "../../core/hoare.js";
 import { compareCodepoints } from "../../core/ordering.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../core/safe-exec.js";
 import { DECLARED_CHECK_KINDS, type DeclaredCheckKind } from "../../core/telemetry/session-vocabulary.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -542,9 +543,10 @@ function sourcePathInsideWorkspace(catalogPath: string, workspaceRoot: string): 
 }
 
 export function loadProjectVerifierCatalog(workspaceRoot: string): ProjectCatalogLoadResult {
-	const catalogPath = path.join(workspaceRoot, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH);
+	const catalogRoot = pancodeProjectRoot(workspaceRoot, "verifiers.yaml");
+	const catalogPath = path.join(catalogRoot, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH);
 	if (!existsSync(catalogPath)) return { ok: true, source: null };
-	const safeSourcePath = sourcePathInsideWorkspace(catalogPath, workspaceRoot);
+	const safeSourcePath = sourcePathInsideWorkspace(catalogPath, catalogRoot);
 	if (safeSourcePath instanceof Error) return catalogDiagnostic(safeSourcePath.message);
 	let text: string;
 	try {
@@ -557,7 +559,7 @@ export function loadProjectVerifierCatalog(workspaceRoot: string): ProjectCatalo
 	} catch (error) {
 		return catalogDiagnostic(`cannot read catalog (${error instanceof Error ? error.message : String(error)})`);
 	}
-	return parseProjectVerifierCatalogText(text, workspaceRoot, catalogPath);
+	return parseProjectVerifierCatalogText(text, catalogRoot, catalogPath);
 }
 
 /** Parse catalog text through the production schema and canonical normalizer. */

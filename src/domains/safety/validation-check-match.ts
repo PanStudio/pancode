@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
+import { scanShellLike, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
 import { isVerificationScriptName, isWriteCapableScriptName } from "../../core/verification-scripts.js";
-import { basenameToken, commandTokenIndex } from "./command-token.js";
 import { gitSubcommand } from "./read-only-steps.js";
-import { scanShellLike, shellCommandArguments, splitSegments } from "./shell-scan.js";
 
 export function checkStepMatch(executable: string, args: ReadonlyArray<string>): boolean {
 	return validationMatch(executable, args) !== null || readOnlyCheckMatch(executable, args);

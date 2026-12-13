@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-export {
-	draftIdentity,
-	isFixedPoint,
-	parseReportBlock,
-	type RenderedReport,
-	rememberIdentity,
-	renderReport,
-} from "./body.js";
+export { draftIdentity, rememberIdentity, renderReport } from "./body.js";
 export {
 	type BuiltBundle,
 	buildBundle,
@@ -15,18 +8,15 @@ export {
 	previewBundle,
 	REPORT_BUNDLE_ENVELOPE_SCHEMA,
 	type ReportBundleEnvelope,
-	readReportBundle,
 	renderBundlePreview,
 	reportBundlePath,
 	saveBuiltBundle,
 	sweepReportBundles,
-	transcriptExcerpt,
 } from "./bundle.js";
-export { type CanaryHit, canaryRefusal, canaryScan, issueCanaryHits } from "./canary.js";
-export { type ReportCommandRunner, runReportCommand } from "./command.js";
-export { applyVerdict, findRelated, type RelatedIssue, type RelatedVerdict, titleTokens } from "./dedup.js";
+export { canaryScan } from "./canary.js";
+export type { ReportCommandRunner } from "./command.js";
+export { type RelatedVerdict, titleTokens } from "./dedup.js";
 export {
-	newReportId,
 	normalizeReportTitle,
 	REPORT_ID,
 	type ReportDraft,
@@ -62,7 +52,6 @@ export {
 	applyReportEdit,
 	composeReportDraft,
 	type DuplicateChoice,
-	duplicateOptions,
 	forgetReport,
 	maskNoun,
 	maskSummary,
@@ -96,15 +85,11 @@ export {
 	sealShare,
 } from "./share/seal.js";
 export { readReportDraft, reportDraftsDirectory, reportMarkdownPath, saveReportDraft } from "./store.js";
-export { createReportTextHost, formatReportPlanText } from "./text-flow.js";
 export {
 	checkLastAttempt,
 	detectTransport,
 	ghEnvironment,
-	prefillLink,
-	REPORT_URL_BUDGET,
 	type ReportTransport,
 	routeFor,
-	sendReport,
 } from "./transport.js";
 export * from "./vocabulary.js";

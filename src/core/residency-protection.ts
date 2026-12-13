@@ -6,8 +6,8 @@
  * through each WorkerSpec, in workers. The role travels with the id so an eviction notice names the plane it stops.
  */
 
-import { type RouteSettingsView, routeLayersOf, routeOf, targetWithDefaultModel } from "./route-layers.js";
-import { agentRole, MAIN_ROLE, RESERVED_ROUTE_NAMES, ROLE_WANTS, SIDE_ROLES } from "./routes.js";
+import { type RouteSettingsView, routeOf, targetWithDefaultModel } from "./route-layers.js";
+import { collectAllRouteRoles } from "./route-rows.js";
 
 /**
  * Which plane of the operator's configuration references a model:
@@ -44,20 +44,8 @@ export function protectedResidencyModels(settings: RouteSettingsView): Protected
 		}
 	};
 
-	addResolved(MAIN_ROLE, "chat");
-	for (const side of SIDE_ROLES) addResolved(side, "memory");
-	for (const want of ROLE_WANTS) addResolved(agentRole(`agents.${want}`, want), "worker");
-
-	const explicitAgents = new Set<string>();
-	for (const layer of routeLayersOf(settings)) {
-		for (const table of [layer.table, ...(layer.set ? [layer.set.table] : [])]) {
-			for (const key of Object.keys(table.routes)) {
-				if (!RESERVED_ROUTE_NAMES.has(key)) explicitAgents.add(key);
-			}
-		}
-	}
-	for (const agentId of [...explicitAgents].sort()) {
-		addResolved(agentRole(agentId, "balanced"), "worker");
+	for (const spec of collectAllRouteRoles(settings)) {
+		addResolved(spec, spec.group === "main" ? "chat" : spec.group === "side" ? "memory" : "worker");
 	}
 
 	for (const connection of settings.connections) add(connection.defaultModel, "connection-default");

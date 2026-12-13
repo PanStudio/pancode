@@ -115,9 +115,10 @@ export function createRegistryAsk(reg: RegistryScope) {
 			const allowed = safetyJudgeAllowedDecision(outcome.decision, reasonCode);
 			reg.recordRegistryDisposition(admissionCall, allowed, "allowed", { reasonCode });
 			reg.notifyAdmissionReview(options, "admitted");
-			const verdict = await reg.runSpec(judgedSpec, admissionCall, allowed, options, admittedLanding);
-			reg.refreshHooksAfterGitControlWrite(admissionCall, outcome.decision, verdict);
-			return verdict;
+			// Only an operator-issued grant in resume.ts refreshes the hook drift baseline,
+			// so the operator-only `git-hooks-changed` confirmation still fires before git
+			// runs the hook outside the sandbox.
+			return reg.runSpec(judgedSpec, admissionCall, allowed, options, admittedLanding);
 		}
 		if (judged.kind === "block") {
 			disposeAdmissionArgs(judgedSpec, admissionCall.args ?? {});

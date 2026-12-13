@@ -3,11 +3,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { scanShellLike } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { Classification, ClassifierCall } from "./action-classifier.js";
 import type { DamageControlRule } from "./damage-control.js";
 import { normalizedGitCommands } from "./git-command-normalization.js";
-import { scanShellLike } from "./shell-scan.js";
 import { inlineShellScript } from "./shell-segments.js";
 
 /**

@@ -35,7 +35,7 @@ import { COUNCIL_MIN_MEMBERS } from "./gate-role-prompts.js";
 import { leaseInstant, leaseLapsed } from "./lease-clock.js";
 
 const MAX_RESERVATION_RECORDS = 500;
-export const DEFAULT_RESERVATION_TTL_MS = 15 * 60_000;
+const DEFAULT_RESERVATION_TTL_MS = 15 * 60_000;
 
 /**
  * `council` is carried rather than flattened into `parallel` because it is the

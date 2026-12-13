@@ -26,6 +26,7 @@ import {
 	type RouteOrigin,
 	type RouteResolution,
 	type RouteScope,
+	type RouteTable,
 	type RouteTarget,
 	SIDE_ROLES,
 } from "./routes.js";
@@ -140,25 +141,42 @@ function probeStateFor(target: RouteTarget | null, probes?: RouteProbeSnapshot):
 	return null;
 }
 
-function collectRouteRoles(settings: RouteSettingsView, agents?: ReadonlyArray<RouteAgentDescriptor>): RoleSpec[] {
+/** Every role to resolve: main, every side role, the three agent groups, known agents, and explicit agent keys. */
+export function collectAllRouteRoles(
+	settings: RouteSettingsView,
+	agents?: ReadonlyArray<RouteAgentDescriptor>,
+	extraTable?: RouteTable,
+): RoleSpec[] {
 	const byId = new Map<string, RoleSpec>();
 	for (const agent of agents ?? []) {
 		const id = agent.id.trim();
 		if (id && !RESERVED_ROUTE_NAMES.has(id)) byId.set(id, agentRole(id, agent.wants));
 	}
-	for (const layer of routeLayersOf(settings)) {
-		for (const table of layer.set ? [layer.table, layer.set.table] : [layer.table]) {
-			for (const key of Object.keys(table.routes)) {
-				if (!RESERVED_ROUTE_NAMES.has(key) && !byId.has(key)) byId.set(key, agentRole(key, "balanced"));
-			}
+	const tables = [
+		...routeLayersOf(settings).flatMap((layer) => (layer.set ? [layer.table, layer.set.table] : [layer.table])),
+		...(extraTable ? [extraTable] : []),
+	];
+	for (const table of tables) {
+		for (const key of Object.keys(table.routes)) {
+			if (!RESERVED_ROUTE_NAMES.has(key) && !byId.has(key)) byId.set(key, agentRole(key, "balanced"));
 		}
 	}
-	const agentRoles = [...byId.values()].sort(
-		(a, b) => WANT_RANK[a.wants] - WANT_RANK[b.wants] || a.id.localeCompare(b.id),
-	);
-	// With no agent known, one row per latency class: a single `agents` row would only ever show the balanced route.
-	if (agentRoles.length === 0) agentRoles.push(...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)));
-	return [MAIN_ROLE, ...SIDE_ROLES, ...agentRoles];
+	return [
+		MAIN_ROLE,
+		...SIDE_ROLES,
+		...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)),
+		...[...byId.values()].sort((a, b) => a.id.localeCompare(b.id)),
+	];
+}
+
+function collectRouteRoles(settings: RouteSettingsView, agents?: ReadonlyArray<RouteAgentDescriptor>): RoleSpec[] {
+	const all = collectAllRouteRoles(settings, agents);
+	const namedAgents = all
+		.filter((spec) => spec.group === "agents" && !RESERVED_ROUTE_NAMES.has(spec.id))
+		.sort((a, b) => WANT_RANK[a.wants] - WANT_RANK[b.wants] || a.id.localeCompare(b.id));
+	// With no agent known, keep one row per latency class: a single `agents` row would only ever show the balanced route.
+	if (namedAgents.length > 0) return [...all.filter((spec) => spec.group !== "agents"), ...namedAgents];
+	return all;
 }
 
 export function activeRouteSet(settings: RouteSettingsView): string | null {
@@ -327,11 +345,7 @@ export function hasSessionOnlyRoute(
 	const sessionLayer = routeLayersOf(settings, { includeDefault: false }).find((layer) => layer.scope === "session");
 	if (sessionLayer === undefined) return false;
 	if (Object.keys(sessionLayer.table.tasks).length > 0) return true;
-	const roles = [
-		...collectRouteRoles(settings, options.agents),
-		...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)),
-	];
-	for (const spec of roles) {
+	for (const spec of collectAllRouteRoles(settings, options.agents)) {
 		const res = routeOf(settings, spec, options.unusable);
 		const head = res.steps.find((step) => step.skipped === null);
 		if (head?.scope === "session" || res.placedBy?.scope === "session") return true;
