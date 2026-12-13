@@ -790,15 +790,13 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 	}
 	const durationMs = Number((process.hrtime.bigint() - clock) / 1_000_000n);
 	const endedAt = new Date(startedAtMs + durationMs).toISOString();
-	// Only the command's own bytes are redacted. PanCode's suffix stays whole after them, because host verification
-	// reads its cleanup markers from the excerpt and an unterminated key block is masked through to the end.
-	const safeText =
-		redactCommandOutputSecrets(spawned.captured.toString("utf8")) +
+	const capturedText =
+		spawned.captured.toString("utf8") +
 		(spawned.spawnError === null ? "" : `\n${spawned.spawnError}\n`) +
 		(testFiles.notes.length + testFiles.refusals.length + unavailableLines.length === 0
 			? ""
 			: `\n${[...testFiles.refusals, ...unavailableLines, ...testFiles.notes].join("\n")}\n`);
-	const printed = Buffer.from(safeText, "utf8");
+	const printed = Buffer.from(capturedText, "utf8");
 	const excerpt = tailUtf8(printed, CODE_STEP_EXCERPT_MAX_BYTES, CODE_STEP_TRUNCATION_MARKER);
 	const rendered = argv.join(" ");
 	const passed = spawned.exitCode === 0;
@@ -818,7 +816,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 				`timed_out: ${spawned.timedOut}`,
 				...(input.notes ?? []).map((note) => `note: ${note}`),
 				"",
-				safeText,
+				redactCommandOutputSecrets(capturedText),
 			].join("\n"),
 			{ mode: 0o600 },
 		);
@@ -852,7 +850,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		timedOut: spawned.timedOut,
 		outputBytes: spawned.outputBytes,
 		outputTruncated: spawned.outputBytes > spawned.captured.length || excerpt.truncated,
-		outputDigest: sha256Hex(safeText),
+		outputDigest: sha256Hex(capturedText),
 		artifactPaths,
 		reportDigest: codeReportDigest(report),
 	};
