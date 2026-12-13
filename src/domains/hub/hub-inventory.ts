@@ -877,11 +877,17 @@ function diagnosticSourceClass(
  */
 function looseSourceId(anchors: KeyAnchors, kind: "skill" | "prompt") {
 	const entry = `${kind}s`;
-	const projectAnchor = canonicalizeExistingPath(path.join(projectRootFor(anchors.cwd, kind), ".pancode", entry));
+	const lexicalProjectAnchor = path.resolve(projectRootFor(anchors.cwd, kind), ".pancode", entry);
+	const canonicalProjectAnchor = canonicalizeExistingPath(lexicalProjectAnchor);
 	return (filePath: string, scope: "package" | "user" | "project"): string => {
 		if (scope === "package") return "plugin:unknown";
 		const target = canonicalizeExistingPath(filePath);
-		if (scope === "project" && isSameOrDescendant(target, projectAnchor)) return "project";
+		if (
+			scope === "project" &&
+			(isSameOrDescendant(path.resolve(filePath), lexicalProjectAnchor) ||
+				isSameOrDescendant(target, canonicalProjectAnchor))
+		)
+			return "project";
 		if (scope === "user" && anchors.configDir && isSameOrDescendant(target, canonicalizeExistingPath(anchors.configDir)))
 			return "config";
 		const base = scope === "user" ? anchors.home : anchors.cwd;
