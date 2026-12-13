@@ -282,7 +282,7 @@ This inventory lists compiled defaults and selected optional settings in the ver
 | `version` | `2` | restart |
 | `connections` | `[]` | next turn for the catalog; next session for saved routing defaults |
 | `connections[].contextTier` | absent (`long_context` on `copilot-sdk`) | next turn |
-| `connections[].data` | absent | immediately; where conversation bytes go (`yours`, `no-retention`, `hosted`, or a map of model id to one of those). |
+| `connections[].data` | absent | next turn; where conversation bytes go (`yours`, `no-retention`, `hosted`, or a map of model id to one of those). |
 | `connections[].funding` | absent | next turn; optional user-only pool binding. A changed or unverified login invalidates detected evidence; declared facts do not authorize spending. |
 | `funding` | `{}` | next turn; user-only pool definitions for reporting. Pools may describe payer, native unit, fee with ISO currency and period, grant with expiry, and active/idle watts and electricity rate per kWh. |
 | `store.backend` | `local` | restart; user layer only. `local` keeps the store in directories on this host (`store.roots`); `shared` keeps it in the folder several hosts mount that `store.shared` names, with leased locks ([Storing in a shared folder](panstore.md#storing-in-a-shared-folder)); `s3` keeps it in the S3-compatible bucket `store.s3` names ([Storing in an S3 bucket](panstore.md#storing-in-an-s3-bucket)). |

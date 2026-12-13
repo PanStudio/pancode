@@ -132,7 +132,7 @@ export function wireBootMemory(input: BootMemoryInput) {
 		admitModelFlow,
 		() => session?.current()?.id ?? null,
 		bus,
-		memoryDataRefusal(() => cells.effectiveSettingsForDispatch?.(), providers),
+		memoryDataRefusal(() => cells.effectiveSettingsForDispatch?.()),
 	);
 	const getCurrentMemoryEnabled = (): boolean =>
 		(cells.effectiveSettingsForDispatch?.().context.memory ?? memorySettings).enabled;

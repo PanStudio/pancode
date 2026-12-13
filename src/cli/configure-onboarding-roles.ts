@@ -106,10 +106,10 @@ export async function offerRoleMapAssignment(
 			wizard,
 			[
 				"",
-				chalk.bold(`Metered route suggestion for ${proposal.role}`),
+				chalk.bold(`Route suggestion for ${proposal.role}`),
 				`  ${proposal.role} -> ${targetText}`,
 				`  ${proposal.reason}`,
-				"  Metered providers are never enabled automatically. Saying no remembers your choice.",
+				"  PanCode never routes to a metered or Hosted provider on its own. Saying no remembers your choice.",
 			],
 			[
 				{ value: true, label: `Pin ${proposal.role} to ${targetText}`, hint: "writes user routes" },
@@ -129,12 +129,10 @@ export async function offerRoleMapAssignment(
 		});
 		if (outcome.applied.length > 0) {
 			const summary = outcome.applied.map((item) => `${item.role}=${formatRouteTarget(item.target)}`).join(", ");
-			wizard.presenter.completedStep(`pinned metered route suggestions (${summary})`);
+			wizard.presenter.completedStep(`pinned route suggestions (${summary})`);
 			wizard.answer("Routes", summary);
 		}
 	} catch (error) {
-		wizard.presenter.warn(
-			`Could not save metered route suggestion: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		wizard.presenter.warn(`Could not save route suggestion: ${error instanceof Error ? error.message : String(error)}`);
 	}
 }
