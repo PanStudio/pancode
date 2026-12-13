@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
@@ -632,7 +632,7 @@ export function deleteReportBundle(stateDir: string, id: string): boolean {
 	return removed;
 }
 
-/** Delete bundles sent more than {@link BUNDLE_RETENTION_DAYS} days ago or withdrawn. Returns the report ids. */
+/** Delete bundles sent or written more than {@link BUNDLE_RETENTION_DAYS} days ago, or withdrawn. Returns the report ids. */
 export function sweepReportBundles(stateDir: string, now = new Date()): string[] {
 	let names: string[];
 	try {
@@ -648,7 +648,20 @@ export function sweepReportBundles(stateDir: string, now = new Date()): string[]
 		if (id === name || !REPORT_ID.test(id)) continue;
 		const entry = outbox[id];
 		if (entry === undefined) continue;
-		const age = entry.sentAt === null ? Number.NaN : now.getTime() - Date.parse(entry.sentAt);
+		let stat: ReturnType<typeof lstatSync>;
+		try {
+			stat = lstatSync(reportBundlePath(stateDir, id));
+		} catch {
+			// Racing removal or inaccessible entry; skip rather than aborting the sweep.
+			continue;
+		}
+		if (!stat.isFile()) continue;
+		const age =
+			entry.sentAt !== null
+				? now.getTime() - Date.parse(entry.sentAt)
+				: entry.state === "written"
+					? now.getTime() - stat.mtimeMs
+					: Number.NaN;
 		if (entry.state === "withdrawn" || age >= BUNDLE_RETENTION_DAYS * DAY_MS) {
 			deleteReportBundle(stateDir, id);
 			swept.push(id);

@@ -22,12 +22,15 @@ export function reportWiring(source: ReportWiringSource) {
 		session: (): { id: string; cwd: string; facts: ReportSessionFacts } | null => {
 			const meta = source.session();
 			if (!meta) return null;
+			const runtime = meta.connection
+				? source.identitySettings().connections?.find((c) => c.id === meta.connection)?.runtime
+				: undefined;
 			return {
 				id: meta.id,
 				cwd: meta.cwd,
 				facts: {
 					...(meta.model ? { model: meta.model } : {}),
-					...(meta.connection ? { runtime: meta.connection } : {}),
+					...(runtime ? { runtime } : {}),
 					autonomy: source.autonomy(),
 				},
 			};

@@ -73,5 +73,10 @@ export function reportBundlePath(stateDir: string, id: string): string {
 }
 
 export function deleteReportDraft(stateDir: string, id: string): void {
-	for (const path of [reportDraftPath(stateDir, id), reportMarkdownPath(stateDir, id)]) rmSync(path, { force: true });
+	for (const path of [
+		reportDraftPath(stateDir, id),
+		reportMarkdownPath(stateDir, id),
+		reportMarkdownPath(stateDir, id, ".comment"),
+	])
+		rmSync(path, { force: true });
 }

@@ -91,12 +91,12 @@ export function formatReportPlanText(plan: ReportPlan, draftId: string, bundle?:
 	].join("\n");
 }
 
-/** The bundle a preview carries: its size and the consent text the reporter agreed to; kept only on send. */
+/** The bundle a preview carries: its size and the recorded scope text; saved locally only on send. */
 function bundleLines(built: BuiltBundle): string[] {
 	const text = consentText();
 	const { summary } = built;
 	return [
-		`A diagnostic bundle is attached (${summary.bytes} bytes, ${summary.records} telemetry records); it is kept on this machine only once you send. You agreed to:`,
+		`A diagnostic bundle is attached (${summary.bytes} bytes, ${summary.records} telemetry records); once you send, it stays on this machine and this build does not upload it. Recorded scope (${summary.scopesGranted.join(" and ")}):`,
 		...summary.scopesGranted.map((scope) => `  ${text[scope]}`),
 		...(summary.transcript !== null ? [`  ${text.transcript}`] : []),
 	];
