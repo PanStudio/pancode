@@ -52,7 +52,7 @@ import { createWorkerSafety } from "../worker-tools.js";
 import { claudeSdkBridgedTools, createPancodeToolBridge } from "./pancode-tool-bridge.js";
 import { loadClaudeAgentSdk } from "./sdk-module.js";
 import { isClaudeCodeSessionId } from "./session-id.js";
-import { buildClaudeCodePrompt, normalizeClaudeUsage } from "./subprocess-runtime.js";
+import { buildClaudeCodePrompt, emitClaudeTextDelta, normalizeClaudeUsage } from "./subprocess-runtime.js";
 import {
 	CLAUDE_SDK_PANCODE_SERVER,
 	type ClaudeToolPermissionDecision,
@@ -338,30 +338,6 @@ function buildAssistantMessage(input: {
 		coverage: input.result ? "complete" : "partial",
 		costEstimateMethod: "peer-report",
 	});
-}
-
-function emitTextDelta(
-	emit: WorkerEventEmit,
-	state: { started: boolean; text: string; model: string },
-	delta: string,
-): void {
-	if (delta.length === 0) return;
-	state.text += delta;
-	const message = buildAssistantMessage({ model: state.model, text: state.text, result: null, aborted: false });
-	if (!state.started) {
-		state.started = true;
-		emit({ type: "message_start", message } as AgentEvent);
-	}
-	emit({
-		type: "message_update",
-		message,
-		assistantMessageEvent: {
-			type: "text_delta",
-			contentIndex: 0,
-			delta,
-			partial: message,
-		},
-	} as AgentEvent);
 }
 
 interface PermissionGateInput {
@@ -987,7 +963,9 @@ export function startClaudeSdkWorkerRun(input: WorkerRunInput, emit: WorkerEvent
 					if (event.type === "message_delta" && currentCall)
 						captureCall({ id: currentCall, usage: event.usage, stop_reason: coerceToolInput(event.delta).stop_reason });
 					if (event.type === "message_stop" && currentCall) captureCall({ id: currentCall, complete: true });
-					emitTextDelta(emit, streamState, extractStreamDelta(sdkMessage));
+					emitClaudeTextDelta(emit, streamState, extractStreamDelta(sdkMessage), (model, text) =>
+						buildAssistantMessage({ model, text, result: null, aborted: false }),
+					);
 					continue;
 				}
 				if (sdkMessage.type === "assistant") {

@@ -6,6 +6,7 @@ import type {
 	Context,
 	Model,
 	ModelThinkingLevel,
+	SimpleStreamOptions,
 	StreamOptions,
 	ThinkingBudgets,
 } from "@earendil-works/pi-ai";
@@ -15,8 +16,8 @@ import { estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai
 import { PANCODE_MIN_MAX_OUTPUT_TOKENS } from "../../core/context-floor.js";
 import { defaultOutputLimit } from "../../core/output-bound.js";
 import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
-import type { ReasoningOffReachable } from "../../domains/providers/types/capability-flags.js";
-import type { ThinkingMechanism } from "../../domains/providers/types/local-model-quirks.js";
+import type { ReasoningOffReachable, ThinkingLevel } from "../../domains/providers/types/capability-flags.js";
+import type { LocalModelQuirks, ThinkingMechanism } from "../../domains/providers/types/local-model-quirks.js";
 import { ceilChars, estimateAgentMessageTokens, toolSchemaChars } from "../../domains/session/context-accounting.js";
 import { normalizeContext, resolvedRequestContext } from "../context.js";
 
@@ -660,4 +661,14 @@ export function outputBudgetShortfall(
 /** Reasoning tokens inferred from visible thinking text, for servers that report none. */
 export function estimateReasoningTokens(content: AssistantMessage["content"]): number {
 	return estimateTextTokens(content.map((block) => (block.type === "thinking" ? block.thinking : "")).join(""));
+}
+
+export function thinkingLevelFromSimple(options: SimpleStreamOptions | undefined): ThinkingLevel {
+	const reasoning = options?.reasoning;
+	if (reasoning === undefined) return "off";
+	return reasoning as ThinkingLevel;
+}
+
+export function pancodeQuirks<TApi extends Api>(model: Model<TApi>): LocalModelQuirks | undefined {
+	return (model as Model<TApi> & { pancode?: { quirks?: LocalModelQuirks } }).pancode?.quirks;
 }
