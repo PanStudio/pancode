@@ -535,11 +535,12 @@ function hasPerModelDataClass(status: ConnectionStatus): boolean {
 	) {
 		return true;
 	}
-	// A loopback Ollama serves local models beside `:cloud` ones, so classes can differ without a router (#50).
-	const classes = new Set(
-		knownModelsForStatus(status).map((model) => dataClassOf(status.connection, model, status.runtime?.tier).class),
+	// A loopback Ollama serves local models beside `:cloud` ones, so classes can differ without a router. The table
+	// cell shows the default model's class (Yours when none is set), so any known model that differs needs the note (#50).
+	const shown = connectionDataClass(status).class;
+	return knownModelsForStatus(status).some(
+		(model) => dataClassOf(status.connection, model, status.runtime?.tier).class !== shown,
 	);
-	return classes.size > 1;
 }
 
 /** Every configured and discovered model id the listing knows for `status`, deduplicated in order (#50). */
