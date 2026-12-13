@@ -87,9 +87,8 @@ export function removeRequestFromEntries(entries: ReadonlyArray<unknown>): Remov
 		if (scope.length > 0 && !scopes.includes(scope)) scopes.push(scope);
 		if (Array.isArray(args.paths)) {
 			for (const entry of args.paths) {
-				if (typeof entry !== "string") continue;
-				const trimmed = entry.trim();
-				if (trimmed.length > 0 && !paths.includes(trimmed)) paths.push(trimmed);
+				if (typeof entry !== "string" || entry.length === 0) continue;
+				if (!paths.includes(entry)) paths.push(entry);
 			}
 		}
 	}
@@ -169,16 +168,19 @@ export function applyRemoveRequest(input: {
 	const removedPhysical = new Set<string>();
 
 	for (const raw of request.paths) {
-		const trimmed = raw.trim();
-		if (trimmed.length === 0 || trimmed.includes("\0")) {
+		if (raw.length === 0 || raw.trim().length === 0 || raw.includes("\0")) {
 			refused.push({ path: raw, reason: "path is empty or contains a NUL byte" });
 			continue;
 		}
-		if (trimmed.endsWith("/") || trimmed.endsWith("\\")) {
+		if (raw !== raw.trim()) {
+			refused.push({ path: raw, reason: "path has leading or trailing whitespace" });
+			continue;
+		}
+		if (raw.endsWith("/") || raw.endsWith("\\")) {
 			refused.push({ path: raw, reason: "path names a directory; only regular files and symlinks may be removed" });
 			continue;
 		}
-		const resolved = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(resolvedCwd, trimmed);
+		const resolved = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(resolvedCwd, raw);
 		const rel = path.relative(resolvedCwd, resolved);
 		if (rel.length === 0 || relativePathEscapes(rel)) {
 			refused.push({ path: raw, reason: "path resolves outside the run's working directory" });

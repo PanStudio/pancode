@@ -8,6 +8,7 @@ import {
 	writeRootsCover,
 } from "../../core/path-boundary.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { effectiveToolCall, expandChainMessages } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { DispatchRequest, MainGrantOutcome } from "./contract.js";
@@ -50,10 +51,29 @@ interface WriteRootRequest {
 
 type WriteRootResolution = { ok: true; request: WriteRootRequest } | { ok: false; reason: string };
 
+function isFailedToolResult(payload: Record<string, unknown>): boolean {
+	if (payload.isError === true || payload.error === true) return true;
+	if (payload.outcome === "blocked" || payload.outcome === "error") return true;
+	const result = isRecord(payload.result) ? payload.result : null;
+	const details = result !== null && isRecord(result.details) ? result.details : null;
+	if (result?.kind === "error" || details?.kind === "error") return true;
+	const chainAdmission = details !== null && isRecord(details.chainAdmission) ? details.chainAdmission : null;
+	return chainAdmission?.outcome === "blocked" || chainAdmission?.outcome === "error";
+}
+
+function recordedToolName(payload: Record<string, unknown>): string | null {
+	for (const key of ["name", "toolName", "tool"] as const) {
+		const value = payload[key];
+		if (typeof value === "string" && value.length > 0) return value;
+	}
+	return null;
+}
+
 /**
  * The write-root request in a run's tool-call feed, merged across calls, or
  * null. Only a `limitation` call whose result was not an error counts, the
- * same rule the finish contract applies to limitation receipts.
+ * same rule the finish contract applies to limitation receipts. Expands
+ * `gateway(op="chain")` children and unwraps `gateway(op="call")` envelopes.
  */
 export function succeededLimitationArgs(
 	entries: ReadonlyArray<unknown>,
@@ -61,19 +81,22 @@ export function succeededLimitationArgs(
 ): Array<Record<string, unknown>> {
 	const calls = new Map<string, Record<string, unknown>>();
 	const succeeded: Array<Record<string, unknown>> = [];
-	for (const entry of entries) {
+	for (const entry of expandChainMessages(entries)) {
 		if (!isRecord(entry) || entry.kind !== "message" || !isRecord(entry.payload)) continue;
 		const payload = entry.payload;
 		const toolCallId = typeof payload.toolCallId === "string" ? payload.toolCallId : null;
 		if (toolCallId === null) continue;
 		if (entry.role === "tool_call") {
-			if (payload.name !== ToolNames.Limitation) continue;
-			const args = isRecord(payload.args) ? payload.args : {};
+			const recorded = recordedToolName(payload);
+			if (recorded === null) continue;
+			const call = effectiveToolCall(recorded, payload.args ?? payload.arguments ?? payload.input);
+			if (call.toolName !== ToolNames.Limitation) continue;
+			const args = isRecord(call.args) ? call.args : {};
 			if (accept !== undefined && !accept(args)) continue;
 			calls.set(toolCallId, args);
 			continue;
 		}
-		if (entry.role !== "tool_result" || payload.isError === true) continue;
+		if (entry.role !== "tool_result" || isFailedToolResult(payload)) continue;
 		const args = calls.get(toolCallId);
 		if (args === undefined) continue;
 		calls.delete(toolCallId);

@@ -185,12 +185,19 @@ export async function gradeAttemptResult(
 			changeReturnFailure = `SSH change return failed: ${error instanceof Error ? error.message : String(error)}. Remote ${placed.id} branch ${remoteReturn.worktree.branch} at ${remoteReturn.worktree.path} is preserved.`;
 		}
 	}
+	const resolvedOutcomeCode = resolveTrustedOutcomeCodes(trustedOutcomeCodes);
 	// Carry out admitted `limitation(reason: "remove")` requests on the host
 	// before measuring mutated paths, running host checks, or committing the
 	// task worktree. Doing this here keeps exact-file sandboxes tight while
 	// letting deletion-only runs settle as real changes.
 	let hostRemovals: HostRemoveOutcome | null = null;
-	if (outcome === "succeeded" && !lifecycle.readOnly && !activeRun.aborted && changeReturnFailure === null) {
+	if (
+		outcome === "succeeded" &&
+		resolvedOutcomeCode.code === null &&
+		!lifecycle.readOnly &&
+		!activeRun.aborted &&
+		changeReturnFailure === null
+	) {
 		const removeRequest = removeRequestFromEntries(finishContractEntries);
 		if (removeRequest !== null) {
 			const removalCwd = req.taskWorktree?.path ?? req.candidateWorktree?.path ?? lifecycle.cwd;
@@ -201,21 +208,22 @@ export async function gradeAttemptResult(
 				request: removeRequest,
 			});
 			if (hostRemovals.applied.length > 0) {
-				const mutatedPaths = new Set(observedRunEffects.mutatedPaths);
-				const failedMutationPaths = new Set(observedRunEffects.failedMutationPaths);
-				for (const removed of hostRemovals.applied) {
-					mutatedPaths.add(removed.absolutePath);
-					failedMutationPaths.delete(removed.absolutePath);
+				for (let index = 0; index < hostRemovals.applied.length; index += 1) {
+					const removed = hostRemovals.applied[index];
+					if (removed === undefined) continue;
 					const lifecycleTarget = resolvePath(lifecycle.cwd, removed.relativePath);
-					mutatedPaths.add(lifecycleTarget);
-					failedMutationPaths.delete(lifecycleTarget);
+					const callId = `host-remove:${envelope.id}:${index}`;
+					runEffects.start(callId, ToolNames.Edit, { path: lifecycleTarget });
+					runEffects.checkOutcome(callId, "ok");
+					runEffects.finish(callId, false);
+					if (removed.absolutePath !== lifecycleTarget) {
+						const worktreeCallId = `host-remove:${envelope.id}:${index}:worktree`;
+						runEffects.start(worktreeCallId, ToolNames.Edit, { path: removed.absolutePath });
+						runEffects.checkOutcome(worktreeCallId, "ok");
+						runEffects.finish(worktreeCallId, false);
+					}
 				}
-				observedRunEffects = {
-					...observedRunEffects,
-					mutatedPaths,
-					failedMutationPaths,
-					mutationObserved: true,
-				};
+				observedRunEffects = runEffects.snapshot();
 				if (authoredPaths !== null) authoredPaths = observedRunEffects.mutatedPaths;
 			}
 		}
@@ -234,7 +242,6 @@ export async function gradeAttemptResult(
 			...(hostRemovedPaths.length > 0 ? { hostRemovedPaths } : {}),
 		},
 	);
-	const resolvedOutcomeCode = resolveTrustedOutcomeCodes(trustedOutcomeCodes);
 	// Words appended to the graded detail: they inform the operator and decide nothing.
 	const detailNotes: string[] = [];
 	if (resolvedOutcomeCode.conflict !== null) {
@@ -388,17 +395,21 @@ export async function gradeAttemptResult(
 			: recordedLimitations.map(() => "unknown");
 	const rawCompletion = builderReportCompletion(appliedResultContract, finalText);
 	const completion =
-		hostRemovals !== null && hostRemovals.refused.length > 0 && rawCompletion?.state === "done"
-			? { ...rawCompletion, state: "partly_done" as const }
+		hostRemovals !== null && hostRemovals.refused.length > 0
+			? rawCompletion === null
+				? {
+						state: "partly_done" as const,
+						limitations: hostRemovals.refused.map((refusal) => ({
+							what: formatRemoveRefusal(refusal),
+							why: "blocked_by_policy" as const,
+						})),
+						remaining: [],
+						unverified: [],
+					}
+				: rawCompletion.state === "done"
+					? { ...rawCompletion, state: "partly_done" as const }
+					: rawCompletion
 			: rawCompletion;
-	if (
-		hostRemovals !== null &&
-		hostRemovals.refused.length > 0 &&
-		rawCompletion === null &&
-		(mutatedPathCount ?? 0) > 0
-	) {
-		for (const refusal of hostRemovals.refused) detailNotes.push(formatRemoveRefusal(refusal));
-	}
 	gradeFacts.handback = {
 		finalOutput: hasDurableFinalOutput(capturedOutput),
 		resultContract:
