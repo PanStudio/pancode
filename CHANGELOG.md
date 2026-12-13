@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Safety checks read Git commands one way everywhere: a redirect such as `2>/dev/null` after `git remote -v` no longer makes it look like a remote change, `git --attr-source <tree> reset --hard` is recognized as a reset, and `git add` inside `sh -c` is no longer treated as a plain task commit.
 - `pancode fleet run` with no playbook prints the same `--var k=v` usage line its `--help` shows.
 - Path-scoped project rules with a negated character class such as `[!!-~]` apply to directories again, removing a nested project settings file right after a settings save reloads, and a sent duplicate-issue comment no longer leaves its local body file behind.
 - An unpriced local model on a pool `pancode configure` detected is no longer refused at the session spend ceiling; a connection with explicit rates still counts against it.
