@@ -12,6 +12,7 @@
 - At the default autonomy level, a command run outside the sandbox that another rule also asks about now asks under that rule, so a session option to run outside the sandbox no longer answers it. A script whose content PanCode cannot see still gets the session option, which pins that script's content.
 - PanCode now looks for `.pancode/safety.yaml` the way it looks for every other `.pancode` file: from the session folder up to the repository root. A `safety.yaml` in a folder above the project, such as your home folder, no longer applies.
 - Information-flow rules you approved in `.pancode/safety.yaml` now hold for sessions started in any folder below the one that holds it. After you delete a nested `safety.yaml`, a session in that folder clears the rules it carried once it loads an approved policy or none.
+- PanCode now reads an old-style `tar xfC archive.tar dir` as extracting into `dir`, so the safety rails judge the folder it really writes to.
 
 ## 0.9.10 - 2026-12-13
 

@@ -146,27 +146,135 @@ function clusterValue(args: ReadonlyArray<string>, index: number, letter: string
 	return value === undefined ? { next: index } : { value, next: index + 1 };
 }
 
-function tarTargets(args: ReadonlyArray<string>): UnpackedTarget[] {
-	const extracts =
-		args.some((arg) => arg === "--extract" || arg === "--get" || /^-[A-Za-z]*x/u.test(arg)) ||
-		/^[A-Za-z]*x[A-Za-z]*$/u.test(args[0] ?? "");
-	if (!extracts) return [];
-	const dirs: string[] = [];
-	for (let index = 0; index < args.length; index += 1) {
-		const arg = args[index] ?? "";
-		const long = /^--directory(?:=(.*))?$/su.exec(arg);
-		if (long !== null) {
-			const value = long[1] ?? args[++index];
-			if (value !== undefined) dirs.push(value);
-			continue;
-		}
-		if (arg.includes("C")) {
-			const found = clusterValue(args, index, "C");
-			if (found.value !== undefined) dirs.push(found.value);
-			index = found.next;
+/** Short tar options that consume a value (the rest of the cluster, or the next word). */
+const TAR_VALUE_SHORT = "fCbTXgKNVLFHI";
+
+/** Long tar options (besides `--file` and `--directory`) that consume the next word when written without `=`. */
+const TAR_LONG_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+	"--files-from",
+	"--exclude-from",
+	"--exclude",
+	"--use-compress-program",
+	"--blocking-factor",
+	"--tape-length",
+	"--transform",
+	"--xform",
+	"--owner",
+	"--group",
+	"--mtime",
+	"--format",
+	"--label",
+	"--add-file",
+	"--newer",
+	"--newer-mtime",
+	"--listed-incremental",
+	"--checkpoint-action",
+	"--info-script",
+	"--new-volume-script",
+]);
+
+interface TarOptionValue {
+	index: number;
+	offset: number;
+	value: string;
+}
+
+interface TarOperand {
+	index: number;
+	dirs: number;
+	recurse: boolean;
+}
+
+interface TarArgsReading {
+	create: boolean;
+	extract: boolean;
+	recurse: boolean;
+	follows: boolean;
+	files: TarOptionValue[];
+	dirs: TarOptionValue[];
+	operands: TarOperand[];
+}
+
+/**
+ * Shared tar argument reader for safety rails: old-style first-word flags,
+ * short option clusters, GNU long options, `--` end-of-options, archive files
+ * (`-f`/`--file`), `-C`/`--directory` changes, and operands with their active
+ * `-C` prefix count and recursion state.
+ */
+export function readTarArgs(words: ReadonlyArray<string>): TarArgsReading {
+	let create = false;
+	let extract = false;
+	let recurse = true;
+	let follows = false;
+	const files: TarOptionValue[] = [];
+	const dirs: TarOptionValue[] = [];
+	const operands: TarOperand[] = [];
+	const recordValue = (flag: string, index: number, offset: number, value: string | undefined) => {
+		if (value === undefined) return;
+		if (flag === "f") files.push({ index, offset, value });
+		else if (flag === "C") dirs.push({ index, offset, value });
+	};
+	const applyShortFlag = (ch: string) => {
+		if (ch === "c" || ch === "r" || ch === "u" || ch === "A") create = true;
+		else if (ch === "x") extract = true;
+		else if (ch === "h") follows = true;
+	};
+	let index = 0;
+	const first = words[0];
+	if (first !== undefined && /^[A-Za-z0-9]+$/u.test(first)) {
+		index = 1;
+		for (const ch of first) {
+			applyShortFlag(ch);
+			if (TAR_VALUE_SHORT.includes(ch)) {
+				const valueIndex = index;
+				index += 1;
+				recordValue(ch, valueIndex, 0, words[valueIndex]);
+			}
 		}
 	}
-	return (dirs.length > 0 ? dirs : ["."]).map((dir) => ({ path: dir, scope: "tree" }));
+	let ended = false;
+	for (; index < words.length; index += 1) {
+		const word = words[index];
+		if (word === undefined) continue;
+		if (ended || !word.startsWith("-") || word === "-") {
+			operands.push({ index, dirs: dirs.length, recurse });
+			continue;
+		}
+		if (word === "--") {
+			ended = true;
+			continue;
+		}
+		if (word.startsWith("--")) {
+			const eq = word.indexOf("=");
+			const name = eq === -1 ? word : word.slice(0, eq);
+			if (name === "--create" || name === "--append" || name === "--update" || name === "--concatenate") create = true;
+			else if (name === "--extract" || name === "--get") extract = true;
+			else if (name === "--no-recursion") recurse = false;
+			else if (name === "--recursion") recurse = true;
+			else if (name === "--dereference") follows = true;
+			else if (name === "--no-dereference") follows = false;
+			else if (name === "--file" || name === "--directory") {
+				const valueIndex = eq === -1 ? ++index : index;
+				const offset = eq === -1 ? 0 : eq + 1;
+				const value = eq === -1 ? words[valueIndex] : word.slice(offset);
+				recordValue(name === "--file" ? "f" : "C", valueIndex, offset, value);
+			} else if (eq === -1 && TAR_LONG_VALUE_OPTIONS.has(name)) index += 1;
+			continue;
+		}
+		for (let at = 1; at < word.length; at += 1) {
+			const ch = word[at];
+			if (ch === undefined) continue;
+			applyShortFlag(ch);
+			if (!TAR_VALUE_SHORT.includes(ch)) continue;
+			const attached = at + 1 < word.length;
+			const valueIndex = attached ? index : ++index;
+			const offset = attached ? at + 1 : 0;
+			const value = attached ? word.slice(offset) : words[valueIndex];
+			recordValue(ch, valueIndex, offset, value);
+			break;
+		}
+	}
+	return { create, extract, recurse, follows, files, dirs, operands };
 }
 
 function unzipTargets(args: ReadonlyArray<string>): UnpackedTarget[] {
@@ -294,9 +402,13 @@ function copyTargets(executable: string, args: ReadonlyArray<string>): UnpackedT
 export function unpackedTargets(command: string): UnpackedTarget[] {
 	const targets: UnpackedTarget[] = [];
 	for (const step of shellCommandSteps(command, homedir())) {
-		if (step.executable === "tar" || step.executable === "bsdtar" || step.executable === "gtar")
-			targets.push(...tarTargets(step.args));
-		else if (step.executable === "unzip") targets.push(...unzipTargets(step.args));
+		if (step.executable === "tar" || step.executable === "bsdtar" || step.executable === "gtar") {
+			const tar = readTarArgs(step.args);
+			if (tar.extract) {
+				const dirs = tar.dirs.length > 0 ? tar.dirs.map((entry) => entry.value) : ["."];
+				for (const dir of dirs) targets.push({ path: dir, scope: "tree" });
+			}
+		} else if (step.executable === "unzip") targets.push(...unzipTargets(step.args));
 		else if (step.executable === "git") targets.push(...gitTargets(step.args));
 		else if (step.executable === "patch") targets.push(...patchTargets(step.args));
 		else if (step.executable === "scp" || step.executable === "rsync")
