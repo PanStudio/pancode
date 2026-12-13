@@ -39,7 +39,7 @@ const DEGRADED_FLOOR_TOKENS_PER_SECOND = 2;
 
 const emitDegradedNotice = declareRuntimeNoticeProducer("degraded-inference", ["degraded"]);
 
-export type WatchdogTokenSource = "reported" | "estimated";
+type WatchdogTokenSource = "reported" | "estimated";
 
 interface DegradedInferenceReport {
 	elapsedMs: number;
@@ -331,7 +331,7 @@ export interface WatchDegradedInferenceOptions {
 	timing?: DegradedInferenceTiming;
 }
 
-export type DegradedInferenceStream = AssistantMessageEventStream & {
+type DegradedInferenceStream = AssistantMessageEventStream & {
 	/** Feed cumulative provider-reported completion/reasoning token counts without double-counting delta estimates. */
 	reportReportedUsage: (usage: { completionTokens?: number; reasoningTokens?: number }) => void;
 };

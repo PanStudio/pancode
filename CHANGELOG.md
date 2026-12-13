@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
+- Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
+
 - The first prompt in a new terminal session is sent to the model again; since 0.9.10 it was recorded and nothing answered until a second prompt.
 - On Windows with no `VISUAL` or `EDITOR` set, PanCode picks an editor only among the file types `PATHEXT` names, so it no longer hands an extensionless script such as Git's `vi` to the command shell.
 - On Linux, quitting PanCode stops a process group a finished command left running only while a process that command started still holds it, so a group number the system has since handed to another program is left alone.

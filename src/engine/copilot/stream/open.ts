@@ -250,7 +250,7 @@ export function copilotSessionConfig(
 }
 
 /** One block of a replace-mode system message, in the runtime's experimental wire shape (SDK 2.0.8 rpc.d.ts). */
-export interface SystemBlock {
+interface SystemBlock {
 	content: string;
 	isStatic?: boolean;
 	cacheBreakpoint?: boolean;

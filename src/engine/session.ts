@@ -261,11 +261,14 @@ const reportedSessionJsonlWarnings = new Set<string>();
 const REPORTED_SESSION_JSONL_WARNING_LIMIT = 1000;
 
 export function defaultSessionJsonlWarning(warning: SessionJsonlWarning): void {
-	const key = `${warning.path}:${warning.line}:${warning.message}`;
+	const pathMessageKey = `${warning.path}\0${warning.message}`;
+	const key = warning.line > 0 ? `${warning.path}:${warning.line}:${warning.message}` : pathMessageKey;
 	if (reportedSessionJsonlWarnings.has(key)) return;
 	if (reportedSessionJsonlWarnings.size >= REPORTED_SESSION_JSONL_WARNING_LIMIT) reportedSessionJsonlWarnings.clear();
 	reportedSessionJsonlWarnings.add(key);
-	writeDiagnostic(`[pancode:session] ${warning.path}:${warning.line}: ${warning.message}\n`);
+	if (warning.line > 0) reportedSessionJsonlWarnings.add(pathMessageKey);
+	const location = warning.line > 0 ? `${warning.path}:${warning.line}` : `${warning.path}:near end`;
+	writeDiagnostic(`[pancode:session] ${location}: ${warning.message}\n`);
 }
 
 function serializeJsonl(entries: ReadonlyArray<unknown>): string {
@@ -444,10 +447,6 @@ export function readSessionFileEntries(path: string, options: SessionJsonlReadOp
 interface SessionTailReadResult {
 	/** Parsed tail entries in file order (header included only if BOF was reached). */
 	entries: unknown[];
-	/** Non-empty JSONL lines parsed — the bounded-work signal (≈ maxEntries, not file size). */
-	linesParsed: number;
-	/** True when the read consumed the whole file from its start (small files). */
-	reachedStart: boolean;
 }
 
 /** Read exactly `length` bytes at `position`, looping over short reads. */
@@ -475,21 +474,17 @@ function readExactAt(fd: number, buffer: Buffer, position: number, length: numbe
 function readSessionFileTailEntries(
 	path: string,
 	maxEntries: number,
-	options: SessionJsonlReadOptions & { chunkBytes?: number } = {},
+	options: SessionJsonlReadOptions = {},
 ): SessionTailReadResult {
 	const readPath = recoverJsonlTargetIfMissing(path);
-	if (readPath === null) return { entries: [], linesParsed: 0, reachedStart: true };
+	if (readPath === null) return { entries: [] };
 	const warn = options.onWarning ?? defaultSessionJsonlWarning;
 	const bound = Number.isFinite(maxEntries) && maxEntries > 0 ? Math.floor(maxEntries) : 1;
-	const chunkBytes =
-		options.chunkBytes !== undefined && options.chunkBytes > 0
-			? Math.floor(options.chunkBytes)
-			: SESSION_JSONL_READ_CHUNK_BYTES;
 	const fd = openSync(readPath, "r");
 	try {
 		const size = fstatSync(fd).size;
-		if (size === 0) return { entries: [], linesParsed: 0, reachedStart: true };
-		let windowBytes = Math.min(size, chunkBytes);
+		if (size === 0) return { entries: [] };
+		let windowBytes = Math.min(size, SESSION_JSONL_READ_CHUNK_BYTES);
 		for (;;) {
 			const offset = Math.max(0, size - windowBytes);
 			const length = size - offset;
@@ -505,14 +500,12 @@ function readSessionFileTailEntries(
 			if (nonEmpty.length >= bound || reachedStart) {
 				const tail = nonEmpty.slice(Math.max(0, nonEmpty.length - bound));
 				const entries: unknown[] = [];
-				let lineNumber = 0;
 				for (const line of tail) {
-					lineNumber += 1;
-					parseSessionJsonlLine(line, lineNumber, readPath, entries, warn);
+					parseSessionJsonlLine(line, 0, readPath, entries, warn);
 				}
-				return { entries, linesParsed: tail.length, reachedStart };
+				return { entries };
 			}
-			if (windowBytes >= size) return { entries: [], linesParsed: 0, reachedStart: true };
+			if (windowBytes >= size) return { entries: [] };
 			windowBytes = Math.min(size, windowBytes * 2);
 		}
 	} finally {
@@ -532,8 +525,6 @@ export function readSessionTailTurns(id: string, maxTurns: number): SessionTailR
 	const turns = result.entries.filter((entry) => !isSessionJsonlHeader(entry));
 	return {
 		entries: turns.slice(Math.max(0, turns.length - maxTurns)),
-		linesParsed: result.linesParsed,
-		reachedStart: result.reachedStart,
 	};
 }
 
@@ -1330,7 +1321,7 @@ function publishSession(meta: PancodeSessionMeta, initialEntries: ReadonlyArray<
 	const paths = sessionPaths(meta);
 	// Ledger first, as in createSessionAsync: a crash between the writes must not publish a record /resume refuses.
 	writeJsonlFileAtomic(paths.current, initialEntries);
-	atomicWrite(paths.meta, JSON.stringify(meta, null, 2), SESSION_FILE_MODE);
+	safeResourceWrite(paths.meta, JSON.stringify(meta, null, 2), { mode: SESSION_FILE_MODE });
 }
 
 /** The live owner can precede the first turn. No session files exist until that turn opens the ledger. */
@@ -1428,7 +1419,7 @@ export function resumeSession(
 	// liveness names this process (#420).
 	const owner = currentOwner();
 	const reopened = { ...meta, endedAt: null, owner };
-	atomicWrite(metaPath, JSON.stringify(reopened, null, 2), SESSION_FILE_MODE);
+	safeResourceWrite(metaPath, JSON.stringify(reopened, null, 2), { mode: SESSION_FILE_MODE });
 	meta.endedAt = null;
 	meta.owner = owner;
 	return { meta, writer, tree: existingTree };

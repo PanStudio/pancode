@@ -80,7 +80,8 @@ import {
 } from "../../src/domains/telemetry/share.js";
 import { createEngineAgent, type EngineAgentHandle } from "../../src/engine/agent.js";
 import { engineStreamSimple } from "../../src/engine/api-registry.js";
-import { openAICompletionsApiProvider, registerPancodeApiProviders } from "../../src/engine/apis/index.js";
+import { registerPancodeApiProviders } from "../../src/engine/apis/index.js";
+import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
 import { callRepeatsAsRead } from "../../src/engine/loop-guard.js";
 import { effectiveCallIdentity } from "../../src/engine/loop-guard-repeat.js";
 import { lockedSynthesisFallbackText } from "../../src/engine/loop-guard-synthesis.js";

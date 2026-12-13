@@ -94,11 +94,13 @@ interface EmitClaudeToolPermissionInput extends EvaluateClaudeToolPermissionInpu
 	toolCallId?: string;
 	/**
 	 * The run's execute refusals so far, appended to here. A deny-posture execute
-	 * refusal returns to the model, and the WORKER_REFUSAL_LIMIT-th ends the run
-	 * naming every refused command, as the native worker does after its report
-	 * reply. Absent means no count is kept.
+	 * refusal returns to the model, and reaching `refusalLimit` (default
+	 * `WORKER_REFUSAL_LIMIT`) ends the run naming every refused command, as the
+	 * native worker does after its report reply. Absent means no count is kept.
 	 */
 	executeRefusals?: WorkerRefusal[];
+	/** Sealed per-run execute refusal limit (`limits.refusals`), defaulting to `WORKER_REFUSAL_LIMIT`. */
+	refusalLimit?: number;
 }
 
 function stringField(record: Record<string, unknown>, ...keys: string[]): string | undefined {
@@ -479,7 +481,8 @@ export function emitClaudeToolPermissionDecision(input: EmitClaudeToolPermission
 				: null;
 		if (refusal !== null) input.executeRefusals?.push(refusal);
 		const refusals = input.executeRefusals ?? [];
-		if (refusal !== null && refusals.length >= WORKER_REFUSAL_LIMIT) decision.refusalLimitReached = true;
+		const refusalLimit = input.refusalLimit ?? WORKER_REFUSAL_LIMIT;
+		if (refusal !== null && refusals.length >= refusalLimit) decision.refusalLimitReached = true;
 		const head =
 			refusal === null
 				? "permission denied by policy: "

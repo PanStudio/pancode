@@ -346,7 +346,7 @@ interface EngineAi {
 export const ensurePiAiRegistered = registerEngineBuiltins;
 
 export function createEngineAi(): EngineAi {
-	ensurePiAiRegistered();
+	registerEngineBuiltins();
 	return {
 		listModels: (provider) => [...engineModels.getModels(provider)] as EngineModel[],
 		getModel: (provider, modelId) => {
@@ -363,7 +363,7 @@ export function getEngineSupportedThinkingLevels<TApi extends Api>(model: Model<
 	return piGetSupportedThinkingLevels(model);
 }
 
-export interface EngineSessionCleanupOptions {
+interface EngineSessionCleanupOptions {
 	/** Retain settled idle Copilot conversations on explicit same-session branch navigation. */
 	preserveIdleConversations?: boolean;
 }
@@ -433,18 +433,12 @@ export function providerContentFilterMessage(providerText: string): string {
 	return `provider content filter refused the response (content_filter)${text.length > 0 ? `: ${text}` : ""}`;
 }
 
-// Mirrors pi-ai post-1.5.2 `utils/retry.ts` transport patterns; delete at the pi upgrade.
-const TRANSPORT_DROP_PATTERN =
-	/connection.?closed|(?<![a-z0-9_])(?:ECONNRESET|ECONNABORTED|ECONNREFUSED|ETIMEDOUT|EPIPE)(?![a-z0-9_])|connection reset by peer|websocket.?connection.?limit.?reached/i;
-
 /** Classify one provider error through pi-ai without leaking its message shape across the engine boundary. */
 export function isEngineRetryableAssistantError(errorMessage: string): boolean {
 	// A content filter refusal stays final even when its provider text matches a Pi transport pattern, such as
 	// Pi 1.6's "Connection closed." (#12064).
 	if (isProviderContentFilter(errorMessage)) return false;
-	const message = errorOnlyMessage(errorMessage);
-	if (piIsRetryableAssistantError(message)) return true;
-	return TRANSPORT_DROP_PATTERN.test(errorMessage) && !piIsContextOverflow(message);
+	return piIsRetryableAssistantError(errorOnlyMessage(errorMessage));
 }
 
 export {
@@ -484,32 +478,19 @@ export function calculateEngineCost<TApi extends Api>(model: Model<TApi>, usage:
  * single deterministic assistant response. Used by the worker-entry diag so
  * the worker subprocess can run end-to-end without provider credentials.
  *
- * Env vars (all optional except the gate):
- *   PANCODE_WORKER_FAUX               must equal "1" to arm registration
- *   PANCODE_WORKER_FAUX_MODEL         model id registered under the faux provider (default "faux-model")
- *   PANCODE_WORKER_FAUX_TEXT          assistant response text (default "ok")
- *   PANCODE_WORKER_FAUX_STOP_REASON   assistant stopReason (default "stop")
- *   PANCODE_WORKER_FAUX_ERROR_MESSAGE optional assistant errorMessage
+ * Env vars:
+ *   PANCODE_WORKER_FAUX       must equal "1" to arm registration
+ *   PANCODE_WORKER_FAUX_TEXT  assistant response text (default "ok")
  */
 export function registerFauxFromEnv(): EngineModel | null {
 	if (process.env.PANCODE_WORKER_FAUX !== "1") return null;
-	const modelId = process.env.PANCODE_WORKER_FAUX_MODEL ?? "faux-model";
 	const text = process.env.PANCODE_WORKER_FAUX_TEXT ?? "ok";
-	const stopReason = (process.env.PANCODE_WORKER_FAUX_STOP_REASON ?? "stop") as AssistantMessage["stopReason"];
-	const errorMessage = process.env.PANCODE_WORKER_FAUX_ERROR_MESSAGE;
 	const reg = registerEngineFauxProvider({
 		provider: "faux",
-		models: [{ id: modelId }],
+		models: [{ id: "faux-model" }],
 	});
-	const response = { stopReason } as {
-		stopReason: AssistantMessage["stopReason"];
-		errorMessage?: string;
-	};
-	if (errorMessage && errorMessage.length > 0) {
-		response.errorMessage = errorMessage;
-	}
-	reg.setResponses([fauxAssistantMessage(text, response)]);
-	return reg.getModel(modelId) as EngineModel;
+	reg.setResponses([fauxAssistantMessage(text, { stopReason: "stop" })]);
+	return reg.getModel("faux-model") as EngineModel;
 }
 
 /** Public Pi backoff primitive; PanCode owns the visible countdown and local-load floor. */

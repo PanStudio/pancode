@@ -74,7 +74,13 @@ import {
 	listRoutedLmStudioResidentModels,
 	routedLmStudioProfile,
 } from "./lmstudio.js";
-import { estimateReasoningTokens, outputBudgetShortfall, remainingContextMaxTokens } from "./output-budget.js";
+import {
+	estimateReasoningTokens,
+	outputBudgetShortfall,
+	pancodeQuirks,
+	remainingContextMaxTokens,
+	thinkingLevelFromSimple,
+} from "./output-budget.js";
 import { withProxyConnectionNote } from "./proxy-connection-error.js";
 import { residencyManagedFor } from "./residency.js";
 import { pickSamplingProfile, samplingOverridesOverDefaults } from "./sampling-overrides.js";
@@ -119,10 +125,6 @@ interface PancodeRuntimeMetadata {
 
 function chatTemplateKwargsUnsupported(model: Model<Api>): boolean {
 	return (model as Model<Api> & PancodeRuntimeMetadata).pancode?.chatTemplateKwargsUnsupported === true;
-}
-
-function pancodeQuirks(model: Model<"openai-completions">): LocalModelQuirks | undefined {
-	return (model as Model<"openai-completions"> & PancodeRuntimeMetadata).pancode?.quirks;
 }
 
 interface ResponseModelIdCapture {
@@ -1014,12 +1016,6 @@ function stripNeverReasoningFromStream(
 		}
 	})();
 	return stripped;
-}
-
-function thinkingLevelFromSimple(options: SimpleStreamOptions | undefined): ThinkingLevel {
-	const reasoning = options?.reasoning;
-	if (reasoning === undefined) return "off";
-	return reasoning as ThinkingLevel;
 }
 
 function withRemainingContextBudget<TOptions extends StreamOptions>(

@@ -47,7 +47,7 @@ export interface StreamIdleOption {
 	streamIdle?: StreamIdleBound;
 }
 
-export interface StreamIdleClock {
+interface StreamIdleClock {
 	now(): number;
 	setTimeout(callback: () => void, ms: number): unknown;
 	clearTimeout(handle: unknown): void;
