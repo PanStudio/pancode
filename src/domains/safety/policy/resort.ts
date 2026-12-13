@@ -44,7 +44,10 @@ export interface DefaultResort {
 /** Rule id of an unrecognized bash command admitted inside a write-confined worker sandbox (row 371, M-49). */
 export const WORKER_SANDBOX_CONTAINED_RULE_ID = "worker-sandbox-contained";
 
-/** Script-content asks a session option answers by pinning the script's content. */
+/**
+ * Built-in reason codes for script-content asks a session option answers by pinning the script's content.
+ * A project command id cannot take them because its reason code is prefixed with `project-policy:`.
+ */
 const SCRIPT_CONTENT_ASKS: ReadonlySet<string> = new Set([HIDDEN_CONTENT_RULE_ID, SCRIPT_UNPLACEABLE_RULE_ID]);
 
 export function createEngineResort(
@@ -168,7 +171,7 @@ export function createEngineResort(
 		if (deferred !== null && base.posture !== CONFIRMED_POSTURE && !operatorOnly) {
 			// Keep the net's own ask (with the escape reason) unless a session option answers it via script content;
 			// carry the net's ask reasons on deferred former blocks.
-			const scriptContentAsk = out.ruleId !== undefined && SCRIPT_CONTENT_ASKS.has(out.ruleId);
+			const scriptContentAsk = SCRIPT_CONTENT_ASKS.has(out.reasonCode);
 			if (out.kind === "ask" && deferred.ruleId === SANDBOX_ESCAPE_RULE_ID && !scriptContentAsk) {
 				out = { ...out, reasons: [...out.reasons, ...deferred.reasons] };
 			} else if (out.kind === "ask" && deferred.ruleId !== SANDBOX_ESCAPE_RULE_ID) {
