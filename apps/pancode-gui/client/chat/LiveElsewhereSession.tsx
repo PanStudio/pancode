@@ -388,6 +388,9 @@ export function LiveElsewhereSession({
 	});
 	const caps = watchedControlCapabilities(observe);
 	const chosenHandoverTarget = resolveWatchedHandoverTarget(handoverTarget, observe, caps);
+	useEffect(() => {
+		if (handoverTarget !== null && chosenHandoverTarget === null) setHandoverTarget(null);
+	}, [handoverTarget, chosenHandoverTarget]);
 	const boundSubId = observe.subscriptionId;
 	const boundLinkId = observe.linkId;
 	const label = liveElsewhereLabel(live, formatTime(live.since));

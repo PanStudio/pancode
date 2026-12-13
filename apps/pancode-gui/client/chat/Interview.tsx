@@ -211,7 +211,7 @@ function InterviewDialog({
 			<header className="interview-dialog__header">
 				<InterviewHeading round={round} titleId={title} />
 				<div className="task-state__actions">
-					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} />
+					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} inline />
 					<button type="button" disabled={send.isPending} onClick={onDismiss}>
 						Hide for now
 					</button>
@@ -423,6 +423,8 @@ export function Interview({
 	const round = pending.data;
 	const access = interviewAccess(controlState, round.operatorOnly === true);
 	if (!access.canAnswer || dismissedRoundId === round.id) {
+		const questionSummary = round.questions.map((question) => question.question).join(" · ");
+		const hasActions = access.canAnswer || access.canHandover || access.canReclaim;
 		return (
 			<ConversationBanner
 				tone="quiet"
@@ -433,20 +435,28 @@ export function Interview({
 							? "Pending operator-only question (read-only)"
 							: "Pending question (read-only)"
 				}
+				{...(hasActions
+					? {
+							action: (
+								<div className="task-state__actions">
+									{access.canAnswer ? (
+										<button type="button" className="primary" onClick={() => setDismissedRoundId(null)}>
+											Resume question
+										</button>
+									) : null}
+									<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} inline />
+								</div>
+							),
+						}
+					: {})}
 			>
-				{access.reason ? <p>{access.reason}</p> : null}
-				{round.questions.map((question, at) => (
-					// biome-ignore lint/suspicious/noArrayIndexKey: question indices are immutable within this runtime round.
-					<p key={`${round.id}-ro-${at}`}>{question.question}</p>
-				))}
-				<div className="task-state__actions">
-					{access.canAnswer ? (
-						<button type="button" className="primary" onClick={() => setDismissedRoundId(null)}>
-							Resume question
-						</button>
-					) : null}
-					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} />
-				</div>
+				{access.reason ? <span>{access.reason}</span> : null}
+				{questionSummary ? (
+					<span>
+						{access.reason ? " · " : ""}
+						{questionSummary}
+					</span>
+				) : null}
 			</ConversationBanner>
 		);
 	}

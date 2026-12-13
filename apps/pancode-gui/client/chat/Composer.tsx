@@ -67,7 +67,7 @@ import { CommandOutcome, SlashLineHint } from "./ComposerCommand.js";
 import { ComposerKeyboardHint } from "./ComposerKeyboardHint.js";
 import { ComposerOptions } from "./ComposerOptions.js";
 import { QueuedMessages } from "./ComposerQueue.js";
-import { useSessionControl } from "./ControlBanner.js";
+import { ControlTransferControls, useSessionControl } from "./ControlBanner.js";
 import type { CommandFields } from "./command-model.js";
 import { fitComposerField, initialEnterSends, rememberEnterSends, touchFirst } from "./composer-field.js";
 import { type HistoryBrowse, readHistory, rememberPrompt, stepHistory } from "./composer-history.js";
@@ -106,7 +106,6 @@ import { actionOpeners, commandRunners, focusHandlers, formOpeners } from "./com
 import { contextBaseline, invokeContextCommand } from "./context-command.js";
 import type { ContextOperationRef } from "./context-command-model.js";
 import { commandPresentation, contextCommandKind, startedByCommand } from "./context-command-model.js";
-import { type HandoverSelection, resolveHandoverTarget } from "./control-model.js";
 import { draftStore } from "./draft-store.js";
 import { foldFleetRuns, isLiveRun, steerOutcome } from "./fleet-facts.js";
 import { SuggestionPalette, suggestionOptionId } from "./MentionPalette.js";
@@ -209,11 +208,6 @@ export const Composer = memo(function Composer({
 	const { state: cs, error: controlError, transfer } = useSessionControl(client, sessionId, liveControl);
 	const viewing = liveControl && cs.kind === "viewing" ? cs.controller.label : null;
 	const controlBlock = liveControl && (cs.kind === "unknown" || cs.kind === "reserved") ? cs.kind : undefined;
-	const [handoverSelection, setHandoverSelection] = useState<HandoverSelection | null>(null);
-	const chosenTarget = resolveHandoverTarget(handoverSelection, sessionId, cs);
-	useEffect(() => {
-		if (handoverSelection !== null && chosenTarget === null) setHandoverSelection(null);
-	}, [handoverSelection, chosenTarget]);
 	const params = { params: { id: sessionId }, query: {}, body: {} };
 	useEffect(() => {
 		setAttachmentsStored(persistAttachments(sessionId, attachments));
@@ -908,48 +902,15 @@ export const Composer = memo(function Composer({
 				<div className="composer__delivery-note" data-tone={delivery.tone} data-quiet={delivery.quiet}>
 					<strong>{delivery.label}</strong>
 					<span>{transfer.error?.message ?? controlError?.message ?? delivery.detail}</span>
-					{liveControl && cs.kind === "reserved" && cs.canReclaim ? (
-						<button
-							type="button"
-							className="composer__secondary composer__take-control"
-							disabled={transfer.isPending}
-							onClick={() => transfer.mutate({ action: "reclaim" })}
-						>
-							{transfer.isPending ? "Reclaiming…" : "Reclaim control"}
-						</button>
-					) : liveControl && cs.kind === "yours" && cs.canHandover && cs.targets.length > 0 ? (
-						<>
-							<select
-								aria-label="Hand over control to"
-								value={chosenTarget?.linkId ?? ""}
-								disabled={transfer.isPending}
-								onChange={(event) => {
-									const picked = cs.targets.find((t) => t.linkId === event.target.value);
-									setHandoverSelection(
-										picked ? { sessionId, grantId: cs.grantId, linkId: picked.linkId, label: picked.label } : null,
-									);
-								}}
-							>
-								<option value="">Choose watcher…</option>
-								{cs.targets.map((t) => (
-									<option key={t.linkId} value={t.linkId}>
-										{t.label}
-									</option>
-								))}
-							</select>
-							<button
-								type="button"
-								className="composer__secondary composer__take-control"
-								disabled={transfer.isPending || chosenTarget === null}
-								onClick={() => {
-									if (chosenTarget) {
-										transfer.mutate({ action: "handover", targetLinkId: chosenTarget.linkId, grantId: cs.grantId });
-									}
-								}}
-							>
-								{transfer.isPending ? "Handing over…" : chosenTarget ? `Hand over to ${chosenTarget.label}` : "Hand over"}
-							</button>
-						</>
+					{liveControl ? (
+						<ControlTransferControls
+							sessionId={sessionId}
+							state={cs}
+							transfer={transfer}
+							buttonClassName="composer__secondary composer__take-control"
+							showError={false}
+							inline
+						/>
 					) : null}
 				</div>
 				{/* The server refuses every change from a window without a confirmed active control grant. */}

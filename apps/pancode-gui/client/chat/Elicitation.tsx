@@ -259,7 +259,7 @@ function ElicitationDialog({
 			<header className="interview-dialog__header">
 				<ElicitationHeading prompt={prompt} titleId={title} />
 				<div className="task-state__actions">
-					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} />
+					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} inline />
 					<button type="button" disabled={busy} onClick={onDismiss}>
 						Hide for now
 					</button>
@@ -434,31 +434,29 @@ export function Elicitation({
 	if (!enabled || !pending.data) return null;
 	const prompt = pending.data;
 	const access = elicitationAccess(controlState, capabilities?.control !== undefined);
-	if (!access.canAnswer) {
-		if (dismissedPromptId === prompt.id) return null;
+	if (!access.canAnswer || dismissedPromptId === prompt.id) {
+		if (!access.canAnswer && dismissedPromptId === prompt.id) return null;
 		return (
-			<ConversationBanner tone="quiet" title={`Pending MCP request from ${prompt.server} (read-only)`}>
-				<p>{prompt.message}</p>
-				{access.reason ? <p>{access.reason}</p> : null}
-				<div className="task-state__actions">
-					<button type="button" onClick={() => setDismissedPromptId(prompt.id)}>
-						Hide notice
-					</button>
-					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} />
-				</div>
-			</ConversationBanner>
-		);
-	}
-	if (dismissedPromptId === prompt.id) {
-		return (
-			<ConversationBanner tone="quiet" title={`Pending MCP request from ${prompt.server} (hidden)`}>
-				<p>{prompt.message}</p>
-				<div className="task-state__actions">
-					<button type="button" className="primary" onClick={() => setDismissedPromptId(null)}>
-						Resume request
-					</button>
-					<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} />
-				</div>
+			<ConversationBanner
+				tone="quiet"
+				title={`Pending MCP request from ${prompt.server} (${access.canAnswer ? "hidden" : "read-only"})`}
+				action={
+					<div className="task-state__actions">
+						{access.canAnswer ? (
+							<button type="button" className="primary" onClick={() => setDismissedPromptId(null)}>
+								Resume request
+							</button>
+						) : (
+							<button type="button" onClick={() => setDismissedPromptId(prompt.id)}>
+								Hide notice
+							</button>
+						)}
+						<ControlTransferControls sessionId={sessionId} state={controlState} transfer={transfer} inline />
+					</div>
+				}
+			>
+				<span>{prompt.message}</span>
+				{!access.canAnswer && access.reason ? <span> · {access.reason}</span> : null}
 			</ConversationBanner>
 		);
 	}

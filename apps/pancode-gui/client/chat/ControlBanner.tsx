@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { SessionControl, SessionControlAction } from "../../contracts/control.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSnapshot } from "../../contracts/sessions.js";
@@ -50,36 +50,47 @@ export function useSessionControl(client: Client, sessionId: string, live: boole
 	return { state, error: control.error, transfer };
 }
 
-/** Explicit handover/reclaim controls usable inside pending interview/elicitation surfaces without resolving them. */
+/** Shared explicit handover/reclaim controls for Composer and pending interview/elicitation surfaces. */
 export function ControlTransferControls({
 	sessionId,
 	state,
 	transfer,
+	buttonClassName,
+	showError = true,
+	inline = false,
 }: {
 	sessionId: string;
 	state: ControlState;
 	transfer: ReturnType<typeof useSessionControl>["transfer"];
+	buttonClassName?: string;
+	showError?: boolean;
+	inline?: boolean;
 }) {
 	const [selection, setSelection] = useState<HandoverSelection | null>(null);
 	const chosenTarget = resolveHandoverTarget(selection, sessionId, state);
+	// Clear any invalidated selection so a link that loses and later regains eligibility is never re-selected silently.
+	useEffect(() => {
+		if (selection !== null && chosenTarget === null) setSelection(null);
+	}, [selection, chosenTarget]);
+
+	let content: ReactNode = null;
 	if (state.kind === "reserved" && state.canReclaim) {
-		return (
-			<div className="task-state__actions">
+		content = (
+			<>
 				<button
 					type="button"
-					className="primary"
+					className={buttonClassName ?? "primary"}
 					disabled={transfer.isPending}
 					onClick={() => transfer.mutate({ action: "reclaim" })}
 				>
 					{transfer.isPending ? "Reclaiming…" : "Reclaim control"}
 				</button>
-				{transfer.error ? <span role="alert">{transfer.error.message}</span> : null}
-			</div>
+				{showError && transfer.error ? <span role="alert">{transfer.error.message}</span> : null}
+			</>
 		);
-	}
-	if (state.kind === "yours" && state.canHandover && state.targets.length > 0) {
-		return (
-			<div className="task-state__actions">
+	} else if (state.kind === "yours" && state.canHandover && state.targets.length > 0) {
+		content = (
+			<>
 				<select
 					aria-label="Hand over control to"
 					value={chosenTarget?.linkId ?? ""}
@@ -91,7 +102,7 @@ export function ControlTransferControls({
 						);
 					}}
 				>
-					<option value="">Hand over control…</option>
+					<option value="">Choose watcher…</option>
 					{state.targets.map((target) => (
 						<option key={target.linkId} value={target.linkId}>
 							{target.label}
@@ -100,6 +111,7 @@ export function ControlTransferControls({
 				</select>
 				<button
 					type="button"
+					{...(buttonClassName !== undefined ? { className: buttonClassName } : {})}
 					disabled={transfer.isPending || chosenTarget === null}
 					onClick={() => {
 						if (chosenTarget) {
@@ -109,11 +121,12 @@ export function ControlTransferControls({
 				>
 					{transfer.isPending ? "Handing over…" : chosenTarget ? `Hand over to ${chosenTarget.label}` : "Hand over"}
 				</button>
-				{transfer.error ? <span role="alert">{transfer.error.message}</span> : null}
-			</div>
+				{showError && transfer.error ? <span role="alert">{transfer.error.message}</span> : null}
+			</>
 		);
 	}
-	return null;
+	if (content === null) return null;
+	return inline ? content : <div className="task-state__actions">{content}</div>;
 }
 
 /** Says so when another window controls this task or when control is reserved after holder loss. */
