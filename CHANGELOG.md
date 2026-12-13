@@ -39,6 +39,7 @@
 - One click in the chat takes the keyboard back from the side rail, the context board or the thread header and closes any open rail menu, so the next letters land in the composer. Moving focus away from the side rail closes its popup menus too.
 - Rail Copy path in the FOLDERS and HOME views copies the literal path and reports `Copied path`, without terminal control sequences in the notice. Deleting a folder from the FOLDERS rail refuses the folder PanCode is running in.
 - The fullscreen transcript search box opens inside the scroll view beneath the header instead of covering it.
+- In fullscreen, the `↓ latest` marker for a scrolled-up transcript sits at the right end of the composer rail instead of covering the transcript's last row, and a click on it still returns to live output, also with a menu or decision open.
 - Slash completion now completes `/views verify <runId>`, `/run --route`, `/research start --connection` and `--model`, and `/campaign run --routes`.
 - `/draft` takes its candidate count from `--count N` (2 to 4), so `/draft 5 ideas for the intro` is drafted as typed.
 - `/interrupt`, `/editor`, `/background` and `/notifications` get the ordinary unknown-command answer; the note that each "is now a key" is gone.
