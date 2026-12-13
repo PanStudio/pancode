@@ -77,6 +77,7 @@ import {
 	ACP_COLLECTIVES_SNAPSHOT_METHOD,
 	ACP_COMMANDS_INVOKE_METHOD,
 	ACP_COMMANDS_LIST_METHOD,
+	ACP_CONNECTION_MODEL_LIMIT,
 	ACP_CONNECTIONS_LIST_METHOD,
 	ACP_CONNECTIONS_PROBE_METHOD,
 	ACP_CONTEXT_LEDGER_METHOD,
@@ -815,6 +816,8 @@ export class Supervisor {
 					config?.options.find((row) => row.id === "connection")?.currentValue ?? config?.connection ?? null;
 				const allowed =
 					body.configId === "model" &&
+					// The options carry at most this many models, so only a full list can be missing one.
+					option.options.length >= ACP_CONNECTION_MODEL_LIMIT &&
 					entry.client.capabilities.connections?.models === true &&
 					(await this.models(id)).rows.some(
 						(row) =>

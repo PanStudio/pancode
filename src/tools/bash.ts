@@ -24,7 +24,6 @@ import { CumulativeOutputMask } from "../lib/output-mask/output-mask.js";
 import { backgroundShellLabel } from "./background-work.js";
 import { bashObservedLines } from "./bash-observed-lines.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
-import { builtin } from "./builtin-tool-catalog.js";
 import { expandPath } from "./path-utils.js";
 import { toolPresentationPolicy } from "./presentation.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
@@ -698,7 +697,9 @@ export const bashTool: BuiltinToolSurface = {
 					controller.abort();
 				},
 			});
-			void settle.then((result) => {
+			void settle.then(async (result) => {
+				// The catalog reads this module while it loads, so a static import here would close a cycle.
+				const { builtin } = await import("./builtin-tool-catalog.js");
 				backgroundWork.settleShell(
 					shell.id,
 					shapeToolResult(
