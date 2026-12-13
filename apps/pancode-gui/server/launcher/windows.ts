@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, join, posix, win32 } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import {
 	deriveWslMountRoot,
 	makeDirectory,
@@ -15,11 +15,10 @@ import {
 	readUserWindowSettings,
 	resolvePancodeDirs,
 	StateFileLockTimeoutError,
-	windowsDriveMounts,
 	withStateFileLock,
 	writePantermConfig,
 } from "../pancode/http-shims.js";
-import { isWsl, runWindowsPowerShell } from "../process-policy.js";
+import { isWsl, runWindowsPowerShell, wslMountRoot } from "../process-policy.js";
 import { type LaunchPaths, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 import { resolveStableLauncher, START_MAXIMIZED_MARKER, syncStartMaximizedMarker } from "./macos-app.js";
@@ -536,27 +535,6 @@ async function bytes(path: string) {
 		throw error;
 	}
 }
-let cachedWslMountRoot: string | null = null;
-
-/**
- * WSL's active drive automount root from `/proc/self/mountinfo`, falling back to `"/mnt"`.
- * Computed once per process because `/etc/wsl.conf` `[automount] root` is fixed for a WSL instance.
- */
-export function wslMountRoot(): string {
-	if (cachedWslMountRoot !== null) return cachedWslMountRoot;
-	const mounts = windowsDriveMounts();
-	if (!(mounts instanceof Error)) {
-		const cDrive = mounts.find((mount) => posix.basename(mount).toLowerCase() === "c");
-		const drive = cDrive ?? mounts.find((mount) => /^[a-z]$/iu.test(posix.basename(mount)));
-		if (drive !== undefined) {
-			cachedWslMountRoot = posix.dirname(drive);
-			return cachedWslMountRoot;
-		}
-	}
-	cachedWslMountRoot = "/mnt";
-	return cachedWslMountRoot;
-}
-
 /** `C:\Users\me\x` mapped under WSL's active automount root (for example `/mnt/c/Users/me/x`). */
 export function windowsToWsl(path: string, mountRoot = wslMountRoot()) {
 	const match = /^([A-Za-z]):\\(.*)$/.exec(path);

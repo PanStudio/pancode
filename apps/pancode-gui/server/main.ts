@@ -93,7 +93,14 @@ export async function offerPhoneAccess(ui: PhoneAccessUi, mode: PhoneAccessMode)
 
 function printTailnetQr(url: string): void {
 	if (!process.stderr.isTTY) return;
-	const rows = qrTextRows(qrMatrix(url), terminalBackground() !== "light");
+	let matrix: boolean[][];
+	try {
+		matrix = qrMatrix(url);
+	} catch {
+		// QR encoding is best-effort (long URLs exceed QR capacity); the URL line above is already printed.
+		return;
+	}
+	const rows = qrTextRows(matrix, terminalBackground() !== "light");
 	if (rows.length === 0 || (process.stderr.columns || 80) < (rows[0]?.length ?? 0)) return;
 	process.stderr.write(`${rows.join("\n")}\n`);
 }

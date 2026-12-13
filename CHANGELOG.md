@@ -11,6 +11,7 @@
 - On the desktop app's `--listen` network listener, requests claiming a loopback `Host` header are no longer treated as loopback, and the native folder picker runs only on loopback requests.
 - On WSL with a custom `automount.root`, the desktop app now detects the active drive mount root from mounted Windows drives instead of assuming `/mnt`, and transcript downloads resolve `.pancode/exports` from the project root.
 - The desktop app's operation registry now drops evicted idempotency keys instead of retaining them until restart, and the Linux launcher no longer silently refreshes pre-0.9.8 unrecorded desktop entries.
+- In the desktop app, `pancode gui --tailnet` no longer shuts down when its sign-in URL is too long for a QR code, a remote host's General page no longer offers a phone sign-in code it cannot issue, a connection whose id contains a dot shows its data class read-only instead of a control that cannot save, and the Hosted data class help now says background work can still use it when it is the session's own model.
 - Moving focus away from the side rail now closes any open rail or folder popup menu.
 - Agent mail delivery no longer steers or queues messages into a cancelling run or another session while a session switch is under way.
 - After `/cwd` or Fork here into another folder, the thread header above the composer now shows the new folder alongside the home folder with the live session marked.

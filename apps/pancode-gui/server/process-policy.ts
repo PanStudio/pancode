@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { access, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { Worker } from "node:worker_threads";
 import { backgroundCapabilityReason } from "../contracts/launch-capability.js";
 import { APP_TITLE } from "../contracts/meta.js";
@@ -39,6 +39,7 @@ import {
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	urlOpener,
+	windowsDriveMounts,
 } from "./pancode/http-shims.js";
 import { AppProblem } from "./services/problem.js";
 import { type SshEndpoint, sshCommandArgs, sshForwardArgs } from "./ssh-model.js";
@@ -340,15 +341,50 @@ export function autoOpenBrowser(
 	return Boolean(env.DISPLAY || env.WAYLAND_DISPLAY || env.WSL_DISTRO_NAME || env.WSL_INTEROP);
 }
 
+let cachedWslMountRoot: string | null = null;
+
+/**
+ * WSL's active drive automount root from `/proc/self/mountinfo`, falling back to `"/mnt"`.
+ * Computed once per process because `/etc/wsl.conf` `[automount] root` is fixed for a WSL instance.
+ */
+export function wslMountRoot(): string {
+	if (cachedWslMountRoot !== null) return cachedWslMountRoot;
+	const mounts = windowsDriveMounts();
+	if (!(mounts instanceof Error)) {
+		const cDrive = mounts.find((mount) => posix.basename(mount).toLowerCase() === "c");
+		const drive = cDrive ?? mounts.find((mount) => /^[a-z]$/iu.test(posix.basename(mount)));
+		if (drive !== undefined) {
+			cachedWslMountRoot = posix.dirname(drive);
+			return cachedWslMountRoot;
+		}
+	}
+	cachedWslMountRoot = "/mnt";
+	return cachedWslMountRoot;
+}
+
+function wslDriveRoot(): string {
+	return wslMountRoot().replace(/\/+$/u, "");
+}
+
 /** Windows PowerShell as WSL interop reaches it; the shortcut and folder scripts below are the only users. */
-const WINDOWS_POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+function wslPowerShell(): string {
+	return `${wslDriveRoot()}/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`;
+}
+
+function wslWindowsDir(): string {
+	return `${wslDriveRoot()}/c/Windows`;
+}
+
 /** Browsers that can show the app in its own window, in the order a person would expect them. */
-const WINDOWS_APP_BROWSERS = [
-	"/mnt/c/Program Files/Google/Chrome/Application/chrome.exe",
-	"/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe",
-	"/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-	"/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe",
-];
+function wslAppBrowsers(): readonly string[] {
+	const root = wslDriveRoot();
+	return [
+		`${root}/c/Program Files/Google/Chrome/Application/chrome.exe`,
+		`${root}/c/Program Files (x86)/Google/Chrome/Application/chrome.exe`,
+		`${root}/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`,
+		`${root}/c/Program Files/Microsoft/Edge/Application/msedge.exe`,
+	];
+}
 
 /** WSL with Windows interop. Linux's own opener would reach a Windows tab, never an app window. */
 export function isWsl(
@@ -356,7 +392,7 @@ export function isWsl(
 	platform: NodeJS.Platform = process.platform,
 	exists: (path: string) => boolean = existsSync,
 ) {
-	return platform === "linux" && Boolean(env.WSL_DISTRO_NAME || env.WSL_INTEROP) && exists(WINDOWS_POWERSHELL);
+	return platform === "linux" && Boolean(env.WSL_DISTRO_NAME || env.WSL_INTEROP) && exists(wslPowerShell());
 }
 
 /** Chromium derives an installed PWA app id by hashing its manifest id (`${origin}/`) twice with SHA-256. */
@@ -430,8 +466,8 @@ export function windowsAppCommand(
 		return fallbackFile ? { file: fallbackFile, argv: [...newWindowArgs, `--app=${parsed.href}`] } : null;
 	}
 	if (!isWsl(env, platform, exists)) return null;
-	const file = WINDOWS_APP_BROWSERS.find((candidate) => exists(candidate));
-	return file ? { file, argv: [...newWindowArgs, `--app=${url}`], cwd: "/mnt/c/Windows" } : null;
+	const file = wslAppBrowsers().find((candidate) => exists(candidate));
+	return file ? { file, argv: [...newWindowArgs, `--app=${url}`], cwd: wslWindowsDir() } : null;
 }
 
 /** macOS browsers that can show PanCode in a chromeless app window, checked in order. */
@@ -879,7 +915,7 @@ export async function runWindowsPowerShell(script: string, values: Record<string
 				"v1.0",
 				"powershell.exe",
 			)
-		: WINDOWS_POWERSHELL;
+		: wslPowerShell();
 	const env: NodeJS.ProcessEnv = nativeWin
 		? { ...process.env, ...values }
 		: {
@@ -890,7 +926,7 @@ export async function runWindowsPowerShell(script: string, values: Record<string
 	// Force BOM-less UTF-8 stdout so PowerShell JSON/path output matches Node's UTF-8 decoding across all Windows locales.
 	const utf8Script = `[Console]::OutputEncoding=(New-Object Text.UTF8Encoding($false)); ${script}`;
 	const child = spawn(file, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", utf8Script], {
-		...(nativeWin ? { windowsHide: true } : { cwd: "/mnt/c/Windows" }),
+		...(nativeWin ? { windowsHide: true } : { cwd: wslWindowsDir() }),
 		env,
 		shell: false,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -995,9 +1031,9 @@ function folderPickerCommand(
 	if (platform !== "linux") return { unavailable: "No native folder dialog is supported on this platform." };
 	if (isWsl(env, platform, exists))
 		return {
-			file: WINDOWS_POWERSHELL,
+			file: wslPowerShell(),
 			argv: [...powershellArgs, FOLDER_DIALOG_SCRIPT],
-			cwd: "/mnt/c/Windows",
+			cwd: wslWindowsDir(),
 			windows: true,
 			cancelCodes: [3],
 		};
