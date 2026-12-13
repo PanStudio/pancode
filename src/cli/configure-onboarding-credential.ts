@@ -180,7 +180,9 @@ export const CREDENTIAL_STEP: Step = {
 				return "next";
 			}
 			if (result.value === "oauth-connect") {
-				const connected = await connectOAuth(wizard, runtime, answers.existing?.auth?.oauthProfile);
+				// An edit can switch runtimes; the old connection's profile belongs to the old provider.
+				const profile = answers.existing?.runtime === runtime.id ? answers.existing.auth?.oauthProfile : undefined;
+				const connected = await connectOAuth(wizard, runtime, profile);
 				if (connected === "stopped") continue;
 				if (connected === "failed") {
 					wizard.presenter.warn(
