@@ -122,6 +122,15 @@ export interface ExtensionKeyDeclaration {
 	label: string;
 }
 
+export interface ExtensionConfigField {
+	key: string;
+	type: "string" | "number" | "boolean";
+	default: string | number | boolean;
+	description: string;
+	/** A string field that lists options is a picker over exactly those values. */
+	options?: string[];
+}
+
 export interface ExtensionRuntimeDeclarationV2 {
 	api: 2;
 	entrypoint: string;
@@ -152,6 +161,7 @@ export interface ExtensionRuntimeDeclarationV2 {
 	state: { session: boolean; store: boolean; project: boolean };
 	/** Host services reachable over the extension IPC only after operator consent. */
 	services?: ExtensionServicesDeclaration;
+	config: ExtensionConfigField[];
 	/** Top-level `pancode <verb>` names for commands; absent when none, which keeps existing declarations stable. */
 	cli?: ExtensionCliVerbDeclaration[];
 	/** Pinned external programs; absent when none, which keeps existing declarations stable. */

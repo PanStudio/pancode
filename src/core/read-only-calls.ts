@@ -37,7 +37,7 @@ const READ_ONLY_SHELL_PROGRAMS: ReadonlySet<string> = new Set(
 const READ_PROGRAM_WRITES: Readonly<Record<string, (args: ReadonlyArray<string>) => boolean>> = {
 	find: (args) => args.some((word) => /^-(?:delete|exec(?:dir)?|ok(?:dir)?|fprint\w*|fls)$/.test(word)),
 	fd: (args) => args.some((word) => /^(?:-[A-Za-z]*[xX]|--exec(?:-batch)?)(?:=|$)/.test(word)),
-	rg: (args) => args.some((word) => /^--(?:pre|hostname-bin)/.test(word)),
+	rg: (args) => args.some((word) => /^--(?:pre|hostname-bin)(?:=|$)/.test(word)),
 	tree: (args) => args.some((word) => word.startsWith("-o")),
 	sed: (args) => !sedOnlyPrints(args),
 	awk: (args) => !awkOnlyPrints(args),
@@ -63,7 +63,18 @@ const GIT_INSPECTIONS = new Set([
 	"show-ref",
 	"count-objects",
 ]);
-const GIT_BRANCH_LIST_FLAGS = new Set(["-a", "-r", "-v", "-vv", "--all", "--remotes", "--verbose", "--show-current"]);
+const GIT_BRANCH_LIST_FLAGS = new Set([
+	"-a",
+	"-l",
+	"-r",
+	"-v",
+	"-vv",
+	"--all",
+	"--list",
+	"--remotes",
+	"--verbose",
+	"--show-current",
+]);
 /** Wrappers whose runtime arguments or privilege boundary cannot be proved read-only from static words alone. */
 const INPUT_OR_PRIVILEGE_WRAPPERS = new Set(["xargs", "sudo", "doas"]);
 
@@ -140,27 +151,70 @@ function segmentOnlyReads(input: ReadonlyArray<string>): boolean {
 	return READ_ONLY_SHELL_PROGRAMS.has(program) && READ_PROGRAM_WRITES[program]?.(args) !== true;
 }
 
+/** A `$` expands in POSIX/bash only before a parameter name, positional or special parameter, `{`, `(` or `[`. */
+const ACTIVE_PARAMETER_EXPANSION = /\$[A-Za-z_0-9@*#?$!{([-]/;
+
 function hasActiveParameterExpansion(token: ShellToken): boolean {
 	if (token.operator) return false;
-	if (token.spans !== undefined) return token.spans.some((span) => span.kind !== "literal" && span.text.includes("$"));
-	return token.value.includes("$");
+	if (token.spans !== undefined)
+		return token.spans.some((span) => span.kind !== "literal" && ACTIVE_PARAMETER_EXPANSION.test(span.text));
+	return ACTIVE_PARAMETER_EXPANSION.test(token.value);
 }
 
-function hasInvalidSeparators(tokens: ReadonlyArray<ShellToken>): boolean {
-	let expectingCommand = true;
-	for (let i = 0; i < tokens.length; i += 1) {
-		const token = tokens[i];
-		if (token === undefined) continue;
-		const isSep = token.operator && COMMAND_SEPARATORS.has(token.value);
-		if (isSep) {
-			if (expectingCommand) return true;
-			if (i === tokens.length - 1 && token.value !== ";") return true;
-			expectingCommand = true;
-		} else {
-			expectingCommand = false;
+/**
+ * Bash expands unquoted `{...}` only when a balanced pair carries an unquoted comma or `..` sequence, so Git
+ * revision spellings such as `HEAD^{commit}` and `HEAD@{0}` stay plain words.
+ */
+function hasBraceExpansion(token: ShellToken): boolean {
+	if (token.unquotedBrace !== true) return false;
+	const text = token.braceSafeValue ?? token.value;
+	for (let i = 0; i < text.length; i += 1) {
+		if (text[i] !== "{") continue;
+		let depth = 1;
+		for (let j = i + 1; j < text.length; j += 1) {
+			if (text[j] === "{") depth += 1;
+			else if (text[j] === "}") {
+				depth -= 1;
+				if (depth === 0) {
+					if (/,|\.\./u.test(text.slice(i + 1, j))) return true;
+					break;
+				}
+			}
 		}
 	}
 	return false;
+}
+
+function hasInvalidSeparators(tokens: ReadonlyArray<ShellToken>): boolean {
+	let depth = 0;
+	let expect: "command" | "in-command" | "after-semi" | "after-close" = "command";
+	for (let i = 0; i < tokens.length; i += 1) {
+		const token = tokens[i];
+		if (token === undefined) continue;
+		if (token.operator && token.value === "(") {
+			const previous = tokens[i - 1];
+			// Adjacent `((` opens arithmetic evaluation rather than a subshell group.
+			if (previous?.operator && previous.value === "(" && previous.end === token.start) return true;
+			if (expect !== "command" && expect !== "after-semi") return true;
+			depth += 1;
+			expect = "command";
+			continue;
+		}
+		if (token.operator && token.value === ")") {
+			if (depth === 0 || expect === "command") return true;
+			depth -= 1;
+			expect = "after-close";
+			continue;
+		}
+		if (token.operator && COMMAND_SEPARATORS.has(token.value)) {
+			if (expect !== "in-command" && expect !== "after-close") return true;
+			expect = token.value === ";" ? "after-semi" : "command";
+			continue;
+		}
+		if (expect === "after-close") return true;
+		expect = "in-command";
+	}
+	return depth !== 0 || expect === "command";
 }
 
 /**
@@ -179,7 +233,7 @@ export function shellCommandOnlyReads(command: unknown): boolean {
 				token.unterminated ||
 				token.hiddenContent ||
 				token.substitutions !== undefined ||
-				token.unquotedBrace === true ||
+				hasBraceExpansion(token) ||
 				hasActiveParameterExpansion(token) ||
 				(token.operator && token.value === "&"),
 		) ||

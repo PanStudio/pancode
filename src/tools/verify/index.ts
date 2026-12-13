@@ -4,7 +4,7 @@ import type { ToolInvokeOptions } from "../registry/contract.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import { runFrontendCheck } from "./frontend.js";
 import { captureQualitySnapshot, loadQualityPolicy, type QualitySnapshot } from "./quality-policy.js";
-import { resolveVerifyCall } from "./resolve.js";
+import { resolveVerifyCall, type VerifyResolution } from "./resolve.js";
 import {
 	listChecks,
 	runProjectCheck,
@@ -46,6 +46,7 @@ export const verifyTool: ToolSpec = {
 				details: { ...listed.details, qualityPolicy: policy },
 			};
 		}
+		const resolution = resolveVerifyCall(root, args);
 		const applies = policy?.rules.some((rule) => rule.checks.includes(check)) === true;
 		let before: QualitySnapshot | undefined;
 		let snapshotError: string | undefined;
@@ -56,13 +57,14 @@ export const verifyTool: ToolSpec = {
 			(args.args === undefined || (Array.isArray(args.args) && args.args.length === 0))
 		) {
 			try {
-				before = captureQualitySnapshot(root, policy, check);
+				before = captureQualitySnapshot(root, policy, check, resolution);
 			} catch (error) {
 				snapshotError = error instanceof Error ? error.message : String(error);
 			}
 		}
 		const result = notRunWhenUnavailable(
 			await runResolvedVerify(
+				resolution,
 				args,
 				{
 					...(options?.signal !== undefined ? { signal: options.signal } : {}),
@@ -77,10 +79,12 @@ export const verifyTool: ToolSpec = {
 		if (before) {
 			try {
 				const afterPolicy = loadQualityPolicy(root);
+				const afterResolution = resolveVerifyCall(root, args);
 				stable =
 					afterPolicy.ok &&
 					afterPolicy.policy !== null &&
-					JSON.stringify(before) === JSON.stringify(captureQualitySnapshot(root, afterPolicy.policy, check));
+					JSON.stringify(before) ===
+						JSON.stringify(captureQualitySnapshot(root, afterPolicy.policy, check, afterResolution));
 			} catch (error) {
 				snapshotError = error instanceof Error ? error.message : String(error);
 			}
@@ -108,11 +112,11 @@ function notRunWhenUnavailable(result: ToolResult): ToolResult {
 }
 
 async function runResolvedVerify(
+	resolution: VerifyResolution,
 	args: Record<string, unknown>,
 	options: VerifyRunOptions,
 	invoke: ToolInvokeOptions | undefined,
 ): Promise<ToolResult> {
-	const resolution = resolveVerifyCall(process.cwd(), args);
 	switch (resolution.kind) {
 		case "list":
 			return listChecks(typeof args.cwd === "string" && args.cwd.length > 0 ? args.cwd : undefined);
@@ -143,7 +147,11 @@ async function runResolvedVerify(
 			};
 		}
 		case "package": {
-			const result = await runScriptCheck(resolution.check.id, args, options);
+			const scriptOptions =
+				typeof args.cwd === "string" && args.cwd.length > 0
+					? options
+					: { ...options, workspaceRoot: resolution.packageRoot };
+			const result = await runScriptCheck(resolution.check.id, args, scriptOptions);
 			return {
 				...result,
 				details: {
@@ -155,7 +163,8 @@ async function runResolvedVerify(
 			};
 		}
 		case "toolchain": {
-			const result = await runToolchainCheck(resolution.check, resolution.argv, args, options);
+			const toolchainOptions = resolution.root !== undefined ? { ...options, workspaceRoot: resolution.root } : options;
+			const result = await runToolchainCheck(resolution.check, resolution.argv, args, toolchainOptions);
 			return { ...result, details: { ...result.details, checkKind: "command" } };
 		}
 		case "task": {

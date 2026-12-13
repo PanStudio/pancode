@@ -195,21 +195,32 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		// join the original writer group through lineage.rootRunId (#434).
 		if (placedInOwnWorktree(req, checkoutRoot)) req = { ...req, worktree: true };
 		if (req.runIdHint === undefined && req.worktree !== true) req = { ...req, runIdHint: newRunId() };
-		// DESIGN 4.5: every run has a wall clock from this call, so time queued for a slot counts; a retry keeps its root's.
+		// DESIGN 4.5: the run's wall clock starts when it gets its capacity slot, while queue waits (writer set and
+		// capacity admission) stay bounded from this call. Record any hard deadline the call already carries (explicit
+		// timeout_ms, retry root deadline, preparation deadline or routing deadline) so slot admission never extends it.
 		const wallRecipe = agents.get(req.agentId);
 		const recipeWallMs = wallRecipe === null ? undefined : normalizeAgentSpec(wallRecipe).budget?.timeoutMs;
+		const calledAt = now();
+		const routingDeadlineAt =
+			req.routingIntent?.deadlineMs !== undefined && req.routingIntent.deadlineMs !== null
+				? calledAt + req.routingIntent.deadlineMs
+				: Number.POSITIVE_INFINITY;
+		const hardDeadlineAt = Math.min(
+			req.assignmentHardDeadlineAt ?? Number.POSITIVE_INFINITY,
+			req.assignmentDeadlineAt ?? Number.POSITIVE_INFINITY,
+			preparation?.deadlineAt ?? Number.POSITIVE_INFINITY,
+			routingDeadlineAt,
+		);
 		const wallClock = resolveRunWall({
 			capMs: runWallCapMs((getEffectiveSettings() ?? DEFAULT_SETTINGS).fleet.limits, req.requestOrigin),
 			...(recipeWallMs !== undefined ? { recipeMs: recipeWallMs } : {}),
-			startedAt: now(),
-			deadlineAt: Math.min(
-				req.assignmentDeadlineAt ?? Number.POSITIVE_INFINITY,
-				preparation?.deadlineAt ?? Number.POSITIVE_INFINITY,
-			),
+			startedAt: calledAt,
+			deadlineAt: hardDeadlineAt,
 		});
 		let prepared: DispatchRequest = {
 			...req,
 			assignmentDeadlineAt: wallClock.deadlineAt,
+			...(Number.isFinite(hardDeadlineAt) ? { assignmentHardDeadlineAt: hardDeadlineAt } : {}),
 			runWallMs: req.runWallMs ?? wallClock.wallMs,
 		};
 		let createdWorktree: DispatchRequest["taskWorktree"];

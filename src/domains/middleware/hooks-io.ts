@@ -415,14 +415,27 @@ export function spawnAsyncCommandRunner(
 				}
 			};
 
+			const maybeRelease = (): void => {
+				if (!settled || killGraceTimer !== undefined) return;
+				releaseActive?.();
+				releaseActive = undefined;
+				resolveDone();
+			};
+
 			const finish = (exitCode: number | null, launched: boolean): void => {
 				if (settled) return;
 				settled = true;
 				clearTimeout(timeoutTimer);
-				if (killGraceTimer !== undefined) clearTimeout(killGraceTimer);
+				// Keep a running SIGKILL escalation alive after the direct child exits so surviving
+				// grandchildren in the same POSIX process group are still killed on timeout or shutdown.
+				const keepGroupEscalation =
+					killGraceTimer !== undefined && process.platform !== "win32" && child.pid !== undefined && child.pid > 0;
+				if (!keepGroupEscalation && killGraceTimer !== undefined) {
+					clearTimeout(killGraceTimer);
+					killGraceTimer = undefined;
+				}
 				if (settleTimer !== undefined) clearTimeout(settleTimer);
-				releaseActive?.();
-				releaseActive = undefined;
+				maybeRelease();
 				planned?.afterExit();
 				const record = settleHostLaunch(
 					launch.label,
@@ -432,7 +445,6 @@ export function spawnAsyncCommandRunner(
 				const stdout = Buffer.concat(stdoutChunks).toString("utf8");
 				const stderrText = Buffer.concat(stderrChunks).toString("utf8");
 				const stderr = stderrText.length > 0 ? stderrText : (spawnError?.message ?? "");
-				resolveDone();
 				resolve({ code: exitCode, timedOut, stdout, stderr, launch: record });
 			};
 
@@ -443,8 +455,12 @@ export function spawnAsyncCommandRunner(
 				if (killGraceTimer !== undefined) return;
 				killGroup("SIGTERM");
 				killGraceTimer = setTimeout(() => {
-					if (settled) return;
+					killGraceTimer = undefined;
 					killGroup("SIGKILL");
+					if (settled) {
+						maybeRelease();
+						return;
+					}
 					child.stdout?.destroy();
 					child.stderr?.destroy();
 					settleTimer = setTimeout(() => finish(null, child.pid !== undefined && child.pid > 0), ASYNC_HOOK_KILL_GRACE_MS);

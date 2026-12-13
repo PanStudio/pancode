@@ -72,6 +72,8 @@ type HostRuntimeSnapshotV2 = Omit<ExtensionRuntimeSnapshotV2, "pancodeVersion">;
 
 interface RuntimeProcessV2Options {
 	snapshot: HostRuntimeSnapshotV2;
+	/** Resolved values of the manifest's config fields; defaults from `declaration.config` when omitted. */
+	options?: Readonly<Record<string, string | number | boolean>>;
 	keyValue: ExtensionKeyValueHost;
 	/** The directory the `store` write root names. */
 	storeDir: string;
@@ -497,6 +499,7 @@ export class ExtensionRuntimeProcessV2 {
 			entrypoint: path.join(copy, this.declaration.entrypoint),
 			declaration: this.declaration,
 			snapshot: { ...options.snapshot, pancodeVersion: readPancodeVersion() },
+			options: options.options ?? Object.fromEntries(this.declaration.config.map((field) => [field.key, field.default])),
 			...(this.declaration.permissions.fs.write.includes("store") ? { storeDir: options.storeDir } : {}),
 			...(this.project !== undefined ? { projectDir: this.project.dir } : {}),
 			...(options.grants !== undefined && options.grants.length > 0

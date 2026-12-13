@@ -14,7 +14,7 @@ import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeCacheDir, pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { readRunRecording } from "../dispatch/index.js";
 import { inspectRunEvidence, type RunEvidence } from "../evidence/index.js";
-import { canonicalMemoryRepositoryIdentity, readMemoryStoreSnapshot } from "../memory/index.js";
+import { canonicalMemoryRepositoryIdentity, loadMemoryRecordsSync } from "../memory/index.js";
 import { openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
 import {
 	createEmbeddingService,
@@ -252,7 +252,7 @@ export async function refreshSemantic(options: SemanticAppOptions, signal?: Abor
 	const app = await openSemanticApp(options);
 	const policy = createSafetyPolicyEngine({ cwd: app.projectId });
 	const allowPath = (path: string) => policy.readablePath(path);
-	const records = readMemoryStoreSnapshot(pancodeDataDir()).records;
+	const records = loadMemoryRecordsSync(pancodeDataDir());
 	const memoryEligibility = { activeRepository: canonicalMemoryRepositoryIdentity(app.projectId) };
 	const evidence: Array<{ run: RunEvidence; directory: string }> = [];
 	const recordingSnapshots: ExtractionResult[] = [];
@@ -376,7 +376,7 @@ export async function searchSemantic(
 		app = await openSemanticApp({ ...options, offline: true });
 	}
 	const policy = createSafetyPolicyEngine({ cwd: app.projectId });
-	const records = readMemoryStoreSnapshot(pancodeDataDir()).records;
+	const records = loadMemoryRecordsSync(pancodeDataDir());
 	const { telemetryRunsDirectory } = await import("../../core/telemetry/paths.js");
 	const evidenceRoot = telemetryRunsDirectory(pancodeStateDir());
 	const recordingRoot = join(pancodeStateDir(), "runs");

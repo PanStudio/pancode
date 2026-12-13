@@ -24,7 +24,12 @@ import {
 	readJudgedFile,
 } from "../../tools/verify/scripts.js";
 import type { PlaybookCommand } from "../agents/playbook-commands.js";
-import { CODE_STEP_CAPTURE_MAX_BYTES, CODE_STEP_CLEANUP_FAILURES, runCodeStep } from "./code-step.js";
+import {
+	CODE_STEP_CAPTURE_MAX_BYTES,
+	CODE_STEP_CLEANUP_FAILURES,
+	CODE_STEP_EXCERPT_MAX_BYTES,
+	runCodeStep,
+} from "./code-step.js";
 import {
 	checkedTree,
 	checkOnlyWroteOutputs,
@@ -45,6 +50,13 @@ export function outputTail(value: string): string {
 	let text = bytes.subarray(bytes.length - OUTPUT_TAIL_BYTES).toString("utf8");
 	while (Buffer.byteLength(text, "utf8") > OUTPUT_TAIL_BYTES) text = text.slice(1);
 	return text;
+}
+
+/** Tail of the raw capture for in-memory attribution so redaction masks never hide implicated paths. */
+function rawOutputExcerpt(value: string): string {
+	const bytes = Buffer.from(value, "utf8");
+	if (bytes.length <= CODE_STEP_EXCERPT_MAX_BYTES) return value;
+	return bytes.subarray(bytes.length - CODE_STEP_EXCERPT_MAX_BYTES).toString("utf8");
 }
 
 /**
@@ -415,14 +427,16 @@ async function spawnResolvedCheck(
 	const { outcome, judgement } = chosen as NonNullable<typeof chosen>;
 	const artifactPath = outcome.record.artifactPaths[0];
 	// A command check whose pytest or unittest run collected no test judged nothing: sealed as not run, never a failure
-	// the task is rejected for (CLI-P51). Only a run that completed on its own, with its whole output and no changed
-	// test run beside it, has a summary that speaks for the exit.
+	// the task is rejected for (CLI-P51). Only a run that completed on its own, with its whole raw capture and no changed
+	// test run beside it, has a summary that speaks for the exit. `outputTruncated` also fires when redacting the report
+	// excerpt grows past the excerpt cap, so check raw capture loss instead.
+	const rawCaptureTruncated = outcome.record.outputTruncated && outcome.record.outputBytes > captureMaxBytes;
 	const noTests =
 		outcome.launched &&
 		judgement.report === undefined &&
 		(resolvedCheck.kind === undefined || resolvedCheck.kind === "command") &&
 		!outcome.record.timedOut &&
-		!outcome.record.outputTruncated &&
+		!rawCaptureTruncated &&
 		outcome.record.commandRuns === undefined &&
 		!CODE_STEP_CLEANUP_FAILURES.some((failure) => outcome.rawOutput.includes(failure)) &&
 		collectedNoTests(outcome.record.argv, judgement.exitCode, outcome.rawOutput);
@@ -455,11 +469,12 @@ async function spawnResolvedCheck(
 		...(tree !== undefined ? { tree } : {}),
 	};
 	input.signal?.throwIfAborted();
+	const attributionExcerpt = rawOutputExcerpt(outcome.rawOutput);
 	if (check.exitCode === 0 && !noTests && checkout !== null) {
 		const after = checkedTree(resolvedCheck.cwd);
 		if (after?.tree.fingerprint !== checkout.tree.fingerprint || after.tree.root !== checkout.tree.root) {
 			if (after !== null && checkOnlyWroteOutputs(resolvedCheck.argv, resolvedCheck.cwd, checkout, after))
-				return { check, outputExcerpt: outcome.report.outputExcerpt };
+				return { check, outputExcerpt: attributionExcerpt };
 			check.exitCode = 0;
 			check.notRun = "checkout-changed";
 			delete check.report;
@@ -474,10 +489,10 @@ async function spawnResolvedCheck(
 			input.onDiagnostic?.(error);
 		}
 	}
-	// The 8KB code-step excerpt (code-step.ts:37), not the 2KB receipt tail:
-	// attribution reads the runner's own failure summary and a 2KB window loses
-	// it on a large suite.
-	return { check, outputExcerpt: outcome.report.outputExcerpt };
+	// The 8KB tail of the raw capture, not the redacted excerpt or 2KB receipt tail:
+	// attribution stays in memory, needs the runner's full failure summary, and must
+	// not lose file paths behind an unterminated redaction match.
+	return { check, outputExcerpt: attributionExcerpt };
 }
 
 /** Identity shared by memo reuse and batch deduplication, including the declared judgment and its input files. */

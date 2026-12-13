@@ -26,7 +26,7 @@ import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../
 import { safeResourceWrite } from "../safe-resource-write.js";
 import { currentThreadLayer } from "../settings-layers.js";
 import { renderCount } from "../telemetry/render.js";
-import { toolEnvBoardFactsDirectory } from "../tool-env-controls.js";
+import { toolEnvBoardFactsDirectory, toolEnvTmuxDirectory } from "../tool-env-controls.js";
 import {
 	assertPancodeDirLayout,
 	pancodeCachePath,
@@ -954,9 +954,11 @@ export function mainSandboxPolicy(roots: {
 		pancodeDirs: [pancodeConfigPath(), pancodeDataPath(), pancodeStatePath(), pancodeCachePath()],
 		...(git !== undefined ? { git } : {}),
 	});
-	// The board facts directory PANCODE_BOARD_FACTS names lies inside the read-only state root.
-	const boardFacts = toolEnvBoardFactsDirectory();
-	return boardFacts === undefined ? policy : { ...policy, lateWritableRoots: [boardFacts] };
+	// The board facts and private tmux socket directories lie inside the read-only state root.
+	const lateWritableRoots = [toolEnvBoardFactsDirectory(), toolEnvTmuxDirectory()].filter(
+		(dir): dir is string => dir !== undefined,
+	);
+	return lateWritableRoots.length === 0 ? policy : { ...policy, lateWritableRoots };
 }
 
 /** How a confined integration reaches the network: not at all, the host's network unmonitored, or only `allow` through PanCode's proxy. */
@@ -1689,13 +1691,16 @@ function planMainSandboxLaunch(
 	// dangling link or a regular file in a root's place refuses the command.
 	// A read-only run's scratch directory is created the same way; a process-owned one is removed at exit.
 	if (policy.readOnly === true) claimOwnReadOnlyScratch(policy.writableRoots);
+	// Late writable roots inside PanCode's own roots (such as the private tmux socket directory) are created
+	// owner-only so subsequent ownership and mode checks accept them.
+	const lateRoots = new Set(policy.lateWritableRoots ?? []);
 	for (const dir of [
 		...policy.pancodeDirs,
 		...lateWritablePaths(policy),
 		...(policy.readOnly === true ? policy.writableRoots : []),
 	]) {
 		try {
-			makeDirectorySync(dir);
+			makeDirectorySync(dir, lateRoots.has(dir) ? 0o700 : undefined);
 		} catch (error) {
 			return {
 				kind: "refused",

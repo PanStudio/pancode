@@ -196,7 +196,7 @@ function ruleMatchesAnyPath(rule: ProjectRule, workingPaths: ReadonlyArray<strin
 	return false;
 }
 
-const CLASS_WITNESS_CANDIDATES = ["x", "a", "0", "_"] as const;
+const CLASS_WITNESS_CANDIDATES = ["x", "a", "0", "_", " ", "é"] as const;
 
 function characterClassWitness(classPattern: string): string {
 	let regex: RegExp;

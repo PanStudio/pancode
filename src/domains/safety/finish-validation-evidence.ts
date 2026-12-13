@@ -198,21 +198,25 @@ function bashDeclaredVerifierCalls(
 	const command =
 		tool === "bash" ? (typeof args?.command === "string" ? args.command : null) : runScriptCommand(args ?? undefined);
 	if (command === null) return [];
-	const execution = workspaceValidationCommand(command, args?.cwd, workspaceRoot);
-	if (execution === null) return [];
 	const toolCallId = stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]) ?? turnIdOf(entry);
 	if (toolCallId === null) return [];
 	const turnId = turnIdOf(entry);
-	return declaredCheckRuns(command, shellBase(workspaceRoot, args?.cwd), declared).map(({ check }) => {
+	const candidates: ToolCallEvidenceCandidate[] = [];
+	for (const { check } of declaredCheckRuns(command, shellBase(workspaceRoot, args?.cwd), declared)) {
+		// Allow leading cd to the declaring catalog's root for that exact declared catalog check, never for undeclared runs.
+		const allowedRoot = !check.session && check.catalogRoot !== undefined ? check.catalogRoot : workspaceRoot;
+		const execution = workspaceValidationCommand(command, args?.cwd, workspaceRoot, allowedRoot);
+		if (execution === null) continue;
 		const catalog = catalogCheckExecution(check, workspaceRoot);
-		return {
+		candidates.push({
 			toolCallId,
 			command: `${execution.command.trim()} (declared check ${check.id})`,
 			check: check.id,
 			...(catalog !== undefined ? { execution: catalog } : {}),
 			...(turnId !== null ? { turnId } : {}),
-		};
-	});
+		});
+	}
+	return candidates;
 }
 
 /** A `verify` run credits the declared checks its command runs, as the same command through `bash` does. */
@@ -246,10 +250,11 @@ function catalogCheckExecution(
 	workspaceRoot: string,
 ): ValidationExecutionEvidence | undefined {
 	if (check.session || check.segments.length !== 1) return undefined;
+	const catalogRoot = check.catalogRoot ?? pancodeProjectRoot(workspaceRoot, "verifiers.yaml");
 	return {
 		source: {
 			kind: "project-catalog",
-			path: resolve(pancodeProjectRoot(workspaceRoot, "verifiers.yaml"), PROJECT_VERIFIER_CATALOG_RELATIVE_PATH),
+			path: resolve(catalogRoot, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH),
 		},
 		cwd: check.cwd,
 		argv: [...(check.segments[0] ?? [])],
@@ -270,16 +275,21 @@ function bashExecutionDeclaredEvidence(
 	const record = asRecord(entry);
 	if (record?.kind !== "bashExecution" || typeof record.command !== "string") return [];
 	if (record.cancelled === true || record.exitCode !== 0) return [];
-	const execution = workspaceValidationCommand(record.command, record.cwd, workspaceRoot);
-	if (execution === null) return [];
 	const turnId = turnIdOf(entry);
-	return declaredCheckRuns(record.command, shellBase(workspaceRoot, record.cwd), declared).map(({ check }) => ({
-		kind: "validation_command",
-		summary: `validation command passed: ${execution.command.trim()} (declared check ${check.id})`,
-		check: check.id,
-		...(catalogCheckExecution(check, workspaceRoot) ?? {}),
-		...(turnId !== null ? { turnId } : {}),
-	}));
+	const out: FinishContractEvidence[] = [];
+	for (const { check } of declaredCheckRuns(record.command, shellBase(workspaceRoot, record.cwd), declared)) {
+		const allowedRoot = !check.session && check.catalogRoot !== undefined ? check.catalogRoot : workspaceRoot;
+		const execution = workspaceValidationCommand(record.command, record.cwd, workspaceRoot, allowedRoot);
+		if (execution === null) continue;
+		out.push({
+			kind: "validation_command",
+			summary: `validation command passed: ${execution.command.trim()} (declared check ${check.id})`,
+			check: check.id,
+			...(catalogCheckExecution(check, workspaceRoot) ?? {}),
+			...(turnId !== null ? { turnId } : {}),
+		});
+	}
+	return out;
 }
 
 function dispatchEvidenceCall(entry: unknown): ToolCallEvidenceCandidate | null {
@@ -545,6 +555,7 @@ function workspaceValidationCommand(
 	command: string,
 	cwd: unknown,
 	workspaceRoot: string | undefined,
+	allowedRoot: string | undefined = workspaceRoot,
 ): { command: string; cwd: unknown } | null {
 	const tokens = scanShellLike(command);
 	if (tokens[0]?.value !== "cd") return { command, cwd };
@@ -552,6 +563,7 @@ function workspaceValidationCommand(
 	const separator = tokens[2];
 	if (
 		!workspaceRoot ||
+		!allowedRoot ||
 		!directory ||
 		directory.operator ||
 		directory.substitutions?.length ||
@@ -562,7 +574,7 @@ function workspaceValidationCommand(
 	)
 		return null;
 	const executionCwd = resolve(workspaceRoot, typeof cwd === "string" ? cwd : ".", directory.value);
-	if (!isWithinWorkspace(executionCwd, workspaceRoot)) return null;
+	if (!isWithinWorkspace(executionCwd, allowedRoot)) return null;
 	return { command: command.slice(separator.end).trim(), cwd: executionCwd };
 }
 

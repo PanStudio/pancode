@@ -120,13 +120,26 @@ function isStandaloneDispatch(record: Record<string, unknown>): boolean {
 	return STANDALONE_DISPATCH_KEYS.some((key) => record[key] !== undefined);
 }
 
+/** Host-generated argument keys injected by dispatch admission (`__pancode_resolved_dispatch_plan`, etc.). */
+const HOST_GENERATED_ARG_PREFIX = "__pancode_";
+
+function stripHostGeneratedArgs(record: Record<string, unknown>): Record<string, unknown> {
+	const stripped: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(record)) {
+		if (key.startsWith(HOST_GENERATED_ARG_PREFIX)) continue;
+		stripped[key] = value;
+	}
+	return stripped;
+}
+
 function dispatchFingerprint(args: MiddlewareHookInput["toolArgs"]): string | null {
 	const record = asRecord(args);
 	if (record === null || isStandaloneDispatch(record)) return null;
 	const hasTask = stringValue(record.task) !== null;
 	const hasTasks = Array.isArray(record.tasks) && record.tasks.length > 0;
 	if (!hasTask && !hasTasks) return null;
-	return canonicalJson(record);
+	// Exclude host-added admission keys whose route forecasts drift with route history so identical repeats match.
+	return canonicalJson(stripHostGeneratedArgs(record));
 }
 
 function formatDispatchDuplicateSummary(args: MiddlewareHookInput["toolArgs"]): string {

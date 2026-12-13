@@ -10,7 +10,7 @@ import { runCommandVector } from "../../core/safe-exec.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { type DeclaredCheck, resolveProjectVerifierExecutionCwd } from "./catalog.js";
 import { extractNumericPayloadText, parseNumericPayload } from "./numeric.js";
-import { resolveVerifyCall } from "./resolve.js";
+import { declaredCheckRoot, resolveVerifyCall } from "./resolve.js";
 import { JUDGED_CHECK_MAX_OUTPUT_BYTES } from "./scripts.js";
 
 interface MeasureDeclaredCheckOptions {
@@ -78,6 +78,7 @@ export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions)
 	const metricError = validateMeasureMetric(metric);
 	if (metricError !== null) return { ok: false, ran: false, reason: metricError };
 	let check: DeclaredCheck;
+	let root = cwd;
 	if (typeof target === "string") {
 		const resolution = resolveVerifyCall(cwd, { check: target });
 		if (resolution.kind !== "catalog") {
@@ -88,14 +89,16 @@ export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions)
 			};
 		}
 		check = resolution.check;
+		// A check resolved from an enclosing catalog runs at that catalog's root rather than the caller's subdirectory.
+		root = declaredCheckRoot(cwd, check);
 	} else check = target;
 	const [file, ...args] = execCommand ?? check.command;
 	if (file === undefined) return { ok: false, ran: false, reason: `check '${check.id}' has an empty argv` };
-	const at = resolveProjectVerifierExecutionCwd(check.cwd, cwd);
+	const at = resolveProjectVerifierExecutionCwd(check.cwd, root);
 	if (at instanceof Error) return { ok: false, ran: false, reason: at.message };
 	const result = await runCommandVector(file, args, {
 		cwd: at,
-		workspaceRoot: cwd,
+		workspaceRoot: root,
 		timeoutMs: check.timeoutMs,
 		maxOutputBytes: JUDGED_CHECK_MAX_OUTPUT_BYTES,
 		...(signal !== undefined ? { signal } : {}),
