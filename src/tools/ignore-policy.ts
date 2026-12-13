@@ -205,11 +205,20 @@ export function compileGlobRegex(pattern: string): RegExp {
 			if (end === -1) {
 				throw new Error(`glob: invalid pattern (unclosed character class): ${pattern}`);
 			}
-			const content = normalized.slice(i + 1, end);
+			let content = normalized.slice(i + 1, end);
+			// `[!x]` and `[^x]` negate, as in fd and gitignore; a lone `!` or `^` is that character.
+			const negated = content.length > 1 && (content[0] === "!" || content[0] === "^");
+			if (negated) content = content.slice(1);
 			if (content.length === 0) {
 				throw new Error(`glob: invalid pattern (empty character class): ${pattern}`);
 			}
-			regex += `[${Array.from(content).map(escapeClassChar).join("")}]`;
+			const chars = Array.from(content);
+			// A `-` between two characters is a range; at either end it is literal.
+			const body = chars
+				.map((c, index) => (c === "-" && index > 0 && index < chars.length - 1 ? "-" : escapeClassChar(c)))
+				.join("");
+			// A negated class still matches within one path segment, like `?`.
+			regex += negated ? `[^/${body}]` : `[${body}]`;
 			i = end + 1;
 			continue;
 		}
@@ -219,5 +228,10 @@ export function compileGlobRegex(pattern: string): RegExp {
 	}
 
 	regex += "$";
-	return new RegExp(regex);
+	try {
+		return new RegExp(regex);
+	} catch {
+		// Only a class range can fail to compile here, such as the reversed `[z-a]`.
+		throw new Error(`glob: invalid pattern (bad character class range): ${pattern}`);
+	}
 }
