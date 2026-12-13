@@ -58,7 +58,7 @@ export interface RunJsonMainSessionFrame {
  * Header of a `run --agent` dispatch. `runId` is absent only when a scope
  * notice forces the header out before admission returns the run.
  */
-export interface RunJsonAgentSessionFrame {
+interface RunJsonAgentSessionFrame {
 	type: "session";
 	schemaVersion: typeof RUN_JSON_SCHEMA_VERSION;
 	mode: "agent";
@@ -104,7 +104,7 @@ interface RunJsonStreamedThinkingBlock {
 type AssistantMessage = Extract<AgentMessage, { role: "assistant" }>;
 type AssistantContentBlock = AssistantMessage["content"][number];
 
-export type RunJsonAssistantMessage = Omit<AssistantMessage, "content"> & {
+type RunJsonAssistantMessage = Omit<AssistantMessage, "content"> & {
 	toolRounds?: ToolRoundRecord[];
 	content: Array<
 		| RunJsonStreamedTextBlock
@@ -124,7 +124,7 @@ interface GatewayMark {
 }
 
 export type RunJsonToolExecutionStartFrame = LoopEvent<"tool_execution_start"> & GatewayMark;
-export type RunJsonToolExecutionUpdateFrame = LoopEvent<"tool_execution_update"> & GatewayMark;
+type RunJsonToolExecutionUpdateFrame = LoopEvent<"tool_execution_update"> & GatewayMark;
 export type RunJsonToolExecutionEndFrame = LoopEvent<"tool_execution_end"> &
 	GatewayMark & {
 		/** Admission facts, present only on a chain step's end frame. */
@@ -137,19 +137,19 @@ export type RunJsonToolExecutionEndFrame = LoopEvent<"tool_execution_end"> &
 		notRun?: "output_limit";
 	};
 
-export interface RunJsonTextDeltaFrame {
+interface RunJsonTextDeltaFrame {
 	type: "text_delta";
 	contentIndex: number;
 	delta: string;
 }
 
-export interface RunJsonThinkingDeltaFrame {
+interface RunJsonThinkingDeltaFrame {
 	type: "thinking_delta";
 	contentIndex: number;
 	delta: string;
 }
 
-export type RunJsonMessageEndFrame = Omit<LoopEvent<"message_end">, "message"> & { message: RunJsonMessage };
+type RunJsonMessageEndFrame = Omit<LoopEvent<"message_end">, "message"> & { message: RunJsonMessage };
 
 /** One agent segment's usage over its calls, one fact sum per quantity (#434); never a zero for a call that said nothing. */
 export interface RunJsonSegmentUsage {
@@ -172,7 +172,7 @@ export interface RunJsonAgentEndFrame {
 }
 
 /** The streamed `turn_end` of a full JSON stream, carrying the final answer text. */
-export interface RunJsonTurnEndFrame {
+interface RunJsonTurnEndFrame {
 	type: "turn_end";
 	message: RunJsonMessage;
 }

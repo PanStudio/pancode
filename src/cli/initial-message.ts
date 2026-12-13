@@ -12,7 +12,6 @@ interface InitialMessageInput {
 interface InitialMessageResult {
 	initialMessage?: string;
 	initialImages?: ImageContent[];
-	remainingMessages: string[];
 }
 
 /**
@@ -61,7 +60,7 @@ function neutralizeStdinFrames(text: string): string {
  */
 export function buildInitialMessage(input: InitialMessageInput): InitialMessageResult {
 	const parts: string[] = [];
-	const [first, ...rest] = input.messages;
+	const [first] = input.messages;
 	if (first !== undefined) parts.push(first);
 	if (input.fileText) parts.push(input.fileText);
 	if (input.stdinContent !== undefined)
@@ -69,7 +68,7 @@ export function buildInitialMessage(input: InitialMessageInput): InitialMessageR
 			first !== undefined ? `<stdin>\n${neutralizeStdinFrames(input.stdinContent)}\n</stdin>` : input.stdinContent,
 		);
 
-	const result: InitialMessageResult = { remainingMessages: rest };
+	const result: InitialMessageResult = {};
 	if (parts.length > 0) result.initialMessage = parts.join("\n\n");
 	if (input.fileImages && input.fileImages.length > 0) result.initialImages = [...input.fileImages];
 	return result;

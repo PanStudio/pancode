@@ -8,7 +8,6 @@ import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { keepConnectionOrigins } from "../core/project-connection-urls.js";
 import { applyCallRoutes, routeOf } from "../core/route-layers.js";
 import { agentRole, explainRoute, parseRouteTarget } from "../core/routes.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
@@ -31,7 +30,7 @@ import type { HeadlessRunDeadline } from "../entry/boot-options.js";
 import { redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { FileReferenceError, readFileArgsAsync } from "../tools/file-references.js";
 import { isToolProfileName } from "../tools/profiles.js";
-import { dispatchOnlyFlagConflict, type RunCliArgs, requestedRunLimits, sandboxRequiredRefusal } from "./args.js";
+import { type RunCliArgs, requestedRunLimits, sandboxRequiredRefusal } from "./args.js";
 import { classifyDefaultConnection } from "./default-connection.js";
 import { buildInitialMessage, readPipedStdin } from "./initial-message.js";
 import { writeFrame } from "./modes/jsonl.js";
@@ -54,8 +53,8 @@ import {
 	writeLocalAnswer,
 	writeRunDiagnostic,
 } from "./run-failure.js";
-import { RUN_HELP as HELP, RUN_USAGE as USAGE } from "./run-help.js";
-import { setupSteerChannel } from "./steer-channel.js";
+import { RUN_USAGE as USAGE } from "./run-help.js";
+import { setupSteerChannel, steerChannelRefusal } from "./steer-channel.js";
 import { parseRunArgsWithTaskFile } from "./task-envelope.js";
 
 /**
@@ -276,7 +275,7 @@ async function assemblePrompt(parsed: RunCliArgs): Promise<
  * Preflight every explicit --skill path. Returns one message per path that
  * yields no usable skill, built from the loader's own diagnostics (missing
  * path, not a skill package, or validation failure such as a missing
- * description). Exported for contracts tests.
+ * description).
  */
 async function explicitSkillPathErrors(skillPaths: ReadonlyArray<string>): Promise<string[]> {
 	const errors: string[] = [];
@@ -326,6 +325,7 @@ type HeadlessSlashPreflight = { refusal: string } | { display: string } | null;
 async function headlessSlashPreflight(
 	task: string,
 	skillOptions: { disableDiscovery: boolean; explicitSkillPaths: ReadonlyArray<string> },
+	noMcp = false,
 ): Promise<HeadlessSlashPreflight> {
 	if (!task.trim().startsWith("/")) return null;
 	const { parseSlashCommand } = await import("../session-control/slash-commands.js");
@@ -355,8 +355,10 @@ async function headlessSlashPreflight(
 	const templates = loadPromptTemplates({ cwd: process.cwd() });
 	if (!templates.items.some((template) => template.name === command.token)) {
 		// `/<id>:<prompt>` names a trusted MCP server's recorded prompt; the boot path asks the server for it.
-		const { recordedMcpPromptCommands } = await import("./mcp.js");
-		if (recordedMcpPromptCommands(process.cwd()).has(command.token)) return null;
+		if (!noMcp) {
+			const { recordedMcpPromptCommands } = await import("../domains/mcp/index.js");
+			if (recordedMcpPromptCommands(process.cwd()).has(command.token)) return null;
+		}
 		return { refusal: `/${command.token} is not a command. Type /help for the list.` };
 	}
 	// A display-only template is for the operator, so it is answered here and
@@ -408,7 +410,6 @@ export async function runPancodeRun(
 				...(parsed.agentId !== undefined ? { agentId: parsed.agentId } : {}),
 				verify: parsed.verify,
 				...(parsed.outputLastMessage !== undefined ? { outputLastMessage: parsed.outputLastMessage } : {}),
-				...(parsed.steerChannel !== undefined ? { steerChannel: parsed.steerChannel } : {}),
 				...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
 				...(parsed.timeoutSeconds !== undefined ? { timeoutSeconds: parsed.timeoutSeconds } : {}),
 				limits: requestedRunLimits(parsed),
@@ -453,20 +454,10 @@ async function executeRunCommand(
 			...(parsed.requirePriced === true ? { requirePriced: true as const } : {}),
 		},
 		async () => {
-			if (parsed.help) {
-				(parsed.json ? process.stderr : process.stdout).write(HELP);
-				return 0;
-			}
 			for (const diagnostic of parsed.diagnostics) {
 				writeRunDiagnostic(`pancode run: ${diagnostic.message}\n`, diagnostic.slug);
 			}
 			if (parsed.diagnostics.some((diagnostic) => diagnostic.type === "error")) {
-				process.stderr.write(USAGE);
-				return 2;
-			}
-			const dispatchOnly = parsed.agentId === undefined ? dispatchOnlyFlagConflict(parsed) : null;
-			if (dispatchOnly !== null) {
-				writeRunDiagnostic(`pancode run: ${dispatchOnly}\n`, "flag_conflict");
 				process.stderr.write(USAGE);
 				return 2;
 			}
@@ -491,49 +482,6 @@ async function executeRunCommand(
 						...(parsed.maxToolCalls !== undefined ? { maxToolCalls: parsed.maxToolCalls } : {}),
 					},
 				};
-			if (parsed.constraints && parsed.agentId !== undefined) {
-				writeRunDiagnostic(
-					"pancode run: --turn-mode, --allow-tools, --delegate-tools, and --no-delegate apply to the main-agent task\n",
-					"flag_conflict",
-				);
-				return 2;
-			}
-			if (parsed.sessionId !== undefined && parsed.continueSession) {
-				writeRunDiagnostic("pancode run: --resume and --continue name different sessions; pass one\n");
-				process.stderr.write(USAGE);
-				return 2;
-			}
-			// A dispatched agent runs in its own worker with its own transcript,
-			// so there is no main-agent session for it to continue.
-			if ((parsed.sessionId !== undefined || parsed.continueSession) && parsed.agentId !== undefined) {
-				writeRunDiagnostic(
-					"pancode run: --resume, --continue, --fork and --name apply to the main agent; a worker has its own transcript\n",
-					"flag_conflict",
-				);
-				process.stderr.write(USAGE);
-				return 2;
-			}
-			// A worker's run settles inside the dispatch domain, where a
-			// failed outcome also feeds retry policy, so the no-op verdict stays a
-			// main-agent contract rather than a flag --agent would silently ignore.
-			if (parsed.failOnNoop && parsed.agentId !== undefined) {
-				writeRunDiagnostic(
-					"pancode run: --fail-on-noop applies to the main agent, not --agent dispatch\n",
-					"flag_conflict",
-				);
-				process.stderr.write(USAGE);
-				return 2;
-			}
-			if (parsed.verify.length > 0 && parsed.agentId !== undefined) {
-				writeRunDiagnostic("pancode run: --verify applies to the main agent, not --agent dispatch\n", "flag_conflict");
-				process.stderr.write(USAGE);
-				return 2;
-			}
-			if (parsed.answersFile !== undefined && parsed.agentId !== undefined) {
-				writeRunDiagnostic("pancode run: --answers applies to the main agent, not --agent dispatch\n", "flag_conflict");
-				process.stderr.write(USAGE);
-				return 2;
-			}
 			// Yolo as root outside a container is refused before boot (#407), as is
 			// yolo above the autonomy ceiling of the session that started this run.
 			if (parsed.autonomy === "yolo") {
@@ -554,6 +502,14 @@ async function executeRunCommand(
 					const unusable = enterRunCwd(parsed.cwd);
 					if (unusable !== null) {
 						writeRunDiagnostic(`pancode run: --cwd is not a directory this process can enter: ${unusable}\n`);
+						return 2;
+					}
+				}
+				if (parsed.steerChannel !== undefined) {
+					const channel = path.resolve(parsed.steerChannel);
+					const refusal = steerChannelRefusal(channel);
+					if (refusal !== undefined) {
+						writeRunDiagnostic(`pancode run: --steer-channel cannot be opened: ${channel}: ${refusal}\n`, "io");
 						return 2;
 					}
 				}
@@ -616,16 +572,20 @@ async function executeRunCommand(
 				if (parsed.agentId === undefined) {
 					// Reject unknown and unsupported interactive commands before boot;
 					// neither has a headless handler that could honor the request.
-					const preflight = await headlessSlashPreflight(assembled.prompt, {
-						disableDiscovery: noSkills,
-						explicitSkillPaths: skillPaths,
-					});
+					const preflight = await headlessSlashPreflight(
+						assembled.prompt,
+						{
+							disableDiscovery: noSkills,
+							explicitSkillPaths: skillPaths,
+						},
+						options.noMcp === true,
+					);
 					if (preflight !== null && "refusal" in preflight) {
 						writeRunDiagnostic(`pancode run: ${preflight.refusal}\n`);
 						return 2;
 					}
 					if (preflight !== null) {
-						writeLocalAnswer(preflight.display, parsed.json === true);
+						writeLocalAnswer(preflight.display);
 						return 0;
 					}
 					let startupLayered: LayeredSettings | undefined;
@@ -884,14 +844,13 @@ async function runDispatch(
 	setShutdownTextWrapper(wrapTextWithAnsi);
 	const { audienceRefusalStandIn } = await import("../domains/agents/spec.js");
 	const { agentRoleFactsResolver, withRunRole } = await import("../domains/dispatch/execution-role.js");
+	const { gateVerdict } = await import("../domains/dispatch/gate-verdict.js");
 	const { WORKER_PROCESS_CLEANUP_BOUND_MS } = await import("../domains/dispatch/worker-spawn.js");
 	const { buildDispatchMemorySection } = await import("../domains/memory/index.js");
 	const { resolveEffectivePricing } = await import("../domains/providers/catalog.js");
 	const { bootDispatchHost } = await import("../entry/boot/dispatch-host.js");
 	const { createJsonCredentialScrub, projectDispatchJsonEvent } = await import("./modes/json-stream.js");
-	const { agentRunCompletion, dispatchAnswerText, formatDispatchHumanOutput, verifierVerdict } = await import(
-		"./run-output.js"
-	);
+	const { agentRunCompletion, dispatchAnswerText, formatDispatchHumanOutput } = await import("./run-output.js");
 
 	let effectiveSettings: Readonly<PancodeSettings> | undefined;
 	const host = await bootDispatchHost({
@@ -924,7 +883,6 @@ async function runDispatch(
 		...(parsed.model !== undefined ? { model: parsed.model } : {}),
 		...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
 	});
-	keepConnectionOrigins(baseSettings.connections, resolvedSettings.connections);
 	// D1: headless takes yolo only from --autonomy on the command line, and the
 	// parser rejects --autonomy with --agent, so this path never takes it. Pin
 	// the clone to default so a settings-file yolo cannot reach it either.
@@ -1023,13 +981,7 @@ async function runDispatch(
 	// The one worker run's spend bound, checked at route admission against the route's conservative estimate.
 	if (parsed.maxCostUsd !== undefined)
 		dispatchReq.routingIntent = { ...defaultRoutingIntent(), maxCostUsd: parsed.maxCostUsd };
-	try {
-		if (resolvedSettings.integrations.hub?.trustProjectImports) {
-			dispatchReq.trustProjectCompatRoots = true;
-		}
-	} catch {
-		// Ignore configuration read errors
-	}
+	if (resolvedSettings.integrations.hub.trustProjectImports) dispatchReq.trustProjectCompatRoots = true;
 
 	let memorySection = "";
 	try {
@@ -1099,6 +1051,14 @@ async function runDispatch(
 	};
 
 	let cleanupSteer: (() => void) | undefined;
+	let onSignal: ((signal: NodeJS.Signals) => void) | undefined;
+	const detachSignalHandlers = (): void => {
+		if (onSignal === undefined) return;
+		process.off("SIGINT", onSignal);
+		process.off("SIGTERM", onSignal);
+		process.off("SIGHUP", onSignal);
+		onSignal = undefined;
+	};
 	// A dispatch's scope entry can change what the worker may touch without saying
 	// so in the request, so the headless run reports it where an operator would see
 	// it: stderr in text mode, a `dispatch_scope_notice` line in the JSON stream.
@@ -1134,7 +1094,7 @@ async function runDispatch(
 		// Every terminating signal aborts the worker and lets the run settle, so the result frame is always written;
 		// the process then exits 128 plus the signal number, as a main-agent run does.
 		let signalExit: number | null = null;
-		const onSignal = (signal: NodeJS.Signals): void => {
+		onSignal = (signal: NodeJS.Signals): void => {
 			signalExit ??= signal === "SIGHUP" ? 129 : signal === "SIGINT" ? 130 : 143;
 			dispatch.abort(handle.runId);
 		};
@@ -1220,7 +1180,7 @@ async function runDispatch(
 			noteAgentRunCompletion(agentRunCompletion(receipt));
 			noteAgentAnswer(dispatchAnswerText(answer, receipt));
 			for (const frame of credentials.finish<RunJsonAgentFrame>(receipt.exitCode === 0)) writeAgentFrame(frame);
-			const verifier = verifierVerdict(receipt);
+			const verifier = gateVerdict(receipt);
 			for (const frame of credentials.scrub<RunJsonAgentFrame>({
 				type: "result",
 				result: receipt,
@@ -1239,9 +1199,7 @@ async function runDispatch(
 			if (recording) process.stderr.write(`Recording manifest (relative to PanCode state): ${recording.manifestPath}\n`);
 		}
 
-		process.off("SIGINT", onSignal);
-		process.off("SIGTERM", onSignal);
-		process.off("SIGHUP", onSignal);
+		detachSignalHandlers();
 
 		await dispatch.drain();
 		// The envelope's route and usage, as `telemetry cost --run` reads them: the run's own calls from its journal.
@@ -1258,6 +1216,7 @@ async function runDispatch(
 		}
 		return await stopDomains(signalExit ?? (schemaMismatch ? 1 : await mapExitCode(receipt)));
 	} catch (err) {
+		detachSignalHandlers();
 		unsubscribeScopeNotices();
 		if (cleanupSteer) {
 			cleanupSteer();
@@ -1283,6 +1242,8 @@ async function runDispatch(
 			writeAgentFrame(refusedFrame);
 		}
 		return await stopDomains(exitCode);
+	} finally {
+		detachSignalHandlers();
 	}
 }
 

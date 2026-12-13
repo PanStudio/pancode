@@ -58,7 +58,7 @@ import type { RunJsonMainFrame } from "./run-json-schema.js";
  * `toolStats` stay exact either way.
  */
 export const BLOCKED_ATTEMPTS_LIMIT = 50;
-export const BLOCKED_ATTEMPT_REASON_MAX_CHARS = 500;
+const BLOCKED_ATTEMPT_REASON_MAX_CHARS = 500;
 
 /** Append one blocked attempt within the bounds above. */
 function recordBlockedAttempt(

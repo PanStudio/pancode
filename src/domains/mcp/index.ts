@@ -89,6 +89,7 @@ export {
 export * from "./oauth.js";
 export * from "./oauth-grants.js";
 export { mcpPassedEnvironment } from "./passed-environment.js";
+export { recordedMcpPromptCommands } from "./prompt-commands.js";
 export {
 	classifyJsonRpcMessage,
 	createLineFramer,
@@ -119,6 +120,7 @@ export {
 } from "./remote-credentials.js";
 export {
 	isMcpAppResource,
+	isMcpPromptCommandName,
 	isMcpResourceNotFound,
 	type McpCompletion,
 	type McpCompletionReference,

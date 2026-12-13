@@ -34,7 +34,7 @@ export interface HeadlessVerifyOptions {
  * Where `run --verify` replays a failing check: the repository top level, and the commit HEAD named when the run
  * started. The base is that commit alone: changes uncommitted at run start are not part of it.
  */
-export interface VerifyBase {
+interface VerifyBase {
 	root: string;
 	commit: string;
 }
@@ -141,7 +141,7 @@ async function compareFailuresWithBase(
 }
 
 /** Where `run --verify` hooks the coordinated shutdown; `HeadlessShutdownHooks` satisfies it. */
-export interface HeadlessVerifyShutdownHooks {
+interface HeadlessVerifyShutdownHooks {
 	onDrain(hook: () => void | Promise<void>, options?: { timeoutMs: number }): void;
 	onForceExit?(hook: () => void): () => void;
 }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `pancode run -o <directory>` now refuses with exit 2 and an `io` diagnostic (with its JSON envelope in JSON formats) instead of crashing with an uncaught directory-removal error.
+- `pancode run --task-file` without `--trust-task-file` now also refuses envelopes that set `output.lastMessage`, `steerChannel`, or `attachments` whose paths are absolute or point outside the run directory.
+- `pancode run --steer-channel` now validates that the channel can be opened before boot in text mode as well as JSON mode, exiting 2 with `io` instead of spending a turn and dropping steers.
+- `pancode run --dry-run --output-format text` now prints the run plan instead of writing nothing and exiting 0, and local display-only template answers now report `outcome: "displayed"` in the v2 JSON envelope.
+- `pancode run --no-mcp` now refuses `/<server>:<prompt>` commands in preflight instead of booting without MCP, and `pancode run --agent` removes its signal handlers on dispatch errors so Ctrl+C works during error shutdown.
 - Every model connection now has a data class, Yours, Hosted nothing kept or Hosted, which you can declare with `connections[].data`. Background memory and titles use only the session's own model or a Yours or nothing-kept connection unless you route them elsewhere, and a model that costs nothing no longer counts as local.
 - `pancode connections`, `/model`, `/routes` and the footer now show each connection's data class, and a free hosted model reads Hosted with a note that no charge says nothing about where the data goes.
 - `pancode fleet hosts discover`, Settings → Workers (**Find my machines**) and first-run setup now list your own Tailscale computers and SSH config aliases together, filtering out other users' peers, tagged or shared peers and phones, noting that Windows machines cannot run workers, and reporting Tailscale SSH browser confirmation prompts during host setup.

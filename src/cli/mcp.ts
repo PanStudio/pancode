@@ -24,6 +24,7 @@ import {
 	currentMcpSurfaceApproval,
 	findMcpSkill,
 	getMcpSkill,
+	isMcpPromptCommandName,
 	judgeMcpSkillApproval,
 	judgeMcpSurface,
 	MCP_TRUST_ACTION_CLASSES,
@@ -49,9 +50,9 @@ import {
 } from "../domains/mcp/metadata-cache.js";
 import { canonicalProjectRoot } from "../domains/mcp/trust.js";
 import type { McpCapabilitySource, McpCapabilitySourceOptions } from "../tools/gateway/mcp-capability-types.js";
-import { isMcpPromptCommandName } from "../tools/gateway/mcp-resources.js";
 import type { RegistryVerdict, ToolRegistry } from "../tools/registry/contract.js";
 import { printError } from "./argv.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { mcpEditOutput, mcpLoginOutput, mcpLogoutOutput } from "./mcp-credentials.js";
 
 const HELP = `pancode mcp <command>
@@ -465,26 +466,6 @@ function resourcesAndPromptsLine(
 	return parts.length > 0 ? `  ${parts.join(" ")}` : null;
 }
 
-/** `<id>:<prompt>` for every prompt a trusted server's recorded catalog lists; no server is launched. */
-export function recordedMcpPromptCommands(cwd: string): Set<string> {
-	const names = new Set<string>();
-	for (const server of resolveMcpServers({ cwd }).servers) {
-		if (server.trust.status !== "trusted") continue;
-		const catalog = readMcpServerCatalog({
-			projectRoot: canonicalProjectRoot(cwd),
-			scope: server.scope,
-			declarationPath: server.path,
-			serverId: server.id,
-			digest: server.digest,
-			cwd: server.cwd,
-		});
-		for (const prompt of catalog?.prompts?.prompts ?? []) {
-			if (isMcpPromptCommandName(prompt.name)) names.add(`${server.id}:${prompt.name}`);
-		}
-	}
-	return names;
-}
-
 function surfaceLabel(surface: McpSurfaceReport): string {
 	if (surface.status === "approved") return `surface=approved ${surface.approvedDigest ?? ""}`.trimEnd();
 	return `surface=${surface.status}${surface.reason !== undefined ? ` (${surface.reason})` : ""}`;
@@ -617,35 +598,31 @@ export function mcpCommandOutput(
 		if (rest.length > 0 && command !== "trust")
 			return fail(2, "--action-class, --network and --allow apply only to trust");
 		const acceptedTrustFlags = `--action-class <${MCP_TRUST_ACTION_CLASSES.join("|")}>, --network, and repeatable --allow <host:port>`;
-		for (let index = 0; index < rest.length; index += 1) {
-			const flag = rest[index];
-			if (flag === undefined) continue;
-			if (flag === "--network") {
-				if (network) return fail(2, `--network may be passed at most once; trust takes ${acceptedTrustFlags}`);
-				network = true;
-				continue;
-			}
-			if (flag === "--allow") {
-				const value = rest[++index];
-				if (value === undefined || value.startsWith("-"))
-					return fail(2, `--allow requires a value; trust takes ${acceptedTrustFlags}`);
+		if (rest.length > 0) {
+			const parsedFlags = parseCommandFlags(rest, {
+				network: { kind: "boolean" },
+				allow: { kind: "value", repeatable: true },
+				"action-class": { kind: "value" },
+			});
+			if (!parsedFlags.ok) return fail(2, `${parsedFlags.message}; trust takes ${acceptedTrustFlags}`);
+			if (parsedFlags.positional.length > 0)
+				return fail(2, `unknown flag ${parsedFlags.positional[0]}; trust takes ${acceptedTrustFlags}`);
+			if (rest.filter((token) => token === "--network").length > 1)
+				return fail(2, `--network may be passed at most once; trust takes ${acceptedTrustFlags}`);
+			network = parsedFlags.flags.network === true;
+			for (const value of parsedFlags.flags.allow ?? []) {
+				if (value.startsWith("-")) return fail(2, `--allow requires a value; trust takes ${acceptedTrustFlags}`);
 				const parsed = parseEgressAllowEntry(value);
 				if (typeof parsed === "string") return fail(2, `--allow ${value}: ${parsed}`);
 				allow.push(value.trim());
-				continue;
 			}
-			if (flag === "--action-class") {
-				if (actionClass !== undefined)
-					return fail(2, `--action-class may be passed at most once; trust takes ${acceptedTrustFlags}`);
-				const value = rest[++index];
-				if (value === undefined || value.startsWith("-"))
-					return fail(2, `--action-class requires a value; trust takes ${acceptedTrustFlags}`);
+			if (parsedFlags.flags["action-class"] !== undefined) {
+				const value = parsedFlags.flags["action-class"];
+				if (value.startsWith("-")) return fail(2, `--action-class requires a value; trust takes ${acceptedTrustFlags}`);
 				const matched = MCP_TRUST_ACTION_CLASSES.find((candidate) => candidate === value);
 				if (matched === undefined) return fail(2, `invalid --action-class '${value}'; trust takes ${acceptedTrustFlags}`);
 				actionClass = matched;
-				continue;
 			}
-			return fail(2, `unknown flag ${flag}; trust takes ${acceptedTrustFlags}`);
 		}
 		const declared = resolveMcpServers(options).servers.find((entry) => entry.id === id);
 		if (command === "trust") {
@@ -1269,20 +1246,26 @@ function parseSkillArgs(argv: ReadonlyArray<string>): { id: string; skill: strin
 			? "usage: pancode mcp untrust <id> --skill <name|uri>"
 			: "usage: pancode mcp trust <id> --skill <name|uri> [--hash <manifest digest>]";
 	if (id === undefined || id.startsWith("-")) return usage;
-	let skill: string | undefined;
-	let hash: string | undefined;
-	for (let index = 0; index < rest.length; index += 2) {
-		const flag = rest[index];
-		const value = rest[index + 1];
-		if (value === undefined || value.startsWith("--")) return usage;
-		if (flag === "--skill" && skill === undefined) skill = value;
-		else if (flag === "--hash" && hash === undefined && command === "trust") {
-			const digest = value.startsWith("sha256:") ? value : `sha256:${value}`;
-			if (!/^sha256:[a-f0-9]{64}$/u.test(digest)) return "--hash takes the manifest digest, sha256:<64 lowercase hex>";
-			hash = digest;
-		} else return `${usage}; --skill takes no launch flags`;
+	const parsed = parseCommandFlags(rest, {
+		skill: { kind: "value" },
+		hash: { kind: "value" },
+	});
+	if (!parsed.ok) {
+		return parsed.slug === "usage" && parsed.message.includes("requires a value")
+			? usage
+			: `${usage}; --skill takes no launch flags`;
 	}
+	if (parsed.positional.length > 0 || (command !== "trust" && parsed.flags.hash !== undefined))
+		return `${usage}; --skill takes no launch flags`;
+	const skill = parsed.flags.skill;
 	if (skill === undefined) return usage;
+	let hash: string | undefined;
+	if (parsed.flags.hash !== undefined) {
+		const value = parsed.flags.hash;
+		const digest = value.startsWith("sha256:") ? value : `sha256:${value}`;
+		if (!/^sha256:[a-f0-9]{64}$/u.test(digest)) return "--hash takes the manifest digest, sha256:<64 lowercase hex>";
+		hash = digest;
+	}
 	return { id, skill, ...(hash !== undefined ? { hash } : {}) };
 }
 
@@ -1291,24 +1274,18 @@ function parseSurfaceArgs(argv: ReadonlyArray<string>): { id: string; hash?: str
 	const usage = "usage: pancode mcp trust <id> --surface [--hash <sha256>]";
 	const [, id, ...rest] = argv;
 	if (id === undefined || id.startsWith("-")) return usage;
-	let surface = false;
-	let hash: string | undefined;
-	for (let index = 0; index < rest.length; index += 1) {
-		const flag = rest[index];
-		if (flag === "--surface" && !surface) {
-			surface = true;
-			continue;
-		}
-		const value = rest[index + 1];
-		if (flag === "--hash" && hash === undefined && value !== undefined) {
-			if (!/^[a-f0-9]{64}$/.test(value)) return "--hash takes the 64-character lowercase hex surface digest";
-			hash = value;
-			index += 1;
-			continue;
-		}
+	const parsed = parseCommandFlags(rest, {
+		surface: { kind: "boolean" },
+		hash: { kind: "value" },
+	});
+	if (!parsed.ok || parsed.positional.length > 0 || rest.filter((token) => token === "--surface").length > 1)
 		return `${usage}; --surface takes no launch flags`;
+	if (parsed.flags.surface !== true) return "--hash applies only to trust --surface";
+	let hash: string | undefined;
+	if (parsed.flags.hash !== undefined) {
+		if (!/^[a-f0-9]{64}$/.test(parsed.flags.hash)) return "--hash takes the 64-character lowercase hex surface digest";
+		hash = parsed.flags.hash;
 	}
-	if (!surface) return "--hash applies only to trust --surface";
 	return { id, ...(hash !== undefined ? { hash } : {}) };
 }
 
@@ -1340,7 +1317,10 @@ export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number
 		const message = `mcp ${sub}: MCP trust changes are operator-only and cannot run from a PanCode agent shell, even in a relocated home; use /mcp trust in the session or run pancode mcp ${sub} from your own terminal`;
 		return emit({ code: 1, text: message, data: { ok: false, message } });
 	};
-	if ((argv[0] === "trust" || argv[0] === "untrust") && argv.includes("--skill")) {
+	if (
+		(argv[0] === "trust" || argv[0] === "untrust") &&
+		argv.some((arg) => arg === "--skill" || arg.startsWith("--skill="))
+	) {
 		const parsed = parseSkillArgs(withoutJson);
 		if (typeof parsed === "string") return emit(usage(parsed));
 		if (startedUnderPancodeAgent() && (argv[0] === "untrust" || interactive || parsed.hash !== undefined))
@@ -1351,7 +1331,10 @@ export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number
 				: await mcpSkillApprovalOutput({ cwd: process.cwd(), ...parsed, record: interactive }),
 		);
 	}
-	if (argv[0] === "trust" && (argv.includes("--surface") || argv.includes("--hash"))) {
+	if (
+		argv[0] === "trust" &&
+		argv.some((arg) => arg === "--surface" || arg === "--hash" || arg.startsWith("--hash="))
+	) {
 		const parsed = parseSurfaceArgs(withoutJson);
 		if (typeof parsed === "string") return emit(usage(parsed));
 		if (startedUnderPancodeAgent() && (interactive || parsed.hash !== undefined)) return agentTrustRefusal("trust");
