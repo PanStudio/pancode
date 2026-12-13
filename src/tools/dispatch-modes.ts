@@ -314,7 +314,7 @@ export async function runPipeline(
 					const rawText = appendHostHandoffNotes(receipt);
 					previous = {
 						runId: receipt.runId,
-						text: `[partial upstream result: step ${index + 1}/${requests.length} (${request.agentId}, run ${receipt.runId}) ended worker_partial_work — ${detail}]\n\n${rawText}`,
+						text: `[partial upstream result: step ${index + 1}/${requests.length} (${request.agentId}, run ${receipt.runId}) ended worker_partial_work: ${detail}]\n\n${rawText}`,
 					};
 					continue;
 				}

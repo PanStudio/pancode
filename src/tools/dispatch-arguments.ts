@@ -520,7 +520,7 @@ export function taskForbidsWritesRefusal(
 ): string | null {
 	if (request.readOnly === true) return null;
 	if (!forbidsFileWrites(request.task) || writesArtifact?.(request.agentId) !== true) return null;
-	return `task_forbids_writes: the task forbids writing any file, but ${request.agentId} delivers a written artifact. Dispatch a read-only agent (scout, oracle, researcher) or ask the operator before widening scope — never drop or reword an operator's read-only constraint to get a task admitted.`;
+	return `task_forbids_writes: the task forbids writing any file, but ${request.agentId} delivers a written artifact. Dispatch a read-only agent (scout, oracle, researcher) or ask the operator before widening scope. Never drop or reword an operator's read-only constraint to get a task admitted.`;
 }
 
 export function dispatchRequestsFromArgs(
