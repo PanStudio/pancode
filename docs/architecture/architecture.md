@@ -11,7 +11,7 @@ src/
 ├── acp/             # ACP server, wire types, stdio transport, delegation client for ACP peers
 ├── cli/             # pancode subcommands, argument parsing, headless run modes
 ├── core/            # config/state paths, event bus, defaults, domain loader, shared primitives
-├── domains/         # 31 feature-domain directories, loaded through manifests or imported as libraries
+├── domains/         # 31 feature-domain directories, loaded as domain modules or imported as libraries
 ├── engine/          # agent loop, runtime adapters, worker runtime, pi-ai/pi-tui library boundary
 ├── entry/           # orchestrator bootstrap wiring (bootOrchestrator) and its boot stages under entry/boot
 ├── interactive/     # TUI panels, overlays, key routing, dashboard
@@ -36,7 +36,7 @@ tests/
 
 ## Domains
 
-`src/domains/` holds 31 directories. Not every one is a loaded `DomainModule`. `loadBootDomains` in [domains.ts](../../src/entry/boot/domains.ts) loads config, extensions, plugins, interop, hub, context, providers, safety, prompts, agents, middleware, memory, session, telemetry, scheduling, and dispatch. Each of those has a `manifest.ts` naming its `dependsOn` list. Memory's module object is declared inline in `domains.ts` around its `MemoryManifest`: it wraps the composition root's `MemoryRuntime`, publishes that runtime's contract and disposes it on stop. The plugins domain publishes no contract; it stays loaded so teardown drops cached plugin snapshots.
+`src/domains/` holds 31 directories. Not every one is a loaded `DomainModule`. `loadBootDomains` in [domains.ts](../../src/entry/boot/domains.ts) loads config, safety, extensions, plugins, agents, hub, providers, telemetry, session, context, middleware, interop, prompts, scheduling, dispatch, and memory. Each of those except memory has a `module.ts` whose module carries the domain's `name`; memory's module object is declared inline in `domains.ts`: it wraps the composition root's `MemoryRuntime`, publishes that runtime's contract and disposes it on stop. The plugins domain publishes no contract; it stays loaded so teardown drops cached plugin snapshots.
 
 System One is not a loaded domain. The boot pipeline builds it with `createSystemOne` in `buildBootSystemOne` ([system-one.ts](../../src/entry/boot/system-one.ts)) and hands it to the callers that ask it: the `consult` tool, the safety judge and the chat loop's steering triage. The remaining directories, which are agentives, attach, board-facts, claims, evidence, install, mcp, quota, report, semantic, share, store, system-one, user-tasks, and workspace-snapshots, are libraries or CLI-owned feature areas whose module functions callers import directly. Memory's own files are also imported as a library beside its loaded contract. Of the libraries, `user-tasks` has no domain-level `index.ts`, so callers import its files.
 
@@ -101,31 +101,31 @@ decision.
 
 `bootOrchestrator` in [orchestrator.ts](../../src/entry/orchestrator.ts) is the one composition root for the interactive, headless, and ACP surfaces. It runs `runBootPipeline` ([pipeline.ts](../../src/entry/boot/pipeline.ts)), whose stage modules live under `src/entry/boot/`, and `loadBootDomains` ([domains.ts](../../src/entry/boot/domains.ts)) calls `loadDomains` from [domain-loader.ts](../../src/core/domain-loader.ts) with the module list below. The loader:
 
-1. Sorts the modules topologically by `manifest.dependsOn`. A duplicate name, an unresolved dependency, or a cycle throws `DomainLoadError` before anything starts. The sort is a depth-first visit in list order: each module first visits its `dependsOn` entries, in the order they are declared, and then takes the next place. A module takes its place when it is first reached, at its own list position or earlier as a dependency of a module listed before it.
-2. For each module in order, awaits an optional `beforeEach` hook, calls `createExtension(context)`, runs `extension.start()`, and stores the returned contract under the domain name. Interactive boot uses `beforeEach` to yield to the event loop so the Stage 0 shell answers input between domains; a `beforeEach` that rejects cancels the boot, which stops every domain already started.
+1. Checks that the list is a duplicate-free subsequence of `DOMAIN_START_ORDER` in [domain-contracts.ts](../../src/core/domain-contracts.ts), the one written start order every surface follows. A duplicate, an unknown name or a name out of place throws `DomainLoadError` before anything starts. A list may leave out domains; it never reorders them.
+2. For each module in list order, awaits an optional `beforeEach` hook, calls `createExtension(context)`, runs `extension.start()`, and stores the returned contract under the domain name. Interactive boot uses `beforeEach` to yield to the event loop so the Stage 0 shell answers input between domains; a `beforeEach` that rejects cancels the boot, which stops every domain already started.
 3. Hands each module a `DomainContext` whose `getContract(name)` returns only the published contract, never the extension, typed by the name's row in `DomainContractMap` ([domain-contracts.ts](../../src/core/domain-contracts.ts)) rather than by a type argument. Extensions are process-local. Contracts are the cross-domain surface: they answer queries and take the owning domain's own commands, but carry no right to install or replace another domain's behavior. Middleware hook registration (`MiddlewareRegistrar`) and the telemetry run-reader binding go only to the composition that owns those domains, through `createMiddlewareDomain` and `createTelemetryDomain` (rule17 in `tests/boundaries/check-boundaries.ts`).
 4. On a failed start, emits a `domain.failed` bus event, stops every domain already started and throws.
 
-| Order | Domain | `dependsOn` |
-| ---: | --- | --- |
-| 1 | config | none |
-| 2 | safety | config |
-| 3 | extensions | config, safety |
-| 4 | plugins | config, extensions |
-| 5 | agents | config, plugins |
-| 6 | hub | config, agents |
-| 7 | providers | config |
-| 8 | telemetry | config, providers |
-| 9 | session | config, telemetry |
-| 10 | context | hub, session |
-| 11 | middleware | context |
-| 12 | interop | config, middleware |
-| 13 | prompts | config, context, hub, agents, interop |
-| 14 | scheduling | config, telemetry |
-| 15 | dispatch | config, safety, agents, providers, middleware, prompts, scheduling |
-| 16 | memory, module declared inline | context, dispatch, prompts, providers, safety, scheduling, session, telemetry |
+| Order | Domain |
+| ---: | --- |
+| 1 | config |
+| 2 | safety |
+| 3 | extensions |
+| 4 | plugins |
+| 5 | agents |
+| 6 | hub |
+| 7 | providers |
+| 8 | telemetry |
+| 9 | session |
+| 10 | context |
+| 11 | middleware |
+| 12 | interop |
+| 13 | prompts |
+| 14 | scheduling |
+| 15 | dispatch |
+| 16 | memory, module declared inline |
 
-Telemetry deliberately omits dispatch from its `dependsOn`, even though it listens to the dispatch bus channels, so that scheduling can sit between telemetry and dispatch without a cycle. An interactive boot inside an operator's own herdr pane (`outerHerdrCoords` in [terminal-host.ts](../../src/core/terminal-host.ts)) lazily loads [outer-reporter.ts](../../src/lib/herdr/outer-reporter.ts) to report agent state and session resume metadata to that pane.
+A domain may read an earlier domain's contract while it starts. A lookup of a later domain runs only inside a closure after boot, as config's read of agents, hub's of providers and prompts' of scheduling do. Telemetry listens to the dispatch bus channels without reading dispatch's contract, which lets scheduling sit between them. An interactive boot inside an operator's own herdr pane (`outerHerdrCoords` in [terminal-host.ts](../../src/core/terminal-host.ts)) lazily loads [outer-reporter.ts](../../src/lib/herdr/outer-reporter.ts) to report agent state and session resume metadata to that pane.
 
 Shutdown stops domains in reverse load order. Each `stop()` runs under a per-hook time budget, and a failure or timeout is logged with a `[pancode:domain-loader]` prefix and does not block the remaining domains.
 
@@ -337,9 +337,9 @@ Rule 25 counts value imports only: static, dynamic, side-effect, and re-export. 
 
 - (a) A file under `src/core/**` or `src/lib/**` value-imports only `src/core/**` and `src/lib/**`. Keyed `importer file -> target unit`, where a unit is `src/domains/<x>`, `src/lib/<x>`, or the top-level `src/<layer>`.
 - (b) A file under `src/domains/<x>/**` value-imports another domain only through `src/domains/<y>/index.ts`. Keyed `src/domains/<x> -> src/domains/<y>`.
-- (c) A lifecycle domain, one whose `manifest.ts` declares `dependsOn`, value-imports another lifecycle domain only when its `dependsOn`, followed transitively, reaches it. Keyed `<x> -> <y>`.
+- (c) A lifecycle domain, one named in `DOMAIN_START_ORDER` ([domain-contracts.ts](../../src/core/domain-contracts.ts)), value-imports another lifecycle domain only when that one comes earlier in the order. Keyed `<x> -> <y>`.
 
-The edges that existed when the rule landed are listed per key, with their counts, in [layer-exemptions.ts](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/layer-exemptions.ts). A count may only shrink, the rule 23 pattern. The check fails when a key not listed gains a value import, when a listed key grows past its count, and when a listed key falls below its count or to zero, until the entry is lowered or removed. A new value import that crosses a layer goes down into `src/core` or `src/lib`, through the target's barrel, or behind a declared `dependsOn`; it never goes into the list.
+The edges that existed when the rule landed are listed per key, with their counts, in [layer-exemptions.ts](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/layer-exemptions.ts). A count may only shrink, the rule 23 pattern. The check fails when a key not listed gains a value import, when a listed key grows past its count, and when a listed key falls below its count or to zero, until the entry is lowered or removed. A new value import that crosses a layer goes down into `src/core` or `src/lib`, through the target's barrel, or into a domain that starts earlier; it never goes into the list.
 
 ---
 
@@ -390,7 +390,7 @@ graph TD
 Core data paths:
 
 1. `src/cli/index.ts` statically loads argument parsing, boot tracing and a few process-setup helpers. Every subcommand is a dynamic import in its command table, so a bare start or `--version` pays for its own module graph. Interactive start, `run`, and `acp` all call `runPancodeCommand` in [pancode.ts](../../src/cli/pancode.ts), which settles the startup settings, detects or configures a chat route for an existing home, and opens the Stage 0 terminal lease for an interactive TTY.
-2. The boot pipeline initializes config, data, state, and cache directories through `ensurePancodeState`, which runs `initializePancodeHome` in [init.ts](../../src/core/init.ts), then runs the domain loader described above. Each domain's `manifest.ts` dependency list sets its position. The dispatch domain's start recovers orphaned runs, and session bind and the session prompt share workspace probes ([Cold-start work](#cold-start-work)).
+2. The boot pipeline initializes config, data, state, and cache directories through `ensurePancodeState`, which runs `initializePancodeHome` in [init.ts](../../src/core/init.ts), then runs the domain loader described above. `DOMAIN_START_ORDER` sets each domain's position. The dispatch domain's start recovers orphaned runs, and session bind and the session prompt share workspace probes ([Cold-start work](#cold-start-work)).
 3. The shared chat loop in `src/session-control/` resolves model/runtime state. `resolveSessionTools` in [agent-tools.ts](../../src/tools/agent-tools.ts) supplies the full resolved tool surface when the runtime supports tools, subject to explicit turn constraints. Task-ranked skills and capability advice enter reminder text; the task does not select a different session schema set.
 4. The prompt compiler builds a hashed prompt envelope and dynamic turn fragments.
 5. Tool calls enter [registry.ts](../../src/tools/registry.ts), which enforces visibility, safety, middleware hooks, protected artifacts, and result shaping before returning output.

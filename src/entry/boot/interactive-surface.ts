@@ -27,19 +27,20 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		agents,
 		applySettingsBlob,
 		autonomyWindow,
+		backgroundWork,
 		beforeShellEntryRecorded,
 		bus,
 		chat,
 		clampAtScope,
 		commitExtensionHooks,
 		commitSetting,
+		commitSettings,
 		config,
 		contextDomain,
 		createRoutedSession,
 		routedSessionInput,
 		decisionBoard,
 		dispatch,
-		dispatchBackground,
 		extensions,
 		flowLedger,
 		getCurrentSettings,
@@ -339,7 +340,8 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		getSettings: getCurrentSettings,
 		getFleetHosts: () => result.getContract("scheduling")?.fleet?.list() ?? [],
 		getRouteBreakers: () => result.getContract("dispatch")?.routeBreakers?.() ?? [],
-		onBackgroundDispatch: () => dispatchBackground.backgroundNewest(),
+		onBackgroundDispatch: () => backgroundWork.backgroundNext(),
+		backgroundWork,
 		...(detectTerminalHost().panterm !== null ? { initialSidebarRailExpanded: true } : {}),
 		// A boot-time resume opens onto an existing conversation, so the welcome
 		// header starts collapsed rather than offering fresh-start onboarding.
@@ -384,8 +386,13 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		onSelectModel: ({ connection, model }, scope, source) =>
 			selectAtScope({ connection, model }, scope, source ?? "settings-ui"),
 		// An edit names its surface; one that names none came from an overlay.
-		writeSettings: (next) => applySettingsBlob(next, "settings-ui"),
+		writeSettings: (next, previous) => applySettingsBlob(next, "settings-ui", previous),
 		commitSetting: (id, next, scope, source) => commitSetting(id, next, scope, source ?? "settings-ui"),
+		...(commitSettings
+			? {
+					commitSettings: (ids, next, scope, source) => commitSettings(ids, next, scope, source ?? "settings-ui"),
+				}
+			: {}),
 		settingOrigin,
 		...(session
 			? {

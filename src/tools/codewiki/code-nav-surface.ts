@@ -39,6 +39,4 @@ export const codeNavToolSurface: ToolSurface = {
 			}),
 		),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 };

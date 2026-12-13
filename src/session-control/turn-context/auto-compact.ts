@@ -41,7 +41,8 @@ import { resolveFitOutputReserve, resolveSummaryOutputCap } from "../output-rese
 import type { LiveContextEstimate } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import { visibleMessages } from "./helpers.js";
-import { sha256Json, type TurnContextScope } from "./scope.js";
+import type { TurnContextAfterProvider } from "./scope.js";
+import { sha256Json } from "./scope.js";
 
 const AUTO_COMPACT_FAILURE_LIMIT = 3;
 
@@ -88,7 +89,7 @@ type EmitCompactionActivity = (
 	},
 ) => void;
 
-type CompactionRoute = ReturnType<TurnContextScope["routeCompaction"]>;
+type CompactionRoute = ReturnType<TurnContextAfterProvider["routeCompaction"]>;
 
 /** What the summary phase of one automatic compaction reads from the pass that led to it. */
 interface AutoCompactPass {
@@ -124,7 +125,7 @@ interface AutoCompactPass {
 
 /** The automatic compaction pass up to its summary: the pressure checks, the holds and the eviction stage. */
 export function createTurnContextAutoCompact(
-	shared: TurnContextScope,
+	shared: TurnContextAfterProvider,
 	compaction: CompactionLifecycle,
 	contextFold: ContextFold,
 	summarizeHistory: (pass: AutoCompactPass) => Promise<boolean>,
@@ -562,7 +563,7 @@ export function createTurnContextAutoCompact(
  */
 async function prepareChatRouteLivePrefix(
 	agentRuntime: AgentRuntime,
-	lastMainRequest: TurnContextScope["state"]["lastMainRequest"],
+	lastMainRequest: TurnContextAfterProvider["state"]["lastMainRequest"],
 	snapshotConnection: string | null | undefined,
 	liveConnection: string | null | undefined,
 	signal?: AbortSignal,
@@ -582,7 +583,7 @@ async function prepareChatRouteLivePrefix(
 
 /** The summary phase of an automatic compaction: the paid summary call, its activity rail and how the pass settles. */
 export function createAutoCompactSummary(
-	shared: TurnContextScope,
+	shared: TurnContextAfterProvider,
 	compaction: CompactionLifecycle,
 	contextFold: ContextFold,
 	emitCompactionActivity: EmitCompactionActivity,
@@ -802,7 +803,7 @@ export function createAutoCompactSummary(
 							? {
 									providerCompaction: async (observe: CompactInput["onCall"], callTelemetry?: CallMessageObserver) => {
 										// A fresh process has history before its first prompt compile; native must use the main prefix (#423).
-										await shared.controller.ensureSessionPrompt(agentRuntime, false, undefined, true);
+										await shared.late.controller.ensureSessionPrompt(agentRuntime, false, undefined, true);
 										const timestamp = new Date().toISOString();
 										const sessionId = deps.session?.current()?.id;
 										return compactEngineCodex(agentRuntime.agent, {
@@ -1026,7 +1027,7 @@ export function createAutoCompactSummary(
 			await deps.session.checkpoint("context-summary");
 			if (originSession !== deps.session.current()?.id || originNavigation !== shared.navigationEpoch)
 				throw new Error("Context ownership changed during checkpoint.");
-			shared.notifyMemoryCommit(checkpointId, "summary", "summarized");
+			shared.late.notifyMemoryCommit(checkpointId, "summary", "summarized");
 		}
 
 		const { tokensBefore, tokensAfter } = await contextFold.publishCheckpoint({

@@ -30,6 +30,7 @@ import {
 	type StoreTagClass,
 } from "../../domains/store/index.js";
 import { buildPutRecord, putHashObservation } from "../../domains/store/provenance.js";
+import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import { STORE_OBSERVATION_SELF_CAP_BYTES } from "../gateway/caps.js";
 import {
 	commitObservationReservation,
@@ -40,7 +41,7 @@ import {
 	reserveObservation,
 } from "../observation.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
-import type { ToolResult, ToolSpec } from "../tool-spec.js";
+import type { ToolResult } from "../tool-spec.js";
 import {
 	prepareStoreAdmissionArguments,
 	prepareStoreArguments,
@@ -454,7 +455,7 @@ async function runOp(
 	return { payload: { ref: `${tag}:${blob}`, removed: true }, unit: "results", shown: 1, total: 1 };
 }
 
-export function createStoreTool(deps: StoreToolDeps): ToolSpec {
+export function createStoreTool(deps: StoreToolDeps): BuiltinToolSurface {
 	const getCwd = deps.getCwd ?? (() => process.cwd());
 	return {
 		...storeToolSurface,

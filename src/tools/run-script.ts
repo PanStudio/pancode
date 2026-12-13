@@ -36,6 +36,7 @@ import type { StoreBackend } from "../domains/store/backend.js";
 import { CommandOutputMask, maskCommandOutput } from "../lib/output-mask/output-mask.js";
 import { findExecutableOnPath, resolvePython3Command } from "../lib/programs/resolve.js";
 import { isSecretArgKey } from "../lib/secrets/redaction.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { runScriptCwd } from "./path-utils.js";
 import {
 	ENV_KEY_PATTERN,
@@ -48,7 +49,7 @@ import {
 	type RunScriptInterpreter,
 	runScriptToolSurface,
 } from "./run-script-surface.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 import { formatSize } from "./truncate.js";
 import { byteLength } from "./truncate-utf8.js";
 
@@ -747,7 +748,7 @@ class ByteLogMask {
 	}
 }
 
-export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
+export function createRunScriptTool(deps: RunScriptToolDeps = {}): BuiltinToolSurface {
 	const getWorkspaceRoot = deps.getWorkspaceRoot ?? (() => process.cwd());
 	return {
 		...runScriptToolSurface,

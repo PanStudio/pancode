@@ -28,7 +28,7 @@ import {
 	CollectivesFollowResult,
 	CollectivesSnapshot,
 } from "../../contracts/collectives.js";
-import { ConnectionProbe, SessionConnections } from "../../contracts/connections.js";
+import { ConnectionProbe, SessionConnections, SessionModels } from "../../contracts/connections.js";
 import { WireContextLedger } from "../../contracts/context-ledger.js";
 import { ContextOperationStatus } from "../../contracts/context-work.js";
 import type { ElicitationSubmission } from "../../contracts/elicitation.js";
@@ -77,6 +77,7 @@ import {
 	ACP_COLLECTIVES_SNAPSHOT_METHOD,
 	ACP_COMMANDS_INVOKE_METHOD,
 	ACP_COMMANDS_LIST_METHOD,
+	ACP_CONNECTION_MODEL_LIMIT,
 	ACP_CONNECTIONS_LIST_METHOD,
 	ACP_CONNECTIONS_PROBE_METHOD,
 	ACP_CONTEXT_LEDGER_METHOD,
@@ -92,6 +93,7 @@ import {
 	ACP_HANDOFF_PREPARE_METHOD,
 	ACP_HUB_RELOAD_METHOD,
 	ACP_MEMORY_PROPOSE_METHOD,
+	ACP_MODELS_LIST_METHOD,
 	ACP_SESSION_CANCEL_METHOD,
 	ACP_SESSION_FORK_METHOD,
 	ACP_SESSION_INTERRUPT_METHOD,
@@ -804,10 +806,27 @@ export class Supervisor {
 		const config = this.snapshot(id).config;
 		const option = config?.options.find((row) => row.id === body.configId);
 		if (!option) throw new AppProblem("conflict", "This PanCode build does not offer that conversation control.");
-		if (Buffer.byteLength(body.value) > 256 || !option.options.some((row) => row.value === body.value))
+		if (Buffer.byteLength(body.value) > 256)
 			throw new AppProblem("validation", "Choose a value PanCode reports for this conversation.");
+		const listed = option.options.some((row) => row.value === body.value);
 		this.configuring.add(id);
 		try {
+			if (!listed) {
+				const connection =
+					config?.options.find((row) => row.id === "connection")?.currentValue ?? config?.connection ?? null;
+				const allowed =
+					body.configId === "model" &&
+					// The options carry at most this many models, so only a full list can be missing one.
+					option.options.length >= ACP_CONNECTION_MODEL_LIMIT &&
+					entry.client.capabilities.connections?.models === true &&
+					(await this.models(id)).rows.some(
+						(row) =>
+							row.selectable &&
+							row.model === body.value &&
+							(connection !== null ? row.connection === connection : row.connectionActive),
+					);
+				if (!allowed) throw new AppProblem("validation", "Choose a value PanCode reports for this conversation.");
+			}
 			const next = await entry.client.setConfig(id, body);
 			this.publish({ type: "session.configured", payload: { resource: id, revision: this.revision(id), config: next } });
 			return next;
@@ -829,6 +848,11 @@ export class Supervisor {
 		if (!Value.Check(SessionConnections, projected))
 			throw new AppProblem("upstream_acp", "PanCode returned an invalid connection list.");
 		return projected;
+	}
+	models(id: string) {
+		if (!this.active(id).client.capabilities.connections?.models)
+			throw new AppProblem("unsupported", "This PanCode build does not expose the model picker list.");
+		return this.projected(id, ACP_MODELS_LIST_METHOD, {}, SessionModels);
 	}
 	probe(id: string, connectionId: string) {
 		if (!this.active(id).client.capabilities.connections?.probe)

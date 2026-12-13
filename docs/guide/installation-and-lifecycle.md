@@ -513,7 +513,7 @@ The core files are created automatically during the first run. `settings.yaml` a
 | **Config** | `credentials.yaml.lock` | Lockfile used during credentials updates to prevent file corruption. When `credentials.yaml` is a symlink to a shared file, the lock sits beside the real file, so every home that links to it shares one lock. | Ephemeral | Auto-removed. |
 | **Config** | `extensions/defaults.json` | The bundled packages this home has been given, so a removed one is not installed again. See [Bundled packages](panhub.md#bundled-packages). | `0o600` (rw-------) | Removed by uninstall (unless `--keep-config`). |
 | **Config** | `workspace-trust/` | Project approvals from `pancode config trust`, one record per workspace. Operator decisions rather than disposable state, so they survive `reset --state` and `uninstall --keep-config`. | `0o600` (rw-------) | Removed by uninstall (unless `--keep-config`) and by `reset --all`. |
-| **State** | `home.json` | Install metadata: PanCode version, node, platform, `installedAt` (written once at first install) or `repairedAt` (when metadata is reconstructed over a preexisting config, data, or state root), `upgradedAt` and `upgradedFrom` (stamped on a version change), `noticedVersion` (the version whose one-time upgrade notice the interactive launch has shown), and `containedYoloNoticedAt` (when the one-time contained-yolo notice was shown; the notice never writes `settings.yaml`). | `0o600` (rw-------) | Removed by uninstall / `reset --state`. |
+| **State** | `home.json` | Install metadata: PanCode version, node, platform, `installedAt` (written once at first install) or `repairedAt` (when metadata is reconstructed over a preexisting config, data, or state root), `upgradedAt` and `upgradedFrom` (stamped on a version change), `noticedVersion` (the version whose one-time post-upgrade What's new page and fixed-report thank-you notices have been claimed), and `containedYoloNoticedAt` (when the one-time contained-yolo notice was shown; the notice never writes `settings.yaml`). | `0o600` (rw-------) | Removed by uninstall / `reset --state`. |
 | **Data** | `memory/records.json` | Long-term learning memories (up to 500 records) proposed/approved from runs. At the cap a write evicts undecided proposals first; a record this build cannot read is dropped at the next store write. A store of another version is never touched and reads as an error. `doctor` names a partly unreadable store, and `doctor --fix` rewrites it without the records this build cannot read. | `0o600` (rw-------) | Removed by uninstall / `reset --data`. |
 | **Data** | `tools/<id>/<version>/` | One pinned external program PanCode downloaded on request (`pancode programs install <id>`), with its upstream license text and a `pancode-install.json` recording url, sha256, platform and install time. Binaries `0o755`, documents `0o644`. Only the pinned version is kept: a successful install prunes the versions it supersedes. | `0o755` dir | `pancode programs remove <id>` deletes every version of one tool; removed by uninstall / `reset --data`. |
 | **Data** | `tools/panterm/<version>/` | The PanCode window (`0.5.32-10`), placed beside PanCode by the installers on Linux x64 with glibc 2.28 or newer (requiring `libxkbcommon.so.0`, plus `libxkbcommon-x11.so.0` and `libxcb-xkb.so.1` on X11), macOS (under `bundle.noindex/PanTerm.app`) and native Windows, with its license files and a `pancode-install.json`. Each PanCode build runs only the exact window version it ships. Under WSL the installer places the Windows build under `%LOCALAPPDATA%\PanCode\PanTerm\` instead. The app launcher's PanCode entry opens PanCode in it. | `0o755` dir | Removed by uninstall. |
@@ -845,15 +845,18 @@ another method:
 | Any method, with the desktop app's background service installed from another one | Leaves the desktop app running from the installation it belongs to and prints the `gui background install --handover` command to move it when you choose. |
 | A newer version of the same installation | Prints `pancode gui background restart` for the background app. |
 
-#### Upgrade notice
+#### What's new after an upgrade
 
-The first interactive launch after the recorded version changes shows one sticky
-notice, `pancode: upgraded <from> → <to>. What changed is in CHANGELOG.md, section <to>.`,
-and stamps `noticedVersion` in the state `home.json` so it appears once per
-version. When the new version lists changes at the keyboard, the notice names them
-after `What changed at the keyboard:` and ends with `Full notes: CHANGELOG.md, section <to>.`
-It follows any version change, whether `upgrade`, a package manager or a
-background update made it.
+The first interactive launch after an upgrade claims the version transition by
+stamping `noticedVersion` in the state `home.json` so it runs once per version.
+When any release between the previous version and the running one carries a
+`### What's new` block in `CHANGELOG.md`, PanCode opens a scrollable `What's new
+in PanCode <to>` page covering those releases newest first (or appends it as one
+notice in screen-reader and ASCII modes); press `Esc` or `Enter` to close. Set
+`interface.whatsNew: false` to stop the automatic page, and run `/whatsnew` at
+any time to view the current release's page. Releases without a `### What's new`
+block show no page. Non-interactive runs (`pancode run`, ACP and headless
+surfaces) leave the transition unclaimed for the next interactive start.
 
 #### Quiet update hints
 

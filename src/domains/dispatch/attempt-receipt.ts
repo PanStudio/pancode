@@ -103,7 +103,13 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		// A wrapper whose result never arrived still counts once.
 		for (const wrapper of gatewayFinishes.values()) recordToolFinish(toolStats, wrapper);
 		gatewayFinishes.clear();
-		const toolActivity = summarizeToolActivity(toolStats, (tool) => safety.classify({ tool }).actionClass);
+		const checkFreshness = runEffects.checkFreshness();
+		const effectsSnapshot = runEffects.snapshot();
+		const rawToolActivity = summarizeToolActivity(toolStats, (tool) => safety.classify({ tool }).actionClass);
+		const toolActivity =
+			!rawToolActivity.mutatingSucceeded && effectsSnapshot.mutatedPaths.size > 0
+				? { ...rawToolActivity, mutatingSucceeded: true }
+				: rawToolActivity;
 		// A run that exits 0 with zero successful tool calls keeps its
 		// succeeded outcome (the harness cannot judge semantic completion),
 		// but the receipt must not stay silent about the empty trail.
@@ -116,8 +122,6 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		const safetyMetadata = safety.policy?.metadata() ?? null;
 		const protectedArtifacts = protectedArtifactReceiptSummary(attempt.spec.protectedArtifactState);
 		const finalToolStats = snapshotToolStats(toolStats);
-		const checkFreshness = runEffects.checkFreshness();
-		const effectsSnapshot = runEffects.snapshot();
 		const typedValidations = [
 			...typedValidationFactsFromVerifyCalls(finalToolStats, verifyCalls.calls, checkFreshness),
 			...typedValidationFactsFromObservedEffects(effectsSnapshot),

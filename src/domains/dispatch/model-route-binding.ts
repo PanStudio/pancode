@@ -123,9 +123,9 @@ export async function openWorkerModelRoute(
 ): Promise<OpenWorkerModelRoute> {
 	const upstream = workerModelOrigin(connection);
 	if (upstream === null) throw new Error(`dispatch: connection ${connection.connection.id} has no model URL to route`);
-	const resolve = async (rejectedApiKey?: string) => {
+	const resolveWith = async (rejectedApiKey?: string, requestSignal?: AbortSignal) => {
 		const auth = await providers.auth.resolveForConnection(connection.connection, connection.runtime, {
-			...(signal !== undefined ? { signal } : {}),
+			...(requestSignal !== undefined ? { signal: requestSignal } : {}),
 			...(rejectedApiKey !== undefined ? { rejectedApiKey } : {}),
 		});
 		if (!auth.available || !auth.apiKey) throw noCredential(connection.connection, auth.detail);
@@ -134,14 +134,20 @@ export async function openWorkerModelRoute(
 			...(connection.connection.auth?.headers !== undefined ? { headers: connection.connection.auth.headers } : {}),
 		};
 	};
-	const first = await resolve();
+	// Only the initial startup resolution uses the admission signal; post-launch refreshes on a live
+	// detached worker must stay independent if a queued sibling's startup admission is canceled later.
+	const first = await resolveWith(undefined, signal);
 	const { createModelRoute, modelRouteSurrogate } = await import("../../core/sandbox/egress/model-route.js");
 	const surrogate = modelRouteSurrogate(upstream.api, first.apiKey);
 	if (surrogate === null)
 		throw new Error(
 			`dispatch: worker isolation needs the ChatGPT account in the ${connection.runtime.id} login of connection ${connection.connection.id}; sign in again with /login ${connection.runtime.id}`,
 		);
-	const route = createModelRoute({ origin: upstream.origin, surrogate, resolve });
+	const route = createModelRoute({
+		origin: upstream.origin,
+		surrogate,
+		resolve: (rejectedApiKey) => resolveWith(rejectedApiKey),
+	});
 	return {
 		binding: { origin: upstream.origin, route: `http://127.0.0.1:${MODEL_ROUTE_PORT}`, surrogate },
 		serve: (listener) => route.serve(listener),

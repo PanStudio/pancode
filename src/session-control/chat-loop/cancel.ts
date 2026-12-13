@@ -26,25 +26,15 @@ function boundaryStopRank(stop: ChatCancelOptions): number {
 export function createChatLoopCancel(
 	loop: Pick<
 		ChatLoopScope,
-		| "api"
-		| "boundaryStop"
+		| "late"
 		| "context"
 		| "continuity"
 		| "deps"
-		| "disposed"
 		| "emitFooterNotice"
 		| "emitNotice"
-		| "guardStoppedOwner"
 		| "keepalive"
-		| "machineTurnRunning"
-		| "operatorStopSerial"
-		| "pendingCompactionPaint"
-		| "pendingMachineCancellation"
-		| "pendingPreTurnRead"
-		| "pendingVisionSidecar"
 		| "queues"
 		| "recovery"
-		| "submitOwner"
 		| "turnRuntime"
 	>,
 	state: ChatLoopCancelState,
@@ -57,22 +47,22 @@ export function createChatLoopCancel(
 				// Mid-run the stop waits for the round's tool batch; finishTurn lands it
 				// before the next model request. Between runs nothing is in flight.
 				if (state.streaming && state.runtime?.agent.signal?.aborted !== true) {
-					if (loop.boundaryStop === null || boundaryStopRank(stop) > boundaryStopRank(loop.boundaryStop))
-						loop.boundaryStop = stop;
+					if (state.boundaryStop === null || boundaryStopRank(stop) > boundaryStopRank(state.boundaryStop))
+						state.boundaryStop = stop;
 					return;
 				}
 				// The window stays latched for the next autonomous run; there is no turn left to cancel.
 				if (!state.streaming && stop.abortReason === AUTONOMOUS_CAP_REASON) return;
-				loop.api.cancel(stop);
+				loop.late.api.cancel(stop);
 				return;
 			}
 			// A stop now supersedes one still waiting for the tool boundary.
-			loop.boundaryStop = null;
+			state.boundaryStop = null;
 			// A submit admitted before this stop (an interrupt still waiting for the prior run) must not start after it.
-			if (!isRedirectReason(options?.reason)) loop.operatorStopSerial += 1;
-			const machineCancellation = loop.pendingMachineCancellation;
-			loop.pendingMachineCancellation = null;
-			const preserveQueue = machineCancellation !== null && machineCancellation === loop.machineTurnRunning;
+			if (!isRedirectReason(options?.reason)) state.operatorStopSerial += 1;
+			const machineCancellation = state.pendingMachineCancellation;
+			state.pendingMachineCancellation = null;
+			const preserveQueue = machineCancellation !== null && machineCancellation === state.machineTurnRunning;
 			// An operator who already stopped this turn keeps it stopped: a guard
 			// stop racing in after the Esc must not read as the guard's, or yolo
 			// would continue the turn (R2-safety-secrets-20). A turn-budget roll is the guard's boundary stop too:
@@ -80,17 +70,17 @@ export function createChatLoopCancel(
 			const wasCanceledByOperator =
 				state.activeInterruptReason !== null && state.activeInterruptSource === "stream_cancel";
 			const guardSource = options?.source === "loop_guard" || options?.source === "tool_budget";
-			loop.guardStoppedOwner = guardSource && !wasCanceledByOperator ? loop.submitOwner : null;
-			loop.submitOwner?.abort();
+			state.guardStoppedOwner = guardSource && !wasCanceledByOperator ? state.submitOwner : null;
+			state.submitOwner?.abort();
 			deps.loopGuard?.setOperatorRepeatTurn(null);
 			turnRuntime.cancelRunWatchdog();
 			continuity.cancel();
 			// The cancelled run's request is no longer the prefix anything extends. An interrupt keeps the loop's turn active
 			// while its replacement prepares, so the keepalive must stop here rather than when the last submit settles.
 			loop.keepalive.cancel();
-			loop.pendingPreTurnRead?.abort();
-			loop.pendingVisionSidecar?.abort();
-			loop.pendingCompactionPaint?.abort();
+			state.pendingPreTurnRead?.abort();
+			state.pendingVisionSidecar?.abort();
+			state.pendingCompactionPaint?.abort();
 			const wasStreaming = state.streaming;
 			context.cancelCompaction();
 			recovery.cancelRetryCountdown();
@@ -122,24 +112,30 @@ export function createChatLoopCancel(
 			}
 			state.runtime?.agent.abort();
 			if (wasStreaming && !wasCanceledByOperator && (options?.source ?? "stream_cancel") === "stream_cancel") {
-				const sessionId = loop.api.getSessionId();
-				const settled = loop.api.whenSettled();
+				const sessionId = loop.late.api.getSessionId();
+				const settled = loop.late.api.whenSettled();
 				// #425: publish after stream closure so the notice cannot split the aborted assistant entry.
 				void import("../../domains/dispatch/detached-batches.js")
 					.then(async ({ listDetachedBatches }) => {
 						await settled;
-						if (loop.disposed || loop.api.getSessionId() !== sessionId) return;
+						if (state.disposed || loop.late.api.getSessionId() !== sessionId) return;
 						const batches = listDetachedBatches().filter(
 							(batch) => batch.sessionId === sessionId && (sessionId !== null || batch.cwd === process.cwd()),
 						);
-						if (batches.length === 0) return;
-						emitNotice(
-							`Main turn cancelled. Detached batches continue independently: ${batches.map((batch) => batch.id).join(", ")}. ` +
-								'Collect with monitor(mode="collect", batch_id="<batch-id>"); abort a worker with steer(action="cancel", run_id="<run-id>"). ' +
-								"Collect existing results or explicitly re-run failed assignments before replacing their work.",
-							"info",
-							"dispatch.detached-continues",
-						);
+						const shells = (deps.backgroundWork?.list() ?? []).filter((shell) => shell.state === "running");
+						const parts: string[] = [];
+						if (batches.length > 0) {
+							parts.push(
+								`Detached batches continue independently: ${batches.map((batch) => batch.id).join(", ")}. ` +
+									'Collect with monitor(mode="collect", batch_id="<batch-id>"); abort a worker with steer(action="cancel", run_id="<run-id>"). ' +
+									"Collect existing results or explicitly re-run failed assignments before replacing their work.",
+							);
+						}
+						if (shells.length > 0) {
+							parts.push(`Background commands continue: ${shells.map((shell) => shell.id).join(", ")}.`);
+						}
+						if (parts.length === 0) return;
+						emitNotice(`Main turn cancelled. ${parts.join(" ")}`, "info", "dispatch.detached-continues");
 					})
 					.catch((error: unknown) => {
 						process.stderr.write(
@@ -156,7 +152,7 @@ export function createChatLoopCancel(
 						at: Date.now(),
 						reason: options?.auditReason ?? (requestedReason ? "loop guard stopped a runaway turn" : "user cancelled stream"),
 					},
-					ownerTelemetryContext({ sessionId: loop.api.getSessionId(), turnId: state.activeUserTurnId ?? undefined }),
+					ownerTelemetryContext({ sessionId: loop.late.api.getSessionId(), turnId: state.activeUserTurnId ?? undefined }),
 				);
 			}
 		},

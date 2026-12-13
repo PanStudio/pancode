@@ -8,6 +8,7 @@
 import type { DomainContext } from "../../core/domain-loader.js";
 import type { DispatchCompletedPayload } from "../../core/telemetry/live-events.js";
 import { rawDurationMs } from "../../core/timers.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { cleanupAccountedTaskWorktree, snapshotTaskWorktree } from "../../tools/task-worktree.js";
 import { receiptWithDrift, type TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import type { AgentAudience } from "../agents/spec.js";
@@ -156,6 +157,58 @@ function taskPromptTurnId(entries: ReadonlyArray<unknown>): string | undefined {
 	return undefined;
 }
 
+/**
+ * Appends synthetic succeeded edit entries for host-removed paths inside the finish window
+ * (right before `assistantTurnId` when present) so `assessFinishContract` and `.pancode/quality.yaml`
+ * evaluate deletion-only runs as real mutations rather than returning `no_mutation`.
+ */
+function entriesWithHostRemovals(
+	entries: ReadonlyArray<unknown>,
+	assistantTurnId: string | null,
+	hostRemovedPaths: ReadonlyArray<string> | undefined,
+): ReadonlyArray<unknown> {
+	if (hostRemovedPaths === undefined || hostRemovedPaths.length === 0) return entries;
+	const synthetic: unknown[] = [];
+	for (let index = 0; index < hostRemovedPaths.length; index += 1) {
+		const removedPath = hostRemovedPaths[index];
+		if (removedPath === undefined || removedPath.length === 0) continue;
+		const toolCallId = `host-remove-${index + 1}`;
+		synthetic.push(
+			{
+				kind: "message",
+				role: "tool_call",
+				turnId: toolCallId,
+				payload: {
+					name: ToolNames.Edit,
+					toolCallId,
+					args: { path: removedPath },
+				},
+			},
+			{
+				kind: "message",
+				role: "tool_result",
+				turnId: toolCallId,
+				payload: {
+					toolName: ToolNames.Edit,
+					toolCallId,
+					isError: false,
+					result: { kind: "ok" },
+				},
+			},
+		);
+	}
+	if (synthetic.length === 0) return entries;
+	const assistantIndex =
+		assistantTurnId === null
+			? -1
+			: entries.findIndex(
+					(entry) =>
+						typeof entry === "object" && entry !== null && (entry as { turnId?: unknown }).turnId === assistantTurnId,
+				);
+	if (assistantIndex < 0) return [...entries, ...synthetic];
+	return [...entries.slice(0, assistantIndex), ...synthetic, ...entries.slice(assistantIndex)];
+}
+
 /** Judges the worker's run, from its task to its last turn, against the finish contract and audits the verdict; null when it said nothing. */
 export function assessDispatchFinishContract(
 	{ safety }: Pick<RunFinishScope, "safety">,
@@ -168,20 +221,33 @@ export function assessDispatchFinishContract(
 		assistantTurnId: string | null;
 		/** The run's git helper answer at `cwd`, from its run-effects recorder. */
 		gitHelpers?: boolean;
+		/** Workspace-relative paths removed by the host on the worker's behalf. */
+		hostRemovedPaths?: ReadonlyArray<string>;
 	},
 ): DispatchFinishContractSnapshot | null {
 	if (input.assistantText.trim().length === 0) return null;
 	const { gitHelpers } = input;
 	const rigor = resolveRigor({ cwd: input.cwd, override: parseRigorOverride(process.env.PANCODE_RIGOR) });
-	const taskTurnId = taskPromptTurnId(input.entries);
-	const assessment = assessFinishContract({
-		sessionEntries: input.entries,
+	const sessionEntries = entriesWithHostRemovals(input.entries, input.assistantTurnId, input.hostRemovedPaths);
+	const taskTurnId = taskPromptTurnId(sessionEntries);
+	const rawAssessment = assessFinishContract({
+		sessionEntries,
 		assistantTurnId: input.assistantTurnId,
 		...(taskTurnId !== undefined ? { windowStartTurnId: taskTurnId } : {}),
 		workspaceRoot: input.cwd,
 		rigor,
 		...(gitHelpers === undefined ? {} : { readGitHelpers: () => gitHelpers }),
 	});
+	// Host-applied deletions are mutations of the run even though `limitation`
+	// itself is a read-class tool that `mutatingReceipts` does not count.
+	const mergedMutatedPaths =
+		input.hostRemovedPaths !== undefined && input.hostRemovedPaths.length > 0
+			? [...new Set([...rawAssessment.mutatedPaths, ...input.hostRemovedPaths])]
+			: rawAssessment.mutatedPaths;
+	const assessment: FinishContractAssessment =
+		mergedMutatedPaths === rawAssessment.mutatedPaths
+			? rawAssessment
+			: { ...rawAssessment, mutatedPaths: mergedMutatedPaths };
 	try {
 		safety.decisions.recordCompletionContract?.({
 			...(input.req.ownerSessionId ? { sessionId: input.req.ownerSessionId } : {}),

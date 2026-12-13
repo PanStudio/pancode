@@ -287,7 +287,9 @@ than your user settings:
   `templateObservationBytesPerTurnMax`) that your user settings set, but
   cannot set one you left unset.
 - It can switch the review watchdog on or make it check more often, never
-  switch it off or slow it.
+  switch it off or slow it. That includes `.pancode/settings.local.yaml`:
+  setting `safety.review.enabled: false` in user settings is what stops the
+  watchdog's verifier runs.
 - It can lower telemetry capture, never raise it.
 - It cannot carry credentials, add scratch roots, pass variables into the
   sandbox, open Unix sockets in it, change the unattended timeout, change the

@@ -54,6 +54,7 @@ import { describeCallTarget } from "../../src/lib/call-target/call-target.js";
 import { redactSecretString } from "../../src/lib/secrets/redaction.js";
 import { buildToolSecretPaths, workerSecretPaths } from "../../src/lib/secrets/secret-paths.js";
 import { bashTool } from "../../src/tools/bash.js";
+import { type BuiltinToolSurface, builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { readTool } from "../../src/tools/read.js";
 import type { PermissionRequiredMeta, ToolRegistry } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
@@ -65,6 +66,8 @@ import {
 	isolatePancodeEnvForTest,
 	scratchPancodeEnvVars,
 } from "../harness/scratch-env.js";
+
+const asBuiltin = (spec: BuiltinToolSurface) => builtin(spec, { path: `src/tools/${spec.name}.ts`, scope: "core" });
 
 // The login capture runs once per process, so each case judges its first rg in a fresh process whose login profile
 // exports the ripgrep config variable or leaves it unset.
@@ -533,7 +536,7 @@ describe("safety gate boundary", () => {
 		strictEqual(net.policy?.execRecognition, "recognized");
 
 		const registry = createRegistry({ safety, autonomy: () => "default" });
-		registry.register(bashTool);
+		registry.register(asBuiltin(bashTool));
 		const asks = cancelAsks(registry, "contract: denied");
 		await registry.invoke(bashCall(command));
 		strictEqual(asks() > 0, true);
@@ -618,7 +621,7 @@ describe("safety gate boundary", () => {
 			for (const entry of cases) {
 				const registry = createRegistry({ safety: entry.safety, principal: "worker", autonomy: () => "default" });
 				for (const spec of [readTool, writeTool, bashTool]) {
-					registry.register({ ...spec, run: async () => ({ kind: "ok", output: "stub" }) });
+					registry.register(asBuiltin({ ...spec, run: async () => ({ kind: "ok", output: "stub" }) }));
 				}
 				const asks = cancelAsks(registry, "contract: denied");
 				const verdict = await registry.invoke(
@@ -657,7 +660,7 @@ describe("safety gate boundary", () => {
 	it("keeps a safety-net confirmation rail operator-only so a main-issued grant cannot clear it", async () => {
 		const safety = createWorkerSafety({ cwd: scratch });
 		const registry = createRegistry({ safety, principal: "worker", autonomy: () => "default" });
-		const executed = countExecutions(registry, [bashTool], "stub");
+		const executed = countExecutions(registry, [asBuiltin(bashTool)], "stub");
 		const parks: Array<{ decision: SafetyDecision; meta: PermissionRequiredMeta }> = [];
 		registry.onPermissionRequired((_call, decision, meta) => {
 			parks.push({ decision, meta });
@@ -785,7 +788,7 @@ describe("safety gate boundary", () => {
 		];
 		for (const level of ["default", "yolo"] as const) {
 			const registry = createRegistry({ safety: createWorkerSafety({ cwd: scratch }), autonomy: () => level });
-			const executed = countExecutions(registry, [writeTool, bashTool], "admitted");
+			const executed = countExecutions(registry, [asBuiltin(writeTool), asBuiltin(bashTool)], "admitted");
 			const approvals = cancelAsks(registry, "No operator approval in this contract");
 			for (const call of calls) {
 				strictEqual((await registry.invoke(call)).kind, level === "yolo" ? "ok" : "blocked", JSON.stringify(call));
@@ -814,7 +817,7 @@ describe("safety gate boundary", () => {
 		for (const confined of [false, true]) {
 			const safety = createWorkerSafety({ cwd: scratch, ...(confined ? { sandboxConfinesWrites: true } : {}) });
 			const registry = createRegistry({ safety, autonomy: () => "default" });
-			const executed = countExecutions(registry, [bashTool], "admitted");
+			const executed = countExecutions(registry, [asBuiltin(bashTool)], "admitted");
 			cancelAsks(registry, "workers run non-interactively");
 			strictEqual((await registry.invoke(readback)).kind, confined ? "ok" : "blocked");
 			if (!confined) strictEqual(safety.evaluate(readback).policy?.ruleId, "bash-hidden-content");
@@ -879,7 +882,7 @@ describe("safety gate boundary", () => {
 		mkdirSync(join(scratch, ".pancode", "skills", "example"), { recursive: true });
 		writeFileSync(target, "Operator instructions.\n");
 		const registry = createRegistry({ safety: createWorkerSafety({ cwd: scratch }), autonomy: () => "yolo" });
-		registry.register(writeTool);
+		registry.register(asBuiltin(writeTool));
 		const denied = await registry.invoke({
 			tool: ToolNames.Write,
 			args: { path: target, content: "Model replacement." },
@@ -1830,8 +1833,8 @@ describe("safety gate boundary", () => {
 			for (const { tool } of flowCalls) {
 				registry.register({ ...readTool, name: tool as typeof readTool.name, baseActionClass: "read", run: run("ran") });
 			}
-			registry.register({ ...writeTool, run: run("wrote") });
-			registry.register({ ...bashTool, run: run("ran") });
+			registry.register(asBuiltin({ ...writeTool, run: run("wrote") }));
+			registry.register(asBuiltin({ ...bashTool, run: run("ran") }));
 			return { safety, registry, executed: () => executed };
 		};
 
@@ -1925,7 +1928,7 @@ describe("safety gate boundary", () => {
 		strictEqual(staleRefusal.includes(canonicalPolicy), true, staleRefusal);
 		strictEqual(staleRefusal.includes("pancode config trust safety"), true, staleRefusal);
 		const staleRegistry = createRegistry({ safety: staleSafety, autonomy: () => "default" });
-		staleRegistry.register({ ...readTool, run: async () => ({ kind: "ok", output: "ok" }) });
+		staleRegistry.register(asBuiltin({ ...readTool, run: async () => ({ kind: "ok", output: "ok" }) }));
 		strictEqual((await staleRegistry.invoke({ tool: ToolNames.Read, args: { path: "a.txt" } })).kind, "blocked");
 
 		// Recovery 1 (sources > 0): approving the fixed file overwrites the stale snapshot and restores reads.
@@ -1934,7 +1937,7 @@ describe("safety gate boundary", () => {
 		strictEqual(recoveredWithSources.policy?.informationFlow?.().refusal, null);
 		strictEqual(recallApprovedFlowPolicy(canonicalRoot).kind, "approved");
 		const okRegistry = createRegistry({ safety: recoveredWithSources, autonomy: () => "default" });
-		okRegistry.register({ ...readTool, run: async () => ({ kind: "ok", output: "ok" }) });
+		okRegistry.register(asBuiltin({ ...readTool, run: async () => ({ kind: "ok", output: "ok" }) }));
 		strictEqual((await okRegistry.invoke({ tool: ToolNames.Read, args: { path: "a.txt" } })).kind, "ok");
 
 		// Recovery 2 (sources === 0): approving a policy with no sources removes even a bad-JSON snapshot.

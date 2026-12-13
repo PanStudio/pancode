@@ -10,7 +10,12 @@ import { compileExecutionPlan, type ExecutionPlanAgentStep } from "../domains/di
 import { executePlan } from "../domains/dispatch/execution-scheduler.js";
 import { type LiveCollectiveHandle, revisedStepRequest } from "../domains/dispatch/live-collectives.js";
 import { dispatchOwnerOf } from "../domains/dispatch/ownership.js";
-import { fallbackProgressBus, type RegisteredDispatchToolDeps, sessionLedgerId } from "./dispatch-call.js";
+import {
+	fallbackProgressBus,
+	isAdmissionCancellation,
+	type RegisteredDispatchToolDeps,
+	sessionLedgerId,
+} from "./dispatch-call.js";
 import {
 	closeWhenSettled,
 	openPeerLedger,
@@ -170,8 +175,11 @@ async function runDetachedCollective(
 	const byStep = new Map<string, DispatchRequest>(
 		steps.map((step, index) => [step.id, structuredClone(requests[index] as DispatchRequest)]),
 	);
+	const providedOwnerId = options?.reservationOwnerId;
 	const initialStepIds = steps.map((step) => step.id);
 	const startedByStep = new Map<string, DetachedBatchRun>();
+	const canceledInitialSteps = new Map<string, unknown>();
+	const canceledAssignmentIds = new Set<string>();
 	let openedHandle: LiveCollectiveHandle | undefined;
 	let startupDone = false;
 	let resolveStartup: () => void = () => {};
@@ -182,12 +190,25 @@ async function runDetachedCollective(
 	});
 	const checkStartupReady = (): void => {
 		if (startupDone) return;
-		if (openedHandle !== undefined && initialStepIds.every((id) => startedByStep.has(id))) {
+		if (
+			openedHandle !== undefined &&
+			initialStepIds.every((id) => startedByStep.has(id) || canceledInitialSteps.has(id))
+		) {
 			startupDone = true;
-			resolveStartup();
+			if (startedByStep.size > 0) {
+				resolveStartup();
+			} else {
+				const firstCancel = canceledInitialSteps.values().next().value;
+				try {
+					if (providedOwnerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(providedOwnerId);
+				} catch (rollbackError) {
+					reportDispatchDiagnostic("rollback unconsumed detached reservation", rollbackError);
+				} finally {
+					rejectStartup(firstCancel ?? new Error("detached collective canceled before any run started"));
+				}
+			}
 		}
 	};
-	const providedOwnerId = options?.reservationOwnerId;
 	let providedOwnerUsed = false;
 	let syntheticReserveSeq = 0;
 	const launchedSteps = new Set<string>();
@@ -279,7 +300,35 @@ async function runDetachedCollective(
 				...(useReservation ? { reservation } : {}),
 				...place,
 			};
-			const handle = await deps.dispatch.dispatch(request, undefined, { detached: true });
+			let handle: Awaited<ReturnType<typeof deps.dispatch.dispatch>>;
+			try {
+				handle = await deps.dispatch.dispatch(request, undefined, { detached: true });
+			} catch (error) {
+				if (isAdmissionCancellation(error)) {
+					// Keep already-started detached siblings running; settle only this queued step as canceled.
+					const detail = error instanceof Error ? error.message : String(error);
+					if (initialStepIds.includes(step.id)) {
+						canceledInitialSteps.set(step.id, error);
+						checkStartupReady();
+					}
+					const canceledId = `canceled-${step.id}`;
+					canceledAssignmentIds.add(canceledId);
+					return {
+						assignmentId: canceledId,
+						result: Promise.resolve({
+							stepId: step.id,
+							assignmentId: canceledId,
+							terminalRunId: "",
+							runDigest: "",
+							output: "",
+							succeeded: false,
+							integrityValid: true,
+							failureReason: detail,
+						}),
+					};
+				}
+				throw error;
+			}
 			if (initialStepIds.includes(step.id)) {
 				startedByStep.set(step.id, {
 					runId: handle.runId,
@@ -302,7 +351,10 @@ async function runDetachedCollective(
 				})),
 			};
 		},
-		cancel: (assignmentId, reason) => deps.dispatch.abort(assignmentId, reason),
+		cancel: (assignmentId, reason) => {
+			if (canceledAssignmentIds.has(assignmentId)) return;
+			deps.dispatch.abort(assignmentId, reason);
+		},
 		release: (ownerId) => {
 			if (providedOwnerId !== undefined && ownerId === providedOwnerId) deps.dispatch.reservations?.release(ownerId);
 		},
@@ -332,7 +384,9 @@ async function runDetachedCollective(
 		reportDispatchDiagnostic("detached collective scheduler", error);
 	});
 
-	const runs = initialStepIds.map((id) => startedByStep.get(id) as DetachedBatchRun);
+	const startedStepIds = initialStepIds.filter((id) => startedByStep.has(id));
+	const canceledStepIds = initialStepIds.filter((id) => canceledInitialSteps.has(id));
+	const runs = startedStepIds.map((id) => startedByStep.get(id) as DetachedBatchRun);
 	const assignmentIds = runs.map((run) => run.assignmentId);
 	const collectiveRef =
 		openedHandle === undefined ? null : { ledger: openedHandle.ledgerId, collective: openedHandle.collectiveId };
@@ -344,7 +398,8 @@ async function runDetachedCollective(
 		assignmentIds,
 		sessionId,
 		collective: collectiveRef,
-		stepIds: initialStepIds,
+		stepIds: startedStepIds,
+		...(canceledStepIds.length > 0 ? { canceledStepIds } : {}),
 	});
 }
 
@@ -374,7 +429,20 @@ export async function runDetached(
 	const peers = requests.length > 1 ? await openPeerLedger(ledger, requests, "dispatch detached batch") : null;
 	const lone = peers === null ? await openSerializedLedger(ledger, requests, "dispatch detached", false) : null;
 	const ledgered = peers === null ? seatSerialized(lone, requests) : seatRequests(peers, requests);
-	const handle = await deps.dispatch.dispatchBatch(ledgered, { detached: true });
+	let handle: Awaited<ReturnType<typeof deps.dispatch.dispatchBatch>>;
+	try {
+		handle = await deps.dispatch.dispatchBatch(ledgered, { detached: true });
+	} catch (error) {
+		// Release reserved capacity when startup failed before any member consumed it.
+		if (options?.reservationOwnerId !== undefined) {
+			try {
+				deps.dispatch.reservations?.rollbackUnconsumed(options.reservationOwnerId);
+			} catch (rollbackError) {
+				reportDispatchDiagnostic("rollback unconsumed detached reservation", rollbackError);
+			}
+		}
+		throw error;
+	}
 	const registered = deps.runEvents.registerBatch(
 		handle,
 		ledgered.map((request) => request.agentId),
@@ -409,9 +477,10 @@ async function registerAndFormatDetachedBatch(
 		sessionId: string | null;
 		collective: { ledger: string; collective: string } | null;
 		stepIds?: ReadonlyArray<string>;
+		canceledStepIds?: ReadonlyArray<string>;
 	},
 ): Promise<ToolResult> {
-	const { batchId, runs, assignmentIds, sessionId, collective, stepIds } = input;
+	const { batchId, runs, assignmentIds, sessionId, collective, stepIds, canceledStepIds } = input;
 	// The runs are live; make their assignment records durable before returning
 	// so an immediate collect resolves the logical assignment (and any queued
 	// retry) instead of falling back to a bare, possibly-failed first attempt.
@@ -435,8 +504,12 @@ async function registerAndFormatDetachedBatch(
 		};
 	}
 	const collectiveTag = stepIds !== undefined && collective !== null ? ` collective=${collective.collective}` : "";
+	const canceledTag =
+		canceledStepIds !== undefined && canceledStepIds.length > 0
+			? ` (${canceledStepIds.length} queued canceled: ${canceledStepIds.join(", ")})`
+			: "";
 	const lines = [
-		`dispatch (detached) batch=${batchId}${collectiveTag} started ${runs.length} run(s)`,
+		`dispatch (detached) batch=${batchId}${collectiveTag} started ${runs.length} run(s)${canceledTag}`,
 		...runs.map((run, index) => {
 			const withheld = deps.dispatch.getRun(run.runId)?.projection?.withheld ?? [];
 			const stepTag = stepIds === undefined ? "" : ` task=${stepIds[index] ?? `task-${index + 1}`}`;
@@ -461,6 +534,7 @@ async function registerAndFormatDetachedBatch(
 			...(stepIds !== undefined && collective !== null
 				? { ledgerId: collective.ledger, collectiveId: collective.collective }
 				: {}),
+			...(canceledStepIds !== undefined && canceledStepIds.length > 0 ? { canceledStepIds: [...canceledStepIds] } : {}),
 			assignmentIds,
 			runs: runs.map((run, index) => ({
 				runId: run.runId,
@@ -495,11 +569,12 @@ export function registerBackgroundControl(
 	toolCallId: string | undefined,
 	plan: { label: string; refusal: string | null; fire: () => void },
 ): () => void {
-	const registry = deps.background;
+	const registry = deps.backgroundWork;
 	if (registry === undefined || toolCallId === undefined || toolCallId.length === 0) return () => {};
 	let release = (): void => {};
 	release = registry.register({
 		toolCallId,
+		level: "dispatch",
 		label: plan.label,
 		convert: () => {
 			if (plan.refusal !== null) {

@@ -3,16 +3,15 @@
 import type { DomainModule } from "../../core/domain-loader.js";
 import { createHubBundle } from "./extension.js";
 import type { ResourceLoaderOptions } from "./loader.js";
-import { HubManifest } from "./manifest.js";
 
 export const HubDomainModule: DomainModule<"hub"> = {
-	manifest: HubManifest,
+	name: "hub",
 	createExtension: createHubBundle,
 };
 
 export function createHubDomainModule(options: ResourceLoaderOptions = {}): DomainModule<"hub"> {
 	return {
-		manifest: HubManifest,
+		name: "hub",
 		createExtension: (context) => createHubBundle(context, options),
 	};
 }

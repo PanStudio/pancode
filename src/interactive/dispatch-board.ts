@@ -58,7 +58,7 @@ import {
 } from "./dispatch-run-table.js";
 import { dispatchCardBody, evidenceCardLine, progressActionLine, trustCardLines } from "./dispatch-worker-card.js";
 import { DOCK_BODY_ROWS_MAX } from "./dock.js";
-import type { FleetFailureReview } from "./footer/fleet-band.js";
+import { type FleetAttentionCounts, type FleetFailureReview, formatAttentionCounts } from "./footer/fleet-band.js";
 import {
 	centeredWindow,
 	cutRowWithEllipsis,
@@ -882,11 +882,15 @@ function pendingFailureReview(review: FleetFailureReview | undefined) {
 		target: null as DispatchBoardRow | null,
 		/** The first row of the selected run's own detail in the last layout, or -1 when none was laid out. */
 		detailLine: -1,
-		/** The count the last unread note took. */
+		/** The total unread attention count (failures + partial runs) the last unread note took. */
 		unread: 0,
+		syncUnread(): FleetAttentionCounts {
+			const counts = review?.unreadAttention() ?? { failures: 0, partials: 0 };
+			this.unread = counts.failures + counts.partials;
+			return counts;
+		},
 		unreadNote(): string | null {
-			this.unread = review?.unreadFailureCount() ?? 0;
-			return this.unread === 0 ? null : `${this.unread} unread failure${this.unread === 1 ? "" : "s"}`;
+			return formatAttentionCounts(this.syncUnread(), "unread");
 		},
 		markAllRead(rows: ReadonlyArray<DispatchBoardRow>): void {
 			for (const row of rows) review?.acknowledgeFailure(row);
@@ -900,7 +904,7 @@ function pendingFailureReview(review: FleetFailureReview | undefined) {
 			review?.acknowledgeFailure(this.target);
 			this.target = null;
 			// The rail's `r` reads this count before the next layout recounts it.
-			this.unread = review?.unreadFailureCount() ?? 0;
+			this.syncUnread();
 			return true;
 		},
 	};

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Manifest-driven domain loader.
+ * Domain loader.
  *
  * Every domain module exports:
- *   { manifest, createExtension: (ctx) => { extension, contract } }
+ *   { name, createExtension: (ctx) => { extension, contract } }
  *
  * The loader:
- *   1. Performs a topological sort on manifest dependencies.
- *   2. Instantiates each module in order, calling createExtension(ctx).
+ *   1. Checks that the list is a duplicate-free subsequence of `DOMAIN_START_ORDER`.
+ *   2. Instantiates each module in list order, calling createExtension(ctx).
  *   3. Calls extension.start() and stores the contract under the domain name.
  *   4. Passes a DomainContext to each subsequent module that exposes getContract(name),
  *      which returns ONLY the published contract, never the full extension.
@@ -17,20 +17,13 @@
  * type of each contract comes from `DomainContractMap`, never from the caller.
  */
 
-import type { DomainContractMap, DomainName } from "./domain-contracts.js";
-
+import { DOMAIN_START_ORDER, type DomainContractMap, type DomainName } from "./domain-contracts.js";
 import type { TelemetryHub } from "./telemetry/hub.js";
 import { telemetryHub } from "./telemetry/hub.js";
 import { resolveShutdownHookBudgetMs, runWithBudget, writeShutdownNotice } from "./termination.js";
 import { MAX_TIMER_DELAY_MS } from "./timers.js";
 
 export type { DomainContractMap, DomainName } from "./domain-contracts.js";
-
-/** `D` is the name space `dependsOn` may cite; tests type a loader by their own map. */
-export interface DomainManifest<N extends string = DomainName, D extends string = DomainName> {
-	name: N;
-	dependsOn: ReadonlyArray<D>;
-}
 
 /**
  * Internal lifecycle surface. Not exposed to other domains.
@@ -65,14 +58,14 @@ export interface DomainContext<M = DomainContractMap> {
 	getContract<N extends NameIn<M>>(name: N): M[N] | undefined;
 }
 
-/** A module whose manifest name is `N` and whose bundle publishes `M[N]`. */
+/** A module named `N` whose bundle publishes `M[N]`. */
 interface NamedDomainModule<N extends NameIn<M>, M = DomainContractMap> {
-	manifest: DomainManifest<N, NameIn<M>>;
+	name: N;
 	createExtension(context: DomainContext<M>): DomainBundle<M[N]> | Promise<DomainBundle<M[N]>>;
 }
 
 /**
- * Any module of the map, as a union discriminated by manifest name, so a list
+ * Any module of the map, as a union discriminated by name, so a list
  * entry is checked against the contract its own name declares.
  */
 export type DomainModule<N extends DomainName = DomainName> = { [K in N]: NamedDomainModule<K> }[N];
@@ -100,8 +93,9 @@ export async function loadDomains<M extends object = DomainContractMap>(
 	modules: ReadonlyArray<AnyDomainModule<NoInfer<M>>>,
 	options: LoadDomainsOptions = {},
 ): Promise<LoadResult<M>> {
-	const order = topoSort(modules);
-	// Written only under the module's own manifest name with the bundle its
+	const snapshot = [...modules];
+	checkStartOrder(snapshot.map((mod) => mod.name));
+	// Written only under the module's own name with the bundle its
 	// NamedDomainModule type fixes to M[name], which is what makes the read cast sound.
 	const contracts = new Map<string, unknown>();
 	const lookup = <N extends NameIn<M>>(name: N): M[N] | undefined => contracts.get(name) as M[N] | undefined;
@@ -143,9 +137,8 @@ export async function loadDomains<M extends object = DomainContractMap>(
 	let stopping: Promise<void> | undefined;
 	const stop = (signal?: AbortSignal): Promise<void> => (stopping ??= stopAll(signal));
 
-	for (const name of order) {
-		const mod = modules.find((m) => m.manifest.name === name);
-		if (!mod) continue;
+	for (const mod of snapshot) {
+		const name = mod.name;
 		if (options.beforeEach) {
 			try {
 				await options.beforeEach();
@@ -180,45 +173,24 @@ export async function loadDomains<M extends object = DomainContractMap>(
 	return { loaded, getContract: lookup, stop };
 }
 
-function topoSort(modules: ReadonlyArray<{ manifest: DomainManifest<string, string> }>): string[] {
-	const names = new Set<string>();
-	for (const { manifest } of modules) {
-		if (names.has(manifest.name)) {
-			throw new DomainLoadError("topo", new Error(`Duplicate domain: ${manifest.name}`));
+/** Throws before anything starts unless `names` is a duplicate-free subsequence of `DOMAIN_START_ORDER`. */
+function checkStartOrder(names: ReadonlyArray<string>): void {
+	const order: ReadonlyArray<string> = DOMAIN_START_ORDER;
+	let next = 0;
+	for (const name of names) {
+		const at = order.indexOf(name);
+		if (at >= next) {
+			next = at + 1;
+			continue;
 		}
-		names.add(manifest.name);
+		const reason =
+			at < 0
+				? "is not a domain"
+				: names.indexOf(name) !== names.lastIndexOf(name)
+					? "is listed twice"
+					: `must start before ${order[next - 1]}`;
+		throw new DomainLoadError("order", new Error(`${name} ${reason}; the start order is ${order.join(", ")}`));
 	}
-	const unresolved: string[] = [];
-	for (const m of modules) {
-		for (const dep of m.manifest.dependsOn) {
-			if (!names.has(dep)) unresolved.push(`${m.manifest.name} -> ${dep}`);
-		}
-	}
-	if (unresolved.length > 0) {
-		throw new DomainLoadError("topo", new Error(`Unresolved dependencies: ${unresolved.join(", ")}`));
-	}
-
-	const order: string[] = [];
-	const visited = new Set<string>();
-	const visiting = new Set<string>();
-
-	const visit = (name: string): void => {
-		if (visited.has(name)) return;
-		if (visiting.has(name)) {
-			throw new DomainLoadError("topo", new Error(`Cycle detected at ${name}`));
-		}
-		visiting.add(name);
-		const mod = modules.find((m) => m.manifest.name === name);
-		if (mod) {
-			for (const dep of mod.manifest.dependsOn) visit(dep);
-		}
-		visiting.delete(name);
-		visited.add(name);
-		order.push(name);
-	};
-
-	for (const m of modules) visit(m.manifest.name);
-	return order;
 }
 
 class DomainLoadError extends Error {

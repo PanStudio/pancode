@@ -72,6 +72,14 @@ export function successfulToolResultId(entry: unknown): string | null {
 	const result = asRecord(payload.result);
 	const details = asRecord(result?.details);
 	if (result?.kind === "error" || details?.kind === "error") return null;
+	if (
+		payload.unresolved === true ||
+		details?.unresolved === true ||
+		details?.shellFailed === true ||
+		details?.shellTimedOut === true ||
+		details?.shellAborted === true
+	)
+		return null;
 	const chainAdmission = asRecord(details?.chainAdmission);
 	if (chainAdmission?.outcome === "blocked" || chainAdmission?.outcome === "error") return null;
 	if (typeof details?.exitCode === "number" && details.exitCode !== 0) return null;
@@ -86,6 +94,7 @@ export function ranToNonzeroExitResultId(entry: unknown): string | null {
 	// A failed command settles as an error with its message in `blockReason`; only a blocked outcome is a refusal.
 	if (payload === null || payload.outcome === "blocked") return null;
 	const details = asRecord(asRecord(payload.result)?.details);
+	if (payload.unresolved === true || details?.unresolved === true) return null;
 	if (asRecord(details?.chainAdmission)?.outcome === "blocked") return null;
 	if (typeof details?.exitCode !== "number" || details.exitCode === 0) return null;
 	return stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]);

@@ -89,7 +89,7 @@ interface SubmitRunInput {
 	runtimePromptText: string;
 	images: ImageContent[] | undefined;
 	/** Appends and draws the turn; synchronous unless the append created the session (see `SubmitCommitter`). */
-	commit: () => SubmitCommit | Promise<SubmitCommit>;
+	commit: () => SubmitCommit | null | Promise<SubmitCommit | null>;
 }
 
 /**
@@ -107,10 +107,10 @@ export async function runSubmittedTurn(
 	const { options, admissionCurrent, pathMessage, agentRuntime, runtimePromptText, images } = input;
 	// A recovery sends another request without passing through submit's autonomy admission.
 	const capBlocksRecovery = (): boolean => {
-		const stop = loop.boundaryStop;
+		const stop = state.boundaryStop;
 		if (stop?.abortReason === AUTONOMOUS_CAP_REASON) {
-			loop.boundaryStop = null;
-			loop.api.cancel(stop);
+			state.boundaryStop = null;
+			loop.late.api.cancel(stop);
 			return true;
 		}
 		return (deps.autonomy?.halted() ?? null) !== null;
@@ -120,7 +120,7 @@ export async function runSubmittedTurn(
 	const startPrompt = (userTurnId: string | null): Promise<void> => {
 		// A held queue waits for the prompt's first slot; a framed batch is this prompt itself.
 		turn.promptStarted = true;
-		loop.queueSessionId = loop.api.getSessionId();
+		state.queueSessionId = loop.late.api.getSessionId();
 		if (pathMessage) messagePath.prompted(pathMessage);
 		else if (options.queuedBatch !== undefined)
 			for (const entry of options.queuedBatch.entries)
@@ -155,12 +155,15 @@ export async function runSubmittedTurn(
 			if (commit instanceof Promise)
 				// Only a submit whose append created the session waits here, for that session's writer (#434).
 				return commit.then((landed) => {
+					if (landed === null) return undefined;
 					committed = true;
 					return admissionCurrent() ? startPrompt(landed.userTurnId) : undefined;
 				});
+			if (commit === null) return Promise.resolve();
 			committed = true;
 			return startPrompt(commit.userTurnId);
 		});
+		if (!committed) return;
 		state.routeMoveSeat = false;
 		if (
 			admissionCurrent() &&

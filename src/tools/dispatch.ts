@@ -10,6 +10,7 @@ import { councilJudgeAgentId, gateDeciderAgentId, reviewDeciderAgentId } from ".
 import { requestedWriteNone } from "../domains/dispatch/obligation.js";
 import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
 import type { ToolCallDispatchRole, ToolCallDispatchTask, ToolCallLanding } from "../domains/middleware/index.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { createDispatchAdmissionController } from "./dispatch-admission.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import { DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT } from "./dispatch-plan.js";
@@ -17,7 +18,7 @@ import { playbookHookLanding } from "./dispatch-playbook.js";
 import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { buildDispatchParameters, FULL_DISPATCH_SCHEMA_COMPOSITION } from "./dispatch-schema.js";
 import type { DispatchExecutionSnapshot, DispatchToolDeps } from "./dispatch-types.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /**
  * Stable, lightweight dispatch surface. Admission remains synchronous so the
@@ -148,7 +149,7 @@ function admissionFailureResult(message: string) {
 	};
 }
 
-export function createDispatchTool(inputDeps: DispatchToolDeps): ToolSpec {
+export function createDispatchTool(inputDeps: DispatchToolDeps): BuiltinToolSurface {
 	const deps: DispatchToolDeps = {
 		...inputDeps,
 		runEvents: inputDeps.runEvents ?? createDispatchRunEventRegistry(),
@@ -168,8 +169,6 @@ export function createDispatchTool(inputDeps: DispatchToolDeps): ToolSpec {
 		// Composed once per session: council, compete, and adaptive-routing fields
 		// are advertised only when the fleet can exercise them (see dispatch-schema.ts).
 		parameters: buildDispatchParameters(deps.getSchemaComposition?.() ?? FULL_DISPATCH_SCHEMA_COMPOSITION),
-		baseActionClass: "dispatch",
-		executionMode: "sequential",
 		prepareAdmissionArguments: admission.prepareAdmissionArguments,
 		disposeAdmissionArguments: admission.disposeAdmissionArguments,
 		prepareArguments: admission.prepareArguments,

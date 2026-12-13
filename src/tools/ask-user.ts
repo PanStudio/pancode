@@ -17,6 +17,7 @@ import { ESCAPE_SCOPE_OPTION_PREFIX } from "../domains/safety/escape-scope.js";
 import { namesLeavingSandbox } from "../domains/safety/sandbox-escape.js";
 import { StringEnum } from "../engine/ai.js";
 import { type AutonomyExposure, DEFAULT_AUTONOMY_EXPOSURE } from "../lib/autonomy/autonomy.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type {
 	AskUserToolPolicy,
 	AskUserTranscriptAnswer,
@@ -25,7 +26,7 @@ import type {
 	ScriptedAnswerSource,
 	ToolInvokeOptions,
 } from "./registry/contract.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 const MAX_DECISIONS = 24;
 const DEFAULT_MAX_ROUNDS = 6;
@@ -1230,14 +1231,12 @@ function withEscapeScopeOption(
 	return next;
 }
 
-export function createAskUserTool(deps: AskUserToolDeps = {}): ToolSpec {
+export function createAskUserTool(deps: AskUserToolDeps = {}): BuiltinToolSurface {
 	return {
 		name: ToolNames.AskUser,
 		description:
 			'Ask the operator what only they can answer: a decision the request leaves open, approval of a plan, a yes or no, or whether to go further. Facts a tool can check and answers already given are not questions; greetings, thanks, and questions you can answer get a plain reply. Give each question its context and 2-4 options, each described by what choosing it leads to, recommended first; offer only options this session can carry out, never one that grants project or MCP trust or needs the operator to run a slash command (an open ask_user card holds the prompt, so the operator cannot type /trust, /mcp trust, /reload or /settings until you end the turn; when the next step is an operator slash command, end your turn naming it instead); a yes or no becomes options such as "Yes, proceed", "Yes, but change ..." and "No, instead ...", and multi_select suits choices that combine. action=ask presents questions; action=complete closes an interview that asked questions, recording the operator\'s decisions, before final prose. If the operator cancels, the turn ends: a dismissal is never approval to proceed on a guess.',
 		parameters: askUserParameters,
-		baseActionClass: "read",
-		executionMode: "sequential",
 		prepareArguments: prepareAskUserArguments,
 		async run(args, options): Promise<ToolResult> {
 			const normalized = normalizeAskUserCall(args);

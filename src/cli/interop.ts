@@ -21,10 +21,15 @@ import { runInteropInspect } from "./interop-inspect.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { leaves as interopLeaves } from "./specs/interop.js";
+
+const inspectLeaf = interopLeaves.find((leaf) => leaf.path.join(" ") === "interop inspect");
+const inspectSub = (inspectLeaf?.usage ?? "interop inspect").replace(/^interop /u, "");
+const inspectLine = `  ${inspectSub.padEnd(30)}${inspectLeaf?.summary ?? ""}`;
 
 const HELP = `pancode interop <subcommand>
 
-  inspect [--json]              show host inventory and connection state
+${inspectLine}
   adopt <host> [--kind skill|agent|prompt|plugin|mcp|hook|instructions]
                [--project|--user] [--yes|-y] [--dry-run] [--verbose] [--json]
 

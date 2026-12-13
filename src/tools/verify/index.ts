@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
-import type { ToolResult, ToolSpec } from "../tool-spec.js";
+import type { ToolResult } from "../tool-spec.js";
 import { runFrontendCheck } from "./frontend.js";
 import { captureQualitySnapshot, loadQualityPolicy, type QualitySnapshot } from "./quality-policy.js";
 import { resolveVerifyCall, type VerifyResolution } from "./resolve.js";
@@ -28,7 +29,7 @@ import { prepareVerifyArguments, verifyToolSurface } from "./surface.js";
  * exactly as a contained bash command runs.
  */
 
-export const verifyTool: ToolSpec = {
+export const verifyTool: BuiltinToolSurface = {
 	...verifyToolSurface,
 	async run(rawArgs, options): Promise<ToolResult> {
 		const args = prepareVerifyArguments(rawArgs);

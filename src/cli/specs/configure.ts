@@ -6,6 +6,7 @@ export const spec = defineCommandSpec({
 	path: ["configure"],
 	summary: "guided setup for connections, models and settings",
 	hidden: false,
+	usage: "configure",
 });
 
 /**

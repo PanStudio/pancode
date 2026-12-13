@@ -29,6 +29,7 @@ import { guidanceForSettings, renderGuidance } from "../domains/prompts/runtime-
 import { settingsRuntimeFacts } from "../domains/providers/settings-facts.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import { isFleetRoutingPath, ROUTING_PIN_HINT } from "../domains/safety/routing-settings.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type {
 	ConfigurePancodeChange,
 	ConfigurePancodeDeps,
@@ -50,7 +51,7 @@ import {
 	validateRollbackEntry,
 } from "./configure-pancode.js";
 import type { ToolSurface } from "./lazy-tool.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { ToolResult } from "./tool-spec.js";
 
 const MAX_BATCH_CHANGES = 25;
 const MAX_VALUE_BYTES = 8192;
@@ -278,7 +279,7 @@ export function configurePancodeRunner(
 	surface: ToolSurface,
 	deps: ConfigurePancodeDeps,
 	state: ConfigurePancodeState,
-): ToolSpec {
+): BuiltinToolSurface {
 	const refusal = (readOnly: boolean): string | null =>
 		configurePancodeApplyRefusal({ autonomy: deps.getAutonomy?.(), interactive: deps.interactive, readOnly });
 	const getCwd = (): string => deps.getCwd?.() ?? process.cwd();

@@ -11,7 +11,7 @@ import type { ChatSubmitOptions } from "../chat-loop.js";
 import { withSettledHistory } from "../message-list-digest.js";
 import { resolveFitOutputReserve, turnAdmissionRemedy } from "../output-reserve.js";
 import { compactCommandHint, routeCommandHint } from "../surface-hints.js";
-import type { AgentRuntime } from "../turn-state.js";
+import type { AgentRuntime, ChatLoopSubmitState } from "../turn-state.js";
 import type { ChatLoopScope } from "./scope.js";
 
 /**
@@ -66,7 +66,11 @@ interface SubmitFit {
  * session prompt compile and the preflight overflow check with its one forced compaction. Resolves null when the
  * request was refused, canceled or lost its admission; `submit` then returns.
  */
-export async function fitSubmittedTurn(loop: ChatLoopScope, input: SubmitFitInput): Promise<SubmitFit | null> {
+export async function fitSubmittedTurn(
+	loop: ChatLoopScope,
+	state: Pick<ChatLoopSubmitState, "disposed" | "submitGeneration">,
+	input: SubmitFitInput,
+): Promise<SubmitFit | null> {
 	const {
 		context,
 		deps,
@@ -122,7 +126,7 @@ export async function fitSubmittedTurn(loop: ChatLoopScope, input: SubmitFitInpu
 	} catch (err) {
 		// A new session or a dispose since submit owns the transcript now; this turn's notice and outcome
 		// row belong to the session it left, as on the turn-control and overflow paths.
-		if (generation !== loop.submitGeneration || loop.disposed) return null;
+		if (generation !== state.submitGeneration || state.disposed) return null;
 		const tokens = context.contextUsage().tokens;
 		// The cheaper stages run before the summary and may have applied, so the size is stated, not "unchanged".
 		const size = tokens !== null ? `; context at ${formatCount(tokens)} tokens` : "";
@@ -227,7 +231,7 @@ export async function fitSubmittedTurn(loop: ChatLoopScope, input: SubmitFitInpu
 				failure = error instanceof Error ? error.message : String(error);
 			})
 			.finally(endPreparationCompaction);
-		if (generation !== loop.submitGeneration || loop.disposed) return null;
+		if (generation !== state.submitGeneration || state.disposed) return null;
 		// An operator cancel is not an admission failure: record it like the
 		// pre-admission cancels above and leave no window-exceeded notice.
 		// Stop aborts the submit owner too, so the owner check alone must

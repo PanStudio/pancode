@@ -17494,6 +17494,9 @@
 												},
 												"probe": {
 													"type": "boolean"
+												},
+												"models": {
+													"type": "boolean"
 												}
 											},
 											"additionalProperties": false
@@ -26060,6 +26063,225 @@
 				}
 			}
 		},
+		"/api/sessions/{id}/models": {
+			"get": {
+				"operationId": "sessionModels",
+				"summary": "Ordered model picker rows for this ACP session",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["rows", "truncated"],
+									"properties": {
+										"rows": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": [
+													"value",
+													"connection",
+													"model",
+													"runtime",
+													"mark",
+													"rank",
+													"short",
+													"connectionActive",
+													"price",
+													"funding",
+													"dataClass",
+													"contextWindow",
+													"caps",
+													"thinkingLevels",
+													"selectable"
+												],
+												"properties": {
+													"value": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 385
+													},
+													"connection": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 128
+													},
+													"model": {
+														"type": "string",
+														"maxLength": 256
+													},
+													"label": {
+														"type": "string",
+														"maxLength": 256
+													},
+													"runtime": {
+														"type": "string",
+														"maxLength": 128
+													},
+													"mark": {
+														"anyOf": [
+															{
+																"anyOf": [
+																	{
+																		"type": "string",
+																		"const": "active"
+																	},
+																	{
+																		"type": "string",
+																		"const": "favorite"
+																	},
+																	{
+																		"type": "string",
+																		"const": "recent"
+																	},
+																	{
+																		"type": "string",
+																		"const": "default"
+																	}
+																]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"rank": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"short": {
+														"type": "boolean"
+													},
+													"connectionActive": {
+														"type": "boolean"
+													},
+													"price": {
+														"type": "string",
+														"maxLength": 128
+													},
+													"funding": {
+														"anyOf": [
+															{
+																"type": "string",
+																"const": "subscription"
+															},
+															{
+																"type": "string",
+																"const": "rates"
+															},
+															{
+																"type": "string",
+																"const": "no charge"
+															},
+															{
+																"type": "string",
+																"const": "unpriced"
+															}
+														]
+													},
+													"dataClass": {
+														"$ref": "#/components/schemas/Object_class_source_730d5da9"
+													},
+													"contextWindow": {
+														"anyOf": [
+															{
+																"type": "number",
+																"exclusiveMinimum": 0
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"caps": {
+														"type": "object",
+														"required": ["tools", "images", "reasoning"],
+														"properties": {
+															"tools": {
+																"type": "boolean"
+															},
+															"images": {
+																"type": "boolean"
+															},
+															"reasoning": {
+																"type": "boolean"
+															}
+														},
+														"additionalProperties": false
+													},
+													"thinkingLevels": {
+														"type": "array",
+														"items": {
+															"$ref": "#/components/schemas/Union_018af501"
+														},
+														"maxItems": 7
+													},
+													"selectable": {
+														"type": "boolean"
+													},
+													"refusal": {
+														"type": "string",
+														"maxLength": 256
+													}
+												},
+												"additionalProperties": false
+											},
+											"maxItems": 4096
+										},
+										"truncated": {
+											"type": "boolean"
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
 		"/api/sessions/{id}/connections/{connectionId}/probe": {
 			"post": {
 				"operationId": "probeSessionConnection",
@@ -31090,6 +31312,97 @@
 													"type": "null"
 												}
 											]
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/whats-new": {
+			"get": {
+				"operationId": "whatsNew",
+				"summary": "Release notes shown once after an upgrade or on request from Help",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "since",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"maxLength": 64
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["enabled", "sections"],
+									"properties": {
+										"enabled": {
+											"type": "boolean"
+										},
+										"sections": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": ["version", "date", "markdown"],
+												"properties": {
+													"version": {
+														"type": "string"
+													},
+													"date": {
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"markdown": {
+														"type": "string"
+													}
+												},
+												"additionalProperties": false
+											}
 										}
 									},
 									"additionalProperties": false

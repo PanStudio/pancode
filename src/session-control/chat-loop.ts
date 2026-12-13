@@ -5,6 +5,7 @@ import type { CommsRoundOutcome, CommsRoundRequest } from "../domains/attach/ind
 import type { AutonomyBoundaryAbortReason } from "../domains/safety/index.js";
 import { createConversationEggs } from "../domains/session/easter-eggs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
+import type { BackgroundWork } from "../tools/background-work.js";
 import type { SealedCompletion } from "../tools/finish.js";
 import { type AttachController, type AttachScreenPorts, createAttachController } from "./attach-host.js";
 import type { MachineTurnProjectionHost, MachineTurnRequest, MachineTurnResult } from "./job-turn-types.js";
@@ -77,7 +78,7 @@ import { createChatLoopMachineTurn } from "./chat-loop/machine-turn.js";
 import { createChatLoopNotices } from "./chat-loop/notices.js";
 import { createTurnPreparation } from "./chat-loop/preparation.js";
 import { createChatLoopRouteMove } from "./chat-loop/route-move.js";
-import type { ChatLoopScope } from "./chat-loop/scope.js";
+import type { ChatLoopBase, ChatLoopLate, ChatLoopScope } from "./chat-loop/scope.js";
 import { createChatLoopSessionCommands } from "./chat-loop/session-commands.js";
 import { createChatLoopSessionReset } from "./chat-loop/session-reset.js";
 import { createChatLoopSideRounds } from "./chat-loop/side-rounds.js";
@@ -311,6 +312,10 @@ export interface ChatSubmitOptions {
 	operatorStopSerialAtTicket?: number;
 	/** Internal: `activeSubmit` captured when `submitTracked` joined it; an interrupt awaits this run to settle. */
 	priorSubmitAtTicket?: Promise<void>;
+	/** Internal: monotonic sequence assigned by `submitTracked` so a submit never awaits itself in `sessionResetSettlement`. */
+	ticketSeq?: number;
+	/** Internal: `submitGeneration` pinned when a public submit took its ticket with no `pendingCreate` in flight. */
+	submitGenerationAtTicket?: number;
 	/** Host-owned run identity, scoped to this submit and its internal continuations. */
 	hostRun?: ToolInvokeOptions["hostRun"];
 	images?: ReadonlyArray<ImageContent>;
@@ -941,6 +946,8 @@ export interface CreateChatLoopDeps {
 	 * background registry, which holds exactly the attached calls.
 	 */
 	hasAttachedDispatch?: () => boolean;
+	/** The main session's background registry, passed into tool invocations and read by cancel notices (#58). */
+	backgroundWork?: BackgroundWork;
 	/**
 	 * True on a surface where a person is about to type the next turn. The
 	 * orchestrator wires this false for headless `run`: the pre-warm buys latency
@@ -985,6 +992,8 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 	};
 	const operatorToolLimits = snapshotTurnConstraints(deps.sessionToolLimits);
 	state.currentTurnConstraints = operatorToolLimits;
+	state.sessionToolLimits = operatorToolLimits;
+	state.promptToolLimits = operatorToolLimits;
 	const eggs = createConversationEggs({
 		identity: () => deps.session?.current()?.id ?? null,
 		ensureConversation: () => {
@@ -1013,7 +1022,9 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		preparingSubmits,
 	} = createTurnPreparation(state);
 
-	const loop: ChatLoopScope = {
+	// Filled once just before createChatLoop returns; only closures that run after that read it.
+	const late = {} as ChatLoopLate;
+	const base: ChatLoopBase = {
 		deps,
 		createAgent: deps.createAgent ?? createEngineAgent,
 		middlewareToolChoice,
@@ -1032,247 +1043,52 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		operatorToolLimits,
 		preparingSubmits,
 		currentToolInvokeOptions: (toolCallId) => toolInvokeOptions(loop, state, toolCallId),
-		sessionToolLimits: operatorToolLimits,
-		promptToolLimits: operatorToolLimits,
-		lastHistoricalImageNoticeKey: null,
-		operatorSpokeAt: 0,
-		// The session whose run the queue was typed behind; a reset within it keeps the operator's entries (#447).
-		queueSessionId: null,
-		submitOwner: null,
-		// The owner a loop guard stop aborted. The guard ended that run, not the operator's request, so yolo may still continue it (#450).
-		guardStoppedOwner: null,
-		submitGeneration: 0,
-		operatorStopSerial: 0,
-		disposed: false,
-		terminalTurnFailure: undefined,
-		turnRetryAttempts: 0,
-		providerRetryAttempts: 0,
-		/** Moves the running turn's foreground slot, which belongs to the endpoint it is using, along with its request. */
-		moveForeground: null,
-		/** A stop waiting for the running round's tool batch to settle (F-C16); cleared when the submit settles. */
-		boundaryStop: null,
-		/**
-		 * The budget that rolls the running turn into a continuation at its tool boundary (XR-6): set when a turn a
-		 * continuation follows crosses its per-turn call or observation budget, read and cleared as the turn settles.
-		 */
-		budgetRoll: null,
-		/** The interview this operator prompt closed, carried into its continuations so a complete there is already_complete (C-25). */
-		promptInterview: undefined,
-		/** The failed call behind this turn's loop lockout or stop; read once as the turn settles. */
-		loopGuardFailure: null,
-		/** The prompt template whose step policy ended this turn; read once as the turn settles. */
-		stepPolicyStop: null,
-		lastStepPipeline: null,
-		/** The running submit's runtime, where its own messages start, and whether it is a yolo continuation. */
-		stepTurnScope: null,
-		// Settlement tracking for whenSettled(): every submit still going, coerced
-		// to never reject so shutdown ordering cannot throw.
-		activeSubmit: Promise.resolve(),
-		sessionResetSettlement: Promise.resolve(),
-		machinePreparation: null,
-		machineTurnRunning: null,
-		pendingMachineCancellation: null,
-		machineHostDisposed: false,
-		nextRequestPrepared: Promise.resolve(),
-		nextRequestNavigation: 0,
-		// A submit owns the turn state machine from the moment it starts running,
-		// which is well before `state.streaming` flips: the probe, auto-compaction,
-		// and the prompt compile all happen first. The pre-warm reads this flag, not
-		// `streaming`, so it can never be the request the operator's turn queues
-		// behind.
-		turnActive: false,
-		pendingPreTurnRead: null,
-		pendingVisionSidecar: null,
-		pendingCompactionPaint: null,
-		// Operator turns the session already holds, for the outcome row's `turnIndex`.
-		// Reparsing the whole ledger every turn made the row cost grow with the session,
-		// so it is counted once per session and advanced as turns are appended;
-		// `resetForSession` clears it for /new, /resume, /fork and a park.
-		operatorTurnsBefore: null,
-		get messagePath() {
-			return messagePath;
-		},
-		get queues() {
-			return queues;
-		},
-		get middleware() {
-			return middleware;
-		},
-		get operatorMemory() {
-			return operatorMemory;
-		},
-		get semanticTitle() {
-			return semanticTitle;
-		},
-		get context() {
-			return context;
-		},
-		get persistence() {
-			return persistence;
-		},
-		get outcomeCollector() {
-			return outcomeCollector;
-		},
-		get recordRecovery() {
-			return recordRecovery;
-		},
-		get currentTurnFailure() {
-			return currentTurnFailure;
-		},
-		get recovery() {
-			return recovery;
-		},
-		get requestBudgetRoll() {
-			return requestBudgetRoll;
-		},
-		get turnRuntime() {
-			return turnRuntime;
-		},
-		get prewarm() {
-			return prewarm;
-		},
-		get prepareNextRequest() {
-			return prepareNextRequest;
-		},
-		get cancelTriage() {
-			return cancelTriage;
-		},
-		get withEndpointSlot() {
-			return withEndpointSlot;
-		},
-		get prepareOutOfTurnRound() {
-			return prepareOutOfTurnRound;
-		},
-		get routeMoveWait() {
-			return routeMoveWait;
-		},
-		get routeFit() {
-			return routeFit;
-		},
-		get continuity() {
-			return continuity;
-		},
-		get stepStarts() {
-			return stepStarts;
-		},
-		get stepPipeline() {
-			return stepPipeline;
-		},
-		get yoloContinuationDue() {
-			return yoloContinuationDue;
-		},
-		get stepTurnEnd() {
-			return stepTurnEnd;
-		},
-		get submittedTurnOrigin() {
-			return submittedTurnOrigin;
-		},
-		get continueStoppedTurn() {
-			return continueStoppedTurn;
-		},
-		get interruptRefusalReason() {
-			return interruptRefusalReason;
-		},
-		get sideCallAdmission() {
-			return sideCallAdmission;
-		},
-		get withEndpointKeySlot() {
-			return withEndpointKeySlot;
-		},
-		get sideCallJournal() {
-			return sideCallJournal;
-		},
-		get prepareCompactionPaint() {
-			return prepareCompactionPaint;
-		},
-		get operatorTurnIndex() {
-			return operatorTurnIndex;
-		},
-		get workerReceipts() {
-			return workerReceipts;
-		},
-		get recordStepPipelineSettled() {
-			return recordStepPipelineSettled;
-		},
-		get writeTurnOutcome() {
-			return writeTurnOutcome;
-		},
-		get recordCanceledBeforeAdmission() {
-			return recordCanceledBeforeAdmission;
-		},
-		get keepalive() {
-			return keepalive;
-		},
-		get queuedForTriage() {
-			return queuedForTriage;
-		},
-		get api() {
-			return api;
-		},
-		get submitTracked() {
-			return submitTracked;
-		},
+		late,
 	};
 
+	const composition = createChatLoopComposition(base, state);
+	const afterComposition = Object.assign(base, composition);
 	const {
 		context,
 		continuity,
-		currentTurnFailure,
 		detachBoundaryReminders,
 		detachOutcomeLedger,
 		detachPeerData,
-		messagePath,
-		middleware,
 		operatorMemory,
-		outcomeCollector,
-		persistence,
 		queues,
-		recordRecovery,
 		recovery,
-		requestBudgetRoll,
-		routeFit,
 		routeMoveWait,
 		semanticTitle,
 		turnRuntime,
-	} = createChatLoopComposition(loop, state);
+	} = composition;
 
+	const bus = createChatLoopBus(afterComposition, state);
+	const afterBus = Object.assign(afterComposition, bus);
 	const {
-		stepPipeline,
-		stepStarts,
 		unsubscribeConfigNextTurn,
 		unsubscribeConfigReload,
 		unsubscribePluginsReload,
 		unsubscribeSynthesisLock,
 		unsubscribeToolBudgetLock,
-	} = createChatLoopBus(loop, state);
+	} = bus;
 
 	// --- the state machine --------------------------------------------------
 
+	const machine = createChatLoopStateMachine(afterBus, state);
+	const afterMachine = Object.assign(afterBus, machine);
 	const {
-		continueStoppedTurn,
 		interruptRefusalReason,
 		keepalive,
-		operatorTurnIndex,
-		prepareCompactionPaint,
-		prepareNextRequest,
-		prepareOutOfTurnRound,
 		prewarm,
-		recordCanceledBeforeAdmission,
-		recordStepPipelineSettled,
 		restorableQueuedText,
-		sideCallAdmission,
-		sideCallJournal,
 		stepTurnEnd,
-		submittedTurnOrigin,
 		unsubscribePrewarmCompaction,
-		withEndpointKeySlot,
-		withEndpointSlot,
 		workerReceipts,
-		writeTurnOutcome,
-		yoloContinuationDue,
-	} = createChatLoopStateMachine(loop, state);
+	} = machine;
 
-	const { cancelTriage, queuedForTriage } = createChatLoopSteering(loop, state);
+	const steering = createChatLoopSteering(afterMachine, state);
+	const loop: ChatLoopScope = Object.assign(afterMachine, steering);
+	const { cancelTriage, queuedForTriage } = steering;
 
 	const api: ChatLoop = {
 		operatorMemory,
@@ -1322,7 +1138,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		getSessionId: () => deps.session?.current()?.id ?? null,
 		lastRunSnapshot: () => (state.lastRunSnapshot ? structuredClone(state.lastRunSnapshot) : null),
 		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
-		stepPipeline: () => (loop.lastStepPipeline === null ? null : { ...loop.lastStepPipeline }),
+		stepPipeline: () => (state.lastStepPipeline === null ? null : { ...state.lastStepPipeline }),
 		isStreaming: () => state.streaming,
 		runningToolCalls: () => toolStartTimes.size,
 
@@ -1350,26 +1166,26 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		currentTurnConstraints: () => state.currentTurnConstraints,
 		contextLedger: () => context.contextLedger(),
 		screenWindow: () =>
-			state.runtime ? { messages: state.runtime.agent.state.messages, since: loop.operatorSpokeAt } : null,
+			state.runtime ? { messages: state.runtime.agent.state.messages, since: state.operatorSpokeAt } : null,
 		liveBudget: () => context.liveBudget(),
 		inspectLiveBudget: () => context.inspectLiveBudget(),
 		refreshLiveBudget: () => context.refreshLiveBudget(),
-		whenSettled: () => loop.activeSubmit,
-		nextRequestReady: () => loop.nextRequestPrepared,
+		whenSettled: () => state.activeSubmit,
+		nextRequestReady: () => state.nextRequestPrepared,
 		...createChatLoopSessionReset(loop, state),
 
 		dispose(): void {
-			loop.disposed = true;
+			state.disposed = true;
 			api.attach?.dispose();
-			loop.submitOwner?.abort();
+			state.submitOwner?.abort();
 			deps.loopGuard?.setOperatorRepeatTurn(null);
-			loop.pendingPreTurnRead?.abort();
-			loop.machineHostDisposed = true;
+			state.pendingPreTurnRead?.abort();
+			state.machineHostDisposed = true;
 			sessionResetListeners.clear();
 			unsubscribeEggSession?.();
 			eggs.reset();
-			loop.pendingVisionSidecar?.abort();
-			loop.pendingCompactionPaint?.abort();
+			state.pendingVisionSidecar?.abort();
+			state.pendingCompactionPaint?.abort();
 			turnRuntime.dispose();
 			workerReceipts.dispose();
 			unsubscribeConfigReload?.();
@@ -1402,8 +1218,12 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		...createChatLoopContextCommands(loop, state),
 	};
 
-	const { submitTracked, submit } = createChatLoopAdmission(loop, api.submit.bind(api), () => state.streaming);
+	const { submitTracked, submit } = createChatLoopAdmission(loop, state, api.submit.bind(api), () => state.streaming);
 	api.submit = submit;
+	late.api = api;
+	late.submitTracked = submitTracked;
+	late.stepTurnEnd = stepTurnEnd;
+	late.keepalive = keepalive;
 	Object.assign(api, createChatLoopMachineTurn(loop, state));
 	if (deps.bus !== undefined) {
 		const attach = createAttachController({

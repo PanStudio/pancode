@@ -6,6 +6,7 @@ import { projectLookupDirs } from "../../../core/project-root.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { bashDeleteReasons, classify, normalizeCallPaths, resolveScratchDeleteOperands } from "../action-classifier.js";
+import { readCommand } from "../command-reading.js";
 import {
 	GIT_CONTROL_FILE_RULE_ID,
 	gitControlFileReason,
@@ -14,8 +15,7 @@ import {
 } from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
 import type { DamageControlMatch } from "../damage-control.js";
-import { exceedsGitShellNestingDepth, invokesUnknownGitSubcommand } from "../git-command-normalization.js";
-import { scanShellLikeDeep } from "../heredoc-scan.js";
+import { exceedsGitShellNestingDepth, invokesUnknownGitSubcommand } from "../git-policy.js";
 import { evaluatePathPolicy } from "../path-policy.js";
 import { evaluateBashPolicy } from "../policy-bash-net.js";
 import { operatorAuthorityTargets, pathPolicyTargets } from "../policy-bash-paths.js";
@@ -390,7 +390,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 			scannedCommand !== null &&
 			posture !== "confirmed" &&
 			resort?.contained !== true &&
-			scanShellLikeDeep(scannedCommand).some((token) => token.hiddenContent)
+			readCommand(scannedCommand).deep.some((token) => token.hiddenContent)
 		) {
 			return settle(
 				gateDecision("ask", base, {

@@ -531,8 +531,10 @@ function collectCall(id: string, viaGateway = false): string {
 
 function settledBatchNotice(view: DetachedBatchNudgeView): string {
 	const outcomes = Object.entries(view.terminalOutcomes ?? {}).map(([outcome, count]) => `${count} ${outcome}`);
-	const runs = `${view.total} run(s)${outcomes.length > 0 ? `: ${outcomes.join(", ")}` : ""}`;
-	return `[PanCode] Detached batch ${view.id} finished (${runs}). Its results are not in your context yet: ${collectCall(view.id)} returns them.`;
+	const runs = view.id.startsWith("sh-")
+		? "1 command"
+		: `${view.total} run(s)${outcomes.length > 0 ? `: ${outcomes.join(", ")}` : ""}`;
+	return `[PanCode] Background item ${view.id} finished (${runs}). Its results are not in your context yet: ${collectCall(view.id)} returns them.`;
 }
 
 export function createDetachedDispatchNudgeRegistration(

@@ -14,9 +14,10 @@ import {
 } from "../domains/interop/index.js";
 import { printError } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
-import { helpRequested } from "./lib/help.js";
+import { helpRequested, leafUsage } from "./lib/help.js";
+import { leaves as hubLeaves } from "./specs/hub.js";
 
-const HELP = `pancode hub import <path|github-tree-url> [--user|--project] [--format claude|codex] [--dry-run] [--json] [--yes]
+const HELP = `pancode ${leafUsage(hubLeaves, "hub import")}
 
 Review and import a plugin or a bare skill from a local directory or a
 GitHub tree URL (https://github.com/owner/repo/tree/ref/path). A portable root

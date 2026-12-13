@@ -10,10 +10,12 @@ import { ensurePancodeState } from "../domains/install/index.js";
 import { readServedPlugins } from "../domains/plugins/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { SafetyDomainModule } from "../domains/safety/module.js";
+import { leafUsage } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { leaves as agentsLeaves, spec as agentsSpec } from "./specs/agents.js";
 
-const HELP = `pancode agents [list] [--json] [--all]
-pancode agents validate [--json]
+const HELP = `pancode ${agentsSpec.usage}
+pancode ${leafUsage(agentsLeaves, "agents validate")}
 
 List user-facing agent specs from built-in, plugin, user, and project recipes.
 

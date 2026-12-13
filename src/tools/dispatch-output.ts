@@ -6,6 +6,7 @@ import { REFUSED_PACKAGE_CHECK_PREFIX } from "../core/host-verification.js";
 import { workerMcpNoNetworkNotice } from "../core/sandbox/worker-policy.js";
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderFactField, renderPricingSum } from "../core/telemetry/render.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL } from "../core/views/run-lifecycle.js";
 import { FLEET_EVIDENCE_GUIDANCE } from "../domains/agents/catalog.js";
 import { agentLedgerFlows } from "../domains/dispatch/agent-ledger.js";
 import { assignmentNotRetried } from "../domains/dispatch/assignment.js";
@@ -509,12 +510,14 @@ export function formatDispatchOutput(
 		const state = finishedRunTrustStatus(view, PRODUCER_INTEGRITY).validationGrounding.state;
 		return state === "absent" || state === "unknown" || state === "ungrounded";
 	});
-	// An operator cancel is no worker failure, so the header counts it apart.
+	// An operator cancel or declared partial work with kept changes is no crash, so the header counts each apart.
 	const canceled = runs.filter((run) => run.receipt.outcome === "canceled").length;
-	const failedNotCanceled = failed.filter((run) => run.receipt.outcome !== "canceled").length;
+	const failedNotCanceled = failed.filter((run) => run.receipt.outcome !== "canceled");
+	const partial = failedNotCanceled.filter((run) => isPartialWorkOutcomeCode(run.receipt.outcomeCode)).length;
+	const failedCount = failedNotCanceled.length - partial;
 	const approvalLines = dispatchApprovalLines(runs, approvedExternalReads);
 	const lines = [
-		`dispatch (${mode}) total=${runs.length} failed=${failedNotCanceled}${canceled > 0 ? ` canceled=${canceled}` : ""}${recovered.length > 0 ? ` recovered=${recovered.length}` : ""}`,
+		`dispatch (${mode}) total=${runs.length} failed=${failedCount}${partial > 0 ? ` partial=${partial}` : ""}${canceled > 0 ? ` canceled=${canceled}` : ""}${recovered.length > 0 ? ` recovered=${recovered.length}` : ""}`,
 		`runs=${runs.map((run) => run.receipt.runId).join(", ")}`,
 		...recovered.flatMap((run) => recoveredAttemptLines(run.receipt.runId, run.failedAttempts ?? [])),
 		...runs.flatMap((run) => (run.notRetried ? [`not_retried ${run.receipt.runId}: ${run.notRetried}`] : [])),
@@ -531,7 +534,10 @@ export function formatDispatchOutput(
 		// Compact shows the answer budget sealed at dispatch (M3); full is the caller's own max_output_bytes share.
 		const perRunOutputBytes = form === "compact" ? runAnswerBudgetBytes(view) : shareBytes;
 		const helperLines = compactHelperResultLines(view, PRODUCER_INTEGRITY, perRunOutputBytes);
-		const outcome = receipt.outcome ?? (receipt.exitCode === 0 ? "succeeded" : "failed");
+		const partialWork = isPartialWorkOutcomeCode(receipt.outcomeCode);
+		const outcome = partialWork
+			? PARTIAL_WORK_LABEL
+			: (receipt.outcome ?? (receipt.exitCode === 0 ? "succeeded" : "failed"));
 		const routeFromSuffix = receipt.routeFrom ? ` route_from=${receipt.routeFrom}` : "";
 		const skippedParts: string[] = [];
 		for (const skip of receipt.routeSkipped ?? []) {
@@ -553,8 +559,8 @@ export function formatDispatchOutput(
 		// A non-success outcome is load-bearing evidence (a timeout has no
 		// failureMessage at all); render it and its detail on the run line.
 		const outcomeSuffix =
-			receipt.outcome !== undefined && receipt.outcome !== "succeeded"
-				? ` outcome=${receipt.outcome}${receipt.outcomeDetail ? ` detail=${receipt.outcomeDetail}` : ""}`
+			partialWork || (receipt.outcome !== undefined && receipt.outcome !== "succeeded")
+				? ` outcome=${outcome}${receipt.outcomeDetail ? ` detail=${receipt.outcomeDetail}` : ""}`
 				: "";
 		// The detail usually already carries the failure message; render it once.
 		const failure =
@@ -768,6 +774,9 @@ export function dispatchDetails(
 	envelope?: DispatchEnvelopeSummary,
 ): ToolResultDetails {
 	const failed = runs.filter((run) => run.receipt.exitCode !== 0);
+	const partial = failed.filter(
+		(run) => run.receipt.outcome !== "canceled" && isPartialWorkOutcomeCode(run.receipt.outcomeCode),
+	);
 	const failedAttempts = runs.flatMap((run) =>
 		(run.failedAttempts ?? []).map((prior) => ({ ...prior, recoveredBy: run.receipt.runId })),
 	);
@@ -806,7 +815,8 @@ export function dispatchDetails(
 		terminalRunIds: runs.map((run) => run.receipt.runId),
 		...(carried !== null ? { [FLOW_RESTRICTIONS_DETAIL]: carried } : {}),
 		runCount: runs.length,
-		failedCount: failed.length,
+		failedCount: failed.length - partial.length,
+		partialCount: partial.length,
 		...(failedAttempts.length > 0
 			? { recoveredCount: new Set(failedAttempts.map((entry) => entry.recoveredBy)).size, failedAttempts }
 			: {}),
@@ -857,6 +867,7 @@ export function dispatchDetails(
 				...(receipt.outcome !== undefined && receipt.outcome !== "succeeded"
 					? { outcome: receipt.outcome, outcomeDetail: receipt.outcomeDetail ?? null }
 					: {}),
+				...(receipt.outcomeCode !== undefined ? { outcomeCode: receipt.outcomeCode } : {}),
 				...(receipt.worktree !== undefined ||
 				receipt.checkoutChanges !== undefined ||
 				receipt.runtimeKind === "subprocess" ||

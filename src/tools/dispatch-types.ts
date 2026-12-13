@@ -9,6 +9,7 @@ import type { AgentRoleFactsResolver } from "../domains/dispatch/execution-role.
 import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { BodyOf } from "../lib/worker-wire/agentives.js";
+import type { BackgroundWork } from "./background-work.js";
 import type {
 	CandidateWorktree,
 	CompeteGroupOwnership,
@@ -16,7 +17,6 @@ import type {
 	mergeWinnerBranch,
 } from "./compete-worktrees.js";
 import type { DispatchRejectedTask } from "./dispatch-arguments.js";
-import type { DispatchBackgroundRegistry } from "./dispatch-background.js";
 import type { DispatchPlanView, ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { DispatchPlaybookPort, PlaybookExecutionSnapshot } from "./dispatch-playbook.js";
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
@@ -202,8 +202,8 @@ export interface DispatchToolDeps {
 	bus?: TelemetryHub;
 	/** Instance-scoped owner for ordinary tool-owned run streams and monitor tails. */
 	runEvents?: DispatchRunEventRegistry;
-	/** Operator-initiated backgrounding of an attached call. */
-	background?: DispatchBackgroundRegistry;
+	/** Holds the background controls for the main session; absent in workers (#58). */
+	backgroundWork?: BackgroundWork;
 	/** Optional compete storage overrides for alternate backends and deterministic fault tests. */
 	competeWorktrees?: {
 		createCandidate?: (

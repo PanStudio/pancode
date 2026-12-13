@@ -46,11 +46,13 @@ import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { liveSessionView, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
+import { leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const CANCEL_USAGE = "usage: pancode fleet cancel <runId> [--json] [--reason <text>]";
-const STOP_USAGE = "usage: pancode fleet stop <fleetRootId> [--json] [--reason <text>]";
+const CANCEL_USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet cancel")}`;
+const STOP_USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet stop")}`;
 const CANCEL_PATH = ["fleet", "cancel"] as const;
 const STOP_PATH = ["fleet", "stop"] as const;
 /** Owner ticks run about once a second; this covers a slow finalizer and receipt write. */
@@ -295,7 +297,9 @@ export async function runFleetCancel(args: ReadonlyArray<string>, options: Fleet
 	ensurePancodeState();
 	const ledger = openRunRegistry();
 	const row = ledger.get(runId);
-	if (row === null) return refuse(CANCEL_PATH, `unknown run '${runId}'`, json, "not_found");
+	if (row === null) {
+		return refuse(CANCEL_PATH, `unknown run '${runId}'; run 'pancode fleet status' to list runs`, json, "not_found");
+	}
 	// Idempotent, as a sealed root is: the run is already where a cancel would take it, so nothing is requested.
 	if (!isOpenRunRow(row)) {
 		render(
@@ -441,7 +445,12 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 	}
 	const rootId = matches[0];
 	if (rootId === undefined) {
-		writeCliFailure({ path: STOP_PATH, slug: "not_found", message: `no fleet root matches '${token}'`, json });
+		writeCliFailure({
+			path: STOP_PATH,
+			slug: "not_found",
+			message: `no fleet root matches '${token}'; run 'pancode fleet status' to list runs`,
+			json,
+		});
 		return 1;
 	}
 	const prior = readFleetResult(rootId);

@@ -10,8 +10,8 @@ export const LAYER_EXEMPTIONS: {
 	core: ReadonlyMap<string, number>;
 	/** rule25b, `src/domains/<x> -> src/domains/<y>`: imports of another domain that bypass its index.ts. */
 	barrel: ReadonlyMap<string, number>;
-	/** rule25c, `<x> -> <y>`: imports between lifecycle domains that their dependsOn does not reach. */
-	dependsOn: ReadonlyMap<string, number>;
+	/** rule25c, `<x> -> <y>`: imports of a lifecycle domain that starts later in DOMAIN_START_ORDER. */
+	order: ReadonlyMap<string, number>;
 } = {
 	core: new Map(),
 	barrel: new Map([
@@ -85,7 +85,6 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/telemetry -> src/domains/quota", 2],
 		["src/domains/user-tasks -> src/domains/dispatch", 1],
 		["src/domains/user-tasks -> src/domains/session", 1],
-		["src/domains/workspace-snapshots -> src/domains/safety", 2],
 	]),
-	dependsOn: new Map(),
+	order: new Map(),
 };

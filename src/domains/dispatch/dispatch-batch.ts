@@ -13,8 +13,10 @@ import type {
 	DispatchPreparationOptions,
 	DispatchRequest,
 } from "./contract.js";
+import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { type BatchVerificationGate, createBatchVerificationGate } from "./host-verification.js";
+import { releaseDispatchReservationMemberAsync } from "./reservation-store.js";
 import type { RunResult } from "./types.js";
 
 /** What a batch dispatch reads from the dispatch bundle; createDispatchBundle passes its own. */
@@ -114,13 +116,30 @@ export async function dispatchBatch(
 			handles.push({ ...handle, agentId: req.agentId });
 		}
 	} catch (error) {
-		// Held followers start (and are aborted) at once rather than waiting out the cap.
+		// Held followers start (and are aborted unless detached) at once rather than waiting out the cap.
 		releaseGroups();
-		for (const handle of handles) {
-			try {
-				contract.abort(handle.runId);
-			} catch {
-				// best-effort cleanup for partially admitted batches
+		if (preparation?.detached === true) {
+			// Detached workers that already started outlive the dispatching turn; leave them running.
+			for (const handle of handles) {
+				handle.finalPromise.catch(() => {});
+			}
+			// Release held reservation members for requests that were not started, because an earlier
+			// sibling may have consumed its slot and prevented rollbackUnconsumed from rolling back.
+			for (const unstarted of reqs.slice(handles.length)) {
+				if (unstarted.reservation === undefined || unstarted.lineage !== undefined) continue;
+				try {
+					await releaseDispatchReservationMemberAsync(unstarted.reservation.ownerId, unstarted.reservation.memberId);
+				} catch (releaseError) {
+					reportDispatchDiagnostic(`release reservation member ${unstarted.reservation.memberId}`, releaseError);
+				}
+			}
+		} else {
+			for (const handle of handles) {
+				try {
+					contract.abort(handle.runId);
+				} catch {
+					// best-effort cleanup for partially admitted batches
+				}
 			}
 		}
 		throw error;

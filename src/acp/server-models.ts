@@ -9,6 +9,7 @@
 import { dataClassOf } from "../core/data-class.js";
 import { sandboxAvailability } from "../core/sandbox/availability.js";
 import { mainShellContained } from "../core/sandbox/main-session.js";
+import type { PickerRow } from "../core/views/model-picker.js";
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-levels.js";
 import { missingRuntimeComponent } from "../domains/install/components.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
@@ -37,7 +38,7 @@ import {
 	ACP_THINKING_LEVELS_META_KEY,
 	ACP_TRUNCATED_META_KEY,
 } from "./types.js";
-import type { AcpConnection, AcpSafeSettings } from "./types-settings.js";
+import type { AcpConnection, AcpPickerRow, AcpSafeSettings } from "./types-settings.js";
 import { ACP_SAFE_SETTINGS_KEYS } from "./types-settings.js";
 
 export const ACP_THINKING_LEVEL_SET = new Set<ThinkingLevel>(THINKING_LEVELS);
@@ -48,6 +49,8 @@ export const ACP_MAX_CONNECTION_LIST_RESULT_BYTES = 240 * 1024;
 export const ACP_EMPTY_TRUNCATED_CONNECTION_LIST_BYTES = utf8Bytes(
 	JSON.stringify({ connections: [], _meta: { [ACP_TRUNCATED_META_KEY]: true } }),
 );
+// Measure against `truncated: false` because it is one byte longer than `true` (#61).
+export const ACP_EMPTY_MODELS_LIST_BYTES = utf8Bytes(JSON.stringify({ rows: [], truncated: false }));
 // Session summaries share the same JSON-RPC line ceiling. Keep a
 // stable newest-first prefix of whole rows and reserve 16 KiB for the envelope.
 export const ACP_MAX_SESSION_LIST_RESULT_BYTES = 240 * 1024;
@@ -203,6 +206,37 @@ export function safeConnectionProjection(
 		data: dataClassOf(status.connection, status.connection.defaultModel ?? null, status.runtime?.tier),
 		...(window !== undefined ? { contextWindow: known ? window : null } : {}),
 		modelsTruncated: allModels.length > models.length,
+	};
+}
+
+/** Bound one shared `PickerRow` to the `_pancode/models/list` wire schema (#61). */
+export function safePickerRowProjection(row: PickerRow): AcpPickerRow | null {
+	const connection = safeStoredIdentifier(row.connection, ACP_MAX_CONNECTION_ID_BYTES);
+	if (connection === null) return null;
+	const model = row.model === "" ? "" : safeStoredIdentifier(row.model, ACP_MAX_MODEL_ID_BYTES);
+	if (model === null) return null;
+	const value = model === "" ? connection : `${connection}/${model}`;
+	const label = row.label === undefined ? undefined : (safeStoredString(row.label, 256) ?? undefined);
+	const refusal = row.refusal === undefined ? undefined : (safeStoredString(row.refusal, 256) ?? undefined);
+	return {
+		value,
+		connection,
+		model,
+		...(label !== undefined && label.length > 0 ? { label } : {}),
+		runtime: boundString(row.runtime, 128),
+		mark: row.mark,
+		rank: Math.max(0, Math.trunc(row.rank)),
+		short: row.short,
+		connectionActive: row.connectionActive,
+		price: boundString(row.price, 128),
+		funding: row.funding,
+		dataClass: { class: row.dataClass.class, source: row.dataClass.source },
+		contextWindow:
+			row.contextWindow !== null && Number.isFinite(row.contextWindow) && row.contextWindow > 0 ? row.contextWindow : null,
+		caps: { tools: row.caps.tools, images: row.caps.images, reasoning: row.caps.reasoning },
+		thinkingLevels: row.thinkingLevels.filter((level) => ACP_THINKING_LEVEL_SET.has(level)),
+		selectable: row.selectable,
+		...(refusal !== undefined && refusal.length > 0 ? { refusal } : {}),
 	};
 }
 

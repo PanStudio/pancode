@@ -4,7 +4,8 @@ import type { PancodeSettings } from "../../core/config.js";
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { mainRoute } from "../../core/route-layers.js";
 import type { RouteTarget } from "../../core/routes.js";
-import type { TelemetryHub } from "../../core/telemetry/hub.js";
+import { filterPickerRows } from "../../core/views/model-picker.js";
+import type { ThinkingLevel } from "../../core/views/thinking-levels.js";
 import type { ProvidersContract, RuntimeResolutionDiagnostic } from "../../domains/providers/index.js";
 import { AGENT_ROLE_TOOLS_REQUIRED_REASON, supportsAgentRoleTools } from "../../domains/providers/index.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
@@ -25,7 +26,8 @@ import { chip, emptyState, fitSides, GLYPH, padAnsi, pancodeTheme, positionRow }
 import { skinEpoch } from "../theme/tokens.js";
 import { formatModelDetail } from "./model-selector-detail.js";
 import type { ModelItemsResult, ModelOverlaySummary, ModelRefreshScope, ModelRow } from "./model-selector-model.js";
-import { buildModelItems, filterModelRows } from "./model-selector-model.js";
+import { buildModelItems } from "./model-selector-model.js";
+import type { ModelTableEntry } from "./model-selector-table.js";
 import { modelTableLines } from "./model-selector-table.js";
 
 const VISIBLE_ROWS = 10;
@@ -35,6 +37,7 @@ const TAB = "\t";
 export interface ModelSelection {
 	connection: string;
 	model: string;
+	thinkingLevel?: ThinkingLevel;
 }
 
 export interface OpenModelOverlayDeps {
@@ -42,7 +45,6 @@ export interface OpenModelOverlayDeps {
 	/** Optional live settings resolver so refreshes pick up connection/config edits made while the overlay is open. */
 	getSettings?: () => Readonly<PancodeSettings>;
 	providers: ProvidersContract;
-	bus?: TelemetryHub;
 	/** Enter: use the row for this session. */
 	onSelect: (ref: ModelSelection) => void;
 	/** `s`: save the row as a default, through the scope card. */
@@ -119,6 +121,11 @@ function refreshStatusLine(
 const MODEL_CHROME_ROWS = 6;
 const MODEL_MIN_VISIBLE_ROWS = 3;
 
+/** Filter terminal `ModelRow`s through `filterPickerRows`, keeping each row's matched field for table highlighting (#61). */
+function filterModelMatches(rows: ReadonlyArray<ModelRow>, query: string): ModelTableEntry[] {
+	return filterPickerRows(rows, query).map(({ row, on }) => ({ row: row as ModelRow, on }));
+}
+
 function renderModelOverlayLines(input: {
 	rows: ReadonlyArray<ModelRow>;
 	summary: ModelOverlaySummary;
@@ -132,29 +139,36 @@ function renderModelOverlayLines(input: {
 	refreshError?: RuntimeResolutionDiagnostic | null;
 	selectionError?: string | null;
 	switchCost?: (ref: ModelSelection) => string | null;
-	preFiltered?: { allMatches: ModelRow[]; filtered: ModelRow[]; hidden: number; selectableFiltered: number };
+	selectedThinkingLevel?: ThinkingLevel;
+	thinkingChosen?: boolean;
+	preFiltered?: { allCount: number; matches: ModelTableEntry[]; hidden: number; selectableFiltered: number };
 }): string[] {
 	const width = Math.max(1, input.width);
 	const theme = pancodeTheme();
 	const query = input.query.trim();
 	const searching = query.length > 0;
-	let allMatches: ModelRow[];
-	let filtered: ModelRow[];
+	let allCount: number;
+	let matches: ModelTableEntry[];
 	let hidden: number;
 	let selectableFiltered: number;
 	if (input.preFiltered !== undefined) {
-		({ allMatches, filtered, hidden, selectableFiltered } = input.preFiltered);
+		({ allCount, matches, hidden, selectableFiltered } = input.preFiltered);
 	} else {
-		allMatches = filterModelRows(input.rows, input.query);
-		const focusedMatches = allMatches.filter((row) => row.visibleByDefault !== false);
-		filtered = searching || input.showAll ? allMatches : focusedMatches;
-		hidden = searching || input.showAll ? 0 : allMatches.length - focusedMatches.length;
-		selectableFiltered = filtered.filter((row) => row.selectable).length;
+		const viewRows = input.showAll ? input.rows : input.rows.filter((row) => row.short);
+		matches = filterModelMatches(viewRows, input.query);
+		allCount = input.showAll
+			? matches.length
+			: searching
+				? filterPickerRows(input.rows, input.query).length
+				: input.rows.length;
+		hidden = input.showAll ? 0 : Math.max(0, allCount - matches.length);
+		selectableFiltered = matches.filter((entry) => entry.row.selectable).length;
 	}
-	const selectedIndex = Math.max(0, Math.min(input.selectedIndex, Math.max(0, filtered.length - 1)));
-	const selected = filtered[selectedIndex] ?? null;
+	const selectedIndex = Math.max(0, Math.min(input.selectedIndex, Math.max(0, matches.length - 1)));
+	const selected = matches[selectedIndex]?.row ?? null;
 	const active = input.summary.activeRef || "not configured";
-	const mode = searching ? `search "${query}"` : input.showAll ? "all" : "focus";
+	const viewLabel = input.showAll ? "all" : "focus";
+	const mode = searching ? `${viewLabel} ${GLYPH.sep} "${query}"` : viewLabel;
 	const detailDepth = tierPolicy().pickerDetail;
 	const lines = [summaryLine(input.summary, mode, selectableFiltered, active, width)];
 	if (input.summary.newerModelNotice) {
@@ -174,28 +188,40 @@ function renderModelOverlayLines(input: {
 			? input.switchCost({ connection: selected.connection, model: selected.model })
 			: null;
 	const naturalDetail = selected
-		? formatModelDetail(selected, width, Number.POSITIVE_INFINITY, cost, detailDepth).length
+		? formatModelDetail(
+				selected,
+				width,
+				Number.POSITIVE_INFINITY,
+				cost,
+				detailDepth,
+				input.selectedThinkingLevel,
+				input.thinkingChosen,
+			).length
 		: 1;
 	// Header, divider, position row and the blank row above the detail.
 	const budget =
 		bodyRows > 0 ? Math.max(MODEL_MIN_VISIBLE_ROWS, bodyRows - lines.length - 4 - naturalDetail) : VISIBLE_ROWS;
-	if (filtered.length === 0) {
+	if (matches.length === 0) {
 		lines.push(
 			...emptyState(
 				theme,
 				searching ? "No models match the filter." : "No focused models.",
 				width,
-				searching ? { remedy: "Esc clears the filter" } : { remedy: "Type to search, or press Tab to list every model" },
+				searching
+					? {
+							remedy: hidden > 0 ? `Tab searches all ${allCount} matches, or Esc clears the filter` : "Esc clears the filter",
+						}
+					: { remedy: "Type to search, or press Tab to list every model" },
 			),
 		);
 	} else {
-		let { window, start, position } = windowRows(filtered, selectedIndex, budget);
-		let table = modelTableLines(window, selectedIndex - start, width);
+		let { window, start, position } = windowRows(matches, selectedIndex, budget);
+		let table = modelTableLines(window, selectedIndex - start, width, input.query);
 		// A selected row that carries its connection or id onto continuation rows takes them from the table, not the detail.
 		const extra = table.length - window.length - 2;
 		if (bodyRows > 0 && extra > 0 && budget - extra >= MODEL_MIN_VISIBLE_ROWS) {
-			({ window, start, position } = windowRows(filtered, selectedIndex, budget - extra));
-			table = modelTableLines(window, selectedIndex - start, width);
+			({ window, start, position } = windowRows(matches, selectedIndex, budget - extra));
+			table = modelTableLines(window, selectedIndex - start, width, input.query);
 		}
 		lines.push(...table);
 		if (position !== null || hidden > 0) {
@@ -204,13 +230,10 @@ function renderModelOverlayLines(input: {
 					theme,
 					{
 						start: position?.start ?? 1,
-						end: position?.end ?? filtered.length,
-						total: filtered.length,
+						end: position?.end ?? matches.length,
+						total: matches.length,
 						unit: "models",
-						keys: [
-							...(position !== null ? ["PgUp/PgDn page"] : []),
-							...(hidden > 0 ? [`Tab shows all ${allMatches.length}`] : []),
-						],
+						keys: [...(position !== null ? ["PgUp/PgDn page"] : []), ...(hidden > 0 ? [`Tab shows all ${allCount}`] : [])],
 					},
 					width,
 				),
@@ -224,7 +247,9 @@ function renderModelOverlayLines(input: {
 	if (spare >= 3) lines.push("");
 	if (selected) {
 		const room = Math.max(1, spare >= 3 ? spare - 1 : spare);
-		lines.push(...formatModelDetail(selected, width, room, cost, detailDepth));
+		lines.push(
+			...formatModelDetail(selected, width, room, cost, detailDepth, input.selectedThinkingLevel, input.thinkingChosen),
+		);
 	} else lines.push(theme.fg("menuDescription", "no selected model"));
 	return lines.map((line) => padAnsi(line, width, GLYPH.ellipsis));
 }
@@ -249,7 +274,6 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		return true;
 	}
 	private showAll = false;
-	private showAllChosen = false;
 	private rows: ModelRow[];
 	private summary: ModelOverlaySummary;
 	private refreshing: ModelRefreshScope | null = null;
@@ -257,12 +281,14 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 	private selectionError: string | null = null;
 	private bodyRows = 0;
 	private rowsEpoch = 0;
+	private thinkingEpoch = 0;
+	private readonly chosenThinking = new Map<string, ThinkingLevel>();
 	private filterMemo: {
 		epoch: number;
 		query: string;
 		showAll: boolean;
-		allMatches: ModelRow[];
-		rows: ModelRow[];
+		allCount: number;
+		matches: ModelTableEntry[];
 		hidden: number;
 		selectableFiltered: number;
 	} | null = null;
@@ -277,17 +303,12 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		private readonly onClose: () => void,
 		private readonly refreshActions: ModelRefreshActions = {},
 		private readonly turnEffect?: () => string | null,
-		private readonly extras: Pick<OpenModelOverlayDeps, "onSave" | "switchCost"> = {},
+		private readonly extras: Pick<OpenModelOverlayDeps, "onSave" | "switchCost"> & {
+			activeThinkingLevel?: ThinkingLevel | null;
+		} = {},
 	) {
 		this.rows = [...rows];
 		this.summary = summary;
-		this.openOnAllWhenFocusHides();
-	}
-
-	/** A focus view of fewer than two rows hides the choice it exists to offer, so the picker lists everything until Tab says otherwise. */
-	private openOnAllWhenFocusHides(): void {
-		if (this.showAllChosen) return;
-		this.showAll = this.rows.filter((row) => row.visibleByDefault !== false).length < 2;
 	}
 
 	selectedValue(): string | null {
@@ -305,7 +326,6 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		this.selectionError = null;
 		this.rowsEpoch += 1;
 		this.filterMemo = null;
-		this.openOnAllWhenFocusHides();
 		this.restoreSelection(preferredValue);
 	}
 
@@ -317,21 +337,35 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		return this.lifecycle.signal.aborted;
 	}
 
-	private restoreSelection(preferredValue: string | null): void {
-		const filtered = this.filteredRows();
+	private restoreSelection(preferredValue: string | null, expandIfHidden = true): void {
+		const matches = this.filteredMatches();
 		if (preferredValue) {
-			const idx = filtered.findIndex((row) => row.value === preferredValue);
+			const idx = matches.findIndex((entry) => entry.row.value === preferredValue);
 			if (idx >= 0) {
 				this.selectedIndex = idx;
 				return;
 			}
+			if (
+				expandIfHidden &&
+				!this.showAll &&
+				this.query.length === 0 &&
+				this.rows.some((row) => row.value === preferredValue)
+			) {
+				this.showAll = true;
+				this.filterMemo = null;
+				const expandedIdx = this.filteredMatches().findIndex((entry) => entry.row.value === preferredValue);
+				if (expandedIdx >= 0) {
+					this.selectedIndex = expandedIdx;
+					return;
+				}
+			}
 		}
-		this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, Math.max(0, filtered.length - 1)));
+		this.selectedIndex = 0;
 	}
 
 	private filteredSet(): {
-		allMatches: ModelRow[];
-		rows: ModelRow[];
+		allCount: number;
+		matches: ModelTableEntry[];
 		hidden: number;
 		selectableFiltered: number;
 	} {
@@ -339,19 +373,22 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		if (cached && cached.epoch === this.rowsEpoch && cached.query === this.query && cached.showAll === this.showAll) {
 			return cached;
 		}
-		const allMatches = filterModelRows(this.rows, this.query);
-		const searching = this.query.trim().length > 0;
-		const focusedMatches =
-			searching || this.showAll ? allMatches : allMatches.filter((row) => row.visibleByDefault !== false);
-		const rows = searching || this.showAll ? allMatches : focusedMatches;
-		const hidden = searching || this.showAll ? 0 : allMatches.length - focusedMatches.length;
-		const selectableFiltered = rows.filter((row) => row.selectable).length;
+		// Filter runs over the current view (short or all) so Tab stays meaningful while searching (#61).
+		const viewRows = this.showAll ? this.rows : this.rows.filter((row) => row.short);
+		const matches = filterModelMatches(viewRows, this.query);
+		const allCount = this.showAll
+			? matches.length
+			: this.query.trim().length > 0
+				? filterPickerRows(this.rows, this.query).length
+				: this.rows.length;
+		const hidden = this.showAll ? 0 : Math.max(0, allCount - matches.length);
+		const selectableFiltered = matches.filter((entry) => entry.row.selectable).length;
 		const next = {
 			epoch: this.rowsEpoch,
 			query: this.query,
 			showAll: this.showAll,
-			allMatches,
-			rows,
+			allCount,
+			matches,
 			hidden,
 			selectableFiltered,
 		};
@@ -359,17 +396,53 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		return next;
 	}
 
-	private filteredRows(): ModelRow[] {
-		return this.filteredSet().rows;
+	private filteredMatches(): ModelTableEntry[] {
+		return this.filteredSet().matches;
 	}
 
 	private selectedRow(): ModelRow | null {
-		return this.filteredRows()[this.selectedIndex] ?? null;
+		return this.filteredMatches()[this.selectedIndex]?.row ?? null;
+	}
+
+	/** Selected thinking level for `row`: operator's Left/Right choice, else active route's level when supported (#61). */
+	private effectiveThinkingLevel(row: ModelRow | null): ThinkingLevel | undefined {
+		if (!row || row.thinkingLevels.length === 0) return undefined;
+		const picked = this.chosenThinking.get(row.value);
+		if (picked !== undefined && row.thinkingLevels.includes(picked)) return picked;
+		const active = this.extras.activeThinkingLevel;
+		if (active !== undefined && active !== null && row.thinkingLevels.includes(active)) return active;
+		const candidate = row.thinkingEffectiveLevel ?? row.thinking;
+		const current = row.thinkingLevels.find((level) => level === candidate);
+		return current ?? row.thinkingLevels[0];
+	}
+
+	private stepThinking(delta: -1 | 1): void {
+		const row = this.selectedRow();
+		if (!row || row.thinkingLevels.length <= 1) return;
+		const current = this.effectiveThinkingLevel(row);
+		const index = current !== undefined ? row.thinkingLevels.indexOf(current) : 0;
+		const nextIndex = Math.max(0, Math.min(row.thinkingLevels.length - 1, (index < 0 ? 0 : index) + delta));
+		const nextLevel = row.thinkingLevels[nextIndex];
+		if (nextLevel === undefined) return;
+		this.chosenThinking.set(row.value, nextLevel);
+		this.thinkingEpoch += 1;
+		this.selectionError = null;
+		this.refreshActions.requestRender?.();
+	}
+
+	private selectionFor(row: ModelRow): ModelSelection {
+		const picked = this.chosenThinking.get(row.value);
+		const thinkingLevel = picked !== undefined && row.thinkingLevels.includes(picked) ? picked : undefined;
+		return {
+			connection: row.connection,
+			model: row.model,
+			...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+		};
 	}
 
 	private move(delta: number): void {
 		this.selectionError = null;
-		const count = this.filteredRows().length;
+		const count = this.filteredMatches().length;
 		if (count === 0) {
 			this.selectedIndex = 0;
 			return;
@@ -386,26 +459,33 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 	}
 
 	private toggleShowAll(): void {
+		const current = this.selectedValue();
 		this.selectionError = null;
 		this.showAll = !this.showAll;
-		this.showAllChosen = true;
-		this.selectedIndex = 0;
+		this.filterMemo = null;
+		// Keep the query and the selected value across Tab; fall back to row 0 only when absent from the new view (#61).
+		this.restoreSelection(current, false);
 	}
 
 	private toggleFavorite(): void {
 		const row = this.selectedRow();
 		if (!row?.selectable || !this.onToggleFavorite) return;
-		row.favorite = !row.favorite;
-		row.visibleByDefault =
-			row.focusPinned === true ||
-			row.active ||
-			row.favorite === true ||
-			row.recent === true ||
-			row.scoped === true ||
-			row.defaultModel === true;
+		const nextFavorite = !(row.favorite === true || row.mark === "favorite");
+		row.favorite = nextFavorite;
+		if (row.mark !== "active") {
+			if (nextFavorite) {
+				row.mark = "favorite";
+				row.short = true;
+			} else if (row.mark === "favorite") {
+				row.mark = row.recent ? "recent" : row.defaultModel || row.focusPinned ? "default" : null;
+				if (row.mark === null) row.short = false;
+			}
+		}
 		this.rowsEpoch += 1;
 		this.filterMemo = null;
-		this.onToggleFavorite({ connection: row.connection, model: row.model }, row.favorite === true);
+		const remaining = this.filteredMatches().length;
+		this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, Math.max(0, remaining - 1)));
+		this.onToggleFavorite({ connection: row.connection, model: row.model }, nextFavorite);
 	}
 
 	refresh(scope: ModelRefreshScope): void {
@@ -416,7 +496,6 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		if (this.refreshing || this.lifecycle.signal.aborted) return;
 		const signal = this.lifecycle.signal;
 		const selected = this.selectedRow();
-		const preferredValue = selected?.value ?? null;
 		if (scope === "all" && !this.refreshActions.all) return;
 		if (scope === "selected" && (!this.refreshActions.selected || !selected?.connection)) return;
 		this.refreshing = scope;
@@ -429,7 +508,8 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 					? await this.refreshActions.all?.()
 					: await this.refreshActions.selected?.(selected?.connection ?? "");
 			if (signal.aborted) return;
-			if (next) this.replaceItems(next, preferredValue);
+			// Read the selection after the probe finishes so navigation during the refresh is never undone (#61).
+			if (next) this.replaceItems(next, this.selectedValue());
 		} catch (err) {
 			if (signal.aborted) return;
 			this.refreshError = {
@@ -456,6 +536,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 			tierRevision(),
 			effect ?? "",
 			this.rowsEpoch,
+			this.thinkingEpoch,
 			this.selectedIndex,
 			this.query,
 			this.showAll ? 1 : 0,
@@ -471,7 +552,11 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 	}
 
 	private renderList(width: number, bodyRows: number): string[] {
-		const { allMatches, rows: filtered, hidden, selectableFiltered } = this.filteredSet();
+		const { allCount, matches, hidden, selectableFiltered } = this.filteredSet();
+		const selected = matches[Math.max(0, Math.min(this.selectedIndex, Math.max(0, matches.length - 1)))]?.row ?? null;
+		const selectedThinkingLevel = this.effectiveThinkingLevel(selected);
+		const picked = selected !== null ? this.chosenThinking.get(selected.value) : undefined;
+		const thinkingChosen = picked !== undefined && selected?.thinkingLevels.includes(picked) === true;
 		return renderModelOverlayLines({
 			rows: this.rows,
 			summary: this.summary,
@@ -483,7 +568,9 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 			refreshing: this.refreshing,
 			refreshError: this.refreshError,
 			selectionError: this.selectionError,
-			preFiltered: { allMatches, filtered, hidden, selectableFiltered },
+			preFiltered: { allCount, matches, hidden, selectableFiltered },
+			...(selectedThinkingLevel !== undefined ? { selectedThinkingLevel } : {}),
+			...(thinkingChosen ? { thinkingChosen: true } : {}),
 			...(this.extras.switchCost ? { switchCost: this.extras.switchCost } : {}),
 		});
 	}
@@ -495,14 +582,17 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 	/** While a query is typed, s, r, R and * type into it, and Esc clears it instead of closing. */
 	railHint(innerWidth: number): string {
 		const use: HintEntry = { key: "Enter", verb: "use this session", short: "use" };
+		const thinking: HintEntry[] =
+			(this.selectedRow()?.thinkingLevels.length ?? 0) > 1 ? [{ key: GLYPH.leftRight, verb: "thinking" }] : [];
 		// A narrow rail keeps its last extras, so r and R lead here to be the first to go.
 		return this.query.length > 0
-			? buildResponsiveHint([FILTER_HINT, use, { key: "Tab", verb: "focus/all" }], "clear filter")(innerWidth)
+			? buildResponsiveHint([FILTER_HINT, use, ...thinking, { key: "Tab", verb: "focus/all" }], "clear filter")(innerWidth)
 			: buildResponsiveHint([
 					{ key: "r", verb: "refresh connection", short: "refresh" },
 					{ key: "R", verb: "refresh all" },
 					FILTER_HINT,
 					use,
+					...thinking,
 					...(this.extras.onSave ? [{ key: "s", verb: "save as default", short: "save" }] : []),
 					{ key: "Tab", verb: "focus/all" },
 					{ key: "*", verb: "fav" },
@@ -527,9 +617,18 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 			this.move(1);
 			return;
 		}
+		// Left and Right always step the selected row's thinking level, even while filtering (#61).
+		if (matchesKey(data, "left")) {
+			this.stepThinking(-1);
+			return;
+		}
+		if (matchesKey(data, "right")) {
+			this.stepThinking(1);
+			return;
+		}
 		if (kb.matches(data, "tui.select.pageUp") || kb.matches(data, "tui.select.pageDown")) {
 			this.selectionError = null;
-			const count = this.filteredRows().length;
+			const count = this.filteredMatches().length;
 			const page = Math.max(MODEL_MIN_VISIBLE_ROWS, this.bodyRows - MODEL_CHROME_ROWS);
 			const next = this.selectedIndex + (kb.matches(data, "tui.select.pageDown") ? page : -page);
 			this.selectedIndex = Math.max(0, Math.min(next, count - 1));
@@ -540,14 +639,16 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 			if (row?.selectable) {
 				// Close the picker before handing the selection to its owner, which
 				// may open another overlay that closing afterwards would dismiss.
+				const selection = this.selectionFor(row);
 				this.onClose();
-				this.onSelect({ connection: row.connection, model: row.model });
+				this.onSelect(selection);
 				return;
 			}
 			this.selectionError = row
-				? row.model && row.capabilityDecisions && !supportsAgentRoleTools(row.capabilityDecisions)
-					? `${row.model} ${AGENT_ROLE_TOOLS_REQUIRED_REASON}`
-					: `connection ${row.connection} has no selectable model id`
+				? (row.refusal ??
+					(row.model && row.capabilityDecisions && !supportsAgentRoleTools(row.capabilityDecisions)
+						? `${row.model} ${AGENT_ROLE_TOOLS_REQUIRED_REASON}`
+						: `connection ${row.connection} has no selectable model id`))
 				: "no model is selected";
 			this.refreshActions.requestRender?.();
 			return;
@@ -584,8 +685,9 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		if (data === "s" && this.query.length === 0 && this.extras.onSave) {
 			const row = this.selectedRow();
 			if (row?.selectable) {
+				const selection = this.selectionFor(row);
 				this.onClose();
-				this.extras.onSave({ connection: row.connection, model: row.model });
+				this.extras.onSave(selection);
 			}
 			return;
 		}
@@ -600,28 +702,22 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 	}
 }
 
-function reloadKnowledgeBaseIfSupported(providers: ProvidersContract): void {
-	const knowledgeBase = providers.knowledgeBase;
-	const reload = (knowledgeBase as { reload?: unknown } | null)?.reload;
-	if (typeof reload === "function") reload.call(knowledgeBase);
-}
-
 export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayHandle {
 	const currentSettings = (): Readonly<PancodeSettings> => deps.getSettings?.() ?? deps.settings;
-	const build = (options?: { reloadCatalog?: boolean }): ModelItemsResult => {
-		if (options?.reloadCatalog) reloadKnowledgeBaseIfSupported(deps.providers);
-		return buildModelItems({
+	const build = (): ModelItemsResult =>
+		buildModelItems({
 			settings: currentSettings(),
 			providers: deps.providers,
 			...(deps.activeTarget !== undefined ? { activeTarget: deps.activeTarget } : {}),
 			...(deps.requireTools !== undefined ? { requireTools: deps.requireTools } : {}),
 			...(deps.allowAllRuntimes !== undefined ? { allowAllRuntimes: deps.allowAllRuntimes } : {}),
 		});
-	};
+	// Rows come once from the provider picker cache at open; nothing probes or reorders while the picker is open (#61).
 	const initial = build();
 	const activeMain = deps.activeTarget !== undefined ? deps.activeTarget : mainRoute(currentSettings());
 	const activeConnection = activeMain?.connection.trim();
 	const activeModel = activeMain?.model?.trim();
+	const activeThinkingLevel = activeMain?.thinkingLevel ?? null;
 	const view = new ModelOverlayView(
 		initial.rows,
 		initial.summary,
@@ -631,11 +727,11 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 		{
 			selected: async (connectionId) => {
 				await deps.providers.probeConnection(connectionId);
-				return build({ reloadCatalog: true });
+				return build();
 			},
 			all: async () => {
 				await deps.providers.probeAllLive();
-				return build({ reloadCatalog: true });
+				return build();
 			},
 			requestRender: () => tui.requestRender(),
 		},
@@ -643,26 +739,20 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 		{
 			...(deps.onSave ? { onSave: deps.onSave } : {}),
 			...(deps.switchCost ? { switchCost: deps.switchCost } : {}),
+			...(activeThinkingLevel !== null ? { activeThinkingLevel } : {}),
 		},
 	);
 	if (deps.initialSelection) view.setSelectedValue(deps.initialSelection);
 	else if (activeConnection && activeModel) view.setSelectedValue(`${activeConnection}/${activeModel}`);
-	const unsubscribeHealth = deps.bus?.subscribe("provider.health_changed", () => {
-		if (view.isDisposed()) return;
-		view.replaceItems(build());
-		tui.requestRender();
-	});
 	const handle = showPancodeOverlayFrame(tui, view, {
 		markerId: "model",
 		title: deps.title ?? "Models",
 		footerHint: (innerWidth) => view.railHint(innerWidth),
 	});
-	view.refresh("all");
 	return {
 		...handle,
 		hide(): void {
 			view.dispose();
-			unsubscribeHealth?.();
 			handle.hide();
 		},
 	};

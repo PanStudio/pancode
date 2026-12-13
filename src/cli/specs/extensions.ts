@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec } from "../lib/help.js";
+import { type CommandSpec, defineCommandSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["extensions"],
@@ -8,8 +8,8 @@ export const spec = defineCommandSpec({
 	hidden: false,
 });
 
-const leaf = (path: readonly [string, ...string[]], usage: string, summary: string) =>
-	defineCommandSpec({ path, summary, hidden: false, usage });
+const leaf = (path: readonly [string, ...string[]], usage: string, summary: string, effects?: CommandSpec["effects"]) =>
+	defineCommandSpec({ path, summary, hidden: false, usage, ...(effects !== undefined ? { effects } : {}) });
 
 /** Every extensions leaf in the order `pancode extensions --help` lists them; `--help --all` and `help --json` read these. */
 export const leaves = [
@@ -27,8 +27,13 @@ export const leaves = [
 		["extensions", "validate"],
 		"extensions validate <path> [--json]",
 		"run an extension's startup registration check",
+		["read"],
 	),
-	leaf(["extensions", "test"], "extensions test <path>", "run an extension package's tests"),
+	leaf(["extensions", "test"], "extensions test <path>", "run an extension package's tests", [
+		"read",
+		"write-local",
+		"network",
+	]),
 	leaf(
 		["extensions", "run"],
 		"extensions run <id> <command> [--json] -- [arguments]",

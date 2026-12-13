@@ -20,20 +20,25 @@ import {
 	type PlaybookStep,
 } from "../domains/agents/index.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
+import { leaves as playbookLeaves } from "./specs/playbook.js";
+
+function subcommandLine(leafPath: string): string {
+	const leaf = playbookLeaves.find((entry) => entry.path.join(" ") === leafPath);
+	const sub = (leaf?.usage ?? leafPath).replace(/^playbook /u, "");
+	const summary = leaf?.summary ?? "";
+	return sub.length <= 28 ? `  ${sub.padEnd(30)}${summary}` : `  ${sub}\n${" ".repeat(32)}${summary}`;
+}
 
 const HELP = `pancode playbook <subcommand>
 
 Author and check repo-owned playbooks. The fleet runs them: pancode fleet run <playbook>.
 
 Subcommands:
-  list [--json]                 list built-in, plugin, user and project playbooks with validation status
-  new <name> --from <builtin> [--json]
-                                copy a built-in playbook into .pancode/playbooks/
-  validate <name> [--var key=value ...] [--json]
-                                run a playbook's execution preflight without side effects
-  graph <name> [--var key=value ...] [--json]
-                                print a playbook's compiled waves, loops, scopes, and write boundaries
-  commands init [--json]        draft a commented playbook command registry from declared project entries
+${subcommandLine("playbook list")}
+${subcommandLine("playbook new")}
+${subcommandLine("playbook validate")}
+${subcommandLine("playbook graph")}
+${subcommandLine("playbook commands init")}
 `;
 
 function renderStep(step: PlaybookStep): string {

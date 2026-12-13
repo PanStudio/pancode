@@ -20,13 +20,13 @@ import {
 	createAutoCompactSummary,
 	createTurnContextAutoCompact,
 } from "./auto-compact.js";
-import type { TurnContextScope } from "./scope.js";
+import type { TurnContextAfterProvider } from "./scope.js";
 
 /**
  * Context compaction for one turn context: the reduction lifecycle and its activity card, the context fold, the
  * automatic compaction (`performAutoCompact`, `runAutoCompact`) and the step checkpoint.
  */
-export function createTurnContextCompaction(shared: TurnContextScope) {
+export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 	const {
 		activeEntries,
 		budgetProducer,
@@ -100,7 +100,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		});
 	};
 
-	// `shared.notifyMemoryCommit` and `shared.controller` resolve lazily because their owners wire after this call.
+	// `shared.late.notifyMemoryCommit` and `shared.late.controller` resolve lazily; their owners wire after this call.
 	const contextFold = createContextFold({
 		// Every line the fold emits is working-set status, so it carries the context status tag.
 		deps: { ...deps, emitNotice: (text) => deps.emitNotice(text, "info", CONTEXT_STATUS_NOTICE_KEY) },
@@ -124,7 +124,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		noteCompactionEvent: (event) => {
 			shared.lastCompactionEvent = event;
 		},
-		notifyMemoryCommit: (commitId, kind, outcome) => shared.notifyMemoryCommit(commitId, kind, outcome),
+		notifyMemoryCommit: (commitId, kind, outcome) => shared.late.notifyMemoryCommit(commitId, kind, outcome),
 		resetCacheCallBaseline,
 		resetSummaryRearm: () => {
 			shared.summaryRearm = null;
@@ -145,8 +145,8 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		},
 		recompilePosturePrompt: async (runtime) => {
 			if (!shared.postureGeneration) return;
-			await shared.controller.ensureSessionPrompt(runtime);
-			shared.controller.logPromptCompileIfPending();
+			await shared.late.controller.ensureSessionPrompt(runtime);
+			shared.late.controller.logPromptCompileIfPending();
 		},
 	});
 	const refreshAgentMessagesFromSession = contextFold.refreshAgentMessagesFromSession;
@@ -312,7 +312,7 @@ export function createTurnContextCompaction(shared: TurnContextScope) {
 		decision.stage({ stage: "step_checkpoint", outcome: "committed", reason: "step_boundary", recordId: entry.turnId });
 		try {
 			// The entry carries no memory receipt, so nothing waits on a durable session checkpoint before memory hears of it.
-			if (deps.memoryCommitBridge) shared.notifyMemoryCommit(entry.turnId, "summary", "summarized");
+			if (deps.memoryCommitBridge) shared.late.notifyMemoryCommit(entry.turnId, "summary", "summarized");
 			const published = await contextFold.publishCheckpoint({
 				checkpointId: entry.turnId,
 				kind: "step",

@@ -36,6 +36,7 @@ import type { OverlayLifecycleController } from "./overlay-lifecycle.js";
 import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
+import { readSideRailWidth, rememberSideRailWidth } from "./side-rail-width.js";
 import { createAgentTabs } from "./sidebar-agent-tabs.js";
 import { createAgentNav } from "./sidebar-agents.js";
 import { askOne, createGoalNav } from "./sidebar-goals.js";
@@ -409,10 +410,16 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	};
 	const copyPathWriter = createTerminalClipboardCopy((sequence) => terminal.write(sequence));
 	let agentNav: ReturnType<typeof createAgentNav> | null = null;
+	const initialRailWidth =
+		tui instanceof TuiAltScreen && isSidebarRailEligible(initialInterface?.mode ?? "regular")
+			? readSideRailWidth()
+			: undefined;
 	sidebarRail =
 		tui instanceof TuiAltScreen && isSidebarRailEligible(initialInterface?.mode ?? "regular")
 			? createSidebarRail({
 					initialExpanded: deps.initialSidebarRailExpanded ?? false,
+					...(initialRailWidth !== undefined ? { initialWidth: initialRailWidth } : {}),
+					onWidthChosen: rememberSideRailWidth,
 					getNav: () => scope.sidebarNav,
 					canInteract: () => !scope.leaderArmed && isSidebarSurfaceFree(),
 					canToggleFromLeader: isSidebarSurfaceFree,

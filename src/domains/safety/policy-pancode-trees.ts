@@ -6,8 +6,9 @@ import { expandHome } from "../../core/expand-home.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
-import { extractCommandCdTargets, shellCommandSteps } from "./command-path-walks.js";
+import { extractCommandCdTargets } from "./command-path-walks.js";
 import { commandAssignments, setsVariablesAtRunTime } from "./command-pins.js";
+import { readCommand } from "./command-reading.js";
 import { PANCODE_OWNED_VARIABLE } from "./pancode-tree-floor.js";
 import type { PathPolicyOperation } from "./path-policy.js";
 
@@ -258,7 +259,7 @@ export function sameCommandWriteTargets(
 			.map((temp) => destination.replace(/\$\{TMPDIR\}|\$TMPDIR(?!\w)/gu, temp))
 			.filter((spelled) => !/[$`]/u.test(spelled))
 			.flatMap((spelled) => bases.map((base) => path.resolve(base, expand(spelled))));
-	for (const step of shellCommandSteps(command, home)) {
+	for (const step of readCommand(command).steps(home)) {
 		if (step.executable === "mktemp") {
 			for (const made of mktempTargets(step.args, temps)) found.push({ operation: "write", path: expand(made) });
 			continue;

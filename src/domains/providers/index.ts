@@ -102,6 +102,8 @@ export {
 	thinkingEffectNote,
 	thinkingLevelDisplayWord,
 } from "./model-runtime-capabilities.js";
+export type { PickerEntry, PickerRowsInput } from "./picker-rows.js";
+export { buildPickerEntries, pickerEntries, pickerRows, warmPickerRows } from "./picker-rows.js";
 export { probeOpenAICompatReasoningControl } from "./probe/reasoning.js";
 export {} from "./probe/reasoning-cache.js";
 export { getRuntimeRegistry } from "./registry.js";

@@ -8,7 +8,6 @@ import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.j
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot, projectLookupDirs } from "../../core/project-root.js";
 import { shellJoin } from "../../core/shell-quote.js";
-import { scanShellLike } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
@@ -26,11 +25,11 @@ import {
 	validationCommandOf,
 } from "./check-classifier.js";
 import { shellStatusMasked } from "./check-command-shape.js";
+import { type CommandStepReading, readCommand, stepsOf } from "./command-reading.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
 import { detectAllValidationCommands, observedValidationCommand } from "./protected-artifacts.js";
 import { COMPOUND_COMMAND_WORDS } from "./shell-command-verdict.js";
-import { type ShellStep, shellSteps } from "./shell-segments.js";
 
 /**
  * What a run's own tool calls show it did to the workspace.
@@ -511,6 +510,27 @@ export function checkPassedForCall(
 	details: Readonly<Record<string, unknown>> | undefined,
 	cwd: string,
 ): boolean {
+	if (details?.unresolved === true) return false;
+	if (
+		toolName === ToolNames.Monitor &&
+		details?.mode === "collect-shell" &&
+		details.complete === true &&
+		details.shellCollected === true &&
+		typeof details.command === "string"
+	) {
+		const shellFailed = details.shellFailed === true || details.shellTimedOut === true || details.shellAborted === true;
+		return checkPassedForCall(
+			ToolNames.Bash,
+			{ command: details.command, ...(typeof details.cwd === "string" ? { cwd: details.cwd } : {}) },
+			{
+				kind: shellFailed ? "error" : "ok",
+				outcome: shellFailed ? "error" : (details.outcome ?? "success"),
+				...(details.exitCode !== undefined ? { exitCode: details.exitCode } : {}),
+				...(details.checkExitCode !== undefined ? { checkExitCode: details.checkExitCode } : {}),
+			},
+			cwd,
+		);
+	}
 	if (
 		toolName === ToolNames.Bash &&
 		!((details?.kind === undefined || details.kind === "ok") && details?.outcome === "success" && details.exitCode === 0)
@@ -603,17 +623,17 @@ function splitGroundingBashChecks(
 	if (all.length === 0) return { attributable: [], unattributable: [] };
 	if (statusAttributable) return { attributable: all, unattributable: [] };
 	if (shellStatusMasked(command)) return { attributable: [], unattributable: all };
-	const tokens = scanShellLike(command, true);
+	const tokens = readCommand(command).bodyless;
 	if (tokens.at(-1)?.operator === true && tokens.at(-1)?.value === "&") {
 		return { attributable: [], unattributable: all };
 	}
-	const steps = shellSteps(tokens);
+	const steps = stepsOf(tokens);
 	if (
 		steps.length === 0 ||
 		steps.some(
 			(step) =>
-				step.opens > 0 ||
-				step.closes > 0 ||
+				(step.opens ?? 0) > 0 ||
+				(step.closes ?? 0) > 0 ||
 				step.tokens.some((token) => token.hiddenContent === true || token.unterminated === true) ||
 				step.argv.slice(0, (step.index ?? step.argv.length) + 1).some((word) => COMPOUND_COMMAND_WORDS.has(word)) ||
 				(step.index !== null && ERREXIT_ABORTING_BUILTINS.has(step.argv[step.index] ?? "")),
@@ -621,11 +641,12 @@ function splitGroundingBashChecks(
 	) {
 		return { attributable: [], unattributable: all };
 	}
-	const lists: ShellStep[][] = [];
-	let current: ShellStep[] = [];
+	const lists: CommandStepReading[][] = [];
+	let current: CommandStepReading[] = [];
 	for (const step of steps) {
 		current.push(step);
-		if (step.joinedBy === ";" || step.joinedBy === null) {
+		const joinedBy = step.joinedBy ?? null;
+		if (joinedBy === ";" || joinedBy === null) {
 			lists.push(current);
 			current = [];
 		}
@@ -679,6 +700,39 @@ function proofSnapshotRoot(value: unknown, cwd: string): string | null {
 	return pancodeProjectRoot(cwd, "verifiers.yaml");
 }
 
+function collectedShellOutcome(details: Record<string, unknown>): {
+	echoed: number | null;
+	failed: boolean;
+	outcome: "ok" | "error";
+} {
+	const echoed = echoedCheckExit(details);
+	const shellFailed =
+		details.shellFailed === true ||
+		details.shellTimedOut === true ||
+		details.shellAborted === true ||
+		(typeof details.exitCode === "number" && details.exitCode !== 0) ||
+		(details.exitCode === undefined && echoed === null && details.outcome !== "success");
+	const failed = shellFailed || (echoed !== null && echoed !== 0);
+	return { echoed, failed, outcome: failed ? "error" : "ok" };
+}
+
+function recordNotRunProofAliases(
+	effects: PendingEffects,
+	notRunAliases: Map<string, Set<string>>,
+	notRunChecks: Set<string>,
+): void {
+	if (effects.proofCheck === null || effects.proofCheck.length === 0) return;
+	const spelling = verifyCallSpelling(effects.proofCheck, effects.args);
+	const aliases = notRunAliases.get(effects.proofCheck) ?? new Set<string>();
+	for (const key of [effects.proofCheck, ...(spelling !== null ? [spelling] : [])]) {
+		aliases.add(key);
+		aliases.add(`${ToolNames.Verify} ${key}`);
+	}
+	if (effects.reading.shellCommand !== null) aliases.add(observedValidationCommand(effects.reading.shellCommand));
+	notRunAliases.set(effects.proofCheck, aliases);
+	for (const alias of aliases) notRunChecks.add(alias);
+}
+
 /**
  * Fold a run's tool calls into its observed effects. A call's effects land only
  * when its result comes back clean: a blocked write and a red command are not
@@ -701,7 +755,12 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	let mutationRevision = 0;
 	let passRetired = false;
 	// Every call in flight, with the revision it started on, so finish can tell whether it ran on the final tree.
-	const inFlight = new Map<string, { tool: string; revision: number; outcome: "ok" | "error" | "blocked" | null }>();
+	const inFlight = new Map<
+		string,
+		{ tool: string; revision: number; outcome: "ok" | "error" | "blocked" | null; unresolved?: true }
+	>();
+	const backgroundedShells = new Map<string, PendingEffects>();
+	const collectedShellIds = new Set<string>();
 	const toolsRanAt = new Map<string, number>();
 	const verifyCallsRanAt = new Map<string, number>();
 	const passedVerifyRuns = new Map<string, { check: string; command: string; revision: number }>();
@@ -719,6 +778,176 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	const unclassifiedCalls: Array<{ sequence: number; label: string; failed: boolean }> = [];
 	const proofs = new Map<string, { observed: ObservedProof; root: string }>();
 	const latestProofCalls = new Map<string, string>();
+	const recordOpaqueDowngrade = (target: PendingEffects): void => {
+		if (!target.reading.opaque || target.outcome === "blocked") return;
+		const downgrade: WriteRecordDowngrade = {
+			reason: "opaque_tool_ran",
+			tool: target.tool,
+			toolCallId: target.toolCallId,
+		};
+		const recordWasComplete = writeRecordDowngrades.size === 0;
+		writeRecordDowngrades.set(target.toolCallId, downgrade);
+		if (recordWasComplete) options.onWriteRecordDowngraded?.({ ...downgrade });
+	};
+	const settleCallEffects = (
+		effects: PendingEffects,
+		failed: boolean,
+		settleOutcome: "ok" | "error" | "blocked" | null,
+		echoed: number | null,
+		callRevision: number | undefined,
+		runToolCallId: string,
+		result: unknown,
+		settleRan: (ownMutation: boolean) => void,
+	): void => {
+		if (
+			!failed &&
+			effects.proofCheck !== null &&
+			effects.outcome === "ok" &&
+			latestProofCalls.get(effects.proofCheck) === runToolCallId
+		) {
+			const details = resultDetails(result);
+			const value = details !== undefined && "proof" in details ? details.proof : undefined;
+			const proof = readObservedProof(value, effects.proofCheck, runToolCallId);
+			const proofRoot = proof === null ? null : proofSnapshotRoot(value, cwd);
+			if (proof !== null && proofRoot !== null) proofs.set(effects.proofCheck, { observed: proof, root: proofRoot });
+		}
+		// An outcome before a later mutation judged a tree that is gone: a pass
+		// cannot settle the final tree and a red baseline cannot fail it (bt-27).
+		const { reading } = effects;
+		// False when a bash call's exit status is only its last command's, so it settles nothing about the check.
+		const statusAttributable = () => echoed !== null || reading.shell?.statusAttributable !== false;
+		const { mutation, checkedAfterOwnMutation, fresh, settled } = settleCheckCall(
+			reading,
+			failed,
+			settleOutcome,
+			effects.mutationRevision === mutationRevision,
+		);
+		if (mutation) {
+			outputTarget.changed(reading.changedPaths);
+			if (validationCommands.size > 0 || [...checkOutcomes.values()].some(Boolean)) passRetired = true;
+			mutationRevision += 1;
+			mutationPathsByRevision.set(mutationRevision, [
+				...(reading.changedPaths.length > 0 ? reading.changedPaths : reading.paths),
+			]);
+			validationOutcomes.clear();
+			checkOutcomes.clear();
+			outcomeSequence.clear();
+			outcomeIdentity.clear();
+			// The calls were disclosed against outcomes the change just retired, so none is left to disclose (x6-6).
+			unclassifiedCalls.length = 0;
+			validationCommands.clear();
+		}
+		settleRan(checkedAfterOwnMutation);
+		sequence += 1;
+		// One run of a check settles every name it stands under: the outcomes earlier spellings of it left are re-filed, so a
+		// green `npm test` settles a red `verify test` and a red `npm test` replaces `npm run test`'s green.
+		const settleOutcomes = (keys: ReadonlyArray<string>) => {
+			const identity = reading.identity ?? keys[0];
+			const names = [...keys, ...[...outcomeIdentity].flatMap(([key, ran]) => (ran === identity ? [key] : []))];
+			for (const [check, aliases] of notRunAliases) {
+				if (!names.some((key) => aliases.has(key) || aliases.has(`${ToolNames.Verify} ${key}`))) continue;
+				for (const alias of aliases) notRunChecks.delete(alias);
+				notRunAliases.delete(check);
+			}
+			for (const key of names) {
+				checkOutcomes.set(key, !failed);
+				outcomeSequence.set(key, sequence);
+				if (validationOutcomes.has(key)) validationOutcomes.set(key, !failed);
+				if (identity !== undefined) outcomeIdentity.set(key, identity);
+			}
+		};
+		// `pytest; echo done` ran the check, but its status is echo's, so the outcome stays unknown either way.
+		if (effects.validationName !== null && settled && statusAttributable()) {
+			settleOutcomes([effects.validationName]);
+			validationOutcomes.set(effects.validationName, !failed);
+		}
+		if (effects.proofCheck !== null && effects.proofCheck.length > 0 && settled)
+			settleOutcomes([
+				effects.proofCheck,
+				...(reading.shellCommand !== null ? [observedValidationCommand(reading.shellCommand)] : []),
+			]);
+		// An unknown call that ran neither settles nor clears, so a receipt can only say a standing outcome predates it.
+		// One that ran and failed is red on this tree with or without an outcome, so it is always recorded (x8-2).
+		if (
+			reading.verdict === "unknown" &&
+			(failed ? effects.outcome === "error" : outcomeSequence.size > 0 && effects.outcome !== "blocked")
+		)
+			unclassifiedCalls.push({
+				sequence,
+				label: reading.shell === null ? effects.tool : (reading.shellCommand ?? effects.tool),
+				failed,
+			});
+		// An opaque call that actually ran (not blocked by safety policy) may have written paths on disk
+		// even when it exited non-zero (e.g. a build or `sed -i ... && false`), so it opens the write record (263f).
+		recordOpaqueDowngrade(effects);
+		if (failed) {
+			// Keep every failed write target refused unless an allowed opaque shell call
+			// actually changed the file on disk (stat fingerprint moved across the call).
+			for (const target of reading.paths) {
+				if (
+					reading.opaque &&
+					effects.outcome !== "blocked" &&
+					effects.beforeStats !== undefined &&
+					pathStatFingerprint(target) !== effects.beforeStats.get(target)
+				) {
+					continue;
+				}
+				failedMutationPaths.add(target);
+			}
+			return;
+		}
+		if (
+			mutation &&
+			options.onWorkspaceChange !== undefined &&
+			callChangesTree(effects.tool, effects.args, cwd, {
+				...(options.env !== undefined ? { env: options.env } : {}),
+				...(options.scratchRoots !== undefined ? { scratchRoots: options.scratchRoots } : {}),
+				gitHelpers,
+			})
+		)
+			options.onWorkspaceChange(runToolCallId);
+		for (const target of reading.paths) mutatedPaths.add(target);
+		if (effects.readPath !== null && effects.outcome === "ok") readPaths.add(effects.readPath);
+		if (fresh && statusAttributable() && reading.shell?.outsideCwd !== true && reading.shell?.outsideLockedEnv !== true)
+			for (const command of effects.validationCommands) validationCommands.add(command);
+		const checkedRevision = (callRevision ?? effects.mutationRevision) + (checkedAfterOwnMutation ? 1 : 0);
+		const recordVerificationCommand = (cmd: string): void => {
+			const prev = verificationCommandRevisions.get(cmd);
+			if (prev === undefined || checkedRevision > prev) verificationCommandRevisions.set(cmd, checkedRevision);
+		};
+		if (effects.tool === ToolNames.Bash && reading.shellCommand !== null) {
+			const split = splitGroundingBashChecks(reading.shellCommand, statusAttributable());
+			for (const cmd of split.attributable) recordVerificationCommand(cmd);
+			for (const cmd of split.unattributable) unattributableVerificationCommands.add(cmd);
+		} else if (effects.verificationCommand !== null) {
+			if (statusAttributable()) recordVerificationCommand(effects.verificationCommand);
+			else unattributableVerificationCommands.add(effects.verificationCommand);
+		}
+		if (effects.tool === ToolNames.Verify) {
+			recordVerificationCommand("tool:verify");
+			// The check ran its resolved command, so that command grounds as the same text run through bash would.
+			const ran =
+				reading.shellCommand === null || effects.outcome === "blocked" || effects.outcome === "error"
+					? null
+					: validationCommandOf(ToolNames.Bash, { command: reading.shellCommand }, "grounding");
+			if (ran !== null) recordVerificationCommand(ran);
+			if (
+				effects.proofCheck !== null &&
+				effects.proofCheck.length > 0 &&
+				reading.shellCommand !== null &&
+				effects.outcome !== "blocked" &&
+				effects.outcome !== "error" &&
+				callRevision !== undefined
+			)
+				passedVerifyRuns.set(runToolCallId, {
+					check: effects.proofCheck,
+					command: reading.shellCommand,
+					revision: callRevision,
+				});
+		}
+		if (reading.shellCommand !== null && effects.outcome !== "blocked" && effects.outcome !== "error")
+			executedShellCommands.push(reading.shellCommand);
+	};
 	return {
 		gitHelpers,
 		started(toolCallId) {
@@ -778,11 +1007,30 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			pending.delete(toolCallId);
 			const call = inFlight.get(toolCallId);
 			inFlight.delete(toolCallId);
+			const details = resultDetails(result);
+			const unresolved = effects?.unresolved === true || call?.unresolved === true || details?.unresolved === true;
+			if (unresolved) {
+				if (effects !== undefined) {
+					recordNotRunProofAliases(effects, notRunAliases, notRunChecks);
+					if (
+						effects.tool === ToolNames.Bash &&
+						typeof details?.backgroundId === "string" &&
+						details.backgroundId.length > 0
+					) {
+						recordOpaqueDowngrade(effects);
+						backgroundedShells.set(details.backgroundId, {
+							...effects,
+							mutationRevision: call?.revision ?? effects.mutationRevision,
+						});
+					}
+				}
+				return;
+			}
 			// A bash call a closed pipe ended (exit 141) comes back ok, but a nonzero exit never settles a check as passed.
-			const exitCode = resultDetails(result)?.exitCode;
+			const exitCode = details?.exitCode;
 			const exitFailed = callFailed || (call?.tool === ToolNames.Bash && typeof exitCode === "number" && exitCode !== 0);
 			// `check; echo "EXIT=$?"` exits as echo did; the status it printed is the check's, so the call is judged on it.
-			const echoed = exitFailed ? null : echoedCheckExit(resultDetails(result));
+			const echoed = exitFailed ? null : echoedCheckExit(details);
 			const failed = echoed === null ? exitFailed : echoed !== 0;
 			const ranRed = (outcome: "ok" | "error" | "blocked" | null) => (failed && outcome === "ok" ? "error" : outcome);
 			// A call that ran with no mutation but its own landing since it started judged the tree as it now stands.
@@ -792,192 +1040,104 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				toolsRanAt.set(call.tool, mutationRevision);
 				if (call.tool === ToolNames.Verify) verifyCallsRanAt.set(toolCallId, mutationRevision);
 			};
+			if (
+				call?.tool === ToolNames.Monitor &&
+				!callFailed &&
+				call.outcome !== "blocked" &&
+				details?.mode === "collect-shell" &&
+				details.complete === true &&
+				details.shellCollected === true &&
+				typeof details.batchId === "string" &&
+				details.batchId.length > 0
+			) {
+				if (collectedShellIds.has(details.batchId)) {
+					settleRan(false);
+					return;
+				}
+				collectedShellIds.add(details.batchId);
+				const parked = backgroundedShells.get(details.batchId);
+				backgroundedShells.delete(details.batchId);
+				const {
+					echoed: collectedEchoed,
+					failed: collectedFailed,
+					outcome: collectedOutcome,
+				} = collectedShellOutcome(details);
+				let collectedEffects: PendingEffects | undefined;
+				if (parked !== undefined) {
+					collectedEffects = { ...parked, outcome: collectedOutcome };
+					if (checkingCalls.has(parked.toolCallId)) checkingCalls.set(parked.toolCallId, collectedOutcome);
+				} else if (typeof details.command === "string" && details.command.length > 0) {
+					const bashArgs: Record<string, unknown> = {
+						command: details.command,
+						...(typeof details.cwd === "string" && details.cwd.length > 0 ? { cwd: details.cwd } : {}),
+					};
+					const reading = classifyCall(ToolNames.Bash, bashArgs, { cwd, gitHelpers, outputTarget, declaredChecks });
+					if (reading.verdict === "check") checkingCalls.set(toolCallId, collectedOutcome);
+					collectedEffects = {
+						proofCheck: null,
+						readPath: null,
+						tool: ToolNames.Bash,
+						args: bashArgs,
+						toolCallId,
+						reading,
+						validationCommands: receiptValidationCommands(ToolNames.Bash, bashArgs, reading),
+						validationName: reading.shell === null ? null : reading.name,
+						mutationRevision: 0,
+						verificationCommand: validationCommandOf(ToolNames.Bash, bashArgs, "grounding"),
+						outcome: collectedOutcome,
+					};
+				}
+				if (collectedEffects === undefined) {
+					settleRan(false);
+					return;
+				}
+				const startRevision = collectedEffects.mutationRevision;
+				settleCallEffects(
+					collectedEffects,
+					collectedFailed,
+					collectedOutcome,
+					collectedEchoed,
+					startRevision,
+					toolCallId,
+					result,
+					(ownMutation) => {
+						if (startRevision + (ownMutation ? 1 : 0) === mutationRevision) {
+							toolsRanAt.set(ToolNames.Bash, mutationRevision);
+						}
+						if (call.revision === mutationRevision) {
+							toolsRanAt.set(call.tool, mutationRevision);
+						}
+					},
+				);
+				return;
+			}
 			if (effects === undefined) {
 				settleRan(false);
 				return;
 			}
-			if (
-				!failed &&
-				effects.proofCheck !== null &&
-				effects.outcome === "ok" &&
-				latestProofCalls.get(effects.proofCheck) === toolCallId
-			) {
-				const details = result !== null && typeof result === "object" && "details" in result ? result.details : undefined;
-				const value = details !== null && typeof details === "object" && "proof" in details ? details.proof : undefined;
-				const proof = readObservedProof(value, effects.proofCheck, toolCallId);
-				const proofRoot = proof === null ? null : proofSnapshotRoot(value, cwd);
-				if (proof !== null && proofRoot !== null) proofs.set(effects.proofCheck, { observed: proof, root: proofRoot });
-			}
-			// An outcome before a later mutation judged a tree that is gone: a pass
-			// cannot settle the final tree and a red baseline cannot fail it (bt-27).
-			const { reading } = effects;
-			// False when a bash call's exit status is only its last command's, so it settles nothing about the check.
-			const statusAttributable = () => echoed !== null || reading.shell?.statusAttributable !== false;
-			const { mutation, checkedAfterOwnMutation, fresh, settled } = settleCheckCall(
-				reading,
+			settleCallEffects(
+				effects,
 				failed,
 				echoed === null ? effects.outcome : ranRed(effects.outcome),
-				effects.mutationRevision === mutationRevision,
+				echoed,
+				call?.revision,
+				toolCallId,
+				result,
+				settleRan,
 			);
-			if (mutation) {
-				outputTarget.changed(reading.changedPaths);
-				if (validationCommands.size > 0 || [...checkOutcomes.values()].some(Boolean)) passRetired = true;
-				mutationRevision += 1;
-				mutationPathsByRevision.set(mutationRevision, [
-					...(reading.changedPaths.length > 0 ? reading.changedPaths : reading.paths),
-				]);
-				validationOutcomes.clear();
-				checkOutcomes.clear();
-				outcomeSequence.clear();
-				outcomeIdentity.clear();
-				// The calls were disclosed against outcomes the change just retired, so none is left to disclose (x6-6).
-				unclassifiedCalls.length = 0;
-				validationCommands.clear();
-			}
-			settleRan(checkedAfterOwnMutation);
-			sequence += 1;
-			// One run of a check settles every name it stands under: the outcomes earlier spellings of it left are re-filed, so a
-			// green `npm test` settles a red `verify test` and a red `npm test` replaces `npm run test`'s green.
-			const spelling =
-				effects.proofCheck !== null && effects.proofCheck.length > 0
-					? verifyCallSpelling(effects.proofCheck, effects.args)
-					: null;
-			const settleOutcomes = (keys: ReadonlyArray<string>) => {
-				const identity = reading.identity ?? keys[0];
-				const names = [...keys, ...[...outcomeIdentity].flatMap(([key, ran]) => (ran === identity ? [key] : []))];
-				for (const [check, aliases] of notRunAliases) {
-					if (!names.some((key) => aliases.has(key) || aliases.has(`${ToolNames.Verify} ${key}`))) continue;
-					for (const alias of aliases) notRunChecks.delete(alias);
-					notRunAliases.delete(check);
-				}
-				for (const key of names) {
-					checkOutcomes.set(key, !failed);
-					outcomeSequence.set(key, sequence);
-					if (validationOutcomes.has(key)) validationOutcomes.set(key, !failed);
-					if (identity !== undefined) outcomeIdentity.set(key, identity);
-				}
-			};
-			// `pytest; echo done` ran the check, but its status is echo's, so the outcome stays unknown either way.
-			if (effects.validationName !== null && settled && statusAttributable()) {
-				settleOutcomes([effects.validationName]);
-				validationOutcomes.set(effects.validationName, !failed);
-			}
-			const unresolved = effects.unresolved === true || resultDetails(result)?.unresolved === true;
-			if (effects.proofCheck !== null && effects.proofCheck.length > 0 && unresolved) {
-				const aliases = notRunAliases.get(effects.proofCheck) ?? new Set<string>();
-				for (const key of [effects.proofCheck, ...(spelling !== null ? [spelling] : [])]) {
-					aliases.add(key);
-					aliases.add(`${ToolNames.Verify} ${key}`);
-				}
-				if (reading.shellCommand !== null) aliases.add(observedValidationCommand(reading.shellCommand));
-				notRunAliases.set(effects.proofCheck, aliases);
-				for (const alias of aliases) notRunChecks.add(alias);
-			}
-			if (effects.proofCheck !== null && effects.proofCheck.length > 0 && settled)
-				settleOutcomes([
-					effects.proofCheck,
-					...(reading.shellCommand !== null ? [observedValidationCommand(reading.shellCommand)] : []),
-				]);
-			// An unknown call that ran neither settles nor clears, so a receipt can only say a standing outcome predates it.
-			// One that ran and failed is red on this tree with or without an outcome, so it is always recorded (x8-2).
-			if (
-				reading.verdict === "unknown" &&
-				(failed ? effects.outcome === "error" : outcomeSequence.size > 0 && effects.outcome !== "blocked")
-			)
-				unclassifiedCalls.push({
-					sequence,
-					label: reading.shell === null ? effects.tool : (reading.shellCommand ?? effects.tool),
-					failed,
-				});
-			// An opaque call that actually ran (not blocked by safety policy) may have written paths on disk
-			// even when it exited non-zero (e.g. a build or `sed -i ... && false`), so it opens the write record (263f).
-			if (reading.opaque && effects.outcome !== "blocked") {
-				const downgrade: WriteRecordDowngrade = {
-					reason: "opaque_tool_ran",
-					tool: effects.tool,
-					toolCallId: effects.toolCallId,
-				};
-				const recordWasComplete = writeRecordDowngrades.size === 0;
-				writeRecordDowngrades.set(effects.toolCallId, downgrade);
-				if (recordWasComplete) options.onWriteRecordDowngraded?.({ ...downgrade });
-			}
-			if (failed) {
-				// Keep every failed write target refused unless an allowed opaque shell call
-				// actually changed the file on disk (stat fingerprint moved across the call).
-				for (const target of reading.paths) {
-					if (
-						reading.opaque &&
-						effects.outcome !== "blocked" &&
-						effects.beforeStats !== undefined &&
-						pathStatFingerprint(target) !== effects.beforeStats.get(target)
-					) {
-						continue;
-					}
-					failedMutationPaths.add(target);
-				}
-				return;
-			}
-			if (
-				mutation &&
-				options.onWorkspaceChange !== undefined &&
-				callChangesTree(effects.tool, effects.args, cwd, {
-					...(options.env !== undefined ? { env: options.env } : {}),
-					...(options.scratchRoots !== undefined ? { scratchRoots: options.scratchRoots } : {}),
-					gitHelpers,
-				})
-			)
-				options.onWorkspaceChange(toolCallId);
-			for (const target of reading.paths) mutatedPaths.add(target);
-			if (effects.readPath !== null && effects.outcome === "ok") readPaths.add(effects.readPath);
-			if (fresh && statusAttributable() && reading.shell?.outsideCwd !== true && reading.shell?.outsideLockedEnv !== true)
-				for (const command of effects.validationCommands) validationCommands.add(command);
-			const checkedRevision = (call?.revision ?? effects.mutationRevision) + (checkedAfterOwnMutation ? 1 : 0);
-			const recordVerificationCommand = (cmd: string): void => {
-				const prev = verificationCommandRevisions.get(cmd);
-				if (prev === undefined || checkedRevision > prev) verificationCommandRevisions.set(cmd, checkedRevision);
-			};
-			if (effects.tool === ToolNames.Bash && reading.shellCommand !== null) {
-				const split = splitGroundingBashChecks(reading.shellCommand, statusAttributable());
-				for (const cmd of split.attributable) recordVerificationCommand(cmd);
-				for (const cmd of split.unattributable) unattributableVerificationCommands.add(cmd);
-			} else if (effects.verificationCommand !== null) {
-				if (statusAttributable()) recordVerificationCommand(effects.verificationCommand);
-				else unattributableVerificationCommands.add(effects.verificationCommand);
-			}
-			if (effects.tool === ToolNames.Verify) {
-				recordVerificationCommand("tool:verify");
-				// The check ran its resolved command, so that command grounds as the same text run through bash would.
-				const ran =
-					reading.shellCommand === null || effects.outcome === "blocked" || effects.outcome === "error"
-						? null
-						: validationCommandOf(ToolNames.Bash, { command: reading.shellCommand }, "grounding");
-				if (ran !== null) recordVerificationCommand(ran);
-				if (
-					effects.proofCheck !== null &&
-					effects.proofCheck.length > 0 &&
-					reading.shellCommand !== null &&
-					effects.outcome !== "blocked" &&
-					effects.outcome !== "error" &&
-					call !== undefined
-				)
-					passedVerifyRuns.set(toolCallId, {
-						check: effects.proofCheck,
-						command: reading.shellCommand,
-						revision: call.revision,
-					});
-			}
-			if (reading.shellCommand !== null && effects.outcome !== "blocked" && effects.outcome !== "error")
-				executedShellCommands.push(reading.shellCommand);
 		},
 		checkOutcome(toolCallId, reported, unresolved) {
 			const outcome = reported === "error" && unresolved === true ? "blocked" : reported;
 			const effects = pending.get(toolCallId);
 			if (effects !== undefined) {
 				effects.outcome = outcome;
-				if (reported === "error" && unresolved === true) effects.unresolved = true;
+				if (unresolved === true) effects.unresolved = true;
 			}
 			const call = inFlight.get(toolCallId);
-			if (call !== undefined) call.outcome = outcome;
+			if (call !== undefined) {
+				call.outcome = outcome;
+				if (unresolved === true) call.unresolved = true;
+			}
 			if (checkingCalls.has(toolCallId)) checkingCalls.set(toolCallId, outcome);
 		},
 		snapshot() {

@@ -316,14 +316,14 @@ export function createAppOverlays(scope: ApplicationScope) {
 		);
 	};
 	/**
-	 * Ctrl+G d / /background. The dispatch tool owns the conversion and answers with
+	 * Ctrl+G b / /background. The dispatch tool owns the conversion and answers with
 	 * the line to show, so the refusal a review-gated or compete call returns is
 	 * rendered verbatim rather than restated here.
 	 */
 	const backgroundActiveDispatch = (): void => {
 		const outcome = deps.onBackgroundDispatch?.() ?? {
 			ok: false,
-			message: "background: dispatch backgrounding is unavailable in this session",
+			message: "background: nothing running can be sent back",
 		};
 		notify(outcome.ok ? "success" : "info", outcome.message, "dispatch:background");
 	};

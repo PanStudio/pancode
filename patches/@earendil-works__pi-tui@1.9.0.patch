@@ -1,5 +1,5 @@
 diff --git a/dist/alt-screen-search.d.ts b/dist/alt-screen-search.d.ts
-index 7bdab98..3e9bf40 100644
+index 7bdab98c02b263c26ae44bf70b41772d2c4a26b7..3e9bf40e6048a126918842d1552ea8022fd8f2cf 100644
 --- a/dist/alt-screen-search.d.ts
 +++ b/dist/alt-screen-search.d.ts
 @@ -39,6 +39,7 @@ export declare class AltScreenSearchComponent implements Component, Focusable {
@@ -11,7 +11,7 @@ index 7bdab98..3e9bf40 100644
      invalidate(): void;
      render(width: number): string[];
 diff --git a/dist/alt-screen-search.js b/dist/alt-screen-search.js
-index 29318b3..b11f8b3 100644
+index 29318b3224bb8346991569caa0fc6277fda4117b..b11f8b3bb5cd369907c625170c89df71d2cff42e 100644
 --- a/dist/alt-screen-search.js
 +++ b/dist/alt-screen-search.js
 @@ -205,6 +205,10 @@ export class AltScreenSearchComponent {
@@ -26,7 +26,7 @@ index 29318b3..b11f8b3 100644
          const previous = this.input.getValue();
          this.input.handleInput(data);
 diff --git a/dist/components/alt-screen-flash.js b/dist/components/alt-screen-flash.js
-index 129d94a..05357b5 100644
+index 129d94a2223d6957b2eb79962f65b3adbdd4e9fc..05357b515c3b23a1e3f75953eeeee09fa5a95714 100644
 --- a/dist/components/alt-screen-flash.js
 +++ b/dist/components/alt-screen-flash.js
 @@ -9,7 +9,12 @@ export class AltScreenFlashContainer {
@@ -56,7 +56,7 @@ index 129d94a..05357b5 100644
      }
      dispose() {
 diff --git a/dist/components/editor.d.ts b/dist/components/editor.d.ts
-index 577a578..b000396 100644
+index 577a578a838815382d14447f8581826e618f1f1d..b00039690e2f5167b069377982a2933dce83051a 100644
 --- a/dist/components/editor.d.ts
 +++ b/dist/components/editor.d.ts
 @@ -100,6 +100,7 @@ export declare class Editor implements Component, Focusable {
@@ -68,7 +68,7 @@ index 577a578..b000396 100644
      private layoutText;
      getText(): string;
 diff --git a/dist/components/editor.js b/dist/components/editor.js
-index 536dfcc..0795766 100644
+index 536dfcc7669c5085d8c37ade91effea86d17f3f8..0795766f28bbd02b05075539f3f389c3deb3db85 100644
 --- a/dist/components/editor.js
 +++ b/dist/components/editor.js
 @@ -550,6 +550,18 @@ export class Editor {
@@ -91,7 +91,7 @@ index 536dfcc..0795766 100644
          const kb = getKeybindings();
          // Handle character jump mode (awaiting next character to jump to)
 diff --git a/dist/components/input.d.ts b/dist/components/input.d.ts
-index 8a75e5b..7cabccb 100644
+index 8a75e5b767da13edfaef6e40e54a4fb5f284f64c..7cabccbb4a488777ff9b368c2cf9ac147b897b89 100644
 --- a/dist/components/input.d.ts
 +++ b/dist/components/input.d.ts
 @@ -3,6 +3,8 @@ export interface InputOptions {
@@ -112,7 +112,7 @@ index 8a75e5b..7cabccb 100644
      handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined;
      private insertCharacter;
 diff --git a/dist/components/input.js b/dist/components/input.js
-index 755a3c7..1ebad2d 100644
+index 755a3c78b5ab638fe211de04f1eb5c8cfb172b6a..1ebad2d09d8fa2fd765367197fe0bbf64d5c6665 100644
 --- a/dist/components/input.js
 +++ b/dist/components/input.js
 @@ -32,6 +32,8 @@ export class Input {
@@ -152,7 +152,7 @@ index 755a3c7..1ebad2d 100644
          // Handle bracketed paste mode
          // Start of paste: \x1b[200~
 diff --git a/dist/layout.js b/dist/layout.js
-index 8b8ffcf..0d96c32 100644
+index 8b8ffcf18dda28a1d94814dad40b10568196b450..0d96c329b9462ee08c6a9ef8845492539fcc88ce 100644
 --- a/dist/layout.js
 +++ b/dist/layout.js
 @@ -4,6 +4,26 @@ import { cropKittyImageLine, getKittyImageMetadata, getMaxKittyImageRows, isImag
@@ -257,7 +257,7 @@ index 8b8ffcf..0d96c32 100644
                  screen[row] = compositeTuiLine(screen[row] ?? "", line, box.rect.x, box.rect.width, totalWidth);
              }
 diff --git a/dist/tui-alt-screen.d.ts b/dist/tui-alt-screen.d.ts
-index e1f117f..911ede5 100644
+index e1f117f6d6b731aa0f29ddeca084c34172484c3d..911ede5b0bbabadacfc8c5e4d786ce3667efd3df 100644
 --- a/dist/tui-alt-screen.d.ts
 +++ b/dist/tui-alt-screen.d.ts
 @@ -109,11 +109,13 @@ export declare class TuiAltScreen extends TuiBase implements ViewportTUI {
@@ -318,7 +318,7 @@ index e1f117f..911ede5 100644
      private copyTextToClipboard;
      private applySearchTextHighlight;
 diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
-index 00161ec..94687ae 100644
+index 00161ec9766382c4abdfa85a080b2d76480d01bc..01e3d630720d1372fef81fad8fe9f7295d38904e 100644
 --- a/dist/tui-alt-screen.js
 +++ b/dist/tui-alt-screen.js
 @@ -32,7 +32,8 @@ const COPY_ERROR_FLASH_DURATION_MS = 5000;
@@ -366,7 +366,30 @@ index 00161ec..94687ae 100644
      toggleSearch() {
          if (this.activeSearch) {
              this.closeSearch();
-@@ -1072,7 +1087,11 @@ export class TuiAltScreen extends TuiBase {
+@@ -348,11 +363,21 @@ export class TuiAltScreen extends TuiBase {
+             selectionMode: "query",
+         };
+         this.activeSearch = search;
++        const primaryScrollView = this.getPrimaryScrollView();
++        const box = this.currentLayout ? getScrollViewBox(this.currentLayout, primaryScrollView) : undefined;
++        const margin = box && box.rect.height > 0 && box.clip.height > 0
++            ? {
++                top: Math.max(0, box.rect.y, box.clip.y) + 1,
++                right: Math.max(1, this.terminal.columns - (box.rect.x + box.rect.width) + 1),
++                bottom: 1,
++                left: Math.max(1, box.rect.x + 1),
++            }
++            : 1;
+         search.overlay = this.showOverlay(component, {
+             anchor: "top-right",
+             width: "40%",
+             minWidth: 32,
+-            margin: 1,
++            margin,
+         });
+     }
+     closeSearch() {
+@@ -1072,7 +1097,11 @@ export class TuiAltScreen extends TuiBase {
          const visibleTop = Math.max(0, box.rect.y, box.clip.y);
          const visibleBottom = Math.min(this.terminal.rows - 1, box.rect.y + box.rect.height - 1, box.clip.y + box.clip.height - 1);
          this.selectionDragPointer = { x: event.x, y: event.y };
@@ -379,7 +402,7 @@ index 00161ec..94687ae 100644
          if (this.selectionAutoScrollDirection === 0) {
              this.stopSelectionAutoScroll();
              return;
-@@ -1173,7 +1192,13 @@ export class TuiAltScreen extends TuiBase {
+@@ -1173,7 +1202,13 @@ export class TuiAltScreen extends TuiBase {
          }
          this.stopSelectionAutoScroll();
          this.selectionPressActive = true;
@@ -394,7 +417,7 @@ index 00161ec..94687ae 100644
              ? getScrollViewsAt(this.currentLayout, event.x, event.y)[0]
              : undefined;
          const anchor = this.getSelectionPoint(event, scrollView);
-@@ -1232,15 +1257,18 @@ export class TuiAltScreen extends TuiBase {
+@@ -1232,15 +1267,18 @@ export class TuiAltScreen extends TuiBase {
                  return undefined;
              sourceLines = box.scrollContentLines;
          }
@@ -416,7 +439,7 @@ index 00161ec..94687ae 100644
      async copySelectionToClipboard() {
          const text = this.getActiveSelectionText();
          if (!text)
-@@ -1383,6 +1411,10 @@ export class TuiAltScreen extends TuiBase {
+@@ -1383,6 +1421,10 @@ export class TuiAltScreen extends TuiBase {
              maxRow = Math.min(screen.length - 1, box.rect.y + box.rect.height - 1, box.clip.y + box.clip.height - 1);
              minColumn = Math.max(0, box.rect.x, box.clip.x);
              maxColumn = Math.min(this.terminal.columns, box.rect.x + box.rect.width, box.clip.x + box.clip.width);
@@ -427,7 +450,7 @@ index 00161ec..94687ae 100644
              screenSelection = {
                  start: {
                      ...selection.start,
-@@ -1460,6 +1492,49 @@ export class TuiAltScreen extends TuiBase {
+@@ -1460,6 +1502,49 @@ export class TuiAltScreen extends TuiBase {
          }
          return result;
      }
@@ -477,7 +500,7 @@ index 00161ec..94687ae 100644
      doRender() {
          if (this.stopped || !this.altScreenActive)
              return;
-@@ -1474,7 +1549,7 @@ export class TuiAltScreen extends TuiBase {
+@@ -1474,7 +1559,7 @@ export class TuiAltScreen extends TuiBase {
              nextLayout = renderLayoutFrame(root, width, height, requestViewRender, nextLayout.renderCache);
          }
          // Resolve fake cursors before highlighting and compositing, which only track SGR codes
@@ -486,7 +509,7 @@ index 00161ec..94687ae 100644
          screen = this.applySearchHighlights(screen, nextLayout);
          screen = this.compositeScrollToEndIndicator(screen, nextLayout, width);
          screen = this.compositeOverlays(screen, width, height);
-@@ -1483,11 +1558,36 @@ export class TuiAltScreen extends TuiBase {
+@@ -1483,11 +1568,36 @@ export class TuiAltScreen extends TuiBase {
          screen = this.applySelection(screen, nextLayout);
          screen = this.compositeFlashes(screen, width, height);
          const cursorPos = this.extractCursorPosition(screen, height);
@@ -528,7 +551,7 @@ index 00161ec..94687ae 100644
          const fullRedraw = this.previousScreen.length === 0 || this.previousScreenWidth !== width || this.previousScreenHeight !== height;
          const changedRows = screen.map((line, row) => line !== this.previousScreen[row]);
          const imageAnchorsNeedRedraw = screen.some((line, row) => changedRows[row] && (isImageLine(line) || isImageLine(this.previousScreen[row] ?? "")));
-@@ -1534,6 +1634,10 @@ export class TuiAltScreen extends TuiBase {
+@@ -1534,6 +1644,10 @@ export class TuiAltScreen extends TuiBase {
          // and text write so nothing later intersects them. Terminals that keep images on a separate layer
          // (Kitty, Ghostty) render the same result; text-only frames keep the interleaved output.
          const drawKittyImagesLast = redrawImages && this.imageProtocol === "kitty" && screen.some(isImageLine);
@@ -539,7 +562,7 @@ index 00161ec..94687ae 100644
          if (drawKittyImagesLast) {
              for (let row = 0; row < height; row++) {
                  if (!fullRedraw && !imagesNeedRedraw && screen[row] === this.previousScreen[row])
-@@ -1557,7 +1661,7 @@ export class TuiAltScreen extends TuiBase {
+@@ -1557,7 +1671,7 @@ export class TuiAltScreen extends TuiBase {
          }
          else {
              for (let row = 0; row < height; row++) {
@@ -549,7 +572,7 @@ index 00161ec..94687ae 100644
                  buffer += `\x1b[${row + 1};1H\x1b[2K${preparedKittyScreen.lines[row] ?? ""}`;
              }
 diff --git a/dist/tui-main-screen.d.ts b/dist/tui-main-screen.d.ts
-index 6ab7f63..17f8278 100644
+index 6ab7f63586dfa034ec6c30a40d475909d2d950e2..17f8278d77842cd7926fe9514c47319bdc28c5fd 100644
 --- a/dist/tui-main-screen.d.ts
 +++ b/dist/tui-main-screen.d.ts
 @@ -21,6 +21,10 @@ export declare class TuiMainScreen extends TuiBase implements TUI {
@@ -564,7 +587,7 @@ index 6ab7f63..17f8278 100644
      protected beforeTerminalStop(options: TuiStopOptions): void;
      private collectKittyImageIds;
 diff --git a/dist/tui-main-screen.js b/dist/tui-main-screen.js
-index 0040e19..31f0c10 100644
+index 0040e19c95788ffe95ab1e369f6a364edac1a1e0..b93c383fc83d0cf23c9c9061f2949e8efe24247a 100644
 --- a/dist/tui-main-screen.js
 +++ b/dist/tui-main-screen.js
 @@ -2,8 +2,9 @@ import * as fs from "node:fs";
@@ -776,7 +799,7 @@ index 0040e19..31f0c10 100644
              this.previousHeight = height;
              return;
 diff --git a/dist/tui.js b/dist/tui.js
-index e36f266..37c69f7 100644
+index e36f266558d7310540dd03f67c567ea38cb1d14e..37c69f74d6075b20e12c5eed22f7d3c60537a0d0 100644
 --- a/dist/tui.js
 +++ b/dist/tui.js
 @@ -180,7 +180,10 @@ export class Container {
@@ -850,7 +873,7 @@ index e36f266..37c69f7 100644
              }
          }
 diff --git a/dist/utils.js b/dist/utils.js
-index 20a0ec9..c89feca 100644
+index 20a0ec9b9a25b2f1a252503d3b8a85473c449ed4..c89feca384746a3f2b0961c4637ca2864379cec5 100644
 --- a/dist/utils.js
 +++ b/dist/utils.js
 @@ -39,6 +39,8 @@ const markCharRegex = /^\p{Mark}$/v;

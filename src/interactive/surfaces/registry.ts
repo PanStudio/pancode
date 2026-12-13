@@ -40,7 +40,7 @@ export interface WorkspaceSurfaceDeps {
 }
 
 /** The leader suffix that leaves an active workspace; built-in suffixes never use it. */
-export const WORKSPACE_LEAVE_KEY = "b";
+export const WORKSPACE_LEAVE_KEY = "d";
 /** The leader suffix that opens the workspace board for selecting and pressing its cards and rows. */
 export const WORKSPACE_FOCUS_KEY = "j";
 

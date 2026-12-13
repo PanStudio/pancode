@@ -12,11 +12,11 @@ import { isGatewayChain } from "../../tools/gateway-display.js";
 import { ContinuityController } from "../continuity-controller.js";
 import type { TurnContext } from "../turn-context.js";
 import type { ChatLoopCompositionState } from "../turn-state.js";
-import type { ChatLoopScope } from "./scope.js";
+import type { ChatLoopBase } from "./scope.js";
 
 /** The chat loop's continuity controller over the turn context. */
 export function createChatLoopContinuity(
-	loop: ChatLoopScope,
+	loop: ChatLoopBase,
 	state: ChatLoopCompositionState,
 	context: TurnContext,
 ): ContinuityController {

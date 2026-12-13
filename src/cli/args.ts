@@ -13,7 +13,7 @@ import { globalFlagPositionHint, parseMaxContextTokens } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import type { RunLimitsV2 } from "./modes/run-json-schema-v2.js";
-import { RUN_FLAGS } from "./specs/manifest.js";
+import { RUN_FLAGS } from "./specs/run.js";
 
 export interface CliArgDiagnostic {
 	type: "warning" | "error";
@@ -687,6 +687,14 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 		}
 		if (arg === "-") {
 			parsed.stdin = true;
+			continue;
+		}
+		if (arg === "--json" || arg?.startsWith("--json=")) {
+			parsed.diagnostics.push({
+				type: "error",
+				slug: "unknown_flag",
+				message: `unknown option: ${arg}; use --output-format json (or stream-json)`,
+			});
 			continue;
 		}
 		if (arg?.startsWith("-")) {

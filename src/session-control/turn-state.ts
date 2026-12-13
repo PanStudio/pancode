@@ -37,9 +37,12 @@ import type { AutonomyBoundaryAbortReason } from "../domains/safety/index.js";
 import type { createEngineAgent } from "../engine/agent.js";
 import type { MainRequestRecord } from "../engine/in-prefix-summary.js";
 import type { AgentMessage } from "../engine/types.js";
+import type { TurnFailureRecord } from "../lib/turn-control/outcome.js";
 import type { SealedCompletion } from "../tools/finish.js";
 import type { AskUserToolPolicy } from "../tools/registry/contract.js";
-import type { ToolMarkupRepromptBudget } from "./chat-loop/messages.js";
+import { rebaseToolMarkupReprompt, type ToolMarkupRepromptBudget } from "./chat-loop/messages.js";
+import type { ChatCancelOptions, StepPipelineEnd } from "./chat-loop.js";
+import type { SubmitEvidence } from "./run-evidence.js";
 import { RunEvidenceLog } from "./run-evidence.js";
 import type { ModelRequestFacts } from "./status-types.js";
 
@@ -369,6 +372,70 @@ export interface ChatTurnState {
 	activeSkillSurface: PendingSkillToolPolicy | undefined;
 	currentAskUserPolicy: AskUserToolPolicy | undefined;
 	lastRunSnapshot: ChatLoopRunSnapshot | null;
+	/** The session's tool ceiling: the operator's limits, narrowed by `/tool-ceiling`. */
+	sessionToolLimits: TurnConstraints | undefined;
+	/** The tool limits this operator prompt runs under, carried into its continuations. */
+	promptToolLimits: TurnConstraints | undefined;
+	lastHistoricalImageNoticeKey: string | null;
+	operatorSpokeAt: number;
+	/** The session whose run the queue was typed behind; a reset within it keeps the operator's entries (#447). */
+	queueSessionId: string | null;
+	submitOwner: AbortController | null;
+	/** The owner a loop guard stop aborted. The guard ended that run, not the operator's request, so yolo may still continue it (#450). */
+	guardStoppedOwner: AbortController | null;
+	submitGeneration: number;
+	/** Bumped by every stop that is not a redirect, so a submit that started before it knows it lost its admission. */
+	operatorStopSerial: number;
+	disposed: boolean;
+	terminalTurnFailure: TurnFailureRecord | undefined;
+	turnRetryAttempts: number;
+	providerRetryAttempts: number;
+	/** Moves the running turn's foreground slot, which belongs to the endpoint it is using, along with its request. */
+	moveForeground: ((runtime: AgentRuntime) => void) | null;
+	/** A stop waiting for the running round's tool batch to settle (F-C16); cleared when the submit settles. */
+	boundaryStop: ChatCancelOptions | null;
+	/**
+	 * The budget that rolls the running turn into a continuation at its tool boundary (XR-6): set when a turn a
+	 * continuation follows crosses its per-turn call or observation budget, read and cleared as the turn settles.
+	 */
+	budgetRoll: "calls" | "observation" | null;
+	/** The interview this operator prompt closed, carried into its continuations so a complete there is already_complete (C-25). */
+	promptInterview: AskUserToolPolicy | undefined;
+	/** The failed call behind this turn's loop lockout or stop; read once as the turn settles. */
+	loopGuardFailure: { tool: string; failure: string } | null;
+	/** The prompt template whose step policy ended this turn; read once as the turn settles. */
+	stepPolicyStop: { template?: string } | null;
+	lastStepPipeline: StepPipelineEnd | null;
+	/** The running submit's runtime, where its own messages start, and whether it is a yolo continuation. */
+	stepTurnScope: { evidence: SubmitEvidence; continuation: boolean } | null;
+	/** Settlement tracking for whenSettled(): every submit still going, coerced to never reject so shutdown ordering cannot throw. */
+	activeSubmit: Promise<void>;
+	/** Monotonic sequence assigned to each tracked submit; paired with `sessionResetAtSeq` so a submit never awaits itself on reset. */
+	submitSeq: number;
+	/** `submitSeq` at the last `resetForSession`, so submits already in `sessionResetSettlement` await only their own prior submits. */
+	sessionResetAtSeq: number;
+	sessionResetSettlement: Promise<void>;
+	machinePreparation: { token: object; runtime: AgentRuntime | null } | null;
+	machineTurnRunning: object | null;
+	pendingMachineCancellation: object | null;
+	machineHostDisposed: boolean;
+	nextRequestPrepared: Promise<void>;
+	nextRequestNavigation: number;
+	/**
+	 * A submit owns the turn state machine from the moment it starts running, which is well before `streaming` flips:
+	 * the probe, auto-compaction, and the prompt compile all happen first. The pre-warm reads this flag, not
+	 * `streaming`, so it can never be the request the operator's turn queues behind.
+	 */
+	turnActive: boolean;
+	pendingPreTurnRead: AbortController | null;
+	pendingVisionSidecar: AbortController | null;
+	pendingCompactionPaint: AbortController | null;
+	/**
+	 * Operator turns the session already holds, for the outcome row's `turnIndex`. Reparsing the whole ledger every
+	 * turn made the row cost grow with the session, so it is counted once per session and advanced as turns are
+	 * appended; `resetForSession` clears it for /new, /resume, /fork and a park.
+	 */
+	operatorTurnsBefore: number | null;
 }
 
 /**
@@ -484,23 +551,30 @@ export type TurnPrewarmState = TurnStateView<"lastTurnId" | "streaming">;
 
 /** chat-loop/composition: builds the turn modules and hands each its own view; reads and writes what they do. */
 export type ChatLoopCompositionState = TurnStateView<
-	| "activeInterruptSource"
 	| "activeInterruptAbortReason"
 	| "activeInterruptReason"
+	| "activeInterruptSource"
 	| "activeSkillSurface"
 	| "continuation"
 	| "currentAskUserPolicy"
 	| "currentPendingSkillPolicy"
 	| "currentTurnConstraints"
 	| "lastRunSnapshot"
+	| "moveForeground"
 	| "promptOrigin"
 	| "repetitionRepromptStages"
 	| "repetitionRepromptTurnId"
 	| "runEvidence"
+	| "sessionToolLimits"
 	| "streaming"
+	| "submitGeneration"
+	| "submitOwner"
 	| "thinkingLengthRecoveryTurnId"
+	| "turnActive"
 	| "turnSharedWorkerNote",
 	| "activeUserTurnId"
+	| "boundaryStop"
+	| "budgetRoll"
 	| "continuityAtMs"
 	| "currentTurnOrigin"
 	| "finishOutputRefused"
@@ -510,6 +584,8 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "lastMainRequest"
 	| "lastTurnId"
 	| "modelRequest"
+	| "operatorSpokeAt"
+	| "providerRetryAttempts"
 	| "refreshModelRequest"
 	| "repetitionAbortReason"
 	| "replayedContextMessages"
@@ -519,6 +595,7 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "streamStallReason"
 	| "streamStallStage"
 	| "synthesisToolLock"
+	| "terminalTurnFailure"
 	| "thinkingLengthRecoveryMaxOutputTokens"
 	| "toolBudgetLock"
 	| "toolMarkupReprompt"
@@ -529,27 +606,39 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "turnCollectedDetachedBatch"
 	| "turnCompletion"
 	| "turnReplied"
+	| "turnRetryAttempts"
 	| "turnSealedCompletion"
 	| "turnToolCalls"
 	| "turnToolNames"
 >;
 
 /** chat-loop/bus: the safety bus locks the synthesis and tool budget turns. */
-export type ChatLoopBusState = TurnStateView<never, "synthesisToolLock" | "toolBudgetLock">;
+export type ChatLoopBusState = TurnStateView<
+	never,
+	"loopGuardFailure" | "stepPolicyStop" | "synthesisToolLock" | "toolBudgetLock"
+>;
 
 /** chat-loop/state-machine: reads the turn to admit, settle and record it. */
 export type ChatLoopStateMachineState = TurnStateView<
 	| "activeUserTurnId"
+	| "budgetRoll"
 	| "continuation"
 	| "currentAskUserPolicy"
 	| "currentTurnConstraints"
+	| "disposed"
 	| "lastTurnId"
+	| "nextRequestNavigation"
 	| "runtime"
+	| "sessionToolLimits"
+	| "stepPolicyStop"
+	| "stepTurnScope"
 	| "streaming"
+	| "submitGeneration"
 	| "synthesisToolLock"
 	| "toolBudgetLock"
+	| "turnActive"
 	| "turnCompletion",
-	never
+	"operatorTurnsBefore" | "pendingCompactionPaint"
 >;
 
 /** chat-loop/steering: reads whether a run is out before a triage round touches it. */
@@ -559,15 +648,26 @@ export type ChatLoopSteeringState = TurnStateView<"runtime" | "streaming", never
 export type ChatLoopSubmitState = TurnStateView<
 	| "activeSkillSurface"
 	| "continuation"
+	| "disposed"
+	| "guardStoppedOwner"
 	| "lastTurnId"
+	| "machinePreparation"
+	| "operatorStopSerial"
+	| "promptToolLimits"
 	| "runEvidence"
 	| "runtime"
+	| "sessionResetAtSeq"
+	| "sessionResetSettlement"
+	| "sessionToolLimits"
+	| "submitGeneration"
 	| "synthesisToolLock"
 	| "toolBudgetLock",
-	| "activeInterruptSource"
 	| "activeInterruptAbortReason"
 	| "activeInterruptReason"
+	| "activeInterruptSource"
 	| "activeUserTurnId"
+	| "boundaryStop"
+	| "budgetRoll"
 	| "currentAskUserPolicy"
 	| "currentPendingSkillPolicy"
 	| "currentTurnConstraints"
@@ -576,16 +676,31 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "finishRoundSpent"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
+	| "lastHistoricalImageNoticeKey"
 	| "lastRunSnapshot"
+	| "lastStepPipeline"
+	| "loopGuardFailure"
+	| "moveForeground"
+	| "operatorSpokeAt"
+	| "operatorTurnsBefore"
+	| "pendingPreTurnRead"
+	| "pendingVisionSidecar"
+	| "promptInterview"
 	| "promptOrigin"
+	| "providerRetryAttempts"
+	| "queueSessionId"
 	| "repetitionAbortReason"
 	| "repetitionRepromptStages"
 	| "repetitionRepromptTurnId"
 	| "routeMove"
 	| "routeMoveSeat"
+	| "stepPolicyStop"
+	| "stepTurnScope"
 	| "streamStallReason"
 	| "streamStallStage"
 	| "streaming"
+	| "submitOwner"
+	| "terminalTurnFailure"
 	| "thinkingLengthRecoveryMaxOutputTokens"
 	| "thinkingLengthRecoveryTurnId"
 	| "toolMarkupReprompt"
@@ -596,10 +711,17 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "turnCollectedDetachedBatch"
 	| "turnCompletion"
 	| "turnReplied"
+	| "turnRetryAttempts"
 	| "turnSealedCompletion"
 	| "turnSharedWorkerNote"
 	| "turnToolCalls"
 	| "turnToolNames"
+>;
+
+/** chat-loop/admission: tracks every submit still going and reads the stop serial and generation a ticket carries. */
+export type ChatLoopAdmissionState = TurnStateView<
+	"operatorStopSerial" | "submitGeneration",
+	"activeSubmit" | "machinePreparation" | "submitSeq" | "turnActive"
 >;
 
 /** chat-loop/preparation: owns the preparation phase the composer renders. */
@@ -620,6 +742,7 @@ export type ChatLoopToolOptionsState = TurnStateView<
 	| "currentPendingSkillPolicy"
 	| "currentTurnConstraints"
 	| "lastTurnId"
+	| "machineTurnRunning"
 	| "runtime"
 	| "synthesisToolLock"
 	| "toolProseAbortReason"
@@ -629,8 +752,22 @@ export type ChatLoopToolOptionsState = TurnStateView<
 
 /** chat-loop/cancel: stops the running turn and records which cause asked. */
 export type ChatLoopCancelState = TurnStateView<
-	"activeUserTurnId" | "runtime" | "streaming",
-	"activeInterruptSource" | "activeInterruptAbortReason" | "activeInterruptReason"
+	| "activeUserTurnId"
+	| "disposed"
+	| "machineTurnRunning"
+	| "pendingCompactionPaint"
+	| "pendingPreTurnRead"
+	| "pendingVisionSidecar"
+	| "runtime"
+	| "streaming"
+	| "submitOwner",
+	| "activeInterruptAbortReason"
+	| "activeInterruptReason"
+	| "activeInterruptSource"
+	| "boundaryStop"
+	| "guardStoppedOwner"
+	| "operatorStopSerial"
+	| "pendingMachineCancellation"
 >;
 
 /** chat-loop/route-move: reads the running request a route move would carry. */
@@ -638,21 +775,47 @@ export type ChatLoopRouteMoveState = TurnStateView<"runtime", "routeMove" | "str
 
 /** chat-loop/context-commands: reads the idle turn an operator context command runs between. */
 export type ChatLoopContextCommandsState = TurnStateView<
-	"lastTurnId" | "turnPreparation",
-	"activeInterruptSource" | "activeInterruptAbortReason" | "activeInterruptReason" | "activeUserTurnId" | "streaming"
+	"lastTurnId" | "submitGeneration" | "turnActive" | "turnPreparation",
+	"activeInterruptAbortReason" | "activeInterruptReason" | "activeInterruptSource" | "activeUserTurnId" | "streaming"
 >;
 
 /** chat-loop/session-reset: clears the turn when the session under the loop changes. */
 export type ChatLoopSessionResetState = TurnStateView<
-	"runtime",
+	| "activeSubmit"
+	| "pendingCompactionPaint"
+	| "pendingPreTurnRead"
+	| "pendingVisionSidecar"
+	| "runtime"
+	| "sessionToolLimits"
+	| "submitOwner"
+	| "submitSeq",
 	| "activeSkillSurface"
+	| "activeUserTurnId"
+	| "boundaryStop"
+	| "budgetRoll"
 	| "continuityAtMs"
+	| "currentAskUserPolicy"
 	| "currentPendingSkillPolicy"
 	| "currentTurnConstraints"
+	| "lastHistoricalImageNoticeKey"
 	| "lastRunSnapshot"
+	| "lastStepPipeline"
 	| "lastTurnId"
+	| "loopGuardFailure"
+	| "nextRequestNavigation"
+	| "nextRequestPrepared"
+	| "operatorTurnsBefore"
+	| "promptInterview"
+	| "queueSessionId"
 	| "replayedContextMessages"
+	| "sessionResetAtSeq"
+	| "sessionResetSettlement"
+	| "stepPolicyStop"
+	| "stepTurnScope"
 	| "streaming"
+	| "submitGeneration"
+	| "turnCompletion"
+	| "turnSealedCompletion"
 >;
 
 /** chat-loop/session-commands: reads the turn scope an operator session command narrows or resumes. */
@@ -660,17 +823,26 @@ export type ChatLoopSessionCommandsState = TurnStateView<
 	| "activeSkillSurface"
 	| "activeUserTurnId"
 	| "currentPendingSkillPolicy"
+	| "disposed"
 	| "lastTurnId"
 	| "replayedContextMessages"
 	| "runtime"
 	| "streaming",
-	"currentTurnConstraints"
+	"currentTurnConstraints" | "promptToolLimits" | "sessionToolLimits"
 >;
 
 /** chat-loop/machine-turn: reads whether the conversation is idle enough to admit a job's turn. */
 export type ChatLoopMachineTurnState = TurnStateView<
-	"activeUserTurnId" | "currentAskUserPolicy" | "runtime" | "streaming",
-	never
+	| "activeUserTurnId"
+	| "currentAskUserPolicy"
+	| "machineHostDisposed"
+	| "pendingCompactionPaint"
+	| "pendingPreTurnRead"
+	| "pendingVisionSidecar"
+	| "runtime"
+	| "streaming"
+	| "turnActive",
+	"machinePreparation" | "machineTurnRunning" | "pendingMachineCancellation"
 >;
 
 /**
@@ -730,6 +902,42 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		activeSkillSurface: undefined,
 		currentAskUserPolicy: undefined,
 		lastRunSnapshot: null,
+		sessionToolLimits: undefined,
+		promptToolLimits: undefined,
+		lastHistoricalImageNoticeKey: null,
+		operatorSpokeAt: 0,
+		queueSessionId: null,
+		submitOwner: null,
+		guardStoppedOwner: null,
+		submitGeneration: 0,
+		operatorStopSerial: 0,
+		disposed: false,
+		terminalTurnFailure: undefined,
+		turnRetryAttempts: 0,
+		providerRetryAttempts: 0,
+		moveForeground: null,
+		boundaryStop: null,
+		budgetRoll: null,
+		promptInterview: undefined,
+		loopGuardFailure: null,
+		stepPolicyStop: null,
+		lastStepPipeline: null,
+		stepTurnScope: null,
+		activeSubmit: Promise.resolve(),
+		submitSeq: 0,
+		sessionResetAtSeq: 0,
+		sessionResetSettlement: Promise.resolve(),
+		machinePreparation: null,
+		machineTurnRunning: null,
+		pendingMachineCancellation: null,
+		machineHostDisposed: false,
+		nextRequestPrepared: Promise.resolve(),
+		nextRequestNavigation: 0,
+		turnActive: false,
+		pendingPreTurnRead: null,
+		pendingVisionSidecar: null,
+		pendingCompactionPaint: null,
+		operatorTurnsBefore: null,
 	};
 }
 
@@ -738,6 +946,50 @@ export function takeInterruptedCall(state: TurnStateView<never, "interruptedCall
 	const interrupted = state.interruptedCall;
 	state.interruptedCall = null;
 	return interrupted;
+}
+
+type RoundAccounting =
+	| "toolMarkupReprompt"
+	| "turnCallsDone"
+	| "turnCollectedDetachedBatch"
+	| "turnToolCalls"
+	| "turnToolNames";
+
+/** Reset the per-round tool accounting a submit and an in-run continuation both start from. */
+export function beginRound(state: TurnStateView<never, RoundAccounting>): void {
+	state.turnToolCalls = 0;
+	state.toolMarkupReprompt = rebaseToolMarkupReprompt(state.toolMarkupReprompt);
+	state.turnToolNames = [];
+	state.turnCallsDone = [];
+	state.turnCollectedDetachedBatch = false;
+}
+
+/**
+ * Reset what one submitted turn accounts for. The finish round and the missing-output refusal are once per operator
+ * prompt (fleet M5, M-4): a continuation of the prompt keeps them, and a handed-over operator message resets them in
+ * turn-persistence.
+ */
+export function beginSubmit(
+	state: TurnStateView<
+		never,
+		| RoundAccounting
+		| "finishOutputRefused"
+		| "finishRoundSpent"
+		| "turnCalledWork"
+		| "turnCompletion"
+		| "turnReplied"
+		| "turnSealedCompletion"
+	>,
+	kind: "prompt" | "continuation",
+): void {
+	beginRound(state);
+	state.turnCompletion = null;
+	state.turnSealedCompletion = null;
+	if (kind !== "prompt") return;
+	state.turnCalledWork = false;
+	state.finishRoundSpent = false;
+	state.finishOutputRefused = false;
+	state.turnReplied = false;
 }
 
 /** Clear an interrupt with the actor flags written alongside it, so a later stop never inherits an earlier actor (x7-3). */

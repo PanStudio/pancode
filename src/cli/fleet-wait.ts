@@ -23,9 +23,11 @@ import {
 	unsettledFleetDocument,
 } from "../domains/dispatch/fleet-root-record.js";
 import { ensurePancodeState } from "../domains/install/index.js";
+import { leafUsage } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { leaves as fleetLeaves } from "./specs/fleet.js";
 
-const USAGE = "usage: pancode fleet wait <fleetRootId> [--timeout <duration>] [--json]";
+const USAGE = `usage: pancode ${leafUsage(fleetLeaves, "fleet wait")}`;
 const POLL_MS = 250;
 const PATH = ["fleet", "wait"] as const;
 
@@ -111,7 +113,12 @@ export async function runFleetWait(args: ReadonlyArray<string>): Promise<number>
 	}
 	const rootId = matches[0];
 	if (rootId === undefined) {
-		writeCliFailure({ path: PATH, slug: "not_found", message: `no fleet root matches '${token}'`, json });
+		writeCliFailure({
+			path: PATH,
+			slug: "not_found",
+			message: `no fleet root matches '${token}'; run 'pancode fleet status' to list runs`,
+			json,
+		});
 		return 1;
 	}
 	const deadline = timeoutMs === null ? null : Date.now() + timeoutMs;

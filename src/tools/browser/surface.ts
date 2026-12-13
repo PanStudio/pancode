@@ -298,8 +298,6 @@ export const browserToolSurface: ToolSurface = {
 			Type.Boolean({ description: "open, serve: loopback only for the rest of the session (see the description)" }),
 		),
 	}),
-	baseActionClass: "execute",
-	executionMode: "sequential",
 	prepareArguments: prepareBrowserArguments,
 	confirmationFor: browserConfirmation,
 	safetyCall(args) {

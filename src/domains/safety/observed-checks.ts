@@ -407,6 +407,8 @@ function foldStanding(
 		...(cache ? { readings: cache.readings } : {}),
 	};
 	const calls = new Map<string, TrackedCall>();
+	const backgrounded = new Map<string, TrackedCall>();
+	const collectedShells = new Set<string>();
 	const standing = new Map<string, ObservedCheck>();
 	const standingCalls = new Map<string, string>();
 	const sealed = new Map<string, boolean>();
@@ -476,9 +478,61 @@ function foldStanding(
 		const call = calls.get(id);
 		if (call === undefined) continue;
 		calls.delete(id);
+		const result = record(payload.result);
+		const details = record(result?.details);
+		if (
+			call.tool === "bash" &&
+			details?.unresolved === true &&
+			details.outcome === "backgrounded" &&
+			typeof details.backgroundId === "string" &&
+			details.backgroundId.length > 0
+		) {
+			backgrounded.set(details.backgroundId, call);
+			continue;
+		}
+		if (
+			call.tool === "monitor" &&
+			details?.mode === "collect-shell" &&
+			details.complete === true &&
+			details.shellCollected === true &&
+			typeof details.batchId === "string" &&
+			details.batchId.length > 0
+		) {
+			if (collectedShells.has(details.batchId)) continue;
+			const admission = record(details.chainAdmission)?.outcome ?? payload.outcome;
+			if (admission === "blocked" || isRefusalToolResultError(result)) continue;
+			collectedShells.add(details.batchId);
+			let bgCall = backgrounded.get(details.batchId);
+			backgrounded.delete(details.batchId);
+			if (bgCall === undefined && typeof details.command === "string" && details.command.length > 0) {
+				bgCall = trackCall(
+					"bash",
+					{
+						command: details.command,
+						...(typeof details.cwd === "string" && details.cwd.length > 0 ? { cwd: details.cwd } : {}),
+					},
+					replay,
+					0,
+				);
+			}
+			if (bgCall === undefined) continue;
+			const echoed = echoedCheckExit(details);
+			const hasExit = typeof details.exitCode === "number";
+			const explicitFail =
+				details.shellFailed === true ||
+				details.shellTimedOut === true ||
+				details.shellAborted === true ||
+				(hasExit && details.exitCode !== 0) ||
+				(echoed !== null && echoed !== 0);
+			const explicitPass =
+				!explicitFail && (echoed === 0 || (hasExit && details.exitCode === 0) || details.outcome === "success");
+			if (!explicitFail && !explicitPass) continue;
+			settle(bgCall, explicitFail, at, id, echoed !== null);
+			continue;
+		}
 		const outcome = resultStanding(payload);
 		if (outcome === "refused") continue;
-		settle(call, outcome === "failed", at, id, echoedCheckExit(record(record(payload.result)?.details)) !== null);
+		settle(call, outcome === "failed", at, id, echoedCheckExit(details) !== null);
 		if (call.dispatch && outcome === "passed") {
 			const summary = dispatchRunRecordEvidence(
 				{ ...item, payload: { ...payload, toolName: "dispatch" } },

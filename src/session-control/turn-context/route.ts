@@ -23,9 +23,9 @@ import { inPrefixRequestRefusal } from "../../engine/in-prefix-summary.js";
 import { resolveFitOutputReserve, resolveSummaryOutputCap, resolveTurnOutputReserve } from "../output-reserve.js";
 import type { CompactionRouteView } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
-import type { TurnContextScope } from "./scope.js";
+import type { TurnContextAfterSession } from "./scope.js";
 
-export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "state">) {
+export function createTurnContextRoute(shared: TurnContextAfterSession) {
 	const resolveConnectionWithoutRuntime = (): ResolvedRuntimeConnection | null => {
 		const settings = shared.deps.getSettings();
 		const main = mainRoute(settings);

@@ -17,9 +17,10 @@ import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { TerminalHost } from "../session-control/terminal-host.js";
 import { agentsToolSurface } from "./agents-surface.js";
+import type { BackgroundWork } from "./background-work.js";
 import type { BrowserTool } from "./browser/index.js";
 import { browserToolSurface } from "./browser/surface.js";
-import { builtin } from "./builtin-tool-catalog.js";
+import { type BuiltinToolSurface, builtin } from "./builtin-tool-catalog.js";
 import {
 	assertRegisteredBuiltinTools,
 	type CoreToolBootstrapDeps,
@@ -27,7 +28,6 @@ import {
 	registerCoreTools,
 } from "./core-bootstrap.js";
 import { createDispatchTool } from "./dispatch.js";
-import type { DispatchBackgroundRegistry } from "./dispatch-background.js";
 import type { DispatchPlaybookPort } from "./dispatch-playbook.js";
 import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchSchemaComposition } from "./dispatch-schema.js";
@@ -50,7 +50,6 @@ import { reportToolSurface } from "./report-surface.js";
 import { createSelfCompactTool, type RequestSelfCompact } from "./self-compact.js";
 import { steerToolSurface } from "./steer-surface.js";
 import { createTerminalAdmissionHooks, terminalToolSurface } from "./terminal-surface.js";
-import type { ToolSpec } from "./tool-spec.js";
 
 interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities"> {
 	requestSelfCompact?: RequestSelfCompact;
@@ -60,7 +59,7 @@ interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities
 	memoryNote?: MemoryNoteDeps;
 	captureWorkerContext?: () => WorkerContextSnapshot | null;
 	dispatch?: DispatchContract;
-	jobTool?: ToolSpec;
+	jobTool?: BuiltinToolSurface;
 	jobs?: JobOperations;
 	bus?: TelemetryHub;
 	termination?: Pick<ReturnType<typeof getTerminationCoordinator>, "onTerminate">;
@@ -81,7 +80,7 @@ interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities
 	getWorkerRosters?: () => WorkerRosters;
 	/** Which optional `dispatch` schema blocks this session advertises; absent means every block. */
 	getDispatchSchemaComposition?: () => DispatchSchemaComposition;
-	dispatchBackground?: DispatchBackgroundRegistry;
+	backgroundWork?: BackgroundWork;
 	/** The session's fleet launcher: the playbook runs dispatch starts, and the roots monitor collects. */
 	fleetRuns?: FleetRunLauncher;
 	/** How `dispatch(playbook=...)` compiles and starts a playbook on `fleetRuns`; absent refuses it with the CLI form. */
@@ -250,7 +249,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			...(deps.getWorkerRosters ? { getWorkerRosters: deps.getWorkerRosters } : {}),
 			...(getSettings ? { getRouteLayers: () => routeLayersOf(getSettings()) } : {}),
 			...(deps.getDispatchSchemaComposition ? { getSchemaComposition: deps.getDispatchSchemaComposition } : {}),
-			...(deps.dispatchBackground ? { background: deps.dispatchBackground } : {}),
+			...(deps.backgroundWork !== undefined ? { backgroundWork: deps.backgroundWork } : {}),
 			...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),
 			...(deps.playbooks ? { playbooks: deps.playbooks } : {}),
 		};
@@ -268,6 +267,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 						runEvents: dispatchRunEvents,
 						...(deps.jobs ? { jobs: deps.jobs } : {}),
 						...(deps.fleetRuns ? { fleetRuns: deps.fleetRuns } : {}),
+						...(deps.backgroundWork !== undefined ? { backgroundWork: deps.backgroundWork } : {}),
 					}),
 				),
 				{

@@ -224,28 +224,47 @@ export function openHelpOverlay(
 			// A rebound key says so, and a key two actions share carries the warning
 			// glyph, so the conflict is visible before the row is opened.
 			const hasConflict = conflicts.some((c) => c.keybindings.includes(row.id));
+			const reach = manager.keyReach(row.id);
+			const menuHere = !reach.arrives;
 			return {
 				id: row.id,
 				label: `${formattedKeys}  ${row.description}`,
 				cells: { lead: formattedKeys, text: row.description },
 				group: "Keys",
-				...(row.source === "user" || hasConflict
+				...(row.source === "user" || hasConflict || menuHere
 					? {
 							get meta() {
-								// The conflict leads, so a narrow row that keeps one chip keeps the warning.
+								const theme = pancodeTheme();
+								// The conflict leads, so a narrow row that keeps one chip keeps the warning (#59).
 								return [
-									...(hasConflict ? [statusChip(pancodeTheme(), "warning", "conflict")] : []),
+									...(hasConflict ? [statusChip(theme, "warning", "conflict")] : []),
+									...(menuHere ? [statusChip(theme, "warning", "menu here")] : []),
 									...(row.source === "user" ? ["user"] : []),
-								].join(dotSep(pancodeTheme()));
+								].join(dotSep(theme));
 							},
 						}
 					: {}),
 				detailFormat: "rows",
 				detail: (width) => {
-					const warnings = manager
-						.platformWarnings()
-						.filter((w) => w.id === row.id)
-						.map((w) => `${w.keys.map(formatKey).join(" / ")} may not fire: ${w.reason}`);
+					const warnings: string[] = [];
+					const terminal = manager.platformWarnings()[0]?.terminal ?? "this terminal";
+					// Read per-action reachability directly so folded default Alt host warnings still appear per row (#59).
+					if (!reach.arrives) {
+						const directKeys = manager.getKeys(row.id).map(formatKey);
+						const reason = reach.reason ? `: ${reach.reason}` : "";
+						const alternative = manager.actionLabel(row.id);
+						const directSet = new Set(directKeys);
+						const guidance =
+							alternative !== "unbound; see /help" && !directSet.has(formatKey(alternative))
+								? ` Use ${alternative}.`
+								: " Rebind in settings.yaml.";
+						warnings.push(`${directKeys.join(" / ")} does not arrive in ${terminal}${reason}.${guidance}`);
+					} else if (reach.unreachableKeys !== undefined && reach.unreachableKeys.length > 0) {
+						const blockedKeys = reach.unreachableKeys.map((entry) => formatKey(entry.key)).join(" / ");
+						const firstReason = reach.unreachableKeys[0]?.reason;
+						const reason = firstReason ? `: ${firstReason}` : "";
+						warnings.push(`${blockedKeys} does not arrive in ${terminal}${reason}. Use ${manager.actionLabel(row.id)}.`);
+					}
 					for (const conflict of conflicts.filter((entry) => entry.keybindings.includes(row.id))) {
 						const appOrder = ["pancode.leader", ...CLOSED_ACTION_ORDER, ...GLOBAL_ACTION_ORDER].filter((id) =>
 							conflict.keybindings.includes(id),
@@ -336,7 +355,7 @@ export function openHelpOverlay(
 					.map(([id, name]) => `${manager.actionLabel(id)} ${name}`)
 					.join(", ")}; ${manager.actionLabel("pancode.thinking.cycle")} cycles thinking effort.`,
 				`${manager.actionLabel("pancode.panel.chat")} to ${manager.actionLabel("pancode.panel.views")} switch panels: Chat, Agents, Tasks, Board, Views. The open panel's own key goes back to Chat.`,
-				`${manager.actionLabel("pancode.leader")} opens the action menu, and the same letter runs the same action there, so it works in terminals that never deliver Alt. A few actions live only in the menu: d background worker, x dismiss notice, y autonomy. Shift+Tab is t there. Arrows and Enter reach every entry.`,
+				`${manager.actionLabel("pancode.leader")} opens the action menu, and the same letter runs the same action there, so it works in terminals that never deliver Alt. A few actions live only in the menu: x dismiss notice, y autonomy. Shift+Tab is t there. Arrows and Enter reach every entry.`,
 				`On an empty composer: ? shows the key card, / commands, ! shell, @ a file, down arrow the agents, right arrow the tasks${hasSideRail ? ", left arrow the side rail" : ""}. Esc stops a run; Ctrl+C twice or Ctrl+D exits.`,
 				"Rebinding a direct key never moves its menu letter. An explicit [] disables both. This help lists your effective keys; settings are never rewritten.",
 				...unboundLine(),

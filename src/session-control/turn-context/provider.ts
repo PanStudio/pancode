@@ -17,27 +17,9 @@ import { resolveFitOutputReserve, turnAdmissionRemedy } from "../output-reserve.
 import type { TurnContext } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import { continuationContextUpdate, oversizedResultStop, toolResultTail } from "./helpers.js";
-import type { TurnContextScope } from "./scope.js";
+import type { TurnContextAfterBudget } from "./scope.js";
 
-export function createTurnContextProvider(
-	shared: Pick<
-		TurnContextScope,
-		| "activeEntries"
-		| "anchoredInputTokens"
-		| "boundBatchToFit"
-		| "deps"
-		| "liveContextEstimate"
-		| "navigationEpoch"
-		| "observeHistory"
-		| "overflowFitTokens"
-		| "overflowStop"
-		| "refreshAgentMessagesFromSession"
-		| "refreshLiveBudget"
-		| "routeCompaction"
-		| "runAutoCompact"
-		| "state"
-	>,
-) {
+export function createTurnContextProvider(shared: TurnContextAfterBudget) {
 	const bindProviderCompaction = (runtime: AgentRuntime): void => {
 		setEngineProviderCompactionPolicy(
 			runtime.agent,
@@ -85,14 +67,14 @@ export function createTurnContextProvider(
 		const active = shared.activeEntries();
 		const checkpoint = findLastEntry(active, (entry) => entry.kind === "compactionSummary");
 		if (checkpoint?.kind !== "compactionSummary" || !checkpoint.providerCheckpoint) {
-			shared.refreshAgentMessagesFromSession(runtime);
+			shared.late.refreshAgentMessagesFromSession(runtime);
 			return;
 		}
 		if (!providerFallbackDigests(active).has(checkpoint.providerCheckpoint.digest)) {
 			let changed = false;
 			let resolutionReason = reason;
 			try {
-				changed = await shared.runAutoCompact(
+				changed = await shared.late.runAutoCompact(
 					runtime,
 					true,
 					undefined,
@@ -125,7 +107,7 @@ export function createTurnContextProvider(
 				shared.deps.session?.flushAppends?.();
 			}
 		}
-		shared.refreshAgentMessagesFromSession(runtime);
+		shared.late.refreshAgentMessagesFromSession(runtime);
 	};
 	const methods: Required<Pick<TurnContext, "postToolContinuationGuard">> = {
 		async postToolContinuationGuard(
@@ -174,7 +156,7 @@ export function createTurnContextProvider(
 			const compact = async (requireFit: boolean): Promise<void> => {
 				attemptStarted = true;
 				try {
-					const done = await shared.runAutoCompact(
+					const done = await shared.late.runAutoCompact(
 						agentRuntime,
 						requireFit,
 						undefined,

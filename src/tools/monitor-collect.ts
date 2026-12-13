@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	type CollectiveView,
@@ -31,6 +32,8 @@ import type { CanonicalTrustStatus } from "../domains/evidence/trust-status.js";
 import { inspectRunTrustStatus, type RunIntegrity } from "../domains/evidence/trust-status.js";
 import { mergeFlowRestrictions } from "../domains/safety/information-flow.js";
 import { readRunRecord, readVerifiedRun } from "../domains/telemetry/index.js";
+import type { BackgroundShell, BackgroundWork } from "./background-work.js";
+import { backgroundShellLabel, renderBackgroundShellResult } from "./background-work.js";
 import {
 	earlierFailedAttempts,
 	fitBatchResult,
@@ -38,6 +41,8 @@ import {
 	recoveredAttemptLines,
 } from "./dispatch-output.js";
 import type { MonitorToolDeps } from "./monitor.js";
+import type { OperatorMailChannel } from "./registry/contract.js";
+import { OPERATOR_MAIL_YIELD_TEXT } from "./registry/contract.js";
 import { FLOW_RESTRICTIONS_DETAIL } from "./registry/verdicts.js";
 import type { ToolResult } from "./tool-spec.js";
 import {
@@ -126,9 +131,10 @@ interface CollectRow {
 	run: RunEnvelope | null;
 }
 
-/** How a row's run ended, or that its ledger row is gone. */
+/** How a row's run ended, or that its ledger row is gone; a declared partial with kept changes is not a crash. */
 function rowState(row: CollectRow) {
-	return row.run === null ? "missing" : (row.run.outcome ?? row.run.status);
+	if (row.run === null) return "missing";
+	return isPartialWorkOutcomeCode(row.run.outcomeCode) ? PARTIAL_WORK_SHORT_LABEL : (row.run.outcome ?? row.run.status);
 }
 
 interface CollectedRunRow extends CollectRow {
@@ -149,7 +155,7 @@ function collectRunLine(row: CollectedRunRow, dispatch: DispatchContract): strin
 	const run = row.run;
 	const lines = run
 		? [
-				`- ${run.id} agent=${run.agentId} state=${run.outcome ?? run.status} host=${run.host?.id ?? "local"} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
+				`- ${run.id} agent=${run.agentId} state=${isPartialWorkOutcomeCode(run.outcomeCode) ? `${PARTIAL_WORK_SHORT_LABEL} (${PARTIAL_WORK_LABEL})` : (run.outcome ?? run.status)} host=${run.host?.id ?? "local"} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
 			]
 		: [`- ${row.runId} agent=${row.agentId} state=missing (ledger row pruned; its run journal may still exist)`];
 	if (row.assignmentId !== null) {
@@ -244,6 +250,113 @@ function pendingProposalLines(collectiveId: string, proposals: ReadonlyArray<Gra
 		),
 		`Decide each with steer(action="admit_proposal"|"refuse_proposal", collective="${collectiveId}", proposal_id="<id>") or dispatch(collective="${collectiveId}", admit_proposal="<id>", ...).`,
 	];
+}
+
+/**
+ * Wait for a background `bash` command (`sh-<n>`) up to `timeoutMs` and return its stored result (#58).
+ * Collecting an already-collected shell returns the stored result again; a still-running shell after the wait
+ * returns a pending snapshot (`complete: false`) without stopping the command.
+ */
+export async function collectBackgroundShell(
+	backgroundWork: BackgroundWork | undefined,
+	batchId: string,
+	timeoutMs: number,
+	signal: AbortSignal | undefined,
+	operatorMail?: OperatorMailChannel,
+): Promise<ToolResult> {
+	if (backgroundWork === undefined) {
+		return { kind: "error", message: `monitor: unknown background command '${batchId}'` };
+	}
+	const startedAt = performance.now();
+	let mailYielded = false;
+	let waitSignal = signal;
+	let unsubscribeMail: (() => void) | undefined;
+	let forwardAbort: (() => void) | undefined;
+	if (operatorMail !== undefined) {
+		const waitController = new AbortController();
+		waitSignal = waitController.signal;
+		if (signal !== undefined) {
+			if (signal.aborted) {
+				waitController.abort();
+			} else {
+				forwardAbort = () => waitController.abort();
+				signal.addEventListener("abort", forwardAbort, { once: true });
+			}
+		}
+		const wakeForMail = (): void => {
+			mailYielded = true;
+			waitController.abort();
+		};
+		unsubscribeMail = operatorMail.subscribe(wakeForMail);
+		if (operatorMail.hasPendingSteer()) wakeForMail();
+	}
+	let shell: BackgroundShell | null;
+	try {
+		shell = await backgroundWork.wait(batchId, timeoutMs, waitSignal);
+	} finally {
+		unsubscribeMail?.();
+		if (signal !== undefined && forwardAbort !== undefined) {
+			signal.removeEventListener("abort", forwardAbort);
+		}
+	}
+	if (shell === null) {
+		return { kind: "error", message: `monitor: unknown background command '${batchId}'` };
+	}
+	const waitedMs = Math.round(performance.now() - startedAt);
+	if (shell.state === "running") {
+		if (signal?.aborted === true) {
+			return { kind: "error", message: "monitor: collect aborted" };
+		}
+		if (mailYielded && operatorMail?.hasPendingSteer() === true) {
+			return {
+				kind: "ok",
+				output: `${batchId} is still running (${backgroundShellLabel(shell.command)}).\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
+				details: {
+					mode: "collect-shell",
+					batchId,
+					complete: false,
+					timedOut: false,
+					operatorMailPending: true,
+					waitedMs,
+				},
+			};
+		}
+		return {
+			kind: "ok",
+			output: `${batchId} is still running (${backgroundShellLabel(shell.command)}); collect again later.`,
+			details: {
+				mode: "collect-shell",
+				batchId,
+				complete: false,
+				timedOut: true,
+				waitedMs,
+			},
+		};
+	}
+	const result = backgroundWork.collect(batchId);
+	if (result === null) {
+		return { kind: "error", message: `monitor: unknown background command '${batchId}'` };
+	}
+	return {
+		kind: "ok",
+		output: renderBackgroundShellResult(shell, result),
+		details: {
+			mode: "collect-shell",
+			batchId,
+			complete: true,
+			shellCollected: true,
+			timedOut: false,
+			waitedMs,
+			command: shell.command,
+			...(shell.cwd !== undefined ? { cwd: shell.cwd } : {}),
+			...(result.details?.exitCode !== undefined ? { exitCode: result.details.exitCode } : {}),
+			...(result.details?.outcome !== undefined ? { outcome: result.details.outcome } : {}),
+			...(result.kind === "error" ? { shellFailed: true } : {}),
+			...(result.details?.checkExitCode !== undefined ? { checkExitCode: result.details.checkExitCode } : {}),
+			...(result.details?.timedOut === true ? { shellTimedOut: true } : {}),
+			...(result.details?.aborted === true ? { shellAborted: true } : {}),
+		},
+	};
 }
 
 /**
@@ -376,6 +489,7 @@ export async function collectRuns(
 			(row.run.outcome !== undefined && row.run.outcome !== "succeeded" && row.run.outcome !== null),
 	);
 	const missing = rows.filter((row) => row.run === null);
+	const partial = failed.filter((row) => isPartialWorkOutcomeCode(row.run?.outcomeCode));
 	// Every run is terminal here, so the board is what the peers finished with,
 	// and a closed board still renders, so a repeated collect answers the same
 	// way as the first.
@@ -400,7 +514,7 @@ export async function collectRuns(
 	);
 	const recoveredCount = new Set(failedAttempts.map((entry) => entry.recoveredBy)).size;
 	const head = [
-		`collect complete for ${scope}: total=${rows.length} failed=${failed.length}${missing.length > 0 ? ` missing=${missing.length}` : ""}${recoveredCount > 0 ? ` recovered=${recoveredCount}` : ""}`,
+		`collect complete for ${scope}: total=${rows.length} failed=${failed.length - partial.length}${partial.length > 0 ? ` partial=${partial.length}` : ""}${missing.length > 0 ? ` missing=${missing.length}` : ""}${recoveredCount > 0 ? ` recovered=${recoveredCount}` : ""}`,
 		// Every run is named up front: per-run detail below can be long, and the batch cap cuts runs to pointers.
 		`runs: ${rows.map((row) => `${row.runId}=${rowState(row)}`).join(" ")}`,
 		...rows.flatMap((row) =>
@@ -450,7 +564,8 @@ export async function collectRuns(
 			...(board !== null ? { agentLedgerBoard: board } : {}),
 			complete: true,
 			runCount: rows.length,
-			failedCount: failed.length,
+			failedCount: failed.length - partial.length,
+			partialCount: partial.length,
 			...(recoveredCount > 0 ? { recoveredCount, failedAttempts } : {}),
 			runs: collectedRows.map((row) => {
 				const evidenceRun = row.evidence.run;

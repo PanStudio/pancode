@@ -2,37 +2,55 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { CacheCallBaseline } from "../../core/cache-telemetry.js";
-import type { PancodeSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
-import type { LiveBudgetInput, LiveBudgetProducer, LiveBudgetView } from "../../domains/context/budget/live-view.js";
+import type { LiveBudgetProducer, LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ClassifyCall } from "../../domains/context/working-set/superseded.js";
 import type { CompactResult } from "../../domains/memory/compaction/types.js";
 import type { CompiledSessionPrompt, SessionPromptInputs } from "../../domains/prompts/compiler.js";
-import type { ContextWindowDetails, ContextWindowSource } from "../../domains/providers/index.js";
-import type { AutoCompactionTrigger, ContextCompactionVerdict } from "../../domains/session/compaction/auto.js";
-import type { CaptureContextSnapshotInput, ContextSnapshot } from "../../domains/session/context-accounting.js";
+import type { AutoCompactionTrigger } from "../../domains/session/compaction/auto.js";
+import type { ContextSnapshot } from "../../domains/session/context-accounting.js";
 import type { PrewarmStats, PromptCacheStats } from "../../domains/session/context-ledger.js";
-import type { EvictionAnchor, SessionEntry } from "../../domains/session/entries.js";
+import type { SessionEntry } from "../../domains/session/entries.js";
 import type { SessionPromptCompileRecord } from "../../domains/session/prompt-manifest.js";
 import type { AgentMessage } from "../../engine/types.js";
 import type { createContextFold } from "../context-fold.js";
 import type { MessageListDigests } from "../message-list-digest.js";
 import type { PostureGeneration } from "../posture-policy.js";
-import type {
-	CompactionRouteView,
-	ExpectedColdReason,
-	LiveContextEstimate,
-	TurnContext,
-	TurnContextDeps,
-} from "../turn-context.js";
+import type { ExpectedColdReason, LiveContextEstimate, TurnContext, TurnContextDeps } from "../turn-context.js";
 import type { TurnMiddleware } from "../turn-middleware.js";
 import type { AgentRuntime, TurnContextState } from "../turn-state.js";
-import type { BoundBatchOutcome } from "./fit.js";
+import type { createTurnContextAnchor } from "./anchor.js";
+import type { createTurnContextBudget } from "./budget.js";
+import type { createTurnContextCache } from "./cache.js";
+import type { createTurnContextCompaction } from "./compaction.js";
+import type { createTurnContextFit } from "./fit.js";
+import type { createTurnContextMemory } from "./memory.js";
+import type { createTurnContextProvider } from "./provider.js";
+import type { createTurnContextRoute } from "./route.js";
+import type { createTurnContextSession } from "./session.js";
 
 export const sha256Json = (value: unknown): string => sha256Hex(JSON.stringify(value));
 
-/** What the turn context's compaction, memory and prompt modules read and write of its closure. */
-export interface TurnContextScope {
+/**
+ * Forward-read parts filled once all stages and the controller exist, read only inside closures via `shared.late`.
+ * Kept as an explicit interface so `TurnContextBaseScope` does not form a cycle through stage factory return types.
+ */
+export interface TurnContextLate {
+	readonly refreshLiveBudget: (
+		pendingUserText?: string,
+		history?: MessageListDigests,
+		estimate?: LiveContextEstimate,
+	) => LiveBudgetView;
+	readonly contextFold: ReturnType<typeof createContextFold>;
+	readonly refreshAgentMessagesFromSession: TurnContext["refreshAgentMessagesFromSession"];
+	readonly runAutoCompact: TurnContext["runAutoCompact"];
+	readonly bindMemoryScope: () => { sessionId: string; branchAnchorTurnId: string | null } | null;
+	readonly notifyMemoryCommit: TurnContext["notifyMemoryCommit"];
+	readonly controller: TurnContext;
+}
+
+/** Base fields of a turn context's shared scope before stage factories widen it. */
+export interface TurnContextBaseScope {
 	readonly deps: TurnContextDeps;
 	readonly state: TurnContextState;
 	readonly middleware: TurnMiddleware;
@@ -43,113 +61,10 @@ export interface TurnContextScope {
 	readonly memoryOrigin: (runtime: AgentRuntime) => string;
 	readonly classifyCall: ClassifyCall;
 	readonly budgetProducer: LiveBudgetProducer;
-	readonly contextFold: ReturnType<typeof createContextFold>;
-	readonly bindMemoryScope: () => {
-		sessionId: string;
-		branchAnchorTurnId: TurnContextScope["branchAnchorTurnId"];
-	} | null;
-	readonly unsubscribeColdReasonSources: ReadonlyArray<(() => void) | null>;
-	readonly refreshAgentMessagesFromSession: TurnContext["refreshAgentMessagesFromSession"];
-	readonly runAutoCompact: TurnContext["runAutoCompact"];
-	readonly anchoredInputTokens: (agentRuntime: AgentRuntime, history?: MessageListDigests) => number | null;
-	readonly overflowStop: (agentRuntime: AgentRuntime) => string | null;
-	readonly latestBatchOutgrowsRoom: (agentRuntime: AgentRuntime) => boolean;
-	readonly boundBatchToFit: (agentRuntime: AgentRuntime) => BoundBatchOutcome;
-	readonly liveStreamingOutputTokens: () => number;
-	readonly routeSuperseded: (connectionId: string | null | undefined, modelId: string | null | undefined) => boolean;
-	readonly previewCompactionRoute: (
-		window: number,
-		settings: Readonly<PancodeSettings>,
-	) => ReturnType<TurnContextScope["routeCompaction"]> | null;
-	readonly windowWithoutRuntime: () => {
-		contextWindow: number;
-		contextWindowSource: ContextWindowSource | null;
-		contextWindowSlots: ContextWindowDetails["contextWindowSlots"];
-	};
-	readonly overflowPinArmed: () => boolean;
-	readonly pendingUserInputTokens: () => number;
-	readonly pendingPolicyText: () => string | null;
-	readonly routeTokenRatio: (agentRuntime: AgentRuntime, observed?: MessageListDigests) => number;
-	readonly measuredAnchor: (
-		agentRuntime: AgentRuntime,
-		observed: MessageListDigests,
-	) => { tokens: number; covered: number; systemPromptTokens: number; toolSchemaTokens: number } | null;
 	readonly pendingColdReasons: Set<ExpectedColdReason>;
-	readonly loadCacheCallBaseline: () => void;
-	readonly resetCacheCallBaseline: () => void;
-	readonly noteColdReason: (reason: ExpectedColdReason) => void;
-	readonly persistContextSnapshot: (snapshot: ContextSnapshot) => void;
-	readonly captureRuntimeContextSnapshot: (
-		agentRuntime: AgentRuntime,
-		turnId: string,
-		compactionThreshold: number | null,
-		extra?: Partial<CaptureContextSnapshotInput>,
-	) => ContextSnapshot;
-	readonly lastRecordedPromptHash: () => string | null;
-	readonly reconciledHistoryTokens: (
-		agentRuntime: AgentRuntime,
-		history?: MessageListDigests,
-		commit?: boolean,
-	) => number | null;
-	readonly summaryOnChatRoute: (
-		agentRuntime: CompactionRouteView,
-		settings: Readonly<Pick<PancodeSettings, "routes" | "routeSets" | "connections">>,
-	) => boolean;
-	readonly livePrefixRoom: (
-		agentRuntime: AgentRuntime,
-		settings: Readonly<Pick<PancodeSettings, "routes" | "routeSets" | "connections">>,
-	) => number | null;
-	readonly routeCompaction: (
-		agentRuntime: CompactionRouteView,
-		settings: Readonly<PancodeSettings>,
-	) => {
-		economic: {
-			ceilingTokens: number;
-			threshold: number;
-			fractionScale: number;
-			budgetWindow: number;
-			triggerWindow: number;
-		};
-		triggerReserve: (tokens: number) => number;
-		triggerFraction: (tokens: number) => number;
-		shouldCompact: (tokens: number) => ContextCompactionVerdict;
-		triggerTokens: (tokens: number) => number;
-	};
-	readonly liveContextEstimate: (
-		agentRuntime: AgentRuntime,
-		pendingUserText?: string,
-		replayMessages?: ReadonlyArray<AgentMessage>,
-		history?: MessageListDigests,
-	) => LiveContextEstimate;
-	readonly overflowFitTokens: (
-		agentRuntime: AgentRuntime,
-		pendingUserText?: string,
-		floor?: number,
-		history?: MessageListDigests,
-	) => number;
-	readonly pinOverflowFit: (agentRuntime: AgentRuntime, pendingUserText?: string) => boolean;
-	readonly liveBudgetInput: (
-		pendingUserText?: string,
-		capturedHistory?: MessageListDigests,
-		estimate?: LiveContextEstimate,
-	) => LiveBudgetInput;
-	/** `estimate`, when given, is `liveContextEstimate` of the same runtime and `history` with no pending text. */
-	readonly refreshLiveBudget: (
-		pendingUserText?: string,
-		history?: MessageListDigests,
-		estimate?: LiveContextEstimate,
-	) => LiveBudgetView;
-	readonly evictionAnchor: (
-		agentRuntime: AgentRuntime,
-		historyTokens: number | null,
-		tokensRemoved: number,
-	) => EvictionAnchor | undefined;
-	readonly carryReconciledAnchorThroughProjection: (
-		agentRuntime: AgentRuntime,
-		historyTokens: number | null,
-		tokensRemoved: number,
-	) => void;
-	readonly bindProviderCompaction: (runtime: AgentRuntime) => void;
+	readonly pendingPolicyText: () => string | null;
+	readonly overflowPinArmed: () => boolean;
+	readonly late: TurnContextLate;
 	compactionController: AbortController | null;
 	disposed: boolean;
 	currentContextSnapshot: ContextSnapshot | null;
@@ -315,12 +230,77 @@ export interface TurnContextScope {
 	/** The pending text of the reduction in flight, if it was given one. */
 	reductionPendingText: string | undefined;
 	lastCompactionCardSettled: boolean;
-	readonly notifyMemoryCommit: TurnContext["notifyMemoryCommit"];
-	readonly resolveProviderReplay: (
-		runtime: AgentRuntime,
-		reason: string,
-		pendingUserText?: string,
-		pendingIsOperator?: boolean,
-	) => Promise<void>;
-	readonly controller: TurnContext;
 }
+
+type TurnContextCacheParts = Readonly<
+	Pick<
+		ReturnType<typeof createTurnContextCache>,
+		"loadCacheCallBaseline" | "resetCacheCallBaseline" | "noteColdReason" | "unsubscribeColdReasonSources"
+	>
+>;
+export type TurnContextAfterCache = TurnContextBaseScope & TurnContextCacheParts;
+
+type TurnContextSessionParts = Readonly<
+	Pick<
+		ReturnType<typeof createTurnContextSession>,
+		| "persistContextSnapshot"
+		| "captureRuntimeContextSnapshot"
+		| "liveStreamingOutputTokens"
+		| "pendingUserInputTokens"
+		| "lastRecordedPromptHash"
+	>
+>;
+export type TurnContextAfterSession = TurnContextAfterCache & TurnContextSessionParts;
+
+type TurnContextRouteParts = Readonly<ReturnType<typeof createTurnContextRoute>>;
+export type TurnContextAfterRoute = TurnContextAfterSession & TurnContextRouteParts;
+
+type TurnContextAnchorParts = Readonly<
+	Pick<
+		ReturnType<typeof createTurnContextAnchor>,
+		| "reconciledHistoryTokens"
+		| "measuredAnchor"
+		| "routeTokenRatio"
+		| "evictionAnchor"
+		| "carryReconciledAnchorThroughProjection"
+	>
+>;
+export type TurnContextAfterAnchor = TurnContextAfterRoute & TurnContextAnchorParts;
+
+type TurnContextFitParts = Readonly<
+	Pick<
+		ReturnType<typeof createTurnContextFit>,
+		| "liveContextEstimate"
+		| "overflowFitTokens"
+		| "anchoredInputTokens"
+		| "pinOverflowFit"
+		| "overflowStop"
+		| "latestBatchOutgrowsRoom"
+		| "boundBatchToFit"
+	>
+>;
+export type TurnContextAfterFit = TurnContextAfterAnchor & TurnContextFitParts;
+
+type TurnContextBudgetParts = Readonly<ReturnType<typeof createTurnContextBudget>>;
+export type TurnContextAfterBudget = TurnContextAfterFit & TurnContextBudgetParts;
+
+type TurnContextProviderParts = Readonly<
+	Pick<ReturnType<typeof createTurnContextProvider>, "bindProviderCompaction" | "resolveProviderReplay">
+>;
+export type TurnContextAfterProvider = TurnContextAfterBudget & TurnContextProviderParts;
+
+type TurnContextCompactionParts = Readonly<
+	Pick<
+		ReturnType<typeof createTurnContextCompaction>,
+		"contextFold" | "refreshAgentMessagesFromSession" | "runAutoCompact"
+	>
+>;
+export type TurnContextAfterCompaction = TurnContextAfterProvider & TurnContextCompactionParts;
+
+type TurnContextMemoryParts = Readonly<
+	Pick<ReturnType<typeof createTurnContextMemory>, "bindMemoryScope" | "notifyMemoryCommit">
+>;
+export type TurnContextAfterMemory = TurnContextAfterCompaction & TurnContextMemoryParts;
+
+/** What the turn context's compaction, memory and prompt modules read and write of its closure. */
+export type TurnContextScope = TurnContextAfterMemory & { readonly controller: TurnContext };

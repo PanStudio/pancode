@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { ToolNames } from "../../core/tool-names.js";
-import type { ActionClass, ClassifierCall } from "../safety/action-classifier.js";
-import { extractCommandPathWalks } from "../safety/command-path-walks.js";
-import type { SafetyDecision } from "../safety/contract.js";
-import { normalizedGitCommands } from "../safety/git-command-normalization.js";
+import type { ActionClass, ClassifierCall, GitEffects, SafetyDecision } from "../safety/index.js";
+import { classifyBashGit, extractCommandPathWalks } from "../safety/index.js";
 import type { RefsAtRisk } from "./pins.js";
 
 /**
@@ -51,22 +49,6 @@ const GIT_DISCARD_RULE_IDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The same family read from the command itself, so a project policy or a
- * confirmed rail that admitted the call under another rule id still snapshots.
- * Deliberately wider than the rules: any checkout or restore with a pathspec
- * overwrites worktree files, and a snapshot that turns out unneeded is reused.
- */
-const GIT_DISCARD_COMMANDS: ReadonlyArray<RegExp> = [
-	/^git checkout\b.*\s(?:--\s|\.|:\/|-f\b|--force\b)/u,
-	// Match `git switch` discard flags only among options before `--`, skipping values of `-c`/`-C`/`--create`/`--force-create`/`--orphan`/`--conflict`.
-	/^git switch(?:\s+(?:(?:-[cC]|--(?:create|force-create|orphan|conflict))\s+\S+|(?!(?:--|-c|-C|--create|--force-create|--orphan|--conflict)(?:\s|$))\S+))*\s+(?:-f|--force|--discard-changes)(?:\s|$)/u,
-	/^git restore\b/u,
-	/^git clean\b/u,
-	/^git reset\b.*\s--(?:hard|merge|keep)\b/u,
-	/^git stash\s+(?:drop|clear|pop)\b/u,
-];
-
-/**
  * Bash recognized as read-only by the policy engine: the read-only inspection
  * rules, the fixed read allowlist, and chains built only from them.
  */
@@ -100,71 +82,18 @@ function recognizedReadOnly(decision: SafetyDecision): boolean {
 	return ids.length > 0 && ids.every(readOnlyRule);
 }
 
-function gitDiscards(decision: SafetyDecision, command: string | null): boolean {
+function gitDiscards(decision: SafetyDecision, effects: GitEffects | null): boolean {
 	const ruleIds = [
 		decision.policy?.ruleId,
 		decision.policy?.match?.ruleId,
 		decision.kind === "allow" ? undefined : decision.match?.ruleId,
 	];
 	if (ruleIds.some((id) => id !== undefined && GIT_DISCARD_RULE_IDS.has(id))) return true;
-	if (command === null) return false;
-	return normalizedGitCommands(command).some((candidate) => GIT_DISCARD_COMMANDS.some((re) => re.test(candidate)));
-}
-
-/**
- * Local branches a `git branch` delete names (`-d`, `-D`, `--delete`, alone or
- * in a flag cluster), or null when no segment deletes a branch. A deleted
- * branch takes its reflog with it, so nothing but a pin keeps its commits. A
- * remote-tracking delete (`-r`) is still a ref delete but pins nothing: the
- * next fetch brings those refs back.
- */
-function deletedBranches(candidates: ReadonlyArray<string>): string[] | null {
-	let found: string[] | null = null;
-	for (const candidate of candidates) {
-		const words = candidate.split(/\s+/u);
-		if (words[1] !== "branch") continue;
-		let deletes = false;
-		let remote = false;
-		let operands = false;
-		const names: string[] = [];
-		for (const word of words.slice(2)) {
-			if (operands || !word.startsWith("-") || word === "-") {
-				names.push(word);
-			} else if (word === "--") {
-				operands = true;
-			} else if (word.startsWith("--")) {
-				// Git takes any unique prefix: `--d` is already --delete, while `--r`
-				// and `--re` could still be --recurse-submodules.
-				const option = word.split("=")[0] ?? word;
-				if (option.length >= 3 && "--delete".startsWith(option)) deletes = true;
-				if (option.length >= 5 && "--remotes".startsWith(option)) remote = true;
-			} else {
-				if (/[dD]/u.test(word)) deletes = true;
-				if (word.includes("r")) remote = true;
-			}
-		}
-		if (deletes) found = [...(found ?? []), ...(remote ? [] : names)];
-	}
-	return found;
+	return effects?.discards === true;
 }
 
 /** Rules whose command loses stash entries, read when a policy matched the call under its rule id. */
 const STASH_LOSS_RULE_IDS: ReadonlySet<string> = new Set(["git-stash-drop", "git-stash-clear"]);
-
-/**
- * A reset whose first operand is not HEAD moves the branch tip. A path
- * operand reads as a commit here; the only cost of that is a pin.
- */
-function movesBranchTip(candidate: string): boolean {
-	const words = candidate.split(/\s+/u);
-	if (words[1] !== "reset") return false;
-	for (const word of words.slice(2)) {
-		if (word === "--") return false;
-		if (word.startsWith("-")) continue;
-		return word !== "HEAD" && word !== "@";
-	}
-	return false;
-}
 
 function deletes(command: string): boolean {
 	return extractCommandPathWalks(command).some((walk) => walk.some((event) => event.kind === "delete"));
@@ -181,16 +110,16 @@ export function workspaceSnapshotTrigger(effect: ClassifierCall, decision: Safet
 	if (!MUTATING_CLASSES.has(actionClass) || OUTSIDE_WORKSPACE_TOOLS.has(effect.tool)) return { kind: "none" };
 	const command =
 		effect.tool === ToolNames.Bash && typeof effect.args?.command === "string" ? effect.args.command : null;
-	const candidates = command === null ? [] : normalizedGitCommands(command);
-	const deleted = deletedBranches(candidates);
+	const effects = command === null ? null : (classifyBashGit(command)?.effects ?? null);
+	const deleted = effects?.deletedBranches ?? null;
 	const stash =
-		candidates.some((candidate) => /^git stash\s+(?:drop|clear|pop)\b/u.test(candidate)) ||
+		effects?.losesStash === true ||
 		[decision.policy?.ruleId, decision.policy?.match?.ruleId].some(
 			(id) => id !== undefined && STASH_LOSS_RULE_IDS.has(id),
 		);
-	const head = candidates.some(movesBranchTip);
+	const head = effects?.movesHead === true;
 	const refs = deleted !== null || stash || head ? { refs: { head, stash, branches: deleted ?? [] } } : {};
-	if (gitDiscards(decision, command)) return { kind: "always", reason: "git-discard", ...refs };
+	if (gitDiscards(decision, effects)) return { kind: "always", reason: "git-discard", ...refs };
 	if (deleted !== null) return { kind: "always", reason: "git-ref-delete", ...refs };
 	if (head) return { kind: "always", reason: "git-ref-move", ...refs };
 	if (actionClass === "destructive" || actionClass === "git_destructive")

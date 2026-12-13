@@ -20,7 +20,7 @@ import { extractUserText } from "../chat-loop/messages.js";
 import type { TurnContext } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import { tokenCount, visibleMessages } from "./helpers.js";
-import type { TurnContextScope } from "./scope.js";
+import type { TurnContextAfterCache } from "./scope.js";
 
 /** The newest reduction on `path`, in the shape a live commit notes it. */
 function compactionEventOnPath(
@@ -93,7 +93,7 @@ function recordContextSnapshot(sessionId: string, snapshot: ContextSnapshot): vo
 	);
 }
 
-export function createTurnContextSession(shared: TurnContextScope) {
+export function createTurnContextSession(shared: TurnContextAfterCache) {
 	const persistContextSnapshot = (snapshot: ContextSnapshot): void => {
 		const currentSession = shared.deps.session?.current();
 		if (!currentSession) {
@@ -268,7 +268,7 @@ export function createTurnContextSession(shared: TurnContextScope) {
 			shared.summaryRearmSeededFor = null;
 			shared.noGainSummaryDigest = null;
 			shared.noUsefulCutBasisKey = null;
-			shared.contextFold.resetAutoHold();
+			shared.late.contextFold.resetAutoHold();
 			shared.reconciledAnchor = null;
 			shared.rehydrationMiss = null;
 			// The last reduction /context and ACP name is the one on the path now current, not the branch left.
@@ -278,7 +278,7 @@ export function createTurnContextSession(shared: TurnContextScope) {
 			// re-armed rather than treated as already said.
 			shared.branchAnchorTurnId = incomingBranchAnchorTurnId;
 			shared.navigationEpoch += 1;
-			shared.bindMemoryScope();
+			shared.late.bindMemoryScope();
 			shared.budgetProducer.reset();
 			const session = shared.deps.session?.current();
 			const snapshots = session ? readSessionContextSnapshots(pancodeStateDir(), session.id) : [];

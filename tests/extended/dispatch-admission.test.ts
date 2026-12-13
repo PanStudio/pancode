@@ -96,6 +96,7 @@ import { planLimits, planRouteSources, readDispatchPlan } from "../../src/intera
 import { islandParts } from "../../src/interactive/permission-card-rows.js";
 import type { AutonomyLevel } from "../../src/lib/autonomy/autonomy.js";
 import type { WorkerSpec } from "../../src/lib/worker-wire/spec-contract.js";
+import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import {
 	competeSettingsFromArgs,
@@ -158,12 +159,15 @@ const dispatchTool = (
 	autonomy: AutonomyLevel = "yolo",
 	extra: Partial<DispatchToolDeps> = {},
 ) =>
-	createDispatchTool({
-		dispatch: bundle.contract,
-		getAgentSpecs: () => ctx.getContract("agents")?.listSpecs() ?? [],
-		getAutonomy: () => autonomy,
-		...extra,
-	});
+	builtin(
+		createDispatchTool({
+			dispatch: bundle.contract,
+			getAgentSpecs: () => ctx.getContract("agents")?.listSpecs() ?? [],
+			getAutonomy: () => autonomy,
+			...extra,
+		}),
+		{ path: "src/tools/dispatch.ts", scope: "core" },
+	);
 const admissionCtrl = (bundle: ReturnType<typeof makeDispatchBundle>, ctx: DomainContext, autonomy?: AutonomyLevel) =>
 	createDispatchAdmissionController({
 		dispatch: bundle.contract,

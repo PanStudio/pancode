@@ -3,7 +3,8 @@
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import { StringEnum } from "../engine/ai.js";
-import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /**
  * The typed limitation signal the finish contract reads. Calling the tool
@@ -19,6 +20,7 @@ export const LIMITATION_REASONS = [
 	"out-of-scope",
 	"environment",
 	"write-root",
+	"remove",
 	"other",
 ] as const;
 
@@ -79,6 +81,8 @@ const LIMITATION_REASON_MEANINGS: Readonly<Record<LimitationReason, string>> = {
 	environment: "it cannot run here",
 	"write-root":
 		"the change needs the listed paths, which lie outside your write roots, so stop before editing and the coordinator can widen the roots and continue",
+	remove:
+		"a dispatched worker cannot delete the listed files from a shell command because its write roots name them exactly, so PanCode removes them when the run ends",
 	other: "none of the above",
 };
 
@@ -129,7 +133,7 @@ function offEnumRefusal(text: string): string {
 	return `limitation: reason ${JSON.stringify(text)} is not a reason value and nothing was recorded. The reason must be one of: ${values}. Call limitation again with reason set to exactly one of these values and the explanation in scope.`;
 }
 
-export const limitationTool: ToolSpec = {
+export const limitationTool: BuiltinToolSurface = {
 	name: ToolNames.Limitation,
 	description:
 		"Record a check this turn needed but could not run here, and why: call it once before your final reply, including when you changed files but could not run validation. The receipt stands in for validation evidence at the finish gate.",
@@ -140,12 +144,11 @@ export const limitationTool: ToolSpec = {
 		}),
 		paths: Type.Optional(
 			Type.Array(Type.String(), {
-				description: "Repository-relative paths left unverified, or for write-root the paths you need to write.",
+				description:
+					"Repository-relative paths left unverified, for write-root the paths you need to write, or for remove the files to delete.",
 			}),
 		),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 	// Small models write the reason as prose ("safety posture restricts git"),
 	// fail validation, repeat it, and then invent a report file in the task
 	// worktree instead. Keep the prose in scope and file it under the closest

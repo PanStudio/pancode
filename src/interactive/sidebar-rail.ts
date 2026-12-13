@@ -15,15 +15,8 @@
 
 import { homedir } from "node:os";
 import { terminalHost } from "../core/terminal-host.js";
-import {
-	type Component,
-	MouseRegion,
-	matchesKey,
-	type TuiMode,
-	type TuiMouseEvent,
-	truncateToWidth,
-	visibleWidth,
-} from "../engine/tui.js";
+import type { Component, TuiMode, TuiMouseEvent, TuiMouseEventResult } from "../engine/tui.js";
+import { MouseRegion, matchesKey, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { createFolderRail, type FolderHit, type FolderRail } from "./folder-rail.js";
 import type { FolderSourceFactory } from "./folder-rail-actions.js";
@@ -49,7 +42,7 @@ import {
 	type SidebarMenuItem,
 	type SidebarNavSnapshot,
 } from "./sidebar-nav-model.js";
-import { clipPlain, railBand, railPopup } from "./sidebar-popup.js";
+import { clipPlain, clipTail, railBand, railPopup, splitPlain } from "./sidebar-popup.js";
 import type { RailMark } from "./theme/glyphs.js";
 import { GLYPH, padAnsi, pancodeTheme, RAIL_GLYPH, RAIL_MARKS } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
@@ -58,7 +51,7 @@ import { skinEpoch } from "./theme/tokens.js";
 const COLLAPSED_RAIL_WIDTH = 3;
 /** Minimum expanded rail width when the terminal has room. */
 const EXPANDED_RAIL_MIN_WIDTH = 18;
-/** Maximum expanded rail width so the main transcript keeps primary focus. */
+/** Maximum default expanded rail width; dragged widths may grow past it while keeping the main column floor (#46). */
 const EXPANDED_RAIL_MAX_WIDTH = 28;
 /** Minimum columns reserved for the main column before the rail may expand beside transcripts and boards (W3 floor). */
 const MIN_EXPANDED_MAIN_COLUMN_WIDTH = 72;
@@ -107,6 +100,10 @@ type TurnState = "waiting" | "live" | "idle";
 interface SidebarRailOptions {
 	/** Initial visibility; defaults to collapsed (`false`) when omitted. */
 	readonly initialExpanded?: boolean;
+	/** Remembered expanded width in columns, or omitted to use the default width (#46). */
+	readonly initialWidth?: number;
+	/** Called when the operator finishes dragging the rail edge or resets to the default (`null`, #46). */
+	readonly onWidthChosen?: (width: number | null) => void;
 	/** Optional initial view; defaults to HOME in the home session (when available) and THREADS in a project session. */
 	readonly initialView?: SidebarRailView;
 	readonly getNav: () => SidebarNavController;
@@ -244,12 +241,24 @@ function computeExpandedWidth(columns: number): number {
 	return Math.min(preferred, maxAllowed);
 }
 
-function resolveRailWidth(availableWidth: number, expanded: boolean, terminalColumns: number | undefined): number {
+function resolveRailWidth(
+	availableWidth: number,
+	expanded: boolean,
+	terminalColumns: number | undefined,
+	chosen: number | null,
+): number {
 	const safeAvailable = Math.max(0, Math.floor(availableWidth));
 	if (safeAvailable < COLLAPSED_RAIL_WIDTH) return 0;
 	const hasTerminalCols = terminalColumns !== undefined && Number.isFinite(terminalColumns) && terminalColumns > 0;
 	if (hasTerminalCols && terminalColumns < MIN_SIDEBAR_RAIL_TERMINAL_WIDTH) return 0;
 	if (!expanded) return COLLAPSED_RAIL_WIDTH;
+	if (chosen !== null && Number.isFinite(chosen)) {
+		const cols = hasTerminalCols ? Math.floor(terminalColumns) : safeAvailable;
+		if (cols < MIN_EXPANDED_RAIL_TERMINAL_WIDTH) return COLLAPSED_RAIL_WIDTH;
+		const maxAllowed = cols - MIN_EXPANDED_MAIN_COLUMN_WIDTH;
+		const clamped = Math.max(EXPANDED_RAIL_MIN_WIDTH, Math.min(Math.floor(chosen), maxAllowed));
+		return Math.min(safeAvailable, clamped);
+	}
 	if (hasTerminalCols) {
 		if (terminalColumns < MIN_EXPANDED_RAIL_TERMINAL_WIDTH) return COLLAPSED_RAIL_WIDTH;
 		return Math.min(safeAvailable, Math.max(COLLAPSED_RAIL_WIDTH, computeExpandedWidth(terminalColumns)));
@@ -471,6 +480,8 @@ interface RailFrame {
 	readonly band: string | null;
 	readonly views: readonly SidebarRailView[];
 	readonly hoverView: SidebarRailView | null;
+	/** Right-edge border tone: `accent` while hovered or dragging to resize (#46). */
+	readonly edge: "border" | "accent";
 }
 
 interface ScrollableRenderResult {
@@ -523,7 +534,7 @@ function finishScrollableRail(
 	bodyHits: RailHitTarget[],
 	openRowPopup: { readonly anchorVirtualY: number; readonly items: ReadonlyArray<RailMenuItem> } | null,
 ): ScrollableRenderResult {
-	const border = pancodeTheme().fg("border", GLYPH.rail);
+	const border = pancodeTheme().fg(frame.edge, GLYPH.rail);
 	const innerWidth = Math.max(1, frame.width - 1);
 	const lines: string[] = [];
 	const hits: RailHitTarget[] = [];
@@ -590,7 +601,7 @@ function renderHomeRail(
 	source: HomeRailSource,
 ): ScrollableRenderResult {
 	const theme = pancodeTheme();
-	const border = theme.fg("border", GLYPH.rail);
+	const border = theme.fg(frame.edge, GLYPH.rail);
 	const innerWidth = Math.max(1, frame.width - 1);
 	const textWidth = Math.max(1, innerWidth - 2);
 	const bodyHits: RailHitTarget[] = [];
@@ -650,25 +661,25 @@ function renderHomeRail(
 			}
 			if (inWindow) {
 				const banded = frame.openMenu === null && frame.band === railActionKey(action);
+				const mark =
+					entry.kind === "resume" && entry.liveState !== undefined
+						? `${entry.liveState === "waiting" ? GLYPH.warn : GLYPH.running} `
+						: "";
+				const fullLabel = `${mark}${sanitizeCallTargetText(entry.label)}`;
+				// On the selection band, spill a clipped two-row title onto its subtitle row instead of clipping (#46).
+				const spilled = banded && visibleWidth(fullLabel) > textWidth ? splitPlain(fullLabel, textWidth) : null;
+				const titleTone = banded ? "selectedOption" : "body";
 				if (row0 >= win.clampedScroll && row0 < win.visibleEnd) {
 					const digit = flat < 9 ? `${flat + 1} ` : "  ";
-					const mark =
-						entry.kind === "resume" && entry.liveState !== undefined
-							? `${entry.liveState === "waiting" ? GLYPH.warn : GLYPH.running} `
-							: "";
-					const label = clipPlain(`${mark}${sanitizeCallTargetText(entry.label)}`, textWidth);
-					paintAt(
-						row0,
-						`${theme.fg("annotation", digit)}${theme.style(banded ? "selectedOption" : "body", label, { bold: true })}`,
-						banded,
-					);
+					const label = spilled !== null ? spilled[0] : clipPlain(fullLabel, textWidth);
+					paintAt(row0, `${theme.fg("annotation", digit)}${theme.style(titleTone, label, { bold: true })}`, banded);
 				}
 				if (row1 >= win.clampedScroll && row1 < win.visibleEnd) {
-					paintAt(
-						row1,
-						`  ${theme.fg("annotation", clipPlain(homeEntrySubtitle(entry, homeSnap, now, textWidth), textWidth))}`,
-						banded,
-					);
+					const second =
+						spilled !== null
+							? theme.style(titleTone, clipPlain(spilled[1], textWidth), { bold: true })
+							: theme.fg("annotation", clipPlain(homeEntrySubtitle(entry, homeSnap, now, textWidth), textWidth));
+					paintAt(row1, `  ${second}`, banded);
 				}
 			}
 			flat += 1;
@@ -683,7 +694,7 @@ function renderFoldersRail(
 	folders: FolderRail,
 	focused: boolean,
 ): { lines: string[]; hits: RailHitTarget[] } {
-	const border = pancodeTheme().fg("border", GLYPH.rail);
+	const border = pancodeTheme().fg(frame.edge, GLYPH.rail);
 	const innerWidth = Math.max(1, frame.width - 1);
 	const lines: string[] = [];
 	const hits: RailHitTarget[] = [];
@@ -720,7 +731,7 @@ function renderExpandedRail(
 ): ScrollableRenderResult {
 	const { snapshot, openMenu, band } = frame;
 	const theme = pancodeTheme();
-	const border = theme.fg("border", GLYPH.rail);
+	const border = theme.fg(frame.edge, GLYPH.rail);
 	const innerWidth = Math.max(1, frame.width - 1);
 	const textWidth = Math.max(1, innerWidth - 3);
 	const goals = snapshot?.goals ?? [];
@@ -768,15 +779,22 @@ function renderExpandedRail(
 			const mark = goal.row.current ? goalMark(goal.row, frame.turn) : goal.mark;
 			const { glyph, tone } = RAIL_MARKS[mark];
 			const banded = on(goal.primaryAction);
+			const quiet = goal.row.state === "Settled" || goal.row.state === "Archived";
+			const titleTone = quiet ? "secondaryDescription" : "body";
+			// On the selection band, spill a clipped thread title onto row 1 in the title's style (#46).
+			const spilled = banded && visibleWidth(goal.label) > textWidth ? splitPlain(goal.label, textWidth) : null;
 			if (inView(row0)) {
-				const quiet = goal.row.state === "Settled" || goal.row.state === "Archived";
-				const title = theme.style(quiet ? "secondaryDescription" : "body", clipPlain(goal.label, textWidth), {
+				const title = theme.style(titleTone, spilled !== null ? spilled[0] : clipPlain(goal.label, textWidth), {
 					bold: true,
 				});
 				paintAt(row0, `${theme.fg(tone, glyph)} ${title}`, banded);
 			}
 			if (inView(row1)) {
-				paintAt(row1, `  ${theme.fg("annotation", clipPlain(goalSubtitle(goal, mark), textWidth))}`, banded);
+				const second =
+					spilled !== null
+						? theme.style(titleTone, clipPlain(spilled[1], textWidth), { bold: true })
+						: theme.fg("annotation", clipPlain(goalSubtitle(goal, mark), textWidth));
+				paintAt(row1, `  ${second}`, banded);
 			}
 		}
 		if (!goal.expanded) continue;
@@ -803,19 +821,18 @@ function renderExpandedRail(
 			);
 			if (sameMenuTarget(openMenu, memberTarget)) openRowPopup = { anchorVirtualY: memberY, items: member.menu };
 			if (inView(memberY)) {
+				const banded = on(member.action);
 				const marker = theme.fg(
 					member.current ? "selectedOption" : "annotation",
 					member.current ? GLYPH.running : GLYPH.sep,
 				);
-				const text = clipPlain(
-					member.folder ? `${member.label} ${GLYPH.sep} ${member.folder}` : member.label,
-					textWidth - 2,
-				);
-				paintAt(
-					memberY,
-					`  ${marker} ${theme.fg(member.current ? "body" : "secondaryDescription", text)}`,
-					on(member.action),
-				);
+				const rawText = member.folder ? `${member.label} ${GLYPH.sep} ${member.folder}` : member.label;
+				const memberWidth = Math.max(1, textWidth - 2);
+				// One-row entry: reveal a clipped session name tail on the band before the folder tail (#46).
+				const text = banded
+					? clipTail(visibleWidth(member.label) > memberWidth ? member.label : rawText, memberWidth)
+					: clipPlain(rawText, memberWidth);
+				paintAt(memberY, `  ${marker} ${theme.fg(member.current ? "body" : "secondaryDescription", text)}`, banded);
 			}
 			if (member.usage) {
 				const usageY = y++;
@@ -857,24 +874,27 @@ function renderExpandedRail(
 			if (sameMenuTarget(openMenu, target)) openRowPopup = { anchorVirtualY: row1, items: agent.menu };
 			if (row1 >= win.clampedScroll && row0 < win.visibleEnd) {
 				const indent = "  ".repeat(Math.min(agent.depth, MAX_AGENT_INDENT));
+				const width = Math.max(1, textWidth - indent.length);
 				const banded = action !== undefined && on(action);
+				const markKey = agent.self === true ? turnMark(frame.turn) : agent.mark;
+				const paintTitle = (text: string): string =>
+					agent.reachable
+						? theme.style(markKey === "settled" ? "secondaryDescription" : "body", text, { bold: true })
+						: theme.fg("annotation", text);
+				// On the selection band, spill a clipped agent label onto row 1 in the title's style (#46).
+				const spilled = banded && visibleWidth(agent.label) > width ? splitPlain(agent.label, width) : null;
 				if (inView(row0)) {
-					const width = Math.max(1, textWidth - indent.length);
-					const markKey = agent.self === true ? turnMark(frame.turn) : agent.mark;
 					const { glyph, tone } = RAIL_MARKS[markKey];
-					const label = clipPlain(agent.label, width);
-					const title = agent.reachable
-						? theme.style(markKey === "settled" ? "secondaryDescription" : "body", label, { bold: true })
-						: theme.fg("annotation", label);
+					const label = spilled !== null ? spilled[0] : clipPlain(agent.label, width);
 					const mark = theme.fg(agent.reachable ? tone : "annotation", glyph);
-					paintAt(row0, `${indent}${mark} ${title}`, banded);
+					paintAt(row0, `${indent}${mark} ${paintTitle(label)}`, banded);
 				}
 				if (inView(row1)) {
-					paintAt(
-						row1,
-						`${indent}  ${theme.fg("annotation", clipPlain(agent.subtitle, Math.max(1, textWidth - indent.length)))}`,
-						banded,
-					);
+					const second =
+						spilled !== null
+							? paintTitle(clipPlain(spilled[1], width))
+							: theme.fg("annotation", clipPlain(agent.subtitle, width));
+					paintAt(row1, `${indent}  ${second}`, banded);
 				}
 			}
 		}
@@ -997,14 +1017,20 @@ interface RailMouseContext {
 	/** The FOLDERS view while it shows, else null. */
 	readonly folders: FolderRail | null;
 	readonly menuOpen: boolean;
+	/** True while the operator is dragging the right edge to resize (#46). */
+	readonly resizing: boolean;
+	resizeStart(): void;
+	resizeTo(width: number): boolean;
+	resizeEnd(): void;
+	resizeReset(): void;
 	toggle(): void;
 	setView(view: SidebarRailView): void;
 	plus(): void;
 	focus(): void;
 	/** A right press: the rail takes the keyboard and opens `target`'s popup, or closes it when it is open. */
 	contextMenu(target: SidebarRailMenuTarget, y: number): void;
-	/** The pointer over stop `key`, folder `folder`, or header `view`; true when anything changed. */
-	hover(key: string | null, folder: FolderHit | null, view: SidebarRailView | null): boolean;
+	/** Pointer over stop `key`, folder `folder`, header `view`, or right `edge`; true when anything changed. */
+	hover(key: string | null, folder: FolderHit | null, view: SidebarRailView | null, edge: boolean): boolean;
 	/** Wheel: scroll the active view `delta` lines; true when viewport moved. */
 	scroll(delta: number): boolean;
 	trigger(action: RailAction): void;
@@ -1017,24 +1043,51 @@ interface RailMouseContext {
  * toggles at its chevron or on a double click; a HOME or THREADS row runs its action; a right press opens the row's
  * popup, or the rail menu off a row.
  */
-function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true; render: boolean } | undefined {
+function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): TuiMouseEventResult | undefined {
+	// Captured resize drags cross the rail's edge and must finish even with modifiers held (#46).
+	let endedStaleResize = false;
+	if (ctx.resizing) {
+		if (event.type === "drag") return { handled: true, render: ctx.resizeTo(event.x + 1) };
+		if (event.type === "release") {
+			ctx.resizeEnd();
+			return { handled: true, render: true };
+		}
+		if (event.type === "move" || event.type === "press") {
+			ctx.resizeEnd();
+			endedStaleResize = true;
+		}
+	}
 	if (event.shift || event.ctrl || event.alt) return undefined;
 	if (event.x < 0 || event.x >= ctx.width || event.y < 0 || event.y >= ctx.height) return undefined;
 	if (!ctx.live()) return undefined;
+	const done = { handled: true, render: true } as const;
+	if (!ctx.collapsed && event.x === ctx.width - 1) {
+		if (event.type === "move") {
+			return { handled: true, render: ctx.hover(null, null, null, true) || endedStaleResize };
+		}
+		if (event.type === "press" && event.button === "left") {
+			ctx.resizeStart();
+			return { handled: true, capture: true, render: true };
+		}
+		if (event.type === "click" && (event.clickCount ?? 1) >= 2 && event.button === "left") {
+			ctx.resizeReset();
+			return done;
+		}
+	}
 	const at = <K extends RailHitTarget["kind"]>(kind: K): Extract<RailHitTarget, { kind: K }> | undefined =>
 		ctx.hits.find(
 			(hit): hit is Extract<RailHitTarget, { kind: K }> =>
 				hit.kind === kind && hit.y === event.y && event.x >= hit.startX && event.x < hit.endX,
 		);
-	const done = { handled: true, render: true } as const;
 	const folderHit = at("folder");
 	const viewHit = at("view");
 	if (event.type === "move") {
-		if (ctx.collapsed) return { handled: true, render: false };
+		if (ctx.collapsed) return { handled: true, render: endedStaleResize };
 		const key = folderHit && !ctx.menuOpen ? null : stopAt(ctx.hits, ctx.menuOpen, event.x, event.y);
 		return {
 			handled: true,
-			render: ctx.hover(key, ctx.menuOpen ? null : (folderHit?.hit ?? null), viewHit?.view ?? null),
+			render:
+				ctx.hover(key, ctx.menuOpen ? null : (folderHit?.hit ?? null), viewHit?.view ?? null, false) || endedStaleResize,
 		};
 	}
 	if (event.type === "wheel") {
@@ -1052,7 +1105,7 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true
 	if (ctx.collapsed) {
 		if (event.button === "left") ctx.toggle();
 		// Swallow right-click on the collapsed PanCode rail stub so no foreign host menu leaks.
-		return { handled: true, render: event.button === "left" };
+		return { handled: true, render: event.button === "left" || endedStaleResize };
 	}
 	if (event.button === "right") {
 		// Picking a folder with the mouse hands the rail the keyboard, so arrows keep walking from there.
@@ -1076,7 +1129,7 @@ function railMouse(event: TuiMouseEvent, ctx: RailMouseContext): { handled: true
 		ctx.focus();
 		ctx.folders.press(folderHit.hit, event.x);
 	} else if (actionHit) ctx.trigger(actionHit.action);
-	else if (ctx.folders?.closeMenu() !== true) return { handled: true, render: false };
+	else if (ctx.folders?.closeMenu() !== true) return { handled: true, render: endedStaleResize };
 	return done;
 }
 
@@ -1198,6 +1251,16 @@ const FOCUS_OUT = `${ESC}[O`;
 const PASTE_START = `${ESC}[200~`;
 const SGR_MOUSE = new RegExp(`${ESC}\\[<(\\d+);(\\d+);\\d+([Mm])`, "gu");
 
+/** Whether `data` holds a focus-out report or an SGR mouse release report (never pasted text). */
+function endsResizeGesture(data: string): boolean {
+	if (data.startsWith(PASTE_START)) return false;
+	if (data.includes(FOCUS_OUT)) return true;
+	for (const match of data.matchAll(SGR_MOUSE)) {
+		if (match[3] === "m") return true;
+	}
+	return false;
+}
+
 /**
  * `pressed` when `data` holds a button press past `width` cells: the wheel, motion and a release never count (#44).
  * Otherwise `moved` when it ends with a pointer report past `width` cells or holds a focus-out report. Pasted text
@@ -1225,6 +1288,8 @@ interface RailRenderInput {
 	readonly width: number;
 	readonly expanded: boolean;
 	readonly terminalColumns: number | undefined;
+	readonly chosenWidth: number | null;
+	readonly edge: "border" | "accent";
 	readonly viewportRows: number;
 	readonly revision: number;
 	readonly openMenu: SidebarRailMenuTarget | null;
@@ -1257,7 +1322,7 @@ function renderRailFrame(input: RailRenderInput): {
 	height: number;
 	cached: RailCacheEntry | null;
 } {
-	const targetWidth = resolveRailWidth(input.width, input.expanded, input.terminalColumns);
+	const targetWidth = resolveRailWidth(input.width, input.expanded, input.terminalColumns, input.chosenWidth);
 	if (targetWidth <= 0) {
 		input.onNarrowCollapse();
 		if (input.focused) input.onDropFocus();
@@ -1277,7 +1342,7 @@ function renderRailFrame(input: RailRenderInput): {
 	const attentionCount = !effectiveExpanded ? Math.max(0, Math.floor(input.attentionCount())) : 0;
 	const turn = effectiveExpanded ? input.turnState() : "idle";
 	const frameKey = (shown: string | null) =>
-		`${targetWidth}|${height}|${effectiveExpanded ? 1 : 0}|${input.revision}|${skinEpoch()}|${attentionCount}|${menuTargetKey(input.openMenu)}|${input.view}|${input.hoverView ?? ""}|${input.scrollTop}|${input.focused ? 1 : 0}|${turn}|${shown}`;
+		`${targetWidth}|${height}|${effectiveExpanded ? 1 : 0}|${input.revision}|${skinEpoch()}|${attentionCount}|${menuTargetKey(input.openMenu)}|${input.view}|${input.hoverView ?? ""}|${input.edge}|${input.scrollTop}|${input.focused ? 1 : 0}|${turn}|${shown}`;
 	let shown = effectiveExpanded ? input.band() : null;
 	if (input.cached !== null && input.cached.key === frameKey(shown)) {
 		return {
@@ -1525,6 +1590,230 @@ function drawExpandedRail(input: {
 	};
 }
 
+/** Keep selection on a drawn stop: same key, first enabled popup entry, or its index. */
+function resolveNextStop(
+	current: readonly FocusStop[],
+	menuOpen: boolean,
+	selectedKey: string | null,
+	selectedIndex: number,
+): { readonly stop: FocusStop; readonly index: number } | null {
+	let next = selectedKey !== null ? current.findIndex((stop) => stop.key === selectedKey) : -1;
+	if (next < 0 && menuOpen && selectedKey === null) {
+		next = current.findIndex((stop) => stop.hit.kind !== "action" || stop.hit.disabled === undefined);
+	} else if (next < 0) {
+		next = Math.min(selectedIndex, current.length - 1);
+	}
+	next = Math.max(0, next);
+	const stop = current[next];
+	return stop !== undefined ? { stop, index: next } : null;
+}
+
+/** Drag-resize state for the expanded side rail (#46); keeps the chosen width intact across narrow clamps. */
+function createRailResize(deps: {
+	readonly options: SidebarRailOptions;
+	readonly bump: () => void;
+	readonly clearEdgeHover: () => void;
+}) {
+	let chosenWidth: number | null = deps.options.initialWidth ?? null;
+	let resizing = false;
+	let startWidth = 0;
+	let startChosen: number | null = null;
+	let moved = false;
+	let lastAvailable = 0;
+
+	const clamp = (target: number, fallbackWidth: number): number => {
+		const cols = deps.options.getTerminalColumns?.() ?? (lastAvailable > 0 ? lastAvailable : undefined);
+		const maxAllowed =
+			cols !== undefined && Number.isFinite(cols) && cols >= MIN_EXPANDED_RAIL_TERMINAL_WIDTH
+				? Math.floor(cols) - MIN_EXPANDED_MAIN_COLUMN_WIDTH
+				: Math.max(EXPANDED_RAIL_MIN_WIDTH, fallbackWidth);
+		return Math.max(EXPANDED_RAIL_MIN_WIDTH, Math.min(Math.floor(target), maxAllowed));
+	};
+
+	return {
+		chosen: (): number | null => chosenWidth,
+		isResizing: (): boolean => resizing,
+		noteAvailable(width: number): void {
+			lastAvailable = width;
+		},
+		start(currentWidth: number): void {
+			resizing = true;
+			startWidth = currentWidth;
+			startChosen = chosenWidth;
+			moved = false;
+		},
+		to(targetWidth: number, currentWidth: number): boolean {
+			const next = clamp(targetWidth, currentWidth);
+			if (Math.floor(targetWidth) !== next) deps.clearEdgeHover();
+			const before = chosenWidth !== null ? clamp(chosenWidth, currentWidth) : currentWidth;
+			if (next === before) return false;
+			chosenWidth = next;
+			moved = true;
+			deps.bump();
+			return true;
+		},
+		end(): void {
+			resizing = false;
+			if (moved && chosenWidth !== null && chosenWidth !== startWidth) {
+				deps.options.onWidthChosen?.(chosenWidth);
+			} else if (moved) {
+				// Returning to the starting width before release leaves the prior chosen value untouched (#46).
+				chosenWidth = startChosen;
+			}
+			moved = false;
+		},
+		reset(): void {
+			resizing = false;
+			moved = false;
+			deps.clearEdgeHover();
+			chosenWidth = null;
+			deps.bump();
+			deps.options.onWidthChosen?.(null);
+		},
+		cancel(): void {
+			resizing = false;
+			moved = false;
+		},
+	};
+}
+
+/** Hover, wheel scroll and mouse dispatch state for one side rail instance. */
+function createRailPointer(deps: {
+	readonly data: ReturnType<typeof createRailData>;
+	readonly resize: ReturnType<typeof createRailResize>;
+	readonly options: SidebarRailOptions;
+	readonly state: () => {
+		readonly disposed: boolean;
+		readonly expanded: boolean;
+		readonly canExpand: boolean;
+		readonly focused: boolean;
+		readonly view: SidebarRailView;
+		readonly openMenu: SidebarRailMenuTarget | null;
+		readonly renderedWidth: number;
+		readonly renderedHeight: number;
+		readonly hitTargets: readonly RailHitTarget[];
+		readonly bodyTotalLines: number;
+		readonly bodyHeight: number;
+		readonly scrollTop: Record<"home" | "threads", number>;
+		readonly keyedStops: boolean;
+	};
+	readonly stops: () => FocusStop[];
+	readonly onHoverSelect: (key: string, index: number) => void;
+	readonly toggle: () => void;
+	readonly setView: (view: SidebarRailView) => void;
+	readonly plus: () => void;
+	readonly focus: () => void;
+	readonly blur: () => void;
+	readonly contextMenu: (target: SidebarRailMenuTarget, y: number) => void;
+	readonly trigger: (action: RailAction) => void;
+	readonly closeMenu: () => void;
+	readonly bump: () => void;
+}) {
+	let hoverKey: string | null = null;
+	let hoverView: SidebarRailView | null = null;
+	let hoverEdge = false;
+
+	const hover = (
+		key: string | null,
+		folder: FolderHit | null,
+		nextHoverView: SidebarRailView | null,
+		edge: boolean,
+	): boolean => {
+		const folderMoved = deps.data.folders()?.hover(folder) === true;
+		if (key === hoverKey && nextHoverView === hoverView && edge === hoverEdge && !folderMoved) return false;
+		hoverKey = key;
+		hoverView = nextHoverView;
+		hoverEdge = edge;
+		const st = deps.state();
+		// The pointer and the keyboard share one selection, so arrows continue from the row the pointer left.
+		if (key !== null && st.keyedStops) {
+			const index = deps.stops().findIndex((candidate) => candidate.key === key);
+			deps.onHoverSelect(key, index);
+		}
+		if (st.focused) deps.options.onFocusChange?.();
+		deps.bump();
+		return true;
+	};
+
+	const scrollView = (delta: number): boolean => {
+		const st = deps.state();
+		if (st.openMenu !== null) return false;
+		if (st.view === "folders") {
+			const folders = deps.data.folders();
+			folders?.scroll(delta);
+			return folders !== null;
+		}
+		const maxTop = Math.max(0, st.bodyTotalLines - st.bodyHeight);
+		const nextTop = Math.max(0, Math.min(maxTop, st.scrollTop[st.view] + delta));
+		if (nextTop === st.scrollTop[st.view]) return false;
+		st.scrollTop[st.view] = nextTop;
+		deps.bump();
+		return true;
+	};
+
+	return {
+		hoverKey: (): string | null => hoverKey,
+		hoverView: (): SidebarRailView | null => hoverView,
+		edgeTone: (): "border" | "accent" => (hoverEdge || deps.resize.isResizing() ? "accent" : "border"),
+		clearEdge(): void {
+			hoverEdge = false;
+		},
+		clearHoverKey(): void {
+			hoverKey = null;
+		},
+		clearHoverKeys(): void {
+			hoverKey = null;
+			hoverView = null;
+			hoverEdge = false;
+		},
+		clearHover(): void {
+			hoverKey = null;
+			hoverView = null;
+			hoverEdge = false;
+			deps.data.folders()?.hover(null);
+		},
+		handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+			const st = deps.state();
+			return railMouse(event, {
+				live: () => !st.disposed && deps.options.canInteract(),
+				width: st.renderedWidth,
+				height: st.renderedHeight,
+				hits: st.hitTargets,
+				collapsed: !st.expanded || !st.canExpand || st.renderedWidth < EXPANDED_RAIL_MIN_WIDTH,
+				folders: st.view === "folders" ? deps.data.folders() : null,
+				menuOpen: st.openMenu !== null,
+				resizing: deps.resize.isResizing(),
+				resizeStart: () => deps.resize.start(st.renderedWidth),
+				resizeTo: (width) => deps.resize.to(width, st.renderedWidth),
+				resizeEnd: () => deps.resize.end(),
+				resizeReset: () => deps.resize.reset(),
+				toggle: deps.toggle,
+				setView: deps.setView,
+				plus: deps.plus,
+				focus: deps.focus,
+				contextMenu: deps.contextMenu,
+				hover,
+				scroll: scrollView,
+				trigger: deps.trigger,
+				closeMenu: deps.closeMenu,
+			});
+		},
+		trackPointer(input: string): void {
+			const st = deps.state();
+			if (st.disposed) return;
+			let changed = false;
+			if (deps.resize.isResizing() && endsResizeGesture(input)) {
+				deps.resize.end();
+				changed = true;
+			}
+			const outside = pointerOutsideRail(input, st.renderedWidth);
+			if (outside !== null && hover(null, null, null, false)) changed = true;
+			if (changed) deps.options.requestRender();
+			if (outside === "pressed") deps.blur();
+		},
+	};
+}
+
 /**
  * Create the managed-window Home/Threads/Folders side rail controller and MouseRegion component.
  * Defaults to collapsed (`false`) unless the caller explicitly passes `initialExpanded`.
@@ -1548,9 +1837,6 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	/** The selected stop's key, and its index for choosing a neighbour when that row disappears. */
 	let selectedKey: string | null = null;
 	let selectedIndex = 0;
-	/** The stop under the pointer, which the band shows until the pointer leaves or a key moves the selection. */
-	let hoverKey: string | null = null;
-	let hoverView: SidebarRailView | null = null;
 	const scrollTop: Record<"home" | "threads", number> = { home: 0, threads: 0 };
 	let bodyTotalLines = 0;
 	let bodyHeight = 10;
@@ -1619,11 +1905,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		repaint,
 	});
 
-	const clearHover = (): void => {
-		hoverKey = null;
-		hoverView = null;
-		data.folders()?.hover(null);
-	};
+	const resize = createRailResize({ options, bump, clearEdgeHover: () => pointer.clearEdge() });
 
 	const setView = (next: SidebarRailView): void => {
 		if (!views.includes(next)) return;
@@ -1633,7 +1915,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		setMenu(null);
 		selectedKey = null;
 		selectedIndex = 0;
-		clearHover();
+		pointer.clearHover();
 		data.folders()?.closeMenu();
 		if (next === "home") data.scheduleRefresh(true);
 		options.onFocusChange?.();
@@ -1672,8 +1954,11 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		expanded = next;
 		narrowCollapsed = false;
 		setMenu(null);
-		clearHover();
-		if (!next) setFocused(false);
+		pointer.clearHover();
+		if (!next) {
+			resize.cancel();
+			setFocused(false);
+		}
 		const active = expanded && canExpand();
 		options.onExpandedChange?.(active);
 		if (active) data.scheduleRefresh(true);
@@ -1704,7 +1989,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			menuReturnKey = returnKey;
 			selectedKey = null;
 			selectedIndex = 0;
-			hoverKey = null;
+			pointer.clearHoverKey();
 		}
 		setMenu(opening ? target : null);
 		repaint();
@@ -1719,7 +2004,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	const triggerAction = async (action: RailAction): Promise<void> => {
 		if (disposed || !options.canInteract()) return;
 		setMenu(null);
-		clearHover();
+		pointer.clearHover();
 		// A destination takes the keyboard with it; a fold, filter or section change stays on the rail.
 		if (!RAIL_LOCAL_ACTIONS.has(action.kind)) setFocused(false);
 		repaint();
@@ -1748,17 +2033,11 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 
 	/** Keep selection on a drawn stop: same key, first enabled popup entry, or its index. True when it moved. */
 	const resolveSelection = (): boolean => {
-		const current = stops();
-		let next = selectedKey !== null ? current.findIndex((stop) => stop.key === selectedKey) : -1;
-		if (next < 0 && openMenuTarget !== null && selectedKey === null)
-			next = current.findIndex((stop) => stop.hit.kind !== "action" || stop.hit.disabled === undefined);
-		else if (next < 0) next = Math.min(selectedIndex, current.length - 1);
-		next = Math.max(0, next);
-		const stop = current[next];
-		if (stop === undefined) return false;
-		selectedIndex = next;
-		if (stop.key === selectedKey) return false;
-		selectedKey = stop.key;
+		const picked = resolveNextStop(stops(), openMenuTarget !== null, selectedKey, selectedIndex);
+		if (picked === null) return false;
+		selectedIndex = picked.index;
+		if (picked.stop.key === selectedKey) return false;
+		selectedKey = picked.stop.key;
 		return true;
 	};
 
@@ -1770,7 +2049,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	 * else, on THREADS, the current thread, so it stays marked without a `This thread` row.
 	 */
 	const band = (): string | null => {
-		if (hoverKey !== null) return hoverKey;
+		const hovered = pointer.hoverKey();
+		if (hovered !== null) return hovered;
 		if (keyedStops()) return selectedKey;
 		const current = view === "threads" ? data.snapshot()?.goals.find((goal) => goal.row.current) : undefined;
 		return current ? railActionKey(current.primaryAction) : null;
@@ -1842,8 +2122,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 
 	const handleFocusKey = (input: string): boolean => {
 		if (!isFocused()) return false;
-		hoverKey = null;
-		hoverView = null;
+		pointer.clearHoverKeys();
 		const handled = routeRailFocusKey(input, {
 			views,
 			view,
@@ -1870,16 +2149,62 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		return handled;
 	};
 
+	const pointer = createRailPointer({
+		data,
+		resize,
+		options,
+		state: () => ({
+			disposed,
+			expanded,
+			canExpand: canExpand(),
+			focused,
+			view,
+			openMenu: openMenuTarget,
+			renderedWidth,
+			renderedHeight,
+			hitTargets,
+			bodyTotalLines,
+			bodyHeight,
+			scrollTop,
+			keyedStops: keyedStops(),
+		}),
+		stops,
+		onHoverSelect: (key, index) => {
+			selectedKey = key;
+			if (index >= 0) selectedIndex = index;
+		},
+		toggle: () => void toggle(),
+		setView,
+		plus,
+		focus: () => {
+			if (canFocus()) setFocused(true);
+		},
+		blur: () => setFocused(false),
+		contextMenu: (target, y) => {
+			if (canFocus()) setFocused(true);
+			const row = hitTargets.find(
+				(hit) => hit.y === y && (hit.kind === "menu-trigger" || (hit.kind === "action" && hit.menu !== true)),
+			);
+			openMenuFrom(target, row ? stopKey(row) : selectedKey);
+		},
+		trigger: (action) => void triggerAction(action),
+		closeMenu,
+		bump,
+	});
+
 	/** Draw the expanded rail on `band`. */
 	const draw = (width: number, height: number, turn: TurnState, shown: string | null) => {
-		const rendered = drawExpandedRail({
-			frame: { width, height, snapshot: data.snapshot(), openMenu: openMenuTarget, band: shown, views, hoverView },
-			view,
-			focused,
-			turn,
-			scrollTop,
-			data,
-		});
+		const frame: RailFrame = {
+			width,
+			height,
+			snapshot: data.snapshot(),
+			openMenu: openMenuTarget,
+			band: shown,
+			views,
+			hoverView: pointer.hoverView(),
+			edge: pointer.edgeTone(),
+		};
+		const rendered = drawExpandedRail({ frame, view, focused, turn, scrollTop, data });
 		if (rendered.body) ({ totalLines: bodyTotalLines, bodyHeight, allBodyHits: bodyHits } = rendered.body);
 		return { lines: rendered.lines, hits: rendered.hits };
 	};
@@ -1887,21 +2212,25 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	const noteNarrowCollapse = (): void => {
 		if (!expanded || narrowCollapsed) return;
 		narrowCollapsed = true;
+		resize.cancel();
 		data.cancelPending();
 		options.onExpandedChange?.(false);
 	};
 
 	const inner: Component = {
 		render(width: number): string[] {
+			resize.noteAvailable(width);
 			const result = renderRailFrame({
 				width,
 				expanded,
 				terminalColumns: options.getTerminalColumns?.(),
+				chosenWidth: resize.chosen(),
+				edge: pointer.edgeTone(),
 				viewportRows: options.getViewportRows?.() ?? 24,
 				revision,
 				openMenu: openMenuTarget,
 				view,
-				hoverView,
+				hoverView: pointer.hoverView(),
 				scrollTop: view === "folders" ? 0 : scrollTop[view],
 				focused,
 				loading: data.isLoading(),
@@ -1930,64 +2259,8 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		invalidate: () => (cached = null),
 	};
 
-	const hover = (key: string | null, folder: FolderHit | null, nextHoverView: SidebarRailView | null): boolean => {
-		const folderMoved = data.folders()?.hover(folder) === true;
-		if (key === hoverKey && nextHoverView === hoverView && !folderMoved) return false;
-		hoverKey = key;
-		hoverView = nextHoverView;
-		// The pointer and the keyboard share one selection, so arrows continue from the row the pointer left.
-		if (key !== null && keyedStops()) {
-			selectedKey = key;
-			const index = stops().findIndex((candidate) => candidate.key === key);
-			if (index >= 0) selectedIndex = index;
-		}
-		if (focused) options.onFocusChange?.();
-		bump();
-		return true;
-	};
-
-	const scrollView = (delta: number): boolean => {
-		if (openMenuTarget !== null) return false;
-		if (view === "folders") {
-			const folders = data.folders();
-			folders?.scroll(delta);
-			return folders !== null;
-		}
-		const nextTop = Math.max(0, Math.min(Math.max(0, bodyTotalLines - bodyHeight), scrollTop[view] + delta));
-		if (nextTop === scrollTop[view]) return false;
-		scrollTop[view] = nextTop;
-		bump();
-		return true;
-	};
-
-	const handleMouse = (event: TuiMouseEvent) =>
-		railMouse(event, {
-			live: () => !disposed && options.canInteract(),
-			width: renderedWidth,
-			height: renderedHeight,
-			hits: hitTargets,
-			collapsed: !expanded || !canExpand() || renderedWidth < EXPANDED_RAIL_MIN_WIDTH,
-			folders: view === "folders" ? data.folders() : null,
-			menuOpen: openMenuTarget !== null,
-			toggle: () => void toggle(),
-			setView,
-			plus,
-			focus: () => canFocus() && setFocused(true),
-			contextMenu: (target, y) => {
-				if (canFocus()) setFocused(true);
-				const row = hitTargets.find(
-					(hit) => hit.y === y && (hit.kind === "menu-trigger" || (hit.kind === "action" && hit.menu !== true)),
-				);
-				openMenuFrom(target, row ? stopKey(row) : selectedKey);
-			},
-			hover,
-			scroll: scrollView,
-			trigger: (action) => void triggerAction(action),
-			closeMenu,
-		});
-
 	return {
-		component: new MouseRegion(inner, handleMouse),
+		component: new MouseRegion(inner, pointer.handleMouse),
 		isExpanded: () => expanded && canExpand(),
 		setExpanded,
 		activeView: () => view,
@@ -2011,16 +2284,12 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		refresh: data.refresh,
 		scheduleRefresh: data.scheduleRefresh,
 		revealFolder: (folder) => revealFolder(folder),
-		trackPointer(input: string): void {
-			const outside = disposed ? null : pointerOutsideRail(input, renderedWidth);
-			if (outside === null) return;
-			if (hover(null, null, null)) options.requestRender();
-			if (outside !== "pressed") return;
-			setFocused(false);
-		},
+		trackPointer: pointer.trackPointer,
 		dispose(): void {
 			disposed = true;
 			focused = false;
+			resize.cancel();
+			pointer.clearHoverKeys();
 			data.cancelPending(true);
 			openMenuTarget = null;
 			cached = null;

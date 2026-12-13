@@ -123,7 +123,23 @@ export function createAppStartup(scope: ApplicationScope) {
 			});
 	}
 	const prepareStartup = () => {
-		const startupConfiguration = JSON.stringify(deps.getSettings?.());
+		const settings = deps.getSettings?.();
+		if (settings && !startupAbort.signal.aborted && process.cwd() === startupWorkspace) {
+			// Refresh provider catalogs once after boot even over a startup overlay, so /model reads warm rows (#61).
+			void deps.providers
+				.probeAllLive()
+				.then(async () => {
+					if (startupAbort.signal.aborted) return;
+					const { warmPickerRows } = await import("../../domains/providers/index.js");
+					const current = deps.getSettings?.();
+					if (current && !startupAbort.signal.aborted)
+						warmPickerRows(() => ({ settings: deps.getSettings?.() ?? current, providers: deps.providers }));
+				})
+				.catch(() => {
+					// Startup provider probe is best-effort; cached catalogs and explicit r/R refresh remain available (#61).
+				});
+		}
+		const startupConfiguration = JSON.stringify(settings);
 		const isBusy = () =>
 			startupAbort.signal.aborted ||
 			process.cwd() !== startupWorkspace ||
@@ -150,7 +166,6 @@ export function createAppStartup(scope: ApplicationScope) {
 				if (!startupAbort.signal.aborted)
 					notify("warning", `Could not check other agents. Try ${INTEROP_REVIEW}.`, "interop");
 			});
-		const settings = deps.getSettings?.();
 		if (settings)
 			void import("../startup-background.js")
 				.then(({ prepareWorkerConnections }) =>
@@ -253,6 +268,48 @@ export function createAppStartup(scope: ApplicationScope) {
 				if (!startupAbort.signal.aborted && scope.arcade?.isOpen() !== true) {
 					scope.overlayLifecycle.openTourOverlayState({ firstRun: true });
 				}
+			});
+		}
+		// First interactive start after an upgrade: thank fixed reports and show What's new, claiming once shown (#54).
+		if (process.stdout.isTTY === true) {
+			afterPaint(() => {
+				if (startupAbort.signal.aborted || scope.arcade?.isOpen() === true) return;
+				void Promise.all([import("../../domains/install/index.js"), import("../../core/changelog.js")])
+					.then(([{ peekUpgradeNotice, takeUpgradeNotice }, { readPackagedChangelog, whatsNewSections }]) => {
+						if (startupAbort.signal.aborted || scope.arcade?.isOpen() === true) return;
+						const transition = peekUpgradeNotice();
+						if (transition === null) return;
+						const changelog = readPackagedChangelog();
+						void import("../../domains/report/index.js")
+							.then(({ takeFixedReportNotices }) => {
+								if (startupAbort.signal.aborted) return;
+								for (const text of takeFixedReportNotices(deps.stateDir, transition, { changelog }))
+									appendNotice("info", text, busNoticeSink);
+							})
+							.catch(() => {
+								// Fixed-report thank-you lines are advisory; a failed load leaves the session unaffected (#54).
+							});
+						if (deps.getSettings?.().interface.whatsNew === false) {
+							takeUpgradeNotice();
+							return;
+						}
+						const sections = changelog !== null ? whatsNewSections(changelog, transition) : [];
+						if (sections.length === 0) {
+							takeUpgradeNotice();
+							return;
+						}
+						scope.overlayLifecycle.openWhatsNewOverlayState({
+							startup: true,
+							sections,
+							to: transition.to,
+							onOpened: () => {
+								takeUpgradeNotice();
+							},
+						});
+					})
+					.catch(() => {
+						// What's new is advisory; a failed load leaves startup unaffected (#54).
+					});
 			});
 		}
 		// A second terminal in this folder gets its own session; say so when another

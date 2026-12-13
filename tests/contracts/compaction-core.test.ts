@@ -72,6 +72,7 @@ import { type ChatLoopEvent, type CreateChatLoopDeps, createChatLoop } from "../
 import { buildModelReplayAgentMessagesFromTurns } from "../../src/session-control/model-session-replay.js";
 import { replayCurrentSession } from "../../src/session-control/session-restore.js";
 import { createStepStartTracker } from "../../src/session-control/step-start.js";
+import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createContextTool } from "../../src/tools/context/index.js";
 import { createDetailTool } from "../../src/tools/detail.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
@@ -396,18 +397,21 @@ describe("overflow fit pins the admitted request", () => {
 		let inspectLiveBudget: (() => BudgetInspection) | undefined;
 		if (recall)
 			registry.register({
-				...createContextTool({
-					getContextBudget: () => inspectLiveBudget?.() ?? { status: "unavailable", reason: "no loop yet" },
-					session: {
-						hasSession: () => session.current() !== null,
-						readEntries: () => session.readEntries(),
-						activeLeafTurnId: () => {
-							const meta = session.current();
-							return meta ? (session.leafId(meta.id) ?? undefined) : undefined;
+				...builtin(
+					createContextTool({
+						getContextBudget: () => inspectLiveBudget?.() ?? { status: "unavailable", reason: "no loop yet" },
+						session: {
+							hasSession: () => session.current() !== null,
+							readEntries: () => session.readEntries(),
+							activeLeafTurnId: () => {
+								const meta = session.current();
+								return meta ? (session.leafId(meta.id) ?? undefined) : undefined;
+							},
+							appendEntry: (entry) => session.appendEntry(entry),
 						},
-						appendEntry: (entry) => session.appendEntry(entry),
-					},
-				}),
+					}),
+					{ path: "src/tools/context/index.ts", scope: "core" },
+				),
 				metadata: {
 					objective: "Recall an evicted body.",
 					uiLabel: "Context",
@@ -2728,7 +2732,7 @@ describe("compact tool results", () => {
 			safety: createWorkerSafety({ cwd: pancodeStateDir() }),
 			autonomy: () => "default",
 		});
-		registry.register(createGatewayTool({ registry }));
+		registry.register(builtin(createGatewayTool({ registry }), { path: "src/tools/gateway/index.ts", scope: "core" }));
 		strictEqual(registry.get(ToolNames.Detail), undefined);
 		ensureDetailTool(registry);
 		ensureDetailTool(registry);

@@ -101,6 +101,11 @@ export interface PancodeKeybindingManager {
 	invalidCount(): number;
 	invalidBindings(): ReadonlyArray<InvalidKeybinding>;
 	platformWarnings(): ReadonlyArray<PlatformKeybindingWarning>;
+	keyReach(id: Keybinding): {
+		arrives: boolean;
+		reason: string | null;
+		unreachableKeys?: ReadonlyArray<{ key: KeyId; reason: string }>;
+	};
 	leaderTargets(): ReadonlyArray<LeaderTarget>;
 	hotkeyEntries(): ReadonlyArray<{ id: Keybinding; keys: string; description: string; source: "default" | "user" }>;
 }
@@ -285,7 +290,7 @@ function terminalKeySupportFromHost(host: TerminalKeyHost): TerminalKeySupport {
 	};
 }
 
-export function detectTerminalKeySupport(
+function detectTerminalKeySupport(
 	env: NodeJS.ProcessEnv | Readonly<Record<string, string | undefined>> = process.env,
 ): TerminalKeySupport {
 	return terminalKeySupportFromHost(detectTerminalKeyHost(env));
@@ -351,7 +356,7 @@ function keyRiskReason(keyId: string, support: TerminalKeySupport): string | nul
 
 const HOST_DEFAULT_WARNING_ID = "pancode.host.defaults";
 
-export function detectPlatformKeybindingWarnings(
+function detectPlatformKeybindingWarnings(
 	userBindings: Readonly<KeybindingsConfig>,
 	support: TerminalKeySupport = detectTerminalKeySupport(),
 ): ReadonlyArray<PlatformKeybindingWarning> {
@@ -562,7 +567,7 @@ function buildManager(
 	const actionLabel = (id: Keybinding): string =>
 		isDisabled(id)
 			? "unbound; see /help"
-			: (preferredSpelling(inner.getKeys(id), menuSpelling(id), support) ?? "unbound; see /help");
+			: (preferredSpelling(inner.getKeys(id), menuSpelling(id), support, id) ?? "unbound; see /help");
 	const fullActionLabel = (id: Keybinding): string =>
 		[
 			inner
@@ -604,6 +609,33 @@ function buildManager(
 		invalidCount: () => validated.invalid.reduce((sum, entry) => sum + entry.keys.length, 0),
 		invalidBindings: () => validated.invalid,
 		platformWarnings: () => detectPlatformKeybindingWarnings(validated.valid, support),
+		// Per-action reachability from existing host detection so /help marks folded default Alt keys (#59).
+		keyReach: (id) => {
+			const keys = inner.getKeys(id);
+			if (keys.length === 0) return { arrives: true, reason: null };
+			let hasReachable = false;
+			const unreachableKeys: Array<{ key: KeyId; reason: string }> = [];
+			for (const key of keys) {
+				const risk = keyUnreachableReason(id, key, support);
+				if (risk === null) {
+					hasReachable = true;
+				} else {
+					unreachableKeys.push({ key, reason: risk });
+				}
+			}
+			if (hasReachable) {
+				return {
+					arrives: true,
+					reason: null,
+					...(unreachableKeys.length > 0 ? { unreachableKeys } : {}),
+				};
+			}
+			return {
+				arrives: false,
+				reason: unreachableKeys[0]?.reason ?? null,
+				...(unreachableKeys.length > 0 ? { unreachableKeys } : {}),
+			};
+		},
 		leaderTargets,
 		hotkeyEntries: () =>
 			(Object.keys(PANCODE_KEYBINDINGS) as Keybinding[]).map((id) => ({
@@ -648,19 +680,29 @@ function labelOf(id: Keybinding, fallback: string): string {
 	return VIEWPORT_LABELS[id] ?? fallback;
 }
 
+function keyUnreachableReason(id: Keybinding | undefined, key: KeyId, support: TerminalKeySupport): string | null {
+	// Intercepting Ctrl-Z still performs the suspend action (#413).
+	if (id === "pancode.suspend" && normalizeKeyForRisk(key) === "ctrl+z") return null;
+	return altLetterUsesMenu(key, support) ? (support.hint ?? support.reason) : keyRiskReason(key, support);
+}
+
 /**
- * The one spelling a hint shows: the first direct key, or the menu route when there is none.
- * A terminal that composes Option-letter as text gets the menu route for Alt letters instead,
- * because a hint naming a key that cannot arrive teaches nothing.
+ * The one spelling a hint shows: the first direct key that arrives in this terminal, or the menu
+ * route when no direct key arrives. A terminal that composes Option-letter as text or lacks CSI-u
+ * gets a working sibling key or the menu route instead, because a hint naming a key that cannot
+ * arrive teaches nothing.
  */
 function preferredSpelling(
 	keys: ReadonlyArray<KeyId>,
 	menu: string | null,
 	support: TerminalKeySupport,
+	id?: Keybinding,
 ): string | null {
+	const reachable = keys.find((key) => keyUnreachableReason(id, key, support) === null);
+	if (reachable) return formatKeyLabel(reachable);
+	if (menu) return menu;
 	const direct = keys[0];
-	if (direct && !(menu && altLetterUsesMenu(direct, support))) return formatKeyLabel(direct);
-	return menu;
+	return direct ? formatKeyLabel(direct) : null;
 }
 
 /**
@@ -688,7 +730,7 @@ export function actionKeyLabel(
 	}
 	const leader = keysOf("pancode.leader")[0];
 	const menu = leader && letter ? `${formatKeyLabel(leader)} ${formatKeyLabel(letter)}` : null;
-	return preferredSpelling(keysOf(actionId), menu, detectTerminalKeySupport(env));
+	return preferredSpelling(keysOf(actionId), menu, detectTerminalKeySupport(env), actionId);
 }
 
 /** A modal owner's fixed Alt key has the same portable menu suffix. */

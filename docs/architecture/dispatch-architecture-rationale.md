@@ -25,6 +25,6 @@ PanCode's public cross-domain surface goes through the owning domain's `index.ts
 `pnpm run lint`, forbids cross-domain `extension.ts` imports, including types,
 requires `src/lib/turn-control/**` to reach other domains only through
 `index.ts`, and forbids cross-domain value imports of subpaths other than
-`index.ts` (and lifecycle-domain value imports outside manifest `dependsOn`),
+`index.ts` (and lifecycle-domain value imports of a domain that starts later),
 with preexisting edges held to shrink-only counts in `LAYER_EXEMPTIONS`
 (`tests/boundaries/layer-exemptions.ts`).

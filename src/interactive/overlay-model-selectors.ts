@@ -11,11 +11,8 @@ import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { RouteBreakerView } from "../domains/dispatch/contract.js";
 import type { InteropProposal } from "../domains/interop/index.js";
-import {
-	type ProvidersContract,
-	type RouteInventoryAgent,
-	resolveModelRuntimeCapabilitiesForProviders,
-} from "../domains/providers/index.js";
+import type { ProvidersContract, RouteInventoryAgent } from "../domains/providers/index.js";
+import { resolveModelRuntimeCapabilitiesForProviders, warmPickerRows } from "../domains/providers/index.js";
 import type { FleetHostSnapshot } from "../domains/scheduling/cluster.js";
 import type { TUI } from "../engine/tui.js";
 import type { RouteMoveFit, RouteMoveResult, RouteMoveWait } from "../session-control/chat-loop.js";
@@ -40,13 +37,18 @@ interface OverlayModelSelectorsDeps {
 	tui: TUI;
 	transitions: Pick<OverlayTransitions, "state" | "handle">;
 	providers: ProvidersContract;
-	bus: TelemetryHub;
+	bus?: TelemetryHub;
 	refreshFooter: Pick<FooterDashboardPanel, "refresh">["refresh"];
 	notify: (level: NotificationLevel, text: string, key?: string) => void;
 	closeOverlay: () => void;
 	getSettings?: () => Readonly<PancodeSettings>;
-	writeSettings?: (next: PancodeSettings) => void;
+	writeSettings?: (next: PancodeSettings, previous?: PancodeSettings) => void;
 	commitSetting?: (id: string, next: PancodeSettings, scope: "session" | "project" | "global") => unknown;
+	commitSettings?: (
+		ids: ReadonlyArray<string>,
+		next: PancodeSettings,
+		scope: "session" | "project" | "global",
+	) => unknown;
 	/** Settings shows which layer set each value when the host can say. */
 	settingOrigin?: (path: string) => SettingValueOrigin;
 	onSelectModel?: (ref: { connection: string; model: string }, scope: "session" | "project" | "global") => void;
@@ -87,6 +89,7 @@ interface OverlayModelSelectors {
 	openRoutesOverlayState(initialRole?: string): void;
 	openSettingsOverlayState(section?: SettingsSectionId, rowId?: SettingsCenterRowId): void;
 	refreshSettingsOverlay(): void;
+	dispose(): void;
 }
 
 /** Why a pick cannot reach this turn, for the dialog and the confirmation alike. */
@@ -140,6 +143,36 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 	const openModelScope = deps.openModelScopeOverlay ?? openModelScopeOverlay;
 	const openSettings = deps.openSettingsOverlay ?? openSettingsOverlay;
 	let settingsOverlayRefresh: (() => void) | null = null;
+
+	const warmCache = (): void => {
+		const getSettings = deps.getSettings;
+		if (!getSettings) return;
+		// Refill the memoized picker rows off the open path; open pickers never subscribe (#61).
+		warmPickerRows(() => ({
+			settings: getSettings(),
+			providers: deps.providers,
+		}));
+	};
+
+	const refreshProvidersInBackground = (): void => {
+		if (typeof deps.providers.probeAllLive !== "function") return;
+		// Probe on close rather than open so health and catalogs refresh for the next open without moving rows (#61).
+		void deps.providers.probeAllLive().catch(() => {
+			// Background close-time probe is best-effort; cached rows stay usable until the next refresh (#61).
+		});
+	};
+
+	const unsubscribers: Array<() => void> = [];
+	if (typeof deps.bus?.subscribe === "function") {
+		for (const channel of [
+			"provider.health_changed",
+			"config.hot_reloaded",
+			"config.next_turn_scheduled",
+			"config.session_changed",
+		] as const) {
+			unsubscribers.push(deps.bus.subscribe(channel, warmCache));
+		}
+	}
 
 	/** Apply a resolved pick at a scope and say what landed, or why nothing did. */
 	const applyModelScope = (ref: PendingModelScope, scope: ModelScopeChoice): void => {
@@ -224,7 +257,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			deps.providers,
 			ref.connection,
 			ref.model,
-			(liveSettings ? mainRoute(liveSettings)?.thinkingLevel : null) ?? "off",
+			(liveSettings ? mainRoute(liveSettings)?.thinkingLevel : null) ?? ref.thinkingLevel ?? "low",
 		);
 		const thinking = runtime?.thinking;
 		// The rail's words for the same fact: `thinking on (medium runs as on)` made the reader decode a mapping (TY05).
@@ -250,19 +283,27 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		// Sized once per open, as the card did: the detail renders every frame and the history does not grow under the picker.
 		const history = deps.historyTokens?.();
 		const switchCosts = new Map<string, string | null>();
-		deps.transitions.handle = openModel(deps.tui, {
+		let refreshed = false;
+		let skipCloseRefresh = false;
+		const refreshOnceOnClose = (): void => {
+			if (refreshed || skipCloseRefresh) return;
+			refreshed = true;
+			refreshProvidersInBackground();
+		};
+		const handle = openModel(deps.tui, {
 			settings,
 			...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 			...(deps.routeMoveWait ? { turnEffect: () => modelListTurnEffect(deps.routeMoveWait?.() ?? "idle") } : {}),
 			providers: deps.providers,
-			bus: deps.bus,
 			...(initialSelection ? { initialSelection } : {}),
 			// Enter uses the pick for this session; `s` opens the card that saves it.
 			onSelect: (ref) => {
+				skipCloseRefresh = true;
 				deps.closeOverlay();
 				applyModelScope(ref, "session");
 			},
 			onSave: (ref) => {
+				skipCloseRefresh = true;
 				deps.closeOverlay();
 				openModelScopeState(ref, () => openModelOverlayState(`${ref.connection}/${ref.model}`), true);
 			},
@@ -284,10 +325,21 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 				};
 				if (deps.commitSetting) deps.commitSetting("chat.modelPicker.favorites", next, "global");
 				else deps.writeSettings?.(next);
+				warmCache();
 				deps.refreshFooter();
 			},
-			onClose: deps.closeOverlay,
+			onClose: () => {
+				deps.closeOverlay();
+				refreshOnceOnClose();
+			},
 		});
+		deps.transitions.handle = {
+			...handle,
+			hide(): void {
+				handle.hide();
+				refreshOnceOnClose();
+			},
+		};
 		deps.tui.requestRender();
 	};
 
@@ -363,17 +415,24 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		deps.transitions.state = "model";
 		const currentRef =
 			initialSelection ?? (row.target?.model ? `${row.target.connection}/${row.target.model}` : undefined);
-		deps.transitions.handle = openModel(deps.tui, {
+		let refreshed = false;
+		let skipCloseRefresh = false;
+		const refreshOnceOnClose = (): void => {
+			if (refreshed || skipCloseRefresh) return;
+			refreshed = true;
+			refreshProvidersInBackground();
+		};
+		const handle = openModel(deps.tui, {
 			settings,
 			...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 			providers: deps.providers,
-			bus: deps.bus,
 			title: `Model for ${row.role}`,
 			activeTarget: row.target,
 			requireTools: row.group !== "side",
 			allowAllRuntimes: row.group !== "main",
 			...(currentRef ? { initialSelection: currentRef } : {}),
 			onSelect: (ref) => {
+				skipCloseRefresh = true;
 				deps.closeOverlay();
 				openModelScopeState(
 					{ ...ref, role: row.role },
@@ -384,9 +443,17 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			},
 			onClose: () => {
 				deps.closeOverlay();
+				refreshOnceOnClose();
 				openRoutesOverlayState(row.role);
 			},
 		});
+		deps.transitions.handle = {
+			...handle,
+			hide(): void {
+				handle.hide();
+				refreshOnceOnClose();
+			},
+		};
 		deps.tui.requestRender();
 	};
 
@@ -425,14 +492,23 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			...(deps.connectConnection ? { connectConnection: deps.connectConnection } : {}),
 			...(deps.getInteropProposals ? { getInteropProposals: deps.getInteropProposals } : {}),
 			...(deps.settingOrigin ? { settingOrigin: deps.settingOrigin } : {}),
-			writeSettings: (next) => {
-				deps.writeSettings?.(next);
+			writeSettings: (next, previous) => {
+				deps.writeSettings?.(next, previous);
 				deps.refreshFooter();
 			},
 			...(deps.commitSetting
 				? {
 						commitSetting: (id: string, next: PancodeSettings, scope: "session" | "project" | "global") => {
 							const applied = deps.commitSetting?.(id, next, scope);
+							deps.refreshFooter();
+							return applied;
+						},
+					}
+				: {}),
+			...(deps.commitSettings
+				? {
+						commitSettings: (ids: ReadonlyArray<string>, next: PancodeSettings, scope: "session" | "project" | "global") => {
+							const applied = deps.commitSettings?.(ids, next, scope);
 							deps.refreshFooter();
 							return applied;
 						},
@@ -474,5 +550,8 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		openRoutesOverlayState,
 		openSettingsOverlayState,
 		refreshSettingsOverlay: () => settingsOverlayRefresh?.(),
+		dispose: () => {
+			for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
+		},
 	};
 }

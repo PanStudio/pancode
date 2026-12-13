@@ -13,16 +13,18 @@ import {
 	writeShareArchive,
 } from "../domains/share/index.js";
 import { printError, printOk } from "./argv.js";
+import { leafUsage } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import { leaves as archiveLeaves } from "./specs/archive.js";
 
 const HELP = `pancode archive <command>
 
 Export and import portable PanCode project/resource archives.
 
 Commands:
-  pancode archive export --out <path> [--project|--user|--both] [--context] [--prompts] [--skills] [--agents] [--playbooks] [--settings] [--extensions] [--all] [--dry-run] [--json]
+  pancode ${leafUsage(archiveLeaves, "archive export")}
   pancode archive import <path> [--dry-run] [--force|-f] [--project|--user] [--json]
-  pancode archive inspect <path> [--json]
+  pancode ${leafUsage(archiveLeaves, "archive inspect")}
 
 A flag the chosen command does not use is refused rather than ignored.
 `;

@@ -57,6 +57,24 @@ export function renderUsdSetting(value: number): string {
 	return String(Math.ceil(value * 10_000 - 1e-6) / 10_000);
 }
 
+function renderRatePerMillion(value: number): string {
+	if (!Number.isFinite(value) || value <= 0) return "$0";
+	if (value < 1e-8) return `$${value.toExponential(2)}`;
+	const digits = value < 0.01 ? Math.min(8, Math.max(3, Math.ceil(-Math.log10(value)) + 1)) : 2;
+	return `$${value
+		.toFixed(digits)
+		.replace(/(\.\d*?[1-9])0+$/u, "$1")
+		.replace(/\.0+$/u, "")}`;
+}
+
+/**
+ * Input and output USD rates per million tokens (`$3/$15`, `$0.15/$0.6`, #61): trimmed to at most two decimals from
+ * `$0.01` up, while sub-cent rates keep enough digits to never read as `$0`.
+ */
+export function renderRatesPerMillion(rates: { input: number; output: number }): string {
+	return `${renderRatePerMillion(rates.input)}/${renderRatePerMillion(rates.output)}`;
+}
+
 function renderDurationMs(value: number): string {
 	const ms = Math.max(0, value);
 	if (ms < 1000) return `${Math.round(ms)}ms`;

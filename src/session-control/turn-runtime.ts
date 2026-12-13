@@ -15,7 +15,12 @@ import { cleanupEngineSessionResources } from "../engine/ai.js";
 import type { ToolTelemetry } from "../tools/agent-tools.js";
 import { ensureRuntime as ensureTurnRuntime } from "./turn-runtime/build.js";
 import { createRouteControl } from "./turn-runtime/route.js";
-import type { SettledToolOutcome, TurnRuntimeScope } from "./turn-runtime/scope.js";
+import type {
+	SettledToolOutcome,
+	TurnRuntimeBaseScope,
+	TurnRuntimeLate,
+	TurnRuntimeScope,
+} from "./turn-runtime/scope.js";
 import type { TurnRuntime, TurnRuntimeDeps } from "./turn-runtime/types.js";
 import type { AgentRuntime } from "./turn-state.js";
 
@@ -77,7 +82,7 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 	const journaledStructures = new Map<string, { structure: CacheRequestStructure; attemptId?: string }>();
 	// Sessions already told that a capped route's spend is estimated because its calls report no usage.
 	const unreportedUsageSessions = new Set<string>();
-	const rt: TurnRuntimeScope = {
+	const rtBase: TurnRuntimeBaseScope = {
 		deps,
 		state,
 		context,
@@ -101,27 +106,7 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 		unreportedUsageSessions,
 		clearCurrentWatchdog: () => {},
 		callWait: () => "elsewhere",
-		get cleanupSessionResources() {
-			return cleanupSessionResources;
-		},
-		get ensureRuntime() {
-			return ensureRuntime;
-		},
-		get readConnection() {
-			return readConnection;
-		},
-		get modelOfferRefusal() {
-			return modelOfferRefusal;
-		},
-		get synthesizeModel() {
-			return synthesizeModel;
-		},
-		get ensureReasoningProbe() {
-			return ensureReasoningProbe;
-		},
-		get emitThinkingClampNotice() {
-			return emitThinkingClampNotice;
-		},
+		late: {} as TurnRuntimeLate,
 	};
 	const {
 		readConnection,
@@ -132,7 +117,14 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 		emitThinkingClampNotice,
 		previewRoute,
 		rebindRoute,
-	} = createRouteControl(rt);
+	} = createRouteControl(rtBase);
+	const rtWithRoute = Object.assign(rtBase, {
+		readConnection,
+		modelOfferRefusal,
+		synthesizeModel,
+		ensureReasoningProbe,
+		emitThinkingClampNotice,
+	});
 
 	const CONNECTION_PROBE_POLL_MS = 5_000;
 	const selectedRoutePoll = setInterval(() => {
@@ -155,6 +147,10 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 	const ensureRuntime = (options?: { silent?: boolean }): AgentRuntime | null => {
 		return ensureTurnRuntime(rt, options);
 	};
+
+	const rt: TurnRuntimeScope = Object.assign(rtWithRoute, { cleanupSessionResources, ensureRuntime });
+	const late: TurnRuntimeLate = { cleanupSessionResources, ensureRuntime };
+	Object.assign(rt.late, late);
 
 	return {
 		callWait: () => rt.callWait(),

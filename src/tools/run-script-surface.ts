@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Type } from "typebox";
 import { shellQuote } from "../core/shell-quote.js";
-import type { DynamicToolName } from "../core/tool-names.js";
+import { ToolNames } from "../core/tool-names.js";
 import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { StringEnum } from "../engine/ai.js";
 import type { ToolSurface } from "./lazy-tool.js";
@@ -56,13 +56,6 @@ export const RUN_SCRIPT_DEFAULT_INTERPRETER_ARGS: Readonly<Record<RunScriptInter
 	ruby: [],
 	octave: [],
 };
-
-/**
- * The canonical name. Widened through `string` because the branded dynamic
- * name is the only ToolName a module outside core/tool-names.ts can mint; the
- * bootstrap replaces it with the builtin constant when it registers the tool.
- */
-const RUN_SCRIPT_TOOL_NAME = "run_script" as string as DynamicToolName;
 
 export const ENV_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/u;
 
@@ -169,7 +162,7 @@ const DESCRIPTION =
 	`Default timeout ${RUN_SCRIPT_CAPS.defaultTimeoutMs}ms; a nonzero exit, timeout, or cancellation returns an error that still names the logs and any partial outputs.`;
 
 export const runScriptToolSurface: ToolSurface = {
-	name: RUN_SCRIPT_TOOL_NAME,
+	name: ToolNames.RunScript,
 	description: DESCRIPTION,
 	parameters: Type.Object({
 		interpreter: StringEnum(RUN_SCRIPT_INTERPRETERS, {
@@ -218,8 +211,6 @@ export const runScriptToolSurface: ToolSurface = {
 		),
 		unsandboxed_reason: Type.Optional(Type.String({ description: UNSANDBOXED_REASON_DESCRIPTION })),
 	}),
-	baseActionClass: "execute",
-	executionMode: "sequential",
 	prepareArguments: prepareRunScriptArguments,
 	safetyCall(args) {
 		const projection = runScriptSafetyProjection(args);

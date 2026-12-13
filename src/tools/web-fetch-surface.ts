@@ -19,8 +19,6 @@ export const webFetchToolSurface = {
 			Type.String({ description: "auto (default) converts HTML to Markdown; raw returns the body unconverted." }),
 		),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 } satisfies ToolSurface;
 
 /**
@@ -41,6 +39,4 @@ export const webReadToolSurface = {
 			Type.String({ description: "auto (default) converts HTML to Markdown; raw returns the body unconverted." }),
 		),
 	}),
-	baseActionClass: "read",
-	executionMode: "parallel",
 } satisfies ToolSurface;

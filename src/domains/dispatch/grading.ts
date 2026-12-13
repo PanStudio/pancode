@@ -107,6 +107,11 @@ export interface WorkFacts {
 	escalations: { denied: number; deniedBy?: "operator" | "main agent" | "safety judge"; timedOut: number };
 	/** Limitations the run recorded through the `limitation` tool; the host merges them into the declaration. */
 	recordedLimitations: string[];
+	/**
+	 * The `limitation` tool's typed reason for each entry of `recordedLimitations`, in the same order. Absent or of
+	 * another length, no recorded limitation counts as task-excluded.
+	 */
+	recordedLimitationReasons?: ReadonlyArray<string>;
 	/** The worker stopped to ask for wider write roots: the request's detail, or null. */
 	writeRootRequest: string | null;
 	/** The builder report's typed completion; null when the run has no builder report. */
@@ -152,7 +157,8 @@ export interface GradeVerdict {
 }
 
 type RuleCheck =
-	| { status: "pass" | "unknown" | "not_applicable" }
+	| { status: "pass"; detail?: string }
+	| { status: "unknown" | "not_applicable" }
 	| {
 			status: "fail";
 			code: RunOutcomeCode | null;
@@ -194,6 +200,17 @@ const unchanged = (facts: WorkFacts): boolean => facts.mutatedPathCount === 0;
 const changed = (facts: WorkFacts): boolean =>
 	(facts.mutatedPathCount ?? 0) > 0 || (facts.mutatedPathCount === null && facts.activity?.mutatingSucceeded === true);
 
+/** True when every recorded limitation carries the typed reason `out-of-scope`, read from the reasons, never the text. */
+function recordedLimitationsAllOutOfScope(facts: WorkFacts): boolean {
+	const reasons = facts.recordedLimitationReasons;
+	if (facts.recordedLimitations.length === 0) return true;
+	return (
+		reasons !== undefined &&
+		reasons.length === facts.recordedLimitations.length &&
+		reasons.every((reason) => reason === "out-of-scope")
+	);
+}
+
 /** The builder's obligation, change-or-declared: a measured change, a typed declaration, or a typed no-change finish. */
 function checkChangeOrDeclared(facts: WorkFacts, contract: GradeContract): RuleCheck {
 	if (facts.writeRootRequest !== null)
@@ -223,7 +240,25 @@ function checkChangeOrDeclared(facts: WorkFacts, contract: GradeContract): RuleC
 			...completion.limitations.map((entry) => `${entry.what} (${entry.why})`),
 			...facts.recordedLimitations,
 		];
-		const reason = limits.length > 0 ? `: ${[...new Set(limits)].join("; ")}` : "";
+		const uniqueLimits = [...new Set(limits)];
+		// A builder that changed files and declared partly_done solely over typed out_of_scope items
+		// (with no untyped remaining entries, no unverified items, and no recorded limitation of another reason)
+		// finished its assignment.
+		if (
+			completion.state === "partly_done" &&
+			changed(facts) &&
+			(completion.remaining?.length ?? 0) === 0 &&
+			(completion.unverified?.length ?? 0) === 0 &&
+			uniqueLimits.length > 0 &&
+			completion.limitations.every((entry) => entry.why === "out_of_scope") &&
+			recordedLimitationsAllOutOfScope(facts)
+		) {
+			return {
+				status: "pass",
+				detail: `settled done: worker declared partly done only for out-of-scope items: ${uniqueLimits.join("; ")}`,
+			};
+		}
+		const reason = uniqueLimits.length > 0 ? `: ${uniqueLimits.join("; ")}` : "";
 		const state = completion.state === "partly_done" ? "partly done" : "not done";
 		return changed(facts)
 			? {
@@ -588,6 +623,9 @@ export function grade(contract: GradeContract, facts: GradeFacts): GradeVerdict 
 		const result = rule.check(facts, contract, state);
 		if (result.status !== "fail") {
 			rules.push({ id: rule.id, layer: rule.layer, status: result.status });
+			if (result.status === "pass" && result.detail !== undefined) {
+				state.detail = joined(state.detail, result.detail);
+			}
 			continue;
 		}
 		rules.push({

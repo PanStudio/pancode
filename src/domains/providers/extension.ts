@@ -613,7 +613,41 @@ async function runToolProbeForConnection(
 	return out;
 }
 
-function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
+function sameStringArray(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
+
+function connectionStatusDiffers(previous: ConnectionStatus | undefined, next: ConnectionStatus): boolean {
+	if (previous === undefined) return true;
+	if (
+		previous.runtime !== next.runtime ||
+		previous.available !== next.available ||
+		previous.reason !== next.reason ||
+		previous.contextWindowProvenance !== next.contextWindowProvenance ||
+		previous.discoveredModelsSource !== next.discoveredModelsSource ||
+		previous.health.status !== next.health.status ||
+		previous.health.lastCheckAt !== next.health.lastCheckAt ||
+		previous.health.lastError !== next.health.lastError ||
+		previous.health.latencyMs !== next.health.latencyMs ||
+		previous.health.credentialRefused !== next.health.credentialRefused
+	) {
+		return true;
+	}
+	if (!sameStringArray(previous.discoveredModels, next.discoveredModels)) return true;
+	return (
+		JSON.stringify(previous.connection) !== JSON.stringify(next.connection) ||
+		JSON.stringify(previous.capabilities) !== JSON.stringify(next.capabilities) ||
+		JSON.stringify(previous.discoveredModelLabels ?? null) !== JSON.stringify(next.discoveredModelLabels ?? null) ||
+		JSON.stringify(previous.discoveredModelCreatedAt ?? null) !== JSON.stringify(next.discoveredModelCreatedAt ?? null) ||
+		JSON.stringify(previous.probeNotes ?? null) !== JSON.stringify(next.probeNotes ?? null)
+	);
+}
+
+function createAuthContract(authStore: AuthStore, onAuthChanged?: () => void): ProvidersContract["auth"] {
 	return {
 		statusForConnection(connection, runtime) {
 			if (!connectionRequiresAuth(connection, runtime)) {
@@ -639,15 +673,19 @@ function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
 		},
 		setApiKey(providerId, key) {
 			authStore.setApiKey(providerId, key);
+			onAuthChanged?.();
 		},
 		remove(providerId) {
 			authStore.remove(providerId);
+			onAuthChanged?.();
 		},
-		login(providerId, callbacks) {
-			return authStore.login(providerId, callbacks);
+		async login(providerId, callbacks) {
+			await authStore.login(providerId, callbacks);
+			onAuthChanged?.();
 		},
 		logout(providerId) {
 			authStore.logout(providerId);
+			onAuthChanged?.();
 		},
 		damageReason() {
 			return authStore.damageReason();
@@ -657,6 +695,7 @@ function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
 		},
 		setRuntimeOverrideForConnection(connection, _runtime, key) {
 			authStore.setRuntimeOverride(connection.id, key);
+			onAuthChanged?.();
 		},
 	};
 }
@@ -673,6 +712,8 @@ export function createProvidersBundle(
 	const kb: KnowledgeBase = profileKb;
 	let lastProfileComparison: string | null = null;
 	const statuses = new Map<string, ConnectionStatus>();
+	// Incremented whenever `statuses` or cached per-model reasoning changes so picker row memos invalidate (#61).
+	let catalogRevision = 0;
 	const reasoningCache = new Map<string, true>();
 	const probesInFlight = new Map<
 		string,
@@ -735,6 +776,7 @@ export function createProvidersBundle(
 		if (!desc) {
 			const status = buildStatus(connection, null, null, previous);
 			statuses.set(connection.id, status);
+			catalogRevision++;
 			context.bus.emit("provider.health_changed", { id: connection.id, status });
 			return status;
 		}
@@ -744,6 +786,7 @@ export function createProvidersBundle(
 		if (!live || typeof probeRuntime !== "function") {
 			const status = buildStatus(connection, desc, null, previous);
 			statuses.set(connection.id, status);
+			if (connectionStatusDiffers(previous, status)) catalogRevision++;
 			// A runtime with nothing to probe still answers whether the connection is reachable (its credential, say).
 			releaseResidentColdRoutes(status);
 			return status;
@@ -761,6 +804,7 @@ export function createProvidersBundle(
 				previous,
 			);
 			statuses.set(connection.id, status);
+			catalogRevision++;
 			context.bus.emit("provider.health_changed", { id: connection.id, status });
 			return status;
 		}
@@ -829,7 +873,11 @@ export function createProvidersBundle(
 						if (!currentProbeConnection(connection)) return null;
 						if (result.reasoning === true && !result.error) {
 							note(`Reasoning qualification observed reasoning output for '${candidateModelId}'.`);
-							reasoningCache.set(reasoningCacheKey(connection.id, candidateModelId), true);
+							const key = reasoningCacheKey(connection.id, candidateModelId);
+							if (!reasoningCache.has(key)) {
+								reasoningCache.set(key, true);
+								catalogRevision++;
+							}
 							const capabilityModelId = probeResult.capabilityModelId ?? null;
 							if (capabilityModelId === null || capabilityModelId === candidateModelId) {
 								probeResult = {
@@ -892,6 +940,7 @@ export function createProvidersBundle(
 			const status = buildStatus(current, desc, probeResult, previous);
 			if (toolProbe) status.toolProbe = toolProbe;
 			statuses.set(connection.id, status);
+			catalogRevision++;
 			recordProbedModelSnapshot(connection, desc, probeResult);
 			// The residency probe is what resumes a role a cold slot stopped (cold-route.ts).
 			releaseResidentColdRoutes(status);
@@ -942,7 +991,11 @@ export function createProvidersBundle(
 			const result = await desc.probeReasoning(connection, modelId, probeCtx);
 			if (!currentProbeConnection(connection) || options.signal?.aborted) return null;
 			if (result.reasoning === true && !result.error) {
-				reasoningCache.set(reasoningCacheKey(connectionId, modelId), true);
+				const key = reasoningCacheKey(connectionId, modelId);
+				if (!reasoningCache.has(key)) {
+					reasoningCache.set(key, true);
+					catalogRevision++;
+				}
 				return true;
 			}
 			return cached;
@@ -997,14 +1050,20 @@ export function createProvidersBundle(
 		for (const [id, status] of next) {
 			statuses.set(id, status);
 		}
+		catalogRevision++;
 	}
 
 	async function probeAllLive(options?: LiveProbeOptions): Promise<void> {
 		const settings = readConfig();
 		const activeIds = new Set(settings.connections.map((ep) => ep.id));
+		let removed = false;
 		for (const id of Array.from(statuses.keys())) {
-			if (!activeIds.has(id)) statuses.delete(id);
+			if (!activeIds.has(id)) {
+				statuses.delete(id);
+				removed = true;
+			}
 		}
+		if (removed) catalogRevision++;
 		await Promise.all(settings.connections.map((ep) => probeConnectionInternal(ep, true, options)));
 		if (!stopped) computeAndInjectDefaultRoutes();
 	}
@@ -1050,6 +1109,9 @@ export function createProvidersBundle(
 		list() {
 			return Array.from(statuses.values());
 		},
+		catalogRevision() {
+			return catalogRevision;
+		},
 		getConnection(id) {
 			const settings = readConfig();
 			return settings.connections.find((ep) => ep.id === id) ?? null;
@@ -1071,7 +1133,9 @@ export function createProvidersBundle(
 		probeReasoningForModel(connectionId, modelId, options) {
 			return probeReasoningForModelInternal(connectionId, modelId, options);
 		},
-		auth: createAuthContract(authStore),
+		auth: createAuthContract(authStore, () => {
+			catalogRevision++;
+		}),
 		knowledgeBase: kb,
 		modelTierOverride(wireModelId) {
 			return (options.getSettings?.() ?? readConfig()).models?.[wireModelId]?.tier ?? null;

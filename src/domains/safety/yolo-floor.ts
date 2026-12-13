@@ -14,12 +14,14 @@ import {
 	projectEditedFileContent,
 } from "../../tools/edit-diff.js";
 import type { ClassifierCall } from "./action-classifier.js";
-import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
+import { extractCommandPathWalks } from "./command-path-walks.js";
+import type { CommandStepReading } from "./command-reading.js";
+import { readCommand } from "./command-reading.js";
 import { collectRedirectTargets } from "./command-write-targets.js";
 import type { DamageControlRule } from "./damage-control.js";
 import { isExecutableTrustTarget, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
-import { parseShellScript, staticCommandName } from "./shell-syntax.js";
+import { staticCommandName } from "./shell-syntax.js";
 
 /**
  * The yolo floor (#407, #419, #421). Yolo is the operator's
@@ -147,7 +149,7 @@ export function yoloFloorCommandText(command: string): string {
 
 /** The floor rule a command's steps run, by executable name: mkfs and wipefs. */
 export function yoloFloorExecutableHit(command: string): YoloFloorHit | null {
-	for (const step of shellCommandSteps(command)) {
+	for (const step of readCommand(command).steps()) {
 		for (const entry of FLOOR_EXECUTABLES) {
 			if (entry.matches(step.executable)) {
 				return { ruleId: entry.id, reason: `matched ${entry.id}: ${entry.description}` };
@@ -251,18 +253,18 @@ function expandTrustSteps(
 	initialTexts: ReadonlyArray<string>,
 	maxDepth = MAX_TRUST_EXPAND_DEPTH,
 	includePrinters = false,
-): { steps: ReturnType<typeof shellCommandSteps>; texts: string[] } {
-	const steps: ReturnType<typeof shellCommandSteps> = [];
+): { steps: CommandStepReading[]; texts: string[] } {
+	const steps: CommandStepReading[] = [];
 	const aliases = new Map<string, string>();
 	const seen = new Set<string>();
 	const aliasInterestRe = includePrinters ? INTERESTING_ALIAS_PRINT_RE : INTERESTING_ALIAS_BASE_RE;
 	let frontier = [...initialTexts];
 	for (let round = 0; round <= maxDepth && frontier.length > 0; round += 1) {
-		const roundSteps: ReturnType<typeof shellCommandSteps> = [];
+		const roundSteps: CommandStepReading[] = [];
 		for (const text of frontier) {
 			if (seen.has(text)) continue;
 			seen.add(text);
-			const parsed = shellCommandSteps(text);
+			const parsed = readCommand(text).steps();
 			for (const step of parsed) {
 				roundSteps.push(step);
 				steps.push(step);
@@ -455,7 +457,7 @@ const IGNORED_PRINT_REDIRECT_TARGETS: ReadonlySet<string> = new Set([
 
 /** Split a command on top-level list separators (`&&`, `||`, `;`, newline) while keeping `{ ...; }` and `( ... )` groups intact. */
 function topLevelCommandSlices(command: string): string[] {
-	const tokens = scanShellLike(command);
+	const tokens = readCommand(command).tokens;
 	const slices: string[] = [];
 	let start = 0;
 	let depth = 0;
@@ -478,12 +480,13 @@ function topLevelCommandSlices(command: string): string[] {
 /** Check `echo`/`printf` commands redirecting (including `{ ...; } > run.sh`, `( ... ) > run.sh`, `if/for/case ... > run.sh`, `f > run.sh`) or piping to `tee` into an executable target (item 223). */
 function redirectedPrintGrantsTrust(command: string, depth = 0): boolean {
 	if (!/>/u.test(command) && !/\btee\b/u.test(command)) return false;
-	let allPrinters: ReturnType<typeof shellCommandSteps> | null = null;
+	let allPrinters: CommandStepReading[] | null = null;
 	for (const item of topLevelCommandSlices(command)) {
 		if (!/>/u.test(item) && !/\btee\b/u.test(item)) continue;
 		const writeTargets: string[] = [];
-		collectRedirectTargets(scanShellLike(item), writeTargets);
-		const steps = shellCommandSteps(item);
+		const itemReading = readCommand(item);
+		collectRedirectTargets(itemReading.tokens, writeTargets);
+		const steps = itemReading.steps();
 		for (const step of steps) {
 			if (step.executable === "tee") {
 				for (const arg of step.args) {
@@ -567,7 +570,7 @@ const SCRIPT_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "dash", "zsh",
  */
 export function yoloFloorScriptRuns(command: string, home?: string): YoloFloorScriptRun[] {
 	const runs: YoloFloorScriptRun[] = [];
-	for (const step of shellCommandSteps(command, home)) {
+	for (const step of readCommand(command).steps(home)) {
 		if (step.executable === "source" || step.executable === ".") {
 			const target = step.args[0] === "--" ? step.args[1] : step.args[0];
 			if (target !== undefined && !target.startsWith("-")) runs.push({ path: target, sourced: true });
@@ -688,7 +691,7 @@ const QUOTED_HEREDOC_ALLOWLIST: ReadonlySet<string> = new Set(["python", "python
  */
 function withoutNonShellQuotedHeredocs(command: string): string {
 	if (!command.includes("<<")) return command;
-	const script = parseShellScript(command);
+	const script = readCommand(command).syntax;
 	if (script === null || script.heredocs.length === 0) return command;
 	const spans: Array<{ start: number; end: number }> = [];
 	for (const item of script.items) {
@@ -748,7 +751,7 @@ export function yoloFloorRawCandidates(command: string): { candidates: string[];
 	const effective = withoutNonShellQuotedHeredocs(command);
 	const rawSub = /\$(?:\\\n)*\(/u.test(effective);
 	if (!rawSub && !effective.includes("`")) return null;
-	if (!hasActiveSubOrHeredoc(scanShellLike(effective))) return null;
+	if (!hasActiveSubOrHeredoc(readCommand(effective).tokens)) return null;
 	const beside = effective.includes("<<") || (rawSub && effective.includes("#"));
 	const decoded = (beside ? effective : withPrintedArgumentsBlanked(effective))
 		.replace(/\\\r?\n/gu, "")

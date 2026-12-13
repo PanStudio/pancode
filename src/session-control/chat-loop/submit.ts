@@ -21,40 +21,47 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 	return async function submit(text: string, options: ChatSubmitOptions = {}): Promise<void> {
 		// An operator stop that lands while this submit waits (behind the public FIFO gate, or an interrupt awaiting the
 		// prior run) refuses it: the serial is the one read when the public submit took its ticket.
-		const stopSerialAtStart = options.operatorStopSerialAtTicket ?? loop.operatorStopSerial;
+		const stopSerialAtStart = options.operatorStopSerialAtTicket ?? state.operatorStopSerial;
+		const ticketSeq = options.ticketSeq;
+		const submitGenerationAtTicket = options.submitGenerationAtTicket;
 		const pendingCreate = deps.session?.pendingCreate();
-		if (pendingCreate) await pendingCreate.catch(() => undefined);
+		if (
+			pendingCreate &&
+			(submitGenerationAtTicket === undefined || submitGenerationAtTicket === state.submitGeneration)
+		) {
+			await pendingCreate.catch(() => undefined);
+		}
 		let owner: AbortController | null = null;
 		// Until the prompt runs there is no foreground stream to release.
 		const turn: SubmitTurn = { promptStarted: false, releaseForeground: () => {}, turnLease: undefined };
-		const generation = loop.submitGeneration;
+		const generation = submitGenerationAtTicket ?? state.submitGeneration;
 		// A queued batch belongs to the session it was typed in: another session never admits its mail or its files.
 		// The generation alone cannot say so, since a same-session tree move bumps it too.
 		const batch = options.queuedBatch;
 		const batchSessionCurrent = (): boolean =>
 			batch === undefined || (deps.session?.current()?.id ?? null) === batch.originSessionId;
 		const admissionCurrent = (): boolean =>
-			!loop.disposed &&
-			generation === loop.submitGeneration &&
-			loop.operatorStopSerial === stopSerialAtStart &&
+			!state.disposed &&
+			generation === state.submitGeneration &&
+			state.operatorStopSerial === stopSerialAtStart &&
 			batchSessionCurrent() &&
 			!owner?.signal.aborted &&
 			options.isAdmissionCurrent?.() !== false;
 		// It runs at every early exit and again in the finally, so it returns a batch at most once.
 		let returned = false;
 		const returnUnstarted = (): void => {
-			if (returned || turn.promptStarted || loop.disposed) return;
+			if (returned || turn.promptStarted || state.disposed) return;
 			if (batch !== undefined) {
 				returned = true;
 				if (batchSessionCurrent())
-					queues.requeueUnstartedBatch(batch, { holdOperator: loop.operatorStopSerial !== stopSerialAtStart });
+					queues.requeueUnstartedBatch(batch, { holdOperator: state.operatorStopSerial !== stopSerialAtStart });
 				else queues.reportDropped(batch.entries);
 				return;
 			}
 			if (options.queued === undefined) return;
 			returned = true;
-			if (generation === loop.submitGeneration)
-				queues.requeueUnstarted(options.queued, { holdOperator: loop.operatorStopSerial !== stopSerialAtStart });
+			if (generation === state.submitGeneration)
+				queues.requeueUnstarted(options.queued, { holdOperator: state.operatorStopSerial !== stopSerialAtStart });
 			else queues.reportDropped([options.queued]);
 		};
 		if (!admissionCurrent()) {
@@ -118,9 +125,9 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 		}
 
 		owner = new AbortController();
-		loop.submitOwner?.abort();
+		state.submitOwner?.abort();
 		deps.loopGuard?.setOperatorRepeatTurn(null);
-		loop.submitOwner = owner;
+		state.submitOwner = owner;
 		// A continuation or a machine turn is PanCode's own and no message anyone sent; a batch's members step one by one.
 		const pathMessage =
 			options.requestContinuation === true ||
@@ -150,6 +157,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 				text,
 				owner,
 				generation,
+				ticketSeq,
 				admissionCurrent,
 				submittedAt,
 			});
@@ -173,7 +181,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			} = prepared;
 			let { submittedText } = prepared;
 
-			const fitted = await fitSubmittedTurn(loop, {
+			const fitted = await fitSubmittedTurn(loop, state, {
 				options,
 				owner,
 				generation,
@@ -226,11 +234,11 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 						: requestProse(typedWords.split(/<file\b|<stdin>/iu)[0] ?? "");
 				const armOperatorRepeat =
 					admissionCurrent() &&
-					loop.submitOwner === owner &&
+					state.submitOwner === owner &&
 					committed.userTurnId !== null &&
 					operatorRepeatText !== null &&
 					operatorRequestsCommandRepeat(operatorRepeatText);
-				if (loop.submitOwner === owner)
+				if (state.submitOwner === owner)
 					deps.loopGuard?.setOperatorRepeatTurn(armOperatorRepeat ? committed.userTurnId : null);
 				return committed;
 			};
@@ -244,13 +252,15 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 					images,
 					commit: () => {
 						const committed = committer.commit();
-						return committed instanceof Promise ? committed.then(recordCommit) : recordCommit(committed);
+						return committed instanceof Promise
+							? committed.then((value) => (value === null ? null : recordCommit(value)))
+							: recordCommit(committed);
 					},
 				});
 			} finally {
 				const committed = landed.commit;
 				if (committed !== null) {
-					if (loop.submitOwner === owner) deps.loopGuard?.setOperatorRepeatTurn(null);
+					if (state.submitOwner === owner) deps.loopGuard?.setOperatorRepeatTurn(null);
 					const superseded = await settleSubmittedTurn(loop, state, turn, {
 						options,
 						owner,
@@ -279,12 +289,12 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			await turn.turnLease?.release();
 			returnUnstarted();
 			if (pathMessage && !turn.promptStarted && options.queued === undefined) messagePath.neverStarted(pathMessage);
-			if (loop.submitOwner === owner) {
-				loop.submitOwner = null;
+			if (state.submitOwner === owner) {
+				state.submitOwner = null;
 				// Template bounds end with their turn; prewarm and jobs see only
 				// the host's remaining prompt or session ceiling (#423).
-				state.currentTurnConstraints = loop.promptToolLimits;
-				if (!loop.disposed) queues.settleSubmit(turn.promptStarted);
+				state.currentTurnConstraints = state.promptToolLimits;
+				if (!state.disposed) queues.settleSubmit(turn.promptStarted);
 			}
 		}
 	};

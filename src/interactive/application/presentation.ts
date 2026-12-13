@@ -15,8 +15,10 @@ import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js
 import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { createAttachController } from "../../session-control/attach-host.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
+import { backgroundShellOutcome } from "../../tools/background-work.js";
 import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
 import { appendNotice, appendReferenceCard, TURN_TIMING_ENTRY } from "../command-output.js";
+import { isTerminalStatus } from "../dispatch-row-model.js";
 import { createFolderReport } from "../folder-report.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
 import { createInteractivePresentation } from "../interactive-presentation.js";
@@ -26,6 +28,7 @@ import { createPantermLaneTabs } from "../panterm-lane-tabs.js";
 import { createProgramStatusReport } from "../program-status.js";
 import { createProjectTrustSession } from "../project-trust-session.js";
 import { hydrateResumedSessionPresentation } from "../resumed-session-presentation.js";
+import { rowNeedsInput } from "../sidebar-nav-model.js";
 import { createStaleBuildNotice } from "../stale-build.js";
 import { followTerminalColors } from "../terminal-color-follow.js";
 import { followTerminalRefresh } from "../terminal-refresh-follow.js";
@@ -46,6 +49,57 @@ const THREAD_HEADER_EVENTS = [
 	"approval.requested",
 	"approval.resolved",
 ] as const;
+
+type ThreadHeaderTelemetryRun = ReturnType<ApplicationScope["deps"]["telemetry"]["snapshot"]>["runs"][number];
+
+function threadHeaderRunSignal(runs: ReadonlyArray<ThreadHeaderTelemetryRun>): string {
+	const active: Array<readonly [string, ThreadHeaderTelemetryRun["status"], boolean]> = [];
+	let terminalCount = 0;
+	let completedCount = 0;
+	for (const run of runs) {
+		if (run.foreign === true) continue;
+		if (isTerminalStatus(run.status)) {
+			terminalCount += 1;
+			if (run.status === "completed") completedCount += 1;
+		} else {
+			active.push([run.runId, run.status, rowNeedsInput(run)]);
+		}
+	}
+	return JSON.stringify([terminalCount, completedCount, active]);
+}
+
+function subscribeThreadHeader(deps: ApplicationScope["deps"], listener: (rescan?: boolean) => void): () => void {
+	let stopped = false;
+	let awaitingSettle = false;
+	let runSignal = threadHeaderRunSignal(deps.telemetry.snapshot().runs);
+	const watchSettle = (): void => {
+		if (awaitingSettle || !deps.chat.isStreaming()) return;
+		awaitingSettle = true;
+		void deps.chat.whenSettled().then(() => {
+			awaitingSettle = false;
+			if (!stopped) listener(false);
+		});
+	};
+	const stops: Array<() => void> = [
+		...THREAD_HEADER_EVENTS.map((event) => deps.bus.subscribe(event, () => listener(event.startsWith("session.")))),
+		deps.telemetry.subscribe(({ runs }) => {
+			const signal = threadHeaderRunSignal(runs);
+			if (signal === runSignal) return;
+			runSignal = signal;
+			listener(false);
+		}),
+		deps.chat.onEvent((event) => {
+			if (event.type !== "agent_start" && event.type !== "agent_end") return;
+			listener(false);
+			watchSettle();
+		}),
+	];
+	watchSettle();
+	return () => {
+		stopped = true;
+		for (const stop of stops) stop();
+	};
+}
 
 export function createAppPresentation(scope: ApplicationScope) {
 	const { deps, terminal, tui, shell, lease, workspaceFacts, sessionTranscript, readStructuredEntries } = scope;
@@ -133,14 +187,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 				notify: (text) => notify("info", text, "thread-header"),
 				requestRender: () => tui.requestRender(),
 				onFocusChange: () => scope.refreshPresentationFooter(),
-				subscribe: (listener) => {
-					const stops = THREAD_HEADER_EVENTS.map((event) =>
-						deps.bus.subscribe(event, () => listener(event.startsWith("session."))),
-					);
-					return () => {
-						for (const stop of stops) stop();
-					};
-				},
+				subscribe: (listener) => subscribeThreadHeader(deps, listener),
 			})
 		: null;
 	if (threadHeader) getTerminationCoordinator().onDrain(() => threadHeader.dispose());
@@ -148,6 +195,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
 		getProjectConfigReminder: () => projectTrust.reminder(),
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
+		...(deps.backgroundWork ? { backgroundWork: deps.backgroundWork } : {}),
 		getQueuedMessageCount: () => {
 			const queue = deps.chat.queuedMessages();
 			return queue.steer.length + queue.followUp.length;
@@ -308,6 +356,21 @@ export function createAppPresentation(scope: ApplicationScope) {
 					}),
 				}
 			: {}),
+		...(deps.commitSettings
+			? {
+					commitSettings: withSettingFeedback((...args: Parameters<NonNullable<typeof deps.commitSettings>>) => {
+						const committed = deps.commitSettings?.(...args);
+						const [ids, next, settingScope] = args;
+						if (committed !== false && settingScope === "session") {
+							if (ids.includes("interface.keybindings"))
+								keybindings.reload(deps.getSettings?.().interface.keybindings ?? next.interface.keybindings ?? {});
+							if (ids.includes("interface.smoothStreaming"))
+								chatRenderer.setSmoothStreamingMode(next.interface.smoothStreaming);
+						}
+						return committed;
+					}),
+				}
+			: {}),
 		...(deps.writeSettings ? { writeSettings: withSettingFeedback(deps.writeSettings) } : {}),
 		...(deps.onSetThinkingLevel ? { onSetThinkingLevel: withSettingFeedback(deps.onSetThinkingLevel) } : {}),
 		...(deps.onSelectModel ? { onSelectModel: withSettingFeedback(deps.onSelectModel) } : {}),
@@ -387,11 +450,14 @@ export function createAppPresentation(scope: ApplicationScope) {
 		if (!jobNoticesOpen) return;
 		appendNotice("warn", text, busNoticeSink);
 	});
+	let unsubscribeBackgroundShells: (() => void) | undefined;
 	const closeJobNotices = (): void => {
 		if (!jobNoticesOpen) return;
 		jobNoticesOpen = false;
 		unregisterJobNotices?.();
 		unregisterHostWarnings?.();
+		unsubscribeBackgroundShells?.();
+		unsubscribeBackgroundShells = undefined;
 	};
 	getTerminationCoordinator().onDrain(closeJobNotices);
 	// Job transitions (a pause, an ended job, a matched condition) reach the transcript
@@ -417,6 +483,18 @@ export function createAppPresentation(scope: ApplicationScope) {
 				);
 			})
 		: undefined;
+	unsubscribeBackgroundShells = deps.backgroundWork?.subscribe((shell, change) => {
+		if (!jobNoticesOpen || change !== "finished") return;
+		const currentSessionId = deps.session?.current()?.id ?? deps.chat.getSessionId();
+		if (shell.sessionId !== null && currentSessionId !== null && shell.sessionId !== currentSessionId) return;
+		const details = shell.result?.details;
+		const ok =
+			shell.result?.kind === "ok" &&
+			details?.timedOut !== true &&
+			details?.aborted !== true &&
+			(details?.exitCode === undefined || details.exitCode === 0);
+		appendNotice(ok ? "info" : "warn", backgroundShellOutcome(shell), busNoticeSink);
+	});
 	// `/attach`: the shared chat loop owns attach lifecycle and snapshots; the terminal injects its thin screen ports.
 	const attachScreenPorts = {
 		cards: () => scope.overlayLifecycle.permissionCards(),

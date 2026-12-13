@@ -33,12 +33,12 @@ export function createChatLoopMachineTurn(
 		};
 	};
 	const machineTurnAvailable: NonNullable<ChatLoop["machineTurnAvailable"]> = () =>
-		!loop.machineHostDisposed &&
+		!state.machineHostDisposed &&
 		(!machineProjectionRequired || machineProjectionBinding !== null) &&
 		machineTurnOwner === null &&
 		!state.streaming &&
 		preparingSubmits() === 0 &&
-		!loop.turnActive &&
+		!state.turnActive &&
 		!state.currentAskUserPolicy?.inFlight &&
 		deps.toolRegistry?.hasParkedCalls() !== true &&
 		queues.entries().length === 0;
@@ -51,12 +51,12 @@ export function createChatLoopMachineTurn(
 		const paused = deps.autonomy?.halted() ?? null;
 		if (paused !== null)
 			return refused(`YOLO is paused for the operator (${paused.detail}); delivery remains with its job controller.`);
-		if (!loop.api.machineTurnAvailable?.())
+		if (!loop.late.api.machineTurnAvailable?.())
 			return refused("The main conversation is busy; delivery remains with its job controller.");
 		const current = (): boolean =>
-			!loop.machineHostDisposed &&
+			!state.machineHostDisposed &&
 			!request.signal.aborted &&
-			request.sessionId === loop.api.getSessionId() &&
+			request.sessionId === loop.late.api.getSessionId() &&
 			request.isAdmissionCurrent();
 		if (!current()) return refused("The job's originating session or generation is no longer current.");
 		const token = {};
@@ -70,37 +70,37 @@ export function createChatLoopMachineTurn(
 		const cancel = (): void => {
 			if (
 				machineTurnOwner === token &&
-				loop.machinePreparation?.token === token &&
+				state.machinePreparation?.token === token &&
 				!state.streaming &&
 				state.activeUserTurnId === null
 			) {
 				// This preparation still owns the FIFO slot; cancel its ports without aborting a successor runtime (#411).
-				loop.pendingPreTurnRead?.abort();
-				loop.pendingVisionSidecar?.abort();
-				loop.pendingCompactionPaint?.abort();
-				if (loop.machinePreparation.runtime !== null && state.runtime === loop.machinePreparation.runtime)
+				state.pendingPreTurnRead?.abort();
+				state.pendingVisionSidecar?.abort();
+				state.pendingCompactionPaint?.abort();
+				if (state.machinePreparation.runtime !== null && state.runtime === state.machinePreparation.runtime)
 					context.cancelCompaction();
 				return;
 			}
 			if (
-				loop.machineTurnRunning === token &&
+				state.machineTurnRunning === token &&
 				ownedUserTurnId !== null &&
 				state.activeUserTurnId === ownedUserTurnId &&
 				state.runtime === ownedRuntime &&
-				request.sessionId === loop.api.getSessionId()
+				request.sessionId === loop.late.api.getSessionId()
 			) {
-				loop.pendingMachineCancellation = token;
+				state.pendingMachineCancellation = token;
 				// The controller's abort reason says what ended it; a timed-out occurrence is not a cancelled one (#445).
 				const cause = request.signal.reason;
 				const ended = cause instanceof Error ? cause.message : String(cause);
 				try {
-					loop.api.cancel({
+					loop.late.api.cancel({
 						reason: `Scheduled job occurrence ended: ${ended}.`,
 						auditReason: `job occurrence ended: ${ended}`,
 						...(cause instanceof JobClockExpired ? { source: "job_clock" as const } : {}),
 					});
 				} finally {
-					loop.pendingMachineCancellation = null;
+					state.pendingMachineCancellation = null;
 				}
 			}
 		};
@@ -125,7 +125,7 @@ export function createChatLoopMachineTurn(
 				if (!current() || machineProjectionBinding !== binding)
 					return refused("The attended projection host changed during machine-turn admission.");
 			}
-			await loop.api.submit(request.text, {
+			await loop.late.api.submit(request.text, {
 				origin: request.origin,
 				...(request.operatorAuthored === true ? { operatorAuthored: true } : {}),
 				...(request.constraints === undefined ? {} : { constraints: request.constraints }),
@@ -136,12 +136,12 @@ export function createChatLoopMachineTurn(
 					onStarting: request.onStarting,
 					onSettled: (result) => {
 						settled = result;
-						if (loop.machineTurnRunning === token) loop.machineTurnRunning = null;
+						if (state.machineTurnRunning === token) state.machineTurnRunning = null;
 					},
 				},
 				onAdmitted: () => {
-					if (loop.machinePreparation?.token === token) loop.machinePreparation = null;
-					loop.machineTurnRunning = token;
+					if (state.machinePreparation?.token === token) state.machinePreparation = null;
+					state.machineTurnRunning = token;
 					autonomousCommits.release ??= enterAutonomousCommitScope();
 					ownedUserTurnId = state.activeUserTurnId;
 					ownedRuntime = state.runtime;
@@ -173,7 +173,7 @@ export function createChatLoopMachineTurn(
 		} finally {
 			request.signal.removeEventListener("abort", cancel);
 			autonomousCommits.release?.();
-			if (loop.machineTurnRunning === token) loop.machineTurnRunning = null;
+			if (state.machineTurnRunning === token) state.machineTurnRunning = null;
 			try {
 				projectionLease?.release();
 			} catch (error) {
@@ -184,7 +184,7 @@ export function createChatLoopMachineTurn(
 			}
 			if (machineTurnOwner === token) machineTurnOwner = null;
 			// Successor prompts have their own lifetime and must never extend this occurrence (#411).
-			if (settled !== null && !loop.machineHostDisposed)
+			if (settled !== null && !state.machineHostDisposed)
 				void queues
 					.resubmitStranded()
 					.then(async (submitted) => {

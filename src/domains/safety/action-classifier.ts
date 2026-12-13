@@ -21,13 +21,14 @@ import {
 	storeS3WriteTarget,
 	storeWriteTarget,
 } from "../../core/store-paths.js";
-import { isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
+import { BUILTIN_TOOLS, type BuiltinToolName, isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { expandPath, normalizeToolPath, runScriptCwd } from "../../tools/path-utils.js";
 import type { CommandPathEvent } from "./command-path-walks.js";
 import { extractCommandPathWalks } from "./command-path-walks.js";
-import { normalizedGitCommands } from "./git-command-normalization.js";
-import { inertQuotedMatch, matchesOnlyCommandText } from "./literal-exemption.js";
+import { readCommand } from "./command-reading.js";
+import { classifyBashGit, gitDestructiveHit } from "./git-policy.js";
+import { matchesOnlyCommandText } from "./literal-exemption.js";
 import {
 	BASH_BUILTINS,
 	commandHasPart,
@@ -79,16 +80,6 @@ interface NamedPattern {
 	name: string;
 	re: RegExp;
 }
-
-const GIT_DESTRUCTIVE_PATTERNS: ReadonlyArray<NamedPattern> = [
-	{ name: "git-push-force-long", re: /\bgit\s+push\s+--force(?![\w-])/i },
-	{ name: "git-push-force-short", re: /\bgit\s+push\s+-f(?![\w-])/i },
-	{ name: "git-reset-hard", re: /\bgit\s+reset\s+--hard\b/i },
-	// Preview flags can follow force flags; the damage-control rule checks the whole clean command.
-	{ name: "git-checkout-dot", re: /\bgit\s+checkout\s+--\s+\./i },
-	{ name: "git-branch-D", re: /\bgit\s+branch\s+-D\b/i },
-	// A source ref changes which content is restored; whole-tree pathspecs own the confirmation rail.
-];
 
 const SYSTEM_MODIFY_PATTERNS: ReadonlyArray<NamedPattern> = [
 	{ name: "sudo-or-doas", re: /\b(sudo|doas)\b/i },
@@ -174,96 +165,8 @@ function harnessReadRoots(): string[] {
 export const STEER_CANCEL_REASON = "steer:cancel-run";
 
 function baseClassify(tool: string): ActionClass | null {
-	switch (tool) {
-		case ToolNames.Evidence:
-		case ToolNames.Read:
-		case ToolNames.Grep:
-		case ToolNames.Find:
-		case ToolNames.Ls:
-		case ToolNames.Count:
-		// web_read is the GET-only half of the web split: no method, headers,
-		// or body can make it outward, so it is read class unconditionally.
-		case ToolNames.WebRead:
-		case ToolNames.WebFetch:
-		case ToolNames.Git:
-		case ToolNames.CodeNav:
-		case ToolNames.SelfCompact:
-		case ToolNames.Context:
-		// pancode_docs and pancode_hub read PanCode's bundled documentation and the
-		// recipe catalog; data streams structured files. None writes.
-		case ToolNames.PancodeDocs:
-		case ToolNames.PancodeHub:
-		case ToolNames.Data:
-		// store's intrinsic base class is read; classify() still intercepts Store before baseClassify to judge write/remove ops.
-		case ToolNames.Store:
-		// memory_recall reads the task bank and the durable store; it never writes.
-		case ToolNames.MemoryRecall:
-		// memory_note writes one unverified note to PanCode's own memory store, never a workspace file.
-		case ToolNames.MemoryNote:
-		// gateway lists and describes capabilities on its own; a call carries
-		// the capability's own class through a nested admission, so the outer
-		// call stays read class.
-		case ToolNames.Gateway:
-		case ToolNames.Monitor:
-		case ToolNames.AskUser:
-		case ToolNames.PageOperator:
-		case ToolNames.Report:
-		case ToolNames.CredentialPresent:
-		// tasks pick mutates only PanCode-owned session-ledger and project-local
-		// .pancode runtime state, never source-workspace files. By intentional
-		// policy it stays read class and ungated; the tool itself still requires
-		// a durable operator task id before it can mutate either store.
-		case ToolNames.Tasks:
-		// ledger posts a typed contribution to a coordination board and reads a
-		// local mirror. Neither touches the workspace, so it is never gated
-		// behind a confirmation.
-		case ToolNames.Ledger:
-		// terminal arranges PanTerm tabs and panes. A command it starts or keys it
-		// types are judged through its safetyCall projection as unsandboxed bash,
-		// and a surface the session did not open asks through its confirmation.
-		case ToolNames.Terminal:
-		// detail reads a stored compact tool result from this session's store.
-		case ToolNames.Detail:
-		// limitation appends a typed receipt to the session ledger and touches
-		// nothing else, so it is never gated behind a confirmation.
-		case ToolNames.Limitation:
-		// finish declares how the turn ended; the ledger pair is its whole effect.
-		case ToolNames.Finish:
-		// decide appends the model's own design decision to the session
-		// decision board. One ledger append, no workspace effect, never gated.
-		case ToolNames.Decide:
-		// consult sends text the model wrote, plus redacted heads of workspace
-		// files and offloaded output the read tool could already return, to the
-		// System One engine the operator bound, and changes nothing anywhere.
-		case ToolNames.Consult:
-		case ToolNames.Vision:
-			return "read";
-		case ToolNames.Write:
-		case ToolNames.Edit:
-		case ToolNames.Artifact:
-		case ToolNames.ConfigurePancode:
-		case ToolNames.RestartSession:
-			return "write";
-		case ToolNames.Bash:
-		case ToolNames.Verify:
-		// run_script runs an interpreter over a workspace script; its
-		// safetyCall projects the exact argv to a bash command so the policy
-		// engine applies the shell rules to it.
-		case ToolNames.RunScript:
-		// browser drives a sandboxed session worker; safetyCall projects each op to the driver command as bash.
-		case ToolNames.Browser:
-		// fleet_transfer runs rsync over SSH; safetyCall projects the copy to that command as bash.
-		case ToolNames.FleetTransfer:
-			return "execute";
-		case ToolNames.Dispatch:
-		case ToolNames.Job:
-		case ToolNames.Steer:
-		// agents sends mail and tasks to sessions and workers this session owns; its list and task reads are read class.
-		case ToolNames.Agents:
-			return "dispatch";
-		default:
-			return isHarnessExtensionToolName(tool) ? "execute" : null;
-	}
+	if (Object.hasOwn(BUILTIN_TOOLS, tool)) return BUILTIN_TOOLS[tool as BuiltinToolName].actionClass;
+	return isHarnessExtensionToolName(tool) ? "execute" : null;
 }
 
 /**
@@ -296,14 +199,13 @@ function scanStringOf(args: Record<string, unknown> | undefined): string {
 
 /**
  * The first pattern the text matches outside what `exempt` proves is never
- * run. The git patterns keep the quoted-argument exemption damage control
- * shares; the system patterns read the whole line (Astra r2-8).
+ * run. The system patterns read the whole line (Astra r2-8).
  */
 function matchFirst(
 	patterns: ReadonlyArray<NamedPattern>,
 	haystack: string,
-	command = haystack,
-	exempt: (command: string, pattern: RegExp) => boolean = inertQuotedMatch,
+	command: string,
+	exempt: (command: string, pattern: RegExp) => boolean,
 ): NamedPattern | null {
 	for (const p of patterns) {
 		if (p.re.test(haystack) && !exempt(command, p.re)) return p;
@@ -565,7 +467,7 @@ function expandTempDirReferences(command: string): string {
  * env file to the judge as a name built at run time; every later reference stays as written.
  */
 function expandLeadingSourceOperand(command: string): string {
-	const script = parseShellScript(command);
+	const script = readCommand(command).syntax;
 	const step = script?.items[0]?.andOr.pipelines[0]?.commands[0];
 	const [head, first] = step?.words ?? [];
 	if (step === undefined || head === undefined || first === undefined || step.assignments.length > 0) return command;
@@ -711,7 +613,7 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 	if (temp === null) return unchanged;
 	const canonicalTemp = canonicalizePath(temp);
 	if (canonicalTemp === null) return unchanged;
-	const script = parseShellScript(command);
+	const script = readCommand(command).syntax;
 	if (script === null || script.heredocs.some((doc) => !doc.quoted || !doc.closed)) return unchanged;
 	// Closed quoted heredocs perform zero bash expansion: mask their redirects and bodies only for TMPDIR stability checks.
 	const tempCheckCommand = script.heredocs.length > 0 ? stripShellHeredocs(command, script) : command;
@@ -801,7 +703,7 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 			}
 			planned.push({ start: word.start, end: word.end, text: quoted(follows ? `${clean}/` : clean) });
 		}
-		edits.push(...planned);
+		for (const edit of planned) edits.push(edit);
 	};
 
 	for (const [itemIndex, item] of script.items.entries()) {
@@ -912,7 +814,7 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 	// and the cd stays as written: a rewritten landing would be a base the walk places under a scratch root. A delete
 	// operand left unplaced (a glob, a brace, `..`) is read by the walk from that base, so it voids the cd the same way.
 	if (linkRisk || unplaced) leadingCd = null;
-	else edits.push(...cdEdits);
+	else for (const edit of cdEdits) edits.push(edit);
 	if (!hasDelete || (edits.length === 0 && leadingCd === null)) return unchanged;
 	let projected = command;
 	for (const edit of [...edits].sort((left, right) => right.start - left.start))
@@ -1379,13 +1281,9 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 	if (call.tool === ToolNames.Bash) {
 		const scan = scanStringOf(call.args);
 		const commandText = typeof call.args?.command === "string" ? call.args.command : "";
-		const gitHit =
-			matchFirst(GIT_DESTRUCTIVE_PATTERNS, scan, commandText) ??
-			normalizedGitCommands(typeof call.args?.command === "string" ? call.args.command : "")
-				.map((candidate) => matchFirst(GIT_DESTRUCTIVE_PATTERNS, candidate))
-				.find((hit) => hit !== null);
-		if (gitHit) {
-			return { actionClass: "git_destructive", reasons: [`pattern:${gitHit.name}`] };
+		const gitHit = gitDestructiveHit(scan, commandText);
+		if (gitHit !== null) {
+			return { actionClass: "git_destructive", reasons: [`pattern:${gitHit}`] };
 		}
 		const sysHit = matchFirst(SYSTEM_MODIFY_PATTERNS, scan, commandText, matchesOnlyCommandText);
 		if (sysHit) {
@@ -1407,11 +1305,7 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 				return { actionClass: "system_modify", reasons: targetReasons };
 			}
 		}
-		if (
-			normalizedGitCommands(commandText).some(
-				(candidate) => /^git push(?:\s|$)/u.test(candidate) && !/(?:^|\s)--dry-run(?:\s|$)/u.test(candidate),
-			)
-		) {
+		if (classifyBashGit(commandText)?.effects.pushes === true) {
 			return { actionClass: "execute", reasons: ["git-push:outward"], exposure: "outward" };
 		}
 		return { actionClass: "execute", reasons };

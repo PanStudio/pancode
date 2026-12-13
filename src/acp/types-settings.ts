@@ -15,6 +15,7 @@ import {
 	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MAX_CONNECTIONS,
 	ACP_MAX_MODEL_ID_BYTES,
+	ACP_MAX_MODEL_PICKER_ROWS,
 	ACP_TRUNCATED_META_KEY,
 	AcpRuntimeComponent,
 	closed,
@@ -215,3 +216,62 @@ export const AcpConnectionProbe = Type.Object(
 	closed,
 );
 export type AcpConnectionProbe = Static<typeof AcpConnectionProbe>;
+
+const AcpPickerMarkSchema = Type.Union([
+	Type.Literal("active"),
+	Type.Literal("favorite"),
+	Type.Literal("recent"),
+	Type.Literal("default"),
+]);
+const AcpPickerFundingSchema = Type.Union([
+	Type.Literal("subscription"),
+	Type.Literal("rates"),
+	Type.Literal("no charge"),
+	Type.Literal("unpriced"),
+]);
+
+/** One ordered model picker row in `_pancode/models/list`, mirroring `PickerRow` (#61). */
+export const AcpPickerRowSchema = Type.Object(
+	{
+		value: Type.String({ minLength: 1, maxLength: ACP_MAX_CONNECTION_ID_BYTES + 1 + ACP_MAX_MODEL_ID_BYTES }),
+		connection: Type.String({ minLength: 1, maxLength: ACP_MAX_CONNECTION_ID_BYTES }),
+		model: Type.String({ maxLength: ACP_MAX_MODEL_ID_BYTES }),
+		label: Type.Optional(Type.String({ maxLength: 256 })),
+		runtime: Type.String({ maxLength: 128 }),
+		mark: Type.Union([AcpPickerMarkSchema, Type.Null()]),
+		rank: Type.Integer({ minimum: 0 }),
+		short: Type.Boolean(),
+		connectionActive: Type.Boolean(),
+		price: Type.String({ maxLength: 128 }),
+		funding: AcpPickerFundingSchema,
+		dataClass: AcpDataClassFactSchema,
+		contextWindow: Type.Union([Type.Number({ exclusiveMinimum: 0 }), Type.Null()]),
+		caps: Type.Object(
+			{
+				tools: Type.Boolean(),
+				images: Type.Boolean(),
+				reasoning: Type.Boolean(),
+			},
+			closed,
+		),
+		thinkingLevels: Type.Array(AcpThinkingLevelSchema, { maxItems: THINKING_LEVELS.length }),
+		selectable: Type.Boolean(),
+		refusal: Type.Optional(Type.String({ maxLength: 256 })),
+	},
+	closed,
+);
+export type AcpPickerRow = Static<typeof AcpPickerRowSchema>;
+
+/** Request params of `_pancode/models/list` (#61): none, matching `_pancode/connections/list`. */
+export const AcpModelsListParams = Type.Object({}, closed);
+export type AcpModelsListParams = Static<typeof AcpModelsListParams>;
+
+/** Result of `_pancode/models/list` (#61): ordered picker rows cut at the JSON-RPC line budget. */
+export const AcpModelsListResult = Type.Object(
+	{
+		rows: Type.Array(AcpPickerRowSchema, { maxItems: ACP_MAX_MODEL_PICKER_ROWS }),
+		truncated: Type.Boolean(),
+	},
+	closed,
+);
+export type AcpModelsListResult = Static<typeof AcpModelsListResult>;

@@ -3,11 +3,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
-import { scanShellLike } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { Classification, ClassifierCall } from "./action-classifier.js";
+import { readCommand } from "./command-reading.js";
 import type { DamageControlRule } from "./damage-control.js";
-import { normalizedGitCommands } from "./git-command-normalization.js";
 import { inlineShellScript } from "./shell-segments.js";
 
 /**
@@ -48,7 +47,7 @@ const CONTENT_BEARING_TOOLS: ReadonlySet<string> = new Set([
 export function decodedAnsiCCommand(command: string): string | null {
 	let decoded = "";
 	let copied = 0;
-	for (const token of scanShellLike(command)) {
+	for (const token of readCommand(command).tokens) {
 		if (!token.ansiCQuoted || token.hiddenContent) continue;
 		const literal = /^[\w./~+-]+$/u.test(token.value) ? token.value : `'${token.value.replaceAll("'", "'\\''")}'`;
 		decoded += command.slice(copied, token.start) + literal;
@@ -89,7 +88,7 @@ export function damageControlScans(call: ClassifierCall, classification: Classif
 			command,
 			...(decoded === null ? [] : [decoded]),
 			...shellCommandSegments(command),
-			...normalizedGitCommands(command),
+			...readCommand(command).git.flatMap((invocation) => (invocation.normalized === null ? [] : [invocation.normalized])),
 		];
 	}
 	return [serializeArgs(call.args)];
@@ -121,7 +120,7 @@ export function shellCommandSegments(command: string, depth = 0): string[] {
 		if (decoded !== null) segments.push(decoded);
 		start = null;
 	};
-	for (const token of scanShellLike(command)) {
+	for (const token of readCommand(command).tokens) {
 		if (token.operator) {
 			flush();
 			continue;

@@ -107,13 +107,18 @@ export function collectInspectionArtifacts(scope: ChatPanelScope): ViewArtifact[
 									{ unbounded: true, diffStyle: "plain" },
 								)
 							: renderToolSegmentLines(seg, width, scope.now(), true, detailed, options.getTerminalRows?.() ?? 40);
+					const segStatus = seg.finished ? settledStatus(finishedCall(seg)) : undefined;
 					add(toolRowTitle(row), seg.at, () => body(120), body, {
 						toolName: seg.name,
 						searchText: [seg.name, seg.id],
 						...(isChangeOrCheckCall(row) ? { category: "changes" as const } : {}),
 						// The title is the row without its outcome tail, so a failed call wears the list's own mark: without
 						// it a failed read listed like a good one and was found only by opening entries one at a time.
-						...(seg.finished && settledStatus(finishedCall(seg)) === "error" ? { tone: "error" as const } : {}),
+						...(segStatus === "error"
+							? { tone: "error" as const }
+							: segStatus === "partial"
+								? { tone: "warning" as const }
+								: {}),
 					});
 				}
 			}
