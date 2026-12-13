@@ -3,7 +3,7 @@
 ## Unreleased
 
 - `monitor` mode `answer` pages a worker's whole sealed answer with an `offset` argument, naming the byte range, the total and the next call, and a worker's answer is sealed up to 256 KiB instead of 8 KiB.
-- When a model ends a turn right after tool or worker results with only a short line beside `finish` (shorter than the prompt and under 240 characters), PanCode asks once for the actual reply instead of taking that line as the answer.
+- When a model ends a turn right after tool or worker results with only a short line beside `finish` (shorter than the prompt and under 240 characters) and the turn changed nothing, PanCode asks once for the actual reply instead of taking that line as the answer.
 - `pancode configure` and the graphical app's Settings now explain what `on` and `off` mean for the session summary on exit, as terminal `/settings` already did.
 - `interface.outputDetail` and `interface.exitSummary` now report a bad value with the same "expected one of ..., got ..." wording as every other choice setting, and `exitSummary: off` written by a YAML 1.1 tool as a boolean loads as `off` (and `pancode doctor --fix` rewrites it) instead of failing validation.
 - Updated the startup banner tagline, switched `pancode session` `--json` success documents to compact `version: 1` JSON, and hid sessions whose local owner process has exited from plain `pancode session list`.

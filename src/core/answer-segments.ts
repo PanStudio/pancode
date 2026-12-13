@@ -153,10 +153,11 @@ export function userTurnStartIndex(messages: ReadonlyArray<unknown>, beforeIndex
  * An earlier reply in the same user turn always lets it stand. Otherwise, text beside `finish` stands unless it is the
  * first text directly after a tool result and shorter in trimmed code points than both the fixed cap and the
  * operator's prompt (with host `<system-reminder>` blocks removed), which catches short narration without inspecting
- * prose words. Asking once leaves the finish message's own reply segment in the turn, so a second `finish` call sees
- * that earlier reply and terminates.
+ * prose words. A turn that already changed state (`turnWrote`) lets a short closing line stand, since "Done, the typo
+ * is fixed." answers it whatever the prompt's length. Asking once leaves the finish message's own reply segment in the
+ * turn, so a second `finish` call sees that earlier reply and terminates.
  */
-export function finishReplyStands(messages: ReadonlyArray<unknown>, index: number): boolean {
+export function finishReplyStands(messages: ReadonlyArray<unknown>, index: number, turnWrote = false): boolean {
 	if (index < 0 || index >= messages.length) return false;
 	const turnStart = userTurnStartIndex(messages, index);
 	for (let cursor = index - 1; cursor >= turnStart; cursor -= 1) {
@@ -164,6 +165,7 @@ export function finishReplyStands(messages: ReadonlyArray<unknown>, index: numbe
 	}
 	const beside = replySegment(messages[index]);
 	if (beside === null) return false;
+	if (turnWrote) return true;
 	const previous = index > 0 ? (messages[index - 1] as { role?: unknown } | null | undefined) : undefined;
 	if (previous?.role !== "toolResult") return true;
 	const besideLength = [...beside.trim()].length;
