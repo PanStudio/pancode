@@ -124,7 +124,6 @@ export function dispatchStubContext(options: DispatchStubOptions = {}): DomainCo
 			damageReason: () => null,
 			getOAuthProviders: () => [],
 			setRuntimeOverrideForConnection: () => {},
-			clearRuntimeOverrideForConnection: () => {},
 		},
 		getDetectedReasoning: () => null,
 		probeReasoningForModel: async () => null,

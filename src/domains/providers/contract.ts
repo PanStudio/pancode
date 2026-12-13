@@ -206,7 +206,6 @@ export interface ProvidersContract {
 		 * one-shot run can authenticate without persisting credentials.
 		 */
 		setRuntimeOverrideForConnection(connection: ConnectionDescriptor, runtime: RuntimeDescriptor, key: string): void;
-		clearRuntimeOverrideForConnection(connection: ConnectionDescriptor, runtime: RuntimeDescriptor): void;
 	};
 
 	/**

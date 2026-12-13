@@ -603,11 +603,6 @@ export class AuthStorage {
 		this.runtimeOverrides.set(connectionId, resolved);
 	}
 
-	clearRuntimeOverride(connectionId: string): void {
-		if (connectionId.length === 0) return;
-		this.runtimeOverrides.delete(connectionId);
-	}
-
 	setFallbackResolver(resolver: (providerId: string) => string | undefined): void {
 		this.fallbackResolver = resolver;
 	}
@@ -974,7 +969,7 @@ export class AuthStorage {
 
 		const copy = this.envKeyCopy(opts?.connectionEnvVar);
 		if (copy) {
-			const apiKey = resolveStoredApiKey(copy.key, providerId);
+			const apiKey = resolveStoredApiKey(copy.key);
 			return {
 				providerId,
 				available: true,
@@ -988,7 +983,7 @@ export class AuthStorage {
 
 		const stored = this.data[providerId];
 		if (stored?.type === "api_key") {
-			const apiKey = resolveStoredApiKey(stored.key, providerId);
+			const apiKey = resolveStoredApiKey(stored.key);
 			return {
 				providerId,
 				available: true,

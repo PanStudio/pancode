@@ -673,9 +673,6 @@ function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
 		setRuntimeOverrideForConnection(connection, _runtime, key) {
 			authStore.setRuntimeOverride(connection.id, key);
 		},
-		clearRuntimeOverrideForConnection(connection, _runtime) {
-			authStore.clearRuntimeOverride(connection.id);
-		},
 	};
 }
 
