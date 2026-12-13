@@ -71,7 +71,7 @@ export async function installCopilotSdk(options: Pick<CopilotSdkInstallOptions, 
 	});
 }
 
-// Parallel callers share one decision, a declined or failed attempt included, so the offer is asked once.
+// In-flight callers share one confirmation and install attempt per target prefix.
 const attempts = new Map<string, Promise<void>>();
 
 export function ensureCopilotSdk(options: CopilotSdkInstallOptions = {}): Promise<void> {

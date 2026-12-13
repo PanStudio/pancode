@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A declined, cancelled or failed Claude SDK or Copilot SDK component install is no longer cached for the rest of the session, so a later attempt asks and installs again without restarting PanCode.
 - Concurrent PanCode sessions no longer overwrite each other's writes in an extension's shared `ctx.store`, and `ifVersion` compare-and-set checks are now serialized across processes.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
