@@ -9,7 +9,7 @@
 - The installer now covers three systems: Linux x64 with glibc 2.28 or newer (WSL included), Apple Silicon Macs and Windows x64. On Linux with an older glibc or musl, Linux on ARM, Intel Macs and Windows on ARM, the installer stops in one line and names the route that still works there: `npm install -g @panstudio/pancode`.
 - Releases reach you sooner: the Mac window is compiled for Apple Silicon only, an unchanged window is not compiled again, and a changed one recompiles only what changed.
 - A session option that lets a script run outside the sandbox no longer covers the same interpreter started with flags before the script, such as `node --require=./other.js ./script.js`; such a call asks again. The safety judge also stops showing that script as what runs when an option before it, such as `--require=` or `--import=`, loads other code.
-- At the default autonomy level, an approval card for a command that matched a damage-control or delete rule now also lists the reasons PanCode had already raised about the command, which it used to drop.
+- At the default autonomy level, a command run outside the sandbox that another rule also asks about, such as a project command with `requireConfirmation`, now asks under that rule, so a session option to run outside the sandbox no longer answers it.
 - PanCode now looks for `.pancode/safety.yaml` the way it looks for every other `.pancode` file: from the session folder up to the repository root. A `safety.yaml` in a parent folder outside the project or in your home folder no longer applies.
 - Information-flow rules you approved in `.pancode/safety.yaml` now hold for sessions started in any folder of the project, not only the folder the approval was made from.
 

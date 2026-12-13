@@ -8,6 +8,7 @@ import { cleansIgnoredFiles, SNAPSHOT_RECOVERABLE_GIT_PATTERNS } from "../contai
 import { CONFIRMED_POSTURE } from "../contract.js";
 import type { DamageControlMatch } from "../damage-control.js";
 import type { evaluateBashPolicy } from "../policy-bash-net.js";
+import { HIDDEN_CONTENT_RULE_ID } from "../policy-bash-net.js";
 import { hidesShellContent } from "../policy-bash-paths.js";
 import type { ResortedDamageControl } from "../policy-damage-resort.js";
 import {
@@ -20,6 +21,7 @@ import {
 	snapshotRecoverableRule,
 } from "../policy-damage-resort.js";
 import type { DeferredAsk, SafetyPolicyDecision, SourcedRule } from "../policy-engine.js";
+import { SCRIPT_UNPLACEABLE_RULE_ID } from "../policy-floor-scripts.js";
 import { HUB_CONFIRM_RULE_ID } from "../routing-settings.js";
 import { SANDBOX_ESCAPE_RULE_ID } from "../sandbox-escape.js";
 import { isStandaloneHubStateMutation } from "../skill-mutation-commands.js";
@@ -41,6 +43,9 @@ export interface DefaultResort {
 
 /** Rule id of an unrecognized bash command admitted inside a write-confined worker sandbox (row 371, M-49). */
 export const WORKER_SANDBOX_CONTAINED_RULE_ID = "worker-sandbox-contained";
+
+/** Script-content asks a session option answers by pinning the script's content. */
+const SCRIPT_CONTENT_ASKS: ReadonlySet<string> = new Set([HIDDEN_CONTENT_RULE_ID, SCRIPT_UNPLACEABLE_RULE_ID]);
 
 export function createEngineResort(
 	cwd: string,
@@ -146,7 +151,8 @@ export function createEngineResort(
 	 * whose discards or deletes only the snapshot taken before it undoes says
 	 * so, and the registry refuses it when that snapshot cannot be taken.
 	 * A deferred former block keeps the net's own ask reasons; a deferred
-	 * sandbox escape stays the escape-only ask a session option can answer.
+	 * sandbox escape takes the escape-only shape only when the net allowed or
+	 * asked on script content, and otherwise joins its reasons to the net's ask.
 	 */
 	const settleDefault = (
 		decision: SafetyPolicyDecision,
@@ -160,8 +166,12 @@ export function createEngineResort(
 		const operatorOnly = out.kind === "ask" && out.ruleId !== undefined && OPERATOR_ONLY_ASKS.has(out.ruleId);
 		// An operator's approval of this exact call already answered the deferred ask.
 		if (deferred !== null && base.posture !== CONFIRMED_POSTURE && !operatorOnly) {
-			// Carry the net's ask reasons on former blocks; keep a sandbox escape pure for a session option.
-			if (out.kind === "ask" && deferred.ruleId !== SANDBOX_ESCAPE_RULE_ID) {
+			// Keep the net's own ask (with the escape reason) unless a session option answers it via script content;
+			// carry the net's ask reasons on deferred former blocks.
+			const scriptContentAsk = out.ruleId !== undefined && SCRIPT_CONTENT_ASKS.has(out.ruleId);
+			if (out.kind === "ask" && deferred.ruleId === SANDBOX_ESCAPE_RULE_ID && !scriptContentAsk) {
+				out = { ...out, reasons: [...out.reasons, ...deferred.reasons] };
+			} else if (out.kind === "ask" && deferred.ruleId !== SANDBOX_ESCAPE_RULE_ID) {
 				out = gateDecision("ask", base, { ...deferred, reasons: [...deferred.reasons, ...out.reasons] });
 			} else {
 				out = gateDecision("ask", base, deferred);
