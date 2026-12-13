@@ -43,11 +43,6 @@ import {
 	lmStudioReasoningEffort,
 } from "../../domains/providers/runtimes/common/lmstudio-http.js";
 import type { ThinkingLevel } from "../../domains/providers/types/capability-flags.js";
-import type {
-	LiteLLMConnectionSettings,
-	LmStudioConnectionSettings,
-} from "../../domains/providers/types/connection-descriptor.js";
-import type { LocalModelQuirks } from "../../domains/providers/types/local-model-quirks.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { isProviderContentFilter, providerContentFilterMessage } from "../ai.js";
 import { normalizeContext, resolvedRequestContext } from "../context.js";
@@ -82,6 +77,7 @@ import {
 	thinkingLevelFromSimple,
 } from "./output-budget.js";
 import { withProxyConnectionNote } from "./proxy-connection-error.js";
+import { modelRoute } from "./route.js";
 import { residencyManagedFor } from "./residency.js";
 import { pickSamplingProfile, samplingOverridesOverDefaults } from "./sampling-overrides.js";
 import type { EngineApiProvider } from "./types.js";
@@ -107,24 +103,8 @@ declare module "@earendil-works/pi-ai" {
 
 const piOpenAICompletions = openAICompletionsApi();
 
-interface PancodeRuntimeMetadata {
-	pancode?: {
-		connectionId: string;
-		runtimeId: string;
-		/** Present only when settings set the connection lifecycle explicitly. */
-		lifecycle?: "user-managed" | "pancode-managed";
-		modelRouter?: boolean;
-		quirks?: LocalModelQuirks;
-		chatTemplateKwargsUnsupported?: boolean;
-		lmstudio?: LmStudioConnectionSettings;
-		litellm?: LiteLLMConnectionSettings;
-		lmstudioReasoningOptions?: ReadonlyArray<string>;
-		lmstudioDefaultModel?: string;
-	};
-}
-
 function chatTemplateKwargsUnsupported(model: Model<Api>): boolean {
-	return (model as Model<Api> & PancodeRuntimeMetadata).pancode?.chatTemplateKwargsUnsupported === true;
+	return modelRoute(model)?.chatTemplateKwargsUnsupported === true;
 }
 
 interface ResponseModelIdCapture {
@@ -188,7 +168,7 @@ function backendCompletionTimings(value: unknown, source: BackendTimingsSource):
 }
 
 function backendTimingsSourceForModel(model: Model<Api>): BackendTimingsSource | null {
-	const metadata = (model as Model<Api> & PancodeRuntimeMetadata).pancode;
+	const metadata = modelRoute(model);
 	if (model.provider === "llamacpp" && metadata?.runtimeId === "llamacpp") return "llamacpp-timings";
 	if (model.provider === "lmstudio" && metadata?.runtimeId === "lmstudio") return "lmstudio-timings";
 	return null;
@@ -209,7 +189,7 @@ const NO_CACHE_WRITE_RUNTIMES: ReadonlySet<string> = new Set([
 ]);
 
 function isNoCacheWriteRuntime(model: Model<Api>): boolean {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	return (
 		metadata?.modelRouter !== true && metadata?.runtimeId !== undefined && NO_CACHE_WRITE_RUNTIMES.has(metadata.runtimeId)
 	);
@@ -371,7 +351,7 @@ async function captureResponseModelId(
 	model: Model<Api>,
 	streaming: boolean,
 ): Promise<Response> {
-	if (runtimeMetadata(model)?.runtimeId === "litellm") {
+	if (modelRoute(model)?.runtimeId === "litellm") {
 		capture.gatewayRouting = liteLLMRoutingFromHeaders(response.headers);
 	}
 	capture.nonStreamBody = null;
@@ -484,7 +464,7 @@ function observeEventStream(response: Response, capture: ResponseModelIdCapture)
 function diffusionFramesActive(model: Model<Api>): boolean {
 	// Engine models carry the runtime id in their PanCode metadata; a model
 	// synthesized straight from the descriptor carries only its provider name.
-	return diffusionFramesEnabled() && runtimeStreamsDiffusionFrames(runtimeMetadata(model)?.runtimeId ?? model.provider);
+	return diffusionFramesEnabled() && runtimeStreamsDiffusionFrames(modelRoute(model)?.runtimeId ?? model.provider);
 }
 
 function withResponseModelIdCapture<TOptions extends StreamOptions>(
@@ -608,7 +588,7 @@ function withLiteLLMRouteFailureAdvice(
 	model: Model<"openai-completions">,
 	source: AssistantMessageEventStream,
 ): AssistantMessageEventStream {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	if (metadata?.runtimeId !== "litellm") return source;
 	const advised = createAssistantMessageEventStream();
 	let hasPartialResponse = false;
@@ -797,7 +777,7 @@ function withStrippedPartial<TEvent extends AssistantMessageEvent>(event: TEvent
 }
 
 function isLmStudioModel(model: Model<Api>): boolean {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	return model.provider === "lmstudio" && metadata?.runtimeId === "lmstudio";
 }
 
@@ -806,7 +786,7 @@ function isLmStudioModel(model: Model<Api>): boolean {
  * undefined to send none (binary models take an effort only to switch off).
  */
 function lmStudioWireEffort(model: Model<Api>, resolved: ResolvedModelRuntimeCapabilities): string | undefined {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	const options = metadata?.lmstudioReasoningOptions;
 	const setting = metadata?.lmstudio?.request?.reasoning;
 	const rejected = new Set(resolved.routeControl.probeEvidence?.rejectedEfforts ?? []);
@@ -864,7 +844,7 @@ function runtimeBodyFields(
 	resolved: ResolvedModelRuntimeCapabilities,
 	options: (StreamOptions & { reasoning?: string; reasoningEffort?: string }) | undefined,
 ): Record<string, unknown> {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	const fields: Record<string, unknown> = {};
 	if (metadata?.runtimeId === undefined) return fields;
 	const lmstudio = isLmStudioModel(model);
@@ -1047,7 +1027,7 @@ function withLiteLLMRequestOptions<TOptions extends StreamOptions>(
 	model: Model<"openai-completions">,
 	options: TOptions,
 ): TOptions {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	if (metadata?.runtimeId !== "litellm") return options;
 	const request = metadata.litellm?.request;
 	const modelHeaders = model.headers as Readonly<Record<string, unknown>> | undefined;
@@ -1077,9 +1057,6 @@ function hasEmptyArguments(args: Record<string, unknown>): boolean {
 	return Object.keys(args).length === 0;
 }
 
-function runtimeMetadata(model: Model<Api>): NonNullable<PancodeRuntimeMetadata["pancode"]> | undefined {
-	return (model as Model<Api> & PancodeRuntimeMetadata).pancode;
-}
 
 function emptyErrorMessage(model: Model<Api>, message: string): AssistantMessage {
 	return {
@@ -1108,7 +1085,7 @@ function malformedToolArgsMessage(
 	requiredFields: ReadonlyArray<string>,
 	argumentsError: string | undefined,
 ): string {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	const connection = metadata?.connectionId ?? model.provider;
 	const runtime = metadata?.runtimeId ?? model.provider;
 	// Pi 1.3 empties the arguments of a call whose JSON did not parse and names the fault (upstream #10897). The
@@ -1335,7 +1312,7 @@ function resolvedCapabilitiesForModel(
 }
 
 function isManagedLlamaCppModel(model: Model<"openai-completions">): boolean {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	return model.provider === "llamacpp" && metadata?.runtimeId === "llamacpp" && typeof model.baseUrl === "string";
 }
 
@@ -1355,7 +1332,7 @@ async function ensureResidencyForModel(
 	model: Model<"openai-completions">,
 	options: LocalRequestOptions,
 ): Promise<void> {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	if (model.provider !== "llamacpp" || metadata?.runtimeId !== "llamacpp") return;
 	if (typeof model.baseUrl !== "string" || model.baseUrl.length === 0) return;
 	await ensureLlamaCppResidency({
@@ -1409,7 +1386,7 @@ function degradedWatchOptions(
 	model: Model<"openai-completions">,
 	options: LocalRequestOptions,
 ): WatchDegradedInferenceOptions {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	const baseUrl = model.baseUrl;
 	const listResident = isLmStudioModel(model)
 		? () => listLmStudioResidentModels({ ...model, headers: localRequestHeaders(model, options) }, options)
@@ -1459,7 +1436,7 @@ function withLocalResidency(
 			for await (const event of sourceFactory(residency.model, stream.reportReportedUsage)) {
 				if (event.type === "error" && isLmStudioModel(model)) {
 					invalidateLmStudioCatalog({
-						id: runtimeMetadata(model)?.connectionId ?? model.provider,
+						id: modelRoute(model)?.connectionId ?? model.provider,
 						runtime: "lmstudio",
 						url: model.baseUrl,
 					});

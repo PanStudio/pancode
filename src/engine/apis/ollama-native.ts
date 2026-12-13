@@ -65,27 +65,15 @@ import {
 } from "./residency.js";
 import { type ResidentModelInfo, residentMatchesKeep } from "./resident-models.js";
 import { pickSamplingProfile, samplingParamsFromProfile } from "./sampling-overrides.js";
+import { modelRoute } from "./route.js";
 import type { EngineApiProvider } from "./types.js";
 
 const ownedModelsByConnection = new Map<string, Set<string>>();
 /** How to reach each connection that holds an owned model, for the release on exit. */
 const ownedEndpointsByConnection = new Map<string, { baseUrl: string; headers: Record<string, string> }>();
 
-interface PancodeRuntimeMetadata {
-	pancode?: {
-		connectionId: string;
-		runtimeId: string;
-		/** Present only when settings set the connection lifecycle explicitly. */
-		lifecycle?: "user-managed" | "pancode-managed";
-		modelRouter?: boolean;
-		family?: string;
-		quirks?: LocalModelQuirks;
-		ollama?: { numCtx?: number };
-	};
-}
-
 function ollamaConnectionId(model: Model<"ollama-native">): string {
-	return (model as Model<"ollama-native"> & PancodeRuntimeMetadata).pancode?.connectionId ?? model.provider;
+	return modelRoute(model)?.connectionId ?? model.provider;
 }
 
 /**
@@ -105,7 +93,7 @@ async function reconcileOllamaResidency(
 ): Promise<boolean> {
 	const baseUrl = model.baseUrl;
 	if (!baseUrl) return false;
-	const metadata = (model as Model<"ollama-native"> & PancodeRuntimeMetadata).pancode;
+	const metadata = modelRoute(model);
 	if (!residencyManagedFor(metadata?.lifecycle)) return false;
 	let resident: ResidentModelInfo[] = [];
 	const adapter: ResidencyAdapter = {
@@ -263,7 +251,7 @@ function buildRequest(
 	// Sent only when the operator configured it: a `num_ctx` that differs from
 	// the loaded one makes Ollama reload the model, which on a shared server
 	// evicts whatever window another client opened it at.
-	const numCtx = (model as Model<"ollama-native"> & PancodeRuntimeMetadata).pancode?.ollama?.numCtx;
+	const numCtx = modelRoute(model)?.ollama?.numCtx;
 	if (numCtx !== undefined) opts.num_ctx = numCtx;
 	if (Object.keys(opts).length > 0) req.options = opts;
 	return req;

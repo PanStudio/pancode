@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { trackCallFetch } from "../core/call-failure.js";
 import { requestedThinking } from "../core/telemetry/call-effort.js";
+import type { RoutedModel } from "../domains/providers/types/model-route.js";
 import type { CallJournalOptions, CallScope } from "../domains/telemetry/call-scope.js";
 import { openCallScope } from "../domains/telemetry/call-scope.js";
 import { normalizeContext } from "./context.js";
@@ -17,6 +18,7 @@ import { withLiveToolDeclarations } from "./live-declarations.js";
 import type { BackendCompletionTimings } from "../core/cache-telemetry.js";
 import { streamSimple } from "./ai.js";
 import { estimateInputTokensFromContext } from "./apis/output-budget.js";
+import { modelRoute } from "./apis/route.js";
 import type { AgentMessage, AgentTool, EngineAgent, EngineModel, Usage } from "./types.js";
 import { LLM_MESSAGE_ROLES } from "./types.js";
 
@@ -134,8 +136,8 @@ async function runPrewarmAttempt(input: PrewarmRoundInput, scope: CallScope): Pr
 	const options: Record<string, unknown> = { maxTokens: PREWARM_MAX_TOKENS, disableContinuation: true };
 	// Narrow residency authority without changing prompt rendering. A warm may
 	// not inherit the foreground turn's implicit load/unload authorization.
-	const metadata = (input.model as EngineModel & { pancode?: Record<string, unknown> }).pancode;
-	const model = metadata ? { ...input.model, pancode: { ...metadata, lifecycle: "user-managed" } } : input.model;
+	const metadata = modelRoute(input.model);
+	const model: RoutedModel = metadata ? { ...input.model, pancode: { ...metadata, lifecycle: "user-managed" } } : input.model;
 	if (metadata?.runtimeId === "llamacpp") {
 		// A worker that disappeared after admission must not be JIT-loaded by
 		// the pinned llama router. This query is independent of prompt bytes.

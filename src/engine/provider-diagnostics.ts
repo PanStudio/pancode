@@ -4,11 +4,11 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Api, AssistantMessageEventStream, Model, StreamOptions } from "@earendil-works/pi-ai";
-import type { ConnectionCacheSettings } from "../domains/providers/types/connection-descriptor.js";
 import type { PinnedPromptPrefix } from "./apis/anthropic-system-split.js";
 import { splitAnthropicSystem } from "./apis/anthropic-system-split.js";
 import { splitCodexInstructions } from "./apis/codex-instructions-split.js";
 import { splitOpenAISystem } from "./apis/openai-system-split.js";
+import { modelRoute } from "./apis/route.js";
 import { findEngineEnvKeys } from "./env-api-keys.js";
 
 /** GPT-5.6 and later on the public Responses API: cache lookup at breakpoints, explicit marks accepted (PV-3). */
@@ -26,8 +26,6 @@ function explicitPromptCacheMode(model: Model<Api>): boolean {
  */
 export type ProviderCallScope = "main" | "side";
 
-type PancodeCacheMetadata = { pancode?: { cache?: ConnectionCacheSettings; mainThreadCacheRetention?: "long" } };
-
 /**
  * The cache retention a request takes once the request, the connection, the Anthropic environment override and the
  * main-thread default have spoken, in that order (#422). The cache keepalive reads the same answer (#423).
@@ -37,7 +35,7 @@ export function effectiveCacheRetention(
 	options: StreamOptions | undefined,
 	scope: ProviderCallScope,
 ): StreamOptions["cacheRetention"] {
-	const metadata = (model as Model<Api> & PancodeCacheMetadata).pancode;
+	const metadata = modelRoute(model);
 	const requested = options?.cacheRetention ?? metadata?.cache?.retention;
 	if (requested !== undefined || model.api !== "anthropic-messages") return requested;
 	const retention = process.env.PANCODE_ANTHROPIC_CACHE_RETENTION;

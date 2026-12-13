@@ -16,6 +16,7 @@ import {
 	resolveLmStudioInstance,
 } from "../../domains/providers/runtimes/common/lmstudio-http.js";
 import type { ConnectionDescriptor } from "../../domains/providers/types/connection-descriptor.js";
+import type { RoutedModel } from "../../domains/providers/types/model-route.js";
 import { forgetPancodeLoad, leasePancodeModel, pancodeOwnership, recordPancodeLoad } from "./lmstudio-ownership.js";
 import { coResidentContextCeiling, fitLoadContextLength } from "./lmstudio-residency.js";
 import {
@@ -27,16 +28,7 @@ import {
 } from "./residency.js";
 import { withResidencyLock } from "./residency-lock.js";
 import type { ResidentModelInfo } from "./resident-models.js";
-
-interface LmStudioModelMetadata {
-	pancode?: {
-		connectionId: string;
-		runtimeId: string;
-		lifecycle?: "user-managed" | "pancode-managed";
-		lmstudio?: ConnectionDescriptor["lmstudio"];
-		lmstudioDefaultModel?: string;
-	};
-}
+import { modelRoute } from "./route.js";
 
 const ownedInstancesByConnection = new Map<string, Set<string>>();
 
@@ -55,12 +47,8 @@ function responseInstanceId(data: unknown): string | undefined {
 	return typeof id === "string" && id.trim().length > 0 ? id.trim() : undefined;
 }
 
-function metadata(model: Model<Api>): NonNullable<LmStudioModelMetadata["pancode"]> | undefined {
-	return (model as Model<Api> & LmStudioModelMetadata).pancode;
-}
-
 function connectionForModel(model: Model<"openai-completions">): ConnectionDescriptor | null {
-	const info = metadata(model);
+	const info = modelRoute(model);
 	if (info?.runtimeId !== "lmstudio" || !model.baseUrl) return null;
 	const load = effectiveLmStudioLoad(info.lmstudio, model.id);
 	const lmstudio = info.lmstudio ? { ...info.lmstudio, ...(load ? { load } : {}) } : undefined;
@@ -320,7 +308,7 @@ export async function ensureLmStudioResidency(
 	model: Model<"openai-completions">,
 	options: LmStudioResidencyOptions = {},
 ): Promise<LmStudioResidency> {
-	const info = metadata(model);
+	const info = modelRoute(model);
 	const load = effectiveLmStudioLoad(info?.lmstudio, model.id);
 	if (
 		info?.runtimeId === "lmstudio" &&
@@ -346,7 +334,7 @@ async function ensureLmStudioResidencyUnlocked(
 ): Promise<LmStudioResidency> {
 	const connection = connectionForModel(model);
 	if (!connection) return unleased(model.id);
-	const info = metadata(model);
+	const info = modelRoute(model);
 	if (!info) return unleased(model.id);
 	options.signal?.throwIfAborted();
 	const managed = residencyManagedFor(info.lifecycle);
@@ -738,13 +726,13 @@ function routedControlModel(
 	deployment: RoutedLmStudioDeployment,
 	load: LmStudioLoad,
 ): Model<"openai-completions"> {
-	const info = metadata(model);
+	const info = modelRoute(model);
 	// The control model is keyed by LM Studio's own model key, so a context the
 	// operator pinned under the router alias is re-keyed for the residency rule.
 	const pinned = hasExplicitLmStudioContext(info?.lmstudio, model.id) && load.contextLength !== undefined;
 	const { headers: _routerHeaders, ...rest } = model;
 	// The router's credentials stay with the router; the LM Studio server gets none.
-	return {
+	const control: RoutedModel<"openai-completions"> = {
 		...rest,
 		id: deployment.modelKey,
 		provider: "lmstudio",
@@ -758,12 +746,13 @@ function routedControlModel(
 				...(pinned ? { models: { [deployment.modelKey]: { load: { contextLength: load.contextLength } } } } : {}),
 			},
 		},
-	} as Model<"openai-completions">;
+	};
+	return control;
 }
 
 /** Whether a LiteLLM route carries an LM Studio load profile PanCode may enforce. */
 export function routedLmStudioProfile(model: Model<Api>): LmStudioLoad | undefined {
-	const info = metadata(model);
+	const info = modelRoute(model);
 	if (info?.runtimeId !== "litellm" || !residencyManagedFor(info.lifecycle)) return undefined;
 	return effectiveLmStudioLoad(info.lmstudio, model.id);
 }
