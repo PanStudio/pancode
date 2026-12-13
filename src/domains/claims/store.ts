@@ -102,7 +102,7 @@ function siblingPath(logPath: string, suffix: string): string {
 	return logPath.replace(/\.jsonl$/u, `.${suffix}`);
 }
 
-export function claimsIndexPath(projectRoot: string): string {
+function claimsIndexPath(projectRoot: string): string {
 	return siblingPath(claimsLogPath(projectRoot), "index.json");
 }
 
@@ -169,7 +169,7 @@ export function claimsEvicted(projectRoot: string): { claims: number; path: stri
  *
  * - The edge state: each live claim as a subject (`ClaimEdgeSubject`) and the superseded set.
  *   A claim stays live while nothing superseded it or while it is the latest claim of its check, run and pinned
- *   conditions, which is all `deriveClaimEdges` ever matches against; older ones are dropped from the index, not the log.
+ *   conditions, which is all `deriveClaimEdgesFrom` ever matches against; older ones are dropped from the index, not the log.
  * - The contradictions still waiting for their regression line, so `recordClaims` reads the whole log only then.
  * - The current hypothesis revision of each slate entry and recent check starts, for `appendCheckStarts`.
  *
@@ -517,7 +517,7 @@ async function appendLines(project: string, lines: (context: AppendContext) => s
  * touches, not the log. Returns the edges written, per project the contradictions still awaiting a regression, and
  * the projects whose log this append took past the claim cap (`evictClaimsPastCap`).
  */
-async function appendClaimsIndexed(
+export async function appendClaimsIndexed(
 	records: ReadonlyArray<ClaimRecord>,
 ): Promise<{ edges: ClaimEdgeRecord[]; pending: Map<string, string[]>; overCap: string[] }> {
 	const byProject = new Map<string, ClaimRecord[]>();
@@ -559,13 +559,6 @@ export async function evictClaimsPastCap(project: string, cited: ReadonlySet<str
 	});
 	return evicted;
 }
-
-export async function appendClaims(records: ReadonlyArray<ClaimRecord>): Promise<ClaimEdgeRecord[]> {
-	return (await appendClaimsIndexed(records)).edges;
-}
-
-/** `appendClaims`, also returning the contradictions of each project that still await a regression line. */
-export { appendClaimsIndexed };
 
 /** Append regression records, which name what a contradiction did to memory, to their project's log. */
 export async function appendClaimRegressions(records: ReadonlyArray<ClaimRegressionRecord>): Promise<void> {
