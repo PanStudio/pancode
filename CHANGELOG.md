@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Parallel dispatches with external read roots now accept `review: false` instead of rejecting the call as requesting a review gate.
+
 - A session started in a repository subdirectory now loads `.pancode/verifiers.yaml` from the enclosing project root so declared checks, sweep runs, and dispatch verification sealing resolve from that root.
 - A proof verification check run against another checkout or worktree now snapshots its inputs and binds its read-only sandbox to that checkout instead of the session directory.
 - A tool result carrying an information-flow label no longer drops its instruction-shaped content warning.
