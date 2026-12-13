@@ -673,7 +673,7 @@ async function captureCompeteCandidates(input: {
 					commitMessage: authored.commitMessage,
 					summary: authored.summary,
 				}) ?? `pancode compete ${group} candidate ${candidateTag}`;
-			const baseWriteRoots = base.writeRoots ?? base.intent?.writeRoots;
+			const baseWriteRoots = base.intent?.writeRoots;
 			const mergeRoots =
 				baseWriteRoots !== undefined && baseWriteRoots.length > 0
 					? baseWriteRoots.map((entry) => resolve(worktree.path, entry))

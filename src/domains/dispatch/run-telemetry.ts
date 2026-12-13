@@ -72,7 +72,13 @@ function structuralFeed(body: RunEventJournalBody): StructuralRunFeedBody | null
 		case "journal_truncated":
 			return { kind: body.kind, reason: "per-run size cap", droppedFromSeq: body.droppedFromSeq };
 		case "event":
-			if (body.type === "text" || body.type === "text_delta" || body.type === "thinking_delta") return null;
+			if (
+				body.type === "text" ||
+				body.type === "text_delta" ||
+				body.type === "thinking_delta" ||
+				body.type === "pancode_model_call"
+			)
+				return null;
 			return {
 				kind: body.kind,
 				type: RUN_FEED_EVENTS.find((known) => known === body.type) ?? "unknown",

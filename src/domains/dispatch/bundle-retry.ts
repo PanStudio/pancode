@@ -213,7 +213,6 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		if (contextOverflow && !decision.retry) {
 			const plan = planOverflowRetry(
 				{
-					CONTEXT_OVERFLOW_RETRY,
 					agents,
 					failoverModeFor,
 					getEffectiveSettings,
@@ -357,8 +356,6 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		});
 		return { scheduled: true };
 	}
-
-	const CONTEXT_OVERFLOW_RETRY = "context-overflow";
 
 	function retryReasonKey(rootRunId: string, attempt: number): string {
 		return `${rootRunId}:${attempt}`;

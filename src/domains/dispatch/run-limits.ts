@@ -99,7 +99,7 @@ interface PlanCardLimitsInput {
 	budget: RunToolBudgetEnvelope;
 	/** Only a native worker's own loop applies the per-response limit. */
 	nativeWorker: boolean;
-	/** `safety.limits.workerResponseSeconds`. */
+	/** `safety.limits.workerResponseTimeoutMs`. */
 	responseSeconds: number;
 	/** The run's wall clock before the call's `timeout_ms` is known (`resolveRunWall`). */
 	wallMs: number;

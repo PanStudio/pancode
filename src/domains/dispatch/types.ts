@@ -452,7 +452,7 @@ export interface RunLedgerProjection {
 	board: { ledger: string; collective: string } | null;
 	readRoots: ReadonlyArray<string>;
 	writeRoots: ReadonlyArray<string>;
-	scopeSource: "intent" | "write-roots" | "read-roots" | "none";
+	scopeSource: "intent" | "read-roots" | "none";
 	/** Capabilities the run's envelope withheld, each with why and what would keep it (M7). */
 	withheld?: ReadonlyArray<import("./envelope.js").WithheldCapability>;
 }

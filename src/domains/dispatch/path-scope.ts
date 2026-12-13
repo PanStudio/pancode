@@ -3,7 +3,6 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import {
-	asDirectoryPathBoundary,
 	normalizePathBoundaryEntry,
 	PathBoundaryError,
 	pathBoundaryCovers,
@@ -39,14 +38,9 @@ type DispatchPathProvenanceSource =
 	| "intent.read_roots"
 	| "intent.write_roots"
 	| "intent.relevant_paths"
-	| "writeRoots"
 	| "task"
 	| "briefing";
-type DispatchPathProvenanceReason =
-	| "explicit_intent"
-	| "request_write_roots"
-	| "task_path_token"
-	| "briefing_path_token";
+type DispatchPathProvenanceReason = "explicit_intent" | "task_path_token" | "briefing_path_token";
 
 export interface DispatchPathProvenanceEvidence {
 	provenance: DispatchPathProvenanceKind;
@@ -626,17 +620,6 @@ function strictInferredPaths(
 
 function inferredPathScope(req: DispatchRequest, cwd: string): DispatchPathScope {
 	const workingEntries = new Map<string, DispatchPathProvenanceEntry>();
-	const writeEntries = new Map<string, DispatchPathProvenanceEntry>();
-	const writeEvidence: DispatchPathProvenanceEvidence = {
-		provenance: "derived",
-		source: "writeRoots",
-		confidence: "high",
-		reason: "request_write_roots",
-	};
-	for (const root of req.writeRoots ?? []) {
-		addProvenance(workingEntries, root, writeEvidence);
-		addProvenance(writeEntries, asDirectoryPathBoundary(resolvePathBoundary(cwd, root)), writeEvidence);
-	}
 	// One map across both fields, first field winning: an orchestrator that
 	// restates the file it is asking about quotes the same specifier in the task
 	// and in the briefing, and the notice must name it once rather than spend two
@@ -657,21 +640,17 @@ function inferredPathScope(req: DispatchRequest, cwd: string): DispatchPathScope
 		path: entry.path,
 		evidence: entry.evidence.map(cloneEvidence),
 	}));
-	const writeBoundaries = [...writeEntries.values()].map((entry) => ({
-		path: entry.path,
-		evidence: entry.evidence.map(cloneEvidence),
-	}));
 	return {
 		source: "inferred",
 		workingContextPaths: workingContext.map((entry) => entry.path),
-		writeBoundaries: writeBoundaries.map((entry) => entry.path),
+		writeBoundaries: [],
 		inferredOnlyPaths: [],
 		parentTokens: [...parentTokens.values()],
 		provenance: {
 			version: 1,
 			mode: "inferred",
 			workingContextPaths: workingContext,
-			writeBoundaries,
+			writeBoundaries: [],
 		},
 	};
 }
@@ -812,14 +791,7 @@ export function runLedgerProjection(
 		...(req.externalReadRoot !== undefined ? [req.externalReadRoot] : []),
 		...(req.extraReadRoots ?? []),
 	];
-	const source =
-		req.intent !== undefined
-			? "intent"
-			: (req.writeRoots?.length ?? 0) > 0
-				? "write-roots"
-				: externalReads.length > 0
-					? "read-roots"
-					: "none";
+	const source = req.intent !== undefined ? "intent" : externalReads.length > 0 ? "read-roots" : "none";
 	const readRoots = [...new Set([...(req.intent !== undefined ? req.intent.readRoots : []), ...externalReads])];
 	return {
 		version: 1,

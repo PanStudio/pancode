@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lstatSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { FleetHostSettings } from "../../core/defaults.js";
+import { expandHome } from "../../core/expand-home.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import { shellJoin, shellQuote } from "../../core/shell-quote.js";
@@ -69,8 +69,7 @@ function remoteRsyncOperand(host: string, path: string): string {
 
 /** Host paths travel relative to the SSH user's home, so `~/x` becomes `x` and needs no remote tilde expansion. */
 function sidePath(host: FleetHostSettings | null, path: string): string {
-	if (host === null)
-		return resolve(path === "~" ? homedir() : path.startsWith("~/") ? `${homedir()}${path.slice(1)}` : path);
+	if (host === null) return resolve(expandHome(path));
 	if (path === "~" || path === "~/") return ".";
 	return path.startsWith("~/") ? path.slice(2) : path;
 }

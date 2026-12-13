@@ -259,17 +259,26 @@ export function narrowDispatchIntentToReadOnly(intent: DispatchIntent): Dispatch
 	};
 }
 
-/** The same declaration with `writeRoots` replaced and its path provenance resealed. */
-export function withDispatchIntentWriteRoots(intent: DispatchIntent, roots: ReadonlyArray<string>): DispatchIntent {
+/** The same declaration (or a minimal empty one) with `writeRoots` replaced and its path provenance resealed. */
+export function withDispatchIntentWriteRoots(
+	intent: DispatchIntent | undefined,
+	roots: ReadonlyArray<string>,
+): DispatchIntent {
+	const readRoots = intent ? [...intent.readRoots] : [];
+	const relevantPaths = intent ? [...intent.relevantPaths] : [];
 	const writeRoots = [...new Set(roots)].sort(compareCodepoints);
 	return {
-		...intent,
+		version: 2,
+		readRoots,
 		writeRoots,
+		relevantPaths,
 		pathProvenance: declaredIntentPathProvenance({
-			readRoots: intent.readRoots,
+			readRoots,
 			writeRoots,
-			relevantPaths: intent.relevantPaths,
+			relevantPaths,
 		}),
+		expectedOutputs: intent ? [...intent.expectedOutputs] : [],
+		verification: intent ? intent.verification.map((entry) => ({ ...entry })) : [],
 	};
 }
 

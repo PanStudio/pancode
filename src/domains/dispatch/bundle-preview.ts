@@ -213,7 +213,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		// An external ACP agent runs its own tool loop, so PanCode cannot mediate
 		// per-tool writes and cannot honor write-root confinement. Fail closed
 		// rather than accept a guarantee we cannot keep.
-		if (req.writeRoots !== undefined && req.writeRoots.length > 0) {
+		if (req.intent !== undefined && req.intent.writeRoots.length > 0) {
 			throw new Error(
 				"dispatch: writeRoots cannot be enforced on an ACP delegation connection; the external agent runs its own tool surface. Dispatch to a native or claude-sdk worker.",
 			);

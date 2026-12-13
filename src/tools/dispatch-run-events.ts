@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TelemetryHub } from "../core/telemetry/hub.js";
-import { isRecord } from "../core/type-guards.js";
+import { errorText, isRecord } from "../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../core/worker-output.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { defaultRunEventJournal, type RunEventJournalSink } from "../domains/dispatch/run-event-journal.js";
@@ -111,10 +111,6 @@ interface DispatchRunEventRegistryOptions {
 const REGISTRY_FAILURE_OUTCOME = "failed";
 /** Outcome recorded when a result settled without a readable outcome field. */
 const REGISTRY_UNKNOWN_OUTCOME = "unknown";
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
 
 export function createDispatchRunEventRegistry(
 	options: DispatchRunEventRegistryOptions = {},

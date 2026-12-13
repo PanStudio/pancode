@@ -140,11 +140,10 @@ export function revisedStepRequest(
 ): DispatchRequest {
 	const next: DispatchRequest = { ...request, task: change.task ?? step.task };
 	if (change.writes === undefined) return next;
-	if (request.intent !== undefined) next.intent = withDispatchIntentWriteRoots(request.intent, change.writes);
-	if (change.writes.length > 0) {
-		next.writeRoots = [...change.writes];
-	} else {
-		delete next.writeRoots;
+	if (request.intent !== undefined || change.writes.length > 0) {
+		next.intent = withDispatchIntentWriteRoots(request.intent, change.writes);
+	}
+	if (change.writes.length === 0) {
 		next.readOnly = true;
 	}
 	return next;

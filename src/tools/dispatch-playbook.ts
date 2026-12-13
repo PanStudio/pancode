@@ -23,7 +23,6 @@ import {
 import type { FleetRunPreview, FleetRunPreviewResult } from "../domains/dispatch/fleet-run-preview.js";
 import { type DispatchIntent, normalizeDispatchIntent } from "../domains/dispatch/intent.js";
 import { requestedWriteNone } from "../domains/dispatch/obligation.js";
-import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
 import type { ToolCallDispatchLanding, ToolCallDispatchTask } from "../domains/middleware/types.js";
 import type { DependencyPlanAdmission } from "./dispatch-dependency-plan.js";
 import {
@@ -284,7 +283,7 @@ export function playbookHookLanding(
 					agent: step.agentId,
 					cwd,
 					writeRoots,
-					writeBoundaries: canonicalWriteRoots({ cwd, writeRoots }),
+					writeBoundaries: writeRoots.map((root) => canonicalizeExistingPath(resolve(cwd, root))),
 					worktree,
 					readOnly,
 				},

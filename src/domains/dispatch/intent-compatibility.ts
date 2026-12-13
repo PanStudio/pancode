@@ -24,7 +24,7 @@
  * which is what makes the version rules verifiable rather than environmental.
  */
 
-import { pathBoundaryCovers, resolvePathBoundary, writeRootsCover } from "../../core/path-boundary.js";
+import { pathBoundaryCovers, writeRootsCover } from "../../core/path-boundary.js";
 import { isRecord } from "../../core/type-guards.js";
 import { admissionDiagnostic } from "./admission-diagnostic.js";
 import { type DispatchIntent, isDispatchIntent } from "./intent.js";
@@ -50,8 +50,6 @@ type DispatchIntentCompatibilityCode =
 	| "intent_version_unsupported"
 	/** Present but not a normalized intent for a reason other than its version. */
 	| "intent_malformed"
-	/** Declared `intent.write_roots` and top-level `writeRoots` name different trees. */
-	| "intent_write_roots_contradiction"
 	/** A declared expected output lies outside every declared write root. */
 	| "intent_outputs_outside_write_roots"
 	/** Write roots declared on a request whose autonomy cannot write. */
@@ -69,12 +67,8 @@ interface DispatchIntentCompatibilityFinding {
 interface DispatchIntentCompatibilityInput {
 	/** The request's `intent` field exactly as the producer set it. */
 	intent?: unknown;
-	/** The request's top-level `writeRoots` field exactly as the producer set it. */
-	writeRoots?: unknown;
 	/** Request-level read-only restriction, when the producer set one. */
 	readOnly?: unknown;
-	/** Job cwd used to compare the two write declarations on one footing. */
-	cwd?: string;
 }
 
 function finding(code: DispatchIntentCompatibilityCode, detail: string): DispatchIntentCompatibilityFinding {
@@ -104,26 +98,6 @@ function versionFinding(value: Record<string, unknown>): DispatchIntentCompatibi
 	return finding(
 		"intent_version_unsupported",
 		`intent declares version ${version}; this build speaks dispatch intent version ${supported}. A stored plan or spec at another version is refused: re-declare read_roots, write_roots, relevant_paths, expected_outputs, and verification on a fresh dispatch call.`,
-	);
-}
-
-function topLevelWriteRoots(value: unknown): string[] | null {
-	if (!Array.isArray(value)) return null;
-	const roots = value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
-	return roots.length === value.length ? roots : null;
-}
-
-function writeRootsContradiction(
-	intent: DispatchIntent,
-	writeRoots: ReadonlyArray<string>,
-	cwd: string,
-): DispatchIntentCompatibilityFinding | null {
-	const resolve = (roots: ReadonlyArray<string>): string =>
-		JSON.stringify([...new Set(roots.map((root) => resolvePathBoundary(cwd, root)))].sort());
-	if (resolve(writeRoots) === resolve(intent.writeRoots)) return null;
-	return finding(
-		"intent_write_roots_contradiction",
-		`top-level writeRoots [${[...writeRoots].sort().join(", ")}] and intent.write_roots [${intent.writeRoots.join(", ")}] name different trees. Neither the union nor the top-level field wins: drop writeRoots and declare the exact write scope once in intent.write_roots.`,
 	);
 }
 
@@ -197,12 +171,6 @@ export function classifyDispatchIntentCompatibility(
 		return findings;
 	}
 	const intent = input.intent;
-	const cwd = typeof input.cwd === "string" && input.cwd.length > 0 ? input.cwd : process.cwd();
-	const topLevel = input.writeRoots === undefined ? null : topLevelWriteRoots(input.writeRoots);
-	if (topLevel !== null && topLevel.length > 0 && intent.writeRoots.length > 0) {
-		const contradiction = writeRootsContradiction(intent, topLevel, cwd);
-		if (contradiction !== null) findings.push(contradiction);
-	}
 	const outputs = outputsOutsideWriteRoots(intent);
 	if (outputs !== null) findings.push(outputs);
 	const authority = writeWithoutAuthority(intent, input.readOnly);
