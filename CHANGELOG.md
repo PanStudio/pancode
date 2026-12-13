@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- In the `Ctrl+G` menu, `b` now sends work to the background, like Alt+B, and `d` leaves an extension workspace (it was the other way round).
 - Alt+B sends the running `bash` command, or else the newest attached dispatch, to the background and says what is still in front; the hint row shows it while something can be sent back, the deck lists background commands in a SHELL row, and a notice names each one when it finishes. Word-left keeps Alt+Left and Ctrl+Left.
 - A finished background command is named once at the next tool call and collected into the next turn; Esc leaves background commands running and says so, and `/new`, `/resume` and fork stop the replaced conversation's commands with a notice.
 - `bash` takes `background: true` for a command that runs minutes: it returns at once as `sh-<n>`, keeps its sandbox and limits, and `monitor(mode="collect", batch_id="sh-<n>")` returns its exit code and output; `monitor` mode=list lists background commands.

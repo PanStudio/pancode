@@ -298,7 +298,7 @@ export const PANCODE_APP_KEYBINDINGS = {
 		scope: "composer",
 		kind: "send",
 		repeat: false,
-		leader: "d",
+		leader: "b",
 	},
 	"pancode.notifications.dismiss": {
 		defaultKeys: [],

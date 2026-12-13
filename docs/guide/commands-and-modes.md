@@ -826,7 +826,7 @@ Three rules cover every key:
 | `Alt+Q` | `q` | Open the queue navigator over the queued messages | |
 | `Alt+G` | `g` | Edit the expanded draft in `$VISUAL`/`$EDITOR` | |
 | `Alt+C` | `c` | Copy the proposed approval command to the system clipboard | |
-| `Alt+B` | `d` | Send the innermost running command or dispatch to the background | |
+| `Alt+B` | `b` | Send the innermost running command or dispatch to the background | |
 | — | `x` | Dismiss one notification | |
 | — | `y` | Toggle default and yolo autonomy for this session. Lowering is immediate. Raising opens a review that starts on keeping the current level and changes it only on **Raise to YOLO for this session**; the first switch to yolo shows its acceptance card instead | |
 <!-- keyboard-model:end -->

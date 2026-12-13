@@ -32,7 +32,7 @@ On an unidentified terminal (such as an SSH session with no `LC_TERMINAL`), PanC
 | `Alt+Q` | `q` | Queue navigator | |
 | `Alt+G` | `g` | Edit draft in `$VISUAL` or `$EDITOR` | |
 | `Ctrl+X` | | Clear draft (`Ctrl+_` undoes) | |
-| `Alt+B` | `d` | Send the innermost running command or dispatch to the background | |
+| `Alt+B` | `b` | Send the innermost running command or dispatch to the background | |
 | | `x` | Dismiss oldest notification | |
 | | `y` | Toggle default / YOLO autonomy for this session | |
 
