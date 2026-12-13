@@ -142,8 +142,6 @@ function unsentAgentDrafts(stateDir: string): ReportDraft[] {
 
 export function createReportTool(deps: ReportToolDeps): ToolSpec {
 	const now = deps.now ?? (() => new Date());
-	/** The draft this process wrote for each session: one a session. */
-	const sessionDrafts = new Map<string, string>();
 
 	const fingerprintFor = (sessionId: string | null, title: string): string => {
 		const version = deps.version;
@@ -199,13 +197,19 @@ export function createReportTool(deps: ReportToolDeps): ToolSpec {
 	const draft = async (args: ReportArgs): Promise<ToolResult> => {
 		const session = deps.session();
 		const sessionId = session?.id ?? null;
-		const existing = sessionId !== null ? sessionDrafts.get(sessionId) : undefined;
 		const unsent = unsentAgentDrafts(deps.stateDir);
-		const kept = existing ?? (unsent.length >= AGENT_DRAFT_LIMIT ? unsent[0]?.id : undefined);
-		if (kept !== undefined)
+		// Read the session rule from the store so a sent or forgotten draft frees the session (#45).
+		const waiting = sessionId !== null ? unsent.find((d) => d.sessionId === sessionId) : undefined;
+		if (waiting !== undefined)
 			return ok(
-				`A draft already waits for the operator: ${kept}. Do not write another; the operator reviews and sends it.`,
-				{ draftId: kept, created: false },
+				`Draft ${waiting.id} from this session is still unsent, so no second draft was written. When the operator has sent or forgotten it, call report again for the next one; tell them that and what the next report is about.`,
+				{ draftId: waiting.id, created: false },
+			);
+		const newest = unsent[0];
+		if (unsent.length >= AGENT_DRAFT_LIMIT && newest !== undefined)
+			return ok(
+				`${unsent.length} agent drafts already wait unsent on this machine (newest ${newest.id}), so no new draft was written. The operator sends or forgets one first.`,
+				{ draftId: newest.id, created: false },
 			);
 
 		const cwd = session?.cwd ?? process.cwd();
@@ -252,7 +256,6 @@ export function createReportTool(deps: ReportToolDeps): ToolSpec {
 		);
 		saveReportDraft(deps.stateDir, saved);
 		updateOutbox(deps.stateDir, saved.id, { kind: saved.kind, title: saved.title, state: "draft" });
-		if (sessionId !== null) sessionDrafts.set(sessionId, saved.id);
 		const notice = deps.openReview();
 		notice?.(saved.id);
 		return ok(`Saved as ${saved.id} for the operator to review. ${REPORT_NOT_YOURS} ${REPORT_SHARE_NOTE}`, {
