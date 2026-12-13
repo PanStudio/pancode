@@ -760,6 +760,9 @@ export async function runPancodeCommand(
 	let terminalLease: import("../interactive/terminal-lease.js").TerminalLease | undefined;
 	try {
 		if (interactive) {
+			// A Windows prompt before this (setup, home, trust) holds raw mode. The TUI restores the mode it found when it
+			// stops for an editor or a restart, so it has to find line mode (#53).
+			if (process.platform === "win32") (await import("./select.js")).releaseRawMode();
 			// Ask for the background before the lease owns stdin and before the
 			// theme is created, so the palette matches a dark or light terminal.
 			const { probeTerminalBackground } = await import("../core/terminal-background.js");
