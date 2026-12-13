@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `pancode telemetry consent --revoke` run inside a subdirectory covered by a parent workspace's consent now reports the covering workspace and exits 1 instead of saying no consent is recorded while capture continues.
+- Evicted and quarantined claims audit logs (`<digest>.evicted.jsonl` and `<digest>.quarantine.jsonl`) are now bounded to the newest 4 MiB per project instead of growing without bound.
+- `pancode report forget` and outbox pruning now remove `<id>.comment.md` files, and local bundles saved with offline `written` reports age out after 30 days.
+- Reports drafted from a running session now populate the Runtime field from the session connection's runtime instead of its connection id.
+- Diagnostic bundle summaries and consent text now state that bundle upload is turned off in this build and the file stays on this machine instead of asking agreement to delivery terms.
+- `pancode usage --repo` now attributes standalone runs evicted from the 1000-row run ledger using the workspace recorded in their retained run objects and notes how many could not be attributed when none was recorded, and the memory spend summary now caches unchanged telemetry scopes instead of rescanning the whole state directory on every journal write.
+- A transient failure opening the live session's telemetry journal now retries on the next call instead of stopping journaling for the rest of the session, and long-lived hosts bound memory for cold session views and quota history.
+- Telemetry from removed sessions is now pruned under the normal retention budget instead of being held forever, and a daily retention sweep interrupted while planning retries on the next run instead of skipping the day.
 - Under tmux, the private socket directory PanCode gives tool commands now lives under `run/` in the state directory instead of the system temp directory.
 - Lock contention errors on synchronous state-file locks (such as user-task updates) now include the holder's note alongside its pid and host.
 - A cancelled worker card whose reason wraps onto a second line now keeps muted cancelled styling and gutter rail instead of turning red like a failed run.

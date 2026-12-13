@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { isAbsolute, relative } from "node:path";
 import { canonicalJson } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
-import { relativePathEscapes } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
 import { containsInstructionMarkers } from "../../core/untrusted-content.js";
+import { projectPath } from "./capture.js";
 import { claimLogRecordId } from "./edges.js";
 import {
 	CLAIM_RECORD_VERSION,
@@ -35,12 +34,6 @@ function text(value: unknown): string | null {
 	const trimmed = value.trim();
 	if (trimmed.length === 0) return null;
 	return trimmed.length <= HYPOTHESIS_TEXT_MAX_CHARS ? trimmed : `${trimmed.slice(0, HYPOTHESIS_TEXT_MAX_CHARS - 3)}...`;
-}
-
-function projectPath(project: string, path: string): string {
-	if (!isAbsolute(path)) return path;
-	const inside = relative(project, path);
-	return inside.length > 0 && !relativePathEscapes(inside) ? inside : path;
 }
 
 /** A hypothesis record before the log decides whether it revises an earlier one; its id is set then. */

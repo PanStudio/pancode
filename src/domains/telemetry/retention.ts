@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, lstatSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { lstat, readdir, readFile, rmdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { unlinkedStateDirectory } from "../../core/state-boundary.js";
-import { clearAbandonedStateLock, stateLockIsAbandoned, tryWithStateFileLockSync } from "../../core/state-file-lock.js";
+import {
+	clearAbandonedStateLock,
+	StateFileLockTimeoutError,
+	stateLockIsAbandoned,
+	withStateFileLock,
+} from "../../core/state-file-lock.js";
 import {
 	TELEMETRY_BUNDLE_FILE,
 	TELEMETRY_JOURNAL_FILE,
@@ -50,7 +56,7 @@ interface PruneAction {
 	reason: PruneReason;
 	/** The session, run or process whose ownership is re-checked immediately before the delete. */
 	owner:
-		| { kind: "session"; directory: string; meta: string | null; journalStamp: JournalStamp }
+		| { kind: "session"; sessionId: string; directory: string; meta: string | null; journalStamp: JournalStamp }
 		| { kind: "run"; directory: string }
 		| { kind: "process"; directory: string };
 }
@@ -171,9 +177,18 @@ function locked(directory: string): boolean {
 	return existsSync(lock) && !stateLockIsAbandoned(lock);
 }
 
-/** Whether the session's owner may be alive; an unreadable or missing meta cannot rule it out. */
-async function sessionOwnerLive(meta: string | null): Promise<boolean> {
-	if (meta === null) return true;
+/** Whether the session's store records a live owner; an incomplete store scan or unreadable meta cannot rule one out. */
+async function sessionOwnerLive(
+	stateDir: string,
+	owner: Extract<PruneAction["owner"], { kind: "session" }>,
+): Promise<boolean> {
+	let meta = owner.meta;
+	if (meta === null) {
+		const { metas, complete } = await sessionMetas(stateDir);
+		if (!complete) return true;
+		meta = metas.get(owner.sessionId) ?? null;
+		if (meta === null) return false;
+	}
 	try {
 		return liveSessionOwner(JSON.parse(await readFile(meta, "utf8")) as Parameters<typeof liveSessionOwner>[0]) !== null;
 	} catch {
@@ -181,26 +196,57 @@ async function sessionOwnerLive(meta: string | null): Promise<boolean> {
 	}
 }
 
-/** Each session's `meta.json`, by id, across the session store's workspace buckets; the first bucket wins. */
-async function sessionMetas(stateDir: string): Promise<Map<string, string>> {
+/**
+ * Each session's `meta.json`, by id, across the session store's workspace buckets; the first bucket wins. `complete`
+ * is false whenever the store or a bucket cannot be enumerated cleanly, so unlisted sessions stay held.
+ */
+async function sessionMetas(stateDir: string): Promise<{ metas: Map<string, string>; complete: boolean }> {
 	const metas = new Map<string, string>();
 	const root = join(stateDir, "sessions");
-	for (const bucket of (await names(root)).sort()) {
-		if (!SAFE_ID.test(bucket) || !(await realDirectory(join(root, bucket)))) continue;
-		for (const sessionId of await names(join(root, bucket)))
-			if (SAFE_ID.test(sessionId) && !metas.has(sessionId))
-				metas.set(sessionId, join(root, bucket, sessionId, "meta.json"));
+	let buckets: string[];
+	try {
+		const rootStat = await lstat(root);
+		if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return { metas, complete: false };
+		buckets = await readdir(root);
+	} catch (error) {
+		return { metas, complete: (error as NodeJS.ErrnoException).code === "ENOENT" };
 	}
-	return metas;
+	let complete = true;
+	for (const bucket of buckets.sort()) {
+		if (!SAFE_ID.test(bucket)) continue;
+		const bucketPath = join(root, bucket);
+		try {
+			const stat = await lstat(bucketPath);
+			if (stat.isSymbolicLink()) {
+				complete = false;
+				continue;
+			}
+			if (!stat.isDirectory()) continue;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") complete = false;
+			continue;
+		}
+		let sessionIds: string[];
+		try {
+			sessionIds = await readdir(bucketPath);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") complete = false;
+			continue;
+		}
+		for (const sessionId of sessionIds)
+			if (SAFE_ID.test(sessionId) && !metas.has(sessionId)) metas.set(sessionId, join(bucketPath, sessionId, "meta.json"));
+	}
+	return { metas, complete };
 }
 
-/** The daily sweep's plan ran out of its budget; it gives up until the next day. */
+/** The host stopped the daily sweep while planning; it returns without stamping so the next run retries. */
 class PlanStopped extends Error {}
 
 async function readSessionTelemetry(
 	directory: string,
 	sessionId: string,
 	meta: string | null,
+	storeComplete: boolean,
 	stopped?: () => boolean,
 ): Promise<SessionTelemetry | null> {
 	const journalStamp = sessionJournalStamp(directory);
@@ -272,15 +318,17 @@ async function readSessionTelemetry(
 	if (session.lastWriteMs === 0)
 		session.lastWriteMs = Math.max(0, ...[...session.objects.values()].map((file) => file.mtimeMs));
 	if (locked(directory)) session.hold = "live";
-	else {
+	else if (meta !== null) {
 		try {
-			if (meta === null) throw new Error("no session store holds this session");
 			const owner = JSON.parse(await readFile(meta, "utf8")) as Parameters<typeof liveSessionOwner>[0];
 			if (liveSessionOwner(owner) !== null) session.hold = "live";
 		} catch {
-			// Without its meta the session's owner cannot be ruled out.
+			// An unreadable meta cannot rule the session's owner out.
 			session.hold ??= "unknown-owner";
 		}
+	} else if (!storeComplete) {
+		// An incomplete session store scan cannot prove no live owner holds this session.
+		session.hold ??= "unknown-owner";
 	}
 	return session;
 }
@@ -327,24 +375,33 @@ export async function planTelemetryPrune(
 	const plan: PrunePlan = { stateDir: resolve(stateDir), remove: [], held: [], standardBytes: 0, researchBytes: 0 };
 	const sessions: SessionTelemetry[] = [];
 	const sessionsRoot = telemetrySessionsDirectory(stateDir);
-	const metas = await sessionMetas(stateDir);
+	const { metas, complete: storeComplete } = await sessionMetas(stateDir);
 	for (const sessionId of unlinkedStateDirectory(stateDir, sessionsRoot) ? await names(sessionsRoot) : []) {
+		if (options.stopped?.()) throw new PlanStopped();
 		if (!SAFE_ID.test(sessionId)) continue;
 		const directory = join(sessionsRoot, sessionId);
 		if (!(await realDirectory(directory))) {
 			plan.held.push({ path: directory, reason: "symlink" });
 			continue;
 		}
-		const session = await readSessionTelemetry(directory, sessionId, metas.get(sessionId) ?? null, options.stopped);
+		const session = await readSessionTelemetry(
+			directory,
+			sessionId,
+			metas.get(sessionId) ?? null,
+			storeComplete,
+			options.stopped,
+		);
 		if (session) sessions.push(session);
 	}
 	const scopes = async (root: string): Promise<ScopeTelemetry[]> => {
 		const found: ScopeTelemetry[] = [];
+		if (options.stopped?.()) throw new PlanStopped();
 		if (!unlinkedStateDirectory(stateDir, root)) {
 			if (existsSync(root)) plan.held.push({ path: root, reason: "symlink" });
 			return found;
 		}
 		for (const id of await names(root)) {
+			if (options.stopped?.()) throw new PlanStopped();
 			if (!SAFE_ID.test(id)) continue;
 			if (!(await realDirectory(join(root, id)))) {
 				plan.held.push({ path: join(root, id), reason: "symlink" });
@@ -398,6 +455,7 @@ export async function planTelemetryPrune(
 		const reason: PruneReason = session.lastWriteMs < cutoff ? "expired" : "over-size";
 		const owner = {
 			kind: "session" as const,
+			sessionId: session.sessionId,
 			directory: session.directory,
 			meta: session.meta,
 			journalStamp: session.journalStamp,
@@ -449,6 +507,7 @@ export async function planTelemetryPrune(
 		}
 		const owner = {
 			kind: "session" as const,
+			sessionId: session.sessionId,
 			directory: session.directory,
 			meta: session.meta,
 			journalStamp: session.journalStamp,
@@ -489,7 +548,7 @@ export async function applyTelemetryPrune(
 	const result: PruneResult = { removed: [], skipped: [] };
 	const live = async (owner: PruneAction["owner"]): Promise<boolean> => {
 		if (locked(owner.directory)) return true;
-		return owner.kind === "session" && (await sessionOwnerLive(owner.meta));
+		return owner.kind === "session" && (await sessionOwnerLive(plan.stateDir, owner));
 	};
 	// One owner's files go together, so the liveness check stays fresh for every file it covers.
 	const batches = new Map<string, PruneAction[]>();
@@ -552,6 +611,11 @@ export async function applyTelemetryPrune(
 
 const SWEEP_INTERVAL_MS = DAY_MS;
 const SWEEP_BUDGET_MS = 2_000;
+/**
+ * Every daily sweep holds `prune.stamp.lock` through `withStateFileLock`, which refreshes the lock mtime every few
+ * seconds, so a foreign lock older than a minute was left by a holder that is gone on a shared filesystem.
+ */
+const SWEEP_FOREIGN_LEASE_MS = 60_000;
 
 /**
  * Retention passes over state other domains own that ages out with the telemetry journals. The composition that
@@ -584,44 +648,56 @@ export async function sweepTelemetryDaily(
 	const root = telemetryRoot(stateDir);
 	if (!unlinkedStateDirectory(stateDir, root)) return null;
 	const stamp = join(root, "prune.stamp");
-	const claim = tryWithStateFileLockSync(stamp, () => {
-		let last = Number.NaN;
-		try {
-			last = Number(readFileSync(stamp, "utf8").trim());
-		} catch {
-			// Never swept here.
-		}
-		if (Number.isFinite(last) && last <= nowMs && nowMs - last < SWEEP_INTERVAL_MS) return false;
-		writeFileSync(stamp, `${nowMs}\n`);
-		return true;
-	});
-	if (!claim.held || !claim.value) return null;
-	// Planning rescans the whole home each day, so it runs without the budget (only host shutdown stops it) and
-	// still yields per segment; a shared budget let a large home plan forever and never prune.
-	const hostStopped = () => options.stopped?.() === true;
-	let plan: PrunePlan;
 	try {
-		plan = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY, nowMs, { stopped: hostStopped });
+		return await withStateFileLock(
+			stamp,
+			async () => {
+				let last = Number.NaN;
+				try {
+					last = Number(readFileSync(stamp, "utf8").trim());
+				} catch {
+					// Never swept here.
+				}
+				if (Number.isFinite(last) && last <= nowMs && nowMs - last < SWEEP_INTERVAL_MS) return null;
+				// Planning rescans the whole home each day, so it runs without the budget (only host shutdown stops it) and
+				// still yields per segment; a shared budget let a large home plan forever and never prune.
+				const hostStopped = () => options.stopped?.() === true;
+				if (hostStopped()) return null;
+				let plan: PrunePlan;
+				try {
+					plan = await planTelemetryPrune(stateDir, DEFAULT_PRUNE_POLICY, nowMs, { stopped: hostStopped });
+				} catch (error) {
+					if (error instanceof PlanStopped) return null;
+					throw error;
+				}
+				if (hostStopped()) return null;
+				if (!unlinkedStateDirectory(stateDir, root)) return null;
+				safeResourceWrite(stamp, `${nowMs}\n`, { durable: false });
+				const deadline = performance.now() + (options.budgetMs ?? SWEEP_BUDGET_MS);
+				const result = await applyTelemetryPrune(plan, {
+					stopped: () => performance.now() > deadline || hostStopped(),
+				});
+				const workerArtifacts = options.pruners?.workerArtifacts;
+				if (workerArtifacts) {
+					// Worker artifacts age out with the run journals under their own budget (D1-5, FL-8).
+					const workerDeadline = performance.now() + (options.budgetMs ?? SWEEP_BUDGET_MS);
+					await workerArtifacts(stateDir, {
+						nowMs,
+						retentionMs: DEFAULT_PRUNE_POLICY.days * DAY_MS,
+						stopped: () => performance.now() > workerDeadline || hostStopped(),
+					}).catch(() => {});
+				}
+				// A deleted session's memory observations are orphans no session can read (C-35, orphans only). They share the
+				// removal budget: what is left after the journals goes on a later day.
+				await options.pruners
+					?.orphanedObservations?.(stateDir, () => performance.now() > deadline || hostStopped())
+					.catch(() => 0);
+				return result;
+			},
+			{ timeoutMs: 0, foreignExpiresMs: SWEEP_FOREIGN_LEASE_MS, note: "telemetry-daily-sweep" },
+		);
 	} catch (error) {
-		if (error instanceof PlanStopped) return null;
+		if (error instanceof StateFileLockTimeoutError) return null;
 		throw error;
 	}
-	const deadline = performance.now() + (options.budgetMs ?? SWEEP_BUDGET_MS);
-	const result = await applyTelemetryPrune(plan, { stopped: () => performance.now() > deadline || hostStopped() });
-	const workerArtifacts = options.pruners?.workerArtifacts;
-	if (workerArtifacts) {
-		// Worker artifacts age out with the run journals under their own budget (D1-5, FL-8).
-		const workerDeadline = performance.now() + (options.budgetMs ?? SWEEP_BUDGET_MS);
-		await workerArtifacts(stateDir, {
-			nowMs,
-			retentionMs: DEFAULT_PRUNE_POLICY.days * DAY_MS,
-			stopped: () => performance.now() > workerDeadline || hostStopped(),
-		}).catch(() => {});
-	}
-	// A deleted session's memory observations are orphans no session can read (C-35, orphans only). They share the
-	// removal budget: what is left after the journals goes on a later day.
-	await options.pruners
-		?.orphanedObservations?.(stateDir, () => performance.now() > deadline || hostStopped())
-		.catch(() => 0);
-	return result;
 }
