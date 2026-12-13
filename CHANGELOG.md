@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Two LM Studio connections on different machines with the same model loaded under its default name are no longer reported as LM Link peers of each other, so turns stop warning that a request may be served by the other machine.
 - On a LiteLLM connection whose servers report parallel slots per model, `/settings` now lists those per-model limits, the same bounds dispatch admits workers against.
 - A `codex-cli`, `pi-cli` or `opencode-cli` connection set to a model other than its built-in default no longer warns on every resolution that the model is missing from its live catalog: those CLIs list no models, and their one default is now shown as the runtime's own list.
 - `PANCODE_INTEROP_HOME` now also redirects where `/usage` reads the Claude Code, Codex CLI, Antigravity and Copilot sign-ins, as documented, and the Copilot quota row detects a sign-in kept under `$XDG_CONFIG_HOME/github-copilot` the way setup does.
