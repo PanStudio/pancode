@@ -178,12 +178,7 @@ export function sessionRoutes(
 				controls.release(params.id);
 				const owned = supervisor.activeChild(committed.sessionId);
 				if (owned) {
-					await controls.bindStarter(
-						committed.sessionId,
-						owned.workspaceId,
-						requestClient(context).clientId,
-						owned.client,
-					);
+					await controls.bindStarter(committed.sessionId, owned.workspaceId, requestClient(context).clientId, owned.client);
 				}
 			}
 			return committed;

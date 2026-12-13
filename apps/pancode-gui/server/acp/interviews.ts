@@ -92,8 +92,7 @@ export class Interviews {
 	 * - Refused/failed (`ok: false`): leaves the round open if not withdrawn; finishes cleanup only if withdrawn.
 	 */
 	finishDirectAnswer(attempt: DirectInterviewAttempt, accepted: boolean) {
-		const pending =
-			this.pending?.round.id === attempt.guiId ? this.pending : this.withdrawnInflight.get(attempt.guiId);
+		const pending = this.pending?.round.id === attempt.guiId ? this.pending : this.withdrawnInflight.get(attempt.guiId);
 		if (!pending) return;
 		pending.inflightDirect = Math.max(0, pending.inflightDirect - 1);
 		if (accepted) {

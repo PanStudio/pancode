@@ -239,8 +239,7 @@ export class Permissions {
 	 * - Refusals (`accepted === false`) leave `this.pending` open and untouched unless already withdrawn.
 	 */
 	finishDirectDecision(attempt: DirectPermissionAttempt, accepted: boolean) {
-		const pending =
-			this.pending?.value.id === attempt.guiId ? this.pending : this.withdrawnInflight.get(attempt.guiId);
+		const pending = this.pending?.value.id === attempt.guiId ? this.pending : this.withdrawnInflight.get(attempt.guiId);
 		if (!pending) return;
 		pending.inflightDirect = Math.max(0, pending.inflightDirect - 1);
 		if (accepted) {
@@ -311,9 +310,7 @@ export class Permissions {
 		const withdrawn = Value.Clean(PermissionWithdrawal, structuredClone(value));
 		if (!checkSchema(PermissionWithdrawal, withdrawn) || withdrawn.sessionId !== sessionId) return;
 		const pending =
-			this.pending?.hostRequestId === withdrawn.requestId
-				? this.pending
-				: this.awaitingOutcome.get(withdrawn.requestId);
+			this.pending?.hostRequestId === withdrawn.requestId ? this.pending : this.awaitingOutcome.get(withdrawn.requestId);
 		if (!pending) return;
 		this.take(pending);
 		this.awaitingOutcome.delete(withdrawn.requestId);

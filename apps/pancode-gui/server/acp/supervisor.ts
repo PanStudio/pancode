@@ -410,9 +410,16 @@ export class Supervisor {
 		let job = this.waking.get(id);
 		if (!job) {
 			job = this.track(
-				openSession(this, this.snapshot(id).workspaceId, id, true, undefined, async ({ sessionId, workspaceId, client }) => {
-					await this.onControlChildWoken?.(sessionId, workspaceId, client);
-				}),
+				openSession(
+					this,
+					this.snapshot(id).workspaceId,
+					id,
+					true,
+					undefined,
+					async ({ sessionId, workspaceId, client }) => {
+						await this.onControlChildWoken?.(sessionId, workspaceId, client);
+					},
+				),
 			)
 				.then(() => undefined)
 				.finally(() => this.waking.delete(id));
@@ -520,13 +527,9 @@ export class Supervisor {
 	): { readonly linkId: string; readonly grantId: string } | undefined {
 		if (!entry.client.capabilities.control) return control;
 		if (!control) {
-			throw new AppProblem(
-				"conflict",
-				"A current host control grant is required for this action.",
-				undefined,
-				undefined,
-				{ controlRefusal: true },
-			);
+			throw new AppProblem("conflict", "A current host control grant is required for this action.", undefined, undefined, {
+				controlRefusal: true,
+			});
 		}
 		return control;
 	}
@@ -908,12 +911,7 @@ export class Supervisor {
 			throw new AppProblem("conflict", "This PanCode build cannot change one waiting message.");
 		const version = ++entry.queueVersion;
 		entry.queueEmpty = null;
-		const result = await this.projected(
-			id,
-			queue.edit,
-			{ sessionId: id, ...body, ...controlMeta },
-			QueueEditResult,
-		);
+		const result = await this.projected(id, queue.edit, { sessionId: id, ...body, ...controlMeta }, QueueEditResult);
 		if (version === entry.queueVersion) entry.queueEmpty = result.entries.length === 0;
 		return result;
 	}
@@ -922,11 +920,7 @@ export class Supervisor {
 	 * a turn ends the child, so the line is recorded as a turn of its own: the frames land in it and
 	 * Stop cancels it like any other.
 	 */
-	shell(
-		id: string,
-		body: Static<typeof ShellRequest>,
-		control?: { readonly linkId: string; readonly grantId: string },
-	) {
+	shell(id: string, body: Static<typeof ShellRequest>, control?: { readonly linkId: string; readonly grantId: string }) {
 		const entry = this.entries.get(id);
 		if (!entry || entry.closing || this.snapshot(id).state !== "open")
 			throw new AppProblem("conflict", "Session is not available for a shell line.");
@@ -1402,13 +1396,7 @@ export class Supervisor {
 			const argv = body.argv ?? [];
 			if (argv.some((arg) => /[\r\n]/u.test(arg)))
 				throw new AppProblem("validation", "Command arguments cannot contain line breaks.");
-			const { turnId } = this.startTurn(
-				id,
-				`/${body.command}${argv.length ? ` ${argv.join(" ")}` : ""}`,
-				[],
-				[],
-				control,
-			);
+			const { turnId } = this.startTurn(id, `/${body.command}${argv.length ? ` ${argv.join(" ")}` : ""}`, [], [], control);
 			await entry.prompt;
 			const turn = this.snapshot(id).turns.find((row) => row.id === turnId);
 			return {

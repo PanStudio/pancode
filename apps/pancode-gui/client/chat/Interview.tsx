@@ -131,15 +131,7 @@ function InterviewDialog({
 	const completed = round.questions.filter((question, index) => answerReady(question, answers[index])).length;
 	const submission = interviewSubmission(round.questions, answers);
 	const send = useMutation({
-		mutationFn: ({
-			body,
-			key,
-			grantId,
-		}: {
-			body: InterviewSubmission;
-			key: string;
-			grantId: string | null;
-		}) =>
+		mutationFn: ({ body, key, grantId }: { body: InterviewSubmission; key: string; grantId: string | null }) =>
 			client.call(
 				routes.answerInterview,
 				{ params: { id: sessionId, roundId: round.id }, query: {}, body },

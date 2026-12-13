@@ -51,12 +51,7 @@ export const PermissionWithdrawal = Type.Object(
 		requestId: Type.String({ minLength: 1, maxLength: 128 }),
 		settled: Type.Optional(Type.Literal(true)),
 		status: Type.Optional(
-			Type.Union([
-				Type.Literal("granted"),
-				Type.Literal("denied"),
-				Type.Literal("expired"),
-				Type.Literal("cancelled"),
-			]),
+			Type.Union([Type.Literal("granted"), Type.Literal("denied"), Type.Literal("expired"), Type.Literal("cancelled")]),
 		),
 		decidedBy: Type.Optional(Type.String({ maxLength: 128 })),
 	},

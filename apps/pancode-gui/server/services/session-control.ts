@@ -319,14 +319,9 @@ export class SessionControls {
 		let job!: Promise<OwnedLinkBinding>;
 		job = (async (): Promise<OwnedLinkBinding> => {
 			const raw = await child.request<unknown>(ACP_CONTROL_LINK_OPEN_METHOD, openParams);
-			const opened = parseControl(
-				AcpControlLinkOpenResultSchema,
-				raw,
-				"PanCode returned an invalid host link response.",
-			);
+			const opened = parseControl(AcpControlLinkOpenResultSchema, raw, "PanCode returned an invalid host link response.");
 			const current = this.bindings.get(key);
-			const supersededByStarter =
-				current !== undefined && !current.closed && current.child === child && current.isStarter;
+			const supersededByStarter = current !== undefined && !current.closed && current.child === child && current.isStarter;
 			const cancelled =
 				record.retired ||
 				this.children.get(sessionId) !== record ||
@@ -418,13 +413,9 @@ export class SessionControls {
 			);
 		}
 		if (!capturedGrantId) {
-			throw new AppProblem(
-				"conflict",
-				"A current host control grant is required for this action.",
-				undefined,
-				undefined,
-				{ controlRefusal: true },
-			);
+			throw new AppProblem("conflict", "A current host control grant is required for this action.", undefined, undefined, {
+				controlRefusal: true,
+			});
 		}
 		const res = parseControl(
 			AcpControlStateResultSchema,

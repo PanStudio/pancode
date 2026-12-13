@@ -36,8 +36,7 @@ export const EMPTY_HOME_DRAFT: HomeDraft = {
 };
 const id = (value: unknown): value is string =>
 	typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(value);
-const grant = (value: unknown): value is string =>
-	typeof value === "string" && /^[\x21-\x7e]{1,128}$/u.test(value);
+const grant = (value: unknown): value is string => typeof value === "string" && /^[\x21-\x7e]{1,128}$/u.test(value);
 
 /** Storage is untrusted and optional. Editable text must never invalidate a sound pending command. */
 export function decodeHomeDraft(raw: string | null): HomeDraft {

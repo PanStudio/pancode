@@ -198,15 +198,7 @@ function ElicitationDialog({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a stage change replaces the visible heading.
 	useEffect(() => heading.current?.focus(), [stage]);
 	const send = useMutation({
-		mutationFn: ({
-			body,
-			key,
-			grantId,
-		}: {
-			body: ElicitationSubmission;
-			key: string;
-			grantId: string | null;
-		}) =>
+		mutationFn: ({ body, key, grantId }: { body: ElicitationSubmission; key: string; grantId: string | null }) =>
 			client.call(
 				routes.answerElicitation,
 				{ params: { id: sessionId, promptId: prompt.id }, query: {}, body },

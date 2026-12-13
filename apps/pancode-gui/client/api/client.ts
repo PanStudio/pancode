@@ -94,9 +94,7 @@ export function createClient(
 			// admitting a write, including a restart that raced the preflight response.
 			const commandEpoch = expectedEpoch ?? epoch;
 			const sessionParam =
-				route.method !== "GET" &&
-				route.path.startsWith("/api/sessions/:id") &&
-				route.path !== "/api/sessions/:id/control"
+				route.method !== "GET" && route.path.startsWith("/api/sessions/:id") && route.path !== "/api/sessions/:id/control"
 					? (input.params as Record<string, unknown>).id
 					: undefined;
 			// Explicit `null` means the originating action had no grant: never fall back to a fresh cached grant.

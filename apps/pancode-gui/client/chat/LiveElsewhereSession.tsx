@@ -231,7 +231,12 @@ export function LiveElsewhereSession({
 	const [handoverTarget, setHandoverTarget] = useState<WatchedHandoverSelection | null>(null);
 	const [questionDrafts, setQuestionDrafts] = useState<Record<string, WatchedQuestionDraft[]>>({});
 	const [actionError, setActionError] = useState<string | null>(null);
-	const activeTarget = useRef({ workspaceId, sessionId, subscriptionId: observe.subscriptionId, linkId: observe.linkId });
+	const activeTarget = useRef({
+		workspaceId,
+		sessionId,
+		subscriptionId: observe.subscriptionId,
+		linkId: observe.linkId,
+	});
 	activeTarget.current = { workspaceId, sessionId, subscriptionId: observe.subscriptionId, linkId: observe.linkId };
 
 	const isCurrentMutation = (sent: WatchedSessionActionBody, targetWorkspaceId: string, targetSessionId: string) => {

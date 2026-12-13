@@ -25,7 +25,10 @@ export function useSessionControl(client: Client, sessionId: string, live: boole
 	const params = { id: sessionId };
 	const control = useQuery({
 		queryKey: ["session-control", sessionId],
-		queryFn: () => client.call(routes.sessionControl, { params, query: {}, body: {} }),
+		queryFn: async () => {
+			const incoming = await client.call(routes.sessionControl, { params, query: {}, body: {} });
+			return mergeSessionControl(queries.getQueryData<SessionControl>(["session-control", sessionId]), incoming, "query");
+		},
 		enabled: live,
 	});
 	const transfer = useMutation({
@@ -97,9 +100,7 @@ export function ControlTransferControls({
 					disabled={transfer.isPending}
 					onChange={(event) => {
 						const picked = state.targets.find((target) => target.linkId === event.target.value);
-						setSelection(
-							picked ? { sessionId, grantId: state.grantId, linkId: picked.linkId, label: picked.label } : null,
-						);
+						setSelection(picked ? { sessionId, grantId: state.grantId, linkId: picked.linkId, label: picked.label } : null);
 					}}
 				>
 					<option value="">Choose watcher…</option>

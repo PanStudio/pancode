@@ -108,9 +108,7 @@ export const ElicitationWithdrawal = Type.Object(
 		elicitationId: ElicitationId,
 		settled: Type.Optional(Type.Literal(true)),
 		completed: Type.Optional(Type.Literal(true)),
-		action: Type.Optional(
-			Type.Union([Type.Literal("accept"), Type.Literal("decline"), Type.Literal("cancel")]),
-		),
+		action: Type.Optional(Type.Union([Type.Literal("accept"), Type.Literal("decline"), Type.Literal("cancel")])),
 		status: Type.Optional(Type.Union([Type.Literal("cancelled"), Type.Literal("expired")])),
 	},
 	closed,

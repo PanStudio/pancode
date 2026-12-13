@@ -86,7 +86,11 @@ export async function openSession(
 	existingId?: string,
 	resume = false,
 	label?: string,
-	onReady?: (child: { readonly sessionId: string; readonly workspaceId: string; readonly client: AcpClient }) => Promise<void>,
+	onReady?: (child: {
+		readonly sessionId: string;
+		readonly workspaceId: string;
+		readonly client: AcpClient;
+	}) => Promise<void>,
 ) {
 	if (host.stopping) throw new AppProblem("unavailable", "The server is shutting down.");
 	if (existingId && (host.entries.has(existingId) || host.loading.has(existingId)))

@@ -51,9 +51,7 @@ export const InterviewWithdrawal = Type.Object(
 		sessionId: Id,
 		interviewId: Type.String({ minLength: 1, maxLength: 128 }),
 		settled: Type.Optional(Type.Literal(true)),
-		status: Type.Optional(
-			Type.Union([Type.Literal("answered"), Type.Literal("cancelled"), Type.Literal("expired")]),
-		),
+		status: Type.Optional(Type.Union([Type.Literal("answered"), Type.Literal("cancelled"), Type.Literal("expired")])),
 	},
 	closed,
 );
