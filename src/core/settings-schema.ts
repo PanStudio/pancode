@@ -1353,21 +1353,23 @@ export const SETTINGS_SCHEMA = {
 							],
 						},
 						defaults: {
-							place: at("advanced", "External agent timing"),
 							fields: {
 								connectTimeoutMs: {
 									check: int(1, MAX_TIMER_DELAY_MS),
 									default: DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS,
+									place: at("advanced", "External agent timing"),
 									flags: ["menu", "portable"],
 								},
 								turnTimeoutMs: {
 									check: int(0, MAX_TIMER_DELAY_MS),
 									default: DEFAULT_DELEGATION_TURN_TIMEOUT_MS,
+									place: at("advanced", "External agent timing"),
 									flags: ["menu", "portable"],
 								},
 								permissionTimeoutMs: {
 									check: int(1, MAX_TIMER_DELAY_MS),
 									default: DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS,
+									place: at("advanced", "External agent timing"),
 									flags: ["menu", "portable"],
 								},
 								toolGovernance: {
