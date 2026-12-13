@@ -1113,7 +1113,7 @@ export function runStagingCommandSync(
 		spawnOptions,
 	);
 	if (sandbox.kind === "sandboxed") sandbox.afterExit();
-	const spawnFailed = result.pid === undefined || result.pid === 0;
+	const spawnFailed = result.pid === undefined || result.pid <= 0;
 	launch.settle({
 		outcome: spawnFailed ? "launch-failed" : "ran",
 		exitCode: result.status,
@@ -1121,8 +1121,8 @@ export function runStagingCommandSync(
 			? null
 			: writeDeniedHint(facts, result.status, () => `${result.stderr ?? ""}\n${result.stdout ?? ""}`, sandboxWriteRefused),
 	});
-	// The leader is reaped, so what is left in its group is only what it started.
-	if (result.pid !== undefined && process.platform !== "win32") {
+	// The leader is reaped, so what is left in its group is only what it started; pid 0 means spawn failed.
+	if (result.pid !== undefined && result.pid > 0 && process.platform !== "win32") {
 		try {
 			process.kill(-result.pid, 0);
 			process.kill(-result.pid, "SIGKILL");
