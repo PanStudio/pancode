@@ -12,11 +12,10 @@ import type { MemoryCommitScope, MemoryCommitState } from "../commit-state.js";
 import type { KeptLesson } from "../lesson-projection.js";
 import type { TaskMemoryTelemetryTier } from "../memory-events.js";
 import type { TaskMemoryEntry, TaskMemorySnapshot } from "../task-bank.js";
-import {
-	TASK_MEMORY_POLICY_DEFAULT_TIMEOUT_MS,
-	type TaskMemoryPolicyReason,
-	type TaskMemoryPolicyResult,
-	type TaskMemoryTrajectoryStep,
+import type {
+	TaskMemoryPolicyReason,
+	TaskMemoryPolicyResult,
+	TaskMemoryTrajectoryStep,
 } from "../task-memory-policy.js";
 import type { TaskMemoryActivityEvent } from "../task-memory-status.js";
 import { positiveInteger } from "../util.js";
@@ -27,10 +26,6 @@ import type {
 	MemoryInterventionSettings,
 	MemoryInterventionTriggerReason,
 } from "./types.js";
-
-const MEMORY_INTERVENTION_DEFAULT_WINDOW_STEPS = 8;
-const MEMORY_INTERVENTION_DEFAULT_MAX_TOKENS = 2_000;
-const MEMORY_INTERVENTION_DEFAULT_EVERY_N_TOOLS = 10;
 
 export const noTokens: Fact<number> = { kind: "absent", reason: "not-applicable" };
 
@@ -301,11 +296,11 @@ export function interventionSettings(scope: InterventionScope): Omit<
 		enabled: live?.enabled ?? deps.enabled ?? true,
 		everyNTools: Math.max(
 			2,
-			positiveInteger(live?.everyNTools ?? deps.everyNTools, MEMORY_INTERVENTION_DEFAULT_EVERY_N_TOOLS),
+			positiveInteger(live?.everyNTools ?? deps.everyNTools, DEFAULT_SETTINGS.context.memory.cadenceToolCalls),
 		),
-		windowSteps: positiveInteger(live?.windowSteps ?? deps.windowSteps, MEMORY_INTERVENTION_DEFAULT_WINDOW_STEPS),
-		maxTokens: positiveInteger(live?.maxTokens ?? deps.maxTokens, MEMORY_INTERVENTION_DEFAULT_MAX_TOKENS),
-		timeoutMs: positiveInteger(live?.timeoutMs ?? deps.timeoutMs, TASK_MEMORY_POLICY_DEFAULT_TIMEOUT_MS),
+		windowSteps: positiveInteger(live?.windowSteps ?? deps.windowSteps, DEFAULT_SETTINGS.context.memory.trajectorySteps),
+		maxTokens: positiveInteger(live?.maxTokens ?? deps.maxTokens, DEFAULT_SETTINGS.context.memory.maxOutputTokens),
+		timeoutMs: positiveInteger(live?.timeoutMs ?? deps.timeoutMs, DEFAULT_SETTINGS.context.memory.timeoutMs),
 		surfaces: {
 			correct: live?.surfaces?.correct ?? deps.surfaces?.correct ?? DEFAULT_SETTINGS.context.memory.surfaces.correct,
 			bank: live?.surfaces?.bank ?? deps.surfaces?.bank ?? DEFAULT_SETTINGS.context.memory.surfaces.bank,

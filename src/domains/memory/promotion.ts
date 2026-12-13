@@ -197,7 +197,7 @@ export function memoryRecordFromPromotion(
  * evidence identity reads a receipt, so `cd <root> && pnpm test` claims `pnpm test`; a ref for a command with no
  * evidence identity of its own (`cd <root> && pnpm test` read without the root) names its span by the text hash.
  *
- * A record stores the claim it was built with; this runs when it is built, and once in the memory store upgrade.
+ * A record stores the claim it was built with; this runs when it is built.
  */
 export function claimFromEvidence(
 	lesson: string,

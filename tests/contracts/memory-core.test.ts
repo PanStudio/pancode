@@ -398,8 +398,6 @@ describe("memory guardian gate", () => {
 		// The store reads one shape: another envelope version is refused, and a record in an older shape is set aside and
 		// dropped by the next write.
 		const legacyDir = scratch();
-		const portRef = sourceEvidenceRef("README.md", "the port is 8080");
-		const shortRef = (ref: string) => ref.slice(0, ref.indexOf("#") + 17);
 		const legacy: MemoryRecord = {
 			id: "mem-00000000000000a1",
 			scope: "repo",
@@ -422,13 +420,6 @@ describe("memory guardian gate", () => {
 				observations: [{ at, sessionId: "l0", kind: "delivered" }],
 			},
 			{ ...legacy, id: "mem-00000000000000a3", key: "unscoped", observations: [{ at, sessionId: "l5", kind: "held" }] },
-			{
-				...legacy,
-				id: "mem-00000000000000a4",
-				key: "port",
-				lesson: "README.md says the port is 8080.",
-				evidenceRefs: [shortRef(portRef)],
-			},
 		];
 		const legacyPath = join(legacyDir, "memory", "records.json");
 		mkdirSync(join(legacyDir, "memory"), { recursive: true });

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import type { MemoryDeliveryMode, MemoryLessonsMode } from "../../core/defaults.js";
+import { DEFAULT_SETTINGS, type MemoryDeliveryMode, type MemoryLessonsMode } from "../../core/defaults.js";
 import { unboundTelemetrySession } from "../../core/telemetry/producer.js";
 import type { FoldPlannerView } from "../context/index.js";
 import { foldProjection } from "../context/index.js";
@@ -660,7 +660,10 @@ export class MemoryRuntime implements MemoryObservationCommands {
 				settings ??
 				(() => {
 					const live = this.#infrastructure?.settings();
-					return { maxTokens: live?.maxOutputTokens ?? 2000, timeoutMs: live?.timeoutMs ?? 60_000 };
+					return {
+						maxTokens: live?.maxOutputTokens ?? DEFAULT_SETTINGS.context.memory.maxOutputTokens,
+						timeoutMs: live?.timeoutMs ?? DEFAULT_SETTINGS.context.memory.timeoutMs,
+					};
 				}),
 			getKeptLessons: () => this.keptLessons(),
 			sideRoleBusy: () => this.#activeClassifyCalls > 0 || this.#controller !== null,

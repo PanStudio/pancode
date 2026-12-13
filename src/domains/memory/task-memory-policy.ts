@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
 import type { CallFailureRecord } from "../../core/call-failure.js";
+import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import type { BackgroundSurfaceId, MemorySurfaceId } from "../../core/side-surfaces.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import type { CallMessageObserver } from "../../core/telemetry/producer.js";
@@ -27,16 +28,6 @@ import { rejectReminder, rejectStoredContent, stripBoundaryControlTokens } from 
 import { hasExactKeys, nonEmptyString, positiveInteger } from "./util.js";
 
 const TASK_MEMORY_POLICY_MAX_OPERATIONS = 8;
-/**
- * Fallback deadline for a caller that supplies no timeout, which is the
- * middleware constructed without settings and `runTaskMemoryPolicy` called
- * directly.
- *
- * This must equal the settings default in `src/core/defaults.ts`; a contract
- * test pins the pair. Two numbers for one setting means any path that misses
- * the settings object silently gets the one nobody chose.
- */
-export const TASK_MEMORY_POLICY_DEFAULT_TIMEOUT_MS = 60_000;
 
 export interface TaskMemoryTrajectoryStep {
 	step: number;
@@ -406,7 +397,7 @@ export async function runTaskMemoryPolicy(
 ): Promise<TaskMemoryPolicyResult> {
 	const controller = new AbortController();
 	const timeoutMs =
-		positiveInteger(input.timeoutMs, TASK_MEMORY_POLICY_DEFAULT_TIMEOUT_MS) + (client.loadAllowanceMs?.() ?? 0);
+		positiveInteger(input.timeoutMs, DEFAULT_SETTINGS.context.memory.timeoutMs) + (client.loadAllowanceMs?.() ?? 0);
 	const timeoutMarker = Symbol("task-memory-timeout");
 	let timer: NodeJS.Timeout | undefined;
 	const cancelledMarker = Symbol("task-memory-cancelled");
