@@ -23,12 +23,10 @@ export interface LocalServerMeta {
 	tailnetError?: string | null;
 }
 
-/** Readiness checks are the sole app-owned socket client: fixed loopback, fixed path, no redirects. */
-export async function localServerReady(port: number, token: string) {
-	return (await findLocalServer(port, token)) !== null;
-}
-
-/** The app configured for `port`, wherever it is listening: its own port first, then the documented fallback. */
+/**
+ * The app configured for `port`, wherever it is listening: its own port first, then the documented fallback.
+ * Readiness checks are the sole app-owned socket client: fixed loopback, fixed path, no redirects.
+ */
 export async function findLocalServer(port: number, token: string) {
 	for (const candidate of listenPorts(port)) {
 		const meta = await localServerMeta(candidate, token);
