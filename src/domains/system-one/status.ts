@@ -10,8 +10,21 @@ import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifes
 import { type ResolvedDecideEngine, resolveDecideRoutes } from "./selection.js";
 
 export interface RuntimeLookup {
-	get(id: string): { readonly id: string; readonly decide?: unknown } | null;
+	get(id: string): {
+		readonly id: string;
+		readonly decide?: unknown;
+		readonly defaultCapabilities?: { readonly chat?: boolean };
+	} | null;
 }
+
+/** Builtin runtimes whose defaultCapabilities declare `chat: false` (used on cold status without live runtimes). */
+const COLD_NO_CHAT_RUNTIMES: ReadonlySet<string> = new Set([
+	"systemone",
+	"typesafe-jev",
+	"llamacpp-completion",
+	"llamacpp-embed",
+	"llamacpp-rerank",
+]);
 
 interface StatusInput {
 	readonly settings: Readonly<PancodeSettings>;
@@ -45,7 +58,24 @@ function routeReading(input: StatusInput, resolved: ResolvedDecideEngine): { act
 	const refusal = input.refusedEngines?.get(resolved.name);
 	if (refusal !== undefined) return { problem: refusal };
 	const runtimeId = resolved.connection.runtime;
-	const required = findBuiltinRuntimeBootMetadata(runtimeId)?.credentialsEnvVar;
+	const bootMeta = findBuiltinRuntimeBootMetadata(runtimeId);
+	const runtime = input.runtimes?.get(runtimeId);
+	if (input.runtimes !== undefined && runtime === null) {
+		return { problem: `runtime '${runtimeId}' is not registered` };
+	}
+	if (resolved.engine.kind === "systemone") {
+		const decides = runtime !== undefined && runtime !== null ? runtime.decide !== undefined : bootMeta?.decides === true;
+		if (!decides) return { problem: `runtime '${runtimeId}' does not answer typed decisions` };
+	} else {
+		const runtimeHasChat =
+			runtime?.defaultCapabilities?.chat !== undefined
+				? runtime.defaultCapabilities.chat
+				: !COLD_NO_CHAT_RUNTIMES.has(bootMeta?.id ?? runtimeId);
+		if (!runtimeHasChat && resolved.connection.capabilities?.chat !== true) {
+			return { problem: `runtime '${runtimeId}' has no chat wire` };
+		}
+	}
+	const required = bootMeta?.credentialsEnvVar;
 	if (required !== undefined && input.hasCredential?.(runtimeId, required) === false) {
 		return { problem: `${required} is not set` };
 	}

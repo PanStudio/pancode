@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `systemOne.engines.<name>.kind` now selects the engine wire kind in System One route resolution, so declaring `kind: llm` on a decide-capable connection uses the chat wire and declaring an incompatible kind on a runtime reports it as unavailable.
 - Observe-only `on_compaction` command hooks now run through the asynchronous process-group command runner instead of blocking the event loop synchronously, so a slow hook, a grandchild holding stdout or a child that ignores `SIGTERM` no longer freezes the TUI during compaction.
 - `git switch -f`, `git switch --force` and `git switch --discard-changes` now take an immediate workspace snapshot before running, so `/rewind` keeps edits made earlier in the turn.
 - Project settings hot reload now works when PanCode starts in a subfolder of a repository, watching the project `.pancode/` directory that the layered settings reader resolves rather than only `cwd/.pancode`.
