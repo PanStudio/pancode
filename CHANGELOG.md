@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `pancode --help` now lists `systemone`, `pancode help --json` reports accurate command effects and exit code 75 for `fleet wait` and `upgrade`, and the command manifest now includes `gui --tailnet`, `gui background install --tailnet`, and `session attach --protocol`.
+- `pancode memory list --approved-by operator` now includes unstamped approved lessons as documented, `pancode session export --format jsonl` resolves its default `.pancode/exports/` target from the project root, `pancode playbook new --from` discovers built-in playbooks from disk, and `pancode telemetry verify` resolves session names and prefixes and exits 1 on a missing or unreadable scope.
+- `pancode session start --request-id` now removes ended start receipts and sweeps expired receipts older than 24 hours from the live-session directory.
 - `pancode run -o <directory>` now refuses with exit 2 and an `io` diagnostic (with its JSON envelope in JSON formats) instead of crashing with an uncaught directory-removal error.
 - `pancode run --task-file` without `--trust-task-file` now also refuses envelopes that set `output.lastMessage`, `steerChannel`, or `attachments` whose paths are absolute or point outside the run directory.
 - `pancode run --steer-channel` now validates that the channel can be opened before boot in text mode as well as JSON mode, exiting 2 with `io` instead of spending a turn and dropping steers.
