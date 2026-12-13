@@ -45,7 +45,7 @@ export interface TaskRow {
 	readonly state: TaskState;
 	/** ISO time of the latest activity, when one is known. */
 	readonly at: string | undefined;
-	/** A saved task another process holds open; opening it shows its history and a Take over choice. */
+	/** A saved task another process holds open; opening it shows its history and lets this window watch it live. */
 	readonly liveElsewhere?: LiveElsewhere;
 	/** A saved session whose ledger or metadata this build cannot read. */
 	readonly unreadable?: boolean;

@@ -27,7 +27,7 @@ export function liveElsewhereLabel(live: LiveElsewhere, since: string): string {
 	return `${WHERE[live.surface]} since ${since}`;
 }
 
-/** Read-only explanation when another process holds this session open (kill-to-take-over is retired). */
+/** Read-only explanation when another process holds this session open. */
 export function liveElsewhereExplanation(live: LiveElsewhere, showingLive: boolean): string {
 	return showingLive
 		? `Watching live from pid ${live.pid} on ${live.host}.`

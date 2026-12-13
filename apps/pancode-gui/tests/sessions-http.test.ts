@@ -483,8 +483,6 @@ describe("saved session history over shared reads lane", () => {
 		assert.equal(unregistered?.host, "far-host");
 		assert.equal(unregistered?.pid, 4242);
 		assert.equal(unregistered?.surface, "process");
-		// No live record means no heartbeat to ask through, so Take over is refused rather than guessed.
-		assert.equal(unregistered?.canTakeOver, false);
 		// Opening it asks whether this server holds it, and that answer is never a 404 in the browser console.
 		const presence = await h.request("/api/sessions/seeded-3/presence");
 		assert.equal(presence.status, 200, await presence.clone().text());
@@ -511,15 +509,13 @@ describe("saved session history over shared reads lane", () => {
 		const loaded = await h.post("/api/sessions/seeded-3/load", { workspaceId: workspace.id });
 		assert.equal(loaded.status, 409, await loaded.clone().text());
 		assert.deepEqual(await h.files.read("children"), []);
-		const refused = await h.post(`/api/workspaces/${workspace.id}/sessions/seeded-3/take-over`, {});
-		assert.equal(refused.status, 409, await refused.clone().text());
 		const transcript = await json(
 			await h.request(`/api/workspaces/${workspace.id}/sessions/seeded-3/transcript`),
 			routes.storedTranscript.response,
 		);
 		assert.match(transcript.markdown, /Draft the methods section figures/);
 		assert.equal(transcript.truncated, false);
-		// A fresh heartbeat from the holder's terminal makes it a terminal holder that Take over can ask to end.
+		// A fresh heartbeat from the holder's terminal makes it a terminal holder.
 		const startedAt = new Date(Date.now() - 600_000).toISOString();
 		const livePath = join(h.home.path, "state", "live", "seeded-3.json");
 		await mkdir(join(h.home.path, "state", "live"), { recursive: true });
@@ -545,7 +541,6 @@ describe("saved session history over shared reads lane", () => {
 		assert.equal(registered?.surface, "terminal");
 		assert.equal(registered?.since, startedAt);
 		assert.equal(registered?.stale, false);
-		assert.equal(registered?.canTakeOver, true);
 	});
 
 	test("saved history redacts URL credentials in names and previews and reports the current route after a model switch", {
