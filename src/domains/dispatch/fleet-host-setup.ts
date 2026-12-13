@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
 import type { FleetHostSettings } from "../../core/defaults.js";
+import { shellQuote } from "../../core/shell-quote.js";
 import {
 	describeFleetHostCheckout,
 	describeFleetHostSync,
@@ -39,12 +40,20 @@ interface FleetHostSetupResult {
 	steps?: string[];
 }
 
+const MANAGED_CLI_PATH_RE = /^\/.*\/workers\/[0-9a-f]{64}\/node_modules\/\.bin\/pancode$/u;
+const CONTROL_CHARS = /\p{Cc}/u;
+
 /** Entries setup may replace: the remote PATH default and installs that setup itself made. */
 function setupManagesEntry(host: FleetHostSettings): boolean {
 	const entry = host.pancodeEntry?.trim();
 	if (entry === undefined || entry === "" || entry === "pancode worker") return true;
-	// An install lives under workers/<sha256> of the host's own PanCode data directory, which differs per host.
-	return /^(["'])[^"']*\/workers\/[0-9a-f]{64}\/node_modules\/\.bin\/pancode\1 worker$/u.test(entry);
+	if (!entry.endsWith(" worker")) return false;
+	const cliPart = entry.slice(0, -" worker".length);
+	if (cliPart.length < 2 || !cliPart.startsWith("'") || !cliPart.endsWith("'")) return false;
+	const unquoted = cliPart.slice(1, -1).replaceAll("'\\''", "'");
+	if (shellQuote(unquoted) !== cliPart) return false;
+	if (CONTROL_CHARS.test(unquoted)) return false;
+	return MANAGED_CLI_PATH_RE.test(unquoted);
 }
 
 function destination(host: FleetHostSettings): string {

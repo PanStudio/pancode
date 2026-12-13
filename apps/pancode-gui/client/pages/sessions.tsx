@@ -204,7 +204,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 		queryFn: ({ signal }) => locateTask(client, id, signal),
 		enabled: notOpen,
 		retry: false,
-		staleTime: Number.POSITIVE_INFINITY,
+		staleTime: 0,
 		refetchOnMount: "always",
 		refetchInterval: (query) => (query.state.data?.row?.liveElsewhere ? 30_000 : false),
 	});

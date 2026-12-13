@@ -61,7 +61,7 @@ import {
 	isVisibleContent,
 } from "../harmony-stream.js";
 import { modelAdmissionReporter } from "../model-admission.js";
-import { captureErrorBody, restoreTruncatedErrorBody } from "../provider-error-body.js";
+import { observeErrorBody, restoreTruncatedErrorBody } from "../provider-error-body.js";
 import { deferResponseDeadline } from "../response-deadline.js";
 import type { RelayStage } from "../stream-relay.js";
 import { relayStream, retryOnce } from "../stream-relay.js";
@@ -134,7 +134,7 @@ interface ResponseModelIdCapture {
 	backendTimings: BackendCompletionTimings | null;
 	backendTimingsSource: BackendTimingsSource | null;
 	gatewayRouting: ModelRoutingObservation | null;
-	/** Latest non-2xx body, read from a clone before the SDK truncates its copy. */
+	/** Latest non-2xx body, observed in flight before the SDK truncates its copy. */
 	errorBody: string | null;
 	/** Whole-response frames seen on the wire, in order; null when frames were not requested. */
 	diffusionFrames: DiffusionFrame[] | null;
@@ -369,14 +369,19 @@ async function captureResponseModelId(
 		capture.gatewayRouting = liteLLMRoutingFromHeaders(response.headers);
 	}
 	capture.nonStreamBody = null;
-	// Await the clone read here while the fetch call is still async so the
-	// relay stage's synchronous error hook can restore truncated SDK messages.
-	if (!response.ok) capture.errorBody = await captureErrorBody(response);
+	capture.errorBody = null;
 	if (!response.body) return response;
-	if (!response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")) {
-		return response.ok && streaming ? sniffNonEventStreamBody(response, capture) : response;
+	// Observe non-2xx bodies through a non-blocking passthrough so fetch returns
+	// immediately and capture.errorBody is populated before response.text() resolves.
+	const observed = !response.ok
+		? observeErrorBody(response, (body) => {
+				capture.errorBody = body;
+			})
+		: response;
+	if (!observed.headers.get("content-type")?.toLowerCase().includes("text/event-stream")) {
+		return observed.ok && streaming ? sniffNonEventStreamBody(observed, capture) : observed;
 	}
-	return observeEventStream(response, capture);
+	return observeEventStream(observed, capture);
 }
 
 function adaptOutgoingToolArgumentsFormat(
