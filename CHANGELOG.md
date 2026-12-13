@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A file written by the write, edit or artifact tool lands in the directory that was checked, even when that directory is moved or replaced by a link during the write. On Linux, a directory that cannot be opened for reading no longer takes such a write.
 - A release is live on GitHub and pancode.dev about a minute after it is approved. npm follows a few minutes later and carries `latest` only; the `beta` label on npm is gone, while `--channel beta` keeps working for installer installs.
 - The browser can take over a running session without ending it. A second tab or device joins as a read-only viewer, the holder hands control to a chosen viewer, any pending question stays open for the new holder, and only the owner can reclaim control after a disconnect.
 

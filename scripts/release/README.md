@@ -65,6 +65,11 @@ If `tested run` fails, its log names the reason. A push run that is still going:
 
 After finishing a release line, create the next version branch from `main` and set the next development version.
 
+Then delete what the release finished, so that a branch that still exists always means work that has not landed:
+
+- The version branch just released stays until the next release ships, as the place for an urgent fix. Delete the version branch before it, on GitHub and locally; its release tag keeps every commit. The `version-branches` ruleset forbids deleting a version branch, so save the ruleset's JSON, set its enforcement to `disabled`, delete with `git push origin --force-with-lease=<branch>:<sha> :<branch>`, set enforcement back to `active` and compare the ruleset with the saved JSON.
+- Delete every lane branch that landed, together with its worktree. A branch kept on purpose has its reason written down where the leads keep their notes.
+
 ### The first release of a package name
 
 npm trusted publishing cannot create a package, so the first version of `@panstudio/pancode` is published by hand. Set `ARTIFACT_ID` to the ID printed by `tested run`, then use that archive:

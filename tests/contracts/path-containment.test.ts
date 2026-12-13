@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
+	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -261,6 +263,26 @@ describe("symlink escape admission", () => {
 		strictEqual(result.kind, "error");
 		if (result.kind === "error") match(result.message, /where its extension hooks judged it; refused/u);
 		strictEqual(existsSync(join(root, "other", "probe.txt")), false);
+	});
+
+	it("publishes into the checked directory when a link takes its place before the rename", async () => {
+		const data = join(root, "data");
+		mkdirSync(join(base, "other"));
+		const publish = publishFileAtomically(join(data, "notes.txt"), "notes\n", {
+			beforeRename: () => {
+				renameSync(data, join(root, "moved"));
+				symlinkSync(join(base, "other"), data, "dir");
+			},
+		});
+		if (process.platform === "linux") {
+			await publish;
+			strictEqual(readFileSync(join(root, "moved", "notes.txt"), "utf8"), "notes\n");
+		} else {
+			// The directory cannot be pinned here, so the publish is refused.
+			await rejects(publish, /its directory changed after it was checked/u);
+			strictEqual(existsSync(join(root, "moved", "notes.txt")), false);
+		}
+		deepStrictEqual(readdirSync(join(base, "other")), []);
 	});
 
 	it("keeps plain missing files and missing directories on the deepest real parent", () => {

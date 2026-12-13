@@ -28,7 +28,7 @@ const OPTIONAL_LEAD =
 	/^(?:(?:ok(?:ay)?|alright|all\s+right|cool|great|nice|awesome|perfect|got\s+it|gotcha|sounds\s+good|ah|oh|hey|well|so|yep|yeah)[\s,]+)+/iu;
 
 const THANKS_SIGN_OFF =
-	/^(?:thanks?(?:\s+you)?|thank\s+you|thx|ty|cheers|appreciate\s+it|much\s+appreciated)(?:[\s,]+(?:so\s+much|a\s+lot|again|panos|mate|man|buddy|for\s+now|that'?s\s+(?:all|it)(?:\s+for\s+now)?|all\s+(?:good|done)(?:\s+for\s+now)?|we'?re\s+(?:good|done)(?:\s+for\s+now)?|nothing\s+else|have\s+a\s+good\s+one|take\s+care|see\s+(?:ya|you)|bye|goodbye))*$/iu;
+	/^(?:thanks?(?:\s+you)?|thank\s+you|thx|ty|cheers|appreciate\s+it|much\s+appreciated)(?:[\s,]+(?:so\s+much|a\s+lot|again|panos|mate|man|buddy|for\s+now|that'?s\s+(?:all|it)|all\s+(?:good|done)|we'?re\s+(?:good|done)|nothing\s+else|have\s+a\s+good\s+one|take\s+care|see\s+(?:ya|you)|bye|goodbye))*$/iu;
 
 const CLOSING_SIGN_OFF =
 	/^(?:that'?s\s+(?:all|it)(?:\s+for\s+now)?|all\s+done(?:\s+for\s+now)?|done\s+for\s+now|nothing\s+else|we'?re\s+(?:good|done)(?:\s+for\s+now)?|all\s+good\s+for\s+now|bye|goodbye|see\s+(?:ya|you)(?:\s+later)?|catch\s+you\s+later|later|signing\s+off|peace\s+out)$/iu;
