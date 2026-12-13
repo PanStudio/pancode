@@ -75,7 +75,7 @@ Diagnostic toggles default off and activate on `1`:
 
 - `PANCODE_PROFILE_COMPARE`: logs configured routes missing from or differing from `models/profiles.yaml`, once per process ([extension.ts](../../src/domains/providers/extension.ts)).
 - `PANCODE_TRACE_BOOT`: stamps `[pancode:boot] +<ms> <phase>` lines to stderr ([boot-trace.ts](../../src/core/boot-trace.ts)).
-- `PANCODE_TIMING`: prints startup timing summary on non-interactive bannered boot ([orchestrator.ts](../../src/entry/orchestrator.ts)).
+- `PANCODE_TIMING`: `1` prints the startup timing summary ([pipeline.ts](../../src/entry/boot/pipeline.ts)).
 - `PANCODE_DEBUG_SHUTDOWN`: logs shutdown hook timings/diagnostics ([termination.ts](../../src/core/termination.ts), [domain-loader.ts](../../src/core/domain-loader.ts)).
 - `PANCODE_HOOK_BUDGET_DEBUG`: records and prints every hook-budget overrun after a hook's warmup calls. Without it, an occasional overrun only counts toward the rolling window, and only steady-state slowness and stalls (10 times the budget or more) are recorded ([runtime.ts](../../src/domains/middleware/runtime.ts)).
 - `PANCODE_CONFIG_DEBUG`: prints full error/stack when settings hot-reload watcher fails instead of one summary line ([watcher.ts](../../src/domains/config/watcher.ts)).
@@ -150,7 +150,7 @@ Written without backticks because `check-hygiene` scans `src/` and `scripts/buil
 | PANCODE_RELEASE_TARBALL | [ci.mjs](https://github.com/PanStudio/pancode/blob/main/scripts/ci/ci.mjs) | Path of the built npm tarball the package tests install; set by `pnpm run ci` and the CI test jobs. |
 | PANCODE_PANTERM_DIR | [panterm.mjs](https://github.com/PanStudio/pancode/blob/main/scripts/release/panterm.mjs) | Local directory (or `path.delimiter`-separated list of directories) holding prebuilt `panterm-<version>-<target>.(tar.gz\|zip)` archives ingested into release builds alongside `--panterm-dir`. |
 
-Desktop app test fixtures also read PANCODE_WEB_COMMAND_LOG, PANCODE_WEB_COMMAND_SCENARIO, PANCODE_WEB_FIXTURE_LOG, PANCODE_WEB_FIXTURE_SCENARIO, PANCODE_WEB_FIXTURE_ROUTE, PANCODE_WEB_FIXTURE_PROMPT_TURNS, PANCODE_WEB_FIXTURE_REPLAY_TURNS, PANCODE_WEB_FIXTURE_LIBRARY_RELOAD, and PANCODE_TEST_OPENAI_KEY (unused in production builds).
+Desktop app test fixtures also read PANCODE_WEB_COMMAND_LOG, PANCODE_WEB_COMMAND_SCENARIO, PANCODE_WEB_FIXTURE_LOG, PANCODE_WEB_FIXTURE_SCENARIO, PANCODE_WEB_FIXTURE_ROUTE, PANCODE_WEB_FIXTURE_PROMPT_TURNS, PANCODE_WEB_FIXTURE_REPLAY_TURNS, PANCODE_WEB_FIXTURE_HUB_RELOAD, PANCODE_WEB_FIXTURE_TELEMETRY, PANCODE_WEB_FIXTURE_READOUTS_BAD, and PANCODE_TEST_OPENAI_KEY (unused in production builds).
 
 ## Test-only (`src/`)
 

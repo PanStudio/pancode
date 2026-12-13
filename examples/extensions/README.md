@@ -85,8 +85,7 @@ allowlist. Workspace reads are declared; network and direct writes are disabled.
 
 `peer-guard/` provides `/ext:peer-guard:claim <path>`, `release <path>` and a
 `claims` table. Its awaited write/edit hook blocks exact canonical workspace
-paths claimed by a different owner within ten minutes; `claimMinutes` is the
-manifest default and can be varied in test fixtures. The shared store is scoped
+paths claimed by a different owner within ten minutes. The shared store is scoped
 to this extension and PanCode state home. Claims use compare-and-set updates,
 resolve existing symlink parents, expire on read, and can be renewed or released
 by their owner. Claims require an established PanCode session: before the first turn, commands

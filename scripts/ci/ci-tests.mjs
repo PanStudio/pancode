@@ -192,7 +192,9 @@ const liveGroups = new Set();
 const killGroup = (pid) => {
 	try {
 		process.kill(-pid, "SIGKILL");
-	} catch {}
+	} catch {
+		// Process group may already have exited; ignore ESRCH.
+	}
 };
 // Each file's group is its own, so a terminal's Ctrl-C never reaches it: the runner passes it on.
 const interrupted = (signal) => {

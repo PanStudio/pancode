@@ -101,7 +101,7 @@
 			"name": "extension-authoring",
 			"source": "./hub/packs/skills/meta/extension-authoring",
 			"description": "Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.",
-			"version": "0.1.13",
+			"version": "0.1.14",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -198,7 +198,7 @@
 			"name": "panvoice",
 			"source": "./hub/packs/skills/workflow/panvoice",
 			"description": "Puts a PanCode session on the operator's phone with PanVoice: installs the daemon, opens the phone line with /attach pair, and explains what a call can do, including which approvals a spoken yes may answer. Not for building a voice client; read references/attach-line.md for the attach wire.",
-			"version": "0.1.0",
+			"version": "0.1.1",
 			"category": "communications",
 			"license": "LicenseRef-PanCode-1.0"
 		},

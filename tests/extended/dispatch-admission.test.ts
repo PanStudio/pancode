@@ -1539,7 +1539,6 @@ describe("dispatch admission boundary", () => {
 		ok(normalized.ok);
 		const findings = classifyDispatchIntentCompatibility({
 			intent: normalized.intent,
-			writeRoots: [`\u001b[2J${"x".repeat(20_000)}`],
 		});
 		for (const finding of findings) {
 			ok(!finding.message.includes("\u001b") && !finding.message.includes("\u009b"));

@@ -11,13 +11,8 @@ interface Claim {
 type Claims = Record<string, Claim>;
 const STORE_KEY = "claims";
 const MAX_CLAIMS = 100;
-
-function leaseMs(ctx: ExtensionContextV2): number {
-	const minutes = ctx.options.claimMinutes;
-	if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes < 0.1 || minutes > 1440)
-		throw new Error("claimMinutes must be between 0.1 and 1440.");
-	return minutes * 60000;
-}
+const CLAIM_MINUTES = 10;
+const LEASE_MS = CLAIM_MINUTES * 60000;
 function contained(root: string, target: string): boolean {
 	const relative = path.relative(root, target);
 	return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
@@ -59,12 +54,11 @@ async function owner(ctx: ExtensionContextV2): Promise<string> {
 	}
 	throw new Error("Session identity changed repeatedly; retry the command.");
 }
-function activeClaims(value: unknown, ctx: ExtensionContextV2): Claims {
+function activeClaims(value: unknown): Claims {
 	if (value === undefined) return {};
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid claims store.");
 	const result: Claims = {};
-	const now = Date.now(),
-		age = leaseMs(ctx);
+	const now = Date.now();
 	for (const [file, raw] of Object.entries(value)) {
 		const claim = raw as Partial<Claim> | null;
 		if (
@@ -75,7 +69,7 @@ function activeClaims(value: unknown, ctx: ExtensionContextV2): Claims {
 			!Number.isFinite(claim.at)
 		)
 			throw new Error("Invalid claim record.");
-		if (claim.at <= now && now - claim.at < age) result[file] = { owner: claim.owner, at: claim.at };
+		if (claim.at <= now && now - claim.at < LEASE_MS) result[file] = { owner: claim.owner, at: claim.at };
 	}
 	if (Object.keys(result).length > MAX_CLAIMS) throw new Error("Claims exceed the 100-row example limit.");
 	return result;
@@ -91,7 +85,7 @@ async function change(ctx: ExtensionContextV2, args: string, release: boolean): 
 	const mine = await owner(ctx);
 	for (let attempt = 0; attempt < 8; attempt++) {
 		const current = await ctx.store.get<Claims>(STORE_KEY);
-		const claims = activeClaims(current.value, ctx);
+		const claims = activeClaims(current.value);
 		const prior = claims[file];
 		if (prior && prior.owner !== mine)
 			return reply(`Cannot ${release ? "release" : "claim"} ${file}: claimed by another session (${prior.owner}).`);
@@ -103,7 +97,7 @@ async function change(ctx: ExtensionContextV2, args: string, release: boolean): 
 		}
 		ctx.signal.throwIfAborted();
 		if ((await ctx.store.set(STORE_KEY, claims, { ifVersion: current.version })).ok)
-			return reply(release ? `Released ${file}.` : `Claimed ${file} for ${ctx.options.claimMinutes} minutes.`);
+			return reply(release ? `Released ${file}.` : `Claimed ${file} for ${CLAIM_MINUTES} minutes.`);
 	}
 	return reply("The shared store kept changing; no claim change was confirmed. Retry the command.");
 }
@@ -112,13 +106,13 @@ export default function extension(api: ExtensionApiV2): void {
 	api.handle("claim", (args, ctx) => change(ctx, args, false));
 	api.handle("release", (args, ctx) => change(ctx, args, true));
 	api.handle("claims", async (_args, ctx) => {
-		const claims = activeClaims((await ctx.store.get<Claims>(STORE_KEY)).value, ctx);
+		const claims = activeClaims((await ctx.store.get<Claims>(STORE_KEY)).value);
 		const rows = Object.entries(claims)
 			.sort(([left], [right]) => left.localeCompare(right))
 			.map(([file, claim]) => [
 				file.slice(0, 2000),
 				claim.owner.slice(0, 120),
-				`${Math.ceil((leaseMs(ctx) - (Date.now() - claim.at)) / 60000)} min`,
+				`${Math.ceil((LEASE_MS - (Date.now() - claim.at)) / 60000)} min`,
 			]);
 		return {
 			text: rows.length
@@ -140,7 +134,7 @@ export default function extension(api: ExtensionApiV2): void {
 		} catch {
 			return {};
 		}
-		const claim = activeClaims((await ctx.store.get<Claims>(STORE_KEY)).value, ctx)[file];
+		const claim = activeClaims((await ctx.store.get<Claims>(STORE_KEY)).value)[file];
 		if (!claim || (ctx.snapshot.sessionId !== null && claim.owner === (await owner(ctx)))) return {};
 		return {
 			effects: [

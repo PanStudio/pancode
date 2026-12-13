@@ -196,7 +196,7 @@ Dispatched workers obey `fleet.permissions.mode` (`judge` default, `deny`, `main
 | `doctor` | `--json` | `{ ok, fix, deep, findings: [{ ok, name, level, detail }] }`. |
 | `upgrade`, `reset`, `uninstall` | `--json` | `{ command, title, method?, status ("success"\|"skipped"\|"dry-run"\|"error"), items, steps, warnings, errors, advice, summary? }` ([install-presenter.ts](../../src/cli/install-presenter.ts)). |
 | `session list` | `--json` | `{ stateDir, staleAfterMs, sessions: [{ ..., attachAvailable, ageMs, skewMs, state }], malformed, clockOffsetMs }` ([session.ts](../../src/cli/session.ts)). |
-| `session attach` | `--json [--protocol 1\|2]` | NDJSON attach wire events (`{ v, type, ... }`, protocol v1 by default unless `--protocol 2` is passed); stdin sends one JSON command per line ([session-attach.ts](../../src/cli/session-attach.ts)). |
+| `session attach` | `--json` | NDJSON attach wire events (`{ v, type, ... }`, attach protocol v2); stdin sends one JSON command per line ([session-attach.ts](../../src/cli/session-attach.ts)). |
 | `routes` | `--json` | Effective route table (`pancode routes --json`), single-role explanation (`--why <role>`), scoped edit result (`set`/`clear`/`use`, including `shadowedBy` when shadowed), or computed plan (`plan [--apply]`) ([routes.ts](../../src/cli/routes.ts)). |
 | `session terminate` | `--json` | `{ id, host, pid, action ("requested"\|"signaled"\|"released"\|"refused"), message, ageMs, ... }`. |
 | `fleet events` | `--json` | Verbatim hash-chained NDJSON journal lines (`--follow` streams until `fleet_sealed`). |

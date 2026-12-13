@@ -203,7 +203,7 @@ describe("worker boundary", () => {
 		const drift = verifyWorkerAttestation({ ...attestation, toolSignature: "changed" } as never, approved);
 		strictEqual(drift.ok, false);
 		// FL-21: same tool names under different schemas (another build on a fleet host) is drift too.
-		match(approved.toolSchemaSignature ?? "", /^[0-9a-f]{64}$/u);
+		match(approved.toolSchemaSignature, /^[0-9a-f]{64}$/u);
 		const schemaDrift = verifyWorkerAttestation(
 			{ ...attestation, toolSchemaSignature: "0".repeat(64) } as never,
 			approved,
