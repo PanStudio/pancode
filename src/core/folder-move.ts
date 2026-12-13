@@ -26,3 +26,33 @@ export function folderMoveEntry(
 		data: { from, to },
 	};
 }
+
+/**
+ * Returns the newest folder-move record when no message entry follows it in file order (#31).
+ * Stopping at the first message from the end ensures the model reminder fires at most once,
+ * whichever boot path opens the forked session.
+ */
+export function pendingFolderMove(
+	entries: ReadonlyArray<{ kind: string; customType?: string; data?: unknown }>,
+): { from: string; to: string } | null {
+	for (let i = entries.length - 1; i >= 0; i -= 1) {
+		const entry = entries[i];
+		if (!entry) continue;
+		if (entry.kind === "message") return null;
+		if (entry.kind !== "custom" || entry.customType !== FOLDER_MOVE_CUSTOM_TYPE) continue;
+		const data = entry.data;
+		if (
+			typeof data === "object" &&
+			data !== null &&
+			"from" in data &&
+			"to" in data &&
+			typeof data.from === "string" &&
+			typeof data.to === "string" &&
+			data.from.length > 0 &&
+			data.to.length > 0
+		) {
+			return { from: data.from, to: data.to };
+		}
+	}
+	return null;
+}
