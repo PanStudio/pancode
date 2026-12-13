@@ -164,6 +164,8 @@ export interface SettingsLeafNode extends NodeFacts {
 	readonly labels?: Readonly<Record<string, string>>;
 	/** The order a picker offers the values in, where it differs from the check's order. */
 	readonly shown?: readonly string[];
+	/** Suggested preset values a picker offers for an open-valued setting, in display order. */
+	readonly presets?: readonly string[];
 }
 
 export interface SettingsMapNode extends NodeFacts {
@@ -219,9 +221,27 @@ const at = (area: SettingsAreaId, group: string): SettingsPlacement => ({ area, 
 const ON_OFF = { on: "On", off: "Off" } as const;
 const FALSE_FIRST = ["false", "true"] as const;
 const RESOURCE_CEILINGS = {
-	memoryMiB: { check: int(1, RESOURCE_LIMIT_MAX.memoryMiB), default: null, nullable: true, flags: ["portable"] },
-	tasks: { check: int(1, RESOURCE_LIMIT_MAX.tasks), default: null, nullable: true, flags: ["portable"] },
-	cpuPercent: { check: int(1, RESOURCE_LIMIT_MAX.cpuPercent), default: null, nullable: true, flags: ["portable"] },
+	memoryMiB: {
+		check: int(1, RESOURCE_LIMIT_MAX.memoryMiB),
+		default: null,
+		nullable: true,
+		flags: ["portable"],
+		presets: ["", "1024", "4096", "8192", "16384"],
+	},
+	tasks: {
+		check: int(1, RESOURCE_LIMIT_MAX.tasks),
+		default: null,
+		nullable: true,
+		flags: ["portable"],
+		presets: ["", "64", "256", "512", "1024"],
+	},
+	cpuPercent: {
+		check: int(1, RESOURCE_LIMIT_MAX.cpuPercent),
+		default: null,
+		nullable: true,
+		flags: ["portable"],
+		presets: ["", "100", "200", "400", "800"],
+	},
 } as const;
 
 /**
@@ -373,7 +393,7 @@ export const SETTINGS_SCHEMA = {
 					fields: {
 						cycleSet: { check: custom("cycleSet"), default: [], flags: ["menu"] },
 						favorites: { check: custom("favorites"), default: [], flags: ["offMenu"] },
-						recentLimit: { check: int(1), default: 12, flags: ["menu", "portable"] },
+						recentLimit: { check: int(1), default: 12, flags: ["menu", "portable"], presets: ["6", "12", "20", "50"] },
 					},
 				},
 				maxOutputTokens: {
@@ -381,6 +401,7 @@ export const SETTINGS_SCHEMA = {
 					default: 0,
 					place: at("models", "Reasoning & length"),
 					flags: ["menu", "portable", "everyday"],
+					presets: ["0", "4096", "8192", "16384", "32768", "65536"],
 				},
 				prewarm: { check: BOOL, default: false, place: at("models", "Speed"), flags: ["menu", "portable"] },
 				// The keepalive reads it before every refresh, so a change applies to the next one (#423).
@@ -404,6 +425,7 @@ export const SETTINGS_SCHEMA = {
 					default: null,
 					place: at("chat", "Replies"),
 					flags: ["menu", "portable"],
+					presets: ["", "ar", "zh", "en", "fr", "de", "el", "hi", "it", "ja", "ko", "pt-BR", "es"],
 				},
 				retry: {
 					place: at("advanced", "Retry timing"),
@@ -414,11 +436,37 @@ export const SETTINGS_SCHEMA = {
 							place: at("chat", "Recovery"),
 							flags: ["menu", "portable", "everyday"],
 						},
-						maxRetries: { check: int(0), default: 3, place: at("chat", "Recovery"), flags: ["menu", "portable"] },
-						baseDelayMs: { check: int(0), default: 2000, flags: ["menu", "portable"] },
-						maxDelayMs: { check: int(0), default: 60000, flags: ["menu", "portable"] },
-						streamStallMs: { check: int(0), default: 180000, flags: ["menu", "portable"] },
-						firstTokenStallMs: { check: int(0), default: 600000, flags: ["menu", "portable"] },
+						maxRetries: {
+							check: int(0),
+							default: 3,
+							place: at("chat", "Recovery"),
+							flags: ["menu", "portable"],
+							presets: ["0", "1", "2", "3", "5", "8"],
+						},
+						baseDelayMs: {
+							check: int(0),
+							default: 2000,
+							flags: ["menu", "portable"],
+							presets: ["500", "1000", "2000", "5000", "10000"],
+						},
+						maxDelayMs: {
+							check: int(0),
+							default: 60000,
+							flags: ["menu", "portable"],
+							presets: ["10000", "30000", "60000", "120000", "300000"],
+						},
+						streamStallMs: {
+							check: int(0),
+							default: 180000,
+							flags: ["menu", "portable"],
+							presets: ["0", "60000", "120000", "180000", "300000", "600000"],
+						},
+						firstTokenStallMs: {
+							check: int(0),
+							default: 600000,
+							flags: ["menu", "portable"],
+							presets: ["0", "180000", "300000", "600000", "900000", "1800000"],
+						},
 					},
 				},
 				steering: {
@@ -428,8 +476,13 @@ export const SETTINGS_SCHEMA = {
 							order: ["enabled", "autoInterrupt", "minQueued", "timeoutMs"],
 							fields: {
 								enabled: { check: BOOL, default: false, flags: ["menu", "portable"] },
-								minQueued: { check: int(1), default: 2, flags: ["portable"] },
-								timeoutMs: { check: int(1), default: 8000, flags: ["portable"] },
+								minQueued: { check: int(1), default: 2, flags: ["portable"], presets: ["1", "2", "3", "5"] },
+								timeoutMs: {
+									check: int(1),
+									default: 8000,
+									flags: ["portable"],
+									presets: ["3000", "5000", "8000", "15000", "30000"],
+								},
 								autoInterrupt: { check: BOOL, default: true, flags: ["portable"] },
 							},
 						},
@@ -490,7 +543,12 @@ export const SETTINGS_SCHEMA = {
 						},
 						escalation: {
 							fields: {
-								timeoutMs: { check: custom("escalationTimeout"), default: 120000, flags: ["menu", "portable"] },
+								timeoutMs: {
+									check: custom("escalationTimeout"),
+									default: 120000,
+									flags: ["menu", "portable"],
+									presets: ["30000", "60000", "120000", "300000", "600000"],
+								},
 								fallback: {
 									check: oneOf(["deny", "fail"]),
 									default: "deny",
@@ -507,6 +565,7 @@ export const SETTINGS_SCHEMA = {
 					kind: "restartRequired",
 					place: at("workers", "Hosts"),
 					flags: ["menu", "portable", "everyday"],
+					presets: ["auto", "1", "2", "4", "8"],
 				},
 				staggerSharedPrefix: {
 					check: BOOL,
@@ -531,6 +590,7 @@ export const SETTINGS_SCHEMA = {
 							place: at("workspace", "Task copies"),
 							flags: ["menu", "portable"],
 							labels: { disk: "Disk", tmpfs: "Memory", auto: "Automatic" },
+							presets: ["disk", "auto", "tmpfs"],
 						},
 					},
 				},
@@ -542,18 +602,21 @@ export const SETTINGS_SCHEMA = {
 							default: 2,
 							place: at("workers", "Limits & retries"),
 							flags: ["menu", "portable"],
+							presets: ["0", "1", "2", "3", "5", "8"],
 						},
 						routeCooldownMs: {
 							check: int(0),
 							default: 15000,
 							place: at("advanced", "Worker timing"),
 							flags: ["offMenu", "portable"],
+							presets: ["0", "5000", "15000", "30000", "60000"],
 						},
 						breakerThreshold: {
 							check: int(1),
 							default: 1,
 							place: at("advanced", "Worker timing"),
 							flags: ["portable"],
+							presets: ["1", "2", "3", "5"],
 						},
 					},
 				},
@@ -565,18 +628,21 @@ export const SETTINGS_SCHEMA = {
 							default: 300,
 							place: at("workers", "Limits & retries"),
 							flags: ["menu", "portable"],
+							presets: ["100", "300", "600"],
 						},
 						runTimeoutMs: {
 							check: int(1),
 							default: 1800000,
 							place: at("workers", "Limits & retries"),
 							flags: ["menu", "portable"],
+							presets: ["300000", "900000", "1800000", "3600000"],
 						},
 						internalRunTimeoutMs: {
 							check: int(1),
 							default: 2700000,
 							place: at("advanced", "Worker timing"),
 							flags: ["menu", "portable"],
+							presets: ["600000", "1800000", "2700000", "3600000"],
 						},
 					},
 				},
@@ -584,7 +650,7 @@ export const SETTINGS_SCHEMA = {
 					kind: "nextTurn",
 					place: at("workers", "Run history"),
 					fields: {
-						maxRuns: { check: int(1), default: 1000, flags: ["menu", "portable"] },
+						maxRuns: { check: int(1), default: 1000, flags: ["menu", "portable"], presets: ["100", "500", "1000"] },
 						journal: { check: BOOL, default: true, flags: ["menu", "portable"] },
 					},
 				},
@@ -600,6 +666,7 @@ export const SETTINGS_SCHEMA = {
 					default: 65536,
 					place: at("advanced", "Size limits"),
 					flags: ["menu", "portable"],
+					presets: ["4096", "8192", "16384", "32768", "65536", "131072"],
 				},
 				/**
 				 * Working-set layer (`context.workingSet`): which tool-result bodies and thinking blocks leave the model's
@@ -646,27 +713,44 @@ export const SETTINGS_SCHEMA = {
 							default: 0.6,
 							place: at("context", "Context cleanup"),
 							flags: ["menu", "portable"],
+							presets: ["0.4", "0.5", "0.6", "0.7"],
 						},
 						protectLastTurns: {
 							check: int(1),
 							default: 6,
 							place: at("context", "Context cleanup"),
 							flags: ["menu", "portable"],
+							presets: ["3", "6", "10", "15"],
 						},
 						// Real ledgers put most of a session inside one to four user turns, with up to sixty tool results in a
 						// single turn. Six protected turns then cover the whole session and the summary stage does all the
 						// work. Eight steps keep the model's immediate working context (the last few reads and the edit they
 						// informed) while everything older in the same turn stays evictable.
-						protectLastSteps: { check: int(1), default: 8, flags: ["offMenu", "portable"] },
+						protectLastSteps: {
+							check: int(1),
+							default: 8,
+							flags: ["offMenu", "portable"],
+							presets: ["4", "8", "12", "20"],
+						},
 						// The procedural floor sweep found marker break-even near 50 tokens. A zero floor saved only 0.167
 						// summaries at 64k and none at 128k while reducing covered retention by 0.0076 and 0.0237. Keep 200 as
 						// the churn guard.
-						minEvictableTokens: { check: int(0), default: 200, flags: ["offMenu", "portable"] },
+						minEvictableTokens: {
+							check: int(0),
+							default: 200,
+							flags: ["offMenu", "portable"],
+							presets: ["0", "100", "200", "500", "1000"],
+						},
 						// A checkpoint runs before every model request, and each applied event cold-starts the prefix cache
 						// from the earliest evicted position. The band makes a second event wait until the projection has
 						// grown by this share of the window; the replay sweep over 0, 0.05, 0.1 and 0.15 is recorded in the
 						// commit that introduced it. Zero disables the band; overflow recovery ignores it.
-						rearmFraction: { check: custom("fractionFromZero"), default: 0.1, flags: ["offMenu", "portable"] },
+						rearmFraction: {
+							check: custom("fractionFromZero"),
+							default: 0.1,
+							flags: ["offMenu", "portable"],
+							presets: ["0", "0.02", "0.05", "0.1"],
+						},
 					},
 				},
 				/**
@@ -685,7 +769,13 @@ export const SETTINGS_SCHEMA = {
 							place: at("context", "Compaction"),
 							flags: ["menu", "portable", "everyday"],
 						},
-						threshold: { check: num(0, 1), default: 0.8, place: at("context", "Compaction"), flags: ["menu", "portable"] },
+						threshold: {
+							check: num(0, 1),
+							default: 0.8,
+							place: at("context", "Compaction"),
+							flags: ["menu", "portable"],
+							presets: ["0.7", "0.8", "0.85", "0.9"],
+						},
 						// C1 / #422: an economic input ceiling, independent of the serving window; pressure checkpoints and
 						// /context read it live.
 						maxTokens: {
@@ -694,6 +784,7 @@ export const SETTINGS_SCHEMA = {
 							kind: "hotReload",
 							place: at("context", "Compaction"),
 							flags: ["menu", "portable"],
+							presets: ["32000", "128000", "400000"],
 						},
 						// Opt-in opaque Codex checkpoints; portable summaries remain the default. Native checkpoint selection is
 						// read at each compaction and replay (#423).
@@ -726,6 +817,7 @@ export const SETTINGS_SCHEMA = {
 							default: 0.15,
 							place: at("context", "Proactive memory"),
 							flags: ["menu", "portable"],
+							presets: ["0", "0.05", "0.15", "0.25", "0.5"],
 						},
 						surfaces: {
 							fields: {
@@ -772,10 +864,26 @@ export const SETTINGS_SCHEMA = {
 							default: 10,
 							place: at("context", "Proactive memory"),
 							flags: ["menu", "portable"],
+							presets: ["5", "10", "20", "30"],
 						},
-						trajectorySteps: { check: int(1), default: 8, flags: ["offMenu", "portable"] },
-						maxOutputTokens: { check: int(1), default: 2000, flags: ["offMenu", "portable"] },
-						timeoutMs: { check: int(1), default: 60_000, flags: ["offMenu", "portable"] },
+						trajectorySteps: {
+							check: int(1),
+							default: 8,
+							flags: ["offMenu", "portable"],
+							presets: ["4", "8", "12", "20"],
+						},
+						maxOutputTokens: {
+							check: int(1),
+							default: 2000,
+							flags: ["offMenu", "portable"],
+							presets: ["500", "1000", "2000", "4000"],
+						},
+						timeoutMs: {
+							check: int(1),
+							default: 60_000,
+							flags: ["offMenu", "portable"],
+							presets: ["5000", "10000", "20000", "30000", "60000"],
+						},
 					},
 				},
 				semantic: {
@@ -903,24 +1011,28 @@ export const SETTINGS_SCHEMA = {
 							kind: "hotReload",
 							place: at("safety", "Spending & tool limits"),
 							flags: ["menu", "portable", "everyday"],
+							presets: ["0", "1", "5", "10", "25", "50"],
 						},
 						chatToolCallsPerTurn: {
 							check: int(1),
 							default: 60,
 							place: at("safety", "Spending & tool limits"),
 							flags: ["menu", "portable"],
+							presets: ["20", "60", "120"],
 						},
 						readBytesPerCall: {
 							check: int(1),
 							default: 50 * 1024,
 							place: at("advanced", "Size limits"),
 							flags: ["menu", "portable"],
+							presets: ["16384", "51200", "131072"],
 						},
 						observationBytesPerTurn: {
 							check: int(1),
 							default: 192 * 1024,
 							place: at("advanced", "Size limits"),
 							flags: ["menu", "portable"],
+							presets: ["65536", "196608", "524288"],
 						},
 						// How far a prompt template's `budget.toolCalls` may raise its turn above `chatToolCallsPerTurn`;
 						// null means a template can only lower the limit.
@@ -930,6 +1042,7 @@ export const SETTINGS_SCHEMA = {
 							nullable: true,
 							place: at("safety", "Spending & tool limits"),
 							flags: ["portable"],
+							presets: ["", "100", "200", "400"],
 						},
 						// The same ceiling for a template's `budget.observationBytes` over `observationBytesPerTurn`.
 						templateObservationBytesPerTurnMax: {
@@ -938,12 +1051,14 @@ export const SETTINGS_SCHEMA = {
 							nullable: true,
 							place: at("safety", "Spending & tool limits"),
 							flags: ["portable"],
+							presets: ["", "262144", "524288", "1048576"],
 						},
 						workerResponseTimeoutMs: {
 							check: int(1),
 							default: 600_000,
 							place: at("advanced", "Worker timing"),
 							flags: ["menu", "portable"],
+							presets: ["120000", "300000", "600000", "1200000", "1800000"],
 						},
 						// Tool calls, minutes of active turn time and tokens one yolo stretch runs before it pauses; 0 is off.
 						autonomousToolCalls: {
@@ -951,18 +1066,21 @@ export const SETTINGS_SCHEMA = {
 							default: 600,
 							place: at("safety", "Spending & tool limits"),
 							flags: ["menu", "portable"],
+							presets: ["0", "100", "300", "600", "1200"],
 						},
 						autonomousMinutes: {
 							check: int(0),
 							default: 120,
 							place: at("safety", "Spending & tool limits"),
 							flags: ["menu", "portable"],
+							presets: ["0", "30", "60", "120", "240"],
 						},
 						autonomousTokens: {
 							check: int(0),
 							default: 5_000_000,
 							place: at("safety", "Spending & tool limits"),
 							flags: ["menu", "portable"],
+							presets: ["0", "500000", "1000000", "5000000", "20000000"],
 						},
 						// The main session reads it on every foreground bash call, so the next one observes a change (FX-32).
 						bashIdleTimeoutMs: {
@@ -971,6 +1089,7 @@ export const SETTINGS_SCHEMA = {
 							kind: "hotReload",
 							place: at("safety", "Spending & tool limits"),
 							flags: ["menu", "portable"],
+							presets: ["0", "60000", "180000", "300000", "600000"],
 						},
 					},
 				},
@@ -989,7 +1108,13 @@ export const SETTINGS_SCHEMA = {
 							flags: ["menu", "portable", "everyday"],
 							shown: FALSE_FIRST,
 						},
-						cadenceToolCalls: { check: int(1), optional: true, nullable: true, flags: ["menu", "portable"] },
+						cadenceToolCalls: {
+							check: int(1),
+							optional: true,
+							nullable: true,
+							flags: ["menu", "portable"],
+							presets: ["", "5", "10", "20"],
+						},
 					},
 				},
 				// Dispatch reads it into each new WorkerSpec; a running worker keeps the policy it was spawned with.
@@ -1085,6 +1210,7 @@ export const SETTINGS_SCHEMA = {
 					kind: "hotReload",
 					place: at("safety", "Sandbox"),
 					flags: ["menu", "portable"],
+					presets: ["0", "1", "4", "8", "16"],
 				},
 				// Read at each host launch: an MCP server or pane already running keeps the confinement it started with.
 				confine: { check: custom("confine"), default: [], kind: "hotReload", place: at("safety", "Sandbox") },
@@ -1125,6 +1251,7 @@ export const SETTINGS_SCHEMA = {
 					kind: "hotReload",
 					place: at("safety", "Autonomy"),
 					flags: ["menu", "portable"],
+					presets: ["0", "60000", "180000", "300000", "600000", "900000"],
 				},
 				// Read at each interactive yolo activation, so the next toggle observes it (#407).
 				yoloAccepted: {
@@ -1232,6 +1359,7 @@ export const SETTINGS_SCHEMA = {
 					kind: "hotReload",
 					place: at("chat", "Transcript"),
 					flags: ["menu", "guiHidden"],
+					presets: ["30", "60", "120", "144", "240"],
 				},
 				fullscreenScrollbar: {
 					check: oneOf(["hidden", "auto", "always"]),
@@ -1273,6 +1401,7 @@ export const SETTINGS_SCHEMA = {
 					kind: "nextTurn",
 					place: at("chat", "Graphical app"),
 					flags: ["portable"],
+					presets: ["1", "2", "4", "8", "16"],
 				},
 				// Read when PanCode launches, before any session boots, so the next window observes a change.
 				home: {
@@ -1366,18 +1495,21 @@ export const SETTINGS_SCHEMA = {
 									default: DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS,
 									place: at("advanced", "External agent timing"),
 									flags: ["menu", "portable"],
+									presets: ["10000", "30000", "60000", "120000"],
 								},
 								turnTimeoutMs: {
 									check: int(0, MAX_TIMER_DELAY_MS),
 									default: DEFAULT_DELEGATION_TURN_TIMEOUT_MS,
 									place: at("advanced", "External agent timing"),
 									flags: ["menu", "portable"],
+									presets: ["0", "300000", "900000", "1800000", "3600000"],
 								},
 								permissionTimeoutMs: {
 									check: int(1, MAX_TIMER_DELAY_MS),
 									default: DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS,
 									place: at("advanced", "External agent timing"),
 									flags: ["menu", "portable"],
+									presets: ["30000", "60000", "120000", "300000", "600000"],
 								},
 								toolGovernance: {
 									check: oneOf(TOOL_GOVERNANCE),

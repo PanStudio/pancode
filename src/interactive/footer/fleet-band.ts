@@ -30,7 +30,7 @@ import type { Component } from "../../engine/tui.js";
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { isHelperRun } from "../../session-control/worker-stream.js";
-import { type DispatchBoardRow, isPartialWorkRow } from "../dispatch-row-model.js";
+import { capacityWaitSummary, type DispatchBoardRow, isPartialWorkRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import type { HarnessFactsSource } from "../harness-facts.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
@@ -303,6 +303,8 @@ function livePhase(row: DispatchBoardRow, room = 48): string {
 		return live > 0 ? `${live} ${live === 1 ? "step" : "steps"} running` : `${row.plan.steps.length} steps`;
 	}
 	if (row.status === "enqueued") {
+		const wait = row.capacityWait !== undefined ? capacityWaitSummary(row.capacityWait, room) : null;
+		if (wait !== null) return wait;
 		return row.endpoint
 			? `waiting for slot ${GLYPH.sep} ${sanitizeCallTargetText(row.endpoint.label)}`
 			: "waiting for slot";

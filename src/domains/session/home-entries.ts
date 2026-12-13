@@ -364,7 +364,8 @@ function collectLiveEntries(input: {
 		if (state === null) continue;
 		seen.add(id);
 		const name = typeof meta.name === "string" ? meta.name.trim() : "";
-		const liveHost = liveViews.get(id)?.record.host ?? meta.owner?.host;
+		const metaHost = typeof meta.owner?.host === "string" ? meta.owner.host : undefined;
+		const liveHost = liveViews.get(id)?.record.host ?? metaHost;
 		entries.push({
 			kind: "resume",
 			id,

@@ -465,10 +465,12 @@ export type WorkerTranscriptEntry = Extract<TranscriptEntry, { role: "worker" }>
 
 /**
  * Whether a painted operator turn exists in the ledger yet. `pending` is the
- * window between the editor being consumed and admission; `refused` is a
- * submit that never reached the durable append.
+ * window between the editor being consumed and admission; `queued` hides a
+ * pending row whose submit landed in the active run's queue instead; `refused`
+ * and `refused-restored` are submits that never reached the durable append,
+ * distinguishing whether the draft returned to the composer.
  */
-export type UserTurnStatus = "pending" | "committed" | "refused";
+export type UserTurnStatus = "pending" | "committed" | "queued" | "refused" | "refused-restored";
 
 /**
  * An abort reaches the registry as a rejection, so it arrives here as a block
@@ -754,7 +756,7 @@ export const runStartFallback = (transcript: TranscriptEntry[], target: number |
 	if (target === null) return 0;
 	for (let index = target - 1; index >= 0; index -= 1) {
 		const entry = transcript[index];
-		if (entry?.role === "user" && entry.queued !== true) return index + 1;
+		if (entry?.role === "user" && entry.queued !== true && entry.status?.() !== "queued") return index + 1;
 	}
 	return 0;
 };
@@ -796,7 +798,7 @@ export const turnRetryRow = (
 		const entry = transcript[index];
 		// A move closed that row: the attempts on the new route open their own.
 		if (entry?.role === "retryStatus") return entry.status.phase === "moved" ? null : entry;
-		if (entry?.role === "user") return null;
+		if (entry?.role === "user" && entry.status?.() !== "queued") return null;
 	}
 	return null;
 };
@@ -827,7 +829,7 @@ export const entryHasRunningTool = (entry: TranscriptEntry): boolean =>
 			(entry.pending && openThinkingSegment(entry)?.startedAtMs !== undefined))) ||
 	(entry.role === "worker" && entry.state.pending && entry.state.startedAtMs !== undefined) ||
 	(entry.role === "replayBlock" && entry.isLive?.() === true) ||
-	(entry.role === "user" && (entry.status?.() ?? "committed") !== "committed");
+	(entry.role === "user" && (entry.status?.() ?? "committed") === "pending");
 
 /**
  * Settled entries whose render is a pure function of the base key. A live
@@ -837,7 +839,7 @@ export const entryHasRunningTool = (entry: TranscriptEntry): boolean =>
  * declares itself live is excluded on the same grounds.
  */
 export const entryIsStable = (entry: TranscriptEntry): boolean =>
-	(entry.role === "user" && (entry.status?.() ?? "committed") === "committed") ||
+	(entry.role === "user" && (entry.status?.() ?? "committed") !== "pending") ||
 	(entry.role === "replayBlock" && entry.isLive?.() !== true) ||
 	entry.role === "retryStatus" ||
 	(entry.role === "worker" && !entry.state.pending) ||

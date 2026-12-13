@@ -67,7 +67,14 @@ export function createChatEvents(scope: ChatPanelScope) {
 			// and cleared once the run's receipt has stated them.
 			const prompt = scope.pendingPrompt;
 			scope.pendingPrompt = undefined;
-			scope.runStartedAt = prompt !== undefined && prompt.status?.() !== "refused" ? prompt.at : now();
+			const promptStatus = prompt?.status?.();
+			scope.runStartedAt =
+				prompt !== undefined &&
+				promptStatus !== "refused" &&
+				promptStatus !== "refused-restored" &&
+				promptStatus !== "queued"
+					? prompt.at
+					: now();
 			scope.runStartIndex = transcript.length;
 			scope.runTurnId = (event as { turnId?: string }).turnId;
 			return;

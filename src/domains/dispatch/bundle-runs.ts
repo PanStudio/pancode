@@ -309,6 +309,10 @@ export function createRunTable(rt: DispatchRuntime) {
 		const spends = [...finalizedSpends];
 		for (const pending of rt.capacity.pendingCapacity.values()) {
 			const startedAt = pending.timing.queuedAt ?? pending.timing.requestedAt ?? new Date(tickNow).toISOString();
+			const capacityWait =
+				pending.assignmentId === undefined
+					? null
+					: (rt.capacity.capacityAdmission.queuedRefusal?.(pending.assignmentId) ?? null);
 			running.push({
 				runId: pending.identity.runId,
 				agentId: pending.identity.agentId,
@@ -322,6 +326,7 @@ export function createRunTable(rt: DispatchRuntime) {
 				elapsedMs: 0,
 				spend: unobservedRunUsageFacts(),
 				host: pending.host === null ? null : { ...pending.host },
+				...(capacityWait !== null ? { capacityWait } : {}),
 			});
 		}
 		for (const run of active.values()) {
