@@ -24,6 +24,7 @@ import { CumulativeOutputMask } from "../lib/output-mask/output-mask.js";
 import { backgroundShellLabel } from "./background-work.js";
 import { bashObservedLines } from "./bash-observed-lines.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import { builtin } from "./builtin-tool-catalog.js";
 import { expandPath } from "./path-utils.js";
 import { toolPresentationPolicy } from "./presentation.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
@@ -700,7 +701,12 @@ export const bashTool: BuiltinToolSurface = {
 			void settle.then((result) => {
 				backgroundWork.settleShell(
 					shell.id,
-					shapeToolResult(bashTool, result, childOptions, resolveBashResultDisposition(args)),
+					shapeToolResult(
+						builtin(bashTool, { path: "src/tools/bash.ts", scope: "core" }),
+						result,
+						childOptions,
+						resolveBashResultDisposition(args),
+					),
 				);
 			});
 			return shell;
