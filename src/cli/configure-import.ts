@@ -247,7 +247,13 @@ function applySetupFile(settings: PancodeSettings, file: SetupFile): void {
 		const slot =
 			saved?.auth?.apiKeyRef !== undefined && sameImport(saved, connection)
 				? saved.auth.apiKeyRef
-				: freshSlot(settings, connection.id, (ref) => store.get(ref) !== undefined);
+				: freshSlot(settings, connection.id, (ref) => {
+						const held = store.get(ref) !== undefined;
+						// A store that cannot be read looks empty, so a free slot cannot be told from a held one.
+						const damage = store.damageReason();
+						if (damage !== null) throw new Error(`the credential store cannot be read (${damage})`);
+						return held;
+					});
 		applyConnection(settings, { ...connection, auth: { ...connection.auth, apiKeyRef: slot } });
 	}
 	const byId = (id: string) => file.connections.find((connection) => connection.id === id) as ConnectionDescriptor;
