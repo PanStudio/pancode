@@ -62,13 +62,20 @@ function wrapMutationLine(value: string, max: number): string[] {
 	return lines;
 }
 
-/** A diff row in its sign's tone, so an edit's additions and removals read apart. */
-function paintMutationRow(theme: PancodeTheme, row: string, diff: boolean): string {
-	if (!diff) return row;
-	if (row.startsWith("+")) return theme.fg("success", row);
-	if (row.startsWith("-")) return theme.fg("error", row);
-	if (row.startsWith("@@")) return theme.fg("annotation", row);
-	return row;
+type DiffLineTone = "success" | "error" | "annotation" | null;
+
+/** A diff line's sign tone, computed before wrapping so continuation fragments keep the original line's color. */
+function diffLineTone(line: string, diff: boolean): DiffLineTone {
+	if (!diff) return null;
+	if (line.startsWith("+")) return "success";
+	if (line.startsWith("-")) return "error";
+	if (line.startsWith("@@")) return "annotation";
+	return null;
+}
+
+/** Paint a wrapped mutation fragment using the tone determined for its original line. */
+function paintMutationRow(theme: PancodeTheme, row: string, tone: DiffLineTone): string {
+	return tone === null ? row : theme.fg(tone, row);
 }
 
 /**
@@ -107,9 +114,10 @@ export function permissionInspectionLines(
 	const theme = pancodeTheme();
 	const content = Math.max(8, Math.floor(width));
 	const diff = preview.heading.startsWith("Effective diff") || preview.heading.startsWith("Requested replacements");
-	const wrapped = preview.body
-		.flatMap((line) => wrapMutationLine(line, content))
-		.map((row) => paintMutationRow(theme, row, diff));
+	const wrapped = preview.body.flatMap((line) => {
+		const tone = diffLineTone(line, diff);
+		return wrapMutationLine(line, content).map((row) => paintMutationRow(theme, row, tone));
+	});
 	const notes: string[] = [];
 	if (preview.neutralized) notes.push(`control characters shown as ${GLYPH.sep}`);
 	if (preview.tabsExpanded) notes.push("tabs shown as spaces");

@@ -15,7 +15,7 @@ import { expandHome } from "../core/expand-home.js";
 import { GLYPH } from "../core/glyphs.js";
 import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
 import type { SessionMeta } from "../domains/session/contract.js";
-import { editMemberGoal } from "../domains/session/index.js";
+import { editMemberGoal, sessionActivityAt } from "../domains/session/index.js";
 import type { ThreadEdit } from "../domains/session/thread-contract.js";
 import {
 	type Component,
@@ -40,7 +40,7 @@ import { collapseHomePath, fitPathLabel } from "./theme/labels.js";
 const SESSION_CHIPS = 3;
 const ATTACH_LABEL = "+ attach";
 
-export interface ThreadHeaderDeps {
+interface ThreadHeaderDeps {
 	/** The current thread with its live projection, or null before a session exists. May read the disk. */
 	read(rescan: boolean): GoalEntry | null;
 	current(): SessionMeta | null;
@@ -95,7 +95,7 @@ interface DisplayedFolder {
 	liveHere: boolean;
 }
 
-export interface ThreadHeader extends RailFocusOwner {
+interface ThreadHeader extends RailFocusOwner {
 	readonly component: Component;
 	/** The current thread's title as last read, the terminal title PanTerm's thread tabs are found by. */
 	title(): string | null;
@@ -103,10 +103,6 @@ export interface ThreadHeader extends RailFocusOwner {
 }
 
 const short = (id: string): string => id.replace(/^t_/u, "").slice(0, 4);
-
-function activity(meta: SessionMeta): string {
-	return meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt ?? "";
-}
 
 function modelWord(route: string | null | undefined): string | null {
 	if (!route) return null;
@@ -554,7 +550,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const currentMember = current ? (existingCurrent ? { ...existingCurrent, ...current } : current) : undefined;
 		const otherMembers = row.members
 			.filter((meta) => meta.id !== currentId)
-			.sort((a, b) => activity(b).localeCompare(activity(a)));
+			.sort((a, b) => sessionActivityAt(b).localeCompare(sessionActivityAt(a)));
 		const shownMembers = currentMember
 			? [currentMember, ...otherMembers.slice(0, SESSION_CHIPS - 1)]
 			: otherMembers.slice(0, SESSION_CHIPS);

@@ -11,7 +11,6 @@ import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import {
 	applyModelCapabilityPatch,
 	assertSideTargetAvailable,
-	connectionImplementsDecide,
 	modelEndpointKey,
 	modelLoadAllowanceMs,
 	type ResolvedSideTarget,
@@ -21,6 +20,7 @@ import {
 	walkSideRouteChain,
 } from "../../domains/providers/index.js";
 import { resolveSideCallAuth } from "../../domains/providers/side-call-auth.js";
+import { resolveDecideRoutes } from "../../domains/system-one/index.js";
 import type { AgentMessage, EngineModel } from "../../engine/types.js";
 import type { CreateChatLoopDeps } from "../chat-loop.js";
 import { runOutOfTurnRound, type SideQuestionResult } from "../side-question.js";
@@ -260,13 +260,16 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 		if (!state.runtime) return;
 		const settings = deps.getSettings();
 		const triage = settings.chat.steering.triage;
-		const resolution = resolveSideRoute(deps.providers, settings, "triage");
+		const { resolution, engines } = resolveDecideRoutes(settings, deps.providers, "triage", { announce: true });
 		if (resolution.status !== "routed" || resolution.targets.length === 0) return;
-		const chatTargets = resolution.targets.filter((entry) => {
-			const conn =
-				deps.providers.getConnection(entry.target.connection) ??
-				settings.connections.find((candidate) => candidate.id === entry.target.connection);
-			return conn !== undefined && !connectionImplementsDecide(deps.providers, conn);
+		const llmModelByIndex = new Map<number, string | undefined>();
+		for (const resolved of engines) {
+			if (resolved.engine.kind === "llm") llmModelByIndex.set(resolved.origin.index, resolved.engine.model);
+		}
+		const chatTargets = resolution.targets.flatMap((entry) => {
+			if (!llmModelByIndex.has(entry.index)) return [];
+			const declaredModel = llmModelByIndex.get(entry.index);
+			return entry.model === null && declaredModel !== undefined ? [{ ...entry, model: declaredModel }] : [entry];
 		});
 		if (chatTargets.length === 0) return;
 		const chatResolution = { ...resolution, targets: chatTargets };

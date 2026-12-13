@@ -25,7 +25,7 @@ export function railBand(line: string, width: number): string {
 }
 
 /** One popup entry; a disabled entry is drawn quiet even while the cursor sits on it. */
-export interface RailPopupEntry {
+interface RailPopupEntry {
 	readonly label: string;
 	readonly enabled: boolean;
 }

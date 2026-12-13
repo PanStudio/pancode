@@ -9,7 +9,7 @@ export interface KeyBindingDeps {
 	/**
 	 * Keybinding lookup injected by startInteractive. Defaults come from
 	 * PANCODE_KEYBINDINGS; user overrides from settings.interface.keybindings. Tests may
-	 * substitute a narrower matcher via createKeybindingManagerForTesting.
+	 * substitute a narrower matcher via createKeybindingManagerView.
 	 */
 	matches: (data: string, id: PancodeKeybinding) => boolean;
 	/** App exit follows pi's editor rule: Ctrl+D exits only when the editor is empty. */

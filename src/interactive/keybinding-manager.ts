@@ -623,7 +623,8 @@ export function createKeybindingManager(
 	return buildManager(settings.interface.keybindings ?? {}, env, true, host);
 }
 
-export function createKeybindingManagerForTesting(
+/** Build a keybinding manager without installing it as the process-wide pi-tui registry. */
+export function createKeybindingManagerView(
 	overrides: Readonly<Record<string, string | string[]>> = {},
 	env: Readonly<Record<string, string | undefined>> = {},
 	host?: TerminalKeyHost,

@@ -459,7 +459,7 @@ function deduplicatedRawProposals(proposals: RawProposal[], diagnostics: string[
 export function discoverVerifierAuthoring(workspaceRoot = process.cwd()): VerifierAuthoringDiscoveryResult {
 	const catalogRoot = pancodeProjectRoot(workspaceRoot, "verifiers.yaml");
 	const manualEntry = manualEntryInstruction();
-	const productionDiscovery = discoverDeclaredChecksAtRoot(catalogRoot, undefined, catalogRoot);
+	const productionDiscovery = discoverDeclaredChecksAtRoot(workspaceRoot, undefined, catalogRoot);
 	if (!productionDiscovery.ok) {
 		return {
 			ok: false,

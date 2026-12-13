@@ -1305,10 +1305,15 @@ interface ShellRcEdits {
 	folderBlock: boolean;
 }
 
-function detectShellRcEdits(binDir: string): ShellRcEdits[] {
-	const home = homedir();
-	const zdotdir = process.env.ZDOTDIR?.trim();
-	const xdgConfig = process.env.XDG_CONFIG_HOME?.trim();
+function detectShellRcEdits(
+	binDir: string,
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): ShellRcEdits[] {
+	const rawHome = platform === "win32" ? env.USERPROFILE?.trim() || env.HOME?.trim() : env.HOME?.trim();
+	const home = rawHome || homedir();
+	const zdotdir = env.ZDOTDIR?.trim();
+	const xdgConfig = env.XDG_CONFIG_HOME?.trim();
 	// The same files scripts/install.sh appends to, ZDOTDIR and fish included.
 	const candidates = [
 		join(home, ".bashrc"),
@@ -1521,6 +1526,7 @@ function planUninstall(
 	web: GuiUninstall,
 	wslComponent: WslWindowsComponentPlan,
 	platform: NodeJS.Platform = process.platform,
+	env: NodeJS.ProcessEnv = process.env,
 ) {
 	const method = installation.kind;
 	const configSize = measurePath(dirs.config);
@@ -1536,7 +1542,7 @@ function planUninstall(
 	const launcherFiles =
 		launcher.kind === "remove" && installerRecord ? (installerExeFiles(linkPath, installerRecord.root) ?? []) : [];
 	const runtimeSize = installerRecord ? measurePath(installerRecord.root) : null;
-	const shellEdits = detectShellRcEdits(dirname(linkPath));
+	const shellEdits = detectShellRcEdits(dirname(linkPath), env, platform);
 	const npmPrefix = method === "npm" && platform !== "win32" ? installation.prefix : null;
 	const removePackage = npmPrefix !== null && !args.keepBinary && !args.keepPackage;
 	// A root that is not provably PanCode's is never deleted recursively; it is kept and named.
@@ -1871,7 +1877,7 @@ export async function runUninstallCommand(
 		removePathBlocks,
 		removeFolderBlocks,
 		windowsPathEntry,
-	} = planUninstall(args, dirs, installation, web, wslComponent, deps.platform);
+	} = planUninstall(args, dirs, installation, web, wslComponent, deps.platform, deps.env);
 
 	presenter.listItems("The following will be removed", items);
 	if (web.unmanaged.length > 0) {

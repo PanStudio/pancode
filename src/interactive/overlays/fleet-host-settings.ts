@@ -54,6 +54,16 @@ interface Step {
 
 const PHONE_TITLE = "Use PanCode from a phone";
 const PHONE_QR_NOTE = "Works once, within 10 minutes. If the camera does not read it, open the link on the phone.";
+const PHONE_QR_TOO_SHORT = "Terminal is too short for the QR code.";
+
+interface RowRequestingComponent {
+	wantsRows(width: number): number | undefined;
+}
+
+function componentWantedRows(component: Component, width: number): number | undefined {
+	const fn = (component as Partial<RowRequestingComponent>).wantsRows;
+	return typeof fn === "function" ? fn.call(component, width) : undefined;
+}
 
 function phoneQrComponent(
 	url: string,
@@ -61,20 +71,34 @@ function phoneQrComponent(
 	qrTextRows: (matrix: ReadonlyArray<ReadonlyArray<boolean>>, lightInk: boolean) => string[],
 	terminalBackground: () => "dark" | "light" | null,
 	close: () => void,
-): Component & SubmenuSurface {
+): Component & SubmenuSurface & RowBudgetedBody & RowRequestingComponent {
+	let bodyRows = 0;
+	const layout = (width: number) => {
+		const theme = pancodeTheme();
+		const safe = Math.max(1, width);
+		const qrRows = qrTextRows(matrix, terminalBackground() !== "light");
+		const qrWidth = qrRows[0]?.length ?? 0;
+		const head = [titleRow(theme, PHONE_TITLE, safe), ...wrapTextWithAnsi(url, safe), ""];
+		const note = wrapTextWithAnsi(theme.fg("annotation", PHONE_QR_NOTE), safe);
+		const fitsWidth = qrWidth > 0 && width >= qrWidth;
+		const fullHeight = head.length + (fitsWidth ? qrRows.length : 0) + note.length;
+		return { theme, safe, qrRows, head, note, fitsWidth, fullHeight };
+	};
 	return {
 		escape: null,
 		editsText: false,
 		railKeys: () => [{ key: "Enter", verb: "close" }],
+		setBodyRows: (rows) => {
+			bodyRows = Math.max(0, Math.floor(rows));
+		},
+		wantsRows: (width) => layout(width).fullHeight,
 		render: (width) => {
-			const theme = pancodeTheme();
-			const safe = Math.max(1, width);
-			const qrRows = qrTextRows(matrix, terminalBackground() !== "light");
-			const qrWidth = qrRows[0]?.length ?? 0;
-			const lines: string[] = [titleRow(theme, PHONE_TITLE, safe), ...wrapTextWithAnsi(url, safe), ""];
-			if (qrWidth > 0 && width >= qrWidth) lines.push(...qrRows);
-			lines.push(...wrapTextWithAnsi(theme.fg("annotation", PHONE_QR_NOTE), safe));
-			return lines;
+			const { theme, safe, qrRows, head, note, fitsWidth, fullHeight } = layout(width);
+			if (fitsWidth) {
+				if (bodyRows <= 0 || fullHeight <= bodyRows) return [...head, ...qrRows, ...note];
+				return [...head, ...wrapTextWithAnsi(theme.fg("annotation", PHONE_QR_TOO_SHORT), safe), ...note];
+			}
+			return [...head, ...note];
 		},
 		handleInput: (data) => {
 			if (isKeyRelease(data)) return;
@@ -206,7 +230,7 @@ export function fleetHostSettingsSubmenu(
 					);
 					return;
 				}
-				const { findHostModelServers } = await import("../../cli/detect-chat-routes.js");
+				const { addDiscoveredConnection, findHostModelServers } = await import("../../cli/detect-chat-routes.js");
 				const routes = await findHostModelServers(settings, { id: hostId, dnsName: match.address });
 				if (routes.length === 0) {
 					report(
@@ -249,15 +273,13 @@ export function fleetHostSettingsSubmenu(
 									return;
 								}
 								run(`Saving ${route.connection.id}`, async () => {
-									const [{ updateSettings }, { applyConnection }] = await Promise.all([
-										import("../../core/config.js"),
-										import("../../cli/configure-connection.js"),
-									]);
+									const { updateSettings } = await import("../../core/config.js");
+									let savedId = route.connection.id;
 									updateSettings((draft) => {
-										applyConnection(draft, route.connection);
+										savedId = addDiscoveredConnection(draft, route.connection);
 									});
 									await changed();
-									offerRoute(index + 1, [...added, route.connection.id]);
+									offerRoute(index + 1, [...added, savedId]);
 								});
 							},
 						),
@@ -526,7 +548,7 @@ export function fleetHostSettingsSubmenu(
 					),
 				);
 			});
-		const surface: Component & SubmenuSurface & RowBudgetedBody = {
+		const surface: Component & SubmenuSurface & RowBudgetedBody & RowRequestingComponent = {
 			render: (width) => active.render(width),
 			handleInput: (data) => {
 				if (!busy) active.handleInput?.(data);
@@ -558,6 +580,7 @@ export function fleetHostSettingsSubmenu(
 				return !busy && activeKind === "text";
 			},
 			railKeys: () => (isSubmenuSurface(active) ? active.railKeys() : []),
+			wantsRows: (width) => componentWantedRows(active, width),
 		};
 		return surface;
 	};

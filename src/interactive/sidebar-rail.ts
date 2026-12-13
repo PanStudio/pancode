@@ -95,7 +95,7 @@ export function isSidebarRailEligible(
 /** The PC Menu key as xterm (`CSI 29 ~`) and the kitty keyboard protocol report it. */
 const MENU_KEYS: ReadonlySet<string> = new Set(["\x1b[29~", "\x1b[57363u"]);
 
-export type SidebarRailMenuTarget =
+type SidebarRailMenuTarget =
 	| { readonly kind: "run" | "goal" | "member" | "agent" | "home"; readonly id: string }
 	| { readonly kind: "rail" };
 
@@ -104,7 +104,7 @@ type RailMenuItem = SidebarMenuItem | HomeRowMenuItem;
 
 type TurnState = "waiting" | "live" | "idle";
 
-export interface SidebarRailOptions {
+interface SidebarRailOptions {
 	/** Initial visibility; defaults to collapsed (`false`) when omitted. */
 	readonly initialExpanded?: boolean;
 	/** Optional initial view; defaults to HOME in the home session (when available) and THREADS in a project session. */
@@ -139,7 +139,7 @@ export interface SidebarRailOptions {
 	readonly folders?: FolderSourceFactory;
 }
 
-export type SidebarRailView = "home" | "threads" | "folders";
+type SidebarRailView = "home" | "threads" | "folders";
 
 export interface SidebarRail extends RailFocusOwner {
 	readonly component: Component;

@@ -10,9 +10,8 @@ import type { MyComputer, MyMachines } from "../domains/dispatch/fleet-host-disc
 import { detectInteropAgents, interopAgentKind } from "../domains/interop/index.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
-import { applyConnection } from "./configure-connection.js";
 import type { Wizard } from "./configure-onboarding-state.js";
-import { findHostModelServers } from "./detect-chat-routes.js";
+import { addDiscoveredConnection, findHostModelServers } from "./detect-chat-routes.js";
 import { offerPhoneAccess, type PhoneAccessMode, type PhoneAccessUi } from "./gui.js";
 import type { SelectChoice } from "./select.js";
 import { displayWidth, terminalColumns, wrapCells } from "./text-layout.js";
@@ -249,10 +248,11 @@ export async function offerComputers(wizard: SetupPicker, computers: readonly My
 									],
 								);
 								if (answer.kind === "selected" && answer.value) {
+									let savedId = route.connection.id;
 									updateSettings((draft) => {
-										applyConnection(draft, route.connection);
+										savedId = addDiscoveredConnection(draft, route.connection);
 									});
-									wizard.presenter.completedStep(`Added connection ${route.connection.id}${modelSuffix}.`);
+									wizard.presenter.completedStep(`Added connection ${savedId}${modelSuffix}.`);
 								}
 							}
 						}

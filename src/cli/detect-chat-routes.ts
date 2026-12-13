@@ -210,9 +210,10 @@ export async function findHostModelServers(
 		.filter((runtime) => isOrchestratorEligibleRuntime(runtime) && runtime.defaultCapabilities.chat);
 	const dnsName = host.dnsName.replace(/\.$/u, "");
 	if (!dnsName) return [];
+	const hostPart = dnsName.includes(":") && !dnsName.startsWith("[") ? `[${dnsName}]` : dnsName;
 	const origins = Object.entries(DEFAULT_PORTS).map(([runtimeId, port]) => ({
 		runtimeId,
-		url: `http://${dnsName}:${port}`,
+		url: `http://${hostPart}:${port}`,
 	}));
 	const served = await localModels(options?.readJson ?? readModelListJson, origins, options?.timeoutMs ?? 1500);
 	const savedOrigins = new Set<string>();
@@ -232,6 +233,13 @@ export async function findHostModelServers(
 		(runtime) => `${runtime.id}-${host.id}`,
 		savedOrigins,
 	);
+}
+
+/** Save a discovered connection without replacing an entry that already holds its id in user settings. */
+export function addDiscoveredConnection(draft: PancodeSettings, descriptor: ConnectionDescriptor): string {
+	const id = deriveConnectionId(descriptor.id, draft.connections);
+	applyConnection(draft, id === descriptor.id ? descriptor : { ...descriptor, id });
+	return id;
 }
 
 interface RouteDiscovery {

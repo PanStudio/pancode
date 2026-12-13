@@ -265,13 +265,25 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 
 	const currentBoundSessionId = (): string | null => resolveTargetSession(registeredReserved)?.id ?? null;
 
+	const notifyUndelivered = (origin: string, reason: string): void => {
+		deps.notify?.("warn", `remote send from ${origin} was not delivered: ${reason}`);
+	};
+
+	const dropIdleQueue = (reason: string): void => {
+		if (idleQueue.length === 0) return;
+		const dropped = idleQueue.splice(0, idleQueue.length);
+		for (const item of dropped) {
+			notifyUndelivered(item.origin, reason);
+		}
+	};
+
 	const invalidateSession = (reason: string): void => {
 		cancelAllInFlight(reason);
 		const hadRegistration = activeIncarnation !== null;
 		activeIncarnation = null;
 		registeredSessionId = null;
 		registeredReserved = false;
-		idleQueue.length = 0;
+		dropIdleQueue(reason);
 		if (hadRegistration) {
 			writeOwnerFrame(socket, {
 				v: REMOTE_LANE_PROTOCOL_VERSION,
@@ -291,7 +303,7 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 		}
 		if (forceRotate || activeIncarnation === null || registeredSessionId !== resolved.id) {
 			cancelAllInFlight("target session incarnation changed");
-			idleQueue.length = 0;
+			dropIdleQueue("target session incarnation changed");
 			activeIncarnation = newIncarnation();
 			registeredSessionId = resolved.id;
 			registeredReserved = resolved.reserved;
@@ -331,10 +343,6 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 				...(cachedOwnerAuthToken !== null ? { ownerAuthToken: cachedOwnerAuthToken } : {}),
 			});
 		}
-	};
-
-	const notifyUndelivered = (origin: string, reason: string): void => {
-		deps.notify?.("warn", `remote send from ${origin} was not delivered: ${reason}`);
 	};
 
 	const itemInvalidReason = (item: RemoteLaneIdleQueueItem): string | null => {
@@ -595,7 +603,7 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 				activeIncarnation = null;
 				registeredSessionId = null;
 				registeredReserved = false;
-				idleQueue.length = 0;
+				dropIdleQueue("target lane bridge disconnected");
 			}
 			conn.destroy();
 			scheduleReconnect();
