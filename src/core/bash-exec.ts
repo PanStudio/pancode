@@ -531,17 +531,95 @@ function armedTimeoutLimit(timeout: number, deadlineAt: number | undefined): Bas
 		: { by: "run-deadline", ms: Math.max(0, Math.ceil(left)) };
 }
 
-/** Process groups of commands this process started that may still hold members, keyed by leader pid. */
-const liveCommandGroups = new Set<number>();
+/**
+ * Ownership record for a tracked command process group: maps each tracked member pid to its `/proc/<pid>/stat` start
+ * time, or `null` when `/proc` start times are unavailable (e.g. macOS).
+ */
+interface LiveCommandGroup {
+	members: Map<number, string> | null;
+}
 
-function readLinuxProcStartTime(pid: number): { start: string; zombie: boolean } | null {
+/** Process groups of commands this process started that may still hold members, keyed by leader pid. */
+const liveCommandGroups = new Map<number, LiveCommandGroup>();
+
+function readLinuxProcStartTime(pid: number): { start: string; pgid: number; zombie: boolean } | null {
+	if (process.platform !== "linux") return null;
 	try {
 		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-		const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-		return { start: fields[19] ?? "", zombie: fields[0] === "Z" };
+		const close = stat.lastIndexOf(")");
+		if (close === -1) return null;
+		const fields = stat.slice(close + 2).split(" ");
+		return { start: fields[19] ?? "", pgid: Number(fields[2]), zombie: fields[0] === "Z" };
 	} catch {
 		return null;
 	}
+}
+
+function processGroupExists(pgid: number): boolean {
+	try {
+		process.kill(-pgid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+function readLinuxGroupMembers(groupId: number): Map<number, string> | null {
+	if (process.platform !== "linux") return null;
+	let names: string[];
+	try {
+		names = readdirSync("/proc");
+	} catch {
+		return null;
+	}
+	const members = new Map<number, string>();
+	for (const name of names) {
+		if (!/^\d+$/u.test(name)) continue;
+		const pid = Number(name);
+		const info = readLinuxProcStartTime(pid);
+		if (info !== null && !info.zombie && info.pgid === groupId && info.start !== "") {
+			members.set(pid, info.start);
+		}
+	}
+	return members;
+}
+
+function captureSpawnCommandGroup(groupId: number): LiveCommandGroup {
+	// Off Linux (e.g. macOS) /proc start times are unavailable, so keep signalling the recorded group.
+	if (process.platform !== "linux") return { members: null };
+	const leader = readLinuxProcStartTime(groupId);
+	if (leader !== null && !leader.zombie && leader.start !== "") {
+		return { members: new Map([[groupId, leader.start]]) };
+	}
+	return { members: readLinuxGroupMembers(groupId) };
+}
+
+function refreshLiveCommandGroup(groupId: number): void {
+	if (!liveCommandGroups.has(groupId)) return;
+	if (!processGroupExists(groupId)) {
+		liveCommandGroups.delete(groupId);
+		return;
+	}
+	if (process.platform !== "linux") return;
+	const members = readLinuxGroupMembers(groupId);
+	if (members === null) return;
+	if (members.size === 0) {
+		liveCommandGroups.delete(groupId);
+		return;
+	}
+	liveCommandGroups.set(groupId, { members });
+}
+
+function liveCommandGroupStillOwned(pgid: number, record: LiveCommandGroup): boolean {
+	// Off Linux (e.g. macOS) /proc start times are unavailable, so keep signalling the recorded group.
+	if (record.members === null) return true;
+	for (const [memberPid, expectedStart] of record.members) {
+		const current = readLinuxProcStartTime(memberPid);
+		if (current !== null && !current.zombie && current.start === expectedStart && current.pgid === pgid) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /**
@@ -738,7 +816,8 @@ export function signalProcessGroup(
  * the worker.
  */
 export function killLiveCommandGroups(): void {
-	for (const pgid of liveCommandGroups) {
+	for (const [pgid, record] of liveCommandGroups) {
+		if (!liveCommandGroupStillOwned(pgid, record)) continue;
 		try {
 			signalProcessGroup(pgid, "SIGKILL");
 		} catch {
@@ -905,7 +984,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		});
 		if (child.pid !== undefined) options.onSpawn?.(child.pid);
 		const groupId = process.platform !== "win32" ? child.pid : undefined;
-		if (groupId !== undefined) liveCommandGroups.add(groupId);
+		if (groupId !== undefined) liveCommandGroups.set(groupId, captureSpawnCommandGroup(groupId));
 		const spawnedAt = performance.now();
 		let shellExited: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
 		let detachedPipeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1161,7 +1240,10 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			);
 		});
 		const settleExit = (code: number | null, signalName: NodeJS.Signals | null): void => {
-			if (groupId !== undefined && !hasOwnedProcesses()) liveCommandGroups.delete(groupId);
+			if (groupId !== undefined) {
+				if (!hasOwnedProcesses()) liveCommandGroups.delete(groupId);
+				else refreshLiveCommandGroup(groupId);
+			}
 			if (settled) return;
 			settled = true;
 			clearTimers();
