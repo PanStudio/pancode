@@ -902,7 +902,10 @@ function cachedRouteProbeEvidence(
 }
 
 function resolveModelRuntimeCapabilitiesForStatus(
-	status: Pick<ConnectionStatus, "connection" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelId">,
+	status: Pick<
+		ConnectionStatus,
+		"connection" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelCapabilities" | "probeModelId"
+	>,
 	wireModelId: string | null | undefined,
 	knowledgeBase: KnowledgeBase | null,
 	options?: { detectedReasoning?: boolean | null; configuredThinkingLevel?: ThinkingLevel },

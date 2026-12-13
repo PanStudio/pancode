@@ -230,6 +230,7 @@ function statusFor(
 		health: { status: "unknown", lastCheckAt: null, lastError: null, latencyMs: null },
 		capabilities,
 		probeCapabilities: null,
+		probeModelCapabilities: null,
 		probeModelId: null,
 		discoveredModels: runtime.knownModels ?? [],
 	};
