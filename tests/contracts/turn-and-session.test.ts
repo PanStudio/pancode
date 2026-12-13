@@ -2130,7 +2130,7 @@ describe("session durability boundary", () => {
 		}
 	});
 
-	it("refuses deletion during close publication, then tombstones the finished ledger", async () => {
+	it("refuses deletion during close publication, then removes the finished ledger", async () => {
 		const session = sessionBundle().contract;
 		const parent = session.create({ cwd: scratch.dir });
 		const paths = sessionPaths(parent);
@@ -2139,7 +2139,7 @@ describe("session durability boundary", () => {
 		await withRenamePatch(
 			(orig) => async (from, to) => {
 				if (to === paths.meta) {
-					throws(() => session.deleteSession(parent.id, { keepFiles: true }), /may still be open/);
+					throws(() => session.deleteSession(parent.id), /may still be open/);
 					refused.push(to);
 				}
 				await orig(from, to);
@@ -2150,10 +2150,8 @@ describe("session durability boundary", () => {
 			},
 		);
 		deepStrictEqual(refused, [paths.meta]);
-		session.deleteSession(parent.id, { keepFiles: true });
-		strictEqual(existsSync(paths.meta), false);
-		ok(existsSync(paths.current));
-		ok(existsSync(join(dirname(paths.meta), "meta.deleted.json")));
+		session.deleteSession(parent.id);
+		strictEqual(existsSync(dirname(paths.meta)), false);
 	});
 
 	it("a prepared checkpoint cannot recreate a deleted parent", async () => {

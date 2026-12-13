@@ -234,13 +234,14 @@ function denialToAttachError(code: SessionControlDenialCode): AttachErrorCode {
 }
 
 function attachLinkConfigFor(
-	client: Pick<Client, "id" | "label">,
+	client: Pick<Client, "id" | "label" | "version">,
 	role: AttachRole,
 	override?: Partial<SessionControlLinkConfig>,
 	hostMode?: "interactive" | "headless" | "ended",
 ): SessionControlLinkConfig {
-	const roleEligible = role === "pair";
 	const roleApprove = role === "approver" || role === "pair";
+	const roleEligible = client.version >= 2 && roleApprove;
+	const rolePairV2 = client.version >= 2 && role === "pair";
 	return {
 		principalId: override?.principalId ?? `attach:${client.id}`,
 		principalKind: override?.principalKind ?? "human",
@@ -249,9 +250,9 @@ function attachLinkConfigFor(
 		inputEligible: override?.inputEligible ?? roleEligible,
 		canApprove: override?.canApprove ?? roleApprove,
 		canAnswerOperatorOnly: override?.canAnswerOperatorOnly ?? false,
-		canRescueHeadless: override?.canRescueHeadless ?? roleEligible,
+		canRescueHeadless: override?.canRescueHeadless ?? rolePairV2,
 		// Only a pair client on a watched headless job can stop the rescued host; interactive hosts keep host-owner stop.
-		canStop: override?.canStop ?? (hostMode === "headless" && roleEligible),
+		canStop: override?.canStop ?? (hostMode === "headless" && rolePairV2),
 	};
 }
 
@@ -651,27 +652,21 @@ function authorizeIncomingCommand(
 					grantId: activeGrantId,
 				})
 			: null;
-	if (!attachRoleAllows(client.role, command.type) && !(controlledInputAction && grantValid?.ok === true)) {
-		const isCurrentHolderWithoutToken =
-			(controlledInputAction || controlledDecisionAction) &&
-			suppliedGrantId === undefined &&
-			deps.control !== undefined &&
-			client.linkId !== null &&
-			deps.control.grantFor(client.linkId) !== null;
-		const denialCode: SessionControlDenialCode | undefined =
-			controlledInputAction || controlledDecisionAction
-				? grantValid !== null && !grantValid.ok
-					? grantValid.code
-					: isCurrentHolderWithoutToken
-						? "stale-grant"
-						: "not-holder"
-				: undefined;
-		const msg =
-			(controlledInputAction || controlledDecisionAction) && grantValid !== null && !grantValid.ok
-				? grantValid.reason
-				: isCurrentHolderWithoutToken
-					? `${command.type} requires the holder's current grantId`
-					: `role ${client.role} cannot ${command.type}`;
+	if (!attachRoleAllows(client.role, command.type)) {
+		const isCurrentHolder =
+			deps.control !== undefined && client.linkId !== null && deps.control.grantFor(client.linkId) !== null;
+		let denialCode: SessionControlDenialCode | undefined;
+		let msg = `role ${client.role} cannot ${command.type}`;
+		if (controlledInputAction || controlledDecisionAction) {
+			if (grantValid?.ok === true || isCurrentHolder) {
+				denialCode = "not-authorized";
+			} else if (grantValid !== null && !grantValid.ok) {
+				denialCode = grantValid.code;
+				msg = grantValid.reason;
+			} else {
+				denialCode = "not-holder";
+			}
+		}
 		// Semantic action refusals never disconnect a watching client; protocol errors still use `refuse`.
 		error(
 			client,
@@ -806,7 +801,15 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 	};
 	const sendControlTo = (client: Client): void => {
 		if (deps.control === undefined || client.linkId === null || client.role === null) return;
-		send(client, { type: "control", control: deps.control.controlView(client.linkId) });
+		const view = deps.control.controlView(client.linkId);
+		const control =
+			client.role === "pair"
+				? view
+				: {
+						...view,
+						permitted: { ...view.permitted, input: false, steer: false, interrupt: false },
+					};
+		send(client, { type: "control", control });
 	};
 	const broadcastControl = (): void => {
 		if (deps.control === undefined) return;
@@ -1054,8 +1057,17 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				continue;
 			}
 			if (role === client.role) continue;
+			const previousRole = client.role;
 			client.role = role;
 			if (deps.control !== undefined && client.linkId !== null) {
+				if (previousRole === "pair" && role === "approver" && deps.control.grantFor(client.linkId) !== null) {
+					// Demotion from pair revokes the in-flight pair grant so a pending async `say` that captured it cannot land.
+					deps.control.updateLinkRights({
+						sessionId: deps.control.sessionId,
+						linkId: client.linkId,
+						inputEligible: false,
+					});
+				}
 				const cfg = attachLinkConfigFor(
 					client,
 					role,

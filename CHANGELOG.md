@@ -7,6 +7,13 @@
 - After `/cwd` or Fork here into another folder, the model is told once that the conversation moved, so it does not reuse relative paths from the old folder.
 - `/cwd <folder>` moves the conversation you are in to another folder: PanCode asks you to trust that folder's project configuration first when it has any, then restarts there with the whole conversation. `/cwd` alone shows the current folder.
 - `/restart` now refuses while a scheduled job is active or paused and says how many, and after `/new` or `/resume` it reopens the conversation you are in instead of the one PanCode was started with.
+- Attach `approver` clients can now receive input control handover from the host to decide approvals and answer questions without gaining `say` or `interrupt`, and attach hello hints note that control handover is needed first.
+- The attach v2 manifest now includes `control.stop`.
+- Forked sessions can now read stored tool details from their parent session chain.
+- `/handoff` now matches settled decision keys on word boundaries so unrelated decisions whose words contain a short key are kept.
+- Default Markdown/HTML transcript and prompt exports now resolve `.pancode/exports/` through the project root when run from a subdirectory.
+- Share archive export and import now resolve the project root from subdirectories, import project agents and playbooks into `.pancode/`, skip broken symlinks without dropping an exported tree, and stage extension packages in the PanCode cache directory instead of the system temp directory.
+- Share archive import now accepts only the settings leaves that archive export writes and lists each changed settings leaf in the import plan even when `--force` is passed.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
 

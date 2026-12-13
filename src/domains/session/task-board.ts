@@ -184,7 +184,6 @@ interface TaskBoardStoreDeps {
 	observeChecks?: (boardId: string, taskId: string) => ReadonlyArray<ObservedCheck>;
 	/** Stable board-id source; injectable for deterministic contract tests. */
 	createBoardId?: () => string;
-	now?: () => Date;
 }
 
 export interface SessionTaskHistoryBoard {
@@ -278,7 +277,7 @@ function boardStatus(tasks: ReadonlyArray<TaskBoardTask>): TaskLedgerStatus {
 	return "pending";
 }
 
-function toTaskLedgerEntryFields(board: TaskBoardSnapshot, _now: Date): TaskLedgerEntryFields {
+function toTaskLedgerEntryFields(board: TaskBoardSnapshot): TaskLedgerEntryFields {
 	const evidence: TaskLedgerValidationEvidence[] = [];
 	const subgoals: TaskLedgerGoal[] = board.tasks.map((task) => {
 		evidence.push(...(task.requiredValidationEvidence ?? []).map((item) => ({ ...item })));
@@ -684,7 +683,7 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 	const persist = (next: TaskBoardSnapshot): string | null => {
 		if (!deps.appendEntry) return "durable task-ledger persistence is unavailable for operator-linked work";
 		try {
-			deps.appendEntry(toTaskLedgerEntryFields(next, deps.now?.() ?? new Date()));
+			deps.appendEntry(toTaskLedgerEntryFields(next));
 			return null;
 		} catch (error) {
 			return `could not persist operator-linked task board: ${error instanceof Error ? error.message : String(error)}`;
