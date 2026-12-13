@@ -101,7 +101,7 @@ export async function specTree(): Promise<SpecTree> {
 	const tops: SpecTreeTop[] = [];
 	const leafFlags = new Map<string, ReadonlyArray<FlagSpec>>();
 	for (const [name, load] of Object.entries(COMMAND_SPECS)) {
-		const module = await load();
+		const module: CommandSpecModule = await load();
 		const topUsage = TOP_LEVEL_USAGE[name];
 		tops.push({
 			name,

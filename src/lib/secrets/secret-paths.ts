@@ -185,8 +185,7 @@ export function conditionalSecretPaths(): string[] {
 					(typeof entry?.url === "string" && redactSecretString(entry.url) !== entry.url)
 				);
 			});
-		const namesServerSecret = (text: string) =>
-			/\b(?:env|headers)\s*:/u.test(text) || redactSecretString(text) !== text;
+		const namesServerSecret = (text: string) => /\b(?:env|headers)\s*:/u.test(text) || redactSecretString(text) !== text;
 		if (configFileHoldsSecret(mcp, namesServerSecret, serverSecret)) paths.push(mcp);
 	}
 	paths.push(...buildToolSecretPaths(home));

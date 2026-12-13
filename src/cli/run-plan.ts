@@ -140,8 +140,7 @@ function withoutNulls(value: unknown): unknown {
  * left out, else it is JSON on stdout as before.
  */
 export function writeRunPlan(parsed: RunCliArgs, plan: RunPlan): number {
-	if (parsed.outputFormat === "json" || parsed.outputFormat === "stream-json")
-		noteRunPlan(withoutNulls(plan) as object);
+	if (parsed.outputFormat === "json" || parsed.outputFormat === "stream-json") noteRunPlan(withoutNulls(plan) as object);
 	else process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
 	return 0;
 }

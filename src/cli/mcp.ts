@@ -1331,10 +1331,7 @@ export async function runMcpCommand(argv: ReadonlyArray<string>): Promise<number
 				: await mcpSkillApprovalOutput({ cwd: process.cwd(), ...parsed, record: interactive }),
 		);
 	}
-	if (
-		argv[0] === "trust" &&
-		argv.some((arg) => arg === "--surface" || arg === "--hash" || arg.startsWith("--hash="))
-	) {
+	if (argv[0] === "trust" && argv.some((arg) => arg === "--surface" || arg === "--hash" || arg.startsWith("--hash="))) {
 		const parsed = parseSurfaceArgs(withoutJson);
 		if (typeof parsed === "string") return emit(usage(parsed));
 		if (startedUnderPancodeAgent() && (interactive || parsed.hash !== undefined)) return agentTrustRefusal("trust");
