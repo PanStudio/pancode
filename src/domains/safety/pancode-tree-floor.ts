@@ -506,7 +506,8 @@ function gitTargets(args: ReadonlyArray<string>): string[] {
 	const rest = git.rest;
 	if (subcommand === "init") {
 		const { operands, options } = readArgs(rest, "b", ["--initial-branch", "--separate-git-dir", "--template"]);
-		out.push(...(operands.length > 0 ? operands : ["."]).map(at), ...valuesOf(options, ["--separate-git-dir"]).map(at));
+		for (const operand of operands.length > 0 ? operands : ["."]) out.push(at(operand));
+		for (const value of valuesOf(options, ["--separate-git-dir"])) out.push(at(value));
 	} else if (subcommand === "clone") {
 		const { operands, options } = readArgs(rest, "bojuc", [
 			"--branch",
@@ -523,10 +524,10 @@ function gitTargets(args: ReadonlyArray<string>): string[] {
 			"--shallow-exclude",
 		]);
 		if (operands.length >= 2) out.push(at(operands.at(-1) as string));
-		out.push(...valuesOf(options, ["--separate-git-dir"]).map(at));
+		for (const value of valuesOf(options, ["--separate-git-dir"])) out.push(at(value));
 	} else if (subcommand === "config") {
 		const { options } = readArgs(rest, "f", ["--file"]);
-		out.push(...valuesOf(options, ["-f", "--file"]).map(at));
+		for (const value of valuesOf(options, ["-f", "--file"])) out.push(at(value));
 	} else if (subcommand === "worktree" && rest[0] === "add") {
 		const { operands } = readArgs(rest.slice(1), "bB", ["--reason"]);
 		if (operands[0] !== undefined) out.push(at(operands[0]));

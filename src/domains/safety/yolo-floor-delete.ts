@@ -269,7 +269,7 @@ export function expandBraces(word: string, depth = 0): string[] | null {
 		for (const alternative of alternatives) {
 			const more = expandBraces(`${word.slice(0, start)}${alternative}${word.slice(start + match[0].length)}`, depth + 1);
 			if (more === null) return null;
-			out.push(...more);
+			for (const item of more) out.push(item);
 			if (out.length > 64) return null;
 		}
 		return out;
@@ -483,7 +483,7 @@ export function yoloFloorWorkspaceGitHit(
 			if (home === null) continue;
 			const words = expandBraces(home);
 			if (words === null) return /\.git|^[./]*$/u.test(home) ? null : out;
-			out.push(...words);
+			for (const word of words) out.push(word);
 		}
 		return out;
 	};

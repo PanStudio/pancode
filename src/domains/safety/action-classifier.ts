@@ -703,7 +703,7 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 			}
 			planned.push({ start: word.start, end: word.end, text: quoted(follows ? `${clean}/` : clean) });
 		}
-		edits.push(...planned);
+		for (const edit of planned) edits.push(edit);
 	};
 
 	for (const [itemIndex, item] of script.items.entries()) {
@@ -814,7 +814,7 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 	// and the cd stays as written: a rewritten landing would be a base the walk places under a scratch root. A delete
 	// operand left unplaced (a glob, a brace, `..`) is read by the walk from that base, so it voids the cd the same way.
 	if (linkRisk || unplaced) leadingCd = null;
-	else edits.push(...cdEdits);
+	else for (const edit of cdEdits) edits.push(edit);
 	if (!hasDelete || (edits.length === 0 && leadingCd === null)) return unchanged;
 	let projected = command;
 	for (const edit of [...edits].sort((left, right) => right.start - left.start))

@@ -205,7 +205,7 @@ function readStep(command: ShellSimpleCommand, alone: boolean, negated: boolean,
 			} else outputs.push(word);
 		}
 	}
-	reading.copies.push(...outputs);
+	for (const output of outputs) reading.copies.push(output);
 	if (docs.length > 1) return false;
 	const doc = docs[0];
 	if (doc !== undefined) {

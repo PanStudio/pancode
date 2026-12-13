@@ -215,7 +215,9 @@ export function removeHeredocBodies(
 				if (dataMode !== undefined) return { text, dataOutputs: null, bodyHasShebang, hadUnquoted };
 				dataOutputs = null;
 			}
-			if (keepSubstitutions && !doc.quoted) substitutions.push(...heredocSubstitutions(body).map((found) => found.text));
+			if (keepSubstitutions && !doc.quoted) {
+				for (const found of heredocSubstitutions(body)) substitutions.push(found.text);
+			}
 		}
 		text = `${head.slice(0, bodyStart)}${substitutions.length > 0 ? `${substitutions.join("\n")}\n` : ""}${text.slice(cursor)}`;
 	}

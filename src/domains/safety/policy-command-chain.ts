@@ -137,7 +137,7 @@ export function recognizeCommandChain(
 				return null;
 			}
 			ruleIds.push(READ_ONLY_LOOP_RULE_ID);
-			provenSpans.push(...loop.provenSpans);
+			for (const span of loop.provenSpans) provenSpans.push(span);
 			index += loop.segments - 1;
 			continue;
 		}
@@ -297,7 +297,7 @@ export function isGitInspection(
 		}
 		withoutChdir.push(gitArgs[index] as string);
 	}
-	withoutChdir.push(...gitArgs.slice(parsed.subcommandAt));
+	for (const arg of gitArgs.slice(parsed.subcommandAt)) withoutChdir.push(arg);
 	const values = ["git", ...withoutChdir];
 	const rejoined = values.join(" ");
 	if (hasSequencingOperators(rejoined)) return false;
