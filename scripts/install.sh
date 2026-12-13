@@ -56,9 +56,9 @@ Install PanCode with the Node.js it runs on. No root, no system Node.
 
 Options:
   --version <spec>      PanCode version: an exact version such as 0.9.0, or
-                        latest or beta. Default: the --channel. An exact
-                        version pins the install. Env: PANCODE_VERSION
-  --channel <name>      latest (default) or beta. Env: PANCODE_CHANNEL
+                        latest. Default: the --channel. An exact version pins
+                        the install. Env: PANCODE_VERSION
+  --channel <name>      latest (default). Env: PANCODE_CHANNEL
   --leave-prerelease    With the latest channel, move from an active pre-release
                         to stable even when stable is older. Without it, a
                         channel older than the active version is refused.
@@ -102,7 +102,7 @@ Options:
 
 Environment:
   PANCODE_RELEASE_MIRROR  Base URL (https:// or file://) of a mirror laid out as
-                          <base>/channel/<latest|beta> and
+                          <base>/channel/latest and
                           <base>/v<version>/<release asset>
   PANCODE_TARGET          Force a bundle: linux-x64 or darwin-arm64
 
@@ -176,13 +176,11 @@ validate_version() {
 		printf '%s\n' "$spec"
 		return 0
 	fi
-	case "$spec" in
-		latest | beta)
-			printf '%s\n' "$spec"
-			return 0
-			;;
-	esac
-	fail "invalid --version '$1'; use an exact version such as 0.9.0, or latest or beta"
+	if [ "$spec" = latest ]; then
+		printf '%s\n' "$spec"
+		return 0
+	fi
+	fail "invalid --version '$1'; use an exact version such as 0.9.0, or latest"
 }
 
 refuse_sudo() {
@@ -1899,8 +1897,8 @@ main() {
 	done
 
 	case "$channel" in
-		latest | beta) ;;
-		*) fail "--channel must be latest or beta, got '$channel'" ;;
+		latest) ;;
+		*) fail "--channel must be latest, got '$channel'" ;;
 	esac
 	case "$install_gui" in
 		0 | 1 | ask) ;;
@@ -1915,7 +1913,6 @@ main() {
 	else
 		version="$channel"
 	fi
-	case "$version" in latest | beta) channel="$version" ;; esac
 	if [ "$leave_prerelease" = 1 ] && [ "$version" != latest ]; then
 		fail "--leave-prerelease only moves to the latest channel, not $version"
 	fi
@@ -2013,14 +2010,13 @@ main() {
 	work="$(mktemp -d "$install_root/.work.XXXXXX")" || fail "could not create a work directory under $install_root"
 
 	if [ -z "$bundle_file" ]; then
-		case "$version" in
-			latest | beta)
-				resolved="$(resolve_channel "$version")"
-				guard_downgrade "$resolved"
-				log "resolved $channel to $resolved"
-				;;
-			*) resolved="$version" ;;
-		esac
+		if [ "$version" = latest ]; then
+			resolved="$(resolve_channel "$version")"
+			guard_downgrade "$resolved"
+			log "resolved $channel to $resolved"
+		else
+			resolved="$version"
+		fi
 		fetch_bundle "$resolved"
 	fi
 	fetch_panterm

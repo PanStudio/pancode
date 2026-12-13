@@ -47,4 +47,4 @@ With no route out, download the bundle for the cluster and `install.sh` from the
 
 If the site already provides Node 22.19 or newer, you can install with its npm instead: `npm install -g @panstudio/pancode`. When an older `node` comes first on `PATH`, set `PANCODE_NODE` to the newer binary.
 
-Pick versions with `--version` or `--channel`, and undo an upgrade with `--rollback`. The full guide covers the mirror layout; `sh install.sh --help` lists every option.
+Pick versions with `--version`, and undo an upgrade with `--rollback`. The full guide covers the mirror layout; `sh install.sh --help` lists every option.

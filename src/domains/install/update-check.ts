@@ -12,12 +12,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { PACKAGE_NAME, readPancodeVersion } from "../../core/package-root.js";
 import { processAlive, processBirthToken } from "../../core/process-identity.js";
 import type { ReleaseSource } from "../../core/release-version.js";
-import {
-	compareReleaseVersions,
-	fetchTagVersion,
-	parseReleaseVersion,
-	releaseChannelTags,
-} from "../../core/release-version.js";
+import { compareReleaseVersions, fetchTagVersion, parseReleaseVersion } from "../../core/release-version.js";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
@@ -50,15 +45,15 @@ export function updateChecksDisabled(env: NodeJS.ProcessEnv = process.env): bool
 /** The installer's own cap plus a grace minute; a lease never outlives a possible run. */
 const INSTALL_LEASE_MS = NATIVE_UPDATE_TIMEOUT_MS + 60_000;
 
-/** Dist-tags a check may consult. Every published release updates both `latest` and `beta`. */
-type ReleaseTag = "latest" | "beta";
+/** Dist-tag a check consults. */
+type ReleaseTag = "latest";
 
 interface UpdateCache {
 	checkedAt?: number;
 	available?: string | null;
 	/** Dist-tag that published `available`; absent means `latest`. */
 	availableTag?: ReleaseTag;
-	/** Dist-tags the cached check consulted, joined by `+`; absent means `latest`. */
+	/** Dist-tag the cached check consulted; absent means `latest`. */
 	track?: string;
 	notifiedKey?: string;
 	notifiedAt?: number;
@@ -335,8 +330,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 		signal.throwIfAborted();
 		// Development trees, local/npx copies and unknown layouts never generate registry traffic;
 		// a source checkout at a release tag does.
-		// A `-dev` version has no published artifact: the `beta` track would call it an rc, and
-		// `latest` is always an older stable, so neither answer is one the developer should see.
+		// A `-dev` version has no published artifact, so a registry answer is never one the developer should see.
 		const running = parseReleaseVersion(runningVersion);
 		if (
 			!["npm", "pnpm", "bun", "installer", "homebrew", "winget", "source"].includes(installation.kind) ||
@@ -351,18 +345,10 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 				? readInstallerRecord(installation.installer.root)
 				: null;
 		if (native?.versionPin) return null;
-		// A pre-release or beta-channel install also reads `beta` alongside `latest` so it follows whichever tag moved first.
-		const tags: ReleaseTag[] =
-			native && ["latest", "beta"].includes(native.channel)
-				? (releaseChannelTags(native.channel) as ReleaseTag[])
-				: running.pre.length > 0
-					? ["latest", "beta"]
-					: ["latest"];
-		const track = tags.join("+");
-		// A cache written for another track is stale: an rc that became stable must
-		// not keep announcing a beta, and an rc must not trust a latest-only answer.
+		const tag: ReleaseTag = "latest";
+		// A cache written for another track is stale.
 		const fresh = (value: UpdateCache) =>
-			recent(value.checkedAt, UPDATE_CHECK_INTERVAL_MS) && (value.track ?? "latest") === track;
+			recent(value.checkedAt, UPDATE_CHECK_INTERVAL_MS) && (value.track ?? "latest") === tag;
 		let cache = await readCache();
 		if (!fresh(cache)) {
 			cache = await withStateFileLock(
@@ -372,26 +358,16 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 					if (fresh(current)) return current;
 					const fetchVersion = options.fetchVersion ?? fetchTagVersion;
 					const source = native ? "bundle" : "registry";
-					const found = await Promise.all(
-						tags.map(async (tag) => ({ tag, version: await fetchVersion(tag, signal, source) })),
-					);
+					const found = await fetchVersion(tag, signal, source);
 					signal.throwIfAborted();
-					// Newest by SemVer precedence; `latest` is listed first and wins a tie.
-					let best: { tag: ReleaseTag; version: string } | null = null;
-					for (const { tag, version } of found)
-						if (
-							typeof version === "string" &&
-							parseReleaseVersion(version) &&
-							(best === null || compareReleaseVersions(version, best.version) === 1)
-						)
-							best = { tag, version };
+					const version = typeof found === "string" && parseReleaseVersion(found) ? found : null;
 					// Failed attempts also back off for a day; offline sessions stay quiet.
 					const next: UpdateCache = {
 						...current,
 						checkedAt: now(),
-						track,
-						available: best?.version ?? null,
-						availableTag: best?.tag ?? "latest",
+						track: tag,
+						available: version,
+						availableTag: tag,
 					};
 					await writeCache(next, signal);
 					return next;
@@ -400,10 +376,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 			);
 		}
 		if (typeof cache.available !== "string" || compareReleaseVersions(cache.available, runningVersion) !== 1) return null;
-		// Name the selected prerelease channel when offering its newest version,
-		// including a stable fallback, so the next upgrade keeps following it.
 		const available = cache.available;
-		const channel = native?.channel ?? cache.availableTag;
 		const key = `available:${runningVersion}:${available}`;
 		// Homebrew and winget replace their own installs; the notice names their upgrade command (#436).
 		if (installation.kind === "homebrew" || installation.kind === "winget")
@@ -415,7 +388,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 		// prefix is handed to a wrapper when the session quits; any other gets
 		// the exact command (#436).
 		if (!installation.installer) {
-			const command = installationCommand(installation, "upgrade", channel ?? "latest");
+			const command = installationCommand(installation, "upgrade", "latest");
 			const target = autoUpdateOn() ? targetFor(available) : null;
 			if (target === null) return { kind: "available", key, text: `v${available} available · ${command}` };
 			const last = cache.lastUpdate;

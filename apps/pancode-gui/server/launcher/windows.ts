@@ -3,23 +3,21 @@
 import { randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, join, posix, win32 } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import {
 	deriveWslMountRoot,
 	makeDirectory,
 	pantermConfigFiles,
 	pantermShell,
 	psSingleQuoted,
-	quoteWindowsArgument,
 	readPantermVersion,
 	readUserWindowSettings,
 	resolvePancodeDirs,
 	StateFileLockTimeoutError,
-	windowsDriveMounts,
 	withStateFileLock,
 	writePantermConfig,
 } from "../pancode/http-shims.js";
-import { isWsl, runWindowsPowerShell } from "../process-policy.js";
+import { isWsl, runWindowsPowerShell, wslMountRoot } from "../process-policy.js";
 import { type LaunchPaths, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 import { resolveStableLauncher, START_MAXIMIZED_MARKER, syncStartMaximizedMarker } from "./macos-app.js";
@@ -536,27 +534,6 @@ async function bytes(path: string) {
 		throw error;
 	}
 }
-let cachedWslMountRoot: string | null = null;
-
-/**
- * WSL's active drive automount root from `/proc/self/mountinfo`, falling back to `"/mnt"`.
- * Computed once per process because `/etc/wsl.conf` `[automount] root` is fixed for a WSL instance.
- */
-export function wslMountRoot(): string {
-	if (cachedWslMountRoot !== null) return cachedWslMountRoot;
-	const mounts = windowsDriveMounts();
-	if (!(mounts instanceof Error)) {
-		const cDrive = mounts.find((mount) => posix.basename(mount).toLowerCase() === "c");
-		const drive = cDrive ?? mounts.find((mount) => /^[a-z]$/iu.test(posix.basename(mount)));
-		if (drive !== undefined) {
-			cachedWslMountRoot = posix.dirname(drive);
-			return cachedWslMountRoot;
-		}
-	}
-	cachedWslMountRoot = "/mnt";
-	return cachedWslMountRoot;
-}
-
 /** `C:\Users\me\x` mapped under WSL's active automount root (for example `/mnt/c/Users/me/x`). */
 export function windowsToWsl(path: string, mountRoot = wslMountRoot()) {
 	const match = /^([A-Za-z]):\\(.*)$/.exec(path);
@@ -564,6 +541,18 @@ export function windowsToWsl(path: string, mountRoot = wslMountRoot()) {
 	const root = mountRoot.replace(/\/+$/u, "");
 	return `${root}/${match[1]?.toLowerCase()}/${match[2]?.replace(/\\/g, "/")}`;
 }
+
+/**
+ * One argument of a shortcut's Arguments field. It quotes every value with a backslash, unlike the shared
+ * `quoteWindowsArgument`: repair compares this text exactly with the shortcuts an earlier install wrote.
+ */
+function shortcutArgument(value: string): string {
+	if ([...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+		throw new Error("Launcher paths cannot contain control characters.");
+	if (/^[\w@%+=:,./~-]+$/.test(value)) return value;
+	return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
+}
+
 export function wslLaunchArguments(
 	distro: string,
 	user: string,
@@ -590,7 +579,7 @@ export function wslLaunchArguments(
 		"--directory",
 		directory,
 	]
-		.map(quoteWindowsArgument)
+		.map(shortcutArgument)
 		.join(" ");
 }
 /** A Windows host captures WSL's failure, including failure to start the distribution itself. */
@@ -609,8 +598,8 @@ export function visibleWslScript(args: string) {
 }
 
 export function visibleWslArguments(scriptPath: string, scriptArgs: readonly string[] = []) {
-	const suffix = scriptArgs.length > 0 ? ` ${scriptArgs.map(quoteWindowsArgument).join(" ")}` : "";
-	const args = `-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ${quoteWindowsArgument(scriptPath)}${suffix}`;
+	const suffix = scriptArgs.length > 0 ? ` ${scriptArgs.map(shortcutArgument).join(" ")}` : "";
+	const args = `-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ${shortcutArgument(scriptPath)}${suffix}`;
 	if (args.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
 	return args;
 }
@@ -637,7 +626,7 @@ export function headlessPowerShellArguments(
 		scriptPath,
 		...scriptArgs,
 	]
-		.map(quoteWindowsArgument)
+		.map(shortcutArgument)
 		.join(" ");
 	if (args.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
 	return args;
@@ -747,7 +736,7 @@ export function windowsEmbeddedLaunchScript(spec: WindowsEmbeddedLaunchSpec): st
 		? [win32.join(sysRoot, "System32", "cmd.exe"), "/c", ...spec.fallbackCommand]
 		: [...spec.fallbackCommand];
 	const ptArgs = nativePantermArguments(spec.pantermDir);
-	const fallbackArgs = fallbackArgv.map(quoteWindowsArgument).join(" ");
+	const fallbackArgs = fallbackArgv.map(shortcutArgument).join(" ");
 	const pantermVersion = readPantermVersion();
 	const resolveLines = [
 		"$pt=Find-InRoot $env:PANCODE_PROGRAMS_DIR",
@@ -1491,7 +1480,7 @@ function nativeAppDirectory(
 }
 
 function nativePantermArguments(pantermDirectory: string) {
-	return `--config-dir ${quoteWindowsArgument(pantermDirectory)}`;
+	return `--config-dir ${shortcutArgument(pantermDirectory)}`;
 }
 
 /** Matches the Start Menu entry written by this native Windows installation (`conhost.exe --headless ... launch.ps1`). */

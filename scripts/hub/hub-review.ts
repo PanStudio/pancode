@@ -539,7 +539,24 @@ export function changedSince(root: string, base: string, head = "HEAD"): Changed
 				encoding: "utf8",
 				maxBuffer: 64 * 1024 * 1024,
 			});
-			if (atHead.status === 0) content = atHead.stdout;
+			if (atHead.error) {
+				const reason = atHead.error instanceof Error ? atHead.error.message : String(atHead.error);
+				throw new Error(`failed to read ${file} at ${head}: ${reason}`);
+			}
+			if (atHead.status === 0) {
+				content = atHead.stdout;
+			} else {
+				// Distinguish a genuine deletion from a read failure when the path still exists at head.
+				const existsAtHead = spawnSync("git", ["cat-file", "-e", `${head}:${file}`], { cwd: root, encoding: "utf8" });
+				if (existsAtHead.error) {
+					const reason = existsAtHead.error instanceof Error ? existsAtHead.error.message : String(existsAtHead.error);
+					throw new Error(`failed to read ${file} at ${head}: ${reason}`);
+				}
+				if (existsAtHead.status === 0) {
+					const reason = atHead.stderr.trim() || `git show exited with status ${String(atHead.status)}`;
+					throw new Error(`failed to read ${file} at ${head}: ${reason}`);
+				}
+			}
 		} else {
 			const full = path.join(root, file);
 			if (existsSync(full)) content = readFileSync(full, "utf8");
@@ -570,9 +587,14 @@ function renderReview(result: HubReviewResult): string {
 	return `${lines.join("\n")}\n`;
 }
 
+function baseAuthorityRef(root: string, base: string, head: string): string {
+	// Ref mode passes the raw PR head, so merge-base can point at an older fork commit; read base directly.
+	return head !== "HEAD" ? base : git(root, ["merge-base", base, head]).trim();
+}
+
 function baseCatalogAt(root: string, base: string, head = "HEAD"): HubReviewBaseCatalog | undefined {
-	const mergeBase = git(root, ["merge-base", base, head]).trim();
-	const shown = spawnSync("git", ["show", `${mergeBase}:hub/index.yaml`], {
+	const ref = baseAuthorityRef(root, base, head);
+	const shown = spawnSync("git", ["show", `${ref}:hub/index.yaml`], {
 		cwd: root,
 		encoding: "utf8",
 		maxBuffer: 64 * 1024 * 1024,
@@ -585,8 +607,8 @@ function baseCatalogAt(root: string, base: string, head = "HEAD"): HubReviewBase
  * signing authority by adding or editing `hub/community/publishers.yaml` in the same change that submits rows.
  */
 function basePublishersAt(root: string, base: string, head = "HEAD"): PublisherRegistry {
-	const mergeBase = git(root, ["merge-base", base, head]).trim();
-	const shown = spawnSync("git", ["show", `${mergeBase}:${PUBLISHERS_FILE}`], { cwd: root, encoding: "utf8" });
+	const ref = baseAuthorityRef(root, base, head);
+	const shown = spawnSync("git", ["show", `${ref}:${PUBLISHERS_FILE}`], { cwd: root, encoding: "utf8" });
 	if (shown.status === 0) {
 		try {
 			return parsePublisherRegistry(parse(shown.stdout));

@@ -117,7 +117,8 @@ export function readInstallerRecord(installRoot: string): InstallerRecord | null
 		current: text("current"),
 		previous: text("previous") || null,
 		launcher: text("launcher"),
-		channel: text("channel") || "latest",
+		// Only the latest channel exists; ignore any other persisted value.
+		channel: "latest",
 		versionPin: text("versionPin"),
 		pinSource: (["version-flag", "bundle-file", "rollback"] as const).find((value) => value === text("pinSource")),
 		pinnedAt: text("pinnedAt"),
@@ -362,10 +363,9 @@ export function installationCommand(
 	action: "upgrade" | "uninstall" | "check",
 	channel = "latest",
 ): string {
-	// A check asks what the channel would install and changes nothing. The beta channel follows the newer of the
-	// latest and beta tags, and beta is published only while a pre-release is current, so it lists every tag.
+	// A check asks what the channel would install and changes nothing.
 	if (action === "check") {
-		const query = channel === "beta" ? `${PACKAGE_NAME} dist-tags` : `${PACKAGE_NAME}@${channel} version`;
+		const query = `${PACKAGE_NAME}@${channel} version`;
 		if (installation.kind === "npm") return `npm view ${query}`;
 		if (installation.kind === "pnpm") return `pnpm view ${query}`;
 		if (installation.kind === "bun") return `bun info ${query}`;

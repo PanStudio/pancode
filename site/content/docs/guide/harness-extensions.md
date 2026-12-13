@@ -26,8 +26,8 @@ pancode hub remove extension:<id>
 | `pancode extensions validate <path>` | Check the manifest; print the envelope and its digest |
 | `pancode extensions test <path>` | Run the package's `*.test.ts` files |
 | `pancode extensions run <id> <command>` | Run one extension command headlessly |
-| `pancode extensions services` | List host services available to extensions |
-| `pancode extensions discover` | Print discovered manifests and diagnostics |
+| `pancode extensions services <id>` | Inspect or assign an extension's model and session token budget |
+| `pancode extensions discover <path>` | Inspect a package directory without installing; print its manifests and diagnostics |
 
 `enable`, `disable`, and `remove` act on the project copy when one exists, unless `--user` or `--project` selects one.
 

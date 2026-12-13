@@ -27,7 +27,7 @@
 # (or PANCODE_MODIFY_PATH=0) to opt out; non-interactive installs keep PATH
 # unchanged unless -ModifyPath (or PANCODE_MODIFY_PATH=1).
 # PANCODE_RELEASE_MIRROR names a mirror laid out as
-# <base>/channel/<latest|beta> and <base>/v<version>/<release asset>.
+# <base>/channel/latest and <base>/v<version>/<release asset>.
 #
 # Everything runs inside Install-Pancode, called on the last line, so a
 # truncated download fails to parse and runs nothing.
@@ -165,7 +165,7 @@ function Install-Pancode {
 	}
 	function Test-DesktopSession { (Test-InteractiveTerminal) -and -not ($env:SSH_CONNECTION -or $env:SSH_TTY -or $env:SSH_CLIENT) }
 
-	if ($Options.Channel -notin @("latest", "beta")) { Fail "-Channel must be latest or beta, got '$($Options.Channel)'" }
+	if ($Options.Channel -ne "latest") { Fail "-Channel must be latest, got '$($Options.Channel)'" }
 	if ($env:PANCODE_MODIFY_PATH -and $env:PANCODE_MODIFY_PATH -notin @("0", "1")) { Fail "PANCODE_MODIFY_PATH must be 1 or 0, got '$($env:PANCODE_MODIFY_PATH)'" }
 	if ($env:PANCODE_INSTALL_GUI -and $env:PANCODE_INSTALL_GUI -notin @("0", "1")) { Fail "PANCODE_INSTALL_GUI must be 1 or 0, got '$($env:PANCODE_INSTALL_GUI)'" }
 	$installGui = if ($Options.NoGui) { "0" } elseif ($Options.Gui) { "1" } elseif ($env:PANCODE_INSTALL_GUI) { $env:PANCODE_INSTALL_GUI } else { "ask" }
@@ -173,13 +173,12 @@ function Install-Pancode {
 	$spec = $Options.Channel
 	if ($Options.Version) {
 		$v = $Options.Version -replace "^v(?=\d)", ""
-		if ($v -notmatch "^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$" -and $v -notin @("latest", "beta")) {
-			Fail "invalid -Version '$($Options.Version)'; use an exact version such as 0.9.0, or latest or beta"
+		if ($v -notmatch "^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$" -and $v -ne "latest") {
+			Fail "invalid -Version '$($Options.Version)'; use an exact version such as 0.9.0, or latest"
 		}
 		$spec = $v
 	}
 
-	if ($spec -in @("latest", "beta")) { $Options.Channel = $spec }
 	if ($Options.LeavePrerelease -and $spec -ne "latest") { Fail "-LeavePrerelease only moves to the latest channel, not $spec" }
 	if ($Options.Bundle -and $Options.IncludeClaudeSdk) { Fail "-IncludeClaudeSdk installs the Claude Agent SDK from npm, and a -Bundle install makes no network call; install without it, then run 'pancode programs install claude-sdk' when online" }
 
@@ -357,7 +356,7 @@ function Install-Pancode {
 			$bundleFile = $bundleSource
 		} else {
 			$resolved = $spec
-			if ($spec -in @("latest", "beta")) {
+			if ($spec -eq "latest") {
 				$channelFile = Join-Path $work "channel"
 				try { Get-File "$ChannelBase/$spec" $channelFile } catch { Fail "could not read $ChannelBase/$spec ($(Get-DownloadFailure $_)); check the network or proxy (HTTPS_PROXY), pass -Version <exact version>, or set PANCODE_RELEASE_MIRROR" }
 				$resolved = ([string](Get-Content -LiteralPath $channelFile -TotalCount 1)).Trim()

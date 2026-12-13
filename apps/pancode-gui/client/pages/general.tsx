@@ -70,7 +70,7 @@ export function GeneralPage({ client }: { client: Client }) {
 		},
 		retry: false,
 	});
-	const tailnetOrigin = meta.data?.tailnetOrigin ?? null;
+	const tailnetOrigin = client.machine === null ? (meta.data?.tailnetOrigin ?? null) : null;
 	const resetMintPhoneTicket = mintPhoneTicket.reset;
 	useEffect(() => {
 		if (tailnetOrigin !== null) return;
@@ -249,7 +249,7 @@ export function GeneralPage({ client }: { client: Client }) {
 				</div>
 			</section>
 
-			{meta.data?.tailnetOrigin || devices.error || remembered.length > 0 ? (
+			{tailnetOrigin || devices.error || remembered.length > 0 ? (
 				<section className="general__block" aria-labelledby="general-devices">
 					<div className="general__label">
 						<h2 id="general-devices">Signed-in devices</h2>

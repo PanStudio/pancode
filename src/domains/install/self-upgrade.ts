@@ -27,16 +27,6 @@ function selfUpgradable(installation: Installation): boolean {
 	return (installation.kind === "npm" || installation.kind === "installer") && installation.prefix !== null;
 }
 
-/**
- * The channel an in-session upgrade follows: the one an installer install
- * recorded, as `pancode upgrade` does, else `beta` when running a pre-release
- * version (matching the footer update check), else `latest`.
- */
-function upgradeChannel(installation: Installation, runningVersion: string): "latest" | "beta" {
-	if (installation.installer) return installation.installer.channel === "beta" ? "beta" : "latest";
-	return (parseReleaseVersion(runningVersion)?.pre.length ?? 0) > 0 ? "beta" : "latest";
-}
-
 /** Where the package lives after the upgrade: the same root for npm, the manifest's new prefix for install.sh. */
 function installedPackageRoot(installation: Installation): string {
 	if (installation.kind !== "installer" || installation.installer === undefined) return installation.root;
@@ -78,11 +68,7 @@ export async function planSelfUpgrade(options: PlanSelfUpgradeOptions): Promise<
 			};
 		}
 		// The owning package manager is named only when the channel has a newer version for it to install.
-		const available = await (options.fetchVersion ?? fetchReleaseVersion)(
-			upgradeChannel(installation, runningVersion),
-			signal,
-			"registry",
-		).catch(() => null);
+		const available = await (options.fetchVersion ?? fetchReleaseVersion)("latest", signal, "registry").catch(() => null);
 		signal?.throwIfAborted();
 		const comparison =
 			typeof available === "string" && parseReleaseVersion(available)
@@ -110,7 +96,7 @@ export async function planSelfUpgrade(options: PlanSelfUpgradeOptions): Promise<
 	}
 	signal?.throwIfAborted();
 	const availableResult = await (options.fetchVersion ?? fetchReleaseVersion)(
-		upgradeChannel(installation, runningVersion),
+		"latest",
 		signal,
 		installation.kind === "installer" ? "bundle" : "registry",
 	);
@@ -201,15 +187,11 @@ export async function runApprovedSelfUpgrade(
 	}
 	signal?.throwIfAborted();
 	const output = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-		const child = spawn(
-			process.execPath,
-			[plan.installation.entry, "upgrade", "--json", `--channel=${upgradeChannel(plan.installation, plan.current)}`],
-			{
-				cwd: options.cwd ?? process.cwd(),
-				stdio: ["ignore", "pipe", "pipe"],
-				windowsHide: true,
-			},
-		);
+		const child = spawn(process.execPath, [plan.installation.entry, "upgrade", "--json", "--channel=latest"], {
+			cwd: options.cwd ?? process.cwd(),
+			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
+		});
 		let stdout = Buffer.alloc(0);
 		let stderr = Buffer.alloc(0);
 		let settled = false;

@@ -26,7 +26,15 @@ jobs:
       - name: Fetch PR head without checking it out
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/heads/pr-head"
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head:refs/heads/pr-head"
+          fetched_sha=$(git rev-parse pr-head)
+          if [ "$fetched_sha" != "$PR_HEAD_SHA" ]; then
+            echo "pr-head moved during fetch: expected $PR_HEAD_SHA, got $fetched_sha" >&2
+            exit 1
+          fi
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

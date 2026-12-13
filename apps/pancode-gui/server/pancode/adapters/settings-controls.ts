@@ -97,7 +97,8 @@ const STRUCTURED_REASON =
 const CONNECTION_DATA_VALUE_HELP: Readonly<Record<string, string>> = {
 	yours: "Conversation bytes stay on hardware you control. Background memory and titles may use it.",
 	"no-retention": "Hosted provider with a zero-retention agreement. Background memory and titles may use it.",
-	hosted: "Hosted provider. Background memory and titles will not send conversation bytes unless explicitly routed.",
+	hosted:
+		"Hosted provider. Background memory and titles send conversation bytes here only when it is the session's own model or you route them to it.",
 };
 
 const hidden = (path: string) => HIDDEN.includes(path);
@@ -260,7 +261,13 @@ export function readSettingsControls(cwd: string | null): SettingsControls {
 			fullValue.length > 65536
 				? "This value exceeds the desktop editor's 64 KiB limit. Edit it in your user settings file."
 				: undefined;
-		const reason = connectionOverrideReason ?? oversized;
+		const unaddressable =
+			rootControl === undefined
+				? connection.id.includes(".")
+					? "This connection id contains a dot, which the desktop editor cannot address. Edit connections[].data in your user settings file."
+					: "The desktop editor cannot address this connection id. Edit connections[].data in your user settings file."
+				: undefined;
+		const reason = connectionOverrideReason ?? unaddressable ?? oversized;
 		const source = connectionsOverridden
 			? connectionsSource
 			: connection.data !== undefined

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { serverProof } from "../server/launch-proof.js";
-import { dropClientCredential, launchTicket, localServerReady } from "../server/local-server.js";
+import { dropClientCredential, findLocalServer, launchTicket } from "../server/local-server.js";
 import { harness } from "./harness/app.js";
 
 test("installable assets are public and credential-free only in background mode; APIs remain authenticated", async (t) => {
@@ -96,15 +96,16 @@ test("background readiness authenticates the exact loopback endpoint and rejects
 	});
 	const address = server.address();
 	assert.ok(address && typeof address !== "string");
-	assert.equal(await localServerReady(address.port, token), true);
+	assert.equal((await findLocalServer(address.port, token)) !== null, true);
 	// The launch token went nowhere: the exchange carried a proof and the probe read meta on the credential it bought.
 	assert.deepEqual(launchTokenPaths, []);
-	for (mode of ["redirect", "transient", "oversized"]) assert.equal(await localServerReady(address.port, token), false);
-	await assert.rejects(localServerReady(0, token));
-	await assert.rejects(localServerReady(address.port, "bad\r\nheader"));
+	for (mode of ["redirect", "transient", "oversized"])
+		assert.equal((await findLocalServer(address.port, token)) !== null, false);
+	await assert.rejects(findLocalServer(0, token));
+	await assert.rejects(findLocalServer(address.port, "bad\r\nheader"));
 	// A listener that answers the exchange with 404 is not this app, and is never handed the token.
 	mode = "foreign";
-	assert.equal(await localServerReady(address.port, foreignToken), false);
+	assert.equal((await findLocalServer(address.port, foreignToken)) !== null, false);
 });
 
 test("a held credential's answer counts only from the app that issued it, so a listener that took the port after a restart is not ready", async (t) => {
@@ -137,17 +138,17 @@ test("a held credential's answer counts only from the app that issued it, so a l
 		app.close(() => {});
 	});
 	const port = (app.address() as { port: number }).port;
-	assert.equal(await localServerReady(port, token), true);
+	assert.equal((await findLocalServer(port, token)) !== null, true);
 	assert.equal(await launchTicket(port, token), "k".repeat(43));
 	// The proof answers for its own exchange only: a listener that hands the port over right after it, so the next
 	// answer names no client this process holds, is not the app, for readiness and for the ticket a browser opens.
 	dropClientCredential(port, port, token);
 	named = false;
-	assert.equal(await localServerReady(port, token), false);
+	assert.equal((await findLocalServer(port, token)) !== null, false);
 	assert.equal(await launchTicket(port, token), null);
 	// One more authenticated exchange with the app, so the launcher holds a credential when the replacement binds.
 	named = true;
-	assert.equal(await localServerReady(port, token), true);
+	assert.equal((await findLocalServer(port, token)) !== null, true);
 	app.closeAllConnections();
 	await new Promise((resolve) => app.close(resolve));
 	// Another program takes the port in the restart gap and answers 200 to anything; the held credential's answer names
@@ -166,6 +167,6 @@ test("a held credential's answer counts only from the app that issued it, so a l
 		squatter.closeAllConnections();
 		squatter.close();
 	});
-	assert.equal(await localServerReady(port, token), false);
+	assert.equal((await findLocalServer(port, token)) !== null, false);
 	assert.ok(presented[0]?.endsWith("c".repeat(43)), "the replacement was asked with the held credential");
 });

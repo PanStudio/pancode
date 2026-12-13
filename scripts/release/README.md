@@ -11,13 +11,13 @@ One commit, built once, published to four places:
 | npm | `@panstudio/pancode@<version>` under `latest`, for people who bring their own Node.js |
 | GitHub release `v<version>` | Marked Latest; one bundle for each of `linux-x64`, `darwin-arm64` and `win-x64` (`pancode-<version>-<target>.tar.gz`), PanTerm archives (`panterm-<panterm-version>-linux-x64.tar.gz`, `win-x64.zip`, `darwin-arm64.tar.gz`), the npm tarball, `install.sh`, `install.ps1`, `install.cmd` and `SHA256SUMS` over all of them |
 | `main` | Fast-forwarded to the released commit |
-| `gh-pages` | The website (including the hosted installers) and `channel/latest` and `channel/beta`, one line each naming the released version |
+| `gh-pages` | The website (including the hosted installers) and `channel/latest`, one line naming the released version |
 
 A bundle is the Node.js pinned in `scripts/release/node-runtime.json`, npm, and the packed package with the production dependencies `pnpm-lock.yaml` names. The installers and `pancode upgrade` read a channel file, check the bundle against `SHA256SUMS` and unpack it; they resolve nothing from a package registry. Published tags, npm versions and release assets never change.
 
 The package carries two prebuilt native binaries, so neither a checkout nor a release build needs a C compiler: the Windows launchers in `assets/windows-launcher/` and the Linux egress setup helpers in `assets/egress-setup/linux-x64/` and `linux-arm64/`, which every bundle carries. The x64 helper serves the `linux-x64` bundle and both serve npm installs; each is static and links no C library. Each is pinned by SHA-256 in its directory's `pins.json` and rebuilds byte for byte with the zig pinned in `scripts/build/pinned-zig.mjs` (`node scripts/build/build-egress-setup.mjs --check` and `node scripts/build/build-windows-launcher.mjs --check`, which the `build` job runs, with the zig archive cached in `$TMPDIR/pancode-zig-cache` and checked against its pin on every use). `build.mjs` stops when a committed helper is not its pinned bytes or not executable, and records both pins in `release.json` as `egressSetup`. `check-release.mjs` requires both helpers to be `-rwxr-xr-x` in the tarball. `SHA256SUMS` covers the tarball and bundles that carry them.
 
-A version with no suffix (`0.9.9`) or ending in `-rc.N` (`0.9.9-rc.2`) publishes the same way everywhere: npm `latest`, a GitHub release marked Latest (never pre-release), `main`, the website and both channel files. Any other version, such as `0.9.10-dev`, is a development version: it is built and tested on every push and never published.
+A version with no suffix (`0.9.9`) or ending in `-rc.N` (`0.9.9-rc.2`) publishes the same way everywhere: npm `latest`, a GitHub release marked Latest (never pre-release), `main`, the website and `channel/latest`. Any other version, such as `0.9.10-dev`, is a development version: it is built and tested on every push and never published.
 
 ## The pipeline
 

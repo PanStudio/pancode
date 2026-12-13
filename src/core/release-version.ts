@@ -85,7 +85,7 @@ async function readTagVersion(
 	source: ReleaseSource,
 	fetcher: typeof fetch = fetch,
 ): Promise<string | null | undefined> {
-	if (!["latest", "beta"].includes(channel)) return null;
+	if (channel !== "latest") return null;
 	try {
 		const timeout = AbortSignal.timeout(2500);
 		const bundle = source === "bundle";
@@ -114,22 +114,10 @@ export async function fetchTagVersion(
 	return (await readTagVersion(channel, signal, source, fetcher)) ?? null;
 }
 
-/** A channel also follows more stable channels. */
-export function releaseChannelTags(channel: string): string[] {
-	return channel === "latest" ? ["latest"] : channel === "beta" ? ["latest", "beta"] : [];
-}
-
 export async function fetchReleaseVersion(
 	channel: string,
 	signal?: AbortSignal,
 	source: ReleaseSource = "registry",
 ): Promise<string | null> {
-	const versions = await Promise.all(releaseChannelTags(channel).map((tag) => readTagVersion(tag, signal, source)));
-	// A tag that did not answer may name the newest version, so the channel's version is unknown.
-	if (versions.includes(undefined)) return null;
-	let newest: string | null = null;
-	for (const version of versions)
-		if (typeof version === "string" && (newest === null || compareReleaseVersions(version, newest) === 1))
-			newest = version;
-	return newest;
+	return (await readTagVersion(channel, signal, source)) ?? null;
 }
