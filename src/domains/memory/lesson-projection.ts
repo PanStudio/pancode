@@ -14,7 +14,7 @@
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { type MemoryDeliveryMode } from "../../core/defaults.js";
+import type { MemoryDeliveryMode } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { canonicalCheckout } from "../../core/project-root.js";
 import { MEMORY_DELIVERY_MODES } from "../../core/settings-schema.js";

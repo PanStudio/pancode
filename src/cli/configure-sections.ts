@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import { readSettings, settingsPath, updateSettings } from "../core/config.js";
-import { type OutputStyle, type SmoothStreaming, type TuiMode, type WorkerPermissionMode } from "../core/defaults.js";
+import type { OutputStyle, SmoothStreaming, TuiMode, WorkerPermissionMode } from "../core/defaults.js";
 import type { FundingBinding, FundingPool } from "../core/funding-config.js";
 import { FUNDING_ID_PATTERN, FUNDING_PAYERS, FUNDING_PERIODS, isInstitutionalPool } from "../core/funding-config.js";
 import { resolvePackageRoot } from "../core/package-root.js";

@@ -4,7 +4,7 @@ import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { PancodeSettings, updateSettings } from "../core/config.js";
 import { semanticEmbedTarget } from "../core/config.js";
-import { type SemanticModality } from "../core/defaults.js";
+import type { SemanticModality } from "../core/defaults.js";
 import { detachRouteLayers } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import { SEMANTIC_MODALITIES } from "../core/settings-schema.js";

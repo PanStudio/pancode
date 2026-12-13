@@ -5,7 +5,7 @@ import { performance } from "node:perf_hooks";
 import { Value } from "typebox/value";
 import { isAntigravityAcp } from "../core/antigravity-profile.js";
 import { watchCredentialExpiry } from "../core/credential-expiry.js";
-import { type DelegationAgentConfig } from "../core/defaults.js";
+import type { DelegationAgentConfig } from "../core/defaults.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { processBirthToken } from "../core/process-identity.js";
 import { DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS, DEFAULT_DELEGATION_TURN_TIMEOUT_MS } from "../core/settings-schema.js";

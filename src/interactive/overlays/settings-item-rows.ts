@@ -82,9 +82,7 @@ export function settingItem(
 	const copy = hasSettingMetadata(id) ? SETTINGS_COPY[id] : undefined;
 	const values =
 		options.values ??
-		(options.affordance === undefined && options.submenu === undefined && !options.readOnly
-			? leafValues(id)
-			: undefined);
+		(options.affordance === undefined && options.submenu === undefined && !options.readOnly ? leafValues(id) : undefined);
 	const item: SettingsCenterItem = {
 		id,
 		label: options.label ?? copy?.row?.label ?? copy?.label ?? id,

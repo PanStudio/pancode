@@ -223,10 +223,6 @@ const RESOURCE_CEILINGS = {
 	tasks: { check: int(1, RESOURCE_LIMIT_MAX.tasks), default: null, nullable: true, flags: ["portable"] },
 	cpuPercent: { check: int(1, RESOURCE_LIMIT_MAX.cpuPercent), default: null, nullable: true, flags: ["portable"] },
 } as const;
-const EGRESS_CALLER_LISTS = {
-	allow: { check: STRINGS, default: [] },
-	presets: { check: STRINGS, default: [], flags: ["portable"] },
-} as const;
 
 /**
  * The schema, in `DEFAULT_SETTINGS` key order: the catalog, the defaults and portable export follow this order.
@@ -1014,13 +1010,15 @@ export const SETTINGS_SCHEMA = {
 						main: {
 							fields: {
 								mode: { check: oneOf(["proxied", "off", "open"]), default: "proxied", flags: ["menu", "portable"] },
-								...EGRESS_CALLER_LISTS,
+								allow: { check: STRINGS, default: [] },
+								presets: { check: STRINGS, default: [], flags: ["portable"] },
 							},
 						},
 						workers: {
 							fields: {
 								mode: { check: oneOf(["off", "proxied", "open"]), default: "off", flags: ["menu", "portable"] },
-								...EGRESS_CALLER_LISTS,
+								allow: { check: STRINGS, default: [] },
+								presets: { check: STRINGS, default: [], flags: ["portable"] },
 							},
 						},
 						upstreamProxy: { check: STRING, default: null, nullable: true },
