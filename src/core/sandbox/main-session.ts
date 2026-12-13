@@ -2379,10 +2379,10 @@ function mainEgressLine(
 		};
 	if (egress.mode === "off") return { text: "network: off (safety.egress.main.mode is off)", warn: false };
 	const upstream = egress.upstreamProxy === null ? "" : `, forwarded through ${egress.upstreamProxy}`;
-	// macOS has one loopback for every program, so a seatbelt launch may reach only its proxy port there (#32).
+	// macOS has one loopback for every program, so a seatbelt launch that may call its own server may call them all (#32).
 	const loopback =
 		availability.backend === "seatbelt"
-			? "a command reaches only the proxy on loopback, so a server it starts cannot be called by its own clients"
+			? "a command also reaches every server on this Mac's localhost, without asking"
 			: "a server a command starts is reachable only inside its sandbox";
 	return {
 		text: `network: only through PanCode's egress proxy${upstream}; ${renderCount(egress.granted)} ${egress.granted === 1 ? "origin" : "origins"} granted in safety.egress.main, others ask the operator in an attended session and are refused otherwise; ${loopback}`,
