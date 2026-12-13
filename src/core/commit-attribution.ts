@@ -57,7 +57,7 @@ export const PANCODE_DECISION_TRAILER_KEY = "PanCode-Decision";
 const PANCODE_AGENT_TRAILER_KEY = "PanCode-Agent";
 
 /** Most `PanCode-Decision:` trailers one commit carries; matches the run's decision-ref cap. */
-export const PANCODE_DECISION_TRAILER_CAP = 32;
+const PANCODE_DECISION_TRAILER_CAP = 32;
 
 /**
  * Recipe id shape for `PanCode-Agent:`: matches filename-derived recipe ids

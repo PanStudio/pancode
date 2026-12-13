@@ -66,7 +66,7 @@ export interface DomainContext<M = DomainContractMap> {
 }
 
 /** A module whose manifest name is `N` and whose bundle publishes `M[N]`. */
-export interface NamedDomainModule<N extends NameIn<M>, M = DomainContractMap> {
+interface NamedDomainModule<N extends NameIn<M>, M = DomainContractMap> {
 	manifest: DomainManifest<N, NameIn<M>>;
 	createExtension(context: DomainContext<M>): DomainBundle<M[N]> | Promise<DomainBundle<M[N]>>;
 }

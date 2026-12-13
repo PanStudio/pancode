@@ -6,9 +6,9 @@
  * terminal probes, and image/opener paths.
  */
 
-export type EditorTerminalId = "vscode" | "jetbrains" | "zed";
+type EditorTerminalId = "vscode" | "jetbrains" | "zed";
 
-export interface EditorTerminal {
+interface EditorTerminal {
 	readonly id: EditorTerminalId;
 	/** Display name for diagnostics, notices and docs. */
 	readonly name: string;

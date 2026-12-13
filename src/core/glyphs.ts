@@ -137,7 +137,6 @@ const UNICODE_GLYPHS = {
 	phaseRetry: "↻",
 	// A scheduled loop on the composer's bottom rail and in the deck's LOOP row.
 	loop: "⟳",
-	phaseCompact: "≡",
 	phaseDispatch: "⇲",
 	// Marks a run that PanCode started for itself (a shadow worker or an internal
 	// harness run) so internal activity reads as a sub-process of the current
@@ -156,10 +155,9 @@ const UNICODE_GLYPHS = {
 	// that still holds the origin column.
 	workerInternal: "·",
 	ellipsis: "…",
-	// The thread header's chips: its Panos config, each folder it works in, and its sessions.
+	// The thread header's chips: its Panos config and each folder it works in.
 	threadConfig: "⚙",
 	threadFolder: "▣",
-	threadSessions: "◷",
 	// A model picked recently, in the model picker's mark column.
 	recent: "↺",
 	// Quota and resource meters: consumed and remaining cells. Heavier than the
@@ -271,7 +269,6 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	scheduled: "t",
 	phaseRetry: "r",
 	loop: "o",
-	phaseCompact: "c",
 	phaseDispatch: "D",
 	subProcess: ">",
 	workerHuman: "o",
@@ -280,7 +277,6 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	ellipsis: "...",
 	threadConfig: "*",
 	threadFolder: "#",
-	threadSessions: ">",
 	recent: "r",
 	meterFull: "#",
 	meterHalf: "-",

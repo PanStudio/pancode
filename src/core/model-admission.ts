@@ -41,7 +41,7 @@ export type ModelAdmissionEvent =
 
 export type ModelAdmissionReporter = (event: ModelAdmissionEvent) => void;
 
-export type ModelAdmissionWait = Extract<
+type ModelAdmissionWait = Extract<
 	ModelAdmissionEvent,
 	{ stage: "lock" | "unloading" | "switching" | "loading" | "restoring" | "ceiling" }
 > & {
