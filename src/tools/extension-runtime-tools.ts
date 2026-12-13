@@ -12,14 +12,16 @@ import { builtin } from "./builtin-tool-catalog.js";
 import { createDetailTool } from "./detail.js";
 import type { ToolRegistry } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
+import { byteLength, fitsUtf8Bytes, truncateUtf8 } from "./truncate-utf8.js";
 
 /** What a tool returns to the model is bounded like a command tool's output. */
 const RUNTIME_TOOL_OUTPUT_BYTES = 256 * 1024;
+const RUNTIME_TOOL_TRUNCATION_MARKER = "\n[output truncated]";
+const RUNTIME_TOOL_TRUNCATION_PREFIX_BYTES = RUNTIME_TOOL_OUTPUT_BYTES - byteLength(RUNTIME_TOOL_TRUNCATION_MARKER);
 
 function bounded(text: string): string {
-	return Buffer.byteLength(text) > RUNTIME_TOOL_OUTPUT_BYTES
-		? `${Buffer.from(text).subarray(0, RUNTIME_TOOL_OUTPUT_BYTES).toString("utf8")}\n[output truncated]`
-		: text;
+	if (fitsUtf8Bytes(text, RUNTIME_TOOL_OUTPUT_BYTES)) return text;
+	return truncateUtf8(text, RUNTIME_TOOL_TRUNCATION_PREFIX_BYTES, RUNTIME_TOOL_TRUNCATION_MARKER);
 }
 
 /**

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Paging a stored tool result with `detail` no longer drops or garbles a non-ASCII character at a page boundary, and extension tool output cut at its size limit no longer ends in a broken character.
 - A scheduled `job` command starts the program through the path it was found at, so a virtualenv Python or a command such as `kubectl` that links to a multi-call program runs as itself.
 - Starting a compete or applying a compete winner no longer deletes another compete group whose session ended, so a judged winner waiting for confirmation keeps its worktree.
 - Cancelling a dispatch while its parallel workers are still starting stops them, and a council round in which one member fails stops the other members instead of leaving them running.
