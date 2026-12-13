@@ -590,10 +590,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			const tone = folder.liveHere && (folders.length > 1 || !folder.home) ? "selectedOption" : "workspacePath";
 			const tag = folderTag(folder);
 			folderSegments.push({
-				text: banded(
-					key,
-					`${theme.fg(tone, `${GLYPH.threadFolder} ${label}`)}${tag ? theme.fg("annotation", tag) : ""}`,
-				),
+				text: banded(key, `${theme.fg(tone, `${GLYPH.threadFolder} ${label}`)}${tag ? theme.fg("annotation", tag) : ""}`),
 				stop: { key, action: { kind: "folder", path: folder.path } },
 			});
 			folderSegments.push({ text: "  " });
