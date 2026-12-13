@@ -120,11 +120,7 @@ const MAX_WAIT_MS = 30_000;
 const MAX_FINISHED = 64;
 const ROUTE_WORD = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
 const isValidRouteSetName = (name: string): boolean =>
-	ROUTE_WORD.test(name) &&
-	name !== "use" &&
-	name !== "__proto__" &&
-	name !== "constructor" &&
-	name !== "prototype";
+	ROUTE_WORD.test(name) && name !== "use" && name !== "__proto__" && name !== "constructor" && name !== "prototype";
 /** An extension id or command name `runs.command` passes to `pancode extensions run`: never an option. */
 const COMMAND_WORD = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
 const MAX_COMMAND_STDOUT_BYTES = 1024 * 1024;
