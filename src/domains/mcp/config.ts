@@ -214,8 +214,6 @@ interface McpServerDeclarationBase {
 	actionClassExplicit?: boolean;
 	/** sha256 of the canonical declaration; a trust record binds to it. */
 	digest: string;
-	/** Set with `entryScripts`: the digest without them, so a record trusted before entry binding gets a specific stale reason. */
-	digestWithoutEntryScript?: string;
 	/**
 	 * The operator's network grant for this server's sandboxed process, read
 	 * only from user config. A project or plugin server takes it from its
@@ -1175,7 +1173,7 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 			args: fields.args,
 			env: fields.env,
 			digest: mcpServerDigest({ ...fields, entryScripts }),
-			...(entryScripts.length > 0 ? { digestWithoutEntryScript: mcpServerDigest(fields), entryScripts } : {}),
+			...(entryScripts.length > 0 ? { entryScripts } : {}),
 		});
 	}
 	return { servers, diagnostics: notes, ...(enabledOverrides.length > 0 ? { enabledOverrides } : {}) };

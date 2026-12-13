@@ -375,10 +375,6 @@ function unreadableEntry(entries: ReadonlyArray<McpServerEntryScript>): { path: 
 	return undefined;
 }
 
-function entryPathList(entries: ReadonlyArray<McpServerEntryScript>): string {
-	return entries.map((entry) => `'${entry.path}'`).join(", ");
-}
-
 function unreadableEntryMessage(id: string, entry: { path: string; error: string }): string {
 	return `project-scope server '${id}' runs entry script '${entry.path}', which cannot be read to bind its trust (${entry.error})`;
 }
@@ -414,14 +410,6 @@ function trustStatusFor(server: McpServerDeclaration, projectRoot: string, state
 		};
 	}
 	if (record.digest !== server.digest) {
-		if (entries.length > 0 && record.digest === server.digestWithoutEntryScript) {
-			// Trusted before entry binding (386f1fea6): nothing changed but what the trust covers.
-			return {
-				status: "stale",
-				actionClass: "unknown",
-				reason: `trust of '${server.id}' now also covers the entry script${entries.length === 1 ? "" : "s"} ${entryPathList(entries)}; review ${entries.length === 1 ? "it" : "them"} and run pancode mcp trust ${server.id} again`,
-			};
-		}
 		const hashes = record.entryScriptHashes;
 		const changed =
 			hashes === undefined
