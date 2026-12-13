@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Gate decision artifacts are now pruned when their runs leave the run ledger ring, while compete winners still awaiting confirmation are kept.
 - Fleet root records under `fleet-runs/` are now always created with owner-only `0600` permissions.
 - `pancode fleet decisions` now sorts across all recorded gate decisions before taking the newest window instead of sampling the first 128 filenames in directory order.
 - `fleet_transfer` now passes `--` and `--protect-args` where supported to `rsync`, prefixes relative local operands with `./`, refuses paths containing control characters or host paths starting with `-`, and refuses remote paths with spaces or shell characters when either side's `rsync` lacks `--protect-args`.

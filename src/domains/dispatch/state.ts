@@ -36,6 +36,7 @@ import { isRecord } from "../../core/type-guards.js";
 import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
 import type { ExecutionRole } from "./execution-role.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
+import { pruneGateDecisionArtifacts } from "./gate-decisions.js";
 import type { DispatchIntent } from "./intent.js";
 import { removeRunFeeds } from "./run-feed.js";
 import type { RunEnvelope, RunLedgerLocator, RunStatus } from "./types.js";
@@ -671,13 +672,15 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 							await sleep(50);
 						}
 					}
-					// Bound display feeds with the ledger. Telemetry journals may still be referenced by retained sessions
-					// and belong to the separate reference-aware telemetry prune policy.
+					// Bound display feeds and gate decision artifacts with the ledger. Telemetry journals may still be
+					// referenced by retained sessions and belong to the separate reference-aware telemetry prune policy.
 					if (merged.length > capped.length) {
 						const kept = new Set(capped.map((run) => run.id));
 						const evicted = merged.filter((run) => !kept.has(run.id)).map((run) => run.id);
 						if (!stateRootRemoved()) {
-							removeRunFeeds(pancodeStateDir(), evicted);
+							const stateDir = pancodeStateDir();
+							removeRunFeeds(stateDir, evicted);
+							pruneGateDecisionArtifacts(stateDir, kept);
 						}
 					}
 					// Keep updates made while a Windows rename retry yielded; clear only

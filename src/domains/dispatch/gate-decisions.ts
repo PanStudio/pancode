@@ -14,13 +14,18 @@
 import { randomBytes } from "node:crypto";
 import type { Stats } from "node:fs";
 import { existsSync, lstatSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { Value } from "typebox/value";
 import { sha256Hex } from "../../core/hash.js";
 import { parseJsonObjectPayload } from "../../core/json-payload.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { fsyncDirectory } from "../../core/safe-resource-write.js";
-import { listStateDirectorySync, readStateFileSync, withinStateRoot } from "../../core/state-boundary.js";
+import {
+	listStateDirectorySync,
+	readStateFileSync,
+	unlinkedStateDirectory,
+	withinStateRoot,
+} from "../../core/state-boundary.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { TelemetryContextSchema, telemetryContext } from "../../core/telemetry/context.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
@@ -1386,4 +1391,104 @@ export function readGateDecisionArtifacts(
 	const directory = gateDecisionsDirectory(stateDir);
 	const { artifacts } = scanCachedGateDecisionArtifacts(stateDir, directory, listGateDirectory(stateDir, directory));
 	return group === undefined ? artifacts : artifacts.filter((entry) => entry.artifact.group === group);
+}
+
+function artifactReferencesKeptRun(artifact: GateDecisionArtifact, keptRunIds: ReadonlySet<string>): boolean {
+	return (
+		artifact.subjects.some((subject) => keptRunIds.has(subject.runId)) ||
+		(artifact.decider !== undefined && keptRunIds.has(artifact.decider.runId))
+	);
+}
+
+/**
+ * Remove verified gate decision artifacts whose runs have left the ledger ring, keeping compete groups that are still
+ * awaiting confirmation, referenced by pending records, or still tied to a kept run. Best-effort and never throws.
+ */
+export function pruneGateDecisionArtifacts(stateDir: string, keptRunIds: ReadonlySet<string>): number {
+	try {
+		const directory = gateDecisionsDirectory(stateDir);
+		if (!unlinkedStateDirectory(stateDir, directory)) return 0;
+		const scanned = scanGateDecisionArtifacts(stateDir);
+		if (!scanned.present || scanned.artifacts.length === 0) return 0;
+
+		const protectedCompeteGroups = new Set<string>();
+		let pending: PendingGateDecisionReadResult;
+		try {
+			pending = readPendingGateDecisions(stateDir);
+		} catch {
+			return 0;
+		}
+		if (pending.errors.length > 0) return 0;
+		for (const handle of pending.records) {
+			const group = handle.record.kind === "output" ? handle.record.group : handle.record.decision.group;
+			protectedCompeteGroups.add(group);
+		}
+
+		const confirmedCompeteGroups = new Set<string>();
+		for (const { artifact } of scanned.artifacts) {
+			if (
+				artifact.topology === "compete" &&
+				(artifact.outcome === "operator-confirmed" || artifact.outcome === "yolo-applied")
+			) {
+				confirmedCompeteGroups.add(artifact.group);
+			}
+		}
+
+		for (const { artifact } of scanned.artifacts) {
+			if (artifact.topology !== "compete") continue;
+			if (artifact.outcome === "winner" && !confirmedCompeteGroups.has(artifact.group)) {
+				protectedCompeteGroups.add(artifact.group);
+			}
+			if (artifactReferencesKeptRun(artifact, keptRunIds)) {
+				protectedCompeteGroups.add(artifact.group);
+			}
+		}
+
+		const candidates = scanned.artifacts.filter(
+			({ artifact }) =>
+				!(artifact.topology === "compete" && protectedCompeteGroups.has(artifact.group)) &&
+				!artifactReferencesKeptRun(artifact, keptRunIds),
+		);
+		// Unlink winners before their confirmation records so a transient failure on a winner never leaves it looking unconfirmed.
+		const confirmations: typeof candidates = [];
+		const primary: typeof candidates = [];
+		for (const entry of candidates) {
+			if (
+				entry.artifact.topology === "compete" &&
+				(entry.artifact.outcome === "operator-confirmed" || entry.artifact.outcome === "yolo-applied")
+			) {
+				confirmations.push(entry);
+			} else {
+				primary.push(entry);
+			}
+		}
+
+		const cache = artifactCacheFor(stateDir);
+		const failedWinnerGroups = new Set<string>();
+		let removed = 0;
+		const unlinkEntry = (entry: (typeof candidates)[number]): boolean => {
+			if (!unlinkedStateDirectory(stateDir, directory)) return false;
+			try {
+				rmSync(entry.path, { force: true });
+				cache.delete(basename(entry.path));
+				removed += 1;
+				return true;
+			} catch {
+				// Ignore individual unlink failures so one race or permission issue does not abort pruning.
+				return false;
+			}
+		};
+		for (const entry of primary) {
+			if (!unlinkEntry(entry) && entry.artifact.topology === "compete" && entry.artifact.outcome === "winner") {
+				failedWinnerGroups.add(entry.artifact.group);
+			}
+		}
+		for (const entry of confirmations) {
+			if (failedWinnerGroups.has(entry.artifact.group)) continue;
+			unlinkEntry(entry);
+		}
+		return removed;
+	} catch {
+		return 0;
+	}
 }
