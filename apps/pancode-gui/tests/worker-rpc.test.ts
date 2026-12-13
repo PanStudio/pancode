@@ -38,13 +38,18 @@ describe("worker RPC", { concurrency: 4 }, () => {
 			await home.close();
 		});
 
-		test("expired synchronous read is discarded, keeps capacity until completion, and later reads work", async () => {
-			await worker.call("programs.list", {});
-			await assert.rejects(worker.call("programs.list", {}, { deadlineMs: 15 }), /exceeded its deadline/);
-			assert.equal(worker.pendingCount, 1);
-			await setTimeout(110);
-			assert.equal(worker.pendingCount, 0);
-			assert.equal((await worker.call("programs.list", {})).rows.length, PINNED_PROGRAMS.length);
+		test("expired synchronous read is discarded, keeps capacity until completion, and later reads work", async (t) => {
+			// Its own host with a 600 ms read: against an 80 ms read, a runner stall let the read finish before
+			// the 15 ms deadline fired.
+			const slow = new WorkerHost("reads", { fixture: true, readDelayMs: 600, readLanes: 1 }, home.env);
+			t.after(() => slow.close());
+			await slow.ready();
+			await slow.call("programs.list", {});
+			await assert.rejects(slow.call("programs.list", {}, { deadlineMs: 15 }), /exceeded its deadline/);
+			assert.equal(slow.pendingCount, 1);
+			await setTimeout(900);
+			assert.equal(slow.pendingCount, 0);
+			assert.equal((await slow.call("programs.list", {})).rows.length, PINNED_PROGRAMS.length);
 		});
 
 		test("a queued read spends its deadline on its own work, not on the call ahead of it", async () => {
@@ -159,7 +164,8 @@ describe("worker RPC", { concurrency: 4 }, () => {
 	});
 
 	test("HTTP read deadline returns an unavailable problem while the adapter completes", async (t) => {
-		const h = await harness({ readDelayMs: 80, readDeadlineMs: 20 }, { lanes: "reads" });
+		// A 600 ms read keeps a runner stall from finishing it inside the 20 ms deadline.
+		const h = await harness({ readDelayMs: 600, readDeadlineMs: 20 }, { lanes: "reads" });
 		t.after(h.close);
 		// Warm-up only primes the worker; a cold start on a loaded 4-vCPU runner
 		// exceeded 2 s in ci (22). The 20 ms read deadline is what this test checks.
@@ -168,7 +174,7 @@ describe("worker RPC", { concurrency: 4 }, () => {
 		assert.equal(response.status, 503);
 		assert.equal((await json(response, Problem)).code, "unavailable");
 		assert.equal(h.reads.pendingCount, 1);
-		await setTimeout(110);
+		await setTimeout(900);
 		assert.equal(h.reads.pendingCount, 0);
 	});
 });
