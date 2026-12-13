@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A queued `on_compaction` command hook checks project hook trust again right before it runs, and a hook skipped at shutdown leaves a skipped receipt.
+- A timed-out hook command's whole process group is still killed when its direct child exits first.
 - Asking to forget something like "port 80" no longer deletes a different memory such as "port 8080".
 - A retried history-mining filing checks its quoted files again before storing the lesson.
 - Memory records whose evidence uses a short source hash are set aside again instead of being delivered unchecked.
