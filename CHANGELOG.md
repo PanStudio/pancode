@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A `!command` API key that fails on its first run is now retried on the next lookup instead of staying empty for the rest of the session, and successful command results refresh after five minutes so short-lived tokens do not go stale.
 - Unused provider compaction checkpoints under `provider-checkpoints/` in the state directory are now cleaned up even when session transcripts exceed 2,048 lines or 8 MiB in total.
 - Setting a value that project settings cannot hold, such as raising autonomy or loosening sandbox policy with `pancode config set --scope project`, now refuses before writing or trusting `.pancode/settings.local.yaml`.
 - Reading a non-regular file such as a named pipe in the state directory now fails promptly instead of hanging the reader.
