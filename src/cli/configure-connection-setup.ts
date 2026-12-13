@@ -75,7 +75,7 @@ import {
 	formatRuntimeMenu,
 	matchCategoryChoice,
 } from "./configure-layout.js";
-import { loginOAuthRuntime } from "./configure-oauth.js";
+import { formatSignInCommand, loginOAuthRuntime } from "./configure-oauth.js";
 import type { ConfigurePrompts } from "./configure-prompts.js";
 import { offerCopilotSignIn } from "./copilot-sign-in.js";
 import { credentialFileProtection, credentialWriteFailed, printPlaintextCredentialWarning } from "./shared.js";
@@ -350,7 +350,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		).available
 	) {
 		process.stdout.write(
-			`note: authenticate ${runtime.id} with \`pancode auth login ${runtime.id}\` before using this connection\n`,
+			`note: authenticate ${runtime.id} with \`${formatSignInCommand(descriptor.id)}\` before using this connection\n`,
 		);
 	}
 	if (args.apiKeyEnv !== undefined && !process.env[args.apiKeyEnv]) {

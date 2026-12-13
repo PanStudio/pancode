@@ -27,6 +27,13 @@ import {
 } from "./oauth-select.js";
 import { credentialWriteFailed } from "./shared.js";
 
+const SIMPLE_SIGN_IN_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/u;
+
+/** Shell-safe sign-in command for advice lines; unusual ids fall back to the settings menu. */
+export function formatSignInCommand(name: string): string {
+	return SIMPLE_SIGN_IN_ID.test(name) ? `pancode auth login ${name}` : "pancode configure --settings";
+}
+
 export async function loginOAuthRuntime(
 	rl: Pick<ReturnType<typeof createInterface>, "question"> | null,
 	runtime: RuntimeDescriptor,

@@ -7,7 +7,7 @@ import { authStoragePath, connectionRequiresAuth, openAuthStorage } from "../dom
 import { resolveRuntimeAuthConnection } from "../domains/providers/index.js";
 import type { ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import { describeAuthStatus, LOCAL_APP_RUNTIME_IDS } from "./configure-connection.js";
-import { loginOAuthRuntime } from "./configure-oauth.js";
+import { formatSignInCommand, loginOAuthRuntime } from "./configure-oauth.js";
 import {
 	type Answers,
 	type CredentialSource,
@@ -139,6 +139,7 @@ export const CREDENTIAL_STEP: Step = {
 		const hasStored = stored !== "none stored";
 		// A sign-in the operator stops with Esc asks this question again, so the loop.
 		while (runtime.auth === "oauth") {
+			const signInCommand = formatSignInCommand(sameRuntime && answers.existing ? answers.existing.id : runtime.id);
 			const choices = [
 				{
 					value: "oauth-connect" as CredentialSource,
@@ -152,7 +153,7 @@ export const CREDENTIAL_STEP: Step = {
 					label: "Later",
 					hint: wizard.host
 						? "connect it from Settings → Connections before the first turn"
-						: `ends setup with nothing saved; run \`pancode auth login ${runtime.id}\` later`,
+						: `ends setup with nothing saved; run \`${signInCommand}\` later`,
 				},
 			];
 			const current = answers.credential ?? (hasStored ? "keep" : "oauth-connect");
@@ -198,7 +199,7 @@ export const CREDENTIAL_STEP: Step = {
 			}
 			// A connection saved without its credential opens as a home that looks configured and fails its first turn.
 			if (!wizard.host) {
-				answers.signInLater = runtime.id;
+				answers.signInLater = signInCommand;
 				return "cancel";
 			}
 			wizard.answer("Credential", "not connected yet");
