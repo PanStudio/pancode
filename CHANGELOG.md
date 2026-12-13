@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A dispatched run's time limit now starts when it gets a worker slot, so time spent waiting for a slot no longer cuts its run short.
 - Provider checkpoint cleanup no longer keeps every unused checkpoint forever when one session record is longer than 1 MiB, and a cleanup pass interrupted by a session change runs again instead of being skipped.
 - A dispatch of several workers now starts its first workers as soon as slots free up, instead of waiting until every worker in it has a free slot; later single runs no longer queue behind such a plan.
 - Sessions started in a repository subdirectory now guard ancestor `.pancode/` authority files, load `.pancode/quality.yaml`, `.pancode/validation.yaml` and `.pancode/verifiers.yaml` from the project root across verify, safety and `pancode verifiers`, and ignore task worktrees through `.pancode/.gitignore` instead of editing `.git/info/exclude`.
