@@ -24,6 +24,7 @@ import {
 	resolveManagedPancodeCliEntry,
 } from "../lib/herdr/remote-tab-host.js";
 import { buildRemoteTabHostArgv, runRemoteTabViewerLoop } from "../lib/panterm/remote-tab.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { runRemoteLaneBridge } from "./remote-lane.js";
 
 const USAGE = `usage: pancode remote-tab <identity|create|attach|status|detach|end|list|cleanup|lane-bridge> [options]
@@ -32,15 +33,6 @@ const USAGE = `usage: pancode remote-tab <identity|create|attach|status|detach|e
 
 function writeJson(value: unknown): void {
 	process.stdout.write(`${JSON.stringify(value)}\n`);
-}
-
-function parseValueFlag(args: ReadonlyArray<string>, index: number, flag: string): string | null {
-	const next = args[index + 1];
-	if (next === undefined || next.startsWith("-")) {
-		process.stderr.write(`pancode remote-tab: ${flag} requires a value\n`);
-		return null;
-	}
-	return next;
 }
 
 function parsePositiveInt(raw: string, flag: string): number | null {
@@ -75,25 +67,32 @@ async function readTicketFromStdin(): Promise<string | null> {
 }
 
 async function runCreate(args: ReadonlyArray<string>): Promise<number> {
-	let cwd: string | undefined;
-	let memberId: string | undefined;
-	let json = false;
-	let ticketStdin = false;
-	for (let i = 0; i < args.length; i += 1) {
-		const arg = args[i] ?? "";
-		if (arg === "--json") json = true;
-		else if (arg === "--ticket-stdin") ticketStdin = true;
-		else if (arg === "--cwd" || arg === "--member") {
-			const value = parseValueFlag(args, i, arg);
-			if (value === null) return REMOTE_TAB_EXIT_CODES.usage;
-			if (arg === "--cwd") cwd = value;
-			else memberId = value;
-			i += 1;
-		} else {
-			process.stderr.write(`pancode remote-tab create: unexpected argument '${arg}'\n`);
-			return REMOTE_TAB_EXIT_CODES.usage;
-		}
+	const parsed = parseCommandFlags(args, {
+		json: { kind: "boolean" },
+		"ticket-stdin": { kind: "boolean" },
+		cwd: { kind: "value" },
+		member: { kind: "value" },
+	});
+	if (!parsed.ok) {
+		process.stderr.write(`pancode remote-tab create: ${parsed.message}\n`);
+		return REMOTE_TAB_EXIT_CODES.usage;
 	}
+	if (parsed.positional.length > 0) {
+		process.stderr.write(`pancode remote-tab create: unexpected argument '${parsed.positional[0]}'\n`);
+		return REMOTE_TAB_EXIT_CODES.usage;
+	}
+	const cwd = parsed.flags.cwd;
+	const memberId = parsed.flags.member;
+	if (cwd === "") {
+		process.stderr.write("pancode remote-tab create: --cwd requires a value\n");
+		return REMOTE_TAB_EXIT_CODES.usage;
+	}
+	if (memberId === "") {
+		process.stderr.write("pancode remote-tab create: --member requires a value\n");
+		return REMOTE_TAB_EXIT_CODES.usage;
+	}
+	const json = parsed.flags.json === true;
+	const ticketStdin = parsed.flags["ticket-stdin"] === true;
 	let mailLaunchToken: string | undefined;
 	if (ticketStdin) {
 		const token = await readTicketFromStdin();
@@ -115,36 +114,43 @@ async function runCreate(args: ReadonlyArray<string>): Promise<number> {
 }
 
 async function runAttach(args: ReadonlyArray<string>): Promise<number> {
-	let ref: string | undefined;
-	let reconnect = false;
-	let maxAttempts: number | undefined;
-	let initialDelayMs: number | undefined;
-	let budgetMs: number | undefined;
-	for (let i = 0; i < args.length; i += 1) {
-		const arg = args[i] ?? "";
-		if (arg === "--reconnect") reconnect = true;
-		else if (arg === "--max-attempts" || arg === "--initial-delay-ms" || arg === "--budget-ms") {
-			const value = parseValueFlag(args, i, arg);
-			if (value === null) return REMOTE_TAB_EXIT_CODES.usage;
-			const num = parsePositiveInt(value, arg);
-			if (num === null) return REMOTE_TAB_EXIT_CODES.usage;
-			if (arg === "--max-attempts") maxAttempts = num;
-			else if (arg === "--initial-delay-ms") initialDelayMs = num;
-			else budgetMs = num;
-			i += 1;
-		} else if (arg.startsWith("-")) {
-			process.stderr.write(`pancode remote-tab attach: unexpected flag '${arg}'\n`);
-			return REMOTE_TAB_EXIT_CODES.usage;
-		} else if (ref === undefined) {
-			ref = arg;
-		} else {
-			process.stderr.write(`pancode remote-tab attach: unexpected argument '${arg}'\n`);
-			return REMOTE_TAB_EXIT_CODES.usage;
-		}
+	const parsed = parseCommandFlags(args, {
+		reconnect: { kind: "boolean" },
+		"max-attempts": { kind: "value" },
+		"initial-delay-ms": { kind: "value" },
+		"budget-ms": { kind: "value" },
+	});
+	if (!parsed.ok) {
+		process.stderr.write(`pancode remote-tab attach: ${parsed.message}\n`);
+		return REMOTE_TAB_EXIT_CODES.usage;
+	}
+	const [ref, extra] = parsed.positional;
+	if (extra !== undefined) {
+		process.stderr.write(`pancode remote-tab attach: unexpected argument '${extra}'\n`);
+		return REMOTE_TAB_EXIT_CODES.usage;
 	}
 	if (ref === undefined) {
 		process.stderr.write("pancode remote-tab attach: missing <ref>\n");
 		return REMOTE_TAB_EXIT_CODES.usage;
+	}
+	const reconnect = parsed.flags.reconnect === true;
+	let maxAttempts: number | undefined;
+	if (parsed.flags["max-attempts"] !== undefined) {
+		const num = parsePositiveInt(parsed.flags["max-attempts"], "--max-attempts");
+		if (num === null) return REMOTE_TAB_EXIT_CODES.usage;
+		maxAttempts = num;
+	}
+	let initialDelayMs: number | undefined;
+	if (parsed.flags["initial-delay-ms"] !== undefined) {
+		const num = parsePositiveInt(parsed.flags["initial-delay-ms"], "--initial-delay-ms");
+		if (num === null) return REMOTE_TAB_EXIT_CODES.usage;
+		initialDelayMs = num;
+	}
+	let budgetMs: number | undefined;
+	if (parsed.flags["budget-ms"] !== undefined) {
+		const num = parsePositiveInt(parsed.flags["budget-ms"], "--budget-ms");
+		if (num === null) return REMOTE_TAB_EXIT_CODES.usage;
+		budgetMs = num;
 	}
 	if (!reconnect) {
 		const result = await attachRemoteTabHostSession(ref);
@@ -175,24 +181,21 @@ async function runAttach(args: ReadonlyArray<string>): Promise<number> {
 }
 
 async function runRefSubcommand(verb: "status" | "detach" | "end", args: ReadonlyArray<string>): Promise<number> {
-	let ref: string | undefined;
-	let json = false;
-	for (const arg of args) {
-		if (arg === "--json") json = true;
-		else if (arg.startsWith("-")) {
-			process.stderr.write(`pancode remote-tab ${verb}: unexpected flag '${arg}'\n`);
-			return REMOTE_TAB_EXIT_CODES.usage;
-		} else if (ref === undefined) {
-			ref = arg;
-		} else {
-			process.stderr.write(`pancode remote-tab ${verb}: unexpected argument '${arg}'\n`);
-			return REMOTE_TAB_EXIT_CODES.usage;
-		}
+	const parsed = parseCommandFlags(args, { json: { kind: "boolean" } });
+	if (!parsed.ok) {
+		process.stderr.write(`pancode remote-tab ${verb}: ${parsed.message}\n`);
+		return REMOTE_TAB_EXIT_CODES.usage;
+	}
+	const [ref, extra] = parsed.positional;
+	if (extra !== undefined) {
+		process.stderr.write(`pancode remote-tab ${verb}: unexpected argument '${extra}'\n`);
+		return REMOTE_TAB_EXIT_CODES.usage;
 	}
 	if (ref === undefined) {
 		process.stderr.write(`pancode remote-tab ${verb}: missing <ref>\n`);
 		return REMOTE_TAB_EXIT_CODES.usage;
 	}
+	const json = parsed.flags.json === true;
 	if (verb === "status") {
 		const report = await inspectRemoteTabHostSession(ref);
 		if (json) writeJson(report);
@@ -211,14 +214,16 @@ async function runRefSubcommand(verb: "status" | "detach" | "end", args: Readonl
 }
 
 async function runListOrCleanup(verb: "list" | "cleanup", args: ReadonlyArray<string>): Promise<number> {
-	let json = false;
-	for (const arg of args) {
-		if (arg === "--json") json = true;
-		else {
-			process.stderr.write(`pancode remote-tab ${verb}: unexpected argument '${arg}'\n`);
-			return REMOTE_TAB_EXIT_CODES.usage;
-		}
+	const parsed = parseCommandFlags(args, { json: { kind: "boolean" } });
+	if (!parsed.ok) {
+		process.stderr.write(`pancode remote-tab ${verb}: ${parsed.message}\n`);
+		return REMOTE_TAB_EXIT_CODES.usage;
 	}
+	if (parsed.positional.length > 0) {
+		process.stderr.write(`pancode remote-tab ${verb}: unexpected argument '${parsed.positional[0]}'\n`);
+		return REMOTE_TAB_EXIT_CODES.usage;
+	}
+	const json = parsed.flags.json === true;
 	if (verb === "list") {
 		const entries = await listManagedRemoteTabs();
 		if (json) writeJson({ entries });
@@ -242,14 +247,16 @@ async function runListOrCleanup(verb: "list" | "cleanup", args: ReadonlyArray<st
 }
 
 function runIdentity(args: ReadonlyArray<string>): number {
-	let json = false;
-	for (const arg of args) {
-		if (arg === "--json") json = true;
-		else {
-			process.stderr.write(`pancode remote-tab identity: unexpected argument '${arg}'\n`);
-			return REMOTE_TAB_EXIT_CODES.usage;
-		}
+	const parsed = parseCommandFlags(args, { json: { kind: "boolean" } });
+	if (!parsed.ok) {
+		process.stderr.write(`pancode remote-tab identity: ${parsed.message}\n`);
+		return REMOTE_TAB_EXIT_CODES.usage;
 	}
+	if (parsed.positional.length > 0) {
+		process.stderr.write(`pancode remote-tab identity: unexpected argument '${parsed.positional[0]}'\n`);
+		return REMOTE_TAB_EXIT_CODES.usage;
+	}
+	const json = parsed.flags.json === true;
 	const identity = remoteTabHostIdentity();
 	if (json) writeJson(identity);
 	else process.stdout.write(`${identity.protocol} ${identity.pancodeVersion} ${identity.buildId ?? ""}\n`);
@@ -269,12 +276,12 @@ export async function runRemoteTabCommand(args: ReadonlyArray<string>): Promise<
 	if (sub === "status" || sub === "detach" || sub === "end") return runRefSubcommand(sub, rest);
 	if (sub === "list" || sub === "cleanup") return runListOrCleanup(sub, rest);
 	if (sub === "lane-bridge") {
-		const ref = rest[0];
-		if (ref === undefined || rest.length !== 1 || ref.startsWith("-")) {
+		const parsed = parseCommandFlags(rest, {});
+		if (!parsed.ok || parsed.positional.length !== 1) {
 			process.stderr.write("pancode remote-tab lane-bridge: expected <ref>\n");
 			return REMOTE_TAB_EXIT_CODES.usage;
 		}
-		return runRemoteLaneBridge(ref);
+		return runRemoteLaneBridge(parsed.positional[0] as string);
 	}
 	process.stderr.write(`pancode remote-tab: unknown subcommand '${sub}'\n${USAGE}`);
 	return REMOTE_TAB_EXIT_CODES.usage;

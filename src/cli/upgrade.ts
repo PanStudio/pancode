@@ -43,7 +43,9 @@ import { getVersionInfo } from "../domains/install/version.js";
 import { printError } from "./argv.js";
 import type { InstallPresenter } from "./install-presenter.js";
 import { createInstallPresenter, formatBytes, measurePath, shortenPath } from "./install-presenter.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
+import type { ErrorSlug } from "./lib/slugs.js";
 
 const CHANNELS = ["latest", "beta"] as const;
 type Channel = (typeof CHANNELS)[number];
@@ -89,53 +91,41 @@ interface UpgradeOptions {
 	rollback: boolean;
 }
 
-/**
- * Positional scan, not `argv.indexOf`. The previous parser looked each token up
- * by value to find its neighbour, so the second `--channel` in a repeated pair
- * read the first one's value, and a value that happened to equal an earlier
- * token was consumed at the wrong index.
- */
-function parseUpgradeArgs(argv: ReadonlyArray<string>): UpgradeOptions {
-	let dryRun = false;
+function parseUpgradeArgs(argv: ReadonlyArray<string>): UpgradeOptions | { slug: ErrorSlug; message: string } {
+	const parsed = parseCommandFlags(argv, {
+		help: { kind: "boolean", short: "h" },
+		"dry-run": { kind: "boolean" },
+		"post-install": { kind: "boolean" },
+		json: { kind: "boolean" },
+		restart: { kind: "boolean" },
+		rollback: { kind: "boolean" },
+		channel: { kind: "value" },
+	});
+	if (!parsed.ok) return { slug: parsed.slug, message: parsed.message };
+	const unexpected = parsed.positional.find((arg) => arg !== "upgrade");
+	if (unexpected !== undefined) return { slug: "usage", message: `unexpected argument: ${unexpected}` };
 	let channel: Channel = "latest";
-	let channelExplicit = false;
-	let help = false;
-	let postInstall = false;
-	let json = false;
-	let restart = false;
-	let rollback = false;
-
-	const toChannel = (value: string | undefined): Channel => {
-		if (value === undefined || !(CHANNELS as ReadonlyArray<string>).includes(value)) {
-			throw new Error(`--channel must be one of ${CHANNELS.join("|")}, got '${value ?? ""}'`);
+	const channelExplicit = parsed.flags.channel !== undefined;
+	if (parsed.flags.channel !== undefined) {
+		if (!(CHANNELS as ReadonlyArray<string>).includes(parsed.flags.channel)) {
+			return {
+				slug: "usage",
+				message: `--channel must be one of ${CHANNELS.join("|")}, got '${parsed.flags.channel}'`,
+			};
 		}
-		return value as Channel;
-	};
-
-	for (let i = 0; i < argv.length; i += 1) {
-		const arg = argv[i];
-		if (arg === undefined || arg === "upgrade") continue;
-		if (arg === "--help" || arg === "-h") help = true;
-		else if (arg === "--dry-run") dryRun = true;
-		else if (arg === "--post-install") postInstall = true;
-		else if (arg === "--json") json = true;
-		else if (arg === "--restart") restart = true;
-		else if (arg === "--rollback") rollback = true;
-		else if (arg.startsWith("--channel=")) {
-			channel = toChannel(arg.slice("--channel=".length));
-			channelExplicit = true;
-		} else if (arg === "--channel") {
-			channel = toChannel(argv[i + 1]);
-			channelExplicit = true;
-			i += 1;
-		} else throw new Error(`unknown upgrade argument: ${arg}`);
+		channel = parsed.flags.channel as Channel;
 	}
+	const help = parsed.flags.help === true;
+	const json = parsed.flags.json === true;
+	const postInstall = parsed.flags["post-install"] === true;
+	const restart = parsed.flags.restart === true;
+	const rollback = parsed.flags.rollback === true;
 	if (!help && restart && (json || postInstall))
-		throw new Error("--restart cannot be combined with --json or --post-install");
+		return { slug: "flag_conflict", message: "--restart cannot be combined with --json or --post-install" };
 	if (rollback && (postInstall || restart))
-		throw new Error("--rollback cannot combine with --post-install or --restart");
+		return { slug: "flag_conflict", message: "--rollback cannot combine with --post-install or --restart" };
 	return {
-		dryRun,
+		dryRun: parsed.flags["dry-run"] === true,
 		channel,
 		channelExplicit,
 		help,
@@ -728,25 +718,19 @@ export async function runUpgradeCommand(
 	dependencies: Partial<UpgradeDependencies> = {},
 ): Promise<number> {
 	const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
-	let opts: UpgradeOptions;
-	try {
-		opts = parseUpgradeArgs(argv);
-	} catch (err) {
+	const parsedOpts = parseUpgradeArgs(argv);
+	if ("slug" in parsedOpts) {
 		// One diagnostic and a pointer at the help (C3); under --json the failure
 		// document is the one thing on stdout (C6).
-		const message = err instanceof Error ? err.message : String(err);
 		writeCliFailure({
 			path: ["upgrade"],
-			slug: message.startsWith("unknown upgrade argument")
-				? "unknown_flag"
-				: message.includes("cannot")
-					? "flag_conflict"
-					: "usage",
-			message,
+			slug: parsedOpts.slug,
+			message: parsedOpts.message,
 			json: argv.includes("--json"),
 		});
 		return 2;
 	}
+	const opts = parsedOpts;
 	if (opts.help) {
 		process.stdout.write(HELP);
 		return 0;

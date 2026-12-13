@@ -61,6 +61,7 @@ import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import { GUI_UNINSTALL_ADVICE, prepareGuiUninstall } from "./gui.js";
 import type { InstallItem, InstallPresenter } from "./install-presenter.js";
 import { createInstallPresenter, measurePath, shortenPath } from "./install-presenter.js";
+import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { CliUsageError } from "./lib/usage-error.js";
 import type { RemovalFailure } from "./removal.js";
@@ -121,56 +122,33 @@ const UNINSTALL_PATH = ["uninstall"] as const;
 type GuiUninstall = Awaited<ReturnType<typeof prepareGuiUninstall>>;
 
 function parseUninstallArgs(argv: ReadonlyArray<string>): ParsedUninstallArgs {
-	const parsed: ParsedUninstallArgs = {
-		keepBinary: false,
-		keepConfig: false,
-		keepData: false,
-		inactive: false,
-		keepPackage: false,
-		yes: false,
-		dryRun: false,
-		json: false,
-		help: false,
-	};
-	for (const arg of argv) {
-		switch (arg) {
-			case "--keep-binary":
-				parsed.keepBinary = true;
-				break;
-			case "--keep-config":
-				parsed.keepConfig = true;
-				break;
-			case "--keep-data":
-				parsed.keepData = true;
-				break;
-			case "--keep-package":
-				parsed.keepPackage = true;
-				break;
-			case "--inactive":
-				parsed.inactive = true;
-				break;
-			case "--yes":
-			case "-y":
-				parsed.yes = true;
-				break;
-			case "--dry-run":
-				parsed.dryRun = true;
-				break;
-			case "--json":
-				parsed.json = true;
-				break;
-			case "--help":
-			case "-h":
-				parsed.help = true;
-				break;
-			default:
-				throw new CliUsageError(
-					UNINSTALL_PATH,
-					arg.startsWith("-") ? "unknown_flag" : "usage",
-					arg.startsWith("-") ? `unknown flag: ${arg}` : `unexpected argument: ${arg}`,
-				);
-		}
+	const result = parseCommandFlags(argv, {
+		"keep-binary": { kind: "boolean" },
+		"keep-config": { kind: "boolean" },
+		"keep-data": { kind: "boolean" },
+		"keep-package": { kind: "boolean" },
+		inactive: { kind: "boolean" },
+		yes: { kind: "boolean", short: "y" },
+		"dry-run": { kind: "boolean" },
+		json: { kind: "boolean" },
+		help: { kind: "boolean", short: "h" },
+	});
+	if (!result.ok) throw new CliUsageError(UNINSTALL_PATH, result.slug, result.message);
+	if (result.positional.length > 0) {
+		throw new CliUsageError(UNINSTALL_PATH, "usage", `unexpected argument: ${result.positional[0]}`);
 	}
+	const { flags } = result;
+	const parsed: ParsedUninstallArgs = {
+		keepBinary: flags["keep-binary"] === true,
+		keepConfig: flags["keep-config"] === true,
+		keepData: flags["keep-data"] === true,
+		inactive: flags.inactive === true,
+		keepPackage: flags["keep-package"] === true,
+		yes: flags.yes === true,
+		dryRun: flags["dry-run"] === true,
+		json: flags.json === true,
+		help: flags.help === true,
+	};
 	if (parsed.inactive && (parsed.keepBinary || parsed.keepPackage || parsed.keepConfig || parsed.keepData))
 		throw new CliUsageError(
 			UNINSTALL_PATH,
@@ -243,7 +221,7 @@ export interface DeferredDataCleanup {
 	pruneEmptyDataRoot: boolean;
 }
 
-export interface DeferredRemovalScriptOptions {
+interface DeferredRemovalScriptOptions {
 	/** Private scratch directory holding the script when `emptyRoot` is null; pruned on exit. */
 	selfTempDir?: string | null;
 	/** Max seconds to wait while a process whose executable lives under a locked version dir is still running. */
@@ -1071,7 +1049,7 @@ function removeWslWindowsComponent(
 	}
 }
 
-export interface UninstallDependencies {
+interface UninstallDependencies {
 	platform: NodeJS.Platform;
 	env: NodeJS.ProcessEnv;
 	inspectInstallation: typeof inspectInstallation;

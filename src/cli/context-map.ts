@@ -10,7 +10,7 @@ import { relativePathEscapes } from "../core/path-containment.js";
 import { codemapPath } from "../domains/context/codewiki/artifact.js";
 import { type CodewikiCoordinatedResult, coordinateCodewikiWrite } from "../domains/context/codewiki/coordinator.js";
 import type { Codewiki } from "../domains/context/codewiki/schema.js";
-import { readPancodeState, writePancodeState } from "../domains/context/state.js";
+import { updatePancodeState } from "../domains/context/state.js";
 import { buildRepoMap, renderRepoMap } from "../domains/context/wiki/repo-map.js";
 import { publishFileAtomically, withFileMutationQueue } from "../tools/file-mutation-queue.js";
 
@@ -172,22 +172,15 @@ export async function runContextMapCommand(args: string[]): Promise<number> {
 				// The index this command just reconciled is what status compares the saved
 				// fingerprint against, so leaving the old one reads as stale at once.
 				afterCommit: ({ codewiki, fingerprint }, workspace) => {
-					const prev = readPancodeState(workspace);
-					writePancodeState(
+					updatePancodeState(
 						workspace,
-						{
-							version: 1,
+						(prev) => ({
 							projectType: prev?.projectType ?? codewiki.language,
 							fingerprint,
 							codewikiVersion: codewiki.version,
-							...(prev?.contextSources ? { contextSources: prev.contextSources } : {}),
-							...(prev?.contextSourceHash ? { contextSourceHash: prev.contextSourceHash } : {}),
-							...(prev?.lastBootstrap ? { lastBootstrap: prev.lastBootstrap } : {}),
-							...(prev?.bootstrapFingerprint ? { bootstrapFingerprint: prev.bootstrapFingerprint } : {}),
-							...(prev?.lastInitAt ? { lastInitAt: prev.lastInitAt } : {}),
 							lastSessionAt: prev?.lastSessionAt ?? indexedAt,
 							lastIndexedAt: indexedAt,
-						},
+						}),
 						codewiki,
 					);
 				},

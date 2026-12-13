@@ -93,14 +93,14 @@ export type RunCauseCode = (typeof CAUSE_ORDER)[number];
 export type RunCause = { readonly code: RunCauseCode; readonly message?: string } & Readonly<Record<string, unknown>>;
 
 /** A second signal forced the exit: its code wins and no payload is written. */
-export interface RunForcedExitFact {
+interface RunForcedExitFact {
 	readonly code: "forced_exit";
 	readonly exitCode: number;
 }
 
 export type RunExitFact = RunCause | RunForcedExitFact;
 
-export type RunOutcomeV2 = "succeeded" | "failed" | "canceled" | "timed_out" | "previewed" | "displayed";
+type RunOutcomeV2 = "succeeded" | "failed" | "canceled" | "timed_out" | "previewed" | "displayed";
 
 interface RunExitResolution {
 	exitCode: number;
@@ -338,7 +338,7 @@ export interface RunUsageV2<Scope = RunScopeUsageV2> {
  * One usage scope as the envelope carries it without `--full-usage` (R2-F21): each quantity's fact and the economy
  * projection's displays, as the ACP usage meta is compact unless a client asks for the full form.
  */
-export interface RunScopeUsageCompactV2 {
+interface RunScopeUsageCompactV2 {
 	facts: RunUsageFacts;
 	economy?: EconomyProjection["total"]["display"];
 	coverageUnknown?: true;

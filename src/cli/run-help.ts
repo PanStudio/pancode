@@ -16,7 +16,8 @@ Flags:
   --task-file <path|->      read the run from a version 1 JSON task envelope (pancode schema task), or from stdin
                             with -; its keys mirror these flags, a key also given on the command line is exit 2,
                             and the task (text, @file or -) goes in the envelope, not on the command line
-  --trust-task-file         accept envelope keys that widen what the host does (verify, yolo autonomy, cwd);
+  --trust-task-file         accept envelope keys that widen what the host does (verify, yolo autonomy, cwd,
+                            output.lastMessage, steerChannel, and attachments outside the run directory);
                             without it they are exit 2 (task_authority)
   --cwd <dir>               run as if started in <dir>; applies to --agent too
   --route <role=target>     one-run route override (repeatable), e.g. main=litellm/model or coder=claude/sonnet

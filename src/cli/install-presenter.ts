@@ -22,7 +22,7 @@ interface InstallPresenterOptions {
 	dryRun?: boolean;
 }
 
-export type InstallItemStatus = "remove" | "keep" | "absent" | "skip" | "clean";
+type InstallItemStatus = "remove" | "keep" | "absent" | "skip" | "clean";
 
 // `| undefined` on every optional field is required, not decorative: the repo
 // compiles with exactOptionalPropertyTypes, and every inventory in reset and

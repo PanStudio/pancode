@@ -83,7 +83,6 @@ import { WRITE_BOUNDARY_VIOLATION_REASON } from "../domains/dispatch/write-bound
 import { preflightWriteBoundaries } from "../domains/dispatch/write-boundary-enforcer.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { foregroundStreamUsage } from "../domains/providers/index.js";
-import type { SafetyContract } from "../domains/safety/contract.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import { budgetRemainingText } from "../domains/scheduling/index.js";
 import { bootDispatchHost } from "../entry/boot/dispatch-host.js";
@@ -94,7 +93,7 @@ import { admissionStatus, type FleetAdmissionStatus } from "./fleet-status.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { type RunCause, resolveRunExit, signalForExitCode } from "./modes/run-json-schema-v2.js";
-import { playbookAgents, playbookPreflightDiagnostic, resolvedFleetAgentAuthority } from "./playbook-preflight.js";
+import { playbookPreflightDiagnostic, resolvedFleetAgentAuthority } from "./playbook-preflight.js";
 import { parsePlaybookVars } from "./playbook-vars.js";
 
 /** A checkout whose writer set stayed busy past the run's deadline is not a usage error, so it exits 1 like the other refusals. */
@@ -141,26 +140,19 @@ const DETACH_ACCEPT_LIMIT_MS = 120_000;
 
 interface FleetPreflightDeps {
 	agents: AgentsContract;
-	safety: SafetyContract;
 	scheduling: SchedulingContract | undefined;
 	settings: Readonly<PancodeSettings>;
 	/** The fleet's effective spend cap: the playbook's budgetUsd, lowered by --max-cost-usd. */
 	budgetUsd: number | null;
 }
 
-/** The shared static preflight, then the checks only a booted session can make: step scope and session budget. */
+/** The shared static preflight, then the check only a booted session can make: session budget. */
 function preflightPlaybook(playbook: Playbook, deps: FleetPreflightDeps): string | null {
 	const shared = playbookPreflightDiagnostic(playbook, {
 		settings: deps.settings,
 		agentSpec: (id) => (deps.agents.get(id) ? deps.agents.getSpec(id) : undefined),
 	});
 	if (shared !== null) return shared;
-	for (const step of playbookAgents(playbook)) {
-		const requested = step.scope === "readonly" ? deps.safety.scopes.readonly : deps.safety.scopes.workspace;
-		if (!deps.safety.isSubset(requested, deps.safety.scopes.workspace)) {
-			return `step '${step.id}' scope '${step.scope}' exceeds the orchestrator scope`;
-		}
-	}
 	if (deps.scheduling) {
 		const budget = deps.scheduling.preflight();
 		if (budget.verdict === "over" || budget.verdict === "at") {
@@ -467,7 +459,6 @@ async function runFleetTracked(
 	}
 	const preflightError = preflightPlaybook(playbook, {
 		agents,
-		safety,
 		scheduling,
 		settings: fleetSettings,
 		budgetUsd: effectiveBudgetUsd,

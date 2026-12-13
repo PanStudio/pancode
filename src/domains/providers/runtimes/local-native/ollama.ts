@@ -9,6 +9,7 @@ import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeModelStatus, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
 import { connectionRootUrl, localOpenAICapabilities, synthLocalModel, withAsIs } from "../common/local-synth.js";
 import { ollamaModelIds } from "../common/ollama-model-ids.js";
+import { probeWithModelListing } from "../common/probe-helpers.js";
 
 const defaultCapabilities = localOpenAICapabilities();
 
@@ -133,7 +134,8 @@ const ollamaRuntime: RuntimeDescriptor = {
 		return connection.ollama?.numCtx;
 	},
 	coldContextWindowCap: PANCODE_MIN_CONTEXT_WINDOW,
-	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	// One `/api/tags` read answers both the probe and the model listing.
+	...probeWithModelListing(async (connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> => {
 		const base = connectionRootUrl(connection);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const headers = probeHeaders(connection, ctx);
@@ -155,10 +157,14 @@ const ollamaRuntime: RuntimeDescriptor = {
 		// resident. Newer servers put it on every `/api/tags` row; older ones
 		// (0.18.x) do not, so the default model is asked `/api/show` directly.
 		const modelCapabilities: Record<string, Partial<CapabilityFlags>> = {};
+		const models: string[] = [];
 		for (const row of result.data?.models ?? []) {
-			const window = positiveNumber(row?.details?.context_length);
-			if (typeof row?.name === "string" && window !== undefined) modelCapabilities[row.name] = { contextWindow: window };
+			if (typeof row?.name !== "string") continue;
+			models.push(row.name);
+			const window = positiveNumber(row.details?.context_length);
+			if (window !== undefined) modelCapabilities[row.name] = { contextWindow: window };
 		}
+		out.models = models;
 		const defaultModel = connection.defaultModel?.trim();
 		const [window, modelStates] = await Promise.all([
 			defaultModel
@@ -170,23 +176,7 @@ const ollamaRuntime: RuntimeDescriptor = {
 		if (Object.keys(modelCapabilities).length > 0) out.modelCapabilities = modelCapabilities;
 		if (modelStates) out.modelStates = modelStates;
 		return out;
-	},
-	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = connectionRootUrl(connection);
-		if (!base) return [];
-		const opts = {
-			url: `${base}/api/tags`,
-			headers: probeHeaders(connection, ctx),
-			timeoutMs: ctx.httpTimeoutMs,
-		} as const;
-		const result = await (ctx.signal
-			? probeJson<OllamaTagsResponse>({ ...opts, signal: ctx.signal })
-			: probeJson<OllamaTagsResponse>(opts));
-		if (!result.ok || !result.data?.models) return [];
-		return result.data.models
-			.map((row) => (typeof row?.name === "string" ? row.name : null))
-			.filter((name): name is string => name !== null);
-	},
+	}),
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		const canonicalConnection = connection.runtime === "ollama" ? connection : { ...connection, runtime: "ollama" };
 		return synthLocalModel({

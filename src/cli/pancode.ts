@@ -219,42 +219,25 @@ async function evaluateInteractiveRouteGate(
 async function runHomeWithFocusRelaunch(
 	homeOptions: RunHomeScreenOptions,
 	launcherWindow: boolean,
-	hooks: {
-		runHome?: typeof import("./home-screen.js").runHomeScreen;
-		pendingVersion?: () => string | null;
-		resolveTarget?: () => RestartTarget;
-		preflight?: (target: RestartTarget) => string | null;
-		relaunch?: (target: RestartTarget, preserveLauncherWindow: boolean) => Promise<{ started: boolean; code: number }>;
-	} = {},
 ): Promise<{ outcome: Exclude<HomeScreenResult, { kind: "relaunch" }> } | { exited: number }> {
-	const [{ runHomeScreen }, { readPancodeVersion }, { pendingInstalledVersion }, handoff] = await Promise.all([
+	const [{ runHomeScreen }, { pendingInstalledVersion }, handoff] = await Promise.all([
 		import("./home-screen.js"),
-		import("../core/package-root.js"),
 		import("../core/running-build.js"),
 		import("../core/restart-handoff.js"),
 	]);
-	if (!hooks.pendingVersion) {
-		try {
-			readPancodeVersion();
-		} catch {
-			/* Unreadable package.json defers version check. */
-		}
-	}
 	const failed = new Set<string>();
 	const armed: { value: { version: string; target: RestartTarget } | null } = { value: null };
 	const { notice: initialNotice, ...rest } = homeOptions;
 	let notice = initialNotice;
 	for (;;) {
-		const outcome = await (hooks.runHome ?? runHomeScreen)({
+		const outcome = await runHomeScreen({
 			...rest,
 			...(notice !== undefined ? { notice } : {}),
 			onFocusIn: () => {
-				const target = (hooks.resolveTarget ?? handoff.resolveRestartTarget)();
-				const pending = target.switched
-					? (target.version ?? target.root)
-					: (hooks.pendingVersion ?? pendingInstalledVersion)();
+				const target = handoff.resolveRestartTarget();
+				const pending = target.switched ? (target.version ?? target.root) : pendingInstalledVersion();
 				if (pending === null || failed.has(pending)) return false;
-				if ((hooks.preflight ?? handoff.restartPreflight)(target) !== null) {
+				if (handoff.restartPreflight(target) !== null) {
 					failed.add(pending);
 					return false;
 				}
@@ -269,9 +252,10 @@ async function runHomeWithFocusRelaunch(
 		if (!pending) continue;
 		// The new process reads this terminal itself; a raw mode the home screen held on Windows goes back first (#53).
 		(await import("./select.js")).releaseRawMode();
-		const launched = hooks.relaunch
-			? await hooks.relaunch(pending.target, launcherWindow)
-			: await handoff.relaunchCurrentProcess({ target: pending.target, preserveLauncherWindow: launcherWindow });
+		const launched = await handoff.relaunchCurrentProcess({
+			target: pending.target,
+			preserveLauncherWindow: launcherWindow,
+		});
 		if (launched.started) return { exited: launched.code };
 		failed.add(pending.version);
 	}
@@ -477,7 +461,7 @@ export async function runPancodeCommand(
 		const [{ realpathSync }, { homedir }, { workspaceConcern }] = await Promise.all([
 			import("node:fs"),
 			import("node:os"),
-			import("./workspace-concern.js"),
+			import("../core/workspace-concern.js"),
 		]);
 		canonicalCwd = realpathSync(launchCwd);
 		canonicalHome = realpathSync(homedir());
@@ -659,14 +643,14 @@ export async function runPancodeCommand(
 		if (outcome.kind === "start-here") {
 			const [{ realpathSync }, { workspaceConcern }] = await Promise.all([
 				import("node:fs"),
-				import("./workspace-concern.js"),
+				import("../core/workspace-concern.js"),
 			]);
 			canonicalCwd = realpathSync(process.cwd());
 			concern = workspaceConcern(canonicalCwd, canonicalHome);
 		} else if (process.cwd() !== beforeHome) {
 			const [{ realpathSync }, { workspaceConcern }] = await Promise.all([
 				import("node:fs"),
-				import("./workspace-concern.js"),
+				import("../core/workspace-concern.js"),
 			]);
 			canonicalCwd = realpathSync(process.cwd());
 			concern = workspaceConcern(canonicalCwd, canonicalHome);
@@ -699,7 +683,7 @@ export async function runPancodeCommand(
 		const beforeWorkspaceCheck = process.cwd();
 		const [{ confirmStartupWorkspace }, { workspaceConcern }] = await Promise.all([
 			import("./workspace-check.js"),
-			import("./workspace-concern.js"),
+			import("../core/workspace-concern.js"),
 		]);
 		if (
 			!(await confirmStartupWorkspace(beforeWorkspaceCheck, {

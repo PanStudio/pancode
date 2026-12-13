@@ -9,7 +9,7 @@
 import { PANTERM_REMOTE_ENV, queryPantermWorkspaceTarget } from "../lib/panterm/control.js";
 import { directPantermWorkspacePaneId, validateWorkspaceTargetPaths } from "../lib/panterm/workspace-recovery.js";
 
-export type StartupPantermWorkspace =
+type StartupPantermWorkspace =
 	| { readonly kind: "ineligible" }
 	| { readonly kind: "unresolved"; readonly notice: string }
 	| { readonly kind: "ordinary"; readonly paneId: string }

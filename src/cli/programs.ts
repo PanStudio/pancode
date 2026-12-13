@@ -32,6 +32,8 @@ import {
 	removeProgram,
 } from "../lib/programs/index.js";
 import { formatColumns, printError, printNote, printOk } from "./argv.js";
+import { parseCommandFlags } from "./lib/flags.js";
+import { helpRequested } from "./lib/help.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
@@ -95,15 +97,6 @@ function componentStatus(component: (typeof COMPONENTS)[number]) {
 	}
 }
 
-interface Parsed {
-	command?: string;
-	positional: string[];
-	json: boolean;
-	force: boolean;
-	all: boolean;
-	help: boolean;
-}
-
 /**
  * A usage error: the C3 diagnostic on stderr and, under `--json`, the C6
  * failure document on stdout. Every caller returns exit 2, as before.
@@ -114,45 +107,54 @@ function usageFailure(command: string | undefined, slug: ErrorSlug, message: str
 }
 
 export async function runProgramsCommand(argv: ReadonlyArray<string> = []): Promise<number> {
-	let parsed: Parsed;
-	try {
-		parsed = parse(argv);
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		const command = argv.find((arg) => !arg.startsWith("-"));
-		return usageFailure(command, "unknown_flag", message, argv.includes("--json"));
+	if (helpRequested(argv)) {
+		process.stdout.write(HELP);
+		return 0;
 	}
-	if (parsed.help || parsed.command === undefined) {
+	const parsed = parseCommandFlags(argv, {
+		json: { kind: "boolean" },
+		force: { kind: "boolean", short: "f" },
+		all: { kind: "boolean" },
+	});
+	if (!parsed.ok) {
+		const command = argv.find((arg) => !arg.startsWith("-"));
+		return usageFailure(command, parsed.slug, parsed.message, argv.includes("--json"));
+	}
+	const [command, ...positional] = parsed.positional;
+	const json = parsed.flags.json === true;
+	const force = parsed.flags.force === true;
+	const all = parsed.flags.all === true;
+	if (command === undefined) {
 		// Bare `tools` keeps its v1 form, help on stdout and exit 2; C2's stderr
 		// placement would change stdout.
 		process.stdout.write(HELP);
-		return parsed.help ? 0 : 2;
+		return 2;
 	}
 
 	// `--all` belongs to `remove` alone. Silently ignoring it elsewhere would let
 	// `programs install --all` read as a request that was honored.
-	if (parsed.all && parsed.command !== "remove") {
-		return usageFailure(parsed.command, "flag_conflict", "--all is only valid with `programs remove`", parsed.json);
+	if (all && command !== "remove") {
+		return usageFailure(command, "flag_conflict", "--all is only valid with `programs remove`", json);
 	}
 
-	switch (parsed.command) {
+	switch (command) {
 		case "list":
-			return listTools(parsed.json);
+			return listTools(json);
 		case "status":
-			return statusTool(parsed.positional[0], parsed.json);
+			return statusTool(positional[0], json);
 		case "install":
-			if (parsed.positional[0] === "claude-sdk") {
-				if (parsed.force || parsed.positional.length !== 1) {
+			if (positional[0] === "claude-sdk") {
+				if (force || positional.length !== 1) {
 					return usageFailure(
 						"install",
 						"usage",
 						"claude-sdk installation accepts no extra arguments or --force; pinned versions have separate locations.",
-						parsed.json,
+						json,
 					);
 				}
 				try {
 					const path = await installClaudeAgentSdk();
-					if (parsed.json) process.stdout.write(`${JSON.stringify({ id: "claude-sdk", path })}\n`);
+					if (json) process.stdout.write(`${JSON.stringify({ id: "claude-sdk", path })}\n`);
 					else printOk(`Claude SDK component available at ${path}`);
 					return 0;
 				} catch (error) {
@@ -160,18 +162,18 @@ export async function runProgramsCommand(argv: ReadonlyArray<string> = []): Prom
 					return 1;
 				}
 			}
-			if (parsed.positional[0] === "copilot-sdk") {
-				if (parsed.force || parsed.positional.length !== 1) {
+			if (positional[0] === "copilot-sdk") {
+				if (force || positional.length !== 1) {
 					return usageFailure(
 						"install",
 						"usage",
 						"copilot-sdk installation accepts no extra arguments or --force; pinned versions have separate locations.",
-						parsed.json,
+						json,
 					);
 				}
 				try {
 					const path = await installCopilotSdk();
-					if (parsed.json) process.stdout.write(`${JSON.stringify({ id: "copilot-sdk", path })}\n`);
+					if (json) process.stdout.write(`${JSON.stringify({ id: "copilot-sdk", path })}\n`);
 					else printOk(`Copilot SDK component available at ${path}`);
 					return 0;
 				} catch (error) {
@@ -179,20 +181,20 @@ export async function runProgramsCommand(argv: ReadonlyArray<string> = []): Prom
 					return 1;
 				}
 			}
-			if (parsed.positional[0] === "browser") {
-				if (parsed.force || parsed.positional.length !== 1) {
+			if (positional[0] === "browser") {
+				if (force || positional.length !== 1) {
 					return usageFailure(
 						"install",
 						"usage",
 						"browser installation accepts no extra arguments or --force; pinned versions have separate locations.",
-						parsed.json,
+						json,
 					);
 				}
 				try {
 					const component = await installBrowserComponent(
-						parsed.json ? {} : { onProgress: (message) => process.stderr.write(`  ${message}\n`) },
+						json ? {} : { onProgress: (message) => process.stderr.write(`  ${message}\n`) },
 					);
-					if (parsed.json) process.stdout.write(`${JSON.stringify({ id: "browser", path: component.prefix })}\n`);
+					if (json) process.stdout.write(`${JSON.stringify({ id: "browser", path: component.prefix })}\n`);
 					else printOk(`Browser component available at ${component.prefix}`);
 					return 0;
 				} catch (error) {
@@ -200,42 +202,12 @@ export async function runProgramsCommand(argv: ReadonlyArray<string> = []): Prom
 					return 1;
 				}
 			}
-			return installOne(parsed.positional[0], parsed.force, parsed.json);
+			return installOne(positional[0], force, json);
 		case "remove":
-			return parsed.all ? removeAll(parsed.positional[0], parsed.json) : removeOne(parsed.positional[0], parsed.json);
+			return all ? removeAll(positional[0], json) : removeOne(positional[0], json);
 		default:
-			return usageFailure(undefined, "unknown_command", `unknown command: ${parsed.command}`, parsed.json);
+			return usageFailure(undefined, "unknown_command", `unknown command: ${command}`, json);
 	}
-}
-
-function parse(argv: ReadonlyArray<string>): Parsed {
-	const out: Parsed = { positional: [], json: false, force: false, all: false, help: false };
-	for (const arg of argv) {
-		if (!out.command && !arg.startsWith("-")) {
-			out.command = arg;
-			continue;
-		}
-		switch (arg) {
-			case "--json":
-				out.json = true;
-				break;
-			case "--force":
-			case "-f":
-				out.force = true;
-				break;
-			case "--all":
-				out.all = true;
-				break;
-			case "--help":
-			case "-h":
-				out.help = true;
-				break;
-			default:
-				if (arg.startsWith("-")) throw new Error(`unknown flag: ${arg}`);
-				out.positional.push(arg);
-		}
-	}
-	return out;
 }
 
 function listTools(json: boolean): number {

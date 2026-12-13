@@ -27,7 +27,7 @@ interface PlaybookPreflightResult {
 }
 
 /** Every agent a playbook dispatches, including both halves of every loop. */
-export function playbookAgents(playbook: Playbook): Array<{ id: string; agent: string; scope: PlaybookStepScope }> {
+function playbookAgents(playbook: Playbook): Array<{ id: string; agent: string; scope: PlaybookStepScope }> {
 	const agents: Array<{ id: string; agent: string; scope: PlaybookStepScope }> = [];
 	for (const step of playbook.steps) {
 		if (step.kind === "agent") {

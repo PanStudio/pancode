@@ -15,8 +15,15 @@ import { type McpContentBlock, normalizeContentBlock } from "./tool-results.js";
 export const MCP_RESOURCE_LIST_CAP = 500;
 /** Prompts one listing keeps; a slash command list longer than this is not one an operator reads. */
 export const MCP_PROMPT_LIST_CAP = 200;
+/** A prompt name that reads as one slash token after `/<id>:`. */
+const PROMPT_COMMAND_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}$/u;
 /** The spec's own ceiling on one completion answer (server/utilities/completion). */
 const MCP_COMPLETION_VALUES_CAP = 100;
+
+/** Whether a server-declared prompt name is carried as a `/<id>:<prompt>` slash command. */
+export function isMcpPromptCommandName(name: string): boolean {
+	return PROMPT_COMMAND_NAME.test(name);
+}
 
 export interface McpResourceDescriptor {
 	uri: string;

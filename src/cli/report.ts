@@ -110,7 +110,7 @@ likely duplicate or a newer release stopped it and the draft was saved.
 `;
 
 /** Everything that reaches outside the process, injectable so a test never runs `gh` or opens a browser. */
-export interface ReportCliDeps {
+interface ReportCliDeps {
 	run?: ReportCommandRunner;
 	findGh?: () => string | null;
 	browserAvailable?: (env: NodeJS.ProcessEnv) => boolean;
