@@ -49,6 +49,7 @@ export function createDispatchAbortGuard(
 	const onSignalAbort = (): void => abort(true);
 	const timer = timeoutMs !== undefined ? setTimeout(() => abort(false), timeoutMs) : null;
 	signal?.addEventListener("abort", onSignalAbort, { once: true });
+	if (signal?.aborted) abort(true);
 	return {
 		isExpired: () => expired,
 		dispose: () => {

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cancelling a dispatch while its parallel workers are still starting stops them, and a council round in which one member fails stops the other members instead of leaving them running.
 - grep and find respect `.gitignore` inside the worktrees of dispatched and compete workers, and a project inside a folder named like `build` or `dist` keeps those folders excluded from searches.
 - An `@` mention of a folder or of a file PanCode cannot read now stays in your message as you typed it, and the attachment note says why it was not attached. An empty file is attached as an empty file instead of disappearing from the message.
 - An agent you route by name to an Antigravity connection, such as `coder`, `tester` or `documenter`, now shows as routed in `pancode routes`, the route views, `pancode doctor` and what Panos reads about your settings, where it used to say `cannot serve agent`. A recipe Antigravity cannot run, such as `reviewer`, now says why and to route it to another connection, and an Antigravity connection set as the `agents` default says it cannot be one and to route agents to it by name.
