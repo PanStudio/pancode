@@ -31,7 +31,13 @@ import { formatRuntimeList, type RuntimeListRow } from "./configure-layout.js";
 import { canRunOnboarding, runOnboardingWizard } from "./configure-onboarding.js";
 import { ConfigureNavigation, ConfigurePrompts } from "./configure-prompts.js";
 import { runQuickConnect } from "./configure-quick.js";
-import { type ConfigureStreams, SECTIONS, type SectionIo, type SectionSpec } from "./configure-sections.js";
+import {
+	type ConfigureStreams,
+	runConnectionWizard,
+	SECTIONS,
+	type SectionIo,
+	type SectionSpec,
+} from "./configure-sections.js";
 import { createInstallPresenter, type InstallPresenter, shortenPath } from "./install-presenter.js";
 import { canSelect, promptSelect } from "./select.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
@@ -247,7 +253,7 @@ async function runConfigSectionsMenu(
 }
 
 async function runConfigLauncher(rl: ConfigurePrompts, streams: ConfigureStreams, verify = true): Promise<number> {
-	let selected = readSettings().connections.length === 0 ? 0 : 2;
+	let selected = 0;
 	const exitCode = () => (mainRoute(readSettings()) ? 0 : 130);
 	for (;;) {
 		rl.clearScreen();
@@ -270,16 +276,11 @@ async function runConfigLauncher(rl: ConfigurePrompts, streams: ConfigureStreams
 		if (choice.kind !== "index") return exitCode();
 		selected = choice.index;
 		if (selected === 0) {
-			const first = readSettings().connections.length === 0;
-			// Every other launcher entry opens on a clean screen. Without this the
-			// launcher's banner stayed stacked above the wizard's own header.
-			rl.clearScreen();
-			const code = await runOnboardingWizard(streams, {
-				mode: first ? "first" : "add",
+			const outcome = await runConnectionWizard(rl, streams, {
+				mode: readSettings().connections.length === 0 ? "first" : "add",
 				verify,
 			});
-			if (code === 0 && first) return 0;
-			if (code === 130 && first) return exitCode();
+			if (outcome.kind === "saved") return 0;
 		} else if (selected === 1) {
 			const result = await runQuickConnect(rl);
 			if (result === "connected") return 0;

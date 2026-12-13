@@ -238,6 +238,7 @@ export async function runOnboardingWizard(
 	let machine: Answers["machine"];
 	if (options.mode === "first") {
 		const settings = readSettings();
+		if (host === undefined) presenter.note("Looking for models and agents on this computer...");
 		const discover = discoverMachine().catch((error: unknown) => {
 			presenter.warn(`Could not inspect this computer: ${error instanceof Error ? error.message : String(error)}`);
 			return undefined;
