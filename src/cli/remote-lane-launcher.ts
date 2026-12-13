@@ -18,6 +18,7 @@ import { validateSettingsFile } from "../core/config.js";
 import type { FleetHostSettings } from "../core/defaults.js";
 import { readPancodeVersion, readPantermVersion } from "../core/package-root.js";
 import { asRecord } from "../core/type-guards.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import {
 	hasControlChars,
 	isSafeRemoteTabRef,
@@ -971,11 +972,12 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 				: target.member;
 		const ended = await runSshJsonControl(endpoint, verifiedPeer, { kind: "end", ref: target.ref }, env);
 		if (!ended.ok || ended.data.ok !== true || parseLifecycleState(ended.data.status) !== "ended") {
-			const msg = !ended.ok
-				? ended.error
+			const remoteError = !ended.ok
+				? sanitizeCallTargetText(ended.error)
 				: typeof ended.data.error === "string"
-					? ended.data.error
-					: `remote host did not confirm end of '${target.ref}'`;
+					? sanitizeCallTargetText(ended.data.error)
+					: "";
+			const msg = remoteError.length > 0 ? remoteError : `remote host did not confirm end of '${target.ref}'`;
 			await pushAttachmentState("disconnected", "failed");
 			return fail(msg, REMOTE_TAB_EXIT_CODES.failed);
 		}
@@ -1001,7 +1003,12 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 	}
 	if (pendingAction.ok && pendingAction.action === "orphans") {
 		const listed = await runSshJsonControl(endpoint, verifiedPeer, { kind: "list" }, env);
-		if (!listed.ok) return fail(listed.error, REMOTE_TAB_EXIT_CODES.failed);
+		if (!listed.ok) {
+			return fail(
+				sanitizeCallTargetText(listed.error) || "remote session list failed",
+				REMOTE_TAB_EXIT_CODES.failed,
+			);
+		}
 		const entries = Array.isArray(listed.data.entries) ? listed.data.entries : [];
 		if (entries.length === 0) {
 			process.stdout.write(`No managed PanCode sessions found on ${target.hostId}.\n`);
@@ -1009,9 +1016,9 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 			for (const entry of entries) {
 				const rec = asRecord(entry);
 				if (rec === null) continue;
-				const refStr = typeof rec.ref === "string" ? rec.ref : "?";
-				const stStr = typeof rec.status === "string" ? rec.status : "unknown";
-				const cwdStr = typeof rec.cwd === "string" ? rec.cwd : "";
+				const refStr = typeof rec.ref === "string" ? sanitizeCallTargetText(rec.ref) || "?" : "?";
+				const stStr = typeof rec.status === "string" ? sanitizeCallTargetText(rec.status) || "unknown" : "unknown";
+				const cwdStr = typeof rec.cwd === "string" ? sanitizeCallTargetText(rec.cwd) : "";
 				process.stdout.write(`${refStr}  ${stStr}  ${cwdStr}\n`);
 			}
 		}
