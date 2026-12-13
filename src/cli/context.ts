@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatContextOperationResult } from "../core/context-operation.js";
-import { pancodeWorkspaceRoot } from "../core/project-root.js";
 import { refreshOperationFacts } from "../domains/context/operation-result.js";
 import type { BootstrapGenerationState } from "../domains/context/state.js";
 import type { RunWikiGenerateResult } from "../domains/context/wiki/generate.js";
@@ -169,8 +168,7 @@ async function runRefreshCommand(args: string[]): Promise<number> {
 		const { runContextRefresh, readWikiMeta } = await import("../domains/context/index.js");
 		const wikiEntry = updateWiki ? await import("./wiki-generate.js") : null;
 		const result = await runContextRefresh({
-			// The index belongs to the project's one .pancode/, wherever in the project this runs.
-			cwd: pancodeWorkspaceRoot(process.cwd()),
+			cwd: process.cwd(),
 			io: {
 				stdout: (s) => process.stdout.write(s),
 				stderr: (s) => process.stderr.write(s),

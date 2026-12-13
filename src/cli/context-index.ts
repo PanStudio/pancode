@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { pancodeWorkspaceRoot } from "../core/project-root.js";
 import { codemapPath, structuralCodewikiHash } from "../domains/context/codewiki/artifact.js";
 import { coordinateCodewikiWrite } from "../domains/context/codewiki/coordinator.js";
 import { readPancodeState, statePath, writePancodeState } from "../domains/context/state.js";
@@ -41,8 +40,7 @@ export async function runContextIndexCommand(args: string[]): Promise<number> {
 			return 2;
 		}
 	}
-	// The index belongs to the project's one .pancode/, wherever in the project this runs.
-	const cwd = pancodeWorkspaceRoot(process.cwd());
+	const cwd = process.cwd();
 	const now = new Date().toISOString();
 	const profile = detectProjectProfile(cwd);
 	const coordinated = await coordinateCodewikiWrite(cwd, () => ({ kind: "build", cwd, language: profile.projectType }), {
