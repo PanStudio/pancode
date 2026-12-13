@@ -125,7 +125,6 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				}
 				startDelegate(
 					{
-						kind: "delegate",
 						agentId: external,
 						task,
 						source: command.source,

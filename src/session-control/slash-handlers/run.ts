@@ -38,7 +38,6 @@ import type {
 	DispatchAdmission,
 	HandleRunDeps,
 	RunCommandOptions,
-	SlashCommand,
 	SlashCommandContext,
 } from "../slash-command-types.js";
 import {
@@ -290,8 +289,17 @@ export function externalIgnoredFlags(options: RunCommandOptions): string[] {
 	return used.filter(([on]) => on).map(([, flag]) => flag);
 }
 
+/** `/run <external-id>`: a task handed to an external ACP agent. `source` is the line the operator typed. */
+interface DelegateRequest {
+	agentId: string;
+	task: string;
+	source: string;
+	share?: boolean;
+	readOnly?: boolean;
+}
+
 /** Start an external agent run: what `/run <external-id>` does. */
-export function startDelegate(command: Extract<SlashCommand, { kind: "delegate" }>, ctx: SlashCommandContext): void {
+export function startDelegate(command: DelegateRequest, ctx: SlashCommandContext): void {
 	ctx.echoOperatorCommand?.(command.source);
 	const start = admissionSignal();
 	void (async () => {
