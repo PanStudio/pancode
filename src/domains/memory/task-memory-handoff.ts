@@ -28,14 +28,14 @@ export interface TaskMemoryHandoffEntry {
 	lastTouchedAt: string;
 }
 
-export interface TaskMemoryHandoffSourceProvenance {
+interface TaskMemoryHandoffSourceProvenance {
 	sessionId: string;
 	evidenceRefs: string[];
 	runtimeIds: string[];
 	agentIds: string[];
 }
 
-export interface TaskMemoryHandoffRedaction {
+interface TaskMemoryHandoffRedaction {
 	replacementCount: number;
 	sourceFields: string[];
 }
@@ -50,7 +50,7 @@ export interface ReviewedTaskMemoryHandoffSnapshot {
 
 export type TaskMemoryHandoffSnapshot = ReviewedTaskMemoryHandoffSnapshot;
 
-export interface TaskMemoryHandoffSeedResult {
+interface TaskMemoryHandoffSeedResult {
 	seeded: number;
 	skipped: number;
 }

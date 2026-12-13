@@ -258,7 +258,7 @@ export interface TaskMemoryEnvelope {
 	error: string | null;
 }
 
-export interface TaskMemoryPolicyInput {
+interface TaskMemoryPolicyInput {
 	/** The memory surface this step is for, passed to the client's request. */
 	purpose: MemorySurfaceId;
 	/** Content authority, checked after inference and before any bank write. */

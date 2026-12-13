@@ -29,7 +29,7 @@ import { validateMemoryRecord } from "./validate.js";
 
 const MEMORY_STORE_MAX_RECORDS = 500;
 /** Prompt compilation fails closed above this read ceiling; store writers are unchanged. */
-export const MEMORY_PROMPT_STORE_MAX_BYTES = 16 * 1024 * 1024;
+const MEMORY_PROMPT_STORE_MAX_BYTES = 16 * 1024 * 1024;
 
 interface InvalidMemoryRecord {
 	record: unknown;
@@ -371,7 +371,7 @@ export function hasNoteEvidence(record: MemoryRecord): boolean {
 	);
 }
 
-export interface MemoryMutationContext {
+interface MemoryMutationContext {
 	readonly fold: MemoryJournalFold;
 }
 

@@ -4,7 +4,7 @@
 import type { MemoryGuardianState } from "../../core/telemetry/session-vocabulary.js";
 import type { ThinkingLevel } from "../../core/views/thinking-levels.js";
 
-export type TaskMemoryRouteInfo = {
+type TaskMemoryRouteInfo = {
 	model: string | null;
 	thinkingLevel: ThinkingLevel | null;
 } & ({ source: "slot"; connection: string } | { source: "chat"; connection: string | null });
@@ -24,7 +24,7 @@ import type {
 import type { TaskMemorySnapshot } from "./task-bank.js";
 import type { TaskMemoryPolicyDecision, TaskMemoryPolicyReason } from "./task-memory-policy.js";
 
-export type TaskMemoryTier = "rules" | "llm";
+type TaskMemoryTier = "rules" | "llm";
 
 /**
  * One completed memory step, projected for operator surfaces. It carries counts
@@ -45,7 +45,7 @@ export interface TaskMemoryActivityEvent {
 }
 
 /** The newest step the background budget refused, as `/memory` shows it. */
-export interface TaskMemoryBudgetSkip {
+interface TaskMemoryBudgetSkip {
 	at: string;
 	reason: BackgroundSkipReason;
 	resumeAt?: string;

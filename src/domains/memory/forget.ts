@@ -153,7 +153,7 @@ export interface MemoryDecision {
 	intoRevision?: string;
 }
 
-export type MemoryDecisionDraft = Omit<MemoryDecision, "v" | "id"> & { id?: string };
+type MemoryDecisionDraft = Omit<MemoryDecision, "v" | "id"> & { id?: string };
 
 export interface MemoryTombstone {
 	key: string;
@@ -228,7 +228,7 @@ export function isMemoryRecordExpiredByField(record: MemoryRecord, now: Date = n
 }
 
 /** Effective expiry timestamp for a record, or null for an operator-decided record without explicit `expiresAt`. */
-export function memoryRecordExpiresAt(record: MemoryRecord): string | null {
+function memoryRecordExpiresAt(record: MemoryRecord): string | null {
 	if (record.expiresAt !== undefined) return record.expiresAt;
 	if (record.approval?.by === "operator") return null;
 	const base = Date.parse(record.approved ? (record.lastVerifiedAt ?? record.createdAt) : lastObservedAt(record));
@@ -272,7 +272,6 @@ export function appendMemoryDecisionUnlocked(dataDir: string, draft: MemoryDecis
 	return decision.id;
 }
 
-/** Read journaled memory decisions oldest-first; missing files yield `[]` and malformed lines are skipped. */
 /** Ids of the decisions an `undo` already reversed. */
 export function undoneDecisionIds(decisions: ReadonlyArray<MemoryDecision>): Set<string> {
 	return new Set(decisions.flatMap((decision) => (decision.op === "undo" && decision.undoes ? [decision.undoes] : [])));
@@ -301,6 +300,7 @@ export function latestOperatorUndoable(decisions: ReadonlyArray<MemoryDecision>)
 	return null;
 }
 
+/** Read journaled memory decisions oldest-first; missing files yield `[]` and malformed lines are skipped. */
 export function readMemoryDecisions(dataDir: string, filter?: MemoryDecisionFilter): MemoryDecision[] {
 	let text: string;
 	try {
@@ -347,11 +347,6 @@ export function readJournalFold(dataDir: string, uncached = false): MemoryJourna
 /** Read the folded active tombstone table for `dataDir`. */
 export function readMemoryTombstones(dataDir: string): ReadonlyMap<string, MemoryTombstone> {
 	return readJournalFold(dataDir).tombstones;
-}
-
-/** Timestamp when `key` was tombstoned, or null when not tombstoned or after a lift/undo. */
-export function forgottenAt(dataDir: string, key: string): string | null {
-	return readMemoryTombstones(dataDir).get(key)?.at ?? null;
 }
 
 /** Whether a record still sitting in `records.json` was already dropped in `decisions.jsonl` (crash recovery). */

@@ -8,7 +8,7 @@ export const TASK_MEMORY_DEFAULT_KNOWLEDGE_CAP = 20;
 export const TASK_MEMORY_DEFAULT_PROCEDURAL_CAP = 30;
 export const TASK_MEMORY_CONTENT_MAX_CHARS = 1_200;
 
-export type TaskMemoryClass = "status" | "knowledge" | "procedural";
+type TaskMemoryClass = "status" | "knowledge" | "procedural";
 export type TaskMemoryRenderableClass = Exclude<TaskMemoryClass, "status">;
 
 export interface TaskMemoryEntry {
@@ -39,7 +39,7 @@ export interface TaskMemoryEntry {
 	evidenceSource?: TaskMemoryEvidenceSource;
 }
 
-export interface TaskMemoryEvidenceSource {
+interface TaskMemoryEvidenceSource {
 	/** Repository-relative POSIX path. */
 	path: string;
 	quote: string;

@@ -270,7 +270,7 @@ export interface HistoryReviewSlice {
 	readonly advance: { key: string; cursor: SessionCursor; seenCalls: string[] };
 }
 
-export interface HistorySliceRequest {
+interface HistorySliceRequest {
 	/** Only sessions written within this many milliseconds; Infinity reads all. */
 	horizonMs: number;
 	/** Excerpt character budget. */

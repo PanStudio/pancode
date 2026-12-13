@@ -10,13 +10,7 @@ import {
 	receiptVouches,
 	successfulShellReceipt,
 } from "./command-evidence.js";
-import {
-	enqueueRecallUse,
-	foldRecallUseRecords,
-	type RecallUseEntry,
-	type RecallUseTurn,
-	readMemoryDeliveryLedger,
-} from "./delivery-ledger.js";
+import { enqueueRecallUse, type RecallUseEntry, readMemoryDeliveryLedger } from "./delivery-ledger.js";
 import { lessonCommands, lessonSubject, repositoryRelativePath } from "./lesson-evidence.js";
 import { readMemoryStoreSnapshot } from "./store.js";
 import type { MemoryRecord } from "./types.js";
@@ -43,7 +37,7 @@ export const MEMORY_DEMOTE_AFTER_UNUSED = 5;
 /** Bounded evidence per turn; a huge tool argument says no more about use than its head. */
 const EVIDENCE_MAX_CHARS = 64_000;
 
-export interface RecallUseLedger {
+interface RecallUseLedger {
 	version: 1;
 	records: Record<string, RecallUseEntry>;
 }
@@ -79,11 +73,6 @@ function detectMemoryUse(
 	if (claims.some((claim) => evidence.segments.some((segment) => receiptVouches(claim, segment)))) return "command";
 	if (lessonSubject(record.lesson).paths.some((path) => evidence.touched.has(path))) return "exposed";
 	return claims.length === 0 ? "unscored" : null;
-}
-
-/** Folds one turn into the ledger; returns a new ledger and leaves the input untouched. */
-export function foldRecallUse(ledger: RecallUseLedger, turn: RecallUseTurn): RecallUseLedger {
-	return { version: 1, records: foldRecallUseRecords(ledger.records, turn) };
 }
 
 export function demotedMemoryIds(ledger: RecallUseLedger): Set<string> {

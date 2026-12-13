@@ -45,14 +45,14 @@ export const NO_EFFECTS: ReadonlyArray<MiddlewareEffect> = [];
 export type TrajectoryStep = TaskMemoryTrajectoryStep;
 
 /** One read's shown physical lines, 1-based and inclusive, and the file's size and mtime when it was read. */
-export interface ShownRead {
+interface ShownRead {
 	start: number;
 	end: number;
 	bytes: number;
 	mtimeMs: number;
 }
 
-export interface DeliveryWatch {
+interface DeliveryWatch {
 	entries: Array<{ id: string; content: string; entry: TaskMemoryEntry }>;
 	/** Tool step at submission; only evidence after it speaks for the reminder. */
 	step: number;
@@ -74,7 +74,7 @@ export interface FailedAttempt {
 	errorDigest: string;
 }
 
-export interface PendingOffer {
+interface PendingOffer {
 	readonly offer: MemoryInterventionOffer;
 	readonly generation: number;
 	/** Delivery accounting the submission receipt starts, given the offer as registered. */

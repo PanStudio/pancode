@@ -62,7 +62,7 @@ export interface DistillCluster {
 	readonly members: ReadonlyArray<MemoryRecord>;
 }
 
-export type DistillOutcome =
+type DistillOutcome =
 	| { readonly kind: "proposed"; readonly record: MemoryRecord }
 	/** The model answered and nothing was filed: no overlap, a refused answer, or a source changed meanwhile. */
 	| { readonly kind: "declined"; readonly why: string };

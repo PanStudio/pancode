@@ -38,7 +38,7 @@ import { MEMORY_REVISIONS_MAX, type MemoryObservation, type MemoryRecord, type M
 
 type MemoryConsolidationAction = "merged" | "demoted" | "withheld" | "expired" | "dropped";
 
-export interface MemoryConsolidationItem {
+interface MemoryConsolidationItem {
 	id: string;
 	action: MemoryConsolidationAction;
 	/** The record a merged one was folded into. */
