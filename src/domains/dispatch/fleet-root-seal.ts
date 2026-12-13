@@ -14,7 +14,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { readRunRecord, telemetryRunDirectory } from "../telemetry/index.js";
 import { readFleetEventJournal } from "./fleet-event-journal.js";
-import { isFleetRootId } from "./fleet-root-record.js";
+import { fleetRootState, isFleetRootId, readFleetResult, readFleetRootRecord } from "./fleet-root-record.js";
 import { fleetRunPath, readFleetRun } from "./state.js";
 
 /**
@@ -85,9 +85,14 @@ export function inspectFleetRootSeal(rootId: string): FleetRootSeal | null {
 	): FleetRootSeal => ({ ...base, state, reason, detail });
 	if (journal?.broken != null) return verdict("failed", "chain-mismatch", `event journal ${journal.broken}`);
 	if (sealLine === null) {
-		return record.endedAt === null
-			? verdict("pending")
-			: verdict("unsealed", "unsealed", "the root ended without a fleet_sealed journal line");
+		if (record.endedAt === null) {
+			const ownerRecord = readFleetRootRecord(rootId);
+			if (ownerRecord !== null && fleetRootState(ownerRecord, readFleetResult(rootId) !== null) === "orphaned") {
+				return verdict("unsealed", "unsealed", "the owning process exited before the root sealed");
+			}
+			return verdict("pending");
+		}
+		return verdict("unsealed", "unsealed", "the root ended without a fleet_sealed journal line");
 	}
 	if (sha256Hex(readFileSync(fleetRunPath(rootId))) !== sealLine.manifestDigest)
 		return verdict(
