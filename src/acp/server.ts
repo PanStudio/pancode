@@ -16,7 +16,7 @@ import { createAcpServerConfig } from "./server-config.js";
 import { registerAcpServerContext } from "./server-context.js";
 import { createAcpServerControl } from "./server-control.js";
 import { createAcpServerEvents } from "./server-events.js";
-import { createAcpServerGuards } from "./server-guards.js";
+import { createAcpServerGuards, extractControlMeta } from "./server-guards.js";
 import { registerAcpServerHandoff } from "./server-handoff.js";
 import { createAcpHandshake } from "./server-handshake.js";
 import { createAcpServerMachine } from "./server-machine.js";
@@ -93,6 +93,7 @@ function acpHandshakeFor(options: PancodeAcpServerOptions): AcpHandshake {
 			workerPermissions: options.workerPermissions !== undefined,
 			shell: shellWired(options),
 			queueEdit: queueEditWired(options),
+			control: options.chat.attach !== undefined,
 		})
 	);
 }
@@ -242,10 +243,13 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 							}
 							return attributed ?? newestOpenToolCallId(active);
 						},
-						withdraw: (sessionId: string, requestId: string) =>
-							options.transport.notify(ACP_PERMISSION_WITHDRAW_METHOD, { sessionId, requestId }),
+						withdraw: (sessionId: string, requestId: string, meta) =>
+							options.transport.notify(ACP_PERMISSION_WITHDRAW_METHOD, { sessionId, requestId, ...meta }),
 					},
 				}
+			: {}),
+		...(options.chat.attach !== undefined
+			? { onPendingChanged: () => options.chat.attach?.bumpControlView() }
 			: {}),
 		expireActivePrompt: () => {
 			if (scope.activePromptState === null) return;
@@ -272,7 +276,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	registerAcpServerBranches(scope);
 	registerAcpServerHandoff(scope);
 	registerAcpServerContext(scope);
-	const control = createAcpServerControl(scope);
+	const control = createAcpServerControl(scope, attachObserver);
 	registerAcpServerShell(scope);
 	const machine = createAcpServerMachine(scope);
 	registerAcpServerPrompt(scope);
@@ -285,12 +289,53 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 				(update) => options.transport.notify(ACP_TELEMETRY_UPDATE_NOTIFICATION, update),
 			)
 		: undefined;
+	const captureControl = (): { readonly linkId: string; readonly grantId: string } | null => {
+		const attach = options.chat.attach;
+		if (attach === undefined) return null;
+		const grantId = attach.localGrantId();
+		return grantId !== null ? { linkId: attach.localLinkId(), grantId } : null;
+	};
+	const authorizeDirectReply = (
+		value: unknown,
+		captured: { readonly linkId: string; readonly grantId: string } | null,
+		replyOptions?: { readonly operatorOnly?: boolean; readonly requireHuman?: boolean },
+	): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string } => {
+		const attach = options.chat.attach;
+		if (attach === undefined) return { ok: true };
+		let creds = captured;
+		try {
+			const meta = extractControlMeta(value);
+			if (meta !== null) creds = meta;
+		} catch {
+			return { ok: false, code: "invalid-input", reason: "malformed control metadata on reply" };
+		}
+		if (creds === null) {
+			return { ok: false, code: "not-holder", reason: "no host control grant captured for direct reply" };
+		}
+		const auth = attach.authorizeQuestionAnswer({
+			linkId: creds.linkId,
+			grantId: creds.grantId,
+			...(replyOptions?.operatorOnly === true ? { operatorOnly: true } : {}),
+		});
+		if (!auth.ok) return { ok: false, code: auth.code, reason: auth.reason };
+		if (replyOptions?.requireHuman === true && attach.controlView(creds.linkId).you?.principalKind !== "human") {
+			return { ok: false, code: "not-authorized", reason: "only a human holder may answer MCP elicitations" };
+		}
+		return { ok: true };
+	};
 	const detachInterviews = options.interviews?.attach({
 		transport: options.transport,
 		sessionId: () => scope.activeSessionId ?? scope.boundSessionId,
 		enabled: () => scope.handshake.initialized && scope.handshake.interviewsEnabled,
 		timeoutMs: interviewWindowMs,
 		...(options.diagnostics !== undefined ? { diagnostics: options.diagnostics } : {}),
+		...(options.chat.attach !== undefined
+			? {
+					captureControl,
+					authorizeReply: authorizeDirectReply,
+					onPendingChanged: () => options.chat.attach?.bumpControlView(),
+				}
+			: {}),
 	});
 	const detachElicitation = options.elicitation?.attach({
 		transport: options.transport,
@@ -298,6 +343,13 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 		enabled: () => scope.handshake.initialized && scope.handshake.elicitationEnabled,
 		timeoutMs: () => scope.handshake.elicitationTimeoutMs ?? permissionTimeoutMs,
 		...(options.diagnostics !== undefined ? { diagnostics: options.diagnostics } : {}),
+		...(options.chat.attach !== undefined
+			? {
+					captureControl,
+					authorizeReply: authorizeDirectReply,
+					onPendingChanged: () => options.chat.attach?.bumpControlView(),
+				}
+			: {}),
 	});
 	options.onReady?.();
 	return await new Promise<number>((resolve) => {
@@ -318,6 +370,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 			readoutFeed.unsubscribeReadouts();
 			readoutFeed.unsubscribeAdmission();
 			readoutFeed.unsubscribeToolBodyStart();
+			control.disposeHostControl();
 			control.unsubscribePromptCancel();
 			control.unsubscribeShellCancel();
 			const aside = scope.asideRound;

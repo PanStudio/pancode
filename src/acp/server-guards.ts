@@ -17,7 +17,22 @@ import { ceilingBinds, ceilingMeta } from "./server-prompt-input.js";
 import type { AcpServerScope } from "./server-scope.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
 import { ACP_MAX_SESSION_ID_BYTES, listableSessionId } from "./session-list-row.js";
-import { ACP_CEILING_META_KEY } from "./types.js";
+import { ACP_CEILING_META_KEY, ACP_CONTROL_META_KEY } from "./types.js";
+
+/** Extract optional `{ linkId, grantId }` from `params._meta["pancode/control"]`. */
+export function extractControlMeta(params: unknown): { readonly linkId: string; readonly grantId: string } | null {
+	if (!isRecord(params) || !isRecord(params._meta)) return null;
+	if (!Object.hasOwn(params._meta, ACP_CONTROL_META_KEY)) return null;
+	const raw = params._meta[ACP_CONTROL_META_KEY];
+	if (!isRecord(raw)) {
+		throw new AcpRequestError(-32602, `${ACP_CONTROL_META_KEY} metadata must be an object`, {
+			code: "invalid_params",
+		});
+	}
+	const linkId = requireBoundedClientString(raw.linkId, "linkId", 128);
+	const grantId = requireBoundedClientString(raw.grantId, "grantId", 128);
+	return { linkId, grantId };
+}
 
 export function assertParamKeys(params: unknown, allowed: ReadonlySet<string>): Record<string, unknown> {
 	if (params === undefined) return {};
@@ -184,6 +199,19 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		}
 		requireIdle(session, action);
 	};
+	const requireInputGrant = (params: unknown, kind: "message" | "steer" | "interrupt"): void => {
+		const attach = options.chat.attach;
+		if (attach === undefined) return;
+		const meta = extractControlMeta(params);
+		const check =
+			meta !== null
+				? attach.authorizeInput({ linkId: meta.linkId, grantId: meta.grantId, kind })
+				: attach.checkLocalInputGrant();
+		if (!check.ok) {
+			throw new AcpRequestError(-32002, check.reason, { code: check.code });
+		}
+	};
+
 	return {
 		applyCeilings,
 		applySessionCeiling,
@@ -193,6 +221,7 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		liveSessionView,
 		requireIdle,
 		requireInitialized,
+		requireInputGrant,
 		requireStillIdle,
 		withSessionSlot,
 		workspaceListing,

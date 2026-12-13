@@ -337,6 +337,12 @@ export function createAcpInterviewChannel(
 	let binding: AcpInterviewBinding | null = null;
 	const unattendedWindow = (): number | undefined => channelOptions.unattendedWindowMs?.();
 	const pending = new Set<() => void>();
+	interface PendingInterview {
+		readonly interviewId: string;
+		readonly operatorOnly: boolean;
+		readonly answer: (submission: unknown) => { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
+	}
+	const openInterviews = new Map<string, PendingInterview>();
 	const cancel = (): void => {
 		for (const abort of pending) abort();
 	};
@@ -359,18 +365,54 @@ export function createAcpInterviewChannel(
 		// PanCode cannot answer an operator_only round, so the unattended window never closes it (F-C1).
 		const unattendedMs = fallback && !operatorOnly ? (unattendedWindow() ?? 0) : 0;
 		const timeoutMs = unattendedMs > 0 ? Math.min(unattendedMs, requestTimeoutMs) : requestTimeoutMs;
-		let onAbort: (() => void) | undefined;
-		let wasCancelled = false;
-		const aborted = new Promise<"aborted">((resolve) => {
-			onAbort = () => {
-				wasCancelled = true;
-				resolve("aborted");
-			};
-			signal?.addEventListener("abort", onAbort, { once: true });
-			pending.add(onAbort);
+		const captured = bound.captureControl?.() ?? null;
+		let settled = false;
+		let resolveFinal: (
+			outcome:
+				| { readonly kind: "answered"; readonly result: AskUserResult; readonly notifyWithdraw: boolean }
+				| { readonly kind: "aborted" }
+				| { readonly kind: "timeout" }
+				| { readonly kind: "failed"; readonly message: string },
+		) => void = () => {};
+		const finalPromise = new Promise<
+			| { readonly kind: "answered"; readonly result: AskUserResult; readonly notifyWithdraw: boolean }
+			| { readonly kind: "aborted" }
+			| { readonly kind: "timeout" }
+			| { readonly kind: "failed"; readonly message: string }
+		>((resolve) => {
+			resolveFinal = resolve;
 		});
+		const deadlineTimer = setTimeout(() => {
+			if (settled) return;
+			settled = true;
+			resolveFinal({ kind: "timeout" });
+		}, timeoutMs);
+		deadlineTimer.unref?.();
+		const onAbort = (): void => {
+			if (settled) return;
+			settled = true;
+			resolveFinal({ kind: "aborted" });
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+		pending.add(onAbort);
+		const originalSlice = questions.slice(0, MAX_QUESTIONS);
+		openInterviews.set(interviewId, {
+			interviewId,
+			operatorOnly,
+			answer(submission) {
+				if (settled) return { ok: false, code: "stale-request", reason: "interview round is already settled" };
+				const parsed = readResult(submission, wire, originalSlice);
+				if (parsed === null) {
+					return { ok: false, code: "invalid-input", reason: "interview reply did not match the answer contract" };
+				}
+				settled = true;
+				resolveFinal({ kind: "answered", result: parsed, notifyWithdraw: true });
+				return { ok: true };
+			},
+		});
+		bound.onPendingChanged?.();
 		try {
-			const reply = Promise.resolve()
+			void Promise.resolve()
 				.then(() =>
 					bound.transport.request<unknown>(
 						ACP_INTERVIEW_REQUEST_METHOD,
@@ -390,47 +432,82 @@ export function createAcpInterviewChannel(
 					),
 				)
 				.then(
-					(value) => ({ kind: "reply" as const, value }),
-					(err: unknown) => ({ kind: "failed" as const, err }),
+					(value) => {
+						if (settled) return;
+						const auth = bound.authorizeReply?.(value, captured, { operatorOnly });
+						if (auth !== undefined && !auth.ok) {
+							bound.diagnostics?.(`ignored unauthorized interview reply (${auth.code}): ${auth.reason}`);
+							return;
+						}
+						const parsed = readResult(value, wire, originalSlice);
+						if (parsed === null) {
+							bound.diagnostics?.("interview reply did not match the answer contract");
+							settled = true;
+							resolveFinal({ kind: "failed", message: "malformed interview reply" });
+							return;
+						}
+						settled = true;
+						resolveFinal({ kind: "answered", result: parsed, notifyWithdraw: false });
+					},
+					(err: unknown) => {
+						if (settled) return;
+						if (err instanceof AcpTimeoutError) {
+							settled = true;
+							resolveFinal({ kind: "timeout" });
+							return;
+						}
+						settled = true;
+						resolveFinal({
+							kind: "failed",
+							message: err instanceof Error ? err.message : String(err),
+						});
+					},
 				);
-			const outcome = await Promise.race([reply, aborted]);
-			if (outcome === "aborted" || wasCancelled) {
-				// The parked request answers late into a promise nothing awaits; the
-				// notification tells a client that supports it to drop the round.
-				bound.transport.notify(ACP_INTERVIEW_CANCEL_METHOD, { sessionId, interviewId });
-				return cancelled();
+			const outcome = await finalPromise;
+			if (outcome.kind === "answered") {
+				if (outcome.notifyWithdraw) {
+					bound.transport.notify(ACP_INTERVIEW_CANCEL_METHOD, {
+						sessionId,
+						interviewId,
+						settled: true,
+						status: outcome.result.cancelled === true ? "cancelled" : "answered",
+					});
+				}
+				return outcome.result;
 			}
-			if (outcome.kind === "failed") {
-				bound.transport.notify(ACP_INTERVIEW_CANCEL_METHOD, { sessionId, interviewId });
-				// A round nobody answered gets the TUI's outcome when its window
-				// passes: an operator's own choice closes unanswered, and an ask_user
-				// round closes with no answer. Any other round keeps the cancel below.
-				if (outcome.err instanceof AcpTimeoutError && (operatorOnly || fallback)) {
+			if (outcome.kind === "timeout") {
+				bound.transport.notify(ACP_INTERVIEW_CANCEL_METHOD, { sessionId, interviewId, status: "expired" });
+				if (operatorOnly || fallback) {
 					return { answers: [], timedOut: { afterSeconds: Math.round(timeoutMs / 1000) } };
 				}
-				// A client that refuses the round (no active turn, malformed) has not
-				// answered it, so the caller sees the same cancel an Esc gives.
-				bound.diagnostics?.(
-					`interview request failed: ${outcome.err instanceof Error ? outcome.err.message : String(outcome.err)}`,
-				);
 				return cancelled();
 			}
-			const result = readResult(outcome.value, wire, questions.slice(0, MAX_QUESTIONS));
-			if (result === null) {
-				bound.diagnostics?.("interview reply did not match the answer contract");
-				return cancelled();
+			bound.transport.notify(ACP_INTERVIEW_CANCEL_METHOD, { sessionId, interviewId, status: "cancelled" });
+			if (outcome.kind === "failed") {
+				bound.diagnostics?.(`interview request failed: ${outcome.message}`);
 			}
-			return result;
+			return cancelled();
 		} finally {
-			if (onAbort !== undefined) {
-				signal?.removeEventListener("abort", onAbort);
-				pending.delete(onAbort);
-			}
+			clearTimeout(deadlineTimer);
+			openInterviews.delete(interviewId);
+			signal?.removeEventListener("abort", onAbort);
+			pending.delete(onAbort);
+			bound.onPendingChanged?.();
 		}
 	};
 	return {
 		ask,
 		cancel,
+		pendingIds: () =>
+			[...openInterviews.values()].map((entry) => ({
+				requestId: entry.interviewId,
+				operatorOnly: entry.operatorOnly,
+			})),
+		answerPending: (interviewId, submission) => {
+			const entry = openInterviews.get(interviewId);
+			if (!entry) return { ok: false, code: "stale-request", reason: "no pending interview round matches this id" };
+			return entry.answer(submission);
+		},
 		attach(next) {
 			cancel();
 			binding = next;
@@ -481,6 +558,11 @@ function readElicitReply(value: unknown, mode: "form" | "url"): McpElicitResult 
 export function createAcpElicitationChannel(): AcpElicitationChannel {
 	let binding: AcpInterviewBinding | null = null;
 	const pending = new Set<() => void>();
+	interface PendingElicitation {
+		readonly elicitationId: string;
+		readonly answer: (response: unknown) => { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
+	}
+	const openElicitations = new Map<string, PendingElicitation>();
 	const cancel = (): void => {
 		for (const abort of [...pending]) abort();
 	};
@@ -507,24 +589,60 @@ export function createAcpElicitationChannel(): AcpElicitationChannel {
 						awaitCompletion: context.awaitCompletion,
 						consented: context.consented,
 					};
-		let stopped: "aborted" | "completed" | null = null;
-		let wake = (): void => {};
-		const woken = new Promise<null>((resolve) => {
-			wake = () => resolve(null);
+		const captured = bound.captureControl?.() ?? null;
+		let settled = false;
+		let resolveFinal: (
+			outcome:
+				| { readonly kind: "answered"; readonly result: McpElicitResult; readonly notifyWithdraw: boolean }
+				| { readonly kind: "completed" }
+				| { readonly kind: "aborted" }
+				| { readonly kind: "timeout" }
+				| { readonly kind: "failed"; readonly message: string },
+		) => void = () => {};
+		const finalPromise = new Promise<
+			| { readonly kind: "answered"; readonly result: McpElicitResult; readonly notifyWithdraw: boolean }
+			| { readonly kind: "completed" }
+			| { readonly kind: "aborted" }
+			| { readonly kind: "timeout" }
+			| { readonly kind: "failed"; readonly message: string }
+		>((resolve) => {
+			resolveFinal = resolve;
 		});
+		const deadlineTimer = setTimeout(() => {
+			if (settled) return;
+			settled = true;
+			resolveFinal({ kind: "timeout" });
+		}, timeoutMs);
+		deadlineTimer.unref?.();
 		const onAbort = (): void => {
-			stopped ??= "aborted";
-			wake();
+			if (settled) return;
+			settled = true;
+			resolveFinal({ kind: "aborted" });
 		};
 		const onComplete = (): void => {
-			stopped ??= "completed";
-			wake();
+			if (settled) return;
+			settled = true;
+			resolveFinal({ kind: "completed" });
 		};
 		context.signal.addEventListener("abort", onAbort, { once: true });
 		context.completed?.addEventListener("abort", onComplete, { once: true });
 		pending.add(onAbort);
+		openElicitations.set(elicitationId, {
+			elicitationId,
+			answer(response) {
+				if (settled) return { ok: false, code: "stale-request", reason: "elicitation prompt is already settled" };
+				const parsed = readElicitReply(response, request.mode);
+				if (parsed === null) {
+					return { ok: false, code: "invalid-input", reason: "elicitation reply did not match the ElicitResult contract" };
+				}
+				settled = true;
+				resolveFinal({ kind: "answered", result: parsed, notifyWithdraw: true });
+				return { ok: true };
+			},
+		});
+		bound.onPendingChanged?.();
 		try {
-			const reply = Promise.resolve()
+			void Promise.resolve()
 				.then(() =>
 					bound.transport.request<unknown>(
 						ACP_ELICITATION_REQUEST_METHOD,
@@ -533,41 +651,86 @@ export function createAcpElicitationChannel(): AcpElicitationChannel {
 					),
 				)
 				.then(
-					(value) => ({ kind: "reply" as const, value }),
-					(err: unknown) => ({ kind: "failed" as const, err }),
+					(value) => {
+						if (settled) return;
+						const auth = bound.authorizeReply?.(value, captured, { requireHuman: true });
+						if (auth !== undefined && !auth.ok) {
+							bound.diagnostics?.(`ignored unauthorized elicitation reply (${auth.code}): ${auth.reason}`);
+							return;
+						}
+						const parsed = readElicitReply(value, request.mode);
+						if (parsed === null) {
+							bound.diagnostics?.("elicitation reply did not match the ElicitResult contract");
+							settled = true;
+							resolveFinal({ kind: "failed", message: "malformed elicitation reply" });
+							return;
+						}
+						settled = true;
+						resolveFinal({ kind: "answered", result: parsed, notifyWithdraw: false });
+					},
+					(err: unknown) => {
+						if (settled) return;
+						if (err instanceof AcpTimeoutError) {
+							settled = true;
+							resolveFinal({ kind: "timeout" });
+							return;
+						}
+						settled = true;
+						resolveFinal({
+							kind: "failed",
+							message: err instanceof Error ? err.message : String(err),
+						});
+					},
 				);
-			const outcome = await Promise.race([reply, woken]);
-			if (outcome === null || stopped !== null) {
+			const outcome = await finalPromise;
+			if (outcome.kind === "answered") {
+				if (outcome.notifyWithdraw) {
+					bound.transport.notify(ACP_ELICITATION_CANCEL_METHOD, {
+						sessionId,
+						elicitationId,
+						settled: true,
+						action: outcome.result.action,
+					});
+				}
+				return outcome.result;
+			}
+			if (outcome.kind === "completed") {
 				bound.transport.notify(ACP_ELICITATION_CANCEL_METHOD, {
 					sessionId,
 					elicitationId,
-					...(stopped === "completed" ? { completed: true } : {}),
+					completed: true,
+					settled: true,
+					action: "accept",
 				});
-				return { action: stopped === "completed" ? "accept" : "cancel" };
+				return { action: "accept" };
 			}
+			if (outcome.kind === "timeout") {
+				bound.transport.notify(ACP_ELICITATION_CANCEL_METHOD, { sessionId, elicitationId, status: "expired" });
+				return { action: "cancel" };
+			}
+			bound.transport.notify(ACP_ELICITATION_CANCEL_METHOD, { sessionId, elicitationId, status: "cancelled" });
 			if (outcome.kind === "failed") {
-				bound.transport.notify(ACP_ELICITATION_CANCEL_METHOD, { sessionId, elicitationId });
-				if (!(outcome.err instanceof AcpTimeoutError))
-					bound.diagnostics?.(
-						`elicitation request failed: ${outcome.err instanceof Error ? outcome.err.message : String(outcome.err)}`,
-					);
-				return { action: "cancel" };
+				bound.diagnostics?.(`elicitation request failed: ${outcome.message}`);
 			}
-			const result = readElicitReply(outcome.value, request.mode);
-			if (result === null) {
-				bound.diagnostics?.("elicitation reply did not match the ElicitResult contract");
-				return { action: "cancel" };
-			}
-			return result;
+			return { action: "cancel" };
 		} finally {
+			clearTimeout(deadlineTimer);
+			openElicitations.delete(elicitationId);
 			context.signal.removeEventListener("abort", onAbort);
 			context.completed?.removeEventListener("abort", onComplete);
 			pending.delete(onAbort);
+			bound.onPendingChanged?.();
 		}
 	};
 	return {
 		elicit,
 		cancel,
+		pendingIds: () => [...openElicitations.values()].map((entry) => ({ requestId: entry.elicitationId })),
+		answerPending: (elicitationId, response) => {
+			const entry = openElicitations.get(elicitationId);
+			if (!entry) return { ok: false, code: "stale-request", reason: "no pending elicitation matches this id" };
+			return entry.answer(response);
+		},
 		attach(next) {
 			cancel();
 			binding = next;

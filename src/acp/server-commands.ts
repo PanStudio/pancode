@@ -131,6 +131,7 @@ export function createAcpServerCommands(scope: AcpServerScope) {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "command", "argv"]));
 		const session = scope.guards.getSession(request);
+		scope.guards.requireInputGrant(request, "message");
 		if (request.command === "context" || request.command === "compact")
 			scope.guards.requireIdle(session, "run a context operation");
 		if (options.commands === undefined) {

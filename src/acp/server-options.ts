@@ -23,6 +23,7 @@ import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import type { TelemetryReadModel } from "../domains/telemetry/contract.js";
 import type { AgentMessage, ImageContent } from "../engine/types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
+import type { AttachControlSurface } from "../session-control/attach-host.js";
 import type { MachineTurnProjectionHost } from "../session-control/job-turn-types.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { McpCapabilitySource } from "../tools/gateway/mcp-capability-types.js";
@@ -95,6 +96,16 @@ export interface AcpInterviewBinding {
 	/** The round's request window; a function when the client negotiates it after the binding attaches. */
 	timeoutMs?: number | (() => number);
 	diagnostics?: (line: string) => void;
+	/** Capture the host local link/grant at request open (never refreshed after transfer). */
+	captureControl?: () => { readonly linkId: string; readonly grantId: string } | null;
+	/** Authorize a direct transport reply against the live host control machine. */
+	authorizeReply?: (
+		value: unknown,
+		captured: { readonly linkId: string; readonly grantId: string } | null,
+		options?: { readonly operatorOnly?: boolean; readonly requireHuman?: boolean },
+	) => { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
+	/** Notify host control view subscribers when pending decision count changes. */
+	onPendingChanged?: () => void;
 }
 
 /** MCP elicitations for a client that advertised `pancode/elicitation`, bound like the interview channel. */
@@ -103,6 +114,11 @@ export interface AcpElicitationChannel {
 	elicit: McpElicitationHost;
 	cancel(): void;
 	attach(binding: AcpInterviewBinding): () => void;
+	pendingIds?(): ReadonlyArray<{ readonly requestId: string; readonly operatorOnly?: boolean }>;
+	answerPending?(
+		elicitationId: string,
+		response: unknown,
+	): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
 }
 
 export interface AcpInterviewChannel {
@@ -111,6 +127,11 @@ export interface AcpInterviewChannel {
 	cancel(): void;
 	/** Returns the detach function; a later attach replaces an earlier one. */
 	attach(binding: AcpInterviewBinding): () => void;
+	pendingIds?(): ReadonlyArray<{ readonly requestId: string; readonly operatorOnly?: boolean }>;
+	answerPending?(
+		interviewId: string,
+		submission: unknown,
+	): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
 }
 
 export interface AcpJobNotice {
@@ -202,6 +223,8 @@ export interface AcpServerChat {
 	autonomyStatus?(): AutonomyStatus | null;
 	/** The skills armed for the next turn, by name, for the readouts. */
 	activeSkillSurface?(): ReadonlyArray<string>;
+	/** Host-authoritative session control surface owned by the chat loop. */
+	attach?: AttachControlSurface;
 	dispose?(): void;
 }
 
@@ -598,6 +621,8 @@ export interface AcpHandshakeFeatures {
 	shell?: boolean;
 	/** Whether `_pancode/session/queue_edit` acts on one queued entry; absent reads as false. */
 	queueEdit?: boolean;
+	/** Whether `_pancode/control/*` host session control methods answer; defaults to `session` for deferred boot. */
+	control?: boolean;
 }
 
 export interface AcpHandshake {

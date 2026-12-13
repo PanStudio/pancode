@@ -2,12 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The ACP server's turn controls: cancel, steer, queue, and interrupt. */
 
+import { randomUUID } from "node:crypto";
 import { isRecord } from "../core/type-guards.js";
+import type { SessionLinkSurface, SessionPrincipalKind } from "../core/views/session-control.js";
 import { ACP_CONTEXT_META_KEY } from "./context-ledger.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
+import type { AcpAttachObserverHandle } from "./server-attach.js";
 import { boundString, requireBoundedClientString } from "./server-bounds.js";
 import { ACP_MAX_DISPATCH_ID_BYTES } from "./server-event-frames.js";
-import { assertParamKeys } from "./server-guards.js";
+import { assertParamKeys, extractControlMeta, sessionIdOf } from "./server-guards.js";
 import type { AcpQueuedEntryKind, PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerScope } from "./server-scope.js";
 import type { AcpQueueEditOp, AcpSteeringMode } from "./server-session-input.js";
@@ -26,6 +29,16 @@ import {
 } from "./server-session-input.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
 import {
+	ACP_CONTROL_ANSWER_ELICITATION_METHOD,
+	ACP_CONTROL_ANSWER_INTERVIEW_METHOD,
+	ACP_CONTROL_DECIDE_PERMISSION_METHOD,
+	ACP_CONTROL_HANDOVER_METHOD,
+	ACP_CONTROL_LINK_CLOSE_METHOD,
+	ACP_CONTROL_LINK_OPEN_METHOD,
+	ACP_CONTROL_RECLAIM_METHOD,
+	ACP_CONTROL_STATE_METHOD,
+	ACP_CONTROL_STOP_METHOD,
+	ACP_CONTROL_UPDATE_NOTIFICATION,
 	ACP_DISPATCH_STEER_METHOD,
 	ACP_QUEUE_EDIT_METHOD,
 	ACP_SESSION_CANCEL_METHOD,
@@ -34,6 +47,10 @@ import {
 	ACP_SESSION_QUEUE_METHOD,
 	ACP_SESSION_SHELL_METHOD,
 	ACP_SESSION_STEER_METHOD,
+	type AcpControlActionResult,
+	type AcpControlDecisionResult,
+	type AcpControlLinkOpenResult,
+	type AcpControlStateResult,
 } from "./types.js";
 import type {
 	AcpInterruptResult,
@@ -100,7 +117,298 @@ function queueControl(options: PancodeAcpServerOptions) {
 	};
 }
 
-export function createAcpServerControl(scope: AcpServerScope) {
+const CONTROL_PRINCIPAL_KINDS: ReadonlySet<SessionPrincipalKind> = new Set([
+	"human",
+	"panos-agent",
+	"headless-job",
+]);
+const CONTROL_SURFACES: ReadonlySet<SessionLinkSurface> = new Set([
+	"tui",
+	"attach",
+	"acp",
+	"gui",
+	"headless",
+	"voice",
+]);
+
+function requireControlBool(value: unknown, field: string): boolean {
+	if (typeof value !== "boolean") {
+		throw new AcpRequestError(-32602, `${field} must be a boolean`, { code: "invalid_params" });
+	}
+	return value;
+}
+
+function registerHostControlRpcs(
+	scope: AcpServerScope,
+	attachObserver: AcpAttachObserverHandle | undefined,
+	cancelSession: (session: AcpServerSession, reason: string, operationId?: string) => boolean,
+): () => void {
+	const { options } = scope;
+	const ownerToken = randomUUID();
+	const requireAttach = () => {
+		const attach = options.chat.attach;
+		if (attach === undefined) {
+			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
+		}
+		return attach;
+	};
+
+	const hostAttach = options.chat.attach;
+	hostAttach?.setDecisionSource({
+		pendingQuestions: () => [
+			...(options.interviews?.pendingIds?.() ?? []),
+			...(options.elicitation?.pendingIds?.() ?? []),
+		],
+		pendingApprovals: () => scope.permission.pendingApprovals(),
+	});
+	const unsubscribeControl =
+		hostAttach?.onControlChanged((control) => {
+			if (!scope.handshake.initialized || scope.boundSessionId === null) return;
+			if (control.sessionId !== scope.boundSessionId) return;
+			const { yourGrantId: _drop, ...broadcast } = control;
+			options.transport.notify(ACP_CONTROL_UPDATE_NOTIFICATION, {
+				sessionId: scope.boundSessionId,
+				control: broadcast,
+			});
+		}) ?? (() => {});
+
+	options.transport.onRequest(ACP_CONTROL_STATE_METHOD, (params): AcpControlStateResult => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "linkId"]));
+		scope.guards.getSession(request);
+		const attach = requireAttach();
+		const linkId =
+			request.linkId !== undefined ? requireBoundedClientString(request.linkId, "linkId", 128) : undefined;
+		const control = attach.controlView(linkId);
+		return {
+			control,
+			grantId: control.yourGrantId ?? null,
+			...(linkId === undefined ? { ownerToken } : {}),
+		};
+	});
+
+	options.transport.onRequest(ACP_CONTROL_LINK_OPEN_METHOD, (params): AcpControlLinkOpenResult => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(
+			params,
+			new Set([
+				"sessionId",
+				"ownerToken",
+				"principalId",
+				"principalKind",
+				"surface",
+				"label",
+				"inputEligible",
+				"canApprove",
+				"canAnswerOperatorOnly",
+				"canStop",
+			]),
+		);
+		scope.guards.getSession(request);
+		const attach = requireAttach();
+		if (
+			typeof request.principalKind !== "string" ||
+			!CONTROL_PRINCIPAL_KINDS.has(request.principalKind as SessionPrincipalKind)
+		) {
+			throw new AcpRequestError(-32602, "invalid principalKind", { code: "invalid_params" });
+		}
+		if (typeof request.surface !== "string" || !CONTROL_SURFACES.has(request.surface as SessionLinkSurface)) {
+			throw new AcpRequestError(-32602, "invalid surface", { code: "invalid_params" });
+		}
+		const hasOwnerToken = request.ownerToken !== undefined;
+		let isOwner = false;
+		let principalId: string;
+		if (hasOwnerToken) {
+			if (typeof request.ownerToken !== "string" || request.ownerToken !== ownerToken) {
+				throw new AcpRequestError(-32002, "ownerToken does not match this host", { code: "not-owner" });
+			}
+			isOwner = true;
+			principalId = attach.controlView().links.find((link) => link.isOwner)?.principalId ?? "local-owner";
+		} else {
+			principalId = requireBoundedClientString(request.principalId, "principalId", 128);
+		}
+		const label = request.label !== undefined ? requireBoundedClientString(request.label, "label", 80) : undefined;
+		const opened = attach.openLink({
+			principalId,
+			principalKind: request.principalKind as SessionPrincipalKind,
+			surface: request.surface as SessionLinkSurface,
+			...(label !== undefined ? { label } : {}),
+			isOwner,
+			inputEligible: requireControlBool(request.inputEligible, "inputEligible"),
+			canApprove: requireControlBool(request.canApprove, "canApprove"),
+			canAnswerOperatorOnly: requireControlBool(request.canAnswerOperatorOnly, "canAnswerOperatorOnly"),
+			canRescueHeadless: false,
+			canStop: requireControlBool(request.canStop, "canStop"),
+		});
+		if (!opened.ok) throw new AcpRequestError(-32002, opened.reason, { code: opened.code });
+		return { linkId: opened.linkId, control: opened.control };
+	});
+
+	options.transport.onRequest(ACP_CONTROL_LINK_CLOSE_METHOD, (params): AcpControlActionResult => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "linkId", "reason"]));
+		scope.guards.getSession(request);
+		const attach = requireAttach();
+		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
+		const reason = request.reason !== undefined ? requireBoundedClientString(request.reason, "reason", 256) : undefined;
+		const closed = attach.closeLink(linkId, reason);
+		const control = attach.controlView();
+		return closed.ok ? { ok: true, control } : { ok: false, code: closed.code, reason: closed.reason, control };
+	});
+
+	options.transport.onRequest(ACP_CONTROL_HANDOVER_METHOD, async (params): Promise<AcpControlActionResult> => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "watchId", "fromLinkId", "grantId", "targetLinkId"]));
+		const sessionId = sessionIdOf(request);
+		const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
+		const targetLinkId = requireBoundedClientString(request.targetLinkId, "targetLinkId", 128);
+		if (request.watchId !== undefined) {
+			if (attachObserver === undefined) {
+				return { ok: false, code: "stale-link", reason: "attach observer is unavailable" };
+			}
+			const watchId = requireBoundedClientString(request.watchId, "watchId", 128);
+			return await attachObserver.watchedControlAction(watchId, sessionId, {
+				type: "control.handover",
+				targetLinkId,
+				grantId,
+			});
+		}
+		scope.guards.getSession(request);
+		const attach = requireAttach();
+		const fromLinkId = requireBoundedClientString(request.fromLinkId, "fromLinkId", 128);
+		const handed = attach.handoverControl(fromLinkId, grantId, targetLinkId);
+		const control = attach.controlView(fromLinkId);
+		return handed.ok ? { ok: true, control } : { ok: false, code: handed.code, reason: handed.reason, control };
+	});
+
+	options.transport.onRequest(ACP_CONTROL_RECLAIM_METHOD, async (params): Promise<AcpControlActionResult> => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "watchId", "linkId"]));
+		const sessionId = sessionIdOf(request);
+		if (request.watchId !== undefined) {
+			if (attachObserver === undefined) {
+				return { ok: false, code: "stale-link", reason: "attach observer is unavailable" };
+			}
+			const watchId = requireBoundedClientString(request.watchId, "watchId", 128);
+			return await attachObserver.watchedControlAction(watchId, sessionId, { type: "control.reclaim" });
+		}
+		scope.guards.getSession(request);
+		const attach = requireAttach();
+		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
+		const reclaimed = attach.reclaimControl(linkId);
+		const control = attach.controlView(linkId);
+		return reclaimed.ok
+			? { ok: true, control: reclaimed.control }
+			: { ok: false, code: reclaimed.code, reason: reclaimed.reason, control };
+	});
+
+	options.transport.onRequest(ACP_CONTROL_STOP_METHOD, async (params): Promise<AcpControlActionResult> => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "watchId", "linkId", "grantId", "reason"]));
+		const sessionId = sessionIdOf(request);
+		const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
+		const reason = request.reason !== undefined ? requireBoundedClientString(request.reason, "reason", 256) : undefined;
+		if (request.watchId !== undefined) {
+			if (attachObserver === undefined) {
+				return { ok: false, code: "stale-link", reason: "attach observer is unavailable" };
+			}
+			const watchId = requireBoundedClientString(request.watchId, "watchId", 128);
+			return await attachObserver.watchedControlAction(watchId, sessionId, {
+				type: "control.stop",
+				grantId,
+				...(reason !== undefined ? { reason } : {}),
+			});
+		}
+		const session = scope.guards.getSession(request);
+		const attach = requireAttach();
+		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
+		const stopped = attach.stopSession({ linkId, grantId, ...(reason !== undefined ? { reason } : {}) });
+		if (stopped.ok) cancelSession(session, reason ?? "session stopped by holder");
+		const control = attach.controlView(linkId);
+		return stopped.ok ? { ok: true, control } : { ok: false, code: stopped.code, reason: stopped.reason, control };
+	});
+
+	options.transport.onRequest(ACP_CONTROL_DECIDE_PERMISSION_METHOD, async (params): Promise<AcpControlDecisionResult> => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "requestId", "optionId", "linkId", "grantId"]));
+		scope.guards.getSession(request);
+		const attach = requireAttach();
+		const requestId = requireBoundedClientString(request.requestId, "requestId", 128);
+		const optionId = requireBoundedClientString(request.optionId, "optionId", 64);
+		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
+		const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
+		const auth = attach.authorizeApproval({ linkId, grantId });
+		if (!auth.ok) return { ok: false, code: auth.code, reason: auth.reason, control: attach.controlView(linkId) };
+		const settled = await scope.permission.decidePending(requestId, optionId);
+		const control = attach.controlView(linkId);
+		return settled.ok ? { ok: true, control } : { ok: false, code: settled.code, reason: settled.reason, control };
+	});
+
+	options.transport.onRequest(ACP_CONTROL_ANSWER_INTERVIEW_METHOD, (params): AcpControlDecisionResult => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(
+			params,
+			new Set(["sessionId", "interviewId", "linkId", "grantId", "cancelled", "answers"]),
+		);
+		scope.guards.getSession(request);
+		const attach = requireAttach();
+		const interviewId = requireBoundedClientString(request.interviewId, "interviewId", 128);
+		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
+		const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
+		const pending = options.interviews?.pendingIds?.().find((entry) => entry.requestId === interviewId);
+		const auth = attach.authorizeQuestionAnswer({
+			linkId,
+			grantId,
+			...(pending?.operatorOnly === true ? { operatorOnly: true } : {}),
+		});
+		if (!auth.ok) return { ok: false, code: auth.code, reason: auth.reason, control: attach.controlView(linkId) };
+		const answerPending = options.interviews?.answerPending;
+		if (answerPending === undefined) {
+			return { ok: false, code: "stale-request", reason: "interviews are not wired on this host" };
+		}
+		const settled = answerPending(
+			interviewId,
+			request.cancelled === true ? { cancelled: true } : { answers: request.answers },
+		);
+		const control = attach.controlView(linkId);
+		return settled.ok ? { ok: true, control } : { ok: false, code: settled.code, reason: settled.reason, control };
+	});
+
+	options.transport.onRequest(ACP_CONTROL_ANSWER_ELICITATION_METHOD, (params): AcpControlDecisionResult => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["sessionId", "elicitationId", "linkId", "grantId", "response"]));
+		scope.guards.getSession(request);
+		const attach = requireAttach();
+		const elicitationId = requireBoundedClientString(request.elicitationId, "elicitationId", 128);
+		const linkId = requireBoundedClientString(request.linkId, "linkId", 128);
+		const grantId = requireBoundedClientString(request.grantId, "grantId", 128);
+		const auth = attach.authorizeQuestionAnswer({ linkId, grantId });
+		if (!auth.ok) return { ok: false, code: auth.code, reason: auth.reason, control: attach.controlView(linkId) };
+		const view = attach.controlView(linkId);
+		if (view.you?.principalKind !== "human") {
+			return {
+				ok: false,
+				code: "not-authorized",
+				reason: "only a human holder may answer MCP elicitations",
+				control: view,
+			};
+		}
+		const answerPending = options.elicitation?.answerPending;
+		if (answerPending === undefined) {
+			return { ok: false, code: "stale-request", reason: "elicitations are not wired on this host" };
+		}
+		const settled = answerPending(elicitationId, request.response);
+		const control = attach.controlView(linkId);
+		return settled.ok ? { ok: true, control } : { ok: false, code: settled.code, reason: settled.reason, control };
+	});
+
+	return () => {
+		unsubscribeControl();
+		hostAttach?.setDecisionSource(null);
+	};
+}
+
+export function createAcpServerControl(scope: AcpServerScope, attachObserver?: AcpAttachObserverHandle) {
 	const { options } = scope;
 	const cancelSession = (session: AcpServerSession, reason: string, operationId?: string): boolean => {
 		if (operationId !== undefined) {
@@ -143,7 +451,9 @@ export function createAcpServerControl(scope: AcpServerScope) {
 	const cancel = (params: unknown): Record<string, unknown> => {
 		scope.guards.requireInitialized();
 		const operationId = contextCancellationId(params);
-		const cancelled = cancelSession(scope.guards.getSession(params), "prompt cancelled", operationId);
+		const session = scope.guards.getSession(params);
+		if (extractControlMeta(params) !== null) scope.guards.requireInputGrant(params, "interrupt");
+		const cancelled = cancelSession(session, "prompt cancelled", operationId);
 		return operationId === undefined ? {} : { _meta: { [ACP_CONTEXT_META_KEY]: { operationId, cancelled } } };
 	};
 	// ACP defines session/cancel only as a notification; a client that waits for the stop, or for a context operation's
@@ -186,6 +496,7 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "text", "mode"]));
 		const session = scope.guards.getSession(request);
+		scope.guards.requireInputGrant(request, "steer");
 		const text = requireSteerText(request.text, "text", ACP_MAX_STEER_TEXT_BYTES);
 		if (
 			request.mode !== undefined &&
@@ -232,6 +543,7 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId"]));
 		scope.guards.getSession(request);
+		scope.guards.requireInputGrant(request, "steer");
 		if (options.chat.clearQueuedFollowUps === undefined) {
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
 		}
@@ -256,6 +568,7 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "id", "op", "delta", "kind"]));
 		const session = scope.guards.getSession(request);
+		scope.guards.requireInputGrant(request, "steer");
 		const queue = queueControl(options);
 		const id = requireBoundedClientString(request.id, "id", ACP_MAX_QUEUE_ENTRY_ID_BYTES);
 		if (typeof request.op !== "string" || !(ACP_QUEUE_EDIT_OPS as ReadonlyArray<string>).includes(request.op)) {
@@ -356,6 +669,7 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "reason"]));
 		const session = scope.guards.getSession(request);
+		scope.guards.requireInputGrant(request, "interrupt");
 		const reason =
 			request.reason === undefined
 				? null
@@ -424,7 +738,8 @@ export function createAcpServerControl(scope: AcpServerScope) {
 		// reported rather than a guessed one.
 		return { accepted: true };
 	});
-	return { cancelSession, unsubscribePromptCancel, unsubscribeShellCancel };
+	const disposeHostControl = registerHostControlRpcs(scope, attachObserver, cancelSession);
+	return { cancelSession, unsubscribePromptCancel, unsubscribeShellCancel, disposeHostControl };
 }
 
 export type AcpServerControl = ReturnType<typeof createAcpServerControl>;

@@ -92,6 +92,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 	options.transport.onRequest("session/prompt", async (params): Promise<AcpPromptResponse> => {
 		scope.guards.requireInitialized();
 		const session = scope.guards.getSession(params);
+		scope.guards.requireInputGrant(params, "message");
 		const promptCeiling = requestCeiling(params, "ACP prompt ceiling");
 		assertCeilingEnforceable(options, promptCeiling);
 		if (scope.contextCommandInFlight !== null || session.activePrompt || options.chat.isStreaming()) {
