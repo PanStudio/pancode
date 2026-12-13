@@ -20,7 +20,7 @@ interface ProviderModelCandidate {
 	loadStateDetail?: string;
 }
 
-function uniqueModels(ids: ReadonlyArray<string | undefined>): string[] {
+export function uniqueModels(ids: ReadonlyArray<string | undefined>): string[] {
 	const seen = new Set<string>();
 	const out: string[] = [];
 	for (const id of ids) {

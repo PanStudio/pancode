@@ -842,7 +842,7 @@ export function runtimeResolutionWarningsBesideThinkingNotice(
 	return runtimeResolutionWarnings(diagnostics.filter((entry) => !entry.code.startsWith("thinking-")));
 }
 
-function positiveWindow(value: number | null | undefined): number | undefined {
+export function positiveWindow(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
