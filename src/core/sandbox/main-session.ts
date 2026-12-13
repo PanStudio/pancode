@@ -218,6 +218,8 @@ export interface MainSandboxPolicy {
 	absentGitHooks: ReadonlyArray<string>;
 	/** Git config and commondir files that do not exist yet; one a script leaves behind is removed. */
 	absentGitFiles: ReadonlyArray<string>;
+	/** Writable linked worktree admin dirs whose git control files the spawn plan repairs after exit (#78). */
+	removableGitWorktrees?: ReadonlyArray<string>;
 	/**
 	 * PanCode's own roots, also in `readOnlyPaths`. The spawn plan creates an absent
 	 * one, because bubblewrap's -try binds skip it and a script could then create
@@ -309,6 +311,12 @@ interface MainSandboxGitLayout {
 	 * re-reads executable config only after one of them moves.
 	 */
 	configFiles?: ReadonlyArray<string>;
+	/**
+	 * Linked worktree admin dirs left writable so `git worktree remove` and
+	 * `prune` work inside the sandbox (#78). The spawn plan repairs their
+	 * `commondir`, `config` and `config.worktree` after the command exits.
+	 */
+	removableWorktrees?: ReadonlyArray<string>;
 }
 
 /** Read in every git dir: config.worktree applies with extensions.worktreeConfig, commondir redirects the common dir. */
@@ -510,6 +518,7 @@ function cloneGitLayout(layout: MainSandboxGitLayout): MainSandboxGitLayout {
 		absentFiles: [...layout.absentFiles],
 		...(layout.hooksDirs !== undefined ? { hooksDirs: [...layout.hooksDirs] } : {}),
 		...(layout.configFiles !== undefined ? { configFiles: [...layout.configFiles] } : {}),
+		...(layout.removableWorktrees !== undefined ? { removableWorktrees: [...layout.removableWorktrees] } : {}),
 	};
 }
 
@@ -576,6 +585,7 @@ export function mainSandboxGitLayout(
 	const absentHooks: string[] = [];
 	const absentFiles: string[] = [];
 	const hooksDirs: string[] = [];
+	const removableWorktrees: string[] = [];
 	const dotGit = path.join(top, ".git");
 	watched.add(dotGit);
 	const gitDir = isDirectory(dotGit) ? realDir(dotGit) : gitFileTarget(dotGit);
@@ -599,15 +609,27 @@ export function mainSandboxGitLayout(
 	// Binding a worktree's admin dir or its `commondir` makes `rmdir`/`unlink` return EBUSY inside bwrap,
 	// blocking `git worktree remove` and `git worktree prune` on scratch or already-deleted worktrees (#78).
 	// Keep the current workspace's own gitDir, any worktree carrying its own config, PanCode task worktrees
-	// under `.pancode/`, and sibling operator checkouts outside workspace/scratch protected.
-	const isRemovableWorktreeEntry = (entryDir: string): boolean => {
+	// under `.pancode/`, and sibling operator checkouts outside workspace/scratch protected. A removable entry
+	// stays writable, so the spawn plan restores what git would run code from after the command exits.
+	const isRemovableWorktreeEntry = (entryDir: string, commonDir: string): boolean => {
 		watched.add(entryDir);
 		if (realDir(entryDir) === gitDir) return false;
 		const cfg = path.join(entryDir, "config");
 		const cfgWt = path.join(entryDir, "config.worktree");
+		const common = path.join(entryDir, "commondir");
 		watched.add(cfg);
 		watched.add(cfgWt);
+		watched.add(common);
 		if (pathExists(cfg) || pathExists(cfgWt)) return false;
+		// Without a commondir git reads the entry itself as the common dir, hooks included, and one that
+		// names another dir was not written by `git worktree add`: both stay read-only.
+		const named = readRegularFile(common)?.trim();
+		if (
+			named === undefined ||
+			named === "" ||
+			realDir(path.resolve(entryDir, named)) !== (realDir(commonDir) ?? commonDir)
+		)
+			return false;
 		watched.add(path.join(entryDir, "gitdir"));
 		const checkout = worktreeCheckoutDir(entryDir);
 		if (checkout === null) return true;
@@ -664,7 +686,8 @@ export function mainSandboxGitLayout(
 				// Sibling and `.pancode` worktrees stay read-only as whole directories so absent config.worktree
 				// or config files cannot be created inside them under bwrap.
 				if (realDir(child) === gitDir) addGitDir(child);
-				else if (!isRemovableWorktreeEntry(child)) readOnlyPaths.push(child);
+				else if (isRemovableWorktreeEntry(child, commonDir)) removableWorktrees.push(child);
+				else readOnlyPaths.push(child);
 			}
 		}
 		addModules(path.join(commonDir, "modules"), depth);
@@ -704,6 +727,7 @@ export function mainSandboxGitLayout(
 		absentFiles: unique(absentFiles),
 		hooksDirs: unique(hooksDirs),
 		configFiles: [...gitConfigScopeFiles(commonDir, gitDir), path.join(gitDir, "HEAD")],
+		removableWorktrees: unique(removableWorktrees),
 	};
 	storeGitLayoutCache(cacheKey, layout, watched);
 	return layout;
@@ -756,6 +780,9 @@ export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSan
 		],
 		absentGitHooks: git?.absentHooks ?? [],
 		absentGitFiles: git?.absentFiles ?? [],
+		...(git?.removableWorktrees !== undefined && git.removableWorktrees.length > 0
+			? { removableGitWorktrees: git.removableWorktrees }
+			: {}),
 		pancodeDirs: [...input.pancodeDirs],
 		network: true,
 		secretRoots: {
@@ -1691,6 +1718,7 @@ function planMainSandboxLaunch(
 	// Snapshot remaining absent files after placeholder creation so held placeholders and concurrently
 	// created operator config files are never swept on exit.
 	const absentFiles = policy.absentGitFiles.filter((file) => !pathExists(file));
+	const worktrees = snapshotRemovableWorktrees(policy.removableGitWorktrees ?? []);
 	// Order: plan -> locked hold -> caller spawn -> afterExit release under the same lock.
 	const releaseStartup = holdStartupMountPoints(startup.mountPoints);
 	return {
@@ -1699,6 +1727,7 @@ function planMainSandboxLaunch(
 		args: invocation.args,
 		afterExit: () => {
 			sweepMainSandboxGitFiles(absentFiles);
+			repairRemovableWorktrees(worktrees);
 			releaseStartup();
 		},
 		env: policy.env,
@@ -2052,6 +2081,54 @@ function sweepMainSandboxGitFiles(absent: ReadonlyArray<string>): string[] {
 		}
 	}
 	return planted;
+}
+
+/** A writable linked worktree admin dir and the `commondir` it held when the launch was planned. */
+interface RemovableWorktreeSnapshot {
+	dir: string;
+	commondir: string | null;
+}
+
+function readRegularFile(file: string): string | null {
+	try {
+		return lstatSync(file, { throwIfNoEntry: false })?.isFile() === true ? readFileSync(file, "utf8") : null;
+	} catch {
+		return null;
+	}
+}
+
+function snapshotRemovableWorktrees(dirs: ReadonlyArray<string>): RemovableWorktreeSnapshot[] {
+	return dirs.map((dir) => ({ dir, commondir: readRegularFile(path.join(dir, "commondir")) }));
+}
+
+/**
+ * A removable worktree admin dir stays writable so `git worktree remove` works
+ * inside the sandbox (#78), and its `commondir`, `config` and `config.worktree`
+ * decide which config and hooks the host's next git runs in that checkout. Once
+ * the command has exited: an entry gone is left gone, one replaced by a link or
+ * a file is removed (its checkout then needs `git worktree repair`), a created
+ * `config` or `config.worktree` is removed and a changed `commondir` gets its
+ * planned contents back, written fresh so a planted link is never followed.
+ */
+function repairRemovableWorktrees(snapshots: ReadonlyArray<RemovableWorktreeSnapshot>): void {
+	for (const { dir, commondir } of snapshots) {
+		try {
+			const stat = lstatSync(dir, { throwIfNoEntry: false });
+			if (stat === undefined) continue;
+			if (!stat.isDirectory()) {
+				rmSync(dir, { force: true });
+				continue;
+			}
+			for (const name of ["config", "config.worktree"]) rmSync(path.join(dir, name), { recursive: true, force: true });
+			const file = path.join(dir, "commondir");
+			if (commondir !== null && readRegularFile(file) === commondir) continue;
+			rmSync(file, { recursive: true, force: true });
+			if (commondir !== null) writeFileSync(file, commondir, { flag: "wx" });
+		} catch {
+			// Runs from a child's exit listener, where a throw would take the session down; an entry left
+			// with a foreign commondir or its own config is bound read-only from the next run on.
+		}
+	}
 }
 
 const WRITE_REFUSED = /\b(?:EROFS|EACCES|EPERM)\b|Read-only file system|Permission denied|Operation not permitted/u;
