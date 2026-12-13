@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /*
- * CI change classification and SHA-256-pinned PanTerm archive reuse:
+ * CI change classification and SHA-256-pinned reuse of the Linux and Windows PanTerm archives. The macOS
+ * archive is not pinned here: its job caches it under `panterm_tree`.
  *
  *   node scripts/ci/panterm-reuse.mjs classify [--base <sha>]
  *       Emits `scope` (full | site-only | docs-only), `panterm_reuse` (true | false),
- *       and `panterm_tree` to stdout and GITHUB_OUTPUT.
+ *       and `panterm_tree`, the tree hash of apps/panterm, to stdout and GITHUB_OUTPUT.
  *
- *   node scripts/ci/panterm-reuse.mjs fetch <macos|linux-win> --out <dir>
- *       Downloads the pinned version-branch PanTerm archives (pinned run or pinned
- *       GitHub Release), verifies every file's SHA-256 against scripts/ci/panterm-pins.json
+ *   node scripts/ci/panterm-reuse.mjs fetch --out <dir>
+ *       Downloads the pinned version-branch Linux and Windows PanTerm archives (pinned run or
+ *       pinned GitHub Release), verifies every file's SHA-256 against scripts/ci/panterm-pins.json
  *       (and its .sha256 sidecar), and fails closed on any mismatch or missing archive.
  *
  *   node scripts/ci/panterm-reuse.mjs check-glyphs [--cache-dir <dir>]
@@ -30,6 +31,8 @@ import { readPantermLockVersion } from "../release/panterm.mjs";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const PINS_PATH = fileURLToPath(new URL("./panterm-pins.json", import.meta.url));
 const LOCK_PATH = join(root, "apps/panterm/upstream.lock");
+/** The artifact a version-branch run uploads its Linux and Windows archives as. */
+const ARTIFACT = "panterm-linux-win";
 const SHA256_RE = /^[0-9a-f]{64}$/u;
 const ZERO_SHA = /^0+$/u;
 
@@ -51,8 +54,7 @@ export function readPantermPins(path = PINS_PATH) {
 		throw new Error(`invalid treeSha: ${pins.treeSha}`);
 	if (!Number.isSafeInteger(pins.sourceRunId) || pins.sourceRunId <= 0)
 		throw new Error(`invalid sourceRunId: ${pins.sourceRunId}`);
-	const required = ["darwin-arm64", "linux-x64", "win-x64"];
-	for (const target of required) {
+	for (const target of ["linux-x64", "win-x64"]) {
 		const entry = pins.archives?.[target];
 		if (!entry || typeof entry.file !== "string" || !SHA256_RE.test(entry.sha256 ?? ""))
 			throw new Error(`invalid pin entry for ${target}`);
@@ -101,7 +103,6 @@ function classify(base) {
 	output("scope", scope);
 	output("panterm_reuse", pantermReuse ? "true" : "false");
 	output("panterm_tree", treeSha);
-	output("panterm_source_run", String(pins.sourceRunId));
 	console.error(
 		`classify: scope=${scope} (${changed.length} changed files), panterm_reuse=${pantermReuse} (tree=${treeSha.slice(0, 12)}, pin=${pins.treeSha.slice(0, 12)}, version=${lockVersion})`,
 	);
@@ -111,20 +112,18 @@ function ghJson(apiPath) {
 	return JSON.parse(execFileSync("gh", ["api", apiPath], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
 }
 
-function hasUnexpiredPinnedArtifact(repo, artifactName, pins) {
+function hasUnexpiredPinnedArtifact(repo, pins) {
 	// Check only the pinned version-branch run; once it expires, go straight to the pinned GitHub Release
 	// whose assets carry the exact SHA-256 digests in panterm-pins.json.
 	try {
-		const arts = ghJson(`repos/${repo}/actions/runs/${pins.sourceRunId}/artifacts?name=${artifactName}&per_page=20`);
-		return (arts.artifacts ?? []).some((a) => a.name === artifactName && !a.expired);
+		const arts = ghJson(`repos/${repo}/actions/runs/${pins.sourceRunId}/artifacts?name=${ARTIFACT}&per_page=20`);
+		return (arts.artifacts ?? []).some((a) => a.name === ARTIFACT && !a.expired);
 	} catch {
 		return false;
 	}
 }
 
-function fetchGroup(group, outDir) {
-	if (group !== "macos" && group !== "linux-win")
-		throw new Error(`unknown PanTerm archive group "${group}": expected macos or linux-win`);
+function fetchPinned(outDir) {
 	const pins = readPantermPins();
 	const lockVersion = readPantermLockVersion();
 	const treeSha = currentPantermTreeSha();
@@ -135,21 +134,18 @@ function fetchGroup(group, outDir) {
 	}
 	const repo = process.env.GITHUB_REPOSITORY;
 	if (!repo) throw new Error("GITHUB_REPOSITORY is not set");
-	const entries = Object.entries(pins.archives).filter(([, spec]) => spec.group === group);
-	const artifactName = entries[0][1].artifact;
+	const entries = Object.entries(pins.archives);
 	const dest = resolve(outDir);
 	rmSync(dest, { recursive: true, force: true });
 	mkdirSync(dest, { recursive: true });
 
-	if (hasUnexpiredPinnedArtifact(repo, artifactName, pins)) {
-		console.log(`Downloading ${artifactName} from pinned run ${pins.sourceRunId} (tree ${pins.treeSha.slice(0, 12)})`);
-		execFileSync(
-			"gh",
-			["run", "download", String(pins.sourceRunId), "--repo", repo, "--name", artifactName, "--dir", dest],
-			{ stdio: "inherit" },
-		);
+	if (hasUnexpiredPinnedArtifact(repo, pins)) {
+		console.log(`Downloading ${ARTIFACT} from pinned run ${pins.sourceRunId} (tree ${pins.treeSha.slice(0, 12)})`);
+		execFileSync("gh", ["run", "download", String(pins.sourceRunId), "--repo", repo, "--name", ARTIFACT, "--dir", dest], {
+			stdio: "inherit",
+		});
 	} else if (pins.sourceReleaseTag) {
-		console.log(`Pinned Actions artifact unavailable; downloading ${group} assets from release ${pins.sourceReleaseTag}`);
+		console.log(`Pinned Actions artifact unavailable; downloading its archives from release ${pins.sourceReleaseTag}`);
 		for (const [, spec] of entries) {
 			execFileSync(
 				"gh",
@@ -158,7 +154,7 @@ function fetchGroup(group, outDir) {
 			);
 		}
 	} else {
-		throw new Error(`no unexpired pinned artifact or release tag found for ${artifactName}`);
+		throw new Error(`no unexpired pinned artifact or release tag found for ${ARTIFACT}`);
 	}
 
 	// Verify every expected archive byte-for-byte against its pinned SHA-256 and write exact .sha256 sidecars.
@@ -277,13 +273,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 				"cache-dir": { type: "string" },
 			},
 		});
-		const [cmd, arg] = positionals;
+		const [cmd] = positionals;
 		if (cmd === "classify") classify(values.base);
-		else if (cmd === "fetch" && arg && values.out) fetchGroup(arg, values.out);
+		else if (cmd === "fetch" && values.out) fetchPinned(values.out);
 		else if (cmd === "check-glyphs") checkGlyphs(values["cache-dir"]);
 		else
 			throw new Error(
-				"usage: panterm-reuse.mjs classify [--base <sha>] | fetch <macos|linux-win> --out <dir> | check-glyphs [--cache-dir <dir>]",
+				"usage: panterm-reuse.mjs classify [--base <sha>] | fetch --out <dir> | check-glyphs [--cache-dir <dir>]",
 			);
 	} catch (error) {
 		console.error(`panterm-reuse: ${error instanceof Error ? error.message : String(error)}`);

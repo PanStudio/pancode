@@ -1,11 +1,12 @@
 name: ci
 run-name: ${{ inputs.release && 'release' || 'ci' }} ${{ github.ref_name }} ${{ github.sha }}
 
-# Release-focused pipeline with change classification and SHA-256-pinned PanTerm reuse.
+# Release-focused pipeline with change classification and PanTerm archive reuse.
 # - Site-only and docs-only pushes/PRs run only their own checks (never publishable).
 # - Full PRs run static gates, the npm build, and the packed npm tarball on Node 22 and Node 24.
 # - Full version-branch pushes add core and GUI tests against that tarball, PanTerm archives
-#   (reused from a green version-branch run by SHA-256 unless apps/panterm/** changed),
+#   (rebuilt only when apps/panterm/** changed: macOS restores its archive from the cache keyed on
+#   that tree, Linux and Windows reuse the SHA-256-pinned archives of a green version-branch run),
 #   the platform bundles, and their install smokes.
 # - A release publishes only from a full green push run once approved (scripts/release/tested-run.mjs).
 on:
@@ -284,40 +285,37 @@ jobs:
     name: panterm (macos)
     if: ${{ !inputs.release && github.event_name != 'pull_request' && needs.classify.outputs.scope == 'full' }}
     needs: classify
-    runs-on: ${{ needs.classify.outputs.panterm_reuse == 'true' && 'ubuntu-latest' || 'macos-latest' }}
+    runs-on: macos-latest
     timeout-minutes: 90
-    permissions:
-      contents: read
-      actions: read
     steps:
       - name: Use runner scratch for temporary files
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
-        with:
-          node-version: 24
-      - name: Reuse the SHA-256-pinned macOS PanTerm archive from version-branch run
-        if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/panterm-reuse.mjs fetch macos --out "$RUNNER_TEMP/panterm-macos"
+      # Both caches are keyed on the tree hash of apps/panterm, which holds everything that goes into the archive.
+      # An unchanged window restores its finished archive and builds nothing.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ needs.classify.outputs.panterm_reuse != 'true' }}
+        id: archive
+        with:
+          path: ${{ runner.temp }}/panterm-macos
+          key: panterm-macos-archive-${{ needs.classify.outputs.panterm_tree }}
+      # A changed window restores the toolchain and the Rust packages its nearest earlier build compiled, so
+      # cargo recompiles only what changed.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ steps.archive.outputs.cache-hit != 'true' }}
         with:
           path: |
             ${{ runner.temp }}/panterm-work/dl
             ${{ runner.temp }}/panterm-work/tools
             ${{ runner.temp }}/panterm-work/cargo-home/registry
             ${{ runner.temp }}/panterm-work/cargo-home/git
-          key: panterm-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/panterm/**') }}
+            ${{ runner.temp }}/panterm-work/target
+          key: panterm-macos-build-${{ needs.classify.outputs.panterm_tree }}
           restore-keys: |
-            panterm-macos-${{ runner.os }}-${{ runner.arch }}-
+            panterm-macos-build-
       - name: Build, codesign and smoke-test the macOS PanTerm.app archive
-        if: ${{ needs.classify.outputs.panterm_reuse != 'true' }}
+        if: ${{ steps.archive.outputs.cache-hit != 'true' }}
         run: |
           apps/panterm/macos/build.sh \
             --target aarch64-apple-darwin \
@@ -363,7 +361,7 @@ jobs:
         if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/panterm-reuse.mjs fetch linux-win --out "$RUNNER_TEMP/panterm-linux-win"
+        run: node scripts/ci/panterm-reuse.mjs fetch --out "$RUNNER_TEMP/panterm-linux-win"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
         with:

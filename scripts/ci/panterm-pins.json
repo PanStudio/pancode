@@ -7,21 +7,11 @@
 	"sourceBranch": "v0910",
 	"sourceReleaseTag": "v0.9.10",
 	"archives": {
-		"darwin-arm64": {
-			"group": "macos",
-			"artifact": "panterm-macos",
-			"file": "panterm-0.5.32-13-darwin-arm64.tar.gz",
-			"sha256": "ff2bd38ed5fcac9c985ebd13b0e3e75db8816ba9a6b832fb9b87b621d9c94fbc"
-		},
 		"linux-x64": {
-			"group": "linux-win",
-			"artifact": "panterm-linux-win",
 			"file": "panterm-0.5.32-13-linux-x64.tar.gz",
 			"sha256": "4e52f25cf343fe8b0ce9d19c867a1767bbe55923d537ac114bb88f930c10662d"
 		},
 		"win-x64": {
-			"group": "linux-win",
-			"artifact": "panterm-linux-win",
 			"file": "panterm-0.5.32-13-win-x64.zip",
 			"sha256": "1b174a73069b026b289a1816fb9d53c8a6c816bfd439fcb3d72bdc0cd3a3ae7b"
 		}

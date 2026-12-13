@@ -40,7 +40,7 @@ export function checkCiWorkflow(): void {
 		fail("ci-scripts", "ci.yml defaults to read-only contents");
 
 	const releaseJobs = new Set(["tested-run", "publish"]);
-	const readActionsJobs = new Set(["panterm-macos", "panterm-linux-win"]);
+	const readActionsJob = "panterm-linux-win";
 	const releaseOnly = `\${{ github.event_name == 'workflow_dispatch' && inputs.release }}`;
 	const fullPushOnlyJobs = new Set(["test", "panterm-macos", "panterm-linux-win", "build", "install"]);
 	const fullPushIf = `\${{ !inputs.release && github.event_name != 'pull_request' && needs.classify.outputs.scope == 'full' }}`;
@@ -50,11 +50,14 @@ export function checkCiWorkflow(): void {
 
 	for (const [name, job] of Object.entries(jobs)) {
 		if (!releaseJobs.has(name)) {
-			if (readActionsJobs.has(name)) {
+			if (name === readActionsJob) {
 				if (!isDeepStrictEqual(job.permissions, { contents: "read", actions: "read" }))
 					fail("ci-scripts", `${name} may hold only read-only contents and actions permissions`);
 			} else if (job.permissions !== undefined) {
-				fail("ci-scripts", `only release and panterm-reuse jobs declare permissions; ${name} inherits read-only contents`);
+				fail(
+					"ci-scripts",
+					`only release jobs and ${readActionsJob} declare permissions; ${name} inherits read-only contents`,
+				);
 			}
 			const expectedIf =
 				name === "ci-22" || name === "ci-24"
@@ -106,8 +109,13 @@ export function checkCiWorkflow(): void {
 	const pantermMacos = jobs["panterm-macos"];
 	if (pantermMacos?.name !== "panterm (macos)")
 		fail("ci-scripts", "preserve the panterm (macos) job name that tested-run.mjs requires");
+	const treeKeyed = (pantermMacos?.steps ?? []).filter(
+		(step) =>
+			step.uses?.startsWith("actions/cache@") &&
+			String(step.with?.key).endsWith(`-\${{ needs.classify.outputs.panterm_tree }}`),
+	);
 	if (
-		!pantermMacos?.steps?.some((step) => step.run?.includes("scripts/ci/panterm-reuse.mjs fetch macos")) ||
+		treeKeyed.length !== 2 ||
 		!pantermMacos?.steps?.some(
 			(step) =>
 				step.run?.includes("apps/panterm/macos/build.sh") &&
@@ -115,7 +123,10 @@ export function checkCiWorkflow(): void {
 				step.run.includes("darwin-arm64"),
 		)
 	)
-		fail("ci-scripts", "panterm-macos must support SHA-256-pinned reuse and build/check the darwin-arm64 archive");
+		fail(
+			"ci-scripts",
+			"panterm-macos must key its archive cache and its build cache on the apps/panterm tree hash and build/check the darwin-arm64 archive",
+		);
 	if (
 		!pantermMacos?.steps?.some(
 			(step) => step.uses?.startsWith("actions/upload-artifact@") && step.with?.name === "panterm-macos",
@@ -127,7 +138,7 @@ export function checkCiWorkflow(): void {
 	if (pantermLinuxWin?.name !== "panterm (linux, windows)")
 		fail("ci-scripts", "preserve the panterm (linux, windows) job name that tested-run.mjs requires");
 	if (
-		!pantermLinuxWin?.steps?.some((step) => step.run?.includes("scripts/ci/panterm-reuse.mjs fetch linux-win")) ||
+		!pantermLinuxWin?.steps?.some((step) => step.run?.includes("scripts/ci/panterm-reuse.mjs fetch --out")) ||
 		!pantermLinuxWin?.steps?.some((step) => step.run?.includes("scripts/ci/panterm-reuse.mjs check-glyphs")) ||
 		!pantermLinuxWin?.steps?.some(
 			(step) =>
