@@ -365,10 +365,11 @@ export function sandboxAvailability(
 	// Its probe passes no mask, so the launch-option check runs here too.
 	if (early !== null) {
 		const found = findBwrap(env);
-		if ("path" in found && found.path === early.executable && bwrapLacksLaunchOptions(found.path) === null) {
-			cached = early;
-			cachedNetIsolation = null;
-			return early;
+		if ("path" in found && found.path === early.executable) {
+			const tooOld = bwrapLacksLaunchOptions(found.path);
+			cached = tooOld === null ? early : unavailable(tooOld, { found: found.path }).availability;
+			if (tooOld === null) cachedNetIsolation = null;
+			return cached;
 		}
 	}
 	const detected = detect(platform, env);
