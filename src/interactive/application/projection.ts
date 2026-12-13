@@ -258,6 +258,7 @@ export function createAppProjection(scope: ApplicationScope) {
 			interactiveRestartBusyReason({
 				chat: deps.chat,
 				dispatch: deps.dispatch,
+				...(deps.jobs ? { jobs: deps.jobs } : {}),
 				operator: operatorExtensions,
 				editorBash: scope.editorSubmit.hasActiveEditorBash(),
 				reloading: deps.reloadClasses?.active === true,
