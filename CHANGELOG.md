@@ -11,6 +11,7 @@
 - `pancode config inspect`, `config get` and `config set` show the upstream proxy with its credentials hidden, and `config inspect` shows a connection's auth header values as `[hidden]`. In `pancode configure --settings`, pressing Enter on a proxy that carries credentials keeps it instead of clearing it; type `none` to clear it.
 - `pancode fleet land`, `fleet events` and `fleet code-steps` print worker-written text (commit subjects, step ids, failure reasons, paths) with terminal control sequences removed, so a commit subject cannot rewrite the landing preview, retitle the terminal or set the clipboard. `--json` output is unchanged.
 - `pancode configure --import` refuses a setup file that points a sign-in profile or an OAuth runtime at its own `url`, and a connection that needs a key and has its own `url` must name its key variable in `auth.apiKeyEnvVar`. Such a connection gets a credential slot no other connection or stored key holds, so your stored login, a stored key or the runtime's default key variable is never sent to an address the file chose; only the variable the review screen names is.
+- `pancode fleet run --timeout`, and `--tools-timeout` in `pancode connections --probe --tools` and `pancode doctor --deep`, refuse a duration longer than about 596 hours with a usage error, as `pancode run --timeout` does, instead of timing out at once.
 
 ## 0.9.10 - 2026-12-13
 

@@ -33,6 +33,7 @@ import { factKnownValue, usdAmountOrFact } from "../core/telemetry/known.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
 import { renderPricingSum, renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import { getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../core/termination.js";
+import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import {
 	loadPlaybook,
@@ -267,6 +268,9 @@ function parseFleetRunArgs(args: ReadonlyArray<string>): FleetRunOptions | { err
 	if (timeout !== undefined) {
 		const parsed = parseDuration(timeout, { bareUnit: "s" });
 		if (!parsed.ok) return { error: `--timeout: ${parsed.message}` };
+		if (parsed.ms > MAX_TIMER_DELAY_MS) {
+			return { error: `--timeout must be no longer than ${Math.floor(MAX_TIMER_DELAY_MS / 1000)} seconds` };
+		}
 		options.timeoutMs = parsed.ms;
 	}
 	const cost = values.get("--max-cost-usd");
