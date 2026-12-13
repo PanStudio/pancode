@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
+import { readSettings } from "../core/config.js";
 import { isLoopbackUrl } from "../core/project-connection-urls.js";
+import { routeOf } from "../core/route-layers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { backgroundPackageRoot } from "../domains/install/install-plan.js";
 import { authStoragePath } from "../domains/providers/auth/index.js";
@@ -52,6 +54,8 @@ export const REVIEW_STEP: Step = {
 		const chatEligible = answers.runtime !== undefined && isOrchestratorEligibleRuntime(answers.runtime);
 		const sendTest = chatEligible ? wizard.sendTest : null;
 		const unmediated = answers.runtime !== undefined && !runtimeEnforcement(answers.runtime).perCallMediation;
+		// An added connection takes chat while chat has no route (#53), so the review must not say routes stay.
+		const addTakesChat = chatEligible && answers.mode === "add" && routeOf(readSettings(), "main").status === "unrouted";
 		// With the test request on, setup ends on the test; the review sits behind "Connection and machine details".
 		if (sendTest && !answers.reviewing) {
 			const tested = await testBeforeSave(wizard, answers, sendTest);
@@ -85,7 +89,9 @@ export const REVIEW_STEP: Step = {
 						? chatEligible
 							? "Save sets the chat and fleet model."
 							: "Save registers this worker connection for fleet dispatch."
-						: "Existing routes stay in place.",
+						: addTakesChat
+							? "Save sets the chat model; other routes stay in place."
+							: "Existing routes stay in place.",
 				],
 				choices: [
 					{ value: "save", label: "Save connection" },
