@@ -772,11 +772,11 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		if (!foreground && this.#yieldsToBoundaryStep()) return "none";
 		// Saved history candidates are filed before any new model work: no call, bounded files per step.
 		if (!foreground && this.#historyReplayPending()) {
-			const filed = await this.#feedback.replayHistory();
+			const result = await this.#feedback.replayHistory();
 			const remaining = this.#feedback.hasPendingHistory();
 			if (!remaining) this.#historyReplayDue = false;
-			// Files that failed again wait for the next process rather than looping on a broken store.
-			return filed > 0 || !remaining ? "ran" : "skipped";
+			// Failed files wait for the next process; never return "skipped", which parks the guardian on budget.
+			return result.attempted > 0 || !remaining ? "ran" : "yielded";
 		}
 		return "none";
 	}
