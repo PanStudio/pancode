@@ -123,8 +123,8 @@ export function unpinnedLaunches(root: string): string[] {
 				const arg = args[i];
 				if (arg === undefined) continue;
 				if (afterDoubleDash) {
-					if (firstPositional === undefined) firstPositional = arg;
-					continue;
+					firstPositional = arg;
+					break;
 				}
 				if (arg === "--") {
 					afterDoubleDash = true;
@@ -156,7 +156,11 @@ export function unpinnedLaunches(root: string): string[] {
 					}
 					continue;
 				}
-				if (!arg.startsWith("-") && firstPositional === undefined) firstPositional = arg;
+				if (!arg.startsWith("-")) {
+					// Launcher options end at the first positional; remaining arguments go to the launched program.
+					firstPositional = arg;
+					break;
+				}
 			}
 			for (const spec of specs) {
 				if (!exactPythonSpec(spec)) problems.push(`mcpServers.${id}: uvx ${spec} names no exact version`);
@@ -173,8 +177,8 @@ export function unpinnedLaunches(root: string): string[] {
 				const arg = args[i];
 				if (arg === undefined) continue;
 				if (afterDoubleDash) {
-					if (firstPositional === undefined) firstPositional = arg;
-					continue;
+					firstPositional = arg;
+					break;
 				}
 				if (arg === "--") {
 					afterDoubleDash = true;
@@ -211,7 +215,11 @@ export function unpinnedLaunches(root: string): string[] {
 					specs.push(arg.slice(2));
 					continue;
 				}
-				if (!arg.startsWith("-") && firstPositional === undefined) firstPositional = arg;
+				if (!arg.startsWith("-")) {
+					// Launcher options end at the first positional; remaining arguments go to the launched program.
+					firstPositional = arg;
+					break;
+				}
 			}
 			for (const spec of specs) {
 				if (!exactNodeSpec(spec)) problems.push(`mcpServers.${id}: npx ${spec} names no exact version`);
