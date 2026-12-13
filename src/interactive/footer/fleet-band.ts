@@ -13,7 +13,6 @@ import { presentationTier, tierPolicy, tierRevision } from "../../core/presentat
 import {
 	compareRuns,
 	type RunApprovalFacts,
-	type RunCell,
 	type RunCountBuckets,
 	type RunFacts,
 	type RunOrigin,
@@ -21,7 +20,6 @@ import {
 	runCountBuckets,
 	runCountRow,
 } from "../../core/run-row.js";
-import type { SemanticRole } from "../../core/theme-roles.js";
 import { PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../../core/views/run-lifecycle.js";
 import {
 	isCheckerValidationExempt,
@@ -374,66 +372,6 @@ function fleetKeyLabel(): string {
 	return actionKeyLabel(FLEET_KEY_ACTION) ?? "/fleet";
 }
 
-interface FleetCountUnit {
-	count: number;
-	label: string;
-	glyph: NonNullable<RunCell["glyph"]>;
-	role: SemanticRole;
-	shrinks: boolean;
-}
-
-/**
- * Count row for the fleet band header: distinguishes declared partial work (`worker_partial_work`)
- * in warning tone from red failures while keeping `runCountRow`'s ordering and width fitting.
- */
-function fleetCountRow(entries: readonly { row: DispatchBoardRow; fact: RunFacts }[], width: number): RunCell[] {
-	let partialCount = 0;
-	const nonPartialFacts: RunFacts[] = [];
-	for (const entry of entries) {
-		if (isPartialWorkRow(entry.row)) {
-			partialCount += 1;
-		} else {
-			nonPartialFacts.push(entry.fact);
-		}
-	}
-	const buckets = runCountBuckets(nonPartialFacts);
-	if (partialCount === 0) return runCountRow(buckets, width);
-	const rawUnits: FleetCountUnit[] = [
-		{ count: buckets.failed, label: "failed", glyph: "error", role: "error", shrinks: false },
-		{ count: buckets.waiting, label: "waiting", glyph: "phaseBlocked", role: "attention", shrinks: false },
-		{ count: partialCount, label: PARTIAL_WORK_SHORT_LABEL, glyph: "warn", role: "warning", shrinks: false },
-		{ count: buckets.unverified, label: "unverified", glyph: "warn", role: "warning", shrinks: false },
-		{ count: buckets.running, label: "running", glyph: "running", role: "activity", shrinks: true },
-		{ count: buckets.queued, label: "queued", glyph: "queued", role: "annotation", shrinks: true },
-		{ count: buckets.cancelled, label: "cancelled", glyph: "cancelled", role: "annotation", shrinks: false },
-		{ count: buckets.ok, label: "ok", glyph: "ok", role: "success", shrinks: true },
-	];
-	const units = rawUnits
-		.filter((unit) => unit.count > 0)
-		.map((unit) => ({
-			...unit,
-			full: ` ${unit.count} ${unit.label}`,
-			short: ` ${unit.count}`,
-		}));
-	const sepCell = (): RunCell => ({ slot: "sep", lead: " ", glyph: "sep", text: "", role: "separator" });
-	const build = (kept: typeof units, shortFrom: number): RunCell[] =>
-		kept.flatMap((unit, index) => {
-			const text = unit.shrinks && index >= shortFrom ? unit.short : unit.full;
-			const cell: RunCell = { slot: "state", lead: index > 0 ? " " : "", glyph: unit.glyph, text, role: unit.role };
-			return index > 0 ? [sepCell(), cell] : [cell];
-		});
-	const plainWidth = (cells: readonly RunCell[]): number =>
-		cells.reduce((sum, cell) => sum + cell.lead.length + (cell.glyph === undefined ? 0 : 1) + cell.text.length, 0);
-	for (let count = units.length; count > 0; count--) {
-		const kept = units.slice(0, count);
-		for (let shortFrom = count; shortFrom >= 0; shortFrom--) {
-			const cells = build(kept, shortFrom);
-			if (plainWidth(cells) <= width) return cells;
-		}
-	}
-	return [];
-}
-
 /** `Fleet ─── ● 2 running · Alt+2 detail ─` (no keycap brackets); loops live on the composer's bottom rail. */
 function renderHeaderRule(entries: readonly { row: DispatchBoardRow; fact: RunFacts }[], width: number): string {
 	const theme = pancodeTheme();
@@ -443,12 +381,13 @@ function renderHeaderRule(entries: readonly { row: DispatchBoardRow; fact: RunFa
 	const key = fleetKeyLabel();
 	const actionFull = theme.fg("keyboardHint", `${key} detail`);
 	const actionShort = theme.fg("keyboardHint", key);
+	const buckets = runCountBuckets(entries.map((entry) => entry.fact));
 
 	const tryBuild = (action: string): string | null => {
 		const rightText = action;
 		const roomForCounts =
 			width - visibleWidth(title) - RULE_MIN_FILL - 1 - visibleWidth(rightText) - 3 - visibleWidth(tail);
-		const counts = roomForCounts > 0 ? fleetCountRow(entries, roomForCounts) : [];
+		const counts = roomForCounts > 0 ? runCountRow(buckets, roomForCounts) : [];
 		const meta = counts.length > 0 ? `${paintRunCells(counts)}${sep}${rightText}` : rightText;
 		const fill = width - visibleWidth(title) - 1 - visibleWidth(meta) - visibleWidth(tail);
 		if (fill < RULE_MIN_FILL) return null;
@@ -458,12 +397,7 @@ function renderHeaderRule(entries: readonly { row: DispatchBoardRow; fact: RunFa
 	return (
 		tryBuild(actionFull) ??
 		tryBuild(actionShort) ??
-		truncateToWidth(
-			`${title}${paintRunCells(fleetCountRow(entries, width))} ${actionShort}`,
-			width,
-			GLYPH.ellipsis,
-			false,
-		)
+		truncateToWidth(`${title}${paintRunCells(runCountRow(buckets, width))} ${actionShort}`, width, GLYPH.ellipsis, false)
 	);
 }
 

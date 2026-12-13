@@ -17,7 +17,7 @@
  */
 
 import type { SemanticRole } from "./theme-roles.js";
-import { PARTIAL_WORK_LABEL } from "./views/run-lifecycle.js";
+import { PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "./views/run-lifecycle.js";
 
 /** Glyph names from the shared glyph table; each is one cell wide in Unicode and ASCII mode. */
 type RunGlyph =
@@ -538,6 +538,7 @@ export function runRow(facts: RunFacts, options: RunRowOptions): RunRowLayout {
 export interface RunCountBuckets {
 	failed: number;
 	waiting: number;
+	partial: number;
 	unverified: number;
 	running: number;
 	queued: number;
@@ -556,13 +557,23 @@ const BUCKET_OF: Readonly<Record<RunStateKind, keyof RunCountBuckets>> = {
 };
 
 export function runCountBuckets(runs: readonly RunFacts[]): RunCountBuckets {
-	const buckets: RunCountBuckets = { failed: 0, waiting: 0, unverified: 0, running: 0, queued: 0, cancelled: 0, ok: 0 };
-	for (const run of runs) buckets[BUCKET_OF[runState(run).kind]] += 1;
+	const buckets: RunCountBuckets = {
+		failed: 0,
+		waiting: 0,
+		partial: 0,
+		unverified: 0,
+		running: 0,
+		queued: 0,
+		cancelled: 0,
+		ok: 0,
+	};
+	for (const run of runs) buckets[run.outcome === "partial" ? "partial" : BUCKET_OF[runState(run).kind]] += 1;
 	return buckets;
 }
 
 const BUCKET_ORDER: ReadonlyArray<{
 	key: keyof RunCountBuckets;
+	label?: string;
 	glyph: RunGlyph;
 	role: SemanticRole;
 	/** Running, queued and done may shrink to glyph and count; failed, waiting and adverse keep their word. */
@@ -570,6 +581,7 @@ const BUCKET_ORDER: ReadonlyArray<{
 }> = [
 	{ key: "failed", glyph: "error", role: "error", shrinks: false },
 	{ key: "waiting", glyph: "phaseBlocked", role: "attention", shrinks: false },
+	{ key: "partial", label: PARTIAL_WORK_SHORT_LABEL, glyph: "warn", role: "warning", shrinks: false },
 	{ key: "unverified", glyph: "warn", role: "warning", shrinks: false },
 	{ key: "running", glyph: "running", role: "activity", shrinks: true },
 	{ key: "queued", glyph: "queued", role: "annotation", shrinks: true },
@@ -585,7 +597,7 @@ const BUCKET_ORDER: ReadonlyArray<{
 export function runCountRow(buckets: RunCountBuckets, width: number): RunCell[] {
 	const units = BUCKET_ORDER.filter((unit) => buckets[unit.key] > 0).map((unit) => ({
 		...unit,
-		full: ` ${buckets[unit.key]} ${unit.key}`,
+		full: ` ${buckets[unit.key]} ${unit.label ?? unit.key}`,
 		short: ` ${buckets[unit.key]}`,
 	}));
 	const build = (kept: typeof units, shortFrom: number): RunCell[] =>

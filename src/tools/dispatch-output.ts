@@ -867,6 +867,7 @@ export function dispatchDetails(
 				...(receipt.outcome !== undefined && receipt.outcome !== "succeeded"
 					? { outcome: receipt.outcome, outcomeDetail: receipt.outcomeDetail ?? null }
 					: {}),
+				...(receipt.outcomeCode !== undefined ? { outcomeCode: receipt.outcomeCode } : {}),
 				...(receipt.worktree !== undefined ||
 				receipt.checkoutChanges !== undefined ||
 				receipt.runtimeKind === "subprocess" ||

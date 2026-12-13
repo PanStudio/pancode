@@ -6,6 +6,7 @@ import { isSkillLoadRefusal, type SkillLoadRefusal } from "../../core/skill-acti
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_SHORT_LABEL } from "../../core/views/run-lifecycle.js";
 import { formatSize } from "../../core/views/tool-words.js";
 import { isCheckerValidationExempt } from "../../domains/dispatch/failure-headline.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -221,6 +222,7 @@ function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, prove
 const RUN_BUCKET_ORDER: ReadonlyArray<keyof RunCountBuckets> = [
 	"failed",
 	"waiting",
+	"partial",
 	"unverified",
 	"running",
 	"queued",
@@ -251,9 +253,11 @@ function runFactsOf(run: unknown): RunFacts {
 			? "cancelled"
 			: said === "blocked" || said === "guarded" || said === "running" || said === "queued"
 				? said
-				: (said !== null && !RUN_SUCCESS_STATES.has(said)) || (typeof exitCode === "number" && exitCode !== 0)
-					? "failed"
-					: "succeeded";
+				: isPartialWorkOutcomeCode(stringField(entry, "outcomeCode") ?? undefined)
+					? "partial"
+					: (said !== null && !RUN_SUCCESS_STATES.has(said)) || (typeof exitCode === "number" && exitCode !== 0)
+						? "failed"
+						: "succeeded";
 	const axes = isRecord(entry.trust) && isRecord(entry.trust.axes) ? entry.trust.axes : null;
 	const status = isRecord(entry.trustStatus) ? entry.trustStatus : null;
 	const axis = (name: string): string | null => {
@@ -280,10 +284,18 @@ function runCountFacts(details: Record<string, unknown> | null, runCount: number
 	const runs = Array.isArray(details?.runs) ? details.runs.slice(0, runCount) : [];
 	if (runs.length === 0) {
 		const failed = numberField(details, "failedCount") ?? 0;
-		return [...(failed > 0 ? [`${failed} failed`] : []), ...(runCount > failed ? [`${runCount - failed} ok`] : [])];
+		const partial = numberField(details, "partialCount") ?? 0;
+		const ok = Math.max(0, runCount - failed - partial);
+		return [
+			...(failed > 0 ? [`${failed} failed`] : []),
+			...(partial > 0 ? [`${partial} ${PARTIAL_WORK_SHORT_LABEL}`] : []),
+			...(ok > 0 ? [`${ok} ok`] : []),
+		];
 	}
 	const buckets = runCountBuckets(runs.map(runFactsOf));
-	return RUN_BUCKET_ORDER.filter((key) => buckets[key] > 0).map((key) => `${buckets[key]} ${key}`);
+	return RUN_BUCKET_ORDER.filter((key) => buckets[key] > 0).map(
+		(key) => `${buckets[key]} ${key === "partial" ? PARTIAL_WORK_SHORT_LABEL : key}`,
+	);
 }
 
 /** A read states the range it returned, which is truer than the window it asked for. */
