@@ -272,6 +272,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		armHandoff: (target, cwd) => deps.armRestartHandoff?.(target, cwd),
 		shutdown: () => scope.applicationController.shutdown(),
 		notify,
+		answer: (text) => appendNotice("info", text, busNoticeSink),
 	});
 
 	return {

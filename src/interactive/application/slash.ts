@@ -149,7 +149,8 @@ export function createAppSlash(scope: ApplicationScope) {
 			() => projectTrust.reloaded(),
 		),
 		restart: interactiveRestart.restart,
-		moveFolder: interactiveRestart.move,
+		// Without a handoff the move would fork and quit without relaunching, so /cwd is not offered (#31).
+		...(deps.armRestartHandoff ? { moveFolder: interactiveRestart.move } : {}),
 		openProjectTrust: () => projectTrust.open(),
 		startUpgrade: () => {
 			// Keep package-manager and lifecycle code out of boot. The footer does

@@ -28,6 +28,8 @@ export interface InteractiveRestartDeps {
 	armHandoff(target: RestartTarget, cwd?: string): void;
 	shutdown(): Promise<void>;
 	notify(level: "info" | "warning" | "error", text: string): void;
+	/** A `/cwd` answer the person asked for, kept in the transcript so compact mode still shows it (#31). */
+	answer?(text: string): void;
 	/** Why the build a restart would start cannot start; null when it can. Defaults to {@link restartPreflight}. */
 	preflight?(): string | null;
 }
@@ -82,6 +84,11 @@ function resolveMoveTarget(
 	} catch (error) {
 		return { ok: false, reason: errorMessage(error) };
 	}
+}
+
+function answer(deps: InteractiveRestartDeps, text: string): void {
+	if (deps.answer) deps.answer(text);
+	else deps.notify("info", text);
 }
 
 function moveNoticeText(target: string, openBatches: number): string {
@@ -159,6 +166,8 @@ async function runFolderMove(
 			writeRestartIntent(deps.stateDir, childId, target);
 			intentWritten = true;
 		}
+		// Announce before arming: nothing may throw between the one-shot handoff and shutdown (#31).
+		answer(deps, moveNoticeText(target, openBatches));
 		deps.armHandoff(buildTarget, target);
 	} catch (error) {
 		if (session && current && childId !== null) {
@@ -168,7 +177,6 @@ async function runFolderMove(
 		}
 		return;
 	}
-	deps.notify("info", moveNoticeText(target, openBatches));
 	await deps.shutdown();
 }
 
@@ -215,7 +223,7 @@ export function createInteractiveRestart(deps: InteractiveRestartDeps): {
 		const oldCwd = deps.session?.current()?.cwd ?? process.cwd();
 		const raw = folder?.trim();
 		if (!raw) {
-			deps.notify("info", `Folder: ${collapseHomePath(oldCwd)}`);
+			answer(deps, `Folder: ${collapseHomePath(oldCwd)}`);
 			return;
 		}
 		const resolved = resolveMoveTarget(raw, oldCwd);
@@ -224,7 +232,7 @@ export function createInteractiveRestart(deps: InteractiveRestartDeps): {
 			return;
 		}
 		if (resolved.target === resolved.current) {
-			deps.notify("info", `Already in ${collapseHomePath(resolved.target)}.`);
+			answer(deps, `Already in ${collapseHomePath(resolved.target)}.`);
 			return;
 		}
 		if (active) {
