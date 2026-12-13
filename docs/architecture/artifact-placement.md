@@ -191,6 +191,7 @@ persisted. Route history is a fold over `run.settled` records in the run journal
 | `update-logs/` | One log per deferred update run, the newest five kept |
 | `semantic/<sha256(project id)>/<profile>/` | The semantic search index of one project and embedding profile ([service.ts](../../src/domains/semantic/service.ts)) |
 | `fleet-install-*` | Temporary directories while a fleet host installs PanCode |
+| `run/agy/` | Per-run private temp directories (`run-*/tmp` with an `owner.json` marker, mode `0700`) for `agy acp` peers, removed on exit or swept on the next launch once both PanCode and the child are gone ([antigravity-launch.ts](../../src/acp/antigravity-launch.ts)) |
 
 ## The project `.pancode/` directory
 
