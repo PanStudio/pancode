@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Asking to forget something like "port 80" no longer deletes a different memory such as "port 8080".
+- A retried history-mining filing checks its quoted files again before storing the lesson.
+- Memory records whose evidence uses a short source hash are set aside again instead of being delivered unchecked.
+- Memory stores larger than 16 MiB again give workers their approved rules, count their records and support semantic search.
 - A path starting with `~/` keeps its `..` parts when tools resolve it through symlinks, so `~/link/../notes` again names the file beside the link's target, and a shell variable set to `~/` keeps its trailing slash.
 - Under tmux, contained shell commands can write PanCode's private tmux socket directory again, and when that directory cannot be verified a bare `tmux` fails instead of reaching your own tmux server.
 - Contained browser sessions can write their screenshots and offloaded snapshots again.

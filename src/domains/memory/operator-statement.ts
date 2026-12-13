@@ -205,15 +205,33 @@ export function normalizeOperatorStatement(text: string): string {
 		.trim();
 }
 
-function terms(text: string): Set<string> {
-	return new Set(
-		normalizeOperatorStatement(text)
-			.split(/[^\p{L}\p{N}_./-]+/u)
-			.filter((term) => term.length > 2 && !STOP_TERMS.has(term)),
-	);
-}
-
 const STOP_TERMS = new Set(["the", "and", "that", "this", "with", "for", "use", "you", "are", "was", "our", "its"]);
+const SHORT_STOP_TOKENS = new Set([
+	"a",
+	"an",
+	"as",
+	"at",
+	"be",
+	"by",
+	"do",
+	"if",
+	"in",
+	"is",
+	"it",
+	"me",
+	"my",
+	"of",
+	"on",
+	"or",
+	"so",
+	"to",
+	"us",
+	"we",
+]);
+
+function statementTokens(normalized: string): string[] {
+	return normalized.split(/[^\p{L}\p{N}_./-]+/u).filter((token) => token.length > 0);
+}
 
 /**
  * How well a forget request names a stored statement: 3 for the same words,
@@ -226,10 +244,17 @@ function operatorStatementMatch(request: string, stored: string): number {
 	const right = normalizeOperatorStatement(stored);
 	if (left.length === 0 || right.length === 0) return 0;
 	if (left === right) return 3;
-	const a = terms(left);
+	const leftTokens = statementTokens(left);
+	const a = new Set(leftTokens.filter((term) => term.length > 2 && !STOP_TERMS.has(term)));
 	if (a.size === 0) return 0;
 	if (statesWholeWords(right, left) || statesWholeWords(left, right)) return 2;
-	const b = terms(right);
+	const rightTokens = new Set(statementTokens(right));
+	// Short or numeric tokens dropped from `a` (such as `80` in `port 80`) still qualify the request;
+	// if the candidate lacks any of them, the remaining words must not win by fuzzy overlap.
+	if (leftTokens.some((token) => token.length <= 2 && !SHORT_STOP_TOKENS.has(token) && !rightTokens.has(token))) {
+		return 0;
+	}
+	const b = new Set([...rightTokens].filter((term) => term.length > 2 && !STOP_TERMS.has(term)));
 	if (b.size === 0) return 0;
 	const shared = [...a].filter((term) => b.has(term)).length;
 	const ratio = shared / Math.min(a.size, b.size);
