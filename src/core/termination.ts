@@ -87,19 +87,19 @@ export function resolveShutdownHookBudgetMs(): number {
 	return parsed;
 }
 
-/**
- * Run `op` with a wall-clock cap. Resolves true when `op` completes within
- * the budget, false when the cap fires first. Errors from `op` are swallowed
- * and reported via `onError` so a rejecting hook cannot propagate past the
- * shutdown coordinator.
- */
-export class ShutdownBudgetExceeded extends Error {
+class ShutdownBudgetExceeded extends Error {
 	constructor(public readonly budgetMs: number) {
 		super(`Shutdown budget exceeded after ${budgetMs}ms`);
 		this.name = "ShutdownBudgetExceeded";
 	}
 }
 
+/**
+ * Run `op` with a wall-clock cap. Resolves true when `op` completes within
+ * the budget, false when the cap fires first. Errors from `op` are swallowed
+ * and reported via `onError` so a rejecting hook cannot propagate past the
+ * shutdown coordinator.
+ */
 export async function runWithBudget(
 	op: Hook,
 	budgetMs: number,

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Under tmux, the private socket directory PanCode gives tool commands now lives under `run/` in the state directory instead of the system temp directory.
+- Lock contention errors on synchronous state-file locks (such as user-task updates) now include the holder's note alongside its pid and host.
+- A cancelled worker card whose reason wraps onto a second line now keeps muted cancelled styling and gutter rail instead of turning red like a failed run.
+- Mutating shell commands and `git` tool writes (such as `sed -i`, `find -delete`, `cat > file`, `ls; rm ...`, and `git commit` or `git add`) now count as turn progress instead of being classified as read-only exploration.
+- Tailscale status and serve checks now run with the allowlisted tool environment instead of forwarding the full process environment to the `tailscale` binary.
+- Two sessions running `/restart` at the same time, or a resumed session opening while another restarts, no longer overwrite each other's restart handoff or drop a carried task.
+- A `!command` API key that fails on its first run is now retried on the next lookup instead of staying empty for the rest of the session, and successful command results refresh after five minutes so short-lived tokens do not go stale.
+- Unused provider compaction checkpoints under `provider-checkpoints/` in the state directory are now cleaned up even when session transcripts exceed 2,048 lines or 8 MiB in total.
+- Setting a value that project settings cannot hold, such as raising autonomy or loosening sandbox policy with `pancode config set --scope project`, now refuses before writing or trusting `.pancode/settings.local.yaml`.
+- Reading a non-regular file such as a named pipe in the state directory now fails promptly instead of hanging the reader.
+- A plugin install or catalog check whose Git command fails to start now reports the error instead of terminating PanCode.
 - Every model connection now has a data class, Yours, Hosted nothing kept or Hosted, which you can declare with `connections[].data`. Background memory and titles use only the session's own model or a Yours or nothing-kept connection unless you route them elsewhere, and a model that costs nothing no longer counts as local.
 - `pancode connections`, `/model`, `/routes` and the footer now show each connection's data class, and a free hosted model reads Hosted with a note that no charge says nothing about where the data goes.
 - `pancode fleet hosts discover`, Settings → Workers (**Find my machines**) and first-run setup now list your own Tailscale computers and SSH config aliases together, filtering out other users' peers, tagged or shared peers and phones, noting that Windows machines cannot run workers, and reporting Tailscale SSH browser confirmation prompts during host setup.

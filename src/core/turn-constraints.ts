@@ -44,7 +44,7 @@ export function templateTurnConstraints(template: TemplateConstraintSource): Tur
 		: templateToolConstraints(template);
 }
 
-export function templateToolConstraints(template: TemplateConstraintSource): TurnConstraints {
+function templateToolConstraints(template: TemplateConstraintSource): TurnConstraints {
 	const limit = (tools: readonly string[], field: string): ToolSurfaceSource[] => [
 		{
 			tools,

@@ -4,11 +4,11 @@ import type { Dirent } from "node:fs";
 import { accessSync, constants as fsConstants, lstatSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { canonicalizePath, type PathWalkMemo } from "../../core/path-canonical.js";
+import type { ShellToken } from "../../core/shell-scan.js";
+import { scanShellLike } from "../../core/shell-scan.js";
 import { quotedStep, rgConfigRefusal } from "./policy-command-tables.js";
 import type { ReadScopeExemptRoot } from "./read-scope.js";
 import { readScopeEscape } from "./read-scope.js";
-import type { ShellToken } from "./shell-scan.js";
-import { scanShellLike } from "./shell-scan.js";
 
 /**
  * Segment ceiling. Models pad inspection chains with `echo "---X---"` headers,

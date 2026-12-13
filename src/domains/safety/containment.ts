@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { isRelativeCommandPath } from "../../core/command-token.js";
 import { type ShellCommandStep, shellCommandSteps } from "./command-path-walks.js";
-import { isRelativeCommandPath } from "./command-token.js";
 import { normalizedGitCommands } from "./git-command-normalization.js";
 
 /**

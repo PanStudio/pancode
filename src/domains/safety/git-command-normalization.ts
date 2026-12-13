@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { GIT_GLOBAL_VALUE_OPTIONS } from "../../core/internal-git.js";
-import { scanShellLike, shellCommandArguments, splitSegments } from "./shell-scan.js";
+import { scanShellLike, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
 import { segmentShellScript } from "./shell-segments.js";
 
 /**

@@ -2,15 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { isSameOrDescendant } from "../../core/path-containment.js";
-import { cdTarget, findExpressionFilters, findRoots } from "./command-path-walks.js";
 import {
 	basenameToken,
 	commandTokenIndex,
 	ENV_VALUE_OPTIONS,
 	isEnvAssignment,
 	PRIVILEGE_VALUE_OPTIONS,
-} from "./command-token.js";
+} from "../../core/command-token.js";
+import { isSameOrDescendant } from "../../core/path-containment.js";
+import { scanShellLike, shellCommandArguments, shellCommandWords } from "../../core/shell-scan.js";
+import { cdTarget, findExpressionFilters, findRoots } from "./command-path-walks.js";
 import { collectRedirectTargets, isInterestingWriteTarget } from "./command-write-targets.js";
 import { READ_ONLY_INSPECTION_REFUSALS, readOnlyInspectionStep } from "./read-only-steps.js";
 import type { CheckCommandShape } from "./shell-command-verdict.js";
@@ -25,7 +26,6 @@ import {
 	stepGitCwd,
 	stepVerdict,
 } from "./shell-command-verdict.js";
-import { scanShellLike, shellCommandArguments, shellCommandWords } from "./shell-scan.js";
 import type { ShellStep } from "./shell-segments.js";
 import {
 	expandedShellSegments,
