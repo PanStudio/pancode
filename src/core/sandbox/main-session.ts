@@ -38,7 +38,7 @@ import { sandboxAvailability, sandboxNetworkIsolation, sandboxUsable } from "./a
 import type { EgressBridgePlan } from "./egress/bridge.js";
 import { egressSetupHelper } from "./egress/helper.js";
 import { egressGrants } from "./egress/policy.js";
-import { EGRESS_PROXY_PORT, egressProxyEnv } from "./egress/setup.js";
+import { EGRESS_PROXY_PORT, egressProxyEnv, loopbackEgressSetup } from "./egress/setup.js";
 import { mainSandboxEnvPolicy } from "./env-scrub.js";
 import { homeReadList } from "./home-read-roots.js";
 import { type HomeReadPlan, planHomeReads } from "./home-reads.js";
@@ -1265,18 +1265,16 @@ export function mainShellSandboxSettings(
 }
 
 /**
- * How one contained launch reaches the network. A proxied policy needs
- * bubblewrap's network namespace and a caller that serves the bridge: a caller
- * that cannot gets no network, and seatbelt stays open, unmonitored, until the
- * macOS proxy. Nothing here turns proxied into open on Linux.
+ * How one contained launch reaches the network (#32). A proxied policy needs
+ * a caller that serves the bridge: a caller that cannot gets no network, and
+ * nothing here turns proxied into open on any backend.
  */
 function mainLaunchEgress(
 	policy: Pick<MainSandboxPolicy, "network" | "egress">,
-	backend: SandboxAvailability["backend"],
 	bridge: boolean,
 ): "off" | "proxied" | "open" {
 	if (!policy.network) return "off";
-	if (policy.egress === undefined || backend === "seatbelt") return "open";
+	if (policy.egress === undefined) return "open";
 	return bridge ? "proxied" : "off";
 }
 
@@ -1309,7 +1307,7 @@ export function planMainSandboxSpawn(
 		confinement: "sandboxed",
 		why: "main-policy",
 		backend: availability.available ? availability.backend : null,
-		network: mainLaunchEgress(policy, availability.backend, options.bridge === true),
+		network: mainLaunchEgress(policy, options.bridge === true),
 	};
 	return { ...planMainSandboxLaunch(policy, command, cwd, availability, options), launch };
 }
@@ -1666,14 +1664,15 @@ function planMainSandboxLaunch(
 			message: `sandbox: a read-only run's commands need the bubblewrap sandbox, and this host has ${availability.backend}; the command was not run`,
 		};
 	}
-	const egress = mainLaunchEgress(policy, availability.backend, options.bridge === true);
-	const helper = egress === "proxied" ? egressSetupHelper() : null;
+	const egress = mainLaunchEgress(policy, options.bridge === true);
+	const helper = egress === "proxied" && availability.backend === "bwrap" ? egressSetupHelper() : null;
 	if (helper instanceof Error) {
 		return {
 			kind: "refused",
 			message: `sandbox: your session's commands reach the network only through PanCode's egress proxy, and ${helper.message}; the command was not run`,
 		};
 	}
+	const loopback = egress === "proxied" && availability.backend === "seatbelt" ? loopbackEgressSetup() : null;
 	if (egress === "proxied" || egress === "off") {
 		const failure = sandboxNetworkIsolation(availability);
 		if (failure !== null) {
@@ -1752,10 +1751,12 @@ function planMainSandboxLaunch(
 		helper !== null
 			? {
 					...base,
-					egressBridge: { helper, port: EGRESS_PROXY_PORT },
+					egressBridge: { kind: "namespace", helper, port: EGRESS_PROXY_PORT },
 					setEnv: { ...base.setEnv, ...egressProxyEnv(EGRESS_PROXY_PORT) },
 				}
-			: base;
+			: loopback !== null
+				? { ...base, egressBridge: loopback.setup }
+				: base;
 	const invocation = buildSandboxInvocation(spec, availability.backend, availability.executable);
 	// Under bwrap, hold 0-byte 0444 placeholders for absent git config / config.worktree files once per process
 	// (released at process exit; stale leftovers from a killed process are reaped/reclaimed on next start)
@@ -1780,7 +1781,14 @@ function planMainSandboxLaunch(
 			releaseStartup();
 		},
 		env: policy.env,
-		...(egress === "proxied" && policy.egress !== undefined ? { egress: policy.egress } : {}),
+		...(egress === "proxied" && policy.egress !== undefined
+			? {
+					egress:
+						loopback !== null
+							? { ...policy.egress, loopback: { port: loopback.setup.port, token: loopback.token } }
+							: policy.egress,
+				}
+			: {}),
 	};
 }
 
@@ -2364,8 +2372,6 @@ function mainEgressLine(
 ): { text: string; warn: boolean } {
 	if (egress.mode === "open")
 		return { text: "network: open and unmonitored (safety.egress.main.mode is open)", warn: false };
-	if (egress.mode === "proxied" && availability.backend === "seatbelt")
-		return { text: "network: open and unmonitored until PanCode's macOS egress proxy", warn: false };
 	if (egress.isolationFailure !== null)
 		return {
 			text: `network: safety.egress.main.mode is ${egress.mode}, which needs bubblewrap to isolate the network, and it cannot here (${egress.isolationFailure}), so contained commands are refused; safety.egress.main.mode: open runs them with the host network, unmonitored`,
@@ -2373,8 +2379,13 @@ function mainEgressLine(
 		};
 	if (egress.mode === "off") return { text: "network: off (safety.egress.main.mode is off)", warn: false };
 	const upstream = egress.upstreamProxy === null ? "" : `, forwarded through ${egress.upstreamProxy}`;
+	// macOS has one loopback for every program, so a seatbelt launch may reach only its proxy port there (#32).
+	const loopback =
+		availability.backend === "seatbelt"
+			? "a command reaches only the proxy on loopback, so a server it starts cannot be called by its own clients"
+			: "a server a command starts is reachable only inside its sandbox";
 	return {
-		text: `network: only through PanCode's egress proxy${upstream}; ${renderCount(egress.granted)} ${egress.granted === 1 ? "origin" : "origins"} granted in safety.egress.main, others ask the operator in an attended session and are refused otherwise; a server a command starts is reachable only inside its sandbox`,
+		text: `network: only through PanCode's egress proxy${upstream}; ${renderCount(egress.granted)} ${egress.granted === 1 ? "origin" : "origins"} granted in safety.egress.main, others ask the operator in an attended session and are refused otherwise; ${loopback}`,
 		warn: false,
 	};
 }

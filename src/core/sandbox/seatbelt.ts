@@ -3,17 +3,18 @@
 import path from "node:path";
 import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
 import { sandboxCommandArgv } from "./bwrap.js";
+import { loopbackSetupArgv } from "./egress/setup.js";
 import type { SandboxInvocation, SandboxInvocationSpec } from "./types.js";
 
 export const SEATBELT_EXECUTABLE = "/usr/bin/sandbox-exec";
 
 /**
- * UNVERIFIED: no macOS host was available when this was written. The profile
- * follows the shape of Codex CLI's workspace-write seatbelt policy, and
+ * The profile follows the shape of Codex CLI's workspace-write seatbelt policy, and
  * `sandboxAvailability()` only selects it after `sandbox-exec` accepts it on a
  * trivial command, so a profile the kernel rejects degrades `auto` to
- * unsandboxed instead of breaking every worker command. Nothing here has been
- * exercised against a real build, test run, or network probe on macOS.
+ * unsandboxed instead of breaking every worker command. The network rules ran on
+ * a macOS runner with curl, npm, pip and git (#32); a real build or test run and
+ * the rules marked UNVERIFIED below have not.
  *
  * Semantics mirror the bubblewrap builder: read everything except masked
  * secrets, write only the writable roots, the Git paths the run may write and
@@ -29,7 +30,6 @@ const SEATBELT_BASE_POLICY = [
 	"(allow signal (target same-sandbox))",
 	"(allow process-info* (target same-sandbox))",
 	"(allow sysctl-read)",
-	"(allow mach-lookup)",
 	"(allow ipc-posix-shm)",
 	"(allow pseudo-tty)",
 	'(allow file-ioctl (literal "/dev/tty"))',
@@ -38,7 +38,40 @@ const SEATBELT_BASE_POLICY = [
 ];
 
 /**
- * UNVERIFIED like the rest of this profile. A granted network otherwise lets
+ * Mach services a network-off or proxied launch may look up (#32): enough for
+ * curl, npm, pip and git on a macOS runner; another tool may need one more.
+ * Unrestricted `(allow mach-lookup)` lets tools such as `open` ask
+ * LaunchServices to fetch outside socket rules, so LaunchServices
+ * (`com.apple.coreservices.launchservicesd`, `com.apple.lsd.*`),
+ * `nsurlsessiond` and `mDNSResponder`/`dnssd` stay absent here.
+ */
+const SEATBELT_RESTRICTED_MACH_SERVICES = [
+	"com.apple.system.opendirectoryd.libinfo",
+	"com.apple.system.opendirectoryd.membership",
+	"com.apple.system.logger",
+	"com.apple.logd",
+	"com.apple.diagnosticd",
+	"com.apple.system.notification_center",
+	"com.apple.bsd.dirhelper",
+	"com.apple.cfprefsd.daemon",
+	"com.apple.cfprefsd.agent",
+	"com.apple.trustd",
+	"com.apple.trustd.agent",
+	"com.apple.SecurityServer",
+	"com.apple.securityd.xpc",
+	"com.apple.ocspd",
+	"com.apple.SystemConfiguration.configd",
+	"com.apple.SystemConfiguration.DNSConfiguration",
+	"com.apple.PowerManagement.control",
+	"com.apple.FSEvents",
+] as const;
+
+const SEATBELT_RESTRICTED_MACH_RULE = `(allow mach-lookup ${SEATBELT_RESTRICTED_MACH_SERVICES.map(
+	(name) => `(global-name "${name}")`,
+).join(" ")})`;
+
+/**
+ * UNVERIFIED on a Mac. A granted network otherwise lets
  * a contained command connect to any Unix-domain socket it can see, such as a
  * terminal multiplexer's or a daemon's control socket, which runs commands
  * outside the sandbox. They come after `(allow network*)` because a later
@@ -62,7 +95,7 @@ function literalRule(prefix: string, count: number): string {
 	return Array.from({ length: count }, (_, index) => `(literal (param "${prefix}_${index}"))`).join(" ");
 }
 
-function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: string; params: string[] } {
+export function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: string; params: string[] } {
 	const params: string[] = [];
 	const define = (prefix: string, values: ReadonlyArray<string>): number => {
 		values.forEach((value, index) => {
@@ -155,9 +188,23 @@ function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: string; p
 	if (revealedRead > 0) lines.push(`(allow file-read* ${paramRule("REVEAL_READ", revealedRead)})`);
 	if (revealedWrite > 0) lines.push(`(allow file-write* ${paramRule("REVEAL_WRITE", revealedWrite)})`);
 	if (maskedFiles > 0) lines.push(`(deny file-read* file-write* ${literalRule("MASKED_FILE", maskedFiles)})`);
-	// Without a network grant, `(deny default)` already refuses every socket,
-	// Unix-domain ones included.
-	if (spec.network) lines.push("(allow network*)", "(allow system-socket)");
+	// Without open network (#32), `(deny default)` refuses every socket, and a loopback egress bridge
+	// re-opens only outbound IP to the launch's proxy port with no
+	// mDNSResponder rule so direct name lookups fail and the proxy resolves them.
+	lines.push(spec.network ? "(allow mach-lookup)" : SEATBELT_RESTRICTED_MACH_RULE);
+	if (spec.egressBridge !== undefined) {
+		if (spec.network) throw new Error("sandbox: an egress bridge needs network isolation");
+		if (spec.egressBridge.kind !== "loopback") {
+			throw new Error("sandbox: seatbelt supports only a loopback egress bridge");
+		}
+		const { port } = spec.egressBridge;
+		if (!Number.isInteger(port) || port < 1 || port > 65535) {
+			throw new Error(`sandbox: invalid loopback egress port ${String(port)}`);
+		}
+		lines.push("(allow system-socket)", `(allow network-outbound (remote ip "localhost:${port}"))`);
+	} else if (spec.network) {
+		lines.push("(allow network*)", "(allow system-socket)");
+	}
 	if (spec.denyUnixSockets === true) lines.push(...seatbeltUnixSocketRules(spec.network));
 	return { profile: lines.join("\n"), params };
 }
@@ -206,5 +253,9 @@ export function buildSeatbeltInvocation(
 		for (const key of spec.unsetEnv ?? []) envPrefix.push("-u", key);
 		for (const [key, value] of setEnv) envPrefix.push(`${key}=${value}`);
 	}
-	return { file: executable, args: ["-p", profile, ...params, ...envPrefix, ...argv] };
+	const egressPrefix =
+		spec.egressBridge !== undefined && spec.egressBridge.kind === "loopback"
+			? loopbackSetupArgv(spec.egressBridge.port)
+			: [];
+	return { file: executable, args: ["-p", profile, ...params, ...envPrefix, ...egressPrefix, ...argv] };
 }
