@@ -179,14 +179,14 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 
 > **Pre-1.0.** Commands and settings can change between minor releases.
 
-**Your data, your call.** PanCode masks the credentials it recognizes in
-command output before a model reads it, runs on local AI when you want
+**Your data, your call.** PanCode masks the credentials it recognizes in shell
+and script output before a model reads it, runs on local AI when you want
 privacy, and lets you choose any model from any provider. A hosted provider
 sees what you send it, and a free hosted model often exists to keep it, so
 PanCode marks every connection as *Yours*, *Hosted, nothing kept* or *Hosted*.
-Your prompts go only to the models and agents you set up, and background
-memory stays on your session's model or a connection you marked until you
-route it elsewhere.
+Your prompts go to the models and agents you set up, and background memory
+stays on your session's connection or one that is *Yours* or *Hosted, nothing
+kept* until you route it elsewhere.
 
 PanCode needs no account and sends no usage data home. It is source-available
 and free for individuals, small organizations, and noncommercial research and
