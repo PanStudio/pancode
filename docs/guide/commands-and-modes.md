@@ -799,7 +799,7 @@ Three rules cover every key:
 2. **Alt+letter runs a PanCode action.** `Alt+M` model, `Alt+L` the hub, and so on.
 3. **`Ctrl+G` then the same letter runs the same action anywhere**, including terminals that never deliver Alt (stock macOS Terminal.app, some SSH and multiplexer setups). Actions too rare for a direct key live only in this menu, under their own letter.
 
-`Shift+Tab` (thinking effort) is the one direct action key without `Alt`; its menu letter is `t`. `Alt+1` through `Alt+5` switch directly between the Chat, Agents, Tasks, Board, and Views panels (also `Ctrl+G` then `1`–`5`), and the `?` card shows them as one row. On an empty composer `?` shows a card of these keys, and `/help` lists every effective binding with its scope, source and conflicts.
+`Shift+Tab` (thinking effort) is the one direct action key without `Alt`; its menu letter is `t`. `Alt+1` through `Alt+5` switch directly between the Chat, Agents, Tasks, Board, and Views panels (also `Ctrl+G` then `1`–`5`), and the `?` card shows them as one row. On an empty composer `?` shows a card of these keys, and `/help` lists every effective binding with its scope, source and conflicts. `/help` marks a key that does not arrive in this terminal.
 
 `Ctrl+G` opens a visible action menu with no timeout: press a letter or digit, or use Up/Down and Enter. The menu lists only the actions that work in the current layout, so its seven viewport actions appear only in the fullscreen layout. It grows with the dock to show every entry and pages with PgUp, PgDn, Home and End. Unknown letters leave the menu open and keep the draft; `Ctrl+G`, `Esc` or `Ctrl+C` closes it without cancelling the turn, and a menu key switches panels or closes the open panel or queue navigator. Hints across PanCode spell each action one way: its direct key, or `Ctrl+G` and the letter when it has none. In a terminal that composes Option-letter as text, hints spell the `Ctrl+G` route instead while the action menu stays bound, so a hint names a key that can arrive. With `pancode.leader` disabled there is no menu route, and hints fall back to the Alt key.
 
@@ -841,7 +841,7 @@ On an empty composer: `?` key card, `/` commands, `!` shell command, `@` file me
 | `Enter` | Accept completion first, otherwise send idle input or queue at the next steering slot |
 | `Ctrl+J`, `Shift+Enter`, `Alt+Enter` | Composer newline; distinct Shift+Enter delivery is optional |
 | `Alt+B`/`Alt+F`, Ctrl+Left/Right, Alt+Left/Right | Word movement |
-| `Alt+D`/Alt+Delete | Delete the next word |
+| `Alt+D`, Alt+Delete, Ctrl+Delete | Delete the next word |
 | Ctrl+W, Alt+Backspace, Ctrl+Backspace | Delete the previous word; Ctrl+Backspace covers Windows Terminal's BS encoding |
 | Home/End, Ctrl+A/E | Composer line bounds, including fullscreen |
 | Ctrl+P/N | Prompt history, restoring the unfinished draft on return |

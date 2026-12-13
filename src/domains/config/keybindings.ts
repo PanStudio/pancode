@@ -55,17 +55,35 @@ export interface PancodeAppKeybindings {
 export type PancodeKeybinding = keyof PancodeAppKeybindings;
 
 /**
- * The keyboard model, in one rule each:
+ * The keyboard model, in one rule each (#59):
  *
- *   - Ctrl edits text and talks to the terminal (pi's editor defaults, a few portable overrides below).
+ *   - Ctrl edits text and talks to the terminal (pi-tui's editor defaults plus portable overrides below).
  *   - Alt+<letter> runs a PanCode action.
  *   - Ctrl+G then the same letter runs it in any terminal, including ones that do not deliver Alt.
  *   - `?` on an empty composer shows the card; `/help` lists everything.
  *
  * The menu letter equals the Alt letter for actions that have an Alt key; other actions are reached
- * through the menu only. Shift+Tab (thinking) is the one non-Alt direct key, kept from pi. Letters are
- * fixed: rebinding a direct key never moves its menu letter (keyboard-model contract test). `b` and
- * `j` stay free for an active extension workspace (surfaces/registry.ts).
+ * through the menu only. Letters are fixed: rebinding a direct key never moves its menu letter
+ * (keyboard-model contract test). `b` and `j` stay free for an active extension workspace
+ * (surfaces/registry.ts).
+ *
+ * Named exceptions to the Alt+<letter> / Ctrl rule, each with its second route (#59):
+ *
+ *   - `pancode.thinking.cycle`    : Shift+Tab (second routes: menu `t`, `/thinking`).
+ *   - `pancode.editor.clear`      : Ctrl+X (control byte delivered by every terminal).
+ *   - `pancode.dictation.toggle`  : Ctrl+Space (second route: `/voice start|stop`).
+ *   - `pancode.leader`            : Ctrl+G (second route: Ctrl+\ on hosts that intercept Ctrl+G).
+ *   - `pancode.exit`              : Ctrl+D (second route: `/quit`).
+ *   - `pancode.suspend`           : Ctrl+Z (Unix job control; unavailable on Windows).
+ *   - pi-tui readline Alt editing keys:
+ *     - `tui.editor.cursorWordLeft`     : Alt+B, Alt+Left (Ctrl route: Ctrl+Left).
+ *     - `tui.editor.cursorWordRight`    : Alt+F, Alt+Right (Ctrl route: Ctrl+Right).
+ *     - `tui.editor.deleteWordBackward` : Alt+Backspace (Ctrl routes: Ctrl+W, Ctrl+Backspace).
+ *     - `tui.editor.deleteWordForward`  : Alt+D, Alt+Delete (Ctrl route: Ctrl+Delete).
+ *     - `tui.editor.yankPop`            : Alt+Y (Alt-only readline exception).
+ *     - `tui.input.newLine`             : Alt+Enter (second routes: Ctrl+J, Shift+Enter).
+ *
+ * Any new binding follows the rule or joins the list above.
  */
 interface AppActionDescriptor {
 	defaultKeys: KeyId | KeyId[];
@@ -385,6 +403,11 @@ export const PANCODE_KEYBINDINGS = {
 	"tui.editor.deleteWordBackward": {
 		...TUI_KEYBINDINGS["tui.editor.deleteWordBackward"],
 		defaultKeys: ["ctrl+w", "alt+backspace", "ctrl+backspace"],
+	},
+	// Mirrors Ctrl+Backspace so word-forward delete keeps a Ctrl route where Alt does not arrive (#59).
+	"tui.editor.deleteWordForward": {
+		...TUI_KEYBINDINGS["tui.editor.deleteWordForward"],
+		defaultKeys: ["alt+d", "alt+delete", "ctrl+delete"],
 	},
 	"tui.editor.undo": { ...TUI_KEYBINDINGS["tui.editor.undo"], defaultKeys: "ctrl+_" },
 	// alt+enter matches CSI 13;3u under the kitty protocol. Legacy ESC CR already

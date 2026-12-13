@@ -51,13 +51,7 @@ import type { SystemOne } from "../../domains/system-one/types.js";
 import type { TelemetryContract } from "../../domains/telemetry/contract.js";
 import type { UserTasksStore } from "../../domains/user-tasks/store.js";
 import type { setProtectedModelsProvider } from "../../engine/apis/residency.js";
-import type {
-	detectPlatformKeybindingWarnings,
-	detectTerminalKeySupport,
-	formatInvalidKeybindingNotice,
-	formatPlatformKeybindingNotice,
-	validateKeybindings,
-} from "../../interactive/keybinding-manager.js";
+import type { formatInvalidKeybindingNotice, validateKeybindings } from "../../interactive/keybinding-manager.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../../session-control/chat-loop.js";
 import { createTerminalHost } from "../../session-control/index.js";
@@ -103,8 +97,6 @@ interface BootToolsInput {
 	config: ConfigContract | undefined;
 	createRoutedSession: SessionSettingsView["createRoutedSession"];
 	decisionBoard: DecisionBoardStore;
-	detectPlatformKeybindingWarnings: typeof detectPlatformKeybindingWarnings;
-	detectTerminalKeySupport: typeof detectTerminalKeySupport;
 	dispatch: DispatchContract;
 	dispatchBackground: DispatchBackgroundRegistry;
 	extensionReload: ExtensionReloadCoordinator;
@@ -115,7 +107,6 @@ interface BootToolsInput {
 		absorb: (set: FlowRestrictionSet, origin: { tool?: string; toolCallId?: string }) => void;
 	};
 	formatInvalidKeybindingNotice: typeof formatInvalidKeybindingNotice;
-	formatPlatformKeybindingNotice: typeof formatPlatformKeybindingNotice;
 	getCurrentSettings: SessionSettingsView["getCurrentSettings"];
 	initialNotices: string[];
 	interactive: boolean;
@@ -170,15 +161,12 @@ export function registerBootTools(input: BootToolsInput) {
 		config,
 		createRoutedSession,
 		decisionBoard,
-		detectPlatformKeybindingWarnings,
-		detectTerminalKeySupport,
 		dispatch,
 		dispatchBackground,
 		extensionReload,
 		flowLedger,
 		flowPort,
 		formatInvalidKeybindingNotice,
-		formatPlatformKeybindingNotice,
 		getCurrentSettings,
 		initialNotices,
 		interactive,
@@ -515,15 +503,6 @@ export function registerBootTools(input: BootToolsInput) {
 		const notice = formatInvalidKeybindingNotice(invalidBindings);
 		if (interactive) initialNotices.push(notice);
 		else process.stderr.write(notice);
-	}
-	// Interactive sessions emit the platform notice from their live keybinding manager in application/projection.ts
-	// so both instant-shell and PANCODE_INSTANT_SHELL=0 boots read the exact same manager and host.
-	if (!interactive && process.stdin.isTTY) {
-		const platformWarnings = detectPlatformKeybindingWarnings(
-			validatedKeybindings.valid,
-			detectTerminalKeySupport(process.env),
-		);
-		if (platformWarnings.length > 0) process.stderr.write(formatPlatformKeybindingNotice(platformWarnings));
 	}
 	// A headless `--session`/`--continue` resumed before the route was seeded;
 	// restore it now, letting an explicit --route main/--routes (with main)/--model/--thinking win.

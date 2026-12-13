@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `/help` marks each key that does not arrive in this terminal and names the `Ctrl+G` route that does, `Ctrl+G R` reclaims a lost ask-user prompt where `Alt+R` cannot arrive, `Ctrl+Delete` deletes the next word, and headless runs no longer print the keyboard notice to stderr.
 - `pancode configure` and the graphical app's Settings now explain what `on` and `off` mean for the session summary on exit, as terminal `/settings` already did.
 - `interface.outputDetail` and `interface.exitSummary` now report a bad value with the same "expected one of ..., got ..." wording as every other choice setting, and `exitSummary: off` written by a YAML 1.1 tool as a boolean loads as `off` (and `pancode doctor --fix` rewrites it) instead of failing validation.
 - Updated the startup banner tagline, switched `pancode session` `--json` success documents to compact `version: 1` JSON, and hid sessions whose local owner process has exited from plain `pancode session list`.
