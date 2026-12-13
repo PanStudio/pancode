@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
 
 - The first prompt in a new terminal session is sent to the model again; since 0.9.10 it was recorded and nothing answered until a second prompt.

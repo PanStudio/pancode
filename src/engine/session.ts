@@ -261,11 +261,14 @@ const reportedSessionJsonlWarnings = new Set<string>();
 const REPORTED_SESSION_JSONL_WARNING_LIMIT = 1000;
 
 export function defaultSessionJsonlWarning(warning: SessionJsonlWarning): void {
-	const key = `${warning.path}:${warning.line}:${warning.message}`;
+	const pathMessageKey = `${warning.path}\0${warning.message}`;
+	const key = warning.line > 0 ? `${warning.path}:${warning.line}:${warning.message}` : pathMessageKey;
 	if (reportedSessionJsonlWarnings.has(key)) return;
 	if (reportedSessionJsonlWarnings.size >= REPORTED_SESSION_JSONL_WARNING_LIMIT) reportedSessionJsonlWarnings.clear();
 	reportedSessionJsonlWarnings.add(key);
-	writeDiagnostic(`[pancode:session] ${warning.path}:${warning.line}: ${warning.message}\n`);
+	if (warning.line > 0) reportedSessionJsonlWarnings.add(pathMessageKey);
+	const location = warning.line > 0 ? `${warning.path}:${warning.line}` : `${warning.path}:near end`;
+	writeDiagnostic(`[pancode:session] ${location}: ${warning.message}\n`);
 }
 
 function serializeJsonl(entries: ReadonlyArray<unknown>): string {
@@ -505,10 +508,8 @@ function readSessionFileTailEntries(
 			if (nonEmpty.length >= bound || reachedStart) {
 				const tail = nonEmpty.slice(Math.max(0, nonEmpty.length - bound));
 				const entries: unknown[] = [];
-				let lineNumber = 0;
 				for (const line of tail) {
-					lineNumber += 1;
-					parseSessionJsonlLine(line, lineNumber, readPath, entries, warn);
+					parseSessionJsonlLine(line, 0, readPath, entries, warn);
 				}
 				return { entries, linesParsed: tail.length, reachedStart };
 			}
