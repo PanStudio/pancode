@@ -440,23 +440,6 @@ export function thinkingLevelDisplayWord(mechanism: ThinkingMechanism | null, le
 	return level;
 }
 
-export function thinkingLevelFromChoiceLabel(value: string): ThinkingLevel | null {
-	if (value === "on") return "low";
-	if (value === "forced") return "high";
-	if (
-		value === "off" ||
-		value === "minimal" ||
-		value === "low" ||
-		value === "medium" ||
-		value === "high" ||
-		value === "xhigh" ||
-		value === "max"
-	) {
-		return value;
-	}
-	return null;
-}
-
 function acceptsBudgetTokensField(
 	input: Pick<ResolveRuntimeCapabilitiesInput, "runtimeId" | "apiFamily" | "capabilities">,
 ): boolean {
