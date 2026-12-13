@@ -326,6 +326,8 @@ export function readGitArgv(argv: ReadonlyArray<string>): GitArgv {
 			else chdirs.push(dir);
 		} else {
 			if (!NEUTRAL_GLOBAL_OPTIONS.has(word)) redirect ??= word;
+			// Git refuses an attached `-C..`, yet a reader must still see the directory it names.
+			if (word.startsWith("-C")) chdirs.push(word.slice(2));
 			if (word === "-c") {
 				const spec = argv[index + 1];
 				if (spec !== undefined) recordGitConfigAlias(spec, aliases);

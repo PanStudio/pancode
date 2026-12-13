@@ -133,12 +133,15 @@ function walkLevel(
 		}
 	}
 	if (skipHeredocBodies || depth >= INNER_SHELL_MAX_DEPTH) return tokens;
+	// Pushed one by one: spreading a very long nested command into `push` overflows the call stack.
 	const deep: ShellToken[] = [...tokens];
 	for (const { start, tokens: subTokens } of subDeeps) {
-		deep.push({ value: ";", operator: true, quoted: false, start, end: start }, ...subTokens);
+		deep.push({ value: ";", operator: true, quoted: false, start, end: start });
+		for (const token of subTokens) deep.push(token);
 	}
 	for (const scriptTokens of scriptDeeps) {
-		deep.push({ value: ";", operator: true, quoted: false, start: 0, end: 0 }, ...scriptTokens);
+		deep.push({ value: ";", operator: true, quoted: false, start: 0, end: 0 });
+		for (const token of scriptTokens) deep.push(token);
 	}
 	return deep;
 }
