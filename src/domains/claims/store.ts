@@ -10,6 +10,7 @@ import {
 	readFileSync,
 	readSync,
 	rmSync,
+	statSync,
 	writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -119,12 +120,14 @@ function withinLineBound(line: string): boolean {
  * The most claims one project's log holds before recording evicts (MEM-3). A claim is never refused, and a live claim,
  * one a regression, hypothesis test or contradiction names, or one a memory record cites is never evicted: only
  * superseded claims nothing names go, oldest first, down to `CLAIMS_LOG_EVICT_TO`, with the edges pointing at them. Evicted
- * lines move to `<digest>.evicted.jsonl`; nothing is deleted. A log that cannot get under the cap tries again each
- * `CLAIMS_LOG_EVICT_STEP` claims past it, so an append never pays a rewrite every time.
+ * lines move to `<digest>.evicted.jsonl`, bounded to the newest `CLAIMS_AUDIT_MAX_BYTES`. A log that cannot get under
+ * the cap tries again each `CLAIMS_LOG_EVICT_STEP` claims past it, so an append never pays a rewrite every time.
  */
 export const CLAIMS_LOG_MAX_CLAIMS = 4096;
 const CLAIMS_LOG_EVICT_TO = 3072;
 const CLAIMS_LOG_EVICT_STEP = 1024;
+/** Maximum bytes kept per audit sibling (`<digest>.evicted.jsonl` and `<digest>.quarantine.jsonl`). */
+const CLAIMS_AUDIT_MAX_BYTES = 4 * 1024 * 1024;
 
 /** Whether an append taking the log from `before` to `after` claims crosses the cap, or another step past it. */
 function crossesClaimsCap(before: number, after: number): boolean {
@@ -1296,15 +1299,93 @@ function rewriteLogLocked(
 	return evicted.size;
 }
 
-/** Append lines to an audit file beside the log, created 0600. */
-function writeFileLines(path: string, lines: ReadonlyArray<string>): void {
-	const fd = openSync(path, "a", 0o600);
+/** Read at most `maxBytes` from the tail of an audit file, discarding any leading partial line. */
+function readAuditTailLines(path: string, fileSize: number, maxBytes: number): string[] {
+	if (fileSize <= 0 || maxBytes <= 0) return [];
+	const readBytes = Math.min(fileSize, maxBytes);
+	const start = fileSize - readBytes;
+	const buffer = Buffer.alloc(readBytes);
+	let fd: number;
 	try {
-		writeSync(fd, `${lines.join("\n")}\n`);
-		fsyncSync(fd);
+		fd = openSync(path, "r");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	}
+	let total = 0;
+	try {
+		while (total < readBytes) {
+			const n = readSync(fd, buffer, total, readBytes - total, start + total);
+			if (n <= 0) break;
+			total += n;
+		}
 	} finally {
 		closeSync(fd);
 	}
+	let text = buffer.subarray(0, total).toString("utf8");
+	if (start > 0) {
+		const newline = text.indexOf("\n");
+		if (newline < 0) return [];
+		text = text.slice(newline + 1);
+	}
+	return text.split("\n").filter((line) => line.length > 0);
+}
+
+/** Append lines to an audit file beside the log, created 0600, bounded to the newest `CLAIMS_AUDIT_MAX_BYTES`. */
+function writeFileLines(path: string, lines: ReadonlyArray<string>): void {
+	if (lines.length === 0) return;
+	const append = `${lines.join("\n")}\n`;
+	const appendBytes = Buffer.byteLength(append, "utf8");
+	let existingBytes = 0;
+	try {
+		existingBytes = statSync(path).size;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+	if (existingBytes + appendBytes <= CLAIMS_AUDIT_MAX_BYTES) {
+		const fd = openSync(path, "a", 0o600);
+		try {
+			writeSync(fd, append);
+			fsyncSync(fd);
+		} finally {
+			closeSync(fd);
+		}
+		return;
+	}
+	const incoming: string[] = [];
+	for (const line of lines) {
+		if (line.length === 0) continue;
+		const lineBytes = Buffer.byteLength(line, "utf8") + 1;
+		incoming.push(
+			lineBytes > CLAIMS_AUDIT_MAX_BYTES ? JSON.stringify({ type: "oversized-audit-line", bytes: lineBytes }) : line,
+		);
+	}
+	const keptIncoming: string[] = [];
+	let totalBytes = 0;
+	for (let i = incoming.length - 1; i >= 0; i -= 1) {
+		const line = incoming[i];
+		if (line === undefined) continue;
+		const lineBytes = Buffer.byteLength(line, "utf8") + 1;
+		if (totalBytes + lineBytes > CLAIMS_AUDIT_MAX_BYTES) break;
+		keptIncoming.push(line);
+		totalBytes += lineBytes;
+	}
+	keptIncoming.reverse();
+	const remaining = CLAIMS_AUDIT_MAX_BYTES - totalBytes;
+	const existingLines = readAuditTailLines(path, existingBytes, remaining);
+	const keptExisting: string[] = [];
+	for (let i = existingLines.length - 1; i >= 0; i -= 1) {
+		const line = existingLines[i];
+		if (line === undefined) continue;
+		const lineBytes = Buffer.byteLength(line, "utf8") + 1;
+		if (totalBytes + lineBytes > CLAIMS_AUDIT_MAX_BYTES) break;
+		keptExisting.push(line);
+		totalBytes += lineBytes;
+	}
+	keptExisting.reverse();
+	const combined = [...keptExisting, ...keptIncoming];
+	const next = combined.length === 0 ? "" : `${combined.join("\n")}\n`;
+	safeResourceWrite(path, next, { mode: 0o600 });
 }
 
 /** Screen inferred text at capture, as claim text is: flagged text is stored for audit and withheld from prompts. */

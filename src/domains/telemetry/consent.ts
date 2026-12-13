@@ -93,13 +93,17 @@ export function resolveConsentWorkspace(directory: string): string {
 	return real;
 }
 
-function mutate<T>(stateDir: string, change: (document: ConsentDocument) => T): T {
+function mutate<T>(
+	stateDir: string,
+	change: (document: ConsentDocument) => { result: T; changed: boolean; afterWrite?: () => never },
+): T {
 	const path = telemetryConsentPath(stateDir);
 	return withStateFileLockSync(path, () => {
 		// A damaged store is the operator's data: refuse rather than overwrite it.
 		const document = readDocument(path) ?? { version: 1, workspaces: {} };
-		const result = change(document);
-		safeResourceWrite(path, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600 });
+		const { result, changed, afterWrite } = change(document);
+		if (changed) safeResourceWrite(path, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600 });
+		afterWrite?.();
 		return result;
 	});
 }
@@ -111,12 +115,12 @@ export function grantTelemetryConsent(
 ): { entry: TelemetryConsentEntry; existed: boolean } {
 	// The reader rejects a relative key as damage, which would revoke every consent in the store.
 	if (!isAbsolute(workspace)) throw new Error(`consent workspace must be an absolute path: ${workspace}`);
-	return mutate(stateDir, (document) => {
+	return mutate<{ entry: TelemetryConsentEntry; existed: boolean }>(stateDir, (document) => {
 		const existing = document.workspaces[workspace];
-		if (existing) return { entry: { workspace, ...existing }, existed: true };
+		if (existing) return { result: { entry: { workspace, ...existing }, existed: true }, changed: false };
 		const granted = { grantedAt: now.toISOString(), grantedBy: { user: userInfo().username, host: hostname() } };
 		document.workspaces[workspace] = granted;
-		return { entry: { workspace, ...granted }, existed: false };
+		return { result: { entry: { workspace, ...granted }, existed: false }, changed: true };
 	});
 }
 
@@ -124,9 +128,28 @@ export function grantTelemetryConsent(
 export function revokeTelemetryConsent(stateDir: string, workspace: string): TelemetryConsentEntry | null {
 	return mutate(stateDir, (document) => {
 		const existing = document.workspaces[workspace];
-		if (!existing) return null;
-		delete document.workspaces[workspace];
-		return { workspace, ...existing };
+		if (existing) {
+			delete document.workspaces[workspace];
+			const stillCovered = consentCovering(entriesOf(document), workspace);
+			if (stillCovered) {
+				return {
+					result: { workspace, ...existing },
+					changed: true,
+					afterWrite: () => {
+						throw new Error(
+							`revoked ${workspace}, but consent for ${stillCovered.workspace} still covers it; run with --project ${stillCovered.workspace} to stop capture`,
+						);
+					},
+				};
+			}
+			return { result: { workspace, ...existing }, changed: true };
+		}
+		const covering = consentCovering(entriesOf(document), workspace);
+		if (covering)
+			throw new Error(
+				`consent for ${covering.workspace} covers ${workspace}; run with --project ${covering.workspace} to revoke it`,
+			);
+		return { result: null, changed: false };
 	});
 }
 
