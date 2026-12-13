@@ -46,6 +46,19 @@ export interface RouteTable {
 export const ROUTE_SCOPES = ["call", "session", "thread", "project.local", "project", "user", "default"] as const;
 export type RouteScope = (typeof ROUTE_SCOPES)[number];
 
+const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
+
+/** A route-set name a settings table, fleet run or campaign may select: valid key syntax, never a reserved key. */
+export function isValidRouteSetName(name: string): boolean {
+	return (
+		ROUTE_SET_NAME_PATTERN.test(name) &&
+		name !== "use" &&
+		name !== "__proto__" &&
+		name !== "constructor" &&
+		name !== "prototype"
+	);
+}
+
 export interface RouteLayer {
 	scope: RouteScope;
 	table: RouteTable;

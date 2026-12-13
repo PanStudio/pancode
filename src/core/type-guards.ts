@@ -9,3 +9,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export function asRecord(value: unknown): Record<string, unknown> | null {
 	return isRecord(value) ? value : null;
 }
+
+export function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
