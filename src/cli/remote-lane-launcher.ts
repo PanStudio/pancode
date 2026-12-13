@@ -1004,10 +1004,7 @@ export async function runRemoteTabLauncher(options: RemoteTabLauncherOptions): P
 	if (pendingAction.ok && pendingAction.action === "orphans") {
 		const listed = await runSshJsonControl(endpoint, verifiedPeer, { kind: "list" }, env);
 		if (!listed.ok) {
-			return fail(
-				sanitizeCallTargetText(listed.error) || "remote session list failed",
-				REMOTE_TAB_EXIT_CODES.failed,
-			);
+			return fail(sanitizeCallTargetText(listed.error) || "remote session list failed", REMOTE_TAB_EXIT_CODES.failed);
 		}
 		const entries = Array.isArray(listed.data.entries) ? listed.data.entries : [];
 		if (entries.length === 0) {
