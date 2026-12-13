@@ -21,7 +21,7 @@ export const COMPACTION_SYSTEM_PROMPT = [
 const DELIVERABLE_EVIDENCE_RULE =
 	'Keep compact per-item facts within room from fresh tool results, recalls, and prior checkpoints (not replaced notes); cut narration before constraints, decisions, or pending verification. Full-read markers keep no facts; note needed gaps and narrow recovery, not "no re-read".';
 
-export const COMPACTION_USER_PROMPT_TEMPLATE = `The messages above are a conversation to summarize. Create a structured context checkpoint another LLM will use to continue the work.
+const COMPACTION_USER_PROMPT_TEMPLATE = `The messages above are a conversation to summarize. Create a structured context checkpoint another LLM will use to continue the work.
 
 When a <previous-context> block is present, it is the canonical checkpoint and retained suffix from an earlier compaction. Produce one cumulative replacement checkpoint: preserve every still-relevant constraint, decision, active skill, unresolved task, exact identifier, and file-state detail from that block while incorporating the newer conversation.
 

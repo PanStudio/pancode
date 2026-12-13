@@ -212,27 +212,13 @@ export function compactHelperResultLines(run: FinishedRun, integrity: RunIntegri
 /** Matches a source citation the parent can independently spot-check. */
 const SOURCE_CITATION_PATTERN = /([\w./~-]+):(\d+)/g;
 
-interface SourceCitation {
-	path: string;
-	line: number;
-}
-
-function sourceCitations(text: string): SourceCitation[] {
-	const citations: SourceCitation[] = [];
-	for (const match of text.matchAll(SOURCE_CITATION_PATTERN)) {
-		const path = match[1];
-		const line = Number(match[2]);
-		if (path && Number.isSafeInteger(line) && line > 0) citations.push({ path, line });
-	}
-	return citations;
-}
-
 function hasSourceCitation(text: string): boolean {
-	return sourceCitations(text).length > 0;
+	for (const match of text.matchAll(SOURCE_CITATION_PATTERN)) {
+		const line = Number(match[2]);
+		if (match[1] && Number.isSafeInteger(line) && line > 0) return true;
+	}
+	return false;
 }
-
-/** Dispatch and fleet discovery teach the same scope-aware verification discipline. */
-export { FLEET_EVIDENCE_GUIDANCE as SPOT_CHECK_GUIDANCE } from "../domains/agents/catalog.js";
 
 /**
  * Whether this run was dispatched as work that has to change the tree. Read

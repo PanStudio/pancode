@@ -22,6 +22,7 @@ import { expandPath } from "../../../tools/path-utils.js";
 import { shellExitSpeaksForCommand } from "../../../tools/shell-exit-scope.js";
 import type { recallableRefs } from "../../context/working-set/recall.js";
 import type { SessionEntry } from "../entries.js";
+import { toolResultText } from "../message-projection.js";
 
 export interface FileOperations {
 	read: Set<string>;
@@ -91,16 +92,6 @@ function measureFile(filePath: string, cwd: string | undefined): string {
 function oneLine(text: string, max = SUBJECT_MAX_CHARS): string {
 	const flat = text.replace(/\s+/gu, " ").trim();
 	return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
-
-function resultText(result: unknown): string {
-	if (typeof result === "string") return result;
-	if (!isRecord(result)) return "";
-	if (Array.isArray(result.content))
-		return result.content
-			.map((block) => (isRecord(block) && typeof block.text === "string" ? block.text : ""))
-			.join("\n");
-	return typeof result.output === "string" ? result.output : "";
 }
 
 const COUNT_WORDS =
@@ -179,7 +170,7 @@ function numericResult(payload: Record<string, unknown>, call: CallFacts | undef
 		else if (typeof shown === "number") facts.push(`${shown}+ ${observation.unit}`);
 	}
 	if (typeof details?.exitCode === "number" || toolName === "verify")
-		facts.push(...testCounts(resultText(payload.result)));
+		facts.push(...testCounts(toolResultText(payload.result) ?? ""));
 	if (facts.length === 0) return null;
 	const id = typeof payload.toolCallId === "string" ? ` call=${payload.toolCallId}` : "";
 	return `${subjectOf(toolName, call?.args)}: ${facts.join(", ")}${id}`;
@@ -217,7 +208,7 @@ function collectResults(entries: ReadonlyArray<SessionEntry>): string[] {
 /** The whole body of a short hidden result, quoted, or "" when it is longer, blocked or empty. */
 function literalOf(entry: SessionEntry): string {
 	if (entry.kind !== "message" || !isRecord(entry.payload) || entry.payload.outcome === "blocked") return "";
-	const flat = resultText(entry.payload.result).replace(/\s+/gu, " ").trim();
+	const flat = (toolResultText(entry.payload.result) ?? "").replace(/\s+/gu, " ").trim();
 	return flat.length > 0 && flat.length <= LITERAL_MAX_CHARS ? ` value=${JSON.stringify(flat)}` : "";
 }
 

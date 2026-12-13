@@ -11,7 +11,7 @@
  */
 
 /** The frontmatter fields the Agent Skills specification defines; nothing else is spec-pure. */
-export const AGENT_SKILL_FIELDS: ReadonlySet<string> = new Set([
+const AGENT_SKILL_FIELDS: ReadonlySet<string> = new Set([
 	"name",
 	"description",
 	"license",

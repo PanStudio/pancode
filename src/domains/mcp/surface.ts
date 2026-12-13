@@ -54,7 +54,7 @@ function canonicalTool(tool: McpSurfaceTool): string {
  * are left out on purpose, so a wording change does not withdraw the operator's
  * approval; what a tool accepts and what it says about its own effects do.
  */
-export function mcpSurfaceDigest(tools: ReadonlyArray<McpSurfaceTool>): string {
+function mcpSurfaceDigest(tools: ReadonlyArray<McpSurfaceTool>): string {
 	const sorted = [...tools].sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
 	return sha256Hex(`[${sorted.map(canonicalTool).join(",")}]`);
 }

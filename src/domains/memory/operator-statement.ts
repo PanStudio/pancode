@@ -10,18 +10,13 @@
  */
 import { randomBytes } from "node:crypto";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
-import {
-	appendMemoryDecisionUnlocked,
-	type ForgetOutcome,
-	forgetMemory,
-	forgetTextKey,
-	type MemoryDecisionBy,
-} from "./forget.js";
+import { appendMemoryDecisionUnlocked, forgetTextKey } from "./forget.js";
 import { canonicalMemoryRepositoryIdentity, cloneMemoryRecord } from "./operations.js";
 import { memoryRevision } from "./promotion.js";
-import { loadMemoryRecords, mutateMemoryRecords } from "./store.js";
+import { mutateMemoryRecords } from "./store.js";
 import type { TaskMemoryModelClient } from "./task-memory-policy.js";
 import { type MemoryRecord, OPERATOR_STATED_KINDS, type OperatorStatedKind } from "./types.js";
+import { collapseWhitespace, statesWholeWords } from "./util.js";
 
 /** Where a stated memory lives: pinned to this session, this project's memory, or the operator's own everywhere. */
 const OPERATOR_MEMORY_SCOPES = ["session", "project", "global"] as const;
@@ -222,18 +217,20 @@ const STOP_TERMS = new Set(["the", "and", "that", "this", "with", "for", "use", 
 
 /**
  * How well a forget request names a stored statement: 3 for the same words,
- * 2 when one contains the other, otherwise the share of terms they have in
- * common when at least half do, and 0 for no match.
+ * 2 when one contains the other as whole words (and the request has at least
+ * one content term), otherwise the share of terms they have in common when at
+ * least half do, and 0 for no match.
  */
-export function operatorStatementMatch(request: string, stored: string): number {
+function operatorStatementMatch(request: string, stored: string): number {
 	const left = normalizeOperatorStatement(request);
 	const right = normalizeOperatorStatement(stored);
 	if (left.length === 0 || right.length === 0) return 0;
 	if (left === right) return 3;
-	if (right.includes(left) || left.includes(right)) return 2;
 	const a = terms(left);
+	if (a.size === 0) return 0;
+	if (statesWholeWords(right, left) || statesWholeWords(left, right)) return 2;
 	const b = terms(right);
-	if (a.size === 0 || b.size === 0) return 0;
+	if (b.size === 0) return 0;
 	const shared = [...a].filter((term) => b.has(term)).length;
 	const ratio = shared / Math.min(a.size, b.size);
 	return ratio >= 0.5 ? ratio : 0;
@@ -412,60 +409,13 @@ export function resolveForgetCandidate<T extends ForgetCandidate>(
 		.filter((item) => (first.score >= 2 ? item.score === first.score : first.score - item.score < FUZZY_CLEAR_LEAD))
 		.slice(0, AMBIGUOUS_CANDIDATE_MAX);
 	const listed = competing
-		.map((item, index) => `${index + 1}. [${item.candidate.id}] ${item.candidate.text.replace(/\s+/gu, " ").trim()}`)
+		.map((item, index) => `${index + 1}. [${item.candidate.id}] ${collapseWhitespace(item.candidate.text)}`)
 		.join("\n");
 	return {
 		status: "ambiguous",
 		candidates: competing,
 		message: `Multiple memories match "${query.trim()}"; nothing was forgotten. Pick one:\n${listed}`,
 	};
-}
-
-export type ForgetMatchingMemoryResult =
-	| { status: "forgotten"; record: MemoryRecord; outcome: ForgetOutcome }
-	| { status: "none" }
-	| {
-			status: "ambiguous";
-			candidates: ScoredForgetCandidate<ForgetCandidate & { record: MemoryRecord }>[];
-			message: string;
-	  };
-
-/**
- * Resolve a typed forget query against all applicable durable records (notes
- * and approved records) for `cwd` and drop the single unambiguous match via
- * `forgetMemory`. Refuses without writing when multiple candidates compete.
- */
-export async function forgetMatchingMemory(
-	dataDir: string,
-	text: string,
-	cwd: string,
-	by: MemoryDecisionBy,
-	options?: { purge?: boolean; now?: Date },
-): Promise<ForgetMatchingMemoryResult> {
-	const repositoryKey = canonicalMemoryRepositoryIdentity(cwd)?.key ?? null;
-	const records = (await loadMemoryRecords(dataDir)).filter((record) => applicableTo(record, repositoryKey));
-	const candidates = records.map((record) => ({
-		id: record.id,
-		text: record.lesson,
-		kind: (record.approved ? "record" : "note") as "record" | "note",
-		revision: memoryRevision(record),
-		record,
-	}));
-	const resolved = resolveForgetCandidate(text, candidates);
-	if (resolved.status === "none") return { status: "none" };
-	if (resolved.status === "ambiguous") return resolved;
-	const record = resolved.match.candidate.record;
-	const outcome = await forgetMemory(dataDir, {
-		ids: [record.id],
-		mode: "drop",
-		by,
-		reason: "operator typed forget",
-		expect: { [record.id]: resolved.match.candidate.revision },
-		...(options?.purge === true ? { purge: true } : {}),
-		...(options?.now !== undefined ? { now: options.now } : {}),
-	});
-	if (outcome.dropped.length === 0) return { status: "none" };
-	return { status: "forgotten", record, outcome };
 }
 
 const CLASSIFY_SYSTEM_PROMPT = [

@@ -14,7 +14,7 @@ import type { FailureCause, TurnNoAnswerCause } from "../../core/telemetry/enums
 import type { EventPayload } from "../../core/telemetry/events.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import type { PricingBasisSource } from "../../core/telemetry/pricing.js";
-import { pricedUsd, pricingBasis } from "../../core/telemetry/pricing.js";
+import { pricedUsd, pricingBasisFields } from "../../core/telemetry/pricing.js";
 import { CALL_STOP_REASONS } from "../../core/telemetry/run-vocabulary.js";
 import type { CallSettled, CallStarted, CallUsage } from "../../core/telemetry/schemas.js";
 import { CACHE_RECOVERY_OUTCOMES, COPILOT_SESSION_ORIGINS } from "../../core/telemetry/session-vocabulary.js";
@@ -262,7 +262,7 @@ export function callSettlementFromMessage(
 	cause?: FailureCause,
 	interrupted?: InterruptedUsageEstimate | null,
 ): Omit<CallSettled, keyof CallStarted | "stages"> {
-	const { pricedBy, freeRule } = pricingBasis(priced);
+	const { pricedBy, freeRule } = pricingBasisFields(typeof priced === "string" ? { pricedBy: priced } : priced);
 	const rates = typeof priced === "string" ? null : (priced.rates ?? null);
 	const raw = record(message);
 	const usage = record(raw.usage);

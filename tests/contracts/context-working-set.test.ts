@@ -2925,6 +2925,7 @@ describe("context harness self-awareness scopes", () => {
 								endpoint: "http://node-a",
 								singleModelEndpoint: false,
 								residency: "loaded" as const,
+								dataClass: "hosted" as const,
 							},
 							{
 								id: "other-m",
@@ -2936,6 +2937,7 @@ describe("context harness self-awareness scopes", () => {
 								endpoint: "http://node-b",
 								singleModelEndpoint: false,
 								residency: "loaded" as const,
+								dataClass: "hosted" as const,
 							},
 							{
 								id: "planned-m",
@@ -2947,6 +2949,7 @@ describe("context harness self-awareness scopes", () => {
 								endpoint: "http://node-b",
 								singleModelEndpoint: false,
 								residency: "loaded" as const,
+								dataClass: "hosted" as const,
 							},
 						],
 					},

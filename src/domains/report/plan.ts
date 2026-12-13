@@ -334,7 +334,7 @@ export function applyReportEdit(draft: ReportDraft, text: string): ReportDraft {
 /** What the reporter may do when the search found a match; null when the verdict needs no choice. */
 export type DuplicateChoice = "comment" | "new" | "stop";
 
-export function duplicateOptions(verdict: RelatedVerdict): Array<{ value: DuplicateChoice; label: string }> | null {
+function duplicateOptions(verdict: RelatedVerdict): Array<{ value: DuplicateChoice; label: string }> | null {
 	if (verdict.kind === "comment")
 		return [
 			{ value: "comment", label: `Add mine to #${verdict.issue.number} (a +1 and my details as a comment)` },

@@ -5,6 +5,7 @@ import type { ExtensionKeyValueHost, KeyValueEntry, KeyValueTable } from "@panco
 import { checkKeyValueLimits, createKeyValueHost } from "@pancode/sdk/pack";
 import type { ExtensionDataPaths } from "../../core/extension-session-files.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { withStateFileLockSync } from "../../core/state-file-lock.js";
 
 type Entry = KeyValueEntry;
 type Table = KeyValueTable;
@@ -55,5 +56,20 @@ export function createExtensionKeyValueHost(
 			if (paths.stateFile !== null) write(paths.stateFile, next);
 		}
 	};
-	return createKeyValueHost(table, commit);
+	const host = createKeyValueHost(table, commit);
+	return {
+		get: host.get,
+		keys: host.keys,
+		set(scope, key, value, ifVersion) {
+			if (scope !== "store") return host.set(scope, key, value, ifVersion);
+			return withStateFileLockSync(paths.storeFile, () => host.set(scope, key, value, ifVersion));
+		},
+		delete(scope, key) {
+			if (scope !== "store") {
+				host.delete(scope, key);
+				return;
+			}
+			withStateFileLockSync(paths.storeFile, () => host.delete(scope, key));
+		},
+	};
 }

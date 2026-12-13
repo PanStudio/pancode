@@ -19,6 +19,7 @@ import {
 	contentBlocks,
 	messageText,
 	payloadObject,
+	toolResultText as readToolResultText,
 	toolCallArguments,
 	toolResultValue,
 } from "../message-projection.js";
@@ -154,14 +155,8 @@ function displayCallText(name: string, args: unknown, messageMax: number | undef
 function toolResultText(entry: MessageEntry): string {
 	const obj = payloadObject(entry.payload);
 	const result = obj === null ? undefined : toolResultValue(obj);
-	if (Array.isArray(payloadObject(result)?.content)) {
-		const parts = contentBlocks(result)
-			.filter((block) => block.type === "text" && typeof block.text === "string")
-			.map((block) => block.text as string);
-		if (parts.length > 0) return parts.join("\n");
-	}
-	const textResult = payloadObject(result)?.text;
-	if (typeof textResult === "string") return textResult;
+	const extracted = readToolResultText(result);
+	if (extracted !== null) return extracted;
 	const text = messageText(entry);
 	if (text.length > 0) return text;
 	return stringifyPreview(result ?? entry.payload);

@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
+import type { ShellToken } from "../../core/shell-scan.js";
+import { scanShellLike } from "../../core/shell-scan.js";
 import { classifyBashGit, splitGitChdir } from "./git-policy.js";
 import { hasSequencingOperators, isUnderOrSame } from "./policy-call-args.js";
 import {
@@ -25,8 +27,6 @@ import {
 } from "./policy-read-only-inspectors.js";
 import { READ_ONLY_LOOP_RULE_ID, readOnlyLoop } from "./policy-read-only-loop.js";
 import type { LoadedProjectSafetyPolicy } from "./project-policy.js";
-import type { ShellToken } from "./shell-scan.js";
-import { scanShellLike } from "./shell-scan.js";
 
 /**
  * Recognition for compound commands built from recognized parts: `cd <workspace

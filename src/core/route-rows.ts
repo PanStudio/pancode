@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Shared route row view model and snapshot builder for TUI `/routes`, CLI `pancode routes`, ACP, and GUI. */
 
+import { type DataClassFact, type DataDeclaration, dataClassOf } from "./data-class.js";
 import {
 	formatRouteEntry,
 	mainRoute,
@@ -25,6 +26,7 @@ import {
 	type RouteOrigin,
 	type RouteResolution,
 	type RouteScope,
+	type RouteTable,
 	type RouteTarget,
 	SIDE_ROLES,
 } from "./routes.js";
@@ -44,6 +46,7 @@ export interface RouteRow {
 	readonly status: RouteResolution["status"];
 	readonly target: RouteTarget | null;
 	readonly targetText: string;
+	readonly dataClass?: DataClassFact;
 	readonly origin: RouteRowOrigin | null;
 	readonly originText: string;
 	readonly fallbacks: string[];
@@ -84,11 +87,20 @@ export type MeasureRouteOrder = (
 	hosts: ReadonlyArray<string>,
 ) => { targets: ReadonlyArray<RouteTarget>; reasons: ReadonlyArray<string> };
 
+interface RouteConnectionInfo {
+	readonly runtime: string;
+	readonly url?: string;
+	readonly data?: DataDeclaration;
+	readonly runtimeTier?: string;
+}
+
 export interface BuildRouteRowsOptions {
 	readonly agents?: ReadonlyArray<RouteAgentDescriptor>;
 	readonly probes?: RouteProbeSnapshot;
 	readonly unusable?: RouteUnusable;
 	readonly orderMeasured?: MeasureRouteOrder;
+	/** Lookup for connection metadata and runtime tier so core computes data class without importing a domain (#50). */
+	readonly connectionFor?: (connectionId: string) => RouteConnectionInfo | null | undefined;
 }
 
 export interface RouteTableSnapshot {
@@ -129,25 +141,42 @@ function probeStateFor(target: RouteTarget | null, probes?: RouteProbeSnapshot):
 	return null;
 }
 
-function collectRouteRoles(settings: RouteSettingsView, agents?: ReadonlyArray<RouteAgentDescriptor>): RoleSpec[] {
+/** Every role to resolve: main, every side role, the three agent groups, known agents, and explicit agent keys. */
+export function collectAllRouteRoles(
+	settings: RouteSettingsView,
+	agents?: ReadonlyArray<RouteAgentDescriptor>,
+	extraTable?: RouteTable,
+): RoleSpec[] {
 	const byId = new Map<string, RoleSpec>();
 	for (const agent of agents ?? []) {
 		const id = agent.id.trim();
 		if (id && !RESERVED_ROUTE_NAMES.has(id)) byId.set(id, agentRole(id, agent.wants));
 	}
-	for (const layer of routeLayersOf(settings)) {
-		for (const table of layer.set ? [layer.table, layer.set.table] : [layer.table]) {
-			for (const key of Object.keys(table.routes)) {
-				if (!RESERVED_ROUTE_NAMES.has(key) && !byId.has(key)) byId.set(key, agentRole(key, "balanced"));
-			}
+	const tables = [
+		...routeLayersOf(settings).flatMap((layer) => (layer.set ? [layer.table, layer.set.table] : [layer.table])),
+		...(extraTable ? [extraTable] : []),
+	];
+	for (const table of tables) {
+		for (const key of Object.keys(table.routes)) {
+			if (!RESERVED_ROUTE_NAMES.has(key) && !byId.has(key)) byId.set(key, agentRole(key, "balanced"));
 		}
 	}
-	const agentRoles = [...byId.values()].sort(
-		(a, b) => WANT_RANK[a.wants] - WANT_RANK[b.wants] || a.id.localeCompare(b.id),
-	);
-	// With no agent known, one row per latency class: a single `agents` row would only ever show the balanced route.
-	if (agentRoles.length === 0) agentRoles.push(...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)));
-	return [MAIN_ROLE, ...SIDE_ROLES, ...agentRoles];
+	return [
+		MAIN_ROLE,
+		...SIDE_ROLES,
+		...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)),
+		...[...byId.values()].sort((a, b) => a.id.localeCompare(b.id)),
+	];
+}
+
+function collectRouteRoles(settings: RouteSettingsView, agents?: ReadonlyArray<RouteAgentDescriptor>): RoleSpec[] {
+	const all = collectAllRouteRoles(settings, agents);
+	const namedAgents = all
+		.filter((spec) => spec.group === "agents" && !RESERVED_ROUTE_NAMES.has(spec.id))
+		.sort((a, b) => WANT_RANK[a.wants] - WANT_RANK[b.wants] || a.id.localeCompare(b.id));
+	// With no agent known, keep one row per latency class: a single `agents` row would only ever show the balanced route.
+	if (namedAgents.length > 0) return [...all.filter((spec) => spec.group !== "agents"), ...namedAgents];
+	return all;
 }
 
 export function activeRouteSet(settings: RouteSettingsView): string | null {
@@ -202,6 +231,29 @@ export function inferPlanMain(
 	return null;
 }
 
+export function routeConnectionLookup(
+	connections: ReadonlyArray<{
+		readonly id: string;
+		readonly runtime: string;
+		readonly url?: string;
+		readonly data?: DataDeclaration;
+	}>,
+	runtimeTierFor: (runtimeId: string) => string | undefined,
+): NonNullable<BuildRouteRowsOptions["connectionFor"]> {
+	const byId = new Map(connections.map((c) => [c.id, c]));
+	return (connectionId) => {
+		const conn = byId.get(connectionId);
+		if (conn === undefined) return null;
+		const runtimeTier = runtimeTierFor(conn.runtime);
+		return {
+			runtime: conn.runtime,
+			...(conn.url !== undefined ? { url: conn.url } : {}),
+			...(conn.data !== undefined ? { data: conn.data } : {}),
+			...(runtimeTier !== undefined ? { runtimeTier } : {}),
+		};
+	};
+}
+
 export function routeProbeSnapshot(
 	statuses: ReadonlyArray<{
 		readonly connection: { readonly id: string };
@@ -233,7 +285,12 @@ export function routeProbeSnapshot(
 export function buildRouteRow(
 	settings: RouteSettingsView,
 	spec: RoleSpec,
-	options: { probes?: RouteProbeSnapshot; unusable?: RouteUnusable; orderMeasured?: MeasureRouteOrder } = {},
+	options: {
+		probes?: RouteProbeSnapshot;
+		unusable?: RouteUnusable;
+		orderMeasured?: MeasureRouteOrder;
+		connectionFor?: BuildRouteRowsOptions["connectionFor"];
+	} = {},
 ): RouteRow {
 	let resolution = routeOf(settings, spec, options.unusable);
 	if (resolution.status === "routed" && resolution.order === "measured" && options.orderMeasured !== undefined) {
@@ -244,6 +301,8 @@ export function buildRouteRow(
 	const head = resolution.steps.find((step) => step.skipped === null);
 	const firstRaw = resolution.targets[0];
 	const target = firstRaw === undefined ? null : targetWithDefaultModel(settings, firstRaw);
+	const conn = resolution.status === "routed" && target !== null ? options.connectionFor?.(target.connection) : null;
+	const dataClass = target !== null && conn != null ? dataClassOf(conn, target.model, conn.runtimeTier) : undefined;
 	const origin = toRowOrigin(head);
 	return {
 		role: spec.id,
@@ -252,6 +311,7 @@ export function buildRouteRow(
 		status: resolution.status,
 		target,
 		targetText: resolution.status === "off" ? "off" : target === null ? "(unrouted)" : formatRouteTarget(target),
+		...(dataClass !== undefined ? { dataClass } : {}),
 		origin,
 		originText: origin === null ? "" : `${origin.scope}: ${origin.key}${origin.set ? ` in set ${origin.set}` : ""}`,
 		fallbacks: resolution.targets.slice(1).map((item) => formatRouteTarget(targetWithDefaultModel(settings, item))),
@@ -273,6 +333,7 @@ export function buildRouteRows(settings: RouteSettingsView, options: BuildRouteR
 		...(options.probes !== undefined ? { probes: options.probes } : {}),
 		...(options.unusable !== undefined ? { unusable: options.unusable } : {}),
 		...(options.orderMeasured !== undefined ? { orderMeasured: options.orderMeasured } : {}),
+		...(options.connectionFor !== undefined ? { connectionFor: options.connectionFor } : {}),
 	};
 	return collectRouteRoles(settings, options.agents).map((spec) => buildRouteRow(settings, spec, rowOptions));
 }
@@ -284,11 +345,7 @@ export function hasSessionOnlyRoute(
 	const sessionLayer = routeLayersOf(settings, { includeDefault: false }).find((layer) => layer.scope === "session");
 	if (sessionLayer === undefined) return false;
 	if (Object.keys(sessionLayer.table.tasks).length > 0) return true;
-	const roles = [
-		...collectRouteRoles(settings, options.agents),
-		...ROLE_WANTS.map((want) => agentRole(`agents.${want}`, want)),
-	];
-	for (const spec of roles) {
+	for (const spec of collectAllRouteRoles(settings, options.agents)) {
 		const res = routeOf(settings, spec, options.unusable);
 		const head = res.steps.find((step) => step.skipped === null);
 		if (head?.scope === "session" || res.placedBy?.scope === "session") return true;

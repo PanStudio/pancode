@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, type Stats, statSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { canonicalJson } from "../../core/canonical-json.js";
@@ -19,6 +18,7 @@ import { recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import {
 	type SafeResourceWriteResult,
 	safeResourceBackupPath,
@@ -26,7 +26,7 @@ import {
 } from "../../core/safe-resource-write.js";
 import { validateSettings } from "../../core/settings-validate.js";
 import { isRecord } from "../../core/type-guards.js";
-import { pancodeConfigDir, resolvePancodeDirs } from "../../core/xdg.js";
+import { pancodeCacheDir, pancodeConfigDir, resolvePancodeDirs } from "../../core/xdg.js";
 import { parseFrontmatter } from "../agents/frontmatter.js";
 import { assertAgentSpecPolicy, normalizeAgentSpec, parseAgentRecipeSchema, parsePlaybook } from "../agents/index.js";
 import { loadManifestFromRoot } from "../extensions/discovery.js";
@@ -127,20 +127,19 @@ function isErrorWithCode(value: unknown): value is NodeJS.ErrnoException {
 	return value instanceof Error && "code" in value;
 }
 
-function readDirRecursive(root: string): Array<{ fullPath: string; relativePath: string; stat: Stats }> {
+function readDirRecursive(root: string): Array<{ fullPath: string; relativePath: string }> {
 	if (!existsSync(root)) return [];
-	const out: Array<{ fullPath: string; relativePath: string; stat: Stats }> = [];
+	const out: Array<{ fullPath: string; relativePath: string }> = [];
 	const walk = (dir: string): void => {
 		for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
 			if (entry.name === ".DS_Store") continue;
 			const fullPath = path.join(dir, entry.name);
 			const relativePath = path.relative(root, fullPath).split(path.sep).join("/");
-			const stat = statSync(fullPath);
 			if (entry.isDirectory()) {
 				walk(fullPath);
 				continue;
 			}
-			if (entry.isFile()) out.push({ fullPath, relativePath, stat });
+			if (entry.isFile()) out.push({ fullPath, relativePath });
 		}
 	};
 	try {
@@ -217,27 +216,166 @@ function settingsFragment(settings: Readonly<PancodeSettings>): Record<string, u
 }
 
 const SETTINGS_FRAGMENT_ROOTS = ["chat", "fleet", "context", "safety", "interface"] as const;
+const SETTINGS_FRAGMENT_TOP_LEVEL_KEYS = new Set<string>(["version", ...SETTINGS_FRAGMENT_ROOTS]);
+const FORBIDDEN_FRAGMENT_KEYS = new Set<string>(["__proto__", "constructor", "prototype"]);
+
+type SettingsFragmentNode = "leaf" | "record" | { readonly [key: string]: SettingsFragmentNode };
+
+const SETTINGS_FRAGMENT_SCHEMA: Record<(typeof SETTINGS_FRAGMENT_ROOTS)[number], SettingsFragmentNode> = {
+	chat: {
+		modelPicker: { cycleSet: "leaf" },
+		retry: "record",
+	},
+	fleet: {
+		concurrency: "leaf",
+	},
+	context: {
+		compaction: "record",
+	},
+	safety: {
+		autonomy: "leaf",
+		limits: { sessionCostUsd: "leaf" },
+	},
+	interface: "record",
+};
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	if (!isRecord(value)) return false;
+	const proto = Object.getPrototypeOf(value);
+	return proto === Object.prototype || proto === null;
+}
+
+function assertSafeFragmentKey(key: string, keyPath: string): void {
+	if (FORBIDDEN_FRAGMENT_KEYS.has(key)) {
+		throw new Error(`settings fragment key is not allowed: ${keyPath}`);
+	}
+}
+
+function cloneSafeFragmentValue(value: unknown, keyPath: string): unknown {
+	if (Array.isArray(value)) {
+		return value.map((item, index) => cloneSafeFragmentValue(item, `${keyPath}[${index}]`));
+	}
+	if (isPlainObject(value)) {
+		const out: Record<string, unknown> = {};
+		for (const key of Object.getOwnPropertyNames(value)) {
+			const childPath = `${keyPath}.${key}`;
+			assertSafeFragmentKey(key, childPath);
+			out[key] = cloneSafeFragmentValue(value[key], childPath);
+		}
+		return out;
+	}
+	if (isRecord(value)) {
+		throw new Error(`settings fragment value is not supported: ${keyPath}`);
+	}
+	return value;
+}
+
+function rebuildSettingsFragmentNode(value: unknown, node: SettingsFragmentNode, keyPath: string): unknown {
+	if (node === "leaf") {
+		return cloneSafeFragmentValue(value, keyPath);
+	}
+	if (!isPlainObject(value)) {
+		throw new Error(`settings fragment ${keyPath} must be a YAML object`);
+	}
+	if (node === "record") {
+		return cloneSafeFragmentValue(value, keyPath);
+	}
+	const out: Record<string, unknown> = {};
+	for (const key of Object.getOwnPropertyNames(value)) {
+		const childPath = `${keyPath}.${key}`;
+		assertSafeFragmentKey(key, childPath);
+		if (!Object.hasOwn(node, key)) {
+			throw new Error(`settings fragment key is not allowed: ${childPath}`);
+		}
+		const childNode = node[key];
+		if (childNode === undefined) {
+			throw new Error(`settings fragment key is not allowed: ${childPath}`);
+		}
+		out[key] = rebuildSettingsFragmentNode(value[key], childNode, childPath);
+	}
+	return out;
+}
+
+function projectNormalizedFragmentValue(supplied: unknown, validated: unknown, keyPath: string): unknown {
+	if (isPlainObject(supplied)) {
+		const validatedRecord = isPlainObject(validated) ? validated : undefined;
+		const out: Record<string, unknown> = {};
+		const trimKeys = keyPath === "interface.keybindings";
+		for (const key of Object.getOwnPropertyNames(supplied)) {
+			const normalizedKey = trimKeys ? key.trim() : key;
+			const childPath = `${keyPath}.${normalizedKey}`;
+			assertSafeFragmentKey(normalizedKey, childPath);
+			const nextValidated =
+				validatedRecord !== undefined && Object.hasOwn(validatedRecord, normalizedKey)
+					? validatedRecord[normalizedKey]
+					: undefined;
+			out[normalizedKey] = projectNormalizedFragmentValue(supplied[key], nextValidated, childPath);
+		}
+		return out;
+	}
+	return validated !== undefined ? validated : supplied;
+}
 
 function normalizedSettingsFragment(parsed: unknown): Record<string, unknown> {
-	if (!isRecord(parsed)) throw new Error("settings fragment must be a YAML object");
-	if (parsed.version !== 2) throw new Error(`settings fragment version must be 2, got ${String(parsed.version)}`);
-	const validation = validateSettings(parsed);
+	if (!isPlainObject(parsed)) throw new Error("settings fragment must be a YAML object");
+	if (!Object.hasOwn(parsed, "version") || parsed.version !== 2) {
+		throw new Error(`settings fragment version must be 2, got ${String(parsed.version)}`);
+	}
+	for (const key of Object.getOwnPropertyNames(parsed)) {
+		assertSafeFragmentKey(key, key);
+		if (!SETTINGS_FRAGMENT_TOP_LEVEL_KEYS.has(key)) {
+			throw new Error(`settings fragment key is not allowed: ${key}`);
+		}
+	}
+	const rebuilt: Record<string, unknown> = { version: 2 };
+	for (const root of SETTINGS_FRAGMENT_ROOTS) {
+		if (!Object.hasOwn(parsed, root)) continue;
+		rebuilt[root] = rebuildSettingsFragmentNode(parsed[root], SETTINGS_FRAGMENT_SCHEMA[root], root);
+	}
+	const validation = validateSettings(rebuilt);
 	if (validation.issues.length > 0) {
 		throw new Error(
 			`invalid settings fragment: ${validation.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ")}`,
 		);
 	}
-	return parsed;
+	const validatedFragment = settingsFragment(validation.settings);
+	const normalized: Record<string, unknown> = { version: 2 };
+	for (const root of SETTINGS_FRAGMENT_ROOTS) {
+		if (!Object.hasOwn(rebuilt, root)) continue;
+		normalized[root] = projectNormalizedFragmentValue(rebuilt[root], validatedFragment[root], root);
+	}
+	return normalized;
+}
+
+function fragmentValuesEqual(current: unknown, fragment: unknown): boolean {
+	if (current === undefined || fragment === undefined) return current === fragment;
+	return canonicalJson(current) === canonicalJson(fragment);
+}
+
+function collectChangedSettingsLeaves(current: unknown, fragment: unknown, keyPath: string, out: string[]): void {
+	if (isPlainObject(fragment)) {
+		const currentRecord = isPlainObject(current) ? current : undefined;
+		for (const [key, value] of Object.entries(fragment)) {
+			const currentValue =
+				currentRecord !== undefined && Object.hasOwn(currentRecord, key) ? currentRecord[key] : undefined;
+			collectChangedSettingsLeaves(currentValue, value, `${keyPath}.${key}`, out);
+		}
+		return;
+	}
+	if (!fragmentValuesEqual(current, fragment)) {
+		out.push(keyPath);
+	}
 }
 
 function mergeFragmentValue(current: unknown, fragment: unknown): unknown {
-	if (!isRecord(current) || !isRecord(fragment)) return structuredClone(fragment);
+	if (!isPlainObject(current) || !isPlainObject(fragment)) return structuredClone(fragment);
 	const merged: Record<string, unknown> = { ...current };
 	for (const [key, value] of Object.entries(fragment)) {
 		// An archive can come from someone else, and YAML keeps `__proto__` as an own key; merging it would swap the
 		// merged object's prototype.
 		if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
-		merged[key] = mergeFragmentValue(merged[key], value);
+		const existing = Object.hasOwn(merged, key) ? merged[key] : undefined;
+		merged[key] = mergeFragmentValue(existing, value);
 	}
 	return merged;
 }
@@ -307,23 +445,29 @@ export function createShareArchive(options: ShareExportOptions = {}): PancodeSha
 		}
 	}
 
-	const treeEntries: ReadonlyArray<readonly [boolean, ShareEntryType, string]> = [
+	const treeEntries: ReadonlyArray<readonly [boolean, ShareEntryType, string, ((relativePath: string) => boolean)?]> = [
 		[includes.includePrompts, "prompt", "prompts"],
 		[includes.includeSkills, "skill", "skills"],
 		[includes.includeAgents, "agent", "agents"],
-		[includes.includePlaybooks, "playbook", "playbooks"],
+		[
+			includes.includePlaybooks,
+			"playbook",
+			"playbooks",
+			// `playbook.ts` only loads top-level `.md` files; `.pancode/playbooks/commands.yaml` is the command registry, not a playbook.
+			(relativePath) => !relativePath.includes("/") && relativePath.endsWith(".md"),
+		],
 	];
-	for (const [enabled, type, dir] of treeEntries) {
+	for (const [enabled, type, dir, filter] of treeEntries) {
 		if (!enabled) continue;
 		for (const scope of scopes) {
-			const root = scope === "user" ? path.join(pancodeConfigDir(), dir) : path.join(cwd, ".pancode", dir);
-			addTree(files, type, scope, root, `${scope}/${dir}`);
+			const root =
+				scope === "user" ? path.join(pancodeConfigDir(), dir) : path.join(pancodeProjectRoot(cwd, dir), ".pancode", dir);
+			addTree(files, type, scope, root, `${scope}/${dir}`, filter);
 		}
 	}
 	if (includes.includeExtensions) {
 		for (const scope of scopes) {
-			const root =
-				scope === "user" ? path.join(pancodeConfigDir(), "extensions") : path.join(cwd, ".pancode", "extensions");
+			const root = extensionBaseDir(scope, cwd);
 			addTree(
 				files,
 				"extension",
@@ -393,11 +537,6 @@ function parseArchive(raw: unknown): PancodeShareArchive {
 		},
 		files: raw.files as ShareArchiveFile[],
 	};
-	// A released archive is immutable history: one exported before playbooks says
-	// entry type `fleet`. It reads as `playbook`; new archives only write `playbook`.
-	for (const entry of [...(Array.isArray(raw.manifest.files) ? raw.manifest.files : []), ...archive.files]) {
-		if (isRecord(entry) && entry.type === "fleet") entry.type = "playbook";
-	}
 	const allowedTypes = new Set<ShareEntryType>([
 		"project-context",
 		"prompt",
@@ -411,6 +550,7 @@ function parseArchive(raw: unknown): PancodeShareArchive {
 		if (
 			!isRecord(file) ||
 			!allowedTypes.has(file.type as ShareEntryType) ||
+			(file.scope !== "project" && file.scope !== "user") ||
 			typeof file.archivePath !== "string" ||
 			typeof file.relativePath !== "string" ||
 			typeof file.sha256 !== "string" ||
@@ -489,25 +629,37 @@ function targetRootForFile(entry: ShareArchiveFile, options: ShareImportOptions)
 	const cwd = path.resolve(options.cwd ?? process.cwd());
 	const config = configDirPath();
 	const scope = options.scope ?? entry.scope;
+	const projectTarget = (dir: string): ShareImportTargetRoot => {
+		const projectRoot = pancodeProjectRoot(cwd, dir);
+		return { root: path.join(projectRoot, ".pancode", dir), containmentRoot: projectRoot, scope };
+	};
 	switch (entry.type) {
 		case "project-context":
 			return { root: cwd, containmentRoot: cwd, scope: "project" };
 		case "prompt":
 			return scope === "user"
 				? { root: path.join(config, "prompts"), containmentRoot: config, scope }
-				: { root: path.join(cwd, ".pancode", "prompts"), containmentRoot: cwd, scope };
+				: projectTarget("prompts");
 		case "skill":
 			return scope === "user"
 				? { root: path.join(config, "skills"), containmentRoot: config, scope }
-				: { root: path.join(cwd, ".pancode", "skills"), containmentRoot: cwd, scope };
+				: projectTarget("skills");
 		case "agent":
-			return { root: path.join(config, "agents"), containmentRoot: config, scope: "user" };
-		case "playbook":
-			return { root: path.join(config, "playbooks"), containmentRoot: config, scope: "user" };
-		case "extension":
 			return scope === "user"
-				? { root: path.join(config, "extensions"), containmentRoot: config, scope }
-				: { root: path.join(cwd, ".pancode", "extensions"), containmentRoot: cwd, scope };
+				? { root: path.join(config, "agents"), containmentRoot: config, scope }
+				: projectTarget("agents");
+		case "playbook":
+			return scope === "user"
+				? { root: path.join(config, "playbooks"), containmentRoot: config, scope }
+				: projectTarget("playbooks");
+		case "extension": {
+			const root = path.resolve(extensionBaseDir(scope, cwd));
+			return {
+				root,
+				containmentRoot: scope === "user" ? path.dirname(root) : path.dirname(path.dirname(root)),
+				scope,
+			};
+		}
 		case "settings":
 			return { root: config, containmentRoot: config, scope };
 	}
@@ -649,7 +801,9 @@ function withStagedExtensionPackage<T>(
 	input: { id: string; files: ReadonlyArray<{ relativePath: string; buffer: Buffer }> },
 	fn: (root: string) => T,
 ): T {
-	const stagingParent = mkdtempSync(path.join(tmpdir(), "pancode-share-extension-"));
+	const cacheDir = pancodeCacheDir();
+	makeDirectorySync(cacheDir, 0o700);
+	const stagingParent = mkdtempSync(path.join(cacheDir, "share-extension-"));
 	const root = path.join(stagingParent, input.id);
 	try {
 		makeDirectorySync(root);
@@ -768,19 +922,17 @@ function settingsPlan(buffer: Buffer, options: ShareImportOptions): ShareDiagnos
 	}
 	const settingsTarget = settingsFilePath();
 	const current = settingsFragment(existsSync(settingsTarget) ? readSettings() : DEFAULT_SETTINGS);
-	const diagnostics: ShareDiagnostic[] = [];
-	for (const [key, value] of Object.entries(parsed).filter(([key]) =>
-		(SETTINGS_FRAGMENT_ROOTS as ReadonlyArray<string>).includes(key),
-	)) {
-		if (key in current && JSON.stringify(current[key]) !== JSON.stringify(value)) {
-			diagnostics.push({
-				type: "conflict",
-				message: `settings fragment changes ${key}`,
-				path: settingsTarget,
-			});
-		}
+	const changedLeaves: string[] = [];
+	for (const root of SETTINGS_FRAGMENT_ROOTS) {
+		if (!Object.hasOwn(parsed, root)) continue;
+		collectChangedSettingsLeaves(current[root], parsed[root], root, changedLeaves);
 	}
-	return options.force ? diagnostics.filter((diag) => diag.type !== "conflict") : diagnostics;
+	const type: ShareDiagnostic["type"] = options.force ? "warning" : "conflict";
+	return changedLeaves.map((leafPath) => ({
+		type,
+		message: `settings fragment changes ${leafPath}`,
+		path: settingsTarget,
+	}));
 }
 
 function prepareShareImport(filePath: string, options: ShareImportOptions = {}): ShareImportPreparedPlan {
@@ -823,7 +975,14 @@ function prepareShareImport(filePath: string, options: ShareImportOptions = {}):
 				const parsed = parseFrontmatter(buffer.toString("utf8"), target);
 				const id = path.basename(target, ".md");
 				assertAgentSpecPolicy(
-					normalizeAgentSpec(parseAgentRecipeSchema({ id, source: "user", filepath: target, ...parsed })),
+					normalizeAgentSpec(
+						parseAgentRecipeSchema({
+							id,
+							source: scope === "project" ? "project" : "user",
+							filepath: target,
+							...parsed,
+						}),
+					),
 				);
 			} catch (error) {
 				diagnostics.push({ type: "error", message: error instanceof Error ? error.message : String(error), path: target });
@@ -876,7 +1035,7 @@ function mergeSettingsFragment(buffer: Buffer, write: (mutate: SettingsMutator) 
 	write((settings) => {
 		const next = settings as unknown as Record<string, unknown>;
 		for (const key of SETTINGS_FRAGMENT_ROOTS) {
-			if (key in parsed) next[key] = mergeFragmentValue(next[key], parsed[key]);
+			if (Object.hasOwn(parsed, key)) next[key] = mergeFragmentValue(next[key], parsed[key]);
 		}
 	});
 	return settingsPath();

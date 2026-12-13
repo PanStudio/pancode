@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
+import type { ShellToken, ShellWordSpan } from "../../core/shell-scan.js";
 import { extractScopedReadWalks, findRootTokens } from "./command-path-walks.js";
 import { readTarArgs } from "./command-readings.js";
-import { basenameToken, commandTokenIndex } from "./command-token.js";
 import { GREP_SEARCH_NAMES, GREP_SEARCH_SYNTAX, parseSearchArgs, RG_SEARCH_SYNTAX } from "./policy-operand-roles.js";
 import { abbreviatesLongOption } from "./policy-read-only-inspectors.js";
-import type { ShellToken, ShellWordSpan } from "./shell-scan.js";
 
 export interface ReadWord {
 	value: string;

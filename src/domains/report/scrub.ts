@@ -172,7 +172,7 @@ function maskId(kind: MaskKind, value: string): string {
 	return `${kind}-${sha256Hex(`${kind}\u0000${value.toLowerCase()}`).slice(0, 8)}`;
 }
 
-function escapeRegExp(value: string): string {
+export function escapeRegExp(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
@@ -374,7 +374,7 @@ function hostOf(url: string): string | null {
 }
 
 export interface IdentitySettings {
-	connections?: ReadonlyArray<{ id: string; url?: string | undefined }>;
+	connections?: ReadonlyArray<{ id: string; url?: string | undefined; runtime?: string | undefined }>;
 }
 
 /**

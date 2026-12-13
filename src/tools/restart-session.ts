@@ -37,7 +37,6 @@ export function createRestartSessionTool(deps: RestartSessionDeps): ToolSpec {
 	const refusal = (): string | null => {
 		const autonomy = deps.getAutonomy?.();
 		if (autonomy === "yolo") return "at autonomy yolo nobody approves a restart; ask the operator to type /restart";
-		if (autonomy !== undefined && autonomy !== "default") return "the session autonomy is unknown";
 		return restartSessionWorkspaceRefusal(deps.getCwd()) ?? restartRequestUnavailable();
 	};
 	const continuationOf = (args: Record<string, unknown>): string =>

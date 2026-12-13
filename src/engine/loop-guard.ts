@@ -16,8 +16,10 @@
  * nothing here imports TUI code.
  */
 
+import { gitCallIdentity } from "../core/git-inspect.js";
 import { resolveGuardrail } from "../core/guardrails.js";
-import { EXPLORATION_TOOL_NAMES } from "../core/read-only-calls.js";
+import { EXPLORATION_TOOL_NAMES, shellCommandOnlyReads } from "../core/read-only-calls.js";
+import { scanShellLike, shellCommandArguments, splitSegments } from "../core/shell-scan.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { stripDeadToolCallMarkup } from "../core/tool-call-markup.js";
 import { isHarnessExtensionToolName, ToolNames } from "../core/tool-names.js";
@@ -26,9 +28,7 @@ import type { AgentProduct } from "../domains/agents/spec.js";
 import type { MiddlewareHookRegistration } from "../domains/middleware/runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../domains/middleware/types.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
-import { scanShellLike, shellCommandArguments, splitSegments } from "../domains/safety/shell-scan.js";
 import { isGatewayChain } from "../tools/gateway-display.js";
-import { gitCallIdentity } from "../tools/git-inspect.js";
 import { resolveVerifyCall } from "../tools/verify/resolve.js";
 import { createLoopGuardBudget } from "./loop-guard/budget.js";
 import { createLoopGuardEvidence } from "./loop-guard/evidence.js";
@@ -41,7 +41,7 @@ import {
 	SUCCEEDED_FINGERPRINT_LIMIT,
 } from "./loop-guard/shared.js";
 import { loopBlockBaseReason, stagnationBlockReason } from "./loop-guard-reasons.js";
-import { callIdentity, shellCommandOnlyReads, stagnationFingerprint } from "./loop-guard-repeat.js";
+import { callIdentity, stagnationFingerprint } from "./loop-guard-repeat.js";
 
 export { stripDeadToolCallMarkup };
 

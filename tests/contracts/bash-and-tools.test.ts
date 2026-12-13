@@ -48,7 +48,7 @@ import { resolvePackageRoot } from "../../src/core/package-root.js";
 import { runCommandVector } from "../../src/core/safe-exec.js";
 import { setRunDeadline } from "../../src/core/termination-phase.js";
 import { type ToolName, ToolNames } from "../../src/core/tool-names.js";
-import { signalWin32ProcessTree, win32TaskkillSpec } from "../../src/core/win32-taskkill.js";
+import { signalWin32ProcessTree } from "../../src/core/win32-taskkill.js";
 import { createStaleEditGuardRegistration } from "../../src/domains/memory/compaction/stale-edit-guard.js";
 import { createSafetyPolicyEngine, type SafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { loadProjectSafetyPolicy } from "../../src/domains/safety/project-policy.js";
@@ -631,16 +631,23 @@ describe("bash-exec-settlement", () => {
 
 	describe("Windows process-tree taskkill command (C78)", () => {
 		it("targets taskkill.exe with /T for graceful stop and /T /F for forced kill", () => {
-			deepStrictEqual(win32TaskkillSpec(4321, false), {
-				command: "taskkill.exe",
-				args: ["/PID", "4321", "/T"],
-				options: { stdio: "ignore", windowsHide: true },
-			});
-			deepStrictEqual(win32TaskkillSpec(4321, true), {
-				command: "taskkill.exe",
-				args: ["/PID", "4321", "/T", "/F"],
-				options: { stdio: "ignore", windowsHide: true },
-			});
+			const spawned: unknown[][] = [];
+			const spawnKiller = ((...args: unknown[]) => {
+				spawned.push(args);
+				return new EventEmitter();
+			}) as unknown as typeof spawn;
+			strictEqual(
+				signalWin32ProcessTree(4321, "SIGTERM", () => {}, spawnKiller),
+				true,
+			);
+			strictEqual(
+				signalWin32ProcessTree(4321, "SIGKILL", () => {}, spawnKiller),
+				true,
+			);
+			deepStrictEqual(spawned, [
+				["taskkill.exe", ["/PID", "4321", "/T"], { stdio: "ignore", windowsHide: true }],
+				["taskkill.exe", ["/PID", "4321", "/T", "/F"], { stdio: "ignore", windowsHide: true }],
+			]);
 		});
 
 		it("is spawned by one owner that falls back to the direct child when taskkill.exe cannot start", () => {
@@ -658,8 +665,7 @@ describe("bash-exec-settlement", () => {
 			strictEqual(signalWin32ProcessTree(0, "SIGTERM", fallback, spawnKiller), false);
 			strictEqual(spawned.length, 0);
 			strictEqual(signalWin32ProcessTree(4321, "SIGKILL", fallback, spawnKiller), true);
-			const forced = win32TaskkillSpec(4321, true);
-			deepStrictEqual(spawned, [[forced.command, forced.args, forced.options]]);
+			deepStrictEqual(spawned, [["taskkill.exe", ["/PID", "4321", "/T", "/F"], { stdio: "ignore", windowsHide: true }]]);
 			strictEqual(fallbacks, 0);
 			killer.emit("error", new Error("spawn taskkill.exe ENOENT"));
 			strictEqual(fallbacks, 1);

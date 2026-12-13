@@ -7,11 +7,11 @@
  * failed folded row carry an output excerpt.
  *
  * The panel must not decide any of that by tool name. It asks this module,
- * which resolves the answer from two inputs: the registered presentation
- * metadata for the tool (declared once here and attached to `ToolMetadata` by
- * the builtin catalog) and the argument-sensitive resource-read rule. The
- * lookup is a plain object read, so it stays cheap enough to call on every
- * frame, and it needs no registry instance: the live chat panel has none.
+ * which resolves the answer from the per-tool presentation rule (attached to
+ * `ToolMetadata` by the builtin catalog) and exposes `classifyResourceRead`
+ * for compact resource-read labeling. The lookup is a plain comparison, so it
+ * stays cheap enough to call on every frame, and it needs no registry
+ * instance: the live chat panel has none.
  *
  * Pure module: no I/O, no registry construction, no UI imports.
  */
@@ -57,58 +57,6 @@ const FOLDED_WITH_DIFF: ToolPresentationPolicy = {
 	failureExcerpt: true,
 };
 
-/**
- * Per-tool presentation declarations. Every builtin folds by default: a
- * routine turn of six reads used to open six bodies, and the one-line row
- * already carries the call, its outcome facts, size, and settlement. Mutations
- * keep their diff under the folded row. Everything unlisted, including dynamic
- * tools, folds the same way.
- */
-const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentationPolicy>> = {
-	[ToolNames.Evidence]: FOLDED,
-	[ToolNames.Detail]: FOLDED,
-	[ToolNames.Read]: FOLDED,
-	[ToolNames.Grep]: FOLDED,
-	[ToolNames.Find]: FOLDED,
-	[ToolNames.Ls]: FOLDED,
-	[ToolNames.Count]: FOLDED,
-	[ToolNames.CodeNav]: FOLDED,
-	[ToolNames.Context]: FOLDED,
-	[ToolNames.CredentialPresent]: FOLDED,
-	[ToolNames.PancodeDocs]: FOLDED,
-	[ToolNames.PancodeHub]: FOLDED,
-	[ToolNames.Data]: FOLDED,
-	[ToolNames.Store]: FOLDED,
-	[ToolNames.MemoryRecall]: FOLDED,
-	[ToolNames.MemoryNote]: FOLDED,
-	[ToolNames.Write]: FOLDED_WITH_DIFF,
-	[ToolNames.Edit]: FOLDED_WITH_DIFF,
-	[ToolNames.Bash]: FOLDED,
-	[ToolNames.Git]: FOLDED,
-	[ToolNames.Verify]: FOLDED,
-	[ToolNames.RunScript]: FOLDED,
-	[ToolNames.Browser]: FOLDED,
-	[ToolNames.FleetTransfer]: FOLDED,
-	[ToolNames.Dispatch]: FOLDED,
-	[ToolNames.Monitor]: FOLDED,
-	[ToolNames.Steer]: FOLDED,
-	[ToolNames.Tasks]: FOLDED,
-	[ToolNames.Ledger]: FOLDED,
-	[ToolNames.Terminal]: FOLDED,
-	[ToolNames.Agents]: FOLDED,
-	[ToolNames.Limitation]: FOLDED,
-	[ToolNames.Finish]: FOLDED,
-	[ToolNames.Decide]: FOLDED,
-	[ToolNames.Consult]: FOLDED,
-	[ToolNames.Vision]: FOLDED,
-	[ToolNames.WebRead]: FOLDED,
-	[ToolNames.WebFetch]: FOLDED,
-	[ToolNames.AskUser]: FOLDED,
-	[ToolNames.PageOperator]: FOLDED,
-	[ToolNames.Artifact]: FOLDED,
-	[ToolNames.Gateway]: FOLDED,
-};
-
 function readStringField(args: unknown, key: string): string | null {
 	if (typeof args !== "object" || args === null || Array.isArray(args)) return null;
 	const value = (args as Record<string, unknown>)[key];
@@ -134,13 +82,11 @@ export function classifyResourceRead(toolName: string, args: unknown): string | 
 }
 
 /**
- * Resolve the presentation policy for one call. Argument-sensitive rules win
- * over the per-tool declaration because a resource read is a property of the
- * path, not of the `read` tool.
+ * Resolve the presentation policy for one tool. Every tool folds by default;
+ * write and edit keep their mutation diff visible under the folded row.
  */
-export function toolPresentationPolicy(toolName: string, args: unknown): ToolPresentationPolicy {
-	if (classifyResourceRead(toolName, args) !== null) return FOLDED;
-	return TOOL_PRESENTATION[toolName] ?? FOLDED;
+export function toolPresentationPolicy(toolName: string): ToolPresentationPolicy {
+	return toolName === ToolNames.Write || toolName === ToolNames.Edit ? FOLDED_WITH_DIFF : FOLDED;
 }
 
 /**

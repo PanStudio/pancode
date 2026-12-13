@@ -72,7 +72,7 @@ export function bundleRequest(input: {
 	}
 	if (input.withToolOutput && input.transcript === undefined) return "--with-tool-output applies only with --transcript";
 	if (input.requireConsent === true && input.consent === undefined)
-		return "--bundle mechanics needs --consent debug (the maintainers may read it to fix this report) or --consent dataset (its mechanics may also go into public datasets); the full text prints with the bundle";
+		return "--bundle mechanics needs --consent debug or --consent dataset to record a scope in the local bundle envelope (bundle upload is turned off in this build, so the bundle stays on this machine and is not uploaded); the full text prints with the bundle";
 	return {
 		scopes: input.consent === "dataset" ? ["debug", "dataset"] : ["debug"],
 		transcript: input.transcript !== undefined ? { turns, toolOutput: input.withToolOutput } : null,
@@ -111,7 +111,7 @@ export function formatBundleSummary(built: BuiltBundle, keepAt: string | null = 
 		`  tools: ${listOrNone(summary.readable.tool)}`,
 		`  tokens: ${listOrNone(summary.readable.token)}`,
 		`Anonymized: ${anonymized || "none"}; withheld: ${summary.withheld}`,
-		`Consent: ${summary.scopesGranted.join(" and ")}, text version ${built.envelope.consent.textVersion}. By sending the bundle you agree to:`,
+		`Recorded scope: ${summary.scopesGranted.join(" and ")}, text version ${built.envelope.consent.textVersion}. Bundle upload is turned off in this build; nothing sends this bundle:`,
 		...consentSentences(built).map((sentence) => `  ${sentence}`),
 		summary.transcript
 			? `Transcript: the last ${summary.transcript.turns} of ${summary.transcript.of} turns, tool arguments and output ${summary.transcript.toolOutput ? "included" : "left out"}`

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import type { MemoryDeliveryMode, MemoryLessonsMode } from "../../core/defaults.js";
+import { DEFAULT_SETTINGS, type MemoryDeliveryMode, type MemoryLessonsMode } from "../../core/defaults.js";
 import { unboundTelemetrySession } from "../../core/telemetry/producer.js";
 import type { FoldPlannerView } from "../context/index.js";
 import { foldProjection } from "../context/index.js";
@@ -660,7 +660,10 @@ export class MemoryRuntime implements MemoryObservationCommands {
 				settings ??
 				(() => {
 					const live = this.#infrastructure?.settings();
-					return { maxTokens: live?.maxOutputTokens ?? 2000, timeoutMs: live?.timeoutMs ?? 60_000 };
+					return {
+						maxTokens: live?.maxOutputTokens ?? DEFAULT_SETTINGS.context.memory.maxOutputTokens,
+						timeoutMs: live?.timeoutMs ?? DEFAULT_SETTINGS.context.memory.timeoutMs,
+					};
 				}),
 			getKeptLessons: () => this.keptLessons(),
 			sideRoleBusy: () => this.#activeClassifyCalls > 0 || this.#controller !== null,
@@ -772,11 +775,11 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		if (!foreground && this.#yieldsToBoundaryStep()) return "none";
 		// Saved history candidates are filed before any new model work: no call, bounded files per step.
 		if (!foreground && this.#historyReplayPending()) {
-			const filed = await this.#feedback.replayHistory();
+			const result = await this.#feedback.replayHistory();
 			const remaining = this.#feedback.hasPendingHistory();
 			if (!remaining) this.#historyReplayDue = false;
-			// Files that failed again wait for the next process rather than looping on a broken store.
-			return filed > 0 || !remaining ? "ran" : "skipped";
+			// Failed files wait for the next process; never return "skipped", which parks the guardian on budget.
+			return result.attempted > 0 || !remaining ? "ran" : "yielded";
 		}
 		return "none";
 	}
@@ -1436,13 +1439,10 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		return {
 			enabled: this.#enabled,
 			scope,
-			unobserved: 0,
-			ready: 0,
 			offered: this.#issued.size,
 			consumed: this.#consumed.size,
 			sourceTokens: this.#lastUse?.originalInputTokens ?? 0,
 			noteTokens: this.#lastUse?.substitutedInputTokens ?? 0,
-			reflection: "idle",
 			lastCommit: this.#lastCommit,
 			lastReceipt: this.#lastReceipt,
 			lastReason: this.#lastReason,

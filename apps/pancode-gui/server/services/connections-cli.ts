@@ -55,6 +55,7 @@ async function readConnections(client: AcpClient): Promise<CliConnections> {
 			available: connection.available ?? false,
 			health: connection.health ?? "unknown",
 			tier: connection.tier ?? "unknown",
+			...(connection.data !== undefined ? { data: connection.data } : {}),
 			models: connection.models,
 			modelsTruncated: connection.modelsTruncated ?? connection.models.length >= ACP_CONNECTION_MODEL_LIMIT,
 			contextWindow: connection.contextWindow ?? null,

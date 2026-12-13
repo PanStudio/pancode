@@ -35,10 +35,10 @@ import { parseEgressAllowEntry } from "../../core/sandbox/egress/policy.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { bundledPluginCatalog, listInstalledPlugins, pluginDataDir } from "../plugins/index.js";
+import { errorMessage } from "./client-session.js";
 import { isLoopbackHost } from "./files.js";
 import { parsePassedVariables } from "./passed-environment.js";
 import { mcpCredentialKeyRefusal, mcpDeclaredHeaderRefusal, mcpRemoteEndpoint, mcpWellKnownIssuer } from "./remote.js";
-import type { McpTrustActionClass } from "./trust.js";
 
 export const MCP_CONFIG_VERSION = 1;
 export const MCP_USER_CONFIG_FILENAME = "mcp.yaml";
@@ -64,10 +64,12 @@ export const MCP_CONFIG_CAPS = Object.freeze({
 	fileTargets: 32,
 });
 
+export const MCP_TRUST_ACTION_CLASSES = ["read", "execute", "destructive", "unknown"] as const;
+export type McpTrustActionClass = (typeof MCP_TRUST_ACTION_CLASSES)[number];
+
 const ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 const ENV_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
-const ACTION_CLASSES = new Set<string>(["read", "execute", "destructive", "unknown"]);
 const ROOT_FIELDS = new Set(["version", "servers"]);
 const SERVER_FIELDS = new Set([
 	"id",
@@ -214,8 +216,6 @@ interface McpServerDeclarationBase {
 	actionClassExplicit?: boolean;
 	/** sha256 of the canonical declaration; a trust record binds to it. */
 	digest: string;
-	/** Set with `entryScripts`: the digest without them, so a record trusted before entry binding gets a specific stale reason. */
-	digestWithoutEntryScript?: string;
 	/**
 	 * The operator's network grant for this server's sandboxed process, read
 	 * only from user config. A project or plugin server takes it from its
@@ -325,12 +325,8 @@ type DeclaredServerFields = (
 	toolPathArguments: McpToolPathArguments;
 };
 
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
-function isActionClass(value: unknown): value is McpTrustActionClass {
-	return typeof value === "string" && ACTION_CLASSES.has(value);
+export function isActionClass(value: unknown): value is McpTrustActionClass {
+	return typeof value === "string" && (MCP_TRUST_ACTION_CLASSES as ReadonlyArray<string>).includes(value);
 }
 
 /** Each entry is an exact http(s) origin; http only on loopback. */
@@ -1175,7 +1171,7 @@ export function parseMcpConfigText(text: string, input: McpConfigTextInput): Mcp
 			args: fields.args,
 			env: fields.env,
 			digest: mcpServerDigest({ ...fields, entryScripts }),
-			...(entryScripts.length > 0 ? { digestWithoutEntryScript: mcpServerDigest(fields), entryScripts } : {}),
+			...(entryScripts.length > 0 ? { entryScripts } : {}),
 		});
 	}
 	return { servers, diagnostics: notes, ...(enabledOverrides.length > 0 ? { enabledOverrides } : {}) };

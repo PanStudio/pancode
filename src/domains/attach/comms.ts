@@ -273,7 +273,7 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 				outcome = await deps.round({
 					systemPrompt: systemPrompt(pack.text),
 					userText: request.channel === "voice" ? withVoiceRegister(turn) : turn,
-					tools: [STEER_TOOL],
+					...(by.role === "pair" ? { tools: [STEER_TOOL] } : {}),
 					maxTokens: REPLY_MAX_TOKENS,
 					thinkingLevel: "off",
 					signal: roundAbort.signal,
@@ -297,11 +297,14 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 					announce(outcome.text);
 					const asked = steer.arguments.instruction;
 					instruction = typeof asked === "string" ? asked.trim() : "";
+					const liveRole = by.role;
 					// What was announced is either handed over or taken back, never left standing.
 					const handed: AttachSayOutcome =
-						instruction.length > 0
-							? await deps.steer(instruction, by, request.channel)
-							: { status: "refused", detail: "the instruction came out empty" };
+						liveRole !== "pair"
+							? { status: "refused", detail: `role ${liveRole} cannot steer the session` }
+							: instruction.length > 0
+								? await deps.steer(instruction, by, request.channel)
+								: { status: "refused", detail: "the instruction came out empty" };
 					if (handed.status === "accepted") {
 						turnId = handed.turnId;
 						handoverNote = ` (handed to the session: ${flat(instruction, 200)})`;

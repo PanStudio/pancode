@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { basenameToken, commandTokenIndex } from "./command-token.js";
-import { PANCODE_ROOT_VALUE_FLAGS } from "./settings-authority.js";
+import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
 import {
 	COMMAND_SEPARATORS,
 	SHELL_WRITE_REDIRECTIONS,
@@ -10,7 +9,8 @@ import {
 	shellCommandArguments,
 	shellCommandWords,
 	splitSegments,
-} from "./shell-scan.js";
+} from "../../core/shell-scan.js";
+import { PANCODE_ROOT_VALUE_FLAGS } from "./settings-authority.js";
 import { expandedShellSegments, INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
 
 /** Hub verbs that write `.pancode/` or PanCode's state/config dirs and cannot succeed inside the sandbox. */

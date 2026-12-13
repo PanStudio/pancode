@@ -455,11 +455,11 @@ export function resolveContinuityProjection(input: ContinuityProjectionInput): C
 		(current !== null && current.identity !== null && collisions.disputedHandoffs.has(current.identity.handoffId));
 	// Suppression is enforced on the exported fold, not left as an advisory flag
 	// beside an otherwise untouched result. A caller holding `current` reaches
-	// `continuityPayloadFromFold` and `missingCommitFromCarry` with it, and both
-	// gate on `validated`; publishing a `validated: true` fold next to a boolean
-	// saying "but not really" would republish evidence this adapter just
-	// disputed, and every consumer would have to remember to check. The disputed
-	// note stays readable, which is the whole point of recall.
+	// `continuityPayloadFromFold` with it, which gates on `validated`; publishing
+	// a `validated: true` fold next to a boolean saying "but not really" would
+	// republish evidence this adapter just disputed, and every consumer would
+	// have to remember to check. The disputed note stays readable, which is the
+	// whole point of recall.
 	const published: ContinuityFoldResult | null =
 		current === null
 			? null

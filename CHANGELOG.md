@@ -3,16 +3,66 @@
 ## Unreleased
 
 - Browser tool sessions now remove their temporary scratch directory on close, restart, exit, or failed startup, and treat a browser driver whose initialization fails or times out as failed to start instead of keeping it open.
-
 - Parallel `context` tool calls now commit their observation pool reservation up front and release it on error, and `context(scope="review")` now reads fresh, credential-scoped shared quota readings polled by other PanCode processes.
-
 - Parallel dispatches with external read roots now accept `review: false` instead of rejecting the call as requesting a review gate.
-
 - A session started in a repository subdirectory now loads `.pancode/verifiers.yaml` from the enclosing project root so declared checks, sweep runs, and dispatch verification sealing resolve from that root.
 - A proof verification check run against another checkout or worktree now snapshots its inputs and binds its read-only sandbox to that checkout instead of the session directory.
 - A tool result carrying an information-flow label no longer drops its instruction-shaped content warning.
 - A git hook file written after a safety-judge approval no longer joins the hook baseline, so the next git command still asks the operator before running it outside the sandbox.
 - `verify(check="frontend")` now passes network-blocking flags to its headless browser on every platform and, in main sessions where bubblewrap with network isolation is available, runs it inside a read-only, network-disabled OS sandbox while keeping the browser's own renderer sandbox on other hosts.
+- `pancode telemetry consent --revoke` run inside a subdirectory covered by a parent workspace's consent now reports the covering workspace and exits 1 instead of saying no consent is recorded while capture continues.
+- Evicted and quarantined claims audit logs (`<digest>.evicted.jsonl` and `<digest>.quarantine.jsonl`) are now bounded to the newest 4 MiB per project instead of growing without bound.
+- `pancode report forget` and outbox pruning now remove `<id>.comment.md` files, and local bundles saved with offline `written` reports age out after 30 days.
+- Reports drafted from a running session now populate the Runtime field from the session connection's runtime instead of its connection id.
+- Diagnostic bundle summaries and consent text now state that bundle upload is turned off in this build and the file stays on this machine instead of asking agreement to delivery terms.
+- `pancode usage --repo` now attributes standalone runs evicted from the 1000-row run ledger using the workspace recorded in their retained run objects and notes how many could not be attributed when none was recorded, and the memory spend summary now caches unchanged telemetry scopes instead of rescanning the whole state directory on every journal write.
+- A transient failure opening the live session's telemetry journal now retries on the next call instead of stopping journaling for the rest of the session, and long-lived hosts bound memory for cold session views and quota history.
+- Telemetry from removed sessions is now pruned under the normal retention budget instead of being held forever, and a daily retention sweep interrupted while planning retries on the next run instead of skipping the day.
+- Removed the unreachable `PANCODE_SKILL_MARKETPLACE_INDEX` override and legacy local skill marketplace branch; `PANCODE_SKILL_CATALOG_DIR` now applies only to the skill provenance pin check.
+- Project MCP trust records written before entry-script binding now get the ordinary stale-declaration reason instead of a dedicated legacy message.
+- `pancode doctor` and update checks on package-manager installs no longer create and delete temporary probe files inside the npm, pnpm or Bun prefix to test writability.
+- Setup status and ACP now identify a missing Claude SDK component when `PANCODE_CLAUDE_SDK_DIR` points to an unprovisioned prefix instead of reporting a generic failure.
+- Remote MCP HTTP servers that share a host under different endpoint paths no longer share a cached protocol era, so a legacy server on one path does not skip discovery for a modern server on another.
+- `pancode hub` run from a subdirectory of a project now classifies shadowed project skills, prompts and their loader diagnostics under `project` instead of `unknown-project` or `compat`.
+- `/upgrade` on a package-manager install running a pre-release version now checks the `beta` channel alongside `latest`, matching the footer update notice instead of reporting the install as current.
+- Sessions using a `shared` or `s3` store now periodically refresh the project tag listing in the background, so tags created by another process or host become visible on later turns.
+- A declined, cancelled or failed Claude SDK or Copilot SDK component install is no longer cached for the rest of the session, so a later attempt asks and installs again without restarting PanCode.
+- Concurrent PanCode sessions no longer overwrite each other's writes in an extension's shared `ctx.store`, and `ifVersion` compare-and-set checks are now serialized across processes.
+- Under tmux, the private socket directory PanCode gives tool commands now lives under `run/` in the state directory instead of the system temp directory.
+- Lock contention errors on synchronous state-file locks (such as user-task updates) now include the holder's note alongside its pid and host.
+- A cancelled worker card whose reason wraps onto a second line now keeps muted cancelled styling and gutter rail instead of turning red like a failed run.
+- Mutating shell commands and `git` tool writes (such as `sed -i`, `find -delete`, `cat > file`, `ls; rm ...`, and `git commit` or `git add`) now count as turn progress instead of being classified as read-only exploration.
+- Tailscale status and serve checks now run with the allowlisted tool environment instead of forwarding the full process environment to the `tailscale` binary.
+- Two sessions running `/restart` at the same time, or a resumed session opening while another restarts, no longer overwrite each other's restart handoff or drop a carried task.
+- A `!command` API key that fails on its first run is now retried on the next lookup instead of staying empty for the rest of the session, and successful command results refresh after five minutes so short-lived tokens do not go stale.
+- Unused provider compaction checkpoints under `provider-checkpoints/` in the state directory are now cleaned up even when session transcripts exceed 2,048 lines or 8 MiB in total.
+- Setting a value that project settings cannot hold, such as raising autonomy or loosening sandbox policy with `pancode config set --scope project`, now refuses before writing or trusting `.pancode/settings.local.yaml`.
+- Reading a non-regular file such as a named pipe in the state directory now fails promptly instead of hanging the reader.
+- A plugin install or catalog check whose Git command fails to start now reports the error instead of terminating PanCode.
+- Every model connection now has a data class, Yours, Hosted nothing kept or Hosted, which you can declare with `connections[].data`. Background memory and titles use only the session's own model or a Yours or nothing-kept connection unless you route them elsewhere, and a model that costs nothing no longer counts as local.
+- `pancode connections`, `/model`, `/routes` and the footer now show each connection's data class, and a free hosted model reads Hosted with a note that no charge says nothing about where the data goes.
+- `pancode fleet hosts discover`, Settings → Workers (**Find my machines**) and first-run setup now list your own Tailscale computers and SSH config aliases together, filtering out other users' peers, tagged or shared peers and phones, noting that Windows machines cannot run workers, and reporting Tailscale SSH browser confirmation prompts during host setup.
+- After `/cwd` or Fork here into another folder, the model is told once that the conversation moved, so it does not reuse relative paths from the old folder.
+- `/cwd <folder>` moves the conversation you are in to another folder: PanCode asks you to trust that folder's project configuration first when it has any, then restarts there with the whole conversation. `/cwd` alone shows the current folder.
+- `/restart` now refuses while a scheduled job is active or paused and says how many, and after `/new` or `/resume` it reopens the conversation you are in instead of the one PanCode was started with.
+- Attach `approver` clients can now receive input control handover from the host to decide approvals and answer questions without gaining `say` or `interrupt`, and attach hello hints note that control handover is needed first.
+- The attach v2 manifest now includes `control.stop`.
+- Forked sessions can now read stored tool details from their parent session chain.
+- `/handoff` now matches settled decision keys on word boundaries so unrelated decisions whose words contain a short key are kept.
+- Default Markdown/HTML transcript and prompt exports now resolve `.pancode/exports/` through the project root when run from a subdirectory.
+- Share archive export and import now resolve the project root from subdirectories, import project agents and playbooks into `.pancode/`, skip broken symlinks without dropping an exported tree, and stage extension packages in the PanCode cache directory instead of the system temp directory.
+- Share archive import now accepts only the settings leaves that archive export writes and lists each changed settings leaf in the import plan even when `--force` is passed.
+- Memory path checks now follow dangling symlinks and refuse unresolvable symlink loops when deciding whether a command argument or claim stays inside the repository or scratch root.
+- Parked task-bank snapshots and history-review cursors are now written with `0600` permissions like the other memory files, and memory records proposed from claims now redact secret-shaped strings in the claim text and check name before storing them.
+- Task memory handoff seeding and its startup notice now resolve `.pancode/handoffs` from the project root, so sessions started inside a subdirectory find handoffs written at the repository root.
+- A failed memory store write no longer parks the memory guardian as a budget skip: saved-history replay now defers failed files to the next process while continuing, and history mining backs off without repeating the model call, so lesson capture, hygiene and remaining history work keep running between turns.
+- Guardian-approved command lessons now stay approved after many reminder-confirmed sessions instead of being demoted back to notes when newer reminder confirmations push their original approving verdicts out of the 32-verdict window.
+- Conversational lines such as "Forget about it" no longer match and forget a memory that happens to contain those letters inside another word, because non-exact typed forget requests now require at least one content term and whole-word matching.
+- Hourly memory hygiene now preserves unknown or damaged lines in `decisions.jsonl` instead of dropping them when trimming old undo snapshots, and new memory decisions start on a fresh line if the file ended with an incomplete line.
+- `systemOne.engines.<name>.kind` now selects the engine wire kind in System One route resolution, so declaring `kind: llm` on a decide-capable connection uses the chat wire and declaring an incompatible kind on a runtime reports it as unavailable.
+- Observe-only `on_compaction` command hooks now run through the asynchronous process-group command runner instead of blocking the event loop synchronously, so a slow hook, a grandchild holding stdout or a child that ignores `SIGTERM` no longer freezes the TUI during compaction.
+- `git switch -f`, `git switch --force` and `git switch --discard-changes` now take an immediate workspace snapshot before running, so `/rewind` keeps edits made earlier in the turn.
+- Project settings hot reload now works when PanCode starts in a subfolder of a repository, watching the project `.pancode/` directory that the layered settings reader resolves rather than only `cwd/.pancode`.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
 
@@ -24,6 +74,11 @@
 - A failing `/context init --accept` now releases the context operation lock so later context commands keep working in the same session.
 - `context init --accept` resolves proposal targets against the project directory and refuses linked handbook files or parent directories that resolve outside the project.
 
+- `fleet land` previews now write their temporary git index under `scratch/land-index/` in the state directory instead of the system temp directory.
+- Task worktree creation now removes the worktree and branch it just created if writing the claim file fails, so a failed claim write no longer leaves an unrecoverable worktree and branch behind.
+- Network errors from `web_fetch` no longer repeat the `web_fetch:` prefix, and `web_read` errors now name `web_read` instead of `web_fetch`.
+- When a summary API request for an arXiv, GitHub or GitLab tree URL fails, `web_fetch` and `web_read` now fall back to fetching the requested page directly instead of failing the call.
+- `web_fetch` and `web_read` keep their default `User-Agent`, `Accept` and `Accept-Language` headers across cross-origin redirects while still dropping caller-supplied headers, so redirects such as `http://` to `https://` or an apex domain to `www.` no longer go out without a user agent.
 - The first prompt in a new terminal session is sent to the model again; since 0.9.10 it was recorded and nothing answered until a second prompt.
 - On Windows with no `VISUAL` or `EDITOR` set, PanCode picks an editor only among the file types `PATHEXT` names, so it no longer hands an extensionless script such as Git's `vi` to the command shell.
 - On Linux, quitting PanCode stops a process group a finished command left running only while a process that command started still holds it, so a group number the system has since handed to another program is left alone.
@@ -88,6 +143,11 @@
 - `pancode claims list --check <id>` no longer filters disputes by comparing the check id to a file path; disputes name no check, so it lists none and the help says so. With `--json` it now selects disputes and imported claims by the check as the text listing does.
 - `pancode doctor` no longer fails its storage check when a running session renames a state file while doctor measures it. `pancode fleet status` on a host that shares its state directory with another no longer shows the other host's running runs as `dead`.
 - `pancode fleet --help` lists `transfer` with the other subcommands.
+- When you have connections but no chat route, a chat-capable connection you add through Guided setup in `pancode configure` becomes your chat connection, so the bare `pancode` start that sent you to setup goes on into the session instead of stopping with "Configuration did not complete". A chat route you turned off stays off, and the review before Save says which of the two happens.
+- `pancode configure` no longer stops answering keys in PowerShell and Windows Terminal after you press Esc on one screen and move on: arrows, Enter, Esc, q and Ctrl+C keep working on every screen.
+- The numbered `pancode configure` menus without arrow keys (a pipe or `TERM=dumb`) list one way out at the top level instead of both "b. quit" and "q. Quit".
+- When a Guided setup test request fails, the key legend says Esc goes back, which is what it does; it said "Esc review".
+- After a connection is saved, `pancode configure` lists the computed default routes one per line instead of running them together in one paragraph, and no longer shows a new connection as the saved chat route when you turned chat off.
 
 ## 0.9.10 - 2026-12-13
 

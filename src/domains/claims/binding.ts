@@ -3,6 +3,7 @@
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { SettledRunRecord } from "../telemetry/run-record.js";
 import { readVerifiedRun } from "../telemetry/run-record.js";
+import { short } from "./capture.js";
 import type { ClaimRecord } from "./types.js";
 
 /**
@@ -23,10 +24,6 @@ export type ClaimSealBinding =
 type SealedCheck = NonNullable<
 	Extract<NonNullable<SettledRunRecord["result"]>, { state: "resolved" }>["value"]["hostVerification"]
 >["checks"][number];
-
-function short(digest: string): string {
-	return digest.slice(0, 12);
-}
 
 function sameStrings(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
 	return left.length === right.length && left.every((part, index) => part === right[index]);

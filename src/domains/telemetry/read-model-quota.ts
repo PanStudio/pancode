@@ -133,7 +133,12 @@ export function foldAccountQuota(records: readonly TelemetryRecord[]): Map<strin
 	for (const record of records) {
 		if (record.k !== "quota.read") continue;
 		const account = quotaAccount(record.data);
-		byAccount.set(account, [...(byAccount.get(account) ?? []), record.data]);
+		let readings = byAccount.get(account);
+		if (!readings) {
+			readings = [];
+			byAccount.set(account, readings);
+		}
+		readings.push(record.data);
 	}
 	const folded = new Map<string, AccountQuota>();
 	for (const [account, readings] of byAccount) {

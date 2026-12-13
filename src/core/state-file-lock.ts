@@ -324,7 +324,7 @@ export function withStateFileLockSync<T>(targetPath: string, fn: () => T, option
 		makeDirectorySync(dirname(lockPath));
 		const deadlineMs = performance.now() + timeoutMs;
 		for (let attempt = 1; ; attempt += 1) {
-			token = tryAcquire(lockPath);
+			token = tryAcquire(lockPath, options.note);
 			if (token !== null) break;
 			options.signal?.throwIfAborted();
 			if (performance.now() > deadlineMs) throw timeoutError(lockPath, timeoutMs);

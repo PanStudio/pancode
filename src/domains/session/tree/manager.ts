@@ -31,8 +31,8 @@ import { forgetCachedListing } from "../listing-cache.js";
  * Domain-level tree-file helpers. Operates directly on the on-disk artifacts
  * the engine writer owns (`current.jsonl`, `meta.json`) for the
  * non-current session cases that the higher-level SessionContract methods
- * need: /tree rendering for arbitrary sessions, editLabel on another session,
- * deleteSession tombstoning.
+ * need: /tree rendering for arbitrary sessions, at-rest session updates, and
+ * deleteSession removal.
  *
  * For the *current* session, writes flow through `SessionManagerState.writer`
  * (via manager.appendEntry / checkpoint). This module only handles the
@@ -111,8 +111,8 @@ function labelFields(entry: SessionEntry): { targetTurnId: string; timestamp: st
 
 /**
  * Append a single SessionEntry line to an arbitrary session's
- * `current.jsonl`. Intended for the not-current session case in editLabel;
- * the current-session case goes through the engine writer.
+ * `current.jsonl`. Used by at-rest session updates (such as naming another
+ * session); the current-session case goes through the engine writer.
  */
 export function appendEntryToSessionFile(sessionId: string, entry: SessionEntry): void {
 	const meta = readSessionMeta(sessionId);
@@ -124,7 +124,7 @@ export function appendEntryToSessionFile(sessionId: string, entry: SessionEntry)
  * Destructively remove the entire session directory (current.jsonl,
  * meta.json, plus any sidecars the engine adds in future) and
  * what extensions and its agent ledgers kept for the session under the state directory.
- * Used by deleteSession when `keepFiles` is not requested.
+ * Used by deleteSession.
  */
 export function removeSessionDirectory(sessionId: string, closing?: PancodeSessionWriter): void {
 	const dir = tombstoneSession(sessionId, closing);
@@ -160,7 +160,7 @@ export function readSessionMetaLenient(metaPath: string): Partial<PancodeSession
  * so a concurrent resume cannot lose its ledger. Never reads `current.jsonl`.
  * Only this bundle's parked writer can give up its own claim, before its close starts publishing files.
  */
-export function tombstoneSession(sessionId: string, closing?: PancodeSessionWriter): string {
+function tombstoneSession(sessionId: string, closing?: PancodeSessionWriter): string {
 	const dir = findSessionDir(sessionId);
 	const metaPath = join(dir, "meta.json");
 	return withStateFileLockSync(metaPath, () => {

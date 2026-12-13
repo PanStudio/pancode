@@ -62,7 +62,7 @@ export const RUN_SCRIPT_DEFAULT_INTERPRETER_ARGS: Readonly<Record<RunScriptInter
  * name is the only ToolName a module outside core/tool-names.ts can mint; the
  * bootstrap replaces it with the builtin constant when it registers the tool.
  */
-export const RUN_SCRIPT_TOOL_NAME = "run_script" as string as DynamicToolName;
+const RUN_SCRIPT_TOOL_NAME = "run_script" as string as DynamicToolName;
 
 export const ENV_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/u;
 

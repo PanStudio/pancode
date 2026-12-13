@@ -4,7 +4,7 @@
 import { readPancodeVersionLabel } from "../../core/build-info.js";
 import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/defaults.js";
 import { mainRoute, setRoute } from "../../core/route-layers.js";
-import { buildRouteTableSnapshot } from "../../core/route-rows.js";
+import { buildRouteTableSnapshot, routeConnectionLookup } from "../../core/route-rows.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { createRoutingNoticeGate } from "../../core/session-routing.js";
@@ -63,6 +63,7 @@ function createAcpRoutesControl(input: {
 				{ settings, statuses: input.providers.list(), agents, knowledgeBase: input.providers.knowledgeBase },
 				input.dispatch?.routeBreakers?.(),
 			),
+			connectionFor: routeConnectionLookup(settings.connections, (id) => input.providers.getRuntime(id)?.tier),
 			orderMeasured: createMeasuredRouteOrderer(),
 		});
 	};
