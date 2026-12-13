@@ -127,9 +127,18 @@ function sameHomeStamp(a: HomeStamp, b: HomeStamp): boolean {
 	return a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
 }
 
+// A `-dev` checkout build is not a release, so it never becomes the recorded
+// version of a home it shares with an installed one. Stamping `0.6.0-dev`
+// would make the installed 0.5.9 read an upgrade from a version it never
+// shipped, and doctor, upgrade and the one-time notice all key on this field.
+// A home the dev build creates still records its own version.
+function resolveRecordedVersion(installMetadata: InstallMetadata | null, runningVersion: string): string {
+	return installMetadata !== null && isDevVersion(runningVersion) ? installMetadata.version : runningVersion;
+}
+
 function installMetadataNeedsWrite(installMetadata: InstallMetadata | null, runningVersion: string): boolean {
 	if (installMetadata === null) return true;
-	const currentVersion = isDevVersion(runningVersion) ? installMetadata.version : runningVersion;
+	const currentVersion = resolveRecordedVersion(installMetadata, runningVersion);
 	return (
 		installMetadata.version !== currentVersion ||
 		installMetadata.platform !== process.platform ||
@@ -150,13 +159,7 @@ function ensureInstallMetadata(
 	// process's noticedVersion after an upgrade.
 	withStateFileLockSync(installPath, () => {
 		const installMetadata = readInstallMetadata(installPath);
-		// A `-dev` checkout build is not a release, so it never becomes the recorded
-		// version of a home it shares with an installed one. Stamping `0.6.0-dev`
-		// would make the installed 0.5.9 read an upgrade from a version it never
-		// shipped, and doctor, upgrade and the one-time notice all key on this field.
-		// A home the dev build creates still records its own version.
-		const currentVersion =
-			installMetadata !== null && isDevVersion(runningVersion) ? installMetadata.version : runningVersion;
+		const currentVersion = resolveRecordedVersion(installMetadata, runningVersion);
 		if (!installMetadata) {
 			const payload: InstallMetadata = {
 				version: currentVersion,
@@ -168,11 +171,7 @@ function ensureInstallMetadata(
 			};
 			safeResourceWrite(installPath, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
 			created.push(installPath);
-		} else if (
-			installMetadata.version !== currentVersion ||
-			installMetadata.platform !== process.platform ||
-			installMetadata.nodeVersion !== process.version
-		) {
+		} else if (installMetadataNeedsWrite(installMetadata, runningVersion)) {
 			// A downward version move drops upgradedFrom/upgradedAt so notice, doctor and rollback never
 			// mistake a newer version for an upgrade source; a node or platform change alone keeps the earlier transition.
 			const movedDown =
