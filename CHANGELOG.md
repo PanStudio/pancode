@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- An `agy acp` peer's private launch directories now live under PanCode's cache directory (`run/agy/`) instead of the system temp directory; an entry `TMPDIR` still relocates them.
+- A worker run that declared part of its assignment open and kept its changes reads `partial, changes kept` in `/fleet`, the footer, `monitor` and `collect` (with its own `partial=` count), instead of the red `failed` a crashed run shows.
+- A worker that finished everything its task asked for no longer settles as failed for listing checks the task forbade: its guidance says excluded work is not open work, and a partly done declaration whose every item is typed `out_of_scope` settles as done with those items kept in the detail.
+- A dispatched worker whose write roots name a file exactly can now delete it: it records `limitation` with reason `remove` and the paths, and PanCode removes each admitted file when the run ends, where a shell `rm` failed with a read-only file system and the run ended partly done.
 - The web app shows the same What's new page once per browser after an upgrade (unless `interface.whatsNew` is off), and Help has a What's new button.
 - The web app's route picker is now the same model list as the terminal's, in the same order, with the filter, `Tab` for every model and the thinking level chosen on the row, and it no longer probes the connection or changes while open.
 - The first terminal start after an upgrade opens a short "What's new" page covering every release you skipped, written as a `### What's new` block at the top of each CHANGELOG section; `/whatsnew` reopens it, `interface.whatsNew: false` stops it, and the one-line "upgraded X to Y" notice is gone.

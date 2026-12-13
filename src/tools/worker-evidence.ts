@@ -13,6 +13,7 @@ import { checkoutHead } from "../core/project-root.js";
 import type { EvidenceAssessed } from "../core/telemetry/evidence-schemas.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import type { RunResultObject, RunSettled } from "../core/telemetry/run-schemas.js";
+import { isPartialWorkOutcomeCode } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { RESULT_SUMMARY_MAX_BYTES_CEILING } from "../domains/agents/result-contract-allowance.js";
 import { resultContractAuthorship } from "../domains/agents/result-contract-builder-report.js";
@@ -645,6 +646,10 @@ export function workerTextNonEvidenceNotices(
 			answerText.length > 0
 				? "non-evidence: the worker exhausted its tool-call cap; the text above is a partial synthesis, not verified results."
 				: "non-evidence: the worker exhausted its tool-call cap before a final synthesis was captured.",
+		);
+	} else if (isPartialWorkOutcomeCode(facts.outcomeCode)) {
+		notices.push(
+			"partial-result: the worker declared part of its assignment open and its changes were kept; check what it changed and what it left before relying on the text above.",
 		);
 	} else if (failedRun) {
 		notices.push(

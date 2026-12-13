@@ -2,16 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { hostname } from "node:os";
 import path from "node:path";
 import { antigravityCertificateEnv, antigravityProfile } from "../core/antigravity-profile.js";
 import type { DelegationAgentConfig } from "../core/defaults.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { processAlive, processBirthToken, processIdentityAlive } from "../core/process-identity.js";
 import { GENERATED_TOOL_ENV_KEYS } from "../core/tool-env-controls.js";
+import { pancodeCacheDir } from "../core/xdg.js";
 
-/** PanCode-owned directory (0700, one per user) under the temp root that holds one `run-*` dir per agy launch. */
-const ROOT_NAME = "pancode-agy";
+/** Per-user directory name under an entry-supplied `TMPDIR`, which may be shared across accounts. */
+const RELOCATED_ROOT_NAME = "pancode-agy";
 const RUN_PREFIX = "run-";
 const MARKER = "owner.json";
 /**
@@ -54,11 +55,20 @@ function pidNamespace(): string | null {
 	}
 }
 
-/** Create this user's root 0700, or accept an existing one only when it is a real directory this user owns. */
-function ownedRoot(parent: string): string {
+/** Default launch root under PanCode's cache directory: disposable, per-user, and short for Unix sockets. */
+function defaultRoot(): string {
+	return path.join(pancodeCacheDir(), "run", "agy");
+}
+
+/** Per-user launch root inside an entry-configured `TMPDIR`, so another account in a shared dir never blocks a launch. */
+function relocatedRoot(parent: string): string {
 	const uid = process.getuid?.();
-	// Per user, so another account's root in a shared temp dir never blocks a launch.
-	const root = path.join(parent, uid === undefined ? ROOT_NAME : `${ROOT_NAME}-${uid}`);
+	return path.join(parent, uid === undefined ? RELOCATED_ROOT_NAME : `${RELOCATED_ROOT_NAME}-${uid}`);
+}
+
+/** Create the launch root 0700, or accept an existing one only when it is a real directory this user owns. */
+function ownedRoot(root: string): string {
+	const uid = process.getuid?.();
 	makeDirectorySync(root, 0o700);
 	const stat = lstatSync(root);
 	if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid))
@@ -139,7 +149,7 @@ export function prepareAntigravityLaunch(
 	Object.assign(env, FORCED, antigravityCertificateEnv(env, process.env));
 	const { args, profileDir } = antigravityProfile(agent, env.HOME, cwd);
 	// An entry TMPDIR relocates the PanCode-owned root; the entry's directory itself is never scanned.
-	const root = ownedRoot(env.TMPDIR ? env.TMPDIR : tmpdir());
+	const root = ownedRoot(env.TMPDIR ? relocatedRoot(env.TMPDIR) : defaultRoot());
 	const namespace = pidNamespace();
 	const sweep = sweepOrphans(root, namespace);
 	const dir = mkdtempSync(path.join(root, RUN_PREFIX));

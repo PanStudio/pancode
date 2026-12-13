@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	type CollectiveView,
@@ -126,9 +127,10 @@ interface CollectRow {
 	run: RunEnvelope | null;
 }
 
-/** How a row's run ended, or that its ledger row is gone. */
+/** How a row's run ended, or that its ledger row is gone; a declared partial with kept changes is not a crash. */
 function rowState(row: CollectRow) {
-	return row.run === null ? "missing" : (row.run.outcome ?? row.run.status);
+	if (row.run === null) return "missing";
+	return isPartialWorkOutcomeCode(row.run.outcomeCode) ? PARTIAL_WORK_SHORT_LABEL : (row.run.outcome ?? row.run.status);
 }
 
 interface CollectedRunRow extends CollectRow {
@@ -149,7 +151,7 @@ function collectRunLine(row: CollectedRunRow, dispatch: DispatchContract): strin
 	const run = row.run;
 	const lines = run
 		? [
-				`- ${run.id} agent=${run.agentId} state=${run.outcome ?? run.status} host=${run.host?.id ?? "local"} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
+				`- ${run.id} agent=${run.agentId} state=${isPartialWorkOutcomeCode(run.outcomeCode) ? `${PARTIAL_WORK_SHORT_LABEL} (${PARTIAL_WORK_LABEL})` : (run.outcome ?? run.status)} host=${run.host?.id ?? "local"} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
 			]
 		: [`- ${row.runId} agent=${row.agentId} state=missing (ledger row pruned; its run journal may still exist)`];
 	if (row.assignmentId !== null) {
@@ -376,6 +378,7 @@ export async function collectRuns(
 			(row.run.outcome !== undefined && row.run.outcome !== "succeeded" && row.run.outcome !== null),
 	);
 	const missing = rows.filter((row) => row.run === null);
+	const partial = failed.filter((row) => isPartialWorkOutcomeCode(row.run?.outcomeCode));
 	// Every run is terminal here, so the board is what the peers finished with,
 	// and a closed board still renders, so a repeated collect answers the same
 	// way as the first.
@@ -400,7 +403,7 @@ export async function collectRuns(
 	);
 	const recoveredCount = new Set(failedAttempts.map((entry) => entry.recoveredBy)).size;
 	const head = [
-		`collect complete for ${scope}: total=${rows.length} failed=${failed.length}${missing.length > 0 ? ` missing=${missing.length}` : ""}${recoveredCount > 0 ? ` recovered=${recoveredCount}` : ""}`,
+		`collect complete for ${scope}: total=${rows.length} failed=${failed.length - partial.length}${partial.length > 0 ? ` partial=${partial.length}` : ""}${missing.length > 0 ? ` missing=${missing.length}` : ""}${recoveredCount > 0 ? ` recovered=${recoveredCount}` : ""}`,
 		// Every run is named up front: per-run detail below can be long, and the batch cap cuts runs to pointers.
 		`runs: ${rows.map((row) => `${row.runId}=${rowState(row)}`).join(" ")}`,
 		...rows.flatMap((row) =>

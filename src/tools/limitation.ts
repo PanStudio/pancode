@@ -19,6 +19,7 @@ export const LIMITATION_REASONS = [
 	"out-of-scope",
 	"environment",
 	"write-root",
+	"remove",
 	"other",
 ] as const;
 
@@ -79,6 +80,8 @@ const LIMITATION_REASON_MEANINGS: Readonly<Record<LimitationReason, string>> = {
 	environment: "it cannot run here",
 	"write-root":
 		"the change needs the listed paths, which lie outside your write roots, so stop before editing and the coordinator can widen the roots and continue",
+	remove:
+		"a dispatched worker cannot delete the listed files from a shell command because its write roots name them exactly, so PanCode removes them when the run ends",
 	other: "none of the above",
 };
 
@@ -140,7 +143,8 @@ export const limitationTool: ToolSpec = {
 		}),
 		paths: Type.Optional(
 			Type.Array(Type.String(), {
-				description: "Repository-relative paths left unverified, or for write-root the paths you need to write.",
+				description:
+					"Repository-relative paths left unverified, for write-root the paths you need to write, or for remove the files to delete.",
 			}),
 		),
 	}),
