@@ -1556,11 +1556,21 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	};
 
 	const setFocused = (next: boolean): void => {
-		if (focused === next) return;
+		const closedRailMenu = !next && openMenuTarget !== null;
+		if (!next) {
+			openMenuTarget = null;
+			menuReturnKey = null;
+		}
+		const closedFolderMenu = !next && data.folders()?.closeMenu() === true;
+		if (focused === next) {
+			if (closedRailMenu) repaint();
+			return;
+		}
 		focused = next;
 		menuReturnKey = null;
 		options.onFocusChange?.();
-		options.requestRender();
+		if (closedRailMenu) repaint();
+		else if (!closedFolderMenu) options.requestRender();
 	};
 
 	const data = createRailData({
@@ -1758,7 +1768,9 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		// Losing the pane or narrow-collapsing gives the keyboard back for good: a later grow restores the rail, not its focus.
 		if (focused && !canExpand()) {
 			focused = false;
+			openMenuTarget = null;
 			menuReturnKey = null;
+			data.folders()?.closeMenu();
 		}
 		return focused && expanded && canExpand();
 	};
@@ -1980,8 +1992,6 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			if (outside === null) return;
 			if (hover(null, null, null)) options.requestRender();
 			if (outside !== "pressed") return;
-			closeMenu();
-			data.folders()?.closeMenu();
 			setFocused(false);
 		},
 		dispose(): void {

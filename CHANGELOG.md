@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Moving focus away from the side rail now closes any open rail or folder popup menu.
+- Agent mail delivery no longer steers or queues messages into a cancelling run or another session while a session switch is under way.
+- After `/cwd` or Fork here into another folder, the thread header above the composer now shows the new folder alongside the home folder with the live session marked.
+
 - Workspace trust lookup for `.pancode/safety.yaml` now uses the same bounded directory walk as safety policy loading instead of climbing to the filesystem root.
 - Old-style `tar` flag words such as `tar cLf` are now parsed the same way as dash-clustered `tar -cLf` for symlink following and archive operands.
 - Bash policy evaluation now checks trusted project commands and working-directory boundaries before raising the hidden-content confirmation prompt.

@@ -42,6 +42,8 @@ interface MailDeliveryDeps {
 	/** Late-bound: the loop's API exists once composition returns. */
 	api(): ChatLoop;
 	isStreaming(): boolean;
+	/** True while the active run is being cancelled (for example during a session switch settlement). */
+	isCancelling?(): boolean;
 	/** The queue entry's id, or null when the run could not take it (it ended in the same instant). */
 	queueFollowUp(text: string, origin: string): string | null;
 	steer(text: string, origin: string): string | null;
@@ -95,6 +97,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	const spared = new Set<string>();
 	let turnInFlight = false;
 	let unsubscribe: (() => void) | null = null;
+	let unsubscribeReset: (() => void) | null = null;
 
 	const taskIdOf = (task: string): string => task.slice(task.indexOf("\n") + 1);
 	const spareSiblings = (expired: string): void => {
@@ -163,9 +166,11 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		}
 		if (event.type !== "agent_end" || event.retryPending !== undefined) return;
 		const failure = runFailureNote(event);
+		const eventHost = host;
 		// The loop resubmits stranded entries from the same settle; read the state once that has run.
 		setImmediate(() => {
-			if (disposed || deps.isStreaming()) return;
+			if (disposed || deps.isStreaming() || host === null || host !== eventHost || deps.sessionId() !== host.sessionId)
+				return;
 			const outcome = failure === null ? "done" : "failed";
 			const note = (failure ?? "the run that carried it ended without a status report").slice(0, 2000);
 			const stillQueued = new Set(
@@ -189,7 +194,9 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		if (disposed) return;
 		if (unsubscribe === null) {
 			try {
-				unsubscribe = deps.api().onEvent(onEvent);
+				const api = deps.api();
+				unsubscribe = api.onEvent(onEvent);
+				unsubscribeReset = api.onSessionReset?.(() => reconcile()) ?? null;
 			} catch {
 				// The API is bound once composition returns; the next tick subscribes.
 			}
@@ -239,6 +246,11 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	const pump = (): void => {
 		const current = host;
 		if (disposed || current === null) return;
+		if (deps.sessionId() !== current.sessionId) {
+			reconcile();
+			return;
+		}
+		if (deps.isCancelling?.() === true) return;
 		pending = pending.filter((delivery) => delivery.task === undefined || current.taskOpen(delivery.task));
 		if (pending.length === 0) return;
 		if (deps.isStreaming()) {
@@ -325,6 +337,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		disposed = true;
 		clearInterval(timer);
 		unsubscribe?.();
+		unsubscribeReset?.();
 		void host?.close();
 		host = null;
 	};

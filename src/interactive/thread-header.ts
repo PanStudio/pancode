@@ -9,8 +9,9 @@
  * click does and Esc returns to the composer.
  */
 
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, normalize, resolve } from "node:path";
 import { GLYPH } from "../core/glyphs.js";
 import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
 import type { SessionMeta } from "../domains/session/contract.js";
@@ -37,6 +38,7 @@ import { pancodeTheme, RAIL_MARKS } from "./theme/index.js";
 import { collapseHomePath, fitPathLabel } from "./theme/labels.js";
 
 const SESSION_CHIPS = 3;
+const ATTACH_LABEL = "+ attach";
 
 export interface ThreadHeaderDeps {
 	/** The current thread with its live projection, or null before a session exists. May read the disk. */
@@ -86,6 +88,13 @@ interface Segment {
 	stop?: { key: string; action?: HeaderAction };
 }
 
+interface DisplayedFolder {
+	path: string;
+	key: string;
+	home: boolean;
+	liveHere: boolean;
+}
+
 export interface ThreadHeader extends RailFocusOwner {
 	readonly component: Component;
 	/** The current thread's title as last read, the terminal title PanTerm's thread tabs are found by. */
@@ -111,6 +120,114 @@ function expandFolder(text: string, cwd: string): string {
 	if (trimmed === "~") return homedir();
 	if (trimmed.startsWith("~/")) return join(homedir(), trimmed.slice(2));
 	return isAbsolute(trimmed) ? trimmed : resolve(cwd, trimmed);
+}
+
+function sessionKey(meta: SessionMeta | null): string | null {
+	return meta ? `${meta.id}\0${meta.cwd}` : null;
+}
+
+function normalizeFolder(folder: string): string {
+	const normalized = normalize(folder);
+	return normalized.length > 1 ? normalized.replace(/[\\/]+$/u, "") : normalized;
+}
+
+function realFolder(folder: string): string {
+	const normalized = normalizeFolder(folder);
+	try {
+		return normalizeFolder(realpathSync(normalized));
+	} catch {
+		return normalized;
+	}
+}
+
+function folderTag(folder: DisplayedFolder): string {
+	if (folder.home) return " (home)";
+	return folder.liveHere ? " (live)" : "";
+}
+
+/**
+ * Displayed thread folders: attached resource folders (keeping `resources.folders[0]` first as `(home)`),
+ * plus every distinct member folder and the current session's cwd, deduplicated by canonical key.
+ * When the live session runs in a non-home folder, place it right after home so narrow terminals keep both visible.
+ */
+function collectFolders(
+	attachedFolders: readonly string[],
+	memberFolders: readonly string[],
+	currentCwd: string | undefined,
+	folderKey: (folder: string) => string,
+): DisplayedFolder[] {
+	const currentKey = currentCwd ? folderKey(currentCwd) : null;
+	const seen = new Set<string>();
+	const folders: DisplayedFolder[] = [];
+	const push = (path: string | undefined, home: boolean): void => {
+		if (!path) return;
+		const key = folderKey(path);
+		if (seen.has(key)) return;
+		seen.add(key);
+		folders.push({ path, key, home, liveHere: currentKey !== null && key === currentKey });
+	};
+	for (const [index, folder] of attachedFolders.entries()) push(folder, index === 0);
+	push(currentCwd, false);
+	for (const folder of memberFolders) push(folder, false);
+	const liveIndex = folders.findIndex((folder) => folder.liveHere);
+	const liveSlot = folders[0]?.home ? 1 : 0;
+	if (liveIndex > liveSlot) {
+		const [liveFolder] = folders.splice(liveIndex, 1);
+		if (liveFolder) folders.splice(liveSlot, 0, liveFolder);
+	}
+	return folders;
+}
+
+/** Path-label cell budgets for each displayed folder, accounting for icons, tags, gaps and `+ attach`. */
+function folderLabelRooms(folders: readonly DisplayedFolder[], folderRoom: number): number[] {
+	if (folders.length === 0) return [];
+	const prefixWidth = visibleWidth(GLYPH.threadFolder) + 1;
+	const attachExtra = 2 + visibleWidth(ATTACH_LABEL);
+	const rawWidths = folders.map((folder) => visibleWidth(collapseHomePath(folder.path)));
+	const chromeWidths = folders.map((folder) => prefixWidth + visibleWidth(folderTag(folder)));
+	let fitCount = Math.min(folders.length, 3);
+	let labelBudget = 0;
+	for (; fitCount >= 1; fitCount -= 1) {
+		const fixed = chromeWidths.slice(0, fitCount).reduce((sum, w) => sum + w, 0) + 2 * (fitCount - 1);
+		const withAttach = folderRoom - fixed - attachExtra;
+		if (withAttach >= fitCount * 10) {
+			labelBudget = withAttach;
+			break;
+		}
+		const withoutAttach = folderRoom - fixed;
+		if (withoutAttach >= fitCount * 8 || fitCount === 1) {
+			labelBudget = Math.max(4, withoutAttach);
+			break;
+		}
+	}
+	const rooms = new Array<number>(folders.length).fill(Math.max(8, Math.floor(labelBudget / Math.max(1, fitCount))));
+	const active = Array.from({ length: fitCount }, (_, index) => index);
+	let remaining = labelBudget;
+	while (active.length > 0) {
+		const share = Math.floor(remaining / active.length);
+		let settled = false;
+		for (let i = active.length - 1; i >= 0; i -= 1) {
+			const idx = active[i];
+			if (idx === undefined) continue;
+			const needed = rawWidths[idx] ?? 0;
+			if (needed <= share) {
+				rooms[idx] = needed;
+				remaining -= needed;
+				active.splice(i, 1);
+				settled = true;
+			}
+		}
+		if (!settled) {
+			const base = Math.max(1, Math.floor(remaining / active.length));
+			let extra = Math.max(0, remaining - base * active.length);
+			for (const idx of active) {
+				rooms[idx] = base + (extra > 0 ? 1 : 0);
+				if (extra > 0) extra -= 1;
+			}
+			break;
+		}
+	}
+	return rooms;
 }
 
 /** Lays segments from column `from`, recording each stop's columns, until `room` runs out. */
@@ -146,10 +263,20 @@ function enterWord(action: HeaderAction | undefined, currentId: string | undefin
 
 export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	let entry: GoalEntry | null = null;
-	/** The session the last read was for: a resume at startup or a switch announces itself on no bus event. */
+	/** The session id and cwd the last read was for: a resume, switch or `/cwd` move may fire no bus event. */
 	let readFor: string | null | undefined;
 	/** Members open in some process, read with the thread so a frame never touches the live registry. */
 	let live: ReadonlySet<string> = new Set();
+	/** Normalized folder -> real path, precomputed in `reload` so `layout` never does filesystem I/O. */
+	let canonicalFolders: ReadonlyMap<string, string> = new Map();
+	const folderKey = (folder: string): string => {
+		const normalized = normalizeFolder(folder);
+		return canonicalFolders.get(normalized) ?? normalized;
+	};
+	const isAttachedFolder = (thread: GoalEntry, path: string): boolean => {
+		const target = folderKey(path);
+		return (thread.thread.resources?.folders ?? []).some((folder) => folderKey(folder) === target);
+	};
 	/** The last frame's stops, left to right and row by row: the keyboard's order and the pointer's targets. */
 	let stops: Stop[] = [];
 	let pending: NodeJS.Immediate | undefined;
@@ -179,14 +306,27 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	const reload = (rescan: boolean): void => {
 		if (disposed) return;
 		try {
-			readFor = deps.current()?.id ?? null;
+			const current = deps.current();
+			readFor = sessionKey(current);
 			entry = deps.read(rescan);
-			const currentId = deps.current()?.id;
-			live = new Set(
+			const currentId = current?.id;
+			const nextLive = new Set(
 				(entry?.row.members ?? [])
 					.filter((meta) => meta.id === currentId || sessionLiveOwner(meta) !== null)
 					.map((meta) => meta.id),
 			);
+			if (currentId !== undefined) nextLive.add(currentId);
+			live = nextLive;
+			const nextCanonical = new Map<string, string>();
+			const recordFolder = (folder: string | undefined): void => {
+				if (!folder) return;
+				const normalized = normalizeFolder(folder);
+				if (!nextCanonical.has(normalized)) nextCanonical.set(normalized, realFolder(normalized));
+			};
+			for (const folder of entry?.thread.resources?.folders ?? []) recordFolder(folder);
+			for (const folder of entry?.row.folders ?? []) recordFolder(folder);
+			recordFolder(current?.cwd);
+			canonicalFolders = nextCanonical;
 		} catch {
 			// An unreadable thread keeps the last header; the rail and /resume report the store's error.
 		}
@@ -299,11 +439,14 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		if (blocked) deps.notify(blocked);
 	};
 
-	// Left-click shows the folder in the rail; the menu, reached by right-click or where no rail shows it, detaches.
-	const folderMenu = async (path: string): Promise<void> => {
-		const detach = `Detach ${collapseHomePath(path)}`;
-		if ((await ask("Folder", collapseHomePath(path), [detach]))?.option === detach)
-			edit({ kind: "detach", folder: path });
+	// Left-click shows the folder in the rail; the menu, reached by right-click or where no rail shows it, detaches
+	// an attached resource folder or offers to attach a member-session folder not yet recorded on the thread.
+	const folderMenu = async (thread: GoalEntry, path: string): Promise<void> => {
+		const label = collapseHomePath(path);
+		const attached = isAttachedFolder(thread, path);
+		const verb = attached ? `Detach ${label}` : `Attach ${label}`;
+		if ((await ask("Folder", label, [verb]))?.option === verb)
+			edit(attached ? { kind: "detach", folder: path } : { kind: "attach", folder: path });
 	};
 
 	const run = async (action: HeaderAction, button: "left" | "right"): Promise<void> => {
@@ -320,7 +463,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 				case "folder":
 					// The rail takes the keyboard to show the folder, so the header lets go of it.
 					if (button === "left" && deps.revealFolder?.(action.path)) return blur();
-					return await folderMenu(action.path);
+					return await folderMenu(thread, action.path);
 				case "attach": {
 					const answer = await ask("Attach folder", "Folder to attach to this thread (absolute or ~/path)", [], true);
 					if (answer?.text) edit({ kind: "attach", folder: expandFolder(answer.text, process.cwd()) });
@@ -365,7 +508,8 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 
 	const layout = (width: number): string[] => {
 		stops = [];
-		if ((deps.current()?.id ?? null) !== readFor) schedule();
+		const current = deps.current();
+		if (sessionKey(current) !== readFor) schedule();
 		const thread = entry;
 		if (!thread || width < 20) return [];
 		const theme = pancodeTheme();
@@ -407,16 +551,22 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const webChip = webLabel ? `  ${banded("web", theme.fg("commandHint", webLabel))}` : "";
 		const row1 = truncateToWidth(`${left1}${" ".repeat(gap1)}${chip}${webChip}`, width, GLYPH.ellipsis);
 
-		const folders = thread.thread.resources?.folders ?? [];
-		const members = [...row.members].sort((a, b) => activity(b).localeCompare(activity(a)));
-		const currentId = deps.current()?.id;
-		const shownMembers = members.slice(0, SESSION_CHIPS);
+		const currentId = current?.id;
+		const existingCurrent = currentId === undefined ? undefined : row.members.find((meta) => meta.id === currentId);
+		const currentMember = current ? (existingCurrent ? { ...existingCurrent, ...current } : current) : undefined;
+		const otherMembers = row.members
+			.filter((meta) => meta.id !== currentId)
+			.sort((a, b) => activity(b).localeCompare(activity(a)));
+		const shownMembers = currentMember
+			? [currentMember, ...otherMembers.slice(0, SESSION_CHIPS - 1)]
+			: otherMembers.slice(0, SESSION_CHIPS);
 		const sessionSegments: Segment[] =
 			shownMembers.length > 0
 				? [{ text: theme.fg("metadata", shownMembers.length === 1 ? "session " : "sessions ") }]
 				: [];
 		for (const [index, meta] of shownMembers.entries()) {
-			const word = `#${short(meta.id)}${live.has(meta.id) ? " live" : ""}`;
+			const isLive = meta.id === currentId || live.has(meta.id);
+			const word = `#${short(meta.id)}${isLive ? " live" : ""}`;
 			const key = `session:${meta.id}`;
 			if (index > 0) sessionSegments.push({ text: theme.fg("separator", ` ${GLYPH.sep} `) });
 			sessionSegments.push({
@@ -431,23 +581,26 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		}
 		const sessionsWidth = sessionSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
 		const folderRoom = Math.max(0, width - sessionsWidth - 2);
+		const folders = collectFolders(thread.thread.resources?.folders ?? [], row.folders, current?.cwd, folderKey);
+		const labelRooms = folderLabelRooms(folders, folderRoom);
 		const folderSegments: Segment[] = [];
-		const chipRoom = Math.max(12, Math.floor(folderRoom / Math.max(1, Math.min(folders.length, 3))) - 4);
 		for (const [index, folder] of folders.entries()) {
-			const label = fitPathLabel(collapseHomePath(folder), chipRoom);
-			const key = `folder:${folder}`;
+			const label = fitPathLabel(collapseHomePath(folder.path), labelRooms[index] ?? 12);
+			const key = `folder:${folder.key}`;
+			const tone = folder.liveHere && (folders.length > 1 || !folder.home) ? "selectedOption" : "workspacePath";
+			const tag = folderTag(folder);
 			folderSegments.push({
 				text: banded(
 					key,
-					`${theme.fg("workspacePath", `${GLYPH.threadFolder} ${label}`)}${index === 0 ? theme.fg("annotation", " (home)") : ""}`,
+					`${theme.fg(tone, `${GLYPH.threadFolder} ${label}`)}${tag ? theme.fg("annotation", tag) : ""}`,
 				),
-				stop: { key, action: { kind: "folder", path: folder } },
+				stop: { key, action: { kind: "folder", path: folder.path } },
 			});
 			folderSegments.push({ text: "  " });
 		}
 		if (folders.length === 0) folderSegments.push({ text: theme.fg("annotation", "no folder  ") });
 		folderSegments.push({
-			text: banded("attach", theme.fg("commandHint", "+ attach")),
+			text: banded("attach", theme.fg("commandHint", ATTACH_LABEL)),
 			stop: { key: "attach", action: { kind: "attach" } },
 		});
 		const left2 = lay(folderSegments, folderRoom, 1, stops);
