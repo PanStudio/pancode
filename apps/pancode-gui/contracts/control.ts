@@ -120,14 +120,6 @@ export const WatchedSessionActionBody = Type.Union([
 		{
 			subscriptionId: OpaqueId,
 			linkId: OpaqueId,
-			action: Type.Literal("rescue"),
-		},
-		closed,
-	),
-	Type.Object(
-		{
-			subscriptionId: OpaqueId,
-			linkId: OpaqueId,
 			action: Type.Literal("say"),
 			grantId: OpaqueId,
 			text: Type.String({ minLength: 1, maxLength: 8_192 }),
@@ -171,17 +163,6 @@ export const WatchedSessionActionBody = Type.Union([
 			action: Type.Literal("deny"),
 			grantId: OpaqueId,
 			requestId: OpaqueId,
-		},
-		closed,
-	),
-	Type.Object(
-		{
-			subscriptionId: OpaqueId,
-			linkId: OpaqueId,
-			action: Type.Literal("eligibility"),
-			grantId: OpaqueId,
-			targetLinkId: OpaqueId,
-			inputEligible: Type.Boolean(),
 		},
 		closed,
 	),

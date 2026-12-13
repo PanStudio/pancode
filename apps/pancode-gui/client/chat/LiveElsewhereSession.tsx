@@ -164,16 +164,6 @@ function WatchedControlActions({
 					Reclaim control
 				</button>
 			) : null}
-			{caps.canRescueHeadless ? (
-				<button
-					type="button"
-					className="primary"
-					disabled={busy}
-					onClick={() => onAction({ subscriptionId, linkId, action: "rescue" })}
-				>
-					Rescue headless run
-				</button>
-			) : null}
 			{caps.canHandover && caps.grantId !== null ? (
 				<>
 					<select

@@ -113,7 +113,10 @@ export function applyLiveObserveUpdate(state: LiveObserveState, update: AcpAttac
 			const next = event.control;
 			if (next.sessionId !== update.sessionId) return state;
 			if (state.linkId !== null && next.you !== null && next.you.linkId !== state.linkId) return state;
-			if (state.control !== null && next.seq <= state.control.seq) return state;
+			if (state.control !== null) {
+				if (state.control.mode === "ended" && next.mode !== "ended") return state;
+				if (next.seq <= state.control.seq) return state;
+			}
 			return { ...state, control: next };
 		}
 		case "approval.open":
@@ -143,7 +146,10 @@ export function applyLiveObserveControlResult(
 ): LiveObserveState {
 	if (!incoming || state.subscriptionId !== subscriptionId || state.linkId !== linkId) return state;
 	if (state.linkId !== null && incoming.you !== null && incoming.you.linkId !== state.linkId) return state;
-	if (state.control !== null && incoming.seq <= state.control.seq) return state;
+	if (state.control !== null) {
+		if (state.control.mode === "ended" && incoming.mode !== "ended") return state;
+		if (incoming.seq <= state.control.seq) return state;
+	}
 	return { ...state, control: incoming };
 }
 
@@ -157,7 +163,6 @@ export interface WatchedControlCapabilities {
 	readonly canAnswerQuestion: boolean;
 	readonly canHandover: boolean;
 	readonly canReclaim: boolean;
-	readonly canRescueHeadless: boolean;
 	/** Live named transfer targets reported by the host (never synthesized in the GUI). */
 	readonly targets: ReadonlyArray<AcpSessionControlLink>;
 }
@@ -188,7 +193,6 @@ export function watchedControlCapabilities(state: LiveObserveState): WatchedCont
 		canAnswerQuestion: holdsInput && control.permitted.answerQuestion,
 		canHandover: holdsInput && control.permitted.handover && targets.length > 0,
 		canReclaim: active && control.permitted.reclaim,
-		canRescueHeadless: active && control.permitted.rescueHeadless,
 		targets,
 	};
 }

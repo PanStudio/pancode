@@ -11,10 +11,8 @@ import {
 	ACP_ATTACH_JOIN_METHOD,
 	ACP_ATTACH_LEAVE_METHOD,
 	ACP_ATTACH_UPDATE_NOTIFICATION,
-	ACP_CONTROL_ELIGIBILITY_METHOD,
 	ACP_CONTROL_HANDOVER_METHOD,
 	ACP_CONTROL_RECLAIM_METHOD,
-	ACP_CONTROL_RESCUE_METHOD,
 	ACP_CONTROL_STOP_METHOD,
 	ACP_SESSION_LIST_METHOD,
 	ACP_SESSION_META_KEY,
@@ -431,40 +429,13 @@ export class SessionService {
 				...(accepted && res.control ? { control: res.control } : {}),
 			};
 		}
-		if (body.action === "reclaim" || body.action === "rescue") {
-			if (body.action === "rescue" && sub.control?.permitted.rescueHeadless !== true) {
-				throw new AppProblem("conflict", "The host does not permit rescuing this session from this observer link.");
-			}
-			const method = body.action === "reclaim" ? ACP_CONTROL_RECLAIM_METHOD : ACP_CONTROL_RESCUE_METHOD;
-			const raw = await acpClient.request<unknown>(method, { sessionId, watchId });
+		if (body.action === "reclaim") {
+			const raw = await acpClient.request<unknown>(ACP_CONTROL_RECLAIM_METHOD, { sessionId, watchId });
 			const res = projected(
 				AcpControlActionResultSchema,
 				raw,
 				"upstream_acp",
 				"PanCode returned an invalid watched control action result.",
-			);
-			const accepted = this.foldObservedControl(sub, res.control);
-			if (!res.ok) throw new AppProblem("conflict", res.reason);
-			return {
-				ok: true,
-				subscriptionId,
-				linkId,
-				...(accepted && res.control ? { control: res.control } : {}),
-			};
-		}
-		if (body.action === "eligibility") {
-			const raw = await acpClient.request<unknown>(ACP_CONTROL_ELIGIBILITY_METHOD, {
-				sessionId,
-				watchId,
-				targetLinkId: body.targetLinkId,
-				inputEligible: body.inputEligible,
-				grantId: body.grantId,
-			});
-			const res = projected(
-				AcpControlActionResultSchema,
-				raw,
-				"upstream_acp",
-				"PanCode returned an invalid watched eligibility result.",
 			);
 			const accepted = this.foldObservedControl(sub, res.control);
 			if (!res.ok) throw new AppProblem("conflict", res.reason, undefined, undefined, { controlRefusal: true });
