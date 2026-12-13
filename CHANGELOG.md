@@ -8,7 +8,7 @@
 - The browser can take over a running session without ending it. A second tab or device joins as a read-only viewer, the holder hands control to a chosen viewer, any pending question stays open for the new holder, and only the owner can reclaim control after a disconnect.
 - The installer now covers three systems: Linux x64 with glibc 2.28 or newer (WSL included), Apple Silicon Macs and Windows x64. On Linux with an older glibc or musl, Linux on ARM, Intel Macs and Windows on ARM, the installer stops in one line and names the route that still works there: `npm install -g @panstudio/pancode`.
 - Releases reach you sooner: the Mac window is compiled for Apple Silicon only, an unchanged window is not compiled again, and a changed one recompiles only what changed.
-- The sandbox's seccomp baseline now refuses socket creation through the 32-bit `socketcall` entry in every `safety.sandboxUnixSockets` mode, so a sandboxed command can no longer open a vsock socket to the VM host that way under `owned` or `allow`.
+- The sandbox's seccomp baseline now refuses `socketcall(SYS_SOCKET)`, the 32-bit multiplexed way to create a socket, in every `safety.sandboxUnixSockets` mode, so a sandboxed command can no longer open a vsock socket to the VM host that way under `owned` or `allow`. An old static 32-bit binary that creates sockets only through `socketcall` cannot open sockets in the sandbox.
 
 ## 0.9.10 - 2026-12-13
 

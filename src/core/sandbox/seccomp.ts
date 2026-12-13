@@ -27,7 +27,8 @@ import { pancodeStateDir } from "../xdg.js";
  * sits behind a pointer the filter cannot read, so it is the one way to open a
  * vsock socket past the domain check, from i386 code or from 64-bit code
  * entering the i386 ABI through int 0x80. i386 libc has called socket(2)
- * directly since Linux 4.3, so ordinary programs never take that path.
+ * directly since Linux 4.3; an older static i386 binary that still uses
+ * socketcall loses socket creation under the sandbox.
  *
  * Under `block` the program also refuses `socket(AF_UNIX, ...)` (socketpair
  * stays allowed, so pipes between a command's own processes keep working) and
