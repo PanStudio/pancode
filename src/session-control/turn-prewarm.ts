@@ -46,7 +46,7 @@ type PrewarmSkipReason =
 	| "expired"
 	| "superseded";
 
-export type PrewarmOutcome =
+type PrewarmOutcome =
 	| { ran: true; trigger: PrewarmTrigger }
 	| {
 			ran: false;
@@ -133,8 +133,6 @@ interface TurnPrewarm {
 	schedule(trigger: PrewarmTrigger): void;
 	/** Stop an in-flight or queued pre-warm. The operator's turn owns the slot now. */
 	cancel(): void;
-	/** Resolves once nothing is queued or in flight. For contracts and shutdown. */
-	settled(): Promise<PrewarmOutcome | null>;
 	dispose(): void;
 }
 
@@ -198,7 +196,6 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 	// recorded, but it no longer describes the prefix the next turn will send, so
 	// it never reaches the `/context` line.
 	const detached = new WeakSet<AbortController>();
-	let inFlight: Promise<PrewarmOutcome | null> = Promise.resolve(null);
 	// Dispatch traffic PanCode can see without an endpoint registry: the run
 	// lifecycle the bus already publishes. `hasActiveDispatch` covers the attached
 	// calls the composition root holds; this covers detached ones. Both are the
@@ -517,7 +514,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		const controller = new AbortController();
 		active = controller;
 		running = controller;
-		inFlight = (
+		void (
 			performance.now() - pendingSince > 30000
 				? Promise.resolve<PrewarmOutcome>({ ran: false, reason: "expired" })
 				: runOnce(trigger, controller)
@@ -579,24 +576,6 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				timer = null;
 			}
 			releaseActiveRound();
-		},
-
-		async settled(): Promise<PrewarmOutcome | null> {
-			// One hop past the scheduling tick so a caller that just scheduled a
-			// round waits for that round rather than for the previous one. The timer
-			// is deliberately ref'd, unlike the scheduling timer above: the caller is
-			// awaiting this promise, so the event loop must stay alive for the one
-			// tick that lets the scheduled round start. Node 22 drains the loop past
-			// a due unref'd timer when nothing else holds it, which left this promise
-			// pending forever and cancelled every later test in the lane; Node 24
-			// happens to fire the due timer first, which is why the hang never
-			// reproduced on a 24.x development machine.
-			let outcome: PrewarmOutcome | null;
-			do {
-				await new Promise<void>((resolve) => setTimeout(resolve, 0));
-				outcome = await inFlight;
-			} while (timer !== null || running !== null || pendingTrigger !== null);
-			return outcome;
 		},
 
 		dispose(): void {

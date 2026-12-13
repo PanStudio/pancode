@@ -35,6 +35,7 @@ export function createChatLoopCancel(
 		| "emitFooterNotice"
 		| "emitNotice"
 		| "guardStoppedOwner"
+		| "keepalive"
 		| "machineTurnRunning"
 		| "operatorStopSerial"
 		| "pendingCompactionPaint"
@@ -84,6 +85,9 @@ export function createChatLoopCancel(
 			deps.loopGuard?.setOperatorRepeatTurn(null);
 			turnRuntime.cancelRunWatchdog();
 			continuity.cancel();
+			// The cancelled run's request is no longer the prefix anything extends. An interrupt keeps the loop's turn active
+			// while its replacement prepares, so the keepalive must stop here rather than when the last submit settles.
+			loop.keepalive.cancel();
 			loop.pendingPreTurnRead?.abort();
 			loop.pendingVisionSidecar?.abort();
 			loop.pendingCompactionPaint?.abort();

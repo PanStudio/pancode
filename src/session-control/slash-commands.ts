@@ -384,7 +384,6 @@ const COMMAND_SHAPED_TOKEN = /^[A-Za-z][A-Za-z0-9:-]*$/u;
  */
 const COMMAND_ESCAPE = "\\/";
 
-/** Pure slash-command parser: no I/O, no side effects. Walks the registry in order. */
 /**
  * One notice line for a reload outcome. Success when the generation committed
  * cleanly; warn when it committed with dropped hooks or declaration issues;
@@ -419,6 +418,7 @@ function isComposedCommandToken(token: string): boolean {
 	return kind !== "unknown" && kind !== "unknown-command" && kind !== "empty";
 }
 
+/** Pure slash-command parser: no I/O, no side effects. Walks the registry in order. */
 export function parseSlashCommand(input: string): SlashCommand {
 	if (/^\s*\/rename\s+$/u.test(input)) {
 		return { kind: "usage-error", command: "rename", reason: "Session name must not be empty or whitespace-only" };

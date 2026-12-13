@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
-import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { promptRefs } from "../domains/extensions/operator-commands.js";
 import { extensionFailureMessage, resolveExtensionLine } from "./extension-line.js";
 import { promptSourceLabel } from "./prompt-source-label.js";
@@ -101,21 +100,6 @@ export function dispatchSlashCommand(command: SlashCommand, ctx: SlashCommandCon
 			ctx.submitChat(command.text);
 			return "accepted";
 		}
-		// A command that became a key is answered with the route that runs it now, and the line is spent like any
-		// command that ran. Without a keyboard (headless, ACP) the name is an unknown command like any other.
-		const keyboard = refusal ? undefined : ctx.keyboardActions;
-		const action = Object.hasOwn(COMMANDS_NOW_KEYS, command.token) ? COMMANDS_NOW_KEYS[command.token] : undefined;
-		if (keyboard && action !== undefined && command.text.trim() === `/${command.token}`) {
-			const route = keyboard.route(action);
-			ctx.notice(
-				"info",
-				route === null
-					? `/${command.token} is now a key, and it is unbound here; see /help.`
-					: `/${command.token} is now a key: press ${route}.`,
-			);
-			ctx.render?.();
-			return "accepted";
-		}
 		const closest = refusal ? null : closestCommand(command.token);
 		ctx.notice(
 			"error",
@@ -133,11 +117,3 @@ export function dispatchSlashCommand(command: SlashCommand, ctx: SlashCommandCon
 	if (!entry) return "rejected";
 	return entry.handle(command, ctx) === "rejected" ? "rejected" : "accepted";
 }
-
-/** Commands that became keys, with the action that does the same thing now. */
-const COMMANDS_NOW_KEYS: Readonly<Record<string, PancodeKeybinding>> = {
-	interrupt: "pancode.message.interrupt",
-	editor: "pancode.editor.external",
-	background: "pancode.dispatch.background",
-	notifications: "pancode.notifications.dismiss",
-};

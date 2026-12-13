@@ -152,15 +152,6 @@ type SlashCommandVariant =
 	| ReportCommandVariant
 	/** `source` is the line the operator typed, echoed above the run's transcript block. */
 	| { kind: "run"; agentId: string; task: string; options: RunCommandOptions; source: string }
-	/** `/run <external-id>`: hand a task to an external ACP agent. */
-	| {
-			kind: "delegate";
-			agentId: string;
-			task: string;
-			source: string;
-			share?: boolean;
-			readOnly?: boolean;
-	  }
 	| { kind: "btw"; question: string }
 	| { kind: "draft"; request: string; count: number }
 	/** `/oracle <question>`: one read-only advisory run briefed on the record, never on the transcript. */
