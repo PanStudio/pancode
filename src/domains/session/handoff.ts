@@ -511,8 +511,8 @@ export function mergeHandoffDecisions(
 // Document
 // ---------------------------------------------------------------------------
 
-/** Exact heading the dropped paths appear under. Asserted by contract. */
-export const HANDOFF_DROPPED_HEADING = "dropped (not in this session's read ledger)";
+/** Exact heading the dropped paths appear under. */
+const HANDOFF_DROPPED_HEADING = "dropped (not in this session's read ledger)";
 
 interface HandoffDocumentInput {
 	goal: string;

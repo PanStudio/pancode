@@ -30,6 +30,7 @@ import { isProviderCheckpointHandle } from "../../core/provider-checkpoint-handl
 import { hostFramedTexts } from "../../core/reminder-framing.js";
 import { isSkillActivation, type PendingSkillToolPolicy, type SkillActivation } from "../../core/skill-activation.js";
 import { PROTECTED_ARTIFACT_SOURCES, type ProtectedArtifactSource } from "../../core/telemetry/session-vocabulary.js";
+import { isRecord } from "../../core/type-guards.js";
 import type { PancodeTurnRecord } from "../../engine/session.js";
 import type { AgentMessage, ProviderCheckpointHandle } from "../../engine/types.js";
 import { AUTONOMY_EXPOSURES, type AutonomyExposure } from "../../lib/autonomy/autonomy.js";
@@ -944,10 +945,6 @@ export const SESSION_ENTRY_KINDS = [
 /**
  * Structural guard for the single accepted session ledger entry format.
  */
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return !!value && typeof value === "object";
-}
-
 function isString(value: unknown): value is string {
 	return typeof value === "string";
 }

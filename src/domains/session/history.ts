@@ -30,6 +30,7 @@ import {
 	type SessionInfoEntry,
 } from "./entries.js";
 import { type ListingCache, type ListingFacts, openListingCache } from "./listing-cache.js";
+import { payloadText } from "./message-projection.js";
 import { resumedSessionRoute } from "./resumed-route.js";
 
 function ledgerReadFailureReason(error: unknown): string {
@@ -775,26 +776,8 @@ function collapseWhitespace(text: string): string {
  * content blocks.
  */
 function rawMessageText(payload: unknown): string | null {
-	if (typeof payload === "string") return payload.trim().length > 0 ? payload : null;
-	if (!payload || typeof payload !== "object") return null;
-	const obj = payload as Record<string, unknown>;
-	if (typeof obj.text === "string" && obj.text.trim().length > 0) return obj.text;
-	if (Array.isArray(obj.content)) {
-		const parts: string[] = [];
-		for (const part of obj.content) {
-			if (
-				part &&
-				typeof part === "object" &&
-				(part as { type?: unknown }).type === "text" &&
-				typeof (part as { text?: unknown }).text === "string"
-			) {
-				parts.push((part as { text: string }).text);
-			}
-		}
-		const joined = parts.join("\n");
-		if (joined.trim().length > 0) return joined;
-	}
-	return null;
+	const text = payloadText(payload);
+	return text.trim().length > 0 ? text : null;
 }
 
 function extractMessageText(payload: unknown): string | null {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Summary carry and missing-commit reconstruction (CONTRACTS.md §3.5, §6).
+ * Summary carry (CONTRACTS.md §3.5).
  *
  * A later summary embeds the current validated folded payload: the same
  * identity, the same agent-authored note, the original policy, the original
@@ -10,11 +10,11 @@
  * manufactures a commit and never turns an eviction-only outcome into a
  * summarized one.
  *
- * Both functions are projections of a validated fold. Neither reads a clock,
- * mints an id, or writes anything.
+ * This function is a projection of a validated fold. It neither reads a clock,
+ * mints an id, nor writes anything.
  */
 
-import type { ContinuityCheckpointPayload, ContinuityFoldResult, MissingCommitReconstruction } from "./contract.js";
+import type { ContinuityCheckpointPayload, ContinuityFoldResult } from "./contract.js";
 import { HANDOFF_SCHEMA_VERSION } from "./contract.js";
 import { isContinuityCheckpointPayload } from "./validate.js";
 
@@ -43,19 +43,4 @@ export function continuityPayloadFromFold(fold: ContinuityFoldResult): Continuit
 		state: fold.state,
 	};
 	return isContinuityCheckpointPayload(payload) ? payload : null;
-}
-
-/**
- * The commit a validated carry proves existed, when this projection does not
- * contain it.
- *
- * The fold has already refused to conclude absence while unreadable records
- * could hide the commit, so this is a projection of that decision rather than a
- * second search. The reconstruction reuses the reserved entry id, parent and
- * timestamp, which is what keeps recovery from minting a second commit
- * identity, and returns the later carried head separately so restoring it after
- * the append cannot regress an acknowledgement or a pause to `ready`.
- */
-export function missingCommitFromCarry(fold: ContinuityFoldResult): MissingCommitReconstruction | null {
-	return fold.validated ? fold.missingCommit : null;
 }

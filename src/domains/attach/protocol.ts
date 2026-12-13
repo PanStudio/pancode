@@ -57,7 +57,7 @@ const V2_EVENTS: ReadonlySet<string> = new Set([
  * Panos's voice register, as every `ask` is; `brief` is written for the ear
  * whoever asks.
  */
-export const ATTACH_VOICE_LABEL = "panvoice";
+const ATTACH_VOICE_LABEL = "panvoice";
 export type AttachRegister = "voice" | "text";
 
 /** The register Panos answers a client's `say` or `ask` in. */
@@ -272,7 +272,7 @@ export type AttachAnswer =
 	| { status: "refused" | "failed"; reason: string };
 
 /** The live kinds forwarded to every v2 client, named exactly as `_pancode/event` names them. */
-export const ATTACH_EVENT_KINDS = ["run.completed", "run.failed", "job.changed"] as const;
+const ATTACH_EVENT_KINDS = ["run.completed", "run.failed", "job.changed"] as const;
 export type AttachEventKind = (typeof ATTACH_EVENT_KINDS)[number];
 
 export type AttachErrorCode =
