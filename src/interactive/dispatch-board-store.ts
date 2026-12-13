@@ -44,6 +44,7 @@ function toRow(
 		connectionId: entry.connectionId ?? "-",
 		wireModelId: entry.modelId ?? "-",
 		...(entry.endpoint !== undefined ? { endpoint: { ...entry.endpoint } } : {}),
+		...(entry.capacityWait !== undefined ? { capacityWait: { ...entry.capacityWait } } : {}),
 		...(entry.taskSummary !== undefined ? { taskSummary: fleetNodeTaskBrief(entry.taskSummary) } : {}),
 		...(entry.budget !== undefined ? { budget: entry.budget } : {}),
 		status: entry.status,

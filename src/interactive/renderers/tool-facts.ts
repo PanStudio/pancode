@@ -253,7 +253,7 @@ function runFactsOf(run: unknown): RunFacts {
 			? "cancelled"
 			: said === "blocked" || said === "guarded" || said === "running" || said === "queued"
 				? said
-				: isPartialWorkOutcomeCode(stringField(entry, "outcomeCode") ?? undefined)
+				: said === "partial" || isPartialWorkOutcomeCode(stringField(entry, "outcomeCode") ?? undefined)
 					? "partial"
 					: (said !== null && !RUN_SUCCESS_STATES.has(said)) || (typeof exitCode === "number" && exitCode !== 0)
 						? "failed"

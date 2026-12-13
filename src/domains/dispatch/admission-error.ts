@@ -57,13 +57,24 @@ export class AdmissionLockBusyError extends Error {
 	}
 }
 
+/** What binds the local host under `fleet.concurrency: "auto"`, when known. */
+export type LocalCapacityWaitBound = "cpu" | "memory";
+
+/** Structured facts on the capacity dimension that kept a queued request waiting. */
+export type CapacityRefusal =
+	| { dimension: "total"; used: number; limit: number }
+	| { dimension: "host"; hostId: string; used: number; limit: number; localBound?: LocalCapacityWaitBound }
+	| { dimension: "endpoint"; endpointKey: string; used: number; limit: number };
+
 /** Transient capacity saturation on global, host, or endpoint slots; keeps the assignment queued. */
 export class CapacityReachedError extends Error {
 	readonly code = "capacity_reached" as const;
+	readonly refusal?: CapacityRefusal;
 
-	constructor(message: string) {
+	constructor(message: string, refusal?: CapacityRefusal) {
 		super(message);
 		this.name = "CapacityReachedError";
+		if (refusal !== undefined) this.refusal = refusal;
 	}
 }
 

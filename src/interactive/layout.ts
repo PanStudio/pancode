@@ -12,6 +12,7 @@ import { HStack, ScrollView, TuiAltScreen, truncateToWidth, VStack, visibleWidth
 import { type BottomRegionManager, type BottomRegionSlot, createBottomRegionManager } from "./bottom-region.js";
 import { afterCanvasImage, isGraphicsRow } from "./canvas-image-boundary.js";
 import type { ChatPanelRegions } from "./chat-panel.js";
+import { MIN_EDITOR_ROWS } from "./dock.js";
 import { keptRows } from "./kept-rows.js";
 import { MIN_SIDEBAR_RAIL_TERMINAL_WIDTH } from "./sidebar-rail.js";
 import { GLYPH, padAnsi, pancodeTheme } from "./theme/index.js";
@@ -367,7 +368,12 @@ class TranscriptScrollView extends ScrollView {
 			this.laidHeight > 0 &&
 			top > 0;
 		const laidHeight = this.laidHeight;
-		super.updateLayout(contentHeight, viewportHeight, requestRender);
+		// Scroll frames reuse the dock. Only crossing the live edge changes the composer rail,
+		// so promote that same frame to a content render before the viewport reuses its rows.
+		super.updateLayout(contentHeight, viewportHeight, () => {
+			if (this.isFollowingEnd !== wasFollowing && this.requestContentRender) this.requestContentRender();
+			else requestRender();
+		});
 		this.laidWidth = this.askedWidth;
 		this.laidHeight = contentHeight;
 		if (held !== undefined && held !== 0 && !wasFollowing) this.scrollTo(top + held, { disableFollow: true });
@@ -404,7 +410,7 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 	} else {
 		for (const slot of slots) dock.addChild(slot.component, { shrink: 1, minSize: 0 });
 	}
-	dock.addChild(parts.editor, { shrink: 1, minSize: 3 });
+	dock.addChild(parts.editor, { shrink: 1, minSize: MIN_EDITOR_ROWS });
 	for (const part of footerStack) dock.addChild(part, { shrink: 1, minSize: 1 });
 	const root = new VStack();
 	const row = transcriptRow(transcript, parts.transcriptSide);

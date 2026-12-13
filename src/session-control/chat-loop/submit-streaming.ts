@@ -105,7 +105,10 @@ export async function submitWhileStreaming(
 			});
 			// Silent like any queued message: the queue panel is the signal, and the settle names it as it starts.
 			// Triage labels it like any queued message; its pinned constraints keep it from interrupting or re-kinding.
-			if (queuedForTriage(entry)) return false;
+			if (queuedForTriage(entry)) {
+				options.onQueued?.();
+				return false;
+			}
 		}
 		if (constrained) {
 			emitAdmissionNotice(
@@ -154,7 +157,7 @@ export async function submitWhileStreaming(
 							...originOptions,
 							...(continuedMessage ? { continues: continuedMessage } : {}),
 						});
-			queuedForTriage(entry);
+			if (queuedForTriage(entry)) options.onQueued?.();
 			return false;
 		}
 		emitNotice("[PanCode] response already in progress. Press Esc to cancel the active run.");

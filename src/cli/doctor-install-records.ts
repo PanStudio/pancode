@@ -4,14 +4,32 @@ import {
 	auditExtensionInstallRecords,
 	type DroppedInstallRecord,
 	type InstallRecordReport,
+	readExtensionInstallState,
 	repairExtensionInstallRecords,
 } from "../domains/extensions/index.js";
+import { delistedHubCopyNotice, discoverHub, type HubEntryKind, type HubRequirementRef } from "../domains/hub/index.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
-import { auditPluginInstallRecords, repairPluginInstallRecords } from "../domains/plugins/index.js";
+import {
+	auditPluginInstallRecords,
+	type PluginInstallRecord,
+	type PluginScope,
+	readPluginInstallState,
+	repairPluginInstallRecords,
+} from "../domains/plugins/index.js";
 
 const STORES = [
-	{ kind: "plugin", audit: auditPluginInstallRecords, repair: repairPluginInstallRecords },
-	{ kind: "extension", audit: auditExtensionInstallRecords, repair: repairExtensionInstallRecords },
+	{
+		kind: "plugin",
+		audit: auditPluginInstallRecords,
+		repair: repairPluginInstallRecords,
+		readState: readPluginInstallState,
+	},
+	{
+		kind: "extension",
+		audit: auditExtensionInstallRecords,
+		repair: repairExtensionInstallRecords,
+		readState: readExtensionInstallState,
+	},
 ] as const;
 
 const SCOPES = ["user", "project"] as const;
@@ -35,6 +53,13 @@ function droppedDetail(file: string, entry: DroppedInstallRecord): string {
 export function installRecordFindings(options: { fix?: boolean; cwd?: string } = {}): DoctorFinding[] {
 	const cwd = options.cwd ?? process.cwd();
 	const findings: DoctorFinding[] = [];
+	const candidates: Array<{
+		ref: HubRequirementRef;
+		kind: HubEntryKind;
+		name: string;
+		scope: PluginScope;
+		record: Pick<PluginInstallRecord, "origin">;
+	}> = [];
 	for (const store of STORES) {
 		for (const scope of SCOPES) {
 			const label = `${store.kind} install records (${scope})`;
@@ -64,6 +89,27 @@ export function installRecordFindings(options: { fix?: boolean; cwd?: string } =
 					name: `${store.kind} install record ${entry.id} (${scope})`,
 					detail: `installed.${entry.id} in ${path} is not loaded: ${entry.reason}; \`pancode doctor --fix\` drops it, then \`pancode hub install ${entry.pack}\` reinstalls it`,
 				});
+			if (valid > 0) {
+				const stateRead = store.readState(scope, cwd);
+				for (const [id, record] of Object.entries(stateRead.state.installed)) {
+					if (record.origin.kind !== "catalog" || (record.origin.index !== "bundled" && record.origin.index !== "remote"))
+						continue;
+					const kind: HubEntryKind = store.kind === "extension" ? "extension" : "kind" in record ? record.kind : "plugin";
+					candidates.push({ ref: `${kind}:${id}`, kind, name: id, scope, record });
+				}
+			}
+		}
+	}
+	if (candidates.length > 0) {
+		try {
+			const catalogEntries = discoverHub({ cwd, includeInstalled: false }).entries;
+			candidates.sort((a, b) => a.ref.localeCompare(b.ref) || a.scope.localeCompare(b.scope));
+			for (const copy of candidates) {
+				const notice = delistedHubCopyNotice(copy, copy.record, catalogEntries);
+				if (notice) findings.push({ ok: true, level: "warn", name: `${copy.ref} (${copy.scope})`, detail: notice });
+			}
+		} catch {
+			// An unreadable hub catalog is not a delisting.
 		}
 	}
 	return findings;

@@ -153,6 +153,8 @@ export interface PendingCapacityAdmission {
 	identity: DispatchRunIdentity & { requestOrigin: DispatchRequestOrigin };
 	timing: RunPhaseMarks;
 	host: RunHostIdentity | null;
+	/** Admission queue key once `admitAssignmentCapacity` has assigned it; links snapshots to the queued refusal. */
+	assignmentId?: string;
 }
 
 /** One resolved fleet placement: where the worker runs and how to launch it there. */

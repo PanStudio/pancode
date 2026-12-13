@@ -372,6 +372,12 @@ export interface ChatSubmitOptions {
 	 */
 	onRefused?: (reason: string) => void;
 	/**
+	 * Fires when this submit is placed in the active run's steer or follow-up
+	 * queue instead of starting a fresh turn, so a caller that painted a pending
+	 * row ahead of the FIFO gate can hide it until injection paints the turn.
+	 */
+	onQueued?: () => void;
+	/**
 	 * Fires once this submit owns the live turn (`isStreaming()` is true) and
 	 * the next queued submit may use streaming queue routing. Stage 0 replay
 	 * awaits it; the loop's own admission gate releases on it.

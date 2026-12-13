@@ -70,39 +70,6 @@ export function emptyMeaning(control: SettingControl): string {
 	return control.optional ? "Automatic" : "Not set";
 }
 
-/** The options of a select, or null when the control is free text. An optional select leads with its automatic choice. */
-export function selectOptions(control: SettingControl): Array<{ value: string; label: string }> | null {
-	if (control.kind === "boolean")
-		return [
-			{ value: "true", label: "On" },
-			{ value: "false", label: "Off" },
-		];
-	const values = control.choices ?? (control.kind === "string" ? control.suggestions : undefined);
-	if (!values) return null;
-	const options = values.map((value) => ({ value, label: value }));
-	// A saved value outside the known set stays selectable, so opening the page never rewrites it.
-	if (control.value && !values.includes(control.value)) options.unshift({ value: control.value, label: control.value });
-	return control.optional ? [{ value: "", label: emptyMeaning(control) }, ...options] : options;
-}
-
-/**
- * Controls whose value is one of a few words or an exact value only the operator knows. The engine
- * accepts these words (`src/core/settings-controls.ts`: `parseControlInput` for concurrency, the help
- * text for worktrees) but does not yet publish them as choices, so they are named here until it does.
- */
-export interface OpenChoice {
-	readonly words: readonly string[];
-	/** The select's escape to an exact value, and the field it opens. */
-	readonly other: { readonly label: string; readonly field: "whole-number" | "folder" };
-}
-export const OPEN_CHOICES: Readonly<Record<string, OpenChoice>> = {
-	"fleet.concurrency": { words: ["auto"], other: { label: "A fixed number…", field: "whole-number" } },
-	"fleet.worktrees.root": {
-		words: ["auto", "disk", "tmpfs"],
-		other: { label: "A folder you choose…", field: "folder" },
-	},
-};
-
 /** Sentences for a completed write: the requested change first, then every side effect the engine applied. */
 export function writtenSentences(
 	changed: Array<{ path: string; value: string }>,

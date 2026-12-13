@@ -12,6 +12,7 @@ import {
 } from "../providers/index.js";
 import { describeLocalCapacityRefusal, resolveGlobalConcurrency } from "../scheduling/local-capacity.js";
 import { createCapacityAdmissionController } from "./admission.js";
+import type { LocalCapacityWaitBound } from "./admission-error.js";
 import { AdmissionCanceledError, AdmissionTimedOutError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { PendingCapacityAdmission } from "./bundle-types.js";
@@ -45,9 +46,15 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	const capacityAdmission = createCapacityAdmissionController({
 		limits: () => {
 			const settings = getEffectiveSettings();
-			const hosts: Record<string, number> = { local: configuredLocalCapacity(settings) };
+			const local = configuredLocalCapacity(settings);
+			const hosts: Record<string, number> = { local: local.limit };
 			for (const host of settings?.fleet?.hosts ?? []) hosts[host.id] = host.maxWorkers;
-			return { global: configuredGlobalCapacity(settings), hosts, endpoints: configuredEndpointLimits() };
+			return {
+				global: configuredGlobalCapacity(settings),
+				hosts,
+				endpoints: configuredEndpointLimits(),
+				...(local.localBound !== undefined ? { localBound: local.localBound } : {}),
+			};
 		},
 		now,
 		reservedPlanPeak: (planId) =>
@@ -193,8 +200,15 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	}
 
 	/** The local host alone follows host facts under `auto`; global and SSH limits do not. */
-	function configuredLocalCapacity(settings: EffectiveSettings): number {
-		return scheduling.localCapacity?.().limit ?? configuredGlobalCapacity(settings);
+	function configuredLocalCapacity(settings: EffectiveSettings): {
+		limit: number;
+		localBound?: LocalCapacityWaitBound;
+	} {
+		const local = scheduling.localCapacity?.();
+		if (local === undefined) return { limit: configuredGlobalCapacity(settings) };
+		const localBound: LocalCapacityWaitBound | undefined =
+			local.bound === "cpu" ? "cpu" : local.bound === "memory" || local.bound === "cgroup" ? "memory" : undefined;
+		return { limit: local.limit, ...(localBound !== undefined ? { localBound } : {}) };
 	}
 
 	function publishCapacityQueued(
@@ -232,12 +246,17 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		timing: RunPhaseMarks,
 		endpoint?: EndpointCapacity | null,
 		signal?: AbortSignal,
+		queuedRunId?: string,
 	) {
 		const queuedAt = now();
 		timing.queuedAt = new Date(queuedAt).toISOString();
 		// One lease per member: a top-level run's chain or a fleet member's chain holds one slot under its control
 		// root, so siblings never share a lease that one of them releases.
 		const assignmentId = capacityKey(req) ?? `pending-${queuedAt.toString(36)}-${randomBytes(6).toString("hex")}`;
+		if (queuedRunId !== undefined) {
+			const pending = pendingCapacity.get(queuedRunId);
+			if (pending !== undefined) pending.assignmentId = assignmentId;
+		}
 		// A retry whose earlier attempt this process never ran already consumed its member; a static loop repair
 		// starts at attempt >= 1 with the fleet root as parent while its plan member is still held.
 		const parentRunId = req.lineage?.parentRunId ?? null;
@@ -355,7 +374,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 				admit: async () => {
 					if (queuedIdentity !== null) publishCapacityQueued(queuedIdentity, timing, host);
 					try {
-						return await admitAssignmentCapacity(req, host?.id ?? "local", timing, endpoint, signal);
+						return await admitAssignmentCapacity(req, host?.id ?? "local", timing, endpoint, signal, queuedIdentity?.runId);
 					} catch (error) {
 						if (queuedIdentity !== null) publishCapacityAdmissionFailure(queuedIdentity, error, signal);
 						throw error;
