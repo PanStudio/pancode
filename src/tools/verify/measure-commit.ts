@@ -241,7 +241,9 @@ async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string)
 				// Best-effort deregistration of one stale scratch worktree; never run a global prune.
 			}
 		}
-	} catch {}
+	} catch {
+		// Best-effort sweep of prunable scratch worktree registrations; the new checkout still proceeds.
+	}
 }
 
 /**

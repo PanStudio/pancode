@@ -34,7 +34,7 @@ import type { ToolName } from "../core/tool-names.js";
 import { isMcpToolName, ToolNames } from "../core/tool-names.js";
 import { surfaceSpecPlacement, withGatewayForCapabilities } from "../core/tool-surface.js";
 import { type TurnConstraints, turnAllowsTool } from "../core/turn-constraints.js";
-import { isRecord } from "../core/type-guards.js";
+import { errorText, isRecord } from "../core/type-guards.js";
 import { acceptsImageInput } from "../domains/providers/image-input.js";
 import type { ResolvedRuntimeConnection } from "../domains/providers/index.js";
 import type { SafetyDecision } from "../domains/safety/contract.js";
@@ -337,14 +337,14 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 	try {
 		verdictPromise = registry.invoke({ tool: spec.name, args }, hasInvokeOpts ? invokeOpts : undefined);
 	} catch (err) {
-		finish("error", { ...withCallId, reason: errorMessage(err) });
+		finish("error", { ...withCallId, reason: errorText(err) });
 		throw err;
 	}
 	let verdict: Awaited<typeof verdictPromise>;
 	try {
 		verdict = await verdictPromise;
 	} catch (err) {
-		finish("error", { ...withCallId, reason: errorMessage(err) });
+		finish("error", { ...withCallId, reason: errorText(err) });
 		throw err;
 	}
 	if (verdict.kind !== "ok") {
@@ -611,10 +611,6 @@ function emitFinish(
 		event.skillActivation = extra.skillActivation;
 	}
 	telemetry.onFinish(event, overhead);
-}
-
-function errorMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
 }
 
 /**

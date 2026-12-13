@@ -38,7 +38,6 @@ export interface ExtensionTestHost {
 
 export interface ExtensionTestOptions {
 	plugin?: ExtensionRuntimeSnapshotV2["plugin"];
-	options?: Record<string, string | number | boolean>;
 	sessionId?: string | null;
 	workspace?: string;
 	/**

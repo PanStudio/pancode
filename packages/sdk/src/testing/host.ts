@@ -93,18 +93,6 @@ export async function createExtensionTestHost(
 	const canonical = realpathSync(root);
 	const { id: extensionId, runtime: declaration } = (services.loadManifest ?? loadJsonManifest)(canonical);
 	const hookHost = services.isBuiltinTool !== undefined ? { isBuiltinTool: services.isBuiltinTool } : {};
-	const values = Object.fromEntries(declaration.config.map((field) => [field.key, field.default]));
-	for (const [key, value] of Object.entries(options.options ?? {})) {
-		const field = declaration.config.find((entry) => entry.key === key);
-		if (
-			!field ||
-			typeof value !== field.type ||
-			(typeof value === "number" && !Number.isFinite(value)) ||
-			(field.options && !field.options.includes(String(value)))
-		)
-			throw new Error(`invalid config option '${key}'`);
-		values[key] = value;
-	}
 	const snapshot = {
 		plugin: wire(options.plugin ?? null),
 		workspace: realpathSync(options.workspace ?? canonical),
@@ -182,7 +170,6 @@ export async function createExtensionTestHost(
 			snapshot: Object.freeze({ ...snapshot }),
 			requestId: randomUUID(),
 			signal: controller.signal,
-			options: Object.freeze({ ...values }),
 			state,
 			store,
 			...serviceFakes,

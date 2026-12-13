@@ -16,7 +16,6 @@ import type {
 	ExtensionCliPathDeclaration,
 	ExtensionCliVerbDeclaration,
 	ExtensionCommandDeclarationV2,
-	ExtensionConfigField,
 	ExtensionHookDeclaration,
 	ExtensionKeyDeclaration,
 	ExtensionModelServiceDeclaration,
@@ -52,8 +51,6 @@ export const RUNTIME_V2_LIMITS = {
 	tickMsMax: 3600000,
 	workspaces: 4,
 	fsEntries: 16,
-	configFields: 24,
-	configOptions: 16,
 	/** Regions, islands and a panel can each carry a full view. */
 	outputBytes: 256 * 1024,
 	/** Text a command answers the operator with; a tool, hook or observation keeps 32768 chars under `outputBytes`. */
@@ -532,37 +529,6 @@ function parsePermissions(value: unknown, policy: ManifestKeyPolicy): ExtensionP
 	};
 }
 
-function parseConfig(value: unknown, policy: ManifestKeyPolicy): ExtensionConfigField[] {
-	const keys = new Set<string>();
-	return list(value, "runtime.config", RUNTIME_V2_LIMITS.configFields).map((item, index) => {
-		const path = `runtime.config[${index}]`;
-		const raw = record(item, path, ["key", "type", "default", "description", "options"], policy);
-		const key = named(raw.key, `${path}.key`, /^[a-zA-Z][a-zA-Z0-9]*$/, 40);
-		if (keys.has(key)) fail(`${path}.key`, `repeats '${key}'`);
-		keys.add(key);
-		const type = choice(raw.type, `${path}.type`, ["string", "number", "boolean"]);
-		const fallback = raw.default;
-		if (typeof fallback !== type || (type === "number" && !Number.isFinite(fallback)))
-			fail(`${path}.default`, `must be a ${type}`);
-		if (type === "string" && (fallback as string).length > 240) fail(`${path}.default`, "is longer than 240 characters");
-		const field: ExtensionConfigField = {
-			key,
-			type,
-			default: fallback as string | number | boolean,
-			description: text(raw.description, `${path}.description`, 240),
-		};
-		if (raw.options !== undefined) {
-			if (type !== "string") fail(`${path}.options`, "applies only to a string field");
-			const options = list(raw.options, `${path}.options`, RUNTIME_V2_LIMITS.configOptions).map((option, at) =>
-				text(option, `${path}.options[${at}]`, 80),
-			);
-			if (!options.includes(fallback as string)) fail(`${path}.default`, "must be one of the options");
-			field.options = options;
-		}
-		return field;
-	});
-}
-
 function tokens(value: unknown, path: string, max: number): number {
 	if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max)
 		fail(path, `must be a whole number from 1 to ${max}`);
@@ -692,7 +658,6 @@ export function parseExtensionRuntimeV2(
 			"permissions",
 			"state",
 			"services",
-			"config",
 			"cli",
 			"binaries",
 			"keys",
@@ -753,7 +718,6 @@ export function parseExtensionRuntimeV2(
 			...(verify ? { verify } : {}),
 			...(claims ? { claims } : {}),
 		},
-		config: parseConfig(raw.config, policy),
 		...(cli.length > 0 ? { cli } : {}),
 		...(binaries.length > 0 ? { binaries } : {}),
 		...(keys.length > 0 ? { keys } : {}),

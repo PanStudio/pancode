@@ -519,7 +519,6 @@ export class OperatorExtensionRuntimeV2 {
 		);
 		created.process = new ExtensionRuntimeProcessV2(entry, {
 			snapshot: { ...context, generation, activeWorkspace, plugin: servedPlugin(entry) },
-			options: Object.fromEntries(entry.runtimeV2.config.map((field) => [field.key, field.default])),
 			keyValue,
 			storeDir: paths.storeDir,
 			...(embed ? { embed: (request, signal) => embed(request, signal, context.workspace) } : {}),

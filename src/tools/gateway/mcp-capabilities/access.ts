@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { DynamicToolName } from "../../../core/tool-names.js";
 import { isMcpResourceCapability } from "../../../core/tool-names.js";
+import { errorText } from "../../../core/type-guards.js";
 import { McpError, mcpClientSkills, pluginServerRevocation } from "../../../domains/mcp/index.js";
-import { errorMessage } from "../mcp-call-results.js";
 import type {
 	GatewayMcpServer,
 	McpCapabilitySource,
@@ -199,7 +199,7 @@ export async function resolveMcpEventServer(
 	try {
 		await scope.discover(state, launch?.signal);
 	} catch (error) {
-		return { refusal: `MCP server '${id}' could not be reached: ${errorMessage(error)}` };
+		return { refusal: `MCP server '${id}' could not be reached: ${errorText(error)}` };
 	}
 	if (state.failure !== null) return { refusal: `MCP server '${id}' failed: ${state.failure}` };
 	const client = state.client;

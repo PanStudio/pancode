@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
+import { errorText } from "../../core/type-guards.js";
 import { mcpToolOwner } from "../../domains/mcp/action-classes.js";
 import type {
 	McpCatalogIdentity,
@@ -22,7 +23,6 @@ import { openAuthStorage } from "../../domains/providers/auth/index.js";
 import { mcpRemoteTransportIdentity, mcpTransportIdentity } from "../../domains/safety/information-flow.js";
 import type { StoreBackend } from "../../domains/store/index.js";
 import { contextSkillLoadInput, createMcpSkillActivation, mcpSkillConfirmation } from "../context/mcp-skills.js";
-import { errorMessage } from "./mcp-call-results.js";
 import {
 	attachMcpClientServers,
 	checkMcpEventAuthority,
@@ -123,7 +123,7 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 	/** Record why a server stopped; the first reason stands, and a credential refusal reads as needs-auth. */
 	const failWith = (state: ServerState, error: unknown): void => {
 		if (state.failure !== null) return;
-		state.failure = errorMessage(error);
+		state.failure = errorText(error);
 		if (error instanceof McpError && error.code === "auth") state.needsAuth = true;
 	};
 

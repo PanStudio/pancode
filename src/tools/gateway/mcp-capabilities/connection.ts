@@ -3,6 +3,7 @@
 
 import type { DynamicToolName } from "../../../core/tool-names.js";
 import { mcpToolName } from "../../../core/tool-names.js";
+import { errorText } from "../../../core/type-guards.js";
 import type {
 	McpClient,
 	McpClientOptions,
@@ -24,7 +25,6 @@ import {
 	resolveMcpServers,
 	writeMcpSkillCatalog,
 } from "../../../domains/mcp/index.js";
-import { errorMessage } from "../mcp-call-results.js";
 import type { OwnedConnection, ServerState } from "../mcp-capability-types.js";
 import { catalogChangeLine } from "../mcp-catalog-change.js";
 import { refreshPrompts, refreshResources, resourceCapabilitySpecs } from "../mcp-resources.js";
@@ -50,7 +50,7 @@ async function listEventsOf(state: ServerState, client: McpClient, signal?: Abor
 		delete state.eventsFailure;
 	} catch (error) {
 		delete state.events;
-		state.eventsFailure = errorMessage(error);
+		state.eventsFailure = errorText(error);
 	}
 }
 
@@ -130,7 +130,7 @@ export function listSkillsFor(
 				writeMcpSkillCatalog(scope.catalogIdentity(state.declaration), listing);
 			}
 		} catch (error) {
-			if (state.client === client) state.skills = { failure: errorMessage(error), listedAtMs: performance.now() };
+			if (state.client === client) state.skills = { failure: errorText(error), listedAtMs: performance.now() };
 		}
 	})().finally(() => {
 		delete state.skillsListing;
@@ -344,7 +344,7 @@ export async function discoverMcpServer(
 	state.connection ??= startMcpConnection(scope, state);
 	const connection = state.connection;
 	const onAbort = (): void => {
-		state.failure = errorMessage(aborted());
+		state.failure = errorText(aborted());
 		void connection.close();
 	};
 	signal?.addEventListener("abort", onAbort, { once: true });
@@ -369,7 +369,7 @@ export async function discoverMcpServer(
 					installMcpListing(scope, state, listing);
 					if (refreshLive) await listSkillsFor(scope, state, signal);
 				} catch (error) {
-					state.failure ??= errorMessage(error);
+					state.failure ??= errorText(error);
 					await scope.closeClient(state);
 					for (const name of state.registered) scope.registry.unregister?.(name);
 					state.registered = [];
