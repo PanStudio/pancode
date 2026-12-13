@@ -56,9 +56,9 @@ import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../../session-control/chat-loop.js";
 import { createTerminalHost } from "../../session-control/index.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
+import type { BackgroundWork } from "../../tools/background-work.js";
 import { registerAllTools } from "../../tools/bootstrap.js";
 import type { KeymapView } from "../../tools/context/harness-review.js";
-import type { DispatchBackgroundRegistry } from "../../tools/dispatch-background.js";
 import { dispatchSchemaCompositionFor } from "../../tools/dispatch-schema.js";
 import type { MemoryRecallDeps } from "../../tools/memory-recall.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";
@@ -91,6 +91,7 @@ interface BootToolsInput {
 	acpMode: boolean;
 	agents: AgentsContract | undefined;
 	askUserBridge: AskUserHandler;
+	backgroundWork: BackgroundWork;
 	bootStderr: (text: string) => void;
 	bus: TelemetryHub;
 	capabilityGate: CapabilityGate;
@@ -98,7 +99,6 @@ interface BootToolsInput {
 	createRoutedSession: SessionSettingsView["createRoutedSession"];
 	decisionBoard: DecisionBoardStore;
 	dispatch: DispatchContract;
-	dispatchBackground: DispatchBackgroundRegistry;
 	extensionReload: ExtensionReloadCoordinator;
 	flowLedger: ReturnType<typeof createFlowLedger>;
 	flowPort: {
@@ -155,6 +155,7 @@ export function registerBootTools(input: BootToolsInput) {
 		acpMode,
 		agents,
 		askUserBridge,
+		backgroundWork,
 		bootStderr,
 		bus,
 		capabilityGate,
@@ -162,7 +163,6 @@ export function registerBootTools(input: BootToolsInput) {
 		createRoutedSession,
 		decisionBoard,
 		dispatch,
-		dispatchBackground,
 		extensionReload,
 		flowLedger,
 		flowPort,
@@ -437,7 +437,9 @@ export function registerBootTools(input: BootToolsInput) {
 			return mode !== "off" && sandboxUsable(mode, sandboxAvailability()) ? "enforced" : "unenforced";
 		},
 		getAdmissionAutonomy: resolveAdmissionAutonomy,
-		...(interactive ? { dispatchBackground } : {}),
+		// Pass on every surface so headless and ACP get agent-started background commands too; an unfired key control is a
+		// no-op (#58).
+		backgroundWork,
 		getCostCeilingUsd: () => result.getContract("scheduling")?.ceilingUsd() ?? 0,
 		...(config ? { getWorkerRosters: () => config.get().fleet.rosters } : {}),
 		...(config ? { getDispatchSchemaComposition: () => dispatchSchemaCompositionFor(config.get().fleet) } : {}),

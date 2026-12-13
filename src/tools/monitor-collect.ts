@@ -32,6 +32,8 @@ import type { CanonicalTrustStatus } from "../domains/evidence/trust-status.js";
 import { inspectRunTrustStatus, type RunIntegrity } from "../domains/evidence/trust-status.js";
 import { mergeFlowRestrictions } from "../domains/safety/information-flow.js";
 import { readRunRecord, readVerifiedRun } from "../domains/telemetry/index.js";
+import type { BackgroundShell, BackgroundWork } from "./background-work.js";
+import { backgroundShellLabel, renderBackgroundShellResult } from "./background-work.js";
 import {
 	earlierFailedAttempts,
 	fitBatchResult,
@@ -39,6 +41,8 @@ import {
 	recoveredAttemptLines,
 } from "./dispatch-output.js";
 import type { MonitorToolDeps } from "./monitor.js";
+import type { OperatorMailChannel } from "./registry/contract.js";
+import { OPERATOR_MAIL_YIELD_TEXT } from "./registry/contract.js";
 import { FLOW_RESTRICTIONS_DETAIL } from "./registry/verdicts.js";
 import type { ToolResult } from "./tool-spec.js";
 import {
@@ -246,6 +250,108 @@ function pendingProposalLines(collectiveId: string, proposals: ReadonlyArray<Gra
 		),
 		`Decide each with steer(action="admit_proposal"|"refuse_proposal", collective="${collectiveId}", proposal_id="<id>") or dispatch(collective="${collectiveId}", admit_proposal="<id>", ...).`,
 	];
+}
+
+/**
+ * Wait for a background `bash` command (`sh-<n>`) up to `timeoutMs` and return its stored result (#58).
+ * Collecting an already-collected shell returns the stored result again; a still-running shell after the wait
+ * returns a pending snapshot (`complete: false`) without stopping the command.
+ */
+export async function collectBackgroundShell(
+	backgroundWork: BackgroundWork | undefined,
+	batchId: string,
+	timeoutMs: number,
+	signal: AbortSignal | undefined,
+	operatorMail?: OperatorMailChannel,
+): Promise<ToolResult> {
+	if (backgroundWork === undefined) {
+		return { kind: "error", message: `monitor: unknown background command '${batchId}'` };
+	}
+	const startedAt = performance.now();
+	let mailYielded = false;
+	let waitSignal = signal;
+	let unsubscribeMail: (() => void) | undefined;
+	let forwardAbort: (() => void) | undefined;
+	if (operatorMail !== undefined) {
+		const waitController = new AbortController();
+		waitSignal = waitController.signal;
+		if (signal !== undefined) {
+			if (signal.aborted) {
+				waitController.abort();
+			} else {
+				forwardAbort = () => waitController.abort();
+				signal.addEventListener("abort", forwardAbort, { once: true });
+			}
+		}
+		const wakeForMail = (): void => {
+			mailYielded = true;
+			waitController.abort();
+		};
+		unsubscribeMail = operatorMail.subscribe(wakeForMail);
+		if (operatorMail.hasPendingSteer()) wakeForMail();
+	}
+	let shell: BackgroundShell | null;
+	try {
+		shell = await backgroundWork.wait(batchId, timeoutMs, waitSignal);
+	} finally {
+		unsubscribeMail?.();
+		if (signal !== undefined && forwardAbort !== undefined) {
+			signal.removeEventListener("abort", forwardAbort);
+		}
+	}
+	if (shell === null) {
+		return { kind: "error", message: `monitor: unknown background command '${batchId}'` };
+	}
+	const waitedMs = Math.round(performance.now() - startedAt);
+	if (shell.state === "running") {
+		if (signal?.aborted === true) {
+			return { kind: "error", message: "monitor: collect aborted" };
+		}
+		if (mailYielded && operatorMail?.hasPendingSteer() === true) {
+			return {
+				kind: "ok",
+				output: `${batchId} is still running (${backgroundShellLabel(shell.command)}).\n\n${OPERATOR_MAIL_YIELD_TEXT}`,
+				details: {
+					mode: "collect",
+					batchId,
+					complete: false,
+					timedOut: false,
+					operatorMailPending: true,
+					waitedMs,
+				},
+			};
+		}
+		return {
+			kind: "ok",
+			output: `${batchId} is still running (${backgroundShellLabel(shell.command)}); collect again later.`,
+			details: {
+				mode: "collect",
+				batchId,
+				complete: false,
+				timedOut: true,
+				waitedMs,
+			},
+		};
+	}
+	const result = backgroundWork.collect(batchId);
+	if (result === null) {
+		return { kind: "error", message: `monitor: unknown background command '${batchId}'` };
+	}
+	return {
+		kind: "ok",
+		output: renderBackgroundShellResult(shell, result),
+		details: {
+			mode: "collect",
+			batchId,
+			complete: true,
+			collected: true,
+			timedOut: false,
+			waitedMs,
+			command: shell.command,
+			...(result.details?.exitCode !== undefined ? { exitCode: result.details.exitCode } : {}),
+			...(result.details?.outcome !== undefined ? { outcome: result.details.outcome } : {}),
+		},
+	};
 }
 
 /**

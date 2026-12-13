@@ -15,6 +15,7 @@ import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js
 import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { createAttachController } from "../../session-control/attach-host.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
+import { backgroundShellOutcome } from "../../tools/background-work.js";
 import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
 import { appendNotice, appendReferenceCard, TURN_TIMING_ENTRY } from "../command-output.js";
 import { createFolderReport } from "../folder-report.js";
@@ -148,6 +149,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		adoptLiveWorker: (runId) => scope.adoptLiveWorker(runId),
 		getProjectConfigReminder: () => projectTrust.reminder(),
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
+		...(deps.backgroundWork ? { backgroundWork: deps.backgroundWork } : {}),
 		getQueuedMessageCount: () => {
 			const queue = deps.chat.queuedMessages();
 			return queue.steer.length + queue.followUp.length;
@@ -387,11 +389,14 @@ export function createAppPresentation(scope: ApplicationScope) {
 		if (!jobNoticesOpen) return;
 		appendNotice("warn", text, busNoticeSink);
 	});
+	let unsubscribeBackgroundShells: (() => void) | undefined;
 	const closeJobNotices = (): void => {
 		if (!jobNoticesOpen) return;
 		jobNoticesOpen = false;
 		unregisterJobNotices?.();
 		unregisterHostWarnings?.();
+		unsubscribeBackgroundShells?.();
+		unsubscribeBackgroundShells = undefined;
 	};
 	getTerminationCoordinator().onDrain(closeJobNotices);
 	// Job transitions (a pause, an ended job, a matched condition) reach the transcript
@@ -417,6 +422,18 @@ export function createAppPresentation(scope: ApplicationScope) {
 				);
 			})
 		: undefined;
+	unsubscribeBackgroundShells = deps.backgroundWork?.subscribe((shell, change) => {
+		if (!jobNoticesOpen || change !== "finished") return;
+		const currentSessionId = deps.session?.current()?.id ?? deps.chat.getSessionId();
+		if (shell.sessionId !== null && currentSessionId !== null && shell.sessionId !== currentSessionId) return;
+		const details = shell.result?.details;
+		const ok =
+			shell.result?.kind === "ok" &&
+			details?.timedOut !== true &&
+			details?.aborted !== true &&
+			(details?.exitCode === undefined || details.exitCode === 0);
+		appendNotice(ok ? "info" : "warn", backgroundShellOutcome(shell), busNoticeSink);
+	});
 	// `/attach`: the shared chat loop owns attach lifecycle and snapshots; the terminal injects its thin screen ports.
 	const attachScreenPorts = {
 		cards: () => scope.overlayLifecycle.permissionCards(),

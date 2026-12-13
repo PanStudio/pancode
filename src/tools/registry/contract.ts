@@ -35,6 +35,7 @@ import type { SafetyJudgeSeat } from "../../domains/safety/safety-judge.js";
 import type { SessionCodeConsent } from "../../domains/safety/session-code-consent.js";
 import type { WorkspaceSnapshotOutcome, WorkspaceSnapshotRequest } from "../../domains/workspace-snapshots/store.js";
 import type { AutonomyExposure, AutonomyLevel } from "../../lib/autonomy/autonomy.js";
+import type { BackgroundWork } from "../background-work.js";
 import type { DispatchPlanView } from "../dispatch-plan.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 
@@ -328,6 +329,10 @@ export interface ToolInvokeOptions {
 	abortCause?: () => string | null;
 	/** Main session only: cooperative wait-yield channel for pending unheld operator `steer` mail. */
 	operatorMail?: OperatorMailChannel;
+	/**
+	 * The main session's background registry; a worker never sets it, so `bash` refuses `background: true` there (#58).
+	 */
+	backgroundWork?: BackgroundWork;
 	/** Main session: `safety.limits.bashIdleTimeoutMs` in ms. A foreground bash call idle this long ends as timed out. */
 	bashIdleMs?: number;
 	/** Main session: `safety.resources.main` ceilings for each command bash, run_script and verify start. */

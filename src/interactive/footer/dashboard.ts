@@ -21,6 +21,7 @@ import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js
 import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import type { TokenThroughputSnapshot } from "../../domains/telemetry/index.js";
 import { type Component, Text, visibleWidth } from "../../engine/tui.js";
+import type { BackgroundShell } from "../../tools/background-work.js";
 import type { BackgroundCall } from "../background-calls.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES, type FooterPanel } from "../footer-panel.js";
@@ -106,6 +107,8 @@ export interface FooterDashboardDeps {
 	getEndedNotifications?: () => ReadonlyArray<Notification>;
 	/** Side-agent model calls in flight; the rail names them, and the footer stops repeating them. */
 	getBackgroundCalls?: () => ReadonlyArray<BackgroundCall>;
+	/** Unretired background shell commands for the Alt+U deck's SHELL row (#58). */
+	getBackgroundShells?: () => ReadonlyArray<BackgroundShell>;
 	/** Who answers the keyboard right now; the hint row follows it. Absent reads as the idle composer. */
 	getKeyContext?: () => ComposerKeyContext;
 	getKeyHintFacts?: (snapshot?: HarnessFactsSnapshot) => KeyHintFacts;
@@ -176,6 +179,8 @@ export interface FooterDashboardRenderState {
 	thinking?: ThinkingRailFacts;
 	/** Session-scoped scheduled loops for Row 2 / compact busy Row 1. */
 	loops?: ReadonlyArray<JobRecord>;
+	/** Background shell commands for the Alt+U deck's SHELL row (#58). */
+	backgroundShells?: ReadonlyArray<BackgroundShell>;
 	/** Route readiness data for idle blocker/fault display on Row 1. */
 	readiness?: HarnessRouteReadinessData | null;
 	/** Learned capabilities snapshot (with hydration flag) for quieting cues. */
@@ -482,10 +487,12 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		if (activeMoment !== null && (activeMoment.busy !== mainBusy || activeMoment.turn !== snapshot.activity.lastTurn)) {
 			activeMoment = null;
 		}
+		const backgroundShells = deps.getBackgroundShells?.() ?? [];
 		const hasTimed =
 			mainBusy ||
 			snapshot.work.loops.length > 0 ||
 			snapshot.activity.backgroundCalls.length > 0 ||
+			backgroundShells.some((shell) => shell.state === "running") ||
 			notices.some((notice) => notice.expiresAt !== null) ||
 			dispatch.some((row) => ACTIVE_DISPATCH_STATUSES.has(row.status));
 		lastTimeKind = mainBusy && status.phase !== "tool_blocked" ? "animate" : hasTimed ? "second" : "none";
@@ -515,7 +522,11 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			...(keyContext ? { keyContext } : {}),
 			...(deps.getKeyHintFacts ? { keyHintFacts: deps.getKeyHintFacts(snapshot) } : {}),
 		});
-		const baseState = deps.isApprovalDocked?.() === true ? { ...projected, approvalDocked: true } : projected;
+		const baseState: FooterDashboardRenderState = {
+			...projected,
+			...(deps.isApprovalDocked?.() === true ? { approvalDocked: true } : {}),
+			...(backgroundShells.length > 0 ? { backgroundShells } : {}),
+		};
 		const moment = !deckOpen ? selectContextualMoment(baseState, width, profile.lessons, activeMoment?.id ?? null) : null;
 		if (moment !== null && !recordedMoments.has(moment.id)) {
 			recordedMoments.add(moment.id);

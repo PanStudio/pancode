@@ -29,6 +29,8 @@ import { focusTask, taskBoardCounts } from "../../domains/session/task-board.js"
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
+import type { BackgroundShell } from "../../tools/background-work.js";
+import { backgroundShellLabel } from "../../tools/background-work.js";
 import type { ContextActivitySnapshot } from "../context-activity.js";
 import { buildSegmentedContextBar } from "../context-bar.js";
 import { contextPercentRole, renderContextMeterBar } from "../context-meter.js";
@@ -339,6 +341,54 @@ function formatLoopRow(
 	return { body: parts.join(sep), right, tone: warn ? "warning" : "sectionHeading" };
 }
 
+function shellFailed(shell: BackgroundShell): boolean {
+	if (shell.state !== "finished" || shell.result === undefined) return false;
+	if (shell.result.kind !== "ok") return true;
+	const details = shell.result.details;
+	return (
+		details?.timedOut === true ||
+		details?.aborted === true ||
+		(typeof details?.exitCode === "number" && details.exitCode !== 0)
+	);
+}
+
+/** The deck's SHELL row: running and finished (uncollected) background commands by state (#58). */
+function formatShellRow(
+	theme: PancodeTheme,
+	shells: readonly BackgroundShell[],
+	now: number,
+	room: number,
+): { body: string; right: string; tone: PancodeToken } {
+	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
+	const sepWidth = visibleWidth(sep);
+	const running = shells.filter((shell) => shell.state === "running");
+	const finished = shells.filter((shell) => shell.state === "finished");
+	const ordered = [...running, ...finished];
+	const items = ordered.map((shell) => {
+		const failed = shellFailed(shell);
+		const idToken: PancodeToken = failed ? "warning" : "fieldValue";
+		const stateToken: PancodeToken = shell.state === "running" ? "annotation" : failed ? "warning" : "success";
+		const label = clean(backgroundShellLabel(shell.command));
+		const elapsed = formatElapsed(Math.max(0, now - shell.startedAt));
+		return `${theme.fg(idToken, shell.id)} ${theme.fg(stateToken, shell.state)} ${theme.fg("fieldValue", label)} ${theme.fg("counter", elapsed)}`;
+	});
+	const kept: string[] = [];
+	let used = 0;
+	for (const [i, item] of items.entries()) {
+		const itemWidth = visibleWidth(item);
+		const remainingAfter = items.length - i - 1;
+		const suffixReserve = remainingAfter > 0 ? visibleWidth(`+${remainingAfter} shells`) + 2 : 0;
+		const nextUsed = kept.length === 0 ? itemWidth : used + sepWidth + itemWidth;
+		if (kept.length > 0 && nextUsed + suffixReserve > room) break;
+		kept.push(item);
+		used = nextUsed;
+	}
+	const hidden = items.length - kept.length;
+	const right = hidden > 0 ? theme.fg("annotation", `+${hidden} ${hidden === 1 ? "shell" : "shells"}`) : "";
+	const tone: PancodeToken = running.length > 0 ? "wordmark" : finished.some(shellFailed) ? "warning" : "sectionHeading";
+	return { body: kept.join(sep), right, tone };
+}
+
 /** The deck's YOLO row: the session window's caps, how near the nearest one is, and the sandbox posture. */
 function formatYoloWindowRow(
 	theme: PancodeTheme,
@@ -418,14 +468,17 @@ export function renderDeckDrawer(
 	);
 	const bgCalls = state.background ?? [];
 	const loops = state.loops ?? [];
+	const activeShells = (state.backgroundShells ?? []).filter((shell) => shell.state !== "collected");
+	const hasRunningShell = activeShells.some((shell) => shell.state === "running");
 	const hasNotices = (state.notices?.length ?? 0) > 0 || (state.endedNotices?.length ?? 0) > 0;
 	const timeKey =
-		busy || activeWorkers.length > 0 || bgCalls.length > 0 || loops.length > 0 || hasNotices
+		busy || activeWorkers.length > 0 || bgCalls.length > 0 || loops.length > 0 || hasRunningShell || hasNotices
 			? String(Math.floor(state.now / 1000))
 			: "static";
 
 	const voice = state.session.voice ?? null;
 	const voiceKey = `${voice?.phase ?? ""}:${voice?.detail ?? ""}:${voice?.stopLabel ?? ""}:${actionKeyLabel("pancode.dictation.toggle") ?? ""}`;
+	const shellsKey = activeShells.map((shell) => `${shell.id}:${shell.state}`).join(",");
 	const memoKey =
 		options.themeOverride === undefined && state.factsRevision !== undefined
 			? [
@@ -436,6 +489,7 @@ export function renderDeckDrawer(
 					skinEpoch(),
 					state.factsRevision,
 					voiceKey,
+					shellsKey,
 					extensionFactsKey(state.extensionFacts),
 					timeKey,
 				].join("|")
@@ -725,11 +779,16 @@ export function renderDeckDrawer(
 	const maxRows = Math.max(2, policy.dashboardRows + workerExpansion);
 	const preTraceLimit = policy.provenance ? Math.max(2, maxRows - 1) : maxRows;
 
-	// 7b. LOOP and YOLO rows follow BUDGET, so the row under the header never moves with them.
+	// 7b. LOOP, SHELL and YOLO rows follow BUDGET, so the row under the header never moves with them.
 	const activeLoops = loops.filter((job) => job.state !== "terminal");
 	if (activeLoops.length > 0 && rows.length < preTraceLimit) {
 		const loopRow = formatLoopRow(theme, activeLoops, state.now);
 		rows.push(taggedRow(theme, "LOOP", loopRow.tone, loopRow.body, loopRow.right, innerW));
+	}
+	if (activeShells.length > 0 && rows.length < preTraceLimit) {
+		const tagW = innerW < 68 ? TAG_COL_NARROW : TAG_COL_WIDTH;
+		const shellRow = formatShellRow(theme, activeShells, state.now, Math.max(8, innerW - tagW));
+		rows.push(taggedRow(theme, "SHELL", shellRow.tone, shellRow.body, shellRow.right, innerW));
 	}
 	if (state.session.autonomy === "yolo" && state.session.autonomyWindow && rows.length < preTraceLimit) {
 		const yoloRow = formatYoloWindowRow(theme, state, busy);
@@ -843,6 +902,7 @@ export function renderDeckDrawer(
 		compacting ||
 		activeWorkers.length > 0 ||
 		bgCalls.length > 0 ||
+		hasRunningShell ||
 		ctxActivityRunning ||
 		unresolved.length > 0;
 	const topRail = paintRaisedSurfaceRow(

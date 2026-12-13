@@ -27,6 +27,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		agents,
 		applySettingsBlob,
 		autonomyWindow,
+		backgroundWork,
 		beforeShellEntryRecorded,
 		bus,
 		chat,
@@ -39,7 +40,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		routedSessionInput,
 		decisionBoard,
 		dispatch,
-		dispatchBackground,
 		extensions,
 		flowLedger,
 		getCurrentSettings,
@@ -339,7 +339,8 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		getSettings: getCurrentSettings,
 		getFleetHosts: () => result.getContract("scheduling")?.fleet?.list() ?? [],
 		getRouteBreakers: () => result.getContract("dispatch")?.routeBreakers?.() ?? [],
-		onBackgroundDispatch: () => dispatchBackground.backgroundNewest(),
+		onBackgroundDispatch: () => backgroundWork.backgroundNext(),
+		backgroundWork,
 		...(detectTerminalHost().panterm !== null ? { initialSidebarRailExpanded: true } : {}),
 		// A boot-time resume opens onto an existing conversation, so the welcome
 		// header starts collapsed rather than offering fresh-start onboarding.

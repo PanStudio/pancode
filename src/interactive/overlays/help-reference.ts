@@ -344,7 +344,7 @@ export function openHelpOverlay(
 					.map(([id, name]) => `${manager.actionLabel(id)} ${name}`)
 					.join(", ")}; ${manager.actionLabel("pancode.thinking.cycle")} cycles thinking effort.`,
 				`${manager.actionLabel("pancode.panel.chat")} to ${manager.actionLabel("pancode.panel.views")} switch panels: Chat, Agents, Tasks, Board, Views. The open panel's own key goes back to Chat.`,
-				`${manager.actionLabel("pancode.leader")} opens the action menu, and the same letter runs the same action there, so it works in terminals that never deliver Alt. A few actions live only in the menu: d background worker, x dismiss notice, y autonomy. Shift+Tab is t there. Arrows and Enter reach every entry.`,
+				`${manager.actionLabel("pancode.leader")} opens the action menu, and the same letter runs the same action there, so it works in terminals that never deliver Alt. A few actions live only in the menu: x dismiss notice, y autonomy. Shift+Tab is t there. Arrows and Enter reach every entry.`,
 				`On an empty composer: ? shows the key card, / commands, ! shell, @ a file, down arrow the agents, right arrow the tasks${hasSideRail ? ", left arrow the side rail" : ""}. Esc stops a run; Ctrl+C twice or Ctrl+D exits.`,
 				"Rebinding a direct key never moves its menu letter. An explicit [] disables both. This help lists your effective keys; settings are never rewritten.",
 				...unboundLine(),
