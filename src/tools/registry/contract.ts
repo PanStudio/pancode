@@ -210,9 +210,9 @@ export interface RegistryDeps {
 	 * autonomy default a git command that would run a hook file added or
 	 * changed since the operator's baseline outside the sandbox asks the
 	 * operator under `git-hooks-changed`. The operator's allow accepts the
-	 * files the card named; an approved or judge-allowed `git-control-file`
-	 * write, or an approved `startup-path-confirm` write, refreshes the file
-	 * it wrote. Workers never carry it.
+	 * files the card named; an operator-approved `git-control-file` or
+	 * `startup-path-confirm` write refreshes the file it wrote. Workers never
+	 * carry it.
 	 */
 	hookDrift?: GitHookDriftGuard;
 	/**
