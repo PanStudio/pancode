@@ -73,7 +73,10 @@ const REMOTE_WORKERS_ROOT_SNIPPET = [
 ].join("");
 
 function sanitizeRemoteDetail(stderr: string): string {
-	const cleaned = stderr.replace(/\p{Cc}+/gu, " ").trim().slice(0, 300);
+	const cleaned = stderr
+		.replace(/\p{Cc}+/gu, " ")
+		.trim()
+		.slice(0, 300);
 	return cleaned.length > 0 ? redactSecretsText(cleaned, createRedactionTally()) : "";
 }
 
