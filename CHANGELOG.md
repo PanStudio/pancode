@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A release is live on GitHub and pancode.dev about a minute after it is approved. npm follows a few minutes later and carries `latest` only; the `beta` label on npm is gone, while `--channel beta` keeps working for installer installs.
+
 ## 0.9.10 - 2026-12-13
 
 ### On your phone and in the browser

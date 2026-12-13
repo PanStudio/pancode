@@ -118,8 +118,6 @@ display as unreleased.
 
 ```bash
 curl -fsSL https://pancode.dev/install.sh | sh -s -- --channel beta
-npm install -g @panstudio/pancode@beta
-bun add -g @panstudio/pancode@beta
 pancode upgrade --channel beta
 ```
 
@@ -129,10 +127,10 @@ pancode upgrade --channel beta
 
 `pancode upgrade` resolves `beta` to the newest of `beta` and `latest` by SemVer
 precedence. The installers read one channel file: a stable release moves `channel/beta` as well as
-`channel/latest`, so `beta` always names the newest release of either kind. A stable release
-also moves the registry's `beta` dist-tag, so `npm install -g @panstudio/pancode@beta` and
-`bun add -g @panstudio/pancode@beta` install the same version. A bare upgrade follows the installer
-install's recorded channel, or uses `latest` for a package-manager installation.
+`channel/latest`, so `beta` always names the newest release of either kind. The npm registry
+carries `latest` only; with a package manager, install `@panstudio/pancode` or an exact version.
+A bare upgrade follows the installer install's recorded channel, or uses `latest` for a
+package-manager installation.
 
 A channel that resolves to a version older than the active one is refused before
 anything is downloaded. The one exception is leaving a pre-release for the

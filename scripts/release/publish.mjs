@@ -4,15 +4,17 @@
 /*
  * Publishes what scripts/release/build.mjs wrote, in this order, and nothing else:
  *
- *   1. npm: the tarball under `latest`, then `beta` moved to it
- *   2. GitHub: the tag and a Latest release holding every asset
- *   3. main: fast-forwarded to the released commit
- *   4. gh-pages: the website and both channel files (`channel/latest` and `channel/beta`)
+ *   1. GitHub: the tag and a Latest release holding every asset
+ *   2. main: fast-forwarded to the released commit
+ *   3. gh-pages: the website and both channel files (`channel/latest` and `channel/beta`)
+ *   4. npm: the tarball under `latest`
  *
  * Every publishable release (`x.y.z` and `x.y.z-rc.N`) publishes to all four places. The channel files move
- * last, so no installer or update check is told about a version before its bundle can be downloaded. Every
- * step first reads what is already published: a rerun after a failure completes the open steps, and bytes
- * that differ from what an earlier run published stop it.
+ * after the release holds its bundles, so no installer or update check is told about a version before its
+ * bundle can be downloaded. npm comes last and nothing waits for it: it accepts a version in seconds and
+ * serves it 13 to 16 minutes later (0.9.0, 0.9.1, 0.9.10), and installer downloads never come from npm.
+ * Every step first reads what is already published: a rerun after a failure completes the open steps, and
+ * bytes that differ from what an earlier run published stop it.
  *
  * It runs in the `publish` job of .github/workflows/ci.yml after the owner approves the `release`
  * environment. `--registry` and `--remote` point it at a loopback registry and a local repository for a
@@ -34,7 +36,6 @@ const REGISTRY = "https://registry.npmjs.org/";
 const COMMITTER = { name: "PanCode", email: "361236557+pancode-agent[bot]@users.noreply.github.com" };
 
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 function capture(command, args, options = {}) {
 	return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
@@ -93,66 +94,28 @@ export function readRelease(directory, commit, changelog = readFileSync(join(roo
 	return { ...release, sums };
 }
 
-async function publishNpm(release, directory, registry) {
+function publishNpm(release, directory, registry) {
 	const spec = `${release.name}@${release.version}`;
-	if (registry === REGISTRY) {
-		const npm = capture("npm", ["--version"]);
-		const [major, minor] = npm.split(".").map(Number);
-		if (major < 11 || (major === 11 && minor < 21))
-			throw new Error(
-				`npm ${npm} cannot move the beta dist-tag through trusted publishing; publishing needs npm 11.21.0 or later`,
-			);
-	}
-	const served = () =>
-		captureUnless(/E404|404 Not Found/u, "npm", ["view", spec, "dist.integrity", "--registry", registry]);
-	const before = served();
-	if (before === release.integrity) {
-		console.log(`npm: ${spec} is already published with these bytes`);
-		return moveNpmBeta(release, registry);
-	}
-	if (before) throw new Error(`npm serves ${spec} with integrity ${before}, not the ${release.integrity} built here`);
-	execFileSync(
-		"npm",
-		[
-			"publish",
-			join(directory, "assets", release.tarball),
-			"--tag",
-			"latest",
-			"--access",
-			"public",
-			"--registry",
-			registry,
-		],
-		{ stdio: "inherit" },
+	const served = captureUnless(/E404|404 Not Found/u, "npm", ["view", spec, "dist.integrity", "--registry", registry]);
+	if (served === release.integrity) return console.log(`npm: ${spec} is already published with these bytes`);
+	if (served) throw new Error(`npm serves ${spec} with integrity ${served}, not the ${release.integrity} built here`);
+	const tarball = join(directory, "assets", release.tarball);
+	// A rerun inside npm's serving delay finds the version accepted and not yet listed.
+	const accepted = captureUnless(/EPUBLISHCONFLICT|cannot publish over|previously published/iu, "npm", [
+		"publish",
+		tarball,
+		"--tag",
+		"latest",
+		"--access",
+		"public",
+		"--registry",
+		registry,
+	]);
+	console.log(
+		accepted === null
+			? `npm: ${spec} was accepted by an earlier run and is not served yet`
+			: `npm: accepted ${spec} under latest; npm serves it some minutes later`,
 	);
-	// npm took 13 minutes to serve 0.9.0 and 16 to serve 0.9.1 after accepting them.
-	for (let attempt = 0; attempt < 180; attempt++) {
-		if (served() === release.integrity) {
-			console.log(`npm: published ${spec} under latest`);
-			return moveNpmBeta(release, registry);
-		}
-		await sleep(10_000);
-	}
-	throw new Error(`npm accepted ${spec} but does not serve it after 30 minutes; rerun the job to continue`);
-}
-
-/**
- * Every published release moves npm `beta` alongside `latest`, matching `channel/beta` and `channel/latest`.
- * `npm dist-tag` reads the registry's uncached dist-tags endpoint, where `npm view` can answer from a stale cache.
- */
-function moveNpmBeta(release, registry) {
-	const beta = () =>
-		capture("npm", ["dist-tag", "ls", release.name, "--registry", registry])
-			.split("\n")
-			.find((line) => line.startsWith("beta: "))
-			?.slice("beta: ".length);
-	const previous = beta();
-	if (previous === release.version) return console.log(`npm: beta already names ${release.version}`);
-	capture("npm", ["dist-tag", "add", `${release.name}@${release.version}`, "beta", "--registry", registry]);
-	const moved = beta();
-	if (moved !== release.version)
-		throw new Error(`npm accepted beta for ${release.version} but its beta dist-tag names ${moved ?? "nothing"}`);
-	console.log(`npm: moved beta from ${previous ?? "nothing"} to ${release.version}`);
 }
 
 function publishGitHubRelease(release, directory) {
@@ -275,7 +238,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		console.log(
 			`Publishing ${release.name}@${release.version} (${release.channel}) from ${release.commit}${rehearsal ? " as a rehearsal" : ""}`,
 		);
-		await publishNpm(release, directory, values.registry ?? REGISTRY);
 		if (rehearsal)
 			console.log(
 				`GitHub: skipped in a rehearsal (would publish release v${release.version} as Latest with ${release.assets.length} assets)`,
@@ -283,6 +245,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		else publishGitHubRelease(release, directory);
 		promoteMain(release, remote);
 		deployPages(release, directory, remote);
+		publishNpm(release, directory, values.registry ?? REGISTRY);
 		console.log(`Published PanCode ${release.version}.`);
 	} catch (error) {
 		console.error(`publish: ${error.message}`);

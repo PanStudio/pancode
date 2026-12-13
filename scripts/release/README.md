@@ -61,7 +61,7 @@ Node 22 runs only the package tier in CI; the core and GUI tiers run on Node 24.
 
 If `tested run` fails, its log names the reason. A push run that is still going: wait for it, then dispatch again. A push run that failed: fix the cause, push, and dispatch at the new commit. If the artifact expires, including while waiting for approval, rerun the push run with `gh run rerun <push run id> --repo PanStudio/pancode`, then dispatch a new release to select the newly tested artifact. GitHub allows reruns for 30 days from the original run; after that, push a new commit and let its gate pass.
 
-`publish` then runs in this order: npm, the GitHub release and its tag, `main`, `gh-pages`. The channel file moves last, so no installer or update check hears about a version before its bundle can be downloaded. Each step first reads what is already published. If the job fails, fix the cause and rerun it with `gh run rerun <run id> --failed --repo PanStudio/pancode`; it asks for approval again, downloads the same artifact and completes only the open steps. Bytes that differ from what an earlier run published stop it.
+`publish` then runs in this order: the GitHub release and its tag, `main`, `gh-pages`, npm. The channel file moves after the release holds its bundles, so no installer or update check hears about a version before its bundle can be downloaded. npm comes last and the job does not wait for it: npm accepts a version in seconds and serves it 13 to 16 minutes later, and it carries `latest` only. Each step first reads what is already published. If the job fails, fix the cause and rerun it with `gh run rerun <run id> --failed --repo PanStudio/pancode`; it asks for approval again, downloads the same artifact and completes only the open steps. Bytes that differ from what an earlier run published stop it.
 
 After finishing a release line, create the next version branch from `main` and set the next development version.
 
@@ -116,7 +116,7 @@ Configured once on `PanStudio/pancode`, a repository of the GitHub organization 
 npm trust github @panstudio/pancode --file ci.yml --repo PanStudio/pancode --env release --allow-publish
 ```
 
-On the trusted publisher's settings on npmjs.com, tick Allow npm dist-tag, for which `npm trust github` has no flag: every release moves npm `beta` to its version with `npm dist-tag`, which needs that permission and npm 11.21.0 or later. Then set the package to require two-factor authentication and disallow tokens. No workflow holds an npm token; `publish` authenticates with the run's OIDC identity, which npm accepts only from `ci.yml` in the `release` environment.
+Then set the package to require two-factor authentication and disallow tokens. No workflow holds an npm token; `publish` authenticates with the run's OIDC identity, which npm accepts only from `ci.yml` in the `release` environment.
 
 **The `release` environment** has the owner as required reviewer and admits a Tag rule `v*` and the Branch rules `v[0-9][0-9][0-9]` and `v[0-9][0-9][0-9][0-9]`, so only a version branch reaches the approval. It holds the variable `RELEASE_APP_ID` and the secret `RELEASE_APP_PRIVATE_KEY`. On the GitHub Free and Team plans, GitHub enforces required reviewers only for a public repository. Leave Prevent self-review unchecked, because the owner also dispatches releases.
 

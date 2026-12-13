@@ -128,7 +128,7 @@ Shipped installers (root):
 - `release/panterm.mjs`: validates and ingests local `--panterm-dir` PanTerm archives into the release's `assets/` directory and `SHA256SUMS`.
 - `release/node-runtime.json`, `release/pin-node.mjs`: the Node.js release every bundle carries, with the SHA-256 of its archive per target, and the script that writes that file after checking the Node.js release signature.
 - `release/smoke.mjs`: `pnpm run release:smoke`.
-- `release/publish.mjs`: the `publish` job's step: npm, the GitHub release, `main`, then the website and the channel files.
+- `release/publish.mjs`: the `publish` job's step: the GitHub release, `main`, the website and the channel files, then npm.
 - `release/tested-run.mjs`: the `tested run` and `publish` jobs' check: finds the green push run of the commit being released and checks its `release` artifact against `SHA256SUMS` and the commit.
 - `release/release-version-policy.mjs` (+ `.d.mts`): which package versions and changelog headings a checkout or release accepts.
 - `release/check-release.mjs`: audits the built `dist/` and the packed tarball's contents.
