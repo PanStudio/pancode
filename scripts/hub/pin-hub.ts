@@ -679,6 +679,7 @@ const merged = mergeCommunityRows(community.files, {
 	...(rowReuseBaseline ? { baselineRows: rowReuseBaseline.rowsByRef } : {}),
 	identities: names,
 	check: checkMode,
+	requireBaseline: requireBaseline || verifyChanged,
 	verifyChanged: verifyChanged || bootstrapMode,
 	bootstrap: bootstrapMode,
 	publishers,

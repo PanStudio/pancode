@@ -263,7 +263,7 @@ function projectArgs(spec: CommandArgsSpec | undefined, admitted?: ReadonlyArray
  * `commandReference()` rather than from a second table, because a hand-written
  * copy of 13 grammars drifts on the first flag anyone adds.
  */
-export function acpCommandCatalog(host?: AcpCommandHost): AcpCommandCatalog {
+function acpCommandCatalog(host?: AcpCommandHost): AcpCommandCatalog {
 	const reference = new Map(commandReference({ includeHidden: true }).map((entry) => [entry.name, entry]));
 	const commands: AcpCommandDescriptor[] = [];
 	for (const rule of availableRules(host)) {
@@ -546,19 +546,6 @@ function parseTypedLine(
 function parsedBelongsTo(parsed: SlashCommand, name: string, kinds: ReadonlyArray<SlashCommandKind>): boolean {
 	if (parsed.kind === "usage-error") return parsed.command === name;
 	return kinds.includes(parsed.kind);
-}
-
-/**
- * Run one allowlisted command with no TUI behind it.
- *
- * Doctor completes before replying. Dispatch commands acknowledge admission and
- * keep reporting progress through their existing event stream.
- */
-export function invokeAcpCommand(
-	request: { command: unknown; argv: unknown; rawArgs?: string; askConsent?: AcpConsentAsk },
-	host: AcpCommandHost,
-): Promise<AcpCommandResult> {
-	return invokeAcpCommandWithJobs(request, host);
 }
 
 function invokeAcpCommandWithJobs(

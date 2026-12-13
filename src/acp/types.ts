@@ -753,7 +753,6 @@ const AcpSessionControlPermissionsSchema = Type.Object(
 		approve: Type.Boolean(),
 		handover: Type.Boolean(),
 		reclaim: Type.Boolean(),
-		rescueHeadless: Type.Boolean(),
 		stop: Type.Boolean(),
 	},
 	closed,
@@ -763,7 +762,7 @@ export const AcpSessionControlViewSchema = Type.Object(
 	{
 		seq: attachNonNegInt,
 		sessionId,
-		mode: Type.Union([Type.Literal("interactive"), Type.Literal("headless"), Type.Literal("ended")]),
+		mode: Type.Union([Type.Literal("interactive"), Type.Literal("ended")]),
 		work: Type.Union([Type.Literal("idle"), Type.Literal("running"), Type.Literal("waiting-decision")]),
 		grantState: Type.Union([Type.Literal("held"), Type.Literal("reserved"), Type.Literal("ended")]),
 		holder: Type.Union([AcpSessionControlLinkSchema, Type.Null()]),

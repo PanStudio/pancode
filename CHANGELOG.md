@@ -28,6 +28,11 @@
 
 - Compete runs in a directory other than the session's working directory now record their repository root on durable decision artifacts so crash reconciliation preserves their judged winner.
 - Omitted path-scoped handbook rules packed for dispatched workers now carry their path base so workers in subdirectories receive rules matching their paths.
+- `fleet.permissions.escalation.timeoutMs` now rejects values below 1 instead of clamping 0 or negative numbers to a 1 ms wait.
+- `pancode campaign` now copies fixture secret files (`.env`, private keys, credential files) empty even when running without an OS sandbox.
+- `pancode research` now takes over stale run locks atomically by rename and checks lock ownership before release so two concurrent resumes cannot write to one campaign journal.
+- Bug reports filed by `/report` through `gh` now match the `### Steps` heading in the issue labeler so reports with reproduction steps are no longer tagged `needs-repro`.
+- The command guide and website summaries now document `/voice`, use `pancode hub` for extension lifecycle commands, match the `everyday` preset and `seat-stretch` playbook, and drop removed migration and `memory prune` references.
 - Twenty-four CLI commands now use the shared flag parser, accepting `--flag=value` consistently and offering unknown-flag suggestions.
 - The git hook drift check now also notices git config that names a program for `git mergetool` and `git difftool` (`.path`), `git send-email` (`sendemail.sendmailCmd`, or an `smtpServer` that is an absolute path), `git help` and `git web--browse` (`man.<tool>` and `browser.<tool>` `.cmd` and `.path`) and git gui tools (`guitool.<name>.cmd`).
 - `pancode doctor` and the YOLO acceptance prompt now warn accurately when main-session egress needs unavailable network isolation, and `pancode doctor` matches Ollama model aliases (`:latest` and untagged names) while Ollama probes read `/api/tags` once.

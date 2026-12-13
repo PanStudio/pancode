@@ -57,7 +57,7 @@ function pluginDirectories(root: string): string[] {
 }
 
 /** Formats generated JSON in-process to match `biome.json` (tab-indented, short string arrays inline). */
-export function biomeJson(root: string, _file: string, value: unknown): string {
+export function biomeJson(root: string, value: unknown): string {
 	let lineWidth = 120;
 	let indentWidth = 1;
 	try {
@@ -143,7 +143,7 @@ async function buildOne(root: string, directory: string): Promise<PluginServerBu
 			{ path: path.relative(root, output.path), content: output.text },
 			{
 				path: path.relative(root, mcpFile),
-				content: biomeJson(root, mcpFile, pluginMcpDeclaration(loaded.server, environment)),
+				content: biomeJson(root, pluginMcpDeclaration(loaded.server, environment)),
 			},
 		],
 	};

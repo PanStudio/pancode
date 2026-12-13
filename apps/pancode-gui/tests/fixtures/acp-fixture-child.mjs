@@ -263,10 +263,9 @@ const permission = async () => {
 		params: {
 			sessionId,
 			toolCall: scenario === "permission-mismatch" ? { ...toolCall, rawInput: { path: "different.txt" } } : toolCall,
-			// `permission-no-reject` offers no one-time refusal, which the app cannot present.
 			options: [
 				{ optionId: "allow", kind: "allow_once", name: "Allow once" },
-				...(scenario === "permission-no-reject" ? [] : [{ optionId: "reject", kind: "reject_once", name: "Reject" }]),
+				{ optionId: "reject", kind: "reject_once", name: "Reject" },
 			],
 		},
 	});
@@ -1730,10 +1729,6 @@ async function handle(frame) {
 				};
 				break;
 			case "_pancode/hub/reload":
-				if (process.env.PANCODE_WEB_FIXTURE_HUB_RELOAD === "fail") {
-					result = { status: "failed", error: "plugin tree digest mismatch" };
-					break;
-				}
 				hubGeneration++;
 				log({ hubReloaded: hubGeneration });
 				result = {

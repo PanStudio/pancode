@@ -342,7 +342,7 @@ describe("ops and review HTTP", { concurrency: 4 }, () => {
 		});
 
 		test("evidence REST pages all 25 runs newest first with their sealed assessments and admitted provenance", async () => {
-			seeded = await seedEvidence(h.home.path, h.home.env, 25);
+			seeded = await seedEvidence(h.home.path, 25);
 			const visited: string[] = [];
 			let cursor: string | null = null;
 			do {

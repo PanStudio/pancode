@@ -237,11 +237,9 @@ function attachLinkConfigFor(
 	client: Pick<Client, "id" | "label" | "version">,
 	role: AttachRole,
 	override?: Partial<SessionControlLinkConfig>,
-	hostMode?: "interactive" | "headless" | "ended",
 ): SessionControlLinkConfig {
 	const roleApprove = role === "approver" || role === "pair";
 	const roleEligible = client.version >= 2 && roleApprove;
-	const rolePairV2 = client.version >= 2 && role === "pair";
 	return {
 		principalId: override?.principalId ?? `attach:${client.id}`,
 		principalKind: override?.principalKind ?? "human",
@@ -250,9 +248,9 @@ function attachLinkConfigFor(
 		inputEligible: override?.inputEligible ?? roleEligible,
 		canApprove: override?.canApprove ?? roleApprove,
 		canAnswerOperatorOnly: override?.canAnswerOperatorOnly ?? false,
-		canRescueHeadless: override?.canRescueHeadless ?? rolePairV2,
-		// Only a pair client on a watched headless job can stop the rescued host; interactive hosts keep host-owner stop.
-		canStop: override?.canStop ?? (hostMode === "headless" && rolePairV2),
+		canRescueHeadless: override?.canRescueHeadless ?? false,
+		// Interactive hosts keep host-owner stop unless explicitly overridden.
+		canStop: override?.canStop ?? false,
 	};
 }
 
@@ -262,18 +260,14 @@ function executeControlCommand(
 	command: Extract<
 		AttachCommand,
 		{
-			type: "control.view" | "control.handover" | "control.reclaim" | "control.rescue" | "control.stop";
+			type: "control.view" | "control.handover" | "control.reclaim" | "control.stop";
 		}
 	>,
 	callbacks: {
 		sendControl: () => void;
 		broadcastControl: () => void;
 		onSessionStopped?: (reason?: string) => void;
-		ok: (
-			cmd: "control.handover" | "control.reclaim" | "control.rescue" | "control.stop",
-			detail: string,
-			cmdId?: string,
-		) => void;
+		ok: (cmd: "control.handover" | "control.reclaim" | "control.stop", detail: string, cmdId?: string) => void;
 		deny: (code: SessionControlDenialCode, message: string, cmd: string, cmdId?: string) => void;
 		notice: (level: "info" | "warn", text: string) => void;
 	},
@@ -342,16 +336,7 @@ function executeControlCommand(
 		callbacks.broadcastControl();
 		callbacks.ok("control.reclaim", "reclaimed input control", cmdId);
 		callbacks.notice("info", `${who(client)} reclaimed input control`);
-		return;
 	}
-	const res = control.rescueHeadless({ sessionId: control.sessionId, linkId: client.linkId });
-	if (!res.ok) {
-		callbacks.deny(res.code, res.reason, command.type, cmdId);
-		return;
-	}
-	callbacks.broadcastControl();
-	callbacks.ok("control.rescue", `rescued session ${control.sessionId}`, cmdId);
-	callbacks.notice("warn", `${who(client)} rescued headless session ${control.sessionId}`);
 }
 
 /** How a host notice and a transcript row name an attached client: `attach c2 (apr)`. */
@@ -864,12 +849,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		client.asked = command.role;
 		client.role = role;
 		if (deps.control !== undefined) {
-			const linkCfg = attachLinkConfigFor(
-				client,
-				role,
-				deps.consent.linkRights?.(client.id, role),
-				deps.control.state().mode,
-			);
+			const linkCfg = attachLinkConfigFor(client, role, deps.consent.linkRights?.(client.id, role));
 			const admitted = deps.control.admitLink({ sessionId: deps.control.sessionId, ...linkCfg });
 			if (!admitted.ok) {
 				error(client, denialToAttachError(admitted.code), admitted.reason, "hello", undefined, admitted.code);
@@ -995,10 +975,12 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		const actor = authorizeIncomingCommand(deps, client as Client & { role: AttachRole }, command, talkId, cmdId, error);
 		if (actor === null) return;
 		switch (command.type) {
+			case "control.rescue":
+				error(client, "refused", "headless rescue is not supported", command.type, undefined, undefined, cmdId);
+				return;
 			case "control.view":
 			case "control.handover":
 			case "control.reclaim":
-			case "control.rescue":
 			case "control.stop":
 				if (deps.control === undefined) {
 					error(client, "refused", "host control is unavailable on this session", command.type, undefined, undefined, cmdId);
@@ -1068,12 +1050,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 						inputEligible: false,
 					});
 				}
-				const cfg = attachLinkConfigFor(
-					client,
-					role,
-					deps.consent.linkRights?.(client.id, role),
-					deps.control.state().mode,
-				);
+				const cfg = attachLinkConfigFor(client, role, deps.consent.linkRights?.(client.id, role));
 				deps.control.updateLinkRights({
 					sessionId: deps.control.sessionId,
 					linkId: client.linkId,

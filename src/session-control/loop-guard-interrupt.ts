@@ -60,7 +60,7 @@ export function loopBlockedStopReason(evt: LoopBlockedPayload): string {
 }
 
 /** Operator-facing closing message for a per-turn tool-call ceiling interrupt. */
-export function toolBudgetStopReason(evt: ToolBudgetExceededPayload): string {
+function toolBudgetStopReason(evt: ToolBudgetExceededPayload): string {
 	return (
 		`[PanCode] loop guard stopped this turn: ${evt.callsThisTurn} tool-call attempts passed the per-turn ceiling ` +
 		`(${evt.hardCeiling}) without converging. Send one concrete next step, or narrow the request.`
@@ -93,12 +93,12 @@ export function loopGuardContinuationDetail(guard: { tool: string; failure: stri
 }
 
 /** Audit reason (short) for an identical-call loop interrupt. */
-export function loopBlockedAuditReason(evt: LoopBlockedPayload): string {
+function loopBlockedAuditReason(evt: LoopBlockedPayload): string {
 	return `loop: ${evt.tool} repeated ${evt.repeatCount}x`;
 }
 
 /** Audit reason (short) for a tool-call ceiling interrupt. */
-export function toolBudgetAuditReason(evt: ToolBudgetExceededPayload): string {
+function toolBudgetAuditReason(evt: ToolBudgetExceededPayload): string {
 	return `tool-call ceiling: ${evt.callsThisTurn} calls`;
 }
 

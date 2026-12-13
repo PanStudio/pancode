@@ -121,7 +121,7 @@ export function extractUserText(message: AgentMessage | undefined): string {
 	return typeof content === "string" ? content : joinTextBlocks(content);
 }
 
-export function extractThinking(message: AgentMessage | undefined): string {
+function extractThinking(message: AgentMessage | undefined): string {
 	if (!isAssistantMessage(message)) return "";
 	const content = "content" in message && Array.isArray(message.content) ? message.content : [];
 	return content

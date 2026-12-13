@@ -9,7 +9,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type {
 	ExtensionContextV2,
 	ExtensionRunCommandResult,
@@ -47,10 +47,48 @@ const ERROR_TAIL_LINES = 3;
 const FRAME_PAGE = 1000;
 const FRAME_WAIT_MS = 30_000;
 
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+export function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
+export function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const SECRET_EXAMPLE_SUFFIX = /\.(?:example|sample|template)$/iu;
+const SECRET_EXACT_NAMES = new Set([
+	".env",
+	".npmrc",
+	".netrc",
+	".pypirc",
+	".git-credentials",
+	"credentials.json",
+	"credentials.yaml",
+	"serviceAccountKey.json",
+	"kubeconfig",
+	"secrets.yaml",
+	"dump.sql",
+	"backup.sql",
+]);
+const SECRET_NAME_PATTERNS: ReadonlyArray<RegExp> = [
+	/^\.env\..+$/u,
+	/\.env$/u,
+	/\.(?:key|pem|p12|pfx|tfstate|tfstate\.backup|dump)$/iu,
+	/^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)/u,
+	/-credentials\.json$/u,
+	/serviceAccount.*\.json$/u,
+	/service-account.*\.json$/u,
+	/^firebase-adminsdk.*\.json$/u,
+	/-secret\.yaml$/u,
+	/^krb5cc_/u,
+];
+
+/** Whether a file base name matches PanCode's workspace secret-file rules, excluding example/sample/template files. */
+export function isSecretFileName(name: string): boolean {
+	if (SECRET_EXAMPLE_SUFFIX.test(name)) return false;
+	if (SECRET_EXACT_NAMES.has(name)) return true;
+	return SECRET_NAME_PATTERNS.some((pattern) => pattern.test(name));
+}
 
 /** `<NN>-<label>`, and `-r<K>` after it when the roster repeats, so a single pass keeps its layout. */
 export function entryDirName(index: number, label: string, repetition: number, repeat: number): string {
@@ -139,14 +177,24 @@ export function readProbe(probe: CampaignProbe, result: ExtensionRunCommandResul
 	}
 }
 
-/** Copies the fixture whole. The sandbox masks a secret file as a device, which is copied as an empty file. */
+/**
+ * Copies the fixture whole. Secret files are copied empty: the sandbox masks them as devices, and when no OS sandbox
+ * is active, files matching {@link isSecretFileName} are still replaced with empty files.
+ */
 export function copyFixture(fixture: string, project: string): void {
 	const masked: string[] = [];
 	cpSync(fixture, project, {
 		recursive: true,
 		filter: (source, destination) => {
 			const stat = lstatSync(source);
-			if (stat.isFile() || stat.isDirectory() || stat.isSymbolicLink()) return true;
+			if (stat.isFile()) {
+				if (isSecretFileName(basename(source))) {
+					masked.push(destination);
+					return false;
+				}
+				return true;
+			}
+			if (stat.isDirectory() || stat.isSymbolicLink()) return true;
 			masked.push(destination);
 			return false;
 		},

@@ -315,7 +315,7 @@ export type LedgerPageSource = (after: number) => {
 };
 
 /** The digest a ledger entry cites its flow set by; the kernel stores sets under the same one. */
-export function ledgerFlowDigest(set: FlowRestrictionSet): string {
+function ledgerFlowDigest(set: FlowRestrictionSet): string {
 	return sha256Hex(canonicalJsonStrict(set));
 }
 

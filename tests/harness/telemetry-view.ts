@@ -14,7 +14,7 @@ import type { CallSettled } from "../../src/core/telemetry/schemas.js";
 import { encodeTelemetryLine, scanTelemetrySegment } from "../../src/core/telemetry/segment.js";
 import { buildContextLedger } from "../../src/domains/session/context-ledger.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
-import type { TelemetryReadModel, TelemetryView } from "../../src/domains/telemetry/contract.js";
+import type { TelemetryView } from "../../src/domains/telemetry/contract.js";
 import { costReport } from "../../src/domains/telemetry/read-model-cost.js";
 import { callsReport, sessionTelemetry } from "../../src/domains/telemetry/read-model-reports.js";
 import { runsReport } from "../../src/domains/telemetry/read-model-runs.js";
@@ -177,31 +177,6 @@ export function runUsageOf(
 ): DispatchRunUsage {
 	const records = calls.flatMap((call) => telemetryCall(sessionId, call));
 	return dispatchRunUsage(telemetryViewOf(sessionId, [], new Map([[runId, records]])), runId);
-}
-
-/**
- * A live read model over records a test appends as its scenario runs, for surfaces that take the read model rather
- * than one view (#434 §11.3). `sessionId` names the session it is bound to once the surface opens one.
- */
-export function readModelOf(
-	sessionId: () => string | null,
-	records: () => readonly TelemetryRecord[],
-	runs: () => ReadonlyMap<string, readonly TelemetryRecord[]> = () => new Map(),
-): TelemetryReadModel {
-	const viewOf = (id: string) =>
-		telemetryViewOf(
-			id,
-			records().map((record) => ({ ...record, ctx: { ...record.ctx, sessionId: id } }) as TelemetryRecord),
-			runs(),
-		);
-	return {
-		live: () => {
-			const id = sessionId();
-			return id === null ? null : viewOf(id);
-		},
-		open: async (id: string) => viewOf(id),
-		subscribe: () => () => {},
-	} as unknown as TelemetryReadModel;
 }
 
 export const PARITY_SESSION = "parity";

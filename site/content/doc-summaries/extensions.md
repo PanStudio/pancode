@@ -5,24 +5,27 @@ Use a plugin for content such as skills and playbooks. Choose an extension for c
 ## Manage extensions
 
 ```sh
-pancode extensions list
-pancode extensions install <path>
-pancode extensions disable <id>
-pancode extensions remove <id>
+pancode hub list --kind extension
+pancode hub install <path|extension:<id>>
+pancode hub disable extension:<id>
+pancode hub remove extension:<id>
 ```
 
-`install` prints what the package would be allowed to do and records the digest of that declaration. If the manifest changes between review and apply, the install refuses and asks for a fresh review. In a session, `/extensions` shows each package's state, commands, and confinement.
+`hub install` prints what the package would be allowed to do and records the digest of that declaration. If the manifest changes between review and apply, the install refuses and asks for a fresh review. In a session, `/extensions` shows each package's state, commands, and confinement.
 
 | Command | What it does |
 | --- | --- |
-| `init <id> [--template <name>]` | Scaffold a manifest, entrypoint, and test |
-| `validate <path>` | Check the manifest; print the envelope and its digest |
-| `test <path>` | Run the package's `*.test.ts` files |
-| `install <path> [--user\|--project]` | Review and install; user scope by default |
-| `enable`, `disable`, `remove <id>` | Change one installed copy |
-| `run <id> <command>` | Run one extension command headlessly |
+| `pancode hub install <path\|extension:<id>> [--user\|--project]` | Review and install; user scope by default |
+| `pancode hub list --kind extension` | List installed extensions and their state |
+| `pancode hub enable\|disable\|remove extension:<id> [--user\|--project]` | Change one installed copy |
+| `pancode extensions init <id> [--template <name>]` | Scaffold a manifest, entrypoint, and test |
+| `pancode extensions validate <path>` | Check the manifest; print the envelope and its digest |
+| `pancode extensions test <path>` | Run the package's `*.test.ts` files |
+| `pancode extensions run <id> <command>` | Run one extension command headlessly |
+| `pancode extensions services` | List host services available to extensions |
+| `pancode extensions discover` | Print discovered manifests and diagnostics |
 
-Prefix each with `pancode extensions`. `enable`, `disable`, and `remove` act on the project copy when one exists, unless `--user` or `--project` selects one.
+`enable`, `disable`, and `remove` act on the project copy when one exists, unless `--user` or `--project` selects one.
 
 ## Where packages live
 
@@ -64,4 +67,4 @@ runtime:
     - { name: protect, description: Protect a path against write and edit calls. }
 ```
 
-The code must register exactly what the manifest declares, and PanCode never installs dependencies. Run `validate` and `test`, then `install`; a running session picks it up after `/reload extensions`.
+The code must register exactly what the manifest declares, and PanCode never installs dependencies. Run `pancode extensions validate` and `test`, then `pancode hub install`; a running session picks it up after `/reload extensions`.

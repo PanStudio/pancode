@@ -50,13 +50,13 @@ const DRAFT_ANGLES = [
 ] as const;
 
 /** The system prompt for candidate `index`; the angle applies only when its sampler was dropped. */
-export function draftSystemPrompt(index: number, samplerDropped: boolean): string {
+function draftSystemPrompt(index: number, samplerDropped: boolean): string {
 	const angle = samplerDropped ? (DRAFT_ANGLES[index] ?? "") : "";
 	return angle === "" ? DRAFT_SYSTEM_PROMPT : `${DRAFT_SYSTEM_PROMPT} ${angle}`;
 }
 
 /** A provider refusing the `temperature` field, in the spellings the OpenAI, Codex and Anthropic backends use. */
-export function isTemperatureRejection(message: string): boolean {
+function isTemperatureRejection(message: string): boolean {
 	return /unsupported (?:parameter|value)[^\n]{0,40}temperature|temperature[^\n]{0,60}(?:not supported|unsupported|does not support|is deprecated)/iu.test(
 		message,
 	);

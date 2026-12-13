@@ -14,7 +14,6 @@
  * environment, and these find nothing.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { setTimeout as sleep } from "node:timers/promises";
 
 export interface StrayProcess {
 	readonly pid: number;
@@ -89,55 +88,4 @@ function statOf(pid: number): { state: string; startTime: string } | null {
 export function processAlive(pid: number): boolean {
 	const stat = statOf(pid);
 	return stat !== null && stat.state !== "Z";
-}
-
-/** Whether `stray` itself still runs, and its pid has not been handed to a newer process. */
-function stillRunning(stray: StrayProcess): boolean {
-	const stat = statOf(stray.pid);
-	return stat !== null && stat.state !== "Z" && stat.startTime === stray.startTime;
-}
-
-async function waitForExit(strays: readonly StrayProcess[], timeoutMs: number): Promise<StrayProcess[]> {
-	const deadline = Date.now() + timeoutMs;
-	let alive = strays.filter(stillRunning);
-	while (alive.length > 0 && Date.now() < deadline) {
-		await sleep(25);
-		alive = alive.filter(stillRunning);
-	}
-	return alive;
-}
-
-/**
- * SIGKILL every process whose environment holds `name=value` and wait until
- * each has exited. Throws when a process survives SIGKILL, so a test cannot
- * delete a home that a process still runs in. Returns what it found.
- */
-export async function stopProcessesCarrying(name: string, value: string): Promise<StrayProcess[]> {
-	const strays = processesCarrying(name, value);
-	if (strays.length === 0) return strays;
-	// A process shutting down may still start a child, so scan again after each
-	// round until a scan comes back empty.
-	const seen = new Map(strays.map((stray) => [stray.pid, stray]));
-	let round = strays;
-	for (let attempt = 0; round.length > 0; attempt++) {
-		for (const stray of round) {
-			seen.set(stray.pid, stray);
-			// Checked against the start time so a pid reused while this waited is never signalled.
-			if (!stillRunning(stray)) continue;
-			try {
-				process.kill(stray.pid, "SIGKILL");
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-			}
-		}
-		const survivors = await waitForExit(round, 5_000);
-		if (survivors.length > 0)
-			throw new Error(
-				`processes carrying ${name}=${value} outlived SIGKILL: ${survivors.map((stray) => stray.pid).join(", ")}`,
-			);
-		round = processesCarrying(name, value).filter(stillRunning);
-		if (round.length > 0 && attempt === 4)
-			throw new Error(`processes carrying ${name}=${value} kept starting: ${round.map((stray) => stray.pid).join(", ")}`);
-	}
-	return [...seen.values()];
 }

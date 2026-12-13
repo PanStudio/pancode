@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { isValidRouteSetName, LABEL_PATTERN, RosterError, readRoster } from "./roster.ts";
+import { errorText } from "./runner.ts";
 import type {
 	CampaignAutonomy,
 	CampaignEntryResult,
@@ -198,8 +199,6 @@ function repeatOf(value: string | undefined): number {
 	if (!Number.isInteger(times) || times <= 0) throw new CampaignUsageError("--repeat takes a positive whole number");
 	return times;
 }
-
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function physical(target: string): string {
 	try {

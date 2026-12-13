@@ -5,9 +5,10 @@
 // build host. One pin for both, so the two builds never drift apart.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
 
 export const ZIG_VERSION = "0.17.1";
 const ZIG_RELEASES = {
@@ -18,6 +19,65 @@ const ZIG_RELEASES = {
 };
 
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+export const sha256File = (file) => sha256(readFileSync(file));
+
+class PermanentFetchError extends Error {}
+
+/**
+ * Downloads `url` to `dest` and verifies its SHA-256 against `digest`. Returns `dest` immediately when it already
+ * exists with the pinned digest; otherwise streams to a `.part.<pid>` file, retries transient transport and 5xx
+ * errors, fails immediately on a digest mismatch or 4xx response, and renames atomically into place on match.
+ */
+export async function pinnedFetch(url, digest, dest, { retries = 3, timeoutMs = 60_000, headers, label } = {}) {
+	if (existsSync(dest) && sha256File(dest) === digest) return dest;
+	mkdirSync(dirname(dest), { recursive: true });
+	const tag = label ?? url;
+	const part = `${dest}.part.${process.pid}`;
+	const maxAttempts = Math.max(1, retries);
+	let last;
+	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		rmSync(part, { force: true });
+		try {
+			const response = await fetch(url, {
+				signal: AbortSignal.timeout(timeoutMs),
+				...(headers ? { headers } : {}),
+			});
+			if (!response.ok) {
+				await response.body?.cancel().catch(() => {});
+				const message = `${tag}: HTTP ${response.status}`;
+				if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
+					throw new PermanentFetchError(message);
+				}
+				throw new Error(message);
+			}
+			if (!response.body) throw new Error(`${tag}: empty response body`);
+			const hash = createHash("sha256");
+			await pipeline(
+				response.body,
+				async function* (source) {
+					for await (const chunk of source) {
+						hash.update(chunk);
+						yield chunk;
+					}
+				},
+				createWriteStream(part),
+			);
+			const actual = hash.digest("hex");
+			if (actual !== digest) {
+				rmSync(part, { force: true });
+				throw new PermanentFetchError(`${tag} does not match its pinned SHA-256: got ${actual}, expected ${digest}`);
+			}
+			renameSync(part, dest);
+			return dest;
+		} catch (error) {
+			rmSync(part, { force: true });
+			if (error instanceof PermanentFetchError) throw new Error(error.message);
+			last = error;
+			if (attempt < maxAttempts) await new Promise((done) => setTimeout(done, attempt * 2000));
+		}
+	}
+	throw new Error(`could not download ${tag}: ${last instanceof Error ? last.message : String(last)}`);
+}
 
 /**
  * The zig to build with: `explicit` when given (it must report ZIG_VERSION), otherwise the pinned release, unpacked
@@ -40,15 +100,14 @@ async function downloadZig(log, fail) {
 	if (existsSync(zig)) return zig;
 	const file = `zig-${name}-${ZIG_VERSION}.tar.xz`;
 	const archive = join(tmpdir(), "pancode-zig-cache", file);
-	if (!existsSync(archive) || sha256(readFileSync(archive)) !== digest) {
+	if (!existsSync(archive) || sha256File(archive) !== digest) {
 		const url = `https://ziglang.org/download/${ZIG_VERSION}/${file}`;
 		log(`downloading ${url}`);
-		const response = await fetch(url);
-		if (!response.ok) fail(`${url}: HTTP ${response.status}`);
-		const bytes = Buffer.from(await response.arrayBuffer());
-		if (sha256(bytes) !== digest) fail(`${url} does not match its pinned SHA-256`);
-		mkdirSync(dirname(archive), { recursive: true });
-		writeFileSync(archive, bytes);
+		try {
+			await pinnedFetch(url, digest, archive);
+		} catch (error) {
+			fail(error instanceof Error ? error.message : String(error));
+		}
 	}
 	mkdirSync(directory, { recursive: true });
 	execFileSync("tar", ["-xJf", archive, "-C", directory], { stdio: "inherit" });

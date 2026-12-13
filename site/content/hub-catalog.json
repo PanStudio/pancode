@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "e6fbcf45288a073d51bde165169a12a0db720370c7cd2930343adcadad2204a2",
+		"sha256": "e1fa456e261f991a5b06aa7dd6a6727bbfe7969803ea561b93b60d5692cc5edc",
 		"rows": 50,
 		"revoked": 0
 	},
@@ -60,7 +60,7 @@
 			"kind": "extension",
 			"name": "arena",
 			"publisher": "pancode",
-			"version": "0.1.3",
+			"version": "0.1.4",
 			"description": "Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings.",
 			"domain": "developer-tools",
 			"lineage": {
@@ -81,7 +81,7 @@
 				"arena"
 			],
 			"envelopeDigest": "7e656e63c5f05e76e019d4a108aead6e5de6e8cf5ccd7aa1a25141b63738fc04",
-			"sha256": "a8bcff5a6824ec3e0776cee50f27f50495abaa4846ccfed311060ce356fe68cd",
+			"sha256": "026ccbd9207af24b6bc1ae4ca253836838cb2f6916ab7c544323a0da646ba80c",
 			"install": "pancode hub install extension:arena"
 		},
 		{
@@ -145,7 +145,7 @@
 			"kind": "extension",
 			"name": "campaign",
 			"publisher": "pancode",
-			"version": "0.1.10",
+			"version": "0.1.11",
 			"description": "Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens.",
 			"domain": "developer-tools",
 			"lineage": {
@@ -166,7 +166,7 @@
 				"campaign"
 			],
 			"envelopeDigest": "827cbbda78d92d54088426155b695ff126f9b2907d5945e2cad79fa05594879e",
-			"sha256": "373af931b6decd55e809a7535f814b9954ff55d72b3d2de6a6d02b0c6668c7fb",
+			"sha256": "b36f03c60290fc4ea57efec832cccdfaf7ba05c7d9a961c3b4a708069130dc68",
 			"install": "pancode hub install extension:campaign"
 		},
 		{
@@ -389,7 +389,7 @@
 			"kind": "skill",
 			"name": "pancode-test",
 			"publisher": "pancode",
-			"version": "0.6.3",
+			"version": "0.6.4",
 			"description": "Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev.",
 			"domain": "developer-tools",
 			"lineage": {
@@ -406,7 +406,7 @@
 					"name": "pancode-test"
 				}
 			],
-			"sha256": "fd5e91d0a0e39b5fdda9e653bc69607a9fa1ff53160d001ea4634348e659ef58",
+			"sha256": "5554028865004dde218878ce8ae295bc20b4bf0d18543d2ee1049d1118eea8c5",
 			"install": "pancode hub install skill:pancode-test"
 		},
 		{
@@ -443,7 +443,7 @@
 			"kind": "extension",
 			"name": "research",
 			"publisher": "pancode",
-			"version": "0.1.10",
+			"version": "0.1.11",
 			"description": "Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement.",
 			"domain": "developer-tools",
 			"lineage": {
@@ -464,7 +464,7 @@
 				"research"
 			],
 			"envelopeDigest": "fa961ebce45f2f7d84fbea580ec531dc2e4153c537d5e5adb8786c238f97ab3f",
-			"sha256": "171642ba86792ef64152d93eec32385af26180dd279cd2032a5e9a4b79f41595",
+			"sha256": "3e747dac50316560f9de2b4cfc0876ac2e7ce807558b1368e1561ef0b6315276",
 			"install": "pancode hub install extension:research"
 		},
 		{

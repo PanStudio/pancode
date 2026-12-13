@@ -11,6 +11,8 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { isAlias, isCollection, isMap, isScalar, type Node, parseDocument, Scalar, visit } from "yaml";
+import { ALL_TOOL_NAMES, isMcpToolName } from "../../src/core/tool-names.js";
+import { splitToolList } from "../../src/domains/hub/common-loader.js";
 import {
 	ALLOWED_SKILL_FRONTMATTER_FIELDS,
 	PANCODE_SKILL_METADATA_KEYS,
@@ -36,6 +38,47 @@ const PLUGIN_FIELDS = new Set([
 const SKILL_BODY_LINE_RECOMMENDATION = 500;
 /** A template's directory names its kind; the copy an author makes is named for the skill. */
 const TEMPLATE_KIND_DIRECTORIES = new Set(["hub/_authoring/templates/skill"]);
+const PANCODE_TOOL_NAMES = new Set<string>(ALL_TOOL_NAMES);
+
+/**
+ * Catalog `allowed-tools` and `metadata.pancode-disallowed-tools` must name
+ * PanCode tools in canonical lowercase spelling.
+ *
+ * Not style enforcement. Claude Code reads `allowed-tools` with the opposite
+ * meaning: it merges the listed names into `alwaysAllowRules.command`, so a
+ * declaration there *grants* pre-approval instead of narrowing, and its rule
+ * matching is exact string equality with no case folding. PanCode's lowercase
+ * names therefore match no Claude tool and stay inert when a catalog skill is
+ * dropped into `.claude/skills`. Spelling one of them `Bash` would silently
+ * auto-approve Bash in Claude Code for anyone who installed the skill. See
+ * hub/packs/skills/README.md, "Claude Code interop".
+ */
+export function toolSurfaceErrors(fm: Record<string, unknown>, metadata: Record<string, string>): string[] {
+	const errors: string[] = [];
+	const surfaces: Array<[string, unknown]> = [
+		["allowed-tools", fm["allowed-tools"]],
+		["pancode-disallowed-tools", metadata["pancode-disallowed-tools"]],
+	];
+	for (const [key, value] of surfaces) {
+		if (value === undefined) continue;
+		if (typeof value !== "string" || value.trim().length === 0 || value.includes(",")) {
+			errors.push(`${key} must be one space-separated string`);
+			continue;
+		}
+		for (const entry of splitToolList(value)) {
+			// A full MCP capability name (`mcp_<id>__<tool>`) is PanCode's own spelling;
+			// Claude Code names MCP tools `mcp__<server>__<tool>`, so it stays inert there.
+			if (PANCODE_TOOL_NAMES.has(entry) || isMcpToolName(entry)) continue;
+			const canonical = ALL_TOOL_NAMES.find((tool) => tool === entry.toLowerCase());
+			errors.push(
+				canonical
+					? `${key} entry "${entry}" must be spelled "${canonical}"; a capitalized name grants tool approval in Claude Code instead of narrowing`
+					: `${key} entry "${entry}" is not a PanCode tool name`,
+			);
+		}
+	}
+	return errors;
+}
 
 function strictYamlProblems(node: Node): string[] {
 	const problems = new Set<string>();
@@ -121,12 +164,11 @@ function skillProblems(file: string, warnings: string[]): string[] {
 	)
 		problems.push("compatibility must be a string of 1 to 500 characters");
 	const allowedTools = fields.get("allowed-tools");
-	if (
-		fields.has("allowed-tools") &&
-		(!stringScalar(allowedTools) || allowedTools.value.trim().length === 0 || allowedTools.value.includes(","))
-	)
-		problems.push("allowed-tools must be one space-separated string");
+	const allowedToolsFm: Record<string, unknown> = fields.has("allowed-tools")
+		? { "allowed-tools": stringScalar(allowedTools) ? allowedTools.value : null }
+		: {};
 	const metadata = fields.get("metadata");
+	const metadataValues: Record<string, string> = {};
 	if (fields.has("metadata")) {
 		if (!isMap(metadata)) problems.push("metadata must be a mapping of string keys to string values");
 		else
@@ -138,10 +180,12 @@ function skillProblems(file: string, warnings: string[]): string[] {
 				const key = pair.key.value;
 				// Quoted, so every YAML parser reads a string: a plain yes, 1.0 or 2026-12-09 is another type in some.
 				if (!quotedString(pair.value)) problems.push(`metadata ${key} must be a quoted string`);
+				if (stringScalar(pair.value)) metadataValues[key] = pair.value.value;
 				if (key.startsWith("pancode-") && !PANCODE_SKILL_METADATA_KEYS.has(key))
 					problems.push(`metadata ${key} is not a key PanCode reads`);
 			}
 	}
+	problems.push(...toolSurfaceErrors(allowedToolsFm, metadataValues));
 	const bodyLines = raw.slice(match[0].length).trim().split(/\r?\n/u).length;
 	if (bodyLines > SKILL_BODY_LINE_RECOMMENDATION)
 		warnings.push(

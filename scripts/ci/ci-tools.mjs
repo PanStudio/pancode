@@ -15,19 +15,10 @@
  * them) and of the binary it contains.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import {
-	chmodSync,
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pinnedFetch, sha256File } from "../build/pinned-zig.mjs";
 
 const SEARCH_TOOL_PINS = {
 	rg: {
@@ -66,42 +57,24 @@ const SEARCH_TOOL_PINS = {
 	},
 };
 
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-
-async function download(url) {
-	let last;
-	for (let attempt = 1; attempt <= 3; attempt++) {
-		try {
-			const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-			if (!response.ok) throw new Error(`HTTP ${response.status}`);
-			return Buffer.from(await response.arrayBuffer());
-		} catch (error) {
-			last = error;
-			if (attempt < 3) await new Promise((done) => setTimeout(done, attempt * 2000));
-		}
-	}
-	throw new Error(`could not download ${url}: ${last instanceof Error ? last.message : String(last)}`);
-}
-
 async function install(name, pin, spec, bin) {
 	const path = join(bin, name);
-	if (existsSync(path) && sha256(readFileSync(path)) === spec.binary) {
+	if (existsSync(path) && sha256File(path) === spec.binary) {
 		// A copy restored from a CI artifact has the right bytes and no executable bit.
 		chmodSync(path, 0o755);
 		return path;
 	}
-	const archive = await download(pin.url(spec.target));
-	if (sha256(archive) !== spec.archive)
-		throw new Error(`${name} ${pin.version} archive does not match its pinned SHA-256; nothing was installed.`);
 	// Extracted beside the destination and renamed into place, so two qualification legs
 	// that install at once each see either no binary or a whole one.
 	const scratch = mkdtempSync(join(bin, `.${name}-`));
 	try {
-		writeFileSync(join(scratch, "archive.tar.gz"), archive);
+		const archive = await pinnedFetch(pin.url(spec.target), spec.archive, join(scratch, "archive.tar.gz"), {
+			label: `${name} ${pin.version} archive`,
+		});
 		const member = pin.member(spec.target);
-		execFileSync("tar", ["-xzf", join(scratch, "archive.tar.gz"), "-C", scratch, member]);
+		execFileSync("tar", ["-xzf", archive, "-C", scratch, member]);
 		const extracted = join(scratch, member);
-		if (sha256(readFileSync(extracted)) !== spec.binary)
+		if (sha256File(extracted) !== spec.binary)
 			throw new Error(`${name} ${pin.version} binary does not match its pinned SHA-256; nothing was installed.`);
 		chmodSync(extracted, 0o755);
 		renameSync(extracted, path);

@@ -28359,10 +28359,6 @@
 														},
 														{
 															"type": "string",
-															"const": "headless"
-														},
-														{
-															"type": "string",
 															"const": "ended"
 														}
 													]
@@ -28445,17 +28441,7 @@
 												},
 												"permitted": {
 													"type": "object",
-													"required": [
-														"input",
-														"steer",
-														"interrupt",
-														"answerQuestion",
-														"approve",
-														"handover",
-														"reclaim",
-														"rescueHeadless",
-														"stop"
-													],
+													"required": ["input", "steer", "interrupt", "answerQuestion", "approve", "handover", "reclaim", "stop"],
 													"properties": {
 														"input": {
 															"type": "boolean"
@@ -28476,9 +28462,6 @@
 															"type": "boolean"
 														},
 														"reclaim": {
-															"type": "boolean"
-														},
-														"rescueHeadless": {
 															"type": "boolean"
 														},
 														"stop": {

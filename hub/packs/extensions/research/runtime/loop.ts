@@ -111,7 +111,7 @@ export class ResearchResumeError extends Error {
 
 class CatalogDriftError extends Error {}
 
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 

@@ -145,7 +145,7 @@ stopped: max-iterations: ran 2 of 2 iterations
    - the median moves by at least `--min-improvement` (default 5%) in the right direction;
    - a seeded bootstrap 95% interval (2,000 resamples) excludes zero.
 5. **Gates.** Every `--gate` check, and a `numeric-compare` objective itself, must pass in the candidate's worktree.
-   The objective and every gate run as `pancode verify` runs them, under the host verification sandbox rooted at their
+   The objective and every gate run as the `verify` tool runs them, under the host verification sandbox rooted at their
    worktree.
 6. **Ratchet.** A kept change moves `pancode/research/<id>` by compare-and-swap. If that fails because the ref moved, the
    change is archived as `ratchet-lost`. Your checked-out branch is never touched.
@@ -214,13 +214,6 @@ a change, when its budget is already spent, and when something other than the ca
 | Campaigns | `.pancode/data/research/<id>/` at the top of the repository: `campaign.json` (the frozen spec and checks), `journal.jsonl`, `samples/`, `slate.json` and, while a run holds it, `run.lock` |
 | Worktrees | `.pancode/worktrees/ext-research/`, removed after grading unless `--keep` |
 | Results | The branch `pancode/research/<id>` |
-
-Campaigns opened by PanCode 0.9.1 and earlier live under `.pancode/research/<id>/` and are not read. Their branch is the
-same, so moving the directory makes them readable and resumable again:
-
-```sh
-mkdir -p .pancode/data/research && mv .pancode/research/<id> .pancode/data/research/
-```
 
 ## Limits
 

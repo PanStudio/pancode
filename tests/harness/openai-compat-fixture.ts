@@ -307,17 +307,9 @@ const TOOL_CAPABILITIES: Section = {
 	maxTokens: 4096,
 };
 
-export function seedOpenAICompatOrchestrator(configDir: string, url: string): void {
-	editSettings(configDir, (settings) => {
-		settings.connections = [mockChatConnection(url, { vision: true })];
-		section(settings, "routes").main = "mock-chat/mock-model";
-	});
-}
-
 /**
- * The orchestrator seed above plus the capability keys a tool-calling turn
- * needs, and an optional saved autonomy level written to `safety.autonomy`
- * (tests/extended/tool-orchestrator-seed.test.ts pins that the level reaches the session).
+ * Seed a mock chat connection with the capability keys a tool-calling turn needs,
+ * and an optional saved autonomy level written to `safety.autonomy`.
  */
 export function seedOpenAICompatToolOrchestrator(configDir: string, url: string, autonomy?: string): void {
 	editSettings(configDir, (settings) => {

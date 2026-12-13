@@ -40,7 +40,7 @@ For checks that must accompany specific changes, add a [project quality policy](
 
 ## How tools reach the model
 
-A main session starts with a small set of tools attached: `read`, `bash`, `edit`, `write`, `grep`, `code_nav`, `verify`, `ask_user`, `finish`, and `gateway`. `dispatch` joins when workers are available, `consult` when a decision model is configured, and `memory_note` while the agent writes memory notes, which is the default.
+A main session starts with a small set of tools attached: `read`, `bash`, `edit`, `write`, `grep`, `code_nav`, `context`, `gateway`, `verify`, `ask_user`, `finish`, and `tasks`. `dispatch`, `monitor`, and `steer` join when workers are wired; `terminal` and `decide` join in an interactive terminal session; `page_operator` joins while `/attach` admits `approver` or `pair`; `consult` joins when a decision model (`routes.decide`) is configured; and `memory_note` joins when `context.memory.surfaces.lessons` starts as `agent` or `side`, which is the default.
 
 The model finds every other capability through `gateway`, which can search the catalog, describe a tool's arguments, and call it. This keeps the request small while search, Git, web reading, data inspection, and MCP server tools stay one call away. Workers instead receive the tools their agent recipe admits.
 

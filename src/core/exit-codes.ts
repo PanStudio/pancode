@@ -17,8 +17,6 @@ export const EXIT_CODES = {
 	approvalRequired: 3,
 	limitReached: 4,
 	inputRequired: 5,
-	/** A watched headless run was explicitly taken over into an interactive session; the host lives on. */
-	takenOver: 6,
 	/** A lock is held or the awaited work is still live: retry later. */
 	notReady: 75,
 	/** `--timeout` expired. */

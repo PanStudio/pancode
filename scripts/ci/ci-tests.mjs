@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,22 +41,18 @@ function testFilesIn(dir) {
 const SLOW_FIRST = [
 	"tests/smoke/installed-package.test.ts",
 	"tests/contracts/read-only-user-files.test.ts",
-	"tests/contracts/campaign-pack.test.ts",
 	"tests/contracts/yolo-sandbox.test.ts",
 	"tests/contracts/secret-containment.test.ts",
 	"tests/contracts/compaction-core.test.ts",
 	"tests/contracts/dispatch-lifecycle.test.ts",
-	"tests/contracts/bootstrap-grounding.test.ts",
 	"tests/contracts/copilot-sdk-route.test.ts",
 	"tests/contracts/safety-gates.test.ts",
 	"tests/contracts/acp-protocol.test.ts",
-	"tests/contracts/store-core.test.ts",
 	"tests/contracts/extensions-host.test.ts",
 	"tests/contracts/bash-and-tools.test.ts",
 	"tests/contracts/turn-and-session.test.ts",
 	"tests/contracts/mcp-core.test.ts",
 	"tests/contracts/receipt-verify-latest-outcome.test.ts",
-	"tests/contracts/cli-leaf-help.test.ts",
 	"tests/session-controls.test.ts",
 	"tests/settings-and-system-http.test.ts",
 	"tests/artifact-window.test.ts",
@@ -91,7 +87,7 @@ export const coreTests = orderTestFiles([
 	...packageTestFiles(),
 ]);
 
-// Every top-level GUI test file. tests/real drives a real browser or a live agent and keeps its own commands.
+// Every top-level GUI test file.
 export const guiTests = orderTestFiles(
 	readdirSync(join(root, "apps/pancode-gui/tests"))
 		.filter((name) => /\.test\.tsx?$/u.test(name))
@@ -185,11 +181,6 @@ export async function runTests(tier, { skipped, shard } = {}) {
 	if (count < 1) throw new Error(`Missing ${tier} test count`);
 	const skips = total.skipped;
 	if (skipped) skipped[tier] = skips;
-	if (process.env.PANCODE_TEST_SUMMARY)
-		appendFileSync(
-			process.env.PANCODE_TEST_SUMMARY,
-			`${JSON.stringify({ tier, tests: count, skipped: skips, passed: failed.length === 0, files: files.length })}\n`,
-		);
 	if (failed.length) throw new Error(`${tier} tests failed (${failed.length} of ${files.length} files)`);
 	return count;
 }

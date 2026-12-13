@@ -100,6 +100,24 @@ function collectPancodePiImports(root: string): Map<string, Set<string>> {
 				imports.set(specifier, names);
 			}
 		}
+		const visit = (node: ts.Node): void => {
+			const firstArg = ts.isCallExpression(node) ? node.arguments[0] : undefined;
+			if (
+				ts.isCallExpression(node) &&
+				node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+				firstArg !== undefined &&
+				ts.isStringLiteral(firstArg)
+			) {
+				const specifier = firstArg.text;
+				if (piPackageForSpecifier(specifier) !== null) {
+					const names = imports.get(specifier) ?? new Set<string>();
+					names.add("*");
+					imports.set(specifier, names);
+				}
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(source);
 	}
 	return imports;
 }

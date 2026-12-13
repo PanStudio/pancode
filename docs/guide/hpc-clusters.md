@@ -18,8 +18,7 @@ Source: installer selection and verification are in
 scheduler classification is in
 [`policy-engine.ts`](../../src/domains/safety/policy-engine.ts) and
 [`containment.ts`](../../src/domains/safety/containment.ts). Tests:
-`tests/extended/doctor-hpc.test.ts` and
-`tests/extended/doctor-slurm-controller.test.ts`.
+`tests/extended/doctor-hpc.test.ts`.
 
 ## Quick start on a login node
 

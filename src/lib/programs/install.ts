@@ -634,7 +634,7 @@ function toolchainMirror(): string | null {
  * assets share a name (every `LICENSE`) from colliding. A mirror that is a URL
  * stays a URL; anything else is a local directory and becomes a file path.
  */
-export function mirroredSources(url: string, mirror: string, id: string, version: string): string[] {
+function mirroredSources(url: string, mirror: string, id: string, version: string): string[] {
 	const name = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
 	if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(mirror) && !mirror.startsWith("file:")) {
 		const base = mirror.replace(/\/+$/u, "");

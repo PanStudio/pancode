@@ -378,6 +378,18 @@ function confinePancodeRootEnv(env: NodeJS.ProcessEnv, runRoot: string): string[
 			env.PANCODE_REQUIRE_HOME_PREFIX = "1";
 		}
 	}
+	for (const key of [
+		"PANCODE_PROVIDER_DUMP_PATH",
+		"PANCODE_PROGRAMS_DIR",
+		"PANCODE_BIN_DIR",
+		"PANCODE_INSTALL_DIR",
+		"PANCODE_CLAUDE_SDK_DIR",
+		"PANCODE_SKILL_CATALOG_DIR",
+		"PANCODE_OPERATOR_COMPONENTS_DIR",
+	]) {
+		Reflect.deleteProperty(env, key);
+	}
+	env.PANCODE_VERIFICATION_SLOT_DIR = join(runRoot, "verification-slot");
 	return dropped;
 }
 

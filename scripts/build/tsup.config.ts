@@ -121,26 +121,27 @@ function retainAndPrune(id: string, files: string[]): void {
 	const builds = join("dist", "builds");
 	mkdirSync(builds, { recursive: true });
 	writeFileSync(join(builds, `${id}.json`), `${JSON.stringify({ id, files })}\n`);
+	const live = liveHeldBuildIds(join(builds, "holds"));
 	const lists = new Map<string, string[]>();
 	const recorded = readdirSync(builds)
 		.filter((name) => /^[0-9a-f-]{36}\.json$/u.test(name))
 		.map((name) => ({ name, at: statSync(join(builds, name)).mtimeMs }))
 		.sort((a, b) => b.at - a.at);
 	for (const [index, { name }] of recorded.entries()) {
-		if (index >= RETAINED_BUILD_LISTS) {
+		const listId = name.slice(0, -".json".length);
+		if (index >= RETAINED_BUILD_LISTS && !live.has(listId)) {
 			rmSync(join(builds, name), { force: true });
 			continue;
 		}
 		try {
 			const list = JSON.parse(readFileSync(join(builds, name), "utf8")) as { files?: unknown };
-			if (Array.isArray(list.files)) lists.set(name.slice(0, -".json".length), list.files.map(String));
+			if (Array.isArray(list.files)) lists.set(listId, list.files.map(String));
 		} catch {
 			// An unreadable list holds no files.
 		}
 	}
 	const present = distFiles((name) => name.endsWith(".js"));
-	for (const file of filesToPrune(present, files, lists, liveHeldBuildIds(join(builds, "holds"))))
-		rmSync(join("dist", file), { force: true });
+	for (const file of filesToPrune(present, files, lists, live)) rmSync(join("dist", file), { force: true });
 }
 
 /** Files under dist/ relative to it, outside the GUI client (replaced as a unit) and the retained lists. */

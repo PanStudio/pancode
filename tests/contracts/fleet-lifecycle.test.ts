@@ -1,19 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { isolateDispatchState, makeDispatchBundle, restoreDispatchState } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
-import { clearScratchPancodeHome } from "../harness/scratch-env.js";
 
 describe("fleet lifecycle boundary", () => {
-	let scratch: string | null = null;
-	afterEach(() => {
-		if (scratch !== null) clearScratchPancodeHome(scratch);
-		scratch = null;
-	});
-
 	it("walks a 2-target route chain on connection failure and records routeMove, while a 1-target route does not fail over", async () => {
 		const runChainCase = async (route: string | string[]) => {
 			await isolateDispatchState();

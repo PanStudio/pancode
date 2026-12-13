@@ -506,11 +506,12 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 						const escalation = rawFleet.permissions.escalation;
 						issues.unknownKeys("fleet.permissions.escalation", escalation, ["timeoutMs", "fallback"]);
 						if ("timeoutMs" in escalation) {
-							// The escalation deadline is armed as a timer; past MAX_TIMER_DELAY_MS Node fires it at once. An integer
-							// outside the range clamps to its nearer bound rather than failing the whole settings file.
-							const parsed = expectInteger(issues, "fleet.permissions.escalation.timeoutMs", escalation.timeoutMs);
-							if (parsed !== undefined)
-								settings.fleet.permissions.escalation.timeoutMs = Math.min(MAX_TIMER_DELAY_MS, Math.max(1, parsed));
+							// The escalation deadline is armed as a timer; past MAX_TIMER_DELAY_MS Node fires it at once, so clamp
+							// integers above the timer ceiling rather than failing the whole settings file.
+							const parsed = expectInteger(issues, "fleet.permissions.escalation.timeoutMs", escalation.timeoutMs, {
+								min: 1,
+							});
+							if (parsed !== undefined) settings.fleet.permissions.escalation.timeoutMs = Math.min(MAX_TIMER_DELAY_MS, parsed);
 						}
 						if ("fallback" in escalation) {
 							const parsed = expectEnum(issues, "fleet.permissions.escalation.fallback", escalation.fallback, [

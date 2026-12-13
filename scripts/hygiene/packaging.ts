@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
+import { isPackagedPath } from "../build/package-files.js";
 import { fail, gitIgnored, readRoot, root, typescriptSources } from "./context.js";
 
 interface ReleaseManifest {
@@ -10,41 +11,8 @@ interface ReleaseManifest {
 	requiredPrefixes: string[];
 }
 
-function shippedBy(packageFiles: string[], path: string): boolean {
-	const matches = (pattern: string): boolean => {
-		if (!pattern.includes("*")) return path === pattern || path.startsWith(`${pattern}/`);
-		let source = "^";
-		for (let index = 0; index < pattern.length; index += 1) {
-			const char = pattern[index] ?? "";
-			if (char !== "*") {
-				source += /[\\^$.*+?()[\]{}|]/.test(char) ? `\\${char}` : char;
-				continue;
-			}
-			if (pattern[index + 1] !== "*") {
-				source += "[^/]*";
-				continue;
-			}
-			index += 1;
-			if (pattern[index + 1] === "/") {
-				source += "(?:[^/]+/)*";
-				index += 1;
-			} else {
-				source += ".*";
-			}
-		}
-		return new RegExp(`${source}$`, "u").test(path);
-	};
-	let shipped = false;
-	for (const pattern of packageFiles) {
-		const excluded = pattern.startsWith("!");
-		const candidate = excluded ? pattern.slice(1) : pattern;
-		if (matches(candidate)) shipped = !excluded;
-	}
-	return shipped;
-}
-
 function shipsUnder(packageFiles: string[], dir: string): boolean {
-	if (shippedBy(packageFiles, `${dir}/probe`)) return true;
+	if (isPackagedPath(`${dir}/probe`, packageFiles)) return true;
 	return packageFiles.some((pattern) => !pattern.startsWith("!") && pattern.startsWith(`${dir}/`));
 }
 
@@ -152,7 +120,7 @@ export function checkPackaging(): void {
 	const manifest = JSON.parse(readRoot("scripts/release/release-manifest.json")) as ReleaseManifest;
 	const packageFiles = (JSON.parse(readRoot("package.json")) as { files: string[] }).files;
 	for (const prefix of ["patches", "scripts", "tests"]) {
-		if (shippedBy(packageFiles, `${prefix}/probe.ts`)) fail("packaging", `${prefix}/ is checkout-only`);
+		if (isPackagedPath(`${prefix}/probe.ts`, packageFiles)) fail("packaging", `${prefix}/ is checkout-only`);
 	}
 
 	for (const entry of readdirSync(join(root, "packages"), { withFileTypes: true })) {
@@ -163,12 +131,12 @@ export function checkPackaging(): void {
 			fail("packaging", `packages/${entry.name} must be private with no publishConfig: only pancode is published`);
 	}
 
-	const missingFiles = manifest.requiredFiles.filter((file) => !shippedBy(packageFiles, file));
+	const missingFiles = manifest.requiredFiles.filter((file) => !isPackagedPath(file, packageFiles));
 	if (missingFiles.length > 0) {
 		fail("packaging", `release gate requires files the package.json allowlist does not ship: ${missingFiles.join(", ")}`);
 	}
 
-	const missingPrefixes = manifest.requiredPrefixes.filter((prefix) => !shippedBy(packageFiles, `${prefix}probe`));
+	const missingPrefixes = manifest.requiredPrefixes.filter((prefix) => !isPackagedPath(`${prefix}probe`, packageFiles));
 	if (missingPrefixes.length > 0) {
 		fail(
 			"packaging",
@@ -202,7 +170,7 @@ export function checkPackaging(): void {
 			if (use.path === null) continue;
 			if (NPM_IMPLICIT_FILES.has(use.path)) continue;
 			const looksLikeFile = /\.[A-Za-z0-9]+$/.test(use.path);
-			const shipped = looksLikeFile ? shippedBy(packageFiles, use.path) : shipsUnder(packageFiles, use.path);
+			const shipped = looksLikeFile ? isPackagedPath(use.path, packageFiles) : shipsUnder(packageFiles, use.path);
 			if (!shipped) {
 				unshipped.push(`${use.file}:${use.line} resolves ${use.path}`);
 			}

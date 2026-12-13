@@ -68,8 +68,8 @@ function changelogCitations(changelog, since, until) {
 	let inside = until === undefined;
 	for (const section of sections) {
 		const heading = section.slice(0, section.indexOf("\n"));
-		if (until !== undefined && heading.includes(bare(until))) inside = true;
-		if (since !== undefined && heading.includes(bare(since))) break;
+		if (until !== undefined && heading.split(" - ")[0].trim() === bare(until)) inside = true;
+		if (since !== undefined && heading.split(" - ")[0].trim() === bare(since)) break;
 		if (inside) for (const match of section.matchAll(/#(\d+)\b/gu)) cited.add(Number(match[1]));
 	}
 	return cited;

@@ -6,14 +6,14 @@
  * inside it (per-root vars beat `PANCODE_HOME`, so they must move in lockstep), and
  * in-process tests must also reset the XDG cache so `src/` re-resolves the scratch
  * dirs. This module is the single implementation the harness and contract tests
- * delegate to, in three flavors matching the three call sites:
+ * delegate to, in three flavors matching the call sites:
  *
- *   - makeScratchHome()  — child-process isolation: returns an env to hand a
- *     spawned binary (does not mutate process.env).
- *   - isolatePancodeEnv()   — in-process isolation with a full env backup/restore;
+ *   - makeScratchHome(): child-process isolation; returns an env to hand a
+ *     spawned binary without mutating process.env.
+ *   - isolatePancodeEnv(): in-process isolation with a full env backup/restore;
  *     isolatePancodeEnvForTest() is its beforeEach form.
- *   - newScratchPancodeHome()/clearScratchPancodeHome() — in-process isolation that
- *     keeps the scratch dir as a plain string (minimal beforeEach/afterEach edit).
+ *   - withPancodeEnv(): in-process env swap with full backup/restore under the
+ *     same process-wide env lock.
  *
  * The in-process flavors point `process.env.PANCODE_*` at a scratch dir and
  * restore it later; that window is a single process-wide critical section, not
@@ -128,35 +128,31 @@ export function makeScratchHome(prefix = "pancode-e2e-", options: MakeScratchHom
 	};
 }
 
-/** Release functions for open newScratchPancodeHome() windows, keyed by scratch dir. */
-const openScratchHomeReleases = new Map<string, () => void>();
-
 /**
- * Point process.env at a fresh scratch home and reset the XDG cache so in-process
- * `src/` code resolves the scratch dirs. Returns the dir as a plain string; pair
- * it with clearScratchPancodeHome(dir) in afterEach. Does not back up process.env.
- *
- * Async because it queues behind the process-wide env lock (see module header):
- * `beforeEach` must `await` it so a concurrently-scheduled suite's own window
- * can't open while this one is still live.
+ * Run `fn` with `process.env` swapped to `env` under the process-wide env lock,
+ * resetting the XDG path cache before and after and restoring every key on exit.
  */
-export async function newScratchPancodeHome(prefix = "pancode-scratch-"): Promise<string> {
+export async function withPancodeEnv<T>(env: NodeJS.ProcessEnv, fn: () => Promise<T> | T): Promise<T> {
 	const release = await acquireEnvLock();
-	const dir = mkdtempSync(join(tmpdir(), prefix));
-	openScratchHomeReleases.set(dir, release);
-	Object.assign(process.env, scratchPancodeEnvVars(dir));
-	Reflect.deleteProperty(process.env, "PANCODE_PROGRAMS_DIR");
-	resetXdgCache();
-	return dir;
-}
-
-/** Remove a scratch home created by newScratchPancodeHome, reset the XDG cache, and release the env lock. */
-export function clearScratchPancodeHome(dir: string): void {
-	rmSync(dir, { recursive: true, force: true });
-	resetXdgCache();
-	const release = openScratchHomeReleases.get(dir);
-	if (release) {
-		openScratchHomeReleases.delete(dir);
+	const saved: NodeJS.ProcessEnv = { ...process.env };
+	try {
+		for (const key of Object.keys(process.env)) {
+			if (!(key in env)) Reflect.deleteProperty(process.env, key);
+		}
+		for (const [key, value] of Object.entries(env)) {
+			if (value === undefined) Reflect.deleteProperty(process.env, key);
+			else process.env[key] = value;
+		}
+		resetXdgCache();
+		return await fn();
+	} finally {
+		for (const key of Object.keys(process.env)) {
+			if (!(key in saved)) Reflect.deleteProperty(process.env, key);
+		}
+		for (const [key, value] of Object.entries(saved)) {
+			if (value !== undefined) process.env[key] = value;
+		}
+		resetXdgCache();
 		release();
 	}
 }
@@ -173,8 +169,8 @@ export interface IsolatedPancodeEnv {
  * and resets the cache again. Use this where a test must leave process.env
  * exactly as it found it.
  *
- * Async for the same reason as newScratchPancodeHome(): it queues behind the
- * process-wide env lock, so `beforeEach` must `await` it.
+ * Async because it queues behind the process-wide env lock (see module header),
+ * so `beforeEach` must `await` it.
  */
 export async function isolatePancodeEnv(prefix = "pancode-scratch-"): Promise<IsolatedPancodeEnv> {
 	const release = await acquireEnvLock();
