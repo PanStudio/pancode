@@ -25,6 +25,18 @@ const HTTPS_OFF_RE = /https is not enabled|enable https|certdomains|magicdns|cer
 const SIGNED_OUT_RE =
 	/logged out|needslogin|not logged in|failed to connect to local tailscaled|tailscaled is not running|stopped/iu;
 const PHONE_OS_RE = /^(?:android|ios)$/iu;
+const MAX_TAILSCALE_TEXT_CHARS = 128;
+const ESC_CHAR = String.fromCharCode(27);
+const BEL_CHAR = String.fromCharCode(7);
+const CSI_C1_CHAR = String.fromCharCode(0x9b);
+const ST_C1_CHAR = String.fromCharCode(0x9c);
+const OSC_C1_CHAR = String.fromCharCode(0x9d);
+// Built through the constructor so no control character appears in a regex literal.
+const OSC_ESCAPE_RE = new RegExp(
+	`(?:${ESC_CHAR}\\]|${OSC_C1_CHAR})[\\s\\S]*?(?:${BEL_CHAR}|${ESC_CHAR}\\\\|${ST_C1_CHAR}|$)`,
+	"gu",
+);
+const CSI_ESCAPE_RE = new RegExp(`(?:${ESC_CHAR}\\[|${CSI_C1_CHAR})[0-9:;<=>?]*[\\x20-\\x2f]*[@-~]`, "gu");
 
 export type TailscaleFailureCode =
 	| "missing"
@@ -141,6 +153,18 @@ function findTailscaleExecutable(
 	return null;
 }
 
+function cleanTailscaleText(raw: unknown): string | null {
+	if (typeof raw !== "string") return null;
+	const clean = raw
+		.replace(OSC_ESCAPE_RE, "")
+		.replace(CSI_ESCAPE_RE, "")
+		.replace(/[\p{Cc}\p{Cf}]/gu, "")
+		.trim()
+		.slice(0, MAX_TAILSCALE_TEXT_CHARS)
+		.trim();
+	return clean.length > 0 ? clean : null;
+}
+
 function normalizeDnsName(raw: unknown): string | null {
 	if (typeof raw !== "string") return null;
 	const clean = raw.trim().replace(/\.$/u, "").toLowerCase();
@@ -198,8 +222,7 @@ function parseTailscaleStatus(raw: string, executable: string): TailscaleStatusR
 		userId !== undefined && userId !== null && users
 			? (users[String(userId)] as Record<string, unknown> | undefined)
 			: undefined;
-	const ownerLogin =
-		typeof userEntry?.LoginName === "string" && userEntry.LoginName.trim().length > 0 ? userEntry.LoginName.trim() : null;
+	const ownerLogin = cleanTailscaleText(userEntry?.LoginName);
 	if (!dnsName || !ownerLogin) {
 		return {
 			ok: false,
@@ -216,8 +239,8 @@ function parseTailscaleStatus(raw: string, executable: string): TailscaleStatusR
 	if (selfUserId !== null && isRecord(data.Peer)) {
 		for (const entry of Object.values(data.Peer)) {
 			if (!isRecord(entry)) continue;
-			const os = typeof entry.OS === "string" ? entry.OS.trim() : "";
-			if (!PHONE_OS_RE.test(os)) continue;
+			const os = cleanTailscaleText(entry.OS);
+			if (os === null || !PHONE_OS_RE.test(os)) continue;
 			if (normalizeUserId(entry.UserID) !== selfUserId) continue;
 			if (hasPeerTags(entry.Tags)) continue;
 			if (entry.ShareeNode === true) continue;
@@ -286,8 +309,8 @@ function parseTailscalePeerRecord(raw: unknown): TailscalePeerRecord | null {
 			)
 		: [];
 	if (!id || !publicKey || tailscaleIps.length === 0) return null;
-	const hostName = typeof raw.HostName === "string" && raw.HostName.trim().length > 0 ? raw.HostName.trim() : null;
-	const os = typeof raw.OS === "string" && raw.OS.trim().length > 0 ? raw.OS.trim() : null;
+	const hostName = cleanTailscaleText(raw.HostName);
+	const os = cleanTailscaleText(raw.OS);
 	const userId = normalizeUserId(raw.UserID);
 	const tagged = hasPeerTags(raw.Tags);
 	return {
@@ -329,16 +352,12 @@ function parseTailscalePeerSnapshot(raw: string, executable: string): TailscaleP
 		};
 	}
 	const currentTailnet = isRecord(parsed.CurrentTailnet) ? parsed.CurrentTailnet : null;
-	const tailnetName =
-		typeof currentTailnet?.Name === "string" && currentTailnet.Name.trim().length > 0 ? currentTailnet.Name.trim() : null;
+	const tailnetName = cleanTailscaleText(currentTailnet?.Name);
 	const ownerEntry =
 		self.userId !== null && isRecord(parsed.User) && Object.hasOwn(parsed.User, self.userId)
 			? parsed.User[self.userId]
 			: undefined;
-	const ownerLogin =
-		isRecord(ownerEntry) && typeof ownerEntry.LoginName === "string" && ownerEntry.LoginName.trim().length > 0
-			? ownerEntry.LoginName.trim()
-			: null;
+	const ownerLogin = isRecord(ownerEntry) ? cleanTailscaleText(ownerEntry.LoginName) : null;
 	const peers: TailscalePeerRecord[] = [];
 	if (isRecord(parsed.Peer)) {
 		for (const entry of Object.values(parsed.Peer)) {

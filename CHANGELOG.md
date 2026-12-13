@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tailscale peer names, OS labels, tailnet names and owner logins are now stripped of ANSI escapes, control bytes and bidi marks and capped at 128 characters.
 - The fullscreen transcript search box now opens inside the primary scroll view beneath the header instead of covering it.
 - An `agy acp` peer's private launch directories now live under PanCode's cache directory (`run/agy/`) instead of the system temp directory; an entry `TMPDIR` still relocates them.
 - A worker run that declared part of its assignment open and kept its changes reads `partial, changes kept` in `/fleet`, the footer, `monitor` and `collect` (with its own `partial=` count), instead of the red `failed` a crashed run shows.
