@@ -44,11 +44,6 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	],
 	["context map", "create a native interactive HTML codebase map", "context map [--out <path>] [--json]"],
 	["context refresh", "re-index the codemap and optionally update the Markdown wiki", "context refresh [--wiki]"],
-	[
-		"context replay",
-		"compare working-set policies over PanCode ledgers",
-		"context replay (--sessions <path>... | --synthetic <corpus>...) [options]",
-	],
 	["context reset", "clear accumulated project context artifacts", "context reset [--all] [--yes]"],
 	[
 		"context wiki",

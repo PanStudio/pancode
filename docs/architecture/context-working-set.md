@@ -29,7 +29,7 @@ Three properties follow from that shape:
 
 - **Idempotence.** Projecting an already-projected slice reproduces it byte for byte, because the marker comes from the ledger entry rather than from the body being replaced.
 - **Branch safety.** The fold runs through `filterEntriesToActivePath` (issue #94), so an eviction recorded on a branch `/tree` later abandoned cannot project onto the live one, and a fork inherits the view of its shared prefix.
-- **Determinism.** A policy is a pure function of `PolicyInput`. The same ledger and the same settings select the same units in a live session and in an offline replay of that session.
+- **Determinism.** A policy is a pure function of `PolicyInput`. The same ledger and the same settings always select the same units.
 
 Usage anchors recorded before an eviction described a longer prompt than the model will now receive, so the projection stamps `contextUsageInvalidated` on assistant entries that precede the newest eviction event. Without that, `calculateContextTokens` would keep reporting the pre-eviction size and the pressure estimator would never see the space the event freed. The stamp is replay bookkeeping, not provider-visible message content, and the prompt estimator deliberately excludes it. That keeps plan-time `tokensAfter` and the post-event cold-prefix metric on the same byte definition.
 
@@ -48,11 +48,11 @@ Session format is version 7 (`CURRENT_SESSION_FORMAT_VERSION = 7` in [session.ts
 
 ## Pressure checkpoints and rearm band
 
-The live adapter checks pressure before an operator submission and at settled tool-batch boundaries before the next model request. It appends eviction records and refreshes the projection outside the streaming step. It does not install a `transformContext` hook. Replay recognizes the corresponding ledger checkpoints through `isPressureCheckpointBefore` in [checkpoint.ts](../../src/domains/context/working-set/checkpoint.ts).
+The live adapter checks pressure before an operator submission and at settled tool-batch boundaries before the next model request. It appends eviction records and refreshes the projection outside the streaming step. It does not install a `transformContext` hook.
 
 After an eviction, while the request stays below the physical fit line, automatic reduction waits until the request has grown by `context.workingSet.rearmFraction × contextWindow` beyond that event's `tokensAfter`. When `context.compaction.maxTokens` is below the window, the ceiling replaces the window in that product. The default fraction is 0.1; zero disables the band. The wait covers both another eviction and summary compaction. On a `copilot-sdk` route, where eviction reseeds the full request, an automatic eviction held for insufficient yield holds only the working-set stage across that band until the request grows, changes turn or branch, or crosses the fit line. A subsequent summary resets the baseline. A checkpoint that the band holds shows no rail activity and records no context operation. Crossing the physical fit line and overflow recovery bypass the band, and request-fit admission remains the safety check.
 
-Live execution prices eviction on the request as sent. The plan's `tokensBefore` is the complete request estimate with the system prompt and tool schemas, `tokensAfter` subtracts only the freed bodies, and the recorded `contextEviction` entry carries `basis: request-context`. The rearm band compares the live request estimate with that `tokensAfter`. Replay has no system prompt or tool schemas, so it uses projected visible-ledger tokens for the band and the headroom arithmetic. Request-fit admission additionally includes the output reserve. Replay models overflow at a configurable fraction of the budget (0.95 by default); its summary and cache costs are estimates, not provider measurements.
+Live execution prices eviction on the request as sent. The plan's `tokensBefore` is the complete request estimate with the system prompt and tool schemas, `tokensAfter` subtracts only the freed bodies, and the recorded `contextEviction` entry carries `basis: request-context`. The rearm band compares the live request estimate with that `tokensAfter`. Request-fit admission additionally includes the output reserve.
 
 Three triggers reach the eviction stage. Threshold pressure checkpoints run it, then fall through to a summary when eviction frees too little. Overflow recovery, the forced fit reduction and `self_compact` reduction run it when the window is known, with the threshold and target lowered to what the request needs, and the summary follows when the request still does not fit. With an unknown window they summarize directly. `/context compact` and `/compact` skip it and summarize directly. `context.compaction.auto: false` stops the threshold path, eviction included. The automatic failure pause (see [Context continuity](../guide/context-continuity.md#automatic-compaction-and-its-failure-pause)) holds only the summary, so eviction still runs under pressure. Both leave the forced paths running.
 
@@ -138,7 +138,7 @@ The final `recalled_twice` rung is a protection flag rather than an eviction rea
 
 Rungs 1 through 7 do not test pressure themselves; the live scheduler gates the checkpoint. The age rung stops once the projected size reaches `context.workingSet.target × contextWindow`. On an automatic checkpoint over a known window, when the automatic trigger lies above the fixed prefix (system prompt and tool schemas) and below the working-set gate, the trigger becomes the age rung's gate, and its target keeps the configured target-to-threshold ratio of the history space between the prefix and the trigger: 75% of that room at the defaults, so eviction acts before a summary is paid for. Source: `evictionPressure` in [pressure.ts](../../src/domains/context/fold/pressure.ts). Only the extra fit margin in `foldTriggerReserve`, which keeps the trigger a tenth of the window under the fit line, is limited to windows under 52,428 tokens. Candidates arrive newest-safe-first within a rung to limit the cold prefix caused by an event. The composer in [compose.ts](../../src/domains/context/working-set/policies/compose.ts) owns protection, duplicate refusal, and shared headroom accounting.
 
-Three additional rungs are available in replay outside the default composition: `search_narrowed` accepts searches whose paths were read or edited; `diff_applied` accepts mutation echoes superseded by a covering read or later mutation; `dispatch_run_record_settled` accepts dispatch run results acknowledged by later continuity records.
+Three additional rungs are defined but in no shipped composition: `search_narrowed` accepts searches whose paths were read or edited; `diff_applied` accepts mutation echoes superseded by a covering read or later mutation; `dispatch_run_record_settled` accepts dispatch run results acknowledged by later continuity records.
 
 The path index records tool identity, canonical paths, ranges, outcomes, and ledger position. Call arguments establish identical-call supersession. Content hashes serve reread matching rather than candidate ranking.
 
@@ -154,7 +154,7 @@ The path index records tool identity, canonical paths, ranges, outcomes, and led
 | `data-analysis` | Pins the latest three bash-class outputs with a line containing at least two numeric tokens. |
 | `web-design` | Pins the latest successful read of each edited stylesheet or component (`.css`, `.scss`, `.tsx`, `.jsx`, `.html`, `.vue`, `.svelte`); the age rung considers bash output first. |
 
-Profiles can override `protectLastSteps` and `minEvictableTokens`; the shipped profiles currently inherit both settings. Pins apply to composed structural policies, while `age-horizon` and replay controls retain their own selection rules.
+Profiles can override `protectLastSteps` and `minEvictableTokens`; the shipped profiles currently inherit both settings. Pins apply to composed structural policies, while `age-horizon` retains its own selection rules.
 
 ## Recall
 
@@ -179,8 +179,6 @@ A successful text `read` also checks whether the returned body matches an evicte
 **A recall does not un-evict.** For explicitly evicted results, the key stays in `view.evicted` and the marker stays byte-identical. Summarized results remain behind the compaction cut. In both cases the recalled body arrives at the tail inside the recall result. Readmitting it in place would duplicate the bytes and invalidate the provider prefix cache for everything after that point, which costs more than the recall saved.
 
 That also makes recall the churn signal. `churn = recalls / itemsEvicted` over the active path. A high churn number means the policy keeps evicting content the session still needs, which is a reason to change the policy rather than to raise the threshold.
-
-The procedural replay retains recorded `contextRecall` events and their result provenance, but does not synthesize churn from path reuse. Its reference graph distinguishes genuine rereads from rereads after a rewrite, counts listing discovery only at the first subsequent read, and treats identical calls as coverage, while a real `contextRecall` is an explicit model choice of one ref. A later reread already returns current content at the tail, so also injecting the old body would duplicate data and misread stale or superseded observations as recall demand. Replay reports `recallTokens` as a one-time demand bound per evicted item and waits for explicit `contextRecall` records before reporting recall count, churn, or tail growth.
 
 An offloaded result returns its pointer, never the file. The model receives the same `full: <path>` pointer the original tool result ended with and retrieves the file with `read` when needed.
 
@@ -234,7 +232,7 @@ Dispatched workers do not fold this layer's ledger entries and have no profile b
 
 ## See also
 
-- `pancode context replay --sessions <path>...` replays PanCode ledgers, and `--synthetic <ids>` replays the seeded procedural corpora, through the same fold, projection, and policy code with `none`, `random`, and `oracle` controls; `pancode context working-set --session <id|path>` prints one session's fold and path index. Both are described in [Commands and modes](../guide/commands-and-modes.md). Reports include per-reason items and tokens, events and checkpoints per trace, modeled cache-miss cost, and overflow reductions. With `--profile data-analysis` or `--profile web-design`, a profile section lists effective settings and pairs every policy/budget row with a default-profile run over the same loaded corpus. JSON schema `pancode-context-replay-v3` contains the same profile fields and baseline results. Copy a changing session corpus before comparing runs.
+- `pancode context working-set --session <id|path>` prints one session's fold and path index, and `--verify <id|path>` checks its attempt receipts; see [Commands and modes](../guide/commands-and-modes.md).
 - [context-engine.md](context-engine.md) for context window resolution, token accounting, and how this stage sits ahead of summary compaction.
 - [session-lifecycle.md](session-lifecycle.md) for the ledger format, active-path lineage, and branching.
 - [glossary.md](../guide/glossary.md) for the one-line definitions of these terms.

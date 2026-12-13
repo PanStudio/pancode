@@ -144,7 +144,6 @@ The table covers two groups of commands, which the registry in
 | `pancode context reset [--all] [--yes]` | Clear accumulated project context artifacts; `--all` also removes `PANCODE.md`. `--yes` (or `-y`) answers every confirmation and is required when stdin is not a terminal. |
 | `pancode context index [--json]` | Build the structural codemap index without model calls; writes `.pancode/codemap.json` and `.pancode/state.json` and prints coverage plus a structural hash. |
 | `pancode context map [--out <path>] [--json]` | Create a native interactive HTML codebase map without model calls. |
-| `pancode context replay (--sessions <path>... \| --synthetic <ids>) [--policies <ids>] [--profile <id>] [--budgets <tokens>] [--threshold <ratio>] [--target <ratio>] [--protect-last-turns <n>] [--protect-last-steps <n>] [--min-evictable-tokens <n>] [--rearm-fraction <ratio>] [--overflow-fraction <ratio>] [--seed <n>] [--no-filter] [--json <out>] [--md <out>]` | Replay working-set policies over PanCode session ledgers or the seeded procedural corpora and report retention, precision, token savings, recall cost, cold-prefix cost, saturation, and summary headroom. Non-default profiles include paired default-profile comparisons. |
 | `pancode context working-set --session <id\|path>` | Inspect one session's durable working-set fold and path-index summary without modifying the ledger. |
 | `pancode context working-set --verify <id\|path>` | Render the session at each dispatched attempt's cursor and compare it with the receipt journaled at send. Each attempt reports verified, not-verifiable with a reason, external, or mismatch, and fold decisions are reconciled with the ledger's fold records. Exits 1 on any mismatch. |
 | `pancode store tags\|list\|stat\|history\|verify\|put\|get\|remove\|remove-tag\|adopt\|where\|usage\|locks\|reclaim\|login\|logout ...` | Read and manage the store, the project store visible from the current directory: this project's tags and blobs, shared by the main checkout and its task worktrees. `put --link` reflinks where the file system can, `verify --record-unrecorded` records blobs stored without a record, `usage` counts bytes per tag and root, `locks` lists store locks and `pancode store locks break <id> --yes` removes one that is not live, `reclaim [--yes]` removes unreferenced pages and blob bytes on shared or s3 stores, `login` and `logout` manage an s3 store's secret key, and `where` prints the project id and each root's id. Records name the actor `standalone`. See [PanStore](panstore.md). |
@@ -1154,11 +1153,7 @@ PanCode-specific and ambient variables are listed in the [environment variable r
 
 ### Codemap index
 
-`pancode context index` builds the structural codemap and bounded orientation without model calls. `context map` derives an architecture map from that index. Pinned source citations require a clean repository and matching indexed bytes; dirty or unknown source state falls back to uncited seeds.
-
-### Working-set replay
-
-`pancode context replay --sessions <path>...` replays saved ledgers; `--synthetic <ids>` adds deterministic procedural traces. `--json` writes a stable report, and `--md <file>` writes Markdown. `pancode context working-set --session <id|path>` inspects eviction, recall, and path observations for one session. These are read-only; replay-specific policy overrides never write settings. See [working-set design](../architecture/context-working-set.md).
+`pancode context index` builds the structural codemap and bounded orientation without model calls. `context map` derives an architecture map from that index. Pinned source citations require a clean repository and matching indexed bytes; dirty or unknown source state falls back to uncited seeds. `pancode context working-set --session <id|path>` inspects eviction, recall, and path observations for one session without modifying the ledger; see [working-set design](../architecture/context-working-set.md).
 
 ### Markdown wiki commands
 

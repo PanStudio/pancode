@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { SessionEntry } from "../../../session/entries.js";
-import { checkpointPositions } from "../checkpoint.js";
-import type { PathIndex, PathObservation } from "../path-index.js";
-import type { Trace } from "./trace.js";
+import type { PathIndex, PathObservation } from "../../../src/domains/context/working-set/path-index.js";
+import type { SessionEntry } from "../../../src/domains/session/entries.js";
+import { checkpointPositions, type Trace } from "./trace.js";
 
 /**
  * Where a later observation sits, in the two coordinates the metrics use.
  * `position` is the pressure-checkpoint count at or before the entry
- * (`checkpointPositions` in checkpoint.ts): an eviction fired at checkpoint
+ * (`checkpointPositions` in trace.ts): an eviction fired at checkpoint
  * `k` precedes every entry whose position is at least `k`, so retention is
  * decided by comparing positions. `turnIndex` is the operator-turn count, kept
  * for the `@10` distance window, which is a turn distance by definition.
