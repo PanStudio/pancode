@@ -60,6 +60,11 @@ function destination(host: FleetHostSettings): string {
 	return `${host.user !== undefined ? `${host.user}@` : ""}${host.host}${host.port !== undefined ? ` -p ${host.port}` : ""}`;
 }
 
+function copyIdDestination(host: FleetHostSettings): string {
+	const target = `${host.user !== undefined ? `${host.user}@` : ""}${host.host}`;
+	return host.port !== undefined ? `-p ${host.port} ${target}` : target;
+}
+
 /**
  * Probe, install when the host lacks this exact build, create the project's checkout when the host has none at this
  * path or fast-forward it when it is behind, then record the preflight that admits it. Rerunning after every rebuild is the intended use, so a host that
@@ -79,6 +84,10 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 			write(
 				"  This computer asks you to confirm in a browser before it lets you in, so unattended work would stop. Use an SSH key, or change that rule in Tailscale.",
 			);
+		} else if (/spawn ssh ENOENT/iu.test(detail)) {
+			write(
+				`  ssh is not installed on this computer; install the OpenSSH client (Debian/Ubuntu: sudo apt-get install -y openssh-client; Fedora: sudo dnf install -y openssh-clients; Arch: sudo pacman -S openssh), then run 'pancode fleet hosts setup ${id}'.`,
+			);
 		} else {
 			// A name or network failure is not a key problem; sending the operator to accept a host key would not fix it.
 			write(
@@ -86,7 +95,7 @@ export async function setupFleetHost(id: string, options: FleetHostSetupOptions)
 					detail,
 				)
 					? `  Check the address and that ${host.host} is on and reachable from this machine, then run 'pancode fleet hosts setup ${id}'.`
-					: `  Setup needs key-based SSH and a known host key. Run 'ssh ${destination(host)} true' once to accept the host key, then run 'pancode fleet hosts setup ${id}'.`,
+					: `  Setup needs key-based SSH and a known host key. Create a key with 'ssh-keygen -t ed25519' if ~/.ssh has none, then copy it with 'ssh-copy-id ${copyIdDestination(host)}'. Run 'ssh ${destination(host)} true' once to accept the host key, then run 'pancode fleet hosts setup ${id}'.`,
 			);
 		}
 		return { outcome: "unreachable", record: probe, recorded: false };
