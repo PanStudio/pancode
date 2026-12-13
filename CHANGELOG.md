@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Setting a value that project settings cannot hold, such as raising autonomy or loosening sandbox policy with `pancode config set --scope project`, now refuses before writing or trusting `.pancode/settings.local.yaml`.
 - Reading a non-regular file such as a named pipe in the state directory now fails promptly instead of hanging the reader.
 - A plugin install or catalog check whose Git command fails to start now reports the error instead of terminating PanCode.
 - The first prompt in a new terminal session is sent to the model again; since 0.9.10 it was recorded and nothing answered until a second prompt.
