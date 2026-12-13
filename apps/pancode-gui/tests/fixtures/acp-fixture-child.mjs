@@ -945,7 +945,7 @@ async function handle(frame) {
 										...(ROUTE
 											? {
 													"pancode/settings": { get_safe: true, patch_safe: true },
-													"pancode/connections": { list: true, probe: true },
+													"pancode/connections": { list: true, probe: true, models: true },
 												}
 											: {}),
 										...(COMMANDS
@@ -1992,6 +1992,36 @@ async function handle(frame) {
 					_meta: { "pancode/truncated": true },
 				};
 				break;
+			case "_pancode/models/list": {
+				// The picker rows the engine builds (#61): the same catalog connections/list reports, in its fixed order.
+				const row = (connection, model, mark) => ({
+					value: `${connection}/${model}`,
+					connection,
+					model,
+					runtime: "OpenAI-compatible",
+					mark,
+					rank: 0,
+					short: mark !== null,
+					connectionActive: connection === (savedChat.connection ?? "fixture"),
+					price: "",
+					funding: "unpriced",
+					dataClass: { class: "hosted", source: "default" },
+					contextWindow: 128000,
+					caps: { tools: true, images: false, reasoning: false },
+					thinkingLevels: [],
+					selectable: true,
+				});
+				const activeModel = savedChat.model ?? "fixture-model";
+				result = {
+					rows: [
+						row("fixture", "fixture-model", activeModel === "fixture-model" ? "active" : "default"),
+						row("fixture", "fixture-small", activeModel === "fixture-small" ? "active" : null),
+						...(ROUTE ? [row("field-station", "survey-large", "default"), row("field-station", "survey-small", null)] : []),
+					],
+					truncated: false,
+				};
+				break;
+			}
 			case "_pancode/connections/probe":
 				result = { connectionId: frame.params.connectionId, healthy: true, latencyMs: 5, reason: null };
 				break;

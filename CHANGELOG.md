@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The web app's route picker is now the same model list as the terminal's, in the same order, with the filter, `Tab` for every model and the thinking level chosen on the row, and it no longer probes the connection or changes while open.
 - The first terminal start after an upgrade opens a short "What's new" page covering every release you skipped, written as a `### What's new` block at the top of each CHANGELOG section; `/whatsnew` reopens it, `interface.whatsNew: false` stops it, and the one-line "upgraded X to Y" notice is gone.
 - In the PanCode window, drag the side rail's right edge to widen it (the width is kept across tabs and restarts, double-click the edge for the default), and the hovered or selected row shows the part of a clipped thread, session or folder name.
 - The model picker (`/model`, `Alt+M`) opens on rows that are already built and no longer moves or redraws while open: favourites, recents, the active model and each connection's default come first, `Tab` shows every model grouped by connection and keeps your filter and row, each row shows its price or funding, context, capabilities and data class, and `Left`/`Right` choose the thinking level before `Enter`.

@@ -178,6 +178,7 @@ export const routes = {
 	setSessionConfig: { method: "POST", path: "/api/sessions/:id/config" },
 	patchSessionSettings: { method: "PATCH", path: "/api/sessions/:id/settings" },
 	sessionConnections: { method: "GET", path: "/api/sessions/:id/connections" },
+	sessionModels: { method: "GET", path: "/api/sessions/:id/models" },
 	probeSessionConnection: {
 		method: "POST",
 		path: "/api/sessions/:id/connections/:connectionId/probe",

@@ -28,7 +28,7 @@ import {
 	CollectivesFollowResult,
 	CollectivesSnapshot,
 } from "../../contracts/collectives.js";
-import { ConnectionProbe, SessionConnections } from "../../contracts/connections.js";
+import { ConnectionProbe, SessionConnections, SessionModels } from "../../contracts/connections.js";
 import { WireContextLedger } from "../../contracts/context-ledger.js";
 import { ContextOperationStatus } from "../../contracts/context-work.js";
 import type { ElicitationSubmission } from "../../contracts/elicitation.js";
@@ -92,6 +92,7 @@ import {
 	ACP_HANDOFF_PREPARE_METHOD,
 	ACP_HUB_RELOAD_METHOD,
 	ACP_MEMORY_PROPOSE_METHOD,
+	ACP_MODELS_LIST_METHOD,
 	ACP_SESSION_CANCEL_METHOD,
 	ACP_SESSION_FORK_METHOD,
 	ACP_SESSION_INTERRUPT_METHOD,
@@ -829,6 +830,11 @@ export class Supervisor {
 		if (!Value.Check(SessionConnections, projected))
 			throw new AppProblem("upstream_acp", "PanCode returned an invalid connection list.");
 		return projected;
+	}
+	models(id: string) {
+		if (!this.active(id).client.capabilities.connections?.models)
+			throw new AppProblem("unsupported", "This PanCode build does not expose the model picker list.");
+		return this.projected(id, ACP_MODELS_LIST_METHOD, {}, SessionModels);
 	}
 	probe(id: string, connectionId: string) {
 		if (!this.active(id).client.capabilities.connections?.probe)
