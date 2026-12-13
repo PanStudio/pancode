@@ -81,7 +81,6 @@ type AnyDomainModule<M> = { [K in NameIn<M>]: NamedDomainModule<K, M> }[NameIn<M
 
 export interface LoadResult<M = DomainContractMap> {
 	loaded: ReadonlyArray<string>;
-	failed: ReadonlyArray<{ name: string; error: unknown }>;
 	getContract<N extends NameIn<M>>(name: N): M[N] | undefined;
 	stop(signal?: AbortSignal): Promise<void>;
 }
@@ -108,7 +107,6 @@ export async function loadDomains<M extends object = DomainContractMap>(
 	const lookup = <N extends NameIn<M>>(name: N): M[N] | undefined => contracts.get(name) as M[N] | undefined;
 	const extensions = new Map<string, DomainExtension>();
 	const loaded: string[] = [];
-	const failed: Array<{ name: string; error: unknown }> = [];
 	const bus = telemetryHub();
 
 	const context: DomainContext<M> = { bus, getContract: lookup };
@@ -164,7 +162,6 @@ export async function loadDomains<M extends object = DomainContractMap>(
 			contracts.set(name, bundle.contract);
 			loaded.push(name);
 		} catch (error) {
-			failed.push({ name, error });
 			bus.emit("domain.failed", { name, error });
 			await stop();
 			// The startup caller reports fatal configuration errors with their file, key and line.
@@ -180,7 +177,7 @@ export async function loadDomains<M extends object = DomainContractMap>(
 		}
 	}
 
-	return { loaded, failed, getContract: lookup, stop };
+	return { loaded, getContract: lookup, stop };
 }
 
 function topoSort(modules: ReadonlyArray<{ manifest: DomainManifest<string, string> }>): string[] {
