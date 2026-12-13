@@ -117,7 +117,8 @@ function relaunchArgv(argv: readonly string[], from: string): string[] {
 		}
 		if (RELAUNCH_PATH_FLAGS.has(arg)) {
 			const next = argv[i + 1];
-			if (next !== undefined && next.length > 0 && !next.startsWith("-")) {
+			// An empty operand names the launch folder at startup, so it resolves to `from` too (#31).
+			if (next !== undefined && !next.startsWith("-")) {
 				out.push(arg, resolve(from, next));
 				i += 1;
 			} else {
@@ -129,7 +130,7 @@ function relaunchArgv(argv: readonly string[], from: string): string[] {
 		if (eq > 0 && RELAUNCH_PATH_FLAGS.has(arg.slice(0, eq))) {
 			const flag = arg.slice(0, eq);
 			const value = arg.slice(eq + 1);
-			out.push(value.length > 0 ? `${flag}=${resolve(from, value)}` : arg);
+			out.push(`${flag}=${resolve(from, value)}`);
 			continue;
 		}
 		out.push(arg);
