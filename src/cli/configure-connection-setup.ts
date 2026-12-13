@@ -821,7 +821,7 @@ export async function runConnectionSetupInteractive(
 	const applyWizardChoice = (connection: PancodeSettings): void => {
 		const hasChatConnection = connection.connections.some((entry) => {
 			const entryRuntime = getRuntimeRegistry().get(entry.runtime);
-			return entryRuntime !== undefined && isOrchestratorEligibleRuntime(entryRuntime);
+			return entryRuntime != null && isOrchestratorEligibleRuntime(entryRuntime);
 		});
 		const isFirstUnroutedChat =
 			startsChat &&

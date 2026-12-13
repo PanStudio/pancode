@@ -152,9 +152,7 @@ async function localModels(
 						);
 						const rawOwnedBy = url.endsWith("/api/tags") ? undefined : body.data?.[0]?.owned_by;
 						const ownedBy =
-							typeof rawOwnedBy === "string" && rawOwnedBy.trim() !== ""
-								? rawOwnedBy.trim().toLowerCase()
-								: undefined;
+							typeof rawOwnedBy === "string" && rawOwnedBy.trim() !== "" ? rawOwnedBy.trim().toLowerCase() : undefined;
 						if (!controller.signal.aborted && typeof model === "string" && model.trim()) {
 							models.set(new URL(url).origin, ownedBy ? { model, ownedBy } : { model });
 						}
@@ -201,9 +199,7 @@ function routesFromServedModels(
 		if (!entry) continue;
 		const { model, ownedBy } = entry;
 		const byOwner =
-			ownedBy && OWNED_BY_RUNTIME_IDS.has(ownedBy)
-				? sharing.find((candidate) => candidate.id === ownedBy)
-				: undefined;
+			ownedBy && OWNED_BY_RUNTIME_IDS.has(ownedBy) ? sharing.find((candidate) => candidate.id === ownedBy) : undefined;
 		const runtime =
 			sharing.length > 1
 				? (byOwner ?? sharing.find((candidate) => candidate.id === "openai-compat") ?? sharing[0])
