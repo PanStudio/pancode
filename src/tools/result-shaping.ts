@@ -32,7 +32,7 @@ export const DEFAULT_TOOL_RESULT_MAX_BYTES = DEFAULT_MAX_BYTES;
 const RESULT_TRUNCATION_MARKER = "\n[tool result truncated]";
 const RESULT_OFFLOAD_MAX_BYTES = 10 * 1024 * 1024;
 const TAIL_NOTICE_RESERVE_BYTES = 512;
-export const TOOL_OFFLOAD_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const TOOL_OFFLOAD_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
 type ToolResultShapeContext = Pick<
 	ToolInvokeOptions,
@@ -196,7 +196,8 @@ async function sweepExpiredToolOffloads(
 	try {
 		for (const session of await readdir(root, { withFileTypes: true })) {
 			if (stopped()) break;
-			if (!session.isDirectory()) continue;
+			// `land-index/` holds live preview indexes whose copied git index preserves old mtimes.
+			if (!session.isDirectory() || session.name === "land-index") continue;
 			try {
 				if (!(await sweepDir(join(root, session.name), false))) break;
 			} catch (error) {

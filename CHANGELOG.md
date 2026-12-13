@@ -13,6 +13,11 @@
 - A failing `/context init --accept` now releases the context operation lock so later context commands keep working in the same session.
 - `context init --accept` resolves proposal targets against the project directory and refuses linked handbook files or parent directories that resolve outside the project.
 
+- `fleet land` previews now write their temporary git index under `scratch/land-index/` in the state directory instead of the system temp directory.
+- Task worktree creation now removes the worktree and branch it just created if writing the claim file fails, so a failed claim write no longer leaves an unrecoverable worktree and branch behind.
+- Network errors from `web_fetch` no longer repeat the `web_fetch:` prefix, and `web_read` errors now name `web_read` instead of `web_fetch`.
+- When a summary API request for an arXiv, GitHub or GitLab tree URL fails, `web_fetch` and `web_read` now fall back to fetching the requested page directly instead of failing the call.
+- `web_fetch` and `web_read` keep their default `User-Agent`, `Accept` and `Accept-Language` headers across cross-origin redirects while still dropping caller-supplied headers, so redirects such as `http://` to `https://` or an apex domain to `www.` no longer go out without a user agent.
 - The first prompt in a new terminal session is sent to the model again; since 0.9.10 it was recorded and nothing answered until a second prompt.
 - On Windows with no `VISUAL` or `EDITOR` set, PanCode picks an editor only among the file types `PATHEXT` names, so it no longer hands an extensionless script such as Git's `vi` to the command shell.
 - On Linux, quitting PanCode stops a process group a finished command left running only while a process that command started still holds it, so a group number the system has since handed to another program is left alone.

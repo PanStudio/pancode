@@ -302,15 +302,6 @@ export async function createTaskWorktree(
 	// Parallel checkout writes the tree in well under half the time of git's sequential default, on the project root's
 	// disk as on an off-disk root. Four workers bound it: fleet workers already compete for CPUs.
 	await gitAsync(canonical, ["-c", "checkout.workers=4", "worktree", "add", "-b", branch, path, resolvedBase]);
-	// Git config outlives the claim, so a branch kept after its claim is
-	// released still names where it was cut and which branch it lands on.
-	// `git branch -D` removes the section with the branch.
-	try {
-		await gitAsync(canonical, ["config", `branch.${branch}.pancode-base`, resolvedLandBase]);
-		if (sourceBranch.length > 0) await gitAsync(canonical, ["config", `branch.${branch}.pancode-source`, sourceBranch]);
-	} catch {
-		// Only `fleet land` of a claimless branch reads these; the claim carries the same facts.
-	}
 	const worktree: TaskWorktree = {
 		root: canonical,
 		runId,
@@ -322,25 +313,50 @@ export async function createTaskWorktree(
 		ownerToken: randomBytes(16).toString("hex"),
 	};
 	const { parent: _parent, path: _path, ...claimFields } = worktree;
-	await writeFile(
-		claimPathFor(canonical, runId),
-		`${JSON.stringify(
-			{
-				version: 2,
-				kind: TASK_WORKTREE_KIND,
-				...claimFields,
-				// What restart recovery needs to tell a crashed run from a live one.
-				state: "active" satisfies TaskWorktreeState,
-				apply,
-				createdAt: new Date().toISOString(),
-				owner: currentProcessLease(),
-				path,
-			},
-			null,
-			2,
-		)}\n`,
-		{ encoding: "utf8", flag: "wx" },
-	);
+	// Write the claim right after `worktree add -b` so only a worktree and branch we created get a claim,
+	// and roll both back if writing the claim fails.
+	try {
+		await writeFile(
+			claimPathFor(canonical, runId),
+			`${JSON.stringify(
+				{
+					version: 2,
+					kind: TASK_WORKTREE_KIND,
+					...claimFields,
+					// What restart recovery needs to tell a crashed run from a live one.
+					state: "active" satisfies TaskWorktreeState,
+					apply,
+					createdAt: new Date().toISOString(),
+					owner: currentProcessLease(),
+					path,
+				},
+				null,
+				2,
+			)}\n`,
+			{ encoding: "utf8", flag: "wx" },
+		);
+	} catch (error) {
+		try {
+			await gitAsync(canonical, ["worktree", "remove", "--force", path]);
+		} catch {
+			// Best effort: still attempt branch removal and preserve the claim write failure.
+		}
+		try {
+			await gitAsync(canonical, ["branch", "-D", branch]);
+		} catch {
+			// Best effort: preserve the claim write failure as the thrown error.
+		}
+		throw error;
+	}
+	// Git config outlives the claim, so a branch kept after its claim is
+	// released still names where it was cut and which branch it lands on.
+	// `git branch -D` removes the section with the branch.
+	try {
+		await gitAsync(canonical, ["config", `branch.${branch}.pancode-base`, resolvedLandBase]);
+		if (sourceBranch.length > 0) await gitAsync(canonical, ["config", `branch.${branch}.pancode-source`, sourceBranch]);
+	} catch {
+		// Only `fleet land` of a claimless branch reads these; the claim carries the same facts.
+	}
 	return worktree;
 }
 

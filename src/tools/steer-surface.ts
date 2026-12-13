@@ -53,9 +53,7 @@ export const steerToolSurface = {
 		agent: Type.Optional(
 			Type.String({ description: "Optional agent recipe id override for tasks admitted from a graph.propose." }),
 		),
-		reason: Type.Optional(
-			Type.String({ description: "Reason recorded for revise, cancel, admit_proposal, or refuse_proposal." }),
-		),
+		reason: Type.Optional(Type.String({ description: "action=refuse_proposal: why the proposal was refused." })),
 		revise: Type.Optional(
 			Type.Array(
 				Type.Object({

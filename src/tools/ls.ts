@@ -39,7 +39,7 @@ const compareEntries = (a: ListingEntry, b: ListingEntry): number =>
 	a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.order - b.order;
 
 /** A max heap retains the earliest names, preserving directory read order for collation ties. */
-export class BoundedListingSelection {
+class BoundedListingSelection {
 	private readonly entries: ListingEntry[] = [];
 	private nextOrder = 0;
 	constructor(private readonly limit: number) {}

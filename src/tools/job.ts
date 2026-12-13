@@ -313,7 +313,7 @@ export function createJobTool(deps: JobToolDeps): {
 		name: ToolNames.Job,
 		placement: "gateway",
 		description:
-			"Create and control bounded session-owned interval jobs. main repeats an explicit prompt; command polls exact argv without a shell. The first run is due immediately after creation, then every interval. A job without count or for_ms defaults to five starts. until_stopped=true runs it until the operator stops it (or until matches); use it when the operator says to keep going until they say so. To wait on several conditions (CI and a cluster run, a file and a check), give one command job also=[{argv, until}, ...] next to its own argv and until: every poll the host runs each command and checks each predicate itself, and the job matches only when all hold at once. Never leave a condition only in the conversation. mcp_event subscribes to an MCP server's event (server, event, arguments from mcp find with the server id) and runs nothing on a clock: the job matches on the first arrival whose data meets until (any arrival without until), then on_match=main_turn wakes a turn with follow_up and the event's data; every_ms (default 1000) only spaces starts so a burst wakes once. Each occurrence rechecks current policy; scheduling approval never approves future effects. Use allow=[capability names] to enforce a main job tool boundary regardless of autonomy; prompt text alone does not restrict tools. Observe with monitor(job_id=...).",
+			"Create and control bounded session-owned interval jobs. main repeats an explicit prompt; command polls exact argv without a shell. The first run is due immediately after creation, then every interval. A job without count or for_ms defaults to five starts, or until stopped when the operator's chat.loopsUntilStopped setting is on; pass count, for_ms, or until_stopped=false when you want a bounded run. until_stopped=true runs it until the operator stops it (or until matches); use it when the operator says to keep going until they say so. To wait on several conditions (CI and a cluster run, a file and a check), give one command job also=[{argv, until}, ...] next to its own argv and until: every poll the host runs each command and checks each predicate itself, and the job matches only when all hold at once. Never leave a condition only in the conversation. mcp_event subscribes to an MCP server's event (server, event, arguments from mcp find with the server id) and runs nothing on a clock: the job matches on the first arrival whose data meets until (any arrival without until), then on_match=main_turn wakes a turn with follow_up and the event's data; every_ms (default 1000) only spaces starts so a burst wakes once. Each occurrence rechecks current policy; scheduling approval never approves future effects. Use allow=[capability names] to enforce a main job tool boundary regardless of autonomy; prompt text alone does not restrict tools. Observe with monitor(job_id=...).",
 		parameters: Type.Object({
 			action: StringEnum(["create", "pause", "resume", "cancel"]),
 			job_id: Type.Optional(Type.String()),
@@ -334,7 +334,11 @@ export function createJobTool(deps: JobToolDeps): {
 				Type.Integer({ minimum: 1000, description: "Interval between starts in ms; for mcp_event the least spacing." }),
 			),
 			count: Type.Optional(
-				Type.Integer({ minimum: 1, description: "Total starts, at most 100000 (default 5 without for_ms)." }),
+				Type.Integer({
+					minimum: 1,
+					description:
+						"Total starts, at most 100000 (without for_ms: 5, or until stopped when chat.loopsUntilStopped is on).",
+				}),
 			),
 			timeout_ms: Type.Optional(
 				Type.Integer({

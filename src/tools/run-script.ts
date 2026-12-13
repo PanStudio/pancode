@@ -398,19 +398,6 @@ async function validateRequest(
 	};
 }
 
-/** Serialize a fixed argv vector for the shell safety classifier only. No shell executes this text. */
-export interface RunScriptScheduler {
-	now(): number;
-	setTimeout(callback: () => void, delayMs: number): unknown;
-	clearTimeout(timer: unknown): void;
-}
-
-const SYSTEM_SCHEDULER: RunScriptScheduler = {
-	now: () => performance.now(),
-	setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
-	clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
-};
-
 interface RunScriptProgressController {
 	/** Publish the initial snapshot. */
 	start(): void;
@@ -424,9 +411,6 @@ interface RunScriptProgressInput {
 	onUpdate: (partial: ToolResult) => void;
 	/** One line naming the run, for example `python3 -u scripts/fit.py`. */
 	label: string;
-	scheduler?: RunScriptScheduler;
-	throttleMs?: number;
-	tailBytes?: number;
 	/** Masks known credential values in each tail before it is shown. */
 	mask?: (text: string) => string;
 }
@@ -434,24 +418,21 @@ interface RunScriptProgressInput {
 /**
  * Live progress for a running script: elapsed time, exact byte counts, and
  * the last few kilobytes of each stream, separately. Snapshots are advisory
- * and throttled; the terminal result never depends on them. The scheduler is
- * injectable so the throttle can be tested without wall-clock timing.
+ * and throttled; the terminal result never depends on them.
  */
 function createRunScriptProgressController(input: RunScriptProgressInput): RunScriptProgressController {
-	const scheduler = input.scheduler ?? SYSTEM_SCHEDULER;
-	const throttleMs = input.throttleMs ?? RUN_SCRIPT_CAPS.progressThrottleMs;
-	const tailBytes = input.tailBytes ?? RUN_SCRIPT_CAPS.progressTailBytes;
-	const stdoutTail = createRetainedStreamWindow(0, tailBytes);
-	const stderrTail = createRetainedStreamWindow(0, tailBytes);
+	const throttleMs = RUN_SCRIPT_CAPS.progressThrottleMs;
+	const stdoutTail = createRetainedStreamWindow(0, RUN_SCRIPT_CAPS.progressTailBytes);
+	const stderrTail = createRetainedStreamWindow(0, RUN_SCRIPT_CAPS.progressTailBytes);
 	let phase: "idle" | "active" | "settled" = "idle";
 	let startedAt = 0;
 	let lastEmitAt = Number.NEGATIVE_INFINITY;
 	let dirty = false;
-	let timer: unknown = null;
+	let timer: ReturnType<typeof setTimeout> | null = null;
 
 	const mask = input.mask ?? ((text: string) => text);
 	const snapshot = (): ToolResult => {
-		const elapsedMs = Math.max(0, scheduler.now() - startedAt);
+		const elapsedMs = Math.max(0, performance.now() - startedAt);
 		const out = stdoutTail.render();
 		const err = stderrTail.render();
 		const outText = mask(out.text);
@@ -474,7 +455,7 @@ function createRunScriptProgressController(input: RunScriptProgressInput): RunSc
 	const emit = (): void => {
 		if (!dirty) return;
 		dirty = false;
-		lastEmitAt = scheduler.now();
+		lastEmitAt = performance.now();
 		try {
 			input.onUpdate(snapshot());
 		} catch {
@@ -484,20 +465,20 @@ function createRunScriptProgressController(input: RunScriptProgressInput): RunSc
 
 	const clearTimer = (): void => {
 		if (timer === null) return;
-		scheduler.clearTimeout(timer);
+		clearTimeout(timer);
 		timer = null;
 	};
 
 	const schedule = (): void => {
 		if (phase !== "active") return;
 		dirty = true;
-		const delay = throttleMs - (scheduler.now() - lastEmitAt);
+		const delay = throttleMs - (performance.now() - lastEmitAt);
 		if (delay <= 0) {
 			clearTimer();
 			emit();
 			return;
 		}
-		timer ??= scheduler.setTimeout(() => {
+		timer ??= setTimeout(() => {
 			timer = null;
 			// A timer the event loop already queued can still fire after
 			// clearTimeout; the phase check makes that callback inert.
@@ -509,7 +490,7 @@ function createRunScriptProgressController(input: RunScriptProgressInput): RunSc
 		start() {
 			if (phase !== "idle") return;
 			phase = "active";
-			startedAt = scheduler.now();
+			startedAt = performance.now();
 			dirty = true;
 			emit();
 		},
@@ -624,7 +605,6 @@ interface ResolvedStoreInput {
  */
 async function resolveStoreInputs(
 	request: RunScriptRequest,
-	openBackend: ((cwd: string) => Promise<StoreBackend>) | undefined,
 	signal: AbortSignal | undefined,
 ): Promise<Array<ResolvedStoreInput | null> | string> {
 	const resolved: Array<ResolvedStoreInput | null> = request.inputs.map(() => null);
@@ -639,7 +619,7 @@ async function resolveStoreInputs(
 				: String(error);
 	let backend: StoreBackend;
 	try {
-		backend = await (openBackend ?? openStoreBackend)(request.workspaceRoot);
+		backend = await openStoreBackend(request.workspaceRoot);
 	} catch (error) {
 		return `the store cannot be opened for the declared store inputs (${refusal(error)})`;
 	}
@@ -679,14 +659,6 @@ function tailSection(name: "stdout" | "stderr", text: string): string[] {
 interface RunScriptToolDeps {
 	/** The workspace root every path resolves against; defaults to the process working directory. */
 	getWorkspaceRoot?: () => string;
-	scheduler?: RunScriptScheduler;
-	now?: () => Date;
-	/** Run directories kept after each run's sweep. */
-	keepRuns?: number;
-	/** The process runner; defaults to `runCommandVector`. Tests inject one that fails to start. */
-	runCommand?: typeof runCommandVector;
-	/** Opens the store backend store inputs resolve through; defaults to the local backend. */
-	openStoreBackend?: (cwd: string) => Promise<StoreBackend>;
 }
 
 /** Backpressure ceiling per run_script log stream: pauses the child pipe once this many bytes await disk. */
@@ -777,8 +749,6 @@ class ByteLogMask {
 
 export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 	const getWorkspaceRoot = deps.getWorkspaceRoot ?? (() => process.cwd());
-	const now = deps.now ?? (() => new Date());
-	const runCommand = deps.runCommand ?? runCommandVector;
 	return {
 		...runScriptToolSurface,
 		async run(rawArgs, options): Promise<ToolResult> {
@@ -807,7 +777,7 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 			if (scriptHash.hashOmitted === "unreadable") {
 				return { kind: "error", message: `run_script: script cannot be read: ${request.scriptDeclared}` };
 			}
-			const storeInputs = await resolveStoreInputs(request, deps.openStoreBackend, signal);
+			const storeInputs = await resolveStoreInputs(request, signal);
 			if (typeof storeInputs === "string") return { kind: "error", message: `run_script: ${storeInputs}` };
 			if (signal?.aborted) return abortedBeforeExecution();
 			const inputRefs: RunFileRef[] = [];
@@ -868,11 +838,10 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 							onUpdate: options.onUpdate,
 							label,
 							mask,
-							...(deps.scheduler ? { scheduler: deps.scheduler } : {}),
 						});
 			const vector = [...request.interpreterArgs, request.scriptRealPath, ...scriptArgs];
 			const written = { stdout: 0, stderr: 0 };
-			const startedAt = now();
+			const startedAt = new Date();
 			const startedMono = performance.now();
 			let result: SafeCommandResult;
 			let failure: string | null = null;
@@ -881,7 +850,7 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 			const runSignal = signal ? AbortSignal.any([signal, logAbort.signal]) : logAbort.signal;
 			progress?.start();
 			try {
-				result = await runCommand(request.interpreterPath, vector, {
+				result = await runCommandVector(request.interpreterPath, vector, {
 					cwd: request.cwdExecution,
 					// The runner confines cwd to this root; an admitted outside cwd is its own root.
 					workspaceRoot: isSameOrDescendant(request.cwdExecution, workspaceRoot) ? workspaceRoot : request.cwdExecution,
@@ -940,7 +909,7 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 				stdout: maskCommandOutput(result.stdout, secrets, outputEnding),
 				stderr: maskCommandOutput(result.stderr, secrets, outputEnding),
 			};
-			const finishedAt = now();
+			const finishedAt = new Date();
 			const outcome = classifyOutcome(result);
 			const outputRefs: RunOutputRef[] = [];
 			for (const [index, ref] of request.outputs.entries()) {
@@ -994,7 +963,7 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 			} catch (error) {
 				manifestError = error instanceof Error ? error.message : String(error);
 			}
-			const sweep = sweepRunRecords(workspaceRoot, { keep: deps.keepRuns ?? RUN_RECORDS_DEFAULT_KEEP });
+			const sweep = sweepRunRecords(workspaceRoot, { keep: RUN_RECORDS_DEFAULT_KEEP });
 
 			const runRelative = workspaceRelativePath(workspaceRoot, paths.dir) ?? paths.dir;
 			const stdoutRelative = workspaceRelativePath(workspaceRoot, paths.stdoutPath) ?? paths.stdoutPath;

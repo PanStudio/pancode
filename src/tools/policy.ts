@@ -147,7 +147,6 @@ const OBSERVE_ENVELOPE_SELF_CAPS: ReadonlyArray<[BuiltinToolName, () => number]>
 	[ToolNames.Gateway, () => GATEWAY_FIND_SELF_CAP_BYTES],
 ];
 
-const SESSION_BOUND_TOOLS = new Set<ToolName>([]);
 const DISPATCH_BOUND_TOOLS = new Set<ToolName>([ToolNames.Dispatch, ToolNames.Monitor, ToolNames.Steer]);
 const INTERACTIVE_BOUND_TOOLS = new Set<ToolName>([
 	ToolNames.AskUser,
@@ -233,7 +232,6 @@ const NETWORK_BOUND_TOOLS = new Set<ToolName>([ToolNames.WebRead, ToolNames.WebF
 const SHELL_BOUND_TOOLS = new Set<ToolName>([ToolNames.Bash]);
 
 interface BuiltinToolPolicyOptions {
-	includeSessionTools?: boolean;
 	includeDispatchTools?: boolean;
 	includeInteractiveTools?: boolean;
 	includeLedgerTools?: boolean;
@@ -289,7 +287,6 @@ export function validateBuiltinToolPolicy(
 		}
 	}
 
-	const includeSessionTools = options.includeSessionTools ?? false;
 	const includeDispatchTools = options.includeDispatchTools ?? false;
 	const includeInteractiveTools = options.includeInteractiveTools ?? false;
 	const includeLedgerTools = options.includeLedgerTools ?? false;
@@ -301,7 +298,6 @@ export function validateBuiltinToolPolicy(
 	// Only an attended parent host supplies the job controller (#411).
 	required.delete(ToolNames.Job);
 	for (const tool of [...required]) {
-		if (!includeSessionTools && SESSION_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (!includeDispatchTools && DISPATCH_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (!includeInteractiveTools && INTERACTIVE_BOUND_TOOLS.has(tool)) required.delete(tool);
 		if (!includeLedgerTools && LEDGER_BOUND_TOOLS.has(tool)) required.delete(tool);
