@@ -156,6 +156,8 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	let busy = false;
 	let disposed = false;
 	let focused = false;
+	/** A press reached the header since `watchPress` last asked (#44). */
+	let pressLanded = false;
 	let selectedKey: string | null = null;
 	/** Where the selection was, so a stop that leaves on a refresh hands it to its neighbour. */
 	let selectedIndex = 0;
@@ -460,6 +462,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	};
 
 	const handleMouse = (event: TuiMouseEvent): TuiMouseEventResult | undefined => {
+		if (event.type === "press") pressLanded = true;
 		if (event.shift || event.ctrl || event.alt) return undefined;
 		if (event.button !== "left" && event.button !== "right") return undefined;
 		const hit = stops.find((stop) => stop.action && stop.y === event.y && event.x >= stop.start && event.x < stop.end);
@@ -526,6 +529,12 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		blur,
 		handleFocusKey,
 		focusHint,
+		watchPress(): () => void {
+			pressLanded = false;
+			return () => {
+				if (!pressLanded) blur();
+			};
+		},
 		dispose(): void {
 			disposed = true;
 			focused = false;

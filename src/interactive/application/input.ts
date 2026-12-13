@@ -25,6 +25,7 @@ import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js"
 import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
 import { suspendProcessUntilContinued } from "../process-suspend.js";
+import { isPointerPress } from "../terminal-reports.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
 import type { ApplicationScope } from "./scope.js";
 
@@ -586,6 +587,20 @@ export function createAppInput(scope: ApplicationScope) {
 		if (isKeyRelease(data) && voice.isActive()) voice.release(data);
 		return undefined;
 	});
+	// The press still goes on to where it landed; the owners judge once it has arrived whether it missed them (#44). A
+	// press delivered earlier in the same stdin chunk is judged before the next sequence, so a key typed right after a
+	// click reaches the composer, and the microtask judges the last one.
+	let pressChecks: Array<() => void> = [];
+	const settlePress = (): void => {
+		for (const check of pressChecks.splice(0)) check();
+	};
+	const removeOwnerPressListener = tui.addTerminalReportListener((data) => {
+		settlePress();
+		if (!isPointerPress(data)) return undefined;
+		pressChecks = rails().flatMap((rail) => (rail.isFocused() && rail.watchPress ? [rail.watchPress()] : []));
+		if (pressChecks.length > 0) queueMicrotask(settlePress);
+		return undefined;
+	});
 	const unsubscribeSessionVoice = deps.bus?.subscribe?.("session.reattached", () => {
 		voice.cancel();
 	});
@@ -842,6 +857,7 @@ export function createAppInput(scope: ApplicationScope) {
 				remoteLaneReceiver?.dispose();
 				attachController.dispose();
 				removeVoiceReleaseListener();
+				removeOwnerPressListener();
 				unsubscribeSessionVoice?.();
 				voice.dispose();
 				detachedBatchWake.dispose();

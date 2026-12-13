@@ -15,7 +15,7 @@ export type TerminalReportKind = "pointer" | "focus";
 
 const ESC = String.fromCharCode(27);
 // SGR mouse: ESC [ < button ; column ; row, then M (press or motion) or m (release).
-const SGR_POINTER = new RegExp(`^${ESC}\\[<\\d+;\\d+;\\d+[Mm]$`);
+const SGR_POINTER = new RegExp(`^${ESC}\\[<(\\d+);\\d+;\\d+([Mm])$`);
 // Legacy X10 mouse: ESC [ M followed by three encoded bytes.
 const X10_POINTER_PREFIX = `${ESC}[M`;
 const FOCUS_IN = `${ESC}[I`;
@@ -26,6 +26,12 @@ export function terminalReportKind(data: string): TerminalReportKind | undefined
 	if (SGR_POINTER.test(data)) return "pointer";
 	if (data.length === 6 && data.startsWith(X10_POINTER_PREFIX)) return "pointer";
 	return undefined;
+}
+
+/** True for an SGR button press: an `M` report with neither the motion bit (32) nor the wheel bit (64). */
+export function isPointerPress(data: string): boolean {
+	const match = SGR_POINTER.exec(data);
+	return match?.[2] === "M" && (Number(match[1]) & 96) === 0;
 }
 
 /** Return `true` on focus-in (`ESC [ I`), `false` on focus-out (`ESC [ O`), or `undefined` otherwise. */
