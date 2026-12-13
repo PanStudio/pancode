@@ -207,7 +207,10 @@ function stopGuard(): void {
 }
 
 function holdRawMode(input: NodeJS.ReadStream): void {
+	// A prompt that ended before it listened (its first draw threw) never made the guard step aside; stopping it here
+	// keeps one guard, so the next reader's yield removes every copy (#53).
 	if (held !== null && held.input !== input) releaseRawMode();
+	else stopGuard();
 	held = { input, guarding: true };
 	input.on("data", interruptFromGuard);
 	// Added after the guard's own listener, so only a later reader takes stdin back from it.
