@@ -34,6 +34,7 @@ import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
 import { otherProcessSessionState, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { openPantermTab } from "../lib/panterm/control.js";
+import type { PantermOpenTabRequest } from "../lib/panterm/control-types.js";
 import { openThreadTab, threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler, AskUserResult } from "../tools/ask-user.js";
 import { completedRunFailure, type DispatchBoardRow, isTerminalStatus } from "./dispatch-row-model.js";
@@ -134,13 +135,24 @@ export function goalMemberToOpen(
 	return local[0] ?? preferred ?? members[0];
 }
 
-/** A live owner prevents a second resume, not a focus by heartbeat after a tab rename. */
+function isAttachLaunch(launch: PantermOpenTabRequest, sessionId: string): boolean {
+	const args = launch.args;
+	return (
+		args !== undefined &&
+		args.length >= 3 &&
+		args[args.length - 3] === "session" &&
+		args[args.length - 2] === "attach" &&
+		args[args.length - 1] === sessionId
+	);
+}
+
+/** A live owner prevents a second resume, not a focus by heartbeat after a tab rename or an attach observer. */
 export function openGoalMemberTab(row: ThreadRow, member: SessionMeta) {
 	return openThreadTab(
 		{ threadId: row.id, title: row.title, home: member.cwd, sessionId: member.id },
 		{
 			openTab: async (launch, options) =>
-				sessionLiveOwner(member) === null
+				isAttachLaunch(launch, member.id) || sessionLiveOwner(member) === null
 					? openPantermTab(launch, options)
 					: { ok: false, error: `"${row.title}" is open in another PanCode; switch to that window.` },
 		},
