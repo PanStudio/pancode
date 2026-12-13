@@ -21,6 +21,7 @@ export {
 } from "../plugins/index.js";
 export type { ResourceDiagnostic } from "./collision.js";
 export type { HubContract, ResourceList } from "./contract.js";
+export { discoverHub } from "./hub.js";
 export {
 	applyHubAction,
 	type HubActionPlan,
@@ -51,6 +52,7 @@ export {
 } from "./hub-egress.js";
 export {
 	bundledPackBehindNotice,
+	delistedHubCopyNotice,
 	type HubComponent,
 	type HubCopy,
 	type HubCopyInspection,
