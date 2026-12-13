@@ -19,7 +19,7 @@ export function formatHeadlessTakeoverNotice(sessionId: string): string {
 
 export type SessionControlMode = "interactive" | "headless" | "ended";
 export type SessionControlWorkState = "idle" | "running" | "waiting-decision";
-export type SessionControlGrantState = "held" | "reserved" | "ended";
+type SessionControlGrantState = "held" | "reserved" | "ended";
 export type SessionPrincipalKind = "human" | "panos-agent" | "headless-job";
 export type SessionLinkSurface = "tui" | "attach" | "acp" | "gui" | "headless" | "voice";
 

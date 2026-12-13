@@ -722,7 +722,7 @@ export function discoverSecretMasks(
 		scratchRoots?: ReadonlyArray<string>;
 	},
 	existing: ReadonlyArray<SandboxMaskedPath> = [],
-	now: number = Date.now(),
+	now: number = performance.now(),
 ): SecretMaskScan {
 	const workspaceRoots = [...new Set(roots.workspaceRoots.map(realpathOrNull).filter((root) => root !== null))];
 	const scratchRoots = [...new Set((roots.scratchRoots ?? []).map(realpathOrNull).filter((root) => root !== null))];

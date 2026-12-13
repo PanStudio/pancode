@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomBytes } from "node:crypto";
 import {
 	chmodSync,
 	type Dirent,
@@ -9,6 +10,7 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	type Stats,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -56,6 +58,7 @@ import { missingBaselineLine } from "./seccomp.js";
 import { discoverSecretMasks, SECRET_SCAN_LIMITS, workspaceSecretScanGeneration } from "./secret-files.js";
 import { holdStartupMountPoints, type StartupPathProtection, startupPathProtection } from "./startup-paths.js";
 import type {
+	EgressMode,
 	HomeReadList,
 	SandboxAvailability,
 	SandboxBackend,
@@ -145,24 +148,33 @@ export function mainSessionShellSandboxed(
  * judge, read from the facts a yolo run records: the same mode and probe as
  * `yoloShellState` and a dispatch envelope's sandbox backend, and the judge
  * switch the judge itself reads. No notice claims a sandbox or a judge that is off (M-19).
+ * With `mainEgressMode` other than open, a host where bubblewrap cannot isolate
+ * the network refuses every contained command at spawn, and the notice says so.
  */
 export function yoloContainmentNotes(
 	mode: SandboxMode,
 	availability: SandboxAvailability,
 	judgeEnabled: boolean,
+	mainEgressMode: EgressMode = "open",
 ): { backend: SandboxAvailability["backend"]; why: string | null; sandbox: string; judge: string } {
-	const contained = mainShellContained(mode, availability);
+	const admitted = mainShellContained(mode, availability);
+	const isolation = admitted && mainEgressMode !== "open" ? sandboxNetworkIsolation(availability) : null;
+	const contained = admitted && isolation === null;
 	const why = contained
 		? null
-		: mode === "off"
-			? "safety.sandbox is off"
-			: (availability.reason ?? "no sandbox backend");
+		: isolation !== null
+			? isolation
+			: mode === "off"
+				? "safety.sandbox is off"
+				: (availability.reason ?? "no sandbox backend");
 	return {
 		backend: contained ? availability.backend : null,
 		why,
 		sandbox: contained
 			? `commands run in the ${availability.backend} OS sandbox`
-			: `commands run without an OS sandbox (${why}), as default runs them`,
+			: isolation !== null
+				? `commands are refused, because safety.egress.main.mode ${mainEgressMode} needs network isolation (${why}); set it to open to run them with your network unmonitored`
+				: `commands run without an OS sandbox (${why}), as default runs them`,
 		judge: judgeEnabled
 			? "the safety judge reviews what would need approval"
 			: "the safety judge is off (safety.judge.enabled), so what would need approval is refused",
@@ -174,10 +186,10 @@ export function yoloContainmentNotes(
  * containment.
  */
 export function yoloContainedNotice(
-	safety: { sandbox: SandboxMode; judge: { enabled: boolean } },
+	safety: { sandbox: SandboxMode; judge: { enabled: boolean }; egress?: { main: { mode: EgressMode } } },
 	availability: SandboxAvailability,
 ): string {
-	const notes = yoloContainmentNotes(safety.sandbox, availability, safety.judge.enabled);
+	const notes = yoloContainmentNotes(safety.sandbox, availability, safety.judge.enabled, safety.egress?.main.mode);
 	return `YOLO runs contained: ${notes.sandbox}; ${notes.judge}; nothing waits for you, and a call that would need you is refused back to PanCode instead of asking. To run YOLO unconfined, set safety.yoloConfinement: unconfined and safety.yoloUnconfinedAccepted: true in your user settings, or choose it in /settings.`;
 }
 
@@ -218,6 +230,8 @@ export interface MainSandboxPolicy {
 	absentGitHooks: ReadonlyArray<string>;
 	/** Git config and commondir files that do not exist yet; one a script leaves behind is removed. */
 	absentGitFiles: ReadonlyArray<string>;
+	/** Writable linked worktree admin dirs whose git control files the spawn plan repairs after exit (#78). */
+	removableGitWorktrees?: ReadonlyArray<string>;
 	/**
 	 * PanCode's own roots, also in `readOnlyPaths`. The spawn plan creates an absent
 	 * one, because bubblewrap's -try binds skip it and a script could then create
@@ -309,6 +323,12 @@ interface MainSandboxGitLayout {
 	 * re-reads executable config only after one of them moves.
 	 */
 	configFiles?: ReadonlyArray<string>;
+	/**
+	 * Linked worktree admin dirs left writable so `git worktree remove` and
+	 * `prune` work inside the sandbox (#78). The spawn plan repairs their
+	 * `commondir`, `config` and `config.worktree` after the command exits.
+	 */
+	removableWorktrees?: ReadonlyArray<string>;
 }
 
 /** Read in every git dir: config.worktree applies with extensions.worktreeConfig, commondir redirects the common dir. */
@@ -510,6 +530,7 @@ function cloneGitLayout(layout: MainSandboxGitLayout): MainSandboxGitLayout {
 		absentFiles: [...layout.absentFiles],
 		...(layout.hooksDirs !== undefined ? { hooksDirs: [...layout.hooksDirs] } : {}),
 		...(layout.configFiles !== undefined ? { configFiles: [...layout.configFiles] } : {}),
+		...(layout.removableWorktrees !== undefined ? { removableWorktrees: [...layout.removableWorktrees] } : {}),
 	};
 }
 
@@ -576,6 +597,7 @@ export function mainSandboxGitLayout(
 	const absentHooks: string[] = [];
 	const absentFiles: string[] = [];
 	const hooksDirs: string[] = [];
+	const removableWorktrees: string[] = [];
 	const dotGit = path.join(top, ".git");
 	watched.add(dotGit);
 	const gitDir = isDirectory(dotGit) ? realDir(dotGit) : gitFileTarget(dotGit);
@@ -599,15 +621,27 @@ export function mainSandboxGitLayout(
 	// Binding a worktree's admin dir or its `commondir` makes `rmdir`/`unlink` return EBUSY inside bwrap,
 	// blocking `git worktree remove` and `git worktree prune` on scratch or already-deleted worktrees (#78).
 	// Keep the current workspace's own gitDir, any worktree carrying its own config, PanCode task worktrees
-	// under `.pancode/`, and sibling operator checkouts outside workspace/scratch protected.
-	const isRemovableWorktreeEntry = (entryDir: string): boolean => {
+	// under `.pancode/`, and sibling operator checkouts outside workspace/scratch protected. A removable entry
+	// stays writable, so the spawn plan restores what git would run code from after the command exits.
+	const isRemovableWorktreeEntry = (entryDir: string, commonDir: string): boolean => {
 		watched.add(entryDir);
 		if (realDir(entryDir) === gitDir) return false;
 		const cfg = path.join(entryDir, "config");
 		const cfgWt = path.join(entryDir, "config.worktree");
+		const common = path.join(entryDir, "commondir");
 		watched.add(cfg);
 		watched.add(cfgWt);
+		watched.add(common);
 		if (pathExists(cfg) || pathExists(cfgWt)) return false;
+		// Without a commondir git reads the entry itself as the common dir, hooks included, and one that
+		// names another dir was not written by `git worktree add`: both stay read-only.
+		const named = readRegularFile(common)?.trim();
+		if (
+			named === undefined ||
+			named === "" ||
+			realDir(path.resolve(entryDir, named)) !== (realDir(commonDir) ?? commonDir)
+		)
+			return false;
 		watched.add(path.join(entryDir, "gitdir"));
 		const checkout = worktreeCheckoutDir(entryDir);
 		if (checkout === null) return true;
@@ -664,7 +698,8 @@ export function mainSandboxGitLayout(
 				// Sibling and `.pancode` worktrees stay read-only as whole directories so absent config.worktree
 				// or config files cannot be created inside them under bwrap.
 				if (realDir(child) === gitDir) addGitDir(child);
-				else if (!isRemovableWorktreeEntry(child)) readOnlyPaths.push(child);
+				else if (isRemovableWorktreeEntry(child, commonDir)) removableWorktrees.push(child);
+				else readOnlyPaths.push(child);
 			}
 		}
 		addModules(path.join(commonDir, "modules"), depth);
@@ -704,6 +739,7 @@ export function mainSandboxGitLayout(
 		absentFiles: unique(absentFiles),
 		hooksDirs: unique(hooksDirs),
 		configFiles: [...gitConfigScopeFiles(commonDir, gitDir), path.join(gitDir, "HEAD")],
+		removableWorktrees: unique(removableWorktrees),
 	};
 	storeGitLayoutCache(cacheKey, layout, watched);
 	return layout;
@@ -756,6 +792,9 @@ export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSan
 		],
 		absentGitHooks: git?.absentHooks ?? [],
 		absentGitFiles: git?.absentFiles ?? [],
+		...(git?.removableWorktrees !== undefined && git.removableWorktrees.length > 0
+			? { removableGitWorktrees: git.removableWorktrees }
+			: {}),
 		pancodeDirs: [...input.pancodeDirs],
 		network: true,
 		secretRoots: {
@@ -989,8 +1028,39 @@ export function mainSandboxWritableRoots(
 
 /** The one directory a read-only session's contained commands may write, under PanCode's state root. */
 export function readOnlyScratchDir(sessionId: string | undefined, stateDir: string = pancodeStatePath()): string {
-	const id = sessionId !== undefined && /^[A-Za-z0-9._-]+$/u.test(sessionId) ? sessionId : `pid-${process.pid}`;
+	const id = sessionId !== undefined && /^[A-Za-z0-9._-]+$/u.test(sessionId) ? sessionId : PROCESS_SCRATCH_ID;
 	return path.join(stateDir, "scratch", "read-only", id);
+}
+
+/**
+ * Names a session-less read-only scratch directory for this process alone: a
+ * pid repeats across hosts and pid namespaces that share a state dir, and
+ * after a process dies, so the random part keeps any other process's
+ * directory out of reach of this one's exit cleanup.
+ */
+const PROCESS_SCRATCH_ID = `pid-${process.pid}-${randomBytes(8).toString("hex")}`;
+
+/** Whether this process's exit already removes its own read-only scratch directory. */
+let ownReadOnlyScratchClaimed = false;
+
+/**
+ * A document reader's or session-less read-only run's scratch directory
+ * belongs to this process alone ({@link PROCESS_SCRATCH_ID}), so its exit
+ * removes it with whatever its commands wrote, best effort and never on
+ * SIGKILL. A session's own directory is not removed here: the session, not
+ * the process, owns it.
+ */
+function claimOwnReadOnlyScratch(dirs: ReadonlyArray<string>): void {
+	const own = readOnlyScratchDir(undefined);
+	if (ownReadOnlyScratchClaimed || !dirs.includes(own)) return;
+	ownReadOnlyScratchClaimed = true;
+	process.once("exit", () => {
+		try {
+			rmSync(own, { recursive: true, force: true });
+		} catch {
+			// An exit hook must not throw; a directory that cannot be removed stays.
+		}
+	});
 }
 
 /**
@@ -1383,7 +1453,7 @@ function resolveMainSandboxMaskBundle(
 		.filter((root) => !threadRoots.has(root))
 		.filter((root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp");
 	const cacheKey = `${mainSandboxMaskCacheKey(policy, physicalPolicy, availability, cwd, egress, tmpBind)}${JSON.stringify([...threadRoots])}`;
-	const now = Date.now();
+	const now = performance.now();
 	const cached = mainSandboxMaskCache.get(cacheKey);
 	let dynamicMasks: SandboxMaskedPath[] | undefined;
 	if (
@@ -1617,7 +1687,8 @@ function planMainSandboxLaunch(
 	// A read-only bind needs its path to exist, and naming the policy created none.
 	// No existence shortcut: a recursive mkdir passes only a directory, so a
 	// dangling link or a regular file in a root's place refuses the command.
-	// A read-only run's scratch directory is created the same way.
+	// A read-only run's scratch directory is created the same way; a process-owned one is removed at exit.
+	if (policy.readOnly === true) claimOwnReadOnlyScratch(policy.writableRoots);
 	for (const dir of [
 		...policy.pancodeDirs,
 		...lateWritablePaths(policy),
@@ -1691,6 +1762,7 @@ function planMainSandboxLaunch(
 	// Snapshot remaining absent files after placeholder creation so held placeholders and concurrently
 	// created operator config files are never swept on exit.
 	const absentFiles = policy.absentGitFiles.filter((file) => !pathExists(file));
+	const worktrees = snapshotRemovableWorktrees(policy.removableGitWorktrees ?? []);
 	// Order: plan -> locked hold -> caller spawn -> afterExit release under the same lock.
 	const releaseStartup = holdStartupMountPoints(startup.mountPoints);
 	return {
@@ -1699,6 +1771,7 @@ function planMainSandboxLaunch(
 		args: invocation.args,
 		afterExit: () => {
 			sweepMainSandboxGitFiles(absentFiles);
+			repairRemovableWorktrees(worktrees);
 			releaseStartup();
 		},
 		env: policy.env,
@@ -2052,6 +2125,105 @@ function sweepMainSandboxGitFiles(absent: ReadonlyArray<string>): string[] {
 		}
 	}
 	return planted;
+}
+
+/** The git control files of a linked worktree admin dir that decide which config and hooks git reads there. */
+const WORKTREE_CONTROL_FILES = ["commondir", "config", "config.worktree"] as const;
+
+/** A control file's bytes and permission bits at launch, or null when it was absent. */
+type ControlFileState = { bytes: Buffer; mode: number } | null;
+
+/** A writable linked worktree admin dir and what its control files held at launch. */
+interface RemovableWorktreeSnapshot {
+	dir: string;
+	files: ReadonlyArray<{ file: string; held: ControlFileState }>;
+}
+
+function readRegularFile(file: string): string | null {
+	try {
+		return lstatSync(file, { throwIfNoEntry: false })?.isFile() === true ? readFileSync(file, "utf8") : null;
+	} catch {
+		return null;
+	}
+}
+
+/** A control file's state, undefined when it is something other than a regular file or cannot be read. */
+function controlFileState(file: string): ControlFileState | undefined {
+	try {
+		const stat = lstatSync(file, { throwIfNoEntry: false });
+		if (stat === undefined) return null;
+		return stat.isFile() ? { bytes: readFileSync(file), mode: stat.mode & 0o7777 } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function sameControlFile(a: ControlFileState | undefined, b: ControlFileState): boolean {
+	if (a === undefined || a === null || b === null) return a === b;
+	return a.mode === b.mode && a.bytes.equals(b.bytes);
+}
+
+/**
+ * Taken at launch, not when the policy was resolved, so a config added or a
+ * worktree removed between two runs of one policy is what the repair keeps.
+ * An entry that is not a directory or has no commondir now is gone, broken or
+ * not git's, and is not repaired.
+ */
+function snapshotRemovableWorktrees(dirs: ReadonlyArray<string>): RemovableWorktreeSnapshot[] {
+	const snapshots: RemovableWorktreeSnapshot[] = [];
+	for (const dir of dirs) {
+		try {
+			if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
+		} catch {
+			continue;
+		}
+		const files: Array<{ file: string; held: ControlFileState }> = [];
+		for (const name of WORKTREE_CONTROL_FILES) {
+			const file = path.join(dir, name);
+			const held = controlFileState(file);
+			if (held !== undefined) files.push({ file, held });
+		}
+		if (files.some(({ file, held }) => path.basename(file) === "commondir" && held !== null)) {
+			snapshots.push({ dir, files });
+		}
+	}
+	return snapshots;
+}
+
+/**
+ * A removable worktree admin dir stays writable so `git worktree remove` works
+ * inside the sandbox (#78), and its control files decide which config and
+ * hooks the host's next git runs in that checkout. Once the command has
+ * exited: an entry gone is left gone, one replaced by a link or a file is
+ * removed (its checkout then needs `git worktree repair`), and each control
+ * file that differs from launch gets its launch bytes and mode back, written
+ * fresh so a planted link is never followed. Best effort: a repair that fails
+ * can leave that file as the command left it or absent, and the other files
+ * are still repaired.
+ */
+function repairRemovableWorktrees(snapshots: ReadonlyArray<RemovableWorktreeSnapshot>): void {
+	for (const { dir, files } of snapshots) {
+		let stat: Stats | undefined;
+		try {
+			stat = lstatSync(dir, { throwIfNoEntry: false });
+			if (stat !== undefined && !stat.isDirectory()) rmSync(dir, { force: true });
+		} catch {
+			// Runs from a child's exit listener, where a throw would take the session down.
+			continue;
+		}
+		if (stat === undefined || !stat.isDirectory()) continue;
+		for (const { file, held } of files) {
+			if (sameControlFile(controlFileState(file), held)) continue;
+			try {
+				rmSync(file, { recursive: true, force: true });
+				if (held === null) continue;
+				writeFileSync(file, held.bytes, { flag: "wx", mode: held.mode });
+				chmodSync(file, held.mode);
+			} catch {
+				// Same exit listener; each file is repaired on its own so one failure leaves the rest repaired.
+			}
+		}
+	}
 }
 
 const WRITE_REFUSED = /\b(?:EROFS|EACCES|EPERM)\b|Read-only file system|Permission denied|Operation not permitted/u;
