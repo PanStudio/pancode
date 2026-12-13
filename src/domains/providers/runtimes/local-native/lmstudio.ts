@@ -213,7 +213,8 @@ const lmstudioRuntime: RuntimeDescriptor = {
 	},
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		const canonicalConnection = connection.runtime === "lmstudio" ? connection : { ...connection, runtime: "lmstudio" };
-		const model = synthLocalModel({
+		const options = reasoningOptionsByConnectionModel.get(reasoningOptionsKey(canonicalConnection, wireModelId));
+		return synthLocalModel({
 			connection: canonicalConnection,
 			wireModelId,
 			kb,
@@ -221,23 +222,12 @@ const lmstudioRuntime: RuntimeDescriptor = {
 			apiFamily: "openai-completions",
 			provider: "lmstudio",
 			baseUrlForConnection: (url) => withV1(url.replace(/^ws:/u, "http:").replace(/^wss:/u, "https:")),
+			route: {
+				chatTemplateKwargsUnsupported: true,
+				...(connection.defaultModel ? { lmstudioDefaultModel: connection.defaultModel } : {}),
+				...(options ? { lmstudioReasoningOptions: options } : {}),
+			},
 		});
-		const metadata = (
-			model as Model<Api> & {
-				pancode?: {
-					chatTemplateKwargsUnsupported?: boolean;
-					lmstudioReasoningOptions?: ReadonlyArray<string>;
-					lmstudioDefaultModel?: string;
-				};
-			}
-		).pancode;
-		if (metadata) {
-			metadata.chatTemplateKwargsUnsupported = true;
-			if (connection.defaultModel) metadata.lmstudioDefaultModel = connection.defaultModel;
-			const options = reasoningOptionsByConnectionModel.get(reasoningOptionsKey(canonicalConnection, wireModelId));
-			if (options) metadata.lmstudioReasoningOptions = options;
-		}
-		return model;
 	},
 };
 

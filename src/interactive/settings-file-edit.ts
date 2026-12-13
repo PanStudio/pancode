@@ -111,7 +111,8 @@ export function editSettingsFile(scope: SettingsFileScope, deps: SettingsFileEdi
 			if (trustBefore && captureProjectSurface(deps.cwd, "settings").contentHash !== trustBefore.contentHash) {
 				throw new Error("project settings changed while the editor was open; edit it again");
 			}
-			if (scope === "project") assertProjectSettingsLimits(checked.raw, "project", readSettings());
+			if (scope === "project")
+				assertProjectSettingsLimits(checked.raw, "project", { ...readSettings() } as Record<string, unknown>);
 			makeDirectorySync(dirname(file));
 			safeResourceWrite(file, next, { encoding: "utf8", mode: SETTINGS_FILE_MODE, backup: original !== null });
 			if (trustBefore) {

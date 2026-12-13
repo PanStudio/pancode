@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { SHARED_SETTINGS_AREAS, settingsPlacementForPath } from "../../../../../src/core/settings-areas.js";
-import { settingsChangeKind } from "../../../../../src/core/settings-change-kind.js";
 import type { SettingControl as RootControl } from "../../../../../src/core/settings-controls.js";
 import {
 	applyControlValue,
@@ -13,11 +12,12 @@ import {
 	orderedAreaControls,
 	REDACTED_PROXY_PATH,
 	settingControl,
-	settingsPathForRow,
 } from "../../../../../src/core/settings-controls.js";
-import { SETTINGS_LABELS_BY_ID, SETTINGS_VALUE_HELP_BY_ID } from "../../../../../src/core/settings-copy.js";
+import { SETTINGS_COPY } from "../../../../../src/core/settings-copy.js";
 import { SettingsValidationError } from "../../../../../src/core/settings-issues.js";
 import { readLayeredSettings, updateLayeredSettings } from "../../../../../src/core/settings-layers.js";
+import type { SettingsLeafPath } from "../../../../../src/core/settings-schema.js";
+import { settingsChangeKind, settingsLeaf } from "../../../../../src/core/settings-schema.js";
 import { validateSettings } from "../../../../../src/core/settings-validate.js";
 import { getRuntimeRegistry } from "../../../../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../../../../src/domains/providers/runtimes/builtins.js";
@@ -32,31 +32,16 @@ import { STRUCTURED_SETTINGS } from "../../../contracts/structured-settings.js";
 import { AppProblem } from "../../services/problem.js";
 
 /**
- * The policy overlay on the engine's generated registry. Paths come from SETTING_CONTROLS, never from
- * this file, so a leaf added to the schema appears here on its own. This file only says which leaves
- * a browser must not show, must not edit, or may edit only after a named confirmation.
+ * The GUI policy overlay on the engine's settings catalog. Paths and the `guiHidden` / `guiReadOnly`
+ * flags come from the schema, so a leaf added to `settings-schema.ts` appears here on its own. This
+ * file holds the desktop wording for read-only reasons, notes, and confirmation prompts.
  */
-const HIDDEN = [
-	"interface.smoothStreaming",
-	"interface.mode",
-	"interface.frameRate",
-	"interface.fullscreenScrollbar",
-	"interface.terminalProgress",
-	"interface.keybindings",
-	// Consent records the terminal's one-time yolo warning card writes; a switch here would skip the card.
-	"safety.yoloAccepted",
-	"safety.yoloUnconfinedAccepted",
-];
-const READ_ONLY: Array<[prefix: string, reason: string]> = [
-	[
-		"integrations.hub.confirmedRemote",
+const READ_ONLY_REASONS: Readonly<Record<string, string>> = {
+	"integrations.hub.confirmedRemote":
 		"Recorded only by the confirmation flow. Run pancode hub remote confirm <url> in a terminal.",
-	],
-	[
-		"interface.desktopNotifications",
+	"interface.desktopNotifications":
 		"This is the terminal's notification setting. PanCode on the desktop does not send notifications.",
-	],
-];
+};
 const NOTES: Record<string, string> = {
 	"context.compaction.systemPrompt":
 		"PanCode reads this file when compacting context. Enter the path as you would in terminal settings.",
@@ -101,14 +86,13 @@ const CONNECTION_DATA_VALUE_HELP: Readonly<Record<string, string>> = {
 		"Hosted provider. Background memory and titles send conversation bytes here only when it is the session's own model or you route them to it.",
 };
 
-const hidden = (path: string) => HIDDEN.includes(path);
+const hidden = (path: string) => settingsLeaf(path)?.flags?.includes("guiHidden") ?? false;
 const readOnlyReason = (control: RootControl): string | undefined => {
 	if (control.kind === "json" && !Object.hasOwn(STRUCTURED_SETTINGS, control.path)) return STRUCTURED_REASON;
-	return READ_ONLY.find(([prefix]) => control.path === prefix || control.path.startsWith(`${prefix}.`))?.[1];
+	return settingsLeaf(control.path)?.flags?.includes("guiReadOnly") ? READ_ONLY_REASONS[control.path] : undefined;
 };
-const VALUE_HELP = new Map(
-	Object.keys(SETTINGS_LABELS_BY_ID).map((id) => [settingsPathForRow(id), SETTINGS_VALUE_HELP_BY_ID[id] ?? {}]),
-);
+const valueHelp = (path: string): Record<string, string> =>
+	Object.hasOwn(SETTINGS_COPY, path) ? { ...(SETTINGS_COPY[path as SettingsLeafPath]?.values ?? {}) } : {};
 
 function at(root: unknown, path: string): unknown {
 	let cursor = root;
@@ -221,7 +205,7 @@ export function readSettingsControls(cwd: string | null): SettingsControls {
 				label: control.label,
 				description: control.description,
 				...(control.help ? { help: control.help } : {}),
-				valueHelp: VALUE_HELP.get(control.path) ?? {},
+				valueHelp: valueHelp(control.path),
 				kind: control.kind,
 				...(control.choices ? { choices: [...control.choices] } : {}),
 				...(suggestions ? { suggestions } : {}),

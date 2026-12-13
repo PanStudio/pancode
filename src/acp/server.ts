@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { realpathSync } from "node:fs";
-import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../core/defaults.js";
+import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../core/settings-schema.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import type { AcpLiveTelemetry } from "./live-telemetry.js";
 import { createAcpLiveTelemetry } from "./live-telemetry.js";

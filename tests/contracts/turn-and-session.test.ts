@@ -24,7 +24,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionHookEvent } from "@pancode/sdk/extension";
-import { DEFAULT_SETTINGS, DEFAULT_WORKING_SET_SETTINGS } from "../../src/core/defaults.js";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { ownerTelemetryContext } from "../../src/core/telemetry/context.js";
 import { makeTelemetryRecord } from "../../src/core/telemetry/envelope.js";
@@ -42,8 +42,6 @@ import { templateTurnConstraints, turnScopeGuidance } from "../../src/core/turn-
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { foldWorkingSet } from "../../src/domains/context/working-set/fold.js";
 import { resolveRecall, resolveRecallByPath } from "../../src/domains/context/working-set/recall.js";
-import { loadPancodeTraces } from "../../src/domains/context/working-set/replay/load-pancode.js";
-import { replayTrace } from "../../src/domains/context/working-set/replay/runner.js";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
 import {
 	deferAppend,
@@ -112,7 +110,7 @@ import { createEngineAgent } from "../../src/engine/agent.js";
 import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
 import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
 import { LOCAL_CONTEXT_OVERFLOW_PREFIX } from "../../src/engine/apis/output-budget.js";
-import { filterAssistantProseStream } from "../../src/engine/assistant-prose-stream.js";
+import { proseStage } from "../../src/engine/assistant-prose-stream.js";
 import {
 	callReadWidth,
 	callRepeatsAsRead,
@@ -131,6 +129,7 @@ import {
 	resumeSession,
 	sessionPaths,
 } from "../../src/engine/session.js";
+import { relayStream } from "../../src/engine/stream-relay.js";
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createThrashOutcome } from "../../src/engine/worker-thrash-outcome.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
@@ -1881,7 +1880,7 @@ describe("contracts/assistant-text-tool-order", () => {
 			{ apiKey: "sk-test", fetch: async () => sse(frames) },
 		);
 		const events: Array<{ type: string; delta?: string }> = [];
-		for await (const event of filterAssistantProseStream(source, model)) {
+		for await (const event of relayStream(model, undefined, () => source, [proseStage(model)])) {
 			if (event.type === "error") throw new Error(event.error.errorMessage ?? "stream error");
 			events.push(event.type === "text_delta" ? { type: event.type, delta: event.delta } : { type: event.type });
 		}
@@ -2752,33 +2751,6 @@ describe("session-integrity", () => {
 			const view = foldWorkingSet(entries);
 			strictEqual(resolveRecallByPath(entries, view, "a.ts", "/project").ok, false);
 			strictEqual(resolveRecall(entries, view, "original").ok, true, "historical bytes remain recallable by ref");
-		});
-
-		it("preserves recorded recall evidence through loading and replay", async () => {
-			const p = resolve(scratch.dir, "recalls.jsonl");
-			writeJsonl(p, rereadLedger());
-			const trace = (await loadPancodeTraces([p], { filter: false })).traces[0];
-			ok(trace);
-			strictEqual(trace.entries.filter((r) => r.kind === "contextRecall").length, 2);
-			let observed = 0;
-			replayTrace(
-				trace,
-				{
-					id: "structural-v2",
-					select: (input) => {
-						observed = Math.max(observed, input.view.recallsByRef.get("copy-one") ?? 0);
-						return [];
-					},
-				},
-				{
-					policyId: "structural-v2",
-					budgetTokens: 1000,
-					threshold: 0.8,
-					target: 0.6,
-					settings: DEFAULT_WORKING_SET_SETTINGS,
-				},
-			);
-			strictEqual(observed, 2, "the next selection must see the recorded recalls");
 		});
 
 		for (const transition of ["resume", "switchBranch"] as const) {

@@ -150,7 +150,7 @@ Every model call resolves its route through one layered route table (`routes` an
 
 The active interactive session owns its current session-scope pins, and session pins end when their session closes. `/model`, `/thinking`, `/routes` and `/settings` can change a route for this session, or save to `project.local`, `project` or `user` scope where offered. Project saves to `.pancode/settings.local.yaml` require existing project settings to be trusted; PanCode approves the exact bytes it writes. A write from another process updates saved defaults but does not redirect a running session. PanCode saves a setting by editing the YAML document in place, so a save changes only the keys that changed. Comments, blank lines, quoting (a quoted `'on'` stays quoted), flow style and list indentation elsewhere in the file are kept.
 
-Other settings apply at the boundary shown in the inventory. The routing classifier is in [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts), [`src/core/route-layers.ts`](../../src/core/route-layers.ts) and [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts).
+Other settings apply at the boundary shown in the inventory, stated in [`src/core/settings-schema.ts`](../../src/core/settings-schema.ts). The routing classifier is in [`src/core/settings-layers.ts`](../../src/core/settings-layers.ts), [`src/core/route-layers.ts`](../../src/core/route-layers.ts) and [`src/core/settings-controls.ts`](../../src/core/settings-controls.ts).
 
 ## Routes
 
@@ -273,7 +273,7 @@ In the desktop app, **Connections → Guided setup** runs the same connection wi
 
 This inventory lists compiled defaults and selected optional settings in the version-2 schema. Validation is strict, but additional optional fields exist; see [optional keys](configuration-reference.md#optional-keys-with-no-default) and `src/core/settings-validate.ts` for the accepted schema. Any other key is rejected as unknown.
 
-"When it applies" follows [`settingsChangeKind`](../../src/core/settings-change-kind.ts), whose three buckets the [configuration reference](configuration-reference.md#effect-timing) names hot reload, next turn and restart required. **Immediately** is hot reload: a running process observes the value without rebuilding runtime state. **Next turn** and **next dispatch** are the next-turn bucket, and current work finishes on the old value. **Next session** marks routing defaults copied into session-owned state at launch, which a later save does not push into a running session. **Restart** means process setup must be rebuilt.
+"When it applies" follows [`settingsChangeKind`](../../src/core/settings-schema.ts), whose three buckets the [configuration reference](configuration-reference.md#effect-timing) names hot reload, next turn and restart required. **Immediately** is hot reload: a running process observes the value without rebuilding runtime state. **Next turn** and **next dispatch** are the next-turn bucket, and current work finishes on the old value. **Next session** marks routing defaults copied into session-owned state at launch, which a later save does not push into a running session. **Restart** means process setup must be rebuilt.
 
 ### Structural and connection catalog
 

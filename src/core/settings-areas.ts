@@ -7,6 +7,8 @@
  * entry; configure and the GUI list the other seven. Keep it free of UI and I/O
  * imports.
  */
+import { type SettingsPlacement, settingsLeafPlacement } from "./settings-schema.js";
+
 export const SETTINGS_AREAS = [
 	{
 		id: "recent",
@@ -85,11 +87,6 @@ export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly stri
 	],
 };
 
-interface SettingsPlacement {
-	area: SettingsAreaId;
-	group: string;
-}
-
 /**
  * Whole-value JSON editors that a guided row already fronts, or that no person
  * should meet before the rest of a section. The guided row keeps the human
@@ -105,167 +102,24 @@ const RAW_COLLECTIONS: ReadonlySet<string> = new Set([
 ]);
 const GUIDED_ROW_IDS: ReadonlySet<string> = new Set(["integrations.externalAgents.entries"]);
 
-const under = (path: string, prefix: string): boolean => path === prefix || path.startsWith(`${prefix}.`);
 const place = (area: SettingsAreaId, group = ""): SettingsPlacement => ({ area, group });
 
 /**
  * Where one row lives. `id` is the row id and `path` its canonical settings
  * path; both are needed because a guided row and its raw JSON twin share a
- * path. Anything unplaced falls into Advanced "Other" so no row is unreachable.
+ * path. A settings path takes the place the schema states for it; anything
+ * unplaced falls into Advanced "Other" so no row is unreachable.
  */
 export function settingsPlacementForRow(id: string, path: string): SettingsPlacement {
 	if (path === "connections[].funding") return place("models", "Funding");
 	if (path === "connections[].data") return place("models", "Connections");
-	if (id === "connections" || id === "connections.add-cta" || under(path, "connections"))
+	if (id === "connections" || id === "connections.add-cta" || path === "connections" || path.startsWith("connections."))
 		return place("models", "Connections");
 	if (id.startsWith("maintenance.")) return place("advanced", "Maintenance");
 	if (RAW_COLLECTIONS.has(path) && !GUIDED_ROW_IDS.has(id)) return place("advanced", "Raw collections");
-	switch (path) {
-		case "routes":
-		case "routeSets":
-			return place("models", "Routes");
-		case "chat.maxOutputTokens":
-			return place("models", "Reasoning & length");
-		case "chat.prewarm":
-		case "chat.cacheKeepalive":
-			return place("models", "Speed");
-		case "chat.retry.enabled":
-		case "chat.retry.maxRetries":
-			return place("chat", "Recovery");
-		case "chat.loopsUntilStopped":
-			return place("workers", "Loops");
-		case "chat.replyLanguage":
-		case "interface.outputDetail":
-		case "interface.smoothStreaming":
-			return place("chat", "Replies");
-		case "interface.desktopNotifications":
-		case "interface.terminalProgress":
-			return place("chat", "Alerts");
-		case "interface.mode":
-		case "interface.frameRate":
-		case "interface.exitSummary":
-		case "interface.fullscreenScrollbar":
-			return place("chat", "Transcript");
-		case "interface.keybindings":
-		case "interface.optionAsAlt":
-			return place("chat", "Keyboard");
-		case "interface.autoUpdate":
-			return place("chat", "Updates");
-		case "interface.home":
-		case "interface.linkedFolders":
-		case "interface.launchTarget":
-		case "interface.windowStartState":
-		case "interface.openAtLogin":
-			return place("workspace", "New windows");
-		case "interface.guiTurnCapacity":
-			return place("chat", "Graphical app");
-		case "fleet.worktrees.root":
-			return place("workspace", "Task copies");
-		case "fleet.concurrency":
-		case "fleet.staggerSharedPrefix":
-			return place("workers", "Hosts");
-		case "fleet.limits.toolCallsPerRun":
-		case "fleet.limits.runTimeoutMs":
-		case "fleet.retry.maxRetries":
-			return place("workers", "Limits & retries");
-		case "fleet.limits.internalRunTimeoutMs":
-		case "safety.limits.workerResponseTimeoutMs":
-		case "fleet.retry.routeCooldownMs":
-		case "fleet.retry.breakerThreshold":
-			return place("advanced", "Worker timing");
-		case "integrations.externalAgents.defaults.toolGovernance":
-			return place("safety", "Worker approvals");
-		case "integrations.externalAgents.entries":
-		case "fleet.keepPeerInstructionFiles":
-			return place("workspace", "External agents");
-		case "integrations.externalAgents.defaults.connectTimeoutMs":
-		case "integrations.externalAgents.defaults.turnTimeoutMs":
-		case "integrations.externalAgents.defaults.permissionTimeoutMs":
-			return place("advanced", "External agent timing");
-		case "integrations.providerPackages":
-			return place("workspace", "Provider packages");
-		case "context.toolResultMaxBytes":
-		case "safety.limits.readBytesPerCall":
-		case "safety.limits.observationBytesPerTurn":
-			return place("advanced", "Size limits");
-		case "context.compaction.auto":
-		case "context.compaction.threshold":
-		case "context.compaction.maxTokens":
-		case "context.compaction.provider":
-			return place("context", "Compaction");
-		case "context.workingSet.enabled":
-		case "context.workingSet.profile":
-		case "context.workingSet.target":
-		case "context.workingSet.protectLastTurns":
-			return place("context", "Context cleanup");
-		case "context.memory.enabled":
-		case "context.memory.cadenceToolCalls":
-		case "context.memory.surfaces.observe":
-		case "context.memory.surfaces.delivery":
-		case "context.memory.surfaces.lessons":
-		case "context.memory.surfaces.correct":
-		case "context.memory.surfaces.bank":
-		case "context.memory.sideShare":
-		case "context.memory.surfaces.history":
-			return place("context", "Proactive memory");
-		case "context.semantic.enabled":
-		case "context.semantic.assetIdentity":
-		case "context.semantic.projectorIdentity":
-		case "context.semantic.canaryFingerprint":
-		case "context.semantic.modalities":
-		case "context.semantic.background":
-		case "context.semantic.inboxes":
-			return place("context", "Semantic search");
-		case "safety.autonomy":
-		case "safety.snapshots":
-		case "safety.unattendedAfterMs":
-		case "safety.yoloAccepted":
-		case "safety.yoloConfinement":
-		case "safety.yoloUnconfinedAccepted":
-		case "safetyNet":
-			return place("safety", "Autonomy");
-		case "safety.limits.sessionCostUsd":
-		case "safety.limits.chatToolCallsPerTurn":
-		case "safety.limits.templateToolCallsPerTurnMax":
-		case "safety.limits.templateObservationBytesPerTurnMax":
-		case "safety.limits.autonomousToolCalls":
-		case "safety.limits.autonomousMinutes":
-		case "safety.limits.autonomousTokens":
-		case "safety.limits.bashIdleTimeoutMs":
-			return place("safety", "Spending & tool limits");
-		case "safety.sandbox":
-		case "safety.sandboxPassEnv":
-		case "safety.liveCheckConnections":
-		case "safety.sandboxUnixSockets":
-		case "safety.sandboxUnconfinedLocalWorkers":
-		case "safety.workerIsolation":
-		case "safety.scratchRoots":
-		case "safety.sandboxCacheMaxGiB":
-		case "safety.confine":
-			return place("safety", "Sandbox");
-		default:
-	}
-	if (under(path, "chat.modelPicker")) return place("models", "Quick switch");
-	if (under(path, "models")) return place("models", "Model tiers");
-	if (under(path, "chat.retry")) return place("advanced", "Retry timing");
-	if (under(path, "integrations.git")) return place("workspace", "Git");
-	if (under(path, "store")) return place("workspace", "Store");
-	if (under(path, "integrations.hub")) return place("workspace", "Hub");
-	if (under(path, "fleet.hosts") || under(path, "fleet.endpoints")) return place("workers", "Hosts");
-	if (under(path, "fleet.history")) return place("workers", "Run history");
-	if (under(path, "fleet.permissions")) return place("safety", "Worker approvals");
-	if (under(path, "safety.resources")) return place("safety", "Sandbox");
-	if (under(path, "safety.review") || path === "safety.validationWrappers") return place("safety", "Review");
-	if (under(path, "safety.judge")) return place("safety", "Safety judge");
-	if (under(path, "safety.homeReads")) return place("safety", "Sandbox");
-	if (under(path, "safety.egress")) return place("safety", "Sandbox");
-	if (under(path, "systemOne") || under(path, "chat.steering")) return place("advanced", "Experimental");
-	if (under(path, "telemetry")) return place("advanced", "Telemetry");
-	if (under(path, "report")) return place("chat", "Guidance");
-	if (under(path, "prompts")) return place("advanced", "Experimental");
-	if (under(path, "context.workingSet") || under(path, "context.memory") || under(path, "context.compaction"))
-		return place("advanced", "Context tuning");
-	return place("advanced", "Other");
+	if (path === "safetyNet") return place("safety", "Autonomy");
+	if (path === "fleet.endpoints" || path.startsWith("fleet.endpoints.")) return place("workers", "Hosts");
+	return settingsLeafPlacement(path) ?? place("advanced", "Other");
 }
 
 /** Where a setting path lives on every surface that lists settings: its guided row's place when one exists. */

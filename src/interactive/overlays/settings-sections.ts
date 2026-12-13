@@ -4,6 +4,7 @@
 import { SETTINGS_AREAS as SETTINGS_SECTIONS, settingsPlacementForRow } from "../../core/settings-areas.js";
 /** buildSettingsSections: suggested and shortcut rows, row placement, and the in-place refresh of built items. */
 import { orderAreaEntries } from "../../core/settings-controls.js";
+import { settingsLeaf } from "../../core/settings-schema.js";
 import type { SettingsShortcuts } from "../../core/settings-shortcuts.js";
 import type { SettingsCenterItem, SettingsCenterSection } from "./settings-center-model.js";
 import { groupHeader } from "./settings-item-rows.js";
@@ -16,22 +17,7 @@ const SUGGESTED_SETTING_IDS: readonly string[] = [
 	"safety.autonomy",
 	"safety.limits.sessionCostUsd",
 ];
-const EVERYDAY_PATHS = new Set([
-	...SUGGESTED_SETTING_IDS,
-	"routes",
-	"routeSets",
-	"chat.maxOutputTokens",
-	"connections.add-cta",
-	"interface.mode",
-	"interface.smoothStreaming",
-	"chat.retry.enabled",
-	"fleet.concurrency",
-	"context.compaction.auto",
-	"context.memory.enabled",
-	"fleet.permissions.mode",
-	"safety.review.enabled",
-	"integrations.git.commitAttribution",
-]);
+const EVERYDAY_PATHS = new Set([...SUGGESTED_SETTING_IDS, "connections.add-cta"]);
 /** The most shortcuts the landing view shows: pins first, then recent, then suggested. */
 const SHORTCUT_SLOTS = 12;
 
@@ -95,7 +81,10 @@ export function browsingPages(section: SettingsCenterSection): {
 	if (section.id === "advanced" || section.items.length === 0) return { basic: section, full: section };
 	const home = section.id === "recent";
 	const everyday = (item: SettingsCenterItem): boolean =>
-		EVERYDAY_PATHS.has(item.id) || item.connectionConsole !== undefined || item.id === "connections";
+		EVERYDAY_PATHS.has(item.id) ||
+		settingsLeaf(item.id)?.flags?.includes("everyday") === true ||
+		item.connectionConsole !== undefined ||
+		item.id === "connections";
 	const extra = section.items.filter((item) => item.presentationKind !== "group-header" && !everyday(item)).length;
 	if (!home && extra === 0) return { basic: section, full: section };
 	const toggle: SettingsCenterItem = {

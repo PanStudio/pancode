@@ -16,6 +16,7 @@ import {
 	resolveLmStudioInstance,
 } from "../../domains/providers/runtimes/common/lmstudio-http.js";
 import type { ConnectionDescriptor } from "../../domains/providers/types/connection-descriptor.js";
+import type { RoutedModel } from "../../domains/providers/types/model-route.js";
 import { forgetPancodeLoad, leasePancodeModel, pancodeOwnership, recordPancodeLoad } from "./lmstudio-ownership.js";
 import { coResidentContextCeiling, fitLoadContextLength } from "./lmstudio-residency.js";
 import {
@@ -27,16 +28,7 @@ import {
 } from "./residency.js";
 import { withResidencyLock } from "./residency-lock.js";
 import type { ResidentModelInfo } from "./resident-models.js";
-
-interface LmStudioModelMetadata {
-	pancode?: {
-		connectionId: string;
-		runtimeId: string;
-		lifecycle?: "user-managed" | "pancode-managed";
-		lmstudio?: ConnectionDescriptor["lmstudio"];
-		lmstudioDefaultModel?: string;
-	};
-}
+import { modelRoute } from "./route.js";
 
 const ownedInstancesByConnection = new Map<string, Set<string>>();
 
@@ -55,13 +47,10 @@ function responseInstanceId(data: unknown): string | undefined {
 	return typeof id === "string" && id.trim().length > 0 ? id.trim() : undefined;
 }
 
-function metadata(model: Model<Api>): NonNullable<LmStudioModelMetadata["pancode"]> | undefined {
-	return (model as Model<Api> & LmStudioModelMetadata).pancode;
-}
-
 function connectionForModel(model: Model<"openai-completions">): ConnectionDescriptor | null {
-	const info = metadata(model);
-	if (info?.runtimeId !== "lmstudio" || !model.baseUrl) return null;
+	const info = modelRoute(model);
+	// Synthesis names the connection on every LM Studio model; one without it has no connection to manage.
+	if (info?.runtimeId !== "lmstudio" || info.connectionId === undefined || !model.baseUrl) return null;
 	const load = effectiveLmStudioLoad(info.lmstudio, model.id);
 	const lmstudio = info.lmstudio ? { ...info.lmstudio, ...(load ? { load } : {}) } : undefined;
 	return {
@@ -320,7 +309,7 @@ export async function ensureLmStudioResidency(
 	model: Model<"openai-completions">,
 	options: LmStudioResidencyOptions = {},
 ): Promise<LmStudioResidency> {
-	const info = metadata(model);
+	const info = modelRoute(model);
 	const load = effectiveLmStudioLoad(info?.lmstudio, model.id);
 	if (
 		info?.runtimeId === "lmstudio" &&
@@ -346,7 +335,7 @@ async function ensureLmStudioResidencyUnlocked(
 ): Promise<LmStudioResidency> {
 	const connection = connectionForModel(model);
 	if (!connection) return unleased(model.id);
-	const info = metadata(model);
+	const info = modelRoute(model);
 	if (!info) return unleased(model.id);
 	options.signal?.throwIfAborted();
 	const managed = residencyManagedFor(info.lifecycle);
@@ -368,27 +357,27 @@ async function ensureLmStudioResidencyUnlocked(
 		if (!explicitLoad) return unleased(model.id);
 		const resident = catalog.models.flatMap((entry) => entry.loadedInstances.map((instance) => instance.id));
 		throw new Error(
-			`LM Studio connection '${info.connectionId}' does not advertise model '${model.id}'. Resident instances: ${resident.length > 0 ? resident.join(", ") : "none"}. Configure an explicit LM Studio load before requesting an unlisted model.`,
+			`LM Studio connection '${connection.id}' does not advertise model '${model.id}'. Resident instances: ${resident.length > 0 ? resident.join(", ") : "none"}. Configure an explicit LM Studio load before requesting an unlisted model.`,
 		);
 	}
 	if (resolution.wireModelId !== model.id) {
-		emitResidencyNoticeOnce(`resolved|${info.connectionId}|${model.id}|${resolution.wireModelId}`, {
+		emitResidencyNoticeOnce(`resolved|${connection.id}|${model.id}|${resolution.wireModelId}`, {
 			kind: "co-resident",
 			level: "info",
-			connectionId: info.connectionId,
+			connectionId: connection.id,
 			runtimeId: "lmstudio",
 			model: model.id,
-			message: `LM Studio resolved '${model.id}' to loaded instance '${resolution.wireModelId}' on connection '${info.connectionId}'.`,
+			message: `LM Studio resolved '${model.id}' to loaded instance '${resolution.wireModelId}' on connection '${connection.id}'.`,
 			detail: { requestedModel: model.id, wireModel: resolution.wireModelId },
 		});
 	}
 	if (resolution.peerConnections.length > 0) {
 		const peers = resolution.peerConnections.join(", ");
 		const requested = resolution.wireModelId === model.id ? "" : ` (requested '${model.id}')`;
-		emitResidencyNoticeOnce(`peer|${info.connectionId}|${model.id}|${resolution.wireModelId}|${peers}`, {
+		emitResidencyNoticeOnce(`peer|${connection.id}|${model.id}|${resolution.wireModelId}|${peers}`, {
 			kind: "co-resident",
 			level: "warning",
-			connectionId: info.connectionId,
+			connectionId: connection.id,
 			runtimeId: "lmstudio",
 			model: resolution.wireModelId,
 			message: `LM Studio instance '${resolution.wireModelId}'${requested} is also loaded on ${peers}; a request may be served by that LM Link peer, and the footer and usage ledger name the id that answered when it differs.`,
@@ -438,13 +427,13 @@ async function ensureLmStudioResidencyUnlocked(
 		if (unmetLoadPins.has(unmetLoadPinKey(connectionKey, modelKey, drift))) return leased(keepLoaded());
 		if (ownership.leased.has(modelKey)) {
 			// Another PanCode request is streaming on this instance; reloading would fail it.
-			emitResidencyNoticeOnce(`busy-drift|${info.connectionId}|${modelKey}|${drift.join(",")}`, {
+			emitResidencyNoticeOnce(`busy-drift|${connection.id}|${modelKey}|${drift.join(",")}`, {
 				kind: "stress",
 				level: "warning",
-				connectionId: info.connectionId,
+				connectionId: connection.id,
 				runtimeId: "lmstudio",
 				model: modelKey,
-				message: `'${modelKey}' on connection '${info.connectionId}' differs from its load profile (${drift.join(", ")}) but another PanCode request is using it; PanCode reloads it on a later turn once it is idle.`,
+				message: `'${modelKey}' on connection '${connection.id}' differs from its load profile (${drift.join(", ")}) but another PanCode request is using it; PanCode reloads it on a later turn once it is idle.`,
 			});
 			return leased(keepLoaded());
 		}
@@ -458,7 +447,7 @@ async function ensureLmStudioResidencyUnlocked(
 		instances = instances.filter((entry) => entry.identifier !== stale);
 		emitResidencyMutation({
 			connectionKey,
-			connectionId: info.connectionId,
+			connectionId: connection.id,
 			runtimeId: "lmstudio",
 			model: modelKey,
 			operation: "evict",
@@ -466,10 +455,10 @@ async function ensureLmStudioResidencyUnlocked(
 		emitResidencyNotice({
 			kind: "swap",
 			level: "info",
-			connectionId: info.connectionId,
+			connectionId: connection.id,
 			runtimeId: "lmstudio",
 			model: modelKey,
-			message: `reloading '${modelKey}' on connection '${info.connectionId}' to match its load profile: ${drift.join(", ")}`,
+			message: `reloading '${modelKey}' on connection '${connection.id}' to match its load profile: ${drift.join(", ")}`,
 			detail: { instance: stale, drift: drift.join("; ") },
 		});
 	}
@@ -490,7 +479,7 @@ async function ensureLmStudioResidencyUnlocked(
 		instances = instances.filter((resident) => resident.identifier !== entry.identifier);
 		emitResidencyMutation({
 			connectionKey,
-			connectionId: info.connectionId,
+			connectionId: connection.id,
 			runtimeId: "lmstudio",
 			model: entry.modelKey,
 			operation: "evict",
@@ -498,16 +487,16 @@ async function ensureLmStudioResidencyUnlocked(
 		emitResidencyNotice({
 			kind: "swap",
 			level: "info",
-			connectionId: info.connectionId,
+			connectionId: connection.id,
 			runtimeId: "lmstudio",
 			model: entry.modelKey,
-			message: `unloading '${entry.modelKey}', which PanCode loaded earlier on connection '${info.connectionId}', before loading '${modelKey}'`,
+			message: `unloading '${entry.modelKey}', which PanCode loaded earlier on connection '${connection.id}', before loading '${modelKey}'`,
 			detail: { instance: entry.identifier, replacement: modelKey },
 		});
 	}
 	const plan = await reconcileResidency({
 		connectionKey,
-		connectionId: info.connectionId,
+		connectionId: connection.id,
 		runtimeId: "lmstudio",
 		keepModelId: modelKey,
 		managed,
@@ -542,7 +531,7 @@ async function ensureLmStudioResidencyUnlocked(
 			emitResidencyNotice({
 				kind: "stress",
 				level: "warning",
-				connectionId: info.connectionId,
+				connectionId: connection.id,
 				runtimeId: "lmstudio",
 				model: model.id,
 				message: `loading '${model.id}' alongside ${fit.neighbours.join(", ")}: context clamped ${fit.clampedFrom} to ${fit.contextLength} tokens`,
@@ -552,7 +541,7 @@ async function ensureLmStudioResidencyUnlocked(
 			emitResidencyNotice({
 				kind: "stress",
 				level: "warning",
-				connectionId: info.connectionId,
+				connectionId: connection.id,
 				runtimeId: "lmstudio",
 				model: model.id,
 				message: `loading '${model.id}' alongside ${fit.neighbours.join(", ")}: context ${fit.contextLength} is above the ${fit.aboveCeiling}-token co-residency ceiling and kept because lmstudio.models sets it explicitly`,
@@ -573,7 +562,7 @@ async function ensureLmStudioResidencyUnlocked(
 		);
 		emitResidencyMutation({
 			connectionKey,
-			connectionId: info.connectionId,
+			connectionId: connection.id,
 			runtimeId: "lmstudio",
 			model: modelKey,
 			operation: "load",
@@ -586,10 +575,10 @@ async function ensureLmStudioResidencyUnlocked(
 			emitResidencyNoticeOnce(`unmet|${connectionKey}|${modelKey}|${unmet.join(",")}`, {
 				kind: "stress",
 				level: "warning",
-				connectionId: info.connectionId,
+				connectionId: connection.id,
 				runtimeId: "lmstudio",
 				model: modelKey,
-				message: `LM Studio loaded '${modelKey}' on connection '${info.connectionId}' but not as its load profile asks (${unmet.join(", ")}). PanCode keeps it${served} and will not reload it for this profile.`,
+				message: `LM Studio loaded '${modelKey}' on connection '${connection.id}' but not as its load profile asks (${unmet.join(", ")}). PanCode keeps it${served} and will not reload it for this profile.`,
 				detail: { unmet: unmet.join("; ") },
 			});
 		}
@@ -615,7 +604,7 @@ async function ensureLmStudioResidencyUnlocked(
 							evicted.push(entry);
 							emitResidencyMutation({
 								connectionKey,
-								connectionId: info.connectionId,
+								connectionId: connection.id,
 								runtimeId: "lmstudio",
 								model: candidate.modelId,
 								operation: "evict",
@@ -639,7 +628,7 @@ async function ensureLmStudioResidencyUnlocked(
 						);
 						emitResidencyMutation({
 							connectionKey,
-							connectionId: info.connectionId,
+							connectionId: connection.id,
 							runtimeId: "lmstudio",
 							model: entry.modelKey,
 							operation: "load",
@@ -648,7 +637,7 @@ async function ensureLmStudioResidencyUnlocked(
 						emitResidencyNotice({
 							kind: "stress",
 							level: "error",
-							connectionId: info.connectionId,
+							connectionId: connection.id,
 							runtimeId: "lmstudio",
 							model: entry.modelKey,
 							message: `LM Studio could not restore '${entry.modelKey}' after the replacement load failed. Reload it on the server.`,
@@ -668,7 +657,7 @@ async function ensureLmStudioResidencyUnlocked(
 		if (outcome.error === undefined) {
 			emitResidencyMutation({
 				connectionKey,
-				connectionId: info.connectionId,
+				connectionId: connection.id,
 				runtimeId: "lmstudio",
 				model: replaced.modelKey,
 				operation: "load",
@@ -677,7 +666,7 @@ async function ensureLmStudioResidencyUnlocked(
 			emitResidencyNotice({
 				kind: "stress",
 				level: "error",
-				connectionId: info.connectionId,
+				connectionId: connection.id,
 				runtimeId: "lmstudio",
 				model: replaced.modelKey,
 				message: `LM Studio could not restore '${replaced.modelKey}' after the replacement load failed. Reload it on the server.`,
@@ -689,7 +678,7 @@ async function ensureLmStudioResidencyUnlocked(
 		const pin = replacedDrift.join(", ");
 		if (outcome.error !== undefined) {
 			throw new Error(
-				`LM Studio could not load '${replaced.modelKey}' on connection '${info.connectionId}' to match its load profile (${pin}): ${reason}. PanCode could not restore the previous instance (${outcome.error}).`,
+				`LM Studio could not load '${replaced.modelKey}' on connection '${connection.id}' to match its load profile (${pin}): ${reason}. PanCode could not restore the previous instance (${outcome.error}).`,
 				{ cause: error },
 			);
 		}
@@ -700,10 +689,10 @@ async function ensureLmStudioResidencyUnlocked(
 		emitResidencyNotice({
 			kind: "stress",
 			level: "warning",
-			connectionId: info.connectionId,
+			connectionId: connection.id,
 			runtimeId: "lmstudio",
 			model: modelKey,
-			message: `LM Studio could not load '${modelKey}' on connection '${info.connectionId}' to match its load profile (${pin}): ${reason}. PanCode restored the previous instance${outcome.window !== undefined ? `, which serves ${outcome.window} tokens` : ""}, and will not retry this profile until the instance or the profile changes.`,
+			message: `LM Studio could not load '${modelKey}' on connection '${connection.id}' to match its load profile (${pin}): ${reason}. PanCode restored the previous instance${outcome.window !== undefined ? `, which serves ${outcome.window} tokens` : ""}, and will not retry this profile until the instance or the profile changes.`,
 			detail: { unmet: pin },
 		});
 		return leased(outcome.instanceId ?? model.id);
@@ -738,13 +727,14 @@ function routedControlModel(
 	deployment: RoutedLmStudioDeployment,
 	load: LmStudioLoad,
 ): Model<"openai-completions"> {
-	const info = metadata(model);
+	const info = modelRoute(model);
 	// The control model is keyed by LM Studio's own model key, so a context the
 	// operator pinned under the router alias is re-keyed for the residency rule.
-	const pinned = hasExplicitLmStudioContext(info?.lmstudio, model.id) && load.contextLength !== undefined;
+	const contextLength = load.contextLength;
+	const pinned = hasExplicitLmStudioContext(info?.lmstudio, model.id) && contextLength !== undefined;
 	const { headers: _routerHeaders, ...rest } = model;
 	// The router's credentials stay with the router; the LM Studio server gets none.
-	return {
+	const control: RoutedModel<"openai-completions"> = {
 		...rest,
 		id: deployment.modelKey,
 		provider: "lmstudio",
@@ -755,15 +745,16 @@ function routedControlModel(
 			...(info?.lifecycle ? { lifecycle: info.lifecycle } : {}),
 			lmstudio: {
 				load,
-				...(pinned ? { models: { [deployment.modelKey]: { load: { contextLength: load.contextLength } } } } : {}),
+				...(pinned ? { models: { [deployment.modelKey]: { load: { contextLength } } } } : {}),
 			},
 		},
-	} as Model<"openai-completions">;
+	};
+	return control;
 }
 
 /** Whether a LiteLLM route carries an LM Studio load profile PanCode may enforce. */
 export function routedLmStudioProfile(model: Model<Api>): LmStudioLoad | undefined {
-	const info = metadata(model);
+	const info = modelRoute(model);
 	if (info?.runtimeId !== "litellm" || !residencyManagedFor(info.lifecycle)) return undefined;
 	return effectiveLmStudioLoad(info.lmstudio, model.id);
 }

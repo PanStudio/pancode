@@ -43,19 +43,28 @@ import {
 	lmStudioReasoningEffort,
 } from "../../domains/providers/runtimes/common/lmstudio-http.js";
 import type { ThinkingLevel } from "../../domains/providers/types/capability-flags.js";
-import type {
-	LiteLLMConnectionSettings,
-	LmStudioConnectionSettings,
-} from "../../domains/providers/types/connection-descriptor.js";
-import type { LocalModelQuirks } from "../../domains/providers/types/local-model-quirks.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { isProviderContentFilter, providerContentFilterMessage } from "../ai.js";
 import { normalizeContext, resolvedRequestContext } from "../context.js";
-import { filterGemmaChannelStream, usesGemmaChannelMarkers } from "../gemma-channel-filter.js";
-import { retryHarmonyFailureOnce, routeHarmonyStream } from "../harmony-stream.js";
+import { gemmaChannelStage, usesGemmaChannelMarkers } from "../gemma-channel-filter.js";
+import {
+	HARMONY_SERVER_ERROR_PATTERN,
+	harmonyIncompleteMessage,
+	harmonyServerErrorMessage,
+} from "../harmony-failure.js";
+import type { HarmonyRetryReason } from "../harmony-stream.js";
+import {
+	annotateHarmonyRetry,
+	doneReason,
+	harmonyStage,
+	isHarmonyIncompleteStop,
+	isVisibleContent,
+} from "../harmony-stream.js";
 import { modelAdmissionReporter } from "../model-admission.js";
 import { captureErrorBody, restoreTruncatedErrorBody } from "../provider-error-body.js";
 import { deferResponseDeadline } from "../response-deadline.js";
+import type { RelayStage } from "../stream-relay.js";
+import { relayStream, retryOnce } from "../stream-relay.js";
 import { createSentinelStripper, stripTokenizerSentinels } from "../strip-tokenizer-sentinels.js";
 import { zeroUsage } from "../types.js";
 import { createDegradedInferenceStream, type WatchDegradedInferenceOptions } from "./degraded-inference.js";
@@ -83,6 +92,7 @@ import {
 } from "./output-budget.js";
 import { withProxyConnectionNote } from "./proxy-connection-error.js";
 import { residencyManagedFor } from "./residency.js";
+import { modelRoute } from "./route.js";
 import { pickSamplingProfile, samplingOverridesOverDefaults } from "./sampling-overrides.js";
 import type { EngineApiProvider } from "./types.js";
 
@@ -107,24 +117,8 @@ declare module "@earendil-works/pi-ai" {
 
 const piOpenAICompletions = openAICompletionsApi();
 
-interface PancodeRuntimeMetadata {
-	pancode?: {
-		connectionId: string;
-		runtimeId: string;
-		/** Present only when settings set the connection lifecycle explicitly. */
-		lifecycle?: "user-managed" | "pancode-managed";
-		modelRouter?: boolean;
-		quirks?: LocalModelQuirks;
-		chatTemplateKwargsUnsupported?: boolean;
-		lmstudio?: LmStudioConnectionSettings;
-		litellm?: LiteLLMConnectionSettings;
-		lmstudioReasoningOptions?: ReadonlyArray<string>;
-		lmstudioDefaultModel?: string;
-	};
-}
-
 function chatTemplateKwargsUnsupported(model: Model<Api>): boolean {
-	return (model as Model<Api> & PancodeRuntimeMetadata).pancode?.chatTemplateKwargsUnsupported === true;
+	return modelRoute(model)?.chatTemplateKwargsUnsupported === true;
 }
 
 interface ResponseModelIdCapture {
@@ -141,7 +135,7 @@ interface ResponseModelIdCapture {
 	backendTimingsSource: BackendTimingsSource | null;
 	gatewayRouting: ModelRoutingObservation | null;
 	/** Latest non-2xx body, read from a clone before the SDK truncates its copy. */
-	errorBody: Promise<string | null> | null;
+	errorBody: string | null;
 	/** Whole-response frames seen on the wire, in order; null when frames were not requested. */
 	diffusionFrames: DiffusionFrame[] | null;
 	/**
@@ -188,7 +182,7 @@ function backendCompletionTimings(value: unknown, source: BackendTimingsSource):
 }
 
 function backendTimingsSourceForModel(model: Model<Api>): BackendTimingsSource | null {
-	const metadata = (model as Model<Api> & PancodeRuntimeMetadata).pancode;
+	const metadata = modelRoute(model);
 	if (model.provider === "llamacpp" && metadata?.runtimeId === "llamacpp") return "llamacpp-timings";
 	if (model.provider === "lmstudio" && metadata?.runtimeId === "lmstudio") return "lmstudio-timings";
 	return null;
@@ -209,7 +203,7 @@ const NO_CACHE_WRITE_RUNTIMES: ReadonlySet<string> = new Set([
 ]);
 
 function isNoCacheWriteRuntime(model: Model<Api>): boolean {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	return (
 		metadata?.modelRouter !== true && metadata?.runtimeId !== undefined && NO_CACHE_WRITE_RUNTIMES.has(metadata.runtimeId)
 	);
@@ -371,11 +365,13 @@ async function captureResponseModelId(
 	model: Model<Api>,
 	streaming: boolean,
 ): Promise<Response> {
-	if (runtimeMetadata(model)?.runtimeId === "litellm") {
+	if (modelRoute(model)?.runtimeId === "litellm") {
 		capture.gatewayRouting = liteLLMRoutingFromHeaders(response.headers);
 	}
 	capture.nonStreamBody = null;
-	if (!response.ok) capture.errorBody = captureErrorBody(response);
+	// Await the clone read here while the fetch call is still async so the
+	// relay stage's synchronous error hook can restore truncated SDK messages.
+	if (!response.ok) capture.errorBody = await captureErrorBody(response);
 	if (!response.body) return response;
 	if (!response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")) {
 		return response.ok && streaming ? sniffNonEventStreamBody(response, capture) : response;
@@ -484,16 +480,23 @@ function observeEventStream(response: Response, capture: ResponseModelIdCapture)
 function diffusionFramesActive(model: Model<Api>): boolean {
 	// Engine models carry the runtime id in their PanCode metadata; a model
 	// synthesized straight from the descriptor carries only its provider name.
-	return diffusionFramesEnabled() && runtimeStreamsDiffusionFrames(runtimeMetadata(model)?.runtimeId ?? model.provider);
+	return diffusionFramesEnabled() && runtimeStreamsDiffusionFrames(modelRoute(model)?.runtimeId ?? model.provider);
 }
 
-function withResponseModelIdCapture<TOptions extends StreamOptions>(
+function responseModelIdObservation(capture: ResponseModelIdCapture): ResponseModelIdObservation {
+	return capture.observed
+		? capture.reportedModelId === null
+			? { state: "not-reported" }
+			: { state: "reported", reportedModelId: capture.reportedModelId }
+		: { state: "not-observed" };
+}
+
+function modelIdCaptureStage(
 	model: Model<Api>,
-	options: TOptions,
 	toolCallArgumentsFormat: "json-string" | "object",
-	sourceFactory: (capturedOptions: TOptions) => AssistantMessageEventStream,
+	diffusion: boolean,
 	onReportedUsage?: (usage: { completionTokens?: number; reasoningTokens?: number }) => void,
-): AssistantMessageEventStream {
+): RelayStage {
 	const capture: ResponseModelIdCapture = {
 		reportedModelId: null,
 		observed: false,
@@ -508,139 +511,146 @@ function withResponseModelIdCapture<TOptions extends StreamOptions>(
 		backendTimingsSource: backendTimingsSourceForModel(model),
 		gatewayRouting: null,
 		errorBody: null,
-		diffusionFrames: diffusionFramesActive(model) ? [] : null,
+		diffusionFrames: diffusion ? [] : null,
 		contentFilter: false,
 		finishReasonObserved: false,
 		nonStreamBody: null,
 	};
-	const fetchImpl: NonNullable<StreamOptions["fetch"]> =
-		options.fetch ?? ((input, init) => globalThis.fetch(input, init));
-	const capturedOptions = {
-		...options,
-		fetch: async (input, init) => {
-			const adapted = adaptOutgoingToolArgumentsFormat(init, toolCallArgumentsFormat);
-			return captureResponseModelId(await fetchImpl(input, adapted), capture, model, isStreamingRequest(adapted));
-		},
-		onProviderStreamEvent: async (data: unknown, eventModel: Model<Api>) => {
-			const prevCompletion = capture.reportedCompletionTokens;
-			const prevReasoning = capture.reportedReasoningTokens;
-			observeProviderChunk(data, capture);
-			if (
-				onReportedUsage &&
-				(capture.reportedCompletionTokens > prevCompletion || capture.reportedReasoningTokens > prevReasoning)
-			) {
-				onReportedUsage({
-					...(capture.reportedCompletionTokens > 0 ? { completionTokens: capture.reportedCompletionTokens } : {}),
-					...(capture.reportedReasoningTokens > 0 ? { reasoningTokens: capture.reportedReasoningTokens } : {}),
-				});
-			}
-			await options.onProviderStreamEvent?.(data, eventModel);
-		},
-	} as TOptions;
-	const source = sourceFactory(capturedOptions);
-	const annotated = createAssistantMessageEventStream();
-	void (async () => {
-		try {
-			for await (const raw of source) {
-				const event = capture.diffusionFrames !== null ? applyDiffusionFrame(raw, capture.diffusionFrames) : raw;
-				const observation: ResponseModelIdObservation = capture.observed
-					? capture.reportedModelId === null
-						? { state: "not-reported" }
-						: { state: "reported", reportedModelId: capture.reportedModelId }
-					: { state: "not-observed" };
-				if (event.type === "done") {
-					event.message.usage.cacheReadField = capture.cacheReadField;
-					event.message.usage.cacheWriteField = capture.cacheWriteField;
-					event.message.usage.reasoningTokensField = capture.reasoningTokensField;
-					event.message.responseModelIdObservation = observation;
-					if (capture.gatewayRouting !== null) event.message.gatewayRouting = capture.gatewayRouting;
-					if (capture.backendTimings !== null) event.message.backendTimings = capture.backendTimings;
-					if (capture.nonStreamBody !== null) {
-						event.message.stopReason = "error";
-						event.message.errorMessage = nonStreamBodyMessage(capture.nonStreamBody);
-						annotated.push({ type: "error", reason: "error", error: event.message });
-						continue;
-					}
-					// Pi defaults an EOF without a provider finish reason to a successful stop.
-					// Keep the partial response, but never certify an interrupted stream as complete.
-					if (capture.observed && !capture.finishReasonObserved) {
-						event.message.stopReason = "error";
-						event.message.errorMessage =
-							"Provider stream ended before a finish reason was received; the response is incomplete.";
-						annotated.push({ type: "error", reason: "error", error: event.message });
-						continue;
-					}
-					if (event.message.stopReason !== "error" && event.message.stopReason !== "aborted") {
-						event.message.usage.cacheWriteField = settledCacheWriteField(model, capture);
-					}
-				} else if (event.type === "error") {
-					if (capture.nonStreamBody !== null && event.error.stopReason === "error") {
-						event.error.errorMessage = nonStreamBodyMessage(capture.nonStreamBody);
-					}
-					if (event.error.errorMessage !== undefined && capture.errorBody !== null) {
-						event.error.errorMessage = restoreTruncatedErrorBody(event.error.errorMessage, await capture.errorBody);
-					}
-					// A proxy refusal and an unreachable provider read the same in the SDK's wording.
-					if (event.error.errorMessage !== undefined)
-						event.error.errorMessage = withProxyConnectionNote(event.error.errorMessage, model.baseUrl);
-					if (capture.contentFilter && event.error.stopReason === "error") {
-						event.error.errorMessage = providerContentFilterMessage(event.error.errorMessage ?? "");
-					}
-					event.error.usage.cacheReadField = capture.cacheReadField;
-					event.error.usage.cacheWriteField = capture.cacheWriteField;
-					event.error.usage.reasoningTokensField = capture.reasoningTokensField;
-					event.error.responseModelIdObservation = observation;
-					if (capture.gatewayRouting !== null) event.error.gatewayRouting = capture.gatewayRouting;
-					if (capture.backendTimings !== null) event.error.backendTimings = capture.backendTimings;
-				}
-				annotated.push(event as AssistantMessageEvent);
-			}
-			annotated.end();
-		} catch (err) {
-			failStream(annotated, model, err);
+	const annotateBase = (message: AssistantMessage): void => {
+		message.usage.cacheReadField = capture.cacheReadField;
+		message.usage.cacheWriteField = capture.cacheWriteField;
+		message.usage.reasoningTokensField = capture.reasoningTokensField;
+		message.responseModelIdObservation = responseModelIdObservation(capture);
+		if (capture.gatewayRouting !== null) message.gatewayRouting = capture.gatewayRouting;
+		if (capture.backendTimings !== null) message.backendTimings = capture.backendTimings;
+	};
+	const annotateErrorMessage = (message: AssistantMessage): void => {
+		if (capture.nonStreamBody !== null && message.stopReason === "error") {
+			message.errorMessage = nonStreamBodyMessage(capture.nonStreamBody);
 		}
-	})();
-	return annotated;
+		if (message.errorMessage !== undefined && capture.errorBody !== null) {
+			message.errorMessage = restoreTruncatedErrorBody(message.errorMessage, capture.errorBody);
+		}
+		// A proxy refusal and an unreachable provider read the same in the SDK's wording.
+		if (message.errorMessage !== undefined)
+			message.errorMessage = withProxyConnectionNote(message.errorMessage, model.baseUrl);
+		if (capture.contentFilter && message.stopReason === "error") {
+			message.errorMessage = providerContentFilterMessage(message.errorMessage ?? "");
+		}
+		annotateBase(message);
+	};
+	return {
+		name: "modelIdCapture",
+		options(incoming) {
+			const base = incoming ?? {};
+			const fetchImpl: NonNullable<StreamOptions["fetch"]> =
+				base.fetch ?? ((input, init) => globalThis.fetch(input, init));
+			return {
+				...base,
+				fetch: async (input, init) => {
+					const adapted = adaptOutgoingToolArgumentsFormat(init, toolCallArgumentsFormat);
+					return captureResponseModelId(await fetchImpl(input, adapted), capture, model, isStreamingRequest(adapted));
+				},
+				onProviderStreamEvent: async (data: unknown, eventModel: Model<Api>) => {
+					const prevCompletion = capture.reportedCompletionTokens;
+					const prevReasoning = capture.reportedReasoningTokens;
+					observeProviderChunk(data, capture);
+					if (
+						onReportedUsage &&
+						(capture.reportedCompletionTokens > prevCompletion || capture.reportedReasoningTokens > prevReasoning)
+					) {
+						onReportedUsage({
+							...(capture.reportedCompletionTokens > 0 ? { completionTokens: capture.reportedCompletionTokens } : {}),
+							...(capture.reportedReasoningTokens > 0 ? { reasoningTokens: capture.reportedReasoningTokens } : {}),
+						});
+					}
+					await base.onProviderStreamEvent?.(data, eventModel);
+				},
+			};
+		},
+		event(raw) {
+			const event = capture.diffusionFrames !== null ? applyDiffusionFrame(raw, capture.diffusionFrames) : raw;
+			if (event.type === "done") {
+				annotateBase(event.message);
+				if (capture.nonStreamBody !== null) {
+					event.message.stopReason = "error";
+					event.message.errorMessage = nonStreamBodyMessage(capture.nonStreamBody);
+					return { type: "error", reason: "error", error: event.message };
+				}
+				// Pi defaults an EOF without a provider finish reason to a successful stop.
+				// Keep the partial response, but never certify an interrupted stream as complete.
+				if (capture.observed && !capture.finishReasonObserved) {
+					event.message.stopReason = "error";
+					event.message.errorMessage =
+						"Provider stream ended before a finish reason was received; the response is incomplete.";
+					return { type: "error", reason: "error", error: event.message };
+				}
+				if (event.message.stopReason !== "error" && event.message.stopReason !== "aborted") {
+					event.message.usage.cacheWriteField = settledCacheWriteField(model, capture);
+				}
+				return event;
+			}
+			if (event.type === "error") {
+				annotateErrorMessage(event.error);
+			}
+			return event;
+		},
+		terminal(message, via) {
+			if (via !== "result") return undefined;
+			if (message.stopReason === "error" || message.stopReason === "aborted") {
+				annotateErrorMessage(message);
+				return undefined;
+			}
+			annotateBase(message);
+			message.usage.cacheWriteField = settledCacheWriteField(model, capture);
+			return undefined;
+		},
+		thrown() {
+			return undefined;
+		},
+	};
 }
 
 /** Make a failed physical gateway route final and useful to an operator. */
-function withLiteLLMRouteFailureAdvice(
-	model: Model<"openai-completions">,
-	source: AssistantMessageEventStream,
-): AssistantMessageEventStream {
-	const metadata = runtimeMetadata(model);
-	if (metadata?.runtimeId !== "litellm") return source;
-	const advised = createAssistantMessageEventStream();
+function litellmAdviceStage(model: Model<"openai-completions">): RelayStage | undefined {
+	const metadata = modelRoute(model);
+	if (metadata?.runtimeId !== "litellm") return undefined;
+	const connectionId = metadata.connectionId ?? model.provider;
 	let hasPartialResponse = false;
-	void (async () => {
-		try {
-			for await (const event of source) {
-				if (event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_delta") {
-					hasPartialResponse = true;
-				}
-				if (event.type === "error" && event.reason !== "aborted" && event.error.stopReason !== "aborted") {
-					event.error.errorMessage = liteLLMRouteFailureMessage(
-						event.error.errorMessage,
-						metadata.connectionId,
-						model.id,
-						hasPartialResponse || event.error.content.length > 0,
-					);
-				}
-				advised.push(event as AssistantMessageEvent);
+	return {
+		name: "litellmAdvice",
+		event(event) {
+			if (event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_delta") {
+				hasPartialResponse = true;
 			}
-			advised.end();
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			failStream(
-				advised,
-				model,
-				err instanceof Error && err.name === "AbortError"
-					? err
-					: new Error(liteLLMRouteFailureMessage(message, metadata.connectionId, model.id, hasPartialResponse)),
-			);
-		}
-	})();
-	return advised;
+			if (event.type === "error" && event.reason !== "aborted" && event.error.stopReason !== "aborted") {
+				event.error.errorMessage = liteLLMRouteFailureMessage(
+					event.error.errorMessage,
+					connectionId,
+					model.id,
+					hasPartialResponse || event.error.content.length > 0,
+				);
+			}
+			return event;
+		},
+		terminal(message, via) {
+			if (via === "result" && message.stopReason === "error") {
+				message.errorMessage = liteLLMRouteFailureMessage(
+					message.errorMessage,
+					connectionId,
+					model.id,
+					hasPartialResponse || message.content.length > 0,
+				);
+			}
+			return undefined;
+		},
+		thrown(base) {
+			if (base.stopReason !== "aborted") {
+				base.errorMessage = liteLLMRouteFailureMessage(base.errorMessage, connectionId, model.id, hasPartialResponse);
+			}
+			return base;
+		},
+	};
 }
 
 type StreamOptionsWithThinkingBudgets = StreamOptions & { thinkingBudgets?: ThinkingBudgets };
@@ -797,7 +807,7 @@ function withStrippedPartial<TEvent extends AssistantMessageEvent>(event: TEvent
 }
 
 function isLmStudioModel(model: Model<Api>): boolean {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	return model.provider === "lmstudio" && metadata?.runtimeId === "lmstudio";
 }
 
@@ -806,7 +816,7 @@ function isLmStudioModel(model: Model<Api>): boolean {
  * undefined to send none (binary models take an effort only to switch off).
  */
 function lmStudioWireEffort(model: Model<Api>, resolved: ResolvedModelRuntimeCapabilities): string | undefined {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	const options = metadata?.lmstudioReasoningOptions;
 	const setting = metadata?.lmstudio?.request?.reasoning;
 	const rejected = new Set(resolved.routeControl.probeEvidence?.rejectedEfforts ?? []);
@@ -864,7 +874,7 @@ function runtimeBodyFields(
 	resolved: ResolvedModelRuntimeCapabilities,
 	options: (StreamOptions & { reasoning?: string; reasoningEffort?: string }) | undefined,
 ): Record<string, unknown> {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	const fields: Record<string, unknown> = {};
 	if (metadata?.runtimeId === undefined) return fields;
 	const lmstudio = isLmStudioModel(model);
@@ -992,30 +1002,20 @@ function withSamplingOverrides<TOptions extends StreamOptions>(
  * lose their thinking. The deltas still pass: reasoning the provider streamed was observed whatever the connection
  * declared, and hiding it would present real work as silence.
  */
-function stripNeverReasoningFromStream(
-	source: AssistantMessageEventStream,
-	model: Model<Api>,
-	resolved: ResolvedModelRuntimeCapabilities,
-): AssistantMessageEventStream {
-	if (!stripsThinking(resolved)) return source;
-	const stripped = createAssistantMessageEventStream();
-	void (async () => {
-		try {
-			for await (const event of source) {
-				if (event.type === "done") {
-					stripped.push({ ...event, message: stripThinkingFromMessage(event.message) });
-				} else if (event.type === "error") {
-					stripped.push({ ...event, error: stripThinkingFromMessage(event.error) });
-				} else {
-					stripped.push(withStrippedPartial(event as AssistantMessageEvent));
-				}
-			}
-			stripped.end();
-		} catch (err) {
-			failStream(stripped, model, err);
-		}
-	})();
-	return stripped;
+function stripNeverReasoningStage(resolved: ResolvedModelRuntimeCapabilities): RelayStage | undefined {
+	if (!stripsThinking(resolved)) return undefined;
+	return {
+		name: "stripNeverReasoning",
+		event(event) {
+			return event.type === "done" || event.type === "error" ? event : withStrippedPartial(event);
+		},
+		terminal(message) {
+			return stripThinkingFromMessage(message);
+		},
+		thrown() {
+			return undefined;
+		},
+	};
 }
 
 function withRemainingContextBudget<TOptions extends StreamOptions>(
@@ -1047,7 +1047,7 @@ function withLiteLLMRequestOptions<TOptions extends StreamOptions>(
 	model: Model<"openai-completions">,
 	options: TOptions,
 ): TOptions {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	if (metadata?.runtimeId !== "litellm") return options;
 	const request = metadata.litellm?.request;
 	const modelHeaders = model.headers as Readonly<Record<string, unknown>> | undefined;
@@ -1077,10 +1077,6 @@ function hasEmptyArguments(args: Record<string, unknown>): boolean {
 	return Object.keys(args).length === 0;
 }
 
-function runtimeMetadata(model: Model<Api>): NonNullable<PancodeRuntimeMetadata["pancode"]> | undefined {
-	return (model as Model<Api> & PancodeRuntimeMetadata).pancode;
-}
-
 function emptyErrorMessage(model: Model<Api>, message: string): AssistantMessage {
 	return {
 		role: "assistant",
@@ -1108,7 +1104,7 @@ function malformedToolArgsMessage(
 	requiredFields: ReadonlyArray<string>,
 	argumentsError: string | undefined,
 ): string {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	const connection = metadata?.connectionId ?? model.provider;
 	const runtime = metadata?.runtimeId ?? model.provider;
 	// Pi 1.3 empties the arguments of a call whose JSON did not parse and names the fault (upstream #10897). The
@@ -1167,27 +1163,17 @@ function applyOpenAICompatReasoningEstimate(message: AssistantMessage): void {
 	}
 }
 
-function withReasoningTokenEstimate(
-	source: AssistantMessageEventStream,
-	model: Model<Api>,
-): AssistantMessageEventStream {
-	const annotated = createAssistantMessageEventStream();
-	void (async () => {
-		try {
-			for await (const event of source) {
-				if (event.type === "done") {
-					applyOpenAICompatReasoningEstimate(event.message);
-				} else if (event.type === "error") {
-					applyOpenAICompatReasoningEstimate(event.error);
-				}
-				annotated.push(event as AssistantMessageEvent);
-			}
-			annotated.end();
-		} catch (err) {
-			failStream(annotated, model, err);
-		}
-	})();
-	return annotated;
+function reasoningEstimateStage(): RelayStage {
+	return {
+		name: "reasoningEstimate",
+		terminal(message) {
+			applyOpenAICompatReasoningEstimate(message);
+			return undefined;
+		},
+		thrown() {
+			return undefined;
+		},
+	};
 }
 
 /**
@@ -1197,134 +1183,258 @@ function withReasoningTokenEstimate(
  * them at the engine adapter layer prevents the literal sentinel text from
  * reaching the agent loop, turn history, or the TUI renderer. Thinking and
  * tool-call events pass through unchanged. Harmony frames are not sentinels:
- * `routeHarmonyStream` reads them off a gpt-oss stream before this runs (#435).
+ * `harmonyStage` reads them off a gpt-oss stream before this runs (#435).
  */
-function stripSentinelsFromStream(source: AssistantMessageEventStream, model: Model<Api>): AssistantMessageEventStream {
-	const sanitized = createAssistantMessageEventStream();
-	void (async () => {
-		try {
-			const strippers = new Map<number, ReturnType<typeof createSentinelStripper>>();
-			const safeText = new Map<number, string>();
-			const ensureStripper = (idx: number): ReturnType<typeof createSentinelStripper> => {
-				const existing = strippers.get(idx);
-				if (existing) return existing;
-				const created = createSentinelStripper();
-				strippers.set(idx, created);
-				safeText.set(idx, "");
-				return created;
-			};
-			const rewritePartialText = (event: AssistantMessageEvent, idx: number, value: string): void => {
-				if (!("partial" in event)) return;
-				const block = event.partial.content[idx];
-				if (block && block.type === "text") block.text = value;
-			};
-			const sanitizeChunk = (idx: number, chunk: string): string => ensureStripper(idx).push(chunk);
-			const flushChunk = (idx: number): string => ensureStripper(idx).flush();
-			for await (const event of source) {
-				// A text block left open while a tool call or reasoning starts would
-				// release its held tail only at the message's end, after the tool rows.
-				if ((event.type === "toolcall_start" || event.type === "thinking_start") && strippers.size > 0) {
-					for (const idx of strippers.keys()) {
-						const tail = flushChunk(idx);
-						if (tail.length === 0) continue;
-						const accumulated = (safeText.get(idx) ?? "") + tail;
-						safeText.set(idx, accumulated);
-						rewritePartialText(event, idx, accumulated);
-						sanitized.push({ type: "text_delta", contentIndex: idx, delta: tail, partial: event.partial });
-					}
+function sentinelsStage(): RelayStage {
+	const strippers = new Map<number, ReturnType<typeof createSentinelStripper>>();
+	const safeText = new Map<number, string>();
+	const ensureStripper = (idx: number): ReturnType<typeof createSentinelStripper> => {
+		const existing = strippers.get(idx);
+		if (existing) return existing;
+		const created = createSentinelStripper();
+		strippers.set(idx, created);
+		safeText.set(idx, "");
+		return created;
+	};
+	const rewritePartialText = (event: AssistantMessageEvent, idx: number, value: string): void => {
+		if (!("partial" in event)) return;
+		const block = event.partial.content[idx];
+		if (block && block.type === "text") block.text = value;
+	};
+	const sanitizeChunk = (idx: number, chunk: string): string => ensureStripper(idx).push(chunk);
+	const flushChunk = (idx: number): string => ensureStripper(idx).flush();
+	return {
+		name: "sentinels",
+		event(event) {
+			// A text block left open while a tool call or reasoning starts would
+			// release its held tail only at the message's end, after the tool rows.
+			if ((event.type === "toolcall_start" || event.type === "thinking_start") && strippers.size > 0) {
+				const out: AssistantMessageEvent[] = [];
+				for (const idx of strippers.keys()) {
+					const tail = flushChunk(idx);
+					if (tail.length === 0) continue;
+					const accumulated = (safeText.get(idx) ?? "") + tail;
+					safeText.set(idx, accumulated);
+					rewritePartialText(event, idx, accumulated);
+					out.push({ type: "text_delta", contentIndex: idx, delta: tail, partial: event.partial });
 				}
-				if (event.type === "text_delta") {
-					const safeChunk = sanitizeChunk(event.contentIndex, event.delta);
-					const accumulated = (safeText.get(event.contentIndex) ?? "") + safeChunk;
+				out.push(event);
+				return out;
+			}
+			if (event.type === "text_delta") {
+				const safeChunk = sanitizeChunk(event.contentIndex, event.delta);
+				const accumulated = (safeText.get(event.contentIndex) ?? "") + safeChunk;
+				safeText.set(event.contentIndex, accumulated);
+				rewritePartialText(event, event.contentIndex, accumulated);
+				if (safeChunk.length === 0) return null;
+				return { ...event, delta: safeChunk };
+			}
+			if (event.type === "text_end") {
+				const out: AssistantMessageEvent[] = [];
+				const tail = flushChunk(event.contentIndex);
+				let accumulated = safeText.get(event.contentIndex) ?? "";
+				if (tail.length > 0) {
+					accumulated += tail;
 					safeText.set(event.contentIndex, accumulated);
 					rewritePartialText(event, event.contentIndex, accumulated);
-					if (safeChunk.length === 0) continue;
-					sanitized.push({ ...event, delta: safeChunk });
-					continue;
+					out.push({
+						type: "text_delta",
+						contentIndex: event.contentIndex,
+						delta: tail,
+						partial: event.partial,
+					});
+				} else {
+					rewritePartialText(event, event.contentIndex, accumulated);
 				}
-				if (event.type === "text_end") {
-					const tail = flushChunk(event.contentIndex);
-					let accumulated = safeText.get(event.contentIndex) ?? "";
-					if (tail.length > 0) {
-						accumulated += tail;
-						safeText.set(event.contentIndex, accumulated);
-						rewritePartialText(event, event.contentIndex, accumulated);
-						sanitized.push({
-							type: "text_delta",
-							contentIndex: event.contentIndex,
-							delta: tail,
-							partial: event.partial,
-						});
-					} else {
-						rewritePartialText(event, event.contentIndex, accumulated);
-					}
-					sanitized.push({ ...event, content: accumulated });
-					strippers.delete(event.contentIndex);
-					continue;
-				}
-				if (event.type === "done" || event.type === "error") {
-					const message = event.type === "done" ? event.message : event.error;
-					for (const block of message.content) {
-						if (block.type === "text") block.text = stripTokenizerSentinels(block.text);
-					}
-				}
-				sanitized.push(event as AssistantMessageEvent);
+				out.push({ ...event, content: accumulated });
+				strippers.delete(event.contentIndex);
+				return out;
 			}
-			sanitized.end();
-		} catch (err) {
-			failStream(sanitized, model, err);
-		}
-	})();
-	return sanitized;
+			return event;
+		},
+		terminal(message) {
+			for (const block of message.content) {
+				if (block.type === "text") block.text = stripTokenizerSentinels(block.text);
+			}
+			return undefined;
+		},
+		thrown() {
+			return undefined;
+		},
+	};
 }
 
-function guardMalformedToolCalls(
-	source: AssistantMessageEventStream,
-	model: Model<"openai-completions">,
-	context: Context,
-): AssistantMessageEventStream {
+function malformedToolCallsStage(model: Model<"openai-completions">, context: Context): RelayStage | undefined {
 	const requiredByTool = new Map<string, ReadonlyArray<string>>();
 	for (const tool of context.tools ?? []) {
 		const required = requiredToolArguments(tool);
 		if (required.length > 0) requiredByTool.set(tool.name, required);
 	}
-	if (requiredByTool.size === 0) return source;
-	const guarded = createAssistantMessageEventStream();
-	void (async () => {
-		try {
-			for await (const event of source) {
-				// The final stop reason distinguishes malformed output from a token
-				// limit. pi rejects every call in a length-truncated message (even
-				// salvage-parsed arguments) and continues with error tool results.
-				// Turning that into an error here aborts the worker before recovery.
-				if (event.type === "done" && event.message.stopReason !== "length") {
-					const malformed = event.message.content.find(
-						(block) => block.type === "toolCall" && requiredByTool.has(block.name) && hasEmptyArguments(block.arguments),
+	if (requiredByTool.size === 0) return undefined;
+	return {
+		name: "malformedToolCalls",
+		event(event, ctl) {
+			// The final stop reason distinguishes malformed output from a token
+			// limit. pi rejects every call in a length-truncated message (even
+			// salvage-parsed arguments) and continues with error tool results.
+			// Turning that into an error here aborts the worker before recovery.
+			if (event.type === "done" && event.message.stopReason !== "length") {
+				const malformed = event.message.content.find(
+					(block) => block.type === "toolCall" && requiredByTool.has(block.name) && hasEmptyArguments(block.arguments),
+				);
+				if (malformed?.type === "toolCall") {
+					const message = malformedToolArgsMessage(
+						model,
+						malformed.name,
+						requiredByTool.get(malformed.name) ?? [],
+						malformed.argumentsError,
 					);
-					if (malformed?.type === "toolCall") {
-						const message = malformedToolArgsMessage(
-							model,
-							malformed.name,
-							requiredByTool.get(malformed.name) ?? [],
-							malformed.argumentsError,
-						);
-						const error = finalErrorFromPartial(event.message, message);
-						guarded.push({ type: "error", reason: "error", error });
-						guarded.end(error);
-						return;
-					}
+					ctl.settle(finalErrorFromPartial(event.message, message));
+					return null;
 				}
-				guarded.push(event as AssistantMessageEvent);
 			}
-			guarded.end();
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			const error = emptyErrorMessage(model, message);
-			guarded.push({ type: "error", reason: "error", error });
-			guarded.end(error);
-		}
-	})();
-	return guarded;
+			return event;
+		},
+		thrown() {
+			return undefined;
+		},
+	};
+}
+
+/**
+ * Relay stages for one OpenAI-compatible completion attempt, outermost first:
+ * option hooks run outer to inner before opening the stream and event, terminal
+ * and throw hooks run inner to outer (#39).
+ */
+function completionsStages(
+	model: Model<"openai-completions">,
+	context: Context,
+	resolved: ResolvedModelRuntimeCapabilities,
+	diffusion: boolean,
+	onReportedUsage?: (usage: { completionTokens?: number; reasoningTokens?: number }) => void,
+): RelayStage[] {
+	const candidates: Array<RelayStage | undefined> = [
+		// The Harmony retry re-derived every done reason from the routed stop reason, first attempt included (#435).
+		resolved.response.parser === "harmony"
+			? {
+					name: "harmonyDoneReason",
+					event: (event) =>
+						event.type === "done" ? { ...event, reason: doneReason(event.message.stopReason, event.reason) } : event,
+				}
+			: undefined,
+		malformedToolCallsStage(model, resolvedRequestContext(context)),
+		reasoningEstimateStage(),
+		// The sentinel stripper accumulates deltas and rewrites the partial from
+		// that sum, which is exactly wrong for a stream whose deltas are whole
+		// frames. A diffusion provider is a cloud endpoint with no sentinel leak.
+		diffusion ? undefined : sentinelsStage(),
+		// Raw Harmony frames become thinking and tool calls before the sentinel
+		// stripper sees the text. Recovered thinking replays under the field the
+		// resolved runtime capability names (catalog `quirks.harmony`, default
+		// `reasoning_content`); a reasoning field the server streamed keeps its
+		// own signature (#435).
+		resolved.response.parser === "harmony"
+			? harmonyStage({ recoveredThinkingSignature: resolved.response.recoveredReasoningField ?? "reasoning_content" })
+			: undefined,
+		stripNeverReasoningStage(resolved),
+		gemmaChannelStage(usesGemmaChannelMarkers(resolved.modelId)),
+		litellmAdviceStage(model),
+		modelIdCaptureStage(model, resolved.routeControl.toolCallArgumentsFormat, diffusion, onReportedUsage),
+	];
+	return candidates.filter((stage): stage is RelayStage => stage !== undefined);
+}
+
+/**
+ * Give a Harmony model one more attempt on two deterministic vLLM failures,
+ * then end with a terminal message that retry paths recognize by its code:
+ * a `HarmonyError` 500 before any content (vllm#51977) and a stop that carried
+ * neither text nor a tool call (vllm#45736). Its streamed thinking, if any,
+ * was shown once and is not persisted, and its usage is summed into the final
+ * message so both provider calls are accounted (#435).
+ */
+function retryHarmonyAttempt(
+	model: Model<"openai-completions">,
+	effort: string | undefined,
+	attempt: () => AssistantMessageEventStream,
+): AssistantMessageEventStream {
+	let contentSeen = false;
+	let openThinking: { contentIndex: number; content: string; partial: AssistantMessage } | null = null;
+	let firstAttempt: { reason: HarmonyRetryReason; usage: Usage } | null = null;
+	const annotate = (message: AssistantMessage): AssistantMessage =>
+		firstAttempt === null ? message : annotateHarmonyRetry(message, firstAttempt);
+	return retryOnce<HarmonyRetryReason>(
+		attempt(),
+		(event) => {
+			if (event.type === "error" && !contentSeen && HARMONY_SERVER_ERROR_PATTERN.test(event.error.errorMessage ?? "")) {
+				firstAttempt = { reason: "server-error", usage: event.error.usage };
+				return "server-error";
+			}
+			if (event.type === "done" && isHarmonyIncompleteStop(event.message)) {
+				firstAttempt = { reason: "incomplete", usage: event.message.usage };
+				return "incomplete";
+			}
+			if (event.type === "thinking_start") {
+				openThinking = { contentIndex: event.contentIndex, content: "", partial: event.partial };
+			} else if (event.type === "thinking_delta" && openThinking !== null) {
+				openThinking.content += event.delta;
+				openThinking.partial = event.partial;
+			} else if (event.type === "thinking_end") {
+				openThinking = null;
+			}
+			if (isVisibleContent(event)) contentSeen = true;
+			return null;
+		},
+		() => attempt(),
+		{
+			between() {
+				contentSeen = false;
+				if (openThinking === null) return [];
+				const closing: AssistantMessageEvent = {
+					type: "thinking_end",
+					contentIndex: openThinking.contentIndex,
+					content: openThinking.content,
+					partial: openThinking.partial,
+				};
+				openThinking = null;
+				return [closing];
+			},
+			second(event) {
+				if (event.type === "error" && !contentSeen && HARMONY_SERVER_ERROR_PATTERN.test(event.error.errorMessage ?? "")) {
+					const error = annotate({
+						...event.error,
+						errorMessage: harmonyServerErrorMessage(model.id, event.error.errorMessage ?? "", effort),
+					});
+					return { type: "error", reason: "error", error };
+				}
+				if (event.type === "done" && isHarmonyIncompleteStop(event.message)) {
+					const error = annotate({
+						...event.message,
+						stopReason: "error",
+						errorMessage: harmonyIncompleteMessage(model.id),
+					});
+					return { type: "error", reason: "error", error };
+				}
+				if (isVisibleContent(event)) contentSeen = true;
+				if (event.type === "done") {
+					const message = annotate(event.message);
+					return { type: "done", reason: doneReason(message.stopReason, event.reason), message };
+				}
+				if (event.type === "error") {
+					const error = annotate(event.error);
+					return { type: "error", reason: event.reason, error };
+				}
+				return event;
+			},
+			failed(cause, phase) {
+				if (phase === "unended") {
+					return emptyErrorMessage(model, "Harmony stream ended without a done or error event");
+				}
+				const error = emptyErrorMessage(model, cause instanceof Error ? cause.message : String(cause));
+				error.stopReason = cause instanceof Error && cause.name === "AbortError" ? "aborted" : "error";
+				return error;
+			},
+		},
+	);
 }
 
 function resolvedCapabilitiesForModel(
@@ -1335,7 +1445,7 @@ function resolvedCapabilitiesForModel(
 }
 
 function isManagedLlamaCppModel(model: Model<"openai-completions">): boolean {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	return model.provider === "llamacpp" && metadata?.runtimeId === "llamacpp" && typeof model.baseUrl === "string";
 }
 
@@ -1355,7 +1465,7 @@ async function ensureResidencyForModel(
 	model: Model<"openai-completions">,
 	options: LocalRequestOptions,
 ): Promise<void> {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	if (model.provider !== "llamacpp" || metadata?.runtimeId !== "llamacpp") return;
 	if (typeof model.baseUrl !== "string" || model.baseUrl.length === 0) return;
 	await ensureLlamaCppResidency({
@@ -1409,7 +1519,7 @@ function degradedWatchOptions(
 	model: Model<"openai-completions">,
 	options: LocalRequestOptions,
 ): WatchDegradedInferenceOptions {
-	const metadata = runtimeMetadata(model);
+	const metadata = modelRoute(model);
 	const baseUrl = model.baseUrl;
 	const listResident = isLmStudioModel(model)
 		? () => listLmStudioResidentModels({ ...model, headers: localRequestHeaders(model, options) }, options)
@@ -1459,7 +1569,7 @@ function withLocalResidency(
 			for await (const event of sourceFactory(residency.model, stream.reportReportedUsage)) {
 				if (event.type === "error" && isLmStudioModel(model)) {
 					invalidateLmStudioCatalog({
-						id: runtimeMetadata(model)?.connectionId ?? model.provider,
+						id: modelRoute(model)?.connectionId ?? model.provider,
 						runtime: "lmstudio",
 						url: model.baseUrl,
 					});
@@ -1514,10 +1624,9 @@ function streamCompletions<TOptions extends StreamOptions>(
 	const harmony = resolved.response.parser === "harmony";
 	const attempt = (): AssistantMessageEventStream => {
 		let watchdogUsageSink: ((usage: { completionTokens?: number; reasoningTokens?: number }) => void) | undefined;
-		const source = withResponseModelIdCapture(
+		return relayStream(
 			model,
 			requestOptions,
-			resolved.routeControl.toolCallArgumentsFormat,
 			(capturedOptions) =>
 				withLocalResidency(model, options ?? {}, (requestModel, reportReportedUsage) => {
 					watchdogUsageSink = reportReportedUsage;
@@ -1534,41 +1643,12 @@ function streamCompletions<TOptions extends StreamOptions>(
 						withRemainingContextBudget(requestModel, effectiveContext, sampled),
 					);
 				}),
-			(usage) => watchdogUsageSink?.(usage),
+			completionsStages(model, context, resolved, diffusion, (usage) => watchdogUsageSink?.(usage)),
 		);
-		const advised = withLiteLLMRouteFailureAdvice(model, source);
-		const channels = filterGemmaChannelStream(advised, usesGemmaChannelMarkers(resolved.modelId), (stream, error) =>
-			failStream(stream, model, error),
-		);
-		const thinking = stripNeverReasoningFromStream(channels, model, resolved);
-		// Raw Harmony frames become thinking and tool calls before the sentinel
-		// stripper sees the text. Recovered thinking replays under the field the
-		// resolved runtime capability names (catalog `quirks.harmony`, default
-		// `reasoning_content`); a reasoning field the server streamed keeps its
-		// own signature (#435).
-		const routed = harmony
-			? routeHarmonyStream(
-					thinking,
-					{ recoveredThinkingSignature: resolved.response.recoveredReasoningField ?? "reasoning_content" },
-					(stream, error) => failStream(stream, model, error),
-				)
-			: thinking;
-		// The sentinel stripper accumulates deltas and rewrites the partial from
-		// that sum, which is exactly wrong for a stream whose deltas are whole
-		// frames. A diffusion provider is a cloud endpoint with no sentinel leak.
-		const sanitized = diffusion ? routed : stripSentinelsFromStream(routed, model);
-		return guardMalformedToolCalls(withReasoningTokenEstimate(sanitized, model), model, resolvedRequestContext(context));
 	};
 	// Two deterministic vLLM Harmony failures get one engine retry, then a
 	// terminal message, instead of pi's three identical transient retries (#435).
-	return harmony
-		? retryHarmonyFailureOnce(
-				attempt(),
-				attempt,
-				{ modelId: model.id, ...(resolved.thinking.effort !== undefined ? { effort: resolved.thinking.effort } : {}) },
-				(stream, error) => failStream(stream, model, error),
-			)
-		: attempt();
+	return harmony ? retryHarmonyAttempt(model, resolved.thinking.effort, attempt) : attempt();
 }
 
 export const openAICompletionsApiProvider: EngineApiProvider<"openai-completions", OpenAICompletionsOptions> = {

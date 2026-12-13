@@ -38,16 +38,10 @@ pancode connections --probe
 
 Inspect cached, fresh and output token totals per turn, with `--by-source` estimating prompt-input attribution by source. Repeat with keepalive off. The probe lists reported capabilities. [Choose a model](/tutorials/choose-model-for-your-project.html).
 
-## Planned evaluation
-
-Planned, not yet run.
-
-We intend to evaluate long tasks with keepalive on and off across model lineages under fixed repositories and thinking levels, tracking fresh input, cached reads, and cache-break causes. Adding an on/off switch for prefix shaping would also let contributors build and benchmark alternative cache strategies on top of the driver layer.
-
 ## Open questions
 
 [Can a decision model improve an agent's work?](/research/system-one-decisions.html)
 
 ## Build on it
 
-Use the driver source map above to prototype new provider adapters, cache policies, or telemetry hooks on PanCode, or discuss the planned study in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
+Use the driver source map above to prototype new provider adapters, cache policies, or telemetry hooks on PanCode, or share ideas in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).

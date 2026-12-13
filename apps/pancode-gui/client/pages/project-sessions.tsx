@@ -11,6 +11,7 @@ import { workspaceQuery } from "../api/route-queries.js";
 import { liveElsewhereLabel } from "../chat/live-elsewhere-model.js";
 import { FilterChips, InventoryEmpty } from "../design/filter-chips.js";
 import { Icon } from "../design/icons.js";
+import { RefreshButton } from "../design/RefreshButton.js";
 import { InventoryMore } from "../interaction/InventoryMore.js";
 import { useInventoryWindow } from "../interaction/use-inventory-window.js";
 import { HomeAside } from "../shell/HomeAside.js";
@@ -135,20 +136,17 @@ export function Sessions({ client }: { client: Client }) {
 					<Icon name="models" />
 					<span>Project settings</span>
 				</Link>
-				<button
-					type="button"
-					className="wb-icon wb-icon--text"
-					aria-label={refreshing ? "Updating project work" : "Refresh project work"}
-					disabled={refreshing}
-					onClick={() => {
+				<RefreshButton
+					fetching={refreshing}
+					updatedAt={Math.max(workspace.dataUpdatedAt, overview.dataUpdatedAt, history.dataUpdatedAt)}
+					failed={Boolean(workspace.error || overview.error || (history.error && !unsupported))}
+					onRefresh={() => {
 						void workspace.refetch();
 						void overview.refetch();
 						void history.refetch();
 					}}
-				>
-					<Icon name="clock" />
-					<span>{refreshing ? "Updating…" : "Refresh"}</span>
-				</button>
+					label="Refresh project work"
+				/>
 				<button
 					type="button"
 					className="wb-icon wb-icon--text"

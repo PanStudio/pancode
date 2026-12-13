@@ -45,7 +45,6 @@ const THINKING_FORMATS = [
 	"harmony",
 ] as const;
 const STRUCTURED_OUTPUTS = ["json-schema", "gbnf", "xgrammar", "none"] as const;
-export const TOOL_GOVERNANCE = ["pancode-policy", "agent-managed", "deny-all"] as const;
 
 type ConnectionCapabilities = NonNullable<PancodeSettings["connections"][number]["capabilities"]>;
 

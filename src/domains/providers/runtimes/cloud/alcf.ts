@@ -161,7 +161,7 @@ const alcfRuntime: RuntimeDescriptor = {
 		return result.models ?? [];
 	},
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
-		const model = synthesizeOpenAICompatModel({
+		return synthesizeOpenAICompatModel({
 			connection,
 			wireModelId,
 			kb,
@@ -169,10 +169,8 @@ const alcfRuntime: RuntimeDescriptor = {
 			apiFamily: "openai-completions",
 			provider: "alcf",
 			baseUrlForConnection: withAsIs,
+			route: { chatTemplateKwargsUnsupported: true },
 		});
-		const meta = (model as Model<Api> & { pancode?: { chatTemplateKwargsUnsupported?: boolean } }).pancode;
-		if (meta) meta.chatTemplateKwargsUnsupported = true;
-		return model;
 	},
 };
 

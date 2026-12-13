@@ -12,7 +12,6 @@ import type { StoreTagClass } from "@pancode/store/backend";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProfileId } from "../domains/system-one/profiles.js";
 import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js";
-import { DEFAULT_FRAME_RATE } from "./frame-clock.js";
 import type { FundingDefinitions } from "./funding-config.js";
 import type { ModelTier } from "./model-tier.js";
 import type { RouteSetsRaw, RouteTableRaw } from "./route-layers.js";
@@ -26,8 +25,18 @@ import type {
 	UnixSocketMode,
 	WorkerIsolationMode,
 } from "./sandbox/types.js";
+import type {
+	MEMORY_DELIVERY_MODES,
+	MEMORY_LESSONS_MODES,
+	SEMANTIC_MODALITIES,
+	STORE_BACKEND_KINDS,
+	WORKER_PERMISSION_MODES,
+	WORKING_SET_PROFILE_IDS,
+	WORKSPACE_SNAPSHOT_MODES,
+} from "./settings-schema.js";
+import { buildDefaults, OUTPUT_STYLES, SETTINGS_SCHEMA } from "./settings-schema.js";
 import type { TelemetrySettings } from "./telemetry/capture.js";
-import { DEFAULT_OPTION_AS_ALT, type OptionAsAlt } from "./views/keyboard-actions.js";
+import type { OptionAsAlt } from "./views/keyboard-actions.js";
 import type { UserWindowSettings } from "./window-settings.js";
 
 export { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
@@ -83,29 +92,7 @@ interface SystemOneSettings {
 	engines: Record<string, SystemOneEngineSettings>;
 }
 
-/**
- * Non-stall posture for dispatched native workers. A worker tool call that
- * requires interactive permission resolves within bounded time: "deny" turns
- * it into a structured tool denial and the run continues; "fail" finalizes
- * the run immediately with outcome failed/permission_required; "escalate"
- * parks the call and hands it to the interactive operator, applying the
- * escalation fallback on timeout so the run still cannot hang. Escalate is
- * only meaningful with an interactive operator attached; headless sessions
- * have no subscriber, so the timeout fallback governs. In permit terms
- * escalate is asks main with operator approval authority: the main agent's
- * card, always decided by a person. "main" is the explicit opt-in for the
- * main agent to grant ordinary worker asks on native local workers through the
- * grant broker (src/domains/dispatch/grant-broker.ts): the main agent grants
- * them at yolo and forwards them to the operator at any other autonomy level.
- * "judge", the default, hands ordinary worker asks on native local workers to
- * the main session's safety judge while the main session runs at autonomy
- * default (src/domains/dispatch/grant-authority.ts): an allow grants the call,
- * a block or no verdict denies it. It behaves as "deny" at yolo, when
- * safety.judge is off, and where no judge can answer.
- * Operator-authority asks always go to the operator, and an ask no one can
- * answer is denied. Listed in the order /settings and configure offer them.
- */
-export const WORKER_PERMISSION_MODES = ["judge", "deny", "escalate", "fail", "main"] as const;
+/** Non-stall posture for dispatched native workers; the schema lists the modes and what each does. */
 export type WorkerPermissionMode = (typeof WORKER_PERMISSION_MODES)[number];
 
 /** Bounds for the escalate posture; the timeout fallback keeps runs non-stall. */
@@ -210,7 +197,6 @@ export const PROFILE_IDS = [
 	"strands-decider",
 ] as const;
 
-export const WORKING_SET_PROFILE_IDS = ["default", "data-analysis", "web-design"] as const;
 export type WorkingSetProfileId = (typeof WORKING_SET_PROFILE_IDS)[number];
 
 export interface WorkingSetSettings {
@@ -223,43 +209,6 @@ export interface WorkingSetSettings {
 	minEvictableTokens: number;
 	rearmFraction: number;
 }
-
-/**
- * Working-set defaults. `structural-v2` is the default: the path-keyed rungs
- * of `structural-v1`, then the offloaded-body rung, then closed-step thinking,
- * then age batched to `target`, with bodies the model recalled twice pinned.
- * On the 39 real ledgers and the 24-trace procedural grid at 32k to 200k it
- * summarizes no more often than `structural-v1` and retains at least as much
- * of what a later request goes back to; the ablation and ordering tables live
- * in the commit that made it the default. `structural-v1` stays as the
- * recorded previous default and `age-horizon` as the exact pre-layer selection.
- */
-export const DEFAULT_WORKING_SET_SETTINGS: WorkingSetSettings = {
-	enabled: true,
-	policy: "structural-v2",
-	// The protection profile: `default` adds nothing to the absolute predicates.
-	// `data-analysis` and `web-design` pin what those kinds of work come back
-	// to; see src/domains/context/working-set/policies/profiles.ts.
-	profile: "default",
-	target: 0.6,
-	protectLastTurns: 6,
-	// Real ledgers put most of a session inside one to four user turns, with up
-	// to sixty tool results in a single turn. Six protected turns then cover the
-	// whole session and the summary stage does all the work. Eight steps keep
-	// the model's immediate working context (the last few reads and the edit
-	// they informed) while everything older in the same turn stays evictable.
-	protectLastSteps: 8,
-	// The procedural floor sweep found marker break-even near 50 tokens. A zero
-	// floor saved only 0.167 summaries at 64k and none at 128k while reducing
-	// covered retention by 0.0076 and 0.0237. Keep 200 as the churn guard.
-	minEvictableTokens: 200,
-	// A checkpoint runs before every model request, and each applied event
-	// cold-starts the prefix cache from the earliest evicted position. The band
-	// makes a second event wait until the projection has grown by this share
-	// of the window; the replay sweep over 0, 0.05, 0.1 and 0.15 is recorded in
-	// the commit that introduced it.
-	rearmFraction: 0.1,
-};
 
 /**
  * Prompt pre-warm (`chat.prewarm`). On a local server prefill is the cost,
@@ -294,15 +243,10 @@ export interface RetrySettings {
 	firstTokenStallMs: number;
 }
 
-const OUTPUT_STYLES = ["compact", "standard", "detailed"] as const;
 export type OutputStyle = (typeof OUTPUT_STYLES)[number];
 
 export function outputStyleLabel(style: OutputStyle): string {
 	return style;
-}
-
-export function normalizeOutputStyle(value: unknown): OutputStyle | undefined {
-	return OUTPUT_STYLES.find((style) => style === value);
 }
 
 export function nextOutputStyle(style: OutputStyle): OutputStyle {
@@ -312,12 +256,7 @@ export type TuiMode = "regular" | "fullscreen";
 type FullscreenScrollbar = "hidden" | "auto" | "always";
 export type SmoothStreaming = "off" | "auto" | "on";
 /** Whether a clean exit prints the session summary; `outputDetail` sizes it. */
-const EXIT_SUMMARY_STYLES = ["on", "off"] as const;
-export type ExitSummaryStyle = (typeof EXIT_SUMMARY_STYLES)[number];
-
-export function normalizeExitSummaryStyle(value: unknown): ExitSummaryStyle | undefined {
-	return EXIT_SUMMARY_STYLES.find((style) => style === value);
-}
+export type ExitSummaryStyle = "on" | "off";
 
 interface InterfaceSettings {
 	exitSummary: ExitSummaryStyle;
@@ -409,19 +348,7 @@ interface GitIntegrationSettings {
 
 export type GitCommitAuthorSetting = "auto" | "human";
 
-/** The gh-pages path the hub-index workflow publishes signing.json, index.envelope.json and index.yaml to. */
-const DEFAULT_HUB_INDEX_URL = "https://pancode.dev/hub-index/";
-
 export type DelegationToolGovernance = "pancode-policy" | "agent-managed" | "deny-all";
-
-/**
- * Application-level ACP request bounds. Unlike the separate stall watchdog,
- * connect and permission requests remain finite. A turn has no elapsed deadline
- * unless the operator supplies a positive timeout; event-inactivity cleanup is separate.
- */
-export const DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS = 30_000;
-export const DEFAULT_DELEGATION_TURN_TIMEOUT_MS = 0;
-export const DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS = 120_000;
 
 export interface DelegationAgentConfig {
 	/** Stable id used by /run and dispatch receipts. */
@@ -515,8 +442,6 @@ interface StoreRootSetting {
 	purge: string | null;
 }
 
-/** The kinds of store `store.backend` selects. */
-export const STORE_BACKEND_KINDS = ["local", "shared", "s3"] as const;
 export type StoreBackendSetting = (typeof STORE_BACKEND_KINDS)[number];
 
 /** The folder a `shared` store lives in: one directory every host sharing the store mounts (its path may differ per host; `root.json` identifies it). */
@@ -656,12 +581,8 @@ export interface MemorySurfaceSettings {
 	history: "off" | "on";
 }
 
-/** Lesson delivery modes, each opening every channel the one before it opens. */
-export const MEMORY_DELIVERY_MODES = ["off", "section", "decision", "broadcast"] as const;
 export type MemoryDeliveryMode = (typeof MEMORY_DELIVERY_MODES)[number];
 
-/** Note authorship modes in cumulative order as /settings offers them. */
-export const MEMORY_LESSONS_MODES = ["off", "rules", "agent", "side"] as const;
 export type MemoryLessonsMode = (typeof MEMORY_LESSONS_MODES)[number];
 
 interface MemorySettings {
@@ -679,8 +600,6 @@ interface MemorySettings {
 	timeoutMs: number;
 }
 
-/** What a semantic index can embed. */
-export const SEMANTIC_MODALITIES = ["text", "image", "audio", "mixed"] as const;
 export type SemanticModality = (typeof SEMANTIC_MODALITIES)[number];
 
 /** The optional local semantic index and its explicit ingestion roots. */
@@ -903,8 +822,7 @@ interface SafetyJudgeSettings {
 	deny: string[];
 }
 
-type WorkspaceSnapshotMode = "auto" | "off";
-export const WORKSPACE_SNAPSHOT_MODES: ReadonlyArray<WorkspaceSnapshotMode> = ["auto", "off"];
+type WorkspaceSnapshotMode = (typeof WORKSPACE_SNAPSHOT_MODES)[number];
 
 /**
  * Operator facts about a model, keyed by wire model id. `tier` overrides
@@ -928,209 +846,30 @@ interface IntegrationsSettings {
 	git: GitIntegrationSettings;
 }
 
-export const DEFAULT_SETTINGS = {
-	version: 2 as const,
-	connections: [] as ConnectionDescriptor[],
-	funding: {} as FundingDefinitions,
-	routes: {} as RouteTableRaw,
-	routeSets: {} as RouteSetsRaw,
-	chat: {
-		modelPicker: {
-			cycleSet: [] as string[],
-			favorites: [] as string[],
-			recentLimit: 12,
-		} as ModelSelectorSettings,
-		maxOutputTokens: 0,
-		prewarm: false,
-		cacheKeepalive: true,
-		loopsUntilStopped: false,
-		replyLanguage: null as string | null,
-		retry: {
-			enabled: true,
-			maxRetries: 3,
-			baseDelayMs: 2000,
-			maxDelayMs: 60000,
-			streamStallMs: 180000,
-			firstTokenStallMs: 600000,
-		} as RetrySettings,
-		steering: {
-			triage: {
-				enabled: false,
-				minQueued: 2,
-				timeoutMs: 8000,
-				autoInterrupt: true,
-			},
-		} as SteeringSettings,
-	} as ChatSettings,
-	fleet: {
-		rosters: {} as WorkerRosters,
-		/**
-		 * Experimental. With the `workerPrepare` site bound, a measured pick of the
-		 * worker the main agent is about to dispatch starts that worker's process
-		 * ahead of the call and holds it until a matching dispatch adopts it or the
-		 * turn settles. Off, no recipe question is asked and nothing is held.
-		 */
-		hosts: [] as FleetHostSettings[],
-		permissions: {
-			mode: "judge" as WorkerPermissionMode,
-			escalation: { timeoutMs: 120000, fallback: "deny" } as WorkerEscalationSettings,
-		},
-		concurrency: "auto" as "auto" | number,
-		staggerSharedPrefix: true,
-		keepPeerInstructionFiles: [] as string[],
-		worktrees: { root: "disk" },
-		retry: { maxRetries: 2, routeCooldownMs: 15000, breakerThreshold: 1 },
-		limits: {
-			toolCallsPerRun: 300,
-			runTimeoutMs: 1800000,
-			internalRunTimeoutMs: 2700000,
-		},
-		history: { maxRuns: 1000, journal: true },
-	} as FleetSettings,
-	context: {
-		toolResultMaxBytes: 65536,
-		workingSet: DEFAULT_WORKING_SET_SETTINGS,
-		compaction: {
-			auto: true,
-			threshold: 0.8,
-			maxTokens: 400_000,
-			provider: "off",
-		} as DurableCompactionSettings,
-		memory: {
-			enabled: true,
-			sideShare: 0.15,
-			surfaces: {
-				observe: "off",
-				delivery: "decision",
-				lessons: "side",
-				correct: "model",
-				bank: "model",
-				history: "off",
-			},
-			cadenceToolCalls: 10,
-			trajectorySteps: 8,
-			maxOutputTokens: 2000,
-			timeoutMs: 60_000,
-		} as MemorySettings,
-		semantic: {
-			enabled: false,
-			assetIdentity: null,
-			projectorIdentity: null,
-			canaryFingerprint: null,
-			modalities: ["text"],
-			background: false,
-			inboxes: [],
-		} as SemanticSettings,
-	} as ContextSettings,
-	systemOne: {
-		engines: {},
-	} as SystemOneSettings,
-	safety: {
-		autonomy: "default" as AutonomyLevel,
-		limits: {
-			sessionCostUsd: 5,
-			chatToolCallsPerTurn: 60,
-			readBytesPerCall: 50 * 1024,
-			observationBytesPerTurn: 192 * 1024,
-			templateToolCallsPerTurnMax: null as number | null,
-			templateObservationBytesPerTurnMax: null as number | null,
-			workerResponseTimeoutMs: 600_000,
-			autonomousToolCalls: 600,
-			autonomousMinutes: 120,
-			autonomousTokens: 5_000_000,
-			bashIdleTimeoutMs: 0,
-		},
-		review: { enabled: false } as ReviewSettings,
-		sandbox: "auto" as SandboxMode,
-		egress: {
-			main: { mode: "proxied", allow: [] as string[], presets: [] as EgressPresetName[] },
-			workers: { mode: "off", allow: [] as string[], presets: [] as EgressPresetName[] },
-			upstreamProxy: null,
-		} as EgressSettings,
-		resources: {
-			main: { memoryMiB: null, tasks: null, cpuPercent: null },
-			workers: { memoryMiB: null, tasks: null, cpuPercent: null },
-		},
-		scratchRoots: [] as string[],
-		sandboxPassEnv: [] as string[],
-		liveCheckConnections: [] as string[],
-		sandboxUnixSockets: "block" as UnixSocketMode,
-		sandboxUnconfinedLocalWorkers: false,
-		workerIsolation: "children" as WorkerIsolationMode,
-		sandboxCacheMaxGiB: 4,
-		confine: [] as string[],
-		homeReads: {
-			main: "open",
-			workers: "open",
-			roots: [] as string[],
-			toolchains: [] as HomeReadToolchain[],
-		} as HomeReadsSettings,
-		snapshots: "auto" as WorkspaceSnapshotMode,
-		validationWrappers: [] as string[],
-		unattendedAfterMs: 300_000,
-		yoloAccepted: false,
-		yoloConfinement: "contained" as YoloConfinement,
-		yoloUnconfinedAccepted: false,
-		judge: {
-			enabled: true,
-			environment: [] as string[],
-			allow: [] as string[],
-			deny: [] as string[],
-		} as SafetyJudgeSettings,
-	} as SafetySettings,
-	interface: {
-		exitSummary: "on",
-		terminalProgress: false,
-		outputDetail: "standard",
-		mode: "regular",
-		frameRate: DEFAULT_FRAME_RATE,
-		fullscreenScrollbar: "auto",
-		smoothStreaming: "auto",
-		desktopNotifications: false,
-		autoUpdate: true,
-		guiTurnCapacity: 4,
-		home: "auto",
-		keybindings: {} as Record<string, string | string[]>,
-		optionAsAlt: DEFAULT_OPTION_AS_ALT,
-		linkedFolders: [] as string[],
-		launchTarget: "home",
-		windowStartState: "remembered",
-		openAtLogin: false,
-	} as InterfaceSettings,
-	integrations: {
-		externalAgents: {
-			entries: [] as DelegationAgentConfig[],
-			defaults: {
-				connectTimeoutMs: DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS,
-				turnTimeoutMs: DEFAULT_DELEGATION_TURN_TIMEOUT_MS,
-				permissionTimeoutMs: DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS,
-				toolGovernance: "pancode-policy" as DelegationToolGovernance,
-			},
-		} as ExternalAgentsSettings,
-		providerPackages: [] as string[],
-		hub: {
-			catalog: null as string | null,
-			remote: null as string | null,
-			confirmedRemote: null as string | null,
-			sync: false,
-			index: DEFAULT_HUB_INDEX_URL,
-			trustProjectImports: false,
-		},
-		git: { commitAttribution: true, commitAuthor: "auto" as GitCommitAuthorSetting },
-	} as IntegrationsSettings,
-	telemetry: {
-		mode: "standard",
-		research: { content: false, deltas: true, providerHeaders: true, busTrace: false },
-	} as TelemetrySettings,
-	report: {
-		offers: "ask" as "ask" | "off",
-	},
-	prompts: {
-		profile: "v1" as "v1" | "v2",
-	},
-	models: {} as ModelSettings,
-	store: { backend: "local", shared: null, s3: null, roots: [], placement: { byTag: {}, byClass: {} } } as StoreSettings,
-};
+/** The whole settings document; `SETTINGS_SCHEMA` states each leaf's default, check and surfaces. */
+export interface PancodeSettings {
+	version: 2;
+	connections: ConnectionDescriptor[];
+	funding: FundingDefinitions;
+	routes: RouteTableRaw;
+	routeSets: RouteSetsRaw;
+	chat: ChatSettings;
+	fleet: FleetSettings;
+	context: ContextSettings;
+	systemOne: SystemOneSettings;
+	safety: SafetySettings;
+	interface: InterfaceSettings;
+	integrations: IntegrationsSettings;
+	telemetry: TelemetrySettings;
+	report: { offers: "ask" | "off" };
+	prompts: { profile: "v1" | "v2" };
+	models: ModelSettings;
+	store: StoreSettings;
+}
+
+export const DEFAULT_SETTINGS = buildDefaults(SETTINGS_SCHEMA) as unknown as PancodeSettings;
+
+export const DEFAULT_WORKING_SET_SETTINGS: WorkingSetSettings = DEFAULT_SETTINGS.context.workingSet;
 
 /**
  * The settings.yaml a new home starts with, and the draft an editor opens when there is none. It holds no defaults:

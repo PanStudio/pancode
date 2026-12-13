@@ -3,10 +3,10 @@
 import type { Dirent } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { parseSessionEntries } from "../../../session/archive-readers.js";
-import { isSessionHeader, type SessionEntry } from "../../../session/entries.js";
-import { filterEntriesToActivePath } from "../../../session/tree/active-path.js";
-import { buildPathIndex } from "../path-index.js";
+import { buildPathIndex } from "../../../src/domains/context/working-set/path-index.js";
+import { parseSessionEntries } from "../../../src/domains/session/archive-readers.js";
+import { isSessionHeader, type SessionEntry } from "../../../src/domains/session/entries.js";
+import { filterEntriesToActivePath } from "../../../src/domains/session/tree/active-path.js";
 import { buildReferenceGraph } from "./reference-graph.js";
 import { countReplayTurns, type Trace } from "./trace.js";
 

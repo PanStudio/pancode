@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type {
-	AssistantMessage,
-	AssistantMessageEvent,
-	AssistantMessageEventStream,
-	TextContent,
-	ThinkingContent,
-} from "@earendil-works/pi-ai";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { AssistantMessage, AssistantMessageEvent, TextContent, ThinkingContent } from "@earendil-works/pi-ai";
 import { inferLocalModelFamily } from "../domains/providers/model-family.js";
+import type { RelayStage } from "./stream-relay.js";
 
 /**
  * Whether a model id names a Gemma 4 checkpoint, whose chat template writes its
@@ -139,13 +133,8 @@ export function createGemmaChannelFilter(): GemmaChannelFilter {
 
 type ReplacementBlock = TextContent | ThinkingContent;
 
-export function filterGemmaChannelStream(
-	source: AssistantMessageEventStream,
-	enabled: boolean,
-	fail: (stream: AssistantMessageEventStream, error: unknown) => void,
-): AssistantMessageEventStream {
-	if (!enabled) return source;
-	const filtered = createAssistantMessageEventStream();
+export function gemmaChannelStage(enabled: boolean): RelayStage | undefined {
+	if (!enabled) return undefined;
 	const replacements = new Map<number, ReplacementBlock[]>();
 	const filters = new Map<number, GemmaChannelFilter>();
 	const activeKinds = new Map<number, GemmaChannelSegment["kind"]>();
@@ -162,84 +151,91 @@ export function filterGemmaChannelStream(
 		return originalIndex + offset + localIndex;
 	};
 	const projectedPartial = (event: { partial: AssistantMessage }): AssistantMessage => projectMessage(event.partial);
-
-	void (async () => {
-		try {
-			const closeActive = (originalIndex: number, partial: AssistantMessage) => {
-				const kind = activeKinds.get(originalIndex);
-				const blocks = replacements.get(originalIndex) ?? [];
-				const localIndex = blocks.length - 1;
-				const block = blocks[localIndex];
-				if (!kind || !block) return;
-				const contentIndex = projectedIndex(originalIndex, localIndex);
-				if (kind === "text" && block.type === "text") {
-					filtered.push({ type: "text_end", contentIndex, content: block.text, partial: projectMessage(partial) });
-				} else if (kind === "thinking" && block.type === "thinking") {
-					filtered.push({ type: "thinking_end", contentIndex, content: block.thinking, partial: projectMessage(partial) });
-				}
-				activeKinds.delete(originalIndex);
-			};
-			const emitSegments = (originalIndex: number, partial: AssistantMessage, segments: GemmaChannelSegment[]) => {
-				for (const segment of segments) {
-					if (activeKinds.get(originalIndex) !== segment.kind) {
-						closeActive(originalIndex, partial);
-						const blocks = replacements.get(originalIndex) ?? [];
-						blocks.push(segment.kind === "text" ? { type: "text", text: "" } : { type: "thinking", thinking: "" });
-						replacements.set(originalIndex, blocks);
-						activeKinds.set(originalIndex, segment.kind);
-						const contentIndex = projectedIndex(originalIndex, blocks.length - 1);
-						filtered.push({
-							type: segment.kind === "text" ? "text_start" : "thinking_start",
-							contentIndex,
-							partial: projectMessage(partial),
-						});
-					}
-					const blocks = replacements.get(originalIndex) ?? [];
-					const localIndex = blocks.length - 1;
-					const block = blocks[localIndex];
-					if (!block) continue;
-					if (segment.kind === "text" && block.type === "text") block.text += segment.content;
-					if (segment.kind === "thinking" && block.type === "thinking") block.thinking += segment.content;
-					filtered.push({
-						type: segment.kind === "text" ? "text_delta" : "thinking_delta",
-						contentIndex: projectedIndex(originalIndex, localIndex),
-						delta: segment.content,
-						partial: projectMessage(partial),
-					});
-				}
-			};
-
-			for await (const event of source) {
-				if (event.type === "text_start") {
-					replacements.set(event.contentIndex, []);
-					filters.set(event.contentIndex, createGemmaChannelFilter());
-					continue;
-				}
-				if (event.type === "text_delta") {
-					emitSegments(event.contentIndex, event.partial, filters.get(event.contentIndex)?.push(event.delta) ?? []);
-					continue;
-				}
-				if (event.type === "text_end") {
-					emitSegments(event.contentIndex, event.partial, filters.get(event.contentIndex)?.flush() ?? []);
-					closeActive(event.contentIndex, event.partial);
-					filters.delete(event.contentIndex);
-					continue;
-				}
-				if (event.type === "done") filtered.push({ ...event, message: projectMessage(event.message) });
-				else if (event.type === "error") filtered.push({ ...event, error: projectMessage(event.error) });
-				else if ("partial" in event) {
-					const contentIndex = "contentIndex" in event ? projectedIndex(event.contentIndex as number) : undefined;
-					filtered.push({
-						...event,
-						...(contentIndex === undefined ? {} : { contentIndex }),
-						partial: projectedPartial(event),
-					} as AssistantMessageEvent);
-				} else filtered.push(event as AssistantMessageEvent);
-			}
-			filtered.end();
-		} catch (error) {
-			fail(filtered, error);
+	const closeActive = (originalIndex: number, partial: AssistantMessage, out: AssistantMessageEvent[]): void => {
+		const kind = activeKinds.get(originalIndex);
+		const blocks = replacements.get(originalIndex) ?? [];
+		const localIndex = blocks.length - 1;
+		const block = blocks[localIndex];
+		if (!kind || !block) return;
+		const contentIndex = projectedIndex(originalIndex, localIndex);
+		if (kind === "text" && block.type === "text") {
+			out.push({ type: "text_end", contentIndex, content: block.text, partial: projectMessage(partial) });
+		} else if (kind === "thinking" && block.type === "thinking") {
+			out.push({ type: "thinking_end", contentIndex, content: block.thinking, partial: projectMessage(partial) });
 		}
-	})();
-	return filtered;
+		activeKinds.delete(originalIndex);
+	};
+	const emitSegments = (
+		originalIndex: number,
+		partial: AssistantMessage,
+		segments: GemmaChannelSegment[],
+		out: AssistantMessageEvent[],
+	): void => {
+		for (const segment of segments) {
+			if (activeKinds.get(originalIndex) !== segment.kind) {
+				closeActive(originalIndex, partial, out);
+				const blocks = replacements.get(originalIndex) ?? [];
+				blocks.push(segment.kind === "text" ? { type: "text", text: "" } : { type: "thinking", thinking: "" });
+				replacements.set(originalIndex, blocks);
+				activeKinds.set(originalIndex, segment.kind);
+				const contentIndex = projectedIndex(originalIndex, blocks.length - 1);
+				out.push({
+					type: segment.kind === "text" ? "text_start" : "thinking_start",
+					contentIndex,
+					partial: projectMessage(partial),
+				});
+			}
+			const blocks = replacements.get(originalIndex) ?? [];
+			const localIndex = blocks.length - 1;
+			const block = blocks[localIndex];
+			if (!block) continue;
+			if (segment.kind === "text" && block.type === "text") block.text += segment.content;
+			if (segment.kind === "thinking" && block.type === "thinking") block.thinking += segment.content;
+			out.push({
+				type: segment.kind === "text" ? "text_delta" : "thinking_delta",
+				contentIndex: projectedIndex(originalIndex, localIndex),
+				delta: segment.content,
+				partial: projectMessage(partial),
+			});
+		}
+	};
+
+	return {
+		name: "gemmaChannels",
+		event(event) {
+			if (event.type === "text_start") {
+				replacements.set(event.contentIndex, []);
+				filters.set(event.contentIndex, createGemmaChannelFilter());
+				return null;
+			}
+			if (event.type === "text_delta") {
+				const out: AssistantMessageEvent[] = [];
+				emitSegments(event.contentIndex, event.partial, filters.get(event.contentIndex)?.push(event.delta) ?? [], out);
+				return out.length > 0 ? out : null;
+			}
+			if (event.type === "text_end") {
+				const out: AssistantMessageEvent[] = [];
+				emitSegments(event.contentIndex, event.partial, filters.get(event.contentIndex)?.flush() ?? [], out);
+				closeActive(event.contentIndex, event.partial, out);
+				filters.delete(event.contentIndex);
+				return out.length > 0 ? out : null;
+			}
+			if (event.type === "done" || event.type === "error") return event;
+			if ("partial" in event) {
+				const contentIndex = "contentIndex" in event ? projectedIndex(event.contentIndex as number) : undefined;
+				return {
+					...event,
+					...(contentIndex === undefined ? {} : { contentIndex }),
+					partial: projectedPartial(event),
+				} as AssistantMessageEvent;
+			}
+			return event;
+		},
+		terminal(message) {
+			return projectMessage(message);
+		},
+		thrown() {
+			return undefined;
+		},
+	};
 }

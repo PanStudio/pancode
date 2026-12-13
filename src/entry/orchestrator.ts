@@ -136,7 +136,7 @@ function buildBanner(): string {
 	const pancode = readPancodeVersionLabel();
 	return `
   ${chalk.cyan("PanCode")}
-  ${chalk.dim(`v${pancode} · PanCode · HPC & scientific software`)}
+  ${chalk.dim(`v${pancode} · Every model and coding agent in one terminal window`)}
   ${bannerConfigurationLine()}
 `;
 }
