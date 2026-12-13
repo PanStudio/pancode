@@ -755,9 +755,10 @@ export async function runCompete(
 	}
 	const protectedPaths = deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? [];
 	// Startup recovery intentionally sweeps only groups that another lifecycle
-	// durably marked cleanup-ready after all of its workers settled. Active,
-	// preserved, and malformed crash leftovers remain untouched.
-	await recoverCleanupReadyCompeteGroups(requestedRoot);
+	// durably marked cleanup-ready after all of its workers settled. Active groups
+	// (one may hold a judged winner recorded under another root), preserved and
+	// malformed crash leftovers remain untouched; boot recovery sweeps the rest.
+	await recoverCleanupReadyCompeteGroups(requestedRoot, { preserveAllActive: true });
 	const group = newGateGroupId("compete");
 	// G1: open a slot-audience `competitors` collective so candidate entries are
 	// isolated per seat and attempt previews are stripped. The judge receives no
@@ -1266,7 +1267,8 @@ export async function runApplyWinner(
 	if (!isGitRepository(root)) {
 		return { kind: "error", message: `dispatch: apply_winner requires a git repository at ${root}` };
 	}
-	await recoverCleanupReadyCompeteGroups(root);
+	// Active groups stay, as in runCompete: the group this call applies may be one.
+	await recoverCleanupReadyCompeteGroups(root, { preserveAllActive: true });
 	const ownership = loadCompeteGroup(root, group);
 	if (ownership === null) {
 		return {
