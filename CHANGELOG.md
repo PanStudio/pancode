@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A bash check moved to the background with Alt+B or `background: true` no longer settles as passed on hand-over; its exit status settles the check once `monitor` collects the finished command.
 - Safety checks read Git commands one way everywhere: a redirect such as `2>/dev/null` after `git remote -v` no longer makes it look like a remote change, `git --attr-source <tree> reset --hard` is recognized as a reset, and `git add` inside `sh -c` is no longer treated as a plain task commit.
 - `pancode fleet run` with no playbook prints the same `--var k=v` usage line its `--help` shows.
 - An `agy acp` peer's private launch directories now live under PanCode's cache directory (`run/agy/`) instead of the system temp directory; an entry `TMPDIR` still relocates them.

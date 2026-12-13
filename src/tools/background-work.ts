@@ -35,6 +35,7 @@ export interface BackgroundShell {
 	id: string;
 	sessionId: string | null;
 	command: string;
+	cwd?: string;
 	/** Epoch milliseconds, for elapsed time in the deck. */
 	startedAt: number;
 	state: BackgroundShellState;
@@ -60,7 +61,12 @@ export interface BackgroundWork {
 	/**
 	 * Record a `bash` call that just left the turn. `abort` stops its process; `retire` calls it with the reason.
 	 */
-	startShell(input: { sessionId: string | null; command: string; abort: (why: string) => void }): BackgroundShell;
+	startShell(input: {
+		sessionId: string | null;
+		command: string;
+		cwd?: string;
+		abort: (why: string) => void;
+	}): BackgroundShell;
 	/** Store the settled result of a background shell. A retired or unknown id is ignored. */
 	settleShell(id: string, result: ToolResult): void;
 	/** Background shells not yet dropped, oldest first; with a session id, only that session's. */
@@ -196,6 +202,7 @@ export function createBackgroundWork(): BackgroundWork {
 				id: `${BACKGROUND_SHELL_PREFIX}${nextShell++}`,
 				sessionId: input.sessionId,
 				command: input.command,
+				...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
 				startedAt: Date.now(),
 				state: "running",
 			};
