@@ -385,12 +385,7 @@ interface JoinInput {
 
 type JoinAttempt = { lease: WriterSetLease } | { waitingOn: string };
 
-async function tryJoin(
-	input: JoinInput,
-	checkout: string,
-	path: string,
-	signal?: AbortSignal,
-): Promise<JoinAttempt> {
+async function tryJoin(input: JoinInput, checkout: string, path: string, signal?: AbortSignal): Promise<JoinAttempt> {
 	const member = input.member === undefined ? undefined : { ...input.member };
 	// The record is exclusive, so a run that writes nothing never takes it (#420).
 	if (member === undefined) return { lease: { checkout, path, bindRun: () => {}, release: () => {} } };

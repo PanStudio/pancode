@@ -132,12 +132,6 @@ function isHostReminderOnlyText(text: string): boolean {
 	return matched && rest.length === 0;
 }
 
-/** True when a user message carries only host-framed `<system-reminder>` blocks (e.g. a pinned finish reminder). */
-export function isHostReminderUserMessage(message: unknown): boolean {
-	const text = userMessageText(message);
-	return text !== null && isHostReminderOnlyText(text);
-}
-
 /** Index of the first message in the user turn containing `beforeIndex`, crossing host-only `<system-reminder>` inserts. */
 export function userTurnStartIndex(messages: ReadonlyArray<unknown>, beforeIndex: number): number {
 	for (let index = beforeIndex - 1; index >= 0; index -= 1) {

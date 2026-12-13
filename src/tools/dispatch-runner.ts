@@ -482,28 +482,19 @@ export async function runDispatchTool(
 	// All modes, including derived Scout/review runs, share the invocation's
 	// admission bounds. Keep these off the serializable approved request.
 	const dispatch = deps.dispatch;
-	const startupAbort = snapshot.detach ? createStartupAbortScope(options?.signal) : null;
-	let startupSettled = false;
-	const basePreparation: DispatchPreparationOptions = {
-		...(snapshot.detach ? { detached: true } : {}),
-		...(options?.turnConstraints === undefined ? {} : { turnConstraints: structuredClone(options.turnConstraints) }),
-		...(options?.hostRun === undefined ? {} : { hostRun: structuredClone(options.hostRun) }),
-		// Detached runs observe the turn signal only while initial admission is in flight;
-		// detaching once startup settles leaves live workers and later graph edits independent (#425).
-		...(snapshot.detach || options?.signal === undefined ? {} : { signal: options.signal }),
-		...(deadlineAt === undefined ? {} : { deadlineAt }),
-	};
-	const preparation = (): DispatchPreparationOptions =>
-		!startupSettled && startupAbort?.signal !== undefined
-			? { ...basePreparation, signal: startupAbort.signal }
-			: basePreparation;
-	deps.dispatch = {
-		...dispatch,
-		dispatch: (request, observer, callPreparation) =>
-			dispatch.dispatch(request, observer, mergeDispatchPreparation(preparation(), callPreparation)),
-		dispatchBatch: (requests, callPreparation) =>
-			dispatch.dispatchBatch(requests, mergeDispatchPreparation(preparation(), callPreparation)),
-	};
+	const invocation = invocationDispatch(
+		dispatch,
+		{
+			...(snapshot.detach ? { detached: true } : {}),
+			...(options?.turnConstraints === undefined ? {} : { turnConstraints: structuredClone(options.turnConstraints) }),
+			...(options?.hostRun === undefined ? {} : { hostRun: structuredClone(options.hostRun) }),
+			// Detached runs observe the turn signal only while initial admission is in flight (see invocationDispatch).
+			...(snapshot.detach || options?.signal === undefined ? {} : { signal: options.signal }),
+			...(deadlineAt === undefined ? {} : { deadlineAt }),
+		},
+		snapshot.detach ? options?.signal : undefined,
+	);
+	deps.dispatch = invocation.dispatch;
 	let review = snapshot.review === undefined ? undefined : structuredClone(snapshot.review);
 	let council = snapshot.council === undefined ? undefined : structuredClone(snapshot.council);
 
@@ -931,8 +922,38 @@ export async function runDispatchTool(
 			...(result.modelContext === undefined ? {} : { modelContext: `${externalFailures}\n\n${result.modelContext}` }),
 		};
 	} finally {
-		startupSettled = true;
-		startupAbort?.detach();
+		invocation.settleStartup();
 		releaseBackground();
 	}
+}
+
+/**
+ * The dispatch contract one invocation uses: every call carries the invocation's admission bounds merged with its own.
+ * A detached invocation's members hear the turn's cancel only until startup settles, so Escape releases members still
+ * queued for a slot while workers already running, and steps added later by graph edits, outlive the turn (#425).
+ */
+function invocationDispatch(
+	dispatch: RegisteredDispatchToolDeps["dispatch"],
+	basePreparation: DispatchPreparationOptions,
+	detachedTurnSignal: AbortSignal | undefined,
+): { dispatch: RegisteredDispatchToolDeps["dispatch"]; settleStartup(): void } {
+	const startupAbort = createStartupAbortScope(detachedTurnSignal);
+	let startupSettled = false;
+	const preparation = (): DispatchPreparationOptions =>
+		!startupSettled && startupAbort.signal !== undefined
+			? { ...basePreparation, signal: startupAbort.signal }
+			: basePreparation;
+	return {
+		dispatch: {
+			...dispatch,
+			dispatch: (request, observer, callPreparation) =>
+				dispatch.dispatch(request, observer, mergeDispatchPreparation(preparation(), callPreparation)),
+			dispatchBatch: (requests, callPreparation) =>
+				dispatch.dispatchBatch(requests, mergeDispatchPreparation(preparation(), callPreparation)),
+		},
+		settleStartup: () => {
+			startupSettled = true;
+			startupAbort.detach();
+		},
+	};
 }
