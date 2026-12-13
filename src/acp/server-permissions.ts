@@ -650,6 +650,17 @@ function askAnswerer(surface: AcpClientSurface): { decidedBy: string; grantReque
 		: { decidedBy: "acp-client", grantRequestedBy: "acp-client", name: "ACP client" };
 }
 
+function bridgeDecisionApi(queue: AcpPermissionQueue): Pick<AcpPermissionBridge, "pendingApprovals" | "decidePending"> {
+	return {
+		pendingApprovals: () => [...queue.pendingDecisions.keys()].map((requestId) => ({ requestId })),
+		decidePending: async (requestId: string, optionId: string) => {
+			const decide = queue.pendingDecisions.get(requestId);
+			if (!decide) return { ok: false, code: "stale-request", reason: "no pending approval matches this requestId" };
+			return await decide(optionId);
+		},
+	};
+}
+
 export function installPermissionBridge(input: {
 	transport: AcpJsonRpcPeerTransport;
 	toolRegistry: ToolRegistry | undefined;
@@ -711,12 +722,7 @@ export function installPermissionBridge(input: {
 				queue.cancelWorkers?.();
 				queue.cancel?.(reason);
 			},
-			pendingApprovals: () => [...queue.pendingDecisions.keys()].map((requestId) => ({ requestId })),
-			decidePending: async (requestId: string, optionId: string) => {
-				const decide = queue.pendingDecisions.get(requestId);
-				if (!decide) return { ok: false, code: "stale-request", reason: "no pending approval matches this requestId" };
-				return await decide(optionId);
-			},
+			...bridgeDecisionApi(queue),
 		};
 	}
 	const queuedRequestIds = new Set<string>();
@@ -1151,11 +1157,6 @@ export function installPermissionBridge(input: {
 			queue.cancelWorkers?.();
 			queue.cancel?.(reason);
 		},
-		pendingApprovals: () => [...queue.pendingDecisions.keys()].map((requestId) => ({ requestId })),
-		decidePending: async (requestId: string, optionId: string) => {
-			const decide = queue.pendingDecisions.get(requestId);
-			if (!decide) return { ok: false, code: "stale-request", reason: "no pending approval matches this requestId" };
-			return await decide(optionId);
-		},
+		...bridgeDecisionApi(queue),
 	};
 }

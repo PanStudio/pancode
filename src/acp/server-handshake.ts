@@ -277,6 +277,20 @@ const ATTACH_OBSERVER_CAPABILITY = {
 	readOnly: true,
 } as const;
 
+const CONTROL_CAPABILITY = {
+	version: 1,
+	state: ACP_CONTROL_STATE_METHOD,
+	linkOpen: ACP_CONTROL_LINK_OPEN_METHOD,
+	linkClose: ACP_CONTROL_LINK_CLOSE_METHOD,
+	handover: ACP_CONTROL_HANDOVER_METHOD,
+	reclaim: ACP_CONTROL_RECLAIM_METHOD,
+	stop: ACP_CONTROL_STOP_METHOD,
+	decidePermission: ACP_CONTROL_DECIDE_PERMISSION_METHOD,
+	answerInterview: ACP_CONTROL_ANSWER_INTERVIEW_METHOD,
+	answerElicitation: ACP_CONTROL_ANSWER_ELICITATION_METHOD,
+	notification: ACP_CONTROL_UPDATE_NOTIFICATION,
+} as const;
+
 /** The front and the bound server use one handshake and one capability projection. */
 export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake {
 	let initialized = false;
@@ -701,23 +715,7 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 								}
 							: {}),
 						[ACP_ATTACH_META_KEY]: ATTACH_OBSERVER_CAPABILITY,
-						...((features.control ?? features.session)
-							? {
-									[ACP_CONTROL_META_KEY]: {
-										version: 1,
-										state: ACP_CONTROL_STATE_METHOD,
-										linkOpen: ACP_CONTROL_LINK_OPEN_METHOD,
-										linkClose: ACP_CONTROL_LINK_CLOSE_METHOD,
-										handover: ACP_CONTROL_HANDOVER_METHOD,
-										reclaim: ACP_CONTROL_RECLAIM_METHOD,
-										stop: ACP_CONTROL_STOP_METHOD,
-										decidePermission: ACP_CONTROL_DECIDE_PERMISSION_METHOD,
-										answerInterview: ACP_CONTROL_ANSWER_INTERVIEW_METHOD,
-										answerElicitation: ACP_CONTROL_ANSWER_ELICITATION_METHOD,
-										notification: ACP_CONTROL_UPDATE_NOTIFICATION,
-									},
-								}
-							: {}),
+						...((features.control ?? features.session) ? { [ACP_CONTROL_META_KEY]: CONTROL_CAPABILITY } : {}),
 						...(features.collectives
 							? {
 									[ACP_COLLECTIVES_META_KEY]: {
