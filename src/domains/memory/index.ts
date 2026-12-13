@@ -104,12 +104,12 @@ export {
 export {
 	inspectMemoryStoreRepair,
 	loadMemoryRecords,
-	loadMemoryRecordsSync,
 	loadMemoryStore,
 	type MemoryStoreRepair,
 	memoryRecordCount,
 	memoryStatus,
 	memoryStorePath,
+	readMemoryStoreSnapshot,
 	repairMemoryStore,
 } from "./store.js";
 export { TaskMemoryBank, type TaskMemoryEntry, type TaskMemorySnapshot } from "./task-bank.js";
@@ -123,7 +123,7 @@ export {
 	taskMemoryHandoffSeedOffer,
 } from "./task-memory-handoff.js";
 export { runTaskMemoryPolicy } from "./task-memory-policy.js";
-export { formatTaskMemorySpend, readTaskMemorySpendSummary } from "./task-memory-spend.js";
+export { formatTaskMemorySpend } from "./task-memory-spend.js";
 export {
 	describeTaskMemoryActivity,
 	type TaskMemoryActivityEvent,

@@ -3,12 +3,6 @@
 import { renderCompactCount } from "../../core/telemetry/render.js";
 import type { TaskMemorySpendSummary } from "../telemetry/index.js";
 
-export {
-	emptyTaskMemorySpendSummary,
-	readTaskMemorySpendSummary,
-	type TaskMemorySpendSummary,
-} from "../telemetry/index.js";
-
 /** Compact operator wording, with incomplete-history warnings before any known totals. */
 export function formatTaskMemorySpend(summary: TaskMemorySpendSummary): string {
 	const missing = [

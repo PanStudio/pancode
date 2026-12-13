@@ -195,21 +195,9 @@ export async function loadMemoryStore(dataDir: string): Promise<ParsedMemoryStor
 	};
 }
 
-/**
- * Synchronous variant for hot prompt-build paths. Reads the local memory
- * store file each call. The store is bounded at MEMORY_STORE_MAX_RECORDS and
- * lives on local disk, so the sync read is cheap and avoids forcing every
- * prompt compile site to thread an async boundary through the chat loop.
- */
-export function loadMemoryRecordsSync(dataDir: string): MemoryRecord[] {
-	const parsed = readParsedStoreRawSync(dataDir);
-	const fold = readJournalFold(dataDir);
-	return parsed.records.filter((record) => !isRecordForgottenInJournal(fold, record));
-}
-
 /** How many records the operator's store holds, as context reports it. */
 export function memoryRecordCount(): number {
-	return loadMemoryRecordsSync(pancodeDataDir()).length;
+	return readMemoryStoreSnapshot(pancodeDataDir()).records.length;
 }
 
 function readParsedStoreRawSync(dataDir: string): ParsedMemoryStore {

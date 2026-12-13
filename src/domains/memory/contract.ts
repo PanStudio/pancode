@@ -64,13 +64,10 @@ export interface MemoryOfferInput {
 export interface ObservationStatus {
 	readonly enabled: boolean;
 	readonly scope: MemoryCommitScope | null;
-	readonly unobserved: number;
-	readonly ready: number;
 	readonly offered: number;
 	readonly consumed: number;
 	readonly sourceTokens: number;
 	readonly noteTokens: number;
-	readonly reflection: "idle" | "preparing";
 	readonly lastCommit: string | null;
 	readonly lastReceipt: string | null;
 	readonly lastReason: string | null;
@@ -101,7 +98,7 @@ export interface MemoryPromptSelection {
 
 /** Foreign domains receive this query surface only. */
 export interface MemoryContract {
-	promptSelection?(): MemoryPromptSelection | null;
+	promptSelection(): MemoryPromptSelection | null;
 	retentionStatus(): RetentionStatus;
 	observationStatus(): ObservationStatus;
 	taskSnapshot(): TaskMemorySnapshot;

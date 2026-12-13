@@ -1439,13 +1439,10 @@ export class MemoryRuntime implements MemoryObservationCommands {
 		return {
 			enabled: this.#enabled,
 			scope,
-			unobserved: 0,
-			ready: 0,
 			offered: this.#issued.size,
 			consumed: this.#consumed.size,
 			sourceTokens: this.#lastUse?.originalInputTokens ?? 0,
 			noteTokens: this.#lastUse?.substitutedInputTokens ?? 0,
-			reflection: "idle",
 			lastCommit: this.#lastCommit,
 			lastReceipt: this.#lastReceipt,
 			lastReason: this.#lastReason,

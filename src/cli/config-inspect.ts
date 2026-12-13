@@ -34,7 +34,7 @@ import { loadProjectRules } from "../domains/context/project-rules.js";
 import { listExtensionEntries } from "../domains/extensions/listing.js";
 import { extensionSnapshotFor } from "../domains/extensions/snapshot-access.js";
 import { defaultScopedResourceRoots } from "../domains/hub/common-loader.js";
-import { loadMemoryRecordsSync, memoryStorePath } from "../domains/memory/store.js";
+import { memoryStorePath, readMemoryStoreSnapshot } from "../domains/memory/store.js";
 import { loadUserHooks } from "../domains/middleware/hooks.js";
 import { readHookSources } from "../domains/middleware/hooks-io.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
@@ -520,7 +520,7 @@ function inspectSafetyAndMemory(cwd: string, graph: CustomizationGraph): void {
 	}
 	try {
 		const path = memoryStorePath(pancodeDataDir());
-		const records = existsSync(path) ? loadMemoryRecordsSync(pancodeDataDir()) : [];
+		const records = existsSync(path) ? readMemoryStoreSnapshot(pancodeDataDir()).records : [];
 		graph.entries.push({
 			category: "memory",
 			id: "memory-store",

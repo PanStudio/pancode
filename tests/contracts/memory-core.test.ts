@@ -96,7 +96,6 @@ import { MemoryRuntime } from "../../src/domains/memory/runtime.js";
 import {
 	insertMemoryRecordIfAbsent,
 	loadMemoryRecords,
-	loadMemoryRecordsSync,
 	memoryStorePath,
 	readMemoryStoreSnapshot,
 } from "../../src/domains/memory/store.js";
@@ -2644,10 +2643,6 @@ describe("memory forget primitive (M1)", () => {
 		);
 
 		deepStrictEqual(await idsOf(dataDir), [r2.record.id]);
-		deepStrictEqual(
-			loadMemoryRecordsSync(dataDir).map((r) => r.id),
-			[r2.record.id],
-		);
 		deepStrictEqual(
 			readMemoryStoreSnapshot(dataDir).records.map((r) => r.id),
 			[r2.record.id],

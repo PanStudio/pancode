@@ -9,6 +9,7 @@ export type TaskMemoryRouteInfo = {
 	thinkingLevel: ThinkingLevel | null;
 } & ({ source: "slot"; connection: string } | { source: "chat"; connection: string | null });
 
+import type { TaskMemorySpendSummary } from "../telemetry/index.js";
 import type { BackgroundSkipReason } from "./background-budget.js";
 import { BACKGROUND_SKIP_REASONS } from "./background-budget.js";
 import type { RetentionStatus } from "./completion-retention.js";
@@ -22,7 +23,6 @@ import type {
 } from "./memory-events.js";
 import type { TaskMemorySnapshot } from "./task-bank.js";
 import type { TaskMemoryPolicyDecision, TaskMemoryPolicyReason } from "./task-memory-policy.js";
-import type { TaskMemorySpendSummary } from "./task-memory-spend.js";
 
 export type TaskMemoryTier = "rules" | "llm";
 
