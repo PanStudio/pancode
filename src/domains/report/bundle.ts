@@ -234,7 +234,7 @@ interface TranscriptExcerpt {
  * results only with `toolOutput`. Every part left out is a placeholder line or block, so the excerpt never looks
  * complete when it is not.
  */
-export function transcriptExcerpt(
+function transcriptExcerpt(
 	entries: ReadonlyArray<SessionEntry>,
 	options: { turns: number; toolOutput: boolean; identity: LocalIdentity; leafTurnId?: string },
 ): TranscriptExcerpt {

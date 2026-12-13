@@ -62,7 +62,7 @@ export interface ReportTextDeps extends ReportHostDeps {
 const REPORT_TEXT_BODY_LINES = 150;
 
 /** The plan as text: destination, title, the body in a fence, masks, the numbered actions and how to send it. */
-export function formatReportPlanText(plan: ReportPlan, draftId: string, bundle?: BuiltBundle): string {
+function formatReportPlanText(plan: ReportPlan, draftId: string, bundle?: BuiltBundle): string {
 	const body = plan.rendered.body.replace(/\n$/u, "");
 	const fence = body.includes("```") ? "~~~~" : "```";
 	const shownLines = body.split("\n").filter((line) => line.trim() !== "");

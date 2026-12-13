@@ -43,7 +43,7 @@ export function reportWiring(source: ReportWiringSource) {
 export function lazyReportTextHost(deps: ReportTextDeps): ReportTextHost {
 	let loaded: Promise<ReportTextHost> | null = null;
 	const load = (): Promise<ReportTextHost> => {
-		loaded ??= import("./index.js").then(({ createReportTextHost }) => createReportTextHost(deps));
+		loaded ??= import("./text-flow.js").then(({ createReportTextHost }) => createReportTextHost(deps));
 		return loaded;
 	};
 	return {
