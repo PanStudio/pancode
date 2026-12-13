@@ -65,28 +65,36 @@ export function prepareJobCommand(argv: unknown, cwd: string): Extract<JobRunner
 					.filter(Boolean)
 					.map((directory) => resolve(cwd, directory, name));
 	let file: string | null = null;
+	let resolved: string | null = null;
 	for (const candidate of candidates) {
 		try {
 			accessSync(candidate, constants.X_OK);
 			if (statSync(candidate).isFile()) {
-				file = realpathSync(candidate);
+				resolved = realpathSync(candidate);
+				file = candidate;
 				break;
 			}
 		} catch {
 			/* A missing PATH candidate is not an executable (#411). */
 		}
 	}
-	if (file === null)
+	if (file === null || resolved === null)
 		throw new Error(`job: executable '${name}' is unavailable; install or select it explicitly before creating a job.`);
 	// A relative executable must stay in the creator's workspace after symlinks resolve.
 	if (!isAbsolute(name) && (name.includes("/") || name.includes("\\"))) {
-		const rel = relative(cwd, file);
+		let canonicalCwd: string;
+		try {
+			canonicalCwd = realpathSync(cwd);
+		} catch {
+			canonicalCwd = cwd;
+		}
+		const rel = relative(canonicalCwd, resolved);
 		if (relativePathEscapes(rel)) throw new Error("job: the relative executable resolves outside the creator workspace.");
 	}
 	return Object.freeze({
 		kind: "command",
 		argv: Object.freeze([file, ...words.slice(1)]),
-		executableSha256: executableHash(file),
+		executableSha256: executableHash(resolved),
 	});
 }
 
@@ -121,9 +129,8 @@ function attestSingleCommand(command: { readonly argv: readonly string[]; readon
 	if (
 		!file ||
 		!isAbsolute(file) ||
-		realpathSync(file) !== file ||
 		!command.executableSha256 ||
-		executableHash(file) !== command.executableSha256
+		executableHash(realpathSync(file)) !== command.executableSha256
 	)
 		throw new Error(
 			"Job executable identity changed or is unavailable; create a newly admitted job for the current executable.",
@@ -186,8 +193,19 @@ export function jobCommandEffect(runner: JobRunner, cwd: string): readonly HostE
 		let argv = command.argv;
 		const head = argv[0];
 		if (head !== undefined && isAbsolute(head)) {
-			const rel = relative(canonicalCwd, head);
-			if (rel !== "" && !relativePathEscapes(rel)) argv = [`./${rel.replace(/\\/gu, "/")}`, ...argv.slice(1)];
+			// Only rewrite to a workspace-local ./ path when the resolved target stays inside the workspace.
+			let resolvedHead = head;
+			try {
+				resolvedHead = realpathSync(head);
+			} catch {
+				/* Keep the recorded path when the target cannot be resolved during projection. */
+			}
+			const resolvedRel = relative(canonicalCwd, resolvedHead);
+			if (resolvedRel !== "" && !relativePathEscapes(resolvedRel)) {
+				const headRel = relative(canonicalCwd, head);
+				const rel = headRel !== "" && !relativePathEscapes(headRel) ? headRel : resolvedRel;
+				argv = [`./${rel.replace(/\\/gu, "/")}`, ...argv.slice(1)];
+			}
 		}
 		return {
 			label: index === 0 ? "scheduled command" : `scheduled condition ${index + 1} command`,

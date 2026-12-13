@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A scheduled `job` command starts the program through the path it was found at, so a virtualenv Python or a command such as `kubectl` that links to a multi-call program runs as itself.
 - Starting a compete or applying a compete winner no longer deletes another compete group whose session ended, so a judged winner waiting for confirmation keeps its worktree.
 - Cancelling a dispatch while its parallel workers are still starting stops them, and a council round in which one member fails stops the other members instead of leaving them running.
 - grep and find respect `.gitignore` inside the worktrees of dispatched and compete workers, and a project inside a folder named like `build` or `dist` keeps those folders excluded from searches.
