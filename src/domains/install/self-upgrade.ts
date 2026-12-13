@@ -67,15 +67,16 @@ export async function planSelfUpgrade(options: PlanSelfUpgradeOptions): Promise<
 	// The target's version only names the package spec; this asks whether the layout qualifies.
 	const deferred = !installation.installer && deferredUpdateTarget(installation, runningVersion) !== null;
 	if (!deferred && !selfUpgradable(installation)) {
-		const manual = {
-			status: "manual" as const,
-			current: runningVersion,
-			installation,
-			command: installationCommand(installation, "upgrade"),
-		};
 		// A checkout updates through git, an unidentified layout has no package manager to ask about, and Homebrew and
 		// WinGet publish on their own schedule, so the npm registry says nothing about what they would install.
-		if (!["npm", "pnpm", "bun"].includes(installation.kind)) return manual;
+		if (!["npm", "pnpm", "bun"].includes(installation.kind)) {
+			return {
+				status: "manual",
+				current: runningVersion,
+				installation,
+				command: installationCommand(installation, "upgrade"),
+			};
+		}
 		// The owning package manager is named only when the channel has a newer version for it to install.
 		const available = await (options.fetchVersion ?? fetchReleaseVersion)(
 			upgradeChannel(installation, runningVersion),
@@ -89,7 +90,14 @@ export async function planSelfUpgrade(options: PlanSelfUpgradeOptions): Promise<
 				: null;
 		if (available === null || comparison === null)
 			return { status: "unavailable", current: runningVersion, installation };
-		return comparison <= 0 ? { status: "current", current: runningVersion, available, installation } : manual;
+		return comparison <= 0
+			? { status: "current", current: runningVersion, available, installation }
+			: {
+					status: "manual",
+					current: runningVersion,
+					installation,
+					command: installationCommand(installation, "upgrade", available),
+				};
 	}
 	const pin = installation.installer?.versionPin;
 	if (pin) {
