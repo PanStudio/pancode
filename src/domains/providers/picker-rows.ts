@@ -204,7 +204,7 @@ function buildFavoriteRankMap(favorites: ReadonlyArray<string>, cycleSet: Readon
 	// Exact connection/model entries in cycleSet pin rows as favourites after explicit settings favourites (#61).
 	for (let i = 0; i < cycleSet.length; i++) {
 		const ref = cycleSet[i];
-		if (ref !== undefined && ref.includes("/") && !ranks.has(ref)) {
+		if (ref?.includes("/") && !ranks.has(ref)) {
 			ranks.set(ref, favorites.length + i);
 		}
 	}

@@ -81,8 +81,7 @@ export function orderPickerRows(rows: ReadonlyArray<PickerRow>): PickerRow[] {
 			a.index - b.index,
 	);
 	rest.sort(
-		(a, b) =>
-			(byConnection.get(a.row.connection) ?? 0) - (byConnection.get(b.row.connection) ?? 0) || a.index - b.index,
+		(a, b) => (byConnection.get(a.row.connection) ?? 0) - (byConnection.get(b.row.connection) ?? 0) || a.index - b.index,
 	);
 	return [...short, ...rest].map(({ row }) => row);
 }

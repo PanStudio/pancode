@@ -498,7 +498,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			session !== undefined && session.connection !== null
 				? {
 						connection: session.connection,
-						...(session.model !== null ? { model: session.model } : {}),
+						model: session.model,
 						thinkingLevel: session.thinkingLevel,
 					}
 				: undefined;

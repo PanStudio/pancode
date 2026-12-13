@@ -237,8 +237,14 @@ export function ModelList({
 			) : null}
 			<p className="model-list__keys" aria-hidden="true">
 				<kbd>↑</kbd>
-				<kbd>↓</kbd> move{expandable ? <> · <kbd>Tab</kbd> {state.view === "short" ? "all" : "short"}</> : null} ·{" "}
-				<kbd>←</kbd>
+				<kbd>↓</kbd> move
+				{expandable ? (
+					<>
+						{" "}
+						· <kbd>Tab</kbd> {state.view === "short" ? "all" : "short"}
+					</>
+				) : null}{" "}
+				· <kbd>←</kbd>
 				<kbd>→</kbd> thinking · <kbd>Enter</kbd> apply
 			</p>
 		</div>

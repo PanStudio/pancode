@@ -187,8 +187,7 @@ function renderModelOverlayLines(input: {
 			? input.switchCost({ connection: selected.connection, model: selected.model })
 			: null;
 	const naturalDetail = selected
-		? formatModelDetail(selected, width, Number.POSITIVE_INFINITY, cost, detailDepth, input.selectedThinkingLevel)
-				.length
+		? formatModelDetail(selected, width, Number.POSITIVE_INFINITY, cost, detailDepth, input.selectedThinkingLevel).length
 		: 1;
 	// Header, divider, position row and the blank row above the detail.
 	const budget =
@@ -201,8 +200,7 @@ function renderModelOverlayLines(input: {
 				width,
 				searching
 					? {
-							remedy:
-								hidden > 0 ? `Tab searches all ${allCount} matches, or Esc clears the filter` : "Esc clears the filter",
+							remedy: hidden > 0 ? `Tab searches all ${allCount} matches, or Esc clears the filter` : "Esc clears the filter",
 						}
 					: { remedy: "Type to search, or press Tab to list every model" },
 			),
@@ -226,10 +224,7 @@ function renderModelOverlayLines(input: {
 						end: position?.end ?? matches.length,
 						total: matches.length,
 						unit: "models",
-						keys: [
-							...(position !== null ? ["PgUp/PgDn page"] : []),
-							...(hidden > 0 ? [`Tab shows all ${allCount}`] : []),
-						],
+						keys: [...(position !== null ? ["PgUp/PgDn page"] : []), ...(hidden > 0 ? [`Tab shows all ${allCount}`] : [])],
 					},
 					width,
 				),
@@ -562,9 +557,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 			(this.selectedRow()?.thinkingLevels.length ?? 0) > 1 ? [{ key: GLYPH.leftRight, verb: "thinking" }] : [];
 		// A narrow rail keeps its last extras, so r and R lead here to be the first to go.
 		return this.query.length > 0
-			? buildResponsiveHint([FILTER_HINT, use, ...thinking, { key: "Tab", verb: "focus/all" }], "clear filter")(
-					innerWidth,
-				)
+			? buildResponsiveHint([FILTER_HINT, use, ...thinking, { key: "Tab", verb: "focus/all" }], "clear filter")(innerWidth)
 			: buildResponsiveHint([
 					{ key: "r", verb: "refresh connection", short: "refresh" },
 					{ key: "R", verb: "refresh all" },

@@ -1004,6 +1004,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		auth: "Authentication",
 		usage: "Usage",
 		"context-view": "Context",
+		"whats-new": "What's new",
 		"context-reset": "Context reset",
 		"thinking-level": "Thinking level",
 		tasks: "Tasks",

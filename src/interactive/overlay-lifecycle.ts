@@ -505,6 +505,15 @@ function createWhatsNewOpener(
 	};
 }
 
+/** One-shot pages never come back after another overlay closes, and an empty queue has nothing to navigate (#54). */
+function overlayRestorable(
+	state: OverlayState,
+	chat: Pick<OverlayLifecycleRuntimeDeps["app"]["chat"], "queueEntries">,
+): boolean {
+	if (state === "tour" || state === "whats-new") return false;
+	return state !== "queue-navigator" || chat.queueEntries().length > 0;
+}
+
 function localAskUserControlCallbacks(
 	chat: Pick<OverlayLifecycleRuntimeDeps["app"]["chat"], "attach">,
 	getAskUser: () => OverlayAskUserLifecycle | null,
@@ -602,10 +611,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			overlayPermission?.retryPending();
 			deps.onOverlayClosed?.();
 		},
-		restorable: (state) =>
-			state !== "tour" &&
-			state !== "whats-new" &&
-			(state !== "queue-navigator" || deps.app.chat.queueEntries().length > 0),
+		restorable: (state) => overlayRestorable(state, deps.app.chat),
 	});
 	const closeOverlay = overlayTransitions.close;
 	let disposed = false;

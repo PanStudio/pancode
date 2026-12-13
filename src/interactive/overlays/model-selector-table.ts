@@ -231,15 +231,12 @@ function formatModelCell(
 	const idWidth = visibleWidth(id);
 	const suffix = ` (${distinctName})`;
 	const styleSuffixNormal = (text: string): string =>
-		selected
-			? theme.style("annotation", text, { bg: "selectionBackground" })
-			: theme.fg("muted", text, state);
+		selected ? theme.style("annotation", text, { bg: "selectionBackground" }) : theme.fg("muted", text, state);
 	const styleSuffixBold = (text: string): string =>
 		selected
 			? theme.style("annotation", text, { bold: true, bg: "selectionBackground" })
 			: theme.style("menuOption", text, { bold: true, state });
-	const styleSuffix = (text: string): string =>
-		paintWithMatches(text, matchWords, styleSuffixNormal, styleSuffixBold);
+	const styleSuffix = (text: string): string => paintWithMatches(text, matchWords, styleSuffixNormal, styleSuffixBold);
 	if (idWidth + visibleWidth(suffix) <= maxWidth) return `${styleId(id)}${styleSuffix(suffix)}`;
 	const nameRoom = maxWidth - idWidth - 3;
 	if (nameRoom >= 2) {
@@ -359,13 +356,7 @@ export function modelTableLines(
 		const selected = index === selectedIndex;
 		const pointer = selected ? theme.style("selectedOption", GLYPH.cursor, { bg: "selectionBackground" }) : " ";
 		const matchWords = on === "model" || on === "name" ? words : [];
-		const model = formatModelCell(
-			row,
-			Math.max(1, layout.modelWidth - MODEL_COL_GUTTER),
-			selected,
-			theme,
-			matchWords,
-		);
+		const model = formatModelCell(row, Math.max(1, layout.modelWidth - MODEL_COL_GUTTER), selected, theme, matchWords);
 		return [
 			`${pointer} ${activeMark(row)} ${model}`,
 			contextCell(row),

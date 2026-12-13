@@ -232,9 +232,7 @@ export function safePickerRowProjection(row: PickerRow): AcpPickerRow | null {
 		funding: row.funding,
 		dataClass: { class: row.dataClass.class, source: row.dataClass.source },
 		contextWindow:
-			row.contextWindow !== null && Number.isFinite(row.contextWindow) && row.contextWindow > 0
-				? row.contextWindow
-				: null,
+			row.contextWindow !== null && Number.isFinite(row.contextWindow) && row.contextWindow > 0 ? row.contextWindow : null,
 		caps: { tools: row.caps.tools, images: row.caps.images, reasoning: row.caps.reasoning },
 		thinkingLevels: row.thinkingLevels.filter((level) => ACP_THINKING_LEVEL_SET.has(level)),
 		selectable: row.selectable,

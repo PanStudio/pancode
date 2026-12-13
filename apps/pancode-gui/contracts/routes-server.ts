@@ -19,7 +19,10 @@ import { defineRoute, get, operationParams, post } from "./route-schema.js";
 import { routes as runtimeRoutes } from "./runtime-routes.js";
 
 const toolParams = Type.Object({ programId: Id }, { additionalProperties: false });
-const WhatsNewQuery = Type.Object({ since: Type.Optional(Type.String({ maxLength: 64 })) }, { additionalProperties: false });
+const WhatsNewQuery = Type.Object(
+	{ since: Type.Optional(Type.String({ maxLength: 64 })) },
+	{ additionalProperties: false },
+);
 const WhatsNewSection = Type.Object(
 	{ version: Type.String(), date: Type.Union([Type.String(), Type.Null()]), markdown: Type.String() },
 	{ additionalProperties: false },

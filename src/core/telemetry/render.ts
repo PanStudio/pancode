@@ -59,7 +59,10 @@ export function renderUsdSetting(value: number): string {
 
 function renderRatePerMillion(value: number): string {
 	if (!Number.isFinite(value) || value <= 0) return "$0";
-	return `$${value.toFixed(2).replace(/\.00$/u, "").replace(/(\.\d)0$/u, "$1")}`;
+	return `$${value
+		.toFixed(2)
+		.replace(/\.00$/u, "")
+		.replace(/(\.\d)0$/u, "$1")}`;
 }
 
 /** Input and output USD rates per million tokens, trimmed to at most two decimals (`$3/$15`, `$0.15/$0.6`, #61). */

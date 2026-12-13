@@ -51,10 +51,7 @@ export function visibleModelMatches(rows: readonly PickerRow[], state: ModelList
 }
 
 /** Initial state on picker open: short list, empty query, active model highlighted (#61). */
-export function initialModelListState(
-	rows: readonly PickerRow[],
-	activeThinking?: ThinkingLevel,
-): ModelListState {
+export function initialModelListState(rows: readonly PickerRow[], activeThinking?: ThinkingLevel): ModelListState {
 	const scoped = rowsForView(rows, "short");
 	const active = scoped.find((row) => row.mark === "active") ?? rows.find((row) => row.mark === "active");
 	const first = active ?? scoped[0] ?? null;
@@ -76,11 +73,7 @@ function keepOrFirst(matches: readonly PickerMatch[], current: string | null): s
 }
 
 /** Update the filter query, keeping the selected row when it still matches (#61). */
-export function setModelListQuery(
-	state: ModelListState,
-	rows: readonly PickerRow[],
-	query: string,
-): ModelListState {
+export function setModelListQuery(state: ModelListState, rows: readonly PickerRow[], query: string): ModelListState {
 	const next: ModelListState = { ...state, query };
 	const matches = visibleModelMatches(rows, next);
 	return { ...next, selectedValue: keepOrFirst(matches, state.selectedValue) };

@@ -165,10 +165,7 @@ export function formatModelDetail(
 	const residencyLines =
 		withFacts && residency && row.residency
 			? wrapTextWithAnsi(
-					theme.fg(
-						RESIDENCY_TONES[row.residency],
-						`${residency}${row.loadStateDetail ? ` (${row.loadStateDetail})` : ""}`,
-					),
+					theme.fg(RESIDENCY_TONES[row.residency], `${residency}${row.loadStateDetail ? ` (${row.loadStateDetail})` : ""}`),
 					width,
 				).slice(0, 2)
 			: [];

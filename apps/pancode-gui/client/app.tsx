@@ -50,9 +50,9 @@ import {
 } from "./shell/shell-model.js";
 import { canAutoReloadStale, staleBundle } from "./shell/stale-bundle-model.js";
 import { useApplyTheme } from "./shell/theme.js";
+import { WindowTitlebar } from "./shell/WindowTitlebar.js";
 import { whatsNewSince } from "./shell/whats-new-model.js";
 import { onWhatsNewRequest, whatsNewQuery } from "./shell/whats-new-query.js";
-import { WindowTitlebar } from "./shell/WindowTitlebar.js";
 import { appWindow, launchedPath, openAppWindow, whenFocused } from "./shell/windows.js";
 import type { WizardExit } from "./wizard/Wizard.js";
 import type { WizardMode } from "./wizard/wizard-model.js";
