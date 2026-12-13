@@ -225,7 +225,7 @@ function positive(value: unknown): number {
  * Shared with the session pre-warm, which is another call billed beside the
  * session rather than inside it.
  */
-export function sideQuestionUsage(raw: unknown): SideQuestionUsage | null {
+function sideQuestionUsage(raw: unknown): SideQuestionUsage | null {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
 	const usage = raw as Partial<Usage> & { reasoning?: number };
 	const { input, output, cacheRead, cacheWrite, reasoning, totalTokens, observed } = normalizeTokenUsage(
@@ -346,7 +346,7 @@ const PENDING_TOOL_RESULT_TEXT = "No result yet: this tool call was still runnin
  * aborted assistant is never closed either, because Pi's transform drops that
  * message but keeps the results after it, and an orphan result is a 400.
  */
-export function closePendingToolCalls(messages: ReadonlyArray<AgentMessage>, midTurn: boolean): AgentMessage[] {
+function closePendingToolCalls(messages: ReadonlyArray<AgentMessage>, midTurn: boolean): AgentMessage[] {
 	const out = [...messages];
 	if (!midTurn) return out;
 	const answered = new Set<unknown>();

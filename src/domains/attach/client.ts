@@ -272,7 +272,6 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 			const hints: string[] = [];
 			if (c.permitted.handover) hints.push(":handover <linkId>");
 			if (c.permitted.reclaim) hints.push(":reclaim");
-			if (c.permitted.rescueHeadless) hints.push(":rescue");
 			if (c.permitted.stop) hints.push(":stop");
 			if (hints.length > 0) lines.push(`  actions: ${hints.join(", ")}`);
 			return lines;
@@ -457,10 +456,6 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 		if (id !== undefined) return { problem: ":reclaim takes no arguments" };
 		return { command: { type: "control.reclaim" } };
 	}
-	if (verb === "rescue") {
-		if (id !== undefined) return { problem: ":rescue takes no arguments" };
-		return { command: { type: "control.rescue" } };
-	}
 	if (verb === "handover") {
 		if (id === undefined || rest.length > 0) return { problem: ":handover takes one target linkId (see :control)" };
 		const held = holderGrantId(view, "hand over control");
@@ -506,7 +501,7 @@ export function attachInputCommand(line: string, view: AttachClientView): Attach
 	if (verb !== "approve" && verb !== "deny")
 		return {
 			problem:
-				"client commands are :approve [id], :deny [id], :reply [id] <answer>, :brief, :ask <question>, :interrupt, :control, :handover <linkId>, :reclaim, :rescue, :stop, :quit",
+				"client commands are :approve [id], :deny [id], :reply [id] <answer>, :brief, :ask <question>, :interrupt, :control, :handover <linkId>, :reclaim, :stop, :quit",
 		};
 	if (rest.length > 0) return { problem: `:${verb} takes one request id` };
 	if (view.control !== null) {

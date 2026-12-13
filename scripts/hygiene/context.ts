@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { execFileSync, spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
 
 export const root = resolvePackageRoot(import.meta.url);
@@ -72,26 +72,4 @@ export function gitIgnored(paths: ReadonlyArray<string>): Set<string> {
 		// `git check-ignore` exits 1 when nothing matched, which is the clean case.
 		return new Set();
 	}
-}
-
-export const TIER_EXEMPT = new Set([
-	"src/core/presentation-tier.ts",
-	"src/interactive/transcript-detail.ts",
-	"src/interactive/overlays/settings-presentation.ts",
-]);
-
-export function tierScanFiles(): string[] {
-	const walk = (dir: string): string[] =>
-		readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-			const full = join(dir, entry.name);
-			if (entry.isDirectory()) return walk(full);
-			return entry.isFile() && entry.name.endsWith(".ts") ? [full] : [];
-		});
-	const cli = join(root, "src/cli");
-	return [
-		...walk(join(root, "src/interactive")),
-		...readdirSync(cli)
-			.filter((name) => /^fleet-.*\.ts$/u.test(name))
-			.map((name) => join(cli, name)),
-	].filter((file) => !TIER_EXEMPT.has(relative(root, file)));
 }

@@ -16,22 +16,12 @@
  * inside one dependency. Runs on Linux with GNU tar, gzip and unzip.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import {
-	chmodSync,
-	createReadStream,
-	createWriteStream,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { chmodSync, createWriteStream, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+import { pinnedFetch, sha256File } from "../build/pinned-zig.mjs";
 import { pnpmArgv } from "../ci/pnpm.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -40,27 +30,14 @@ export const TARGETS = Object.keys(runtime.targets);
 
 export const bundleName = (version, target) => `pancode-${version}-${target}.tar.gz`;
 
-export async function sha256File(file) {
-	const hash = createHash("sha256");
-	await pipeline(createReadStream(file), hash);
-	return hash.digest("hex");
-}
+export { sha256File };
 
 /** The pinned Node archive for `target`, downloaded once into `cache` and checked against its pin on every use. */
 async function nodeArchive(target, cache) {
 	const { url, sha256 } = runtime.targets[target];
-	const file = join(cache, basename(url));
-	if (!existsSync(file)) {
-		const response = await fetch(url);
-		if (!response.ok || !response.body) throw new Error(`${url}: HTTP ${response.status}`);
-		await pipeline(response.body, createWriteStream(`${file}.part`));
-		renameSync(`${file}.part`, file);
-	}
-	if ((await sha256File(file)) !== sha256) {
-		rmSync(file);
-		throw new Error(`${file} does not match the SHA-256 pinned in scripts/release/node-runtime.json`);
-	}
-	return file;
+	return pinnedFetch(url, sha256, join(cache, basename(url)), {
+		label: `${basename(url)} (pinned in scripts/release/node-runtime.json)`,
+	});
 }
 
 /** Unpacks the parts of a Node archive a bundle carries: the binary, npm and the license. */
@@ -268,5 +245,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		mtime,
 		...(targets.length ? { targets: targets.map((target) => (target === "host" ? hostTarget() : target)) } : {}),
 	});
-	for (const name of built) console.log(`${await sha256File(join(resolve(out), name))}  ${name}`);
+	for (const name of built) console.log(`${sha256File(join(resolve(out), name))}  ${name}`);
 }

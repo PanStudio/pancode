@@ -33,6 +33,6 @@ In the interactive TUI, open `/hub plugins` to browse plugins, press Enter on an
 
 ## Choose the right kind of extension
 
-A plugin carries content. An extension is code that runs in its own process, declares everything it may do, and loads only after you approve those capabilities; manage it with `pancode extensions`. The runtime is sandboxed where the host has a backend. Project extensions also need `pancode config trust extensions`. See [the extension tutorial](/tutorials/write-an-extension-with-declared-capabilities.html). Adding or changing an extension's command tool needs a restart; `/reload hub` refreshes plugin content and never changes tool schemas.
+A plugin carries content. An extension is code that runs in its own process, declares everything it may do, and loads only after you approve those capabilities; manage it with `pancode hub`. The runtime is sandboxed where the host has a backend. Project extensions also need `pancode config trust extensions`. See [the extension tutorial](/tutorials/write-an-extension-with-declared-capabilities.html). Adding or changing an extension's command tool needs a restart; `/reload hub` refreshes plugin content and never changes tool schemas.
 
 See [PanHub](/docs/guide/panhub.html) for everyday PanHub controls. The full plugin guide covers private catalogs and package authoring.

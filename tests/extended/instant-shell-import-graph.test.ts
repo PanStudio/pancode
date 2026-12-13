@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { Metafile } from "esbuild";
 
 const root = resolve(import.meta.dirname, "../..");
-const buildDirectory = process.env.PANCODE_TEST_BUILD_DIR ?? "dist";
+const buildDirectory = "dist";
 // The 0.6.2 sprint measured Effect at 55-117 ms per cold first use and cut it.
 // An externalized import evades a byte count, so both input and external paths
 // are checked for every eagerly loaded chunk.

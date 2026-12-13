@@ -19,8 +19,26 @@ type JsonObject = { [key: string]: Json };
 const MIN_REPEATS = 3;
 const MIN_LENGTH = 64;
 /** Only structured shapes are hoisted; a repeated string or number schema stays inline, where a generated client reads it as a primitive. */
-const structured = (key: string) =>
-	/^\{"(?:anyOf|enum|items|properties)"/.test(key) || /,"(?:anyOf|enum|items|properties)":/.test(key);
+const STRUCTURED_KEYWORDS = ["properties", "patternProperties", "anyOf", "oneOf", "allOf", "enum", "items"] as const;
+const SCHEMA_MAP_KEYWORDS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
+const SCHEMA_ARRAY_KEYWORDS = new Set(["anyOf", "oneOf", "allOf", "prefixItems"]);
+const SCHEMA_SINGLE_KEYWORDS = new Set([
+	"additionalProperties",
+	"contains",
+	"not",
+	"if",
+	"then",
+	"else",
+	"propertyNames",
+	"contentSchema",
+	"unevaluatedItems",
+	"unevaluatedProperties",
+]);
+
+function structured(key: string): boolean {
+	const parsed = JSON.parse(key) as Json;
+	return isObject(parsed) && STRUCTURED_KEYWORDS.some((keyword) => Object.hasOwn(parsed, keyword));
+}
 
 const isObject = (value: Json | undefined): value is JsonObject =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
@@ -120,14 +138,21 @@ export function hoistSharedSchemas<T extends object>(input: T): T {
 	const slots = schemaSlots(document);
 	const counts = new Map<string, number>();
 	const count = (node: Json) => {
-		if (Array.isArray(node)) {
-			for (const item of node) count(item);
-			return;
-		}
 		if (!isObject(node)) return;
 		const key = canonical(node);
 		counts.set(key, (counts.get(key) ?? 0) + 1);
-		for (const value of Object.values(node)) count(value);
+		for (const [keyword, value] of Object.entries(node)) {
+			if (SCHEMA_MAP_KEYWORDS.has(keyword)) {
+				if (isObject(value)) for (const subschema of Object.values(value)) count(subschema);
+			} else if (SCHEMA_ARRAY_KEYWORDS.has(keyword)) {
+				if (Array.isArray(value)) for (const subschema of value) count(subschema);
+			} else if (keyword === "items") {
+				if (Array.isArray(value)) for (const subschema of value) count(subschema);
+				else if (isObject(value)) count(value);
+			} else if (SCHEMA_SINGLE_KEYWORDS.has(keyword)) {
+				if (isObject(value)) count(value);
+			}
+		}
 	};
 	for (const slot of slots) count(slot.parent[slot.key] as Json);
 	// A named component is the home of its own shape: an inline copy of Problem references Problem.
@@ -147,11 +172,28 @@ export function hoistSharedSchemas<T extends object>(input: T): T {
 	}
 	const hoisted: JsonObject = {};
 	const transform = (node: Json, home: boolean): Json => {
-		if (Array.isArray(node)) return node.map((item) => transform(item, false));
 		if (!isObject(node)) return node;
 		const name = home ? undefined : names.get(canonical(node));
 		const body: JsonObject = {};
-		for (const [key, value] of Object.entries(node)) body[key] = transform(value, false);
+		for (const [keyword, value] of Object.entries(node)) {
+			if (SCHEMA_MAP_KEYWORDS.has(keyword) && isObject(value)) {
+				const map: JsonObject = {};
+				for (const [prop, subschema] of Object.entries(value)) map[prop] = transform(subschema, false);
+				body[keyword] = map;
+			} else if (SCHEMA_ARRAY_KEYWORDS.has(keyword) && Array.isArray(value)) {
+				body[keyword] = value.map((subschema) => transform(subschema, false));
+			} else if (keyword === "items") {
+				body[keyword] = Array.isArray(value)
+					? value.map((subschema) => transform(subschema, false))
+					: isObject(value)
+						? transform(value, false)
+						: value;
+			} else if (SCHEMA_SINGLE_KEYWORDS.has(keyword) && isObject(value)) {
+				body[keyword] = transform(value, false);
+			} else {
+				body[keyword] = value;
+			}
+		}
 		if (name === undefined) return body;
 		if (!(name in components) && !(name in hoisted)) hoisted[name] = body;
 		return { $ref: `#/components/schemas/${name}` };

@@ -6,6 +6,7 @@ import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join as joinPath, posix, win32 } from "node:path";
 import type { FileCompletion, PathCompletion } from "../../contracts/sessions.js";
+import { wslMountRoot } from "../launcher/windows.js";
 
 /**
  * Where the server runs decides which typed paths mean something. A WSL host also understands the
@@ -38,11 +39,11 @@ export function detectPathHost(
 			}
 		}
 	}
-	// The drive mount root is configurable in /etc/wsl.conf ([automount] root); /mnt is the default.
+	// The drive mount root is configurable in /etc/wsl.conf ([automount] root); read the active mount table.
 	return {
 		platform,
 		home: homedir(),
-		wsl: wsl ? { distro: env.WSL_DISTRO_NAME || null, mountRoot: "/mnt" } : null,
+		wsl: wsl ? { distro: env.WSL_DISTRO_NAME || null, mountRoot: wslMountRoot() } : null,
 	};
 }
 
@@ -111,11 +112,13 @@ function parsePathInput(rawInput: string, host: PathHost): ParsedPathInput {
 	const partial = cut < 0 ? input : input.slice(cut + 1);
 	const parentPath = parentDisplay ? toServerPath(parentDisplay, host) : null;
 	const inputPath = toServerPath(input, host);
-	const mountRoot = host.wsl?.mountRoot;
+	const mountPrefix = host.wsl?.mountRoot.replace(/\/+$/u, "");
 	const onWindowsDrive =
 		windowsHost ||
 		style === "windows" ||
-		(mountRoot !== undefined && parentPath !== null && new RegExp(`^${mountRoot}/[a-z](/|$)`).test(parentPath));
+		(mountPrefix !== undefined &&
+			parentPath !== null &&
+			new RegExp(`^${mountPrefix.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}/[a-z](/|$)`).test(parentPath));
 	return { parentDisplay, parentPath, inputPath, partial, separator, caseInsensitive: onWindowsDrive, style };
 }
 

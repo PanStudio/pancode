@@ -8,8 +8,7 @@
  */
 import { ok, strictEqual } from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { initializePancodeHome } from "../../src/core/init.js";
@@ -17,67 +16,11 @@ import { resetXdgCache } from "../../src/core/xdg.js";
 import type { RunEnvelope } from "../../src/domains/dispatch/types.js";
 import type { SettledRunRecord } from "../../src/domains/telemetry/index.js";
 import { readRunJournal } from "./run-journal.js";
-import { dropGeneratedToolEnv, scratchPancodeEnvVars, writeOfflineHubIndexSettings } from "./scratch-env.js";
+import { scratchPancodeEnvVars, writeOfflineHubIndexSettings } from "./scratch-env.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const CLI = join(ROOT, "dist", "cli", "index.js");
 const SOURCE_CLI = join(ROOT, "src", "cli", "index.ts");
-
-let privateCli: string | null = null;
-
-/**
- * A private copy of the built CLI, for a test that must survive another session
- * rebuilding `dist/` mid-run. Only the bundle is copied; the package files it
- * reads at runtime are linked, so the copy resolves as its own package root.
- * It lives under the run's temp root, which the harness removes at exit.
- */
-export function privateCliCopy(): string {
-	if (privateCli !== null) return privateCli;
-	const root = mkdtempSync(join(tmpdir(), "pancode-private-cli-"));
-	const dist = join(ROOT, "dist");
-	cpSync(dist, join(root, "dist"), {
-		recursive: true,
-		// The GUI bundle stays in: doctor checks every file dist/build.json names.
-		filter: (source) => !source.endsWith(".map") && !/metafile[^/]*\.json$/u.test(source),
-	});
-	copyFileSync(join(ROOT, "package.json"), join(root, "package.json"));
-	for (const entry of ["node_modules", "src", "hub", "models", "docs", "damage-control-rules.yaml"]) {
-		symlinkSync(join(ROOT, entry), join(root, entry));
-	}
-	privateCli = join(root, "dist", "cli", "index.js");
-	return privateCli;
-}
-
-export interface HeadlessScratch {
-	root: string;
-	configDir: string;
-	stateDir: string;
-	env: NodeJS.ProcessEnv;
-	cleanup(): void;
-}
-
-/** A throwaway home initialized directly, ready for a seeded target. */
-export function headlessScratch(prefix: string): HeadlessScratch {
-	const root = mkdtempSync(join(tmpdir(), prefix));
-	const homeEnv = scratchPancodeEnvVars(root, { requireHomePrefix: true });
-	const env: NodeJS.ProcessEnv = dropGeneratedToolEnv({
-		...process.env,
-		NODE_ENV: "test",
-		NO_COLOR: "1",
-		...homeEnv,
-		PANCODE_TEST_OPENAI_KEY: "fixture-key",
-	});
-	initializeScratchHome(root);
-	return {
-		root,
-		configDir: join(root, "config"),
-		stateDir: join(root, "state"),
-		env,
-		cleanup() {
-			rmSync(root, { recursive: true, force: true });
-		},
-	};
-}
 
 export function initializeScratchHome(root: string): void {
 	const homeEnv = scratchPancodeEnvVars(root, { requireHomePrefix: true });

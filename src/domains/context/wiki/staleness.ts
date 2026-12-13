@@ -103,7 +103,7 @@ function sourceContentDigest(content: WikiSourceContent): string {
 	return hash.digest("hex");
 }
 
-function assumeUnchangedPaths(cwd: string): string[] | null {
+function diffSkippedPaths(cwd: string): string[] | null {
 	try {
 		const output = gitExecFileSync(["ls-files", "--full-name", "-v", "-z"], {
 			cwd,
@@ -113,9 +113,9 @@ function assumeUnchangedPaths(cwd: string): string[] | null {
 		});
 		const flagged: string[] = [];
 		for (const entry of splitNullTerminatedPaths(output)) {
-			// Lowercase status tags mark assume-unchanged entries that `git diff` skips.
+			// Lowercase tags mark assume-unchanged entries and `S` marks skip-worktree entries, both skipped by `git diff`.
 			const tag = entry.charCodeAt(0);
-			if (tag >= 97 && tag <= 122 && entry[1] === " ") {
+			if (((tag >= 97 && tag <= 122) || entry[0] === "S") && entry[1] === " ") {
 				flagged.push(entry.slice(2));
 			}
 		}
@@ -173,10 +173,10 @@ function computeStalenessCacheKey(
 ): string | null {
 	const gitRoot = repositoryRoot(workspace);
 	if (gitRoot === null || resolve(gitRoot) !== workspace) return null;
-	const assumeUnchanged = assumeUnchangedPaths(cwd);
+	const diffSkipped = diffSkippedPaths(cwd);
 	const stagedDigest = stagedStatusDigest(cwd);
-	if (assumeUnchanged === null || stagedDigest === null) return null;
-	const inspected = assumeUnchanged.length === 0 ? changedPaths : new Set([...changedPaths, ...assumeUnchanged]);
+	if (diffSkipped === null || stagedDigest === null) return null;
+	const inspected = diffSkipped.length === 0 ? changedPaths : new Set([...changedPaths, ...diffSkipped]);
 	const dirtySig = dirtyPathsSignature(gitRoot, inspected);
 	if (dirtySig === null) return null;
 	const codemapTreeHash = readPancodeState(workspace)?.fingerprint.treeHash ?? "";

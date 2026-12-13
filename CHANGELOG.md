@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- The desktop app's Models settings page now provides a data-class control for each configured connection (`connections[].data`).
+- Multi-word search in the desktop app's Settings, Hub, Programs, System health, External coding agents, Effective settings and setup wizard now matches separate terms in any order across fields.
+- In the desktop app, "Forget this browser" now clears saved prompt history, unsent attachment drafts and unsubmitted interview answers, deleting a saved task also clears its attachment draft, and hidden tabs stop refreshing session activity so idle agents can park.
+- In the desktop app, multi-edit approval previews that fill the 400-row cap now mark dropped edits as truncated, sidebar Rename and Delete menu items disable when the server would refuse them, "Report a problem" with no open project shows a notice instead of popping up later, Research and Arena cancel buttons disable while pending and show errors, Traces caps loaded pages and stops polling past page 1, Skills honours `?workspace=`, Metrics is searchable from Explore and the command palette, and applying a Hub plan refreshes the Verifiers tab.
+- The desktop app's `fleet.rosters` settings editor now edits `label`, `route`, `color` and `agent` fields matching the validator so saved rosters pass validation, the usage report omits the unused `opportunities` field, and the generated OpenAPI document keeps `properties` and `patternProperties` maps inline instead of hoisting them into `$ref` objects.
+- In the desktop app, closing a long-lived session after many newer sessions have closed no longer returns a 404 or leaves session control held, and reopening a session that was previously parked in approval-free mode no longer restores that mode after a later park and wake.
+- On the desktop app's `--listen` network listener, requests claiming a loopback `Host` header are no longer treated as loopback, and the native folder picker runs only on loopback requests.
+- On WSL with a custom `automount.root`, the desktop app now detects the active drive mount root from mounted Windows drives instead of assuming `/mnt`, and transcript downloads resolve `.pancode/exports` from the project root.
+- The desktop app's operation registry now drops evicted idempotency keys instead of retaining them until restart, and the Linux launcher no longer silently refreshes pre-0.9.8 unrecorded desktop entries.
+- Moving focus away from the side rail now closes any open rail or folder popup menu.
+- Agent mail delivery no longer steers or queues messages into a cancelling run or another session while a session switch is under way.
+- After `/cwd` or Fork here into another folder, the thread header above the composer now shows the new folder alongside the home folder with the live session marked.
+
+- Workspace trust lookup for `.pancode/safety.yaml` now uses the same bounded directory walk as safety policy loading instead of climbing to the filesystem root.
+- Old-style `tar` flag words such as `tar cLf` are now parsed the same way as dash-clustered `tar -cLf` for symlink following and archive operands.
+- Bash policy evaluation now checks trusted project commands and working-directory boundaries before raising the hidden-content confirmation prompt.
+
+- PATH and vendored program resolution on POSIX now verifies execute access for the current user instead of accepting any execute bit.
+- Extension run answer files are now staged under `run-answers/` in the state directory instead of the system temp directory.
+- Path-scoped project rules using negated glob character classes such as `[!a]` now activate properly for directory working paths.
+- Wiki staleness caching now inspects `skip-worktree` files alongside `assume-unchanged` files so edits to them invalidate a cached fresh verdict.
+
+- Connections bound to a detected funding pool now resolve with live local evidence in route defaults and the scheduled-job spend ceiling, matching how the economy ledger settles them.
+
+- Compete runs in a directory other than the session's working directory now record their repository root on durable decision artifacts so crash reconciliation preserves their judged winner.
+- Omitted path-scoped handbook rules packed for dispatched workers now carry their path base so workers in subdirectories receive rules matching their paths.
+- `fleet.permissions.escalation.timeoutMs` now rejects values below 1 instead of clamping 0 or negative numbers to a 1 ms wait.
+- `pancode campaign` now copies fixture secret files (`.env`, private keys, credential files) empty even when running without an OS sandbox.
+- `pancode research` now takes over stale run locks atomically by rename and checks lock ownership before release so two concurrent resumes cannot write to one campaign journal.
+- Bug reports filed by `/report` through `gh` now match the `### Steps` heading in the issue labeler so reports with reproduction steps are no longer tagged `needs-repro`.
+- The command guide and website summaries now document `/voice`, use `pancode hub` for extension lifecycle commands, match the `everyday` preset and `seat-stretch` playbook, and drop removed migration and `memory prune` references.
 - Twenty-four CLI commands now use the shared flag parser, accepting `--flag=value` consistently and offering unknown-flag suggestions.
 - The git hook drift check now also notices git config that names a program for `git mergetool` and `git difftool` (`.path`), `git send-email` (`sendemail.sendmailCmd`, or an `smtpServer` that is an absolute path), `git help` and `git web--browse` (`man.<tool>` and `browser.<tool>` `.cmd` and `.path`) and git gui tools (`guitool.<name>.cmd`).
 - `pancode doctor` and the YOLO acceptance prompt now warn accurately when main-session egress needs unavailable network isolation, and `pancode doctor` matches Ollama model aliases (`:latest` and untagged names) while Ollama probes read `/api/tags` once.

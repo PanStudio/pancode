@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { isRecord } from "../core/type-guards.js";
 import { durableAssistantTextFromEvent } from "../core/worker-output.js";
@@ -180,7 +181,7 @@ async function settlePendingCompeteResource(
 		(draft.outcome !== "winner" && draft.outcome !== "no-winner" && draft.outcome !== "exhausted")
 	)
 		return;
-	const root = handle.record.resourceRoot ?? process.cwd();
+	const root = handle.record.resourceRoot ?? draft.resourceRoot ?? process.cwd();
 	await settleRecoveredCompeteDecision(
 		root,
 		draft.group,
@@ -368,7 +369,14 @@ export async function recoverPendingGateEvidence(deps: GateRecoveryDeps): Promis
 		) {
 			continue;
 		}
-		await settleRecoveredCompeteDecision(process.cwd(), artifact.group, artifact.winner.index, artifact.winner.member);
+		const root = artifact.resourceRoot ?? process.cwd();
+		if (!existsSync(root)) continue;
+		try {
+			await settleRecoveredCompeteDecision(root, artifact.group, artifact.winner.index, artifact.winner.member);
+		} catch (error) {
+			if (isRecord(error) && error.code === "ENOENT") continue;
+			throw error;
+		}
 	}
 	markDurableCompeteReconciled(scopeKey);
 }

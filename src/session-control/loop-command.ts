@@ -599,7 +599,7 @@ function loopJobLevel(job: JobRecord, now: number, commandCleanupBlocked?: boole
  * `/loop status <id>`: every canonical fact the record holds, and nothing it does not. `spend` is the job's model spend
  * as the telemetry read model words it, absent when nothing measured one.
  */
-export function loopJobDetail(
+function loopJobDetail(
 	job: JobRecord,
 	now: number,
 	spend: string | null = null,

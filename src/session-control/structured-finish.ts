@@ -154,7 +154,7 @@ export function outputSchemaSummaryInstruction(schema: Record<string, unknown>):
  * The text the host parses: the whole trimmed answer, or the body of its single fenced block when the answer is
  * exactly one fenced block. Nothing is mined out of surrounding prose.
  */
-export function structuredAnswerBody(answer: string): string {
+function structuredAnswerBody(answer: string): string {
 	const trimmed = answer.trim();
 	const fenced = /^```[A-Za-z0-9_-]*[ \t]*\n([\s\S]*?)\n?```$/u.exec(trimmed);
 	if (fenced === null) return trimmed;

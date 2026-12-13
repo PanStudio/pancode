@@ -4,6 +4,7 @@ import type { Static } from "typebox";
 import type { SystemReport } from "../../contracts/system.js";
 import type { ConnectionState } from "../api/events.js";
 import type { StatusTone } from "../design/status.js";
+import { matchesText } from "../design/text-match.js";
 
 type Finding = Static<typeof SystemReport>["findings"][number];
 type Severity = Pick<Finding, "level">;
@@ -97,7 +98,6 @@ export function systemStatus(
 
 /** Preserve the doctor's severity; a warning may still carry ok=true. */
 export function healthGroups(findings: readonly Finding[], query = "", attentionOnly = false) {
-	const needle = query.trim().toLocaleLowerCase("en-US");
 	return LEVELS.map((level) => ({
 		level,
 		label: LABELS[level],
@@ -106,7 +106,7 @@ export function healthGroups(findings: readonly Finding[], query = "", attention
 			(finding) =>
 				finding.level === level &&
 				(!attentionOnly || level === "error" || level === "warn") &&
-				(!needle || `${finding.name} ${finding.detail}`.toLocaleLowerCase("en-US").includes(needle)),
+				matchesText(query, [finding.name, finding.detail]),
 		),
 	})).filter((group) => group.findings.length > 0);
 }

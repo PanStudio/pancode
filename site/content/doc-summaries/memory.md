@@ -1,6 +1,6 @@
 ## What memory does
 
-Open `/memory` to inspect the requirements, environment facts and failed attempts kept for this task. Memory starts on and its default rules make no model calls. Opt-in model steps use your chat connection unless you assign a separate one.
+Open `/memory` to inspect the requirements, environment facts and failed attempts kept for this task. Memory starts on with background lessons (`side`) and model-assisted corrections and bank upkeep (`model`); set those surfaces to `rules` for rule-only mode with no model calls. Model steps use your chat connection unless you assign a separate one.
 
 ## Notes have to be demonstrated
 
@@ -16,7 +16,6 @@ Open `/memory` to see the lessons this session can reach, pending and rejected r
 pancode memory list
 pancode memory approve <memoryId>
 pancode memory reject <memoryId>
-pancode memory prune --stale
 pancode memory consolidate
 ```
 

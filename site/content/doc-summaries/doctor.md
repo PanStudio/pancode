@@ -38,7 +38,6 @@ The first row, `chat`, says whether chat can run and what to run when it cannot.
 | --- | --- | --- |
 | `settings.yaml` | Invalid keys, named in the row | Edit those keys |
 | `credentials` | `credentials.yaml` is missing or not `0600` | `pancode doctor --fix` |
-| `lifecycle migrations` | Migrations are pending after an update | `pancode upgrade --post-install` |
 | `connection <id>` | Missing credential or no endpoint answer | Check the connection and sign-in |
 | `model <id>` | The role model is missing from a live list | Pick a listed model |
 | `external tool <id>` | A pinned helper is missing | `pancode programs install <id>` |
@@ -49,7 +48,7 @@ The first row, `chat`, says whether chat can run and what to run when it cannot.
 
 ## Repair or investigate further
 
-`pancode doctor --fix` creates missing directories and template files, makes `settings.yaml` and `credentials.yaml` owner-only, rewrites retired setting values such as `safety.autonomy: auto-edit` and YAML `on` and `off` booleans while keeping your comments, and records fleet preflight results. Plain `doctor` previews the settings rewrite. Version migrations still run through `pancode upgrade`.
+`pancode doctor --fix` creates missing directories and template files, makes `settings.yaml` and `credentials.yaml` owner-only, rewrites YAML 1.1 `on` and `off` booleans while keeping your comments, and records fleet preflight results. Plain `doctor` previews the settings rewrite.
 
 The `shell sandbox` row says whether this host contains your commands and where they may write.
 

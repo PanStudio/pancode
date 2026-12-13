@@ -34,7 +34,7 @@ Tests can use the package's test host, which drives the same registration code t
 ### Install and review
 
 ```sh
-pancode extensions install .pancode/dev/extensions/lint-status
+pancode hub install .pancode/dev/extensions/lint-status
 ```
 
 The install prints what the package would be allowed to do, then records the digest of that envelope. If the manifest changes between review and apply, the install refuses and asks for a fresh review.
@@ -46,7 +46,7 @@ The install prints what the package would be allowed to do, then records the dig
 /reload extensions
 ```
 
-`/extensions` shows each package's state, generation, failures, commands, and confinement. `/reload extensions` loads a reviewed install into the running session. From the shell, use `pancode extensions list`, `disable`, `enable`, and `remove`.
+`/extensions` shows each package's state, generation, failures, commands, and confinement. `/reload extensions` loads a reviewed install into the running session. From the shell, use `pancode hub list --kind extension`, and `pancode hub disable`, `enable`, and `remove extension:<id>`.
 :::
 
 ::: capture cli-extension-validate

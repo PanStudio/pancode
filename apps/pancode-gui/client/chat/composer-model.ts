@@ -15,6 +15,7 @@
  * lets `tests/chat-composer.test.ts` run it under plain node:test.
  */
 
+import { countNoun } from "../../../../src/core/views/count-words.js";
 import { usageDisplay, usageFigure, usageKnownAmount } from "../../../../src/core/views/usage-words.js";
 import type { AgentCapabilities } from "../../contracts/capabilities.js";
 import { QUEUE_MAX_ENTRIES, STEER_TEXT_MAX_BYTES } from "../../contracts/runtime.js";
@@ -563,8 +564,6 @@ export function projectQueue(snapshot: QueueSnapshot | null | undefined): readon
 	return rows;
 }
 
-const messagesWaiting = (count: number) => `${count} ${count === 1 ? "message" : "messages"}`;
-
 /**
  * The queue's one-line summary. While a turn runs each message waits for its slot; with no turn running the engine
  * holds the queue (an operator stop sends nothing) and a new prompt takes it at its first slot, so the line says that
@@ -573,12 +572,12 @@ const messagesWaiting = (count: number) => `${count} ${count === 1 ? "message" :
 export function queueSummary(messages: readonly QueuedMessage[], running: boolean): string {
 	if (messages.length === 0) return "Nothing is waiting.";
 	if (!running)
-		return `${messagesWaiting(messages.length)} held, nothing sent. ${messages.length === 1 ? "It goes" : "They go"} ahead of your next message.`;
+		return `${countNoun(messages.length, "message")} held, nothing sent. ${messages.length === 1 ? "It goes" : "They go"} ahead of your next message.`;
 	const steering = messages.filter((message) => message.queue === "steer").length;
 	const followUp = messages.length - steering;
 	const parts: string[] = [];
-	if (steering > 0) parts.push(`${messagesWaiting(steering)} waiting for the next tool call`);
-	if (followUp > 0) parts.push(`${messagesWaiting(followUp)} waiting for the turn to end`);
+	if (steering > 0) parts.push(`${countNoun(steering, "message")} waiting for the next tool call`);
+	if (followUp > 0) parts.push(`${countNoun(followUp, "message")} waiting for the turn to end`);
 	return `${parts.join(" · ")}.`;
 }
 

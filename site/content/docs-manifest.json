@@ -12,7 +12,7 @@
     {
       "path": "README.md",
       "source": "README.md",
-      "sha256": "bd9c944d9c578b82ec53b39308f5c017d96ba360ff5b67fcd48e2c72a437e68c",
+      "sha256": "e8a10582f73e1fcb98e3b9f0145af4840d6be44986dff6caae356c308a793c1c",
       "sourceSha256": "be4d1975dbe37db885c3b81c853116f94c7fae3b48c12d97115d50e3881baf86"
     },
     {
@@ -42,7 +42,7 @@
     {
       "path": "guide/tool-usage.md",
       "source": "docs/guide/tool-usage.md",
-      "sha256": "e4c7f554810d0c781ec4edbbd6c271818d3eb35e9a3ee99bd5cae057a6524886",
+      "sha256": "20bd56856c13b794d953e72c7d18627fb1731ad60b62d0456602e5e036590b06",
       "sourceSha256": "508bf2b06f32d5f41318789089720fe2a9c3585cf10ed015a279407fc1bd018b"
     },
     {
@@ -60,7 +60,7 @@
     {
       "path": "guide/proactive-memory.md",
       "source": "docs/guide/proactive-memory.md",
-      "sha256": "a2bd7f5f63af1e44959558a151e0ee0e948854393c59ae5f4df92ae91206d83b",
+      "sha256": "e41e08e6658d7f8fe89abbd1602f7d469f0bd2f192e7aab8f5667d56431a91d6",
       "sourceSha256": "1ceb2f18401962f9b2bfac616ed6804f582997520710e6d0f6afb86592069e46"
     },
     {
@@ -102,13 +102,13 @@
     {
       "path": "guide/plugins.md",
       "source": "docs/guide/plugins.md",
-      "sha256": "10e9bbae8d19f7cd230d92e679d618e40d8f49f63c88f9d983cbc4553c28e9fb",
+      "sha256": "17cd85fcfc1125b9a1885fef735cab1b3cf00f5f42c401497801aa3a886e1578",
       "sourceSha256": "dcfdc2b5656ae879ee1c409d3c18f912dcd82b69b972753a949cc59f2f177b34"
     },
     {
       "path": "guide/harness-extensions.md",
       "source": "docs/guide/harness-extensions.md",
-      "sha256": "de25da3fd4eb1cfdfe8560e5d6beaf7b46e0e2ce1207182484efd93368ac8375",
+      "sha256": "02c26f5db2f80d6ca7bed125b4d76d3ddf4b3e90ca7eef5d40d3e87d682e1458",
       "sourceSha256": "957f447f90a92b7aa8caf1e9938404c33fc6057125098fd77be4fdea7d860cba"
     },
     {
@@ -126,13 +126,13 @@
     {
       "path": "guide/doctor.md",
       "source": "docs/guide/doctor.md",
-      "sha256": "b00672363631e11c1dbc0fce4cd50fd6f3ca54f561ba83d8c5ebbc737fc3f633",
+      "sha256": "cd7a5ad6f7fd9f984c57d1a2aaaa4639cfb48125422353c933d6b0d283434fd6",
       "sourceSha256": "9120a279d62d1f792a36c42dc04a5c88a94cff2b655fdf675e5c6551d53b3511"
     },
     {
       "path": "guide/troubleshooting.md",
       "source": "docs/guide/troubleshooting.md",
-      "sha256": "b1222b191c447a833b7902497797dd6b0cbd84d73385c7b0d97d02c873851eb7",
+      "sha256": "d2221b4186d262d1d05768122bbe74270f5dfc46342dfea5666d7631ef860c9f",
       "sourceSha256": "757da557b0f52d229d528478be1285ae584d22fc0598b36bfb3a9c6104ee919b"
     },
     {
@@ -156,7 +156,7 @@
     {
       "path": "guide/configuration-reference.md",
       "source": "docs/guide/configuration-reference.md",
-      "sha256": "a6de3c44a2ce3a8307f1bc29b59aa0218c402d0bee93eaf107d7d25996af5a6f",
+      "sha256": "0c33d3bfb750eaf150c1762918190892a5941b81bb08b0531799482d4b32dd94",
       "sourceSha256": "51429096215bb2bd743b8848625132014eacd327085a00713469707b245cd72f"
     },
     {

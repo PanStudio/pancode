@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { TURN_IMAGES_MAX_BASE64 } from "../../contracts/runtime.js";
+import { ATTACHMENT_DRAFT_INDEX_KEY, ATTACHMENT_DRAFT_PREFIX } from "../api/storage-keys.js";
 import {
 	ATTACHMENT_MAX_EDGE,
 	type Attachment,
@@ -9,8 +10,6 @@ import {
 	decodeTextFile,
 } from "./attachments-model.js";
 
-const KEY = "pancode-gui-attachments:";
-const INDEX = "pancode-gui-attachment-index";
 const MAX_SESSIONS = 32;
 
 /** Restore only bounded, valid attachments. Recompute UTF-8 size instead of trusting stored metadata. */
@@ -68,7 +67,7 @@ function decodeAttachmentDraft(raw: string | null): Attachment[] {
 
 export function savedAttachments(sessionId: string): Attachment[] {
 	try {
-		return decodeAttachmentDraft(sessionStorage.getItem(`${KEY}${sessionId}`));
+		return decodeAttachmentDraft(sessionStorage.getItem(`${ATTACHMENT_DRAFT_PREFIX}${sessionId}`));
 	} catch {
 		return [];
 	}
@@ -79,7 +78,7 @@ export function persistAttachments(sessionId: string, attachments: readonly Atta
 	try {
 		let parsed: unknown;
 		try {
-			parsed = JSON.parse(sessionStorage.getItem(INDEX) ?? "[]");
+			parsed = JSON.parse(sessionStorage.getItem(ATTACHMENT_DRAFT_INDEX_KEY) ?? "[]");
 		} catch {
 			parsed = [];
 		}
@@ -89,12 +88,12 @@ export function persistAttachments(sessionId: string, attachments: readonly Atta
 		if (attachments.length) {
 			while (index.length >= MAX_SESSIONS) {
 				const oldest = index.shift();
-				if (oldest) sessionStorage.removeItem(`${KEY}${oldest}`);
+				if (oldest) sessionStorage.removeItem(`${ATTACHMENT_DRAFT_PREFIX}${oldest}`);
 			}
-			sessionStorage.setItem(`${KEY}${sessionId}`, JSON.stringify(attachments));
+			sessionStorage.setItem(`${ATTACHMENT_DRAFT_PREFIX}${sessionId}`, JSON.stringify(attachments));
 			index.push(sessionId);
-		} else sessionStorage.removeItem(`${KEY}${sessionId}`);
-		sessionStorage.setItem(INDEX, JSON.stringify(index));
+		} else sessionStorage.removeItem(`${ATTACHMENT_DRAFT_PREFIX}${sessionId}`);
+		sessionStorage.setItem(ATTACHMENT_DRAFT_INDEX_KEY, JSON.stringify(index));
 		return true;
 	} catch {
 		return false;

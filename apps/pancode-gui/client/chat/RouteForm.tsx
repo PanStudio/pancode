@@ -11,7 +11,7 @@ import type { SessionSnapshot } from "../../contracts/sessions.js";
 import { ApiProblem, type Client } from "../api/client.js";
 import { sessionQuery } from "../api/session-query.js";
 import { announce } from "../interaction/announcer.js";
-import { modelAfterConnectionChange, modelRefusalChoices, modelSelectionRefusal } from "../pages/model-picker-model.js";
+import { modelAfterConnectionChange, modelRefusalChoices } from "../pages/model-picker-model.js";
 import type { RouteDraft } from "./route-picker-model.js";
 import {
 	catalogNote,
@@ -141,7 +141,7 @@ export function RouteForm({
 	});
 	const choices = routePickerChoices(config, draft, connections.data?.connections);
 	const thinkingNote = thinkingControlNote(config, draft, thinkingLevels);
-	const refusal = modelSelectionRefusal(save.error instanceof ApiProblem ? save.error.problem : null);
+	const refusal = save.error instanceof ApiProblem ? (save.error.problem.modelSelection ?? null) : null;
 	const recoveryModels = modelRefusalChoices(refusal, draft.connection);
 	const locked = running || save.isPending || recoveryRequired;
 	const workspaceId = queries.getQueryData<SessionSnapshot>(["session", sessionId])?.workspaceId;

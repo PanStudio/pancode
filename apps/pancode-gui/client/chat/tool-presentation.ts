@@ -330,16 +330,6 @@ export function readWire(item: Pick<TimelineItem, "rawInput" | "rawOutput">): To
 /* ------------------------------------------------------------ live output */
 
 /**
- * A progress frame carries the tool's WHOLE output so far, so a new frame
- * REPLACES the previous snapshot. Appending would duplicate every byte each
- * time two frames land close together. This function exists so that rule is
- * testable rather than buried in a reducer.
- */
-export function applyPartialFrame(_previous: string | undefined, frame: string | undefined): string | undefined {
-	return frame;
-}
-
-/**
  * Whether the runtime settled this call at its approval gate. The sentence is the producer's own
  * (see refusalResult), so it holds for every tool, and it proves only that no approval arrived.
  */
@@ -584,7 +574,6 @@ const KINDS: Readonly<Record<string, Kind>> = {
 	bash: { chip: "bash", body: "terminal" },
 	run_script: { chip: "run", body: "terminal" },
 	verify: { chip: "run", body: "terminal" },
-	safe_exec: { chip: "run", body: "terminal" },
 	git: { chip: "git", body: "terminal" },
 	grep: { chip: "grep", body: "matches" },
 	find: { chip: "find", body: "matches" },
@@ -1025,6 +1014,8 @@ export function describeTool(item: TimelineItem, workspaceRoot?: string): string
 }
 
 /** `path:12`, with the ACP zero-based line turned into an editor line. */
-export function formatLocation(location: ToolLocation): string {
-	return location.line === null ? location.path : `${location.path}:${location.line + 1}`;
+export function formatLocation(location: { readonly path: string; readonly line?: number | null | undefined }): string {
+	return typeof location.line === "number" && Number.isInteger(location.line)
+		? `${location.path}:${location.line + 1}`
+		: location.path;
 }

@@ -6,3 +6,11 @@ export function matchesText(query: string, values: readonly (string | null | und
 	const text = values.filter(Boolean).join(" ").toLocaleLowerCase();
 	return terms.every((term) => text.includes(term));
 }
+
+/** A fragment as a sentence: trimmed, capitalised, and closed with a full stop when it lacks one. */
+export function sentence(text: string): string {
+	const trimmed = text.trim();
+	if (!trimmed) return "";
+	const capital = `${trimmed.charAt(0).toLocaleUpperCase("en-US")}${trimmed.slice(1)}`;
+	return /[.!?…]$/u.test(capital) ? capital : `${capital}.`;
+}

@@ -3,6 +3,7 @@
 // Wording and grouping for the settings write surface. Pure, so it is testable without a browser.
 
 import type { SettingControl, SettingsControls } from "../../contracts/settings-controls.js";
+import { matchesText } from "../design/text-match.js";
 
 /** The engine's own three sentences (`controlInstructions`), so the terminal and the app say the same words. */
 export const TIMING_SENTENCE: Record<SettingControl["timing"], string> = {
@@ -32,24 +33,17 @@ const SOURCE: Record<SettingControl["source"], string> = {
 export const sourceLabel = (source: SettingControl["source"]) => SOURCE[source];
 
 export function matchesControl(control: SettingControl, query: string): boolean {
-	const needle = query.trim().toLocaleLowerCase("en-US");
-	return (
-		!needle ||
-		[
-			control.path,
-			control.label,
-			control.description,
-			control.group,
-			control.section,
-			sourceLabel(control.source),
-			TIMING_LABEL[control.timing],
-			control.access,
-			control.help ?? "",
-		]
-			.join(" ")
-			.toLocaleLowerCase("en-US")
-			.includes(needle)
-	);
+	return matchesText(query, [
+		control.path,
+		control.label,
+		control.description,
+		control.group,
+		control.section,
+		sourceLabel(control.source),
+		TIMING_LABEL[control.timing],
+		control.access,
+		control.help,
+	]);
 }
 
 /**
@@ -125,14 +119,6 @@ export function writtenSentences(
 				? `This also set ${label(path)} to ${value}.`
 				: `This also cleared ${label(path)}.`,
 	);
-}
-
-/** The engine writes per-value help as fragments; the page shows them as sentences. */
-export function sentence(text: string): string {
-	const trimmed = text.trim();
-	if (!trimmed) return "";
-	const capital = `${trimmed[0]?.toLocaleUpperCase("en-US")}${trimmed.slice(1)}`;
-	return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }
 
 /**

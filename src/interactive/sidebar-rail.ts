@@ -1492,6 +1492,39 @@ function homeContextTarget(
 		: null;
 }
 
+/** Draw the active expanded rail view (folders, home, or threads) and return its rendered frame plus updated scroll state. */
+function drawExpandedRail(input: {
+	readonly frame: RailFrame;
+	readonly view: SidebarRailView;
+	readonly focused: boolean;
+	readonly turn: TurnState;
+	readonly scrollTop: Record<"home" | "threads", number>;
+	readonly data: ReturnType<typeof createRailData>;
+}): {
+	lines: string[];
+	hits: RailHitTarget[];
+	body?: { totalLines: number; bodyHeight: number; allBodyHits: RailHitTarget[] };
+} {
+	const folderView = input.view === "folders" ? input.data.foldersView(false) : null;
+	if (folderView !== null) return renderFoldersRail(input.frame, folderView, input.focused);
+	const homeSrc = input.view === "home" ? input.data.ensureHomeSource() : null;
+	const result =
+		homeSrc !== null
+			? renderHomeRail({ ...input.frame, scrollTop: input.scrollTop.home }, input.data.homeSnap(), homeSrc)
+			: renderExpandedRail({
+					...input.frame,
+					loading: input.data.isLoading(),
+					turn: input.turn,
+					scrollTop: input.scrollTop.threads,
+				});
+	input.scrollTop[homeSrc !== null ? "home" : "threads"] = result.scrollTop;
+	return {
+		lines: result.lines,
+		hits: result.hits,
+		body: { totalLines: result.totalLines, bodyHeight: result.bodyHeight, allBodyHits: result.allBodyHits },
+	};
+}
+
 /**
  * Create the managed-window Home/Threads/Folders side rail controller and MouseRegion component.
  * Defaults to collapsed (`false`) unless the caller explicitly passes `initialExpanded`.
@@ -1556,11 +1589,21 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	};
 
 	const setFocused = (next: boolean): void => {
-		if (focused === next) return;
+		const closedRailMenu = !next && openMenuTarget !== null;
+		if (!next) {
+			openMenuTarget = null;
+			menuReturnKey = null;
+		}
+		const closedFolderMenu = !next && data.folders()?.closeMenu() === true;
+		if (focused === next) {
+			if (closedRailMenu) repaint();
+			return;
+		}
 		focused = next;
 		menuReturnKey = null;
 		options.onFocusChange?.();
-		options.requestRender();
+		if (closedRailMenu) repaint();
+		else if (!closedFolderMenu) options.requestRender();
 	};
 
 	const data = createRailData({
@@ -1758,7 +1801,9 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		// Losing the pane or narrow-collapsing gives the keyboard back for good: a later grow restores the rail, not its focus.
 		if (focused && !canExpand()) {
 			focused = false;
+			openMenuTarget = null;
 			menuReturnKey = null;
+			data.folders()?.closeMenu();
 		}
 		return focused && expanded && canExpand();
 	};
@@ -1827,25 +1872,16 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 
 	/** Draw the expanded rail on `band`. */
 	const draw = (width: number, height: number, turn: TurnState, shown: string | null) => {
-		const frame: RailFrame = {
-			width,
-			height,
-			snapshot: data.snapshot(),
-			openMenu: openMenuTarget,
-			band: shown,
-			views,
-			hoverView,
-		};
-		const folderView = view === "folders" ? data.foldersView(false) : null;
-		if (folderView !== null) return renderFoldersRail(frame, folderView, focused);
-		const homeSrc = view === "home" ? data.ensureHomeSource() : null;
-		const result =
-			homeSrc !== null
-				? renderHomeRail({ ...frame, scrollTop: scrollTop.home }, data.homeSnap(), homeSrc)
-				: renderExpandedRail({ ...frame, loading: data.isLoading(), turn, scrollTop: scrollTop.threads });
-		scrollTop[homeSrc !== null ? "home" : "threads"] = result.scrollTop;
-		({ totalLines: bodyTotalLines, bodyHeight, allBodyHits: bodyHits } = result);
-		return { lines: result.lines, hits: result.hits };
+		const rendered = drawExpandedRail({
+			frame: { width, height, snapshot: data.snapshot(), openMenu: openMenuTarget, band: shown, views, hoverView },
+			view,
+			focused,
+			turn,
+			scrollTop,
+			data,
+		});
+		if (rendered.body) ({ totalLines: bodyTotalLines, bodyHeight, allBodyHits: bodyHits } = rendered.body);
+		return { lines: rendered.lines, hits: rendered.hits };
 	};
 
 	const noteNarrowCollapse = (): void => {
@@ -1980,8 +2016,6 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			if (outside === null) return;
 			if (hover(null, null, null)) options.requestRender();
 			if (outside !== "pressed") return;
-			closeMenu();
-			data.folders()?.closeMenu();
 			setFocused(false);
 		},
 		dispose(): void {

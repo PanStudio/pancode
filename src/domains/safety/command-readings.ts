@@ -146,9 +146,7 @@ function clusterValue(args: ReadonlyArray<string>, index: number, letter: string
 	return value === undefined ? { next: index } : { value, next: index + 1 };
 }
 
-/** Letters that take a value in an old-style first word, which only GNU tar reads with `H` and `L` taking one. */
-const TAR_OLD_STYLE_VALUE_LETTERS = "fCbTXgKNVLFHI";
-/** Short options that take a value in a dash cluster; `H` and `L` take none in bsdtar, so they stay out. */
+/** Short options taking a value in a dash cluster or old-style first word; `H` and `L` take none in bsdtar. */
 const TAR_VALUE_SHORT = "fCbTXgKNVFI";
 
 /** Long tar options (besides `--file`, `--directory` and `--add-file`) that consume the next word without `=`. */
@@ -204,12 +202,11 @@ interface TarArgsReading {
  * `--add-file`) with their active `-C` prefix count and recursion state.
  *
  * Over-reading is the safe side for a rail:
- * - In a dash cluster `-H` and `-L` take no value and follow links, as in
- *   bsdtar (a GNU `-H`/`-L` value only adds an extra operand), and mode
- *   letters (`c`/`r`/`u`/`A`, `x`, `h`) count across every letter before the
- *   first value is taken (deliberately over-reading attached values such as
- *   `-tfx.tar`). An old-style first word keeps GNU's reading, where `H` and
- *   `L` take the next word.
+ * - In both an old-style first word and a dash cluster, `H` and `L` take no
+ *   value and follow links, as in bsdtar (a GNU `H`/`L` value only adds an
+ *   extra operand). In a dash cluster, mode letters (`c`/`r`/`u`/`A`, `x`,
+ *   `h`/`H`/`L`) count across every letter before the first value is taken
+ *   (deliberately over-reading attached values such as `-tfx.tar`).
  * - GNU `--add-file NAME` and `--add-file=NAME` record their value as an
  *   operand (with `offset` set for the attached `=` form) rather than skipping
  *   it.
@@ -230,7 +227,7 @@ export function readTarArgs(words: ReadonlyArray<string>): TarArgsReading {
 	const applyShortFlag = (ch: string) => {
 		if (ch === "c" || ch === "r" || ch === "u" || ch === "A") create = true;
 		else if (ch === "x") extract = true;
-		else if (ch === "h") follows = true;
+		else if (ch === "h" || ch === "H" || ch === "L") follows = true;
 	};
 	let index = 0;
 	const first = words[0];
@@ -238,7 +235,7 @@ export function readTarArgs(words: ReadonlyArray<string>): TarArgsReading {
 		index = 1;
 		for (const ch of first) {
 			applyShortFlag(ch);
-			if (TAR_OLD_STYLE_VALUE_LETTERS.includes(ch)) {
+			if (TAR_VALUE_SHORT.includes(ch)) {
 				const valueIndex = index;
 				index += 1;
 				recordValue(ch, valueIndex, 0, words[valueIndex]);
@@ -281,10 +278,7 @@ export function readTarArgs(words: ReadonlyArray<string>): TarArgsReading {
 		}
 		// Apply mode letters across the whole cluster before taking a value;
 		// over-reading letters inside an attached value (e.g. `-tfx.tar`) is the safe side for a rail.
-		for (const ch of word.slice(1)) {
-			applyShortFlag(ch);
-			if (ch === "H" || ch === "L") follows = true;
-		}
+		for (const ch of word.slice(1)) applyShortFlag(ch);
 		for (let at = 1; at < word.length; at += 1) {
 			const ch = word[at];
 			if (ch === undefined || !TAR_VALUE_SHORT.includes(ch)) continue;

@@ -3,40 +3,32 @@
 /**
  * Host-authoritative session control state machine (Landing 3).
  *
- * Tracks only live links, the single input grant slot, and headless caller
- * settlement—never duplicating transcript history or decision storage.
+ * Tracks only live links and the single input grant slot, never duplicating
+ * transcript history or decision storage.
  *
  * Invariants:
  * - Every live session has exactly one input grant slot: either held on one
  *   connected, admitted, input-eligible link, or reserved after holder loss.
  * - Joining, reconnecting, refreshing, or gaining eligibility never transfers
- *   control; only explicit handover by the current holder, verified owner
- *   reclaim after confirmed holder loss, or explicit watched headless rescue
- *   issues a fresh grant.
+ *   control; only explicit handover by the current holder or verified owner
+ *   reclaim after confirmed holder loss issues a fresh grant.
  * - Input, question answers, approvals, and link-initiated stops all require
  *   the current input grant PLUS their own separate permission check
  *   (`canApprove`, `canStop`, and `canAnswerOperatorOnly` for operator-only).
- * - Headless rescue requires an admitted, eligible, authorized human or Panos
- *   agent already watching a live headless job whose host continues
- *   independently, releasing the waiting CLI caller once with exit 6 and a
- *   one-line stderr notice naming the session ID.
  * - Every rejected or stale action is a strict no-op, and dead links are
  *   removed immediately so a delayed close cannot dislodge a new holder.
  */
 
 import { randomUUID } from "node:crypto";
-import { EXIT_CODES } from "./exit-codes.js";
-import {
-	formatHeadlessTakeoverNotice,
-	HEADLESS_TAKEOVER_EXIT_CODE,
-	type SessionControlDenialCode,
-	type SessionControlLinkSummary,
-	type SessionControlMode,
-	type SessionControlPermissions,
-	type SessionControlView,
-	type SessionControlWorkState,
-	type SessionLinkSurface,
-	type SessionPrincipalKind,
+import type {
+	SessionControlDenialCode,
+	SessionControlLinkSummary,
+	SessionControlMode,
+	SessionControlPermissions,
+	SessionControlView,
+	SessionControlWorkState,
+	SessionLinkSurface,
+	SessionPrincipalKind,
 } from "./views/session-control.js";
 
 export interface SessionControlLinkConfig {
@@ -51,13 +43,6 @@ export interface SessionControlLinkConfig {
 	readonly canStop: boolean;
 }
 
-export interface HeadlessCallerExitEvent {
-	readonly sessionId: string;
-	readonly reason: "rescued" | "completed" | "failed" | "timed_out" | "canceled";
-	readonly exitCode: number;
-	readonly notice: string | null;
-}
-
 /** Live work/decision facts read from the real host session when projecting `SessionControlView`. */
 export interface SessionControlRuntimeFacts {
 	readonly work: SessionControlWorkState;
@@ -68,18 +53,14 @@ export interface SessionControlRuntimeFacts {
 export interface SessionControlMachineConfig {
 	readonly sessionId: string;
 	readonly ownerPrincipalId: string;
-	readonly initialMode: "interactive" | "headless";
+	readonly initialMode?: "interactive";
 	readonly starter: SessionControlLinkConfig;
-	/** True only when the host process continues independently after a waiting headless caller exits. */
-	readonly independentHost?: boolean;
 	/** Optional explicit incarnation id; defaults to a fresh process-restart-safe incarnation per host instance. */
 	readonly incarnation?: string;
 	/** Reads the host's live work and pending decisions so control projections never duplicate them. */
 	readonly readFacts?: () => SessionControlRuntimeFacts;
 	/** Notified whenever control state changes; errors thrown by a listener never suppress settlement. */
 	readonly onChange?: () => void;
-	/** Called at most once when a waiting headless caller exits (rescue, completion, failure, timeout, cancel). */
-	readonly onHeadlessCallerExit?: (event: HeadlessCallerExitEvent) => void;
 }
 
 export type SessionControlGrant =
@@ -87,21 +68,13 @@ export type SessionControlGrant =
 	| { readonly state: "reserved"; readonly lostGrantId: string; readonly previousPrincipalId: string }
 	| { readonly state: "ended" };
 
-export interface HeadlessCallerState {
-	readonly status: "none" | "waiting" | "released";
-	readonly exitCount: number;
-	readonly lastExit: HeadlessCallerExitEvent | null;
-}
-
 export interface SessionControlDenial {
 	readonly ok: false;
 	readonly code: SessionControlDenialCode;
 	readonly reason: string;
 }
 
-export type SessionControlResult<T extends Record<string, unknown> = Record<string, never>> =
-	| ({ readonly ok: true } & T)
-	| SessionControlDenial;
+export type SessionControlResult<T extends object = object> = ({ readonly ok: true } & T) | SessionControlDenial;
 
 export interface SessionControlStateSnapshot {
 	readonly sessionId: string;
@@ -110,8 +83,6 @@ export interface SessionControlStateSnapshot {
 	readonly mode: SessionControlMode;
 	readonly seq: number;
 	readonly grant: SessionControlGrant;
-	readonly independentHost: boolean;
-	readonly headlessCaller: HeadlessCallerState;
 	readonly liveLinkIds: ReadonlyArray<string>;
 }
 
@@ -124,10 +95,11 @@ export interface SessionControlMachine {
 	controlView(forLinkId?: string, facts?: SessionControlRuntimeFacts): SessionControlView;
 	/** Advance view sequence and notify observers when external runtime facts (work/decisions) changed. */
 	bumpViewSeq(): void;
+	/** Returns the active grantId only when `linkId` currently holds input; otherwise null. */
 	/** A machine built before the host's session existed takes the first real id, keeping its links and grants. Returns false unless it is still "pending". */
 	adoptSessionId(sessionId: string): boolean;
-	/** Returns the active grantId only when `linkId` currently holds input; otherwise null. */
 	grantFor(linkId: string): string | null;
+	hasLiveLink(linkId: string): boolean;
 	admitLink(
 		input: SessionControlLinkConfig & { readonly sessionId: string },
 	): SessionControlResult<{ readonly linkId: string; readonly control: SessionControlView }>;
@@ -156,11 +128,6 @@ export interface SessionControlMachine {
 		readonly sessionId: string;
 		readonly linkId: string;
 	}): SessionControlResult<{ readonly grantId: string; readonly holderLinkId: string }>;
-	rescueHeadless(input: { readonly sessionId: string; readonly linkId: string }): SessionControlResult<{
-		readonly grantId: string;
-		readonly holderLinkId: string;
-		readonly callerExit: HeadlessCallerExitEvent;
-	}>;
 	/** Re-check session, live link, exact grantId, and eligibility right before an action takes effect. */
 	checkInputGrant(input: {
 		readonly sessionId: string;
@@ -191,18 +158,14 @@ export interface SessionControlMachine {
 		readonly linkId: string;
 		readonly grantId: string;
 	}): SessionControlResult<{ readonly linkId: string; readonly grantId: string }>;
-	settleHeadlessCaller(input: {
-		readonly reason: "completed" | "failed" | "timed_out" | "canceled";
-		readonly exitCode: number;
-	}): SessionControlResult<{ readonly callerExit: HeadlessCallerExitEvent }>;
 	stopSession(input: {
 		readonly sessionId: string;
 		readonly linkId: string;
 		readonly grantId: string;
 		readonly reason?: string;
-	}): SessionControlResult<{ readonly callerExit?: HeadlessCallerExitEvent }>;
+	}): SessionControlResult;
 	/** Host process lifecycle shutdown (distinct from link-initiated stop). */
-	endSession(reason: string): SessionControlResult<{ readonly callerExit?: HeadlessCallerExitEvent }>;
+	endSession(reason: string): SessionControlResult;
 }
 
 interface LiveLink {
@@ -223,13 +186,11 @@ interface MachineState {
 	/** "pending" until the host's session exists; then the first real id, once (see adoptSessionId). */
 	sessionId: string;
 	readonly incarnation: string;
-	readonly independentHost: boolean;
 	linkSeq: number;
 	grantSeq: number;
 	seq: number;
 	mode: SessionControlMode;
 	grant: SessionControlGrant;
-	headlessCaller: HeadlessCallerState;
 	readonly links: Map<string, LiveLink>;
 }
 
@@ -287,21 +248,10 @@ function summarizeLink(m: MachineState, link: LiveLink, heldLinkId: string | nul
 	};
 }
 
-function canLinkRescue(m: MachineState, link: LiveLink): boolean {
-	return (
-		m.mode === "headless" &&
-		m.headlessCaller.status === "waiting" &&
-		m.independentHost &&
-		link.inputEligible &&
-		link.canRescueHeadless &&
-		(link.principalKind === "human" || link.principalKind === "panos-agent")
-	);
-}
-
 function readRuntimeFacts(m: MachineState, override?: SessionControlRuntimeFacts): SessionControlRuntimeFacts {
 	if (override !== undefined) return override;
 	if (m.config.readFacts !== undefined) return m.config.readFacts();
-	return m.mode === "headless" ? { ...DEFAULT_FACTS, work: "running" } : DEFAULT_FACTS;
+	return DEFAULT_FACTS;
 }
 
 function buildControlView(
@@ -340,7 +290,6 @@ function buildControlView(
 			currentGrant.state === "reserved" &&
 			viewer?.inputEligible === true &&
 			viewer.principalId === m.config.ownerPrincipalId,
-		rescueHeadless: viewer !== null && canLinkRescue(m, viewer),
 		stop: m.mode === "interactive" && isHolder && viewer.canStop,
 	};
 	return {
@@ -357,28 +306,6 @@ function buildControlView(
 		transferTargets,
 		permitted,
 	};
-}
-
-function releaseHeadlessCallerOnce(
-	m: MachineState,
-	reason: HeadlessCallerExitEvent["reason"],
-	exitCode: number,
-	notice: string | null,
-): HeadlessCallerExitEvent | null {
-	if (m.headlessCaller.status !== "waiting") return null;
-	const exitEvent: HeadlessCallerExitEvent = {
-		sessionId: m.sessionId,
-		reason,
-		exitCode,
-		notice,
-	};
-	m.headlessCaller = {
-		status: "released",
-		exitCount: m.headlessCaller.exitCount + 1,
-		lastExit: exitEvent,
-	};
-	m.config.onHeadlessCallerExit?.(exitEvent);
-	return exitEvent;
 }
 
 function checkSession(m: MachineState, sessionId: string): SessionControlDenial | null {
@@ -406,20 +333,11 @@ function checkInputGrant(
 	return { ok: true, linkId: input.linkId, grantId: input.grantId };
 }
 
-function finalizeSessionEnd(
-	m: MachineState,
-	callerSettlement?: { reason: HeadlessCallerExitEvent["reason"]; exitCode: number },
-): { callerExit?: HeadlessCallerExitEvent } {
+function finalizeSessionEnd(m: MachineState): void {
 	m.mode = "ended";
 	m.grant = { state: "ended" };
 	m.links.clear();
-	// Settle waiting caller before firing viewer notifications so a broken observer never suppresses caller exit.
-	const callerExit =
-		callerSettlement !== undefined
-			? releaseHeadlessCallerOnce(m, callerSettlement.reason, callerSettlement.exitCode, null)
-			: releaseHeadlessCallerOnce(m, "canceled", EXIT_CODES.sigterm, null);
 	notifyChanged(m);
-	return callerExit !== null ? { callerExit } : {};
 }
 
 export function createSessionControlMachine(config: SessionControlMachineConfig): SessionControlMachine {
@@ -431,16 +349,11 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 		config,
 		sessionId: config.sessionId,
 		incarnation,
-		independentHost: config.independentHost === true,
 		linkSeq: 0,
 		grantSeq: 0,
 		seq: 0,
-		mode: config.initialMode,
+		mode: config.initialMode ?? "interactive",
 		grant: { state: "ended" },
-		headlessCaller:
-			config.initialMode === "headless"
-				? { status: "waiting", exitCount: 0, lastExit: null }
-				: { status: "none", exitCount: 0, lastExit: null },
 		links: new Map(),
 	};
 	const initialLinkId = nextLinkId(m);
@@ -491,8 +404,6 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 			mode: m.mode,
 			seq: m.seq,
 			grant: m.grant,
-			independentHost: m.independentHost,
-			headlessCaller: m.headlessCaller,
 			liveLinkIds: [...m.links.keys()],
 		}),
 		controlView: (forLinkId, facts) => buildControlView(m, forLinkId, facts),
@@ -504,6 +415,7 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 			return true;
 		},
 		grantFor: (linkId) => (m.grant.state === "held" && m.grant.linkId === linkId ? m.grant.grantId : null),
+		hasLiveLink: (linkId) => m.links.has(linkId),
 		admitLink: (input) => {
 			const sessionErr = checkSession(m, input.sessionId);
 			if (sessionErr !== null) return sessionErr;
@@ -568,9 +480,6 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 		handoverControl: (input) => {
 			const sessionErr = checkSession(m, input.sessionId);
 			if (sessionErr !== null) return sessionErr;
-			if (m.mode === "headless") {
-				return deny("headless-requires-rescue", "headless sessions require explicit rescue, not handover");
-			}
 			const heldCheck = checkInputGrant(m, {
 				sessionId: input.sessionId,
 				linkId: input.fromLinkId,
@@ -591,9 +500,6 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 		reclaimControl: (input) => {
 			const sessionErr = checkSession(m, input.sessionId);
 			if (sessionErr !== null) return sessionErr;
-			if (m.mode === "headless") {
-				return deny("headless-requires-rescue", "headless sessions require explicit rescue, not owner reclaim");
-			}
 			const link = m.links.get(input.linkId);
 			if (link === undefined) return deny("stale-link", `link ${input.linkId} is not connected`);
 			if (link.principalId !== m.config.ownerPrincipalId) {
@@ -607,41 +513,6 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 			m.grant = { state: "held", grantId: freshGrantId, linkId: link.linkId, principalId: link.principalId };
 			notifyChanged(m);
 			return { ok: true, grantId: freshGrantId, holderLinkId: link.linkId };
-		},
-		rescueHeadless: (input) => {
-			const sessionErr = checkSession(m, input.sessionId);
-			if (sessionErr !== null) return sessionErr;
-			if (m.mode !== "headless" || m.headlessCaller.status !== "waiting") {
-				return deny("not-headless", "only a live watched headless job can be rescued");
-			}
-			if (!m.independentHost) {
-				return deny("host-not-independent", "host cannot continue independently after headless caller exits");
-			}
-			const link = m.links.get(input.linkId);
-			if (link === undefined) return deny("stale-link", `link ${input.linkId} is not connected`);
-			if (link.principalKind !== "human" && link.principalKind !== "panos-agent") {
-				return deny("not-authorized", "only an authorized human or Panos agent watching the job can rescue it");
-			}
-			if (!link.canRescueHeadless) {
-				return deny("not-authorized", `link ${input.linkId} is not authorized to rescue a headless job`);
-			}
-			if (!link.inputEligible) return deny("not-eligible", `link ${input.linkId} is not input-eligible`);
-			if (m.grant.state === "held") {
-				const jobLink = m.links.get(m.grant.linkId);
-				if (jobLink !== undefined && jobLink.principalKind === "headless-job") m.links.delete(jobLink.linkId);
-			}
-			const freshGrantId = nextGrantId(m);
-			m.mode = "interactive";
-			m.grant = { state: "held", grantId: freshGrantId, linkId: link.linkId, principalId: link.principalId };
-			const callerExit = releaseHeadlessCallerOnce(
-				m,
-				"rescued",
-				HEADLESS_TAKEOVER_EXIT_CODE,
-				formatHeadlessTakeoverNotice(m.sessionId),
-			);
-			if (callerExit === null) return deny("caller-already-released", "headless caller was already released");
-			notifyChanged(m);
-			return { ok: true, grantId: freshGrantId, holderLinkId: link.linkId, callerExit };
 		},
 		checkInputGrant: (input) => checkInputGrant(m, input),
 		authorizeInput: (input) => {
@@ -687,27 +558,16 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 			return held;
 		},
 		authorizeStop,
-		settleHeadlessCaller: (input) => {
-			if (m.mode === "ended") return deny("session-ended", `session ${m.sessionId} has ended`);
-			if (m.mode !== "headless" || m.headlessCaller.status !== "waiting") {
-				return deny("caller-already-released", "headless caller is not waiting");
-			}
-			const ended = finalizeSessionEnd(m, { reason: input.reason, exitCode: input.exitCode });
-			if (ended.callerExit === undefined) {
-				return deny("caller-already-released", "headless caller was already released");
-			}
-			return { ok: true, callerExit: ended.callerExit };
-		},
 		stopSession: (input) => {
 			const allowed = authorizeStop(input);
 			if (!allowed.ok) return allowed;
-			const ended = finalizeSessionEnd(m);
-			return { ok: true, ...ended };
+			finalizeSessionEnd(m);
+			return { ok: true };
 		},
 		endSession: () => {
 			if (m.mode === "ended") return deny("session-ended", `session ${m.sessionId} has already ended`);
-			const ended = finalizeSessionEnd(m);
-			return { ok: true, ...ended };
+			finalizeSessionEnd(m);
+			return { ok: true };
 		},
 	};
 }

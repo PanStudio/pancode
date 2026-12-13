@@ -6,5 +6,5 @@
 		"jsx": "react-jsx",
 		"lib": ["ES2022", "DOM", "DOM.Iterable"]
 	},
-	"include": ["server", "contracts", "tests", "scripts", "vite.config.ts"]
+	"include": ["server", "contracts", "tests", "scripts", "vite.config.ts", "../../src/engine/tui-keybindings.d.ts"]
 }

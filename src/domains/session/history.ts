@@ -893,6 +893,14 @@ function hasAssistantContent(payload: unknown): boolean {
 	return Array.isArray(content) && content.some((block) => block?.type === "toolCall");
 }
 
+export function entriesHaveModelTurn(entries: readonly SessionEntry[]): boolean {
+	return entries.some(
+		(entry) =>
+			entry.kind === "message" &&
+			(entry.role === "tool_call" || (entry.role === "assistant" && hasAssistantContent(entry.payload))),
+	);
+}
+
 function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
 	const result: ScanResult = {
 		hasModelTurn: false,
@@ -921,16 +929,10 @@ function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
 	const records = fileEntries.filter((entry) => !isSessionHeader(entry));
 	const entries = collectSessionEntries(records, currentPath, sessionId);
 	result.route = resumedSessionRoute({ connection: null, model: null }, entries);
+	result.hasModelTurn = entriesHaveModelTurn(entries);
 	for (const parsed of entries) {
 		if (parsed.kind === "custom" && parsed.customType === FLOW_RESTRICTION_ENTRY_TYPE) result.flowRestricted = true;
 		if (parsed.kind === "custom" && parsed.customType === MEMORY_OFF_ENTRY_TYPE) result.memoryOff = true;
-		if (
-			!result.hasModelTurn &&
-			parsed.kind === "message" &&
-			(parsed.role === "tool_call" || (parsed.role === "assistant" && hasAssistantContent(parsed.payload)))
-		) {
-			result.hasModelTurn = true;
-		}
 		if (result.lastTimestamp === null || parsed.timestamp > result.lastTimestamp) {
 			result.lastTimestamp = parsed.timestamp;
 		}

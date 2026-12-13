@@ -8,7 +8,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type DataClass, dataClassOf, isSessionModel } from "../../core/data-class.js";
-import { type FundingDefinitions, isLocalFundedRoute, isSubscriptionFundedRoute } from "../../core/funding-config.js";
+import {
+	type FundingDefinitions,
+	isLocalFundedRoute,
+	isSubscriptionFundedRoute,
+	resolveFundingBinding,
+} from "../../core/funding-config.js";
 import { defaultModelTier, type ModelTier } from "../../core/model-tier.js";
 import {
 	mainRoute,
@@ -47,6 +52,7 @@ import {
 	isOrchestratorEligibleRuntime,
 } from "./eligibility.js";
 import { canonicalEndpointKey } from "./endpoint-capacity.js";
+import { connectionFundingEvidence } from "./funding-evidence.js";
 import { acceptsImageInput, supportsVisionSidecarRuntime, visionSidecarRuntimeRefusal } from "./image-input.js";
 import { offeredAsChatModel } from "./model-discovery.js";
 import { modelLineage } from "./model-lineage.js";
@@ -673,11 +679,12 @@ function connectionPricing(
 ): RoutePricingKind {
 	// Price comes from declared pricing, funding or resolved rates, never from runtime tier alone (#50).
 	if (conn.pricing === "free") return "flat-rate";
-	const f = {
-		runtime: rt ?? conn.runtime,
-		...(defs ? { definitions: defs } : {}),
-		...(conn.funding ? { binding: conn.funding } : {}),
-	};
+	const observation =
+		defs && conn.funding && Object.hasOwn(defs, conn.funding.pool) && defs[conn.funding.pool]?.scheme === "detected"
+			? connectionFundingEvidence(conn, rt ?? undefined).observation
+			: undefined;
+	const funding = defs ? resolveFundingBinding(defs, conn.funding, observation) : null;
+	const f = { runtime: rt ?? conn.runtime, funding };
 	if (isSubscriptionFundedRoute(f) || isLocalFundedRoute(f)) return "flat-rate";
 	if (!rt) return "metered";
 	const { pricedBy } = resolveEffectivePricing(conn, rt, model ?? conn.defaultModel ?? "");

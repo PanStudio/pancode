@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { sha256File } from "../build/pinned-zig.mjs";
 import { releaseVersionErrors } from "./release-version-policy.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -34,8 +35,6 @@ const REPOSITORY = "PanStudio/pancode";
 const REGISTRY = "https://registry.npmjs.org/";
 /** The pancode-agent App's bot; matches `PANCODE_COMMIT_IDENTITY` in src/core/commit-attribution.ts. */
 const COMMITTER = { name: "PanCode", email: "361236557+pancode-agent[bot]@users.noreply.github.com" };
-
-const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 function capture(command, args, options = {}) {
 	return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
@@ -76,7 +75,8 @@ export function readRelease(directory, commit, changelog = readFileSync(join(roo
 			.map((line) => line.split(/\s+/u).reverse()),
 	);
 	for (const name of release.assets.filter((asset) => asset !== "SHA256SUMS"))
-		if (sums.get(name) !== sha256(join(directory, "assets", name))) problems.push(`${name} does not match SHA256SUMS`);
+		if (sums.get(name) !== sha256File(join(directory, "assets", name)))
+			problems.push(`${name} does not match SHA256SUMS`);
 	if (release.panterm?.assets) {
 		for (const [target, entry] of Object.entries(release.panterm.assets)) {
 			if (!release.assets.includes(entry.file))
@@ -127,7 +127,8 @@ function publishGitHubRelease(release, directory) {
 	if (existing && !existing.draft) {
 		const published = new Map(existing.assets.map((asset) => [asset.name, asset.digest]));
 		for (const name of release.assets) {
-			const expected = `sha256:${name === "SHA256SUMS" ? sha256(join(directory, "assets", name)) : release.sums.get(name)}`;
+			const digest = name === "SHA256SUMS" ? sha256File(join(directory, "assets", name)) : release.sums.get(name);
+			const expected = `sha256:${digest}`;
 			if (published.get(name) !== expected)
 				throw new Error(
 					`GitHub release ${tag} holds ${name} as ${published.get(name) ?? "nothing"}, not the ${expected} built here`,

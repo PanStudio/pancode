@@ -1220,14 +1220,11 @@ describe("memory recall hygiene", () => {
 		return { root, request };
 	}
 
-	it("the gated reader carries only what the turn concerns, while the legacy reader carries the newest", (t) => {
+	it("the gated reader carries only what the turn concerns", (t) => {
 		const f = readerFixture(t, [PNPM, HDF5, FORMAT]);
 		let demoted = new Set<string>();
 		const gated = createMemoryPromptReader({ getDataDir: () => f.root, relevanceGate: { demoted: () => demoted } });
-		const legacy = createMemoryPromptReader({ getDataDir: () => f.root });
 		const unrelated = { ...f.request, taskText: "rename the parser variable in the test file" };
-		for (const id of ["mem-00000000000000a1", "mem-00000000000000a2", "mem-00000000000000a3"])
-			ok(legacy(unrelated).includes(id));
 		strictEqual(gated(unrelated), "");
 		const hdf5 = gated({ ...f.request, turnId: "2", taskText: "size the HDF5 chunk cache before parallel reads" });
 		ok(hdf5.includes("mem-00000000000000a2"));
@@ -2553,7 +2550,7 @@ describe("memory forget primitive (M1)", () => {
 			now: new Date("2026-12-08T00:00:00.000Z"),
 		});
 		let clock = new Date("2026-12-14T23:59:00.000Z");
-		const reader = createMemoryPromptReader({ getDataDir: () => dataDir, now: () => clock });
+		const reader = createMemoryPromptReader({ getDataDir: () => dataDir, relevanceGate: {}, now: () => clock });
 		const req = (turnId: string): MemoryPromptRequest => ({
 			turnId,
 			sessionAuthority: "sess-1",

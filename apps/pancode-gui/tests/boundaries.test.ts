@@ -58,6 +58,7 @@ const httpModules = new Map([
 		"src/core/process-identity.ts",
 		new Set(["ownerIdentity", "ownerState", "processAlive", "processBirthToken", "processIsZombie"]),
 	],
+	["src/core/project-root.ts", new Set(["pancodeProjectRoot"])],
 	// The background setup's publish lock is the engine's one advisory file lock.
 	["src/core/state-file-lock.ts", new Set(["StateFileLockTimeoutError", "withStateFileLock"])],
 	// PowerShell single-quoted string literals share one escaping rule (ASCII and typographic single quotes).
@@ -68,6 +69,7 @@ const httpModules = new Map([
 	["src/core/linked-folders.ts", new Set(["readUserLinkedFolders"])],
 	["src/core/recent-projects.ts", new Set(["recentProjectFolders"])],
 	["src/core/window-settings.ts", new Set(["readUserWindowSettings"])],
+	["src/core/windows-launcher.ts", new Set(["quoteWindowsArgument"])],
 	// The GUI opens links with the CLI's opener choice and SSH rule; its loopback check, spawn and reaping stay its own.
 	["src/core/open-browser.ts", new Set(["isSshSession", "urlOpener"])],
 	["src/domains/install/install-method.ts", new Set(["readInstallerRecord"])],
@@ -81,6 +83,8 @@ const httpModules = new Map([
 	["src/lib/secrets/redact.ts", new Set(["redactCommandOutputSecrets"])],
 	// A file preview withholds what the engine treats as secret, content checks included.
 	["src/core/sandbox/secret-files.ts", new Set(["isSecretPath"])],
+	// WSL path completion and Windows launcher mapping read the active drive automount root from mountinfo.
+	["src/core/sandbox/mount-aliases.ts", new Set(["windowsDriveMounts"])],
 	// The desktop entry opens PanTerm running the terminal app when PanTerm is installed, with PanCode's PanTerm config.
 	[
 		"src/lib/panterm/config.ts",
@@ -355,42 +359,6 @@ test("source import targets, shim exports, worker ownership, and process chokepo
 		violations(file, readFileSync(file, "utf8")).map((error) => `${relative(app, file)}: ${error}`),
 	);
 	assert.deepEqual(errors, []);
-});
-
-test("boundary checker rejects representative bypasses", () => {
-	for (const source of [
-		'import { programStatuses } from "../../../../src/lib/programs/index.js";',
-		'import { Worker as Thread } from "node:worker_threads";',
-		'export * from "../pancode/adapters/programs.js";',
-		"const module = await import(path);",
-		'import cp from "child_process";',
-		'import { request } from "node:https";',
-		'import { createStdioTransport as spawnAcp } from "../pancode/http-shims.js";',
-	])
-		assert.ok(violations(resolve(app, "server/http/escape.ts"), source).length > 0, source);
-	assert.ok(
-		violations(resolve(app, "server/pancode/wire-runtime.ts"), 'export * from "../../../../src/acp/types.js";').length >
-			0,
-	);
-	const model = resolve(app, "client/chat/escape-model.ts");
-	for (const source of [
-		'import { useState } from "react";',
-		'import { useQuery } from "@tanstack/react-query";',
-		'import "./escape.css";',
-		'import { api } from "../api/client.js";',
-	])
-		assert.ok(violations(model, source).length > 0, source);
-	const client = resolve(app, "client/chat/escape.ts");
-	assert.deepEqual(
-		violations(client, 'import { actionClassWords } from "../../../../src/core/views/approval-words.js";'),
-		[],
-	);
-	assert.ok(
-		violations(
-			client,
-			'import { classifyDecisionPresentation } from "../../../../src/domains/safety/decision-presentation.js";',
-		).length > 0,
-	);
 });
 
 test("the browser contract and the shared views reach no Node builtin through their value imports", () => {

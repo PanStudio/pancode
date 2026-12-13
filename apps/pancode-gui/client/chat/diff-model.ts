@@ -355,16 +355,20 @@ export function synthesizeProposedDiff(
 	if (baseline) return baseline;
 	const rows: DiffRow[] = [];
 	const edits = input.edits;
+	let dropped = false;
 	if (Array.isArray(edits) && edits.length > 0) {
 		for (const entry of edits) {
 			if (typeof entry !== "object" || entry === null) continue;
+			if (rows.length >= MAX_PROPOSED_ROWS) {
+				dropped = true;
+				break;
+			}
 			const record = entry as Record<string, unknown>;
 			const oldText = text(record.oldText);
 			const newText = text(record.newText);
 			if (rows.length > 0) rows.push(row("elision", "...", null, null));
 			if (oldText !== null) for (const line of lines(oldText, MAX_PROPOSED_ROWS)) rows.push(row("del", line, null, null));
 			if (newText !== null) for (const line of lines(newText, MAX_PROPOSED_ROWS)) rows.push(row("add", line, null, null));
-			if (rows.length >= MAX_PROPOSED_ROWS) break;
 		}
 	} else {
 		const content = text(input.content);
@@ -377,15 +381,13 @@ export function synthesizeProposedDiff(
 	}
 	if (rows.length === 0) return null;
 	const bounded = withIds(rows.slice(0, MAX_PROPOSED_ROWS));
+	const truncated = dropped || rows.length > bounded.length;
 	return {
 		format: "pancode",
 		rows: bounded,
 		...tally(bounded),
-		truncated: rows.length > bounded.length,
-		truncationNote:
-			rows.length > bounded.length
-				? `This preview stops at ${MAX_PROPOSED_ROWS} lines. The proposal itself is longer.`
-				: null,
+		truncated,
+		truncationNote: truncated ? `This preview stops at ${MAX_PROPOSED_ROWS} lines. The proposal itself is longer.` : null,
 		noNewlineAtEof: false,
 		rowsDropped: rows.length - bounded.length,
 		...(Array.isArray(edits) && edits.length > 0

@@ -790,15 +790,6 @@ export function checkCompositionRoot(file: string, source: string, stage = false
  */
 const FUNCTION_LINE_CEILING = 500;
 
-/**
- * The functions over FUNCTION_LINE_CEILING when rule23 landed, each at the size it may not grow past. An entry only
- * shrinks: lower its number when its function shrinks, and remove it once the function is at or under the ceiling.
- * The key is `file#name`, the name qualified by its enclosing classes and functions. An anonymous function is named
- * by where it sits: `<iife>`, `<withLock callback>` for an argument to `withLock(...)`, else `<anonymous>`; a name
- * repeated in one file takes `[2]`, `[3]` in source order.
- */
-const FUNCTION_LINE_EXEMPTIONS: ReadonlyMap<string, number> = new Map([]);
-
 function memberNameText(name: ts.PropertyName | ts.BindingName, tree: ts.SourceFile): string {
 	return ts.isIdentifier(name) ||
 		ts.isPrivateIdentifier(name) ||
@@ -833,12 +824,8 @@ function functionNameSegment(node: ts.FunctionLikeDeclaration | ts.ClassLikeDecl
 	return "<anonymous>";
 }
 
-/**
- * rule23 for one file: a function over FUNCTION_LINE_CEILING needs a FUNCTION_LINE_EXEMPTIONS entry, may not grow
- * past it, and an entry its function has shrunk below is stale. `seen` collects the exempt keys found, so the caller
- * can report entries whose function is gone.
- */
-function checkFunctionLengths(file: string, source: string, seen: Set<string>): string[] {
+/** rule23 for one file: no function may span more than FUNCTION_LINE_CEILING lines. */
+function checkFunctionLengths(file: string, source: string): string[] {
 	if (/\.d\.[cm]?ts$/.test(file)) return [];
 	const violations: string[] = [];
 	const tree = parseTree(file, source);
@@ -865,27 +852,10 @@ function checkFunctionLengths(file: string, source: string, seen: Set<string>): 
 		if (isFunction) {
 			const start = lineOf(node.getStart(tree));
 			const lines = lineOf(node.end) - start + 1;
-			const key = `${file}#${inner}`;
-			const allowed = FUNCTION_LINE_EXEMPTIONS.get(key);
-			if (allowed !== undefined) seen.add(key);
-			if (allowed === undefined) {
-				if (lines > FUNCTION_LINE_CEILING)
-					violations.push(
-						`rule23: ${file}:${start} ${inner} is ${lines} lines, over the ${FUNCTION_LINE_CEILING}-line function ceiling; split it into functions that each do one job. If an exempt function only moved or was renamed, rekey its old FUNCTION_LINE_EXEMPTIONS entry (tests/boundaries/check-boundaries.ts) to ${key} at the same number`,
-					);
-			} else if (lines <= FUNCTION_LINE_CEILING) {
+			if (lines > FUNCTION_LINE_CEILING)
 				violations.push(
-					`rule23: FUNCTION_LINE_EXEMPTIONS lists ${key}, which is now ${lines} lines, within the ${FUNCTION_LINE_CEILING}-line ceiling; remove the entry`,
+					`rule23: ${file}:${start} ${inner} is ${lines} lines, over the ${FUNCTION_LINE_CEILING}-line function ceiling; split it into functions that each do one job`,
 				);
-			} else if (lines > allowed) {
-				violations.push(
-					`rule23: ${file}:${start} ${inner} grew to ${lines} lines, past the ${allowed} its FUNCTION_LINE_EXEMPTIONS entry allows; an exempt function may only shrink, so move the new logic out of it`,
-				);
-			} else if (lines < allowed) {
-				violations.push(
-					`rule23: FUNCTION_LINE_EXEMPTIONS allows ${key} ${allowed} lines and it is now ${lines}; lower the entry to ${lines}`,
-				);
-			}
 		}
 		ts.forEachChild(node, (child) => visit(child, inner));
 	};
@@ -898,7 +868,6 @@ const piPackagePrefix = "@earendil-works/pi-";
 // Since the 0.83.0 engine-boundary rework, no file outside src/engine/** may
 // import @earendil-works/* at all, type-only included. Domains take erased
 // engine shapes (EngineModel, Api, Model) from src/engine/types.ts.
-const allowedPiTypeImportSpecifiersOutsideEngine = new Set<string>();
 
 function walk(dir: string): string[] {
 	let entries: import("node:fs").Dirent[];
@@ -1384,11 +1353,6 @@ function isAllowedWorkerProviderValueImport(resolved: string, providersDomainRoo
 	return allowedFiles.has(resolved);
 }
 
-/**
- * The workspace packages each package under packages/ may import by name (rule21). No package imports
- * another today; a package not listed here imports none.
- */
-const PACKAGE_IMPORTS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
 const WORKSPACE_PACKAGE = /^@pancode\/([^/]+)(?:\/|$)/;
 
 /** Source files under `dir`, without installed dependencies or build output. */
@@ -1438,8 +1402,7 @@ function importsOf(source: string): ExtractedSpecifier[] {
  *      package name, never through a relative path into packages/, so the
  *      bundle, tsx and the typecheck all see the one resolution tsconfig
  *      paths gives them.
- *  21. A package imports only the workspace packages PACKAGE_IMPORTS lists
- *      for it, and only by name.
+ *  21. Workspace packages under packages/ import no other workspace package.
  */
 function checkPackageBoundaries(projectRoot: string): string[] {
 	const srcRoot = path.join(projectRoot, "src");
@@ -1459,7 +1422,6 @@ function checkPackageBoundaries(projectRoot: string): string[] {
 		// No packages/ directory: nothing to check.
 	}
 	for (const name of packageNames) {
-		const allowed = PACKAGE_IMPORTS.get(name) ?? new Set<string>();
 		for (const file of walkSources(path.join(packagesRoot, name, "src"))) {
 			for (const { specifier, typeOnly } of importsOf(readFileSync(file, "utf8"))) {
 				const qualifier = typeOnly ? " (type-only)" : "";
@@ -1471,10 +1433,9 @@ function checkPackageBoundaries(projectRoot: string): string[] {
 				}
 				const named = WORKSPACE_PACKAGE.exec(specifier)?.[1];
 				if (named !== undefined) {
-					if (!allowed.has(named))
-						violations.push(
-							`rule21: ${display(file)} imports${qualifier} ${specifier}; @pancode/${name} may import ${allowed.size > 0 ? [...allowed].map((dep) => `@pancode/${dep}`).join(", ") : "no workspace package"} (PACKAGE_IMPORTS)`,
-						);
+					violations.push(
+						`rule21: ${display(file)} imports${qualifier} ${specifier}; @pancode/${name} may import no workspace package`,
+					);
 					continue;
 				}
 				if (!(specifier.startsWith(".") || specifier.startsWith("/"))) continue;
@@ -2101,8 +2062,7 @@ function checkLayerEdges(edges: { core: LayerEdges; barrel: LayerEdges; dependsO
  *      share, and the client imports it directly. It value-imports only within
  *      itself, takes types only from src/**, and imports no Node builtin, no
  *      package and no pi-* module, type-only included.
- *  23. No function under src/ spans more than FUNCTION_LINE_CEILING lines,
- *      except those FUNCTION_LINE_EXEMPTIONS lists, each held at its size.
+ *  23. No function under src/ spans more than FUNCTION_LINE_CEILING lines.
  *  24. PanCode starts git only through src/core/internal-git-run.ts, which
  *      hardens every argv with internalGitArgv: no other call in src/ passes
  *      git as the program, and only the runner imports internalGitArgv, except
@@ -2137,7 +2097,6 @@ export function runBoundaryCheck(projectRoot: string): BoundaryCheckResult {
 	const valueReachedSeams = new Map<string, Set<string>>();
 	const usedSurfaceExemptions = new Set<string>();
 	const usedCapabilityHolders = new Set<string>();
-	const seenFunctionExemptions = new Set<string>();
 	const usedGitSpawnExemptions = new Set<string>();
 	const lifecycle = lifecycleDependencies(domainsRoot);
 	const layerEdges = { core: new Map(), barrel: new Map(), dependsOn: new Map() } satisfies Parameters<
@@ -2153,13 +2112,7 @@ export function runBoundaryCheck(projectRoot: string): BoundaryCheckResult {
 		violations.push(...checkLedgerUsageKeys(path.relative(projectRoot, filePath).split(path.sep).join("/"), source));
 		violations.push(...checkTurnStateOwnership(path.relative(projectRoot, filePath).split(path.sep).join("/"), source));
 		violations.push(...checkRecipeIdBranches(path.relative(projectRoot, filePath).split(path.sep).join("/"), source));
-		violations.push(
-			...checkFunctionLengths(
-				path.relative(projectRoot, filePath).split(path.sep).join("/"),
-				source,
-				seenFunctionExemptions,
-			),
-		);
+		violations.push(...checkFunctionLengths(path.relative(projectRoot, filePath).split(path.sep).join("/"), source));
 		violations.push(
 			...checkGitSpawns(path.relative(projectRoot, filePath).split(path.sep).join("/"), source, usedGitSpawnExemptions),
 		);
@@ -2208,7 +2161,7 @@ export function runBoundaryCheck(projectRoot: string): BoundaryCheckResult {
 						`rule1: ${path.relative(projectRoot, filePath)} ${kind} ${specifier} outside src/engine (value import)`,
 					);
 				}
-				if (!inEngine && typeOnly && !allowedPiTypeImportSpecifiersOutsideEngine.has(specifier)) {
+				if (!inEngine && typeOnly) {
 					violations.push(
 						`rule1: ${path.relative(projectRoot, filePath)} ${kind} ${specifier} outside src/engine (type-only import is not explicitly allowed)`,
 					);
@@ -2358,12 +2311,6 @@ export function runBoundaryCheck(projectRoot: string): BoundaryCheckResult {
 				violations.push(
 					`rule14: SURFACE_TOTAL_EXEMPTIONS exempts ${exemption.file}#${fn}, which no longer sums a token or cost field; remove the exemption`,
 				);
-
-	for (const key of FUNCTION_LINE_EXEMPTIONS.keys())
-		if (!seenFunctionExemptions.has(key))
-			violations.push(
-				`rule23: FUNCTION_LINE_EXEMPTIONS lists ${key}, which names no function; remove the entry, or rekey it to the function's new file or name`,
-			);
 
 	for (const holder of OWNER_CAPABILITY_HOLDERS.keys())
 		if (!usedCapabilityHolders.has(holder))

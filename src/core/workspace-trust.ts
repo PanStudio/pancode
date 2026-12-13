@@ -10,12 +10,12 @@
  */
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { startedUnderPancodeAgent } from "./agent-environment.js";
 import { canonicalJson } from "./canonical-json.js";
 import { sha256Hex } from "./hash.js";
 import { relativePathEscapes } from "./path-containment.js";
-import { pancodeProjectRoot } from "./project-root.js";
+import { pancodeProjectRoot, projectLookupDirs } from "./project-root.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
 import { taskWorktreeOrigin } from "./task-worktree-claim.js";
@@ -327,14 +327,11 @@ function surfacePaths(root: string, surface: ProjectTrustSurface): string[] {
 	}
 	// Match safety policy discovery. An ancestor's policy still needs consent
 	// for this workspace; trusting the parent never implicitly trusts a child.
-	let cursor = root;
-	while (true) {
-		const candidate = join(cursor, ".pancode", "safety.yaml");
+	for (const dir of projectLookupDirs(root)) {
+		const candidate = join(dir, ".pancode", "safety.yaml");
 		if (existsSync(candidate)) return [candidate];
-		const parent = dirname(cursor);
-		if (parent === cursor) return [join(root, ".pancode", "safety.yaml")];
-		cursor = parent;
 	}
+	return [join(root, ".pancode", "safety.yaml")];
 }
 
 /**

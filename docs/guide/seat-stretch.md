@@ -15,7 +15,7 @@ the reserve, the route set or the preference changes only content and settings.
 ## What it runs
 
 The steps are static: a read-only `scout` step reports what the request
-touches, a `coder` builds in a task worktree, then a read-only `verifier`
+touches, a `coder` builds in a task worktree, then a read-only `reviewer`
 reviews the tree with one bounded revision (`maxAttempts: 2`). `maxWorkers: 1`
 runs one worker at a time and `onFailure: stop` ends the chain at the first
 failure. Neither is a provider limit. The scout step runs the `coder` recipe
@@ -26,7 +26,7 @@ conditional and no wake-up.
 `fleet run` alone starts the steps without any coordinator applying the
 policy: the body goes to the workers, which do only their own step. The
 scout, build and repair steps each receive the whole body (the review's
-verifier check gets its own rendered check task instead), so it opens with
+reviewer check gets its own rendered check task instead), so it opens with
 the worker path: the coordinator's start decision stands, workers skip the
 coordinator section, never read or recheck the budget, and never defer or
 report a step not done on budget grounds. The builder checks its change

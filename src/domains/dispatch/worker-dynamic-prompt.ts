@@ -851,6 +851,7 @@ export function packWorkerScopedRules(input: {
 		pushEntry({
 			id: `handbook:${unit.id}`,
 			sourcePath: unit.handbookPath,
+			...(unit.pathBase !== undefined ? { pathBase: unit.pathBase } : {}),
 			paths: unit.paths,
 			body: unit.text,
 			formatPointer: () => handbookPointerLine(unit.handbookPath, unit.section, input.cwd),

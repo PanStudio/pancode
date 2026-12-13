@@ -5,11 +5,21 @@
 // is generated from the binding table, so the reference cannot drift from the handlers.
 
 import { SLASH_ALIASES } from "../chat/slash-model.js";
-import type { navigation } from "../design/navigation.js";
 import { formatKeybinding, INTERVIEW_KEYBINDING_NAMESPACE, KEYBINDING_ORDER, keybindingNote } from "./keybindings.js";
 
-// The task screens are the rail's own and are not in the navigation table, but the reference still explains them.
-type NavPath = (typeof navigation)[number]["path"] | "/" | "/sessions" | "/hosts";
+type NavPath =
+	| "/"
+	| "/sessions"
+	| "/hosts"
+	| "/traces"
+	| "/programs"
+	| "/settings"
+	| "/fleet"
+	| "/evidence"
+	| "/arena"
+	| "/research"
+	| "/hub"
+	| "/system";
 
 export interface HelpEntry {
 	readonly term: string;

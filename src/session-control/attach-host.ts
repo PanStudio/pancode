@@ -21,7 +21,6 @@ import { projectSessionBoard } from "../acp/board.js";
 import { dispatchIdentity, jobEventPayload, runEndPayload } from "../acp/server-event-frames.js";
 import {
 	createSessionControlMachine,
-	type HeadlessCallerExitEvent,
 	type SessionControlLinkConfig,
 	type SessionControlMachine,
 	type SessionControlResult,
@@ -29,7 +28,7 @@ import {
 } from "../core/session-control-machine.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { DispatchCompletedPayload, DispatchFailedPayload } from "../core/telemetry/live-events.js";
-import type { SessionControlView, SessionLinkSurface } from "../core/views/session-control.js";
+import type { SessionControlView } from "../core/views/session-control.js";
 import { type AttachBriefLastTurn, composeAttachBrief } from "../domains/attach/brief.js";
 import { createCommsManager } from "../domains/attach/comms.js";
 import type {
@@ -132,22 +131,12 @@ export interface AttachControllerDeps extends AttachScreenPorts {
 		Partial<Pick<SessionContract, "appendEntry">>;
 }
 
-export interface AttachHostModeConfig {
-	readonly mode: "interactive" | "headless";
-	readonly independentHost?: boolean;
-	readonly starterSurface?: SessionLinkSurface;
-	readonly onHeadlessCallerExit?: (event: HeadlessCallerExitEvent) => void;
-	readonly onSessionStopped?: (reason?: string) => void;
-}
-
 export interface HostDecisionSource {
 	pendingQuestions(): ReadonlyArray<{ readonly requestId: string; readonly operatorOnly?: boolean }>;
 	pendingApprovals(): ReadonlyArray<{ readonly requestId: string; readonly operatorOnly?: boolean }>;
 }
 
 export interface AttachControlSurface {
-	/** Configure whether this host started as interactive or headless (sets the one control machine for the session). */
-	configureHostMode(config: AttachHostModeConfig): SessionControlMachine;
 	/** Register an additional live decision source (e.g. ACP permission/interview bridges) with zero duplication. */
 	setDecisionSource(source: HostDecisionSource | null): void;
 	/** Bump control view sequence and notify observers when runtime work/decision facts changed. */
@@ -182,13 +171,6 @@ export interface AttachControlSurface {
 		readonly holderLinkId: string;
 		readonly control: SessionControlView;
 	}>;
-	/** Explicitly rescue a watched headless job from an admitted eligible watcher. */
-	rescueHeadless(linkId: string): SessionControlResult<{
-		readonly grantId: string;
-		readonly holderLinkId: string;
-		readonly callerExit: HeadlessCallerExitEvent;
-		readonly control: SessionControlView;
-	}>;
 	/** Re-check a captured `(linkId, grantId)` against the live host control machine. */
 	checkInputGrant(
 		linkId: string,
@@ -215,7 +197,7 @@ export interface AttachControlSurface {
 		readonly linkId: string;
 		readonly grantId: string;
 		readonly reason?: string;
-	}): SessionControlResult<{ readonly callerExit?: HeadlessCallerExitEvent }>;
+	}): SessionControlResult;
 	/** Subscribe to local host control view updates (emitted whenever links, grants, or work state change). */
 	onControlChanged(listener: (control: SessionControlView) => void): () => void;
 }
@@ -396,45 +378,27 @@ const HOST_OWNER_PRINCIPAL = "host-owner";
 
 function buildHostControlMachine(input: {
 	sessionId: string;
-	modeConfig: AttachHostModeConfig;
 	readFacts: () => SessionControlRuntimeFacts;
 	onChange: () => void;
 }): SessionControlMachine {
-	const isHeadless = input.modeConfig.mode === "headless";
-	const starter: SessionControlLinkConfig = isHeadless
-		? {
-				principalId: `headless-job:${input.sessionId}`,
-				principalKind: "headless-job",
-				surface: "headless",
-				label: "headless-job",
-				inputEligible: true,
-				canApprove: false,
-				canAnswerOperatorOnly: false,
-				canRescueHeadless: false,
-				canStop: false,
-			}
-		: {
-				principalId: HOST_OWNER_PRINCIPAL,
-				principalKind: "human",
-				surface: input.modeConfig.starterSurface ?? "tui",
-				label: input.modeConfig.starterSurface ?? "host",
-				inputEligible: true,
-				canApprove: true,
-				canAnswerOperatorOnly: true,
-				canRescueHeadless: true,
-				canStop: true,
-			};
+	const starter: SessionControlLinkConfig = {
+		principalId: HOST_OWNER_PRINCIPAL,
+		principalKind: "human",
+		surface: "tui",
+		label: "tui",
+		inputEligible: true,
+		canApprove: true,
+		canAnswerOperatorOnly: true,
+		canRescueHeadless: false,
+		canStop: true,
+	};
 	return createSessionControlMachine({
 		sessionId: input.sessionId,
 		ownerPrincipalId: HOST_OWNER_PRINCIPAL,
-		initialMode: input.modeConfig.mode,
+		initialMode: "interactive",
 		starter,
-		...(input.modeConfig.independentHost === true ? { independentHost: true } : {}),
 		readFacts: input.readFacts,
 		onChange: input.onChange,
-		...(input.modeConfig.onHeadlessCallerExit !== undefined
-			? { onHeadlessCallerExit: input.modeConfig.onHeadlessCallerExit }
-			: {}),
 	});
 }
 
@@ -445,10 +409,8 @@ function createHostControlFacade(input: {
 }): AttachControlSurface & {
 	ensure: (explicitSessionId?: string) => SessionControlMachine;
 	notifyChanged: () => void;
-	onSessionStopped: (reason?: string) => void;
 	dispose: () => void;
 } {
-	let modeConfig: AttachHostModeConfig = { mode: "interactive", starterSurface: "tui" };
 	let decisionSource: HostDecisionSource | null = null;
 	let machine: SessionControlMachine | null = null;
 	const listeners = new Set<(control: SessionControlView) => void>();
@@ -490,7 +452,6 @@ function createHostControlFacade(input: {
 		if (machine !== null && machine.sessionId !== "pending") machine.endSession("session switched");
 		machine = buildHostControlMachine({
 			sessionId: id,
-			modeConfig,
 			readFacts: readCombinedFacts,
 			onChange: notifyChanged,
 		});
@@ -507,17 +468,6 @@ function createHostControlFacade(input: {
 		bumpControlView: () => {
 			if (machine !== null) machine.bumpViewSeq();
 			else notifyChanged();
-		},
-		configureHostMode(config) {
-			modeConfig = config;
-			machine?.endSession("host mode configured");
-			machine = buildHostControlMachine({
-				sessionId: input.sessionId() ?? "pending",
-				modeConfig,
-				readFacts: readCombinedFacts,
-				onChange: notifyChanged,
-			});
-			return machine;
 		},
 		controlMachine: () => ensure(),
 		controlView: (forLinkId) => {
@@ -547,11 +497,6 @@ function createHostControlFacade(input: {
 			const res = m.reclaimControl({ sessionId: m.sessionId, linkId });
 			return res.ok ? { ...res, control: m.controlView(linkId) } : res;
 		},
-		rescueHeadless: (linkId) => {
-			const m = ensure();
-			const res = m.rescueHeadless({ sessionId: m.sessionId, linkId });
-			return res.ok ? { ...res, control: m.controlView(linkId) } : res;
-		},
 		checkInputGrant: (linkId, grantId) => {
 			const m = ensure();
 			return m.checkInputGrant({ sessionId: m.sessionId, linkId, grantId });
@@ -578,12 +523,7 @@ function createHostControlFacade(input: {
 		},
 		stopSession: (req) => {
 			const m = ensure();
-			const res = m.stopSession({ sessionId: m.sessionId, ...req });
-			if (res.ok) modeConfig.onSessionStopped?.(req.reason);
-			return res;
-		},
-		onSessionStopped: (reason?: string) => {
-			modeConfig.onSessionStopped?.(reason);
+			return m.stopSession({ sessionId: m.sessionId, ...req });
 		},
 		onControlChanged: (listener) => {
 			listeners.add(listener);
@@ -1119,7 +1059,6 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		const host = createAttachHost({
 			session: port,
 			control: controlFacade.ensure(id),
-			onSessionStopped: (reason) => controlFacade.onSessionStopped(reason),
 			consent: {
 				ceiling: () => ceiling,
 				subscribe: (listener) => {
@@ -1211,7 +1150,6 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	return {
 		pagePort,
 		snapshot: takeSnapshot,
-		configureHostMode: controlFacade.configureHostMode,
 		setDecisionSource: controlFacade.setDecisionSource,
 		bumpControlView: controlFacade.bumpControlView,
 		controlMachine: controlFacade.controlMachine,
@@ -1222,7 +1160,6 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		closeLink: controlFacade.closeLink,
 		handoverControl: controlFacade.handoverControl,
 		reclaimControl: controlFacade.reclaimControl,
-		rescueHeadless: controlFacade.rescueHeadless,
 		checkInputGrant: controlFacade.checkInputGrant,
 		checkLocalInputGrant: controlFacade.checkLocalInputGrant,
 		authorizeInput: controlFacade.authorizeInput,

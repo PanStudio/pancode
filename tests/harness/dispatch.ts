@@ -21,7 +21,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext, DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
-import { resolvePackageRoot } from "../../src/core/package-root.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { selectWorkerContext } from "../../src/domains/context/worker/select.js";
 import { captureWorkerContext } from "../../src/domains/context/worker/snapshot.js";
@@ -63,11 +62,10 @@ export function makeDispatchBundle(
 	return createDispatchBundle(dispatchTestContext(ctx), { collectReproducibility: fastReproducibility, ...options });
 }
 
-const cachedWorkerPromptsByDir = new Map<string, PromptsContract>();
+let workerPrompts: PromptsContract | null = null;
 
-function cachedWorkerPrompts(fragmentsDir: string): PromptsContract {
-	const cached = cachedWorkerPromptsByDir.get(fragmentsDir);
-	if (cached !== undefined) return cached;
+function cachedWorkerPrompts(): PromptsContract {
+	if (workerPrompts !== null) return workerPrompts;
 	const bundle = createPromptsBundle(
 		{
 			bus: createTelemetryHub(),
@@ -77,14 +75,13 @@ function cachedWorkerPrompts(fragmentsDir: string): PromptsContract {
 	);
 	// start() loads the immutable shipped fragment table before returning; it has no await.
 	void bundle.extension.start();
-	cachedWorkerPromptsByDir.set(fragmentsDir, bundle.contract);
-	return bundle.contract;
+	workerPrompts = bundle.contract;
+	return workerPrompts;
 }
 
 /** `ctx` with the production prompts contract, compiling worker customization against the isolated project root. */
 export function dispatchTestContext(ctx: DomainContext): DomainContext {
-	const fragmentsDir = join(resolvePackageRoot(), "src", "domains", "prompts", "fragments");
-	const workerPrompts = cachedWorkerPrompts(fragmentsDir);
+	const baseWorkerPrompts = cachedWorkerPrompts();
 	let sessionPrompts: PromptsContract | null = null;
 	const fullPrompts = (): PromptsContract => {
 		if (sessionPrompts === null) {
@@ -97,8 +94,8 @@ export function dispatchTestContext(ctx: DomainContext): DomainContext {
 	const prompts: PromptsContract = {
 		inputEpoch: () => fullPrompts().inputEpoch(),
 		compileSessionPrompt: (input) => fullPrompts().compileSessionPrompt(input),
-		...(workerPrompts.renderSessionPostureUpdate !== undefined
-			? { renderSessionPostureUpdate: workerPrompts.renderSessionPostureUpdate }
+		...(baseWorkerPrompts.renderSessionPostureUpdate !== undefined
+			? { renderSessionPostureUpdate: baseWorkerPrompts.renderSessionPostureUpdate }
 			: {}),
 		renderFleetObservations: (cwd, sessionId, toolNames) =>
 			fullPrompts().renderFleetObservations?.(cwd, sessionId, toolNames) ?? "",
@@ -106,7 +103,7 @@ export function dispatchTestContext(ctx: DomainContext): DomainContext {
 		// Preserve test isolation while reusing the process-cached fragment table and production compilation.
 		compileWorkerPrompt: (input) => {
 			const profile = ctx.getContract("config")?.get().prompts?.profile;
-			return workerPrompts.compileWorkerPrompt({
+			return baseWorkerPrompts.compileWorkerPrompt({
 				...input,
 				cwd: customizationCwd(input.cwd),
 				...(profile === "v2" && input.promptProfile === undefined ? { promptProfile: "v2" as const } : {}),
@@ -175,31 +172,6 @@ export function forkedContext(chars = 5 * PREFIX_HOLD_FLOOR_TOKENS): Pick<Dispat
 }
 
 /**
- * Hold the event loop open for the duration of a test.
- *
- * The heartbeat watchdog is deliberately unref'd in production: a stall
- * detector must never be the reason a finished CLI process stays alive. In a
- * real dispatch the worker's own child-process handles keep the loop running
- * long enough for the watchdog to fire, but a test whose worker is a plain
- * object has no such handle. Node 22 then settles the loop while the test is
- * still awaiting a promise only the watchdog can resolve, and the test is
- * cancelled with "Promise resolution is still pending". Node 24 happens to
- * keep a handle of its own, which is why this only ever showed up on 22.
- *
- * Any test that waits on stall detection, heartbeat classification, or another
- * unref'd timer holds this and releases it in a `finally`.
- */
-export function holdEventLoop(): { release(): void } {
-	const timer = setInterval(() => {}, 1_000);
-	timer.ref?.();
-	return {
-		release(): void {
-			clearInterval(timer);
-		},
-	};
-}
-
-/**
  * One read the worker ran and that succeeded, as a dispatch stub yields it: an explorer's report owes observed
  * evidence (fleet design 4.8), so a stub that must succeed reads once before it reports.
  */
@@ -214,27 +186,6 @@ export function observedReadEvents(path = "fixture.txt", toolCallId = "observed-
 			result: { content: [{ type: "text", text: path }] },
 		},
 		{ type: "pancode_tool_finish", payload: { tool: "read", toolCallId, outcome: "ok", durationMs: 1 } },
-	];
-}
-
-/**
- * One check the worker ran through bash and that passed, as a dispatch stub yields it: a checker's or reviewer's
- * claimed check must be one the run executed (fleet design 4.8), so a stub that claims `command` runs it first.
- */
-export function observedCheckEvents(
-	command = "npm test",
-	toolCallId = "observed-check",
-): Array<Record<string, unknown>> {
-	return [
-		{ type: "tool_execution_start", toolCallId, toolName: "bash", args: { command } },
-		{
-			type: "tool_execution_end",
-			toolCallId,
-			toolName: "bash",
-			isError: false,
-			result: { content: [{ type: "text", text: "ok" }] },
-		},
-		{ type: "pancode_tool_finish", payload: { tool: "bash", toolCallId, outcome: "ok", durationMs: 1 } },
 	];
 }
 

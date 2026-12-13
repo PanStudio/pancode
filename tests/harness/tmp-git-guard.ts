@@ -10,8 +10,7 @@
  * the run's scratch root and then through the real system temp directory. A
  * `.git` at either of those two levels silently flips the answer for every such
  * test, and the failure surfaces somewhere else entirely: the file that created
- * the marker passes, and `tests/contracts/tool-hardening.test.ts` fails minutes
- * later in a different lane. Issue #205 is that failure.
+ * `tests/` fails minutes later in a different lane. Issue #205 is that failure.
  *
  * Nothing in this repository has any business writing a `.git` at either level.
  * Every legitimate creator writes inside its own `mkdtemp` directory, which is a
@@ -62,9 +61,8 @@ function guardMessage(path: string, cause: string): string {
 		`  created by: ${cause}`,
 		"  A .git at the system temp root or at the test run's scratch root makes",
 		"  isInsideGitRepo() report every mkdtemp scratch as inside a repository, which",
-		"  breaks the ignore-policy contracts in tests/contracts/tool-hardening.test.ts",
-		"  from an unrelated test file. Write the marker inside this test's own mkdtemp",
-		"  directory instead. See issue #205.",
+		"  breaks the ignore-policy contracts from an unrelated test file. Write the",
+		"  marker inside this test's own mkdtemp directory instead. See issue #205.",
 	].join("\n");
 }
 
@@ -320,11 +318,11 @@ export function installTmpGitGuard(options: TmpGitGuardOptions): void {
 		if (!entry.preexisting) continue;
 		// Not this run's doing, so not this run's failure. It still breaks the
 		// ignore-policy contracts, and saying so here turns a baffling assertion
-		// message in tool-hardening into a one-line explanation.
+		// failure into a one-line explanation.
 		process.stderr.write(
 			`tests/harness/tmp-git-guard: ${entry.path} already exists. It was not created by this run, ` +
 				"but it makes every mkdtemp scratch look like it sits inside a git repository and will fail " +
-				"the ignore-policy contracts in tests/contracts/tool-hardening.test.ts. Remove it. See issue #205.\n",
+				"the ignore-policy contracts. Remove it. See issue #205.\n",
 		);
 	}
 

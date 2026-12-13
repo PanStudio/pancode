@@ -85,25 +85,18 @@ export function isSubscriptionRuntime(runtime: SubscriptionRuntimeHint): boolean
 export interface RouteFundingFacts {
 	runtime?: SubscriptionRuntimeHint;
 	funding?: FundingResolution | null;
-	definitions?: Readonly<FundingDefinitions>;
-	binding?: FundingBinding | undefined;
-}
-
-function resolvedRouteFunding(route: RouteFundingFacts): FundingResolution | null {
-	if (route.funding !== undefined) return route.funding;
-	return route.definitions !== undefined ? resolveFundingBinding(route.definitions, route.binding, undefined) : null;
 }
 
 /** True when a route carries a verified local funding pool. */
 export function isLocalFundedRoute(route: RouteFundingFacts): boolean {
-	const resolved = resolvedRouteFunding(route);
+	const resolved = route.funding ?? null;
 	return resolved !== null && resolved.status !== "unknown" && resolved.pool.local !== undefined;
 }
 
 /** True when a route is subscription-funded by runtime or by a verified OAuth or recurring-fee funding pool. */
 export function isSubscriptionFundedRoute(route: RouteFundingFacts): boolean {
 	if (isSubscriptionRuntime(route.runtime)) return true;
-	const resolved = resolvedRouteFunding(route);
+	const resolved = route.funding ?? null;
 	if (resolved === null || resolved.status === "unknown") return false;
 	if (resolved.status === "detected" && resolved.detection.signal === "oauth-login") return true;
 	return resolved.pool.fee !== undefined && resolved.pool.fee.period !== "one-time";

@@ -15,7 +15,7 @@
  * The chat harness drives an in-process chat loop over a real session bundle against the capture server, across route
  * facts (tier, caching, known or unknown window, image input). Subprocess surfaces (headless, ACP, and the workers they
  * spawn) reach the same server through `seedOpenAICompatToolOrchestrator(configDir, server.url)`: the server routes on
- * the path suffix. `tappedCli` runs the built CLI, and every worker it spawns, with the session capture installed.
+ * the path suffix.
  */
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -384,50 +384,6 @@ export function contextElements(context: Context): string[] {
 		} else out.push(`${role}:${joined(message.content)}`);
 	}
 	return out;
-}
-
-const ROOT = new URL("../..", import.meta.url);
-/** The call in the built bundle's dispatch that hands a context to the registered provider, where `tapEngineApi` taps. */
-const DISPATCH_SEAM = "resolved(model.api).streamSimple(model,normalizeContext(context),";
-const WORKER_ENTRY_SUFFIX = "/dist/worker/entry.js";
-
-/** Where `tappedCli(file)` records the contexts of the native workers the CLI spawns. */
-export function tappedWorkerFile(file: string): string {
-	return `${file}.worker`;
-}
-
-/**
- * Session capture in the built CLI as a subprocess (`pancode run`, `pancode acp`) and in every native worker it
- * spawns. The bundle inlines Pi and the engine registry, so no import can reach them; a preload's load hook rewrites the
- * one dispatch call above to pass the context through a recorder that appends it, one JSON line per request in send
- * order, to `file` in the CLI process and to `tappedWorkerFile(file)` in a worker. The CLI takes the preload as an
- * `--import`; a worker is spawned with no exec arguments, so the CLI's copy hands it on through `NODE_OPTIONS`. A bundle
- * without that call text throws at load, so a moved seam fails the case instead of capturing nothing.
- */
-export function tappedCli(file: string): { node: string[]; cli: string } {
-	const preload = `
-import { appendFileSync } from "node:fs";
-import { registerHooks } from "node:module";
-const seam = ${JSON.stringify(DISPATCH_SEAM)};
-const worker = (process.argv[1] ?? "").endsWith(${JSON.stringify(WORKER_ENTRY_SUFFIX)});
-const out = worker ? ${JSON.stringify(tappedWorkerFile(file))} : ${JSON.stringify(file)};
-if (!worker) process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, "--import=" + import.meta.url].filter(Boolean).join(" ");
-globalThis.__pancodeSessionCapture = (context) => (appendFileSync(out, JSON.stringify(context) + "\\n"), context);
-registerHooks({
-	load(url, context, nextLoad) {
-		const loaded = nextLoad(url, context);
-		if (!url.startsWith(${JSON.stringify(new URL("dist/", ROOT).href)})) return loaded;
-		const source = String(loaded.source);
-		if (!source.includes("function dispatchEngineStreamSimple(")) return loaded;
-		if (!source.includes(seam)) throw new Error("session capture: the dispatch seam moved in " + url);
-		const tapped = seam.replace("normalizeContext(context)", "globalThis.__pancodeSessionCapture(normalizeContext(context))");
-		return { ...loaded, source: source.replace(seam, tapped) };
-	},
-});`;
-	return {
-		node: ["--import", `data:text/javascript,${encodeURIComponent(preload)}`],
-		cli: new URL("dist/cli/index.js", ROOT).pathname,
-	};
 }
 
 const BUILTIN: Partial<Record<Api, () => ReturnType<typeof openAICompletionsApi>>> = {

@@ -27,7 +27,6 @@ export const ContextPanel = memo(function ContextPanel({
 	sessionId,
 	sessionOpen,
 	capabilities,
-	settledTurns,
 	running = false,
 	workspace,
 	nowMs = 0,
@@ -36,7 +35,6 @@ export const ContextPanel = memo(function ContextPanel({
 	sessionId: string;
 	sessionOpen: boolean;
 	capabilities: AgentCapabilities | undefined;
-	settledTurns: number;
 	running?: boolean;
 	workspace?: SessionWorkspace;
 	nowMs?: number;
@@ -46,7 +44,7 @@ export const ContextPanel = memo(function ContextPanel({
 	const supported = !!capabilities?.context;
 	const id = useId();
 	const refreshButton = useRef<HTMLButtonElement>(null);
-	const ledger = useContextLedger(client, sessionId, settledTurns, sessionOpen && supported);
+	const ledger = useContextLedger(client, sessionId, sessionOpen && supported);
 	const status = useQuery({
 		meta: { errorSurface: "inline" },
 		queryKey: ["session-context-work", sessionId],

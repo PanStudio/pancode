@@ -24,7 +24,7 @@ For slow first responses from a local model, check the server's load state and c
 
 ## Settings fail to load
 
-PanCode uses a strict version-2 settings schema. Invalid or retired keys produce a diagnostic naming the path. `pancode upgrade` applies the registered migration and preserves the original version-1 settings as a backup. Plain `pancode doctor` previews the fix for a retired value, and `doctor --fix` applies it.
+PanCode uses a strict version-2 settings schema. Unknown keys and invalid values produce a diagnostic naming the path. If you still have a version-1 file, move `settings.yaml` aside so the next `pancode` run writes a fresh version-2 file. For unknown keys or YAML 1.1 `on`/`off` booleans, plain `pancode doctor` previews repairs and `pancode doctor --fix` applies them.
 
 Use [Configuration essentials](/docs/guide/configuration-reference.html) to find the settings layers and the full reference.
 

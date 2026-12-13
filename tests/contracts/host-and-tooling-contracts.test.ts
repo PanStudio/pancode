@@ -36,6 +36,7 @@ import {
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { ViewOverlayView } from "../../src/interactive/view/view-overlay.js";
 import type { ViewArtifact } from "../../src/session-control/view-artifacts.js";
+import { captureAsyncStdout } from "../harness/lifecycle-home.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 describe("check-lane-selection", () => {
@@ -809,28 +810,36 @@ describe("runtime-component-boot", () => {
 		assert.match(claudeRow.detail, /PANCODE_CLAUDE_SDK_DIR/u);
 
 		// Upgrade --post-install calls restoreRuntimeComponents and surfaces its warnings under --json.
-		let stdout = "";
-		const forward = process.stdout.write.bind(process.stdout) as (chunk: string | Uint8Array) => boolean;
-		const outMock = mock.method(process.stdout, "write", (chunk: string | Uint8Array) => {
-			if (typeof chunk !== "string") return forward(chunk);
-			stdout += chunk;
-			return true;
-		});
-		t.after(() => outMock.mock.restore());
-
-		const upgradeCode = await runUpgradeCommand(["--post-install", "--json"], {
-			inspectInstallation: () => inspectInstallation(),
-			runDoctorFixAfterInstall: async () => {},
-			restoreRuntimeComponents: (presenter, opts) =>
-				restoreConfiguredRuntimeComponents(presenter, {
-					...opts,
-					inspect: missingComponent,
-					install: async () => {
-						throw new Error("network down");
-					},
-					usesOperator: () => false,
+		const upgradeEnvKeys = ["PANCODE_INSTALL_GUI", "HOME", "USERPROFILE", "XDG_DATA_HOME"] as const;
+		const savedUpgradeEnv = new Map(upgradeEnvKeys.map((key) => [key, process.env[key]]));
+		process.env.PANCODE_INSTALL_GUI = "0";
+		process.env.HOME = home.dir;
+		process.env.USERPROFILE = home.dir;
+		process.env.XDG_DATA_HOME = join(home.dir, ".local", "share");
+		let upgradeCode: number;
+		let stdout: string;
+		try {
+			({ value: upgradeCode, stdout } = await captureAsyncStdout(() =>
+				runUpgradeCommand(["--post-install", "--json"], {
+					inspectInstallation: () => inspectInstallation(),
+					runDoctorFixAfterInstall: async () => {},
+					restoreRuntimeComponents: (presenter, opts) =>
+						restoreConfiguredRuntimeComponents(presenter, {
+							...opts,
+							inspect: missingComponent,
+							install: async () => {
+								throw new Error("network down");
+							},
+							usesOperator: () => false,
+						}),
 				}),
-		});
+			));
+		} finally {
+			for (const [key, value] of savedUpgradeEnv) {
+				if (value === undefined) Reflect.deleteProperty(process.env, key);
+				else process.env[key] = value;
+			}
+		}
 		assert.equal(upgradeCode, 0);
 		const report = JSON.parse(stdout) as { warnings: string[]; advice: Array<{ command: string }> };
 		assert.ok(report.warnings.some((line) => line.includes("pancode programs install copilot-sdk")));

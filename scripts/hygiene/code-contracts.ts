@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { Worker } from "node:worker_threads";
 import ts from "typescript";
-import { collectFiles, fail, root, tierScanFiles, typescriptSources } from "./context.js";
+import { collectFiles, fail, root, typescriptSources } from "./context.js";
 
 // macOS and Windows default to case-insensitive filesystems. Two tracked paths
 // that differ only by case clobber each other on checkout, and two modules whose
@@ -57,7 +57,19 @@ export function checkExportHygiene(): void {
 	);
 	const tokensByFile = usageFiles.map((file) => new Set(readFileSync(file, "utf8").match(IDENTIFIER) ?? []));
 
-	const sweptAreas = ["src/entry", "src/cli", "src/core", "src/engine", "src/tools", "src/interactive", "src/domains"];
+	const sweptAreas = [
+		"src/entry",
+		"src/cli",
+		"src/core",
+		"src/engine",
+		"src/tools",
+		"src/interactive",
+		"src/domains",
+		"src/session-control",
+		"src/acp",
+		"src/worker",
+		"src/lib",
+	];
 	for (const area of sweptAreas) {
 		const areaFiles = collectFiles([join(root, area)], [".ts"]);
 		const symbols = new Set<string>();
@@ -223,15 +235,4 @@ export function checkGlyphDiscipline(): void {
 			fail("glyph-discipline", `ASCII_GLYPHS.${property.name.getText(source)} is not ASCII: ${value.text}`);
 		}
 	}
-	let literals = 0;
-	for (const file of tierScanFiles()) {
-		if (relative(root, file).startsWith("src/interactive/theme/")) continue;
-		const scanned = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, false);
-		const count = (node: ts.Node): void => {
-			if ((ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) && nonAscii.test(node.text)) literals += 1;
-			ts.forEachChild(node, count);
-		};
-		count(scanned);
-	}
-	process.stdout.write(`check-hygiene: glyph-discipline: ${literals} non-ASCII chrome literals outside theme/\n`);
 }

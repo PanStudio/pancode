@@ -181,7 +181,11 @@ export async function withCampaignLock<T>(
 	now: () => number = Date.now,
 ): Promise<T> {
 	const path = join(campaignDir(root, id), "run.lock");
-	const body = `${JSON.stringify({ pid: process.pid, since: new Date(now()).toISOString() })}\n`;
+	const body = `${JSON.stringify({
+		pid: process.pid,
+		since: new Date(now()).toISOString(),
+		token: randomBytes(8).toString("hex"),
+	})}\n`;
 	const take = (): boolean => {
 		try {
 			writeFileSync(path, body, { flag: "wx", mode: 0o600 });
@@ -193,17 +197,45 @@ export async function withCampaignLock<T>(
 	};
 	if (!take()) {
 		let since = "an unknown time";
+		let prevStat: ReturnType<typeof statSync> | null = null;
 		let stale = false;
 		try {
-			stale = now() - statSync(path).mtimeMs >= STALE_LOCK_MS;
-			const recorded = (JSON.parse(readFileSync(path, "utf8")) as { since?: unknown }).since;
-			if (typeof recorded === "string") since = recorded;
+			prevStat = statSync(path);
+			stale = now() - prevStat.mtimeMs >= STALE_LOCK_MS;
 		} catch {
+			// The lock vanished after take() saw EEXIST; try taking it directly.
 			stale = !existsSync(path);
 		}
-		if (stale) rmSync(path, { force: true });
-		if (!stale || !take())
-			throw new CampaignBusyError(`campaign ${id} is already running (since ${since}); stop it first`);
+		if (prevStat !== null) {
+			try {
+				const recorded = (JSON.parse(readFileSync(path, "utf8")) as { since?: unknown }).since;
+				if (typeof recorded === "string") since = recorded;
+			} catch {
+				// A torn or unreadable lock file still reports an unknown start time.
+			}
+		}
+		let acquired = false;
+		if (stale) {
+			if (prevStat === null) {
+				acquired = take();
+			} else {
+				const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+				try {
+					writeFileSync(tmp, body, { flag: "wx", mode: 0o600 });
+					const currentStat = statSync(path);
+					if (currentStat.mtimeMs === prevStat.mtimeMs && currentStat.ino === prevStat.ino) {
+						renameSync(tmp, path);
+						acquired = readFileSync(path, "utf8") === body;
+					}
+				} catch {
+					// Another waiter replaced or removed the lock during takeover.
+					acquired = false;
+				} finally {
+					rmSync(tmp, { force: true });
+				}
+			}
+		}
+		if (!acquired) throw new CampaignBusyError(`campaign ${id} is already running (since ${since}); stop it first`);
 	}
 	const beat = setInterval(() => {
 		try {
@@ -218,6 +250,10 @@ export async function withCampaignLock<T>(
 		return await fn();
 	} finally {
 		clearInterval(beat);
-		rmSync(path, { force: true });
+		try {
+			if (readFileSync(path, "utf8") === body) rmSync(path, { force: true });
+		} catch {
+			// The lock was already removed or replaced; leave any new owner's lock alone.
+		}
 	}
 }

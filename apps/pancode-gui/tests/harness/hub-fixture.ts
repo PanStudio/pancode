@@ -5,46 +5,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resetXdgCache } from "../../../../src/core/xdg.js";
 import type { RunEnvelope } from "../../../../src/domains/dispatch/types.js";
 import type { SessionEntry } from "../../../../src/domains/session/entries.js";
-
-let envLock: Promise<void> = Promise.resolve();
-
-/** Serializes in-process scratch env swaps and resets the XDG path cache around each seed call. */
-async function withEnv<T>(env: NodeJS.ProcessEnv, fn: () => Promise<T> | T): Promise<T> {
-	let release!: () => void;
-	const next = new Promise<void>((resolve) => {
-		release = resolve;
-	});
-	const prev = envLock;
-	envLock = next;
-	await prev;
-	const saved: NodeJS.ProcessEnv = { ...process.env };
-	try {
-		for (const key of Object.keys(process.env)) {
-			if (!(key in env)) Reflect.deleteProperty(process.env, key);
-		}
-		for (const [key, value] of Object.entries(env)) {
-			if (value === undefined) Reflect.deleteProperty(process.env, key);
-			else process.env[key] = value;
-		}
-		resetXdgCache();
-		return await fn();
-	} finally {
-		for (const key of Object.keys(process.env)) {
-			if (!(key in saved)) Reflect.deleteProperty(process.env, key);
-		}
-		for (const [key, value] of Object.entries(saved)) {
-			if (value !== undefined) process.env[key] = value;
-		}
-		resetXdgCache();
-		release();
-	}
-}
+import { withPancodeEnv } from "../../../../tests/harness/scratch-env.js";
 
 export async function seedHub(cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
-	await withEnv(env, async () => {
+	await withPancodeEnv(env, async () => {
 		const [{ initializePancodeHome }, { installExtension }] = await Promise.all([
 			import("../../../../src/core/init.js"),
 			import("../../../../src/domains/extensions/state.js"),
@@ -93,7 +59,7 @@ export async function seedHub(cwd: string, env: NodeJS.ProcessEnv): Promise<void
 }
 
 export async function seedReports(cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
-	await withEnv(env, async () => {
+	await withPancodeEnv(env, async () => {
 		const [{ telemetrySessionDirectory }, { pancodeStateDir }, { openCallJournal }, { cwdHash }, { telemetryCall }] =
 			await Promise.all([
 				import("../../../../src/core/telemetry/paths.js"),
@@ -156,7 +122,7 @@ export async function seedReports(cwd: string, env: NodeJS.ProcessEnv): Promise<
 	});
 }
 
-export async function seedEvidence(cwd: string, _env: NodeJS.ProcessEnv, count = 40) {
+export async function seedEvidence(cwd: string, count = 40) {
 	const [{ fixtureEnvelope, fixtureReceiptDraft }, { writeSettledRun }] = await Promise.all([
 		import("../../../../tests/harness/receipt.js"),
 		import("../../../../tests/harness/settled-run.js"),
@@ -196,7 +162,7 @@ export async function seedEvidence(cwd: string, _env: NodeJS.ProcessEnv, count =
 }
 
 export async function seedFleet(cwd: string, env: NodeJS.ProcessEnv, count = 150) {
-	return withEnv(env, async () => {
+	return withPancodeEnv(env, async () => {
 		const [
 			{ telemetryRunDirectory },
 			{ materializePendingGateDecision, stagePendingGateDecision },
@@ -341,7 +307,7 @@ export async function seedFleet(cwd: string, env: NodeJS.ProcessEnv, count = 150
 }
 
 export async function seedSettings(cwd: string, env: NodeJS.ProcessEnv, connectionId = "fixture-target") {
-	return withEnv(env, async () => {
+	return withPancodeEnv(env, async () => {
 		const [
 			{ buildCustomizationGraph },
 			{ initializePancodeHome },

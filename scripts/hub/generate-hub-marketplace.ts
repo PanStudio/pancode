@@ -126,7 +126,7 @@ const PANCODE_ONLY_SERVER_FIELDS = new Set([
  * PanCode's policy fields dropped. A server with a field that has no Claude
  * Code form (a remote server, a cwd) is an error, never a silent omission.
  */
-export function claudeMcpForm(declaration: unknown): { value: unknown } | { error: string } {
+function claudeMcpForm(declaration: unknown): { value: unknown } | { error: string } {
 	const rename = (text: string): string =>
 		CLAUDE_PLUGIN_VARIABLES.reduce((out, [ours, theirs]) => out.split(ours).join(theirs), text);
 	const servers = (declaration as { mcpServers?: unknown } | null)?.mcpServers;
@@ -203,7 +203,7 @@ export function generateClaudeMcpFiles(options: { root: string; stagedFiles?: Re
 			continue;
 		}
 		const destination = path.join(plugins, entry.name, ".mcp.json");
-		const content = biomeJson(options.root, destination, form.value);
+		const content = biomeJson(options.root, form.value);
 		const current = existsSync(destination) && lstatSync(destination).isFile() ? readFileSync(destination, "utf8") : null;
 		if (current === content) continue;
 		const relDest = path.relative(options.root, destination);
@@ -312,7 +312,7 @@ function readJson<T>(file: string): T {
 	return JSON.parse(readFileSync(file, "utf8")) as T;
 }
 
-export function renderHubMarketplace(options: GenerateMarketplaceOptions = {}): {
+function renderHubMarketplace(options: GenerateMarketplaceOptions = {}): {
 	content: string;
 	entries: MarketplaceEntry[];
 	excluded: Exclusion[];

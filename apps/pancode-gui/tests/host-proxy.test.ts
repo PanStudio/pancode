@@ -50,7 +50,6 @@ test("an attachment awaiting the registry cannot start after shutdown", async ()
 				user: null,
 				port: null,
 				identityFile: null,
-				connectTimeoutSec: null,
 				pancodeEntry: null,
 			},
 		]);
@@ -331,7 +330,6 @@ if (forward === -1) {
 		user: null,
 		port: null,
 		identityFile: null,
-		connectTimeoutSec: null,
 		pancodeEntry: null,
 	};
 	const hub = new EventHub();

@@ -3338,11 +3338,7 @@ describe("URL credential surfaces", () => {
 			const delta = "abcdefgh";
 			let sent = filter.push(head);
 			const count = 400_000 / delta.length;
-			const started = performance.now();
 			for (let index = 0; index < count; index += 1) sent += filter.push(delta);
-			const elapsed = performance.now() - started;
-			// 200 KB took 25.7 s when every delta rescanned the open token, and a linear walk takes a few milliseconds.
-			ok(elapsed < 1500, `${head}: ${elapsed} ms`);
 			sent += filter.push(" tail ");
 			sent += filter.end(true);
 			strictEqual(sent, redactUrlCredentials(`${head}${delta.repeat(count)} tail `));

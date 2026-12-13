@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { quoteWindowsArgument } from "../pancode/http-shims.js";
 import { launcherId } from "./desktop-entry.js";
 
 /**
@@ -102,23 +103,6 @@ export function launchdPlist(label: string, argv: readonly string[], bundleId = 
 	].join("\n");
 }
 
-/** One argument quoted for CommandLineToArgvW, which Node and most Windows programs parse their command line with. */
-export function windowsArgument(value: string) {
-	noControl(value);
-	if (value !== "" && !/[\s"]/.test(value)) return value;
-	let quoted = '"',
-		slashes = 0;
-	for (const char of value) {
-		if (char === "\\") {
-			slashes += 1;
-			continue;
-		}
-		quoted += char === '"' ? `${"\\".repeat(slashes * 2 + 1)}"` : `${"\\".repeat(slashes)}${char}`;
-		slashes = 0;
-	}
-	return `${quoted}${"\\".repeat(slashes * 2)}"`;
-}
-
 /**
  * A per-user logon task. Task Scheduler starts the app when this user signs in; `conhost --headless` keeps the
  * console app from opening a window. The file is the task's whole definition, registered from these fields.
@@ -128,7 +112,7 @@ export function taskSpec(name: string, argv: readonly string[]) {
 		v: 1,
 		name,
 		execute: "conhost.exe",
-		arguments: ["--headless", ...argv].map(windowsArgument).join(" "),
+		arguments: ["--headless", ...argv].map(quoteWindowsArgument).join(" "),
 	};
 	return `${JSON.stringify(command, null, 2)}\n`;
 }

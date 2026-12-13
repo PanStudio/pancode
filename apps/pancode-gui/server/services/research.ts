@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Static, TSchema } from "typebox";
-import { Value } from "typebox/value";
-import {
-	ResearchCampaign,
-	type ResearchCampaignSummary,
-	type ResearchCampaigns,
-	ResearchCliList,
-	ResearchReport,
-	type ResearchStartRequest,
-} from "../../contracts/research.js";
+import type { ResearchCampaignSummary, ResearchCampaigns, ResearchStartRequest } from "../../contracts/research.js";
+import { ResearchCampaign, ResearchCliList, ResearchReport } from "../../contracts/research.js";
 import { renderUsdLimit, renderUsdSpend } from "../pancode/http-shims.js";
-import { runPancodeCommand, stopPancodeCommand } from "../process-policy.js";
-import { type CliRunner, packProblem } from "./cli-runner.js";
-import { fingerprint, type OperationRegistry } from "./operations.js";
+import type { CliRunner } from "./cli-runner.js";
+import { packProblem } from "./cli-runner.js";
+import type { OperationRegistry } from "./operations.js";
+import { fingerprint } from "./operations.js";
+import type { ProgramResult } from "./owned-run.js";
+import { checked, OwnedRun, parseStdoutJson } from "./owned-run.js";
 import { AppProblem } from "./problem.js";
 import type { WorkspaceService } from "./workspaces.js";
 
@@ -21,18 +16,7 @@ import type { WorkspaceService } from "./workspaces.js";
 const DEFAULT_CEILING_MINUTES = 12 * 60;
 /** Past the wall cap the CLI still finishes the iteration it is grading, journals and removes worktrees. */
 const SETTLE_MS = 5 * 60_000;
-/** A stopped `research start` archives the iteration `interrupted` and cleans up; SIGKILL comes only if that stalls. */
-const KILL_GRACE_MS = 15_000;
-const STDOUT_LIMIT = 8 * 1024 * 1024;
 const LINE = /^pancode research: (r[0-9]{8}-[0-9]{6}-[0-9a-f]{4}): (.*)$/;
-
-type ProgramResult = { id: string; message: string };
-
-function checked<T extends TSchema>(schema: T, value: unknown, what: string): Static<T> {
-	if (!Value.Check(schema, value))
-		throw new AppProblem("operation_failed", `PanCode returned an invalid research ${what}.`);
-	return value as Static<T>;
-}
 
 /** The list row the page needs, newest first; a campaign whose files cannot be read keeps its id and the reason. */
 /** The view's money in the words `research status` prints, rendered by PanCode's canonical renderer. */
@@ -87,23 +71,23 @@ export function summarizeCampaigns(list: ResearchCliList): ResearchCampaigns {
  * when the GUI shuts down.
  */
 export class ResearchService {
-	private runs = new Set<AbortController>();
+	private readonly owned: OwnedRun;
 	/** One campaign per workspace: concurrent benchmarks in one repository distort each other's measurements. */
 	private active = new Map<string, { operationId: string; key: string }>();
-	private settled = new Set<Promise<unknown>>();
-	private closed = false;
 	constructor(
 		private readonly runner: CliRunner,
 		private readonly workspaces: WorkspaceService,
 		private readonly operations: OperationRegistry,
-		private readonly env: NodeJS.ProcessEnv = process.env,
-	) {}
+		env: NodeJS.ProcessEnv = process.env,
+	) {
+		this.owned = new OwnedRun(env);
+	}
 	async list(workspaceId: string, signal?: AbortSignal): Promise<ResearchCampaigns> {
 		const workspace = await this.workspaces.get(workspaceId);
 		const list = checked(
 			ResearchCliList,
 			await this.runner.run({ kind: "research.list" }, workspace.path, signal),
-			"list",
+			"research list",
 		);
 		const running = this.active.get(workspaceId);
 		return { ...summarizeCampaigns(list), ...(running ? { runningOperationId: running.operationId } : {}) };
@@ -112,7 +96,7 @@ export class ResearchService {
 		const workspace = await this.workspaces.get(workspaceId);
 		try {
 			const view = await this.runner.run({ kind: "research.status", id }, workspace.path, signal);
-			return withDisplay(checked(ResearchCampaign, view, "campaign"));
+			return withDisplay(checked(ResearchCampaign, view, "research campaign"));
 		} catch (error) {
 			throw missing(error, id);
 		}
@@ -122,14 +106,14 @@ export class ResearchService {
 		const workspace = await this.workspaces.get(workspaceId);
 		try {
 			const report = await this.runner.run({ kind: "research.report", id }, workspace.path, signal);
-			return withDisplay(checked(ResearchReport, report, "report"));
+			return withDisplay(checked(ResearchReport, report, "research report"));
 		} catch (error) {
 			throw missing(error, id);
 		}
 	}
 	async start(workspaceId: string, request: ResearchStartRequest, key: string): Promise<string> {
 		const workspace = await this.workspaces.get(workspaceId);
-		if (this.closed) throw new AppProblem("unavailable", "PanCode is stopping; no new research campaign starts.");
+		if (this.owned.closed) throw new AppProblem("unavailable", "PanCode is stopping; no new research campaign starts.");
 		const running = this.active.get(workspaceId);
 		// A replay of the running start's own key still resolves to its operation through the registry.
 		if (running && running.key !== key)
@@ -149,13 +133,8 @@ export class ResearchService {
 					if (this.active.get(workspaceId)?.operationId === operationId) this.active.delete(workspaceId);
 				}),
 		});
-		// A replayed key can return a settled or evicted operation whose run never comes back to clear the entry.
-		let status: string | undefined;
-		try {
-			status = this.operations.get(operationId).status;
-		} catch (error) {
-			if (!(error instanceof AppProblem) || error.problem.code !== "not_found") throw error;
-		}
+		// A replayed key can return a settled operation whose run never comes back to clear the entry.
+		const { status } = this.operations.get(operationId);
 		if (!running && (status === "queued" || status === "running")) this.active.set(workspaceId, { operationId, key });
 		return operationId;
 	}
@@ -165,115 +144,49 @@ export class ResearchService {
 		progress: (message: string) => void,
 		signal: AbortSignal,
 	): Promise<ProgramResult> {
-		if (this.closed) return Promise.reject(new AppProblem("unavailable", "PanCode is stopping."));
-		const controller = new AbortController();
-		const forward = () => controller.abort();
-		signal.addEventListener("abort", forward, { once: true });
-		this.runs.add(controller);
-		const job = this.spawn(cwd, request, progress, controller.signal).finally(() => {
-			signal.removeEventListener("abort", forward);
-			this.runs.delete(controller);
-		});
-		const settled = job.catch(() => undefined);
-		this.settled.add(settled);
-		void settled.finally(() => this.settled.delete(settled));
-		return job;
-	}
-	private async spawn(
-		cwd: string,
-		request: ResearchStartRequest,
-		progress: (message: string) => void,
-		signal: AbortSignal,
-	): Promise<ProgramResult> {
-		if (signal.aborted) throw new AppProblem("operation_failed", "Research campaign was canceled before it started.");
-		const { child, birthToken } = await runPancodeCommand({ kind: "research.start", request }, cwd, this.env);
-		progress(`PanCode is opening a campaign on ${request.check}/${request.metric}.`);
-		return new Promise((resolve, reject) => {
-			let failure: Error | undefined;
-			let campaignId: string | undefined;
-			let stdoutBytes = 0;
-			const chunks: Buffer[] = [];
-			let pending = "";
-			let lastError = "";
-			let kill: NodeJS.Timeout | undefined;
-			const alive = () => !!child.pid && child.exitCode === null && child.signalCode === null;
-			const stop = (error: Error) => {
-				failure ??= error;
-				if (alive()) stopPancodeCommand(child, birthToken, "SIGTERM");
-				kill ??= setTimeout(() => {
-					if (alive()) stopPancodeCommand(child, birthToken, "SIGKILL");
-				}, KILL_GRACE_MS);
-			};
-			const abort = () => stop(new AppProblem("operation_failed", "Research campaign was canceled."));
-			const timer = setTimeout(
-				() => stop(new AppProblem("operation_failed", "Research campaign exceeded its time limit.")),
-				(request.maxWallMinutes ?? DEFAULT_CEILING_MINUTES) * 60_000 + SETTLE_MS,
-			);
-			signal.addEventListener("abort", abort, { once: true });
-			child.stdout.on("data", (chunk: Buffer) => {
-				stdoutBytes += chunk.length;
-				if (stdoutBytes > STDOUT_LIMIT) stop(new AppProblem("operation_failed", "Research output exceeded 8 MiB."));
-				else chunks.push(chunk);
-			});
-			child.stderr.setEncoding("utf8");
-			child.stderr.on("data", (chunk: string) => {
-				pending = (pending + chunk).slice(-65_536);
-				const lines = pending.split("\n");
-				pending = lines.pop() ?? "";
-				for (const line of lines) {
-					const match = LINE.exec(line);
-					if (match?.[1]) {
-						campaignId ??= match[1];
-						progress(line.slice(0, 2000));
-					} else if (line.trim()) lastError = line.trim().slice(0, 500);
-				}
-			});
-			child.on("error", () => {
-				failure ??= new AppProblem("operation_failed", "Research campaign could not start.");
-			});
-			child.on("close", (code, termination) => {
-				clearTimeout(timer);
-				if (kill) clearTimeout(kill);
-				signal.removeEventListener("abort", abort);
-				if (failure) {
-					reject(campaignId ? new AppProblem("operation_failed", `${failure.message} (campaign ${campaignId})`) : failure);
-					return;
-				}
-				let view: ResearchCampaign | undefined;
-				try {
-					const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
-					if (Value.Check(ResearchCampaign, parsed)) view = parsed;
-				} catch {
-					view = undefined;
-				}
+		let campaignId: string | undefined;
+		let lastError = "";
+		return this.owned.execute({ kind: "research.start", request }, cwd, {
+			signal,
+			timeoutMs: (request.maxWallMinutes ?? DEFAULT_CEILING_MINUTES) * 60_000 + SETTLE_MS,
+			messages: {
+				abortedBeforeStart: "Research campaign was canceled before it started.",
+				canceled: "Research campaign was canceled.",
+				timedOut: "Research campaign exceeded its time limit.",
+				outputExceeded: "Research output exceeded 8 MiB.",
+				startFailed: "Research campaign could not start.",
+			},
+			onStart: () => progress(`PanCode is opening a campaign on ${request.check}/${request.metric}.`),
+			onStderrLine: (line) => {
+				const match = LINE.exec(line);
+				if (match?.[1]) {
+					campaignId ??= match[1];
+					progress(line.slice(0, 2000));
+				} else if (line.trim()) lastError = line.trim().slice(0, 500);
+			},
+			onFailure: (failure) =>
+				campaignId ? new AppProblem("operation_failed", `${failure.message} (campaign ${campaignId})`) : failure,
+			onClose: ({ code, termination, stdout }) => {
+				const view = parseStdoutJson(ResearchCampaign, stdout);
 				// A campaign that stopped noisy, on unenforceable spend or on an error exits 1 with its record.
 				if (view && (code === 0 || code === 1)) {
-					resolve({
+					return {
 						id: view.id,
 						message: `Campaign ${view.id} stopped${view.stop ? ` (${view.stop.reason}: ${view.stop.detail})` : ""} with ${view.ratchets} ${view.ratchets === 1 ? "ratchet" : "ratchets"}.`,
-					});
-					return;
+					};
 				}
 				const pack = code === 2 ? packProblem("research", lastError) : null;
-				if (pack) {
-					reject(pack);
-					return;
-				}
-				reject(
-					new AppProblem(
-						"operation_failed",
-						`Research campaign exited with ${code === null ? `signal ${termination ?? "unknown"}` : `exit code ${code}`}${campaignId ? ` (campaign ${campaignId})` : ""}${lastError ? `: ${lastError}` : "."}`,
-					),
+				if (pack) throw pack;
+				throw new AppProblem(
+					"operation_failed",
+					`Research campaign exited with ${code === null ? `signal ${termination ?? "unknown"}` : `exit code ${code}`}${campaignId ? ` (campaign ${campaignId})` : ""}${lastError ? `: ${lastError}` : "."}`,
 				);
-			});
-			if (signal.aborted) abort();
+			},
 		});
 	}
 	/** Stops every live campaign child and waits for it to settle, so shutdown leaves no orphan run or worktree. */
-	async close() {
-		this.closed = true;
-		for (const controller of this.runs) controller.abort();
-		await Promise.allSettled([...this.settled]);
+	close() {
+		return this.owned.close();
 	}
 }
 

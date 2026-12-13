@@ -1,5 +1,5 @@
 name: everyday
-description: Shipped PanCode defaults with balanced safety, working-set context management, and rule-based memory.
+description: Shipped PanCode defaults with balanced safety, working-set context management, and proactive memory.
 pancodeVersion: 0.9.10
 settings:
   chat:

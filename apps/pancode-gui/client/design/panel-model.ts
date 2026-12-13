@@ -51,12 +51,6 @@ export const PANELS = {
 		boundary:
 			"Every figure is read from the session and dispatch ledgers on this machine and is PanCode's own accounting, never an estimate made here. Conversation text stays in those ledgers.",
 	},
-	traceRun: {
-		eyebrow: eyebrow("Durable accounting", "trace database", READ_ONLY),
-		title: "Run accounting",
-		boundary:
-			"The trace database stays on this machine and this page only reads it. Event payloads and process command lines are shown from that local database; what the histograms cross with is how many of each kind there were.",
-	},
 	toolchain: {
 		eyebrow: eyebrow("Pinned programs", "this installation", "install and remove"),
 		title: "Programs",
@@ -68,12 +62,6 @@ export const PANELS = {
 		title: "Fleet routes",
 		boundary:
 			"This inventory is read from cached configuration on this machine. No endpoint is contacted, so a listed model is a recorded capability and not a live reachability claim.",
-	},
-	settings: {
-		eyebrow: eyebrow("Configuration", "your settings", "edit your user layer"),
-		title: "Settings",
-		boundary:
-			"A change is written to your user settings file on this machine and nowhere else. A project or command-line layer that outranks it is named on the control and is never edited from here.",
 	},
 	settingsEffective: {
 		eyebrow: eyebrow("Configuration", "effective values", READ_ONLY),
@@ -128,12 +116,6 @@ export const PANELS = {
 		title: "Run",
 		boundary:
 			"The record is reproduced from the ledger on this machine as it was sealed. Reading it re-runs nothing, and a valid integrity mark authenticates the record rather than the work it describes.",
-	},
-	sessions: {
-		eyebrow: eyebrow("Your work", "projects on this machine", "open, resume and delete"),
-		title: "Sessions",
-		boundary:
-			"Session history is read from the session store on this machine, and deleting a closed session removes it from that store for good. Opening a project records its path in PanCode's own state and changes nothing inside the folder.",
 	},
 } as const satisfies Record<string, PanelCopy>;
 

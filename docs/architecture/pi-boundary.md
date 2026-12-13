@@ -211,8 +211,7 @@ Review these wrappers when upgrading either library. They should not duplicate l
 
 The rule keys on the `@earendil-works/pi-` prefix, and it is a single rule with
 no exceptions: only files under `src/engine/**` may import a `@earendil-works/pi-*`
-package, type-only imports included. The allowlist of type-only exceptions
-(`allowedPiTypeImportSpecifiersOutsideEngine`) is deliberately empty. Everything
+package, type-only imports included. Everything
 else, `src/interactive/**` included, reaches Pi through engine re-exports such as
 [tui-primitives.ts](../../src/engine/tui-primitives.ts), and domains take erased engine shapes
 (`EngineModel`, `Api`, `Model`) from [types.ts](../../src/engine/types.ts) and [ai.ts](../../src/engine/ai.ts).

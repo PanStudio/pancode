@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -52,8 +52,13 @@ describe("doctor HPC toolchain probes", () => {
 			"nvcc",
 			'echo "nvcc: NVIDIA (R) Cuda compiler driver" >&2; echo "" >&2; echo "Cuda compilation tools, release 12.4" >&2',
 		);
-		fakeTool("sbatch", 'echo "sbatch: error: fetch_config: DNS SRV lookup failed" >&2; exit 1');
+		const sbatchCalls = path.join(root, "sbatch-calls");
+		fakeTool(
+			"sbatch",
+			`echo call >> '${sbatchCalls}'\necho "sbatch: error: fetch_config: DNS SRV lookup failed" >&2\nexit 1`,
+		);
 		const findings = await hpcToolchainFindings({ workspaceRoot: workspace });
+		strictEqual(readFileSync(sbatchCalls, "utf8").trim(), "call");
 		deepStrictEqual(
 			findings.map((f) => f.name),
 			HPC_TOOLS.map((tool) => `toolchain ${tool.name}`),

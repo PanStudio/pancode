@@ -6,6 +6,7 @@
 
 import type { ConfigGraph, SettingRow, SettingsReport } from "../../contracts/settings.js";
 import { humanizeKey } from "../design/facts-model.js";
+import { matchesText } from "../design/text-match.js";
 
 type Entry = ConfigGraph["entries"][number];
 type Category = Entry["category"];
@@ -171,16 +172,12 @@ export interface SettingFamily {
 /** `chat.model` and `chat[0]` both belong to `chat`. */
 export const settingFamily = (key: string): string => key.split(/[.[]/u, 1)[0] ?? key;
 
-/** Families alphabetical, rows in wire order. The filter folds case and matches the exact key. */
+/** Families alphabetical, rows in wire order. The filter folds case and matches every term. */
 export function settingFamilies(rows: ReadonlyArray<SettingRow>, filter = ""): SettingFamily[] {
-	const needle = filter.trim().toLocaleLowerCase("en-US");
 	const families = new Map<string, SettingRow[]>();
 	for (const row of rows) {
 		if (
-			needle &&
-			![row.key, row.source, SETTING_SOURCE_LABELS[row.source], row.redacted ? "" : settingValue(row)].some((value) =>
-				value.toLocaleLowerCase("en-US").includes(needle),
-			)
+			!matchesText(filter, [row.key, row.source, SETTING_SOURCE_LABELS[row.source], row.redacted ? "" : settingValue(row)])
 		)
 			continue;
 		const family = settingFamily(row.key);
@@ -214,18 +211,14 @@ export function settingsWorkspace(
 
 /** Search only facts already exposed by the inspection contract; source contents remain private. */
 export function matchesConfigEntry(entry: Entry, query: string): boolean {
-	const needle = query.trim().toLocaleLowerCase("en-US");
-	return (
-		!needle ||
-		[
-			entry.id,
-			entry.category,
-			CATEGORY_PRESENTATION[entry.category].label,
-			entry.scope,
-			entry.sourcePath ?? "",
-			entry.reloadClass,
-			RELOAD_PRESENTATION[entry.reloadClass].label,
-			entry.trust ?? "",
-		].some((value) => value.toLocaleLowerCase("en-US").includes(needle))
-	);
+	return matchesText(query, [
+		entry.id,
+		entry.category,
+		CATEGORY_PRESENTATION[entry.category].label,
+		entry.scope,
+		entry.sourcePath,
+		entry.reloadClass,
+		RELOAD_PRESENTATION[entry.reloadClass].label,
+		entry.trust,
+	]);
 }

@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { lstat, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import type { TranscriptDownload as Download, TranscriptFormat } from "../../contracts/rewind.js";
 import type { Supervisor } from "../acp/supervisor.js";
+import { pancodeProjectRoot } from "../pancode/http-shims.js";
 import { AppProblem } from "./problem.js";
 import type { WorkspaceService } from "./workspaces.js";
 
@@ -44,14 +45,15 @@ export class TranscriptDownload {
 	async read(id: string, format: TranscriptFormat): Promise<Download> {
 		const snapshot = this.supervisor.get(id);
 		const root = (await this.workspaces.get(snapshot.workspaceId)).path;
-		const exportsDir = join(root, ".pancode", "exports");
+		const projectRoot = pancodeProjectRoot(root, "exports");
+		const exportsDir = join(projectRoot, ".pancode", "exports");
 		// Directories this download creates are removed again, innermost first; ones the operator already had stay.
-		const scratch = [exportsDir, join(root, ".pancode")];
+		const scratch = [exportsDir, join(projectRoot, ".pancode")];
 		const existed = await Promise.all(scratch.map((dir) => present(dir)));
-		const relative = `.pancode/exports/gui-download-${randomUUID()}.${format === "markdown" ? "md" : "html"}`;
-		const written = join(root, relative);
+		const written = join(exportsDir, `gui-download-${randomUUID()}.${format === "markdown" ? "md" : "html"}`);
+		const exportPath = relative(resolve(root), written).split(sep).join("/");
 		try {
-			const result = await this.supervisor.invokeCommand(id, { command: "export", argv: [relative] });
+			const result = await this.supervisor.invokeCommand(id, { command: "export", argv: [exportPath] });
 			if (result.level === "error")
 				throw new AppProblem("operation_failed", result.lines.join(" ").trim() || "The engine gave no reason.");
 			const file = await realpath(written).catch((error: unknown) => {

@@ -319,7 +319,7 @@ function pancodePeerUsageSums(meta: AcpUsageMeta, coverage: RunUsage["coverage"]
 type AcpUsageSums = Pick<RunUsage, "usage" | "totalTokens" | "apiCalls" | "unmeteredCalls" | "pricing" | "coverage">;
 
 /** ACP reports describe a delegated scope; omitted call counts and pricing stay unknown (#434). */
-export function acpUsageSums(value: unknown, coverage: RunUsage["coverage"] = "complete"): AcpUsageSums {
+function acpUsageSums(value: unknown, coverage: RunUsage["coverage"] = "complete"): AcpUsageSums {
 	if (Value.Check(AcpUsageMetaSchema, value) && (value.quantities !== undefined || value.session !== undefined))
 		return pancodePeerUsageSums(value, coverage);
 	// Another agent's usage carries plain counts and, at most, a cost it put no source on.

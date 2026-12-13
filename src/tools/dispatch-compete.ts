@@ -796,7 +796,7 @@ export async function runCompete(
 			: await materializePendingGateDecision(
 					stagePendingGateDecision(draft, {
 						...(gateTelemetry === undefined ? {} : { telemetry: gateTelemetry }),
-						resourceRoot: requestedRoot,
+						resourceRoot: ownership?.root ?? requestedRoot,
 					}),
 				);
 		decisions.push(decision);
@@ -1335,7 +1335,10 @@ export async function runApplyWinner(
 							? `operator confirmation ${authority.requestId} (${authority.requestedBy}) approved ${branch} under dispatch plan ${planHash}`
 							: `yolo applied ${branch} under dispatch plan ${planHash}`,
 				},
-				{ ...(gateTelemetry === undefined ? {} : { telemetry: gateTelemetry }) },
+				{
+					...(gateTelemetry === undefined ? {} : { telemetry: gateTelemetry }),
+					resourceRoot: ownership.root,
+				},
 			),
 		);
 	let confirmation: { artifact: GateDecisionArtifact; path: string } | null = null;

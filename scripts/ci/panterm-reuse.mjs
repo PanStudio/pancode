@@ -20,12 +20,12 @@
  *       archives cannot ship a missing glyph added to src/.
  */
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { pinnedFetch, sha256, sha256File } from "../build/pinned-zig.mjs";
 import { readPantermLockVersion } from "../release/panterm.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -39,7 +39,7 @@ const ZERO_SHA = /^0+$/u;
 const git = (args) =>
 	execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-const sha256File = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+const FULL_CI_ROOT_DOCS = new Set(["PANCODE.md", "PANCODE-DEV.md", "CHANGELOG.md", "README.md"]);
 
 function output(name, value) {
 	if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
@@ -68,7 +68,7 @@ export function classifyChangedPaths(paths) {
 	const clean = paths.map((p) => p.trim()).filter(Boolean);
 	if (clean.length === 0) return "full";
 	if (clean.every((p) => p.startsWith("site/"))) return "site-only";
-	const isDoc = (p) => p.startsWith("docs/") || (/^[^/]+\.md$/u.test(p) && p !== "PANCODE.md" && p !== "PANCODE-DEV.md");
+	const isDoc = (p) => p.startsWith("docs/") || (/^[^/]+\.md$/u.test(p) && !FULL_CI_ROOT_DOCS.has(p));
 	if (clean.every(isDoc)) return "docs-only";
 	return "full";
 }
@@ -192,18 +192,8 @@ function readPinnedFonts() {
 	return JSON.parse(raw);
 }
 
-function ensurePinnedDownload(url, expectedSha256, destPath) {
-	if (existsSync(destPath) && sha256File(destPath) === expectedSha256) return;
-	const tmp = `${destPath}.tmp.${process.pid}`;
-	rmSync(tmp, { force: true });
-	execFileSync("curl", ["-fsSL", "--retry", "3", "-o", tmp, url], { stdio: "inherit" });
-	const actual = sha256File(tmp);
-	if (actual !== expectedSha256) {
-		rmSync(tmp, { force: true });
-		throw new Error(`SHA-256 mismatch for ${url}: got ${actual}, expected ${expectedSha256}`);
-	}
-	writeFileSync(destPath, readFileSync(tmp));
-	rmSync(tmp, { force: true });
+async function ensurePinnedDownload(url, expectedSha256, destPath) {
+	await pinnedFetch(url, expectedSha256, destPath);
 }
 
 function extractVerifiedMember(tarFlag, archivePath, member, expectedSha256, outPath) {
@@ -211,7 +201,7 @@ function extractVerifiedMember(tarFlag, archivePath, member, expectedSha256, out
 		maxBuffer: 64 * 1024 * 1024,
 		stdio: ["ignore", "pipe", "inherit"],
 	});
-	const actual = createHash("sha256").update(bytes).digest("hex");
+	const actual = sha256(bytes);
 	if (actual !== expectedSha256) {
 		throw new Error(`SHA-256 mismatch for ${member}: got ${actual}, expected ${expectedSha256}`);
 	}
@@ -219,7 +209,7 @@ function extractVerifiedMember(tarFlag, archivePath, member, expectedSha256, out
 }
 
 /** Verify src/ glyphs against the exact fonts pinned in apps/panterm/upstream.lock during archive reuse. */
-function checkGlyphs(cacheDirArg) {
+async function checkGlyphs(cacheDirArg) {
 	const fonts = readPinnedFonts();
 	const jb = fonts.jetbrains_mono;
 	const dv = fonts.dejavu;
@@ -230,8 +220,8 @@ function checkGlyphs(cacheDirArg) {
 		mkdirSync(cacheDir, { recursive: true });
 		const jbArchive = join(cacheDir, `JetBrainsMono-${jb.version}.tar.xz`);
 		const dvArchive = join(cacheDir, `dejavu-fonts-ttf-${dv.version}.tar.bz2`);
-		ensurePinnedDownload(jb.url, jb.sha256, jbArchive);
-		ensurePinnedDownload(dv.url, dv.sha256, dvArchive);
+		await ensurePinnedDownload(jb.url, jb.sha256, jbArchive);
+		await ensurePinnedDownload(dv.url, dv.sha256, dvArchive);
 
 		const jbFont = join(stageDir, "JetBrainsMonoNerdFontMono-Regular.ttf");
 		const dvMono = join(stageDir, "DejaVuSansMono.ttf");
@@ -276,7 +266,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		const [cmd] = positionals;
 		if (cmd === "classify") classify(values.base);
 		else if (cmd === "fetch" && values.out) fetchPinned(values.out);
-		else if (cmd === "check-glyphs") checkGlyphs(values["cache-dir"]);
+		else if (cmd === "check-glyphs") await checkGlyphs(values["cache-dir"]);
 		else
 			throw new Error(
 				"usage: panterm-reuse.mjs classify [--base <sha>] | fetch --out <dir> | check-glyphs [--cache-dir <dir>]",
