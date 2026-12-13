@@ -21,11 +21,19 @@ export function isConnectionEligibleRuntime(runtime: RuntimeDescriptor): boolean
 }
 
 /**
- * A runtime the fleet default may name. An ACP agent connection serves only the agents a preset slot routes to it,
+ * A runtime the fleet default may name. An ACP agent connection serves only the agents a route names for it,
  * so as the default it would take every unbound agent, shadow and verification recipes included.
  */
 export function isFleetDefaultEligibleRuntime(runtime: RuntimeDescriptor): boolean {
 	return isConnectionEligibleRuntime(runtime) && runtime.kind !== "acp";
+}
+
+/**
+ * Whether an ACP agent connection's own loop can run a recipe of this class. Verification needs PanCode's verify
+ * receipts, artifact-write its artifact tool and orchestration its dispatch tools, none of which reach that loop.
+ */
+export function acpAgentServesRecipeClass(capabilityClass: string): boolean {
+	return capabilityClass === "workspace-edit" || capabilityClass === "read-only";
 }
 
 export function isOrchestratorEligibleRuntime(runtime: RuntimeDescriptor): boolean {

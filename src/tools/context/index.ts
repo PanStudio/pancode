@@ -5,7 +5,7 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import type { CatalogRanker, PrecomputedRanking } from "../../core/precomputed-rank.js";
-import { type SettingsAwarenessAgent, settingsAwareness } from "../../core/settings-awareness.js";
+import { settingsAwareness } from "../../core/settings-awareness.js";
 import { SKILL_SUGGESTION_ANCHOR, type SkillLoadRefusal, type SkillRefusalKind } from "../../core/skill-activation.js";
 import type { ContextRecalledPayload } from "../../core/telemetry/live-events.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -41,7 +41,7 @@ import {
 } from "../../domains/hub/index.js";
 import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
 import { guidanceForSettings } from "../../domains/prompts/runtime-guidance.js";
-import { type RoutePlan, routeUnusableForInventory } from "../../domains/providers/index.js";
+import { type RouteInventoryAgent, type RoutePlan, routeUnusableForInventory } from "../../domains/providers/index.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
 import type { SessionEntryInput } from "../../domains/session/contract.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
@@ -1125,9 +1125,21 @@ const CONTEXT_SCOPES = [
 	"semantic",
 ] as const;
 
-function agentRolesFromDeps(deps: ContextToolDeps): SettingsAwarenessAgent[] | undefined {
+function agentRolesFromDeps(deps: ContextToolDeps): RouteInventoryAgent[] | undefined {
 	const specs = deps.getAgentSpecs?.();
-	return specs?.length ? specs.map((spec) => ({ id: spec.id, wants: spec.latencyClass })) : undefined;
+	return specs?.length
+		? specs.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass }))
+		: undefined;
+}
+
+/**
+ * The session's route plan. The providers domain plans without the agents domain, so its inventory names no recipe;
+ * they are added here so the route gate knows each recipe's class (#42).
+ */
+function sessionRoutePlan(deps: ContextToolDeps): RoutePlan | null {
+	const plan = deps.getRoutePlan?.() ?? null;
+	const agents = agentRolesFromDeps(deps);
+	return plan === null || agents === undefined ? plan : { ...plan, inventory: { ...plan.inventory, agents } };
 }
 
 function jsonScopeResult(
@@ -1151,16 +1163,11 @@ function jsonScopeResult(
 }
 
 async function resolvePlanForContext(deps: ContextToolDeps, settings: Readonly<PancodeSettings>): Promise<RoutePlan> {
-	const existing = deps.getRoutePlan?.();
+	const existing = sessionRoutePlan(deps);
 	if (existing) return existing;
 	const { planRoutes } = await import("../../domains/providers/index.js");
-	const specs = deps.getAgentSpecs?.();
-	return planRoutes({
-		settings,
-		...(specs
-			? { agents: specs.map((s) => ({ id: s.id, wants: s.latencyClass, capabilityClass: s.capabilityClass })) }
-			: {}),
-	});
+	const agents = agentRolesFromDeps(deps);
+	return planRoutes({ settings, ...(agents ? { agents } : {}) });
 }
 
 async function runPlanScope(
@@ -1361,7 +1368,7 @@ export function createContextTool(
 			}
 			if (scope === "settings" && getSettings && typeof offset === "number" && typeof limit === "number") {
 				const settings = getSettings();
-				const plan = deps.getRoutePlan?.() ?? null;
+				const plan = sessionRoutePlan(deps);
 				const agents = agentRolesFromDeps(deps);
 				const snapshot = settingsAwareness(settings, typeof args.query === "string" ? args.query : "", offset, limit, {
 					...(agents ? { agents } : {}),
