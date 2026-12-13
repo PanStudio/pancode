@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A path starting with `~/` keeps its `..` parts when tools resolve it through symlinks, so `~/link/../notes` again names the file beside the link's target, and a shell variable set to `~/` keeps its trailing slash.
 - Under tmux, contained shell commands can write PanCode's private tmux socket directory again, and when that directory cannot be verified a bare `tmux` fails instead of reaching your own tmux server.
 - Contained browser sessions can write their screenshots and offloaded snapshots again.
 - Fleet host preflight now removes credentials from the SSH error it shows and records for an unreachable host.

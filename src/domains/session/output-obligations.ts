@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
-import { expandHome } from "../../core/expand-home.js";
+import { expandHomeLiteral } from "../../core/expand-home.js";
 import type { SessionEntry } from "./entries.js";
 import { operatorMessageText } from "./history.js";
 
@@ -42,7 +42,7 @@ export function namedOutputs(entries: ReadonlyArray<SessionEntry>): string[] {
 /** The named outputs that do not exist: `~/` is the home directory and a relative path resolves against `cwd`. */
 export function absentOutputs(paths: ReadonlyArray<string>, cwd: string): string[] {
 	return paths.filter((path) => {
-		const expanded = expandHome(path);
+		const expanded = expandHomeLiteral(path);
 		return !existsSync(isAbsolute(expanded) ? expanded : resolve(cwd, expanded));
 	});
 }
