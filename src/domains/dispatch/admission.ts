@@ -826,10 +826,17 @@ export function createCapacityAdmissionController(options: {
 			// The fault is about leases this process holds; with none left there
 			// is nothing to vouch for.
 			if (leases.size === 0) renewalFault = null;
-			const released = releaseCapacityLease(leaseId);
 			if (assignmentId !== undefined) queue.complete(assignmentId);
-			pumpNow();
-			return released;
+			try {
+				return releaseCapacityLease(leaseId);
+			} catch (error) {
+				// Failed durable release waits in pendingReleases for the heartbeat to retry (#428).
+				pendingReleases.add(leaseId);
+				reportReleaseError(leaseId, error);
+				return false;
+			} finally {
+				pumpNow();
+			}
 		},
 		releaseAssignment(assignmentId) {
 			const lease = [...leases.values()].find((entry) => entry.assignmentId === assignmentId);
