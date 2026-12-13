@@ -11,6 +11,7 @@
 - A session option that lets a script run outside the sandbox no longer covers the same interpreter started with flags before the script, such as `node --require=./other.js ./script.js`; such a call asks again. The safety judge also stops showing that script as what runs when a flag such as `-c`, `-e` or `--import=` runs other code.
 - At the default autonomy level, an approval card for a command that matched a damage-control or delete rule now also lists the reasons PanCode had already raised about the command, which it used to drop.
 - PanCode now looks for `.pancode/safety.yaml` the way it looks for every other `.pancode` file: from the session folder up to the repository root. A `safety.yaml` in a parent folder outside the project or in your home folder no longer applies.
+- Information-flow rules you approved in `.pancode/safety.yaml` now hold for sessions started in any folder of the project, not only the folder the approval was made from.
 
 ## 0.9.10 - 2026-12-13
 

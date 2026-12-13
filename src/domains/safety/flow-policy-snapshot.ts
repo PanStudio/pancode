@@ -15,9 +15,11 @@
  * must refuse on, never a quiet fallback to fewer rules.
  */
 import { readFileSync, unlinkSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import { sha256Hex } from "../../core/hash.js";
+import { canonicalizePath } from "../../core/path-canonical.js";
+import { pancodeProjectRoot } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -48,6 +50,10 @@ interface SnapshotRecord {
 	policyPath: string;
 	policyHash: string;
 	informationFlow: InformationFlowPolicyInput;
+}
+
+function snapshotRoot(dir: string): string {
+	return pancodeProjectRoot(canonicalizePath(resolve(dir)) ?? resolve(dir), "safety.yaml");
 }
 
 function snapshotPath(canonicalRoot: string): string {
@@ -97,9 +103,12 @@ function isFlowInput(value: unknown): value is InformationFlowPolicyInput {
 	);
 }
 
-/** The approved snapshot for a workspace: absent, approved by the trust record, or unavailable with the reason. */
-export function recallApprovedFlowPolicy(workspaceRoot: string, policyPath?: string): ApprovedFlowPolicyRecall {
-	const root = resolve(workspaceRoot);
+/**
+ * The approved snapshot for a workspace: absent, approved by the trust record, or unavailable with the reason.
+ * `cwd` may be any directory inside the project.
+ */
+export function recallApprovedFlowPolicy(cwd: string, policyPath?: string): ApprovedFlowPolicyRecall {
+	const root = snapshotRoot(cwd);
 	if (!hasProjectSurfaceTrust(root, "safety")) return { kind: "absent" };
 	const file = snapshotPath(root);
 	const defaultPolicyFile = policyPath ?? join(root, ".pancode", "safety.yaml");
@@ -151,12 +160,13 @@ export function recallApprovedFlowPolicy(workspaceRoot: string, policyPath?: str
 /**
  * Drop the snapshot when an approved policy no longer carries any source rule,
  * so a later unapproved edit cannot resurrect rules the operator removed.
+ * `cwd` may be any directory inside the project.
  * Returns the failure reason when a stale snapshot could not be removed.
  */
-export function forgetApprovedFlowPolicy(workspaceRoot: string): string | null {
+export function forgetApprovedFlowPolicy(cwd: string): string | null {
 	// A nested process started under a PanCode agent reads config/workspace-trust read-only and never mutates it.
 	if (startedUnderPancodeAgent()) return null;
-	const file = snapshotPath(resolve(workspaceRoot));
+	const file = snapshotPath(snapshotRoot(cwd));
 	try {
 		unlinkSync(file);
 		return null;
@@ -168,18 +178,19 @@ export function forgetApprovedFlowPolicy(workspaceRoot: string): string | null {
 
 /**
  * Record the flow section of a policy the operator approved. Idempotent for
- * the same hash. Returns the failure reason when the snapshot could not be
- * written; the caller must then withhold the durable protection it promises.
+ * the same hash. `cwd` may be any directory inside the project. Returns the
+ * failure reason when the snapshot could not be written; the caller must then
+ * withhold the durable protection it promises.
  */
 export function rememberApprovedFlowPolicy(
-	workspaceRoot: string,
+	cwd: string,
 	policyPath: string,
 	policyHash: string,
 	informationFlow: InformationFlowPolicyInput,
 ): string | null {
 	// A nested process started under a PanCode agent reads config/workspace-trust read-only and never writes it.
 	if (startedUnderPancodeAgent()) return null;
-	const root = resolve(workspaceRoot);
+	const root = snapshotRoot(cwd);
 	const existing = recallApprovedFlowPolicy(root);
 	if (existing.kind === "approved" && existing.approved.policyHash === policyHash) return null;
 	if (stateRootRemoved()) return "PanCode state was removed; the approved information-flow snapshot cannot be written";
@@ -201,7 +212,7 @@ export function projectDeclaresFlowRules(cwd: string): boolean {
 	const policy = loadProjectSafetyPolicy(cwd);
 	if (policy.path === null) return false;
 	if (!policy.valid || (policy.informationFlow.sources?.length ?? 0) > 0) return true;
-	const recalled = recallApprovedFlowPolicy(dirname(dirname(policy.path)));
+	const recalled = recallApprovedFlowPolicy(cwd);
 	if (recalled.kind === "unavailable") return true;
 	return recalled.kind === "approved" && (recalled.approved.informationFlow.sources?.length ?? 0) > 0;
 }
