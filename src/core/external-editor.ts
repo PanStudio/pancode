@@ -4,7 +4,8 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { findExecutableOnPath, vscodeCliCandidates } from "./editor-opener.js";
+import { findExecutableOnPath } from "../lib/programs/resolve.js";
+import { vscodeCliCandidates } from "./editor-opener.js";
 import { detectEditorTerminal } from "./editor-terminal.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { shellQuote } from "./shell-quote.js";
@@ -20,7 +21,7 @@ export interface ExternalEditResult {
 
 function defaultProbe(candidates: ReadonlyArray<string>, env: NodeJS.ProcessEnv = process.env): string | null {
 	for (const candidate of candidates) {
-		const resolved = findExecutableOnPath(candidate, env, process.platform);
+		const resolved = findExecutableOnPath(candidate, { env });
 		if (resolved !== null) return resolved;
 	}
 	return null;

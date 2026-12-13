@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { accessSync, constants } from "node:fs";
-import path, { win32 } from "node:path";
+import { win32 } from "node:path";
+import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import { launchDetached } from "./safe-exec.js";
 
 /** What an opener needs from the session to reach the operator's desktop; provider keys stay behind. */
@@ -20,19 +20,6 @@ const OPENER_SESSION_ENV = [
 	"WSL_DISTRO_NAME",
 	"WSL_INTEROP",
 ] as const;
-
-function onPath(command: string, env: NodeJS.ProcessEnv): boolean {
-	for (const dir of (env.PATH ?? "").split(path.delimiter)) {
-		if (!dir) continue;
-		try {
-			accessSync(path.join(dir, command), constants.X_OK);
-			return true;
-		} catch {
-			// Not in this directory.
-		}
-	}
-	return false;
-}
 
 function isWsl(env: NodeJS.ProcessEnv): boolean {
 	return Boolean(env.WSL_DISTRO_NAME || env.WSL_INTEROP);
@@ -55,7 +42,7 @@ export function canOpenBrowser(
 	if (isSshSession(env)) return false;
 	if (platform !== "linux") return true;
 	if (env.DISPLAY || env.WAYLAND_DISPLAY) return true;
-	return isWsl(env) && onPath("wslview", env);
+	return isWsl(env) && findExecutableOnPath("wslview", { env, platform }) !== null;
 }
 
 /**
