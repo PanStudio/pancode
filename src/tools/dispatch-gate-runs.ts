@@ -61,12 +61,11 @@ export async function consumeGateSensitiveDispatchEvents(
 	agentId: string,
 	events: AsyncIterableIterator<unknown>,
 ): Promise<EventSummary> {
-	const summary: EventSummary = { count: 0, types: [], lastAssistantText: "", terminalAttemptRunId: runId };
+	const summary: EventSummary = { count: 0, lastAssistantText: "", terminalAttemptRunId: runId };
 	const bus = fallbackProgressBus(deps);
 	for await (const event of events) {
 		summary.count += 1;
 		const type = isRecord(event) && typeof event.type === "string" ? event.type : "unknown";
-		summary.types.push(type);
 		if (type === "attempt_start" && isRecord(event) && typeof event.runId === "string" && event.runId.length > 0) {
 			summary.terminalAttemptRunId = event.runId;
 		}

@@ -617,7 +617,6 @@ export async function runCouncil(
 			runs.push(
 				completeRun(deps, receipt, {
 					count: 0,
-					types: [],
 					lastAssistantText: text,
 					terminalAttemptRunId: receipt.runId,
 				}),

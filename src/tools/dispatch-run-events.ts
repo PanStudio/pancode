@@ -11,7 +11,6 @@ import { truncateUtf8 } from "./truncate-utf8.js";
 
 export interface DispatchEventSummary {
 	count: number;
-	types: string[];
 	lastAssistantText: string;
 	terminalAttemptRunId: string;
 }
@@ -205,14 +204,12 @@ export function createDispatchRunEventRegistry(
 	): Promise<DispatchEventSummary> => {
 		const summary: DispatchEventSummary = {
 			count: 0,
-			types: [],
 			lastAssistantText: "",
 			terminalAttemptRunId: runId,
 		};
 		for await (const event of events) {
 			summary.count += 1;
 			const type = isRecord(event) && typeof event.type === "string" ? event.type : "unknown";
-			summary.types.push(type);
 			if (type === "attempt_start") summary.lastAssistantText = "";
 			const text = durableAssistantTextFromEvent(event);
 			if (text.trim().length > 0) summary.lastAssistantText = text;
@@ -235,13 +232,11 @@ export function createDispatchRunEventRegistry(
 			const inner = event.event;
 			const summary = summaries.get(runId) ?? {
 				count: 0,
-				types: [],
 				lastAssistantText: "",
 				terminalAttemptRunId: runId,
 			};
 			summary.count += 1;
 			const type = isRecord(inner) && typeof inner.type === "string" ? inner.type : "unknown";
-			summary.types.push(type);
 			const text = durableAssistantTextFromEvent(inner);
 			if (text.trim().length > 0) summary.lastAssistantText = text;
 			summaries.set(runId, summary);

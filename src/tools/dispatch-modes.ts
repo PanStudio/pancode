@@ -626,7 +626,6 @@ export async function runBatch(
 				receipt,
 				summaries.get(receipt.runId) ?? {
 					count: 0,
-					types: [],
 					lastAssistantText: "",
 					terminalAttemptRunId: receipt.runId,
 				},
