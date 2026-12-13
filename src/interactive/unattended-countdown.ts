@@ -33,7 +33,7 @@ const SYSTEM_UNATTENDED_TIMERS: UnattendedTimers = {
 /** How often a running countdown wakes to let its surface redraw the time left. */
 const TICK_MS = 1000;
 
-export type UnattendedCountdownState = "running" | "held" | "expired" | "cancelled";
+type UnattendedCountdownState = "running" | "held" | "expired" | "cancelled";
 
 export interface UnattendedCountdown {
 	state(): UnattendedCountdownState;
@@ -47,7 +47,7 @@ export interface UnattendedCountdown {
 	cancel(): void;
 }
 
-export interface UnattendedCountdownInput {
+interface UnattendedCountdownInput {
 	windowMs: number;
 	timers?: UnattendedTimers;
 	onExpire(): void;

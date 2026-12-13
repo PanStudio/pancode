@@ -16,9 +16,9 @@ import type { NotificationLevel } from "../core/views/notice-words.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../core/workspace-trust.js";
 import { diffSettings } from "../domains/config/classify.js";
 
-export type SettingsFileScope = "user" | "project";
+type SettingsFileScope = "user" | "project";
 
-export interface SettingsFileEditDeps {
+interface SettingsFileEditDeps {
 	cwd: string;
 	/** Hands the terminal to the editor and takes it back. */
 	suspendTerminal: <T>(run: () => T) => T;

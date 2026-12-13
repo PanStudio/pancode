@@ -23,7 +23,7 @@ import type { UserTask, UserTasksStore } from "../domains/user-tasks/store.js";
 import type { UserTasksInboxWatcher } from "../domains/user-tasks/watch.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 
-export interface UserTasksInboxDeps {
+interface UserTasksInboxDeps {
 	bus: Pick<TelemetryHub, "subscribe">;
 	watcher: Pick<UserTasksInboxWatcher, "current" | "subscribe">;
 	chat: Pick<
@@ -37,7 +37,7 @@ export interface UserTasksInboxDeps {
 	log?: (text: string) => void;
 }
 
-export interface UserTasksInbox {
+interface UserTasksInbox {
 	/** A hand this terminal made and already submitted; the watcher's view of it is never delivered again. */
 	markHandled(id: string, updatedAt: string, sessionId?: string): void;
 	dispose(): void;

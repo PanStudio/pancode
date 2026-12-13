@@ -8,7 +8,7 @@ export const PERMISSION_SETTLE_MS = 400;
  * The allow row is dimmed while the window runs and nothing else may paint when
  * it ends, so the window asks for one frame of its own then.
  */
-export interface PermissionSettleWindow {
+interface PermissionSettleWindow {
 	/** A card opened now: restart the window and its one end-of-window frame. */
 	open(): void;
 	/** Whether the last card opened less than `PERMISSION_SETTLE_MS` ago. */

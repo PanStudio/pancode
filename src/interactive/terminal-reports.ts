@@ -11,7 +11,7 @@
  * String-only so routing can classify a report without a TUI.
  */
 
-export type TerminalReportKind = "pointer" | "focus";
+type TerminalReportKind = "pointer" | "focus";
 
 const ESC = String.fromCharCode(27);
 // SGR mouse: ESC [ < button ; column ; row, then M (press or motion) or m (release).

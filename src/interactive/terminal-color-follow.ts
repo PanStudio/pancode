@@ -7,7 +7,7 @@ import type { TUI } from "../engine/tui.js";
 
 const QUERY_TIMEOUT_MS = 500;
 
-export interface TerminalColorFollower {
+interface TerminalColorFollower {
 	/** Ask again, for when the terminal was out of our hands and a report could have been missed. */
 	refresh(): void;
 	dispose(): void;
