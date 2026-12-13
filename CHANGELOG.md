@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Resuming a session that ended mid-tool now closes the interrupted turn cleanly without stamping a spurious `Done` receipt when the next message settles.
 - A partly finished worker run whose changes were kept now renders with the amber warning mark and `partial` wording in the transcript card, `/fleet` unread note, footer cue, and deck standing row instead of red failure styling.
 - The thread header now clears its live dot and run count as soon as a dispatched worker finishes or a turn settles instead of staying stuck on the active run until the next session event.
 - A bash check moved to the background with Alt+B or `background: true` no longer settles as passed on hand-over; its exit status settles the check once `monitor` collects the finished command.
