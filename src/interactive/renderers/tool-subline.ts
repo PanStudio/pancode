@@ -657,9 +657,10 @@ export function sublineParts(
 		: { lead: `${head}${local}${reason}`, tail, head: `${head}${local}${reason}`, facts: "" };
 }
 
-/** True when a dispatch result's runs include partial work and every unsuccessful run is partial work. */
+/** True when a dispatch result has partial work, no rejected tasks, and no other unsuccessful run. */
 function isPartialOnlyDispatch(details: Record<string, unknown> | null): boolean {
 	if (details === null || !Array.isArray(details.runs) || details.runs.length === 0) return false;
+	if (Array.isArray(details.rejectedTasks) && details.rejectedTasks.length > 0) return false;
 	let partials = 0;
 	for (const run of details.runs) {
 		if (!isRecord(run)) return false;
