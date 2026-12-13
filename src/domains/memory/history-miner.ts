@@ -144,6 +144,8 @@ interface HeldHistorySlice {
 	stageBClaimedKeys: Set<string>;
 	/** Counted on the slice, not the session: a turn end resets the session count, and the slice would retry forever. */
 	unanswered: number;
+	/** Grounded lessons already mined from this slice awaiting a store write retry (never re-runs the model). */
+	pendingFiling?: HistoryLessons;
 }
 
 interface RepoContext {
@@ -268,7 +270,7 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 
 				const stageB = await runDeterministicStage(deps, slice, dataDir, workspaceRoot, repository, safeKeptLessons());
 				if (!input.isCurrent()) return { outcome: "none", nextDelayMs: null };
-				if (!stageB.ok) return { outcome: "skipped" };
+				if (!stageB.ok) return { outcome: "yielded" };
 
 				const mode = classifySliceForModel(slice, dataDir, workspaceRoot, repository, stageB.claimedKeys);
 				if (mode === null) {
@@ -279,76 +281,96 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 			}
 
 			const current = heldSlice;
-			const gate = modelGateDelay(current.mode, input.idleMs, modelCalls, sourceModelCalls, modelHoldUntil);
-			if (gate === "drop-source") {
-				current.owner.commit(current.slice);
-				heldSlice = null;
-				return { outcome: "ran", nextDelayMs: 0 };
-			}
-			if (gate > 0) return { outcome: "none", nextDelayMs: gate };
-			if (deps.sideRoleBusy?.() === true || deps.client.backgroundEndpointBusy()) return { outcome: "yielded" };
-
-			// Re-verify a held slice before spending an LLM call in case a live turn or /forget already covered it.
-			if (resumed) {
-				const freshMode = classifySliceForModel(
-					current.slice,
-					dataDir,
-					workspaceRoot,
-					repository,
-					current.stageBClaimedKeys,
-				);
-				if (freshMode === null) {
+			let burstDelay: number | null = null;
+			if (current.pendingFiling === undefined) {
+				const gate = modelGateDelay(current.mode, input.idleMs, modelCalls, sourceModelCalls, modelHoldUntil);
+				if (gate === "drop-source") {
 					current.owner.commit(current.slice);
 					heldSlice = null;
 					return { outcome: "ran", nextDelayMs: 0 };
 				}
-				current.mode = freshMode;
+				if (gate > 0) return { outcome: "none", nextDelayMs: gate };
+				if (deps.sideRoleBusy?.() === true || deps.client.backgroundEndpointBusy()) return { outcome: "yielded" };
+
+				// Re-verify a held slice before spending an LLM call in case a live turn or /forget already covered it.
+				if (resumed) {
+					const freshMode = classifySliceForModel(
+						current.slice,
+						dataDir,
+						workspaceRoot,
+						repository,
+						current.stageBClaimedKeys,
+					);
+					if (freshMode === null) {
+						current.owner.commit(current.slice);
+						heldSlice = null;
+						return { outcome: "ran", nextDelayMs: 0 };
+					}
+					current.mode = freshMode;
+				}
+
+				input.onBusy();
+				const preemptController = new AbortController();
+				inFlightPreempt = preemptController;
+				const run = runModelStage(
+					deps,
+					current,
+					input,
+					dataDir,
+					workspaceRoot,
+					repository,
+					safeKeptLessons(),
+					preemptController.signal,
+				);
+				inFlightModelStep = run;
+				let stage: HistoryModelStageResult;
+				try {
+					stage = await run;
+				} finally {
+					if (inFlightPreempt === preemptController) inFlightPreempt = null;
+					if (inFlightModelStep === run) inFlightModelStep = null;
+				}
+				if (stage.status === "unanswered") {
+					unanswered += 1;
+					current.unanswered += 1;
+					if (current.unanswered >= HISTORY_SLICE_UNANSWERED_LIMIT) {
+						current.owner.commit(current.slice);
+						heldSlice = null;
+					}
+					return {
+						outcome: stage.unavailable === true || unanswered >= HISTORY_UNANSWERED_LIMIT ? "unavailable" : "ran",
+					};
+				}
+				if (stage.status === "outcome") return { outcome: stage.outcome };
+				unanswered = 0;
+				modelCalls += 1;
+				if (current.mode === "source") sourceModelCalls += 1;
+				if (modelCalls >= HISTORY_MODEL_BURST_CALLS) {
+					burstDelay = discoveryBackoff();
+					modelHoldUntil = performance.now() + burstDelay;
+				}
+				if (stage.lessons !== null) current.pendingFiling = stage.lessons;
 			}
 
-			input.onBusy();
-			const preemptController = new AbortController();
-			inFlightPreempt = preemptController;
-			const run = runModelStage(
-				deps,
-				current,
-				input,
-				dataDir,
-				workspaceRoot,
-				repository,
-				safeKeptLessons(),
-				preemptController.signal,
-			);
-			inFlightModelStep = run;
-			let stage: HistoryModelStageResult;
-			try {
-				stage = await run;
-			} finally {
-				if (inFlightPreempt === preemptController) inFlightPreempt = null;
-				if (inFlightModelStep === run) inFlightModelStep = null;
-			}
-			if (stage.status === "unanswered") {
-				unanswered += 1;
-				current.unanswered += 1;
-				if (current.unanswered >= HISTORY_SLICE_UNANSWERED_LIMIT) {
-					current.owner.commit(current.slice);
-					heldSlice = null;
+			if (current.pendingFiling !== undefined) {
+				try {
+					const filing = (await deps.onHistoryLessons(current.pendingFiling)) ?? "filed";
+					if (!input.isCurrent()) return { outcome: "none", nextDelayMs: null };
+					if (filing === "failed") return { outcome: "yielded" };
+				} catch {
+					if (!input.isCurrent()) return { outcome: "none", nextDelayMs: null };
+					return { outcome: "yielded" };
 				}
-				return {
-					outcome: stage.unavailable === true || unanswered >= HISTORY_UNANSWERED_LIMIT ? "unavailable" : "ran",
-				};
+				Reflect.deleteProperty(current, "pendingFiling");
 			}
-			if (stage.status === "outcome") return { outcome: stage.outcome };
-			unanswered = 0;
 			current.owner.commit(current.slice);
 			heldSlice = null;
-			modelCalls += 1;
-			if (current.mode === "source") sourceModelCalls += 1;
-			if (modelCalls >= HISTORY_MODEL_BURST_CALLS) {
-				const delay = discoveryBackoff();
-				modelHoldUntil = performance.now() + delay;
-				return { outcome: "ran", nextDelayMs: delay };
+			if (burstDelay !== null) {
+				modelHoldUntil = performance.now() + burstDelay;
+				return { outcome: "ran", nextDelayMs: burstDelay };
 			}
-			return { outcome: "ran", nextDelayMs: 0 };
+			const remainingHold = modelHoldUntil - performance.now();
+			return { outcome: "ran", nextDelayMs: remainingHold > 0 ? remainingHold : 0 };
 		},
 	};
 }
@@ -537,7 +559,7 @@ async function runDeterministicStage(
 }
 
 type HistoryModelStageResult =
-	| { status: "committed" }
+	| { status: "mined"; lessons: HistoryLessons | null }
 	| { status: "unanswered"; unavailable?: true }
 	| { status: "outcome"; outcome: MemoryStepLaunchOutcome };
 
@@ -654,21 +676,18 @@ async function runModelStage(
 	);
 	if (filtered.grounded.length > 0) {
 		const filingRoot = canonicalMemoryRepositoryIdentity(held.slice.root) !== null ? held.slice.root : workspaceRoot;
-		try {
-			const filing =
-				(await deps.onHistoryLessons({
-					sessionId: held.slice.sessionId,
-					root: filingRoot,
-					grounded: filtered.grounded,
-					ungrounded: [],
-					commandVerified: filtered.commandVerified,
-				})) ?? "filed";
-			if (filing === "failed") return { status: "outcome", outcome: "skipped" };
-		} catch {
-			return { status: "outcome", outcome: "skipped" };
-		}
+		return {
+			status: "mined",
+			lessons: {
+				sessionId: held.slice.sessionId,
+				root: filingRoot,
+				grounded: filtered.grounded,
+				ungrounded: [],
+				commandVerified: filtered.commandVerified,
+			},
+		};
 	}
-	return { status: "committed" };
+	return { status: "mined", lessons: null };
 }
 
 function modelGateDelay(

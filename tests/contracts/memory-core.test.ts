@@ -27,16 +27,17 @@ import { createBackgroundMemoryRouting } from "../../src/domains/memory/backgrou
 import { commandEvidenceRef, commandSegment, sourceEvidenceRef } from "../../src/domains/memory/command-evidence.js";
 import { createFoldOffers } from "../../src/domains/memory/compaction/offers.js";
 import { retainCompletedTask, retentionPath } from "../../src/domains/memory/completion-retention.js";
+import { foldRecallUseRecords, type RecallUseEntry } from "../../src/domains/memory/delivery-ledger.js";
 import { distillCluster, nextDistillCluster } from "../../src/domains/memory/distill.js";
 import {
 	forgetKey,
 	forgetMemory,
-	forgottenAt,
 	latestOperatorUndoable,
 	MEMORY_DECISIONS_VERSION,
 	type MemoryDecisionBy,
 	memoryDecisionsPath,
 	readMemoryDecisions,
+	readMemoryTombstones,
 	runMemoryHygiene,
 	undoForget,
 } from "../../src/domains/memory/forget.js";
@@ -61,7 +62,7 @@ import {
 	memoryRecordEligible,
 	rejectMemoryRecord,
 } from "../../src/domains/memory/operations.js";
-import { forgetMatchingMemory, rememberOperatorStatement } from "../../src/domains/memory/operator-statement.js";
+import { rememberOperatorStatement, resolveForgetCandidate } from "../../src/domains/memory/operator-statement.js";
 import {
 	claimCommand,
 	claimFromEvidence,
@@ -81,9 +82,7 @@ import {
 import {
 	createMemoryRecallUseRegistration,
 	demotedMemoryIds,
-	foldRecallUse,
 	MEMORY_DEMOTE_AFTER_UNUSED,
-	type RecallUseLedger,
 	readRecallUseLedger,
 } from "../../src/domains/memory/recall-use.js";
 import {
@@ -96,7 +95,6 @@ import { MemoryRuntime } from "../../src/domains/memory/runtime.js";
 import {
 	insertMemoryRecordIfAbsent,
 	loadMemoryRecords,
-	loadMemoryRecordsSync,
 	memoryStorePath,
 	readMemoryStoreSnapshot,
 } from "../../src/domains/memory/store.js";
@@ -398,8 +396,6 @@ describe("memory guardian gate", () => {
 		// The store reads one shape: another envelope version is refused, and a record in an older shape is set aside and
 		// dropped by the next write.
 		const legacyDir = scratch();
-		const portRef = sourceEvidenceRef("README.md", "the port is 8080");
-		const shortRef = (ref: string) => ref.slice(0, ref.indexOf("#") + 17);
 		const legacy: MemoryRecord = {
 			id: "mem-00000000000000a1",
 			scope: "repo",
@@ -422,13 +418,6 @@ describe("memory guardian gate", () => {
 				observations: [{ at, sessionId: "l0", kind: "delivered" }],
 			},
 			{ ...legacy, id: "mem-00000000000000a3", key: "unscoped", observations: [{ at, sessionId: "l5", kind: "held" }] },
-			{
-				...legacy,
-				id: "mem-00000000000000a4",
-				key: "port",
-				lesson: "README.md says the port is 8080.",
-				evidenceRefs: [shortRef(portRef)],
-			},
 		];
 		const legacyPath = join(legacyDir, "memory", "records.json");
 		mkdirSync(join(legacyDir, "memory"), { recursive: true });
@@ -1266,21 +1255,25 @@ describe("memory recall hygiene", () => {
 	});
 
 	it("records left unused turn after turn are demoted, and one use restores them", () => {
-		let ledger: RecallUseLedger = { version: 1, records: {} };
+		let records: Record<string, RecallUseEntry> = {};
 		for (let turn = 0; turn < MEMORY_DEMOTE_AFTER_UNUSED - 1; turn++)
-			ledger = foldRecallUse(ledger, { recalled: ["a", "b"], used: ["b"], at: `2026-10-0${turn + 1}T00:00:00Z` });
-		deepStrictEqual([...demotedMemoryIds(ledger)], []);
-		ledger = foldRecallUse(ledger, { recalled: ["a"], used: [], at: "2026-10-09T00:00:00Z" });
-		deepStrictEqual([...demotedMemoryIds(ledger)], ["a"]);
-		deepStrictEqual(ledger.records.a, {
+			records = foldRecallUseRecords(records, {
+				recalled: ["a", "b"],
+				used: ["b"],
+				at: `2026-10-0${turn + 1}T00:00:00Z`,
+			});
+		deepStrictEqual([...demotedMemoryIds({ version: 1, records })], []);
+		records = foldRecallUseRecords(records, { recalled: ["a"], used: [], at: "2026-10-09T00:00:00Z" });
+		deepStrictEqual([...demotedMemoryIds({ version: 1, records })], ["a"]);
+		deepStrictEqual(records.a, {
 			recalled: MEMORY_DEMOTE_AFTER_UNUSED,
 			used: 0,
 			consecutiveUnused: MEMORY_DEMOTE_AFTER_UNUSED,
 			lastRecalledAt: "2026-10-09T00:00:00Z",
 		});
-		strictEqual(ledger.records.b?.used, MEMORY_DEMOTE_AFTER_UNUSED - 1);
-		ledger = foldRecallUse(ledger, { recalled: ["a"], used: ["a"], at: "2026-10-10T00:00:00Z" });
-		deepStrictEqual([...demotedMemoryIds(ledger)], []);
+		strictEqual(records.b?.used, MEMORY_DEMOTE_AFTER_UNUSED - 1);
+		records = foldRecallUseRecords(records, { recalled: ["a"], used: ["a"], at: "2026-10-10T00:00:00Z" });
+		deepStrictEqual([...demotedMemoryIds({ version: 1, records })], []);
 	});
 
 	it("the registration records recall against use at turn end and skips aborted turns", async (t) => {
@@ -2402,7 +2395,7 @@ describe("memory forget primitive (M1)", () => {
 		ok(dropped.decisionId);
 		deepStrictEqual(dropped.dropped, [initial.record.id]);
 		deepStrictEqual(await idsOf(dataDir), []);
-		ok(forgottenAt(dataDir, key) !== null);
+		ok((readMemoryTombstones(dataDir).get(key)?.at ?? null) !== null);
 		const decisions = readMemoryDecisions(dataDir);
 		strictEqual(decisions.length, 1);
 		strictEqual(decisions[0]?.op, "drop");
@@ -2438,7 +2431,7 @@ describe("memory forget primitive (M1)", () => {
 		});
 		strictEqual(restated.record.approved, true);
 		strictEqual((await idsOf(dataDir)).length, 1);
-		strictEqual(forgottenAt(dataDir, key), null);
+		strictEqual(readMemoryTombstones(dataDir).get(key)?.at ?? null, null);
 		strictEqual(readMemoryDecisions(dataDir).at(-1)?.op, "lift");
 	});
 
@@ -2654,10 +2647,6 @@ describe("memory forget primitive (M1)", () => {
 
 		deepStrictEqual(await idsOf(dataDir), [r2.record.id]);
 		deepStrictEqual(
-			loadMemoryRecordsSync(dataDir).map((r) => r.id),
-			[r2.record.id],
-		);
-		deepStrictEqual(
 			readMemoryStoreSnapshot(dataDir).records.map((r) => r.id),
 			[r2.record.id],
 		);
@@ -2696,7 +2685,10 @@ describe("memory forget primitive (M1)", () => {
 		const a = await remember(dataDir, repo, "Run build command for frontend assets", { kind: "command" });
 		const b = await remember(dataDir, repo, "Run build command for backend server", { kind: "command" });
 
-		const result = await forgetMatchingMemory(dataDir, "build command", repo, opBy("typed", "s1"));
+		const result = resolveForgetCandidate("build command", [
+			{ id: a.record.id, text: a.record.lesson },
+			{ id: b.record.id, text: b.record.lesson },
+		]);
 		strictEqual(result.status, "ambiguous");
 		strictEqual(result.candidates.length, 2);
 		match(result.message, /1\.\s+\[mem-/u);

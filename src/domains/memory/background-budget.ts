@@ -203,7 +203,7 @@ export interface SideShareFacts {
 }
 
 /** Automatic calls a session makes before the share applies. */
-export const SIDE_SHARE_FREE_CALLS = 3;
+const SIDE_SHARE_FREE_CALLS = 3;
 
 /**
  * Memory calls the operator asked for in that turn: the classifier after an explicit "remember" and the explicit

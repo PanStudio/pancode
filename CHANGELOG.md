@@ -14,6 +14,13 @@
 - Default Markdown/HTML transcript and prompt exports now resolve `.pancode/exports/` through the project root when run from a subdirectory.
 - Share archive export and import now resolve the project root from subdirectories, import project agents and playbooks into `.pancode/`, skip broken symlinks without dropping an exported tree, and stage extension packages in the PanCode cache directory instead of the system temp directory.
 - Share archive import now accepts only the settings leaves that archive export writes and lists each changed settings leaf in the import plan even when `--force` is passed.
+- Memory path checks now follow dangling symlinks and refuse unresolvable symlink loops when deciding whether a command argument or claim stays inside the repository or scratch root.
+- Parked task-bank snapshots and history-review cursors are now written with `0600` permissions like the other memory files, and memory records proposed from claims now redact secret-shaped strings in the claim text and check name before storing them.
+- Task memory handoff seeding and its startup notice now resolve `.pancode/handoffs` from the project root, so sessions started inside a subdirectory find handoffs written at the repository root.
+- A failed memory store write no longer parks the memory guardian as a budget skip: saved-history replay now defers failed files to the next process while continuing, and history mining backs off without repeating the model call, so lesson capture, hygiene and remaining history work keep running between turns.
+- Guardian-approved command lessons now stay approved after many reminder-confirmed sessions instead of being demoted back to notes when newer reminder confirmations push their original approving verdicts out of the 32-verdict window.
+- Conversational lines such as "Forget about it" no longer match and forget a memory that happens to contain those letters inside another word, because non-exact typed forget requests now require at least one content term and whole-word matching.
+- Hourly memory hygiene now preserves unknown or damaged lines in `decisions.jsonl` instead of dropping them when trimming old undo snapshots, and new memory decisions start on a fresh line if the file ended with an incomplete line.
 - Damaged lines near the end of a session ledger are no longer reported twice with a wrong line number.
 - Claude SDK workers now honour the extra read roots approved for a dispatch instead of refusing reads there.
 
