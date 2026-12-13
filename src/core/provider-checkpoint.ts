@@ -96,9 +96,9 @@ export function readProviderCheckpoint(handle: ProviderCheckpointHandle): Provid
 
 const PRUNE_GRACE_MS = 3_600_000;
 const PRUNE_INTERVAL_MS = 60_000;
-const PRUNE_MAX_ENTRIES = 2048;
-const PRUNE_MAX_BYTES = 8 * 1024 * 1024;
-const PRUNE_MAX_MS = 25;
+const PRUNE_MAX_ENTRIES = 16_384;
+const PRUNE_MAX_FILE_BYTES = 64 * 1024 * 1024;
+const PRUNE_MAX_MS = 500;
 let lastSweep: { root: string; at: number } | undefined;
 const pendingSweeps = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -125,34 +125,12 @@ function sweepProviderCheckpoints(root: string, failedPublication?: ProviderChec
 	const started = performance.now();
 	if (!failedPublication && lastSweep?.root === root && started - lastSweep.at < PRUNE_INTERVAL_MS) return 0;
 	let remainingEntries = PRUNE_MAX_ENTRIES;
-	let remainingBytes = PRUNE_MAX_BYTES;
-	const withinBudget = (): void => {
-		if (--remainingEntries < 0 || performance.now() - started > PRUNE_MAX_MS)
-			throw new Error("provider checkpoint retention budget exhausted");
+	const checkDeadline = (): void => {
+		if (performance.now() - started > PRUNE_MAX_MS) throw new Error("provider checkpoint retention budget exhausted");
 	};
-	const referenced = new Set<string>();
-	const collect = (dir: string): void => {
-		const entries = opendirSync(dir);
-		try {
-			for (let entry = entries.readSync(); entry; entry = entries.readSync()) {
-				withinBudget();
-				const file = join(dir, entry.name);
-				if (entry.isDirectory()) collect(file);
-				else if (entry.isFile() && entry.name === "current.jsonl") {
-					const size = lstatSync(file).size;
-					if (size > remainingBytes) throw new Error("provider checkpoint retention byte budget exhausted");
-					remainingBytes -= size;
-					for (const line of readFileSync(file, "utf8").split("\n")) {
-						withinBudget();
-						if (!line.includes('"providerCheckpoint"')) continue;
-						const row = JSON.parse(line) as { providerCheckpoint?: unknown };
-						if (isProviderCheckpointHandle(row.providerCheckpoint)) referenced.add(row.providerCheckpoint.digest);
-					}
-				}
-			}
-		} finally {
-			entries.closeSync();
-		}
+	const withinBudget = (): void => {
+		if (--remainingEntries < 0) throw new Error("provider checkpoint retention budget exhausted");
+		checkDeadline();
 	};
 	let removed = 0;
 	try {
@@ -184,10 +162,57 @@ function sweepProviderCheckpoints(root: string, failedPublication?: ProviderChec
 			}
 		}
 		if (candidates.length === 0) return 0;
-		if (lstatSync(join(root, "sessions"), { throwIfNoEntry: false })?.isDirectory()) collect(join(root, "sessions"));
+		const unreferenced = new Set(candidates.map((candidate) => candidate.digest));
+		const scanTranscript = (file: string): void => {
+			const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+			let text: string;
+			try {
+				const stat = fstatSync(fd);
+				if (!stat.isFile()) throw new Error("provider checkpoint transcript path is not a regular file");
+				if (stat.size > PRUNE_MAX_FILE_BYTES) throw new Error("provider checkpoint retention byte budget exhausted");
+				text = readFileSync(fd, "utf8");
+			} finally {
+				closeSync(fd);
+			}
+			if (!text.includes('"providerCheckpoint"')) return;
+			let lineIndex = 0;
+			for (const line of text.split("\n")) {
+				if ((lineIndex++ & 0x3ff) === 0) checkDeadline();
+				if (!line.includes('"providerCheckpoint"')) continue;
+				const row = JSON.parse(line) as { providerCheckpoint?: unknown };
+				if (isProviderCheckpointHandle(row.providerCheckpoint)) {
+					unreferenced.delete(row.providerCheckpoint.digest);
+					if (unreferenced.size === 0) return;
+				}
+			}
+		};
+		const collect = (dir: string): void => {
+			if (unreferenced.size === 0) return;
+			const entries = opendirSync(dir);
+			try {
+				for (let entry = entries.readSync(); entry; entry = entries.readSync()) {
+					if (unreferenced.size === 0) return;
+					withinBudget();
+					if (entry.isSymbolicLink()) throw new Error("provider checkpoint retention encountered symbolic link");
+					const child = join(dir, entry.name);
+					if (entry.isDirectory()) collect(child);
+					else if (entry.isFile() && (entry.name === "current.jsonl" || entry.name === "current.jsonl.tmp"))
+						scanTranscript(child);
+				}
+			} finally {
+				entries.closeSync();
+			}
+		};
+		const sessionsDir = join(root, "sessions");
+		const sessionsStat = lstatSync(sessionsDir, { throwIfNoEntry: false });
+		if (sessionsStat !== undefined) {
+			if (!sessionsStat.isDirectory()) throw new Error("provider checkpoint sessions root is not a directory");
+			collect(sessionsDir);
+		}
+		checkDeadline();
 		for (const { path, digest } of candidates) {
-			withinBudget();
-			if (referenced.has(digest)) continue;
+			if (!unreferenced.has(digest)) continue;
+			checkDeadline();
 			unlinkSync(path);
 			removed += 1;
 		}
