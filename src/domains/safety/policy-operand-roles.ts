@@ -9,9 +9,10 @@ import { gitSpawnSync } from "../../core/internal-git-run.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSkippedSecretScanDirectory, SECRET_SCAN_LIMITS } from "../../core/sandbox/secret-files.js";
 import type { ShellToken } from "../../core/shell-scan.js";
+import { readCommand } from "./command-reading.js";
 import { readGitArgv } from "./git-policy.js";
 import { heredocDataText } from "./heredoc-data.js";
-import { scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import type { CompiledPathPolicy } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
 import { abbreviatesLongOption, recursesDirectories } from "./policy-read-only-inspectors.js";
@@ -110,7 +111,7 @@ export function bashOperandRoles(command: string): BashOperandRoles {
 		if (segment.length > 0) segmentOperandRoles(segment, roles);
 		segment = [];
 	};
-	for (const token of scanShellLikeDeep(command)) {
+	for (const token of readCommand(command).deep) {
 		if (token.operator && ROLE_SEGMENT_SEPARATORS.has(token.value)) flush();
 		else segment.push(token);
 	}

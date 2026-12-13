@@ -26,6 +26,7 @@ import { resolvePancodeDirs } from "../../core/xdg.js";
 import { expandPath, normalizeToolPath, runScriptCwd } from "../../tools/path-utils.js";
 import type { CommandPathEvent } from "./command-path-walks.js";
 import { extractCommandPathWalks } from "./command-path-walks.js";
+import { readCommand } from "./command-reading.js";
 import { classifyBashGit, gitDestructiveHit } from "./git-policy.js";
 import { matchesOnlyCommandText } from "./literal-exemption.js";
 import {
@@ -466,7 +467,7 @@ function expandTempDirReferences(command: string): string {
  * env file to the judge as a name built at run time; every later reference stays as written.
  */
 function expandLeadingSourceOperand(command: string): string {
-	const script = parseShellScript(command);
+	const script = readCommand(command).syntax;
 	const step = script?.items[0]?.andOr.pipelines[0]?.commands[0];
 	const [head, first] = step?.words ?? [];
 	if (step === undefined || head === undefined || first === undefined || step.assignments.length > 0) return command;
@@ -612,7 +613,7 @@ export function resolveScratchDeleteOperands(command: string): { command: string
 	if (temp === null) return unchanged;
 	const canonicalTemp = canonicalizePath(temp);
 	if (canonicalTemp === null) return unchanged;
-	const script = parseShellScript(command);
+	const script = readCommand(command).syntax;
 	if (script === null || script.heredocs.some((doc) => !doc.quoted || !doc.closed)) return unchanged;
 	// Closed quoted heredocs perform zero bash expansion: mask their redirects and bodies only for TMPDIR stability checks.
 	const tempCheckCommand = script.heredocs.length > 0 ? stripShellHeredocs(command, script) : command;

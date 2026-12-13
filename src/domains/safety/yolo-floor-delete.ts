@@ -10,7 +10,8 @@ import {
 	type PathWalkMemo,
 } from "../../core/path-canonical.js";
 import { isSameOrDescendantResolved } from "../../core/path-containment.js";
-import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
+import { extractCommandPathWalks } from "./command-path-walks.js";
+import { readCommand } from "./command-reading.js";
 import { readGitArgv } from "./git-policy.js";
 import type { YoloFloorHit } from "./yolo-floor.js";
 import { YOLO_FLOOR_RULE_IDS } from "./yolo-floor.js";
@@ -212,7 +213,7 @@ export function yoloFloorDeleteHit(
 			if (reason !== null) return deleteHit(event.target, reason);
 		}
 	}
-	for (const step of shellCommandSteps(command, homedir())) {
+	for (const step of readCommand(command).steps(homedir())) {
 		if (step.executable !== "shred") continue;
 		for (const operand of step.args.filter((arg) => !arg.startsWith("-"))) {
 			const reason = judge(operand, [...reached]) ?? (unknown ? judge(operand, null) : null);
@@ -699,7 +700,7 @@ export function yoloFloorWorkspaceGitHit(
 		}
 	}
 	const everywhere = [...reached];
-	for (const step of shellCommandSteps(command, homedir())) {
+	for (const step of readCommand(command).steps(homedir())) {
 		const executable = path.basename(step.executable);
 		if (executable === "shred") {
 			const operands = step.args.filter((word) => !word.startsWith("-"));

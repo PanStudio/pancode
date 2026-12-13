@@ -5,13 +5,13 @@ import {
 	COMMAND_SEPARATORS,
 	SHELL_WRITE_REDIRECTIONS,
 	type ShellToken,
-	scanShellLike,
 	shellCommandArguments,
 	shellCommandWords,
 	splitSegments,
 } from "../../core/shell-scan.js";
+import { readCommand } from "./command-reading.js";
 import { PANCODE_ROOT_VALUE_FLAGS } from "./settings-authority.js";
-import { expandedShellSegments, INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
+import { INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
 
 /** Hub verbs that write `.pancode/` or PanCode's state/config dirs and cannot succeed inside the sandbox. */
 const UNCONTAINED_HUB_STATE_VERBS: ReadonlySet<string> = new Set([
@@ -83,7 +83,7 @@ function hasUnquotedMeta(command: string, chars: RegExp): boolean {
 /** Tokenize a standalone shell command with no expansion, chaining, subshells, globs, braces, or file redirections. */
 function standaloneCommandArgv(command: string, strictOps = false): string[] | null {
 	if (/[$`\r\n]/u.test(command) || hasUnquotedMeta(command, /[*?[{]/u) || hasChainedHubOperators(command)) return null;
-	const tokens = scanShellLike(command);
+	const tokens = readCommand(command).tokens;
 	if (tokens.length === 0) return null;
 	for (let i = 0; i < tokens.length; i += 1) {
 		const t = tokens[i];
@@ -130,7 +130,7 @@ export function isStandaloneHubStateMutation(command: string): boolean {
  * inside a `sh -c` wrapper.
  */
 export function hasChainedHubOperators(command: string, depth = 0): boolean {
-	const tokens = scanShellLike(command);
+	const tokens = readCommand(command).tokens;
 	for (const token of tokens) {
 		if (token.substitutions?.length) return true;
 		if (token.operator && COMMAND_SEPARATORS.has(token.value)) return true;
@@ -218,7 +218,7 @@ export function parseStandaloneExtensionCheckArgv(command: string): { argv: stri
 
 /** True when `command` invokes `pancode extensions test` or `validate`, which execute package code rather than mutating hub state. */
 export function invokesExtensionPackageCode(command: string): boolean {
-	for (const segment of expandedShellSegments(command)) {
+	for (const { tokens: segment } of readCommand(command).nest) {
 		const parsed = parsePancodeInvocation(segment, command);
 		if (parsed === null || parsed.braceResource || parsed.resource !== "extensions") continue;
 		const rest = parsed.args.map((token) => token.value);
@@ -236,7 +236,7 @@ export function invokesExtensionPackageCode(command: string): boolean {
  * a share import and the extension authoring verbs that execute package code.
  */
 export function invokesPancodeSkillMutation(command: string, excludeHub = false): boolean {
-	for (const segment of expandedShellSegments(command)) {
+	for (const { tokens: segment } of readCommand(command).nest) {
 		const parsed = parsePancodeInvocation(segment, command);
 		if (parsed === null) continue;
 		if (parsed.braceResource) {

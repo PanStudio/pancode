@@ -4,16 +4,16 @@
 import { basenameToken, isEnvAssignment } from "../../core/command-token.js";
 import { cachedShellScan, scanShellLike, shellCommandWords } from "../../core/shell-scan.js";
 import { FILE_WRITER_COMMANDS } from "../../lib/validation-wrappers/validation-wrappers.js";
-import { pastIdentityPrefix } from "./check-prefix.js";
 import { extractCommandDeleteTargets, extractCommandWriteTargets } from "./command-path-walks.js";
+import type { CommandStepReading } from "./command-reading.js";
+import { readCommand, stepsOf } from "./command-reading.js";
 import {
 	nonWorktreeGitStep,
 	READ_ONLY_FILTERS,
 	READ_ONLY_INSPECTION_REFUSALS,
 	readOnlyInspectionStep,
 } from "./read-only-steps.js";
-import type { ShellStep } from "./shell-segments.js";
-import { INNER_SHELL_MAX_DEPTH, SHELL_SETUP_STEPS, segmentShellScript, shellSteps } from "./shell-segments.js";
+import { INNER_SHELL_MAX_DEPTH, SHELL_SETUP_STEPS, segmentShellScript } from "./shell-segments.js";
 import {
 	checkStepMatch,
 	checkWritesTree,
@@ -42,46 +42,10 @@ import {
  */
 export type CheckCommandShape = "pure" | "after-change" | "mixed";
 
-/** One step of a shell command as {@link checkCommandShape} indexes it, for the declared-check reader (x7-5). */
-export interface CommandStep {
-	/** The step's words, its redirections left out. */
-	argv: string[];
-	/** Where its command starts past a leading `time` and the transparent wrappers (`timeout 600`, `nice`, `xvfb-run`). */
-	command: number;
-	/** The separator joining it to the next step; `""` where two meet, null for the last step. */
-	joinedBy: string | null;
-	/** No word is one the shell would rewrite: no expansion, substitution, glob or `~`. */
-	literal: boolean;
-	/** It opens or closes a subshell. */
-	grouped: boolean;
-}
-
-export function commandSteps(command: string): CommandStep[] {
-	return shellSteps(scanShellLike(command, true)).map((step) => {
-		let start = 0;
-		// Read through the same prefixes a check reader does, so `/usr/bin/timeout 300 npm test` is `npm test` (FX-44).
-		for (let past = -1; past !== start; ) {
-			past = start;
-			start = pastIdentityPrefix(step.argv, start);
-		}
-		const literal = shellCommandWords(step.tokens).every((token) => {
-			if (token.substitutions?.length || token.hiddenContent || token.ansiCQuoted || token.homeRelative) return false;
-			const raw = command.slice(token.start, token.end);
-			if (/[$`]/u.test(raw) && !/^'[^']*'$/u.test(raw)) return false;
-			return token.quoted || !/[*?[]/u.test(token.value);
-		});
-		return {
-			argv: step.argv,
-			command: start,
-			joinedBy: step.joinedBy,
-			literal,
-			grouped: step.opens > 0 || step.closes > 0,
-		};
-	});
-}
-
-export function isCheckStep(step: ShellStep): boolean {
-	return step.check !== null && checkStepMatch(basenameToken(step.argv[step.check]), step.argv.slice(step.check + 1));
+export function isCheckStep(step: CommandStepReading): boolean {
+	return (
+		typeof step.check === "number" && checkStepMatch(basenameToken(step.argv[step.check]), step.argv.slice(step.check + 1))
+	);
 }
 
 /**
@@ -173,7 +137,7 @@ function writerStep(executable: string, args: ReadonlyArray<string>): boolean {
 }
 
 /** Do not reuse the recorder's Git config after shell setup can change cwd, environment or command lookup. */
-export function shellGitCwd(steps: ReadonlyArray<ShellStep>, cwd: string | undefined): string | undefined {
+export function shellGitCwd(steps: ReadonlyArray<CommandStepReading>, cwd: string | undefined): string | undefined {
 	if (cwd === undefined) return undefined;
 	return steps.some((step) => {
 		const executable = step.index === null ? "" : (step.argv[step.index] ?? "");
@@ -190,7 +154,7 @@ export function shellGitCwd(steps: ReadonlyArray<ShellStep>, cwd: string | undef
 }
 
 /** A prefixed Git step or a hidden shell word can select a different repository than its visible argv. */
-export function stepGitCwd(step: ShellStep, cwd: string | undefined): string | undefined {
+export function stepGitCwd(step: CommandStepReading, cwd: string | undefined): string | undefined {
 	return cwd !== undefined &&
 		step.index === 0 &&
 		step.argv[0] === "git" &&
@@ -225,8 +189,8 @@ export function shellCommandVerdict(
 	recorderCwd?: string,
 	depth = 0,
 ): CommandVerdict {
-	const tokens = scanShellLike(command, true);
-	const steps = shellSteps(tokens);
+	const tokens = depth === 0 ? readCommand(command).bodyless : scanShellLike(command, true);
+	const steps = stepsOf(tokens);
 	if (steps.length === 0) return "unknown";
 	if (steps.some(isCheckStep)) return "check";
 	if (extractCommandWriteTargets(command).length > 0 || extractCommandDeleteTargets(command).length > 0)
@@ -268,7 +232,7 @@ const PYTHON_WRITE_SHAPE =
  * outcome. A stdin script no reader can see is a change. Null for any other step, including one behind an
  * environment prefix.
  */
-export function inlinePythonVerdict(command: string, step: ShellStep): CommandVerdict | null {
+export function inlinePythonVerdict(command: string, step: CommandStepReading): CommandVerdict | null {
 	if (step.index !== 0 || !isPythonExecutable(basenameToken(step.argv[0]))) return null;
 	const words = shellCommandWords(step.tokens);
 	let index = 1;
@@ -329,7 +293,7 @@ export function shellWritesOnlyNamedTargets(
 	gitHelpersConfigured: boolean,
 	recorderCwd?: string,
 ): boolean {
-	const steps = shellSteps(scanShellLike(command, true));
+	const steps = stepsOf(readCommand(command).bodyless);
 	if (steps.length === 0) return false;
 	const gitCwd = shellGitCwd(steps, recorderCwd);
 	return steps.every((step, index) => {

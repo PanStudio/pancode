@@ -3,10 +3,11 @@
 import path from "node:path";
 import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { COMMAND_SEPARATORS, type ShellToken, scanShellLike } from "../../core/shell-scan.js";
+import { COMMAND_SEPARATORS, type ShellToken, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
 import { commandAssignments, setsVariablesAtRunTime } from "./command-pins.js";
-import { heredocInertRedirectTokens, scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
-import { inlineShellScript } from "./shell-segments.js";
+import { readCommand } from "./command-reading.js";
+import { heredocInertRedirectTokens, withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { INNER_SHELL_MAX_DEPTH, inlineShellScript, segmentShellScript } from "./shell-segments.js";
 
 /**
  * PanCode's own settings, credentials and trust are the operator's. A model that
@@ -34,11 +35,32 @@ const BODY_SHELL_RUNNER =
 
 /** Whether a quoted here-document body may be skipped: no word outside the bodies may run one as shell. */
 function bodiesStayData(script: string): boolean {
-	return !scanShellLike(script, true).some((token) => {
+	return !readCommand(script).bodyless.some((token) => {
 		if (token.operator) return false;
 		const word = token.value.replace(/^['"]|['"]$/gu, "");
 		return BODY_SHELL_RUNNER.test(word.slice(word.lastIndexOf("/") + 1));
 	});
+}
+
+/** Deep token scan skipping quoted inert here-document bodies (FX-9), matching `scanShellLikeDeep(text, 0, true)`. */
+function deepTokensSkippingInertHeredocs(text: string, depth = 0): ShellToken[] {
+	const inert = heredocInertRedirectTokens(text);
+	const tokens = inert === null ? readCommand(text).tokens : [...inert];
+	if (depth >= INNER_SHELL_MAX_DEPTH) return tokens;
+	const inner = tokens.flatMap((token) =>
+		(token.substitutions ?? []).flatMap((script) => [
+			{ value: ";", operator: true, quoted: false, start: token.start, end: token.start },
+			...deepTokensSkippingInertHeredocs(script, depth + 1),
+		]),
+	);
+	for (const segment of splitSegments(tokens)) {
+		const script = segmentShellScript(shellCommandArguments(segment));
+		if (typeof script === "string") {
+			inner.push({ value: ";", operator: true, quoted: false, start: 0, end: 0 });
+			for (const nested of deepTokensSkippingInertHeredocs(script, depth + 1)) inner.push(nested);
+		}
+	}
+	return [...tokens, ...inner];
 }
 
 function isLauncher(token: ShellToken): boolean {
@@ -306,7 +328,7 @@ function relocatedLaunch(prefix: ReadonlyArray<ShellToken>, command: string, sco
  */
 function singleCommand(command: string): boolean {
 	if (/\n|<<|`|\$\(|[<>]\(/u.test(command)) return false;
-	return !scanShellLike(command).some((token) => token.operator && COMMAND_SEPARATORS.has(token.value));
+	return !readCommand(command).tokens.some((token) => token.operator && COMMAND_SEPARATORS.has(token.value));
 }
 
 /**
@@ -330,9 +352,10 @@ export function settingsMutationMatch(
 			staysData && withoutDataHeredocBodies(script, "all", "rails") === script
 				? withoutDataHeredocBodies(script, "all", "trust")
 				: script;
+		const reading = readCommand(scanned);
 		const sameSource = script === command && scanned === command;
 		const topLevelCount = sameSource
-			? ((staysData ? heredocInertRedirectTokens(scanned) : null) ?? scanShellLike(scanned)).length
+			? ((staysData ? heredocInertRedirectTokens(scanned) : null) ?? reading.tokens).length
 			: 0;
 		let segment: ShellToken[] = [];
 		const check = (topLevel: boolean): { offset?: number } | null => {
@@ -356,7 +379,7 @@ export function settingsMutationMatch(
 			return sameSource && topLevel ? { offset: launcher.start } : {};
 		};
 		let redirectTarget = false;
-		const deepTokens = scanShellLikeDeep(scanned, 0, staysData);
+		const deepTokens = staysData ? deepTokensSkippingInertHeredocs(scanned) : reading.deep;
 		// FX-9 / F1: a quoted or inert unquoted prose here-document body no shell can run is data, not a launch.
 		for (let i = 0; i < deepTokens.length; i += 1) {
 			const token = deepTokens[i];

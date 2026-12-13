@@ -3,7 +3,7 @@
 import { homedir } from "node:os";
 import path from "node:path";
 import { GIT_GLOBAL_VALUE_OPTIONS } from "../../core/internal-git.js";
-import { shellCommandSteps } from "./command-path-walks.js";
+import { readCommand } from "./command-reading.js";
 import { classifyBashGit, gitArgvCommand, readGitArgv } from "./git-policy.js";
 
 /**
@@ -30,7 +30,9 @@ function followsLinks(word: string): boolean {
  * the shell passes, so `"-L"`, `-fol''low` and `\-follow` count as well.
  */
 export function findDeletesNotFollowing(command: string): number | null {
-	const finds = shellCommandSteps(command, homedir()).filter((step) => step.executable === "find");
+	const finds = readCommand(command)
+		.steps(homedir())
+		.filter((step) => step.executable === "find");
 	if (finds.some((step) => step.args.some(followsLinks))) return null;
 	return finds.filter((step) => step.args.includes("-delete")).length;
 }
@@ -40,7 +42,9 @@ export function findDeletesNotFollowing(command: string): number | null {
  * steps were read (#419). Null when such an operand is named at run time.
  */
 export function removedAbsolutePaths(command: string): { steps: number; paths: string[] } | null {
-	const steps = shellCommandSteps(command, homedir()).filter((step) => step.executable === "rm");
+	const steps = readCommand(command)
+		.steps(homedir())
+		.filter((step) => step.executable === "rm");
 	const paths: string[] = [];
 	for (const step of steps) {
 		let options = true;
@@ -69,7 +73,7 @@ function urlFileName(url: string): string | null {
  */
 export function downloadedFiles(command: string): string[] {
 	const files: string[] = [];
-	for (const step of shellCommandSteps(command, homedir())) {
+	for (const step of readCommand(command).steps(homedir())) {
 		if (step.executable !== "curl" && step.executable !== "wget") continue;
 		const curl = step.executable === "curl";
 		let remoteNames = !curl;
@@ -387,7 +391,7 @@ function copyTargets(executable: string, args: ReadonlyArray<string>): UnpackedT
  */
 export function unpackedTargets(command: string): UnpackedTarget[] {
 	const targets: UnpackedTarget[] = [];
-	for (const step of shellCommandSteps(command, homedir())) {
+	for (const step of readCommand(command).steps(homedir())) {
 		if (step.executable === "tar" || step.executable === "bsdtar" || step.executable === "gtar") {
 			const tar = readTarArgs(step.args, tarFlavor(step.executable));
 			if (tar.extract) {

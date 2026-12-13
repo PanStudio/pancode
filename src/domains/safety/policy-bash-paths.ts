@@ -6,15 +6,16 @@ import { artifactDefaultPath } from "../../core/artifact-paths.js";
 import { expandHome } from "../../core/expand-home.js";
 import type { PathWalkMemo } from "../../core/path-canonical.js";
 import { createPathWalkMemo } from "../../core/path-canonical.js";
-import { COMMAND_SEPARATORS, scanShellLike } from "../../core/shell-scan.js";
+import { COMMAND_SEPARATORS, type ShellToken } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import type { ClassifierCall } from "./action-classifier.js";
 import { normalizeCallPaths } from "./action-classifier.js";
 import { extractFilteredFindDeleteRoots } from "./check-command-shape.js";
 import { extractCommandDeleteTargets, extractCommandWriteTargets } from "./command-path-walks.js";
+import { readCommand } from "./command-reading.js";
 import { heredocDataText } from "./heredoc-data.js";
-import { scanCredentialHeredocTokens, scanShellLikeDeep, withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { scanCredentialHeredocTokens, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import type { FlowSourceCall } from "./information-flow.js";
 import type { CompiledPathPolicy, PathPolicyDecision, PathPolicyOperation } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
@@ -23,7 +24,7 @@ import type { BashWriteOperand, BashZeroAccessHit } from "./policy-operand-roles
 import { bashOperandRoles, recursiveSearchHit } from "./policy-operand-roles.js";
 import { maskPrintedExitStatus } from "./policy-read-only-inspectors.js";
 import { readScopeSpellings } from "./read-scope.js";
-import { hasUnparsedShellScript, inlineShellScript } from "./shell-segments.js";
+import { inlineShellScript } from "./shell-segments.js";
 
 /** Absolute path of PanCode's user skills, when resolvable. */
 export function pancodeSkillsRootPaths(): string[] {
@@ -103,10 +104,18 @@ export function bashPathTokenCandidates(command: string): Array<{
 		for (const { start: _innerOffset, ...child } of bashPathTokenCandidates(inner)) candidates.push(child);
 	}
 	const split = command.includes("<<") ? scanCredentialHeredocTokens(command) : null;
-	const topLevel = split ? split.tokens.slice(0, split.topLevelCount) : scanShellLike(command);
+	let topLevel: ReadonlyArray<ShellToken>;
+	let deepTokens: ReadonlyArray<ShellToken>;
+	if (split !== null) {
+		topLevel = split.tokens.slice(0, split.topLevelCount);
+		deepTokens = split.tokens;
+	} else {
+		const reading = readCommand(command);
+		topLevel = reading.tokens;
+		deepTokens = reading.deep;
+	}
 	const mayContainNodeEval =
 		command.includes("node") && !topLevel.some((token) => token.operator && token.value === "|");
-	const deepTokens = split ? split.tokens : scanShellLikeDeep(command);
 	let segmentStart = 0;
 	for (const [index, scanned] of deepTokens.entries()) {
 		if (scanned.operator) {
@@ -367,7 +376,7 @@ export function operatorAuthorityTargets(
 /** Shell variables, an unparsed shell script or interpreter source: what the net cannot see a command touch. */
 export function hidesShellContent(command: string, posture: string | undefined): boolean {
 	return (
-		hasUnparsedShellScript(command) ||
+		readCommand(command).unparsed ||
 		(posture !== "yolo" &&
 			(/\$(?:[A-Za-z_{0-9@*#?!-])/.test(maskPrintedExitStatus(command)) ||
 				/(?:^|[\s;&|])(?:python[\d.]*|node|ruby|perl|php|lua)\s+(?:[^\n]*?\s)?-[ce]\b/.test(command)))

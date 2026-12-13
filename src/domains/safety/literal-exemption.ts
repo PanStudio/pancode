@@ -8,8 +8,9 @@ import {
 	wrappedCommand,
 } from "../../core/command-words.js";
 import type { ShellToken } from "../../core/shell-scan.js";
-import { SHELL_REDIRECTIONS, scanShellLike, shellCommandWords, splitSegments } from "../../core/shell-scan.js";
+import { SHELL_REDIRECTIONS, shellCommandWords, splitSegments } from "../../core/shell-scan.js";
 import { extractCommandWriteTargets } from "./command-path-walks.js";
+import { readCommand } from "./command-reading.js";
 import { isGitExecutable } from "./git-command-normalization.js";
 import { withoutHeredocBodies } from "./heredoc-bodies.js";
 
@@ -34,7 +35,7 @@ export function inertQuotedMatch(command: string, pattern: RegExp, ruleId = ""):
 		return printed !== command && !new RegExp(pattern.source, pattern.flags.replace(/[gy]/gu, "")).test(printed);
 	}
 	if (command.includes("|") && !onlyTextCommands(command, 0)) return false;
-	const tokens = scanShellLike(command);
+	const tokens = readCommand(command).tokens;
 	if (tokens.some((token) => EXECUTORS.has(token.value))) return false;
 	const ranges: Array<[number, number]> = [];
 	let words: typeof tokens = [];
@@ -94,7 +95,7 @@ const PLAIN_SUBSTITUTION = /^(?![\s\S]*\bcase\b)[^()`"'\\#]*$/u;
  */
 export function withPrintedArgumentsBlanked(command: string): string {
 	if (/[<>]\(/u.test(command)) return command;
-	const tokens = scanShellLike(command);
+	const tokens = readCommand(command).tokens;
 	const ambiguous = tokens.some(
 		(token) =>
 			(token.operator && token.value === "|") ||
@@ -343,7 +344,7 @@ interface TextLine {
 /** The simple commands of a line the scanner reads the way bash does, or null when it may not. */
 function readTextLine(command: string, depth: number): TextLine | null {
 	const source = withoutHeredocBodies(command, true);
-	const tokens = scanShellLike(source);
+	const tokens = readCommand(source).tokens;
 	for (const [index, token] of tokens.entries()) {
 		if (token.unterminated || token.hiddenContent) return null;
 		// A here-document left in place has a body no reader can bound.

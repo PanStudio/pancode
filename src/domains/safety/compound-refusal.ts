@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { type ShellToken, scanShellLike, splitSegments } from "../../core/shell-scan.js";
+import { type ShellToken, splitSegments } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { type Classification, classify } from "./action-classifier.js";
+import { readCommand } from "./command-reading.js";
 
 /**
  * What a safety-judge refusal of a compound shell command names (cw-4): its
@@ -33,7 +34,7 @@ const CODE_SPAN = /`([^`]+)`|"([^"]+)"/gu;
 export function refusedCompound(command: string, reason: string, cwd?: string): RefusedCompound | null {
 	let segments: ShellToken[][];
 	try {
-		segments = splitSegments(scanShellLike(command, true));
+		segments = splitSegments(readCommand(command).bodyless);
 	} catch {
 		return null;
 	}

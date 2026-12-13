@@ -3,7 +3,7 @@
 import path from "node:path";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
-import { scanShellLike } from "../../core/shell-scan.js";
+import type { CommandReading } from "./command-reading.js";
 import { classifyBashGit, readGitArgv } from "./git-policy.js";
 import { hasSequencingOperators, isUnderOrSame } from "./policy-call-args.js";
 import {
@@ -50,13 +50,14 @@ import type { LoadedProjectSafetyPolicy } from "./project-policy.js";
  * shared write-target scanner reads inside the script too.
  */
 export function recognizeCommandChain(
-	command: string,
+	reading: CommandReading,
 	callCwd: string,
 	workspaceRoot: string,
 	policy: LoadedProjectSafetyPolicy,
 	readScope: ReadScopeInputs,
 ): ChainRecognition | null {
-	const tokens = scanShellLike(command);
+	const command = reading.text;
+	const tokens = reading.tokens;
 	const segments: ShellToken[][] = [];
 	// joins[i] is the operator in front of segments[i].
 	const joins: Array<string | undefined> = [undefined];
@@ -203,7 +204,7 @@ export function recognizeCommandChain(
 		}
 		if (
 			!hasSequencingOperators(rendered) &&
-			cwds.every((from) => isGitInspection(segment, command, from, workspaceRoot, readScope))
+			cwds.every((from) => isGitInspection(segment, reading, from, workspaceRoot, readScope))
 		) {
 			ruleIds.push(GIT_INSPECT_RULE_ID);
 			continue;
@@ -240,12 +241,13 @@ const GIT_GLOB_MATCH = /^[A-Za-z0-9_./@%+,=-]+$/u;
  */
 export function isGitInspection(
 	words: ReadonlyArray<ShellToken>,
-	source: string,
+	reading: CommandReading,
 	cwd: string,
 	workspaceRoot: string,
 	readScope: ReadScopeInputs,
 ): boolean {
 	if (words[0]?.value !== "git") return false;
+	const source = reading.text;
 	// Every word is judged as written. One the shell expands or substitutes
 	// names files the checks below cannot see.
 	if (words.some((word) => (word.substitutions?.length ?? 0) > 0)) return false;

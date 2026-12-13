@@ -6,6 +6,7 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import { SHELL_WRITE_REDIRECTIONS } from "../../core/shell-scan.js";
 import { findRoots } from "./command-path-walks.js";
+import { readCommand } from "./command-reading.js";
 import { redirectWriteTarget } from "./command-write-targets.js";
 import { readGitArgv } from "./git-policy.js";
 import type {
@@ -15,7 +16,6 @@ import type {
 	ProtectedArtifactCommandMatch,
 } from "./protected-artifacts.js";
 import { resetLeavesPath } from "./reset-reach.js";
-import { hasUnparsedShellScript } from "./shell-segments.js";
 import { pathArgs } from "./validation-check-match.js";
 
 export function classifyRedirect(
@@ -166,7 +166,7 @@ const REPEATING_WORDS: ReadonlySet<string> = new Set(["for", "while", "until", "
  * script the scanner cannot read. Only then does what a step before a hard reset leaves decide what the reset finds.
  */
 export function resetShapeHolds(text: string, tokens: ReadonlyArray<ShellToken>): boolean {
-	if (hasUnparsedShellScript(text)) return false;
+	if (readCommand(text).unparsed) return false;
 	return tokens.every(
 		(token) =>
 			!(token.operator && (token.value === "&" || token.value === "|&")) &&

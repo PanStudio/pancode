@@ -180,31 +180,19 @@ interface ShellScan {
 	outside?: string;
 }
 
-/** The most recent scans, each keyed by its mode and text, so the many readers of one call's command tokenize it once (x6-7). */
-const recentScans = new Map<string, ShellScan>();
-
-const RECENT_SCAN_LIMIT = 16;
-
 /**
- * Literal shell words and operators only; no expansion or script execution. A scan is a pure function of the text, so
- * the last few are kept and each caller gets its own array over the shared tokens, which no reader writes to. With
- * `skipHeredocBodies`, a here-document's body is data, not commands: its `<<WORD` head and body yield no tokens but the
- * substitutions an unquoted body runs, and every other token keeps its offset in `command` (S2, S3).
+ * Literal shell words and operators only; no expansion or script execution. Each caller gets its own array over the
+ * scanned tokens. With `skipHeredocBodies`, a here-document's body is data, not commands: its `<<WORD` head and body
+ * yield no tokens but the substitutions an unquoted body runs, and every other token keeps its offset in `command`
+ * (S2, S3). Safety callers share a memoized reading via `readCommand` in `src/domains/safety/command-reading.ts`.
  */
 export function scanShellLike(command: string, skipHeredocBodies = false): ShellToken[] {
 	return [...cachedShellScan(command, skipHeredocBodies).tokens];
 }
 
 export function cachedShellScan(command: string, skipHeredocBodies: boolean): ShellScan {
-	if (skipHeredocBodies && !command.includes("<<")) return cachedShellScan(command, false);
-	const key = `${skipHeredocBodies ? "b" : "t"}${command}`;
-	let scan = recentScans.get(key);
-	if (scan === undefined) {
-		scan = skipHeredocBodies ? scanSkippingHeredocBodies(command) : { tokens: scanShellText(command), bodies: [] };
-		if (recentScans.size >= RECENT_SCAN_LIMIT) recentScans.delete(recentScans.keys().next().value as string);
-	} else recentScans.delete(key);
-	recentScans.set(key, scan);
-	return scan;
+	if (skipHeredocBodies && !command.includes("<<")) return { tokens: scanShellText(command), bodies: [] };
+	return skipHeredocBodies ? scanSkippingHeredocBodies(command) : { tokens: scanShellText(command), bodies: [] };
 }
 
 /** Commands that read a here-document as shell commands, so its body stays commands to every reader. */

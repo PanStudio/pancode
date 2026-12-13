@@ -4,8 +4,9 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { canonicalizeRawPath, type PathWalkMemo } from "../../core/path-canonical.js";
 import { xdgBaseDir } from "../../core/xdg.js";
-import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks.js";
+import { extractCommandPathWalks } from "./command-path-walks.js";
 import { commandAssignments } from "./command-pins.js";
+import { readCommand } from "./command-reading.js";
 import { readTarArgs } from "./command-readings.js";
 import { readGitArgv } from "./git-policy.js";
 import type { PathPolicyOperation } from "./path-policy.js";
@@ -553,7 +554,7 @@ export function pancodeFloorReading(command: string): PancodeFloorReading {
 		}
 	}
 	const aliases: string[] = [];
-	for (const step of shellCommandSteps(command)) {
+	for (const step of readCommand(command).steps()) {
 		for (const target of stepTargets(step.executable, step.args)) targets.push({ operation: "write", path: target });
 		if (step.executable === "alias") {
 			for (const word of step.args) {

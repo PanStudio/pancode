@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isRelativeCommandPath } from "../../core/command-token.js";
-import { type ShellCommandStep, shellCommandSteps } from "./command-path-walks.js";
+import type { CommandStepReading } from "./command-reading.js";
+import { readCommand } from "./command-reading.js";
 import { classifyBashGit } from "./git-policy.js";
 
 /**
@@ -229,7 +230,7 @@ function nameOutwardReason(name: string, args: ReadonlyArray<string>): string | 
  * hash entry rebinds the name it defines. Such a name is not read as that CLI,
  * so at default and contained yolo the line stays sandboxed.
  */
-function reboundNames(command: string, steps: ReadonlyArray<ShellCommandStep>): (name: string) => boolean {
+function reboundNames(command: string, steps: ReadonlyArray<CommandStepReading>): (name: string) => boolean {
 	if (
 		PATH_ASSIGNMENT.test(command) ||
 		LOADER_ASSIGNMENT.test(command) ||
@@ -255,7 +256,7 @@ function reboundNames(command: string, steps: ReadonlyArray<ShellCommandStep>): 
  * only sends the call through the safety judge.
  */
 export function outwardShellReason(command: string): string | null {
-	const steps = shellCommandSteps(command);
+	const steps = readCommand(command).steps();
 	const rebound = reboundNames(command, steps);
 	if (!rebound("git") && classifyBashGit(command)?.effects.pushes === true) {
 		return "git push publishes commits";

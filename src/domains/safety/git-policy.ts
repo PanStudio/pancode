@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { ShellToken } from "../../core/shell-scan.js";
 import { scanShellLike, shellCommandArguments, splitSegments } from "../../core/shell-scan.js";
+import { readCommand } from "./command-reading.js";
 import type { GitArgv } from "./git-command-normalization.js";
 import {
 	commandWordIndex,
@@ -412,9 +414,16 @@ function gitShellAliasBody(rest: ReadonlyArray<string>, trimmedAlias: string): s
 	return restArgs.length > 0 ? `${trimmedAlias.slice(1)} ${restArgs}` : trimmedAlias.slice(1);
 }
 
-function walkGitNest(command: string, depth: number, viaAlias: boolean, invocations: GitInvocation[]): boolean {
+function walkGitNest(
+	command: string,
+	depth: number,
+	viaAlias: boolean,
+	invocations: GitInvocation[],
+	initialTokens?: ReadonlyArray<ShellToken>,
+): boolean {
 	let exceededDepth = false;
-	const tokens = scanShellLike(command.replace(/\\\r?\n/gu, ""));
+	const tokens =
+		depth === 0 && initialTokens !== undefined ? initialTokens : scanShellLike(command.replace(/\\\r?\n/gu, ""));
 	for (const segment of splitSegments(tokens)) {
 		if (depth < MAX_NESTED_GIT_SHELL_DEPTH) {
 			for (const token of segment) {
@@ -489,9 +498,9 @@ function walkGitNest(command: string, depth: number, viaAlias: boolean, invocati
  * Every Git invocation a bash command runs, walking `sh/bash -c` scripts,
  * command substitutions and inline `-c alias.*` definitions up to depth 3.
  */
-export function gitInvocations(command: string): GitInvocation[] {
+export function gitInvocations(command: string, initialTokens?: ReadonlyArray<ShellToken>): GitInvocation[] {
 	const invocations: GitInvocation[] = [];
-	walkGitNest(command, 0, false, invocations);
+	walkGitNest(command, 0, false, invocations, initialTokens);
 	return invocations;
 }
 
@@ -500,7 +509,7 @@ export function gitInvocations(command: string): GitInvocation[] {
  * substitutions or inline aliases) runs a non-builtin subcommand.
  */
 export function invokesUnknownGitSubcommand(command: string): boolean {
-	return gitInvocations(command).some(
+	return readCommand(command).git.some(
 		(invocation) =>
 			invocation.argv.subcommand !== null && !KNOWN_GIT_BUILTINS.has(invocation.argv.subcommand.toLowerCase()),
 	);
@@ -508,7 +517,8 @@ export function invokesUnknownGitSubcommand(command: string): boolean {
 
 /** True when nested `sh/bash -c` scripts or `!shell` git aliases exceed `MAX_NESTED_GIT_SHELL_DEPTH` (fail closed). */
 export function exceedsGitShellNestingDepth(command: string): boolean {
-	return walkGitNest(command, 0, false, []);
+	const reading = readCommand(command);
+	return walkGitNest(command, 0, false, [], /\\\r?\n/u.test(command) ? undefined : reading.tokens);
 }
 
 function matchGitDestructive(haystack: string, command = haystack): string | null {
@@ -525,7 +535,7 @@ function matchGitDestructive(haystack: string, command = haystack): string | nul
 export function gitDestructiveHit(scan: string, command: string): string | null {
 	const rawHit = matchGitDestructive(scan, command);
 	if (rawHit !== null) return rawHit;
-	for (const invocation of gitInvocations(command)) {
+	for (const invocation of readCommand(command).git) {
 		if (invocation.normalized === null) continue;
 		const hit = matchGitDestructive(invocation.normalized);
 		if (hit !== null) return hit;
@@ -608,10 +618,11 @@ function computeGitEffects(candidates: ReadonlyArray<string>, leavesWorktree: bo
  * wrapper, or through a path-spelled executable is other-local-mutation.
  */
 export function classifyBashGit(command: string): GitCommandVerdict | null {
+	const reading = readCommand(command);
 	const joined = command.replace(/\\\r?\n/gu, "");
-	const surface = scanShellLike(joined);
+	const surface = joined === command ? reading.tokens : scanShellLike(joined);
 	const simple = !surface.some((token) => token.operator || (token.substitutions?.length ?? 0) > 0);
-	const invocations = gitInvocations(command);
+	const invocations = reading.git;
 	if (invocations.length === 0) return null;
 	let strictest: (GitArgvVerdict & { argv: string[] }) | null = null;
 	for (const invocation of invocations) {

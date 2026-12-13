@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import {
+	ENV_VALUE_OPTIONS,
+	isEnvAssignment,
+	PRIVILEGE_VALUE_OPTIONS,
+	SHELL_RESERVED_PREFIXES,
+	TRANSPARENT_WRAPPERS,
+} from "../../core/command-token.js";
 import { GIT_GLOBAL_VALUE_OPTIONS } from "../../core/internal-git.js";
 
 /**
@@ -42,95 +49,67 @@ export interface GitArgv {
 
 /**
  * Words a shell runs as a wrapper around the command that follows them, with
- * the options each wrapper reads before that command. A wrapped or path-spelled
- * Git (`/usr/bin/git -C . push --force`, `env git -C . reset --hard`) used to
- * reach ordinary unrecognized execution and was admitted at yolo (F2). The
- * list only adds candidates, so an unrecognized wrapper option can make a scan
- * stricter but never hides a raw match.
+ * the options each wrapper reads before that command. Built from the shared
+ * tables in `src/core/command-token.ts` with Git-only deltas kept local so
+ * non-Git callers of `commandTokenIndex` keep their existing readings:
+ * path-spelled basenames, `command` without `-v`/`-V` short-circuit, `env`
+ * stopping on `--`, `sudo` `-R`/`--chroot`, narrower `doas` (`-u`, `-C`),
+ * `stdbuf` long options, `ionice` target selectors, and `exec`/`time`/`taskset`/`chrt`/`xargs`.
  */
-const WRAPPER_VALUE_OPTIONS: Readonly<Record<string, ReadonlyArray<string>>> = {
-	env: ["-u", "--unset", "-C", "--chdir", "-S", "--split-string"],
-	command: [],
-	exec: ["-a"],
-	nice: ["-n", "--adjustment"],
-	nohup: [],
-	time: ["-f", "--format", "-o", "--output"],
-	sudo: [
-		"-u",
-		"--user",
-		"-g",
-		"--group",
-		"-h",
-		"--host",
-		"-p",
-		"--prompt",
-		"-C",
-		"--close-from",
-		"-D",
-		"--chdir",
-		"-R",
-		"--chroot",
-		"-T",
-		"--command-timeout",
-		"-r",
-		"--role",
-		"-t",
-		"--type",
-		"-U",
-		"--other-user",
+const GIT_WRAPPER_VALUE_OPTIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+	["env", ENV_VALUE_OPTIONS],
+	["command", new Set<string>()],
+	["exec", new Set(["-a"])],
+	["nice", TRANSPARENT_WRAPPERS.get("nice") ?? new Set<string>()],
+	["nohup", TRANSPARENT_WRAPPERS.get("nohup") ?? new Set<string>()],
+	["time", new Set(["-f", "--format", "-o", "--output"])],
+	["sudo", new Set([...PRIVILEGE_VALUE_OPTIONS, "-R", "--chroot"])],
+	["doas", new Set(["-u", "-C"])],
+	["timeout", TRANSPARENT_WRAPPERS.get("timeout") ?? new Set<string>()],
+	["stdbuf", new Set([...(TRANSPARENT_WRAPPERS.get("stdbuf") ?? []), "--input", "--output", "--error"])],
+	[
+		"ionice",
+		new Set([...(TRANSPARENT_WRAPPERS.get("ionice") ?? []), "-p", "--pid", "-P", "--pgid", "-u", "--uid"]),
 	],
-	doas: ["-u", "-C"],
-	timeout: ["-s", "--signal", "-k", "--kill-after"],
-	stdbuf: ["-i", "--input", "-o", "--output", "-e", "--error"],
-	ionice: ["-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"],
-	taskset: [],
-	chrt: ["-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"],
-	xargs: [
-		"-a",
-		"--arg-file",
-		"-d",
-		"--delimiter",
-		"-E",
-		"-I",
-		"-L",
-		"-n",
-		"--max-args",
-		"-P",
-		"--max-procs",
-		"-s",
-		"--max-chars",
+	["taskset", new Set<string>()],
+	["chrt", new Set(["-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"])],
+	[
+		"xargs",
+		new Set([
+			"-a",
+			"--arg-file",
+			"-d",
+			"--delimiter",
+			"-E",
+			"-I",
+			"-L",
+			"-n",
+			"--max-args",
+			"-P",
+			"--max-procs",
+			"-s",
+			"--max-chars",
+		]),
 	],
-};
+]);
 
 /** Git named bare, by path, or as the Windows executable. */
 export function isGitExecutable(word: string): boolean {
 	return /^git(?:\.exe)?$/iu.test(word.split(/[\\/]/u).pop() ?? "");
 }
 
-/** Shell control-flow prefix words that can immediately precede a command in one segment. */
-const SHELL_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
-	"if",
-	"then",
-	"elif",
-	"else",
-	"do",
-	"while",
-	"until",
-	"!",
-	"{",
-]);
-
 /** Index of the command word once shell keywords, wrappers and assignments are stripped. */
 export function commandWordIndex(words: ReadonlyArray<string>): number {
 	let index = 0;
 	while (index < words.length) {
 		const word = words[index] ?? "";
-		if (SHELL_PREFIX_KEYWORDS.has(word) || /^[A-Za-z_][A-Za-z0-9_]*=/u.test(word)) {
+		// `time` is handled as a wrapper below so GNU `-f`/`--format`/`-o`/`--output` values are skipped.
+		if ((word !== "time" && SHELL_RESERVED_PREFIXES.has(word)) || isEnvAssignment(word)) {
 			index++;
 			continue;
 		}
 		const wrapper = word.split("/").pop() ?? "";
-		const valueOptions = Object.hasOwn(WRAPPER_VALUE_OPTIONS, wrapper) ? WRAPPER_VALUE_OPTIONS[wrapper] : undefined;
+		const valueOptions = GIT_WRAPPER_VALUE_OPTIONS.get(wrapper);
 		if (valueOptions === undefined) return index;
 		index++;
 		while (index < words.length) {
@@ -139,7 +118,7 @@ export function commandWordIndex(words: ReadonlyArray<string>): number {
 				index++;
 				break;
 			}
-			if (wrapper === "env" && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(option)) {
+			if (wrapper === "env" && isEnvAssignment(option)) {
 				index++;
 				continue;
 			}
@@ -149,7 +128,7 @@ export function commandWordIndex(words: ReadonlyArray<string>): number {
 				continue;
 			}
 			if (!option.startsWith("-")) break;
-			index += valueOptions.includes(option) ? 2 : 1;
+			index += valueOptions.has(option) ? 2 : 1;
 		}
 		// timeout names its duration, taskset its CPU mask and chrt its priority before the command.
 		if (wrapper === "timeout" || wrapper === "taskset" || wrapper === "chrt") index++;
