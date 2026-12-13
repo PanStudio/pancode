@@ -14,7 +14,7 @@ export function chooseOrCustomize(
 	current: string,
 	done: (value?: string) => void,
 	edit: (finish: (value?: string) => void, replace: boolean) => SubmenuWrapper,
-	customLabel = "Enter a custom value...",
+	customLabel = "Enter my own value…",
 ): Component & RowBudgetedBody & SubmenuSurface {
 	const custom = { value: "", label: customLabel };
 	const list = new ChoiceList([...choices, custom]);
