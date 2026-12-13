@@ -381,6 +381,9 @@ export async function gradeAttemptResult(
 			: nonRemoveLimitationCount > 0
 				? ["a limitation was recorded"]
 				: [];
+	// The typed reason beside each entry, so grading never parses the text above; an untyped fallback reads "unknown".
+	const recordedLimitationReasons =
+		openLimitationCalls.length > 0 ? openLimitationCalls.map((item) => item.reason) : recordedLimitations.map(() => "unknown");
 	const rawCompletion = builderReportCompletion(appliedResultContract, finalText);
 	const completion =
 		hostRemovals !== null && hostRemovals.refused.length > 0 && rawCompletion?.state === "done"
@@ -416,6 +419,7 @@ export async function gradeAttemptResult(
 			timedOut: escalationCounts.timedOut,
 		},
 		recordedLimitations: recordedLimitations.length > 0 ? recordedLimitations : [],
+		recordedLimitationReasons,
 		writeRootRequest,
 		completion,
 		// A claim is unmet evidence only when no checking call ran at all; a name that matched no command lowers quality.
