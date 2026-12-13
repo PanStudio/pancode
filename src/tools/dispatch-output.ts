@@ -6,7 +6,7 @@ import { REFUSED_PACKAGE_CHECK_PREFIX } from "../core/host-verification.js";
 import { workerMcpNoNetworkNotice } from "../core/sandbox/worker-policy.js";
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderFactField, renderPricingSum } from "../core/telemetry/render.js";
-import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../core/views/run-lifecycle.js";
+import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL } from "../core/views/run-lifecycle.js";
 import { FLEET_EVIDENCE_GUIDANCE } from "../domains/agents/catalog.js";
 import { agentLedgerFlows } from "../domains/dispatch/agent-ledger.js";
 import { assignmentNotRetried } from "../domains/dispatch/assignment.js";
@@ -536,7 +536,7 @@ export function formatDispatchOutput(
 		const helperLines = compactHelperResultLines(view, PRODUCER_INTEGRITY, perRunOutputBytes);
 		const partialWork = isPartialWorkOutcomeCode(receipt.outcomeCode);
 		const outcome = partialWork
-			? `${PARTIAL_WORK_SHORT_LABEL} (${PARTIAL_WORK_LABEL})`
+			? PARTIAL_WORK_LABEL
 			: (receipt.outcome ?? (receipt.exitCode === 0 ? "succeeded" : "failed"));
 		const routeFromSuffix = receipt.routeFrom ? ` route_from=${receipt.routeFrom}` : "";
 		const skippedParts: string[] = [];

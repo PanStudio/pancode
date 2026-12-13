@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Saving settings through the full-settings path now patches only the fields that changed instead of copying project or host layer values into user settings.
-- Dispatch results now report a partly finished worker whose changes were kept as `partial (partial, changes kept)` with its own `partial=` header count, matching `collect` and `monitor`.
+- Dispatch results now report a partly finished worker whose changes were kept as `partial, changes kept` with its own `partial=` header count, matching `collect` and `monitor`.
 - Tailscale peer names, OS labels, tailnet names and owner logins are now stripped of ANSI escapes, control bytes and bidi marks and capped at 128 characters.
 - The fullscreen transcript search box now opens inside the primary scroll view beneath the header instead of covering it.
 - Safety checks read Git commands one way everywhere: a redirect such as `2>/dev/null` after `git remote -v` no longer makes it look like a remote change, `git --attr-source <tree> reset --hard` is recognized as a reset, and `git add` inside `sh -c` is no longer treated as a plain task commit.
