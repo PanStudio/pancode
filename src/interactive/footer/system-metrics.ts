@@ -13,7 +13,14 @@ export interface LocalMachineMetrics {
 	hostTotalBytes: number;
 	network: { name: string; receivedPerSecond: number; sentPerSecond: number } | null;
 	disk: { name: string; readPerSecond: number; writtenPerSecond: number } | null;
-	gpu: { name: string; busyPercent: number | null; usedBytes: number | null; totalBytes: number | null } | null;
+	gpu: {
+		name: string;
+		busyPercent: number | null;
+		usedBytes: number | null;
+		totalBytes: number | null;
+		loadNote?: string;
+	} | null;
+	gpuAbsent?: boolean;
 }
 type Pair = { first: number; second: number };
 function counterRate(current: number, previous: number, elapsedMs: number): number | null {
@@ -62,8 +69,75 @@ const numeric = async (path: string) => {
 	const value = Number(raw.trim());
 	return Number.isFinite(value) && value >= 0 ? value : null;
 };
-async function gpuMetrics(): Promise<LocalMachineMetrics["gpu"]> {
-	const cards = (await readdir("/sys/class/drm").catch(() => [])).filter((name) => /^card\d+$/.test(name)).slice(0, 8);
+interface GpuProbeResult {
+	gpu: LocalMachineMetrics["gpu"];
+	absent: boolean;
+}
+
+const NVIDIA_LOAD_NOTE = "load not read (run nvidia-smi)";
+
+async function readNvidiaProcGpu(): Promise<{ gpu: LocalMachineMetrics["gpu"]; inspectable: boolean }> {
+	let inspectable = true;
+	let gpuDirs: string[] = [];
+	try {
+		gpuDirs = (await readdir("/proc/driver/nvidia/gpus")).sort().slice(0, 8);
+	} catch (error) {
+		// `/proc/driver/nvidia/gpus` is absent when the proprietary NVIDIA driver is not loaded;
+		// non-ENOENT errors (e.g. restricted procfs) mean driver presence could not be determined.
+		if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") inspectable = false;
+	}
+	for (const entry of gpuDirs) {
+		try {
+			const info = await readFile(`/proc/driver/nvidia/gpus/${entry}/information`, "utf8");
+			const match = /^Model:[ \t]*(.+)$/mu.exec(info);
+			const model = match?.[1]?.trim();
+			if (model) {
+				return {
+					gpu: {
+						name: model,
+						busyPercent: null,
+						usedBytes: null,
+						totalBytes: null,
+						loadNote: NVIDIA_LOAD_NOTE,
+					},
+					inspectable: true,
+				};
+			}
+		} catch {
+			// A procfs GPU entry can vanish or deny access; try remaining entries and the driver version file.
+		}
+	}
+	try {
+		const version = await readFile("/proc/driver/nvidia/version", "utf8");
+		if (version.trim() !== "") {
+			return {
+				gpu: {
+					name: "NVIDIA",
+					busyPercent: null,
+					usedBytes: null,
+					totalBytes: null,
+					loadNote: NVIDIA_LOAD_NOTE,
+				},
+				inspectable: true,
+			};
+		}
+	} catch (error) {
+		// `/proc/driver/nvidia/version` is absent when no NVIDIA kernel module is loaded;
+		// non-ENOENT errors mean driver presence could not be determined.
+		if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") inspectable = false;
+	}
+	return { gpu: null, inspectable: inspectable && gpuDirs.length === 0 };
+}
+
+async function gpuMetrics(): Promise<GpuProbeResult> {
+	let drmInspectable = true;
+	let cards: string[] = [];
+	try {
+		cards = (await readdir("/sys/class/drm")).filter((name) => /^card\d+$/.test(name)).slice(0, 8);
+	} catch (error) {
+		// `/sys/class/drm` is absent on hosts with no DRM subsystem; non-ENOENT errors mean we cannot tell.
+		if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") drmInspectable = false;
+	}
 	const samples = await Promise.all(
 		cards.map(async (name) => {
 			const root = `/sys/class/drm/${name}/device`;
@@ -75,11 +149,16 @@ async function gpuMetrics(): Promise<LocalMachineMetrics["gpu"]> {
 			return { name, busyPercent, usedBytes, totalBytes };
 		}),
 	);
-	return (
+	const drmGpu =
 		samples
 			.filter((s) => s.busyPercent !== null || s.usedBytes !== null)
-			.sort((a, b) => (b.busyPercent ?? -1) - (a.busyPercent ?? -1))[0] ?? null
-	);
+			.sort((a, b) => (b.busyPercent ?? -1) - (a.busyPercent ?? -1))[0] ?? null;
+	if (drmGpu !== null) return { gpu: drmGpu, absent: false };
+
+	const nvidia = await readNvidiaProcGpu();
+	if (nvidia.gpu !== null) return { gpu: nvidia.gpu, absent: false };
+
+	return { gpu: null, absent: drmInspectable && nvidia.inspectable && cards.length === 0 };
 }
 export function createLocalMachineSampler(onUpdate: () => void) {
 	let snapshot: LocalMachineMetrics | null = null;
@@ -103,7 +182,7 @@ export function createLocalMachineSampler(onUpdate: () => void) {
 				{ first: 0, second: 0 },
 			);
 			const linux = platform() === "linux";
-			const [netText, diskText, devices, gpu] = await Promise.all([
+			const [netText, diskText, devices, gpuResult] = await Promise.all([
 				linux ? read("/proc/net/dev") : null,
 				linux ? read("/proc/diskstats") : null,
 				linux ? readdir("/sys/block").catch(() => []) : [],
@@ -127,7 +206,8 @@ export function createLocalMachineSampler(onUpdate: () => void) {
 				hostTotalBytes: totalmem(),
 				network: netRate ? { name: netRate.name, receivedPerSecond: netRate.first, sentPerSecond: netRate.second } : null,
 				disk: diskRate ? { name: diskRate.name, readPerSecond: diskRate.first, writtenPerSecond: diskRate.second } : null,
-				gpu,
+				gpu: gpuResult?.gpu ?? null,
+				...(gpuResult?.absent ? { gpuAbsent: true } : {}),
 			};
 			previous = { at, cpu, network, disk };
 			onUpdate();

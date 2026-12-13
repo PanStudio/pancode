@@ -12,6 +12,7 @@ import type { RestartTarget } from "../core/restart-handoff.js";
 import { hasPendingRestartIntent } from "../core/restart-intent.js";
 import { applyCallRoutes, mainRoute } from "../core/route-layers.js";
 import { withRunOverrides } from "../core/run-overrides.js";
+import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
 import { readLayeredSettings, readStrictLayeredSettings, type SettingsOrigin } from "../core/settings-layers.js";
 import {
@@ -108,6 +109,28 @@ const DEFAULT_DEPENDENCIES: PancodeCommandDependencies = {
 
 function missingComponentExitMessage(verdict: ReturnType<typeof classifyDefaultConnection>): string {
 	return `${describeVerdict(verdict)}\nYour saved chat route is kept and no other connection is used. Or run \`pancode configure\` to choose another route.\n`;
+}
+
+function postSetupUnusableMessage(
+	settings: Readonly<PancodeSettings>,
+	verdict: ReturnType<typeof classifyDefaultConnection>,
+): string {
+	if (verdict.kind === "no-connection" && settings.connections.length > 0) {
+		if (settings.connections.length === 1) {
+			const [saved] = settings.connections;
+			if (saved !== undefined) {
+				const chatCapable = findBuiltinRuntimeBootMetadata(saved.runtime)?.kind === "http";
+				if (chatCapable) {
+					const target = saved.defaultModel ? `${saved.id}/${saved.defaultModel}` : saved.id;
+					return `Connection '${saved.id}' was saved, but no chat route is set. Choose one with \`pancode routes set main ${target}\` or \`pancode routes plan --apply\`. Startup canceled.\n`;
+				}
+				return `Connection '${saved.id}' was saved, but '${saved.runtime}' cannot drive chat and no chat route is set. Add a chat-capable connection with \`pancode configure\`, or choose a route with \`pancode routes set main <connection/model>\`. Startup canceled.\n`;
+			}
+		}
+		const names = settings.connections.map((entry) => entry.id).join(", ");
+		return `Saved connections (${names}) have no chat route set. Choose one with \`pancode routes set main <connection/model>\` or \`pancode routes plan --apply\`. Startup canceled.\n`;
+	}
+	return `${describeVerdict(verdict)} Configuration did not complete; startup canceled.\n`;
 }
 
 interface RouteGateState {
@@ -209,7 +232,7 @@ async function evaluateInteractiveRouteGate(
 		state.startupSettings = readStartupSettings();
 		const configuredVerdict = classifyDefaultConnection(state.startupSettings, deps.inspectRuntimeComponent);
 		if (configuredVerdict.kind !== "usable" && configuredVerdict.kind !== "missing-credential") {
-			process.stderr.write(`${describeVerdict(configuredVerdict)} Configuration did not complete; startup canceled.\n`);
+			process.stderr.write(postSetupUnusableMessage(state.startupSettings, configuredVerdict));
 			return 2;
 		}
 	}

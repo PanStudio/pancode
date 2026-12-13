@@ -192,12 +192,82 @@ refuse_sudo() {
 	fi
 }
 
+# Prints a distro package-install command for the given package names on Linux.
+# Prints nothing on macOS so callers keep their existing messages there.
+install_command() {
+	[ "${os:-}" = linux ] || return 0
+	ic_file=""
+	if [ -r /etc/os-release ]; then
+		ic_file=/etc/os-release
+	elif [ -r /usr/lib/os-release ]; then
+		ic_file=/usr/lib/os-release
+	fi
+	ic_id=""
+	ic_like=""
+	if [ -n "$ic_file" ]; then
+		while IFS= read -r ic_line || [ -n "$ic_line" ]; do
+			case "$ic_line" in
+				ID=*) ic_id="${ic_line#ID=}" ;;
+				ID_LIKE=*) ic_like="${ic_line#ID_LIKE=}" ;;
+			esac
+		done <"$ic_file"
+	fi
+	ic_id="$(printf '%s' "$ic_id" | tr 'A-Z' 'a-z' 2>/dev/null | tr -cd 'a-z0-9._ -' 2>/dev/null || printf '%s' "$ic_id")"
+	ic_like="$(printf '%s' "$ic_like" | tr 'A-Z' 'a-z' 2>/dev/null | tr -cd 'a-z0-9._ -' 2>/dev/null || printf '%s' "$ic_like")"
+	ic_cmd=""
+	for ic_tok in $ic_id $ic_like; do
+		case "$ic_tok" in
+			debian | ubuntu) ic_cmd="apt-get install -y $*" ;;
+			fedora | rhel | centos | rocky | alma | almalinux) ic_cmd="dnf install -y $*" ;;
+			arch | archlinux | manjaro) ic_cmd="pacman -S --needed $*" ;;
+			opensuse* | suse | sles) ic_cmd="zypper install -y $*" ;;
+			alpine) ic_cmd="apk add $*" ;;
+		esac
+		[ -z "$ic_cmd" ] || break
+	done
+	if [ -z "$ic_cmd" ]; then
+		printf "your package manager's install for: %s\n" "$*"
+		return 0
+	fi
+	if [ "$(id -u 2>/dev/null || echo 1)" = 0 ]; then
+		printf '%s\n' "$ic_cmd"
+	elif have sudo; then
+		printf 'sudo %s\n' "$ic_cmd"
+	else
+		printf 'as root: %s\n' "$ic_cmd"
+	fi
+}
+
+require_unpack_tool() {
+	have "$1" && return 0
+	tool_cmd="$(install_command "$2")"
+	if [ -n "$tool_cmd" ]; then
+		fail "$1 was not found (needed to unpack the bundle); install it with: $tool_cmd"
+	fi
+	fail "$1 was not found; it is needed to unpack the bundle"
+}
+
+require_sha256_tool() {
+	if have sha256sum || have shasum || have openssl; then
+		return 0
+	fi
+	sha_cmd="$(install_command coreutils)"
+	if [ -n "$sha_cmd" ]; then
+		fail "no SHA-256 tool found (sha256sum, shasum or openssl); install one with: $sha_cmd"
+	fi
+	fail "no SHA-256 tool found (sha256sum, shasum or openssl); one is needed to verify downloads"
+}
+
 pick_downloader() {
 	if have curl; then
 		downloader=curl
 	elif have wget; then
 		downloader=wget
 	else
+		dl_cmd="$(install_command curl ca-certificates)"
+		if [ -n "$dl_cmd" ]; then
+			fail "curl was not found; install it with: $dl_cmd, or copy a bundle here and pass --bundle <file>"
+		fi
 		fail "neither curl nor wget was found; install one, or fetch a bundle by hand and pass --bundle"
 	fi
 }
@@ -228,13 +298,24 @@ download() {
 }
 
 # Why the last download failed: "not found" when the server or mirror has no
-# such file (HTTP 404), else the downloader's last line of complaint.
+# such file (HTTP 404), "no ca certificates" on a Linux TLS trust failure, else
+# the downloader's last line of complaint.
 download_failure() {
 	if grep -Eq 'returned error: 404|ERROR 404|^not found$' "$work/download.err" 2>/dev/null; then
 		echo "not found"
+	elif [ "${os:-}" = linux ] && grep -Eiq 'trust anchors|SSL certificate problem|certificate verify|certificate file|unable to get local issuer|CA file|ca-certificates\.crt|ca-bundle\.crt|cannot verify|Unable to locally verify' "$work/download.err" 2>/dev/null; then
+		echo "no ca certificates"
 	else
 		sed '/^[[:space:]]*$/d' "$work/download.err" 2>/dev/null | tail -n 1 | sed 's/^curl: ([0-9]*) //'
 	fi
+}
+
+fail_if_no_ca() {
+	[ "$1" = "no ca certificates" ] || return 0
+	ca_cmd="$(install_command ca-certificates)"
+	[ -n "$ca_cmd" ] || return 0
+	ca_suffix="${3:-}"
+	fail "$2: this system has no CA certificates, so HTTPS downloads fail; install them with: $ca_cmd${ca_suffix:+; $ca_suffix}"
 }
 
 sha256_of() {
@@ -245,7 +326,7 @@ sha256_of() {
 	elif have openssl; then
 		openssl dgst -sha256 "$1" | awk '{print $NF}'
 	else
-		fail "no SHA-256 tool found (sha256sum, shasum or openssl); one is needed to verify downloads"
+		require_sha256_tool
 	fi
 }
 
@@ -291,6 +372,7 @@ select_target() {
 resolve_channel() {
 	download "$channel_base/$1" "$work/channel" || {
 		why="$(download_failure)"
+		fail_if_no_ca "$why" "could not read $channel_base/$1"
 		fail "could not read $channel_base/$1${why:+ ($why)}; check the network or proxy (https_proxy), pass --version <exact version>, or set PANCODE_RELEASE_MIRROR"
 	}
 	resolved="$(head -n 1 "$work/channel" | tr -d ' \r')"
@@ -331,6 +413,7 @@ fetch_bundle() {
 			[ "$version" != "$1" ] || hint="; check the version, or leave out --version to install the latest release"
 			fail "PanCode $1 is not published at $release_base (it has no v$1/SHA256SUMS)$hint"
 		fi
+		fail_if_no_ca "$why" "could not read $release_base/v$1/SHA256SUMS"
 		fail "could not read $release_base/v$1/SHA256SUMS${why:+ ($why)}; check the network or proxy (https_proxy)"
 	fi
 	expected="$(awk -v file="$asset" '$2 == file || $2 == "*" file {print $1; exit}' "$work/SHA256SUMS")"
@@ -338,6 +421,7 @@ fetch_bundle() {
 	log "downloading $asset"
 	download "$release_base/v$1/$asset" "$work/$asset" || {
 		why="$(download_failure)"
+		fail_if_no_ca "$why" "could not download $release_base/v$1/$asset"
 		fail "could not download $release_base/v$1/$asset${why:+ ($why)}"
 	}
 	actual="$(sha256_of "$work/$asset")"
@@ -903,6 +987,7 @@ fetch_panterm() {
 		fi
 		download "$release_base/v$resolved/$panterm_asset" "$work/$panterm_asset" || {
 			why="$(download_failure)"
+			fail_if_no_ca "$why" "could not download a PanCode component" "nothing was installed"
 			fail "could not download a PanCode component${why:+ ($why)}; nothing was installed"
 		}
 		pt_actual="$(sha256_of "$work/$panterm_asset")"
@@ -1977,13 +2062,14 @@ main() {
 		return 0
 	fi
 
-	have tar || fail "tar was not found; it is needed to unpack the bundle"
-	have gzip || fail "gzip was not found; it is needed to unpack the bundle"
+	require_unpack_tool tar tar
+	require_unpack_tool gzip gzip
 	# A local bundle and a file:// mirror are read with cp.
 	case "${bundle_file:+local}$release_base" in
 		local* | file://*) ;;
 		*) pick_downloader ;;
 	esac
+	[ -n "$bundle_file" ] || require_sha256_tool
 	check_writable_dir "install dir" "$install_root" "--install-dir or PANCODE_INSTALL_DIR"
 	check_writable_dir "bin dir" "$bin_dir" "--bin-dir or PANCODE_BIN_DIR"
 	check_existing_launcher

@@ -7,6 +7,7 @@ import { stdin as defaultInput, stdout as defaultOutput } from "node:process";
 import { createInterface } from "node:readline/promises";
 import chalk from "chalk";
 
+import { asciiOnly, colorDisabled } from "../core/terminal-preferences.js";
 import { displayWidth, terminalColumns, wrapCells, wrapPlain } from "./text-layout.js";
 
 interface InstallPresenterOptions {
@@ -153,7 +154,7 @@ export class InstallPresenter {
 		this.json = Boolean(options.json);
 		const stream = options.stream ?? defaultOutput;
 		const isTty = Boolean((stream as { isTTY?: boolean }).isTTY);
-		this.plain = options.plain ?? (!isTty || Boolean(process.env.NO_COLOR));
+		this.plain = options.plain ?? (!isTty || colorDisabled() || asciiOnly());
 		this.out = stream;
 		this.in = options.inputStream ?? defaultInput;
 		this.promptOut = options.promptStream ?? process.stderr;
@@ -163,7 +164,7 @@ export class InstallPresenter {
 		const envColumns = Number(process.env.COLUMNS);
 		this.knownWidth =
 			options.columns !== undefined ||
-			(typeof streamColumns === "number" && Number.isFinite(streamColumns)) ||
+			(typeof streamColumns === "number" && Number.isFinite(streamColumns) && streamColumns > 0) ||
 			(Number.isFinite(envColumns) && envColumns > 0);
 		this.columns = options.columns ?? terminalColumns(stream as { columns?: number | undefined });
 		this.report = {

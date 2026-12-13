@@ -107,13 +107,21 @@ function readModelListJson(url: string, signal: AbortSignal): Promise<unknown> {
 	});
 }
 
+interface ServedModel {
+	model: string;
+	ownedBy?: string;
+}
+
+/** Server-reported `owned_by` values that identify a specific runtime when several share a default port. */
+const OWNED_BY_RUNTIME_IDS = new Set(["vllm", "sglang", "llamacpp", "lemonade"]);
+
 /** Passive discovery only: one deadline, fixed origins, no redirects or credentials. */
 async function localModels(
 	readJson: typeof readModelListJson,
 	origins: ReadonlyArray<{ runtimeId: string; url: string }>,
 	timeoutMs: number,
-): Promise<Map<string, string>> {
-	const models = new Map<string, string>();
+): Promise<Map<string, ServedModel>> {
+	const models = new Map<string, ServedModel>();
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<void>((resolve) => {
@@ -132,7 +140,7 @@ async function localModels(
 				[...urls].map(async (url) => {
 					try {
 						const body = (await readJson(url, controller.signal)) as {
-							data?: { id?: string }[];
+							data?: { id?: string; owned_by?: string }[];
 							models?: { name?: string }[];
 						};
 						// The first chat model: a server's list can start with an embedding model.
@@ -142,8 +150,11 @@ async function localModels(
 						const model = ids.find(
 							(id) => typeof id === "string" && id.trim() !== "" && !UNSHOWABLE.test(id) && offeredAsChatModel(id),
 						);
+						const rawOwnedBy = url.endsWith("/api/tags") ? undefined : body.data?.[0]?.owned_by;
+						const ownedBy =
+							typeof rawOwnedBy === "string" && rawOwnedBy.trim() !== "" ? rawOwnedBy.trim().toLowerCase() : undefined;
 						if (!controller.signal.aborted && typeof model === "string" && model.trim()) {
-							models.set(new URL(url).origin, model);
+							models.set(new URL(url).origin, ownedBy ? { model, ownedBy } : { model });
 						}
 					} catch {
 						// An absent, slow, or incompatible model server is not a route.
@@ -162,7 +173,7 @@ async function localModels(
 function routesFromServedModels(
 	runtimes: ReadonlyArray<RuntimeDescriptor>,
 	origins: ReadonlyArray<{ runtimeId: string; url: string }>,
-	served: ReadonlyMap<string, string>,
+	served: ReadonlyMap<string, ServedModel>,
 	existingConnections: ReadonlyArray<ConnectionDescriptor>,
 	idPrefix: (runtime: RuntimeDescriptor) => string,
 	skipOrigins?: ReadonlySet<string>,
@@ -184,9 +195,15 @@ function routesFromServedModels(
 	}
 	const routes: DetectedChatRoute[] = [];
 	for (const [key, { url, runtimes: sharing }] of byOrigin) {
-		const model = served.get(key);
+		const entry = served.get(key);
+		if (!entry) continue;
+		const { model, ownedBy } = entry;
+		const byOwner =
+			ownedBy && OWNED_BY_RUNTIME_IDS.has(ownedBy) ? sharing.find((candidate) => candidate.id === ownedBy) : undefined;
 		const runtime =
-			sharing.length > 1 ? (sharing.find((entry) => entry.id === "openai-compat") ?? sharing[0]) : sharing[0];
+			sharing.length > 1
+				? (byOwner ?? sharing.find((candidate) => candidate.id === "openai-compat") ?? sharing[0])
+				: sharing[0];
 		if (!runtime || !model) continue;
 		const id = deriveConnectionId(idPrefix(runtime), [
 			...existingConnections,

@@ -316,6 +316,14 @@
 - The numbered `pancode configure` menus without arrow keys (a pipe or `TERM=dumb`) list one way out at the top level instead of both "b. quit" and "q. Quit".
 - When a Guided setup test request fails, the key legend says Esc goes back, which is what it does; it said "Esc review".
 - After a connection is saved, `pancode configure` lists the computed default routes one per line instead of running them together in one paragraph, and no longer shows a new connection as the saved chat route when you turned chat off.
+- On a bare Linux server the installer names the missing piece and the install command for that distribution when curl or wget, CA certificates, tar, gzip or a SHA-256 tool is missing, instead of a generic network error.
+- Install, upgrade and setup output no longer wraps at 20 columns on a terminal that reports zero columns, and prints plain text without box glyphs under a dumb terminal, `NO_COLOR` or a C locale.
+- When `sudo` or a polkit-guarded command such as `systemctl restart` needs a password, the agent is told to ask you to run it yourself (Ctrl+Z, run it, `fg`) instead of being told to fake a terminal, and a failed `!sudo` line says the same.
+- With no bubblewrap, `pancode doctor` and the sandbox notices name the install command for your distribution, and on Ubuntu with AppArmor's user-namespace restriction they name the command that loads Ubuntu's shipped `bwrap-userns-restrict` profile (26.04) or writes one (24.04), instead of pointing at `pancode config inspect`.
+- `pancode gui --tailnet` without Tailscale ready says that `pancode gui` without `--tailnet` serves this computer only, and no longer follows the reason with "Server or lifecycle log failed" and a settings read error.
+- First-start setup names a vLLM, SGLang or llama.cpp server on a shared default port by what it reports itself to be instead of "Generic OpenAI-compatible", and the machine block names an NVIDIA card from the driver ("load not read (run nvidia-smi)") instead of saying the GPU is unavailable.
+- `pancode gui --tailnet` and phone setup say how to install Tailscale, start its service or sign in, instead of only reporting it missing or signed out, and `pancode fleet hosts setup` names how to install the SSH client, create and copy a key, and put Node on a host.
+- In a terminal without menus (`TERM=dumb`), first-start setup hides the API key as you type it and starts the chat with the connection you just saved, where it echoed the key and then said no connection was configured.
 
 ## 0.9.10 - 2026-12-13
 

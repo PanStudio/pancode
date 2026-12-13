@@ -393,13 +393,18 @@ export async function main(args = process.argv.slice(2)) {
 	const arena = new ArenaService(cli, workspaces, operations, env);
 	const research = new ResearchService(cli, workspaces, operations, env);
 	// The user's turn limit, read at startup and after the app writes it; until the first read the default holds.
+	// A read that fails because the server is already stopping is not news to the user (it followed a --tailnet
+	// refusal with a worker-queue error), so only a read failing while the server runs is reported.
+	let stoppingReads = false;
 	const settingsService = new SettingsService(reads, workspaces, ops, {
 		cwd: () => realpath(stateRoot),
 		apply: (capacity) => supervisor.setTurnCapacity(capacity),
-		failed: (error) =>
+		failed: (error) => {
+			if (stoppingReads) return;
 			console.error(
 				`[pancode:gui] Could not read interface.guiTurnCapacity; keeping ${supervisor.turnCapacity}: ${error instanceof Error ? error.message : String(error)}`,
-			),
+			);
+		},
 	});
 	void settingsService.applyTurnCapacity({ background: true });
 	const setup = new SetupService(reads, env, workspaces);
@@ -513,7 +518,10 @@ export async function main(args = process.argv.slice(2)) {
 			if (closing) return;
 			if (!published.ok) {
 				console.error(`[pancode:gui] ${published.reason}`);
-				fail(`tailnet error: ${published.reason}`);
+				console.error(
+					"[pancode:gui] --tailnet needs Tailscale signed in on this computer; `pancode gui` without --tailnet serves this computer only.",
+				);
+				fail(`tailnet error: ${published.reason}`, false);
 				return;
 			}
 		}
@@ -646,6 +654,7 @@ export async function main(args = process.argv.slice(2)) {
 	const close = async (reason: string) => {
 		if (closing) return;
 		closing = true;
+		stoppingReads = true;
 		accepting = false;
 		idle?.stop();
 		stopUpgradeWatch?.();
@@ -686,8 +695,9 @@ export async function main(args = process.argv.slice(2)) {
 			await log.close();
 		}
 	};
-	const fail = (reason: string) => {
-		console.error("[pancode:gui] Server or lifecycle log failed; shutting down.");
+	// `banner` is false when the caller already said why it stops, as a --tailnet refusal does.
+	const fail = (reason: string, banner = true) => {
+		if (banner) console.error("[pancode:gui] Server or lifecycle log failed; shutting down.");
 		process.exitCode = 1;
 		void close(reason).catch(() => {
 			process.exitCode = 1;
