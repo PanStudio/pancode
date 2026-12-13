@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- PATH and vendored program resolution on POSIX now verifies execute access for the current user instead of accepting any execute bit.
+- Extension run answer files are now staged under `run-answers/` in the state directory instead of the system temp directory.
+- Path-scoped project rules using negated glob character classes such as `[!a]` now activate properly for directory working paths.
+- Wiki staleness caching now inspects `skip-worktree` files alongside `assume-unchanged` files so edits to them invalidate a cached fresh verdict.
+
 - Connections bound to a detected funding pool now resolve with live local evidence in route defaults and the scheduled-job spend ceiling, matching how the economy ledger settles them.
 
 - Compete runs in a directory other than the session's working directory now record their repository root on durable decision artifacts so crash reconciliation preserves their judged winner.

@@ -6,14 +6,14 @@
  * nobody kept.
  */
 import { statSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import path, { join } from "node:path";
 import type { ExtensionRunDigest, ExtensionWorkPlace } from "@pancode/sdk/extension";
 import type { ExtensionRuntimeDeclarationV2 } from "@pancode/sdk/pack";
 import { canonicalizeRawPath } from "../../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
 import { mainRoute } from "../../../core/route-layers.js";
 import { readLayeredSettings } from "../../../core/settings-layers.js";
+import { pancodeStateDir } from "../../../core/xdg.js";
 import { containedYoloRefusal } from "../../safety/contained-yolo.js";
 import type { ResolvedPathGrant } from "../path-grants.js";
 import { createExtensionClaimsService } from "./claims.js";
@@ -150,7 +150,8 @@ export function createExtensionWork(
 						},
 					};
 				},
-				tempRoot: os.tmpdir(),
+				// Scripted answers stay in PanCode's own per-user state root, never a shared temp directory.
+				tempRoot: join(pancodeStateDir(), "run-answers"),
 				...(binding.readOnly ? { readOnly: binding.readOnly } : {}),
 				...(options.homes !== undefined && writeRoots.length > 0
 					? { homes: { writeRoots, env: options.homes.env, digest: options.homes.digest } }
