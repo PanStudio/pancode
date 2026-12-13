@@ -710,11 +710,7 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			if (!isAttachRole(value.role)) return null;
 			break;
 		case "control":
-			if (
-				!isRecord(value.control) ||
-				typeof value.control.sessionId !== "string" ||
-				typeof value.control.seq !== "number"
-			)
+			if (!isRecord(value.control) || typeof value.control.sessionId !== "string" || typeof value.control.seq !== "number")
 				return null;
 			break;
 		case "replay":

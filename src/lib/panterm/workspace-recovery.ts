@@ -9,6 +9,7 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import { detectEditorTerminal } from "../../core/editor-terminal.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
+import { errorText } from "../../core/type-guards.js";
 import {
 	bindPantermWorkspace,
 	isPantermControlAvailable,
@@ -17,10 +18,6 @@ import {
 	workspaceTargetSyntaxError,
 } from "./control.js";
 import type { PantermControlResult, PantermWorkspaceTarget } from "./control-types.js";
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * Own decimal PanTerm pane id when this process is directly hosted in PanTerm, outside multiplexers, remote shells,

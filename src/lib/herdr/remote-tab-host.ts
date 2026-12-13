@@ -50,7 +50,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { withStateFileLock, withStateFileLockSection } from "../../core/state-file-lock.js";
 import { managedHerdrRef } from "../../core/terminal-host.js";
-import { asRecord } from "../../core/type-guards.js";
+import { asRecord, errorText } from "../../core/type-guards.js";
 import { pancodeStateDir, pancodeStatePath, xdgBaseDir } from "../../core/xdg.js";
 
 export const REMOTE_TAB_PROTOCOL_VERSION = 1 as const;
@@ -364,7 +364,7 @@ function validateCreateTarget(
 	} catch (error) {
 		return {
 			ok: false,
-			error: `working directory is not accessible: ${errorMessage(error)}`,
+			error: `working directory is not accessible: ${errorText(error)}`,
 		};
 	}
 }
@@ -431,10 +431,6 @@ function herdrSocketRpc(
 	});
 }
 
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 type JsonRecordReadResult =
 	| { readonly kind: "missing" }
 	| { readonly kind: "ok"; readonly raw: Record<string, unknown> }
@@ -446,13 +442,13 @@ function readJsonRecordFile(path: string, nullError: string): JsonRecordReadResu
 		text = readFileSync(path, "utf8");
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
-		return { kind: "malformed", error: errorMessage(error) };
+		return { kind: "malformed", error: errorText(error) };
 	}
 	let raw: Record<string, unknown> | null;
 	try {
 		raw = asRecord(JSON.parse(text));
 	} catch (error) {
-		return { kind: "malformed", error: errorMessage(error) };
+		return { kind: "malformed", error: errorText(error) };
 	}
 	return raw === null ? { kind: "malformed", error: nullError } : { kind: "ok", raw };
 }
@@ -919,7 +915,7 @@ async function stopAndDeleteManagedHerdrSession(
 		if (stopRes.timedOut) return fail(`herdr session stop timed out for ${sessionName}`);
 		stopped = stopRes.exitCode === 0;
 	} catch (error) {
-		return fail(`herdr session stop failed: ${errorMessage(error)}`);
+		return fail(`herdr session stop failed: ${errorText(error)}`);
 	}
 	try {
 		const delRes = await runHerdrSessionCmd("delete");
@@ -928,7 +924,7 @@ async function stopAndDeleteManagedHerdrSession(
 			return fail(`herdr session delete failed for ${sessionName}: ${detail}`, stopped);
 		}
 	} catch (error) {
-		return fail(`herdr session delete failed: ${errorMessage(error)}`, stopped);
+		return fail(`herdr session delete failed: ${errorText(error)}`, stopped);
 	}
 	if ((await herdrSocketRpc(herdrSocketPaths(ref, env).api, "ping", {}, 1_000)).ok) {
 		return fail(`herdr server for ${sessionName} is still running after stop/delete`);
@@ -1190,7 +1186,7 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 			status: "detached",
 		};
 	} catch (error) {
-		return await abortCreate(errorMessage(error));
+		return await abortCreate(errorText(error));
 	}
 }
 
@@ -2017,6 +2013,6 @@ export async function withRemoteTabTargetSendLock<T>(
 		);
 	} catch (error) {
 		if (options.signal?.aborted) return { ok: false, reason: "target send cancelled" };
-		return { ok: false, reason: `target lease lock failed: ${errorMessage(error)}` };
+		return { ok: false, reason: `target lease lock failed: ${errorText(error)}` };
 	}
 }

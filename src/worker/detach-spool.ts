@@ -106,7 +106,9 @@ function writeAll(fd: number, text: string): void {
 function ignoreFailure(fn: () => void): void {
 	try {
 		fn();
-	} catch {}
+	} catch {
+		// Best-effort spool teardown or signal call; expected to fail when the spool or process is already gone.
+	}
 }
 
 function touchMtime(path: string, at: Date | number = new Date()): void {

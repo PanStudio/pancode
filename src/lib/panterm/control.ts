@@ -21,6 +21,7 @@ import { isAbsolute, join } from "node:path";
 import { readBoundedFileSync } from "../../core/bounded-file.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { terminalHost } from "../../core/terminal-host.js";
+import { errorText } from "../../core/type-guards.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { statOrNull } from "../programs/paths.js";
 import { findExecutableOnPath } from "../programs/resolve.js";
@@ -112,10 +113,6 @@ export interface PantermControlOptions {
 
 function failure(kind: PantermControlErrorKind, error: string): PantermControlFailure {
 	return { ok: false, kind, error };
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /** True when `channel` addresses a Windows named pipe (`\\.\pipe\...`). */

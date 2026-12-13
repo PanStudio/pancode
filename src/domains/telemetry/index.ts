@@ -34,7 +34,7 @@ export {
 export { runTimeline, timeline } from "./read-model-timeline.js";
 export { sessionOperatorMetrics } from "./read-model-usage.js";
 export { whyStopped } from "./read-model-why-stopped.js";
-export { removeSessionTelemetryDirectory, type RetentionPruners } from "./retention.js";
+export { type RetentionPruners, removeSessionTelemetryDirectory } from "./retention.js";
 export type {
 	RouteHistoryFold,
 	RouteResolutionHistoryEntry,

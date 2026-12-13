@@ -44,10 +44,7 @@ const UPDATE_NOTICE_INTERVAL_MS = 7 * UPDATE_CHECK_INTERVAL_MS;
 /** Environment switches that silence background update and report reply checks. */
 export function updateChecksDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return (
-		env.PANCODE_UPDATE_CHECK === "0" ||
-		Boolean(env.NO_UPDATE_NOTIFIER) ||
-		Boolean(env.CI) ||
-		env.NODE_ENV === "test"
+		env.PANCODE_UPDATE_CHECK === "0" || Boolean(env.NO_UPDATE_NOTIFIER) || Boolean(env.CI) || env.NODE_ENV === "test"
 	);
 }
 /** The installer's own cap plus a grace minute; a lease never outlives a possible run. */

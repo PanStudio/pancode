@@ -43,6 +43,7 @@ import { collectSessionEntries } from "../domains/session/compaction/session-ent
 import type { SessionContract, SessionMeta } from "../domains/session/contract.js";
 import type { CompactionTrigger, SessionEntry } from "../domains/session/entries.js";
 import { commitHandoff, type HandoffServiceDeps, prepareHandoff } from "../domains/session/handoff-service.js";
+import { FLOW_RESTRICTION_ENTRY_TYPE } from "../domains/session/index.js";
 import {
 	declareRuntimeNoticeProducer,
 	EXIT_RELEASE_MS,
@@ -98,7 +99,6 @@ import { runInteractiveSurface } from "./boot/interactive-surface.js";
 import { type BootPipelineSeams, runBootPipeline } from "./boot/pipeline.js";
 import type { BootSurfaceSeams } from "./boot/surface.js";
 import type { BootOptions } from "./boot-options.js";
-import { FLOW_RESTRICTION_ENTRY_TYPE } from "./flow-ledger.js";
 
 export interface BootResult {
 	exitCode: number;

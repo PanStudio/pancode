@@ -236,9 +236,7 @@ export function commandMoveBases(command: string, cwd: string): string[] | null 
 	const context = lineContext(newScriptReader("plain"), scanShellLike(command));
 	const read: ScriptLine = { data: false, context, expanded: command, bases: [cwd] };
 	const envMoves = extractCommandPathWalks(command).flatMap((walk) =>
-		walk.flatMap((event) =>
-			event.kind === "cd" && event.viaEnv === true ? [expandHome(event.target, home)] : [],
-		),
+		walk.flatMap((event) => (event.kind === "cd" && event.viaEnv === true ? [expandHome(event.target, home)] : [])),
 	);
 	const problem = moveShell(shell, read, steps, scanShellLikeDeep(command), envMoves);
 	return problem === null ? shell.cwds : null;

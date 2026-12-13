@@ -21,8 +21,9 @@ import { lookup } from "node:dns/promises";
 import { statSync } from "node:fs";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import { performance } from "node:perf_hooks";
+import { expandHome } from "../../core/expand-home.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { isSafeId } from "../../core/safe-id.js";
 import {
@@ -364,7 +365,7 @@ function expandKnownHostsFiles(rawTokens: readonly string[], homeDir: string): s
 		if (lower === "none" || lower === "/dev/null" || lower === "nul" || hasControlChars(raw) || raw.includes('"')) {
 			continue;
 		}
-		const expanded = raw === "~" ? homeDir : raw.startsWith("~/") ? join(homeDir, raw.slice(2)) : raw;
+		const expanded = expandHome(raw, homeDir);
 		if (expanded.length === 0 || hasControlChars(expanded) || expanded.includes('"') || seen.has(expanded)) continue;
 		if (!isReadableFile(expanded)) continue;
 		seen.add(expanded);

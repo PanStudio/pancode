@@ -222,11 +222,8 @@ export interface WorkerAttestation {
 	endpointIdentityHash: string;
 	wireModelId: string;
 	toolSignature: string;
-	/**
-	 * Digest of the parameter schemas behind `toolSignature`'s names, from this build. Optional on the wire: a peer from
-	 * before it announces names only and is admitted on the name check alone.
-	 */
-	toolSchemaSignature?: string;
+	/** Digest of the parameter schemas behind `toolSignature`'s names, from this build. */
+	toolSchemaSignature: string;
 	/** The `permission_hold` frame version this worker honors. */
 	permissionHold: typeof WORKER_PERMISSION_HOLD_VERSION;
 	resources: WorkerResourceFacts;
@@ -813,7 +810,7 @@ function parseAttestation(value: unknown): FrameParseResult<WorkerAttestation> {
 	const resources = parseResourceFacts(record.resources);
 	if (resources === null) return { ok: false, reason: "announce resources are missing or malformed" };
 	const schemaSignature = record.toolSchemaSignature;
-	if (schemaSignature !== undefined && (typeof schemaSignature !== "string" || !HEX_64.test(schemaSignature))) {
+	if (typeof schemaSignature !== "string" || !HEX_64.test(schemaSignature)) {
 		return { ok: false, reason: "announce toolSchemaSignature must be a sha256 hex digest" };
 	}
 	if (record.permissionHold !== WORKER_PERMISSION_HOLD_VERSION) {
@@ -838,7 +835,7 @@ function parseAttestation(value: unknown): FrameParseResult<WorkerAttestation> {
 			endpointIdentityHash: record.endpointIdentityHash as string,
 			wireModelId: record.wireModelId as string,
 			toolSignature: record.toolSignature as string,
-			...(schemaSignature !== undefined ? { toolSchemaSignature: schemaSignature } : {}),
+			toolSchemaSignature: schemaSignature,
 			permissionHold: WORKER_PERMISSION_HOLD_VERSION,
 			resources,
 		},
