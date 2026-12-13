@@ -326,6 +326,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		...(deps.mcpStatuses ? { mcpStatuses: deps.mcpStatuses } : {}),
 		...(deps.reloadClasses ? { reloadClasses: deps.reloadClasses } : {}),
 		...(deps.restart ? { restart: deps.restart } : {}),
+		...(deps.moveFolder ? { moveFolder: deps.moveFolder } : {}),
 		...(deps.openProjectTrust ? { openProjectTrust: deps.openProjectTrust } : {}),
 		...(deps.openInterop ? { openInterop: deps.openInterop } : {}),
 		...(deps.interop ? { interop: deps.interop } : {}),

@@ -117,6 +117,7 @@ type SlashCommandVariant =
 	| { kind: "quit" }
 	| { kind: "reload"; target: ReloadTarget }
 	| { kind: "restart"; continuation?: string }
+	| { kind: "cwd"; folder?: string }
 	| { kind: "trust" }
 	| { kind: "help"; query?: string }
 	| { kind: "tour" }
@@ -445,6 +446,7 @@ interface SessionCommandContext {
 	shutdown?: () => void;
 	reloadClasses?: (target: ReloadTarget) => void;
 	restart?: (continuation?: string) => void;
+	moveFolder?: (folder?: string) => void;
 	/** Open the project trust card for this workspace's untrusted configuration. */
 	openProjectTrust?: () => void;
 	runInit: (options: InitCommandOptions) => void;

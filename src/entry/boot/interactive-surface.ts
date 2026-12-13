@@ -234,7 +234,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 			? { mcpStatuses: () => mcpLiveStatuses(toolBootstrap.mcpCapabilities?.catalog().servers ?? []) }
 			: {}),
 		reloadClasses,
-		armRestartHandoff: (target) => armRestartHandoff(pancodeStateDir(), termination, undefined, target),
+		armRestartHandoff: (target, cwd) => armRestartHandoff(pancodeStateDir(), termination, undefined, target, cwd),
 		...(interop ? { interop } : {}),
 		share: createShareArchiver(
 			config?.update ? { writeSettings: (mutate) => config.update?.(mutate, "slash-command") } : undefined,

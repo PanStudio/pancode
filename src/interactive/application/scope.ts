@@ -17,6 +17,7 @@ import type { EditorSubmitController } from "../editor-submit.js";
 import type { createExitSummaryCollector } from "../exit-summary-collector.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import type { InteractivePresentation } from "../interactive-presentation.js";
+import type { createInteractiveRestart } from "../interactive-restart.js";
 import type { createProcessInteractiveShell, getActiveRenderTrace } from "../interactive-shell.js";
 import type { InteractiveSlashRuntime } from "../interactive-slash-runtime.js";
 import type { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
@@ -103,7 +104,7 @@ export interface ApplicationScope {
 	readonly chatRenderer: InteractivePresentation["chatRenderer"];
 	readonly slashRuntime: InteractiveSlashRuntime;
 	readonly editorSubmit: EditorSubmitController;
-	readonly interactiveRestart: (continuation?: string, chain?: number) => void;
+	readonly interactiveRestart: ReturnType<typeof createInteractiveRestart>;
 	readonly showMachineTurn: (text: string, origin: string) => void;
 	readonly startNewSession: (input?: { threadId?: string }) => Promise<void>;
 	/** Layout-independent Sidebar C controller shared by future rail/drawer views and keyboard/menu paths. */
