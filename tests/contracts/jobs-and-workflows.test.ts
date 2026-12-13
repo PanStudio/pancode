@@ -2027,17 +2027,18 @@ describe("workflow policy", () => {
 		}
 		if (writers.length > 0)
 			problems.push(`contents: write is granted to ${writers.sort().join(", ")}; no job may hold it`);
-		const ciJobs = workflows["ci.yml"]?.jobs;
-		const hasCiChecks = (
-			[
-				["ci-22", "ci (22)"],
-				["ci-24", "ci (24)"],
-			] as const
-		).every(([id, name]) => {
-			const ciJob = ciJobs?.[id] as { name?: unknown; needs?: unknown } | undefined;
-			const needs = Array.isArray(ciJob?.needs) ? ciJob.needs : ciJob?.needs ? [ciJob.needs] : [];
-			return ciJob?.name === name && needs.includes("build-npm");
-		});
+		const ciJob = workflows["ci.yml"]?.jobs?.ci as
+			| { name?: unknown; needs?: unknown; strategy?: { matrix?: { node?: unknown } } }
+			| undefined;
+		const ciNeeds = Array.isArray(ciJob?.needs) ? ciJob.needs : ciJob?.needs ? [ciJob.needs] : [];
+		const ciNodes = ciJob?.strategy?.matrix?.node;
+		const hasCiChecks =
+			ciJob?.name === "ci (${{ matrix.node }})" &&
+			Array.isArray(ciNodes) &&
+			ciNodes.length === 2 &&
+			ciNodes[0] === 22 &&
+			ciNodes[1] === 24 &&
+			ciNeeds.includes("build-npm");
 		if (!hasCiChecks) problems.push("ci.yml has no ci (22) and ci (24) jobs");
 		return problems;
 	}
@@ -2052,7 +2053,7 @@ describe("workflow policy", () => {
 		const cases: Array<[string, (w: Record<string, Workflow>) => void, RegExp]> = [
 			[
 				"step continue-on-error",
-				(w) => Object.assign(job(w, "ci.yml", "ci-22").steps[0] ?? {}, { "continue-on-error": true }),
+				(w) => Object.assign(job(w, "ci.yml", "ci").steps[0] ?? {}, { "continue-on-error": true }),
 				/continue-on-error/u,
 			],
 			[
@@ -2076,13 +2077,13 @@ describe("workflow policy", () => {
 				/every job/u,
 			],
 			[
-				"renamed ci (22)",
-				(w) => Object.assign(job(w, "ci.yml", "ci-22"), { name: "ci (node 22)" }),
+				"renamed ci matrix job",
+				(w) => Object.assign(job(w, "ci.yml", "ci"), { name: "ci (node ${{ matrix.node }})" }),
 				/no ci \(22\) and ci \(24\) jobs/u,
 			],
 			[
 				"ignore-scripts",
-				(w) => job(w, "ci.yml", "ci-22").steps.push({ run: "pnpm install --ignore-scripts" }),
+				(w) => job(w, "ci.yml", "ci").steps.push({ run: "pnpm install --ignore-scripts" }),
 				/install scripts/u,
 			],
 			[
@@ -2090,7 +2091,7 @@ describe("workflow policy", () => {
 				(w) => job(w, "hub-index.yml", "check").steps.push({ run: "pnpm run --if-present hub:check" }),
 				/--if-present/u,
 			],
-			["floating action", (w) => job(w, "ci.yml", "ci-22").steps.push({ uses: "actions/checkout@v6" }), /not pinned/u],
+			["floating action", (w) => job(w, "ci.yml", "ci").steps.push({ uses: "actions/checkout@v6" }), /not pinned/u],
 		];
 		for (const [label, change, expected] of cases) {
 			const workflows = readWorkflows();
@@ -2103,16 +2104,13 @@ describe("workflow policy", () => {
 
 describe("escalation-timeout-clamp", () => {
 	const withTimeout = (timeoutMs: unknown) => ({ fleet: { permissions: { escalation: { timeoutMs } } } });
-	it("clamps out-of-range timeoutMs and rejects non-integer timeoutMs", () => {
-		for (const [raw, expected] of [
-			[0, 1],
-			[2 ** 40, 2 ** 31 - 1],
-		] as const) {
-			const res = validateSettings(withTimeout(raw));
-			deepStrictEqual(res.issues, []);
-			strictEqual(res.settings.fleet.permissions.escalation.timeoutMs, expected);
+	it("clamps oversized timeoutMs and rejects non-positive or non-integer timeoutMs", () => {
+		const clamped = validateSettings(withTimeout(2 ** 40));
+		deepStrictEqual(clamped.issues, []);
+		strictEqual(clamped.settings.fleet.permissions.escalation.timeoutMs, 2 ** 31 - 1);
+		for (const bad of [0, -1, "soon"] as const) {
+			ok(validateSettings(withTimeout(bad)).issues.some((i) => i.path === "fleet.permissions.escalation.timeoutMs"));
 		}
-		ok(validateSettings(withTimeout("soon")).issues.some((i) => i.path === "fleet.permissions.escalation.timeoutMs"));
 	});
 });
 

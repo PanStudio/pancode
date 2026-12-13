@@ -5,12 +5,12 @@
  * Slice 1 host session control (one test file, zero mocks of the logic under test).
  *
  * Exercises the real production modules:
- * - `createSessionControlMachine` & `canResumeSessionOwner` (`src/core/session-control-machine.ts`)
- * - `foldSessionControlView`, `HEADLESS_TAKEOVER_EXIT_CODE`, `formatHeadlessTakeoverNotice` (`src/core/views/session-control.ts`)
+ * - `createSessionControlMachine` (`src/core/session-control-machine.ts`)
+ * - `foldSessionControlView` (`src/core/views/session-control.ts`)
  * - `createAttachHost` (`src/domains/attach/host.ts`) & `createAttachClientView`/`applyAttachEvent`/`attachInputCommand` (`src/domains/attach/client.ts`)
  *
- * Enumerates every reachable equivalence-class state breadth-first from both
- * initial states (`interactive` and `headless`) with no depth limit, verifying
+ * Enumerates every reachable equivalence-class state breadth-first from the
+ * interactive initial state with no depth limit, verifying
  * that every expected-valid transition succeeds, every forbidden/repeated/
  * stale-link/stale-grant/round-trip/watcher-handover/wrong-id action is denied
  * without mutating state before visited-state pruning, and every waiting state
@@ -20,19 +20,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-	canResumeSessionOwner,
 	createSessionControlMachine,
-	type HeadlessCallerExitEvent,
 	type SessionControlLinkConfig,
 	type SessionControlMachine,
 	type SessionControlRuntimeFacts,
 } from "../../src/core/session-control-machine.js";
-import {
-	foldSessionControlView,
-	formatHeadlessTakeoverNotice,
-	HEADLESS_TAKEOVER_EXIT_CODE,
-	type SessionControlView,
-} from "../../src/core/views/session-control.js";
+import { foldSessionControlView, type SessionControlView } from "../../src/core/views/session-control.js";
 import { applyAttachEvent, attachInputCommand, createAttachClientView } from "../../src/domains/attach/client.js";
 import { createAttachHost } from "../../src/domains/attach/host.js";
 import {
@@ -58,7 +51,6 @@ type Actor = "O" | "P1" | "P2";
 type P1Tier = "watch" | "elig" | "full";
 type P2Tier = "watch" | "agent";
 type DecisionKind = "none" | "q-norm" | "q-op" | "a-norm" | "a-op";
-type HeadlessOrdinaryReason = "completed" | "failed" | "timed_out" | "canceled";
 
 type WalkAction =
 	| { readonly op: "admit"; readonly actor: Actor }
@@ -67,14 +59,12 @@ type WalkAction =
 	| { readonly op: "set-p2-tier"; readonly tier: P2Tier }
 	| { readonly op: "handover"; readonly from: Actor; readonly to: Actor }
 	| { readonly op: "reclaim"; readonly actor: Actor }
-	| { readonly op: "rescue"; readonly actor: Actor }
 	| { readonly op: "start-work"; readonly actor: Actor }
 	| { readonly op: "finish-work" }
 	| { readonly op: "interrupt"; readonly actor: Actor }
 	| { readonly op: "open-decision"; readonly kind: Exclude<DecisionKind, "none"> }
 	| { readonly op: "resolve-decision"; readonly actor: Actor }
 	| { readonly op: "expire-decision" }
-	| { readonly op: "settle-headless"; readonly reason: HeadlessOrdinaryReason }
 	| { readonly op: "stop"; readonly actor: Actor };
 
 function formatAction(action: WalkAction): string {
@@ -91,8 +81,6 @@ function formatAction(action: WalkAction): string {
 			return `handover(${action.from}->${action.to})`;
 		case "reclaim":
 			return `reclaim(${action.actor})`;
-		case "rescue":
-			return `rescue(${action.actor})`;
 		case "start-work":
 			return `startWork(${action.actor})`;
 		case "finish-work":
@@ -105,21 +93,15 @@ function formatAction(action: WalkAction): string {
 			return `resolveDecision(${action.actor})`;
 		case "expire-decision":
 			return "expireDecision()";
-		case "settle-headless":
-			return `settleHeadless(${action.reason})`;
 		case "stop":
 			return `stop(${action.actor})`;
 	}
 }
 
-function formatTrace(
-	initialMode: "interactive" | "headless",
-	path: readonly WalkAction[],
-	failingStep?: string,
-): string {
+function formatTrace(path: readonly WalkAction[], failingStep?: string): string {
 	const steps = path.map((step, i) => `  ${i + 1}. ${formatAction(step)}`);
 	if (failingStep !== undefined) steps.push(`  FAIL -> ${failingStep}`);
-	return `Shortest trace from initialMode=${initialMode} (length ${path.length}):\n${steps.join("\n")}`;
+	return `Shortest trace (length ${path.length}):\n${steps.join("\n")}`;
 }
 
 interface ActorSlot {
@@ -132,9 +114,7 @@ interface ActorSlot {
 }
 
 interface Harness {
-	readonly initialMode: "interactive" | "headless";
 	readonly machine: SessionControlMachine;
-	readonly callerExits: HeadlessCallerExitEvent[];
 	readonly actors: Record<Actor, ActorSlot>;
 	p1Tier: P1Tier;
 	p2Tier: P2Tier;
@@ -146,7 +126,7 @@ interface Harness {
 	settledDecisionIds: Set<string>;
 	facts(): SessionControlRuntimeFacts;
 	canonicalKey(): string;
-	currentHolderActor(): Actor | "job" | "reserved" | "ended";
+	currentHolderActor(): Actor | "reserved" | "ended";
 }
 
 function linkConfigFor(actor: Actor, p1Tier: P1Tier, p2Tier: P2Tier): SessionControlLinkConfig {
@@ -159,7 +139,7 @@ function linkConfigFor(actor: Actor, p1Tier: P1Tier, p2Tier: P2Tier): SessionCon
 			inputEligible: true,
 			canApprove: true,
 			canAnswerOperatorOnly: true,
-			canRescueHeadless: true,
+			canRescueHeadless: false,
 			canStop: true,
 		};
 	}
@@ -172,7 +152,7 @@ function linkConfigFor(actor: Actor, p1Tier: P1Tier, p2Tier: P2Tier): SessionCon
 			inputEligible: p1Tier !== "watch",
 			canApprove: p1Tier === "full",
 			canAnswerOperatorOnly: false,
-			canRescueHeadless: p1Tier === "full",
+			canRescueHeadless: false,
 			canStop: p1Tier === "full",
 		};
 	}
@@ -184,26 +164,12 @@ function linkConfigFor(actor: Actor, p1Tier: P1Tier, p2Tier: P2Tier): SessionCon
 		inputEligible: p2Tier === "agent",
 		canApprove: false,
 		canAnswerOperatorOnly: false,
-		canRescueHeadless: p2Tier === "agent",
+		canRescueHeadless: false,
 		canStop: false,
 	};
 }
 
-function ordinaryExitCode(reason: HeadlessOrdinaryReason): number {
-	switch (reason) {
-		case "completed":
-			return 0;
-		case "failed":
-			return 1;
-		case "timed_out":
-			return 124;
-		case "canceled":
-			return 130;
-	}
-}
-
-function createHarness(initialMode: "interactive" | "headless"): Harness {
-	const callerExits: HeadlessCallerExitEvent[] = [];
+function createHarness(): Harness {
 	const settledDecisionIds = new Set<string>();
 	const actors: Record<Actor, ActorSlot> = {
 		O: { liveLinkId: null, staleLinkId: null, staleGrantId: null, sameLinkStaleGrantId: null, foldedView: null },
@@ -212,7 +178,7 @@ function createHarness(initialMode: "interactive" | "headless"): Harness {
 	};
 	let p1Tier: P1Tier = "watch";
 	let p2Tier: P2Tier = "watch";
-	let work: "idle" | "running" = initialMode === "headless" ? "running" : "idle";
+	let work: "idle" | "running" = "idle";
 	let decision: DecisionKind = "none";
 	let decisionSeq = 0;
 	let activeRequestId: string | null = null;
@@ -237,46 +203,27 @@ function createHarness(initialMode: "interactive" | "headless"): Harness {
 	const machine = createSessionControlMachine({
 		sessionId: SESSION_ID,
 		ownerPrincipalId: "owner",
-		initialMode,
-		independentHost: true,
-		starter:
-			initialMode === "interactive"
-				? linkConfigFor("O", p1Tier, p2Tier)
-				: {
-						principalId: "headless-job",
-						principalKind: "headless-job",
-						surface: "headless",
-						label: "job",
-						inputEligible: true,
-						canApprove: false,
-						canAnswerOperatorOnly: false,
-						canRescueHeadless: false,
-						canStop: false,
-					},
+		initialMode: "interactive",
+		starter: linkConfigFor("O", p1Tier, p2Tier),
 		readFacts: facts,
-		onHeadlessCallerExit: (event) => {
-			callerExits.push(event);
-		},
 	});
 
-	if (initialMode === "interactive") {
-		actors.O.liveLinkId = machine.initialLinkId;
-		actors.O.foldedView = foldSessionControlView(
-			null,
-			machine.controlView(machine.initialLinkId),
-			SESSION_ID,
-			machine.initialLinkId,
-		);
-	}
+	actors.O.liveLinkId = machine.initialLinkId;
+	actors.O.foldedView = foldSessionControlView(
+		null,
+		machine.controlView(machine.initialLinkId),
+		SESSION_ID,
+		machine.initialLinkId,
+	);
 
-	const currentHolderActor = (): Actor | "job" | "reserved" | "ended" => {
+	const currentHolderActor = (): Actor | "reserved" | "ended" => {
 		const st = machine.state();
 		if (st.grant.state === "ended") return "ended";
 		if (st.grant.state === "reserved") return "reserved";
 		for (const a of ["O", "P1", "P2"] as const) {
 			if (actors[a].liveLinkId === st.grant.linkId) return a;
 		}
-		return "job";
+		return "reserved";
 	};
 
 	const canonicalKey = (): string => {
@@ -289,15 +236,10 @@ function createHarness(initialMode: "interactive" | "headless"): Harness {
 			const sg = slot.sameLinkStaleGrantId !== null ? "R" : slot.staleGrantId !== null ? "G" : "-";
 			return `${conn}:${tier}:${sg}`;
 		};
-		const caller =
-			st.headlessCaller.status === "released"
-				? `rel-${st.headlessCaller.lastExit?.reason ?? "unknown"}`
-				: st.headlessCaller.status;
 		return [
 			st.mode,
 			work,
 			holder,
-			caller,
 			decision,
 			closedRequestId !== null ? "C" : "-",
 			actorCode("O"),
@@ -307,9 +249,7 @@ function createHarness(initialMode: "interactive" | "headless"): Harness {
 	};
 
 	return {
-		initialMode,
 		machine,
-		callerExits,
 		actors,
 		settledDecisionIds,
 		get p1Tier() {
@@ -376,7 +316,7 @@ function recordLostGrant(h: Harness, previousGrant: ReturnType<SessionControlMac
 }
 
 function syncFoldedViews(h: Harness, path: readonly WalkAction[]): void {
-	const trace = () => formatTrace(h.initialMode, path, "syncFoldedViews");
+	const trace = () => formatTrace(path, "syncFoldedViews");
 	for (const a of ["O", "P1", "P2"] as const) {
 		const slot = h.actors[a];
 		if (slot.liveLinkId === null) continue;
@@ -429,12 +369,6 @@ function expectedSuccess(h: Harness, action: WalkAction): boolean {
 			return (
 				st.mode === "interactive" && st.grant.state === "reserved" && action.actor === "O" && h.actors.O.liveLinkId !== null
 			);
-		case "rescue": {
-			if (st.mode !== "headless" || st.headlessCaller.status !== "waiting") return false;
-			if (h.actors[action.actor].liveLinkId === null) return false;
-			const cfg = linkConfigFor(action.actor, h.p1Tier, h.p2Tier);
-			return cfg.inputEligible && cfg.canRescueHeadless;
-		}
 		case "start-work": {
 			const id = h.actors[action.actor].liveLinkId;
 			return (
@@ -471,8 +405,6 @@ function expectedSuccess(h: Harness, action: WalkAction): boolean {
 		}
 		case "expire-decision":
 			return h.decision !== "none" && h.activeRequestId !== null;
-		case "settle-headless":
-			return st.mode === "headless" && st.headlessCaller.status === "waiting";
 		case "stop": {
 			const id = h.actors[action.actor].liveLinkId;
 			if (st.grant.state !== "held" || id === null || st.grant.linkId !== id) return false;
@@ -562,12 +494,6 @@ function applyAction(h: Harness, action: WalkAction): boolean {
 			const res = h.machine.reclaimControl({ sessionId: SESSION_ID, linkId: slot.liveLinkId });
 			return res.ok;
 		}
-		case "rescue": {
-			const slot = h.actors[action.actor];
-			if (slot.liveLinkId === null) return false;
-			const res = h.machine.rescueHeadless({ sessionId: SESSION_ID, linkId: slot.liveLinkId });
-			return res.ok;
-		}
 		case "start-work": {
 			const slot = h.actors[action.actor];
 			if (slot.liveLinkId === null) return false;
@@ -587,11 +513,7 @@ function applyAction(h: Harness, action: WalkAction): boolean {
 		case "finish-work": {
 			if (h.machine.state().mode === "ended" || h.work !== "running" || h.decision !== "none") return false;
 			h.work = "idle";
-			if (h.machine.state().mode === "headless") {
-				h.machine.settleHeadlessCaller({ reason: "completed", exitCode: 0 });
-			} else {
-				h.machine.bumpViewSeq();
-			}
+			h.machine.bumpViewSeq();
 			return true;
 		}
 		case "interrupt": {
@@ -662,13 +584,6 @@ function applyAction(h: Harness, action: WalkAction): boolean {
 			h.machine.bumpViewSeq();
 			return true;
 		}
-		case "settle-headless": {
-			const settled = h.machine.settleHeadlessCaller({
-				reason: action.reason,
-				exitCode: ordinaryExitCode(action.reason),
-			});
-			return settled.ok;
-		}
 		case "stop": {
 			const slot = h.actors[action.actor];
 			if (slot.liveLinkId === null) return false;
@@ -695,11 +610,11 @@ function applyAction(h: Harness, action: WalkAction): boolean {
 	}
 }
 
-function replay(initialMode: "interactive" | "headless", path: readonly WalkAction[]): Harness {
-	const h = createHarness(initialMode);
+function replay(path: readonly WalkAction[]): Harness {
+	const h = createHarness();
 	for (const step of path) {
 		const ok = applyAction(h, step);
-		assert.equal(ok, true, `replay failed on ${formatAction(step)}\n${formatTrace(initialMode, path)}`);
+		assert.equal(ok, true, `replay failed on ${formatAction(step)}\n${formatTrace(path)}`);
 	}
 	return h;
 }
@@ -710,7 +625,6 @@ function stateDigest(h: Harness): string {
 		mode: st.mode,
 		seq: st.seq,
 		grant: st.grant,
-		headlessCaller: st.headlessCaller,
 		liveLinkIds: st.liveLinkIds,
 		work: h.work,
 		decision: h.decision,
@@ -719,7 +633,7 @@ function stateDigest(h: Harness): string {
 }
 
 function assertInvariants(h: Harness, path: readonly WalkAction[], contextStep: string): void {
-	const fail = (msg: string) => `${msg}\n${formatTrace(h.initialMode, path, contextStep)}`;
+	const fail = (msg: string) => `${msg}\n${formatTrace(path, contextStep)}`;
 	const st = h.machine.state();
 	const view = h.machine.controlView();
 
@@ -741,28 +655,7 @@ function assertInvariants(h: Harness, path: readonly WalkAction[], contextStep: 
 		assert.equal(st.grant.state, "ended", fail("ended session grant must be ended"));
 	}
 
-	// 3. Headless caller exits at most once, with exact exit code 6 + notice on rescue, or exact ordinary code.
-	assert.ok(h.callerExits.length <= 1, fail(`headless caller exited ${h.callerExits.length} times`));
-	assert.equal(st.headlessCaller.exitCount, h.callerExits.length, fail("caller exitCount mismatch"));
-	const firstExit = h.callerExits[0];
-	if (firstExit !== undefined) {
-		if (firstExit.reason === "rescued") {
-			assert.equal(firstExit.exitCode, HEADLESS_TAKEOVER_EXIT_CODE, fail("rescued exit code must be 6"));
-			assert.equal(
-				firstExit.notice,
-				formatHeadlessTakeoverNotice(SESSION_ID),
-				fail("rescued notice must name session ID"),
-			);
-		} else {
-			assert.equal(
-				firstExit.exitCode,
-				ordinaryExitCode(firstExit.reason),
-				fail(`ordinary exit code mismatch for ${firstExit.reason}`),
-			);
-		}
-	}
-
-	// 4. Scoped grant secrecy & permission view consistency across every live actor.
+	// 3. Scoped grant secrecy & permission view consistency across every live actor.
 	for (const a of ["O", "P1", "P2"] as const) {
 		const linkId = h.actors[a].liveLinkId;
 		if (linkId === null) continue;
@@ -802,7 +695,7 @@ function assertForbiddenEdgesAndNoOp(h: Harness, path: readonly WalkAction[]): n
 		expectedCodes?: ReadonlyArray<string>,
 	): void => {
 		checks += 1;
-		const trace = () => formatTrace(h.initialMode, path, `FORBIDDEN ${label}`);
+		const trace = () => formatTrace(path, `FORBIDDEN ${label}`);
 		assert.equal(res.ok, false, `expected denial for ${label}, got ok\n${trace()}`);
 		if (expectedCodes !== undefined && res.code !== undefined) {
 			assert.ok(
@@ -893,7 +786,7 @@ function assertForbiddenEdgesAndNoOp(h: Harness, path: readonly WalkAction[]): n
 						grantId: slot.sameLinkStaleGrantId,
 						toLinkId: otherLive,
 					}),
-					[...expected, "headless-requires-rescue"],
+					expected,
 				);
 			}
 		}
@@ -936,7 +829,7 @@ function assertForbiddenEdgesAndNoOp(h: Harness, path: readonly WalkAction[]): n
 				assertDeniedNoOp(
 					`self-handover(${a})`,
 					h.machine.handoverControl({ sessionId: SESSION_ID, fromLinkId: liveId, grantId: myGrant, toLinkId: liveId }),
-					["invalid-target", "headless-requires-rescue", "session-ended"],
+					["invalid-target", "session-ended"],
 				);
 				if (h.decision !== "none") {
 					assertDeniedNoOp(
@@ -986,47 +879,33 @@ function assertForbiddenEdgesAndNoOp(h: Harness, path: readonly WalkAction[]): n
 				}
 			}
 
-			// Reclaim while holder is still active, or by non-owner, or in headless mode MUST fail.
+			// Reclaim while holder is still active or by non-owner MUST fail.
 			if (a !== "O" || st.grant.state !== "reserved" || st.mode !== "interactive") {
 				assertDeniedNoOp(`forbidden-reclaim(${a})`, h.machine.reclaimControl({ sessionId: SESSION_ID, linkId: liveId }));
 			}
-
-			// Rescue in non-headless mode, or by ineligible/non-rescue link MUST fail.
-			const cfg = linkConfigFor(a, h.p1Tier, h.p2Tier);
-			if (st.mode !== "headless" || !cfg.inputEligible || !cfg.canRescueHeadless) {
-				assertDeniedNoOp(`forbidden-rescue(${a})`, h.machine.rescueHeadless({ sessionId: SESSION_ID, linkId: liveId }));
-			}
 		}
-	}
-
-	// 3. Ordinary headless settlement must be refused once already rescued or ended.
-	if (st.mode !== "headless") {
-		assertDeniedNoOp("late-headless-settle", h.machine.settleHeadlessCaller({ reason: "completed", exitCode: 0 }), [
-			"caller-already-released",
-			"session-ended",
-		]);
 	}
 
 	return checks;
 }
 
 /** Exercise liveness/progress obligations directly on a replay copy of every waiting state. */
-function assertProgressFromWaitingState(initialMode: "interactive" | "headless", path: readonly WalkAction[]): number {
-	const h = replay(initialMode, path);
+function assertProgressFromWaitingState(path: readonly WalkAction[]): number {
+	const h = replay(path);
 	const st = h.machine.state();
 	let checks = 0;
 
 	// Progress 1: From any reserved interactive state, owner returning and reclaiming immediately restores input.
 	if (st.mode === "interactive" && st.grant.state === "reserved") {
 		checks += 1;
-		const copy = replay(initialMode, path);
+		const copy = replay(path);
 		if (copy.actors.O.liveLinkId === null) {
 			assert.equal(applyAction(copy, { op: "admit", actor: "O" }), true);
 		}
 		assert.equal(
 			applyAction(copy, { op: "reclaim", actor: "O" }),
 			true,
-			`owner reclaim failed to make progress\n${formatTrace(initialMode, path, "progress:reclaim")}`,
+			`owner reclaim failed to make progress\n${formatTrace(path, "progress:reclaim")}`,
 		);
 		assert.equal(copy.machine.state().grant.state, "held");
 	}
@@ -1034,7 +913,7 @@ function assertProgressFromWaitingState(initialMode: "interactive" | "headless",
 	// Progress 2: From any pending question/approval (even during holder loss!), owner reclaim + answer closes it once.
 	if (st.mode === "interactive" && h.decision !== "none") {
 		checks += 1;
-		const copy = replay(initialMode, path);
+		const copy = replay(path);
 		const reqBefore = copy.activeRequestId;
 		if (copy.machine.state().grant.state === "reserved") {
 			if (copy.actors.O.liveLinkId === null) assert.equal(applyAction(copy, { op: "admit", actor: "O" }), true);
@@ -1049,29 +928,14 @@ function assertProgressFromWaitingState(initialMode: "interactive" | "headless",
 		assert.equal(
 			copy.activeRequestId,
 			reqBefore,
-			`pending decision ID lost during control move\n${formatTrace(initialMode, path, "progress:decision-id")}`,
+			`pending decision ID lost during control move\n${formatTrace(path, "progress:decision-id")}`,
 		);
 		assert.equal(
 			applyAction(copy, { op: "resolve-decision", actor: "O" }),
 			true,
-			`owner failed to close pending decision\n${formatTrace(initialMode, path, "progress:resolve-decision")}`,
+			`owner failed to close pending decision\n${formatTrace(path, "progress:resolve-decision")}`,
 		);
 		assert.equal(copy.decision, "none");
-	}
-
-	// Progress 3: From any waiting headless state, authorized rescue releases caller once with exit 6 immediately.
-	if (st.mode === "headless" && st.headlessCaller.status === "waiting") {
-		checks += 1;
-		const copy = replay(initialMode, path);
-		if (copy.actors.O.liveLinkId === null) assert.equal(applyAction(copy, { op: "admit", actor: "O" }), true);
-		assert.equal(
-			applyAction(copy, { op: "rescue", actor: "O" }),
-			true,
-			`authorized rescue failed from headless state\n${formatTrace(initialMode, path, "progress:rescue")}`,
-		);
-		assert.equal(copy.callerExits.length, 1);
-		assert.equal(copy.callerExits[0]?.exitCode, HEADLESS_TAKEOVER_EXIT_CODE);
-		assert.equal(copy.machine.state().mode, "interactive");
 	}
 
 	return checks;
@@ -1110,14 +974,6 @@ function candidateActions(h: Harness): WalkAction[] {
 	if (st.grant.state === "reserved" && h.actors.O.liveLinkId !== null) {
 		actions.push({ op: "reclaim", actor: "O" });
 	}
-	if (st.mode === "headless") {
-		for (const actor of ["O", "P1", "P2"] as const) {
-			if (h.actors[actor].liveLinkId !== null) actions.push({ op: "rescue", actor });
-		}
-		for (const reason of ["completed", "failed", "timed_out", "canceled"] as const) {
-			actions.push({ op: "settle-headless", reason });
-		}
-	}
 	if (h.work === "running" && h.decision === "none") {
 		actions.push({ op: "finish-work" });
 		actions.push({ op: "open-decision", kind: "q-norm" });
@@ -1131,14 +987,14 @@ function candidateActions(h: Harness): WalkAction[] {
 	return actions;
 }
 
-function runExhaustiveWalk(initialMode: "interactive" | "headless"): {
+function runExhaustiveWalk(): {
 	readonly states: number;
 	readonly transitions: number;
 	readonly forbiddenChecks: number;
 	readonly progressChecks: number;
 	readonly maxDepth: number;
 } {
-	const init = createHarness(initialMode);
+	const init = createHarness();
 	assertInvariants(init, [], "initial");
 	const visited = new Map<string, readonly WalkAction[]>();
 	const initKey = init.canonicalKey();
@@ -1155,14 +1011,14 @@ function runExhaustiveWalk(initialMode: "interactive" | "headless"): {
 		if (node === undefined) break;
 		if (node.path.length > maxDepth) maxDepth = node.path.length;
 
-		const current = replay(initialMode, node.path);
+		const current = replay(node.path);
 		syncFoldedViews(current, node.path);
 		forbiddenChecks += assertForbiddenEdgesAndNoOp(current, node.path);
-		progressChecks += assertProgressFromWaitingState(initialMode, node.path);
+		progressChecks += assertProgressFromWaitingState(node.path);
 
 		for (const action of candidateActions(current)) {
 			const shouldSucceed = expectedSuccess(current, action);
-			const next = replay(initialMode, node.path);
+			const next = replay(node.path);
 			// Compare the very same machine immediately before and after the attempted step,
 			// since independent replays allocate fresh link/grant IDs that appear in stateDigest.
 			const beforeNextDigest = stateDigest(next);
@@ -1173,13 +1029,13 @@ function runExhaustiveWalk(initialMode: "interactive" | "headless"): {
 			assert.equal(
 				applied,
 				shouldSucceed,
-				`transition ${formatAction(action)} returned ok=${applied}, expected ${shouldSucceed}\n${formatTrace(initialMode, nextPath)}`,
+				`transition ${formatAction(action)} returned ok=${applied}, expected ${shouldSucceed}\n${formatTrace(nextPath)}`,
 			);
 			if (!applied) {
 				assert.equal(
 					stateDigest(next),
 					beforeNextDigest,
-					`denied transition ${formatAction(action)} mutated host state\n${formatTrace(initialMode, nextPath)}`,
+					`denied transition ${formatAction(action)} mutated host state\n${formatTrace(nextPath)}`,
 				);
 			}
 			assertInvariants(next, nextPath, formatAction(action));
@@ -1198,21 +1054,11 @@ function runExhaustiveWalk(initialMode: "interactive" | "headless"): {
 
 describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 	it("walks every reachable interactive state with zero violations", (t) => {
-		const stats = runExhaustiveWalk("interactive");
+		const stats = runExhaustiveWalk();
 		t.diagnostic(
 			`interactive walk: states=${stats.states} transitions=${stats.transitions} forbiddenChecks=${stats.forbiddenChecks} progressChecks=${stats.progressChecks} maxDepth=${stats.maxDepth}`,
 		);
 		assert.ok(stats.states > 100, `expected rich interactive state space, got ${stats.states}`);
-		assert.ok(stats.forbiddenChecks > 1000);
-		assert.ok(stats.progressChecks > 50);
-	});
-
-	it("walks every reachable headless state (including rescue and all ordinary exits) with zero violations", (t) => {
-		const stats = runExhaustiveWalk("headless");
-		t.diagnostic(
-			`headless walk: states=${stats.states} transitions=${stats.transitions} forbiddenChecks=${stats.forbiddenChecks} progressChecks=${stats.progressChecks} maxDepth=${stats.maxDepth}`,
-		);
-		assert.ok(stats.states > 100, `expected rich headless state space, got ${stats.states}`);
 		assert.ok(stats.forbiddenChecks > 1000);
 		assert.ok(stats.progressChecks > 50);
 	});
@@ -1713,7 +1559,7 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 		}
 	});
 
-	it("proves fresh host incarnations, owner resume bounds, non-independent rescue refusal, and all ordinary headless exit outcomes", () => {
+	it("proves fresh host incarnations per machine instance", () => {
 		const starter: SessionControlLinkConfig = {
 			principalId: "owner",
 			principalKind: "human",
@@ -1721,7 +1567,7 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 			inputEligible: true,
 			canApprove: true,
 			canAnswerOperatorOnly: true,
-			canRescueHeadless: true,
+			canRescueHeadless: false,
 			canStop: true,
 		};
 		const m1 = createSessionControlMachine({
@@ -1739,63 +1585,5 @@ describe("session control exhaustive breadth-first walk (Slice 1)", () => {
 		assert.notEqual(m1.incarnation, m2.incarnation);
 		assert.notEqual(m1.initialLinkId, m2.initialLinkId);
 		assert.notEqual(m1.initialGrantId, m2.initialGrantId);
-		assert.equal(canResumeSessionOwner("alive", false), false);
-		assert.equal(canResumeSessionOwner("foreign", false), false);
-		assert.equal(canResumeSessionOwner("unknown", false), false);
-		assert.equal(canResumeSessionOwner("gone", false), true);
-		assert.equal(canResumeSessionOwner("alive", true), true);
-
-		// Non-independent headless host refuses rescue.
-		const jobStarter: SessionControlLinkConfig = {
-			principalId: "job",
-			principalKind: "headless-job",
-			surface: "headless",
-			inputEligible: true,
-			canApprove: false,
-			canAnswerOperatorOnly: false,
-			canRescueHeadless: false,
-			canStop: false,
-		};
-		const nonIndep = createSessionControlMachine({
-			sessionId: "sess-non-indep",
-			ownerPrincipalId: "owner",
-			initialMode: "headless",
-			independentHost: false,
-			starter: jobStarter,
-		});
-		const watcher = nonIndep.admitLink({ sessionId: "sess-non-indep", ...starter });
-		assert.equal(watcher.ok, true);
-		if (watcher.ok) {
-			const refused = nonIndep.rescueHeadless({ sessionId: "sess-non-indep", linkId: watcher.linkId });
-			assert.equal(refused.ok, false);
-			if (!refused.ok) assert.equal(refused.code, "host-not-independent");
-		}
-
-		// Every ordinary headless outcome (completed, failed, timed_out, canceled) exits once and refuses late rescue.
-		for (const reason of ["completed", "failed", "timed_out", "canceled"] as const) {
-			const exits: HeadlessCallerExitEvent[] = [];
-			const hm = createSessionControlMachine({
-				sessionId: `sess-ord-${reason}`,
-				ownerPrincipalId: "owner",
-				initialMode: "headless",
-				independentHost: true,
-				starter: jobStarter,
-				onHeadlessCallerExit: (ev) => exits.push(ev),
-			});
-			const w = hm.admitLink({ sessionId: `sess-ord-${reason}`, ...starter });
-			assert.equal(w.ok, true);
-			const code = ordinaryExitCode(reason);
-			const settled = hm.settleHeadlessCaller({ reason, exitCode: code });
-			assert.equal(settled.ok, true);
-			assert.equal(exits.length, 1);
-			assert.equal(exits[0]?.reason, reason);
-			assert.equal(exits[0]?.exitCode, code);
-			// Duplicate settle and post-settlement rescue MUST both fail without emitting a second exit.
-			assert.equal(hm.settleHeadlessCaller({ reason: "completed", exitCode: 0 }).ok, false);
-			if (w.ok) {
-				assert.equal(hm.rescueHeadless({ sessionId: `sess-ord-${reason}`, linkId: w.linkId }).ok, false);
-			}
-			assert.equal(exits.length, 1);
-		}
 	});
 });

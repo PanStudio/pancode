@@ -1,23 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Shared browser-safe session control views, denial codes, and headless
- * takeover exit contract.
+ * Shared browser-safe session control views and denial codes.
  *
  * Pure and Node-free: imported directly by the host control machine, attach,
  * ACP, CLI, TUI, and GUI client/server surfaces so every screen observes the
  * same host-authoritative control view without a second state store.
  */
 
-/** Distinct CLI exit code when a watched headless run is explicitly rescued into interactive control. */
-export const HEADLESS_TAKEOVER_EXIT_CODE = 6;
-
-/** One-line stderr notice printed when a waiting headless `pancode run` caller exits on rescue. */
-export function formatHeadlessTakeoverNotice(sessionId: string): string {
-	return `pancode run: session ${sessionId} taken over; continuing interactively (exit ${HEADLESS_TAKEOVER_EXIT_CODE})`;
-}
-
-export type SessionControlMode = "interactive" | "headless" | "ended";
+export type SessionControlMode = "interactive" | "ended";
 export type SessionControlWorkState = "idle" | "running" | "waiting-decision";
 type SessionControlGrantState = "held" | "reserved" | "ended";
 export type SessionPrincipalKind = "human" | "panos-agent" | "headless-job";
@@ -34,16 +25,12 @@ export type SessionControlDenialCode =
 	| "invalid-target"
 	| "not-owner"
 	| "holder-still-active"
-	| "not-headless"
-	| "headless-requires-rescue"
-	| "host-not-independent"
 	| "not-authorized"
 	| "operator-only"
 	| "decision-pending"
 	| "invalid-work-state"
 	| "stale-request"
-	| "invalid-input"
-	| "caller-already-released";
+	| "invalid-input";
 
 /** One admitted live link as seen in a control view. Never carries a grant token. */
 export interface SessionControlLinkSummary {
@@ -70,7 +57,6 @@ export interface SessionControlPermissions {
 	readonly approve: boolean;
 	readonly handover: boolean;
 	readonly reclaim: boolean;
-	readonly rescueHeadless: boolean;
 	readonly stop: boolean;
 }
 

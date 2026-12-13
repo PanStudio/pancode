@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { ToolNames } from "../../src/core/tool-names.js";
-import { FINISH_CONTRACT_EVIDENCE_TAGS } from "../../src/domains/evidence/finish-contract-map.js";
 import { composeTrustStatus } from "../../src/domains/evidence/trust-status.js";
 import { classifyCall, settleCheckCall } from "../../src/domains/safety/check-classifier.js";
 import type { CompletionEvaluationInput } from "../../src/domains/safety/decision-events.js";
@@ -961,10 +960,6 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			});
 		strictEqual(verified({ unresolved: true, result: { details: {} } }), false);
 		strictEqual(verified({ result: { details: { exitCode: 1 } } }), true);
-	});
-
-	it("projects the limitation kind onto the completion-evidence tag", () => {
-		deepStrictEqual(FINISH_CONTRACT_EVIDENCE_TAGS.limitation, ["completion-evidence"]);
 	});
 });
 

@@ -36,10 +36,9 @@ interface MemoryPromptReaderOptions {
 	getDataDir: () => string;
 	/**
 	 * Rank by the turn and carry only records it plainly concerns (`selectRelevantMemory`).
-	 * Without a gate the reader keeps the default priority order.
 	 * `demoted` is read at each fresh selection; a throw counts as none.
 	 */
-	relevanceGate?: { demoted?: () => ReadonlySet<string> };
+	relevanceGate: { demoted?: () => ReadonlySet<string> };
 	selection?: Pick<MemoryPromptOptions, "scopes" | "tokenBudget" | "maxItems">;
 	/** Source seam for deterministic read-count tests; production reads the real bounded store. */
 	readStore?: typeof readMemoryStoreSnapshot;
@@ -133,7 +132,7 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 	const relevanceGate = options.relevanceGate;
 	const demotedNow = (): ReadonlySet<string> => {
 		try {
-			return relevanceGate?.demoted?.() ?? new Set();
+			return relevanceGate.demoted?.() ?? new Set();
 		} catch {
 			return new Set();
 		}
@@ -215,14 +214,14 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 				activePaths: [...request.activePaths],
 				activeSymbols: [...(request.activeSymbols ?? [])],
 			};
-			const demoted = relevanceGate === undefined ? null : demotedNow();
+			const demoted = demotedNow();
 			const key = sha256Hex(
 				JSON.stringify([
 					snapshot.revision,
 					authority,
 					selection,
 					relevance,
-					demoted === null ? null : [...demoted].sort(),
+					[...demoted].sort(),
 					MEMORY_RELEVANCE_VERSION,
 					expiredIds,
 					nextExpiryMs,
@@ -242,7 +241,8 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 							activeRepository,
 							activeRuntime: { kind: "runtime", key: request.runtimeId },
 							now,
-							...(demoted === null ? {} : { relevance, gate: { demoted, checkLesson } }),
+							relevance,
+							gate: { demoted, checkLesson },
 						},
 					);
 				let built = choose();
