@@ -16,9 +16,7 @@
  * The engine validates attached schemas. A projected schema is then checked
  * against the canonical schema before admission. Inside the agent loop pi-ai's
  * `validateToolArguments` (called by the engine loop's `prepareToolCall`)
- * coerces and schema-checks args before they reach `AgentTool.execute`. For
- * direct callers (tests, scripts, future RPC paths) `invokeRegisteredTool`
- * validates first and then funnels into the same shared executor as the loop.
+ * coerces and schema-checks args before they reach `AgentTool.execute`.
  */
 
 import { performance } from "node:perf_hooks";
@@ -65,9 +63,8 @@ import { truncateUtf8 } from "./truncate-utf8.js";
 
 /**
  * Lightweight per-call observability hook. Default no-op so unused
- * telemetry costs nothing. Both the agent loop path and `invokeWorkerTool`
- * emit identical events, which lets receipts/profiling consume one stream
- * regardless of how the tool was reached.
+ * telemetry costs nothing. Every call reaches it through the shared executor
+ * the agent loop runs, which lets receipts/profiling consume one stream.
  */
 export interface ToolTelemetry {
 	onStart?(event: ToolStartEvent): void;
@@ -233,11 +230,6 @@ interface ResolveAgentToolsInput {
 	 * the execution ceiling is the same list.
 	 */
 	envelopeTools?: ReadonlyArray<string>;
-}
-
-interface InvokeWorkerToolOptions {
-	signal?: AbortSignal;
-	telemetry?: ToolTelemetry;
 }
 
 type WorkerAgentToolResult = AgentToolResult<{ kind: "ok" } | { kind: "error" }>;
@@ -823,37 +815,6 @@ export function effectiveToolNames(input: Omit<ResolveAgentToolsInput, "telemetr
 			? [...names, ToolNames.Gateway]
 			: names,
 	);
-}
-
-/**
- * Direct invocation entry point. Use this when calling a registered tool
- * from outside the agent loop (tests, scripts, RPC). Validates and coerces
- * `rawArgs` once via pi-ai's `validateToolArguments`, then runs the same
- * shared executor that `AgentTool.execute` uses inside the loop.
- *
- * The result mirrors the AgentToolResult an agent would observe; thrown
- * errors mirror the loop's behavior on a blocked or errored verdict.
- */
-export async function invokeRegisteredTool(
-	registry: ToolRegistry,
-	toolName: ToolName,
-	rawArgs: unknown,
-	opts?: InvokeWorkerToolOptions,
-): Promise<WorkerAgentToolResult> {
-	const spec = registry.get(toolName);
-	if (!spec) throw new Error(`tool ${toolName} not registered`);
-	const validated = validateEngineToolArguments(
-		{ name: spec.name, description: spec.description, parameters: spec.parameters },
-		{ type: "toolCall", id: "", name: spec.name, arguments: rawArgs as Record<string, unknown> },
-	) as Record<string, unknown>;
-	const callInput: RunValidatedToolCallInput = {
-		spec,
-		args: validated,
-		registry,
-	};
-	if (opts?.signal) callInput.signal = opts.signal;
-	if (opts?.telemetry) callInput.telemetry = opts.telemetry;
-	return runValidatedToolCall(callInput);
 }
 
 /**
