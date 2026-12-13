@@ -4,14 +4,14 @@ import type { DecisionLedgerEntry } from "../session/entries.js";
 import { detectProjectType } from "../session/workspace/project-type.js";
 import { indexedSourceFileCount } from "./bootstrap-project.js";
 import type { BootstrapIo, BootstrapProgressSink } from "./bootstrap-types.js";
-import { coordinateCodewikiWrite } from "./codewiki/coordinator.js";
+import { checkWikiStaleness, coordinateCodewikiWrite } from "./codewiki/coordinator.js";
 import type { Fingerprint } from "./fingerprint.js";
 import { tryReadPancodeMd } from "./pancode-md.js";
 import { indexProgressSink } from "./progress.js";
 import { readPancodeState, writePancodeState } from "./state.js";
 import { type RunWikiGenerateResult, runWikiGenerate, type WikiGenerate } from "./wiki/generate.js";
 import { readWikiMeta } from "./wiki/meta.js";
-import { wikiCompleteness, wikiStaleness } from "./wiki/staleness.js";
+import { wikiCompleteness } from "./wiki/staleness.js";
 
 /**
  * `/context refresh` and `pancode context refresh`: rebuild the codemap index and
@@ -145,7 +145,8 @@ export async function runContextRefresh(input: RunContextRefreshInput = {}): Pro
 	} else if (hasWiki) {
 		// Incompleteness is checked before staleness: a partial wiki is often
 		// perfectly fresh, and that combination used to produce no hint at all.
-		hint = incompleteWikiHint(cwd) ?? (wikiStaleness(cwd).state === "stale" ? STALE_WIKI_REFRESH_HINT : undefined);
+		hint =
+			incompleteWikiHint(cwd) ?? ((await checkWikiStaleness(cwd)).state === "stale" ? STALE_WIKI_REFRESH_HINT : undefined);
 	}
 
 	const committedPancodeMd = pancodeMd as PancodeMdCuration;
