@@ -62,7 +62,7 @@ export const AcpRoutesCapability = Type.Object({ get: Type.Boolean(), set: Type.
 export type AcpRoutesCapability = Static<typeof AcpRoutesCapability>;
 /** `agentCapabilities._meta["pancode/connections"]`. `models` announces `_pancode/models/list` (#61). */
 export const AcpConnectionsCapability = Type.Object(
-	{ list: Type.Boolean(), probe: Type.Boolean(), models: Type.Boolean() },
+	{ list: Type.Boolean(), probe: Type.Boolean(), models: Type.Optional(Type.Boolean()) },
 	closed,
 );
 export type AcpConnectionsCapability = Static<typeof AcpConnectionsCapability>;

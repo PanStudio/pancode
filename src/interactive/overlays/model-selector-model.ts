@@ -17,6 +17,7 @@ import type {
 	ProviderModelSource,
 	RuntimeCapabilityDecision,
 	RuntimeResolutionDiagnostic,
+	ThinkingLevel,
 } from "../../domains/providers/index.js";
 import {
 	hasLiveModelCatalog,
@@ -54,6 +55,7 @@ export interface ModelRow extends PickerRow {
 	capabilities: CapabilityFlags;
 	capabilityDecisions?: RuntimeCapabilityDecision;
 	thinking?: string;
+	thinkingEffectiveLevel?: ThinkingLevel;
 	/** Why this model runs another level than the one asked for. */
 	thinkingNote?: string | null;
 	streaming?: boolean;
@@ -61,6 +63,8 @@ export interface ModelRow extends PickerRow {
 	scoped: boolean;
 	favorite?: boolean;
 	defaultModel?: boolean;
+	recent?: boolean;
+	focusPinned?: boolean;
 }
 
 export interface ModelOverlaySummary {
@@ -215,12 +219,15 @@ export function buildModelItems(deps: PickerRowsInput): ModelItemsResult {
 			capabilities: entry.capabilities,
 			capabilityDecisions: entry.capabilityDecisions,
 			thinking: entry.thinking,
+			...(entry.thinkingEffectiveLevel !== undefined ? { thinkingEffectiveLevel: entry.thinkingEffectiveLevel } : {}),
 			thinkingNote: entry.thinkingNote,
 			streaming: entry.streaming,
 			diagnostics: entry.diagnostics,
 			scoped: entry.scoped,
 			...(favorite ? { favorite: true } : {}),
 			...(defaultModel ? { defaultModel: true } : {}),
+			...(entry.recent ? { recent: true } : {}),
+			...(entry.focusPinned ? { focusPinned: true } : {}),
 		};
 	});
 	const summary = buildSummary(rows, connections.size, activeRef);

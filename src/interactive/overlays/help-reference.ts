@@ -247,12 +247,23 @@ export function openHelpOverlay(
 				detailFormat: "rows",
 				detail: (width) => {
 					const warnings: string[] = [];
+					const terminal = manager.platformWarnings()[0]?.terminal ?? "this terminal";
 					// Read per-action reachability directly so folded default Alt host warnings still appear per row (#59).
 					if (!reach.arrives) {
-						const directKeys = manager.getKeys(row.id).map(formatKey).join(" / ");
-						const terminal = manager.platformWarnings()[0]?.terminal ?? "this terminal";
+						const directKeys = manager.getKeys(row.id).map(formatKey);
 						const reason = reach.reason ? `: ${reach.reason}` : "";
-						warnings.push(`${directKeys} does not arrive in ${terminal}${reason}. Use ${manager.actionLabel(row.id)}.`);
+						const alternative = manager.actionLabel(row.id);
+						const directSet = new Set(directKeys);
+						const guidance =
+							alternative !== "unbound; see /help" && !directSet.has(formatKey(alternative))
+								? ` Use ${alternative}.`
+								: " Rebind in settings.yaml.";
+						warnings.push(`${directKeys.join(" / ")} does not arrive in ${terminal}${reason}.${guidance}`);
+					} else if (reach.unreachableKeys !== undefined && reach.unreachableKeys.length > 0) {
+						const blockedKeys = reach.unreachableKeys.map((entry) => formatKey(entry.key)).join(" / ");
+						const firstReason = reach.unreachableKeys[0]?.reason;
+						const reason = firstReason ? `: ${firstReason}` : "";
+						warnings.push(`${blockedKeys} does not arrive in ${terminal}${reason}. Use ${manager.actionLabel(row.id)}.`);
 					}
 					for (const conflict of conflicts.filter((entry) => entry.keybindings.includes(row.id))) {
 						const appOrder = ["pancode.leader", ...CLOSED_ACTION_ORDER, ...GLOBAL_ACTION_ORDER].filter((id) =>

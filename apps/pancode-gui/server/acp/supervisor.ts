@@ -805,10 +805,25 @@ export class Supervisor {
 		const config = this.snapshot(id).config;
 		const option = config?.options.find((row) => row.id === body.configId);
 		if (!option) throw new AppProblem("conflict", "This PanCode build does not offer that conversation control.");
-		if (Buffer.byteLength(body.value) > 256 || !option.options.some((row) => row.value === body.value))
+		if (Buffer.byteLength(body.value) > 256)
 			throw new AppProblem("validation", "Choose a value PanCode reports for this conversation.");
+		const listed = option.options.some((row) => row.value === body.value);
 		this.configuring.add(id);
 		try {
+			if (!listed) {
+				const connection =
+					config?.options.find((row) => row.id === "connection")?.currentValue ?? config?.connection ?? null;
+				const allowed =
+					body.configId === "model" &&
+					entry.client.capabilities.connections?.models === true &&
+					(await this.models(id)).rows.some(
+						(row) =>
+							row.selectable &&
+							row.model === body.value &&
+							(connection !== null ? row.connection === connection : row.connectionActive),
+					);
+				if (!allowed) throw new AppProblem("validation", "Choose a value PanCode reports for this conversation.");
+			}
 			const next = await entry.client.setConfig(id, body);
 			this.publish({ type: "session.configured", payload: { resource: id, revision: this.revision(id), config: next } });
 			return next;

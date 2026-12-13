@@ -251,7 +251,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 						? value
 						: session.model && models.includes(session.model)
 							? session.model
-							: defaultModel;
+							: (defaultModel ?? models[0]);
 				if (!model || (!models.includes(model) && !(connection === session.connection && model === session.model)))
 					throw modelNotDeclared(connection, model, models);
 				try {

@@ -101,6 +101,28 @@ export function claimComponentRestore(bundleInstall: boolean): boolean {
 	}
 }
 
+function unclaimedTransition(parsed: unknown): UpgradeTransition | null {
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+	const { version, upgradedFrom, noticedVersion } = parsed as Record<string, unknown>;
+	if (typeof version !== "string" || typeof upgradedFrom !== "string") return null;
+	if (upgradedFrom === version || noticedVersion === version) return null;
+	return { from: upgradedFrom, to: version };
+}
+
+/**
+ * The unclaimed version transition in `home.json`, or null, without stamping `noticedVersion`.
+ * Callers whose display may be blocked peek first and call `takeUpgradeNotice()` only once the
+ * notice is shown or intentionally suppressed.
+ */
+export function peekUpgradeNotice(): UpgradeTransition | null {
+	const path = join(pancodeStatePath(), "home.json");
+	try {
+		return unclaimedTransition(JSON.parse(readFileSync(path, "utf8")));
+	} catch {
+		return null;
+	}
+}
+
 /**
  * The version transition the operator has not been told about yet, or null.
  * `initializePancodeHome` refreshes `home.json` silently on every boot, so by
@@ -117,18 +139,17 @@ export function takeUpgradeNotice(): UpgradeTransition | null {
 			path,
 			() => {
 				let raw: Record<string, unknown>;
+				let transition: UpgradeTransition | null;
 				try {
 					const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-					if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+					transition = unclaimedTransition(parsed);
+					if (transition === null) return null;
 					raw = parsed as Record<string, unknown>;
 				} catch {
 					return null;
 				}
-				const { version, upgradedFrom, noticedVersion } = raw;
-				if (typeof version !== "string" || typeof upgradedFrom !== "string") return null;
-				if (upgradedFrom === version || noticedVersion === version) return null;
 				try {
-					safeResourceWrite(path, `${JSON.stringify({ ...raw, noticedVersion: version }, null, 2)}\n`, {
+					safeResourceWrite(path, `${JSON.stringify({ ...raw, noticedVersion: transition.to }, null, 2)}\n`, {
 						encoding: "utf8",
 						mode: 0o600,
 					});
@@ -137,7 +158,7 @@ export function takeUpgradeNotice(): UpgradeTransition | null {
 					// A record that cannot be rewritten still gets its notice; it will
 					// repeat on the next boot, which is the lesser wrong against silence.
 				}
-				return { from: upgradedFrom, to: version };
+				return transition;
 			},
 			// A second interactive boot must never stall for a notice. If the
 			// metadata is busy, that other process will claim it.

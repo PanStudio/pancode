@@ -798,8 +798,10 @@ function renderKeyWhisperRow(
 		const stopping = state.status.phase === "cancelling" || keyContext === "stopping";
 		const queued = state.keyHintFacts?.queued ?? 0;
 		const workers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
+		const backgroundable = state.keyHintFacts?.backgroundable === true;
 		const queueKey = actionKeyLabel("pancode.queue.open");
 		const fleetKey = actionKeyLabel("pancode.panel.agents");
+		const backgroundKey = backgroundable ? actionKeyLabel("pancode.dispatch.background") : null;
 		const isShell = keyContext === "shell";
 		const isHold = keyContext === "hold" || keyContext === "hold-empty";
 		// A focused rail takes Enter and Esc, so the run's steer and cancel keys would be false here.
@@ -815,10 +817,12 @@ function renderKeyWhisperRow(
 						? [
 								...(width >= 80 ? [theme.fg("keyboardHint", width >= 96 ? "Enter holds message" : "Enter holds")] : []),
 								theme.style("keyboardHint", "Esc cancels", { bold: true }),
+								...(backgroundKey ? [theme.fg("keyboardHint", `${backgroundKey} background`)] : []),
 							]
 						: [
 								theme.fg("keyboardHint", "Enter steers"),
 								theme.style("keyboardHint", "Esc cancels", { bold: true }),
+								...(backgroundKey ? [theme.fg("keyboardHint", `${backgroundKey} background`)] : []),
 								// Top rail owns `<queueKey> review` from 60 cols; Fleet band owns `<fleetKey> detail` while visible.
 								...(queued > 0 && queueKey && width < FOOTER_NARROW_CELLS
 									? [theme.fg("keyboardHint", `${queueKey} queue`)]
@@ -1228,6 +1232,7 @@ export function renderStatusLineParts(
 					deckOpen ? 1 : 0,
 					keyContext,
 					state.keyHintFacts?.queued ?? 0,
+					state.keyHintFacts?.backgroundable ? 1 : 0,
 					// The focused rail's selection and the live arrow targets change the hint row without a facts revision.
 					JSON.stringify([state.keyHintFacts?.focus ?? null, state.keyHintFacts?.edges ?? null]),
 					state.welcomeVisible ? 1 : 0,

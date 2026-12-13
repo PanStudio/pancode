@@ -10,6 +10,7 @@ import { findToolCallMessage, observedToolCallOrigin, toolCallBatch } from "../.
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { routeCallsPerRound, turnBudgetWidthScale } from "../../core/turn-budget-width.js";
+import { isRecord } from "../../core/type-guards.js";
 import {
 	acceptsImageInput,
 	modelCandidatesForStatus,
@@ -106,6 +107,62 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
 	};
 }
 
+interface ChainWriteInfo {
+	writingStepIds: Set<string>;
+	hasWritingStep: boolean;
+}
+
+function chainWriteInfoFromArgs(args: unknown): ChainWriteInfo | null {
+	if (!isRecord(args) || args.op !== "chain") return null;
+	const writingStepIds = new Set<string>();
+	if (Array.isArray(args.steps)) {
+		const used = new Set<string>();
+		for (const step of args.steps) {
+			if (isRecord(step) && typeof step.id === "string" && step.id.trim().length > 0) used.add(step.id.trim());
+		}
+		for (let index = 0; index < args.steps.length; index += 1) {
+			const step = args.steps[index];
+			if (!isRecord(step) || typeof step.capability !== "string") continue;
+			let id: string;
+			if (typeof step.id === "string" && step.id.trim().length > 0) {
+				id = step.id.trim();
+			} else {
+				id = `s${index + 1}`;
+				for (let n = 2; used.has(id); n += 1) id = `s${index + 1}_${n}`;
+				used.add(id);
+			}
+			const { toolName, args: stepArgs } = effectiveToolCall(step.capability, step.args);
+			if (mutationPathsForTool(toolName, stepArgs).length > 0) writingStepIds.add(id);
+		}
+	}
+	return { writingStepIds, hasWritingStep: writingStepIds.size > 0 };
+}
+
+function chainResultWrote(details: unknown, info: ChainWriteInfo | undefined): boolean {
+	if (isRecord(details)) {
+		if (Array.isArray(details.chainResults)) {
+			for (const child of details.chainResults.slice(0, 16)) {
+				if (!isRecord(child) || child.isError === true || typeof child.capability !== "string") continue;
+				if (isRecord(child.args)) {
+					const { toolName, args } = effectiveToolCall(child.capability, child.args);
+					if (mutationPathsForTool(toolName, args).length > 0) return true;
+				}
+				if (typeof child.id === "string" && info?.writingStepIds.has(child.id)) return true;
+			}
+			return false;
+		}
+		if (Array.isArray(details.steps)) {
+			for (const row of details.steps.slice(0, 16)) {
+				if (!isRecord(row) || row.isError === true) continue;
+				if (row.kind !== "ok" && !(row.kind === undefined && row.isError === false)) continue;
+				if (typeof row.id === "string" && info?.writingStepIds.has(row.id)) return true;
+			}
+			return false;
+		}
+	}
+	return info?.hasWritingStep === true;
+}
+
 /**
  * Whether the user turn holding `messages[index]` made a successful state-changing call before it: a write, edit,
  * artifact or a shell command with a write or delete target whose result is not an error. A short closing line after
@@ -113,9 +170,10 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
  */
 function turnWroteBefore(messages: ReadonlyArray<unknown>, index: number): boolean {
 	const writing = new Set<string>();
+	const chainCalls = new Map<string, ChainWriteInfo>();
 	for (let cursor = userTurnStartIndex(messages, index); cursor < index; cursor += 1) {
 		const message = messages[cursor] as
-			| { role?: unknown; content?: unknown; toolCallId?: unknown; isError?: unknown }
+			| { role?: unknown; content?: unknown; toolCallId?: unknown; isError?: unknown; details?: unknown }
 			| null
 			| undefined;
 		if (message?.role === "assistant" && Array.isArray(message.content)) {
@@ -127,15 +185,20 @@ function turnWroteBefore(messages: ReadonlyArray<unknown>, index: number): boole
 			}>) {
 				if (block?.type !== "toolCall" || typeof block.id !== "string" || typeof block.name !== "string") continue;
 				const { toolName, args } = effectiveToolCall(block.name, block.arguments);
-				if (mutationPathsForTool(toolName, args).length > 0) writing.add(block.id);
+				if (mutationPathsForTool(toolName, args).length > 0) {
+					writing.add(block.id);
+				} else if (toolName === ToolNames.Gateway) {
+					const chainInfo = chainWriteInfoFromArgs(args);
+					if (chainInfo !== null) chainCalls.set(block.id, chainInfo);
+				}
 			}
-		} else if (
-			message?.role === "toolResult" &&
-			message.isError !== true &&
-			typeof message.toolCallId === "string" &&
-			writing.has(message.toolCallId)
-		)
-			return true;
+		} else if (message?.role === "toolResult" && message.isError !== true && typeof message.toolCallId === "string") {
+			if (writing.has(message.toolCallId)) return true;
+			const chainInfo = chainCalls.get(message.toolCallId);
+			if (chainInfo !== undefined || (isRecord(message.details) && message.details.op === "chain")) {
+				if (chainResultWrote(message.details, chainInfo)) return true;
+			}
+		}
 	}
 	return false;
 }

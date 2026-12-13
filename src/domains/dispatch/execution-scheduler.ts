@@ -862,8 +862,11 @@ export async function executePlan(
 									codeAbort.signal,
 								);
 								owned.assignmentId = handle.assignmentId;
-								memberIds.add(handle.assignmentId);
-								if (collectiveKey !== null) adapter.collectives?.bindRun(collectiveKey, handle.assignmentId);
+								// Synthetic canceled handles represent queued steps aborted before launch, never live runs.
+								if (!handle.assignmentId.startsWith("canceled-")) {
+									memberIds.add(handle.assignmentId);
+									if (collectiveKey !== null) adapter.collectives?.bindRun(collectiveKey, handle.assignmentId);
+								}
 								const terminal = handle.result.then(
 									(result) => {
 										// Preserve receipt references and output; this overlay records

@@ -15,9 +15,15 @@ import { announce } from "../interaction/announcer.js";
 import { modelRefusalChoices } from "../pages/model-picker-model.js";
 import { ModelList } from "./ModelList.js";
 import type { ModelListPick, ModelListState } from "./model-list-model.js";
-import { asThinkingLevel, initialModelListState, pickSelectedModel, selectedModelRow } from "./model-list-model.js";
+import {
+	asThinkingLevel,
+	initialModelListState,
+	modelListChanges,
+	pickSelectedModel,
+	selectedModelRow,
+} from "./model-list-model.js";
 import type { RouteDraft } from "./route-picker-model.js";
-import { conversationChanges, routeDraft } from "./route-picker-model.js";
+import { routeDraft } from "./route-picker-model.js";
 
 interface ApplyRequest {
 	readonly draft: RouteDraft;
@@ -44,11 +50,14 @@ export function RouteForm({
 	const input = { params: { id: sessionId }, query: {}, body: {} };
 	const recoveryId = useId();
 	const scopeId = useId();
+	const reported = routeDraft(undefined, config, "conversation");
+	const hasConnectionControl = config?.options.some((opt) => opt.id === "connection") ?? false;
+	const unboundConnection = !hasConnectionControl && reported?.connection === "";
 	// Fetch once when the form opens and never refetch while open, so rows stay still while choosing (#61).
 	const models = useQuery({
 		queryKey: ["session-models", sessionId],
 		queryFn: () => client.call(routes.sessionModels, input),
-		enabled: modelsAvailable,
+		enabled: modelsAvailable && !unboundConnection,
 		staleTime: Number.POSITIVE_INFINITY,
 		gcTime: 0,
 		refetchOnWindowFocus: false,
@@ -59,20 +68,25 @@ export function RouteForm({
 	const [editedState, setEditedState] = useState<ModelListState | null>(null);
 	const [failedDraft, setFailedDraft] = useState<RouteDraft | null>(null);
 	const [recoveryRequired, setRecoveryRequired] = useState(false);
-	const reported = routeDraft(undefined, config, "conversation");
 	const activeThinking = asThinkingLevel(reported?.thinking);
 	const rows = models.data?.rows ?? [];
-	const listState = editedState ?? (models.data ? initialModelListState(rows, activeThinking) : null);
+	const listState = unboundConnection
+		? null
+		: (editedState ?? (models.data ? initialModelListState(rows, activeThinking) : null));
 
 	const refresh = useMutation({
 		meta: { errorSurface: "inline" },
 		mutationFn: async () => {
 			await queries.cancelQueries({ queryKey: ["session", sessionId], exact: true });
-			return queries.fetchQuery({
+			const snapshot = await queries.fetchQuery({
 				...sessionQuery(client, sessionId),
 				staleTime: 0,
 				retry: false,
 			});
+			if (modelsAvailable && !unboundConnection) {
+				await queries.invalidateQueries({ queryKey: ["session-models", sessionId], exact: true });
+			}
+			return snapshot;
 		},
 		onSuccess: () => setRecoveryRequired(false),
 	});
@@ -82,7 +96,7 @@ export function RouteForm({
 		retry: false,
 		mutationFn: async (request: ApplyRequest) => {
 			if (!reported) throw new Error("Read the conversation controls before applying a model.");
-			for (const body of conversationChanges(request.draft, reported, request.thinkingLevels))
+			for (const body of modelListChanges(request.draft, reported, request.thinkingLevels))
 				await client.call(routes.setSessionConfig, { ...input, body });
 			await queries.invalidateQueries({ queryKey: ["session", sessionId] });
 		},
@@ -115,7 +129,7 @@ export function RouteForm({
 	const selectedRow = listState ? selectedModelRow(rows, listState) : null;
 	const pick = listState ? pickSelectedModel(listState, rows, activeThinking) : null;
 	const draft = pick ? draftFromPick(pick) : null;
-	const changed = draft !== null && conversationChanges(draft, reported, selectedRow?.thinkingLevels).length > 0;
+	const changed = draft !== null && modelListChanges(draft, reported, selectedRow?.thinkingLevels).length > 0;
 	const refusal = save.error instanceof ApiProblem ? (save.error.problem.modelSelection ?? null) : null;
 	const recoveryConnection = failedDraft?.connection ?? draft?.connection ?? reported.connection;
 	const recoveryModels = modelRefusalChoices(refusal, recoveryConnection);
@@ -126,7 +140,7 @@ export function RouteForm({
 		if (locked) return;
 		const nextDraft = draftFromPick(picked);
 		const row = rows.find((item) => item.connection === picked.connection && item.model === picked.model);
-		const changes = conversationChanges(nextDraft, reported, row?.thinkingLevels);
+		const changes = modelListChanges(nextDraft, reported, row?.thinkingLevels);
 		if (changes.length === 0) {
 			onDone();
 			return;
@@ -138,6 +152,7 @@ export function RouteForm({
 	};
 
 	const handleListChange = (next: ModelListState) => {
+		if (locked) return;
 		setEditedState(next);
 		setFailedDraft(null);
 		save.reset();
@@ -146,7 +161,21 @@ export function RouteForm({
 	return (
 		<div className="route-picker__panel">
 			<p className="route-picker__title">Model for the next request</p>
-			{!modelsAvailable ? (
+			{unboundConnection ? (
+				<p>
+					This conversation has no connection bound.{" "}
+					<Link
+						to={
+							workspaceId
+								? `/settings/connections?${new URLSearchParams({ workspace: workspaceId })}`
+								: "/settings/connections"
+						}
+					>
+						Manage saved connections
+					</Link>{" "}
+					to configure one, then start a new conversation.
+				</p>
+			) : !modelsAvailable ? (
 				<p>This PanCode build does not expose the model picker list.</p>
 			) : models.isPending ? (
 				<p>Reading available models…</p>
@@ -238,6 +267,9 @@ export function RouteForm({
 							setEditedState(null);
 							setFailedDraft(null);
 							save.reset();
+							if (modelsAvailable && !unboundConnection) {
+								void queries.invalidateQueries({ queryKey: ["session-models", sessionId], exact: true });
+							}
 						}}
 					>
 						Use current controls

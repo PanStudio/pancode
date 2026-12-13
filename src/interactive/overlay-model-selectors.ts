@@ -252,7 +252,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			deps.providers,
 			ref.connection,
 			ref.model,
-			(liveSettings ? mainRoute(liveSettings)?.thinkingLevel : null) ?? "off",
+			(liveSettings ? mainRoute(liveSettings)?.thinkingLevel : null) ?? ref.thinkingLevel ?? "low",
 		);
 		const thinking = runtime?.thinking;
 		// The rail's words for the same fact: `thinking on (medium runs as on)` made the reader decode a mapping (TY05).
@@ -278,7 +278,14 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		// Sized once per open, as the card did: the detail renders every frame and the history does not grow under the picker.
 		const history = deps.historyTokens?.();
 		const switchCosts = new Map<string, string | null>();
-		deps.transitions.handle = openModel(deps.tui, {
+		let refreshed = false;
+		let skipCloseRefresh = false;
+		const refreshOnceOnClose = (): void => {
+			if (refreshed || skipCloseRefresh) return;
+			refreshed = true;
+			refreshProvidersInBackground();
+		};
+		const handle = openModel(deps.tui, {
 			settings,
 			...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 			...(deps.routeMoveWait ? { turnEffect: () => modelListTurnEffect(deps.routeMoveWait?.() ?? "idle") } : {}),
@@ -286,10 +293,12 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			...(initialSelection ? { initialSelection } : {}),
 			// Enter uses the pick for this session; `s` opens the card that saves it.
 			onSelect: (ref) => {
+				skipCloseRefresh = true;
 				deps.closeOverlay();
 				applyModelScope(ref, "session");
 			},
 			onSave: (ref) => {
+				skipCloseRefresh = true;
 				deps.closeOverlay();
 				openModelScopeState(ref, () => openModelOverlayState(`${ref.connection}/${ref.model}`), true);
 			},
@@ -316,9 +325,16 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			},
 			onClose: () => {
 				deps.closeOverlay();
-				refreshProvidersInBackground();
+				refreshOnceOnClose();
 			},
 		});
+		deps.transitions.handle = {
+			...handle,
+			hide(): void {
+				handle.hide();
+				refreshOnceOnClose();
+			},
+		};
 		deps.tui.requestRender();
 	};
 
@@ -394,7 +410,14 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		deps.transitions.state = "model";
 		const currentRef =
 			initialSelection ?? (row.target?.model ? `${row.target.connection}/${row.target.model}` : undefined);
-		deps.transitions.handle = openModel(deps.tui, {
+		let refreshed = false;
+		let skipCloseRefresh = false;
+		const refreshOnceOnClose = (): void => {
+			if (refreshed || skipCloseRefresh) return;
+			refreshed = true;
+			refreshProvidersInBackground();
+		};
+		const handle = openModel(deps.tui, {
 			settings,
 			...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 			providers: deps.providers,
@@ -404,6 +427,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			allowAllRuntimes: row.group !== "main",
 			...(currentRef ? { initialSelection: currentRef } : {}),
 			onSelect: (ref) => {
+				skipCloseRefresh = true;
 				deps.closeOverlay();
 				openModelScopeState(
 					{ ...ref, role: row.role },
@@ -414,10 +438,17 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			},
 			onClose: () => {
 				deps.closeOverlay();
-				refreshProvidersInBackground();
+				refreshOnceOnClose();
 				openRoutesOverlayState(row.role);
 			},
 		});
+		deps.transitions.handle = {
+			...handle,
+			hide(): void {
+				handle.hide();
+				refreshOnceOnClose();
+			},
+		};
 		deps.tui.requestRender();
 	};
 

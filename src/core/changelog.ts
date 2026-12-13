@@ -15,6 +15,47 @@ export function compareTriples(a: Triple, b: Triple): number {
 	return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 }
 
+interface ParsedVersion {
+	triple: Triple;
+	prerelease: readonly string[];
+}
+
+function parseVersion(version: string): ParsedVersion | null {
+	const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?/u.exec(version.trim());
+	if (!match) return null;
+	return {
+		triple: [Number(match[1]), Number(match[2]), Number(match[3])],
+		prerelease: match[4] ? match[4].split(".") : [],
+	};
+}
+
+function compareParsedVersions(a: ParsedVersion, b: ParsedVersion): number {
+	const byTriple = compareTriples(a.triple, b.triple);
+	if (byTriple !== 0) return byTriple;
+	if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0;
+	if (a.prerelease.length === 0) return 1;
+	if (b.prerelease.length === 0) return -1;
+	const shared = Math.min(a.prerelease.length, b.prerelease.length);
+	for (let i = 0; i < shared; i++) {
+		const idA = a.prerelease[i] ?? "";
+		const idB = b.prerelease[i] ?? "";
+		if (idA === idB) continue;
+		const numA = /^\d+$/u.test(idA);
+		const numB = /^\d+$/u.test(idB);
+		if (numA && numB) return Number(idA) - Number(idB);
+		if (numA !== numB) return numA ? -1 : 1;
+		return idA < idB ? -1 : 1;
+	}
+	return a.prerelease.length - b.prerelease.length;
+}
+
+function compareVersions(a: string, b: string): number {
+	const parsedA = parseVersion(a);
+	const parsedB = parseVersion(b);
+	if (parsedA === null || parsedB === null) return 0;
+	return compareParsedVersions(parsedA, parsedB);
+}
+
 interface ChangelogSection {
 	heading: string;
 	version: string;
@@ -37,11 +78,9 @@ export function changelogSections(changelog: string, range?: { from: string; to:
 		else sections.at(-1)?.lines.push(line);
 	}
 	if (!range) return sections;
-	const from = versionTriple(range.from);
-	const to = versionTriple(range.to);
-	if (from === null || to === null) return [];
+	if (parseVersion(range.from) === null || parseVersion(range.to) === null) return [];
 	return sections.filter(
-		(section) => compareTriples(section.triple, from) > 0 && compareTriples(section.triple, to) <= 0,
+		(section) => compareVersions(section.version, range.from) > 0 && compareVersions(section.version, range.to) <= 0,
 	);
 }
 
@@ -87,7 +126,9 @@ export function readPackagedChangelog(): string | null {
 /**
  * The `### What's new` Markdown body of each matching release section, newest first (#54).
  * With a range, every section newer than `from` up to `to` that carries a block; without a
- * range, only the newest section at or below the running version that carries a block.
+ * range, the running version's own section (or empty when that section carries no block),
+ * falling back to the newest section at or below the running version only when the running
+ * version has no section in the changelog.
  */
 export function whatsNewSections(changelog: string, range?: { from: string; to: string }): WhatsNewSection[] {
 	if (range !== undefined) {
@@ -98,9 +139,20 @@ export function whatsNewSections(changelog: string, range?: { from: string; to: 
 		}
 		return result;
 	}
-	const running = versionTriple(readPancodeVersion());
-	for (const section of changelogSections(changelog)) {
-		if (running !== null && compareTriples(section.triple, running) > 0) continue;
+	const runningVersion = readPancodeVersion();
+	const running = versionTriple(runningVersion);
+	const sections = changelogSections(changelog);
+	if (running !== null) {
+		const current =
+			sections.find((section) => compareVersions(section.version, runningVersion) === 0) ??
+			sections.find((section) => compareTriples(section.triple, running) === 0);
+		if (current !== undefined) {
+			const markdown = extractWhatsNew(current.lines);
+			return markdown !== null ? [{ version: current.version, date: current.date, markdown }] : [];
+		}
+	}
+	for (const section of sections) {
+		if (running !== null && compareVersions(section.version, runningVersion) > 0) continue;
 		const markdown = extractWhatsNew(section.lines);
 		if (markdown !== null) return [{ version: section.version, date: section.date, markdown }];
 	}

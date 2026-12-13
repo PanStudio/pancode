@@ -613,7 +613,41 @@ async function runToolProbeForConnection(
 	return out;
 }
 
-function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
+function sameStringArray(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
+
+function connectionStatusDiffers(previous: ConnectionStatus | undefined, next: ConnectionStatus): boolean {
+	if (previous === undefined) return true;
+	if (
+		previous.runtime !== next.runtime ||
+		previous.available !== next.available ||
+		previous.reason !== next.reason ||
+		previous.contextWindowProvenance !== next.contextWindowProvenance ||
+		previous.discoveredModelsSource !== next.discoveredModelsSource ||
+		previous.health.status !== next.health.status ||
+		previous.health.lastCheckAt !== next.health.lastCheckAt ||
+		previous.health.lastError !== next.health.lastError ||
+		previous.health.latencyMs !== next.health.latencyMs ||
+		previous.health.credentialRefused !== next.health.credentialRefused
+	) {
+		return true;
+	}
+	if (!sameStringArray(previous.discoveredModels, next.discoveredModels)) return true;
+	return (
+		JSON.stringify(previous.connection) !== JSON.stringify(next.connection) ||
+		JSON.stringify(previous.capabilities) !== JSON.stringify(next.capabilities) ||
+		JSON.stringify(previous.discoveredModelLabels ?? null) !== JSON.stringify(next.discoveredModelLabels ?? null) ||
+		JSON.stringify(previous.discoveredModelCreatedAt ?? null) !== JSON.stringify(next.discoveredModelCreatedAt ?? null) ||
+		JSON.stringify(previous.probeNotes ?? null) !== JSON.stringify(next.probeNotes ?? null)
+	);
+}
+
+function createAuthContract(authStore: AuthStore, onAuthChanged?: () => void): ProvidersContract["auth"] {
 	return {
 		statusForConnection(connection, runtime) {
 			if (!connectionRequiresAuth(connection, runtime)) {
@@ -639,15 +673,19 @@ function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
 		},
 		setApiKey(providerId, key) {
 			authStore.setApiKey(providerId, key);
+			onAuthChanged?.();
 		},
 		remove(providerId) {
 			authStore.remove(providerId);
+			onAuthChanged?.();
 		},
-		login(providerId, callbacks) {
-			return authStore.login(providerId, callbacks);
+		async login(providerId, callbacks) {
+			await authStore.login(providerId, callbacks);
+			onAuthChanged?.();
 		},
 		logout(providerId) {
 			authStore.logout(providerId);
+			onAuthChanged?.();
 		},
 		damageReason() {
 			return authStore.damageReason();
@@ -657,6 +695,7 @@ function createAuthContract(authStore: AuthStore): ProvidersContract["auth"] {
 		},
 		setRuntimeOverrideForConnection(connection, _runtime, key) {
 			authStore.setRuntimeOverride(connection.id, key);
+			onAuthChanged?.();
 		},
 	};
 }
@@ -747,7 +786,7 @@ export function createProvidersBundle(
 		if (!live || typeof probeRuntime !== "function") {
 			const status = buildStatus(connection, desc, null, previous);
 			statuses.set(connection.id, status);
-			catalogRevision++;
+			if (connectionStatusDiffers(previous, status)) catalogRevision++;
 			// A runtime with nothing to probe still answers whether the connection is reachable (its credential, say).
 			releaseResidentColdRoutes(status);
 			return status;
@@ -834,7 +873,11 @@ export function createProvidersBundle(
 						if (!currentProbeConnection(connection)) return null;
 						if (result.reasoning === true && !result.error) {
 							note(`Reasoning qualification observed reasoning output for '${candidateModelId}'.`);
-							reasoningCache.set(reasoningCacheKey(connection.id, candidateModelId), true);
+							const key = reasoningCacheKey(connection.id, candidateModelId);
+							if (!reasoningCache.has(key)) {
+								reasoningCache.set(key, true);
+								catalogRevision++;
+							}
 							const capabilityModelId = probeResult.capabilityModelId ?? null;
 							if (capabilityModelId === null || capabilityModelId === candidateModelId) {
 								probeResult = {
@@ -1090,7 +1133,9 @@ export function createProvidersBundle(
 		probeReasoningForModel(connectionId, modelId, options) {
 			return probeReasoningForModelInternal(connectionId, modelId, options);
 		},
-		auth: createAuthContract(authStore),
+		auth: createAuthContract(authStore, () => {
+			catalogRevision++;
+		}),
 		knowledgeBase: kb,
 		modelTierOverride(wireModelId) {
 			return (options.getSettings?.() ?? readConfig()).models?.[wireModelId]?.tier ?? null;

@@ -81,11 +81,21 @@ function useWhatsNew(
 	const [manualOpen, setManualOpen] = useState(false);
 	const [returnFocus, setReturnFocus] = useState<HTMLElement | null>(null);
 	useEffect(() => {
-		if (runningVersion === null || seen !== null) return;
+		const onStorage = (event: StorageEvent) => {
+			if (event.key !== WHATS_NEW_SEEN_PREF && event.key !== null) return;
+			setSeen(event.key === null ? readPref(WHATS_NEW_SEEN_PREF) : event.newValue);
+		};
+		window.addEventListener("storage", onStorage);
+		return () => window.removeEventListener("storage", onStorage);
+	}, []);
+	// Re-read storage before opening the automatic dialog so another tab's dismissal wins immediately (#54).
+	const effectiveSeen = readPref(WHATS_NEW_SEEN_PREF) ?? seen;
+	useEffect(() => {
+		if (runningVersion === null || effectiveSeen !== null) return;
 		// A browser with no stored version is not an upgrade; record the running version and stay quiet (#54).
 		writePref(WHATS_NEW_SEEN_PREF, runningVersion);
 		setSeen(runningVersion);
-	}, [runningVersion, seen]);
+	}, [runningVersion, effectiveSeen]);
 	useEffect(
 		() =>
 			onWhatsNewRequest((from) => {
@@ -94,11 +104,17 @@ function useWhatsNew(
 			}),
 		[opener],
 	);
-	const since = runningVersion !== null ? whatsNewSince(seen, runningVersion) : null;
+	const since = runningVersion !== null ? whatsNewSince(effectiveSeen, runningVersion) : null;
 	const auto = useQuery({
 		...whatsNewQuery(client, since ?? ""),
 		enabled: runningVersion !== null && !wizardOpen && since !== null,
 	});
+	useEffect(() => {
+		if (runningVersion === null || since === null || auto.data?.enabled !== false) return;
+		// Advance the seen marker while `interface.whatsNew` is off so re-enabling on this version stays quiet (#54).
+		writePref(WHATS_NEW_SEEN_PREF, runningVersion);
+		setSeen(runningVersion);
+	}, [runningVersion, since, auto.data?.enabled]);
 	const manual = useQuery({
 		...whatsNewQuery(client),
 		enabled: manualOpen && runningVersion !== null,

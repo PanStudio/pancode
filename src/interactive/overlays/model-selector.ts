@@ -140,6 +140,7 @@ function renderModelOverlayLines(input: {
 	selectionError?: string | null;
 	switchCost?: (ref: ModelSelection) => string | null;
 	selectedThinkingLevel?: ThinkingLevel;
+	thinkingChosen?: boolean;
 	preFiltered?: { allCount: number; matches: ModelTableEntry[]; hidden: number; selectableFiltered: number };
 }): string[] {
 	const width = Math.max(1, input.width);
@@ -187,7 +188,15 @@ function renderModelOverlayLines(input: {
 			? input.switchCost({ connection: selected.connection, model: selected.model })
 			: null;
 	const naturalDetail = selected
-		? formatModelDetail(selected, width, Number.POSITIVE_INFINITY, cost, detailDepth, input.selectedThinkingLevel).length
+		? formatModelDetail(
+				selected,
+				width,
+				Number.POSITIVE_INFINITY,
+				cost,
+				detailDepth,
+				input.selectedThinkingLevel,
+				input.thinkingChosen,
+			).length
 		: 1;
 	// Header, divider, position row and the blank row above the detail.
 	const budget =
@@ -238,7 +247,9 @@ function renderModelOverlayLines(input: {
 	if (spare >= 3) lines.push("");
 	if (selected) {
 		const room = Math.max(1, spare >= 3 ? spare - 1 : spare);
-		lines.push(...formatModelDetail(selected, width, room, cost, detailDepth, input.selectedThinkingLevel));
+		lines.push(
+			...formatModelDetail(selected, width, room, cost, detailDepth, input.selectedThinkingLevel, input.thinkingChosen),
+		);
 	} else lines.push(theme.fg("menuDescription", "no selected model"));
 	return lines.map((line) => padAnsi(line, width, GLYPH.ellipsis));
 }
@@ -326,13 +337,27 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		return this.lifecycle.signal.aborted;
 	}
 
-	private restoreSelection(preferredValue: string | null): void {
+	private restoreSelection(preferredValue: string | null, expandIfHidden = true): void {
 		const matches = this.filteredMatches();
 		if (preferredValue) {
 			const idx = matches.findIndex((entry) => entry.row.value === preferredValue);
 			if (idx >= 0) {
 				this.selectedIndex = idx;
 				return;
+			}
+			if (
+				expandIfHidden &&
+				!this.showAll &&
+				this.query.length === 0 &&
+				this.rows.some((row) => row.value === preferredValue)
+			) {
+				this.showAll = true;
+				this.filterMemo = null;
+				const expandedIdx = this.filteredMatches().findIndex((entry) => entry.row.value === preferredValue);
+				if (expandedIdx >= 0) {
+					this.selectedIndex = expandedIdx;
+					return;
+				}
 			}
 		}
 		this.selectedIndex = 0;
@@ -386,13 +411,14 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		if (picked !== undefined && row.thinkingLevels.includes(picked)) return picked;
 		const active = this.extras.activeThinkingLevel;
 		if (active !== undefined && active !== null && row.thinkingLevels.includes(active)) return active;
-		const current = row.thinkingLevels.find((level) => level === row.thinking);
+		const candidate = row.thinkingEffectiveLevel ?? row.thinking;
+		const current = row.thinkingLevels.find((level) => level === candidate);
 		return current ?? row.thinkingLevels[0];
 	}
 
 	private stepThinking(delta: -1 | 1): void {
 		const row = this.selectedRow();
-		if (!row || row.thinkingLevels.length === 0) return;
+		if (!row || row.thinkingLevels.length <= 1) return;
 		const current = this.effectiveThinkingLevel(row);
 		const index = current !== undefined ? row.thinkingLevels.indexOf(current) : 0;
 		const nextIndex = Math.max(0, Math.min(row.thinkingLevels.length - 1, (index < 0 ? 0 : index) + delta));
@@ -438,7 +464,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		this.showAll = !this.showAll;
 		this.filterMemo = null;
 		// Keep the query and the selected value across Tab; fall back to row 0 only when absent from the new view (#61).
-		this.restoreSelection(current);
+		this.restoreSelection(current, false);
 	}
 
 	private toggleFavorite(): void {
@@ -451,7 +477,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 				row.mark = "favorite";
 				row.short = true;
 			} else if (row.mark === "favorite") {
-				row.mark = row.defaultModel ? "default" : null;
+				row.mark = row.recent ? "recent" : row.defaultModel || row.focusPinned ? "default" : null;
 				if (row.mark === null) row.short = false;
 			}
 		}
@@ -529,6 +555,8 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		const { allCount, matches, hidden, selectableFiltered } = this.filteredSet();
 		const selected = matches[Math.max(0, Math.min(this.selectedIndex, Math.max(0, matches.length - 1)))]?.row ?? null;
 		const selectedThinkingLevel = this.effectiveThinkingLevel(selected);
+		const picked = selected !== null ? this.chosenThinking.get(selected.value) : undefined;
+		const thinkingChosen = picked !== undefined && selected?.thinkingLevels.includes(picked) === true;
 		return renderModelOverlayLines({
 			rows: this.rows,
 			summary: this.summary,
@@ -542,6 +570,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 			selectionError: this.selectionError,
 			preFiltered: { allCount, matches, hidden, selectableFiltered },
 			...(selectedThinkingLevel !== undefined ? { selectedThinkingLevel } : {}),
+			...(thinkingChosen ? { thinkingChosen: true } : {}),
 			...(this.extras.switchCost ? { switchCost: this.extras.switchCost } : {}),
 		});
 	}

@@ -242,11 +242,13 @@ function checkChangeOrDeclared(facts: WorkFacts, contract: GradeContract): RuleC
 		];
 		const uniqueLimits = [...new Set(limits)];
 		// A builder that changed files and declared partly_done solely over typed out_of_scope items
-		// (with no untyped remaining entries and no recorded limitation of another reason) finished its assignment.
+		// (with no untyped remaining entries, no unverified items, and no recorded limitation of another reason)
+		// finished its assignment.
 		if (
 			completion.state === "partly_done" &&
 			changed(facts) &&
 			(completion.remaining?.length ?? 0) === 0 &&
+			(completion.unverified?.length ?? 0) === 0 &&
 			uniqueLimits.length > 0 &&
 			completion.limitations.every((entry) => entry.why === "out_of_scope") &&
 			recordedLimitationsAllOutOfScope(facts)

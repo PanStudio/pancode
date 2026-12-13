@@ -8,7 +8,8 @@
 import type { PancodeSettings } from "../../core/config.js";
 import type { DataClassFact } from "../../core/data-class.js";
 import { dataClassOf } from "../../core/data-class.js";
-import { isSubscriptionRuntime } from "../../core/funding-config.js";
+import type { FundingDefinitions } from "../../core/funding-config.js";
+import { isSubscriptionFundedRoute, resolveFundingBinding } from "../../core/funding-config.js";
 import { listRecentModels } from "../../core/recent-models.js";
 import { mainRoute } from "../../core/route-layers.js";
 import type { RouteTarget } from "../../core/routes.js";
@@ -19,6 +20,7 @@ import { supportsAgentRoleTools } from "./capabilities.js";
 import { resolveEffectivePricing } from "./catalog.js";
 import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { isOrchestratorEligibleRuntime } from "./eligibility.js";
+import { connectionFundingEvidence } from "./funding-evidence.js";
 import type { ProviderModelSource } from "./model-discovery.js";
 import { chatModelCandidatesForStatus, modelListNoteForStatus } from "./model-discovery.js";
 import { thinkingEffectNote } from "./model-runtime-capabilities.js";
@@ -46,11 +48,14 @@ export interface PickerEntry {
 	capabilityDecisions: RuntimeCapabilityDecision;
 	/** The thinking display the runtime resolves for the active level, or "unresolved". */
 	thinking: string;
+	thinkingEffectiveLevel?: ThinkingLevel;
 	thinkingNote: string | null;
 	streaming: boolean;
 	diagnostics: RuntimeResolutionDiagnostic[];
 	scoped: boolean;
 	freeHosted: boolean;
+	recent?: boolean;
+	focusPinned?: boolean;
 }
 
 interface RowRuntimeResolution {
@@ -58,6 +63,7 @@ interface RowRuntimeResolution {
 	capabilities: CapabilityFlags;
 	capabilityDecisions: RuntimeCapabilityDecision;
 	thinking: string;
+	thinkingEffectiveLevel?: ThinkingLevel;
 	thinkingNote: string | null;
 	thinkingLevels: ThinkingLevel[];
 	streaming: boolean;
@@ -100,7 +106,7 @@ function resolveRowRuntimeConnection(input: {
 	const resolution = resolveRuntimeConnection(providersWithStatusFallback(input.providers, input.status), {
 		connectionId: input.status.connection.id,
 		wireModelId: input.wireModelId,
-		requestedThinkingLevel: input.requestedThinkingLevel ?? "off",
+		requestedThinkingLevel: input.requestedThinkingLevel ?? "low",
 		use: "orchestrator",
 		requireTools: true,
 		requireStreaming: true,
@@ -112,6 +118,7 @@ function resolveRowRuntimeConnection(input: {
 			capabilities: resolution.connection.capabilities,
 			capabilityDecisions: resolution.connection.capabilityDecisions,
 			thinking: resolution.connection.modelRuntime.thinking.display,
+			thinkingEffectiveLevel: resolution.connection.modelRuntime.thinking.effectiveLevel,
 			thinkingNote: thinkingEffectNote({
 				...resolution.connection.modelRuntime.thinking,
 				model: resolution.connection.modelRuntime.modelId,
@@ -167,9 +174,27 @@ function getDistinctModelName(id: string, name?: string): string | undefined {
 	return splitModelLabel(trimmed).every(isCovered) ? undefined : trimmed;
 }
 
+function isConnectionSubscriptionFunded(status: ConnectionStatus, fundingDefs?: Readonly<FundingDefinitions>): boolean {
+	const { connection, runtime } = status;
+	const observation =
+		fundingDefs &&
+		connection.funding &&
+		Object.hasOwn(fundingDefs, connection.funding.pool) &&
+		fundingDefs[connection.funding.pool]?.scheme === "detected"
+			? connectionFundingEvidence(connection, runtime ?? undefined).observation
+			: undefined;
+	const funding = fundingDefs ? resolveFundingBinding(fundingDefs, connection.funding, observation) : null;
+	return isSubscriptionFundedRoute({ runtime: runtime ?? connection.runtime, funding });
+}
+
 /** Resolve funding, formatted rate, and free-hosted flag without inferring locality from price (#50, #61). */
-function resolveRowPricing(status: ConnectionStatus, wireModelId: string, dataClass: DataClassFact): RowPricing {
-	if (isSubscriptionRuntime(status.runtime)) {
+function resolveRowPricing(
+	status: ConnectionStatus,
+	wireModelId: string,
+	dataClass: DataClassFact,
+	subscriptionFunded: boolean,
+): RowPricing {
+	if (subscriptionFunded) {
 		const freeHosted =
 			dataClass.class === "hosted" &&
 			(status.connection.pricing === "free" ||
@@ -220,6 +245,13 @@ function buildRecentRankMap(recents: ReadonlyArray<string>): Map<string, number>
 	return ranks;
 }
 
+function eligibleStatuses(input: PickerRowsInput): ConnectionStatus[] {
+	return input.providers.list().filter((status) => {
+		if (status.runtime === null) return false;
+		return input.allowAllRuntimes === true || isOrchestratorEligibleRuntime(status.runtime);
+	});
+}
+
 /** Build every entry now, ordered by orderPickerRows. */
 export function buildPickerEntries(input: PickerRowsInput): PickerEntry[] {
 	const activeMain = input.activeTarget !== undefined ? input.activeTarget : mainRoute(input.settings);
@@ -235,10 +267,7 @@ export function buildPickerEntries(input: PickerRowsInput): PickerEntry[] {
 	const favoriteRank = buildFavoriteRankMap(favorites, cycleSet);
 	const recentRank = buildRecentRankMap(recents);
 	const scopeSet = new Set(cycleSet);
-	const list = input.providers.list().filter((status) => {
-		if (status.runtime === null) return false;
-		return input.allowAllRuntimes === true || isOrchestratorEligibleRuntime(status.runtime);
-	});
+	const list = eligibleStatuses(input);
 	const singleConnection = list.length === 1;
 	const entries: PickerEntry[] = [];
 
@@ -246,15 +275,20 @@ export function buildPickerEntries(input: PickerRowsInput): PickerEntry[] {
 		const { connection } = status;
 		const runtimeName = status.runtime?.displayName ?? connection.runtime;
 		const runtime = shortRuntimeName(runtimeName);
-		const candidates = chatModelCandidatesForStatus(status);
+		const discoveredCandidates = chatModelCandidatesForStatus(status);
 		const sourceNote = modelListNoteForStatus(status);
 		const authText = authLabel(input.providers, status);
 		const connectionActive = connection.id === activeConnection;
+		const subscriptionFunded = isConnectionSubscriptionFunded(status, input.settings.funding);
+		const candidates =
+			connectionActive && activeModel.length > 0 && !discoveredCandidates.some((candidate) => candidate.id === activeModel)
+				? [{ id: activeModel, source: "configured" as const }, ...discoveredCandidates]
+				: discoveredCandidates;
 
 		if (candidates.length === 0) {
 			const fallbackModel = connection.defaultModel?.trim() ?? "";
 			const dataClass = dataClassOf(connection, fallbackModel.length > 0 ? fallbackModel : null, status.runtime?.tier);
-			const pricing = resolveRowPricing(status, fallbackModel, dataClass);
+			const pricing = resolveRowPricing(status, fallbackModel, dataClass, subscriptionFunded);
 			const resolution =
 				fallbackModel.length > 0
 					? resolveRowRuntimeConnection({
@@ -294,6 +328,9 @@ export function buildPickerEntries(input: PickerRowsInput): PickerEntry[] {
 				capabilities,
 				capabilityDecisions: decisions,
 				thinking: resolution?.thinking ?? "unresolved",
+				...(resolution?.thinkingEffectiveLevel !== undefined
+					? { thinkingEffectiveLevel: resolution.thinkingEffectiveLevel }
+					: {}),
 				thinkingNote: resolution?.thinkingNote ?? null,
 				streaming: decisions.streaming,
 				diagnostics: resolution?.diagnostics ?? [
@@ -342,7 +379,7 @@ export function buildPickerEntries(input: PickerRowsInput): PickerEntry[] {
 			}
 
 			const dataClass = dataClassOf(connection, wireModel, status.runtime?.tier);
-			const pricing = resolveRowPricing(status, wireModel, dataClass);
+			const pricing = resolveRowPricing(status, wireModel, dataClass, subscriptionFunded);
 			const label = getDistinctModelName(wireModel, candidate.label);
 			const selectable = !requireTools || supportsAgentRoleTools(decisions);
 
@@ -376,11 +413,16 @@ export function buildPickerEntries(input: PickerRowsInput): PickerEntry[] {
 				capabilities,
 				capabilityDecisions: decisions,
 				thinking: resolution.thinking,
+				...(resolution.thinkingEffectiveLevel !== undefined
+					? { thinkingEffectiveLevel: resolution.thinkingEffectiveLevel }
+					: {}),
 				thinkingNote: resolution.thinkingNote,
 				streaming: resolution.streaming,
 				diagnostics: resolution.diagnostics,
 				scoped,
 				freeHosted: pricing.freeHosted,
+				...(recRank !== undefined ? { recent: true } : {}),
+				...(focusPinned ? { focusPinned: true } : {}),
 			});
 		}
 	}
@@ -399,6 +441,9 @@ function pickerCacheKey(input: PickerRowsInput): string {
 	const modelPicker = input.settings.chat.modelPicker;
 	const recentLimit = modelPicker?.recentLimit ?? 12;
 	const recents = listRecentModels({ limit: recentLimit });
+	const authStates = eligibleStatuses(input).map(
+		(status) => [status.connection.id, authLabel(input.providers, status)] as const,
+	);
 	return JSON.stringify([
 		activeMain?.connection.trim() ?? "",
 		activeMain?.model?.trim() ?? "",
@@ -409,7 +454,9 @@ function pickerCacheKey(input: PickerRowsInput): string {
 		modelPicker?.cycleSet ?? [],
 		recentLimit,
 		recents,
+		input.settings.funding ?? null,
 		input.providers.catalogRevision(),
+		authStates,
 	]);
 }
 

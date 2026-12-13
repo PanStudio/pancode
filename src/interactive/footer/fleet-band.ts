@@ -13,6 +13,7 @@ import { presentationTier, tierPolicy, tierRevision } from "../../core/presentat
 import {
 	compareRuns,
 	type RunApprovalFacts,
+	type RunCell,
 	type RunCountBuckets,
 	type RunFacts,
 	type RunOrigin,
@@ -20,7 +21,8 @@ import {
 	runCountBuckets,
 	runCountRow,
 } from "../../core/run-row.js";
-import { PARTIAL_WORK_LABEL } from "../../core/views/run-lifecycle.js";
+import type { SemanticRole } from "../../core/theme-roles.js";
+import { PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../../core/views/run-lifecycle.js";
 import {
 	isCheckerValidationExempt,
 	reviewFindingsWords,
@@ -342,8 +344,68 @@ function fleetKeyLabel(): string {
 	return actionKeyLabel(FLEET_KEY_ACTION) ?? "/fleet";
 }
 
+interface FleetCountUnit {
+	count: number;
+	label: string;
+	glyph: NonNullable<RunCell["glyph"]>;
+	role: SemanticRole;
+	shrinks: boolean;
+}
+
+/**
+ * Count row for the fleet band header: distinguishes declared partial work (`worker_partial_work`)
+ * in warning tone from red failures while keeping `runCountRow`'s ordering and width fitting.
+ */
+function fleetCountRow(entries: readonly { row: DispatchBoardRow; fact: RunFacts }[], width: number): RunCell[] {
+	let partialCount = 0;
+	const nonPartialFacts: RunFacts[] = [];
+	for (const entry of entries) {
+		if (isPartialWorkRow(entry.row)) {
+			partialCount += 1;
+		} else {
+			nonPartialFacts.push(entry.fact);
+		}
+	}
+	const buckets = runCountBuckets(nonPartialFacts);
+	if (partialCount === 0) return runCountRow(buckets, width);
+	const rawUnits: FleetCountUnit[] = [
+		{ count: buckets.failed, label: "failed", glyph: "error", role: "error", shrinks: false },
+		{ count: buckets.waiting, label: "waiting", glyph: "phaseBlocked", role: "attention", shrinks: false },
+		{ count: partialCount, label: PARTIAL_WORK_SHORT_LABEL, glyph: "warn", role: "warning", shrinks: false },
+		{ count: buckets.unverified, label: "unverified", glyph: "warn", role: "warning", shrinks: false },
+		{ count: buckets.running, label: "running", glyph: "running", role: "activity", shrinks: true },
+		{ count: buckets.queued, label: "queued", glyph: "queued", role: "annotation", shrinks: true },
+		{ count: buckets.cancelled, label: "cancelled", glyph: "cancelled", role: "annotation", shrinks: false },
+		{ count: buckets.ok, label: "ok", glyph: "ok", role: "success", shrinks: true },
+	];
+	const units = rawUnits
+		.filter((unit) => unit.count > 0)
+		.map((unit) => ({
+			...unit,
+			full: ` ${unit.count} ${unit.label}`,
+			short: ` ${unit.count}`,
+		}));
+	const sepCell = (): RunCell => ({ slot: "sep", lead: " ", glyph: "sep", text: "", role: "separator" });
+	const build = (kept: typeof units, shortFrom: number): RunCell[] =>
+		kept.flatMap((unit, index) => {
+			const text = unit.shrinks && index >= shortFrom ? unit.short : unit.full;
+			const cell: RunCell = { slot: "state", lead: index > 0 ? " " : "", glyph: unit.glyph, text, role: unit.role };
+			return index > 0 ? [sepCell(), cell] : [cell];
+		});
+	const plainWidth = (cells: readonly RunCell[]): number =>
+		cells.reduce((sum, cell) => sum + cell.lead.length + (cell.glyph === undefined ? 0 : 1) + cell.text.length, 0);
+	for (let count = units.length; count > 0; count--) {
+		const kept = units.slice(0, count);
+		for (let shortFrom = count; shortFrom >= 0; shortFrom--) {
+			const cells = build(kept, shortFrom);
+			if (plainWidth(cells) <= width) return cells;
+		}
+	}
+	return [];
+}
+
 /** `Fleet ─── ● 2 running · Alt+2 detail ─` (no keycap brackets); loops live on the composer's bottom rail. */
-function renderHeaderRule(facts: readonly RunFacts[], width: number): string {
+function renderHeaderRule(entries: readonly { row: DispatchBoardRow; fact: RunFacts }[], width: number): string {
 	const theme = pancodeTheme();
 	const title = `${theme.style("activity", "Fleet", { bold: true })} `;
 	const tail = ` ${theme.fg("divider", GLYPH.rule)}`;
@@ -356,7 +418,7 @@ function renderHeaderRule(facts: readonly RunFacts[], width: number): string {
 		const rightText = action;
 		const roomForCounts =
 			width - visibleWidth(title) - RULE_MIN_FILL - 1 - visibleWidth(rightText) - 3 - visibleWidth(tail);
-		const counts = roomForCounts > 0 ? runCountRow(runCountBuckets(facts), roomForCounts) : [];
+		const counts = roomForCounts > 0 ? fleetCountRow(entries, roomForCounts) : [];
 		const meta = counts.length > 0 ? `${paintRunCells(counts)}${sep}${rightText}` : rightText;
 		const fill = width - visibleWidth(title) - 1 - visibleWidth(meta) - visibleWidth(tail);
 		if (fill < RULE_MIN_FILL) return null;
@@ -367,7 +429,7 @@ function renderHeaderRule(facts: readonly RunFacts[], width: number): string {
 		tryBuild(actionFull) ??
 		tryBuild(actionShort) ??
 		truncateToWidth(
-			`${title}${paintRunCells(runCountRow(runCountBuckets(facts), width))} ${actionShort}`,
+			`${title}${paintRunCells(fleetCountRow(entries, width))} ${actionShort}`,
 			width,
 			GLYPH.ellipsis,
 			false,
@@ -456,11 +518,12 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 }
 
 /** The hidden rows by state, `+N more running` for one state, `+N more (2 running · 1 failed)` for a mix. */
-function overflowCountText(hidden: readonly { fact: RunFacts }[]): string {
+function overflowCountText(hidden: readonly { row: DispatchBoardRow; fact: RunFacts }[]): string {
 	const counts = new Map<string, number>();
-	for (const { fact } of hidden) {
-		const state =
-			fact.outcome === "failed" || fact.validation === "failed" || fact.integrity === "compromised"
+	for (const { row, fact } of hidden) {
+		const state = isPartialWorkRow(row)
+			? PARTIAL_WORK_SHORT_LABEL
+			: fact.outcome === "failed" || fact.validation === "failed" || fact.integrity === "compromised"
 				? "failed"
 				: fact.approval !== undefined
 					? "waiting"
@@ -478,9 +541,10 @@ function renderOverflowRow(hidden: readonly { row: DispatchBoardRow; fact: RunFa
 	const count = theme.fg("annotation", `  ${overflowCountText(hidden)}`);
 	const next = hidden[0];
 	if (!next || width < 80) return truncateToWidth(count, Math.max(1, width), GLYPH.ellipsis, false);
+	const nextLabel = next.fact.reason ?? (isPartialWorkRow(next.row) ? PARTIAL_WORK_LABEL : livePhase(next.row, 24));
 	const nextDetail =
 		width >= 96
-			? `${next.fact.agent} (${next.fact.reason ?? livePhase(next.row, 24)} ${GLYPH.sep} ${next.fact.elapsed})`
+			? `${next.fact.agent} (${nextLabel} ${GLYPH.sep} ${next.fact.elapsed})`
 			: `${next.fact.agent} (${next.fact.elapsed})`;
 	return truncateToWidth(`${count}${sep}${theme.fg("metadata", nextDetail)}`, Math.max(1, width), GLYPH.ellipsis, false);
 }
@@ -595,9 +659,13 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 			// Live workers hold the listed rows; a settled failure waiting for `/fleet` follows them (fleet finding 14).
 			const ordered = runs
 				.map((row) => ({ row, fact: runFactsOf(row, now) }))
-				.sort((a, b) => Number(isTerminal(a.row)) - Number(isTerminal(b.row)) || compareRuns(a.fact, b.fact));
-			const facts = ordered.map((entry) => entry.fact);
-			const header = renderHeaderRule(facts, safeWidth);
+				.sort(
+					(a, b) =>
+						Number(isTerminal(a.row)) - Number(isTerminal(b.row)) ||
+						(isTerminal(a.row) ? Number(isPartialWorkRow(a.row)) - Number(isPartialWorkRow(b.row)) : 0) ||
+						compareRuns(a.fact, b.fact),
+				);
+			const header = renderHeaderRule(ordered, safeWidth);
 			const showTelemetry = policy.provenance || safeWidth >= TELEMETRY_WIDE_COLS;
 			const listed = ordered.slice(0, MAX_LISTED_WORKERS);
 			const hidden = ordered.slice(MAX_LISTED_WORKERS);
