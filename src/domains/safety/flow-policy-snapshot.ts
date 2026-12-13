@@ -14,7 +14,7 @@
  * that exists but cannot be used is a provenance failure the policy engine
  * must refuse on, never a quiet fallback to fewer rules.
  */
-import { readFileSync, unlinkSync } from "node:fs";
+import { lstatSync, readFileSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import { sha256Hex } from "../../core/hash.js";
@@ -175,12 +175,20 @@ function unlinkSnapshot(dir: string): string | null {
 
 /**
  * Remove snapshots for lookup directories strictly nearer than the active policy `root`.
- * Those directories hold no `safety.yaml`, so any snapshot keyed by them belongs to a deleted policy.
+ * Only directories where `.pancode/safety.yaml` is confirmed absent are cleared, because a policy that cannot be
+ * reached is not a deleted one.
  */
 function clearStaleNestedSnapshots(start: string, root: string): string | null {
 	let firstError: string | null = null;
 	for (const dir of projectLookupDirs(start)) {
 		if (dir === root) break;
+		try {
+			lstatSync(join(dir, ".pancode", "safety.yaml"));
+			continue;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "ENOENT" && code !== "ENOTDIR") continue;
+		}
 		const error = unlinkSnapshot(dir);
 		if (error !== null && firstError === null) firstError = error;
 	}
