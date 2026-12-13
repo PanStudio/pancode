@@ -915,7 +915,9 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 	const shell = bashShellPath();
 	if (shell === null) {
 		return notSpawnedResult(
-			"no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)",
+			process.platform === "win32"
+				? "no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)"
+				: "no bash was found on this host; install bash or put it on PATH",
 		);
 	}
 	const plan = await bashSpawnPlan();

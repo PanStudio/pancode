@@ -19,7 +19,14 @@ interface BashShellHost {
 const LIVE_HOST: BashShellHost = {
 	platform: process.platform,
 	env: process.env,
-	isFile: (file) => statSync(file, { throwIfNoEntry: false })?.isFile() === true,
+	isFile: (file) => {
+		try {
+			return statSync(file, { throwIfNoEntry: false })?.isFile() === true;
+		} catch {
+			// An unreadable or looping path is not a usable shell, so the resolver moves on to the next candidate.
+			return false;
+		}
+	},
 	gitShellPath: (gitExe) => {
 		const result = spawnSync(gitExe, ["var", "GIT_SHELL_PATH"], {
 			encoding: "utf-8",
@@ -74,7 +81,9 @@ function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
 export function resolveBashShell(host: BashShellHost = LIVE_HOST): string | null {
 	if (host.platform !== "win32") {
 		if (host.isFile(POSIX_BASH)) return POSIX_BASH;
-		return findExecutableOnPath("bash", { platform: host.platform, env: host.env });
+		// A relative PATH entry resolves against the cwd now, not the cwd of each later command.
+		const found = findExecutableOnPath("bash", { platform: host.platform, env: host.env });
+		return found === null ? null : path.resolve(found);
 	}
 	const win = path.win32;
 	const systemRoot = (envValue(host.env, "SystemRoot") ?? envValue(host.env, "windir") ?? "C:\\Windows").toLowerCase();
