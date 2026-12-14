@@ -283,11 +283,10 @@ hub_publisher_collision: <id> is installed from <publisher> (<scope>); remove it
 
 ### The signed remote index
 
-The bundled index is fixed at release time. Signed remote indexes publish under `/hub-index/` on `gh-pages`, at `integrations.hub.index` (default `https://pancode.dev/hub-index/`; blank turns the remote index off). `HUB_ROOT_PUBLIC_KEYS` and `HUB_PQ_ROOT_PUBLIC_KEYS` in [hub-keys.ts](../../src/domains/hub/hub-keys.ts) compile the Ed25519 and ML-DSA-65 root public keys, and `hub/keys/signing.json` and `hub/keys/signing.mldsa65.json` hold their signed key certificates. The base URL serves four files:
+The bundled index is fixed at release time. Signed remote indexes publish under `/hub-index/` on `gh-pages`, at `integrations.hub.index` (default `https://pancode.dev/hub-index/`; blank turns the remote index off). `HUB_ROOT_PUBLIC_KEYS` in [hub-keys.ts](../../src/domains/hub/hub-keys.ts) compiles the root public key, and `hub/keys/signing.json` holds the signed key certificate. The base URL serves three files:
 
-- `signing.json`, an Ed25519 key certificate signed by the compiled Ed25519 hub root key, naming the CI keys allowed to sign;
-- `index.envelope.json`, an Ed25519 statement signed by a certified key that pins the index's SHA-256, its sequence, its commit and its expiry;
-- `index.mldsa65.json`, a detached ML-DSA-65 companion sidecar embedding the root-certified ML-DSA-65 key certificate (bound to `signing.json`) and signing the exact same statement bytes;
+- `signing.json`, a key certificate signed by the compiled hub root key, naming the CI keys allowed to sign;
+- `index.envelope.json`, a statement signed by a certified key that pins the index's SHA-256, its sequence, its commit and its expiry;
 - `index.yaml`, the index itself.
 
 ```bash

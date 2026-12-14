@@ -11,11 +11,11 @@
  *   certify    --root-key <file> [--root-key <file>] --sequence <n>
  *              --key <base64 public key>:<notBefore>:<notAfter> [--key ...] [--revoke <keyId> ...] --out <file>
  *              write an Ed25519 key certificate (hub/keys/signing.json) signed by each root key
- *   certify-pq --root-key <file> [--root-key <file>] --ed-certificate <file> --sequence <n>
- *              --key <ed25519KeyId>:<base64 pq public key>:<notBefore>:<notAfter> [--key ...]
+ *   certify-pq --root-key <file> [--root-key <file>] --ed-certificate <file> [--ed-root-pub <base64> ...]
+ *              --sequence <n> --key <ed25519KeyId>:<base64 pq public key>:<notBefore>:<notAfter> [--key ...]
  *              [--revoke <pqKeyId> ...] --out <file>
  *              write an ML-DSA-65 companion key certificate (hub/keys/signing.mldsa65.json) bound to the exact
- *              bytes of --ed-certificate and matching Ed25519 signer ids
+ *              bytes of the root-verified --ed-certificate and active Ed25519 signer ids
  *   verify     --certificate <file> [--root-pub <base64> ...]
  *              [--pq-certificate <file> [--pq-root-pub <base64> ...]]
  *              print the certified keys or the refusal; without --root-pub/--pq-root-pub, uses the compiled roots
@@ -66,34 +66,62 @@ function readPrivateKeyOfType(file, expectedType, label) {
 	return key;
 }
 
+const KEYGEN_CONFIG = {
+	ed25519: {
+		file: "hub-root.key.pem",
+		label: "root",
+		pubBase64: hubPublicKeyBase64,
+		keyId: hubKeyId,
+		exportName: "HUB_ROOT_PUBLIC_KEYS",
+		printPub: true,
+	},
+	"ml-dsa-65": {
+		file: "hub-root-mldsa65.key.pem",
+		label: "ML-DSA-65 root",
+		pubBase64: hubPqPublicKeyBase64,
+		keyId: hubPqKeyId,
+		exportName: "HUB_PQ_ROOT_PUBLIC_KEYS",
+		printPub: false,
+	},
+};
+
 function keygen(values) {
 	const algorithm = values.algorithm ?? "ed25519";
-	if (algorithm !== "ed25519" && algorithm !== "ml-dsa-65") fail(`--algorithm must be ed25519 or ml-dsa-65`);
+	const cfg = Object.hasOwn(KEYGEN_CONFIG, algorithm) ? KEYGEN_CONFIG[algorithm] : undefined;
+	if (!cfg) fail("--algorithm must be ed25519 or ml-dsa-65");
 	const dir = resolve(option(values, "out"));
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	if (algorithm === "ml-dsa-65") {
-		const file = join(dir, "hub-root-mldsa65.key.pem");
-		const { privateKey, publicKey } = generateKeyPairSync("ml-dsa-65");
-		writeFileSync(file, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600, flag: "wx" });
-		const pub = hubPqPublicKeyBase64(publicKey);
-		console.log(`ML-DSA-65 root private key: ${file} (keep offline)`);
-		console.log(`ML-DSA-65 root public key id: ${hubPqKeyId(pub)}`);
-		console.log("src/domains/hub/hub-keys.ts:");
-		console.log(`export const HUB_PQ_ROOT_PUBLIC_KEYS: ReadonlyArray<string> = [${JSON.stringify(pub)}];`);
-		return;
-	}
-	const file = join(dir, "hub-root.key.pem");
-	const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+	const file = join(dir, cfg.file);
+	const { privateKey, publicKey } = generateKeyPairSync(algorithm);
 	writeFileSync(file, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600, flag: "wx" });
-	const pub = hubPublicKeyBase64(publicKey);
-	console.log(`root private key: ${file} (keep offline)`);
-	console.log(`root public key: ${pub} (key id ${hubKeyId(pub)})`);
+	const pub = cfg.pubBase64(publicKey);
+	console.log(`${cfg.label} private key: ${file} (keep offline)`);
+	console.log(
+		cfg.printPub
+			? `${cfg.label} public key: ${pub} (key id ${cfg.keyId(pub)})`
+			: `${cfg.label} public key id: ${cfg.keyId(pub)}`,
+	);
 	console.log("src/domains/hub/hub-keys.ts:");
-	console.log(`export const HUB_ROOT_PUBLIC_KEYS: ReadonlyArray<string> = [${JSON.stringify(pub)}];`);
+	console.log(`export const ${cfg.exportName}: ReadonlyArray<string> = [${JSON.stringify(pub)}];`);
 }
 
 function isoDate(text, spec) {
-	const time = Date.parse(/T/u.test(text) ? text : `${text}T00:00:00Z`);
+	const iso = /T/u.test(text) ? text : `${text}T00:00:00Z`;
+	const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?Z$/u.exec(iso);
+	if (!match) fail(`--key ${spec}: ${text} is not a date`);
+	const [, y, mo, d, h, mi, s] = match.map(Number);
+	const cal = new Date(Date.UTC(y, mo - 1, d));
+	if (
+		h > 23 ||
+		mi > 59 ||
+		s > 59 ||
+		cal.getUTCFullYear() !== y ||
+		cal.getUTCMonth() !== mo - 1 ||
+		cal.getUTCDate() !== d
+	) {
+		fail(`--key ${spec}: ${text} is not a valid calendar date`);
+	}
+	const time = Date.parse(iso);
 	if (!Number.isFinite(time)) fail(`--key ${spec}: ${text} is not a date`);
 	return new Date(time).toISOString();
 }
@@ -149,20 +177,12 @@ function certifyPq(values) {
 	const rootPubs = roots.map(hubPqPublicKeyBase64);
 	const edCertFile = option(values, "ed-certificate");
 	const edCertBytes = readFileSync(edCertFile);
+	const edRootKeys = values["ed-root-pub"] ?? HUB_ROOT_PUBLIC_KEYS;
+	const edCert = verifyKeyCertificate({ envelope: edCertBytes, rootKeys: edRootKeys, minSequence: 0 });
+	if (!edCert.ok) fail(`${edCertFile} failed Ed25519 root verification (${edCert.reason}): ${edCert.message}`);
 	const edCertSha256 = createHash("sha256").update(edCertBytes).digest("hex");
-	let edCertPayload;
-	try {
-		const edEnv = JSON.parse(edCertBytes.toString("utf8"));
-		edCertPayload = JSON.parse(Buffer.from(edEnv.payload, "base64").toString("utf8"));
-	} catch {
-		fail(`${edCertFile} is not a readable Ed25519 key certificate`);
-	}
-	const edRevoked = new Set(Array.isArray(edCertPayload?.revoked) ? edCertPayload.revoked : []);
-	const edActiveIds = new Set(
-		(Array.isArray(edCertPayload?.keys) ? edCertPayload.keys : [])
-			.map((k) => k?.keyId)
-			.filter((id) => typeof id === "string" && !edRevoked.has(id)),
-	);
+	const edRevoked = new Set(edCert.value.revoked);
+	const edActiveIds = new Set(edCert.value.keys.map((k) => k.keyId).filter((id) => !edRevoked.has(id)));
 	const sequence = positiveInteger(option(values, "sequence"), "sequence");
 	const out = resolve(option(values, "out"));
 	const keys = (values.key ?? []).map((spec) => {
@@ -188,25 +208,24 @@ function certifyPq(values) {
 		fail("an ML-DSA-65 root key cannot certify itself as a signing key");
 	if (existsSync(out)) {
 		const prevRaw = readFileSync(out, "utf8");
-		let prevPayload;
+		let claimedEdSha;
 		try {
 			const prevEnv = JSON.parse(prevRaw);
-			prevPayload = JSON.parse(Buffer.from(prevEnv.payload, "base64").toString("utf8"));
+			claimedEdSha = JSON.parse(Buffer.from(prevEnv.payload, "base64").toString("utf8"))?.ed25519CertSha256;
 		} catch {
 			fail(`existing ${out} is not a readable ML-DSA-65 certificate`);
 		}
-		if (typeof prevPayload?.ed25519CertSha256 !== "string") fail(`existing ${out} has no ed25519CertSha256`);
-		// Verify existing file's root signature against its own bound Ed25519 cert digest (still enforces sequence > prev even when signing.json rotated).
+		if (typeof claimedEdSha !== "string") fail(`existing ${out} has no ed25519CertSha256`);
+		// Authenticate existing certificate under the ML-DSA-65 root using its own bound Ed25519 digest (works across signing.json rotations).
 		const existing = verifyPqKeyCertificate({
 			envelope: prevRaw,
-			ed25519CertificateBytes: edCertBytes,
+			expectedEd25519CertSha256: claimedEdSha,
 			pqRootKeys: rootPubs,
 			minSequence: 0,
 		});
-		if (!existing.ok && !existing.message.includes("binds Ed25519 certificate sha256"))
-			fail(`existing ${out} does not verify under the given ML-DSA-65 root key: ${existing.message}`);
-		if (!Number.isSafeInteger(prevPayload.sequence) || sequence <= prevPayload.sequence)
-			fail(`--sequence ${sequence} is not higher than ${prevPayload.sequence} in ${out}`);
+		if (!existing.ok) fail(`existing ${out} does not verify under the given ML-DSA-65 root key: ${existing.message}`);
+		if (sequence <= existing.value.sequence)
+			fail(`--sequence ${sequence} is not higher than ${existing.value.sequence} in ${out}`);
 	}
 	const envelope = signHubPqEnvelope(
 		HUB_PQ_KEYS_PAYLOAD_TYPE,
@@ -216,7 +235,7 @@ function certifyPq(values) {
 	const text = `${JSON.stringify(envelope, null, "\t")}\n`;
 	const check = verifyPqKeyCertificate({
 		envelope: text,
-		ed25519CertificateBytes: edCertBytes,
+		expectedEd25519CertSha256: edCertSha256,
 		pqRootKeys: rootPubs,
 		minSequence: sequence,
 	});
@@ -243,7 +262,7 @@ function verifyCommand(values) {
 		const pqRootKeys = values["pq-root-pub"] ?? HUB_PQ_ROOT_PUBLIC_KEYS;
 		const pq = verifyPqKeyCertificate({
 			envelope: readFileSync(values["pq-certificate"]),
-			ed25519CertificateBytes: edBytes,
+			expectedEd25519CertSha256: createHash("sha256").update(edBytes).digest("hex"),
 			pqRootKeys,
 			minSequence: 0,
 		});
@@ -276,6 +295,7 @@ const COMMANDS = {
 		options: {
 			"root-key": { type: "string", multiple: true },
 			"ed-certificate": { type: "string" },
+			"ed-root-pub": { type: "string", multiple: true },
 			sequence: { type: "string" },
 			key: { type: "string", multiple: true },
 			revoke: { type: "string", multiple: true },
