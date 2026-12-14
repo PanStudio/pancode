@@ -2,10 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomUUID } from "node:crypto";
-import { Value } from "typebox/value";
 import { boundedText } from "../../../contracts/session-projection.js";
 import { BudgetBlock, MemoryCapture } from "../../../contracts/session-telemetry.js";
-import { type TimelineItem, TurnDetails, Usage } from "../../../contracts/sessions.js";
+import { Provenance, type TimelineItem, TurnDetails, Usage } from "../../../contracts/sessions.js";
 import { isTranscriptNoticeKey, TRANSCRIPT_NOTICE_KIND } from "../../../contracts/transcript-notice.js";
 import {
 	ACP_AGENT_META_KEY,
@@ -17,7 +16,7 @@ import {
 	ACP_TURN_META_KEY,
 	ACP_USAGE_META_KEY,
 } from "../../../contracts/wire.js";
-import { AppProblem, checkSchema } from "../../services/problem.js";
+import { AppProblem, cleanSchema } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 import { FrameFault } from "../child-lifecycle.js";
 import { record } from "../client.js";
@@ -30,59 +29,6 @@ import { begin, finishReplay } from "./turn-slots.js";
 /** The Supervisor members the session/update projection reads and writes. */
 export interface SessionUpdateHost extends TimelineHost {
 	notice(entry: Entry, value: string): void;
-}
-
-const ORCHESTRATOR_PROVENANCE: NonNullable<TimelineItem["provenance"]> = [
-	{ version: 1, role: "orchestrator", agentId: "orchestrator" },
-];
-
-/** Exact structural equivalent of `Value.Clean(Provenance, value)` + `checkSchema(Provenance, ...)` for hot chunk paths. */
-function cleanProvenance(value: unknown): NonNullable<TimelineItem["provenance"]> | null {
-	if (!Array.isArray(value) || value.length > 16) return null;
-	if (value.length === 1) {
-		const only = value[0];
-		if (
-			only !== null &&
-			typeof only === "object" &&
-			!Array.isArray(only) &&
-			(only as Record<string, unknown>).version === 1 &&
-			(only as Record<string, unknown>).role === "orchestrator" &&
-			(only as Record<string, unknown>).agentId === "orchestrator" &&
-			(only as Record<string, unknown>).runId === undefined &&
-			(only as Record<string, unknown>).host === undefined
-		) {
-			return ORCHESTRATOR_PROVENANCE;
-		}
-	}
-	const out: NonNullable<TimelineItem["provenance"]> = [];
-	for (let i = 0; i < value.length; i += 1) {
-		const item = value[i];
-		if (item === null || typeof item !== "object" || Array.isArray(item)) return null;
-		const rec = item as Record<string, unknown>;
-		if (rec.version !== 1 || (rec.role !== "orchestrator" && rec.role !== "worker") || typeof rec.agentId !== "string") {
-			return null;
-		}
-		if (rec.runId !== undefined && rec.runId !== null && typeof rec.runId !== "string") return null;
-		if (rec.host !== undefined && rec.host !== null && typeof rec.host !== "string") return null;
-		out.push({
-			version: 1,
-			role: rec.role,
-			agentId: rec.agentId,
-			...(rec.runId !== undefined ? { runId: rec.runId } : {}),
-			...(rec.host !== undefined ? { host: rec.host } : {}),
-		});
-	}
-	return out;
-}
-
-function sameTurnDetails(prev: NonNullable<Entry["replayDetails"]>, raw: Record<string, unknown>): boolean {
-	return (
-		prev.model === raw.model &&
-		prev.connection === raw.connection &&
-		prev.noAnswer === raw.noAnswer &&
-		prev.ttftMs === raw.ttftMs &&
-		prev.outputTokensPerSecond === raw.outputTokensPerSecond
-	);
 }
 
 /** A time a ledger recorded, as the replay carried it; anything that is not a readable instant is no time at all. */
@@ -177,21 +123,19 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 		begin(host, entry, "", "replay", `replay-${replay}`, 0, 0, false, startedAt);
 	}
 	if (entry.replay !== null && meta[ACP_TURN_META_KEY] !== undefined) {
-		const rawTurn = record(meta[ACP_TURN_META_KEY]);
-		if (entry.replayDetails === undefined || !sameTurnDetails(entry.replayDetails, rawTurn)) {
-			const details = Value.Clean(TurnDetails, { ...rawTurn });
-			if (checkSchema(TurnDetails, details)) entry.replayDetails = details;
-		}
+		const details = cleanSchema(TurnDetails, record(meta[ACP_TURN_META_KEY]), { clone: true });
+		if (details !== undefined) entry.replayDetails = details;
 	}
 	if (entry.replay !== null && meta[ACP_USAGE_META_KEY] !== undefined) {
-		const usage = Value.Clean(Usage, meta[ACP_USAGE_META_KEY]);
-		if (checkSchema(Usage, usage)) entry.replayUsage = usage;
+		const usage = cleanSchema(Usage, meta[ACP_USAGE_META_KEY]);
+		if (usage !== undefined) entry.replayUsage = usage;
 	}
 	if (!entry.turnId) throw new FrameFault("no active turn", "ACP update arrived without a turn.");
 	const origin = entry.replay === null ? ("live" as const) : ("replay" as const);
 	const attribution = meta[ACP_AGENT_META_KEY];
-	const provenance = attribution === undefined ? undefined : cleanProvenance(attribution);
-	if (provenance === null) throw new FrameFault("attribution", "ACP agent attribution is invalid.");
+	const provenance = attribution === undefined ? undefined : cleanSchema(Provenance, attribution);
+	if (attribution !== undefined && provenance === undefined)
+		throw new FrameFault("attribution", "ACP agent attribution is invalid.");
 	const common = {
 		resource: entry.id,
 		revision: host.revision(entry.id),

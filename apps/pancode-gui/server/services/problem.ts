@@ -18,6 +18,16 @@ export function checkSchema<S extends TSchema>(schema: S, value: unknown): value
 	return validator.Check(value);
 }
 
+/**
+ * Validates `raw` against a closed `schema` first and runs `Value.Clean` only when the value does not already fit,
+ * returning `undefined` if the cleaned value still does not match.
+ */
+export function cleanSchema<S extends TSchema>(schema: S, raw: unknown, { clone = false } = {}): Static<S> | undefined {
+	if (checkSchema(schema, raw)) return raw;
+	const value = Value.Clean(schema, clone ? structuredClone(raw) : raw);
+	return checkSchema(schema, value) ? value : undefined;
+}
+
 const statusByCode: Record<ProblemCode, number> = {
 	validation: 422,
 	unauthorized: 401,
