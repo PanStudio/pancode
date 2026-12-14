@@ -522,10 +522,10 @@ index 0000000000000000000000000000000000000000..a18c93b33e57c107ae01ef9df36b65e2
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..13b8e6385ad596dea548033fb3b3c9e133a007b3
+index 0000000000000000000000000000000000000000..8910cc52285ca0a7ecedbb3edfeed3deff70fc4c
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,524 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -735,7 +735,7 @@ index 0000000000000000000000000000000000000000..13b8e6385ad596dea548033fb3b3c9e1
 +    pub fn needs_close_decision(&self, tab_status: TabStatus) -> bool {
 +        let busy = |s| matches!(s, TabStatus::Working | TabStatus::Waiting);
 +        self.has_live_child()
-+            && (!self.is_panos() || busy(self.status) || busy(tab_status))
++            && (self.command || busy(self.status) || busy(tab_status))
 +    }
 +
 +    pub fn board_ref(&self) -> Option<&str> {
@@ -852,6 +852,202 @@ index 0000000000000000000000000000000000000000..13b8e6385ad596dea548033fb3b3c9e1
 +        self.mark_dirty();
 +        crate::panterm_control::changed();
 +        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::event::VoidListener;
++    use crate::panterm_workspace::{Binding, Target};
++    use rio_backend::event::WindowId;
++
++    const ME: &str = "s1";
++
++    /// A window of `tags.len()` tabs, each opened with its tag.
++    fn tabs(tags: &[&str]) -> ContextManager<VoidListener> {
++        let mut tabs =
++            ContextManager::start_with_capacity(20, VoidListener {}, WindowId::from(0))
++                .unwrap();
++        for _ in 1..tags.len() {
++            tabs.add_context(false, 0);
++        }
++        for (grid, tag) in tabs.contexts.iter_mut().zip(tags) {
++            grid.tag = tag.to_string();
++            grid.current_mut().launch_metadata(tag, "", !tag.is_empty(), "");
++        }
++        tabs
++    }
++
++    fn tags(tabs: &ContextManager<VoidListener>) -> Vec<&str> {
++        tabs.tabs().iter().map(|grid| grid.tag.as_str()).collect()
++    }
++
++    fn bind(pane: &mut Context<VoidListener>, session: &str) {
++        pane.workspace = Binding::Bound(Target::new("/work", session).unwrap());
++    }
++
++    #[test]
++    fn a_session_is_never_parked_and_commands_and_views_are() {
++        for kind in ["command", "worker-view", "dashboard", "pancode-view"] {
++            assert!(may_park_launch(&format!("{ME}/{kind}/x"), true), "{kind}");
++        }
++        assert!(may_park_launch("", true));
++        // The default shell is PanCode, whatever the tag claims.
++        assert!(!may_park_launch(&format!("{ME}/command/x"), false));
++        assert!(!may_park_launch(&format!("{ME}/panos/x"), true));
++        assert!(!may_park_launch(ME, true));
++
++        let mut tabs = tabs(&["", &format!("{ME}/command/x"), &format!("{ME}/command/y")]);
++        assert!(!tabs.can_hide(tabs.tabs()[0].tab_id));
++        assert!(tabs.can_hide(tabs.tabs()[1].tab_id));
++        // A session started by hand in a command's shell counts too.
++        bind(tabs.contexts[2].current_mut(), "s2");
++        assert!(!tabs.can_hide(tabs.tabs()[2].tab_id));
++    }
++
++    #[test]
++    fn parked_tabs_leave_the_strip_and_keep_counts_and_routes() {
++        let mut tabs = tabs(&["", "s1/command/a", "s1/command/b", "s1/command/c"]);
++        let ids: Vec<_> = tabs.tabs().iter().map(|grid| grid.tab_id).collect();
++        let route = tabs.tabs()[2].current().route_id;
++        for _ in 0..3 {
++            let grid = tabs.contexts.remove(1);
++            tabs.park(grid);
++        }
++        assert_eq!(tabs.len(), 1);
++        assert_eq!(tabs.hidden_tabs().len(), 3);
++        assert!(tabs.route_parked(route));
++        assert_eq!(tabs.hidden_status(), TabStatus::Idle);
++
++        tabs.get_by_route_id(route).unwrap().val.status = TabStatus::Failed;
++        let mut changed = Default::default();
++        tabs.flush_parked(&mut changed);
++        assert!(changed.contains(&ids[2]));
++        assert_eq!(tabs.hidden_status(), TabStatus::Failed);
++
++        // Taking one out moves another into its slot: ids still find the right tab.
++        tabs.unpark(ids[1]).unwrap();
++        for id in [ids[2], ids[3]] {
++            assert_eq!(tabs.grid(id).unwrap().tab_id, id);
++        }
++        tabs.unpark(ids[2]).unwrap();
++        assert_eq!(tabs.hidden_status(), TabStatus::Idle);
++        assert_eq!(tabs.hidden_tabs().len(), 1);
++    }
++
++    #[test]
++    fn groups_follow_the_opener_until_the_person_drags() {
++        let mut tabs = tabs(&["", "", "s1/command/a", "s1/command/b", "s2/command/c"]);
++        assert_eq!(tabs.strip_groups(), [(2, 2)]);
++
++        // The opener binds after its children opened: it joins the front of their run.
++        let owner = tabs.tabs()[0].tab_id;
++        bind(tabs.contexts[0].current_mut(), ME);
++        tabs.place_bound_owner(owner);
++        assert_eq!(tabs.visible_index(owner), Some(1));
++        assert_eq!(tabs.strip_groups(), [(1, 3)]);
++
++        // Out of the group: it stays out, also for the next placement.
++        tabs.set_current(3);
++        tabs.move_current_tab_to(4);
++        assert_eq!(tabs.tabs()[4].group_override.as_deref(), Some(""));
++        assert_eq!(tabs.strip_groups(), [(1, 2)]);
++        // Into it: another session's tab dropped between two members joins.
++        tabs.set_current(3);
++        tabs.move_current_tab_to(2);
++        assert_eq!(tags(&tabs)[2], "s2/command/c");
++        assert_eq!(tabs.tabs()[2].group_key().as_deref(), Some(ME));
++        assert_eq!(tabs.strip_groups(), [(1, 3)]);
++
++        // Too narrow for five: the group folds only while another tab is selected.
++        tabs.set_current(0);
++        assert_eq!(
++            tabs.strip_slots(3),
++            [
++                StripSlot::Tab(0),
++                StripSlot::Stack { first: 1, len: 3 },
++                StripSlot::Tab(4)
++            ]
++        );
++        tabs.set_current(2);
++        assert_eq!(tabs.strip_slots(3).len(), 5);
++    }
++
++    #[test]
++    fn next_waiting_walks_every_waiting_pane_and_wraps() {
++        let mut tabs = tabs(&["", "s1/command/a", "", ""]);
++        assert_eq!(tabs.next_waiting(), None);
++        for at in [1, 3] {
++            tabs.contexts[at].current_mut().status = TabStatus::Waiting;
++        }
++        let route = |tabs: &ContextManager<VoidListener>, at: usize| {
++            tabs.tabs()[at].current().route_id
++        };
++        let (first, last) = (route(&tabs, 1), route(&tabs, 3));
++        assert_eq!(tabs.next_waiting(), Some(first));
++        tabs.set_current(1);
++        assert_eq!(tabs.next_waiting(), Some(last));
++        tabs.set_current(3);
++        assert_eq!(tabs.next_waiting(), Some(first));
++        tabs.contexts[1].current_mut().exited = true;
++        assert_eq!(tabs.next_waiting(), Some(last));
++    }
++
++    #[test]
++    fn floats_stay_in_the_tab_and_are_hit_front_to_back() {
++        let rect = |x, y, width, height| FloatRect {
++            x,
++            y,
++            width,
++            height,
++        };
++        assert!(FloatRect::DASHBOARD.valid());
++        assert!(!rect(900, 0, 200, 500).valid());
++        assert!(!rect(0, 0, 0, 500).valid());
++
++        let mut tabs = tabs(&["", "s1/dashboard/a", "s1/command/b"]);
++        let mut take = || {
++            let mut grid = tabs.contexts.pop().unwrap();
++            let pane = grid.current_mut();
++            let dead = create_dead_context(
++                VoidListener {},
++                WindowId::from(0),
++                usize::MAX,
++                usize::MAX,
++                ContextDimension::default(),
++            );
++            std::mem::replace(pane, dead)
++        };
++        let (b, a) = (take(), take());
++        let grid = &mut tabs.contexts[0];
++        grid.width = 1000.0;
++        grid.height = 1000.0;
++        grid.update_scaled_margin(grid.scaled_margin);
++        grid.calculate_positions();
++        let tile = grid.current;
++        let a = grid.attach_float(a, rect(600, 0, 400, 500), None).ok().unwrap();
++        let b = grid.attach_float(b, rect(500, 100, 400, 500), None).ok().unwrap();
++        assert_eq!(grid.current, tile, "a background launch keeps the focus");
++        assert_eq!(grid.drawable_panes(), [tile, a, b]);
++        assert_eq!(grid.find_context_at_position(700.0, 200.0), Some(b));
++        grid.focus_pane(a);
++        assert_eq!(grid.drawable_panes(), [tile, b, a]);
++        assert_eq!(grid.find_context_at_position(700.0, 200.0), Some(a));
++        assert_eq!(grid.find_context_at_position(100.0, 900.0), Some(tile));
++
++        // A smaller window keeps every float inside it, then gives its place back.
++        let frame = grid.get(a).unwrap().layout_rect;
++        for side in [120.0, 1000.0] {
++            grid.width = side;
++            grid.height = side;
++            grid.calculate_positions();
++            for float in &grid.floats {
++                let [x, y, w, h] = grid.get(float.node).unwrap().layout_rect;
++                assert!(x >= 0.0 && y >= 0.0 && x + w <= side && y + h <= side);
++            }
++        }
++        assert_eq!(grid.get(a).unwrap().layout_rect, frame);
 +    }
 +}
 diff --git a/frontends/rioterm/src/context/placement.rs b/frontends/rioterm/src/context/placement.rs
@@ -1138,10 +1334,10 @@ index 0000000000000000000000000000000000000000..564eb4fb178add4f9979b96e760bf765
 +}
 diff --git a/frontends/rioterm/src/context/recovery.rs b/frontends/rioterm/src/context/recovery.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d15ff0ca13672e93dddbd430f66ac20227bdc30
+index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5afb4c65a
 --- /dev/null
 +++ b/frontends/rioterm/src/context/recovery.rs
-@@ -0,0 +1,540 @@
+@@ -0,0 +1,539 @@
 +use super::*;
 +
 +impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
@@ -1274,8 +1470,8 @@ index 0000000000000000000000000000000000000000..2d15ff0ca13672e93dddbd430f66ac20
 +        let down = matches!(direction, SavedSplitDirection::Down);
 +        let share = (f32::from(*ratio_milli) / 1000.0).clamp(0.1, 0.9);
 +        let second_node = grid
-+            .split_leaf_detached(node_id, down, share, second_pane)
-+            .map_err(|err| format!("cannot restore split layout: {err}"))?;
++            .attach_tile(node_id, down, share, second_pane, None)
++            .map_err(|(message, _)| format!("cannot restore split layout: {message}"))?;
 +        self.populate_saved_node(grid, node_id, first, tab_id, lane, dimension, cursor)?;
 +        self.populate_saved_node(
 +            grid,
@@ -1337,7 +1533,6 @@ index 0000000000000000000000000000000000000000..2d15ff0ca13672e93dddbd430f66ac20
 +                    })?;
 +            }
 +            grid.group_override = tab.group.clone();
-+            grid.placed = true;
 +            grid.style = tab.style()?;
 +            if tab.custom {
 +                grid.custom_title = Some(tab.title.clone());
@@ -1684,10 +1879,10 @@ index 0000000000000000000000000000000000000000..2d15ff0ca13672e93dddbd430f66ac20
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6ae5738ff307c12307a5de27fe0959aa7a5d7e1c
+index 0000000000000000000000000000000000000000..38922aea89fa7d8b204fd999365bfe3dc832fc57
 --- /dev/null
 +++ b/frontends/rioterm/src/context/tabs.rs
-@@ -0,0 +1,471 @@
+@@ -0,0 +1,470 @@
 +use super::*;
 +
 +/// One equal-width place in the tab strip: a tab, or a folded group's tabs
@@ -2073,11 +2268,11 @@ index 0000000000000000000000000000000000000000..6ae5738ff307c12307a5de27fe0959aa
 +        } else if old.is_some() && old != left && old != right {
 +            grid.group_override = Some(String::new());
 +        }
-+        grid.placed = true;
 +        crate::panterm_control::changed();
 +    }
 +
-+    pub fn settle_strip(&mut self, window_focused: bool) -> bool {
++    /// The selected tab of the focused window is the one the person saw last.
++    pub fn mark_seen(&mut self, window_focused: bool) {
 +        if window_focused && !self.contexts.is_empty() {
 +            let newest = self.tabs().iter().map(|grid| grid.seen).max().unwrap_or(0);
 +            let shown = &mut self.contexts[self.current_index];
@@ -2085,7 +2280,6 @@ index 0000000000000000000000000000000000000000..6ae5738ff307c12307a5de27fe0959aa
 +                shown.seen = newest + 1;
 +            }
 +        }
-+        false
 +    }
 +
 +    fn reorder_tab(&mut self, from: usize, to: usize) {
@@ -2850,10 +3044,10 @@ index 0000000000000000000000000000000000000000..daf8c165379e85d3ef881af8aca9beab
 +}
 diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..50875695a848f683474d773ada3e1bfa75c2bb9f
+index 0000000000000000000000000000000000000000..eeed3d7cb6149cea421605f60b1fbc10343d868e
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,768 @@
 +//! One checkpoint per control owner. Restored tabs have no PTY until a person
 +//! chooses Resume or Reattach. The file is data, never a launch command,
 +//! capability, ticket, or environment.
@@ -3520,5 +3714,105 @@ index 0000000000000000000000000000000000000000..50875695a848f683474d773ada3e1bfa
 +                first.request_overlay_redraw();
 +            }
 +        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::event::VoidListener;
++    use rio_backend::event::WindowId;
++
++    fn read(json: &str) -> Result<Snapshot, String> {
++        let dir = tempfile::tempdir().unwrap();
++        std::fs::write(dir.path().join(FILE), json).unwrap();
++        Snapshot::read(dir.path())
++    }
++
++    const V3: &str = r#"{"version":3,"tabs":[
++      {"title":"Fix build","custom":true,"color":"blue","pinned":true,"group":null,"floats":[],
++       "layout":{"kind":"pane","target":{"origin":"local","cwd":"/work","session":"s1"}}},
++      {"title":"Checks","custom":false,"color":"default","pinned":false,"group":"s1",
++       "layout":{"kind":"split","direction":"right","ratio_milli":300,
++         "first":{"kind":"pane","target":{"origin":"local","cwd":"/work","session":"s2"}},
++         "second":{"kind":"split","direction":"down","ratio_milli":600,
++           "first":{"kind":"pane","target":{"origin":"inactive","kind":"command","title":"pnpm test","ref":""}},
++           "second":{"kind":"pane","target":{"origin":"local","cwd":"/other","session":""}}}},
++       "floats":[{"rect":{"x":100,"y":200,"width":300,"height":400},
++         "target":{"origin":"inactive","kind":"worker-view","title":"Review","ref":"run-1"}}]}],
++      "boards":[{"ref":"s1","rect":{"x":10,"y":20,"width":300,"height":400}}],"last_board":null}"#;
++
++    #[test]
++    fn a_restart_returns_places_and_runs_nothing() {
++        let saved = read(V3).unwrap();
++        let mut tabs =
++            ContextManager::start_with_capacity(5, VoidListener {}, WindowId::from(0))
++                .unwrap();
++        tabs.offer_workspace(&saved.tabs).unwrap();
++        assert_eq!(tabs.len(), 3);
++        for grid in &tabs.tabs()[..2] {
++            for item in grid.contexts().values() {
++                assert!(!item.val.has_live_child(), "nothing starts by itself");
++            }
++        }
++        // What is written next is what was read: splits, shares, groups and floats.
++        for (at, tab) in saved.tabs.iter().enumerate() {
++            assert_eq!(SavedTab::capture(&mut tabs, at).unwrap().as_ref(), Some(tab));
++        }
++        // The tab the window itself started stays out until the person changes it.
++        tabs.contexts_mut()[2].startup = true;
++        assert_eq!(SavedTab::capture(&mut tabs, 2).unwrap(), None);
++        tabs.contexts_mut()[2].custom_title = Some("Mine".into());
++        assert!(SavedTab::capture(&mut tabs, 2).unwrap().is_some());
++
++        let dir = tempfile::tempdir().unwrap();
++        saved.write(dir.path()).unwrap();
++        assert_eq!(Snapshot::read(dir.path()).unwrap(), saved);
++    }
++
++    #[test]
++    fn older_layouts_load_and_a_damaged_one_is_refused() {
++        let target = r#"{"cwd":"/work","session":"s1"}"#;
++        let one = read(&format!(
++            r#"{{"version":1,"tabs":[{{"title":"a","custom":false,"color":"default","pinned":false,"target":{target}}}]}}"#
++        ))
++        .unwrap();
++        let two = read(
++            r#"{"version":2,"tabs":[{"title":"a","custom":false,"color":"default","pinned":false,
++               "layout":{"kind":"pane","target":{"origin":"local","cwd":"/work","session":"s1"}}}]}"#,
++        )
++        .unwrap();
++        assert_eq!(one, two);
++        for (from, to) in [
++            (r#""version":3"#, r#""version":4"#),
++            (r#""x":100"#, r#""x":900"#),
++            (r#""kind":"command""#, r#""kind":"panos""#),
++            (r#""cwd":"/other""#, r#""cwd":"other""#),
++            (r#""group":null"#, r#""group":null,"command":"rm""#),
++        ] {
++            assert!(V3.contains(from));
++            assert!(read(&V3.replace(from, to)).is_err(), "{to}");
++        }
++    }
++
++    #[test]
++    fn a_board_returns_where_the_person_left_it() {
++        let mut saved = Snapshot::empty();
++        let moved = FloatRect {
++            x: 50,
++            ..FloatRect::DASHBOARD
++        };
++        saved.remember_board("s1", FloatRect::DASHBOARD);
++        saved.remember_board("s2", FloatRect::DASHBOARD);
++        assert_eq!(saved.last_board, None, "opening one is not a choice of place");
++        saved.remember_board("s1", moved);
++        assert_eq!(saved.last_board, Some(moved));
++        let workspace = Workspace {
++            dir: PathBuf::new(),
++            saved,
++        };
++        assert_eq!(workspace.board_rect("s1"), Some(moved));
++        assert_eq!(workspace.board_rect("s2"), Some(FloatRect::DASHBOARD));
++        assert_eq!(workspace.board_rect("new"), Some(moved));
 +    }
 +}

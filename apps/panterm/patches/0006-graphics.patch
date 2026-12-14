@@ -1173,7 +1173,7 @@ index 0000000000000000000000000000000000000000..b73a336131aafd507ea35c14cb26977f
 +    true
 +}
 diff --git a/sugarloaf/src/renderer/image_cache/atlas.rs b/sugarloaf/src/renderer/image_cache/atlas.rs
-index 09352a70eadf7815aba356ad480b3e277896094d..905581dde6f585978082ef41b0517cb0319673cd 100644
+index 09352a70eadf7815aba356ad480b3e277896094d..6b1b5dcf459c8559271cda74ca16fed2d951ca46 100644
 --- a/sugarloaf/src/renderer/image_cache/atlas.rs
 +++ b/sugarloaf/src/renderer/image_cache/atlas.rs
 @@ -155,6 +155,9 @@ impl AtlasAllocator {
@@ -1186,6 +1186,24 @@ index 09352a70eadf7815aba356ad480b3e277896094d..905581dde6f585978082ef41b0517cb0
          self.width = new_width;
          self.height = new_height;
      }
+@@ -275,6 +278,17 @@ mod tests {
+         assert_eq!(pos2, None);
+     }
+
++    #[test]
++    fn growing_keeps_old_places_and_opens_the_new_width() {
++        let mut atlas = AtlasAllocator::new(64, 64);
++        let first = atlas.allocate(60, 60).unwrap();
++        assert!(atlas.allocate(60, 60).is_none());
++        atlas.grow_to(128, 128);
++        let second = atlas.allocate(60, 60).unwrap();
++        assert_ne!(first, second);
++        assert!(second.0 >= 60 || second.1 >= 60);
++    }
++
+     #[test]
+     fn test_clear() {
+         let mut atlas = AtlasAllocator::new(100, 100);
 diff --git a/sugarloaf/src/renderer/mod.rs b/sugarloaf/src/renderer/mod.rs
 index 898ccb760ce6435abc6e4eff2d0237e53be681a0..64b0c9a5316d132c986ac57c3329252826c0e1d9 100644
 --- a/sugarloaf/src/renderer/mod.rs

@@ -7,10 +7,10 @@ Subject: [PATCH] panterm: own tiled and floating pane geometry, drawing and
 
 diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ca1291d95d7d62874060aaab0fc190464a8af0f8
+index 0000000000000000000000000000000000000000..2c32a7392a578a468fabe7de6471944026e91653
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,315 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, FloatingPane};
 +
@@ -32,6 +32,17 @@ index 0000000000000000000000000000000000000000..ca1291d95d7d62874060aaab0fc19046
 +            (w - 2.0).max(0.0),
 +            (h - top - 1.0).max(0.0),
 +        ]
++    }
++
++    /// Whether the program in this pane asked for the mouse at a point of the tab's content box.
++    pub fn reports_mouse_at(&self, x: f32, y: f32) -> bool {
++        use rio_backend::crosswords::Mode;
++        let [left, top, width, height] = self.content_rect();
++        let mode = self.val.terminal.lock().mode();
++        (left..left + width).contains(&x)
++            && (top..top + height).contains(&y)
++            && mode.intersects(Mode::MOUSE_MODE)
++            && !mode.contains(Mode::VI)
 +    }
 +
 +    pub(super) fn apply_size(&mut self) {
@@ -317,13 +328,13 @@ index 0000000000000000000000000000000000000000..ca1291d95d7d62874060aaab0fc19046
 +}
 diff --git a/frontends/rioterm/src/layout/panterm_share.rs b/frontends/rioterm/src/layout/panterm_share.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..52cb079370f0acd2d9571e7973f0dc51e1c05310
+index 0000000000000000000000000000000000000000..02be8b9e4f86d9c06cb4bb6f170aff3444395ecf
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm_share.rs
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,150 @@
 +//! PanTerm control: split share adjustments and workspace split-tree snapshots.
 +
-+use super::{ContextGrid, ContextGridItem};
++use super::ContextGrid;
 +use crate::context::Context;
 +use crate::panterm_workspace::{SavedNode, SavedPaneTarget, SavedSplitDirection};
 +use rio_backend::event::EventListener;
@@ -420,20 +431,6 @@ index 0000000000000000000000000000000000000000..52cb079370f0acd2d9571e7973f0dc51
 +            first: Box::new(first),
 +            second: Box::new(second),
 +        })
-+    }
-+
-+    /// Split a leaf pane without touching Sugarloaf (used during startup workspace restore).
-+    pub fn split_leaf_detached(
-+        &mut self,
-+        current_node: NodeId,
-+        down: bool,
-+        share: f32,
-+        context: Context<T>,
-+    ) -> Result<NodeId, TaffyError> {
-+        let node = self.split_leaf(current_node, down, share)?;
-+        self.inner.insert(node, ContextGridItem::new(context));
-+        self.calculate_positions();
-+        Ok(node)
 +    }
 +
 +    pub(super) fn split_leaf(
@@ -953,10 +950,10 @@ index 0000000000000000000000000000000000000000..e0e36dea3124974f5489b9c2e4064a5b
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/commands.rs b/frontends/rioterm/src/screen/panterm/commands.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..00ab7fa82730ff238dc2ace95ff778187d523e42
+index 0000000000000000000000000000000000000000..f89ab0627d5ad5750960fb200c7b8609b7255efe
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/commands.rs
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,105 @@
 +use super::*;
 +
 +impl Screen<'_> {
@@ -1054,15 +1051,20 @@ index 0000000000000000000000000000000000000000..00ab7fa82730ff238dc2ace95ff77818
 +
 +    pub fn panterm_close_tab(&mut self, clipboard: &mut Clipboard) {
 +        self.cancel_search(clipboard);
++        if self.ctx().len() == 1 {
++            // Rio's rule for the last tab: macOS closes the window, others keep it.
++            self.context_manager.close_current_context(&mut self.sugarloaf);
++            return;
++        }
 +        self.request_strip_close(self.ctx().current_grid().tab_id);
 +    }
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/floating.rs b/frontends/rioterm/src/screen/panterm/floating.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4c234dbf6d94b07861d70cb12d1a8f640a3ad5db
+index 0000000000000000000000000000000000000000..c66652f26c80e93fa45aa5c49ce977bd640925e2
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/floating.rs
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,387 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, PaneId, Placement, TabId, WindowOp};
 +use crate::renderer::island::{self, ISLAND_HEIGHT};
@@ -1412,6 +1414,42 @@ index 0000000000000000000000000000000000000000..4c234dbf6d94b07861d70cb12d1a8f64
 +            color[3] = 0.35;
 +            self.sugarloaf.rect(None, x, y, w, h, color, 0.0, 9);
 +        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_dragged_float_keeps_its_size_and_a_resized_one_its_far_edge() {
++        let drag = |edges| FloatDrag {
++            tab: 1,
++            pane: 2,
++            start: [700.0, 10.0],
++            frame: [667.0, 0.0, 333.0, 500.0],
++            rect: FloatRect::DASHBOARD,
++            edges,
++            dock: None,
++        };
++        let (size, min) = ([1000.0, 1000.0], [200.0, 100.0]);
++        let to = |edges, point| drag(edges).update(point, size, min);
++
++        let moved = to([0, 0], [400.0, 110.0]);
++        assert_eq!((moved.x, moved.y), (367, 100));
++        assert_eq!((moved.width, moved.height), (333, 500));
++        // Past every edge of the tab it stops there, still whole.
++        for point in [[-900.0, -900.0], [4000.0, 4000.0]] {
++            let rect = to([0, 0], point);
++            assert!(rect.valid());
++            assert_eq!((rect.width, rect.height), (333, 500));
++        }
++        let wider = to([-1, 0], [500.0, 10.0]);
++        assert_eq!((wider.x, wider.x + wider.width), (467, 1000));
++        assert_eq!((wider.y, wider.height), (0, 500));
++        let smallest = to([-1, 1], [4000.0, -4000.0]);
++        assert_eq!((smallest.width, smallest.height), (200, 100));
++        assert_eq!(smallest.x + smallest.width, 1000);
 +    }
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs

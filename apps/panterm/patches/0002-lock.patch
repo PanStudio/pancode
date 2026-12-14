@@ -6,7 +6,7 @@ Subject: [PATCH] panterm: enforce the single-purpose launcher and action
 
 
 diff --git a/frontends/rioterm/src/bindings/mod.rs b/frontends/rioterm/src/bindings/mod.rs
-index 4c99c3b982a219617ad9b9621d5d1a3aa211be1e..e16fc4219a07d5f204c5920ecc86585ca8adc0e4 100644
+index 4c99c3b982a219617ad9b9621d5d1a3aa211be1e..e7810f2e3088a70750b40f7fc20e77560b74649e 100644
 --- a/frontends/rioterm/src/bindings/mod.rs
 +++ b/frontends/rioterm/src/bindings/mod.rs
 @@ -630,12 +630,14 @@ macro_rules! trigger {
@@ -148,6 +148,24 @@ index 4c99c3b982a219617ad9b9621d5d1a3aa211be1e..e16fc4219a07d5f204c5920ecc86585c
 +    key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
      key_bindings
  }
+
+@@ -1771,7 +1765,7 @@ mod tests {
+         }
+         assert_eq!(
+             triggered(BindingMode::SEARCH, none, KeyLocation::Numpad),
+-            vec![Action::Search(SearchAction::SearchFocusNext)]
++            Vec::new(), // panterm_policy refuses search
+         );
+     }
+
+@@ -1785,7 +1779,7 @@ mod tests {
+                 none,
+                 KeyLocation::Numpad
+             ),
+-            vec![Action::Search(SearchAction::SearchFocusNext)]
++            Vec::new()
+         );
+     }
 
 diff --git a/frontends/rioterm/src/cli.rs b/frontends/rioterm/src/cli.rs
 index e6742a9a675709ecaee024a290835384424db492..cae20e95c164fb2da22027e0bac74008f531e5a3 100644

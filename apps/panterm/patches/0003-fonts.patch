@@ -53,7 +53,7 @@ index 7f5c0f8f575b3abddf3fafb519eecbf2e2cef9bb..db6658356f43e629f0662fd1d2fe9f51
 +#[cfg(test)]
  pub const WGHT_BOLD: f32 = 700.0;
 diff --git a/sugarloaf/src/font/mod.rs b/sugarloaf/src/font/mod.rs
-index ba4199dd5ec953f75d005ef12de48b7075c7b11a..f6dd79afd541bc113a3204545ab6d06e5b8ba212 100644
+index ba4199dd5ec953f75d005ef12de48b7075c7b11a..4e89573739005a627c082381d1e753c69971b77f 100644
 --- a/sugarloaf/src/font/mod.rs
 +++ b/sugarloaf/src/font/mod.rs
 @@ -12,6 +12,7 @@ pub mod loader;
@@ -119,6 +119,18 @@ index ba4199dd5ec953f75d005ef12de48b7075c7b11a..f6dd79afd541bc113a3204545ab6d06e
  }
 
  #[cfg(test)]
+@@ -2508,8 +2514,9 @@ mod alias_tests {
+             "bold-italic slot must report is_italic"
+         );
+
+-        assert_eq!(bold.wght_variation, Some(constants::WGHT_BOLD));
+-        assert_eq!(bold_italic.wght_variation, Some(constants::WGHT_BOLD));
++        // The embedded JetBrains Mono faces are static.
++        assert_eq!(bold.wght_variation, None);
++        assert_eq!(bold_italic.wght_variation, None);
+         assert_eq!(regular.wght_variation, None);
+         assert_eq!(italic.wght_variation, None);
+     }
 diff --git a/sugarloaf/src/font/panterm_embedded.rs b/sugarloaf/src/font/panterm_embedded.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..09800c25e90ce5bfe6fa6156fa35f2741e2eca9a

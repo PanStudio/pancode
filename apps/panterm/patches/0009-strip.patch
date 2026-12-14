@@ -7,7 +7,7 @@ Subject: [PATCH] panterm: own the strip, groups, menus, status marks and
 
 diff --git a/frontends/rioterm/src/panterm_tab.rs b/frontends/rioterm/src/panterm_tab.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2398f31c623e38892d78dc9d15bf86736202d17e
+index 0000000000000000000000000000000000000000..9ce0d139a4662787c3b086405c8fef9fec8a8a50
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_tab.rs
 @@ -0,0 +1,126 @@
@@ -22,7 +22,7 @@ index 0000000000000000000000000000000000000000..2398f31c623e38892d78dc9d15bf8673
 +    ("purple", [0.68, 0.40, 0.80, 1.0]),
 +];
 +
-+#[derive(Clone, Copy, Default, PartialEq, Eq)]
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 +pub enum TabStatus {
 +    #[default]
 +    Idle,
@@ -2910,10 +2910,10 @@ index 0000000000000000000000000000000000000000..61741b51de8194f6af6600ff8a8e28f8
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..242c5d972f2d7910f339ce66c2ab0da465681bff
+index 0000000000000000000000000000000000000000..e9e63ad1f646079e66fc6c89ac7be04a48e3ed68
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,658 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
@@ -3068,15 +3068,26 @@ index 0000000000000000000000000000000000000000..242c5d972f2d7910f339ce66c2ab0da4
 +                    self.strip_press(x, y, right, clipboard)
 +                } else if right {
 +                    let grid = self.ctx().current_grid();
-+                    let node = grid.find_context_at_position(
-+                        self.mouse.x as f32,
-+                        self.mouse.y as f32,
-+                    );
-+                    if let Some(item) = node.and_then(|n| grid.get(n)) {
-+                        self.surface_menu(grid.tab_id, Some(item.val.route_id), (x, y));
-+                        true
-+                    } else {
-+                        false
++                    let (px, py) = (self.mouse.x as f32, self.mouse.y as f32);
++                    let node = grid.find_context_at_position(px, py);
++                    match node.and_then(|n| grid.get(n)) {
++                        // PanCode's rail and header have right-click menus of their own.
++                        // Shift, a floating pane's header and the tab reach the window's.
++                        Some(item)
++                            if !self.modifiers.state().shift_key()
++                                && item.reports_mouse_at(
++                                    px - grid.scaled_margin.left,
++                                    py - grid.scaled_margin.top,
++                                ) =>
++                        {
++                            false
++                        }
++                        Some(item) => {
++                            let pane = item.val.route_id;
++                            self.surface_menu(grid.tab_id, Some(pane), (x, y));
++                            true
++                        }
++                        None => false,
 +                    }
 +                } else {
 +                    false

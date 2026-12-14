@@ -7,10 +7,10 @@ Subject: [PATCH] panterm: provide local control, WSL relay and atomic window
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..849eda640793860e0318aca05e6742336749edbf
+index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251ea7aaa31
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2059 @@
+@@ -0,0 +1,2078 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -494,12 +494,15 @@ index 0000000000000000000000000000000000000000..849eda640793860e0318aca05e674233
 +mod imp {
 +    use super::{serve, ControlConn, TIMEOUT};
 +    use std::ffi::OsStr;
-+    use std::fs::{canonicalize, symlink_metadata, DirBuilder};
++    use std::fs::{
++        canonicalize, remove_dir, remove_file, rename, set_permissions, symlink_metadata,
++        DirBuilder, Permissions,
++    };
 +    use std::hash::{DefaultHasher, Hash, Hasher};
 +    use std::io::ErrorKind;
 +    use std::os::fd::AsRawFd;
 +    use std::os::unix::ffi::OsStrExt;
-+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
++    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 +    use std::os::unix::net::{UnixListener, UnixStream};
 +    use std::path::{Path, PathBuf};
 +
@@ -630,6 +633,25 @@ index 0000000000000000000000000000000000000000..849eda640793860e0318aca05e674233
 +        UnixStream::connect(channel)
 +    }
 +
++    /// The socket appears at `path` already 0600, whatever the directory allows. An umask would
++    /// do that too, but it is the process's: files other threads create meanwhile lose their x bit.
++    fn bind_private(path: &Path) -> std::io::Result<UnixListener> {
++        // Shorter than the final path, so it fits the socket address too.
++        let stage = path.with_extension("d");
++        let socket = stage.join("s");
++        let _ = remove_file(&socket);
++        let _ = remove_dir(&stage);
++        DirBuilder::new().mode(0o700).create(&stage)?;
++        let bound = UnixListener::bind(&socket).and_then(|listener| {
++            set_permissions(&socket, Permissions::from_mode(0o600))?;
++            rename(&socket, path)?;
++            Ok(listener)
++        });
++        let _ = remove_file(&socket);
++        let _ = remove_dir(&stage);
++        bound
++    }
++
 +    pub fn listen(
 +        config_dir: &Path,
 +        dispatch: impl Fn(Vec<String>) -> Vec<String> + Clone + Send + 'static,
@@ -642,11 +664,7 @@ index 0000000000000000000000000000000000000000..849eda640793860e0318aca05e674233
 +            ));
 +        }
 +        let _ = std::fs::remove_file(&path);
-+        // Bind under a 0177 umask so the socket is 0600 from the moment it exists.
-+        let mask = unsafe { libc::umask(0o177) };
-+        let bound = UnixListener::bind(&path);
-+        unsafe { libc::umask(mask) };
-+        let listener = bound?;
++        let listener = bind_private(&path)?;
 +        std::thread::Builder::new()
 +            .name("panterm-control".into())
 +            .spawn(move || {
@@ -1115,7 +1133,7 @@ index 0000000000000000000000000000000000000000..849eda640793860e0318aca05e674233
 +    let mut dirty = BTreeSet::new();
 +    for route in router.routes.values_mut() {
 +        let tabs = route.window.screen.ctx_mut();
-+        tabs.settle_strip(route.window.is_focused);
++        tabs.mark_seen(route.window.is_focused);
 +        tabs.flush_parked(&mut dirty);
 +    }
 +    Workspace::save(router);
@@ -2034,6 +2052,7 @@ index 0000000000000000000000000000000000000000..849eda640793860e0318aca05e674233
 +        let path = super::imp::listen(&dir, echo).unwrap();
 +        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
 +        assert_eq!(mode & 0o777, 0o600);
++        assert!(!path.with_extension("d").exists());
 +        assert!(super::imp::listen(&dir, echo).is_err());
 +
 +        let mut conn = UnixStream::connect(&path).unwrap();
