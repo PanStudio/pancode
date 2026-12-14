@@ -8,6 +8,7 @@ import {
 	updateSettings,
 } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
+import { plainHttpWarning } from "../core/project-connection-urls.js";
 import { agentsRoute, formatRouteEntry, mainRoute, routeOf } from "../core/route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "../core/routes.js";
 import { ensureClaudeAgentSdk } from "../domains/install/claude-sdk-install.js";
@@ -206,6 +207,8 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		for (const line of requiredUrlGuidance(runtime)) process.stderr.write(`  ${line}\n`);
 		return 2;
 	}
+	const httpWarning = plainHttpWarning(url, args.id);
+	if (httpWarning) process.stderr.write(`warning: ${httpWarning}\n`);
 	if (url && runtime.id === "lmstudio") {
 		const greeting = await greetLmStudio(
 			{ id: args.id, runtime: runtime.id, url },
@@ -574,6 +577,9 @@ export async function runConnectionSetupInteractive(
 	} else if (defaults.url) {
 		url = normalizeUrl(defaults.url, runtime.id);
 	}
+
+	const httpWarning = plainHttpWarning(url, connectionId);
+	if (httpWarning) process.stderr.write(`warning: ${httpWarning}\n`);
 
 	if (url) {
 		const steered = await maybeSteerToNativeRuntime(rl, runtime, url);

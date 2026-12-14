@@ -63,13 +63,7 @@ export function unsetKeyVariableSentence(connectionId: string, variable: string,
 		: `${unset}; set it with \`export ${variable}=<key>\`, or fix auth.apiKeyEnvVar on connection ${connectionId} in ${projectFile}.`;
 }
 
-export function isLoopbackUrl(url: string): boolean {
-	let host: string;
-	try {
-		host = new URL(url).hostname.toLowerCase();
-	} catch {
-		return false;
-	}
+function isLoopbackHost(host: string): boolean {
 	return (
 		host === "localhost" ||
 		host.endsWith(".localhost") ||
@@ -77,6 +71,75 @@ export function isLoopbackUrl(url: string): boolean {
 		host === "0.0.0.0" ||
 		/^127(\.\d{1,3}){3}$/u.test(host)
 	);
+}
+
+export function isLoopbackUrl(url: string): boolean {
+	try {
+		return isLoopbackHost(new URL(url).hostname.toLowerCase());
+	} catch {
+		return false;
+	}
+}
+
+type PlainHttpScope = "private" | "shared" | "remote";
+
+function ipv4Octets(host: string): [number, number, number, number] | null {
+	const dotted = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(host);
+	if (dotted !== null) {
+		const parts = dotted.slice(1).map(Number);
+		return parts.every((n) => n >= 0 && n <= 255) ? (parts as [number, number, number, number]) : null;
+	}
+	// WHATWG URL normalizes IPv4-mapped IPv6 addresses to `::ffff:XXXX:XXXX`.
+	const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(host);
+	if (mapped !== null) {
+		const hi = Number.parseInt(mapped[1] as string, 16);
+		const lo = Number.parseInt(mapped[2] as string, 16);
+		return [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff];
+	}
+	return null;
+}
+
+function classifyPlainHttpScope(url: string): PlainHttpScope | null {
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return null;
+	}
+	const rawHost = parsed.hostname.toLowerCase();
+	if (parsed.protocol !== "http:" || isLoopbackHost(rawHost)) return null;
+	const host = rawHost.replace(/^\[|\]$/gu, "");
+	const v4 = ipv4Octets(host);
+	if (v4 !== null) {
+		const [a, b] = v4;
+		if (a === 127 || (a === 0 && b === 0 && v4[2] === 0 && v4[3] === 0)) return null;
+		if (a === 100 && b >= 64 && b <= 127) return "shared";
+		if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) {
+			return "private";
+		}
+		return "remote";
+	}
+	if (/^f[cd][0-9a-f]{2}:/u.test(host) || /^fe[89ab][0-9a-f]:/u.test(host)) return "private";
+	return "remote";
+}
+
+/**
+ * Plaintext HTTP notice for a connection URL, or null for https and loopback.
+ * Never echoes the URL itself; classifies RFC 6598 shared space (100.64.0.0/10)
+ * without claiming either public exposure or guaranteed tunnel encryption.
+ */
+export function plainHttpWarning(url: string | undefined, subject?: string): string | null {
+	if (url === undefined) return null;
+	const scope = classifyPlainHttpScope(url);
+	if (scope === null) return null;
+	const prefix = subject ? `${subject} ` : "";
+	if (scope === "shared") {
+		return `${prefix}uses plain HTTP on a shared address (100.64.0.0/10); HTTP itself sends prompts and keys in the clear unless tunneled (for example over Tailscale or SSH)`;
+	}
+	if (scope === "private") {
+		return `${prefix}uses plain HTTP on a private/LAN address; prompts and keys cross the network in the clear unless tunneled (use https:// or an SSH/VPN tunnel)`;
+	}
+	return `${prefix}uses plain HTTP to a non-loopback address; prompts and keys cross the network in the clear (use https:// unless tunneled)`;
 }
 
 /** How every redeclared-connection refusal's fix begins; doctor keys on it to drop its generic `pancode configure` hint. */

@@ -5,7 +5,7 @@ import { type PancodeSettings, readSettings } from "../../../core/config.js";
 import { copilotKeychainOnlyDetail } from "../../../core/copilot-keychain.js";
 import { delegationAgentFor } from "../../../core/delegation-agents.js";
 import { formatCount } from "../../../core/format-time.js";
-import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
+import { plainHttpWarning, unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
 import {
 	agentsRoute,
 	defaultModelLookup,
@@ -657,7 +657,16 @@ export async function runDoctorModelChecks(
 			return [connectionFinding, row, ...cache];
 		}),
 	);
-	const findings = [...replacedConnections, ...results.flat()];
+	const findings = [
+		...replacedConnections,
+		...results.flatMap((rows, index) => {
+			const connection = settings.connections[index];
+			const warning = plainHttpWarning(connection?.url);
+			return warning === null || connection === undefined
+				? rows
+				: [...rows, { ok: true, level: "warn" as const, name: `connection ${connection.id} transport`, detail: warning }];
+		}),
+	];
 	const applied = new Set<SettingsScalarRepair>();
 	// Prompts and locked writes are serialized even though passive catalog reads run concurrently.
 	for (const { row, repair } of proposals) {

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createTwoFilesPatch } from "diff";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
 import { settingsValuesEqual } from "../core/config.js";
+import { plainHttpWarning } from "../core/project-connection-urls.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { type RouteEntryValue, setRoute } from "../core/route-layers.js";
 import { parseRouteTable } from "../core/routes.js";
@@ -1038,6 +1039,8 @@ function diffSettingsChanges(
 			const next = after.connections.find((c) => c.id === entry.id);
 			if (settingsValuesEqual(prev, next)) continue;
 			lines.push(...changedSettingLines(`connections.${entry.id}`, prev, next));
+			const httpWarning = plainHttpWarning(next?.url, `connections.${entry.id}`);
+			if (httpWarning) lines.push(`warning: ${httpWarning}`);
 			if (prev !== undefined)
 				setNestedValue(beforeDoc, `connections.${entry.id}`, sanitizedConnectionDiffView(prev, next));
 			if (next !== undefined) setNestedValue(afterDoc, `connections.${entry.id}`, sanitizedConnectionDiffView(next, prev));

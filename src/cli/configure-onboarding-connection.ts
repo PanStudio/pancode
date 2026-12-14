@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
 import { readSettings } from "../core/config.js";
+import { plainHttpWarning } from "../core/project-connection-urls.js";
 import {
 	CLAUDE_AGENT_SDK_PACKAGE,
 	CLAUDE_AGENT_SDK_VERSION,
@@ -127,6 +128,8 @@ export const OFFERED_STEP: Step = {
 				}
 			}
 			wizard.answer("Using", offeredRow(route).label);
+			const httpWarning = plainHttpWarning(answers.url, answers.connectionId);
+			if (httpWarning) wizard.presenter.warn(httpWarning);
 			// Detection read only the model list; the window the server publishes comes from the probe a typed address gets.
 			if (route.kind === "local-server") await readModelCapabilities(answers, route.runtime);
 			return "detected";
@@ -693,6 +696,8 @@ export const URL_STEP: Step = {
 		}
 		answers.url = url;
 		if (!recheck) wizard.answer("URL", url);
+		const httpWarning = plainHttpWarning(url);
+		if (httpWarning) wizard.presenter.warn(httpWarning);
 		const authenticated = await reportReachability(wizard, answers, runtime, url, bareHost);
 		if (!authenticated && runtime.auth === "api-key") {
 			answers.keyRequested = true;
