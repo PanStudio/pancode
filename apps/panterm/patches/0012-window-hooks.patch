@@ -6,7 +6,7 @@ Subject: [PATCH] panterm: connect Rio startup, event dispatch and contexts to
 
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901ccc5bfe9a 100644
+index bb22a6372775369e9a93e908cd93578ff67643d1..a4b0ad8147c77f9a1307e9823f82e0115c2da977 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
 @@ -1,8 +1,8 @@
@@ -552,7 +552,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901c
                  route.window.focus_seen = true;
 
                  // Focus is a cheap checkpoint to catch backing-scale changes
-@@ -2294,6 +2366,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2294,6 +2366,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      route.request_redraw();
                  }
 
@@ -560,10 +560,13 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901c
 +                    route.window.sync_refresh_rate();
 +                }
 +
++                if !focused && route.window.screen.on_window_blur() {
++                    route.window.winit_window.set_cursor(CursorIcon::Default);
++                }
                  route.window.screen.on_focus_change(focused);
              }
 
-@@ -2313,6 +2389,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2313,6 +2392,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      {
                          route.window.update_vblank_interval();
                      }
@@ -571,7 +574,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901c
                      // An idle terminal produces no PTY traffic to trigger the
                      // deferred post-occlusion render; request it directly.
                      route.request_redraw();
-@@ -2342,12 +2419,20 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2342,12 +2422,20 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  route.window.screen.paste(&(path + " "), true);
              }
 
@@ -592,7 +595,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901c
                  if self.title_tracks_size {
                      route.window.screen.refresh_titles();
                  }
-@@ -2363,7 +2448,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2363,7 +2451,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      .window
                      .screen
                      .set_scale(scale, route.window.winit_window.inner_size());
@@ -603,7 +606,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901c
                  route.request_redraw();
              }
 
-@@ -2421,10 +2509,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2421,10 +2512,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  }
 
                  #[cfg(target_os = "windows")]
@@ -619,7 +622,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901c
                      use rio_window::platform::windows::WindowExtWindows;
                      route.window.winit_window.set_cloaked(false);
                      route.window.initial_frame_rendered = true;
-@@ -2477,6 +2567,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2477,6 +2570,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              event_loop.exit();
              return;
          }
@@ -634,7 +637,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901c
          let control_flow = match self.scheduler.update() {
              Some(instant) => ControlFlow::WaitUntil(instant),
              None => ControlFlow::Wait,
-@@ -2485,6 +2583,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2485,6 +2586,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
      }
 
      fn open_config(&mut self, event_loop: &ActiveEventLoop) {
@@ -645,7 +648,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901c
          if self.config.navigation.open_config_with_split {
              self.router.open_config_split(&self.config);
          } else {
-@@ -2496,13 +2598,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2496,13 +2601,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          }
      }
 
@@ -668,7 +671,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901c
              Some(window_id) => window_id,
              None => return,
          };
-@@ -2512,27 +2619,47 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2512,27 +2622,47 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              None => return,
          };
 
@@ -731,7 +734,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901c
          // Ensure that all the windows are dropped, so the destructors for
          // Renderer and contexts ran.
          self.router.routes.clear();
-@@ -2541,6 +2668,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2541,6 +2671,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          // replace it with a safe no-op placeholder.
          self.router.clipboard = Clipboard::new_nop();
 
