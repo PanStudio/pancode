@@ -30,7 +30,7 @@ import {
 	presentWorkerContractAnswer,
 } from "./renderers/worker-answer.js";
 import { rowNeedsInput } from "./sidebar-nav-model.js";
-import type { PancodeTheme } from "./theme/index.js";
+import type { PancodeTheme, PancodeToken } from "./theme/index.js";
 import { animationStep, formatConnectionLabel, GLYPH } from "./theme/index.js";
 import { completedRunMark } from "./worker-activity.js";
 
@@ -307,25 +307,22 @@ export function itemFromEarlierSession(item: DispatchBoardItem): boolean {
 	return item.kind === "run" ? item.row.earlier === true : item.group.earlier === true;
 }
 
-/** Section header rule for Needs input / Running / Completed inside the Agents hub table. */
-export function agentGroupRule(theme: PancodeTheme, group: AgentHubGroup, count: number, width: number): string {
+/** A rule over a section of the hub's rows: named and counted, so it reads without colour too. */
+export function boardRule(theme: PancodeTheme, token: PancodeToken, label: string, width: number): string {
 	const rule = GLYPH.innerDivider;
-	const label = AGENT_GROUP_LABEL[group];
-	const text = truncateToWidth(`${rule}${rule} ${label}${SEP}${count} `, width, GLYPH.ellipsis, false);
-	const token = group === "needs-input" ? "attention" : group === "running" ? "action" : "annotation";
+	const text = truncateToWidth(`${rule}${rule} ${label} `, width, GLYPH.ellipsis, false);
 	return theme.fg(token, `${text}${rule.repeat(Math.max(0, width - visibleWidth(text)))}`);
 }
 
-/** The rule over the runs an earlier PanCode recorded: dim, named and counted, so it reads without colour too. */
+/** Section header rule for Needs input / Running / Completed inside the Agents hub table. */
+export function agentGroupRule(theme: PancodeTheme, group: AgentHubGroup, count: number, width: number): string {
+	const token = group === "needs-input" ? "attention" : group === "running" ? "action" : "annotation";
+	return boardRule(theme, token, `${AGENT_GROUP_LABEL[group]}${SEP}${count}`, width);
+}
+
+/** The rule over the runs an earlier PanCode recorded, dim. */
 export function earlierSessionsRule(theme: PancodeTheme, count: number, width: number): string {
-	const rule = GLYPH.innerDivider;
-	const text = truncateToWidth(
-		`${rule}${rule} earlier sessions${SEP}${count} run${count === 1 ? "" : "s"} `,
-		width,
-		GLYPH.ellipsis,
-		false,
-	);
-	return theme.fg("annotation", `${text}${rule.repeat(Math.max(0, width - visibleWidth(text)))}`);
+	return boardRule(theme, "annotation", `earlier sessions${SEP}${count} run${count === 1 ? "" : "s"}`, width);
 }
 
 /** Use the same folded, sorted council projection for focus as for visible cards. */

@@ -27,7 +27,7 @@ import {
 } from "./terminal-registry.js";
 import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
 
-const TERMINAL_ACTIONS = ["list", "open", "focus", "title", "resize", "close", "send"] as const;
+const TERMINAL_ACTIONS = ["list", "open", "focus", "show", "hide", "title", "resize", "close", "send"] as const;
 type TerminalAction = (typeof TERMINAL_ACTIONS)[number];
 type TargetAction = Exclude<TerminalAction, "list" | "open">;
 
@@ -145,11 +145,14 @@ function planTarget(
 	const asks = (clause: string): string[] =>
 		entry.owned || entry.self ? [] : [`${clause} ${subject}, ${notOwned(entry)}`];
 	if (action === "focus") return { kind: "target", action, entry, asks: asks(action) };
-	if (action === "close") {
-		const closeAsks = asks(action);
-		if (closeAsks.length === 0 && entry.kind === "tab" && entry.hasForeignPanes)
-			closeAsks.push(`close ${subject}, which also holds surfaces this session did not open`);
-		return { kind: "target", action, entry, asks: closeAsks };
+	if (action === "close" || action === "hide" || action === "show") {
+		if (action !== "close" && entry.kind !== "tab")
+			return refused(`${entry.name} is a pane; only a tab is hidden or shown`);
+		// Hiding or closing a tab takes every pane in it off the screen, the ones this session did not open too.
+		const tabAsks = asks(action);
+		if (tabAsks.length === 0 && action !== "show" && entry.kind === "tab" && entry.hasForeignPanes)
+			tabAsks.push(`${action} ${subject}, which also holds surfaces this session did not open`);
+		return { kind: "target", action, entry, asks: tabAsks };
 	}
 	if (action === "title") {
 		if (typeof args.text !== "string") return refused("action=title needs text (empty restores the automatic title)");
@@ -297,6 +300,10 @@ async function planOpen(
 		}
 		destination = parsedDest.destination;
 	}
+	if (args.hidden !== undefined && typeof args.hidden !== "boolean") return refused("hidden is true or false");
+	const hidden = args.hidden === true;
+	if (hidden && (where !== "tab" || snapshot.remoteLane === true))
+		return refused("hidden applies to a new tab (where=tab) in this PanCode's own window");
 	const nearName = text(args, "near");
 	if (where === "tab" && (nearName !== undefined || ratio !== undefined))
 		return refused("near and ratio apply to a split (where=right or where=down)");
@@ -332,6 +339,7 @@ async function planOpen(
 		kind,
 		where,
 		cwd,
+		...(hidden ? { hidden } : {}),
 		...(destination !== undefined ? { destination } : {}),
 		...(near !== null && near !== undefined ? { nearId: near.paneId ?? near.id } : {}),
 		...(ratio !== undefined ? { ratio } : {}),
@@ -391,7 +399,7 @@ async function resolveTerminalAdmission(
 	const listed = await deps.host.snapshot();
 	if (!listed.ok)
 		return listed.kind === "unavailable" ? { kind: "unavailable", reason: listed.error } : refused(listed.error);
-	if (listed.snapshot.remoteLane === true && (action === "focus" || action === "title" || action === "resize")) {
+	if (listed.snapshot.remoteLane === true && action !== "close" && action !== "send") {
 		return refused("remote tab lane supports only list, open (panos), close (detach), and send");
 	}
 	if (action === "open") return await planOpen(args, listed.snapshot, deps.workspace());
@@ -453,7 +461,8 @@ function shellCall(shell: ShellEffect): ClassifierCall {
 const DESCRIPTION =
 	"Manage tabs and panes in the PanCode window by name. list shows every surface of the window, what runs in it, who opened it and its state: the ones this session opened by the names it gave them, this PanCode's own pane as self, others as ext-<n>. " +
 	"open starts kind=panos (a PanCode session in cwd; its task arrives by mail with receipts back to this session), worker-view (a dispatched run; as a tab it closes itself after the run ends, and the run stays on the agent board), dashboard (an agent board, this session's by default), pancode-view (watch a live session that has /attach open) or command (a shell command that runs outside the sandbox as the operator, so it asks like unsandboxed bash), as a new tab or a split right of or below near (default self). " +
-	`focus, title, resize and close are free on what this session opened, up to ${TERMINAL_OWNED_CAP} open at once; close all closes them all. ` +
+	"A tab opened with hidden=true runs with no place in the tab strip: hide takes a tab out of the strip and show puts it back, nothing restarts, and list marks the hidden ones. Open work the person does not need to watch hidden, and show it when they ask about it. " +
+	`focus, show, hide, title, resize and close are free on what this session opened, up to ${TERMINAL_OWNED_CAP} open at once; close all closes them all. ` +
 	"Anything on a surface this session did not open asks the operator, and send types keys only into a view freely. " +
 	"Never type work into a PanCode session: send it a task or message with the agents tool. " +
 	"Works only in the PanCode window; anywhere else every action reports unavailable and why.";
@@ -481,6 +490,9 @@ export const terminalToolSurface = {
 				description:
 					"open in a remote tab lane (kind=panos, where=tab only): explicit fleet host id or 'local', defaulting to that destination's Home and taking no task; omit for the current host and same-host task mail.",
 			}),
+		),
+		hidden: Type.Optional(
+			Type.Boolean({ description: "open as a new tab: start it hidden, with no place in the tab strip, until show." }),
 		),
 		near: Type.Optional(Type.String({ description: "open as a split: the surface to split (default self)." })),
 		cwd: Type.Optional(

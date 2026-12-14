@@ -53,6 +53,7 @@ function entryLine(entry: TerminalEntry, seen: VisibleSurface): string {
 		...(seen.state !== null ? [seen.state === "waiting" ? "waiting for input" : seen.state] : []),
 		...(entry.exited !== undefined ? [`exited ${entry.exited.code}`] : []),
 		...(entry.focused ? ["focused"] : []),
+		...(seen.hidden ? ["hidden"] : []),
 		...(seen.sameTab && !entry.self ? ["in your tab"] : []),
 	];
 	const cwd = seen.folder.length > 0 ? ` in ${seen.folder}` : "";
@@ -81,6 +82,7 @@ function listOutput(
 			self: entry.self,
 			...(entry.tabName !== null ? { tab: entry.tabName } : {}),
 			...(seen.sameTab ? { sameTab: true } : {}),
+			...(seen.hidden ? { hidden: true } : {}),
 			...(seen.runs !== null ? { runs: seen.runs } : {}),
 			...(seen.state !== null ? { state: seen.state } : {}),
 			...(seen.openedBy !== null ? { openedBy: seen.openedBy } : {}),
@@ -139,7 +141,9 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 				}
 				const placement =
 					plan.where === "tab"
-						? "as a new tab"
+						? plan.hidden === true
+							? "as a hidden tab"
+							: "as a new tab"
 						: `as a split ${plan.where === "right" ? "right of" : "below"} ${admission.near?.name ?? "self"}`;
 				const whereHost = plan.destination !== undefined ? ` on ${plan.destination}` : "";
 				const location = plan.cwd.length > 0 ? ` in ${plan.cwd}` : "";
@@ -164,28 +168,23 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 			}
 			const { action, entry } = admission;
 			const result =
-				action === "close"
-					? await host.close(entry)
-					: action === "focus"
-						? await host.focus(entry)
-						: action === "title"
-							? await host.title(entry, admission.text ?? "")
-							: action === "resize"
-								? await host.resize(entry, admission.ratio ?? 0.5)
-								: await host.send(entry, admission.text ?? "");
+				action === "title"
+					? await host.title(entry, admission.text ?? "")
+					: action === "resize"
+						? await host.resize(entry, admission.ratio ?? 0.5)
+						: action === "send"
+							? await host.send(entry, admission.text ?? "")
+							: await host[action](entry);
 			if (!result.ok) return failed(result, `${action} ${entry.name}`);
-			const done =
-				action === "close"
-					? `${entry.remoteLane === true ? "detached" : "closed"} ${entry.name}`
-					: action === "focus"
-						? `focused ${entry.name}`
-						: action === "title"
-							? (admission.text ?? "").length === 0
-								? `restored ${entry.name}'s automatic title`
-								: `retitled ${entry.name}`
-							: action === "resize"
-								? `resized ${entry.name} to ${admission.ratio}`
-								: `typed into ${entry.name}`;
+			const done = {
+				close: `${entry.remoteLane === true ? "detached" : "closed"} ${entry.name}`,
+				focus: `focused ${entry.name}`,
+				hide: `hid ${entry.name}; it keeps running and show brings it back`,
+				show: `put ${entry.name} back in the tab strip`,
+				title: (admission.text ?? "").length === 0 ? `restored ${entry.name}'s automatic title` : `retitled ${entry.name}`,
+				resize: `resized ${entry.name} to ${admission.ratio}`,
+				send: `typed into ${entry.name}`,
+			}[action];
 			return { kind: "ok", output: `terminal: ${done}.`, details: { action, name: entry.name } };
 		},
 	};

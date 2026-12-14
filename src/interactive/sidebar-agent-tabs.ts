@@ -12,11 +12,12 @@ import { realpathOrNull } from "../core/path-canonical.js";
 import { attachSocketReady } from "../domains/attach/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { liveSessionView } from "../lib/heartbeat/heartbeat.js";
-import { isPantermControlAvailable, listPantermSurfaces } from "../lib/panterm/control.js";
+import { isPantermControlAvailable, listPantermWindow } from "../lib/panterm/control.js";
 import type { PantermSurface } from "../lib/panterm/control-types.js";
 import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import type { TerminalHost } from "../session-control/terminal-host.js";
 import type { TerminalEntry, TerminalSnapshot } from "../tools/terminal-registry.js";
+import { visibleSurface } from "../tools/window-map.js";
 import type { DispatchBoardView } from "./dispatch-board.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
 import type { AgentTabs, AgentTabTarget } from "./sidebar-agents.js";
@@ -35,8 +36,8 @@ interface AgentTabsDeps {
 	rows(): ReadonlyArray<DispatchBoardRow>;
 	/** The window map changed; repaint the views that read it. */
 	onMapChange(): void;
-	/** The Agents hub, whose `o` opens a run's worker tab or goes to the one it has (#68). */
-	board: Pick<DispatchBoardView, "setTabOpener">;
+	/** The Agents hub, whose keys open, go to, hide, show and close the window's tabs (#63, #68). */
+	board: Pick<DispatchBoardView, "setWindowTabs">;
 	warn(text: string, key: string): void;
 	/** Operator confirmation before closing a tab this session did not open (or holding foreign panes). */
 	confirm?: (question: string, yes: string) => Promise<boolean>;
@@ -118,7 +119,7 @@ async function matchSessionEntry(
 
 	const live = liveSessionView(sessionId);
 	if (live !== null && !live.stale && live.record.host === hostname()) {
-		const raw = await listPantermSurfaces();
+		const raw = await listPantermWindow();
 		if (raw.ok) {
 			const paneById = new Map<string, PantermSurface>();
 			for (const surface of raw.surfaces) {
@@ -239,7 +240,16 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 		return { reason: `Unsupported agent address: ${agent.address}` };
 	};
 
+	/** Go to a surface, putting its tab back in the strip first when it is hidden: the window selects no hidden tab. */
 	const focusEntry = async (entry: TerminalEntry): Promise<string | null> => {
+		const tab =
+			entry.hidden !== true || entry.kind === "tab"
+				? entry
+				: host.current()?.entries.find((candidate) => candidate.kind === "tab" && candidate.id === entry.tabId);
+		if (tab?.hidden === true) {
+			const shown = await host.show(tab);
+			if (!shown.ok) return shown.error;
+		}
 		const focused = await host.focus(entry);
 		return focused.ok ? null : focused.error;
 	};
@@ -333,14 +343,59 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 			return null;
 		},
 	};
-	deps.board.setTabOpener(
-		(row) => {
-			const name = row.taskSummary ? `${row.agentId}: ${row.taskSummary}` : row.agentId;
-			void tabs.open({ address: `${WORKER_PREFIX}${row.runId}`, name, ended: false }).then((problem) => {
-				if (problem !== null) deps.warn(problem, `dispatch-board:tab:${row.runId}`);
-			});
-		},
-		(row) => map.hasSurface(`${WORKER_PREFIX}${row.runId}`) === true,
-	);
+	const runTab = (row: DispatchBoardRow): AgentTabTarget => ({
+		address: `${WORKER_PREFIX}${row.runId}`,
+		name: row.taskSummary ? `${row.agentId}: ${row.taskSummary}` : row.agentId,
+		ended: false,
+	});
+	/** Run one of the hub's tab keys and say what went wrong, if anything did. */
+	const report = (key: string, work: Promise<string | null>): void => {
+		void work.then((problem) => {
+			if (problem !== null) deps.warn(problem, `dispatch-board:tab:${key}`);
+		});
+	};
+	const onHiddenTab = async (
+		tabId: string,
+		act: (entry: TerminalEntry) => Promise<string | null>,
+	): Promise<string | null> => {
+		const entry = host.current()?.entries.find((candidate) => candidate.kind === "tab" && candidate.id === tabId);
+		return entry === undefined ? "That tab is no longer open." : await act(entry);
+	};
+	const answer = (result: { ok: true } | { ok: false; error: string }): string | null =>
+		result.ok ? null : result.error;
+	// The person asks, so no surface reads as opened by "you" or as sharing the asker's tab.
+	const asking = { sessionId: null, tabId: null };
+	deps.board.setWindowTabs({
+		open: (row) => report(row.runId, tabs.open(runTab(row))),
+		hasTab: (row) => map.hasSurface(`${WORKER_PREFIX}${row.runId}`) === true,
+		hide: (row) =>
+			report(
+				row.runId,
+				find(runTab(row)).then(async (matched) =>
+					"reason" in matched ? matched.reason : answer(await host.hide(matched.entry)),
+				),
+			),
+		hidden: () =>
+			map.hiddenTabs().map((surface) => {
+				const seen = visibleSurface(surface, asking);
+				return {
+					id: surface.entry.id,
+					name: seen.name,
+					runs: seen.runs ?? seen.title,
+					state: seen.state,
+					folder: seen.folder,
+				};
+			}),
+		show: (tabId, goTo) =>
+			report(
+				tabId,
+				onHiddenTab(tabId, async (entry) => (goTo ? await focusEntry(entry) : answer(await host.show(entry)))),
+			),
+		close: (tabId) =>
+			report(
+				tabId,
+				onHiddenTab(tabId, async (entry) => answer(await host.close(entry))),
+			),
+	});
 	return tabs;
 }

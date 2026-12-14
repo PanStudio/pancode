@@ -53,6 +53,9 @@ export interface PantermClient {
 	open(request: PantermOpenTabRequest): Promise<PantermControlResult<{ tabId: string; paneId: string }>>;
 	split(request: PantermSplitRequest): Promise<PantermControlResult<{ paneId: string }>>;
 	close(id: string): Promise<PantermControlResult>;
+	/** Take a tab out of the strip, or put it back without selecting it (#63). A window without hidden tabs refuses both. */
+	hide(id: string): Promise<PantermControlResult>;
+	show(id: string): Promise<PantermControlResult>;
 	focus(id: string): Promise<PantermControlResult>;
 	title(id: string, text: string): Promise<PantermControlResult>;
 	resize(id: string, ratio: number): Promise<PantermControlResult>;
@@ -109,6 +112,8 @@ export interface TerminalOpenPlan {
 	readonly name: string;
 	readonly kind: TerminalKind;
 	readonly where: TerminalPlacement;
+	/** A new tab that starts hidden (#63): it runs with no place in the strip until someone shows it. */
+	readonly hidden?: boolean;
 	/** Optional remote-lane destination (`"local"` or a fleet host id; absent means the origin host). */
 	readonly destination?: string;
 	/** The PanTerm id to split; absent splits this PanCode's own pane. */
@@ -168,6 +173,10 @@ export interface TerminalHost {
 	/** Close every surface this session owns; each failure is reported, none stops the rest. */
 	closeOwned(): Promise<TerminalResult<{ closed: string[]; failed: Array<{ name: string; error: string }> }>>;
 	focus(entry: TerminalEntry): Promise<TerminalResult>;
+	/** Take a tab out of the strip; what runs in it keeps running (#63). */
+	hide(entry: TerminalEntry): Promise<TerminalResult>;
+	/** Put a hidden tab back in the strip, without selecting it. */
+	show(entry: TerminalEntry): Promise<TerminalResult>;
 	title(entry: TerminalEntry, text: string): Promise<TerminalResult>;
 	resize(entry: TerminalEntry, ratio: number): Promise<TerminalResult>;
 	send(entry: TerminalEntry, text: string): Promise<TerminalResult>;
@@ -431,7 +440,11 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		};
 		let openedId: string;
 		if (plan.where === "tab") {
-			const opened = await client.open({ ...launch, title: program.title });
+			const opened = await client.open({
+				...launch,
+				title: program.title,
+				...(plan.hidden === true ? { hidden: true } : {}),
+			});
 			if (!opened.ok) return opened;
 			registry.markOpened(launched, opened.tabId, opened.paneId);
 			openedId = opened.tabId;
@@ -446,9 +459,9 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			registry.markOpened(launched, split.paneId);
 			openedId = split.paneId;
 		}
-		// PanTerm selects what it opens; the operator's keyboard stays with this PanCode, as worker lane tabs do.
+		// PanTerm selects what it opens in the strip; the operator's keyboard stays with this PanCode, as worker lane tabs do.
 		const home = binding.self.paneId ?? binding.self.tabId;
-		if (home !== null) await client.focus(home);
+		if (home !== null && plan.hidden !== true) await client.focus(home);
 		// The child is listed before it claims its launch; until then this session's own mail host calls it foreign.
 		let session: string | undefined;
 		let note = built.note;
@@ -509,6 +522,24 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const closed = await bound.client.close(entry.id);
 		if (closed.ok) registry.forget(entry.id);
 		return closed;
+	};
+	/** A request only a tab takes. `moved` says where the tab went, for a window whose events are not heard. */
+	const onTab = async (
+		entry: TerminalEntry,
+		verb: "title" | "hide" | "show",
+		call: (client: PantermClient) => Promise<PantermControlResult>,
+	): Promise<TerminalResult> => {
+		if (entry.kind !== "tab")
+			return failure(
+				"refused",
+				`'${entry.name}' is a pane; only a tab ${verb === "title" ? "has a title" : "is hidden or shown"}`,
+			);
+		const result = await actLocal(call, `remote tab lane does not support ${verb}`);
+		if (result.ok && verb !== "title") {
+			registry.apply({ type: verb === "hide" ? "hidden" : "shown", id: entry.id });
+			notifyListeners();
+		}
+		return result;
 	};
 	const paneOf = (entry: TerminalEntry): TerminalResult<{ paneId: string }> =>
 		entry.paneId !== null
@@ -581,10 +612,9 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		},
 		focus: (entry) =>
 			actLocal((client) => client.focus(entry.paneId ?? entry.id), "remote tab lane does not support focus"),
-		async title(entry, text) {
-			if (entry.kind !== "tab") return failure("refused", `'${entry.name}' is a pane; only a tab has a title`);
-			return await actLocal((client) => client.title(entry.id, text), "remote tab lane does not support title");
-		},
+		hide: (entry) => onTab(entry, "hide", (client) => client.hide(entry.id)),
+		show: (entry) => onTab(entry, "show", (client) => client.show(entry.id)),
+		title: (entry, text) => onTab(entry, "title", (client) => client.title(entry.id, text)),
 		async resize(entry, ratio) {
 			const pane = paneOf(entry);
 			return pane.ok

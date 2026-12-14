@@ -22,6 +22,12 @@ import {
 	selectableBoardRows,
 } from "./dispatch-board-items.js";
 import {
+	type BoardWindowTabs,
+	type HiddenTabSelection,
+	hiddenTabCursor,
+	hiddenTabHints,
+} from "./dispatch-board-tabs.js";
+import {
 	createDispatchTakeoverController,
 	type DispatchTakeoverControllerOptions,
 	type DispatchTakeoverScroll,
@@ -730,14 +736,18 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, Displayed
 	offersCollectives(): boolean;
 	/** Say when `c` opens something: this host wired the Collectives view and the session has a collective in it. */
 	setCollectivesKey(available: () => boolean): void;
-	/** Whether `o` opens the selected run in a window tab: the host wired an opener and the row is one run. */
+	/** Whether `o` opens the selected run in a window tab: the host wired the window's tabs and the row is one run. */
 	offersTab(): boolean;
-	/** Wire what `o` runs on a run, and how the window map says a run has a tab (#65); only a PanCode window with tab control sets it (#68). */
-	setTabOpener(open: (row: DispatchBoardRow) => void, hasTab: (row: DispatchBoardRow) => boolean): void;
-	/** Whether the selected run already has a tab, so `o` reads as going to it. */
+	/** Wire the window's tabs (#63, #65, #68); only a PanCode window with tab control sets it. */
+	setWindowTabs(tabs: BoardWindowTabs): void;
+	/** Whether the selected run already has a tab, so `o` reads as going to it and `h` hides it. */
 	selectedHasTab(): boolean;
 	/** `o`: open the selected run in its own tab, or go to the tab it already has. */
 	openTab(): void;
+	/** The hidden tab under the cursor with whether its first `x` asked to close it; null on a run's row. */
+	selectedHiddenTab(): HiddenTabSelection | null;
+	/** `h`, and on a hidden tab's row `o` and `x`: hide, show or close the tab under the cursor. False for any other key. */
+	windowTabKey(data: string): boolean;
 	/** Unread failures at the last layout, so the rail offers `r` without counting them on every frame. */
 	unreadFailures(): number;
 	/** `r`: mark every failure the board lists read, the operator's explicit review of them all. */
@@ -768,6 +778,7 @@ export function dispatchBoardHintEntries(
 				| "unreadFailures"
 				| "offersTab"
 				| "selectedHasTab"
+				| "selectedHiddenTab"
 			>
 		>,
 ): HintEntry[] {
@@ -792,6 +803,8 @@ export function dispatchBoardHintEntries(
 		...(board.offersCollectives?.() === true ? [COLLECTIVES_KEY] : []),
 		...((board.unreadFailures?.() ?? 0) > 0 ? [MARK_READ_KEY] : []),
 	];
+	const hidden = board.selectedHiddenTab?.() ?? null;
+	if (hidden !== null) return [...(hidden.armed ? [] : boardWide), ...hiddenTabHints(hidden)];
 	if (board.hasVisibleTarget?.() === false) return boardWide;
 	const row = board.selectedRow();
 	if (row === null) return boardWide;
@@ -811,8 +824,11 @@ export function dispatchBoardHintEntries(
 	}
 	if (canSteerInline) entries.push({ key: "Space", verb: "steer", critical: true });
 	if (isDispatchBoardRowCancellable(row)) entries.push({ key: "x", verb: "cancel", critical: true });
-	if (board.offersTab?.() === true)
-		entries.push({ key: "o", verb: board.selectedHasTab?.() === true ? "go to tab" : "open in tab", short: "tab" });
+	if (board.offersTab?.() === true) {
+		const has = board.selectedHasTab?.() === true;
+		entries.push({ key: "o", verb: has ? "go to tab" : "open in tab", short: "tab" });
+		if (has) entries.push({ key: "h", verb: "hide tab", short: "hide" });
+	}
 	return entries;
 }
 
@@ -927,23 +943,6 @@ function pendingFailureReview(review: FleetFailureReview | undefined) {
 	};
 }
 
-/** The `o` key's wiring: what opens a run's tab (#68) and how the window map says the run already has one (#65). */
-function tabKey() {
-	let opener: ((row: DispatchBoardRow) => void) | null = null;
-	let has: (row: DispatchBoardRow) => boolean = () => false;
-	return {
-		set(open: (row: DispatchBoardRow) => void, hasTab: (row: DispatchBoardRow) => boolean): void {
-			opener = open;
-			has = hasTab;
-		},
-		offered: (row: DispatchBoardRow | null): boolean => opener !== null && row !== null,
-		shown: (row: DispatchBoardRow | null): boolean => row !== null && has(row),
-		open(row: DispatchBoardRow | null): void {
-			if (row !== null) opener?.(row);
-		},
-	};
-}
-
 export function createDispatchBoardView(
 	rows: () => ReadonlyArray<DispatchBoardRow>,
 	telemetry: () => TelemetrySnapshot | undefined,
@@ -960,7 +959,8 @@ export function createDispatchBoardView(
 	let expanded = false;
 	const detailWindow = { offset: 0, pageRows: 0 };
 	let collectivesKey: () => boolean = () => false;
-	const tab = tabKey();
+	// While the cursor is on a hidden tab's row the runs have no selected row.
+	const tabs = hiddenTabCursor(() => view.invalidate());
 	let inlineSteer: InlineSteerState = null;
 	// The lead already ends in ›; Input's own "> " prompt drew a second marker after it.
 	const inlineInput = new Input({ prompt: "" });
@@ -1063,6 +1063,7 @@ export function createDispatchBoardView(
 			selectedRunId = null;
 			return null;
 		}
+		if (tabs.selected() !== null) return null;
 		const previous = currentRows.find((row) => row.runId === selectedRunId);
 		const held = visibleRows.find((row) => row.runId === selectedRunId);
 		const isLive = (row: DispatchBoardRow): boolean => isDispatchBoardRowCancellable(row);
@@ -1085,8 +1086,13 @@ export function createDispatchBoardView(
 
 	const moveSelection = (delta: -1 | 1 | "first" | "last"): void => {
 		const currentRows = rows();
-		if (currentRows.length === 0) return;
 		const visibleRows = selectableBoardRows(currentRows);
+		const landed = tabs.move(delta, visibleRows, () => normalizeSelection(currentRows, visibleRows), expanded);
+		if (landed !== null) {
+			if (landed !== "tab") view.selectRun(landed.runId);
+			return;
+		}
+		if (currentRows.length === 0) return;
 		const selected = normalizeSelection(currentRows, visibleRows);
 		if (selected === null || !hasVisibleTargetFor(currentRows, selected) || visibleRows.length < 2) return;
 		const index = visibleRows.findIndex((row) => row.runId === selected.runId);
@@ -1173,16 +1179,18 @@ export function createDispatchBoardView(
 				takeoverActive: view.takeoverActive,
 				canTakeover: () => visible && takeover.canOpen(selected),
 				unreadFailures: view.unreadFailures,
+				selectedHiddenTab: view.selectedHiddenTab,
 			};
 			const entries = dispatchBoardHintEntries(hintBoard);
 			const esc = dispatchBoardEscapeEntry(hintBoard);
 			const inlineRows = renderInlineSteerBarLines(inlineSteer, inlineInput, safeWidth);
-			const reservedRows = inlineRows.length;
+			const tabRows = tabs.lines(pancodeTheme(), safeWidth, budget);
+			const reservedRows = inlineRows.length + tabRows.length;
 			const capKeyRows = (candidate: string[]): string[] =>
 				bodyRows > 0 ? candidate.slice(0, Math.max(0, budget - reservedRows - 1)) : candidate;
 			let keyRows = capKeyRows(droppedKeyRows(entries, safeWidth, esc));
 			const draftKey = inlineSteer?.status === "active" ? `:${inlineInput.getValue()}` : "";
-			const key = `${safeWidth}|${budget}|${selectedRunId}|${isExpanded}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}${draftKey}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
+			const key = `${tabs.signature()}|${safeWidth}|${budget}|${selectedRunId}|${isExpanded}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}${draftKey}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
 			// The reveal animation reuses a layout, so its detail can come into view without a new one. A review drops the
 			// layout, because the unread note is part of it.
 			if (memo?.key === key && review.shown(selectedRunId, review.detailLine, displayedBodyRows)) memo = null;
@@ -1202,7 +1210,7 @@ export function createDispatchBoardView(
 					safeWidth,
 					Math.max(1, budget - rowsUsed - reservedRows),
 					snapshot,
-					selectedRunId,
+					tabs.selected() === null ? selectedRunId : null,
 					isExpanded,
 					bodyRows > 0,
 					detailWindow,
@@ -1230,24 +1238,15 @@ export function createDispatchBoardView(
 			let selectedLineIndex = -1;
 			let inlineEndRow: number | null = null;
 			if (currentRows.length === 0) {
-				if (inlineRows.length > 0) {
-					const emptyCap = bodyRows > 0 ? Math.max(0, budget - inlineRows.length) : body.lines.length;
-					lines = [...body.lines.slice(0, emptyCap), ...inlineRows];
-					inlineEndRow = lines.length;
-				} else {
-					lines = body.lines;
-				}
-			} else if (bodyRows > 0) {
-				const bodyCap = Math.max(0, budget - reservedRows - keyRows.length);
-				const shownBody = body.lines.slice(0, bodyCap);
-				selectedLineIndex =
-					body.selectedLineIndex >= 0 && body.selectedLineIndex < shownBody.length ? body.selectedLineIndex : -1;
-				lines = [...shownBody, ...inlineRows, ...keyRows];
-				inlineEndRow = inlineRows.length > 0 ? shownBody.length + inlineRows.length : null;
+				const emptyCap = bodyRows > 0 ? Math.max(0, budget - reservedRows) : body.lines.length;
+				lines = reservedRows > 0 ? [...body.lines.slice(0, emptyCap), ...tabRows, ...inlineRows] : body.lines;
+				inlineEndRow = inlineRows.length > 0 ? lines.length : null;
 			} else {
-				selectedLineIndex = body.selectedLineIndex;
-				lines = [...body.lines, ...inlineRows, ...keyRows];
-				inlineEndRow = inlineRows.length > 0 ? body.lines.length + inlineRows.length : null;
+				const bodyCap = bodyRows > 0 ? Math.max(0, budget - reservedRows - keyRows.length) : Infinity;
+				const shownBody = body.lines.slice(0, bodyCap);
+				selectedLineIndex = body.selectedLineIndex < shownBody.length ? body.selectedLineIndex : -1;
+				lines = [...shownBody, ...tabRows, ...inlineRows, ...keyRows];
+				inlineEndRow = inlineRows.length > 0 ? shownBody.length + reservedRows : null;
 			}
 			renderedSelectedLine =
 				selectedRunId !== null && selectedLineIndex >= 0 ? { runId: selectedRunId, lineIndex: selectedLineIndex } : null;
@@ -1273,6 +1272,7 @@ export function createDispatchBoardView(
 			const match = visibleRows.find((row) => row.runId === runId);
 			if (match === undefined) return false;
 			selectedRunId = match.runId;
+			tabs.leave();
 			chosen = true;
 			armedCancelRunId = null;
 			detailWindow.offset = 0;
@@ -1286,6 +1286,7 @@ export function createDispatchBoardView(
 		selectEdge: (edge) => moveSelection(edge),
 		resetSelection(): void {
 			selectedRunId = null;
+			tabs.leave();
 			chosen = false;
 			expanded = false;
 			review.target = null;
@@ -1403,6 +1404,7 @@ export function createDispatchBoardView(
 			return row !== null && armedCancelRunId === row.runId;
 		},
 		armCancel(on: boolean): void {
+			if (!on) tabs.disarm();
 			let next: string | null = null;
 			if (on) {
 				const currentRows = rows();
@@ -1423,13 +1425,12 @@ export function createDispatchBoardView(
 			collectivesKey = available;
 			memo = null;
 		},
-		offersTab: () => tab.offered(tabRow()),
-		setTabOpener(open, hasTab): void {
-			tab.set(open, hasTab);
-			memo = null;
-		},
-		selectedHasTab: () => tab.shown(tabRow()),
-		openTab: () => tab.open(tabRow()),
+		offersTab: () => tabs.wired() && tabRow() !== null,
+		setWindowTabs: tabs.wire,
+		selectedHasTab: () => tabs.hasTab(tabRow()),
+		openTab: () => tabs.open(tabRow()),
+		selectedHiddenTab: tabs.selected,
+		windowTabKey: (data) => !takeover.active() && tabs.key(data, tabRow),
 		unreadFailures: () => review.unread,
 		markFailuresRead(): void {
 			review.markAllRead(rows());

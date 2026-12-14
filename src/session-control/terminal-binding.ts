@@ -13,13 +13,15 @@ import { isManagedRemoteTabSession } from "../lib/herdr/remote-tab-host.js";
 import {
 	closePantermSurface,
 	focusPantermTab,
+	hidePantermTab,
 	isPantermControlAvailable,
-	listPantermSurfaces,
+	listPantermWindow,
 	openPantermTab,
 	PANTERM_PANE_ENV,
 	PANTERM_TAB_ENV,
 	resizePantermPane,
 	sendPantermText,
+	showPantermTab,
 	splitPantermPane,
 	subscribePantermEvents,
 	titlePantermTab,
@@ -134,10 +136,12 @@ export async function bindTerminal(
 	}
 	const controlOptions = { env, platform };
 	const client: PantermClient = {
-		list: () => listPantermSurfaces(controlOptions),
+		list: () => listPantermWindow(controlOptions),
 		open: (request) => openPantermTab(request, controlOptions),
 		split: (request) => splitPantermPane(request, controlOptions),
 		close: (id) => closePantermSurface(id, controlOptions),
+		hide: (id) => hidePantermTab(id, controlOptions),
+		show: (id) => showPantermTab(id, controlOptions),
 		focus: (id) => focusPantermTab(id, controlOptions),
 		title: (id, text) => titlePantermTab(id, text, controlOptions),
 		resize: (id, ratio) => resizePantermPane(id, ratio, controlOptions),

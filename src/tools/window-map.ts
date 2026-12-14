@@ -89,6 +89,8 @@ export interface VisibleSurface {
 	/** In the same tab as the asking session: what runs next to it. */
 	readonly sameTab: boolean;
 	readonly focused: boolean;
+	/** A tab with no place in the strip, or a pane of one (#63). */
+	readonly hidden: boolean;
 	readonly title: string;
 	readonly folder: string;
 	/** A session id, `you` for the asking session, or null when the person opened it. */
@@ -120,6 +122,7 @@ export function visibleSurface(
 		tab: entry.tabName,
 		sameTab: asking.tabId !== null && entry.tabId === asking.tabId,
 		focused: entry.focused,
+		hidden: entry.hidden === true,
 		title: sanitizeCallTargetText(entry.title).replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX),
 		folder: sanitizeCallTargetText(entry.cwd),
 		openedBy: surface.openedBy !== null && surface.openedBy === asking.sessionId ? "you" : surface.openedBy,

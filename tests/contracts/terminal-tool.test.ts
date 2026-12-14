@@ -105,6 +105,8 @@ function createFakePanterm(
 				});
 				return { ok: true, tabId, paneId };
 			},
+			hide: async () => ({ ok: true }),
+			show: async () => ({ ok: true }),
 			async split(request) {
 				fake.clientCalls += 1;
 				const target = surfaces.get(request.target ?? "");

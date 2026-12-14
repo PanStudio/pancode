@@ -246,7 +246,7 @@ function runDetail(row: DispatchBoardRow, needsInput: boolean): string {
 }
 
 /** The rail's cell for each shared state (#65), so a session, a run and a tab in one state draw one mark. */
-const STATE_MARK: Readonly<Record<SurfaceState, RailMark>> = {
+export const STATE_MARK: Readonly<Record<SurfaceState, RailMark>> = {
 	idle: "idle",
 	working: "live",
 	waiting: "needs",
