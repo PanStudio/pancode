@@ -72,6 +72,17 @@ const WRITER_LIMIT = 256;
 
 export type RunFeedLine = { v: typeof RUN_FEED_VERSION; seq: number; at: string } & RunEventJournalBody;
 
+/** Only unresolved escalations wait on a person, not quiet model and tool phases. */
+export function feedNeedsInput(lines: readonly RunFeedLine[]): boolean {
+	let pending = 0;
+	for (const line of lines) {
+		if (line.kind !== "event") continue;
+		if (line.type === "pancode_permission_escalated") pending++;
+		if (line.type === "pancode_permission_resolved" && pending > 0) pending--;
+	}
+	return pending > 0;
+}
+
 function runStateDirectory(stateDir: string, runId: string): string {
 	return join(stateDir, "runs", runId);
 }

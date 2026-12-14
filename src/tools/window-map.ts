@@ -57,9 +57,19 @@ function surfaceOf(entry: TerminalEntry, selfSessionId: string | null, facts: Wi
 	const session = entry.paneId === null || entry.exited ? null : facts.sessionInPane(entry.paneId, entry);
 	const reported = entry.status;
 	if (session !== null)
-		return { entry, openedBy, content: { kind: "session", sessionId: session.id }, state: reported ?? session.state };
+		return {
+			entry,
+			openedBy,
+			content: { kind: "session", sessionId: session.id },
+			state: !reported || reported === "idle" ? session.state : reported,
+		};
 	if (entry.run !== undefined)
-		return { entry, openedBy, content: { kind: "run", runId: entry.run }, state: reported ?? facts.runState(entry.run) };
+		return {
+			entry,
+			openedBy,
+			content: { kind: "run", runId: entry.run },
+			state: !reported || reported === "idle" ? (facts.runState(entry.run) ?? reported ?? null) : reported,
+		};
 	const kind = entry.reportedKind ?? entry.launch;
 	if (kind === "command") {
 		const state = entry.exited === undefined ? "working" : entry.exited.code === 0 ? "done" : "failed";
@@ -154,6 +164,7 @@ export interface VisibleSurface {
 	readonly focused: boolean;
 	/** A tab with no place in the strip, or a pane of one (#63). */
 	readonly hidden: boolean;
+	readonly floating: boolean;
 	readonly title: string;
 	readonly folder: string;
 	/** A session id, `you` for the asking session, or null when the person opened it. */
@@ -191,10 +202,16 @@ export function visibleSurface(
 		side: (entry.kind === "pane" ? asking.sides?.get(entry.id) : undefined) ?? null,
 		focused: entry.focused,
 		hidden: entry.hidden === true,
+		floating: entry.place === "float",
 		title: sanitizeCallTargetText(entry.title).replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX),
 		folder: sanitizeCallTargetText(entry.cwd),
-		openedBy: surface.openedBy !== null && surface.openedBy === asking.sessionId ? "you" : surface.openedBy,
-		runs,
+		openedBy:
+			surface.openedBy === null
+				? null
+				: surface.openedBy === asking.sessionId
+					? "you"
+					: sanitizeCallTargetText(surface.openedBy),
+		runs: runs === null ? null : sanitizeCallTargetText(runs),
 		state: surface.state,
 	};
 }
@@ -233,7 +250,7 @@ export async function workerWindowView(): Promise<Array<Record<string, unknown>>
 			...(seen.state !== null ? { state: seen.state } : {}),
 			...(seen.focused ? { focused: true } : {}),
 			...(seen.hidden ? { hidden: true } : {}),
-			...(surface.entry.place === "float" ? { floating: true } : {}),
+			...(seen.floating ? { floating: true } : {}),
 		};
 	});
 }

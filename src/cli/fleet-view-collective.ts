@@ -564,6 +564,7 @@ async function followCollectivesView(
 
 export async function followBoard(view: {
 	owner: ViewOwner | undefined;
+	title?: string;
 	render(width: number): string[];
 	pull(): boolean;
 	stop?(): void;
@@ -602,6 +603,7 @@ export async function followBoard(view: {
 		});
 		const stopOwner = followViewOwner(view.owner, finish);
 		tui.start();
+		if (view.title) terminal.write(`\u001B]0;${sanitizeBounded(view.title, 44)}\u0007`);
 		tui.requestRender();
 	});
 }

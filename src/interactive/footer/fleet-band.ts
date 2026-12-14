@@ -31,7 +31,12 @@ import type { Component } from "../../engine/tui.js";
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { isHelperRun } from "../../session-control/worker-stream.js";
-import { capacityWaitSummary, type DispatchBoardRow, isPartialWorkRow } from "../dispatch-row-model.js";
+import {
+	capacityWaitSummary,
+	type DispatchBoardRow,
+	isPartialWorkRow,
+	isTerminalStatus,
+} from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import type { HarnessFactsSource } from "../harness-facts.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
@@ -92,10 +97,6 @@ export interface FleetFailureReview {
 export interface FleetBand extends Component, FleetFailureReview {
 	/** Visibility check for coordinating Row 1 worker counts without rendering. */
 	isVisible(): boolean;
-}
-
-function isTerminal(row: DispatchBoardRow): boolean {
-	return row.status === "completed" || row.status === "failed" || row.status === "aborted" || row.status === "dead";
 }
 
 function validationOf(row: DispatchBoardRow): RunValidation {
@@ -211,7 +212,7 @@ export function classifySettledFailures(
 	const succeededIndex = indexRetryAttempts(
 		settledRows.filter((row) => row.status === "completed" && !settledFailure(row)),
 	);
-	const activeIndex = indexRetryAttempts(liveRows.filter((row) => !isTerminal(row)));
+	const activeIndex = indexRetryAttempts(liveRows.filter((row) => !isTerminalStatus(row.status)));
 	const unresolved: DispatchBoardRow[] = [];
 	let succeededRetryCount = 0;
 	let retryingCount = 0;
@@ -246,7 +247,7 @@ function isOwnBandRow(row: DispatchBoardRow): boolean {
 
 function bandRuns(rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] {
 	const own = rows.filter(isOwnBandRow);
-	const planLive = own.some((row) => row.plan !== undefined && !isTerminal(row));
+	const planLive = own.some((row) => row.plan !== undefined && !isTerminalStatus(row.status));
 	if (!planLive) return own;
 	return own.filter(
 		(row) => row.plan !== undefined || row.phase === undefined || row.progress?.awaitingApproval === true,
@@ -640,8 +641,8 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 				.map((row) => ({ row, fact: runFactsOf(row, now) }))
 				.sort(
 					(a, b) =>
-						Number(isTerminal(a.row)) - Number(isTerminal(b.row)) ||
-						(isTerminal(a.row) ? Number(isPartialWorkRow(a.row)) - Number(isPartialWorkRow(b.row)) : 0) ||
+						Number(isTerminalStatus(a.row.status)) - Number(isTerminalStatus(b.row.status)) ||
+						(isTerminalStatus(a.row.status) ? Number(isPartialWorkRow(a.row)) - Number(isPartialWorkRow(b.row)) : 0) ||
 						compareRuns(a.fact, b.fact),
 				);
 			const header = renderHeaderRule(ordered, safeWidth);

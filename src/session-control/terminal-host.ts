@@ -479,7 +479,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	};
 
 	// Control replies and watch batches travel on separate connections. Either can arrive first.
-	const waitForPane = (id: string): Promise<boolean> =>
+	const waitForPane = (id: string, tabId?: string, place?: PantermWindowSurface["place"]): Promise<boolean> =>
 		new Promise((resolve) => {
 			const finish = (found: boolean): void => {
 				clearTimeout(timer);
@@ -488,7 +488,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				resolve(found);
 			};
 			const check = (): void => {
-				if (disposed || registry.has(id)) finish(!disposed);
+				if (disposed || registry.hasPane(id, tabId, place)) finish(!disposed);
 			};
 			const timer = setTimeout(() => finish(false), 5000);
 			listeners.add(check);
@@ -515,10 +515,6 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const listed = await snapshot();
 		if (!listed.ok) return listed;
 		const taskBoard = plan.kind === "dashboard" && plan.where === "float";
-		if (taskBoard) {
-			const existing = listed.snapshot.entries.find((e) => e.owned && e.taskBoard && !e.exited);
-			if (existing) return { ok: true, entry: existing, note: "The task board was already open." };
-		}
 		const self = listed.snapshot.find("self");
 		const target = plan.nearId ?? (plan.where === "float" ? self?.tabId : self?.paneId);
 		if (plan.where !== "tab" && !target)
@@ -529,9 +525,24 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				: plan.where === "float"
 					? { where: "float", target: target ?? "", rect: DEFAULT_FLOAT_RECT }
 					: { where: plan.where, target: target ?? "", ...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}) };
+		if (taskBoard && placement.where === "float") {
+			const existing = listed.snapshot.entries.find((e) => e.owned && e.taskBoard && !e.exited);
+			if (existing) {
+				if (existing.hidden || existing.tabId !== placement.target || existing.place !== "float") {
+					const moved = await move(existing, placement);
+					if (!moved.ok) return moved;
+				}
+				return { ok: true, entry: existing, note: "The task board was already open." };
+			}
+		}
 		const built = await programFor(plan, binding, sessionId);
 		if (!built.ok) return built;
+		if (disposed || callerAborted() || sessionId !== options.sessionId())
+			return failure("failed", "session changed before opening surface");
 		const { program } = built;
+		// A custom tab title masks the live task title sent by OSC 0.
+		const title = plan.kind === "worker-view" || (plan.kind === "panos" && !plan.task) ? "" : program.title;
+		const ref = plan.run ?? plan.session ?? (plan.kind === "dashboard" ? sessionId : undefined);
 		const launch = {
 			cwd: program.cwd,
 			tag: terminalTag(sessionId, plan.kind, plan.name),
@@ -554,14 +565,8 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 						focus: false,
 						launch: {
 							...launch,
-							...(plan.where === "tab" ? { title: program.title } : {}),
-							...(plan.kind === "dashboard"
-								? { ref: plan.run ?? sessionId }
-								: plan.run
-									? { ref: plan.run }
-									: plan.session
-										? { ref: plan.session }
-										: {}),
+							...(plan.where === "tab" ? { title } : {}),
+							...(ref ? { ref } : {}),
 						},
 					})
 				: null;
@@ -573,7 +578,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		} else if (plan.where === "tab") {
 			const opened = await client.open({
 				...launch,
-				title: program.title,
+				title,
 				...(plan.hidden === true ? { hidden: true } : {}),
 			});
 			if (!opened.ok) return opened;
@@ -688,20 +693,26 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			? { ok: true, paneId: entry.paneId }
 			: failure("refused", `'${entry.name}' is a tab of several panes; name one of its panes`);
 
+	const move: TerminalHost["move"] = async (entry, placement) => {
+		const pane = paneOf(entry);
+		if (!pane.ok) return pane;
+		if (placement.where === "parked" && (entry.self || entry.reportedKind === "panos" || entry.launch === "panos"))
+			return failure("refused", "a PanCode session cannot be hidden");
+		return actLocal(async (client) => {
+			if (!client.place || legacy) return failure("refused", "this window does not support moving panes");
+			const moved = await client.place({ ...placement, source: pane.paneId, focus: false });
+			if (!moved.ok) return moved;
+			const place = placement.where === "parked" || placement.where === "float" ? placement.where : "tile";
+			if (!(await waitForPane(pane.paneId, moved.tabId, place)))
+				return failure("failed", "the window did not confirm the pane's new placement");
+			return { ok: true };
+		}, "remote tab lane does not support moving panes");
+	};
 	return {
 		surfaceUnavailable,
 		snapshot,
 		open,
-		async move(entry, placement) {
-			const pane = paneOf(entry);
-			if (!pane.ok) return pane;
-			if (placement.where === "parked" && (entry.self || entry.reportedKind === "panos" || entry.launch === "panos"))
-				return failure("refused", "a PanCode session cannot be hidden");
-			return actLocal(async (client) => {
-				if (!client.place || legacy) return failure("refused", "this window does not support moving panes");
-				return client.place({ ...placement, source: pane.paneId, focus: false });
-			}, "remote tab lane does not support moving panes");
-		},
+		move,
 		async launchPancode(request, signal) {
 			const listed = await snapshot();
 			if (!listed.ok) return listed;
@@ -792,6 +803,20 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			return () => listeners.delete(listener);
 		},
 		dispose() {
+			if (disposed) return;
+			if (listedSelf && bound) {
+				const { paneId, tabId } = listedSelf;
+				const views = registry
+					.snapshot(options.sessionId(), paneId, tabId)
+					.entries.filter(
+						(entry) => entry.openedHere && entry.launch && TERMINAL_VIEW_KINDS.has(entry.launch) && !entry.exited,
+					);
+				// Never close a container: a command may now share it. The views also follow the owner across crashes.
+				void bound.then((binding) => {
+					if ("unavailable" in binding) return;
+					for (const view of views) if (view.paneId) void binding.client?.close(view.paneId);
+				});
+			}
 			disposed = true;
 			clearTimeout(retry);
 			disposeAbort.abort();

@@ -46,7 +46,7 @@ type MatchResult = { readonly entry: TerminalEntry } | { readonly reason: string
 
 function matchWorkerEntry(snapshot: TerminalSnapshot, runId: string): TerminalEntry | undefined {
 	// Titles and truncated names can be identical for different runs.
-	return snapshot.entries.find((entry) => !entry.self && !entry.exited && entry.run === runId);
+	return snapshot.entries.find((entry) => !entry.self && !entry.exited && entry.paneId !== null && entry.run === runId);
 }
 
 /**
@@ -229,9 +229,14 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 		hide: (row) =>
 			report(
 				row.runId,
-				find(runTab(row)).then(async (matched) =>
-					"reason" in matched ? matched.reason : answer(await host.hide(matched.entry)),
-				),
+				find(runTab(row)).then(async (matched) => {
+					if ("reason" in matched) return matched.reason;
+					const { entry } = matched;
+					// Hiding a worker view must not hide a Panos or another pane beside it.
+					const shared =
+						entry.kind === "pane" || host.current()?.entries.some((e) => e.tabId === entry.tabId && e.id !== entry.id);
+					return answer(shared ? await host.move(entry, { where: "parked" }) : await host.hide(entry));
+				}),
 			),
 		hidden: () =>
 			map.hiddenTabs().map((surface) => {

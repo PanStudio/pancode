@@ -33,18 +33,23 @@ export interface WindowMapView {
 export function createWindowMapView(host: TerminalHost, deps: WindowMapViewDeps): WindowMapView {
 	let asked = false;
 	let memo: { at: number; surfaces: WindowSurface[] } | null = null;
+	let facts: WindowMapFacts | undefined;
+	let refreshFacts = 0;
 	const marked = new Map<string, PantermTabStatus>();
 
 	/** A command's tab has no PanCode in it to say how it stands, so the session that opened it marks it. */
 	const markCommandTabs = (surfaces: ReadonlyArray<WindowSurface>): void => {
 		const self = deps.sessionId();
+		const live = new Set<string>();
 		for (const { entry, openedBy, content, state } of surfaces) {
 			if (content.kind !== "command" || state === null || !entry.owned || !entry.paneId || openedBy !== self) continue;
+			live.add(entry.paneId);
 			if (marked.get(entry.paneId) === state) continue;
 			marked.set(entry.paneId, state);
 			// Best effort: a tab that closed in between refuses the mark, and nothing depends on it.
 			void markPantermTab(entry.paneId, state);
 		}
+		for (const pane of marked.keys()) if (!live.has(pane)) marked.delete(pane);
 	};
 
 	const changed = (): void => {
@@ -68,7 +73,11 @@ export function createWindowMapView(host: TerminalHost, deps: WindowMapViewDeps)
 			}
 			return null;
 		}
-		const surfaces = windowMap(snapshot, deps.sessionId(), liveWindowFacts(deps.runState));
+		if (!facts || now >= refreshFacts) {
+			facts = liveWindowFacts(deps.runState);
+			refreshFacts = now + FACTS_MAX_AGE_MS;
+		}
+		const surfaces = windowMap(snapshot, deps.sessionId(), facts);
 		memo = { at: now, surfaces };
 		return surfaces;
 	};

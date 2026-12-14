@@ -61,12 +61,16 @@ export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => v
 			if (!disposed) void open(true);
 		});
 	const off = app.bus.subscribe("session.reattached", resume);
+	const park = app.bus.subscribe("session.parked", () => {
+		board = null;
+	});
 	resume();
 	return {
 		open: () => void open(false),
 		dispose() {
 			disposed = true;
 			off();
+			park();
 			stop();
 		},
 	};

@@ -3,7 +3,6 @@
 import { join } from "node:path";
 import { GLYPH, SURFACE_GLYPH } from "../core/glyphs.js";
 import { sessionSurfaceState, surfaceStateWords } from "../core/views/surface-state.js";
-import type { SessionMeta } from "../domains/session/contract.js";
 import { SessionEntriesIndex } from "../domains/session/entries-index.js";
 import { foldTaskBoard, taskBoardCounts } from "../domains/session/task-board.js";
 import { taskPresentation, taskStateClause, tasksInReadingOrder } from "../domains/session/task-rows.js";
@@ -32,7 +31,10 @@ export function followTaskBoard(owner: ViewOwner): Promise<number> {
 		try {
 			const meta = readSessionMetaFile(join(dir, "meta.json"));
 			if (!meta.ok) throw new Error(meta.message);
-			const selected = (meta.meta as SessionMeta).pinnedLeafTurnId ?? undefined;
+			const selected =
+				"pinnedLeafTurnId" in meta.meta && typeof meta.meta.pinnedLeafTurnId === "string"
+					? meta.meta.pinnedLeafTurnId
+					: undefined;
 			const entries = index.read();
 			if (entries === prior && selected === leaf && next === activity) return false;
 			const board = foldTaskBoard(filterEntriesToActivePath(entries, selected));
@@ -61,6 +63,7 @@ export function followTaskBoard(owner: ViewOwner): Promise<number> {
 	pull();
 	return followBoard({
 		owner,
+		title: "Task board",
 		pull,
 		render(width) {
 			const limit = Math.max(1, (process.stdout.rows || 24) - 1);

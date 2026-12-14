@@ -393,16 +393,6 @@ function resolvePantermLaneFollowMode(
 	};
 }
 
-function hasPendingApproval(model: RunViewModel): boolean {
-	if (model.terminal) return false;
-	let pending = 0;
-	for (const entry of model.transcript) {
-		if (entry.label === "permission escalated") pending += 1;
-		else if (entry.label === "permission resolved") pending = Math.max(0, pending - 1);
-	}
-	return pending > 0;
-}
-
 function isCleanSuccess(model: RunViewModel): boolean {
 	if (!model.terminal) return false;
 	if (model.record === undefined) return false;
@@ -417,17 +407,19 @@ function laneStatusOf(model: RunViewModel | null): LaneStatus {
 	const state = runSurfaceState({
 		ended: model.terminal,
 		clean: isCleanSuccess(model),
-		needsInput: hasPendingApproval(model),
+		needsInput: model.needsInput,
 	});
 	return state === "idle" ? "working" : state;
 }
 
-async function laneSelected(id: string): Promise<boolean | null> {
+async function laneSelected(id: string, activePane = true): Promise<boolean | null> {
 	const listed = await listPantermWindow();
 	if (!listed.ok) return null;
 	const self = listed.surfaces.find((surface) => surface.id === id);
 	if (!self) return null;
-	return !self.hidden && self.focused && listed.surfaces.some((tab) => tab.id === self.tabId && tab.focused);
+	return (
+		!self.hidden && (!activePane || self.focused) && listed.surfaces.some((tab) => tab.id === self.tabId && tab.focused)
+	);
 }
 
 function laneFooterHint(status: LaneStatus, lane: PantermLaneFollowMode): string {
@@ -531,7 +523,7 @@ async function followRun(
 			if (laneMode?.closeAfterRun !== true || autoCloseTimer !== null || settled) return;
 			autoCloseTimer = setTimeout(() => {
 				autoCloseTimer = null;
-				void laneSelected(laneMode.selfId)
+				void laneSelected(laneMode.selfId, false)
 					.then((selected) => {
 						if (settled || !runEnded()) return;
 						if (selected === false) finish();

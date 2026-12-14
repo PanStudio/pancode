@@ -126,7 +126,9 @@ export function describeTerminalEntry(entry: TerminalEntry): string {
 }
 
 function notOwned(entry: TerminalEntry): string {
-	return entry.ownerSession !== null ? `which session ${entry.ownerSession} opened` : "which this session did not open";
+	return entry.ownerSession !== null
+		? `which session ${sanitizeCallTargetText(entry.ownerSession)} opened`
+		: "which this session did not open";
 }
 
 function ratioOf(args: Record<string, unknown>): number | undefined | string {
@@ -526,7 +528,7 @@ function shellCall(shell: ShellEffect): ClassifierCall {
 
 const DESCRIPTION =
 	"Manage tabs and panes in the PanCode window by name. list shows every surface of the window, what runs in it, who opened it and its state: the ones this session opened by the names it gave them, this PanCode's own pane as self, others as ext-<n>. A pane next to this PanCode's own is listed as left of, right of, above or below it. " +
-	"open starts kind=panos (a session; task arrives by mail), worker-view (a dispatched run), dashboard (this session's live task board as a float; with run, a fleet board in a tab or split), pancode-view (a live session with /attach open) or command (asks like unsandboxed bash). Only open a float when the person asks for it. move places an existing pane without restarting it. " +
+	"open starts kind=panos (a session; task arrives by mail), worker-view (a dispatched run), dashboard (this session's live task board as a float; with run, a fleet board in a tab or split), pancode-view (a live session with /attach open) or command (asks like unsandboxed bash). When asked to show the task board use open kind=dashboard without run. Only open a float when the person asks for it. move places an existing pane without restarting it. " +
 	"A tab opened with hidden=true runs with no place in the tab strip: hide takes a tab out of the strip and show puts it back, nothing restarts, and list marks the hidden ones. Hidden is for commands and views the person does not need to watch; show one when they ask about it. A PanCode session may need input, so it never opens hidden and its tab is never hidden. " +
 	`focus, show, hide, title, resize and close are free on what this session opened, up to ${TERMINAL_OWNED_CAP} open at once; close all closes them all. ` +
 	"Anything on a surface this session did not open asks the operator, and send types keys only into a view freely. " +

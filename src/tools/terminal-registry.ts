@@ -135,8 +135,9 @@ export class TerminalRegistry {
 	>();
 	private nextForeign = 1;
 
-	has(id: string): boolean {
-		return this.surfaces.has(id);
+	hasPane(id: string, tabId?: string, place?: PantermWindowSurface["place"]): boolean {
+		const pane = this.surfaces.get(id);
+		return pane?.kind === "pane" && (!tabId || pane.tabId === tabId) && (!place || pane.place === place);
 	}
 
 	/** Replace the cached surfaces with a full `list` answer. */
@@ -232,7 +233,7 @@ export class TerminalRegistry {
 			const tag = tags.get(info?.id ?? surface.id);
 			const exited = fields.pane?.exited ?? surface.exited;
 			const ref = info?.ref && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(info.ref) ? info.ref : undefined;
-			const run = this.opened.get(info?.id ?? surface.id)?.run ?? (tag?.kind === "worker-view" ? ref : undefined);
+			const run = pane ? (this.opened.get(pane.id)?.run ?? (tag?.kind === "worker-view" ? ref : undefined)) : undefined;
 			return {
 				name: fields.name,
 				kind: surface.kind,
@@ -249,7 +250,7 @@ export class TerminalRegistry {
 				...(pane && this.opened.get(pane.id)?.taskBoard ? { taskBoard: true as const } : {}),
 				...(tag ? { reportedKind: tag.kind } : {}),
 				...(info?.status ? { status: info.status, place: info.place, rect: info.rect } : {}),
-				...(tag?.kind === "pancode-view" && ref ? { viewSession: ref } : {}),
+				...(pane && tag?.kind === "pancode-view" && ref ? { viewSession: ref } : {}),
 				ownerSession: tag && tag.session !== sessionId ? tag.session : null,
 				title: surface.title,
 				// Windows PanTerm starts a WSL PanCode through `wsl.exe --cd`, so it reports no folder; this process knows it.

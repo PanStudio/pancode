@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What the app says about a saved task another process holds open. Pure, so it is testable without a browser.
 
+import { surfaceStateWords } from "../../../../src/core/views/surface-state.js";
 import type { LiveElsewhere } from "../../contracts/sessions.js";
 import type {
 	AcpAttachApproval,
@@ -24,7 +25,7 @@ const WHERE: Readonly<Record<LiveElsewhere["surface"], string>> = {
 
 /** "Live in the terminal since 10:02": `since` is already formatted for this machine. */
 export function liveElsewhereLabel(live: LiveElsewhere, since: string): string {
-	return `${WHERE[live.surface]} since ${since}`;
+	return `${WHERE[live.surface]} since ${since}${live.activity ? ` · ${surfaceStateWords(live.activity)}` : ""}`;
 }
 
 /** Read-only explanation when another process holds this session open. */

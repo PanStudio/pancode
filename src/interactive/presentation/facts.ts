@@ -115,7 +115,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 		if (isPantermControlAvailable()) {
 			const board = deps.getTaskBoard?.();
 			const task = board && focusTask(board);
-			const label = task?.title ?? sessionTitle ?? board?.title ?? thread ?? deps.session?.current()?.firstMessagePreview;
+			const label = task?.title ?? sessionTitle ?? board?.title ?? deps.session?.current()?.firstMessagePreview ?? thread;
 			title = label ? pantermTabTitle(label) : null;
 		}
 		if (title === lastSyncedOscTitle) return;

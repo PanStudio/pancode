@@ -113,12 +113,6 @@ const WINDOWS_NAMED_PIPE_PREFIX = "\\\\.\\pipe\\";
 const CHANNEL_GONE = "the PanCode window is no longer running";
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
-export interface PantermTabInfo {
-	readonly id: string;
-	readonly selected: boolean;
-	readonly title: string;
-}
-
 export interface PantermControlOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly timeoutMs?: number;
@@ -686,7 +680,7 @@ function parseWindowEvent(fields: string[]): PantermWindowEvent | null {
 	if (base.hidden ? place !== "parked" : base.kind === "tab" ? place !== "tab" : place !== "tile" && place !== "float")
 		return null;
 	const natural = (s: string | undefined) => /^\d+$/u.test(s ?? "") && Number.isSafeInteger(Number(s));
-	if (!natural(order) || !natural(z) || (place === "float") !== Number(z) > 0) return null;
+	if (!natural(order) || !natural(z) || (place === "float" ? Number(z) === 0 : Number(z) !== 0)) return null;
 	let rect: PantermPaneRect | undefined;
 	if (place === "tile" || place === "float") {
 		if (![x, y, width, height].every(natural)) return null;
@@ -780,7 +774,7 @@ export async function listPantermWindow(
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult<{ surfaces: PantermSurface[] }>> {
 	const reply = await sendPantermControl(["list-all"], options);
-	if (!reply.ok) return reply.kind === "refused" ? await listPantermSurfaces(options) : reply;
+	if (!reply.ok) return unknownPantermRequest(reply) ? await listPantermSurfaces(options) : reply;
 	const surfaces = parseSurfaces(reply.value, RECORD_FIELDS + 1);
 	return surfaces !== null ? { ok: true, surfaces } : failure("failed", "malformed window control reply");
 }
@@ -802,15 +796,6 @@ export async function layoutPantermPanes(
 		panes.push({ paneId, x, y, width, height });
 	}
 	return { ok: true, panes };
-}
-
-/** Every open PanTerm tab in tab order across windows, or `null` when unavailable or malformed. */
-export async function listPantermTabs(options: PantermControlOptions = {}): Promise<PantermTabInfo[] | null> {
-	const reply = await listPantermSurfaces(options);
-	if (!reply.ok) return null;
-	return reply.surfaces
-		.filter((surface) => surface.kind === "tab")
-		.map((tab) => ({ id: tab.id, selected: tab.focused, title: tab.title }));
 }
 
 /** Only an unknown verb permits retrying a launch on the old protocol. */
@@ -875,6 +860,22 @@ function launchFields(
 
 /** Open a tab in the focused PanTerm window, in the strip or hidden; answers the tab's id and its first pane's. */
 export async function openPantermTab(
+	input: PantermOpenTabRequest,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ tabId: string; paneId: string }>> {
+	const placed = await placePantermPane(
+		{
+			source: "new",
+			where: input.hidden ? "parked" : "tab",
+			focus: !input.hidden,
+			launch: input,
+		},
+		options,
+	);
+	return !placed.ok && unknownPantermRequest(placed) ? openLegacyPantermTab(input, options) : placed;
+}
+
+export async function openLegacyPantermTab(
 	input: PantermOpenTabRequest,
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult<{ tabId: string; paneId: string }>> {
@@ -1454,13 +1455,14 @@ interface EventSubscriber {
 	readonly onEvent: (event: PantermEvent | WindowUpdate) => void;
 	readonly onEnd: ((why: PantermControlFailure) => void) | undefined;
 	confirmed: boolean;
+	delivered?: true;
 }
 
-/** One `events` connection per channel, shared by every subscriber in this process. */
+/** One stream per channel and verb, shared by every subscriber in this process. */
 interface EventStream {
 	readonly subscribers: Set<EventSubscriber>;
 	latest?: WindowUpdate;
-	/** Null once PanTerm answered `ok`, else why the stream never opened. */
+	/** Null at `ready` (`ok` for legacy events), else why the stream never opened. */
 	readonly opened: Promise<PantermControlFailure | null>;
 	ended: boolean;
 	endReason: PantermControlFailure | null;
@@ -1547,8 +1549,8 @@ function openEventStream(
 			} else event = parseEvent(fields);
 			if (event === null) return;
 			for (const subscriber of [...subscribers]) {
-				if (batch && !subscriber.confirmed) continue;
 				try {
+					if (event.type === "snapshot") subscriber.delivered = true;
 					subscriber.onEvent(event);
 				} catch {
 					// One subscriber's failure must not end the stream for the others.
@@ -1620,7 +1622,15 @@ async function subscribeStream(
 			return stream.endReason ?? failure("failed", "the PanCode window closed the control connection");
 		}
 		subscriber.confirmed = true;
-		if (stream.latest) onEvent(stream.latest);
+		if (stream.latest && !subscriber.delivered) {
+			try {
+				onEvent(stream.latest);
+			} catch (error) {
+				stream.subscribers.delete(subscriber);
+				if (stream.subscribers.size === 0) stream.close();
+				return failure("failed", errorText(error));
+			}
+		}
 		const joined = stream;
 		let active = true;
 		return {

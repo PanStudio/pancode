@@ -7,7 +7,7 @@ import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { type LedgerBoardRef, renderAgentLedgerSection } from "../domains/dispatch/agent-ledger.js";
 import { compromisedSuccess } from "../domains/dispatch/gate-verdict.js";
-import { type RunFeedLine, readRunFeed, runFeedPath } from "../domains/dispatch/run-feed.js";
+import { feedNeedsInput, type RunFeedLine, readRunFeed, runFeedPath } from "../domains/dispatch/run-feed.js";
 import { callReportedModelLabel, responseModelIdWords } from "../domains/dispatch/run-upstream.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -76,6 +76,7 @@ export interface RunViewModel {
 	outcomeDetail: string | null;
 	/** True once the feed carries its terminal line or the ledger row ended. */
 	terminal: boolean;
+	needsInput: boolean;
 }
 
 export function sanitizeBounded(value: string, maxWidth: number): string {
@@ -411,6 +412,7 @@ export function loadRunViewModel(runId: string, options: LoadRunViewOptions = {}
 		outcome: journal.terminal?.outcome ?? run.outcome ?? null,
 		outcomeDetail: journal.terminal?.detail ?? run.outcomeDetail ?? null,
 		terminal: journal.terminal !== null || run.endedAt !== null,
+		needsInput: feedNeedsInput(journal.lines),
 	};
 }
 

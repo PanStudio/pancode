@@ -20,6 +20,7 @@ import { multiplexed } from "../engine/instrumented-tui.js";
 import type { Terminal } from "../engine/tui.js";
 import {
 	isPantermControlAvailable,
+	listPantermSurfaces,
 	markPantermTab,
 	PANTERM_PANE_ENV,
 	PANTERM_TAB_ENV,
@@ -92,9 +93,13 @@ function createWindowTabReport(
 		while (sent !== wanted) {
 			const next = wanted;
 			const marked = await markPantermTab(target, next, { env });
-			if (!marked.ok && marked.kind === "refused" && target !== tabId) {
-				target = tabId;
-				continue;
+			if (!marked.ok && marked.kind === "refused" && target === env[PANTERM_PANE_ENV]?.trim()) {
+				const listed = await listPantermSurfaces({ env });
+				const current = listed.ok && listed.surfaces.find((s) => s.kind === "pane" && s.id === target);
+				if (current) {
+					target = current.tabId;
+					continue;
+				}
 			}
 			// Any other refused or failed request is not retried: the window is gone or does not know this tab.
 			sent = next;

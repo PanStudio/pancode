@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { runSurfaceState, type SurfaceState, surfaceStateWords } from "../core/views/surface-state.js";
+import { feedNeedsInput, readRunFeed } from "../domains/dispatch/run-feed.js";
 import { type LedgerSnapshot, readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { PantermPaneRect } from "../lib/panterm/control-types.js";
 import type { TerminalFailure } from "../session-control/terminal-host.js";
@@ -42,7 +43,11 @@ function ledgerRunState(): (runId: string) => SurfaceState | null {
 		const run = ledger.runs.find((candidate) => candidate.id === runId);
 		if (run === undefined) return null;
 		const ended = run.status !== "queued" && run.status !== "running" && run.status !== "stale";
-		return runSurfaceState({ ended, clean: run.status === "completed", needsInput: false });
+		return runSurfaceState({
+			ended,
+			clean: run.status === "completed" && (!run.outcome || run.outcome === "succeeded"),
+			needsInput: !ended && feedNeedsInput(readRunFeed(runId).lines),
+		});
 	};
 }
 
@@ -51,8 +56,8 @@ function entryLine(entry: TerminalEntry, seen: VisibleSurface): string {
 		? "this PanCode"
 		: entry.owned
 			? "opened by this session"
-			: entry.ownerSession !== null
-				? `opened by session ${entry.ownerSession}`
+			: seen.openedBy !== null
+				? `opened by session ${seen.openedBy}`
 				: "not opened by this session";
 	const facts = [
 		entry.kind,
@@ -62,7 +67,7 @@ function entryLine(entry: TerminalEntry, seen: VisibleSurface): string {
 		...(entry.exited !== undefined ? [`exited ${entry.exited.code}`] : []),
 		...(entry.focused ? ["focused"] : []),
 		...(seen.hidden ? ["hidden"] : []),
-		...(entry.place === "float" ? ["floating"] : []),
+		...(seen.floating ? ["floating"] : []),
 		...(seen.side !== null
 			? [seen.side === "left" || seen.side === "right" ? `${seen.side} of your pane` : `${seen.side} your pane`]
 			: seen.sameTab && !entry.self

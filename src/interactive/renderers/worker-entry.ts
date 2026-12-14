@@ -6,7 +6,6 @@ import {
 	type RunApprovalFacts,
 	type RunFacts,
 	type RunRowLayout,
-	type RunStateKind,
 	type RunTelemetryFacts,
 	type RunValidation,
 	runIdentityWidth,
@@ -927,9 +926,6 @@ function trailRows(entry: WorkerEntryState, limit: number, width: number): strin
 	return rows.flatMap((row) => railLines(`${GLYPH.phaseTool} ${row}`, "body", width));
 }
 
-/** Run states a worker row under a dispatch header keeps at a tier that shows outcomes only. */
-const NOTICED_STATES: ReadonlySet<RunStateKind> = new Set(["error", "warning", "pending"]);
-
 interface CardContext {
 	width: number;
 	policy: TierPolicy;
@@ -981,7 +977,14 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 		rail: true,
 	});
 	// Councils are their own round, not a dispatch card's tally, so every member keeps its row.
-	if (nested && outcomes && entry.council === undefined && !NOTICED_STATES.has(layout.state.kind)) return [];
+	if (
+		nested &&
+		outcomes &&
+		entry.council === undefined &&
+		layout.state.kind !== "failed" &&
+		layout.state.kind !== "waiting"
+	)
+		return [];
 	const agentPaint =
 		entry.council !== undefined ? (text: string) => councilLabelText(theme, text, entry.council?.color) : undefined;
 	const budget = (limit: number) => (inspect ? Number.POSITIVE_INFINITY : previewBudget(limit, ctx.terminalRows));
