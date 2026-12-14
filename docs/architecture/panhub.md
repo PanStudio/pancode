@@ -40,46 +40,49 @@ A remote first-party row (a `sourceUrl` under `packs/`) is offered only when the
 
 ## Marketplace trust
 
-The bundled index is trusted because it ships inside the published npm package. Newer indexes reach clients between releases through a chain of two Ed25519 signatures.
+The bundled index is trusted because it ships inside the published npm package. Newer indexes reach clients between releases through signed assets published under `/hub-index/`. Publication signs and verifies two independent chains, Ed25519 (`signing.json` + `index.envelope.json`) and a detached ML-DSA-65 companion sidecar (`index.mldsa65.json`), so both signatures are live before clients require both. Clients in this release verify the Ed25519 chain; the next release will require both.
 
 ### Keys
 
-- **The root key.** Its private half is held offline by the maintainer. Its public half is compiled into PanCode as a base64 raw Ed25519 key in `HUB_ROOT_PUBLIC_KEYS`. The root signs only key certificates, issued with `node scripts/hub/hub-root.mjs certify`.
-- **CI signing keys.** A key certificate names the keys allowed to sign the index. The CI key exists only as the `HUB_SIGNING_KEY` secret of the protected `hub-signing` GitHub environment, which requires the owner as reviewer, admits only `v[0-9][0-9][0-9]*` and `main`, and also holds `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` for `pancode-agent`.
-- **The key certificate** is tracked at `hub/keys/signing.json` and checked with `node scripts/hub/hub-root.mjs verify --certificate hub/keys/signing.json`.
+- **Root keys.** Both private halves are held offline by the maintainer. Their public halves are compiled into PanCode: base64 raw Ed25519 keys in `HUB_ROOT_PUBLIC_KEYS` and base64 raw ML-DSA-65 keys in `HUB_PQ_ROOT_PUBLIC_KEYS`. The offline roots sign only key certificates, issued with `node scripts/hub/hub-root.mjs certify` and `certify-pq`.
+- **CI signing keys.** Each key certificate names the keys allowed to sign the index. The CI keys exist only as the `HUB_SIGNING_KEY` and `HUB_PQ_SIGNING_KEY` secrets of the protected `hub-signing` GitHub environment, which requires the owner as reviewer, admits only `v[0-9][0-9][0-9]*` and `main`, and also holds `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` for `pancode-agent`.
+- **Key certificates.** `hub/keys/signing.json` holds the Ed25519 certificate; `hub/keys/signing.mldsa65.json` holds the ML-DSA-65 companion certificate, which pins `ed25519CertSha256` (the exact bytes of `signing.json`) and binds each ML-DSA-65 CI key to an active `ed25519KeyId`. Checked with `node scripts/hub/hub-root.mjs verify --certificate hub/keys/signing.json --pq-certificate hub/keys/signing.mldsa65.json`.
 
-A key id is the first 16 hex characters of the SHA-256 of the raw 32-byte public key.
+A key id is the first 16 hex characters of the SHA-256 of the raw public key bytes (32 bytes for Ed25519, 1952 bytes for ML-DSA-65).
 
-`HUB_ROOT_PUBLIC_KEYS` compiles the root public key and `hub/keys/signing.json` carries the signed key certificate. If a build compiles no root key, `pancode hub refresh` stops at `no-root-key` before any network request and clients use the bundled index.
+If a build compiles no Ed25519 root key, `pancode hub refresh` stops at `no-root-key` before any network request and clients use the bundled index. CI verification requires both root key sets.
 
 ### Envelopes
 
-Both signed documents are envelopes:
+Signed documents share one canonical-base64 envelope:
 
 ```json
 { "payloadType": "<type>", "payload": "<base64 UTF-8 JSON>", "signatures": [{ "keyId": "<16 hex>", "sig": "<base64>" }] }
 ```
 
-A signature covers the bytes `payloadType`, a newline, then the decoded payload. Base64 must be canonical, so two spellings never name the same bytes.
+A signature covers the bytes `payloadType`, a newline, then the decoded payload. Base64 must be canonical, so two spellings never name the same bytes. The detached ML-DSA-65 sidecar (`index.mldsa65.json`) carries `{ "format": "pancode.hub.index.mldsa65.v1", "certificate": <ML-DSA-65 key certificate envelope>, "signatures": [{ "keyId": "<16 hex>", "sig": "<base64 3309-byte ML-DSA-65 signature>" }] }` whose signatures cover the exact same `"pancode.hub.index.v1\n" + decodedPayload` bytes as `index.envelope.json`. Leaving `signing.json` and `index.envelope.json` strictly Ed25519 keeps already-shipped clients working and receiving revocations.
 
-| Document | `payloadType` | Payload |
+| Document | `payloadType` / `format` | Payload |
 | --- | --- | --- |
 | Key certificate (`signing.json`) | `pancode.hub.keys.v1` | `{sequence, keys: [{keyId, publicKey, notBefore, notAfter}], revoked: [keyId]}` |
 | Index statement (`index.envelope.json`) | `pancode.hub.index.v1` | `{sequence, generatedAt, expires, commit, indexPath, indexSha256}` |
+| PQ key certificate (`signing.mldsa65.json`, embedded in sidecar) | `pancode.hub.keys.mldsa65.v1` | `{sequence, ed25519CertSha256, keys: [{keyId, ed25519KeyId, publicKey, notBefore, notAfter}], revoked: [keyId]}` |
+| Detached PQ sidecar (`index.mldsa65.json`) | `pancode.hub.index.mldsa65.v1` | `{format, certificate, signatures}` over the same `pancode.hub.index.v1` statement bytes |
 
 ### Publication
 
-The `hub index` workflow ([hub-index.yml](https://github.com/PanStudio/pancode/blob/main/.github/workflows/hub-index.yml)) runs on a push to `main` that changes `hub/` outside Markdown, once the repository variable `HUB_SIGNING` is `on`. It treats the checked-out tree as data across two jobs: `check` installs dependencies with no secrets and runs `pnpm hub:check`; `publish` runs in the protected `hub-signing` environment with no dependency install, signs `hub/index.yaml` with `node scripts/hub/hub-sign.mjs sign` (sequence from the run number, expiry 30 days, commit from the push), verifies the result against `hub/keys/signing.json` and the compiled root keys, and commits the three files under `/hub-index/` on `gh-pages` in one commit (pushed with the `pancode-agent` GitHub App token so GitHub Pages rebuilds `https://pancode.dev/hub-index/`):
+The `hub index` workflow ([hub-index.yml](https://github.com/PanStudio/pancode/blob/main/.github/workflows/hub-index.yml)) runs on a push to `main` that changes `hub/` outside Markdown, once the repository variable `HUB_SIGNING` is `on`. It treats the checked-out tree as data across two jobs: `check` installs dependencies with no secrets and runs `pnpm hub:check`; `publish` runs in the protected `hub-signing` environment with no dependency install, signs `hub/index.yaml` with `node scripts/hub/hub-sign.mjs sign` (sequence from the run number, expiry 30 days, commit from the push, producing both `index.envelope.json` and `index.mldsa65.json`), deletes both key files unconditionally, verifies both chains against `hub/keys/signing.json` and both compiled root key sets, and commits all four files under `/hub-index/` on `gh-pages` in one commit (pushed with the `pancode-agent` GitHub App token so GitHub Pages rebuilds `https://pancode.dev/hub-index/`):
 
 | File | Content |
 | --- | --- |
-| `signing.json` | The key certificate |
+| `signing.json` | The Ed25519 key certificate |
 | `index.yaml` | The index |
-| `index.envelope.json` | The index statement, committed with the certificate and index so Pages publishes a matching triple |
+| `index.envelope.json` | The Ed25519 index statement |
+| `index.mldsa65.json` | The detached ML-DSA-65 sidecar (embedding the root-certified ML-DSA-65 key certificate), committed with the other three files so Pages publishes a matching quadruple |
 
 ### What a client accepts
 
-`refreshRemoteIndex` reads `integrations.hub.index` (default `https://pancode.dev/hub-index/`). Blank is `off`. The URL must be `https`, loopback `http` or `file`, with no credentials, query or fragment, and a redirect away from `https` is refused (`bad-url`). With no root key it stops at `no-root-key`. Otherwise it fetches the three assets (at most 4 MiB each, 20 seconds each; a failure is `unreachable`) and accepts them only when all of these hold:
+Clients in this release verify the Ed25519 chain (the next release will require both Ed25519 and ML-DSA-65). `refreshRemoteIndex` reads `integrations.hub.index` (default `https://pancode.dev/hub-index/`). Blank is `off`. The URL must be `https`, loopback `http` or `file`, with no credentials, query or fragment, and a redirect away from `https` is refused (`bad-url`). With no Ed25519 root key it stops at `no-root-key`. Otherwise it fetches `signing.json`, `index.envelope.json` and `index.yaml` (at most 4 MiB each, 20 seconds each; a failure is `unreachable`) and accepts them only when all of these hold:
 
 1. The certificate carries at least one valid signature by a compiled root key; signatures by other keys are ignored, so a root rotation can dual-sign (`bad-root-signature`).
 2. The certificate sequence is not lower than the one kept (`certificate-rollback`).

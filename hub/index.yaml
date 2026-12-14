@@ -527,6 +527,39 @@ entries:
         name: fix-issue
   - kind: skill
     publisher: pancode
+    name: harden
+    description: Audits a repository, runtime and optional hosts across five
+      hardening surfaces (outbound traffic, listeners, trust roots, data at rest
+      and agent boundaries), checks hybrid TLS and cryptographic primitives by
+      call site, and delivers an evidence-grounded fix plan with verify and
+      rollback steps. Not for general diff or PR review; use code-review.
+    category: developer-tools
+    lineage:
+      kind: synthesized
+      upstreams:
+        - https://github.com/disler/post-quantum-cryptography-migrator @ 9236dc1
+          (MIT)
+      contribution: Synthesized surface-indexed hardening audit workflow and Node
+        builtins TLS key-share probe for PanCode.
+    audit: pass
+    triggers:
+      - harden this repo
+      - hardening audit
+      - check post-quantum readiness
+      - check hybrid TLS
+      - audit what leaves the machine
+      - check signing keys and trust roots
+      - check plaintext HTTP and stored secrets
+    version: 0.1.0
+    sourceUrl: packs/skills/coding/harden
+    sha256: 28e3bcfaac8b02ba3c684521a1c21252fe9d45fe1c080934340d986c1ec38ddc
+    license: LicenseRef-PanCode-1.0
+    tier: core
+    provides:
+      - kind: skill
+        name: harden
+  - kind: skill
+    publisher: pancode
     name: herdr-contained
     description: Reaches the operator's Herdr session (panes, tabs, workspaces,
       agents) from a sandboxed PanCode session, where herdr fails with Operation

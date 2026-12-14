@@ -41,7 +41,7 @@ A run that left its evidence obligation unmet is the one exception to "no automa
 | `fleet events` | `0` sealed & verified, `1` read/integrity error, `2` usage, `3` intact unsealed journal, `4` `--follow` stopped because fleet can no longer seal ([fleet-events.ts](../../src/cli/fleet-events.ts)). |
 | `telemetry verify` | `0` verified, `1` failed seal, unsealed, or missing/unreadable scope, `2` usage ([telemetry-verify.ts](../../src/cli/telemetry-verify.ts)). |
 | `telemetry doctor` | `0` healthy, `1` failed seal / unreadable consent / damaged journal lines / read error, `2` usage ([telemetry-doctor.ts](../../src/cli/telemetry-doctor.ts)). |
-| `telemetry share` | `0` archive written/sent/previewed, `1` nothing to share or failure, `2` usage or non-TTY without scope ([telemetry-share.ts](../../src/cli/telemetry-share.ts)). |
+| `telemetry share` | `0` archive written or previewed, `1` nothing to share or failure, `2` usage, `--send` (disabled in this build), or non-TTY without scope ([telemetry-share.ts](../../src/cli/telemetry-share.ts)). |
 | `telemetry import` | `0` placed or identical already present, `1` failed verify / unreadable / differing scope, `2` usage ([telemetry-share.ts](../../src/cli/telemetry-share.ts)). |
 | `telemetry consent`, `prune` | `0` success, `1` failure, `2` usage ([telemetry.ts](../../src/cli/telemetry.ts)). |
 | `fleet wait` | The root's own exit code once it seals, `1` when its owner died unsealed, `2` usage, `75` when `--timeout` expires with the fleet still live ([fleet-wait.ts](../../src/cli/fleet-wait.ts)). |

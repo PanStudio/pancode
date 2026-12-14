@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// Node 22 does not install the parent's tsx hooks in Worker entry modules.
+// Early Node 24 releases (e.g. 24.7–24.9) do not install the parent's tsx hooks in Worker entry modules.
 // Register inside the worker before importing either TypeScript entry.
 import { workerData } from "node:worker_threads";
 import { register } from "tsx/esm/api";

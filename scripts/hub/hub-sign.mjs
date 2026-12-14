@@ -2,18 +2,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The hub index signing tool, run by CI with a certified signing key.
+ * The hub index signing tool, run by CI with certified Ed25519 and ML-DSA-65 signing keys.
  *
- *   keygen --out <dir>
- *          write a signing key pair as <dir>/hub-signing.key.pem (mode 0600) and <dir>/hub-signing.pub, and
- *          print the public key and key id for the maintainer to certify
- *   sign   --key-file <file> --index <path> --commit <sha> --sequence <n> --expires-days <n> --out <dir>
- *          write <dir>/index.envelope.json, an index statement over the index bytes. The private key is read
- *          from a file (mode 0600), never from an argument or an environment variable. --index is recorded
- *          relative to the working directory, so run from the repository root
- *   verify --envelope <file> --index <path> --certificate <file> [--root-pub <base64> ...]
- *          print the statement or the refusal; without --root-pub, the keys compiled into PanCode. Uses the
- *          same verification PanCode runs
+ *   keygen [--algorithm ed25519|ml-dsa-65] --out <dir>
+ *          write a signing key pair as <dir>/hub-signing.key.pem (or hub-signing-mldsa65.key.pem, mode 0600)
+ *          and its .pub file, and print the public key and key id for the maintainer to certify
+ *   sign   --key-file <file> --pq-key-file <file> --pq-certificate <file> --index <path> --commit <sha>
+ *          --sequence <n> --expires-days <n> --out <dir>
+ *          write <dir>/index.envelope.json (Ed25519) and <dir>/index.mldsa65.json (detached ML-DSA-65 sidecar
+ *          over the exact same typed statement bytes). Both keys are required and read from mode-0600 files,
+ *          never from arguments or environment variables
+ *   verify --envelope <file> --pq-envelope <file> --index <path> --certificate <file>
+ *          [--root-pub <base64> ...] [--pq-root-pub <base64> ...]
+ *          print the statement or the refusal; without --root-pub / --pq-root-pub, uses the keys compiled into
+ *          PanCode. Uses the same dual-chain verification PanCode runs
  *
  * Fails closed: any problem prints one line and exits 1. A private key is never printed.
  */
@@ -23,18 +25,23 @@ import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { HUB_ROOT_PUBLIC_KEYS } from "../../src/domains/hub/hub-keys.ts";
+import { HUB_PQ_ROOT_PUBLIC_KEYS, HUB_ROOT_PUBLIC_KEYS } from "../../src/domains/hub/hub-keys.ts";
 import {
 	HUB_INDEX_PAYLOAD_TYPE,
 	hubKeyId,
+	hubPqKeyId,
+	hubPqPublicKeyBase64,
 	hubPublicKeyBase64,
 	signHubEnvelope,
+	signHubPqSidecar,
 	verifyIndexStatement,
 	verifyKeyCertificate,
+	verifyPqIndexSidecar,
 } from "../../src/domains/hub/hub-signature.ts";
 
 const TOOL = "hub-sign";
 const ENVELOPE = "index.envelope.json";
+const PQ_ENVELOPE = "index.mldsa65.json";
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Must equal `HUB_INDEX_MAX_BYTES` (4 MiB) so CI never signs an index every client refuses. */
 const HUB_INDEX_MAX_BYTES = 4 * 1024 * 1024;
@@ -55,27 +62,53 @@ function positiveInteger(text, name) {
 	return Number(text);
 }
 
+const KEYGEN_CONFIG = {
+	ed25519: {
+		keyName: "hub-signing.key.pem",
+		pubName: "hub-signing.pub",
+		label: "signing",
+		secretHint: "the hub-signing environment secret",
+		pubBase64: hubPublicKeyBase64,
+		keyId: hubKeyId,
+		printPub: (pub, _pubFile, id) => `signing public key: ${pub} (key id ${id})`,
+		certifyHint: (pub) => `hub-root.mjs certify --key ${pub}:<notBefore>:<notAfter> ...`,
+	},
+	"ml-dsa-65": {
+		keyName: "hub-signing-mldsa65.key.pem",
+		pubName: "hub-signing-mldsa65.pub",
+		label: "ML-DSA-65 signing",
+		secretHint: "hub-signing secret HUB_PQ_SIGNING_KEY",
+		pubBase64: hubPqPublicKeyBase64,
+		keyId: hubPqKeyId,
+		printPub: (_pub, pubFile, id) => `ML-DSA-65 signing public key file: ${pubFile} (key id ${id})`,
+		certifyHint: (_pub, pubFile) =>
+			`hub-root.mjs certify-pq --ed-certificate hub/keys/signing.json --key <ed25519KeyId>:$(cat ${pubFile}):<notBefore>:<notAfter> ...`,
+	},
+};
+
 function keygen(values) {
+	const algorithm = values.algorithm ?? "ed25519";
+	const cfg = Object.hasOwn(KEYGEN_CONFIG, algorithm) ? KEYGEN_CONFIG[algorithm] : undefined;
+	if (!cfg) fail("--algorithm must be ed25519 or ml-dsa-65");
 	const dir = resolve(option(values, "out"));
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-	const pub = hubPublicKeyBase64(publicKey);
-	writeFileSync(join(dir, "hub-signing.key.pem"), privateKey.export({ type: "pkcs8", format: "pem" }), {
-		mode: 0o600,
-		flag: "wx",
-	});
-	writeFileSync(join(dir, "hub-signing.pub"), `${pub}\n`, { flag: "wx" });
-	console.log(`signing private key: ${join(dir, "hub-signing.key.pem")} (store as the hub-signing environment secret)`);
-	console.log(`signing public key: ${pub} (key id ${hubKeyId(pub)})`);
-	console.log(`certify with: hub-root.mjs certify --key ${pub}:<notBefore>:<notAfter> ...`);
+	const { privateKey, publicKey } = generateKeyPairSync(algorithm);
+	const pub = cfg.pubBase64(publicKey);
+	const keyFile = join(dir, cfg.keyName);
+	const pubFile = join(dir, cfg.pubName);
+	writeFileSync(keyFile, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600, flag: "wx" });
+	writeFileSync(pubFile, `${pub}\n`, { flag: "wx" });
+	console.log(`${cfg.label} private key: ${keyFile} (store as ${cfg.secretHint})`);
+	console.log(cfg.printPub(pub, pubFile, cfg.keyId(pub)));
+	console.log(`certify with: ${cfg.certifyHint(pub, pubFile)}`);
 }
 
-function readSigningKey(file) {
+function readSigningKey(file, expectedType = "ed25519", label = "Ed25519") {
 	// Like ssh, refuse a key other users can read; CI writes it with mode 0600.
 	if (process.platform !== "win32" && (statSync(file).mode & 0o077) !== 0)
 		fail(`${file} is readable by other users; chmod 600 it`);
 	const key = createPrivateKey(readFileSync(file));
-	if (key.asymmetricKeyType !== "ed25519") fail(`${file} is not an Ed25519 private key`);
+	if (key.asymmetricKeyType !== expectedType) fail(`${file} is not an ${label} private key`);
 	return key;
 }
 
@@ -156,7 +189,14 @@ async function sign(values) {
 		baselineIndex: values["baseline-index"],
 		validatedSha256: values["validated-sha256"],
 	});
-	const key = readSigningKey(option(values, "key-file"));
+	const key = readSigningKey(option(values, "key-file"), "ed25519", "Ed25519");
+	const pqKey = readSigningKey(option(values, "pq-key-file"), "ml-dsa-65", "ML-DSA-65");
+	let pqCertificate;
+	try {
+		pqCertificate = JSON.parse(readFileSync(option(values, "pq-certificate"), "utf8"));
+	} catch {
+		fail("--pq-certificate is not valid JSON");
+	}
 	const now = Date.now();
 	const statement = {
 		sequence,
@@ -167,13 +207,18 @@ async function sign(values) {
 		indexSha256: createHash("sha256").update(bytes).digest("hex"),
 	};
 	const envelope = signHubEnvelope(HUB_INDEX_PAYLOAD_TYPE, statement, [key]);
+	const sidecar = signHubPqSidecar(envelope, pqCertificate, [pqKey]);
 	mkdirSync(out, { recursive: true });
 	const file = join(out, ENVELOPE);
 	const staging = `${file}.${process.pid}.tmp`;
 	writeFileSync(staging, `${JSON.stringify(envelope, null, "\t")}\n`, { flag: "wx" });
 	renameSync(staging, file);
+	const pqFile = join(out, PQ_ENVELOPE);
+	const pqStaging = `${pqFile}.${process.pid}.tmp`;
+	writeFileSync(pqStaging, `${JSON.stringify(sidecar, null, "\t")}\n`, { flag: "wx" });
+	renameSync(pqStaging, pqFile);
 	console.log(
-		`signed ${statement.indexPath} sequence ${sequence} by ${envelope.signatures[0]?.keyId}, expires ${statement.expires}: ${file}`,
+		`signed ${statement.indexPath} sequence ${sequence} by Ed25519 ${envelope.signatures[0]?.keyId} + ML-DSA-65 ${sidecar.signatures[0]?.keyId}, expires ${statement.expires}: ${file}, ${pqFile}`,
 	);
 }
 
@@ -182,8 +227,12 @@ async function verifyCommand(values) {
 	const indexBytes = readFileSync(index);
 	await preflightIndex(index, indexBytes, { validatedSha256: values["validated-sha256"] });
 	const rootKeys = values["root-pub"] ?? HUB_ROOT_PUBLIC_KEYS;
+	const pqRootKeys = values["pq-root-pub"] ?? HUB_PQ_ROOT_PUBLIC_KEYS;
+	const edCertBytes = readFileSync(option(values, "certificate"));
+	const edEnvBytes = readFileSync(option(values, "envelope"));
+	const pqSidecarBytes = readFileSync(option(values, "pq-envelope"));
 	const certificate = verifyKeyCertificate({
-		envelope: readFileSync(option(values, "certificate")),
+		envelope: edCertBytes,
 		rootKeys,
 		minSequence: 0,
 	});
@@ -191,29 +240,45 @@ async function verifyCommand(values) {
 		console.error(`${TOOL}: refused (${certificate.reason}): ${certificate.message}`);
 		return 1;
 	}
+	const now = new Date();
 	const result = verifyIndexStatement({
-		envelope: readFileSync(option(values, "envelope")),
+		envelope: edEnvBytes,
 		indexBytes,
 		certificate: certificate.value,
-		now: new Date(),
+		now,
 		minSequence: 0,
 	});
 	if (!result.ok) {
 		console.error(`${TOOL}: refused (${result.reason}): ${result.message}`);
 		return 1;
 	}
+	const pq = verifyPqIndexSidecar({
+		sidecar: pqSidecarBytes,
+		statementBytes: result.value.signedBytes,
+		verifiedEd25519KeyIds: result.value.verifiedKeyIds,
+		expectedEd25519CertSha256: createHash("sha256").update(edCertBytes).digest("hex"),
+		pqRootKeys,
+		now,
+		minPqCertificateSequence: 0,
+	});
+	if (!pq.ok) {
+		console.error(`${TOOL}: ML-DSA-65 sidecar refused (${pq.reason}): ${pq.message}`);
+		return 1;
+	}
 	const { sequence, indexPath, indexSha256, commit, expires } = result.value;
 	console.log(
-		`verified ${indexPath} sequence ${sequence} sha256 ${indexSha256} commit ${commit} expires ${expires} (certificate sequence ${certificate.value.sequence})`,
+		`verified ${indexPath} sequence ${sequence} sha256 ${indexSha256} commit ${commit} expires ${expires} (certificate sequence ${certificate.value.sequence}, ML-DSA-65 signer ${pq.value.keyId}, pq cert seq ${pq.value.certificateSequence})`,
 	);
 	return 0;
 }
 
 const COMMANDS = {
-	keygen: { options: { out: { type: "string" } }, run: keygen },
+	keygen: { options: { out: { type: "string" }, algorithm: { type: "string" } }, run: keygen },
 	sign: {
 		options: {
 			"key-file": { type: "string" },
+			"pq-key-file": { type: "string" },
+			"pq-certificate": { type: "string" },
 			index: { type: "string" },
 			"baseline-index": { type: "string" },
 			"validated-sha256": { type: "string" },
@@ -227,10 +292,12 @@ const COMMANDS = {
 	verify: {
 		options: {
 			envelope: { type: "string" },
+			"pq-envelope": { type: "string" },
 			index: { type: "string" },
 			"validated-sha256": { type: "string" },
 			certificate: { type: "string" },
 			"root-pub": { type: "string", multiple: true },
+			"pq-root-pub": { type: "string", multiple: true },
 		},
 		run: verifyCommand,
 	},

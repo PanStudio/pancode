@@ -8,7 +8,7 @@ import {
 	updateSettings,
 } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
-import { plainHttpWarning } from "../core/project-connection-urls.js";
+import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { agentsRoute, formatRouteEntry, mainRoute, routeOf } from "../core/route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "../core/routes.js";
 import { ensureClaudeAgentSdk } from "../domains/install/claude-sdk-install.js";

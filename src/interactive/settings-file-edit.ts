@@ -7,6 +7,7 @@ import { readSettings, settingsPath, withSettingsLock } from "../core/config.js"
 import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "../core/defaults.js";
 import { editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
 import { makeDirectorySync } from "../core/make-directory.js";
+import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { assertProjectSettingsLimits } from "../core/settings-layers.js";
@@ -132,11 +133,19 @@ export function editSettingsFile(scope: SettingsFileScope, deps: SettingsFileEdi
 		deps.notice("error", `Settings file not saved: ${error instanceof Error ? error.message : String(error)}`);
 		return;
 	}
+	const previousUrls = new Map<string, string | undefined>();
+	if (before.ok) {
+		for (const connection of before.settings.connections) previousUrls.set(connection.id, connection.url);
+	}
+	const httpWarnings: string[] = [];
+	for (const connection of checked.settings.connections) {
+		if (previousUrls.has(connection.id) && previousUrls.get(connection.id) === connection.url) continue;
+		const warning = plainHttpWarning(connection.url, connection.id);
+		if (warning) httpWarnings.push(warning);
+	}
 	if (unpinned) {
-		deps.notice(
-			"warning",
-			`Saved ${file}, but the project settings on disk no longer match what was written, so trust was not carried forward. Review them before they apply.`,
-		);
+		const trustNotice = `Saved ${file}, but the project settings on disk no longer match what was written, so trust was not carried forward. Review them before they apply.`;
+		deps.notice("warning", httpWarnings.length > 0 ? `${httpWarnings.join(" ")}. ${trustNotice}` : trustNotice);
 		return;
 	}
 	const diff = before.ok ? diffSettings(before.settings, checked.settings) : null;
@@ -145,5 +154,10 @@ export function editSettingsFile(scope: SettingsFileScope, deps: SettingsFileEdi
 	const parts = [`Saved ${file}`];
 	if (diff) parts.push(`${live === 1 ? "1 change applies" : `${live} changes apply`} now`);
 	if (restart.length > 0) parts.push(`restart to apply: ${restart.join(", ")}`);
-	deps.notice("success", parts.join(". "));
+	const summary = parts.join(". ");
+	if (httpWarnings.length > 0) {
+		deps.notice("warning", `${httpWarnings.join(" ")}. ${summary}`);
+		return;
+	}
+	deps.notice("success", summary);
 }

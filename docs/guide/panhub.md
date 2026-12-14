@@ -283,10 +283,11 @@ hub_publisher_collision: <id> is installed from <publisher> (<scope>); remove it
 
 ### The signed remote index
 
-The bundled index is fixed at release time. Signed remote indexes publish under `/hub-index/` on `gh-pages`, at `integrations.hub.index` (default `https://pancode.dev/hub-index/`; blank turns the remote index off). `HUB_ROOT_PUBLIC_KEYS` in [hub-keys.ts](../../src/domains/hub/hub-keys.ts) compiles the root public key, and `hub/keys/signing.json` holds the signed key certificate. The base URL serves three files:
+The bundled index is fixed at release time. Signed remote indexes publish under `/hub-index/` on `gh-pages`, at `integrations.hub.index` (default `https://pancode.dev/hub-index/`; blank turns the remote index off). `HUB_ROOT_PUBLIC_KEYS` and `HUB_PQ_ROOT_PUBLIC_KEYS` in [hub-keys.ts](../../src/domains/hub/hub-keys.ts) compile the Ed25519 and ML-DSA-65 root public keys, and `hub/keys/signing.json` and `hub/keys/signing.mldsa65.json` hold their signed key certificates. Publication signs and verifies both chains and serves four files; clients in this release verify the Ed25519 chain (the next release will require both):
 
-- `signing.json`, a key certificate signed by the compiled hub root key, naming the CI keys allowed to sign;
-- `index.envelope.json`, a statement signed by a certified key that pins the index's SHA-256, its sequence, its commit and its expiry;
+- `signing.json`, an Ed25519 key certificate signed by the compiled Ed25519 hub root key, naming the CI keys allowed to sign;
+- `index.envelope.json`, an Ed25519 statement signed by a certified key that pins the index's SHA-256, its sequence, its commit and its expiry;
+- `index.mldsa65.json`, a detached ML-DSA-65 companion sidecar embedding the root-certified ML-DSA-65 key certificate and signing the exact same statement bytes;
 - `index.yaml`, the index itself.
 
 ```bash
@@ -294,7 +295,7 @@ pancode hub refresh [--json]
 pancode hub status [--json]
 ```
 
-`hub refresh` fetches the three files and keeps them under the state directory only when every check passes. It refuses a certificate or statement that does not verify (`bad-root-signature`, `bad-signature`, `unknown-key`, `revoked-key`, `key-not-valid-now`), index bytes that differ from the statement (`index-hash-mismatch`), an expired statement (`expired`), a certificate or index sequence lower than the kept one (`certificate-rollback`, `index-rollback`), the kept sequence with different bytes (`sequence-reused`), a malformed or unreachable asset (`malformed`, `unreachable`), and a build with no root key (`no-root-key`). A refusal leaves the kept index, its sequences and its revocations as they were, prints one line, and exits 1:
+`hub refresh` fetches `signing.json`, `index.envelope.json` and `index.yaml` (omitting `index.mldsa65.json` in this release) and keeps them under the state directory only when every check passes. It refuses a certificate or statement that does not verify (`bad-root-signature`, `bad-signature`, `unknown-key`, `revoked-key`, `key-not-valid-now`), index bytes that differ from the statement (`index-hash-mismatch`), an expired statement (`expired`), a certificate or index sequence lower than the kept one (`certificate-rollback`, `index-rollback`), the kept sequence with different bytes (`sequence-reused`), a malformed or unreachable asset (`malformed`, `unreachable`), and a build with no root key (`no-root-key`). A refusal leaves the kept index, its sequences and its revocations as they were, prints one line, and exits 1:
 
 ```text
 The hub index not refreshed (<reason>): <message>; keeping sequence <n>

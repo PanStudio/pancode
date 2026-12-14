@@ -5,7 +5,7 @@ import { parse } from "yaml";
 import { settingsPath, withSettingsLock } from "../core/config.js";
 import { SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "../core/defaults.js";
 import { editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
-import { plainHttpWarning } from "../core/project-connection-urls.js";
+import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";

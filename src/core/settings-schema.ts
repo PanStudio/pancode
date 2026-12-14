@@ -65,7 +65,7 @@ export const DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS = 30_000;
 export const DEFAULT_DELEGATION_TURN_TIMEOUT_MS = 0;
 export const DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS = 120_000;
 
-/** The gh-pages path the hub-index workflow publishes signing.json, index.envelope.json and index.yaml to. */
+/** The gh-pages path the hub-index workflow publishes signing.json, index.envelope.json, index.mldsa65.json and index.yaml to (clients in this release check Ed25519). */
 const DEFAULT_HUB_INDEX_URL = "https://pancode.dev/hub-index/";
 
 /**

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createTwoFilesPatch } from "diff";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
 import { settingsValuesEqual } from "../core/config.js";
-import { plainHttpWarning } from "../core/project-connection-urls.js";
+import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { type RouteEntryValue, setRoute } from "../core/route-layers.js";
 import { parseRouteTable } from "../core/routes.js";

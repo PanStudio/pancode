@@ -110,32 +110,38 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Write the signing key to runner scratch
+      - name: Write the signing keys to runner scratch
         env:
           HUB_SIGNING_KEY: ${{ secrets.HUB_SIGNING_KEY }}
+          HUB_PQ_SIGNING_KEY: ${{ secrets.HUB_PQ_SIGNING_KEY }}
         run: |
           umask 077
           test -n "$HUB_SIGNING_KEY"
+          test -n "$HUB_PQ_SIGNING_KEY"
           printf '%s\n' "$HUB_SIGNING_KEY" > "$RUNNER_TEMP/hub-signing.key.pem"
-          chmod 600 "$RUNNER_TEMP/hub-signing.key.pem"
-      - name: Sign the index
+          printf '%s\n' "$HUB_PQ_SIGNING_KEY" > "$RUNNER_TEMP/hub-signing-mldsa65.key.pem"
+          chmod 600 "$RUNNER_TEMP/hub-signing.key.pem" "$RUNNER_TEMP/hub-signing-mldsa65.key.pem"
+      - name: Sign the index (Ed25519 and ML-DSA-65 sidecar)
         run: >-
           node scripts/hub/hub-sign.mjs sign
           --key-file "$RUNNER_TEMP/hub-signing.key.pem"
+          --pq-key-file "$RUNNER_TEMP/hub-signing-mldsa65.key.pem"
+          --pq-certificate hub/keys/signing.mldsa65.json
           --index hub/index.yaml
           --validated-sha256 "${{ needs.check.outputs.index_sha256 }}"
           --commit "$GITHUB_SHA"
           --sequence ${{ github.run_number }}
           --expires-days 30
           --out "$RUNNER_TEMP/hub-index"
-      - name: Delete the signing key
+      - name: Delete the signing keys
         if: ${{ always() }}
-        run: rm -f "$RUNNER_TEMP/hub-signing.key.pem"
-      # Against the tracked certificate and the root keys compiled into PanCode, through the verification PanCode runs.
-      - name: Verify the signed index
+        run: rm -f "$RUNNER_TEMP/hub-signing.key.pem" "$RUNNER_TEMP/hub-signing-mldsa65.key.pem"
+      # Against the tracked certificates and both compiled root key sets, through the verification PanCode runs.
+      - name: Verify the signed index (both chains)
         run: >-
           node scripts/hub/hub-sign.mjs verify
           --envelope "$RUNNER_TEMP/hub-index/index.envelope.json"
+          --pq-envelope "$RUNNER_TEMP/hub-index/index.mldsa65.json"
           --index hub/index.yaml
           --validated-sha256 "${{ needs.check.outputs.index_sha256 }}"
           --certificate hub/keys/signing.json
@@ -149,8 +155,8 @@ jobs:
           owner: PanStudio
           repositories: pancode
           permission-contents: write
-      # One commit writes signing.json, index.yaml and index.envelope.json under /hub-index/ together,
-      # so Pages serves a matching triple rather than a partial update.
+      # One commit writes signing.json, index.yaml, index.envelope.json and index.mldsa65.json together,
+      # so Pages serves a matching quadruple rather than a partial update.
       - name: Publish to gh-pages
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -175,6 +181,7 @@ jobs:
           cp hub/keys/signing.json "$pages/hub-index/signing.json"
           cp hub/index.yaml "$pages/hub-index/index.yaml"
           cp "$RUNNER_TEMP/hub-index/index.envelope.json" "$pages/hub-index/index.envelope.json"
+          cp "$RUNNER_TEMP/hub-index/index.mldsa65.json" "$pages/hub-index/index.mldsa65.json"
           git -C "$pages" add --all -- hub-index
           status=$(git -C "$pages" status --porcelain)
           if [ -z "$status" ]; then
