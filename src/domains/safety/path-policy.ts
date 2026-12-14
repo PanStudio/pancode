@@ -2,7 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
 import { expandHome } from "../../core/expand-home.js";
-import { canonicalizeExistingPath, canonicalizeRawPath, type PathWalkMemo } from "../../core/path-canonical.js";
+import {
+	canonicalizeExistingPath,
+	canonicalizeRawPath,
+	createPathWalkMemo,
+	type PathWalkMemo,
+} from "../../core/path-canonical.js";
 import { isSameOrDescendantResolved } from "../../core/path-containment.js";
 
 type PathPolicyKind = "zeroAccessPaths" | "readOnlyPaths" | "noWritePaths" | "noDeletePaths";
@@ -40,10 +45,10 @@ export type PathPolicyDecision =
 
 const ORDERED_KINDS: readonly PathPolicyKind[] = ["zeroAccessPaths", "readOnlyPaths", "noWritePaths", "noDeletePaths"];
 
-function normalizePolicyEntry(rawPath: string, root: string): string {
+function normalizePolicyEntry(rawPath: string, root: string, memo: PathWalkMemo): string {
 	const expanded = expandHome(rawPath.trim());
 	const resolved = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(root, expanded);
-	return canonicalizeExistingPath(resolved);
+	return canonicalizeExistingPath(resolved, memo);
 }
 
 function blocksOperation(kind: PathPolicyKind, operation: PathPolicyOperation): boolean {
@@ -112,7 +117,9 @@ function hasBlockingAncestor(resolvedTarget: string, literalPaths: ReadonlySet<s
 }
 
 export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()): CompiledPathPolicy {
-	const resolvedRoot = canonicalizeExistingPath(path.resolve(root));
+	// The entries share most of their folders. The memo ends with this call, so a later compile reads the disk again.
+	const memo = createPathWalkMemo();
+	const resolvedRoot = canonicalizeExistingPath(path.resolve(root), memo);
 	const entries: PathPolicyEntry[] = [];
 	const diagnostics: string[] = [];
 	for (const kind of ORDERED_KINDS) {
@@ -122,7 +129,7 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 				diagnostics.push(`${kind}: path must not be empty`);
 				continue;
 			}
-			const entry: PathPolicyEntry = { kind, path: normalizePolicyEntry(trimmed, resolvedRoot), source: trimmed };
+			const entry: PathPolicyEntry = { kind, path: normalizePolicyEntry(trimmed, resolvedRoot, memo), source: trimmed };
 			const pattern = compilePathPattern(trimmed, resolvedRoot);
 			if (pattern !== null) entry.pattern = pattern;
 			entries.push(entry);
