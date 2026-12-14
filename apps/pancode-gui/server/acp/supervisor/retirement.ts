@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { SessionSnapshot } from "../../../contracts/sessions.js";
-import { ACP_SESSION_CANCEL_METHOD } from "../../../contracts/wire.js";
 import { childRunning } from "../../process-policy.js";
 import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
@@ -43,19 +42,11 @@ async function retireEntry(host: RetirementHost, entry: Entry) {
 			!entry.queued &&
 			!entry.client.transport.closed
 		) {
-			await entry.client.request(ACP_SESSION_CANCEL_METHOD, { sessionId: entry.id }, 2000);
 			entry.permissions?.cancel();
 			entry.interviews?.cancel();
 			entry.elicitations?.cancel();
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			await Promise.race([
-				entry.contextCommand ?? entry.prompt,
-				new Promise<void>((resolve) => {
-					timer = setTimeout(resolve, 2000);
-				}),
-			]);
-			if (timer) clearTimeout(timer);
 		}
+		// Closing is the owner's right whoever holds input control; session/close cancels and settles active work before checkpointing.
 		await entry.client.close(entry.id);
 	} catch {
 		await entry.client.transport.forceTerminate();
