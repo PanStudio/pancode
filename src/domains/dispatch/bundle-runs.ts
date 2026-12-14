@@ -5,6 +5,7 @@ import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { sumFactSums, sumRunSpend } from "../../core/telemetry/pricing.js";
 import { rawDurationMs } from "../../core/timers.js";
 import { type LedgerAssignment, projectLedgerAssignments, runOnBoard } from "./agent-ledger.js";
+import { type AttemptLedgerSeat, endAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { RUN_WRITE_TARGET_HISTORY } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
@@ -166,6 +167,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			runJournal: RunTelemetryJournal | undefined;
 			resolvedTerminal: ResolvedTerminalReason | undefined;
 			timing: RunPhaseMarks;
+			ledgerSeat?: AttemptLedgerSeat | null;
 			connectionOutcomeRecorded?: boolean;
 			terminalEventEmitted?: boolean;
 			assignmentCompleted?: boolean;
@@ -174,8 +176,22 @@ export function createRunTable(rt: DispatchRuntime) {
 	): Promise<void> {
 		const { runRegistryRef, envelope } = state;
 		reportDispatchDiagnostic(`finalize run ${envelope.id}`, error);
+		const settleGrantState = (reason: string): void => {
+			rt.grants.workerApprovalWindows.settleRun(envelope.id);
+			rt.grants.dropAdoptedAsks(envelope.id);
+			rt.grants.grantBroker.revokeRun(envelope.id, reason, { final: true });
+			rt.grants.grantRunFallbacks.delete(envelope.id);
+		};
 		const landed = state.runJournal?.landed()?.facts;
 		if (landed !== undefined) {
+			settleGrantState("the worker exited");
+			if (state.ledgerSeat) {
+				endAttemptSeat(
+					state.ledgerSeat,
+					{ outcome: landed.outcome, outcomeCode: landed.outcomeCode, outcomeDetail: landed.outcomeDetail },
+					true,
+				);
+			}
 			state.timing.endedAt = landed.endedAt;
 			try {
 				runRegistryRef.update(envelope.id, settledRowPatch(landed));
@@ -211,6 +227,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		const endedAt = new Date().toISOString();
 		state.timing.endedAt = endedAt;
 		const detail = `finalization failure: ${error instanceof Error ? error.message : String(error)}`;
+		settleGrantState(detail);
 		await state.runJournal
 			?.settle(
 				settleUnfinishedRun(runRegistryRef.get(envelope.id) ?? envelope, {
@@ -222,6 +239,9 @@ export function createRunTable(rt: DispatchRuntime) {
 				}),
 			)
 			.catch((settleError: unknown) => reportDispatchDiagnostic(`settle run ${envelope.id}`, settleError));
+		if (state.ledgerSeat) {
+			endAttemptSeat(state.ledgerSeat, { outcome: "failed", outcomeDetail: detail }, true);
+		}
 		try {
 			runRegistryRef.update(envelope.id, {
 				status: "failed",
