@@ -445,7 +445,14 @@ export function createWorkerStream(options: WorkerStreamOptions = {}): WorkerStr
 
 		progress(payload): WorkerStreamChange | null {
 			const entry = currentEntryForRun(payload.runId);
-			if (entry === undefined || !entry.pending || !runLifecycleLive(lifecycles.get(entry.runId))) return null;
+			if (entry === undefined) {
+				const held = parked.get(payload.runId);
+				if (held?.entry.pending && runLifecycleLive(lifecycles.get(held.entry.runId))) {
+					if (held.fold?.observe(payload.event)) applyProgress(held.entry, held.fold);
+				}
+				return null;
+			}
+			if (!entry.pending || !runLifecycleLive(lifecycles.get(entry.runId))) return null;
 			const fold = progressByAssignment.get(entry.assignmentId);
 			// Everything the block shows about the stream comes from the canonical
 			// projection, so an event that moved nothing visible repaints nothing.
@@ -497,7 +504,11 @@ export function createWorkerStream(options: WorkerStreamOptions = {}): WorkerStr
 		},
 
 		reset(): void {
-			parked.clear();
+			// Preserve still-live / provisionally-cancelling runs already parked from earlier switches
+			// (e.g. sessA -> sessB -> sessA) until adopt() reattaches them or completed()/failed() retires them.
+			for (const [runId, held] of parked) {
+				if (!held.entry.pending && held.entry.result?.provisional !== true) parked.delete(runId);
+			}
 			for (const [assignmentId, entry] of byAssignment) {
 				if (!entry.pending && entry.result?.provisional !== true) continue;
 				const fold = progressByAssignment.get(assignmentId);

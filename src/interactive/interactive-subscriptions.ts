@@ -345,8 +345,11 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		}),
 		deps.bus.subscribe("run.completed", (payload) => {
 			settleRunNotices(payload.runId);
-			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) repaint();
-			else {
+			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) {
+				// Retire any parked entry for this foreign run without painting or recording into the active session.
+				workers.completed(payload);
+				repaint();
+			} else {
 				helperNotice(payload, "completed");
 				folded(workers.completed, recordSettled)(payload);
 			}
@@ -354,8 +357,10 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		}),
 		deps.bus.subscribe("run.failed", (payload) => {
 			settleRunNotices(payload.runId);
-			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) repaint();
-			else {
+			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) {
+				workers.failed(payload);
+				repaint();
+			} else {
 				helperNotice(payload, "failed");
 				folded(workers.failed, (change) => {
 					recordSettled(change);
