@@ -52,6 +52,7 @@ export async function endRecoveredAttempts(
 		collectives.set(`${locator.ledger}\n${locator.collective}`, locator);
 	}
 	for (const { ledger: ledgerId, collective } of collectives.values()) {
+		if (!existsSync(ledgerDir(ledgerId))) continue;
 		try {
 			const ledger = await hostLedger(ledgerId);
 			const view = ledger.collective(collective);
@@ -82,7 +83,17 @@ function ownedByActiveOrOrphanedFleetRoot(rootId: string | undefined): boolean {
 function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: RunRegistry, stateDir: string): boolean {
 	let live = false;
 	for (const attempt of view.attempts) {
-		if (attempt.end !== undefined || attempt.run === undefined) continue;
+		if (attempt.end !== undefined) continue;
+		if (attempt.run === undefined) {
+			// Seat was assigned (seatRequest / holdRetrySeat) before the owner died without joining a run.
+			endSeat(ledger, view.id, {
+				member: attempt.member,
+				attempt: attempt.id,
+				noRun: "cancelled-before-spawn",
+				outcome: "abandoned",
+			});
+			continue;
+		}
 		const row = runs.get(attempt.run) ?? undefined;
 		if (row !== undefined && isOpenRunRow(row)) {
 			live = true;

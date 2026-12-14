@@ -10,7 +10,7 @@ import type { DispatchBundleOptions } from "./bundle-types.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { gateDecisionsDirectory } from "./gate-decisions.js";
 import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.js";
-import { findLocalOrphans, isOpenRunRow, reapLocalOrphan, recoverAbandonedRuns } from "./orphan-recovery.js";
+import { findLocalOrphans, reapLocalOrphan, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
 import { reapRemoteOrphan } from "./transport.js";
@@ -56,9 +56,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 					),
 				);
 			}
-			const seated = runLedger
-				.list({ where: (row) => row.ledgerLocator !== null && isOpenRunRow(row) })
-				.map(({ id }) => id);
+			const seated = runLedger.list({ where: (row) => row.ledgerLocator !== null }).map(({ id }) => id);
 			const recovery = recoverAbandonedRuns(runLedger, {
 				journalUnsealed: (runId) => {
 					const directory = telemetryRunDirectory(pancodeStateDir(), runId);
@@ -100,11 +98,16 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 					(error) => reportDispatchDiagnostic(`seal the journal of run ${runId}`, error),
 				),
 			);
-			// Their ledger attempts end once each run's record has landed, citing it.
-			void trackDurableWrite(
+			// Their ledger attempts end once each run's record has landed, citing it,
+			// before persisting terminal rows so a second crash cannot strand open seats.
+			await trackDurableWrite(
 				Promise.all(sealing)
 					.then(() =>
-						endRecoveredAttempts(runLedger, [...seated, ...recovery.unsealed.map(({ runId }) => runId)], pancodeStateDir()),
+						endRecoveredAttempts(
+							runLedger,
+							new Set([...seated, ...recovery.unsealed.map(({ runId }) => runId)]),
+							pancodeStateDir(),
+						),
 					)
 					.then(() => sealOrphanedFleetRoots(runLedger, pancodeStateDir()))
 					.then((sealed) => {
