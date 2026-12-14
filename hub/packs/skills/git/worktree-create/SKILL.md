@@ -52,10 +52,21 @@ Reject unknown options. Run git commands one at a time, without `$(...)`.
 
 With `--setup auto` (references/worktree-setup.md):
 
-- **Install command** from manifests and lock files.
+- **Install command** from manifests and lock files, after checking the
+  repository handbook (`PANCODE.md`, `PANCODE-DEV.md`, `CLAUDE.md`) for
+  shared-`node_modules` or linked-worktree rules. When a repository shares
+  `node_modules` from the main checkout (such as pnpm workspaces where
+  `pnpm install` in a linked worktree repoints shared links and breaks other
+  lanes on removal), plan to symlink the shared `node_modules` directories
+  instead of running install, and pass the repo's skip-verify flag (such as
+  `--config.verify-deps-before-run=false`).
 - **Gitignored config** (`.env*`, local config), each confirmed with
   `git check-ignore`; never copy a tracked file. A `.worktreeinclude` file, if
-  present, is the list.
+  present, is the list. For gitignored PanCode config (such as
+  `.pancode/settings.local.yaml`), PanCode pins project trust by exact content
+  hash per workspace: copy only byte-identical config from an already-trusted
+  main checkout, or leave `.pancode/` config out if an unattended or peer
+  session would otherwise pause on a trust prompt.
 - **Health check**: in PanCode, the declared checks `verify({})` lists; else
   the CI workflow, Makefile targets or manifest scripts.
 - **Ports**: `base_port + index` when the check starts a server.
@@ -63,9 +74,11 @@ With `--setup auto` (references/worktree-setup.md):
 ## 3. Stand up each worktree in order
 
 1. `git worktree add <path> -b <branch> <base>`.
-2. With `--setup auto`: copy the confirmed config, run the install inside the
-   worktree, run any build or codegen, run the health check, and stop every
-   server it started.
+2. With `--setup auto`: copy the confirmed config (omitting `.pancode/` config
+   if it would pause an unattended or peer session on a trust prompt), symlink
+   shared `node_modules` or run the install inside the worktree (passing any
+   repo skip-verify flag), run any build or codegen, run the health check, and
+   stop every server it started.
 3. Record path, branch, install result, health PASS or FAIL with its error,
    and port.
 
@@ -81,6 +94,7 @@ canonical-main-only repository, maintainer branches stay local.
 ## Red flags
 
 - An assumed package manager or test runner.
+- Running install in a linked worktree when the repository handbook requires shared `node_modules` symlinks.
 - A file copied without `git check-ignore`, or a tracked file duplicated.
 - A branch name that escapes the root.
 - A worktree reported ready with a failed health check.

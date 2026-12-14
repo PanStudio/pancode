@@ -74,12 +74,16 @@ options.
 ## 5. Report and stop
 
 On a topic branch, record one conventional commit ending `fixes #N` from
-explicit paths and never push; on the integration branch leave the tree
-uncommitted. Report the root cause (why-chain or the
-issue's verified evidence), files changed with line counts, each acceptance
-criterion with its evidence, the commands run with their actual results, and
-out-of-scope follow-ups. Hand off to `code-review` first when the
-change deserves an independent read, and to `ship` when it goes to a remote.
+explicit paths and never push. Leave the edits uncommitted and do not run
+`git commit` when on the integration branch, when running as a dispatched
+worker in a host-managed worktree (where the host owns commits), or when the
+assignment explicitly forbids commits (for example, a trial or
+coordinator-owned worktree). Report the root cause (why-chain or the issue's
+verified evidence), files changed with line counts (and diff/evidence when left
+uncommitted), each acceptance criterion with its evidence, the commands run
+with their actual results, and out-of-scope follow-ups. Hand off to
+`code-review` first when the change deserves an independent read, and to
+`ship` when it goes to a remote.
 
 ## Red flags
 
@@ -87,4 +91,5 @@ change deserves an independent read, and to `ship` when it goes to a remote.
 - Implementation edited before the defect was reproduced.
 - Out-of-scope refactors bundled into the fix.
 - "All checks pass" without the commands and their output.
-- A push or PR from this skill, or a commit on the integration branch.
+- A push or PR from this skill, a commit on the integration branch, or a
+  commit in a host-managed or no-commit worktree.

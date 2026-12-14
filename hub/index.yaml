@@ -99,9 +99,9 @@ entries:
       - find calls with this argument shape
       - find code inside a function
       - grep returns too much noise
-    version: 0.4.1
+    version: 0.4.2
     sourceUrl: packs/skills/coding/ast-grep
-    sha256: ed526f2473dbcc6dcaf9f8177319202f5d0b49f54f9c8273aa2486902af8c21c
+    sha256: 431e149e157ac987637332d7bebd39fe7d5abd371083790b7f13a51b66f27f48
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -517,9 +517,9 @@ entries:
       - resolve the bug in issue
       - implement this tracker issue
       - fix a GitHub issue end to end
-    version: 0.5.0
+    version: 0.5.1
     sourceUrl: packs/skills/git/fix-issue
-    sha256: c344043478cae638dc6b89aee94af94fec25a69e6c727f7758a4a3b15bffa524
+    sha256: 51e73c736e655a8e3bc44ebb74d8cac84eb508c71ce4d7f6b8cbbbc8ee192fed
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1463,9 +1463,9 @@ entries:
       - red green
       - build this test-first
       - reproduce the bug with a test
-    version: 0.5.1
+    version: 0.5.2
     sourceUrl: packs/skills/coding/tdd
-    sha256: 95042e4a84db521124fc823230a7813d10e1a2a25d3d280bc74ef2ade0166c3e
+    sha256: 48a1fff5a867f63815b84d00b23790031c24a6901e345a2a819129da1bdf2e57
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1567,9 +1567,9 @@ entries:
       - parse don't validate
       - illegal states unrepresentable
       - functional core imperative shell
-    version: 0.5.1
+    version: 0.5.2
     sourceUrl: packs/skills/coding/ts-standards
-    sha256: 8eea65f87940f4cb059f51b6637a05d6e54fba17276c855a1a4a071b1854de69
+    sha256: 865efb5b86e9b28820fe7dc9846c2b4019bcf431046cd0429577e1808461e6e7
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1621,9 +1621,9 @@ entries:
       - set up worktrees for these branches
       - spin up parallel branches
       - prepare parallel worktrees
-    version: 0.7.1
+    version: 0.7.2
     sourceUrl: packs/skills/git/worktree-create
-    sha256: 438eb60cc1d2994ca82e49837f61a03f12c82d7183c44aa9943f733b7ad79b00
+    sha256: 78f958b20f5b950a3ebd6a101360cf61c8b359ceeef70f3d2c1be14dcbfaacb7
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

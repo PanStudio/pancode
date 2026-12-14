@@ -18,10 +18,13 @@ A fresh worktree lacks the untracked runtime configuration files necessary for t
 - **Rule**: Never copy tracked files.
 - **Verification**: Run `git check-ignore <file>` on every candidate file in the main tree before copying it to the worktree.
 - If the repository provides `.worktreeinclude`, use that file list as the authority for what untracked files to copy.
+- **PanCode project config (`.pancode/`)**: PanCode pins project trust by exact content hash per workspace. When copying gitignored project configuration such as `.pancode/settings.local.yaml`, copy only byte-identical files from an already-trusted main checkout—or leave `.pancode/` config out if an unattended or peer session would otherwise pause on a trust prompt.
 
 ## 3. Dependency Installation (Project-Agnostic Detection)
 
-Inspect repository manifests and lockfiles to determine the appropriate package manager:
+Before running a package manager install inside a linked worktree, check the repository handbook (`PANCODE.md`, `PANCODE-DEV.md`, `CLAUDE.md`) for shared-`node_modules` or linked-worktree rules. When a repository shares `node_modules` from the main checkout (e.g., pnpm workspaces where running `pnpm install` in a linked worktree repoints shared links and breaks other lanes on removal), symlink the shared `node_modules` directories instead of running install, and pass the repo's skip-verify flag (such as `--config.verify-deps-before-run=false`).
+
+Otherwise, inspect repository manifests and lockfiles to determine the appropriate package manager:
 - **Node.js**:
   - `package-lock.json` -> `npm ci`
   - `pnpm-lock.yaml` -> `pnpm install --frozen-lockfile`
@@ -41,7 +44,7 @@ Inspect repository manifests and lockfiles to determine the appropriate package 
 - **PHP**:
   - `composer.lock` -> `composer install`
 
-For monorepos, run install in each workspace package directory as defined in the top-level manifest.
+For monorepos, follow the same repository-handbook shared-`node_modules` rule above first: when the repository shares `node_modules` from the main checkout (e.g., pnpm workspaces), symlink the shared root and workspace `node_modules` directories instead of running install and pass the repo's skip-verify flag; otherwise, run install in each workspace package directory as defined in the top-level manifest.
 
 ## 4. Setup Mode (`--setup auto|none`)
 

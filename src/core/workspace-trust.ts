@@ -9,8 +9,8 @@
  * package identities instead, so reinstalls, disables and removals keep consent.
  */
 
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { startedUnderPancodeAgent } from "./agent-environment.js";
 import { canonicalJson } from "./canonical-json.js";
 import { sha256Hex } from "./hash.js";
@@ -46,8 +46,10 @@ export interface ProjectSurfaceSnapshot {
 }
 
 type PackageTrustSurface = "extensions" | "plugins";
-/** A digest approves exact bytes; an identity set approves enabled package identities. */
-type SurfaceApproval = string | { identities: string[] };
+type PackageIdentityApproval = { identities: string[] };
+type RevokedSurfaceApproval = { revoked: true };
+/** A digest approves exact bytes; an identity set approves enabled package identities; a revocation blocks inheritance. */
+type SurfaceApproval = string | PackageIdentityApproval | RevokedSurfaceApproval;
 
 interface WorkspaceTrustRecord {
 	workspaceRoot: string;
@@ -129,8 +131,16 @@ function packageIdentities(surface: PackageTrustSurface, text: string | null): P
 	return { all: [...all].sort(), enabled, byId, digestById, pinned };
 }
 
+function isRevokedApproval(approval: SurfaceApproval | undefined): approval is RevokedSurfaceApproval {
+	return typeof approval === "object" && approval !== null && "revoked" in approval && approval.revoked === true;
+}
+
+function isIdentityApproval(approval: SurfaceApproval | undefined): approval is PackageIdentityApproval {
+	return typeof approval === "object" && approval !== null && "identities" in approval;
+}
+
 function identitiesApproved(packages: PackageIdentities, approval: SurfaceApproval | undefined): boolean {
-	if (typeof approval !== "object" || !packages.pinned) return false;
+	if (!isIdentityApproval(approval) || !packages.pinned) return false;
 	const approved = new Set(approval.identities);
 	return packages.enabled.every((identity) => approved.has(identity));
 }
@@ -177,6 +187,15 @@ function readRecord(canonicalRoot: string): WorkspaceTrustRecord | null {
 				continue;
 			}
 			if (
+				surface === "settings" &&
+				isRecord(approval) &&
+				approval.revoked === true &&
+				Object.keys(approval).length === 1
+			) {
+				surfaces[surface] = { revoked: true };
+				continue;
+			}
+			if (
 				!isPackageSurface(surface) ||
 				!isRecord(approval) ||
 				!Array.isArray(approval.identities) ||
@@ -195,7 +214,8 @@ function readRecord(canonicalRoot: string): WorkspaceTrustRecord | null {
 /** Whether this workspace still carries an operator pin for the named surface. */
 export function hasProjectSurfaceTrust(workspaceRoot: string, surface: ProjectTrustSurface): boolean {
 	try {
-		return readRecord(surfaceRoot(workspaceRoot, surface))?.surfaces[surface] !== undefined;
+		const approval = readRecord(surfaceRoot(workspaceRoot, surface))?.surfaces[surface];
+		return approval !== undefined && !isRevokedApproval(approval);
 	} catch {
 		// A missing workspace cannot carry consent.
 		return false;
@@ -232,7 +252,7 @@ export function projectSurfaceTrust(
 	try {
 		const root = surfaceRoot(workspaceRoot, surface);
 		const approved = readRecord(root)?.surfaces[surface];
-		return approved === undefined ? "untrusted" : approved === contentHash ? "trusted" : "changed";
+		return typeof approved !== "string" ? "untrusted" : approved === contentHash ? "trusted" : "changed";
 	} catch {
 		return "untrusted";
 	}
@@ -300,12 +320,17 @@ function writeSurfaceApproval(workspaceRoot: string, surface: ProjectTrustSurfac
 
 export function revokeProjectSurfaceTrust(workspaceRoot: string, surface: ProjectTrustSurface): void {
 	const root = surfaceRoot(workspaceRoot, surface);
-	if (!readRecord(root) || configRootRemoved()) return;
+	if (configRootRemoved()) return;
+	const optOut = surface === "settings" && linkedWorktreeOrigin(root) !== null;
+	if (!optOut && !readRecord(root)) return;
+	if (optOut) pancodeConfigDir();
 	withStateFileLockSync(recordPath(root), () => {
 		if (configRootRemoved()) return;
-		const record = readRecord(root);
-		if (record === null) return;
-		delete record.surfaces[surface];
+		const existing = readRecord(root);
+		if (!optOut && existing === null) return;
+		const record: WorkspaceTrustRecord = existing ?? { workspaceRoot: root, surfaces: {} };
+		if (optOut) record.surfaces[surface] = { revoked: true };
+		else delete record.surfaces[surface];
 		writeRecord(record);
 	});
 }
@@ -381,40 +406,135 @@ export function safetySurfaceTrustHash(canonicalSourcePath: string, contentHash:
 	return sha256Hex(JSON.stringify([[resolve(canonicalSourcePath), contentHash]]));
 }
 
+function resolveLinkedCommonDir(linkedGitDir: string): string | null {
+	const commonFile = join(linkedGitDir, "commondir");
+	try {
+		if (lstatSync(commonFile).isFile()) {
+			const raw = readFileSync(commonFile, "utf8").trim();
+			if (raw.length > 0) return realpathSync(resolve(linkedGitDir, raw));
+		}
+	} catch {
+		// Fall through to the `<main>/.git/worktrees/<name>` layout check below.
+	}
+	const parent = dirname(linkedGitDir);
+	const grandParent = dirname(parent);
+	return basename(parent) === "worktrees" && basename(grandParent) === ".git" ? realpathSync(grandParent) : null;
+}
+
+/**
+ * The canonical main checkout root for a linked git worktree, read solely from
+ * Git's on-disk files (`.git` pointer, `commondir` or `<main>/.git/worktrees/<name>`,
+ * and the main repository's `<common>/worktrees/<name>/gitdir` back-link), never
+ * spawning git. Returns null when `workspace` is not a vouched-for linked worktree.
+ */
+function linkedWorktreeOrigin(workspace: string): string | null {
+	try {
+		const worktree = realpathSync(resolve(workspace));
+		const dotGit = join(worktree, ".git");
+		// A linked worktree's `.git` is a regular file; a primary checkout's is a directory.
+		if (!lstatSync(dotGit).isFile()) return null;
+		const gitdir = /^gitdir:\s*(.+?)\s*$/mu.exec(readFileSync(dotGit, "utf8"))?.[1];
+		if (gitdir === undefined) return null;
+		const linkedGitDir = realpathSync(resolve(worktree, gitdir));
+		if (!statSync(linkedGitDir).isDirectory()) return null;
+		const commonDir = resolveLinkedCommonDir(linkedGitDir);
+		if (commonDir === null || basename(commonDir) !== ".git" || !statSync(commonDir).isDirectory()) return null;
+		// Verify the main repository's own admin directory vouches back for this exact worktree,
+		// so an unrelated directory cannot forge a `.git` file pointing at a trusted checkout.
+		const adminDir = realpathSync(join(commonDir, "worktrees", basename(linkedGitDir)));
+		if (adminDir !== linkedGitDir) return null;
+		const backLinkPath = join(adminDir, "gitdir");
+		if (!lstatSync(backLinkPath).isFile()) return null;
+		const backLink = readFileSync(backLinkPath, "utf8").trim();
+		if (backLink.length === 0) return null;
+		const resolvedBackLink = resolve(adminDir, backLink.replaceAll("\\", "/"));
+		if (basename(resolvedBackLink) !== ".git" || realpathSync(dirname(resolvedBackLink)) !== worktree) return null;
+		const mainRoot = realpathSync(dirname(commonDir));
+		return mainRoot === worktree ? null : mainRoot;
+	} catch {
+		// Not a linked worktree, or an unreadable pointer/admin directory: nothing is inherited.
+		return null;
+	}
+}
+
+/**
+ * Root-relative digest of a `"settings"` snapshot's captured files after
+ * verifying that every existing file's physical target stays inside the
+ * canonical workspace root. Returns null if any file could not be read,
+ * escapes its workspace root, or cannot be resolved via `realpathSync`.
+ */
+function settingsRelativeDigest(snapshot: ProjectSurfaceSnapshot): string | null {
+	if (snapshot.contentHash === null) return null;
+	let canonicalWorktreeRoot: string;
+	try {
+		canonicalWorktreeRoot = realpathSync(snapshot.workspaceRoot);
+	} catch {
+		return null;
+	}
+	const entries: Array<[string, string | null]> = [];
+	for (const file of snapshot.files) {
+		const rel = relative(snapshot.workspaceRoot, file.path).replaceAll("\\", "/");
+		if (file.text !== null) {
+			if (relativePathEscapes(rel)) return null;
+			try {
+				if (relativePathEscapes(relative(canonicalWorktreeRoot, realpathSync(file.path)))) return null;
+			} catch {
+				return null;
+			}
+		}
+		entries.push([rel, file.hash]);
+	}
+	return sha256Hex(JSON.stringify(entries));
+}
+
 /**
  * A task worktree PanCode created inherits its trusted origin's approval of the
- * package surfaces while its enabled package identities are within the
- * origin's approved set, or its install state is byte-identical to the
- * origin's. Either way the worktree runs nothing the operator did not approve.
- * Returns the origin approval it inherits.
+ * package surfaces while its enabled package identities are within the origin's
+ * approved set, or its install state is byte-identical to the origin's. A
+ * linked git worktree vouched for by its main checkout inherits `"settings"`
+ * approval while its contained settings files are byte-for-byte identical to
+ * the main checkout's. Either way the worktree runs nothing the operator did
+ * not approve. Returns the origin approval it inherits.
  */
 function inheritedOriginApproval(snapshot: ProjectSurfaceSnapshot): SurfaceApproval | undefined {
-	if (!isPackageSurface(snapshot.surface)) return undefined;
-	const file = snapshot.files[0];
-	if (file?.hash === undefined || file.hash === null) return undefined;
-	const origin = taskWorktreeOrigin(snapshot.workspaceRoot);
+	if (snapshot.contentHash === null) return undefined;
+	if (isPackageSurface(snapshot.surface)) {
+		const file = snapshot.files[0];
+		if (file?.hash === undefined || file.hash === null) return undefined;
+		const origin = taskWorktreeOrigin(snapshot.workspaceRoot);
+		if (origin === null) return undefined;
+		const { snapshot: approved, approval } = captureOwnProjectSurfaceWithApproval(origin, snapshot.surface);
+		if (approved.verdict !== "trusted" || approval === undefined || isRevokedApproval(approval)) return undefined;
+		if (approved.files[0]?.hash === file.hash) return approval;
+		const packages = packageIdentities(snapshot.surface, file.text);
+		return packages !== null && identitiesApproved(packages, approval) ? approval : undefined;
+	}
+	if (snapshot.surface !== "settings") return undefined;
+	const origin = linkedWorktreeOrigin(snapshot.workspaceRoot);
 	if (origin === null) return undefined;
-	const approved = captureOwnProjectSurface(origin, snapshot.surface);
-	if (approved.verdict !== "trusted") return undefined;
-	const approval = readRecord(approved.workspaceRoot)?.surfaces[snapshot.surface];
-	if (approval === undefined || approved.files[0]?.hash === file.hash) return approval;
-	const packages = packageIdentities(snapshot.surface, file.text);
-	return packages !== null && identitiesApproved(packages, approval) ? approval : undefined;
+	const { snapshot: approved, approval } = captureOwnProjectSurfaceWithApproval(origin, "settings");
+	if (approved.verdict !== "trusted" || typeof approval !== "string" || approval !== approved.contentHash)
+		return undefined;
+	const snapshotDigest = settingsRelativeDigest(snapshot);
+	const approvedDigest = settingsRelativeDigest(approved);
+	return snapshotDigest !== null && snapshotDigest === approvedDigest ? approval : undefined;
 }
 
 /** Removals and disables never need consent; unparseable state is never trusted. */
-function packageSurfaceVerdict(
-	root: string,
-	surface: PackageTrustSurface,
-	text: string | null,
-	contentHash: string,
+function ownSurfaceVerdict(
+	surface: ProjectTrustSurface,
+	files: ReadonlyArray<ProjectSurfaceFile>,
+	contentHash: string | null,
+	approval: SurfaceApproval | undefined,
 ): WorkspaceTrustVerdict {
-	const approval = readRecord(root)?.surfaces[surface];
-	if (approval === undefined) return "untrusted";
-	const packages = packageIdentities(surface, text);
-	if (packages === null) return "untrusted";
-	if (typeof approval === "string") return approval === contentHash ? "trusted" : "changed";
-	return identitiesApproved(packages, approval) ? "trusted" : "changed";
+	if (contentHash === null || approval === undefined || isRevokedApproval(approval)) return "untrusted";
+	if (isPackageSurface(surface)) {
+		const packages = packageIdentities(surface, files[0]?.text ?? null);
+		if (packages === null) return "untrusted";
+		if (typeof approval === "string") return approval === contentHash ? "trusted" : "changed";
+		return identitiesApproved(packages, approval) ? "trusted" : "changed";
+	}
+	return typeof approval !== "string" ? "untrusted" : approval === contentHash ? "trusted" : "changed";
 }
 
 /** Capture once, hash once, and let loaders parse exactly the admitted bytes. */
@@ -427,18 +547,22 @@ function captureWithApproval(
 	workspaceRoot: string,
 	surface: ProjectTrustSurface,
 ): { snapshot: ProjectSurfaceSnapshot; approval: SurfaceApproval | undefined } {
-	const own = captureOwnProjectSurface(workspaceRoot, surface);
-	if (own.verdict === "trusted") return { snapshot: own, approval: readRecord(own.workspaceRoot)?.surfaces[surface] };
+	const { snapshot: own, approval: ownApproval } = captureOwnProjectSurfaceWithApproval(workspaceRoot, surface);
+	if (own.verdict === "trusted") return { snapshot: own, approval: ownApproval };
+	if (isRevokedApproval(ownApproval)) return { snapshot: own, approval: undefined };
 	const inherited = inheritedOriginApproval(own);
 	return inherited === undefined
 		? {
 				snapshot: own,
-				approval: own.verdict === "changed" ? readRecord(own.workspaceRoot)?.surfaces[surface] : undefined,
+				approval: own.verdict === "changed" ? ownApproval : undefined,
 			}
 		: { snapshot: { ...own, verdict: "trusted" }, approval: inherited };
 }
 
-function captureOwnProjectSurface(workspaceRoot: string, surface: ProjectTrustSurface): ProjectSurfaceSnapshot {
+function captureOwnProjectSurfaceWithApproval(
+	workspaceRoot: string,
+	surface: ProjectTrustSurface,
+): { snapshot: ProjectSurfaceSnapshot; approval: SurfaceApproval | undefined } {
 	let root = resolve(workspaceRoot);
 	try {
 		root = surfaceRoot(root, surface);
@@ -468,19 +592,22 @@ function captureOwnProjectSurface(workspaceRoot: string, surface: ProjectTrustSu
 						...scripts.map((script) => [script.path, script.hash]),
 					]),
 				);
+	const approval = readRecord(root)?.surfaces[surface];
 	return {
-		workspaceRoot: root,
-		surface,
-		files,
-		contentHash,
-		...(surface === "hooks" ? { scripts } : {}),
-		verdict:
-			contentHash === null
-				? "untrusted"
-				: isPackageSurface(surface)
-					? packageSurfaceVerdict(root, surface, files[0]?.text ?? null, contentHash)
-					: projectSurfaceTrust(root, surface, contentHash),
+		snapshot: {
+			workspaceRoot: root,
+			surface,
+			files,
+			contentHash,
+			...(surface === "hooks" ? { scripts } : {}),
+			verdict: ownSurfaceVerdict(surface, files, contentHash, approval),
+		},
+		approval,
 	};
+}
+
+function captureOwnProjectSurface(workspaceRoot: string, surface: ProjectTrustSurface): ProjectSurfaceSnapshot {
+	return captureOwnProjectSurfaceWithApproval(workspaceRoot, surface).snapshot;
 }
 
 /** Whether the operator approved this workspace's project-scoped extensions or plugins. */
@@ -509,7 +636,7 @@ export function projectPackageTrust(workspaceRoot: string, surface: PackageTrust
 	try {
 		const { snapshot, approval } = captureWithApproval(workspaceRoot, surface);
 		const packages = packageIdentities(surface, snapshot.files[0]?.text ?? null);
-		if (packages === null || approval === undefined)
+		if (packages === null || approval === undefined || isRevokedApproval(approval))
 			return { verdict: snapshot.verdict === "trusted" ? "changed" : snapshot.verdict, approvedIds: new Set() };
 		// A matching byte digest approved every record the operator reviewed in those bytes.
 		if (typeof approval === "string") {
@@ -560,8 +687,8 @@ export function captureProjectInstallBaseline(
 		// A trusted surface approves its enabled identities. A matching byte digest
 		// also approved the disabled ones, which the operator reviewed with them.
 		const approved = new Set(packages.enabled);
-		if (typeof effective === "object") for (const identity of effective.identities) approved.add(identity);
-		else if (effective !== undefined) for (const identity of packages.all) approved.add(identity);
+		if (isIdentityApproval(effective)) for (const identity of effective.identities) approved.add(identity);
+		else if (typeof effective === "string") for (const identity of packages.all) approved.add(identity);
 		return { surface, approval, approved: [...approved] };
 	} catch {
 		// Authority that cannot be read is never consent.
@@ -575,8 +702,8 @@ export function captureProjectInstallBaseline(
  * the baseline saw, so a revoke in the install window is never undone.
  */
 function approvedAtCommit(current: SurfaceApproval | undefined, baseline: ProjectInstallBaseline): string[] | null {
-	if (current === undefined) return baseline.approval === null ? baseline.approved : null;
-	if (typeof current === "object")
+	if (current === undefined || isRevokedApproval(current)) return baseline.approval === null ? baseline.approved : null;
+	if (isIdentityApproval(current))
 		return baseline.approval === null ? [...current.identities, ...baseline.approved] : current.identities;
 	return current === baseline.approval ? baseline.approved : null;
 }

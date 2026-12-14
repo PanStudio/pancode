@@ -3,9 +3,9 @@ version: 1
 name: Reviewer
 description: Reviews one diff or change against its acceptance criteria and returns a pass or fail verdict with cited checks. Never edits.
 tools:
-  required: [verify]
+  required: [verify, context]
   optional: [read, grep, find, ls, git, code_nav]
-skills: []
+skills: [code-review]
 audience: base
 category: quality
 capabilityClass: verification

@@ -3,6 +3,7 @@
 import { SKILL_SUGGESTION_ANCHOR, skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { type TurnConstraints, turnAllowsTool } from "../../core/turn-constraints.js";
+import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
 import { workspaceStoreTags } from "../store/index.js";
 import { type CapabilityMatch, capabilityWorthNaming, skillWorthOffering } from "./capability-gate.js";
 import type { MiddlewareHookRegistration } from "./runtime.js";
@@ -59,6 +60,8 @@ interface SkillsReminderDeps {
 
 const STORE_TAGS_NAMED = 5;
 const STORE_TAG_CHARS = 40;
+const RANKED_SKILLS_MAX = 3;
+const RANKED_SKILL_DESC_MAX_CHARS = 110;
 
 /** At most five tag names, each clipped, then a count of the rest, so a large store keeps the hint short. */
 function storeTagList(tags: ReadonlyArray<string>): string {
@@ -89,8 +92,10 @@ function rankedSkillsReminder(
 	storeTags: ReadonlyArray<string> = [],
 ): string {
 	const lines = matches
-		.slice(0, 5)
-		.map((match) => `- ${match.id}: ${clip(match.description.replace(/\s+/gu, " ").trim(), 150)}`);
+		.slice(0, RANKED_SKILLS_MAX)
+		.map(
+			(match) => `- ${match.id}: ${clip(match.description.replace(/\s+/gu, " ").trim(), RANKED_SKILL_DESC_MAX_CHARS)}`,
+		);
 	const load =
 		contextPlacement === "gateway"
 			? 'gateway(op="call", capability="context", args={scope:"skills",name:"<name>"})'
@@ -209,6 +214,96 @@ export function isSubstantiveUserTurn(text: string | undefined): boolean {
 	return tokens.some((token) => !GREETING_WORDS.has(token));
 }
 
+/** Short status-acknowledgment words used in peer mail replies that carry no new task. */
+const MAIL_ACK_WORDS = new Set([
+	...GREETING_WORDS,
+	"ack",
+	"acknowledged",
+	"noted",
+	"received",
+	"roger",
+	"understood",
+	"copy",
+	"done",
+	"lgtm",
+	"sgtm",
+	"got",
+	"it",
+	"sounds",
+	"all",
+	"set",
+	"ready",
+	"standing",
+	"by",
+]);
+
+function isMailAckText(text: string | undefined): boolean {
+	const normalized = (text ?? "")
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}\s]/gu, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+	if (normalized.length === 0) return true;
+	const tokens = normalized.split(" ");
+	if (tokens.length > 6) return false;
+	return tokens.every((token) => MAIL_ACK_WORDS.has(token));
+}
+
+function unquoteMailField(raw: string): string {
+	const trimmed = raw.trim();
+	if (trimmed.startsWith('"')) {
+		try {
+			const parsed: unknown = JSON.parse(trimmed.replaceAll("<\\/", "</"));
+			if (typeof parsed === "string") return parsed;
+		} catch {
+			// Fall back to the raw field text.
+		}
+	}
+	return trimmed;
+}
+
+function isPureMailFramingLine(line: string): boolean {
+	const trimmed = line.trim();
+	if (trimmed.length === 0) return true;
+	if (/^\[PanCode mail [^\]]+\] (?:task receipt|reply|message|operator message)/u.test(trimmed)) return true;
+	if (trimmed.startsWith("If it needs an answer: gateway(")) return true;
+	return trimmed === UNTRUSTED_CONTENT_BANNER;
+}
+
+/**
+ * True when a turn consists solely of `<mail>` receipt or status-acknowledgment envelopes
+ * (such as `task.status` receipts or short ack replies) with no substantive task text outside them.
+ */
+function isPureMailReceiptOrAckTurn(text: string | undefined): boolean {
+	if (!text?.includes("<mail>") || !text.includes("</mail>")) return false;
+	const blocks: string[] = [];
+	const outside = text.replace(/<mail>([\s\S]*?)<\/mail>/gu, (_full, body: string) => {
+		blocks.push(body);
+		return "\n";
+	});
+	if (blocks.length === 0) return false;
+	for (const line of outside.split(/\r?\n/u)) {
+		if (!isPureMailFramingLine(line)) return false;
+	}
+	return blocks.every((body) => {
+		const lines = body
+			.split(/\r?\n/u)
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0);
+		if (lines.length === 0) return true;
+		const hasTitle = lines.some((line) => line.startsWith("title:"));
+		if (hasTitle) return false;
+		const hasTask = lines.some((line) => line.startsWith("task:"));
+		const hasState = lines.some((line) => line.startsWith("state:"));
+		if (hasTask && hasState) return true;
+		const textLine = lines.find((line) => line.startsWith("text:"));
+		if (textLine !== undefined) {
+			return isMailAckText(unquoteMailField(textLine.slice("text:".length)));
+		}
+		return false;
+	});
+}
+
 /** How many recent tool calls lend their names to the skills query (MD13). */
 const RECENT_TOOLS = 5;
 
@@ -317,6 +412,12 @@ export function createSkillsReminderRegistration(deps: SkillsReminderDeps): Midd
 					loadedSkills.clear();
 					recentTools = [];
 				}
+				if (
+					isPureMailReceiptOrAckTurn(input.text) ||
+					(input.metadata?.turnOrigin === "peer" && isMailAckText(input.text))
+				) {
+					return NO_EFFECTS;
+				}
 				if (operatorAuthoredTurn(input)) {
 					// A greeting or acknowledgement keeps the task it follows and ranks nothing.
 					if (!isSubstantiveUserTurn(input.text)) return NO_EFFECTS;
@@ -346,7 +447,7 @@ export function createSkillsReminderRegistration(deps: SkillsReminderDeps): Midd
 				const shown = matches.length === 0 ? [] : (deps.verifyRankedSkills?.(matches) ?? matches);
 				if (shown.length === 0 && capabilities.length === 0) return NO_EFFECTS;
 				const ids = JSON.stringify([
-					shown.slice(0, 5).map((match) => match.id),
+					shown.slice(0, RANKED_SKILLS_MAX).map((match) => match.id),
 					capabilities.map((match) => match.id),
 					storeTags.slice(0, STORE_TAGS_NAMED),
 					storeTags.length,
@@ -399,9 +500,9 @@ export function createSkillsReminderRegistration(deps: SkillsReminderDeps): Midd
 				return NO_EFFECTS;
 			}
 
-			// Bare greetings do not spend the shot: it carries to the first real
+			// Bare greetings and pure mail receipts do not spend the shot: it carries to the first real
 			// task turn. Everything from here consumes the session's one chance.
-			if (!isSubstantiveUserTurn(input.text)) return NO_EFFECTS;
+			if (!isSubstantiveUserTurn(input.text) || isPureMailReceiptOrAckTurn(input.text)) return NO_EFFECTS;
 			spentForActiveSession = true;
 			if (suppressed) return NO_EFFECTS;
 

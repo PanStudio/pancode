@@ -3,7 +3,7 @@ version: 1
 name: Debugger
 description: Diagnoses failing or suspect code, tests, or runs without editing. Reads run records, logs, and runtime behavior to name the cause.
 tools:
-  required: [verify]
+  required: [verify, context]
   optional: [read, grep, find, ls, git, code_nav, ledger]
 skills: []
 audience: base

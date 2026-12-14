@@ -3,7 +3,7 @@ version: 1
 name: Verifier
 description: Runs test, lint, build, and release gates. Reports each gate independently.
 tools:
-  required: [verify]
+  required: [verify, context]
   optional: [evidence, read, grep, find, ls, git, code_nav, ledger]
 skills: []
 audience: base

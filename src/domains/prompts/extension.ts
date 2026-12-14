@@ -14,6 +14,7 @@ import { detectRunIdentity } from "../../core/run-identity.js";
 import { type FragmentTable, loadFragments } from "../../lib/fragments/fragment-loader.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import { headForRedaction } from "../../lib/secrets/redact.js";
+import { mailHost } from "../agentives/index.js";
 import type { AgentsContract } from "../agents/contract.js";
 import { listPlaybooks } from "../agents/playbook.js";
 import { type AgentSpec, isUserVisibleAgent, SHADOW_AGENT_OPERATOR_STAND_IN } from "../agents/spec.js";
@@ -99,6 +100,8 @@ interface SessionPromptSourceSnapshot {
 	sessionContext: string;
 	pancodeRepoAwareness: RenderedPromptFragment[];
 	catalogs: CatalogSnapshot;
+	/** Captured once per session so mail-launched child tabs keep a stable catalog format across every turn. */
+	mailLaunchedChild: boolean;
 }
 
 function inlineFragment(id: string, relPath: string, body: string): RenderedPromptFragment {
@@ -122,6 +125,23 @@ export function createPromptsBundle(
 		Pick<SessionPromptSourceSnapshot, "capturedAt" | "workspaceRoot" | "sessionContext">
 	>();
 	const suppressContextFiles = options.noContextFiles === true;
+	// `claimOwnLaunch` deletes `PANCODE_MAIL_LAUNCH` once the child claims its launch; capture it at bundle
+	// creation and pin it to that child session so pre-claim and post-delete compiles stay deterministic,
+	// without leaking to later `/new` sessions in the same process.
+	let initialMailLaunch = (process.env.PANCODE_MAIL_LAUNCH?.trim() ?? "").length > 0;
+	let mailLaunchSessionId: string | null = null;
+
+	function isMailLaunchedChild(sessionId: string): boolean {
+		const envLaunch = (process.env.PANCODE_MAIL_LAUNCH?.trim() ?? "").length > 0;
+		const unconsumedLaunch = mailLaunchSessionId === null && (initialMailLaunch || envLaunch);
+		if (sessionId.length > 0 && unconsumedLaunch) {
+			mailLaunchSessionId = sessionId;
+			initialMailLaunch = false;
+		}
+		if (sessionId.length > 0 && mailHost(sessionId)?.creator() != null) return true;
+		if (sessionId.length > 0) return mailLaunchSessionId === sessionId;
+		return unconsumedLaunch;
+	}
 
 	function config(): ConfigContract | undefined {
 		return context.getContract("config");
@@ -261,6 +281,7 @@ export function createPromptsBundle(
 			),
 			pancodeRepoAwareness: pancodeRepoAwarenessFragments(cwd),
 			catalogs: captureCatalogs(cwd),
+			mailLaunchedChild: isMailLaunchedChild(sessionId),
 		};
 	}
 
@@ -289,6 +310,10 @@ export function createPromptsBundle(
 		if (pending !== undefined) {
 			sessionSourceSnapshots.delete(pendingKey);
 			if (Number.isFinite(created) && created >= pending.capturedAt) {
+				if (pending.mailLaunchedChild && mailLaunchSessionId === null) {
+					mailLaunchSessionId = sessionId;
+					initialMailLaunch = false;
+				}
 				sessionSourceSnapshots.set(key, pending);
 				return pending;
 			}
@@ -393,7 +418,7 @@ export function createPromptsBundle(
 						? [inlineFragment("context.fleet", "inline/fleet", options.fleetInventory(settings))]
 						: []),
 					...sources.pancodeRepoAwareness,
-					...catalogFragments(sources.catalogs, sessionInputs, safety),
+					...catalogFragments(sources.catalogs, sessionInputs, safety, sources.mailLaunchedChild),
 					// bt-10: only unconditional rules, so the prefix is the same before and after a file is referenced.
 					...renderCustomizationFragments(sources.customization, cwd, []).fragments,
 				],
@@ -728,29 +753,37 @@ function agentCatalogPurpose(spec: Pick<AgentSpec, "audience" | "capabilityClass
 }
 
 const CATALOG_PURPOSE_MAX_CHARS = 140;
+/** Above this count, the skills catalog switches to a tighter description cap (or names-only in mail-launched children). */
+const COMPACT_SKILLS_THRESHOLD = 12;
+const COMPACT_SKILL_PURPOSE_MAX_CHARS = 72;
 /** Far past the 64 the prior-session line quotes, and small enough that redacting it cannot stall a session start. */
 const PRIOR_TOPIC_MAX_CHARS = 4_096;
 const CATALOG_MAX_ENTRIES = 60;
 
 /** The description's first sentence, trimmed at a word boundary; enough to route, not to use. */
-function catalogPurpose(description: string): string {
+function catalogPurpose(description: string, maxChars = CATALOG_PURPOSE_MAX_CHARS): string {
 	const collapsed = description
 		.replace(/\s+/g, " ")
 		.replace(/^(?:this skill|this agent|use this skill to|use when)\s+/i, "")
 		.trim();
 	const sentence = collapsed.split(/(?<=[.!?])\s/u)[0] ?? collapsed;
-	if (sentence.length <= CATALOG_PURPOSE_MAX_CHARS) return sentence.replace(/[.!?]$/u, "");
-	const cut = sentence.slice(0, CATALOG_PURPOSE_MAX_CHARS);
+	if (sentence.length <= maxChars) return sentence.replace(/[.!?]$/u, "");
+	const cut = sentence.slice(0, maxChars);
 	const space = cut.lastIndexOf(" ");
-	return `${(space > 40 ? cut.slice(0, space) : cut).replace(/[,;:]$/u, "")}…`;
+	const minSpace = Math.min(40, Math.floor(maxChars / 2));
+	return `${(space > minSpace ? cut.slice(0, space) : cut).replace(/[,;:]$/u, "")}…`;
 }
 
 /** Under the compact profile (S-87) a line is the name and its routing markers only. */
-function catalogLines(entries: ReadonlyArray<CatalogEntry>, namesOnly: boolean): string[] {
+function catalogLines(
+	entries: ReadonlyArray<CatalogEntry>,
+	namesOnly: boolean,
+	purposeMaxChars = CATALOG_PURPOSE_MAX_CHARS,
+): string[] {
 	const sorted = [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 	const lines = sorted.slice(0, CATALOG_MAX_ENTRIES).map((entry) => {
 		if (namesOnly) return entry.markers ? `- ${entry.name} ${entry.markers}` : `- ${entry.name}`;
-		const purpose = catalogPurpose(entry.purpose);
+		const purpose = catalogPurpose(entry.purpose, purposeMaxChars);
 		return purpose.length > 0 ? `- ${entry.name}: ${purpose}` : `- ${entry.name}`;
 	});
 	if (sorted.length > CATALOG_MAX_ENTRIES)
@@ -784,15 +817,19 @@ function catalogFragments(
 	catalogs: CatalogSnapshot,
 	inputs: SessionPromptInputs,
 	autonomy: string,
+	mailLaunchedChild = false,
 ): RenderedPromptFragment[] {
 	if (inputs.providerSupportsTools === false) return [];
 	const names = new Set(inputs.toolNames ?? []);
 	const namesOnly = isCompactPrompt(inputs);
 	const sections: string[] = [];
 	if (catalogs.skills.length > 0 && inputs.skillDiscoveryEnabled !== false && sessionHasContext(inputs)) {
+		const manySkills = catalogs.skills.length > COMPACT_SKILLS_THRESHOLD;
+		const skillsNamesOnly = namesOnly || (manySkills && mailLaunchedChild);
+		const skillPurposeMaxChars = manySkills ? COMPACT_SKILL_PURPOSE_MAX_CHARS : CATALOG_PURPOSE_MAX_CHARS;
 		sections.push(
 			"Skills (workflows; load one only at the step that needs it):",
-			...catalogLines(catalogs.skills, namesOnly),
+			...catalogLines(catalogs.skills, skillsNamesOnly, skillPurposeMaxChars),
 		);
 	}
 	if (catalogs.agents.length > 0 && names.has("dispatch")) {
