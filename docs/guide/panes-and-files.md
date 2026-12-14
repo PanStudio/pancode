@@ -168,12 +168,15 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
   pressing `Enter` runs the row's primary action (focusing or opening its tab
   when tab control is active, or messaging a live session or inspecting a
   worker run otherwise).
-- **Automatic worker lane tabs.** When Panos dispatches non-shadow workers from
-  an attended PanCode window session with an active control channel, PanCode
-  opens read-only `pancode fleet view <runId> --follow --all` lane tabs (up to 4
-  concurrent auto-opened tabs) and restores keyboard focus to Panos's tab so
-  typing is uninterrupted
-  ([panterm-lane-tabs.ts](../../src/interactive/panterm-lane-tabs.ts)).
+- **Worker tabs open on request.** Dispatching a worker opens no tab; its run
+  shows on the Agents hub. With tab control active, pressing `o` on a run there
+  (or choosing the open action on a worker row in the side rail) opens a
+  read-only `pancode fleet view <runId> --follow --all` tab, or goes to the tab
+  that run already has; that tab stays until you close it. A worker tab Panos
+  opens through the `terminal` tool closes itself after its run ends, once you
+  are not looking at it, and the run stays readable on the Agents hub
+  ([sidebar-agent-tabs.ts](../../src/interactive/sidebar-agent-tabs.ts),
+  [fleet-view.ts](../../src/cli/fleet-view.ts)).
 - **The `terminal` tool and `PANTERM_CONTROL`.** The PanCode window (`0.5.32-10`)
   exposes a local owner-only control channel (`PANTERM_CONTROL`; on Linux and
   macOS the socket lives at `<runtime dir>/pancode/control-<hash>.sock` when a

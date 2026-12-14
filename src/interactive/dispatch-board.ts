@@ -730,6 +730,14 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, Displayed
 	offersCollectives(): boolean;
 	/** Say when `c` opens something: this host wired the Collectives view and the session has a collective in it. */
 	setCollectivesKey(available: () => boolean): void;
+	/** Whether `o` opens the selected run in a window tab: the host wired an opener and the row is one run. */
+	offersTab(): boolean;
+	/** Wire what `o` runs on a run, and how the window map says a run has a tab (#65); only a PanCode window with tab control sets it (#68). */
+	setTabOpener(open: (row: DispatchBoardRow) => void, hasTab: (row: DispatchBoardRow) => boolean): void;
+	/** Whether the selected run already has a tab, so `o` reads as going to it. */
+	selectedHasTab(): boolean;
+	/** `o`: open the selected run in its own tab, or go to the tab it already has. */
+	openTab(): void;
 	/** Unread failures at the last layout, so the rail offers `r` without counting them on every frame. */
 	unreadFailures(): number;
 	/** `r`: mark every failure the board lists read, the operator's explicit review of them all. */
@@ -758,6 +766,8 @@ export function dispatchBoardHintEntries(
 				| "takeoverActive"
 				| "canTakeover"
 				| "unreadFailures"
+				| "offersTab"
+				| "selectedHasTab"
 			>
 		>,
 ): HintEntry[] {
@@ -801,6 +811,8 @@ export function dispatchBoardHintEntries(
 	}
 	if (canSteerInline) entries.push({ key: "Space", verb: "steer", critical: true });
 	if (isDispatchBoardRowCancellable(row)) entries.push({ key: "x", verb: "cancel", critical: true });
+	if (board.offersTab?.() === true)
+		entries.push({ key: "o", verb: board.selectedHasTab?.() === true ? "go to tab" : "open in tab", short: "tab" });
 	return entries;
 }
 
@@ -915,6 +927,23 @@ function pendingFailureReview(review: FleetFailureReview | undefined) {
 	};
 }
 
+/** The `o` key's wiring: what opens a run's tab (#68) and how the window map says the run already has one (#65). */
+function tabKey() {
+	let opener: ((row: DispatchBoardRow) => void) | null = null;
+	let has: (row: DispatchBoardRow) => boolean = () => false;
+	return {
+		set(open: (row: DispatchBoardRow) => void, hasTab: (row: DispatchBoardRow) => boolean): void {
+			opener = open;
+			has = hasTab;
+		},
+		offered: (row: DispatchBoardRow | null): boolean => opener !== null && row !== null,
+		shown: (row: DispatchBoardRow | null): boolean => row !== null && has(row),
+		open(row: DispatchBoardRow | null): void {
+			if (row !== null) opener?.(row);
+		},
+	};
+}
+
 export function createDispatchBoardView(
 	rows: () => ReadonlyArray<DispatchBoardRow>,
 	telemetry: () => TelemetrySnapshot | undefined,
@@ -931,6 +960,7 @@ export function createDispatchBoardView(
 	let expanded = false;
 	const detailWindow = { offset: 0, pageRows: 0 };
 	let collectivesKey: () => boolean = () => false;
+	const tab = tabKey();
 	let inlineSteer: InlineSteerState = null;
 	// The lead already ends in ›; Input's own "> " prompt drew a second marker after it.
 	const inlineInput = new Input({ prompt: "" });
@@ -970,6 +1000,11 @@ export function createDispatchBoardView(
 		return currentRows.length > 0 && hasVisibleTargetFor(currentRows, normalizeSelection(currentRows));
 	};
 	const detailExpanded = (): boolean => expanded && hasVisibleTarget();
+	/** The selected row when it is one worker run; a plan or a council is several, and each has its own row or detail. */
+	const tabRow = (): DispatchBoardRow | null => {
+		const row = visibleSelected(rows());
+		return row !== null && row.plan === undefined && row.council === undefined ? row : null;
+	};
 
 	const findLiveInlineTarget = (currentRows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow | null => {
 		if (inlineSteer?.status !== "active") return null;
@@ -1388,6 +1423,13 @@ export function createDispatchBoardView(
 			collectivesKey = available;
 			memo = null;
 		},
+		offersTab: () => tab.offered(tabRow()),
+		setTabOpener(open, hasTab): void {
+			tab.set(open, hasTab);
+			memo = null;
+		},
+		selectedHasTab: () => tab.shown(tabRow()),
+		openTab: () => tab.open(tabRow()),
 		unreadFailures: () => review.unread,
 		markFailuresRead(): void {
 			review.markAllRead(rows());

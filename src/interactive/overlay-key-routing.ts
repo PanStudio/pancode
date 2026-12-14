@@ -132,6 +132,8 @@ interface DispatchBoardOverlayKeyDeps {
 	openCollectives?: () => void;
 	/** `r` marks every failure the board lists read. */
 	markDispatchFailuresRead?: () => void;
+	/** `o` opens the selected run in a window tab; absent outside a PanCode window with tab control. */
+	openSelectedDispatchTab?: () => void;
 }
 
 interface CloseOverlayKeyDeps {
@@ -328,6 +330,7 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	} else if (takeover) return false;
 	else if (deps.openCollectives !== undefined && matchesKey(data, "c")) deps.openCollectives();
 	else if (deps.markDispatchFailuresRead !== undefined && matchesKey(data, "r")) deps.markDispatchFailuresRead();
+	else if (deps.openSelectedDispatchTab !== undefined && matchesKey(data, "o")) deps.openSelectedDispatchTab();
 	else return false;
 	return true;
 }

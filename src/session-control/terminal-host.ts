@@ -19,6 +19,7 @@ import { basename } from "node:path";
 import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
 import { attachSocketReady } from "../domains/attach/index.js";
+import { PANTERM_CLOSE_AFTER_RUN_FLAG, PANTERM_LANE_FLAG, PANTERM_PARENT_TAB_FLAG } from "../lib/panterm/control.js";
 import type {
 	PantermControlErrorKind,
 	PantermControlFailure,
@@ -121,6 +122,8 @@ export interface TerminalOpenPlan {
 	readonly args?: ReadonlyArray<string>;
 	/** worker-view: the run; dashboard: the agent ledger or fleet root (default this session's ledger). */
 	readonly run?: string;
+	/** worker-view in its own tab: the tab closes itself after the run ends. Set for a tab Panos opens, never the person (#68). */
+	readonly closesAfterRun?: boolean;
 	/** pancode-view: the session to attach to. */
 	readonly session?: string;
 	/** command: the shell command, which runs outside the sandbox as the operator. */
@@ -153,6 +156,11 @@ export interface TerminalHost {
 	readonly surfaceUnavailable: string | null;
 	/** Every surface by name, refreshed from PanTerm. */
 	snapshot(): Promise<TerminalResult<{ snapshot: TerminalSnapshot }>>;
+	/**
+	 * Every surface as last listed and as the window's events have moved it since, with no request to the window; null
+	 * until the first {@link snapshot}. What the window map reads (#65).
+	 */
+	current(): TerminalSnapshot | null;
 	open(plan: TerminalOpenPlan, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
 	/** Open a PanCode session in a tab or split: the one launch path the terminal tool and the rail share. */
 	launchPancode(request: PancodeLaunchRequest, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
@@ -230,6 +238,8 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	let stopEvents: (() => void) | null = null;
 	let eventsBroken = false;
 	let disposed = false;
+	/** This PanCode's own tab and pane as of the last list; null before it. */
+	let listedSelf: TerminalBinding["self"] | null = null;
 
 	const notifyListeners = (): void => {
 		for (const listener of listeners) listener();
@@ -291,6 +301,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const listed = await bound.client.list();
 		if (!listed.ok) return listed;
 		registry.reconcile(listed.surfaces);
+		listedSelf = bound.binding.self;
 		watch(bound.client);
 		return {
 			ok: true,
@@ -345,7 +356,17 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			built = pancode(plan.args ?? [], title, env);
 		} else if (plan.kind === "worker-view") {
 			const run = plan.run ?? "";
-			built = pancode(["fleet", "view", run, "--follow", "--all"], plan.title ?? `worker ${run}`);
+			const parent = binding.self.paneId ?? binding.self.tabId;
+			// A view with a tab to itself marks that tab with the run's state; only one Panos opened closes itself.
+			const lane =
+				plan.where === "tab"
+					? [
+							PANTERM_LANE_FLAG,
+							...(parent !== null ? [PANTERM_PARENT_TAB_FLAG, parent] : []),
+							...(plan.closesAfterRun === true ? [PANTERM_CLOSE_AFTER_RUN_FLAG] : []),
+						]
+					: [];
+			built = pancode(["fleet", "view", run, "--follow", "--all", ...lane], plan.title ?? `worker ${run}`);
 		} else if (plan.kind === "dashboard") {
 			const ledger = plan.run ?? sessionId;
 			built = pancode(["fleet", "view", ledger, "--collective", "--follow", "--all"], plan.title ?? "dashboard");
@@ -403,11 +424,16 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			args: program.args,
 			...(program.env !== undefined ? { env: program.env } : {}),
 		};
+		const launched = {
+			kind: plan.kind,
+			cwd: plan.cwd,
+			...(plan.kind === "worker-view" && plan.run !== undefined ? { run: plan.run } : {}),
+		};
 		let openedId: string;
 		if (plan.where === "tab") {
 			const opened = await client.open({ ...launch, title: program.title });
 			if (!opened.ok) return opened;
-			registry.markOpened(plan.kind, plan.cwd, opened.tabId, opened.paneId);
+			registry.markOpened(launched, opened.tabId, opened.paneId);
 			openedId = opened.tabId;
 		} else {
 			const split = await client.split({
@@ -417,7 +443,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}),
 			});
 			if (!split.ok) return split;
-			registry.markOpened(plan.kind, plan.cwd, split.paneId);
+			registry.markOpened(launched, split.paneId);
 			openedId = split.paneId;
 		}
 		// PanTerm selects what it opens; the operator's keyboard stays with this PanCode, as worker lane tabs do.
@@ -572,6 +598,8 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			const pane = paneOf(entry);
 			return pane.ok ? await bound.client.send(pane.paneId, text) : pane;
 		},
+		current: () =>
+			listedSelf === null ? null : registry.snapshot(options.sessionId(), listedSelf.paneId, listedSelf.tabId),
 		onChange(listener) {
 			listeners.add(listener);
 			return () => listeners.delete(listener);

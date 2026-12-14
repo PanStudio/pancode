@@ -304,7 +304,11 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 		});
 	}
 	if (deps.terminal) {
-		const terminal = { host: deps.terminal, workspace: () => deps.session?.current()?.cwd ?? cwd };
+		const terminal = {
+			host: deps.terminal,
+			workspace: () => deps.session?.current()?.cwd ?? cwd,
+			sessionId: () => deps.session?.current()?.id ?? null,
+		};
 		registry.register(
 			builtin(
 				lazyTool({ ...terminalToolSurface, ...createTerminalAdmissionHooks(terminal) }, async () =>

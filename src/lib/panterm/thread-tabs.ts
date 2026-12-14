@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * PanTerm tabs that run PanCode: one tab per open thread (product spec §2) and the worker lane tabs beside it
- * (`src/interactive/panterm-lane-tabs.ts`). Opening a thread focuses its tab when one is open and otherwise opens
- * `pancode --resume <member>` in that member's own folder; a folder with no thread yet opens plain `pancode` there.
+ * PanTerm tabs that run PanCode: one tab per open thread (product spec §2). Opening a thread focuses its tab when one
+ * is open and otherwise opens `pancode --resume <member>` in that member's own folder; a folder with no thread yet
+ * opens plain `pancode` there.
  * Outside an attended PanTerm (herdr, other terminals, headless) nothing here runs and callers keep their notice.
  */
 

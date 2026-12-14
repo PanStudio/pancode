@@ -34,6 +34,7 @@
  */
 
 import { GLYPH } from "../core/glyphs.js";
+import { runSurfaceState, type SurfaceState } from "../core/views/surface-state.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import type { LedgerSnapshot } from "../domains/dispatch/state.js";
 import { readLedgerSnapshot } from "../domains/dispatch/state.js";
@@ -42,6 +43,8 @@ import {
 	focusPantermTab,
 	isPantermControlAvailable,
 	listPantermTabs,
+	markPantermTab,
+	PANTERM_CLOSE_AFTER_RUN_FLAG,
 	PANTERM_LANE_FLAG,
 	PANTERM_PARENT_TAB_FLAG,
 	PANTERM_TAB_ENV,
@@ -100,7 +103,7 @@ one of those run ids back to see that step.
 
 /** Journal poll cadence, matching WAIT_POLL_MS in src/tools/monitor.ts. */
 const POLL_MS = 250;
-/** Grace period after clean completion before an unselected PanTerm lane tab auto-closes. */
+/** How long a lane tab stays after its run ended, and how often it then looks whether the person has left it. */
 const LANE_AUTO_CLOSE_GRACE_MS = 5_000;
 const MAX_LANE_TITLE_CHARS = 48;
 
@@ -108,11 +111,14 @@ const MAX_LANE_TITLE_CHARS = 48;
 const QUIT_CTRL_C = String.fromCharCode(3);
 const QUIT_ESCAPE = String.fromCharCode(27);
 
-type LaneStatus = "running" | "approval" | "succeeded" | "failed";
+/** The run's state in the shared set (#65): working, waiting on an approval, done, or failed. */
+type LaneStatus = Exclude<SurfaceState, "idle">;
 
 interface PantermLaneFollowMode {
 	readonly selfTabId: string;
 	readonly parentTabId: string | null;
+	/** Panos opened this tab, so it closes itself after the run (#68); one the person opened stays. */
+	readonly closeAfterRun: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +140,7 @@ interface ParsedViewArgs {
 	json: boolean;
 	help: boolean;
 	pantermLane: boolean;
+	closeAfterRun: boolean;
 	parentTabId?: string;
 }
 
@@ -145,6 +152,7 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 		json: false,
 		help: false,
 		pantermLane: false,
+		closeAfterRun: false,
 	};
 	for (let i = 0; i < args.length; i += 1) {
 		const arg = args[i];
@@ -172,6 +180,10 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 		}
 		if (arg === PANTERM_LANE_FLAG) {
 			parsed.pantermLane = true;
+			continue;
+		}
+		if (arg === PANTERM_CLOSE_AFTER_RUN_FLAG) {
+			parsed.closeAfterRun = true;
 			continue;
 		}
 		if (arg === PANTERM_PARENT_TAB_FLAG) {
@@ -349,7 +361,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 }
 
 function resolvePantermLaneFollowMode(
-	parsed: Pick<ParsedViewArgs, "pantermLane" | "parentTabId">,
+	parsed: Pick<ParsedViewArgs, "pantermLane" | "parentTabId" | "closeAfterRun">,
 	env: NodeJS.ProcessEnv,
 ): PantermLaneFollowMode | null {
 	if (!parsed.pantermLane) return null;
@@ -360,6 +372,7 @@ function resolvePantermLaneFollowMode(
 	return {
 		selfTabId,
 		parentTabId: parentTabId.length > 0 ? parentTabId : null,
+		closeAfterRun: parsed.closeAfterRun,
 	};
 }
 
@@ -384,8 +397,12 @@ function isCleanSuccess(model: RunViewModel): boolean {
 
 function laneStatusOf(model: RunViewModel | null): LaneStatus {
 	if (model === null) return "failed";
-	if (!model.terminal) return hasPendingApproval(model) ? "approval" : "running";
-	return isCleanSuccess(model) ? "succeeded" : "failed";
+	const state = runSurfaceState({
+		ended: model.terminal,
+		clean: isCleanSuccess(model),
+		needsInput: hasPendingApproval(model),
+	});
+	return state === "idle" ? "working" : state;
 }
 
 function sanitizeOscTitle(text: string): string {
@@ -404,25 +421,25 @@ function sanitizeOscTitle(text: string): string {
 		.trimEnd()}${GLYPH.ellipsis}`;
 }
 
-function laneTabTitle(model: RunViewModel | null, runId: string, status: LaneStatus): string {
-	const prefix =
-		status === "succeeded" ? `${GLYPH.ok} ` : status === "failed" ? `${GLYPH.error} ` : status === "approval" ? "! " : "";
+/** The tab's own mark says the state (#65), so the title is only who works on what. */
+function laneTabTitle(model: RunViewModel | null, runId: string): string {
 	const agent = model?.agentId?.trim() || "worker";
 	const label = model?.task?.trim() || runId.slice(0, 12);
-	return sanitizeOscTitle(`${prefix}${agent}: ${label}`);
+	return sanitizeOscTitle(`${agent}: ${label}`);
 }
 
-function laneFooterHint(status: LaneStatus, parentTabId: string | null): string {
-	const panos = parentTabId !== null ? `p to focus Panos ${GLYPH.sep} ` : "";
+function laneFooterHint(status: LaneStatus, lane: PantermLaneFollowMode): string {
+	const panos = lane.parentTabId !== null ? `p to focus Panos ${GLYPH.sep} ` : "";
+	const closes = lane.closeAfterRun ? `this tab closes when you leave it ${GLYPH.sep} ` : "";
 	switch (status) {
-		case "running":
+		case "working":
 			return `following${GLYPH.ellipsis} ${panos}q to quit`;
-		case "approval":
+		case "waiting":
 			return `approval needed in Panos. ${panos}q to quit`;
-		case "succeeded":
-			return `run finished. ${panos}q or Enter to close`;
+		case "done":
+			return `run finished. ${closes}${panos}q or Enter to close`;
 		case "failed":
-			return `run failed or needs review. ${panos}q to quit`;
+			return `run failed or needs review. ${closes}${panos}q to close`;
 	}
 }
 
@@ -463,7 +480,7 @@ async function followRun(
 			lines.push("");
 			lines.push(
 				laneMode !== null
-					? laneFooterHint(currentLaneStatus, laneMode.parentTabId)
+					? laneFooterHint(currentLaneStatus, laneMode)
 					: following
 						? `following${GLYPH.ellipsis} q to quit`
 						: "run finished. q to quit",
@@ -477,13 +494,13 @@ async function followRun(
 	return await new Promise<number>((resolve) => {
 		let settled = false;
 		let autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
-		let autoCloseScheduled = false;
 		let lastEmittedTitle: string | null = null;
 		let wasAwaitingApproval = false;
+		let markedStatus: LaneStatus | null = null;
 
-		const emitTitle = (status: LaneStatus): void => {
+		const emitTitle = (): void => {
 			if (laneMode === null) return;
-			const nextTitle = laneTabTitle(model, runId, status);
+			const nextTitle = laneTabTitle(model, runId);
 			if (nextTitle.length === 0 || nextTitle === lastEmittedTitle) return;
 			lastEmittedTitle = nextTitle;
 			terminal.write(`\u001B]0;${nextTitle}\u0007`);
@@ -506,31 +523,30 @@ async function followRun(
 				});
 		};
 
+		/** Ended, or gone from the ledger: either way nothing more will show here. */
+		const runEnded = (): boolean => model === null || model.terminal;
+
 		const cancelAutoClose = (): void => {
-			if (autoCloseTimer !== null) {
-				clearTimeout(autoCloseTimer);
-				autoCloseTimer = null;
-			}
-			autoCloseScheduled = false;
+			if (autoCloseTimer !== null) clearTimeout(autoCloseTimer);
+			autoCloseTimer = null;
 		};
 
+		// #68: the tab closes once the run has ended, clean or not, and the person is not looking at it. A tab being
+		// viewed is asked again each grace period, so it closes after the person leaves it, not never.
 		const scheduleAutoClose = (): void => {
-			if (laneMode === null || autoCloseScheduled || settled) return;
-			autoCloseScheduled = true;
+			if (laneMode?.closeAfterRun !== true || autoCloseTimer !== null || settled) return;
 			autoCloseTimer = setTimeout(() => {
 				autoCloseTimer = null;
-				if (settled || currentLaneStatus !== "succeeded") return;
 				void listPantermTabs()
 					.then((tabs) => {
-						if (settled || currentLaneStatus !== "succeeded" || tabs === null) return;
-						const selfTab = tabs.find((tab) => tab.id === laneMode.selfTabId);
-						// Auto-close only when the operator is not currently viewing this tab.
-						if (selfTab !== undefined && !selfTab.selected) {
-							finish();
-						}
+						if (settled || !runEnded()) return;
+						const selfTab = tabs?.find((tab) => tab.id === laneMode.selfTabId);
+						if (selfTab !== undefined && !selfTab.selected) finish();
+						else scheduleAutoClose();
 					})
 					.catch(() => {
-						// Safe fallback: leave the tab open when selection state cannot be confirmed.
+						// The window did not answer; ask again after the next grace period.
+						scheduleAutoClose();
 					});
 			}, LANE_AUTO_CLOSE_GRACE_MS);
 			autoCloseTimer.unref?.();
@@ -540,18 +556,20 @@ async function followRun(
 			if (laneMode === null) return;
 			const nextStatus = laneStatusOf(model);
 			currentLaneStatus = nextStatus;
-			emitTitle(nextStatus);
-			if (nextStatus === "approval" && !wasAwaitingApproval) {
+			emitTitle();
+			if (nextStatus !== markedStatus) {
+				markedStatus = nextStatus;
+				// Best effort: a window that does not answer leaves the tab unmarked, never the view broken.
+				void markPantermTab(laneMode.selfTabId, nextStatus);
+			}
+			if (nextStatus === "waiting" && !wasAwaitingApproval) {
 				wasAwaitingApproval = true;
 				focusParentIfSelected();
-			} else if (nextStatus !== "approval") {
+			} else if (nextStatus !== "waiting") {
 				wasAwaitingApproval = false;
 			}
-			if (nextStatus === "succeeded") {
-				scheduleAutoClose();
-			} else {
-				cancelAutoClose();
-			}
+			if (runEnded()) scheduleAutoClose();
+			else cancelAutoClose();
 		};
 
 		const timer = setInterval(() => {
@@ -565,10 +583,7 @@ async function followRun(
 			if (settled) return;
 			settled = true;
 			clearInterval(timer);
-			if (autoCloseTimer !== null) {
-				clearTimeout(autoCloseTimer);
-				autoCloseTimer = null;
-			}
+			cancelAutoClose();
 			removeInput();
 			tui.stop();
 			resolve(0);
@@ -582,7 +597,7 @@ async function followRun(
 				return { consume: true };
 			}
 			if (laneMode !== null) {
-				if ((data === "\r" || data === "\n") && currentLaneStatus === "succeeded") {
+				if ((data === "\r" || data === "\n") && currentLaneStatus === "done") {
 					finish();
 					return { consume: true };
 				}

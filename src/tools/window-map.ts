@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * The window map (#65): every tab and pane of the PanCode window with what runs in it, who opened it and its state.
+ *
+ * The surfaces come from the terminal host's registry, which the window's `list` fills and its event stream keeps
+ * current. This module joins them to what the sessions' heartbeats and the run ledger say, in one place, so no reader
+ * matches tabs to sessions or runs on its own.
+ *
+ * Who sees what (maintainer, 2026-12-14). Every agent sees the whole window: each tab and pane with its title, its
+ * folder, who opened it and its state. No agent sees a surface's screen contents through the map. Seeing is not
+ * managing: the map gives no agent control over a surface it did not open, and the terminal host's ownership rules
+ * decide that separately. {@link visibleSurface} is the one place that applies the rule: every answer an agent gets
+ * about the window is built from it, and it hands titles and folders on as the untrusted text they are, sanitized.
+ */
+import { hostname } from "node:os";
+import { type SurfaceState, sessionSurfaceState } from "../core/views/surface-state.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
+import type { TerminalEntry, TerminalSnapshot } from "./terminal-registry.js";
+
+/** What runs in a surface, as far as the window's tags, the heartbeats and this process's own opens can tell. */
+export type SurfaceContent =
+	| { readonly kind: "session"; readonly sessionId: string }
+	| { readonly kind: "run"; readonly runId: string }
+	| { readonly kind: "command" }
+	| { readonly kind: "view" }
+	| { readonly kind: "unknown" };
+
+export interface WindowSurface {
+	/** The surface as the registry lists it: its ids, tab, title, folder, focus and exit. Entries keep view order. */
+	readonly entry: TerminalEntry;
+	/** The session whose tag the surface carries, which is the session that opened it; null when the person did. */
+	readonly openedBy: string | null;
+	readonly content: SurfaceContent;
+	/** Null when nothing reports a state for what runs here. */
+	readonly state: SurfaceState | null;
+}
+
+/** What the map joins the surfaces to. Each answers null for something it does not know. */
+export interface WindowMapFacts {
+	/** The live session drawing into a pane, by the pane its heartbeat names. */
+	sessionInPane(paneId: string): { readonly id: string; readonly state: SurfaceState } | null;
+	runState(runId: string): SurfaceState | null;
+}
+
+function surfaceOf(entry: TerminalEntry, selfSessionId: string | null, facts: WindowMapFacts): WindowSurface {
+	const openedBy = entry.owned ? selfSessionId : entry.ownerSession;
+	const session = entry.paneId === null ? null : facts.sessionInPane(entry.paneId);
+	if (session !== null)
+		return { entry, openedBy, content: { kind: "session", sessionId: session.id }, state: session.state };
+	if (entry.run !== undefined)
+		return { entry, openedBy, content: { kind: "run", runId: entry.run }, state: facts.runState(entry.run) };
+	if (entry.launch === "command") {
+		const state = entry.exited === undefined ? "working" : entry.exited.code === 0 ? "done" : "failed";
+		return { entry, openedBy, content: { kind: "command" }, state };
+	}
+	const content: SurfaceContent =
+		entry.launch === null || entry.launch === "panos" ? { kind: "unknown" } : { kind: "view" };
+	return { entry, openedBy, content, state: null };
+}
+
+/** Join the registry's surfaces to the facts, in the registry's order: each tab, then its panes. */
+export function windowMap(
+	snapshot: TerminalSnapshot,
+	selfSessionId: string | null,
+	facts: WindowMapFacts,
+): WindowSurface[] {
+	return snapshot.entries.map((entry) => surfaceOf(entry, selfSessionId, facts));
+}
+
+/** The live sessions of this machine by the pane their heartbeat names, joined to `runState` for the runs. */
+export function liveWindowFacts(runState: WindowMapFacts["runState"]): WindowMapFacts {
+	const byPane = new Map<string, { id: string; state: SurfaceState }>();
+	for (const { record, stale } of listLiveSessions().sessions) {
+		// A pane id means this window only for a session on this machine that still beats.
+		if (stale || record.pantermPane === undefined || record.host !== hostname()) continue;
+		byPane.set(record.pantermPane, { id: record.id, state: sessionSurfaceState(record.activity?.state) });
+	}
+	return { sessionInPane: (paneId) => byPane.get(paneId) ?? null, runState };
+}
+
+/** What an agent is told about one surface: where it is, what runs in it, who opened it and how it stands. */
+export interface VisibleSurface {
+	readonly name: string;
+	readonly kind: TerminalEntry["kind"];
+	/** The tab a pane sits in, by its listed name; null for a tab, or a pane in the asking session's own tab. */
+	readonly tab: string | null;
+	/** In the same tab as the asking session: what runs next to it. */
+	readonly sameTab: boolean;
+	readonly focused: boolean;
+	readonly title: string;
+	readonly folder: string;
+	/** A session id, `you` for the asking session, or null when the person opened it. */
+	readonly openedBy: string | null;
+	/** `session <id>`, `run <id>`, `command`, `view`, or null when nothing says. */
+	readonly runs: string | null;
+	readonly state: SurfaceState | null;
+}
+
+const TITLE_MAX = 60;
+
+/** One surface as any agent may see it: the rule above, applied. */
+export function visibleSurface(
+	surface: WindowSurface,
+	asking: { readonly sessionId: string | null; readonly tabId: string | null },
+): VisibleSurface {
+	const { entry, content } = surface;
+	const runs =
+		content.kind === "session"
+			? `session ${content.sessionId}`
+			: content.kind === "run"
+				? `run ${content.runId}`
+				: content.kind === "unknown"
+					? null
+					: content.kind;
+	return {
+		name: entry.name,
+		kind: entry.kind,
+		tab: entry.tabName,
+		sameTab: asking.tabId !== null && entry.tabId === asking.tabId,
+		focused: entry.focused,
+		title: sanitizeCallTargetText(entry.title).replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX),
+		folder: sanitizeCallTargetText(entry.cwd),
+		openedBy: surface.openedBy !== null && surface.openedBy === asking.sessionId ? "you" : surface.openedBy,
+		runs,
+		state: surface.state,
+	};
+}

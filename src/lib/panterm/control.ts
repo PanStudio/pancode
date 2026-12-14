@@ -46,6 +46,7 @@ import type {
 	PantermSshWorkspaceTargetResult,
 	PantermSurface,
 	PantermSurfaceKind,
+	PantermTabStatus,
 	PantermWorkspaceTarget,
 	PantermWorkspaceTargetResult,
 } from "./control-types.js";
@@ -58,8 +59,16 @@ export const PANTERM_TAB_ENV = "PANTERM_TAB";
 export const PANTERM_PANE_ENV = "PANTERM_PANE";
 /** Per-launch 128-bit hex capability handed only to the local launcher for marked SSH panes. */
 export const PANTERM_REMOTE_ENV = "PANTERM_REMOTE";
-/** Internal `fleet view` flag activating PanTerm lane-tab ergonomics (title updates, auto-close, parent jump). */
+/**
+ * Internal `fleet view` flag for a view that has a window tab to itself: it marks the tab with the run's state
+ * (#65), titles it and jumps to Panos on `p`.
+ */
 export const PANTERM_LANE_FLAG = "--panterm-lane";
+/**
+ * Internal `fleet view` flag beside {@link PANTERM_LANE_FLAG} for a worker tab Panos opened itself (#68): the view
+ * closes its tab once the run has ended and the person is not looking at it.
+ */
+export const PANTERM_CLOSE_AFTER_RUN_FLAG = "--close-after-run";
 /** Internal `fleet view` flag naming the Panos tab id to focus on `p` or approval-needed. */
 export const PANTERM_PARENT_TAB_FLAG = "--parent-tab";
 /** Maximum control frame payload, matching `MAX_FRAME` in `0010-control.patch`. */
@@ -782,6 +791,15 @@ export function titlePantermTab(
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult> {
 	return sendSurfaceRequest("title", tabId, [title], options);
+}
+
+/** Set the status mark a tab carries in the strip, leaving its color and pin alone. */
+export function markPantermTab(
+	tabId: string,
+	status: PantermTabStatus,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	return sendSurfaceRequest("style-tab", tabId, ["", status, ""], options);
 }
 
 /** Set a pane's share of its split (PanTerm clamps to 0.1..0.9). */

@@ -31,6 +31,7 @@
  * | `close, id`                                          | (none)            | A tab closes with its panes; a window's last tab is refused. |
  * | `focus, id`                                          | (none)            | Selects the tab (and the pane); raises the window unless it is hidden (tray, `--hidden`). |
  * | `title, id, text`                                    | (none)            | Tabs only; empty text restores the automatic title. |
+ * | `style-tab, id, color, status, pinned`               | (none)            | Tabs only; an empty field leaves that property alone. `status` is a {@link PantermTabStatus}. |
  * | `resize, id, ratio`                                  | (none)            | Panes only: the pane's share of its split, 0.1..0.9. |
  * | `send, id, text`                                     | (none)            | Writes text as typed to the pane (a tab: its active pane). |
  * | `events`                                             | (none), then frames | One frame per event until the client disconnects. |
@@ -60,12 +61,17 @@
  *
  * Client (`control.ts`), each never throwing and answering {@link PantermControlResult}: `listPantermSurfaces`,
  * `openPantermTab`, `splitPantermPane`, `closePantermSurface`, `focusPantermTab`, `titlePantermTab`,
- * `resizePantermPane`, `sendPantermText`, `subscribePantermEvents`, `queryPantermWorkspaceTarget`,
+ * `markPantermTab`, `resizePantermPane`, `sendPantermText`, `subscribePantermEvents`, `queryPantermWorkspaceTarget`,
  * `bindPantermWorkspace`, `queryPantermSshWorkspaceTarget`, `bindPantermSshWorkspace`,
  * `reportPantermAttachmentState`, `requestPantermLane`.
  */
 
+import type { SurfaceState } from "../../core/views/surface-state.js";
+
 export type PantermSurfaceKind = "tab" | "pane";
+
+/** The states a tab shows in the strip, one mark each: the shared set (#65); the window draws nothing for `idle`. */
+export type PantermTabStatus = SurfaceState;
 
 export type PantermSplitDirection = "right" | "down";
 
