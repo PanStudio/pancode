@@ -199,6 +199,10 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			// A run another PanCode process owns: its owner takes the durable cancel request and seals it canceled.
 			if (run === null && rt.grants.crossProcessFleet.cancelForeign(runId, reason?.detail ?? null)) return;
 			const rootRunId = rt.control.controlRootFor(runId);
+			if (run === null && rt.runs.isSettlingAssignment(rootRunId)) {
+				rt.control.recordCancellation(rootRunId, reason);
+				return "too_late";
+			}
 			rt.control.recordCancellation(rootRunId, reason);
 			if (reason?.cause === "steer") rt.control.steerCanceledRoots.add(rootRunId);
 			const queued = rt.capacity.pendingCapacity.get(rootRunId);

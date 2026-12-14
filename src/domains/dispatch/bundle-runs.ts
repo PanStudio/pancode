@@ -86,6 +86,8 @@ export function createRunTable(rt: DispatchRuntime) {
 		rt.control.trackMemberWork(controlRoot, release);
 	}
 
+	const settlingAssignments = new Set<string>();
+
 	/** Release the settling member's lease, keyed by `controlRoot`, then settle its assignment. */
 	function settleAssignmentDurably(
 		assignmentId: import("./assignment.js").AssignmentId,
@@ -94,18 +96,23 @@ export function createRunTable(rt: DispatchRuntime) {
 		status: "succeeded" | "failed" | "canceled",
 		outcomeDetail?: string,
 	): void {
+		settlingAssignments.add(assignmentId);
 		const settlement = trackDurableWrite(
 			(async () => {
 				try {
-					await rt.capacity.capacityAdmission.releaseAssignmentAsync(controlRoot);
-				} catch (error) {
-					reportDispatchDiagnostic(`release capacity for member ${controlRoot}`, error);
-				}
-				// Terminal observers wait for the capacity release to land (#428).
-				try {
-					assignments.settle(assignmentId, receipt, status, outcomeDetail);
-				} catch (error) {
-					reportDispatchDiagnostic(`settle assignment ${assignmentId}:${status}`, error);
+					try {
+						await rt.capacity.capacityAdmission.releaseAssignmentAsync(controlRoot);
+					} catch (error) {
+						reportDispatchDiagnostic(`release capacity for member ${controlRoot}`, error);
+					}
+					// Terminal observers wait for the capacity release to land (#428).
+					try {
+						assignments.settle(assignmentId, receipt, status, outcomeDetail);
+					} catch (error) {
+						reportDispatchDiagnostic(`settle assignment ${assignmentId}:${status}`, error);
+					}
+				} finally {
+					settlingAssignments.delete(assignmentId);
 				}
 			})(),
 		);
@@ -407,6 +414,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		emitRunAborted,
 		failFinalization,
 		flushDurableWrites,
+		isSettlingAssignment: (assignmentId: string) => settlingAssignments.has(assignmentId),
 		get journalBridge() {
 			return journalBridge;
 		},

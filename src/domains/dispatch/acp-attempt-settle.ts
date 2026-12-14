@@ -499,10 +499,8 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 					reportDispatchDiagnostic(`settle task worktree ${req.taskWorktree.runId}`, settleError);
 				}
 			}
-			rt.runs.active.delete(envelope.id);
 			recordConnectionOutcome(envelope.id, connectionId, runtimeId, wireModelId, status, receipt.exitCode, failureClass);
 			delegation.connectionOutcomeRecorded = true;
-			rt.runs.accumulateFinalizedTotals(receipt);
 			// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.
 			rt.runs.journalBridge?.closeFeed(finalOutcome, receipt.outcomeDetail, {
 				runId: envelope.id,
@@ -510,6 +508,8 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				exitCode: receipt.exitCode,
 			});
 			await Promise.all([closeRunJournal(), flushRunFeed(envelope.id)]);
+			rt.runs.active.delete(envelope.id);
+			rt.runs.accumulateFinalizedTotals(receipt);
 			delegation.terminalEventEmitted = true;
 			emitTerminalDispatchEvent({ context }, finalizing, receipt, finalOutcome);
 			rt.retry.completeAssignmentAttempt(
