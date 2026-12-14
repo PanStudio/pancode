@@ -35,6 +35,7 @@ import {
 	connectAttachSocket,
 } from "../domains/attach/socket.js";
 import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
+import { followViewOwner } from "../lib/panterm/view-owner.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { helpRequested, leafUsage } from "./lib/help.js";
 import { leaves as sessionLeaves } from "./specs/session.js";
@@ -136,6 +137,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 		const finish = (code: number): void => {
 			if (finished) return;
 			finished = true;
+			stopOwner();
 			clearReconnectTimer();
 			generation += 1;
 			input?.close();
@@ -155,6 +157,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 			send({ v: ATTACH_PROTOCOL_VERSION, type: "bye" });
 			finish(0);
 		};
+		const stopOwner = followViewOwner(leave);
 		process.on("SIGINT", leave);
 		process.on("SIGTERM", leave);
 

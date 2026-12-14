@@ -42,13 +42,16 @@ import type { RunEnvelope } from "../domains/dispatch/types.js";
 import {
 	focusPantermTab,
 	isPantermControlAvailable,
-	listPantermTabs,
+	listPantermWindow,
 	markPantermTab,
 	PANTERM_CLOSE_AFTER_RUN_FLAG,
 	PANTERM_LANE_FLAG,
+	PANTERM_PANE_ENV,
 	PANTERM_PARENT_TAB_FLAG,
 	PANTERM_TAB_ENV,
 } from "../lib/panterm/control.js";
+import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
+import { followViewOwner } from "../lib/panterm/view-owner.js";
 import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
 import { fleetInspectionScope, resolveFleetRootId } from "./fleet-project-scope.js";
 import {
@@ -105,7 +108,6 @@ one of those run ids back to see that step.
 const POLL_MS = 250;
 /** How long a lane tab stays after its run ended, and how often it then looks whether the person has left it. */
 const LANE_AUTO_CLOSE_GRACE_MS = 5_000;
-const MAX_LANE_TITLE_CHARS = 48;
 
 /** Raw-mode Ctrl-C arrives as a byte, not as SIGINT, so the follow loop matches it. */
 const QUIT_CTRL_C = String.fromCharCode(3);
@@ -115,7 +117,7 @@ const QUIT_ESCAPE = String.fromCharCode(27);
 type LaneStatus = Exclude<SurfaceState, "idle">;
 
 interface PantermLaneFollowMode {
-	readonly selfTabId: string;
+	readonly selfId: string;
 	readonly parentTabId: string | null;
 	/** Panos opened this tab, so it closes itself after the run (#68); one the person opened stays. */
 	readonly closeAfterRun: boolean;
@@ -366,11 +368,11 @@ function resolvePantermLaneFollowMode(
 ): PantermLaneFollowMode | null {
 	if (!parsed.pantermLane) return null;
 	if (!isPantermControlAvailable(env)) return null;
-	const selfTabId = env[PANTERM_TAB_ENV]?.trim();
-	if (!selfTabId) return null;
+	const selfId = env[PANTERM_PANE_ENV]?.trim() || env[PANTERM_TAB_ENV]?.trim();
+	if (!selfId) return null;
 	const parentTabId = parsed.parentTabId?.trim() ?? "";
 	return {
-		selfTabId,
+		selfId,
 		parentTabId: parentTabId.length > 0 ? parentTabId : null,
 		closeAfterRun: parsed.closeAfterRun,
 	};
@@ -405,27 +407,12 @@ function laneStatusOf(model: RunViewModel | null): LaneStatus {
 	return state === "idle" ? "working" : state;
 }
 
-function sanitizeOscTitle(text: string): string {
-	// Strip C0/C1/DEL control characters and bidi format controls before emitting OSC 0.
-	let stripped = "";
-	for (const ch of text.replace(/\p{Cf}+/gu, "")) {
-		const code = ch.charCodeAt(0);
-		stripped += code <= 0x1f || (code >= 0x7f && code <= 0x9f) ? " " : ch;
-	}
-	const cleaned = stripped.replace(/\s+/g, " ").trim();
-	const chars = Array.from(cleaned);
-	if (chars.length <= MAX_LANE_TITLE_CHARS) return cleaned;
-	return `${chars
-		.slice(0, MAX_LANE_TITLE_CHARS - 1)
-		.join("")
-		.trimEnd()}${GLYPH.ellipsis}`;
-}
-
-/** The tab's own mark says the state (#65), so the title is only who works on what. */
-function laneTabTitle(model: RunViewModel | null, runId: string): string {
-	const agent = model?.agentId?.trim() || "worker";
-	const label = model?.task?.trim() || runId.slice(0, 12);
-	return sanitizeOscTitle(`${agent}: ${label}`);
+async function laneSelected(id: string): Promise<boolean | null> {
+	const listed = await listPantermWindow();
+	if (!listed.ok) return null;
+	const self = listed.surfaces.find((surface) => surface.id === id);
+	if (!self) return null;
+	return !self.hidden && self.focused && listed.surfaces.some((tab) => tab.id === self.tabId && tab.focused);
 }
 
 function laneFooterHint(status: LaneStatus, lane: PantermLaneFollowMode): string {
@@ -500,7 +487,7 @@ async function followRun(
 
 		const emitTitle = (): void => {
 			if (laneMode === null) return;
-			const nextTitle = laneTabTitle(model, runId);
+			const nextTitle = pantermTabTitle(model?.task || "Worker view");
 			if (nextTitle.length === 0 || nextTitle === lastEmittedTitle) return;
 			lastEmittedTitle = nextTitle;
 			terminal.write(`\u001B]0;${nextTitle}\u0007`);
@@ -509,18 +496,9 @@ async function followRun(
 		const focusParentIfSelected = (): void => {
 			if (laneMode === null || laneMode.parentTabId === null) return;
 			const parentTabId = laneMode.parentTabId;
-			void listPantermTabs()
-				.then((tabs) => {
-					if (settled || tabs === null) return;
-					const selfTab = tabs.find((tab) => tab.id === laneMode.selfTabId);
-					if (selfTab?.selected === true) {
-						return focusPantermTab(parentTabId);
-					}
-					return undefined;
-				})
-				.catch(() => {
-					// Best effort: never interrupt the viewer on control-channel failure.
-				});
+			void laneSelected(laneMode.selfId).then((selected) => {
+				if (selected && !settled) void focusPantermTab(parentTabId);
+			});
 		};
 
 		/** Ended, or gone from the ledger: either way nothing more will show here. */
@@ -537,11 +515,10 @@ async function followRun(
 			if (laneMode?.closeAfterRun !== true || autoCloseTimer !== null || settled) return;
 			autoCloseTimer = setTimeout(() => {
 				autoCloseTimer = null;
-				void listPantermTabs()
-					.then((tabs) => {
+				void laneSelected(laneMode.selfId)
+					.then((selected) => {
 						if (settled || !runEnded()) return;
-						const selfTab = tabs?.find((tab) => tab.id === laneMode.selfTabId);
-						if (selfTab !== undefined && !selfTab.selected) finish();
+						if (selected === false) finish();
 						else scheduleAutoClose();
 					})
 					.catch(() => {
@@ -560,7 +537,7 @@ async function followRun(
 			if (nextStatus !== markedStatus) {
 				markedStatus = nextStatus;
 				// Best effort: a window that does not answer leaves the tab unmarked, never the view broken.
-				void markPantermTab(laneMode.selfTabId, nextStatus);
+				void markPantermTab(laneMode.selfId, nextStatus);
 			}
 			if (nextStatus === "waiting" && !wasAwaitingApproval) {
 				wasAwaitingApproval = true;
@@ -583,6 +560,7 @@ async function followRun(
 			if (settled) return;
 			settled = true;
 			clearInterval(timer);
+			stopOwner();
 			cancelAutoClose();
 			removeInput();
 			tui.stop();
@@ -609,6 +587,7 @@ async function followRun(
 			return undefined;
 		});
 
+		const stopOwner = followViewOwner(finish);
 		tui.start();
 		syncLaneState();
 		tui.requestRender();

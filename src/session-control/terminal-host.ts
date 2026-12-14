@@ -11,8 +11,7 @@
  * cross-session mail launch first, so the child learns its creator and receives its task as mail, never as typed
  * keys. `launchPancode` is the same launch for a caller that names things itself, such as the rail.
  *
- * Session end leaves every surface open: a peer Panos is an independent session with its own work and approvals,
- * and a resumed session owns its surfaces again by tag. `closeOwned` closes them on request.
+ * Read-only views follow their opener's lifecycle. Commands and peer sessions live independently.
  */
 import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
@@ -38,10 +37,13 @@ import type {
 	PantermSurface,
 	PantermWindowSurface,
 } from "../lib/panterm/control-types.js";
+import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
+import { viewOwnerEnv } from "../lib/panterm/view-owner.js";
 import {
 	DEFAULT_FLOAT_RECT,
 	freeTerminalName,
 	TERMINAL_TASK_MAX,
+	TERMINAL_VIEW_KINDS,
 	type TerminalEntry,
 	type TerminalKind,
 	type TerminalPlacement,
@@ -406,7 +408,15 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		sessionId: string,
 	): Promise<TerminalResult<{ program: TerminalProgram; taskId?: string; launchToken?: string; note?: string }>> => {
 		const pancode = (args: ReadonlyArray<string>, title: string, env: Readonly<Record<string, string>> = {}) =>
-			binding.program([...binding.pancode, ...args], { cwd: plan.cwd, title }, { ...binding.homeEnv, ...env });
+			binding.program(
+				[...binding.pancode, ...args],
+				{ cwd: plan.cwd, title: pantermTabTitle(title) },
+				{
+					...binding.homeEnv,
+					...(TERMINAL_VIEW_KINDS.has(plan.kind) ? viewOwnerEnv(sessionId) : {}),
+					...env,
+				},
+			);
 		let built: TerminalProgram | { readonly error: string };
 		let taskId: string | undefined;
 		let launchToken: string | undefined;
@@ -448,16 +458,12 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		} else if (plan.kind === "worker-view") {
 			const run = plan.run ?? "";
 			const parent = binding.self.paneId ?? binding.self.tabId;
-			// A view with a tab to itself marks that tab with the run's state; only one Panos opened closes itself.
-			const lane =
-				plan.where === "tab"
-					? [
-							PANTERM_LANE_FLAG,
-							...(parent !== null ? [PANTERM_PARENT_TAB_FLAG, parent] : []),
-							...(plan.closesAfterRun === true ? [PANTERM_CLOSE_AFTER_RUN_FLAG] : []),
-						]
-					: [];
-			built = pancode(["fleet", "view", run, "--follow", "--all", ...lane], plan.title ?? `worker ${run}`);
+			const lane = [
+				PANTERM_LANE_FLAG,
+				...(parent !== null ? [PANTERM_PARENT_TAB_FLAG, parent] : []),
+				...(plan.closesAfterRun === true ? [PANTERM_CLOSE_AFTER_RUN_FLAG] : []),
+			];
+			built = pancode(["fleet", "view", run, "--follow", "--all", ...lane], plan.title ?? "Worker view");
 		} else if (plan.kind === "dashboard") {
 			const ledger = plan.run ?? sessionId;
 			built = pancode(["fleet", "view", ledger, "--collective", "--follow", "--all"], plan.title ?? "dashboard");
@@ -478,7 +484,11 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			built = pancode(["session", "attach", session, "--role", "observer"], plan.title ?? `session ${session}`);
 		} else {
 			const command = plan.command ?? "";
-			built = binding.program(["/bin/sh", "-c", command], { cwd: plan.cwd, title: plan.title ?? command }, {});
+			built = binding.program(
+				["/bin/sh", "-c", command],
+				{ cwd: plan.cwd, title: pantermTabTitle(plan.title ?? command) },
+				{},
+			);
 		}
 		if ("error" in built) return failure("unavailable", built.error);
 		return {

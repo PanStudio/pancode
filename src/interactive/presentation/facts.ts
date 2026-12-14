@@ -8,7 +8,10 @@
 
 import { mainRoute } from "../../core/route-layers.js";
 import type { NotificationLevel } from "../../core/views/notice-words.js";
+import { focusTask } from "../../domains/session/task-board.js";
 import { waitingOperatorTasks } from "../../domains/user-tasks/watch.js";
+import { isPantermControlAvailable } from "../../lib/panterm/control.js";
+import { pantermTabTitle } from "../../lib/panterm/thread-tabs.js";
 import { createBackgroundCallTracker } from "../background-calls.js";
 import { createContextProgressRail } from "../context-activity.js";
 import { admissionHint } from "../context-operation-view.js";
@@ -106,10 +109,15 @@ export function createPresentationFacts(scope: PresentationScope) {
 		const terminal = deps.terminal as { setTitle?: unknown } | undefined;
 		return typeof terminal?.setTitle === "function" ? (terminal as ModalMarkerSink) : null;
 	};
-	// One tab per thread (product spec §2): the thread's title names the tab once it is read, so a thread's tab is
-	// found by its title from any process.
 	const syncOscTitle = (sessionTitle: string | null): void => {
-		const title = deps.getThreadTitle?.() ?? sessionTitle;
+		const thread = deps.getThreadTitle?.();
+		let title = thread ?? sessionTitle;
+		if (isPantermControlAvailable()) {
+			const board = deps.getTaskBoard?.();
+			const task = board && focusTask(board);
+			const label = task?.title ?? sessionTitle ?? board?.title ?? thread ?? deps.session?.current()?.firstMessagePreview;
+			title = label ? pantermTabTitle(label) : null;
+		}
 		if (title === lastSyncedOscTitle) return;
 		lastSyncedOscTitle = title;
 		setSessionTitle(title, titleSink());

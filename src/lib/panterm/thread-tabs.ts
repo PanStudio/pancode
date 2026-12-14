@@ -13,8 +13,10 @@ import { join } from "node:path";
 import { GLYPH } from "../../core/glyphs.js";
 import { sameDirectory } from "../../core/leading-cd.js";
 import { assertSafeId } from "../../core/safe-id.js";
+import { sanitizeCallTargetText } from "../call-target/call-target.js";
 import type { LiveSessionRecord } from "../heartbeat/heartbeat.js";
 import { listLiveSessions, liveSessionsDir, liveSessionView, ownerOnThisHost } from "../heartbeat/heartbeat.js";
+import { redactSecretString } from "../secrets/redaction.js";
 import {
 	focusPantermTab,
 	isPantermControlAvailable,
@@ -46,12 +48,15 @@ const processHost = (): PantermTabHost => ({
 	...(process.argv[1] !== undefined ? { entryScript: process.argv[1] } : {}),
 });
 
-/** One line, at most {@link MAX_TAB_TITLE_CHARS} characters, for PanTerm's tab strip. */
+/** Automatic titles name the task, not the agent or its group. Explicit renames bypass this. */
 export function pantermTabTitle(text: string): string {
-	const line = text
-		.replace(/\p{Cc}+/gu, " ")
-		.replace(/\s+/gu, " ")
-		.trim();
+	const line = redactSecretString(sanitizeCallTargetText(text))
+		.replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+		.trim()
+		.replace(/^(?:please\s+|(?:can|could|would) you\s+)+/iu, "")
+		.split(/\s+/u, 3)
+		.join(" ")
+		.replace(/[.,:;!?]+$/u, "");
 	if (line.length <= MAX_TAB_TITLE_CHARS) return line;
 	const cut = TITLE_SEGMENTS.segment(line).containing(MAX_TAB_TITLE_CHARS - 1);
 	return `${line.slice(0, cut?.index).trimEnd()}${GLYPH.ellipsis}`;

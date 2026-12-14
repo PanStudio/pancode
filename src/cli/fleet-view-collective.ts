@@ -14,6 +14,7 @@ import { GLYPH } from "../core/glyphs.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { agentivesRoot, formatVerdictScores, formatVerdictWinner } from "../domains/agentives/index.js";
 import { wrapTextWithAnsi } from "../engine/tui-primitives.js";
+import { followViewOwner } from "../lib/panterm/view-owner.js";
 import type {
 	CollectivesSnapshot,
 	CollectivesViewScope,
@@ -576,6 +577,7 @@ async function followCollectivesView(
 			if (finished) return;
 			finished = true;
 			clearInterval(timer);
+			stopOwner();
 			removeInput();
 			follower.stop();
 			tui.stop();
@@ -588,6 +590,7 @@ async function followCollectivesView(
 			}
 			return undefined;
 		});
+		const stopOwner = followViewOwner(finish);
 		tui.start();
 		tui.requestRender();
 	});
