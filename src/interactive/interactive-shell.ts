@@ -7,6 +7,7 @@ import { recognizedImageProtocolOverride, terminalSupportsSixel } from "../core/
 import { hostHyperlinks, hostImageProtocol, isInsideHerdr } from "../core/terminal-host.js";
 import { setShutdownTextWrapper } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { multiplexed } from "../engine/instrumented-tui.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import type {
 	ApplicationInputTui,
@@ -24,7 +25,6 @@ import {
 	setCapabilities,
 } from "../engine/tui.js";
 import { createTerminalClipboardCopy } from "./command-clipboard.js";
-import { applyProgramStatusPolicy } from "./program-status.js";
 import {
 	createRenderTrace,
 	type RenderTrace,
@@ -227,6 +227,19 @@ const LOCAL_ESCAPE_TIMEOUT_MS = "50";
 function applyEscapeTimeoutDefault(env: NodeJS.ProcessEnv = process.env): void {
 	if (env.PI_TUI_ESC_TIMEOUT !== undefined || env.SSH_CONNECTION || env.SSH_TTY) return;
 	env.PI_TUI_ESC_TIMEOUT = LOCAL_ESCAPE_TIMEOUT_MS;
+}
+
+/**
+ * Sets pi-tui's OSC 7501 switch before the terminal starts, without statically pulling
+ * `program-status.ts` (and its `lib/panterm/control.ts` + `lib/programs/` closure) into Stage 0.
+ */
+function applyProgramStatusPolicy(env: NodeJS.ProcessEnv = process.env): void {
+	if (env.PANCODE_PROGRAM_STATUS === "0" || multiplexed(env) || env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) {
+		env.PI_PROGRAM_STATUS = "0";
+		return;
+	}
+	if (env.PANCODE_PROGRAM_STATUS === "1") env.PI_PROGRAM_STATUS = "1";
+	else Reflect.deleteProperty(env, "PI_PROGRAM_STATUS");
 }
 
 /**
