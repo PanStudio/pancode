@@ -1084,10 +1084,10 @@ index 0000000000000000000000000000000000000000..f89ab0627d5ad5750960fb200c7b8609
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/floating.rs b/frontends/rioterm/src/screen/panterm/floating.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..127afc45e48d967eac8b969c238850b6c37b8ece
+index 0000000000000000000000000000000000000000..520d5d5b11f7acfb5470f2d84f811eeaf8643fec
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/floating.rs
-@@ -0,0 +1,388 @@
+@@ -0,0 +1,397 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, PaneId, Placement, TabId, WindowOp};
 +use crate::renderer::island::{self, ISLAND_HEIGHT};
@@ -1117,6 +1117,18 @@ index 0000000000000000000000000000000000000000..127afc45e48d967eac8b969c238850b6
 +}
 +
 +impl FloatDrag {
++    pub(super) fn matches(
++        self,
++        grid: &crate::layout::ContextGrid<rio_backend::event::EventProxy>,
++    ) -> bool {
++        grid.tab_id == self.tab
++            && grid.current().route_id == self.pane
++            && grid
++                .contexts()
++                .get(&grid.current)
++                .is_some_and(|item| item.is_float())
++    }
++
 +    fn update(self, point: [f32; 2], size: [f32; 2], min: [f32; 2]) -> FloatRect {
 +        let mut rect = self.rect;
 +        for i in 0..2 {
@@ -1316,10 +1328,7 @@ index 0000000000000000000000000000000000000000..127afc45e48d967eac8b969c238850b6
 +                self.mouse.raw_y = position.y;
 +                self.mouse.inside_window = true;
 +                let grid = self.ctx().current_grid();
-+                if grid.tab_id != drag.tab
-+                    || grid.current().route_id != drag.pane
-+                    || !grid.contexts()[&grid.current].is_float()
-+                {
++                if !drag.matches(grid) {
 +                    self.float_drag = None;
 +                    window.set_cursor(CursorIcon::Default);
 +                    self.mark_dirty();
@@ -1478,10 +1487,10 @@ index 0000000000000000000000000000000000000000..127afc45e48d967eac8b969c238850b6
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0cfc3f988e8455feef38ba15d77bc3c5ae57fdfe
+index 0000000000000000000000000000000000000000..94dab08fafab3d9b6bf2c232639c1868b8e28e70
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,87 @@
 +mod chrome;
 +mod commands;
 +mod floating;
@@ -1526,16 +1535,27 @@ index 0000000000000000000000000000000000000000..0cfc3f988e8455feef38ba15d77bc3c5
 +        }
 +    }
 +
-+    /// Cancel active interactive drags, menus and pickers when another controller mutates layout.
-+    pub fn cancel_interactive(&mut self) -> bool {
-+        let dragged =
-+            self.float_drag.take().is_some() | self.resize_state.take().is_some();
-+        if let Some(island) = &mut self.renderer.island {
-+            island.cancel_drag();
-+            island.dismiss_color_picker();
-+            island.menu = None;
++    /// Cancel only active drags, menus and pickers whose target tab or pane
++    /// was removed, moved or lost the screen; keep unrelated interactions alive.
++    pub fn reconcile_interactive(&mut self) -> bool {
++        let grid = self.context_manager.current_grid();
++        let mut cancelled_drag = false;
++        if let Some(drag) = self.float_drag {
++            if !drag.matches(grid) {
++                self.float_drag = None;
++                cancelled_drag = true;
++            }
 +        }
-+        dragged
++        if let Some(state) = self.resize_state {
++            if grid.tab_id != state.tab_id || !grid.has_border(&state.border) {
++                self.resize_state = None;
++                cancelled_drag = true;
++            }
++        }
++        if let Some(island) = &mut self.renderer.island {
++            island.reconcile_interactive(&self.context_manager);
++        }
++        cancelled_drag
 +    }
 +
 +    /// Called before Rio dispatch. CursorMoved carries the new position;
