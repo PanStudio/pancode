@@ -136,9 +136,16 @@ export function outputLines(output: string, roots: ReadonlyArray<string>, testFa
 		line = line.replace(/\s+/gu, " ").trim();
 		if (testFailures) {
 			// A fixed test changes progress and totals. Keep digits in names and assertions: case_2 is not case_1 (#77).
-			if (/^[.EFsxX]+(?: \[\s*\d+%\])?$|^Ran \d+ tests? in [\d.]+s$|^FAILED \((?:failures|errors)=/u.test(line)) continue;
+			if (/^[.EFsxX]+(?: \[\s*\d+%\])?$|^Ran \d+ tests? in [\d.]+s$/u.test(line)) continue;
 			if (/^\S+::.+ PASSED \[\s*\d+%\]$/u.test(line)) continue;
-			if (/^(?:=+ )?\d+ (?:failed|passed|skipped|errors?)\b.* in [\d.]+s(?: =+)?$/u.test(line)) continue;
+			if (
+				/^FAILED \((?:failures|errors)=|^(?:=+ )?\d+ (?:failed|passed|skipped|errors?)\b.* in [\d.]+s(?: =+)?$/u.test(line)
+			) {
+				// A skipped test leaves no failure line, so its count is the only sign that a change made one skip.
+				for (const [count] of line.matchAll(/\d+ (?:skipped|xfailed|xpassed)|(?:skipped|expected failures)=\d+/gu))
+					lines.add(count);
+				continue;
+			}
 		} else line = line.replace(/\d+/gu, "N");
 		if (line !== "" && !PASSING_LINE_RE.test(line)) lines.add(line);
 	}

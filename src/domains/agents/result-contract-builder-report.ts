@@ -172,13 +172,11 @@ function confirmedOnBase(name: string, failures: ReadonlyMap<string, string> | u
 	if (!failures) return false;
 	const check = stripTrailingValidationProse(name);
 	if (failures.has(check)) return true;
-	for (const command of failures.values()) {
-		const quiet = command.replace(/ -[qv]$/u, "");
-		if (command === check || quiet === check) return true;
-		// A report may label the whole suite by its module. Never widen a selection of files to a suite (#77).
-		if (check === "pytest" && /^python3? (?:-B )?-m pytest$/u.test(quiet)) return true;
-	}
-	return false;
+	// A report may name the same run by its module or with other verbosity. The files it selects stay, so a label for
+	// some files never stands for the suite (#77).
+	const run = (command: string) =>
+		command.replace(/^python3? (?:-B )?-m /u, "").replace(/ (?:-[qv]+|discover)(?= |$)/gu, "");
+	return [...failures.values()].some((command) => run(command) === run(check));
 }
 
 /** Root package-script identity (`argv:["npm"|"pnpm"|"yarn","run","<script>",...args]`) with zero selectors. */

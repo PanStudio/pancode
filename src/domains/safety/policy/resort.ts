@@ -87,7 +87,8 @@ function containedBodies(
 			if (event.kind === "link" && event.symbolic) return false;
 			if (event.kind !== "write" && event.kind !== "cd") continue;
 			const target = event.target;
-			if (/[\r\n]/u.test(target) || target.split("/").includes("..")) return false;
+			// The shell, not this walk, expands a home path or a wildcard that can match `.git`.
+			if (/[\r\n]|^~|(?:^|\/)\.[^/]*[*?[{]/u.test(target) || target.split("/").includes("..")) return false;
 			const real = canonicalizeRawPath(target, cwd);
 			if (!real || /\/\.(?:git|pancode)(?:\/|$)/u.test(real)) return false;
 			if (

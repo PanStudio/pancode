@@ -223,17 +223,19 @@ export async function confirmWorkerFailures(
 		changed.some(
 			(file) =>
 				isTestFilePath(relative(worktree.path, file)) ||
-				/\/(?:test[^/]*\.py|conftest\.py|pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini)$/u.test(file),
+				/\/(?:test[^/]*\.py|conftest\.py|\.?pytest\.(?:ini|toml)|pyproject\.toml|setup\.cfg|tox\.ini|(?:pytest|unittest)(?:\.py|\/.+))$/u.test(
+					file,
+				),
 		)
 	)
 		return confirmed;
 	const { signal } = rt.control.cancellationFor(rt.control.controlRootOf(envelope.id));
+	// The network stays as declared checks have it. The base replay is always offline, so a test that needs the network
+	// differs there and stays red; offline on both sides, one connection error would hide what the change broke.
 	const shellSandbox = {
 		...sandbox,
 		readOnly: true as const,
 		writableRoots: [],
-		network: false,
-		unixSockets: "block" as const,
 	};
 	let index = 0;
 	for (const [name, command] of failures) {
