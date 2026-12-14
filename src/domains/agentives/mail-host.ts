@@ -136,6 +136,8 @@ interface MailHostOptions {
 }
 
 const hosts = new Map<string, MailHost>();
+const openingHosts = new Map<string, Promise<MailHost>>();
+const closingHosts = new Map<string, Promise<void>>();
 const hostMailRoots = new WeakMap<MailHost, string>();
 let swept = false;
 
@@ -323,8 +325,60 @@ export async function launchedChild(
 	return (await hosts.get(creatorSessionId)?.childOf(token, timeoutMs, signal)) ?? null;
 }
 
+/** Pure admission check for one incoming envelope against this session's ledger state and creation tree. */
+function admitRefusal(envelope: Envelope, me: SessionAddress, state: MailState, tree: CreationTree): string | null {
+	let refusal: string | null = null;
+	if (envelope.to !== me) refusal = `addressed to ${envelope.to}, not ${me}`;
+	else if (envelope.from === me) refusal = "a session does not take mail from itself";
+	else if (envelope.kind === "message" && envelope.operator === true) refusal = null;
+	else
+		refusal = reachRefusal(
+			envelope.from,
+			me,
+			invertKin(kinOf(tree, envelope.from)),
+			reachOp(envelope.kind, envelope.body, envelope.from),
+			tree.creatorOf(me),
+			tree.creatorOf(envelope.from),
+		);
+	if (refusal === null && envelope.kind === "task.assign") {
+		const reportTo = envelope.body.reportTo as SessionAddress;
+		if (state.held.has(taskKey(envelope.from, envelope.body.taskId)))
+			refusal = `task ${envelope.body.taskId} from ${envelope.from} is already held here; assign a new task id`;
+		else if (reportTo === me) refusal = "task.assign reportTo cannot name the assignee itself";
+		else if (reportTo !== envelope.from)
+			refusal = `task.assign reportTo ${reportTo} must name the assigner ${envelope.from}; receipts go only to the assigner (one hop only)`;
+	} else if (refusal === null && envelope.kind === "task.status") {
+		const { assigner, taskId, state: reported } = envelope.body;
+		if (assigner === me) {
+			const mine = state.assigned.get(taskId);
+			if (mine === undefined) refusal = `${me} did not assign task ${taskId}`;
+			else if (mine.to !== envelope.from) refusal = `task ${taskId} was assigned to ${mine.to}, not ${envelope.from}`;
+			else if (TASK_TERMINAL_STATES.has(mine.state)) refusal = `task ${taskId} is already ${mine.state}`;
+		} else if (assigner === envelope.from) {
+			if (!TASK_TERMINAL_STATES.has(reported)) refusal = "only terminal task states settle a dependency";
+		} else {
+			refusal = `task ${taskId} receipts go only to the assigner ${assigner}, not ${me}`;
+		}
+	}
+	return refusal;
+}
+
 /** Open the mail host for a session this process owns. The ledger's mail lines rebuild its graph and tasks. */
 export async function openMailHost(options: MailHostOptions): Promise<MailHost> {
+	const existing = hosts.get(options.sessionId);
+	if (existing !== undefined) return existing;
+	const pending = openingHosts.get(options.sessionId);
+	if (pending !== undefined) return pending;
+	const run = (closingHosts.get(options.sessionId)?.catch(() => undefined) ?? Promise.resolve())
+		.then(() => openMailHostNow(options))
+		.finally(() => {
+			if (openingHosts.get(options.sessionId) === run) openingHosts.delete(options.sessionId);
+		});
+	openingHosts.set(options.sessionId, run);
+	return run;
+}
+
+async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	const existing = hosts.get(options.sessionId);
 	if (existing !== undefined) return existing;
 	const me = sessionAddress(options.sessionId);
@@ -430,38 +484,44 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 	};
 
 	/** Write, post and wait for the receiver's answer. */
-	const post = async (draft: EnvelopeDraft): Promise<MailSendResult> => {
-		const to = draft.to;
-		if (to === me) return { status: "refused", id: null, to, reason: "a session does not send mail to itself" };
-		if (!(draft.kind === "message" && draft.operator === true)) {
-			const unreachable = sendRefusal(treeOf(), to, reachOp(draft.kind, draft.body, me));
-			if (unreachable !== null) return { status: "refused", id: null, to, reason: unreachable };
-		}
-		const envelope = { ...draft, v: 1, id: randomUUID(), from: me, createdAt: new Date().toISOString() };
-		const parsed = parseEnvelope(envelope);
-		if (!parsed.ok) return { status: "refused", id: null, to, reason: parsed.reason };
-		const problem = await serial(async () => {
+	const post = async (
+		draftOrBuild: EnvelopeDraft | (() => Promise<EnvelopeDraft | MailSendResult> | EnvelopeDraft | MailSendResult),
+	): Promise<MailSendResult> => {
+		const staged = await serial(async (): Promise<{ envelope: Envelope; problem: string | null } | MailSendResult> => {
+			const draft = typeof draftOrBuild === "function" ? await draftOrBuild() : draftOrBuild;
+			if ("status" in draft) return draft;
+			const to = draft.to;
+			if (to === me) return { status: "refused", id: null, to, reason: "a session does not send mail to itself" };
+			if (!(draft.kind === "message" && draft.operator === true)) {
+				const unreachable = sendRefusal(treeOf(), to, reachOp(draft.kind, draft.body, me));
+				if (unreachable !== null) return { status: "refused", id: null, to, reason: unreachable };
+			}
+			const envelope = { ...draft, v: 1, id: randomUUID(), from: me, createdAt: new Date().toISOString() };
+			const parsed = parseEnvelope(envelope);
+			if (!parsed.ok) return { status: "refused", id: null, to, reason: parsed.reason };
 			await record({ kind: "out", env: parsed.value });
 			await (await writer()).flush();
 			const why = postEnvelope(parsed.value, mailRoot);
 			if (why !== null) await record({ kind: "refused", id: envelope.id, reason: why.slice(0, 400) });
-			return why;
+			return { envelope: parsed.value, problem: why };
 		});
-		if (problem !== null) return { status: "refused", id: envelope.id, to, reason: problem };
-		const receipt = await awaitReceipt(addressedSession(to), envelope.id, RECEIPT_WAIT_MS, mailRoot);
+		if ("status" in staged) return staged;
+		const { envelope, problem } = staged;
+		if (problem !== null) return { status: "refused", id: envelope.id, to: envelope.to, reason: problem };
+		const receipt = await awaitReceipt(addressedSession(envelope.to), envelope.id, RECEIPT_WAIT_MS, mailRoot);
 		if (receipt === null)
 			return {
 				status: "pending",
 				id: envelope.id,
-				to,
+				to: envelope.to,
 				reason: "the receiver has not answered yet; it admits or refuses the envelope when its host next wakes",
 			};
 		if (receipt.status === "refused") {
 			const reason = receipt.reason ?? "refused";
 			await serial(() => record({ kind: "refused", id: envelope.id, reason }));
-			return { status: "refused", id: envelope.id, to, reason };
+			return { status: "refused", id: envelope.id, to: envelope.to, reason };
 		}
-		return { status: "accepted", id: envelope.id, to };
+		return { status: "accepted", id: envelope.id, to: envelope.to };
 	};
 
 	/**
@@ -586,40 +646,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 		const envelope = parsed.value;
 		const prior = state.inDecisions.get(envelope.id);
 		if (prior !== undefined) return { envelope, refusal: prior, added: false };
-		const tree = treeOf();
-		let refusal: string | null = null;
-		if (envelope.to !== me) refusal = `addressed to ${envelope.to}, not ${me}`;
-		else if (envelope.from === me) refusal = "a session does not take mail from itself";
-		else if (envelope.kind === "message" && envelope.operator === true) refusal = null;
-		else
-			refusal = reachRefusal(
-				envelope.from,
-				me,
-				invertKin(kinOf(tree, envelope.from)),
-				reachOp(envelope.kind, envelope.body, envelope.from),
-				tree.creatorOf(me),
-				tree.creatorOf(envelope.from),
-			);
-		if (refusal === null && envelope.kind === "task.assign") {
-			const reportTo = envelope.body.reportTo as SessionAddress;
-			if (state.held.has(taskKey(envelope.from, envelope.body.taskId)))
-				refusal = `task ${envelope.body.taskId} from ${envelope.from} is already held here; assign a new task id`;
-			else if (reportTo === me) refusal = "task.assign reportTo cannot name the assignee itself";
-			else if (reportTo !== envelope.from)
-				refusal = `task.assign reportTo ${reportTo} must name the assigner ${envelope.from}; receipts go only to the assigner (one hop only)`;
-		} else if (refusal === null && envelope.kind === "task.status") {
-			const { assigner, taskId, state: reported } = envelope.body;
-			if (assigner === me) {
-				const mine = state.assigned.get(taskId);
-				if (mine === undefined) refusal = `${me} did not assign task ${taskId}`;
-				else if (mine.to !== envelope.from) refusal = `task ${taskId} was assigned to ${mine.to}, not ${envelope.from}`;
-				else if (TASK_TERMINAL_STATES.has(mine.state)) refusal = `task ${taskId} is already ${mine.state}`;
-			} else if (assigner === envelope.from) {
-				if (!TASK_TERMINAL_STATES.has(reported)) refusal = "only terminal task states settle a dependency";
-			} else {
-				refusal = `task ${taskId} receipts go only to the assigner ${assigner}, not ${me}`;
-			}
-		}
+		const refusal = admitRefusal(envelope, me, state, treeOf());
 		await record({
 			kind: "in",
 			env: envelope,
@@ -657,7 +684,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 		await resolveLaunches();
 		for (const claim of mailbox.take()) {
 			const { envelope, refusal, added } = await admit(claim.value);
-			await (await writer()).flush();
+			if (envelope !== null) await (await writer()).flush();
 			mailbox.answer({
 				v: 1,
 				id: claim.id,
@@ -665,8 +692,8 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 				...(refusal === null ? {} : { reason: refusal }),
 				at: new Date().toISOString(),
 			});
+			if ((added || (claim.recovered && refusal === null)) && envelope !== null) await after(envelope);
 			mailbox.release(claim.id);
-			if (added && envelope !== null) await after(envelope);
 		}
 		await openGates();
 	};
@@ -763,7 +790,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 			hosts.delete(options.sessionId);
 			setSessionLiveCreator(options.sessionId, null);
 			cancelLaunchWaiters();
-			await serial(async () => {
+			const done = serial(async () => {
 				closed = true;
 				for (const timer of timers.values()) clearTimeout(timer);
 				timers.clear();
@@ -794,7 +821,13 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 				for (const env of shutdownReceipts) postEnvelope(env, mailRoot);
 				mailbox?.close(true);
 				if (held !== undefined) await releaseHostLedger(ledgerId, options.root?.ledger);
-			}).catch(() => undefined);
+			})
+				.catch(() => undefined)
+				.finally(() => {
+					if (closingHosts.get(options.sessionId) === done) closingHosts.delete(options.sessionId);
+				});
+			closingHosts.set(options.sessionId, done);
+			await done;
 		},
 	};
 	hosts.set(options.sessionId, host);
@@ -807,8 +840,24 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 			// Housekeeping only: a leftover mailbox refuses senders on its own.
 		}
 	}
-	// Enqueue init ahead of mailbox wakes so creator admission and first-mail gates run before incoming mail.
+	// Enqueue init ahead of mailbox wakes so crash recovery, creator admission and gates run before incoming mail.
 	const init = serial(async () => {
+		const now = Date.now();
+		for (const task of state.held.values()) {
+			if (task.state === "claimed") {
+				await move(task, "failed", "the assignee process ended before the task finished");
+				continue;
+			}
+			if (task.state === "ready") {
+				if (task.deadline !== undefined && task.deadline <= now) {
+					await move(task, "timeout", `deadline ${new Date(task.deadline).toISOString()} passed`);
+					continue;
+				}
+				armDeadline(task);
+				const envelope = state.received.get(task.envelope);
+				if (envelope !== undefined) deliver(envelope, taskKey(task.assigner, task.taskId));
+			}
+		}
 		await claimOwnLaunch();
 		if (state.creator !== null) setSessionLiveCreator(options.sessionId, state.creator);
 		for (const task of state.held.values()) armDeadline(task);
@@ -834,7 +883,9 @@ interface MailCore {
 	}>;
 	serial<T>(work: () => Promise<T> | T): Promise<T>;
 	resolveLaunches(): Promise<void>;
-	post(draft: EnvelopeDraft): Promise<MailSendResult>;
+	post(
+		draftOrBuild: EnvelopeDraft | (() => Promise<EnvelopeDraft | MailSendResult> | EnvelopeDraft | MailSendResult),
+	): Promise<MailSendResult>;
 	move(task: HeldTask, next: MailTaskState, note?: string): Promise<{ sent: Promise<MailSendResult> } | null>;
 	openGates(): Promise<void>;
 	forwardSettledDeps(to: SessionAddress, dependsOn: readonly string[]): void;
@@ -944,69 +995,74 @@ function createMailOps(core: MailCore): {
 			return post({ to, kind: "message", body: { text: input.text }, ...(input.urgent === true ? { urgent: true } : {}) });
 		},
 		async assign(input: AssignInput) {
-			await serial(resolveLaunches);
-			const to = resolved(input.to);
-			if (typeof to !== "string") return to;
-			if (input.reportTo !== undefined) {
-				const target = resolveTo(input.reportTo);
-				if (!isSessionAddress(target)) return { status: "refused", id: null, to: input.reportTo, reason: target };
-				if (target !== me)
+			let resolvedTo: SessionAddress | null = null;
+			let dependsOn: string[] = [];
+			const result = await post(async (): Promise<EnvelopeDraft | MailSendResult> => {
+				await resolveLaunches();
+				const to = resolved(input.to);
+				if (typeof to !== "string") return to;
+				if (input.reportTo !== undefined) {
+					const target = resolveTo(input.reportTo);
+					if (!isSessionAddress(target)) return { status: "refused", id: null, to: input.reportTo, reason: target };
+					if (target !== me)
+						return {
+							status: "refused",
+							id: null,
+							to,
+							reason: `task.assign reportTo ${target} must name the assigner ${me}; receipts go only to the assigner (one hop only)`,
+						};
+				}
+				const reportTo: SessionAddress = me;
+				let taskId = input.taskId;
+				if (taskId === undefined) {
+					let n = state.assigned.size + 1;
+					while (state.assigned.has(`t${n}`)) n += 1;
+					taskId = `t${n}`;
+				} else if (state.assigned.has(taskId)) {
 					return {
 						status: "refused",
 						id: null,
 						to,
-						reason: `task.assign reportTo ${target} must name the assigner ${me}; receipts go only to the assigner (one hop only)`,
+						reason: `task id ${taskId} is already used by this session; pick another`,
 					};
-			}
-			const reportTo: SessionAddress = me;
-			let taskId = input.taskId;
-			if (taskId === undefined) {
-				let n = state.assigned.size + 1;
-				while (state.assigned.has(`t${n}`)) n += 1;
-				taskId = `t${n}`;
-			} else if (state.assigned.has(taskId)) {
+				}
+				dependsOn = [...new Set(input.dependsOn ?? [])];
+				const unknown = dependsOn.filter((dep) => !state.assigned.has(dep));
+				if (unknown.length > 0)
+					return {
+						status: "refused",
+						id: null,
+						to,
+						reason: `dependsOn names tasks this session never assigned: ${unknown.join(", ")}`,
+					};
+				const refusedDeps = dependsOn.filter((dep) => state.assigned.get(dep)?.state === "refused");
+				if (refusedDeps.length > 0)
+					return {
+						status: "refused",
+						id: null,
+						to,
+						reason: `dependsOn names tasks that were refused: ${refusedDeps.join(", ")}`,
+					};
+				const notifyOn = input.notifyOn === undefined ? [...TASK_RECEIPT_STATES] : [...new Set(input.notifyOn)];
+				resolvedTo = to;
 				return {
-					status: "refused",
-					id: null,
 					to,
-					reason: `task id ${taskId} is already used by this session; pick another`,
+					kind: "task.assign",
+					body: {
+						taskId,
+						title: input.title,
+						note: input.note,
+						...(input.acceptance !== undefined ? { acceptance: input.acceptance } : {}),
+						...(input.role !== undefined ? { role: input.role } : {}),
+						dependsOn,
+						...(input.deadlineAt !== undefined ? { deadlineAt: input.deadlineAt } : {}),
+						...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+						reportTo,
+						notifyOn,
+					},
 				};
-			}
-			const dependsOn = [...new Set(input.dependsOn ?? [])];
-			const unknown = dependsOn.filter((dep) => !state.assigned.has(dep));
-			if (unknown.length > 0)
-				return {
-					status: "refused",
-					id: null,
-					to,
-					reason: `dependsOn names tasks this session never assigned: ${unknown.join(", ")}`,
-				};
-			const refusedDeps = dependsOn.filter((dep) => state.assigned.get(dep)?.state === "refused");
-			if (refusedDeps.length > 0)
-				return {
-					status: "refused",
-					id: null,
-					to,
-					reason: `dependsOn names tasks that were refused: ${refusedDeps.join(", ")}`,
-				};
-			const notifyOn = input.notifyOn === undefined ? [...TASK_RECEIPT_STATES] : [...new Set(input.notifyOn)];
-			const result = await post({
-				to,
-				kind: "task.assign",
-				body: {
-					taskId,
-					title: input.title,
-					note: input.note,
-					...(input.acceptance !== undefined ? { acceptance: input.acceptance } : {}),
-					...(input.role !== undefined ? { role: input.role } : {}),
-					dependsOn,
-					...(input.deadlineAt !== undefined ? { deadlineAt: input.deadlineAt } : {}),
-					...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
-					reportTo,
-					notifyOn,
-				},
 			});
-			if (result.status !== "refused") forwardSettledDeps(to, dependsOn);
+			if (result.status !== "refused" && resolvedTo !== null) forwardSettledDeps(resolvedTo, dependsOn);
 			return result;
 		},
 		async reply(input) {
