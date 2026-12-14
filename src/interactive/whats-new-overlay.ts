@@ -91,14 +91,14 @@ export function openWhatsNewOverlay(
 		title: `What's new in PanCode ${to}`,
 		adaptiveHeight: true,
 		footerHint: (innerWidth) =>
-			buildResponsiveHint([
-				...(body.overflows()
+			buildResponsiveHint(
+				body.overflows()
 					? [
 							{ key: `${GLYPH.up}${GLYPH.down}`, verb: "scroll", critical: true },
 							{ key: "PgUp/PgDn", verb: "page", short: "pg" },
 						]
-					: []),
-				{ key: "Enter/Esc", verb: "close", short: "close", critical: true },
-			])(innerWidth),
+					: [],
+				{ key: "Enter/Esc", verb: "close", critical: true },
+			)(innerWidth),
 	});
 }

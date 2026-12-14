@@ -7,7 +7,7 @@
 - **Send work to the background.** Press `Alt+B` while a long command or a worker runs, and keep talking. A notice names each one when it finishes.
 - **A faster model picker.** `/model` or `Alt+M` opens at once on your favourites, recent models and each connection's default. `Tab` shows every model, and `Left`/`Right` pick the thinking level before `Enter`.
 - **Pick settings from a list.** Every value in `/settings` and the web app's Settings opens as a short list of choices, each saying what it means, with the current one marked. "Enter my own value…" is the last entry.
-- **Know where your data goes.** Every connection is Yours, Hosted, nothing kept, or Hosted, shown in `/model`, `/routes` and the footer. Set it with `connections[].data`. Memory and titles stay on your session's own connection or one marked Yours or nothing kept.
+- **Know where your data goes.** Every connection has one of three data classes: "Yours", "Hosted, nothing kept" or "Hosted". You see it in `/model`, `/routes` and the footer. Set it with `connections[].data`. Memory and titles stay on your session's own connection or one marked "Yours" or "Hosted, nothing kept".
 - **Move a conversation.** `/cwd <folder>` carries the whole conversation to another folder and restarts there, asking you to trust that folder's settings first.
 - **See and stop sessions from the side rail.** The side rail shows which sessions are running, waiting or idle elsewhere, offers Focus tab instead of opening a second one, and **Stop session** ends a live one while keeping its history.
 - **Share a session in the browser.** A second tab or device joins a running session as a viewer, and the holder can hand it control without ending the session.
@@ -96,7 +96,7 @@
 
 ### Models and connections
 
-- Every connection has a data class, Yours, Hosted, nothing kept, or Hosted, which you can declare with `connections[].data`. `pancode connections`, `/model`, `/routes` and the footer show it, and a free hosted model reads Hosted with a note that no charge says nothing about where the data goes. Background memory and titles use only the session's own connection or a Yours or nothing-kept connection unless you route them elsewhere, and a model that costs nothing no longer counts as local.
+- Every connection has one of three data classes, "Yours", "Hosted, nothing kept" or "Hosted", which you can declare with `connections[].data`. `pancode connections`, `/model`, `/routes` and the footer show it, and a free hosted model reads Hosted with a note that no charge says nothing about where the data goes. Background memory and titles use only the session's own connection or a Yours or nothing-kept connection unless you route them elsewhere, and a model that costs nothing no longer counts as local.
 - First-run setup, `pancode configure` (Workspace) and terminal Settings (Workers, Hosts) offer "Use PanCode from a phone" with a one-time Tailscale sign-in QR code, and turning on phone access prints the code in an interactive terminal. If the terminal is too short, Settings says so instead of drawing a clipped code.
 - First-start setup names a vLLM or Lemonade server on port 8000 by what it reports itself to be instead of "Generic OpenAI-compatible".
 - Saved Tailscale computers can be probed on demand for model servers to save as connections without changing your chat route. Accepting a discovered server saves it under a new connection id when the proposed one is taken, and IPv6-only computers are probed at a valid address.
