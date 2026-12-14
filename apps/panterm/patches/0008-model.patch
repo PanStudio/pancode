@@ -171,10 +171,10 @@ index 0000000000000000000000000000000000000000..b0e732d0876d1f4a53d7679e8206c587
 +}
 diff --git a/frontends/rioterm/src/context/lifecycle.rs b/frontends/rioterm/src/context/lifecycle.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9ebb0bee878a822a92439b1de876f692d68b0fe4
+index 0000000000000000000000000000000000000000..3b52c1caf8d8707f2b922eee13dff04e6f4aee17
 --- /dev/null
 +++ b/frontends/rioterm/src/context/lifecycle.rs
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,357 @@
 +use super::*;
 +
 +impl<T: EventListener> Context<T> {
@@ -226,7 +226,11 @@ index 0000000000000000000000000000000000000000..9ebb0bee878a822a92439b1de876f692
 +            if grid.len() == 1 {
 +                grid.style.pinned = false;
 +                if last {
-+                    grid.current_mut().messenger.shutdown();
++                    let pane = grid.current_mut();
++                    // Mark already held so CloseTerminal skips hold_notice_for_close
++                    // even under hold=true or if ChildExited(SIGHUP) arrives first.
++                    pane.exited = true;
++                    pane.messenger.shutdown();
 +                    self.event_proxy
 +                        .send_event(RioEvent::CloseTerminal(id), self.window_id);
 +                    continue;
