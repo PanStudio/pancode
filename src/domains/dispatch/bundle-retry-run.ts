@@ -67,8 +67,27 @@ export function createRetryRunner(rt: DispatchRuntime) {
 		const controlRoot = rt.control.controlRootOf(run.runId, run.lineage.rootRunId);
 		const { signal } = rt.control.cancellationFor(controlRoot);
 		if (rt.drain.draining || !rt.retry.retryChainIsLive(run)) {
-			suppressRetrySeat(heldSeat, "canceled", `retry attempt ${attempt} no longer runs: its chain ended`);
-			rt.runs.releaseMemberCapacityDurably(controlRoot);
+			rt.retry.retryBackoff.delete(controlRoot);
+			const detail = `retry attempt ${attempt} no longer runs: its chain ended`;
+			const canceled = signal.aborted || rt.drain.draining || run.aborted;
+			suppressRetrySeat(heldSeat, canceled ? "canceled" : "failed", detail);
+			if (controlRoot === run.lineage.rootRunId) {
+				try {
+					rt.runs.settleAssignmentDurably(
+						asAssignmentId(controlRoot),
+						controlRoot,
+						await run.finalPromise,
+						canceled ? "canceled" : "failed",
+						canceled ? undefined : detail,
+					);
+				} catch (finalizationError) {
+					rt.runs.releaseMemberCapacityDurably(controlRoot);
+					assignments.reject(asAssignmentId(controlRoot), finalizationError);
+				}
+			} else {
+				rt.runs.releaseMemberCapacityDurably(controlRoot);
+			}
+			context.bus.emit("run.progressed", { ...activeRunEventIdentity(run), event: { type: "retry_canceled", attempt } });
 			return;
 		}
 		const excludesHost = decision.excludedRouteParts.includes("host");
