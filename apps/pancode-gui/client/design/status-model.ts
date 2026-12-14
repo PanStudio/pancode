@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { SURFACE_MARKS } from "../../../../src/core/views/surface-state.js";
 
 /**
  * The semantic status ramp. The truthfulness contract needs measured,
@@ -14,10 +15,10 @@ export type StatusTone = "neutral" | "running" | "success" | "warn" | "fail" | "
 /** Static marks follow the terminal. Queued and canceled share the neutral tone but carry their own shapes. */
 export const STATUS_GLYPHS = {
 	neutral: "·",
-	running: "●",
-	success: "✓",
-	warn: "!",
-	fail: "✗",
+	running: SURFACE_MARKS.working,
+	success: SURFACE_MARKS.done,
+	warn: SURFACE_MARKS.waiting,
+	fail: SURFACE_MARKS.failed,
 	unverified: "◌",
 	queued: "◌",
 	canceled: "⊘",

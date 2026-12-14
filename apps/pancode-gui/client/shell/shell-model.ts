@@ -6,7 +6,7 @@
 // holds everything an operator inspects or configures, so the first thing a new person sees is a
 // task list and a composer, not ten equally weighted destinations.
 
-import type { SurfaceState } from "../../../../src/core/views/surface-state.js";
+import { SURFACE_MARKS, type SurfaceState } from "../../../../src/core/views/surface-state.js";
 import type { SessionOverviewItem } from "../../contracts/session-overview.js";
 import type { LiveElsewhere, SessionSnapshot, SessionSummary } from "../../contracts/sessions.js";
 import { isAwaitingAnswer } from "../chat/permission-state.js";
@@ -99,6 +99,12 @@ export function taskSurfaceState(state: TaskState): SurfaceState {
 	if (state === "approval" || state === "question" || state === "unknown") return "waiting";
 	return state === "failed" ? "failed" : "idle";
 }
+
+export function taskRowState(row: TaskRow): SurfaceState {
+	return row.liveElsewhere?.activity ?? taskSurfaceState(row.state);
+}
+
+export { SURFACE_MARKS };
 
 const ACTIVE_STATES: ReadonlySet<TaskState> = new Set<TaskState>([
 	"working",

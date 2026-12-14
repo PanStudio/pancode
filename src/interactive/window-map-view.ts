@@ -23,8 +23,8 @@ interface WindowMapViewDeps {
 }
 
 export interface WindowMapView {
-	/** Whether a `session:<id>` or `worker:<run>` address has a surface in the window; null until that is known. */
-	hasSurface(address: string): boolean | null;
+	/** Undefined before the first snapshot, null for an address without a surface. */
+	surface(address: string): WindowSurface | null | undefined;
 	/** The tabs with no place in the strip (#63), in the window's order; empty until the window was listed. */
 	hiddenTabs(): ReadonlyArray<WindowSurface>;
 	dispose(): void;
@@ -39,11 +39,11 @@ export function createWindowMapView(host: TerminalHost, deps: WindowMapViewDeps)
 	const markCommandTabs = (surfaces: ReadonlyArray<WindowSurface>): void => {
 		const self = deps.sessionId();
 		for (const { entry, openedBy, content, state } of surfaces) {
-			if (content.kind !== "command" || state === null || entry.kind !== "tab" || openedBy !== self) continue;
-			if (marked.get(entry.id) === state) continue;
-			marked.set(entry.id, state);
+			if (content.kind !== "command" || state === null || !entry.owned || !entry.paneId || openedBy !== self) continue;
+			if (marked.get(entry.paneId) === state) continue;
+			marked.set(entry.paneId, state);
 			// Best effort: a tab that closed in between refuses the mark, and nothing depends on it.
-			void markPantermTab(entry.id, state);
+			void markPantermTab(entry.paneId, state);
 		}
 	};
 
@@ -74,14 +74,17 @@ export function createWindowMapView(host: TerminalHost, deps: WindowMapViewDeps)
 	};
 
 	return {
-		hasSurface(address) {
+		surface(address) {
 			const surfaces = read();
-			if (surfaces === null) return null;
+			if (surfaces === null) return undefined;
 			const [kind, id] = [address.slice(0, address.indexOf(":")), address.slice(address.indexOf(":") + 1)];
-			return surfaces.some(
-				({ content }) =>
-					(kind === "session" && content.kind === "session" && content.sessionId === id) ||
-					(kind === "worker" && content.kind === "run" && content.runId === id),
+			return (
+				surfaces.find(
+					({ content, entry }) =>
+						!entry.exited &&
+						((kind === "session" && (entry.viewSession === id || (content.kind === "session" && content.sessionId === id))) ||
+							(kind === "worker" && content.kind === "run" && content.runId === id)),
+				) ?? null
 			);
 		},
 		hiddenTabs: () => (read() ?? []).filter(({ entry }) => entry.kind === "tab" && entry.hidden === true),

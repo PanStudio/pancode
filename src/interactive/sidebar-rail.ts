@@ -42,7 +42,6 @@ import {
 	type SidebarMenuAction,
 	type SidebarMenuItem,
 	type SidebarNavSnapshot,
-	STATE_MARK,
 } from "./sidebar-nav-model.js";
 import { clipPlain, clipTail, railBand, railPopup, splitPlain } from "./sidebar-popup.js";
 import { GLYPH, padAnsi, pancodeTheme, RAIL_GLYPH, RAIL_MARKS } from "./theme/index.js";
@@ -659,13 +658,7 @@ function renderHomeRail(
 				const banded = frame.openMenu === null && frame.band === railActionKey(action);
 				const mark =
 					entry.kind === "resume" && entry.liveState !== undefined
-						? `${
-								entry.liveState === "waiting"
-									? RAIL_MARKS.needs.glyph
-									: entry.liveState === "idle"
-										? RAIL_MARKS.idle.glyph
-										: RAIL_MARKS.live.glyph
-							} `
+						? `${RAIL_MARKS[entry.liveState === "running" ? "working" : entry.liveState].glyph} `
 						: "";
 				const fullLabel = `${mark}${sanitizeCallTargetText(entry.label)}`;
 				// On the selection band, spill a clipped two-row title onto its subtitle row instead of clipping (#46).
@@ -852,8 +845,8 @@ function renderExpandedRail(
 			let waiting = 0;
 			for (const agent of agents) {
 				if (!agent.reachable || agent.self === true) continue;
-				if (agent.mark === "needs") waiting += 1;
-				else if (agent.mark === "live") live += 1;
+				if (agent.mark === "waiting") waiting += 1;
+				else if (agent.mark === "working") live += 1;
 			}
 			const total = waiting + live;
 			const count = total > 0 ? `${theme.fg(waiting > 0 ? "warning" : "annotation", String(total))} ` : "";
@@ -879,10 +872,10 @@ function renderExpandedRail(
 				const width = Math.max(1, textWidth - indent.length);
 				const banded = action !== undefined && on(action);
 				// This session's own mark comes from this process's turn, as the current thread's does.
-				const markKey = agent.self === true ? STATE_MARK[frame.turn] : agent.mark;
+				const markKey = agent.self === true ? frame.turn : agent.mark;
 				const paintTitle = (text: string): string =>
 					agent.reachable
-						? theme.style(markKey === "settled" ? "secondaryDescription" : "body", text, { bold: true })
+						? theme.style(markKey === "done" ? "secondaryDescription" : "body", text, { bold: true })
 						: theme.fg("annotation", text);
 				// On the selection band, spill a clipped agent label onto row 1 in the title's style (#46).
 				const spilled = banded && visibleWidth(agent.label) > width ? splitPlain(agent.label, width) : null;

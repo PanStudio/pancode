@@ -11,7 +11,15 @@ import { useSetupStatus } from "../pages/connection-onboarding.js";
 import { setAsideExpanded, useAsideExpanded } from "./aside-state.js";
 import { useSessionOverview } from "./sessions.js";
 import { useShell } from "./shell-context.js";
-import { activeWork, isHeld, isUntouched, STATE_LABELS, taskTitle } from "./shell-model.js";
+import {
+	activeWork,
+	isHeld,
+	isUntouched,
+	STATE_LABELS,
+	SURFACE_MARKS,
+	taskSurfaceState,
+	taskTitle,
+} from "./shell-model.js";
 import "../chat/pane.css";
 import { workspacesQuery } from "../api/queries.js";
 
@@ -130,13 +138,9 @@ export function HomeAside({ client, workspace }: { client: Client; workspace: Wo
 								<ul className="pane-agents">
 									{active.slice(0, 8).map(({ session, state }) => (
 										<li key={session.id}>
-											{state === "approval" || state === "question" ? (
-												<span className="wb-dot wb-dot--approval" aria-hidden="true" />
-											) : (
-												<span className="pane-agents__glyph" aria-hidden="true">
-													▸
-												</span>
-											)}
+											<span className="pane-agents__glyph" aria-hidden="true">
+												{SURFACE_MARKS[taskSurfaceState(state)]}
+											</span>
 											<Link to={`/sessions/${session.id}`}>{taskTitle(session)}</Link>
 											{/* The heading and the mark say it is running, so the row names where; a task
 											    that waits on the operator says so instead. */}

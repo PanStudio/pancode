@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type Static, Type } from "typebox";
+import { SURFACE_STATES } from "../../../src/core/views/surface-state.js";
 import { Id, Problem } from "./common.js";
 import { ContextActivity, ContextOperationStatus } from "./context-work.js";
 import { FleetItem, HealthItem } from "./fleet-events.js";
@@ -125,6 +126,7 @@ export const LiveElsewhere = Type.Object(
 		pid: Type.Integer({ minimum: 1 }),
 		/** Whether the owner's heartbeat is older than the stale bound (informational only; never triggers force-release). */
 		stale: Type.Boolean(),
+		activity: Type.Optional(Type.Enum(SURFACE_STATES)),
 	},
 	closed,
 );

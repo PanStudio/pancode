@@ -199,13 +199,8 @@ export function visibleSurface(
 	};
 }
 
-/**
- * The whole window as a dispatched worker may see it (#65), from the worker's own `list-all`: each tab, then its
- * panes, through the rule above. Read-only by construction: a worker opened nothing, so it gets no names to act on
- * and no surface reads as its own. Null where the worker reaches no window, because its dispatcher draws into none or
- * the worker's own sandbox hides the channel.
- */
-export async function workerWindowView(): Promise<Array<Record<string, unknown>> | null> {
+/** One snapshot for read-only clients that do not own a terminal host. */
+export async function readWindowMap(): Promise<WindowSurface[] | null> {
 	if (!isPantermControlAvailable()) return null;
 	const registry = new TerminalRegistry();
 	const watched = await watchPantermWindow((surfaces) => registry.reconcile(surfaces));
@@ -216,8 +211,18 @@ export async function workerWindowView(): Promise<Array<Record<string, unknown>>
 		if (!listed.ok) return null;
 		registry.reconcile(listed.surfaces);
 	}
-	const facts = liveWindowFacts(() => null);
-	return windowMap(registry.snapshot(null, null), null, facts).map((surface) => {
+	return windowMap(
+		registry.snapshot(null, null),
+		null,
+		liveWindowFacts(() => null),
+	);
+}
+
+/** A worker opened nothing: it gets no names to act on and no surface reads as its own. */
+export async function workerWindowView(): Promise<Array<Record<string, unknown>> | null> {
+	const surfaces = await readWindowMap();
+	if (!surfaces) return null;
+	return surfaces.map((surface) => {
 		const seen = visibleSurface(surface, { sessionId: null, tabId: null });
 		return {
 			kind: seen.kind,

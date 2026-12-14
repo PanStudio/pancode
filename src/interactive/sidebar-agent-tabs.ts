@@ -124,7 +124,7 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 	};
 
 	const tabs: AgentTabs = {
-		hasSurface: map.hasSurface,
+		surface: map.surface,
 		async focus(agent) {
 			const matched = await find(agent);
 			if ("reason" in matched) return matched.reason;
@@ -225,7 +225,7 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 	const asking = { sessionId: null, tabId: null };
 	deps.board.setWindowTabs({
 		open: (row) => report(row.runId, tabs.open(runTab(row))),
-		hasTab: (row) => map.hasSurface(`${WORKER_PREFIX}${row.runId}`) === true,
+		hasTab: (row) => !!map.surface(`${WORKER_PREFIX}${row.runId}`),
 		hide: (row) =>
 			report(
 				row.runId,

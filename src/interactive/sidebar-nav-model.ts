@@ -15,6 +15,7 @@ import {
 	runSurfaceState,
 	type SurfaceState,
 	sessionSurfaceState,
+	surfaceStateWords,
 	type TurnSurfaceState,
 } from "../core/views/surface-state.js";
 import { type AgentListing, treeOrder } from "../domains/agentives/index.js";
@@ -159,7 +160,7 @@ export interface SidebarAgentsInput {
 	listings: readonly AgentListing[];
 	hasTabControl: boolean;
 	/** The window map's answer for an agent's address (#65): whether it has a tab or pane; null while unknown. */
-	hasSurface?: (address: string) => boolean | null;
+	surface?: (address: string) => { state: SurfaceState | null } | null | undefined;
 }
 
 interface SidebarNavSnapshotInput {
@@ -192,10 +193,10 @@ interface SidebarNavSnapshotInput {
 }
 
 const GOAL_STATE_MARK: Readonly<Record<ThreadState, RailMark>> = {
-	"Needs you": "needs",
-	Active: "live",
+	"Needs you": "waiting",
+	Active: "working",
 	Parked: "parked",
-	Settled: "settled",
+	Settled: "done",
 	Archived: "archived",
 };
 
@@ -205,25 +206,16 @@ const GOAL_STATE_MARK: Readonly<Record<ThreadState, RailMark>> = {
  * operator, and otherwise as idle. Only the current goal's caller passes `turn`.
  */
 export function goalMark(row: ThreadRow, turn: TurnSurfaceState = "idle"): RailMark {
-	if (turn === "waiting" || row.state === "Needs you") return "needs";
-	if (turn === "working") return "live";
+	if (turn === "waiting" || row.state === "Needs you") return "waiting";
+	if (turn === "working") return "working";
 	if (row.state === "Active" && row.current && row.activeRuns === 0) return "idle";
 	return GOAL_STATE_MARK[row.state];
 }
 
-const MARK_WORDS: Readonly<Record<RailMark, string>> = {
-	live: "working",
-	needs: "needs you",
-	idle: "idle",
-	parked: "parked",
-	settled: "settled",
-	failed: "failed",
-	archived: "archived",
-};
-
 /** A goal row's second line: `folder · branch`, or `folder · state` when no branch is linked. */
 export function goalSubtitle(goal: SidebarGoalItem, mark: RailMark): string {
-	return `${goal.folder} ${GLYPH.sep} ${goal.branch ?? MARK_WORDS[mark]}`;
+	const state = mark === "waiting" ? "needs you" : mark === "done" ? "settled" : mark;
+	return `${goal.folder} ${GLYPH.sep} ${goal.branch ?? state}`;
 }
 
 const NO_SETTINGS_REASON = "Settings is unavailable in this session";
@@ -249,15 +241,6 @@ function runDetail(row: DispatchBoardRow, needsInput: boolean): string {
 	}
 	return dispatchStatusPresentation(row.status, { compact: true }).label;
 }
-
-/** The rail's cell for each shared state (#65), so a session, a run and a tab in one state draw one mark. */
-export const STATE_MARK: Readonly<Record<SurfaceState, RailMark>> = {
-	idle: "idle",
-	working: "live",
-	waiting: "needs",
-	done: "settled",
-	failed: "failed",
-};
 
 /** A run row's state in the shared set, for the rail's mark and the window map alike. */
 export function rowSurfaceState(row: DispatchBoardRow, needsInput = rowNeedsInput(row)): SurfaceState {
@@ -460,11 +443,6 @@ const AGENT_ORDER: Readonly<Record<AgentListing["relation"], number>> = {
 	foreign: 4,
 };
 
-/** A session's mark from its heartbeat's activity; one that publishes none, such as a headless run, is working. */
-function agentMark(state: AgentListing["state"]): RailMark {
-	return STATE_MARK[sessionSurfaceState(state)];
-}
-
 const AGENT_PREVIEW_MAX_CHARS = 80;
 const NOT_OWNED = "not owned";
 const NO_TAB = "no tab is open";
@@ -505,11 +483,12 @@ function sessionNode(
 	hasTabControl: boolean,
 	selfAddress: string | undefined,
 	noTab: string | undefined,
+	windowState: SurfaceState | null | undefined,
 ): AgentNode {
 	const id = listing.address.slice(listing.address.indexOf(":") + 1);
 	const member = members.get(id);
 	const ended = listing.state === "ended";
-	const mark = agentMark(listing.state);
+	const mark = windowState ?? sessionSurfaceState(listing.state);
 	const cwd = listing.cwd ?? member?.meta.cwd ?? "";
 	const label =
 		sanitizeCallTargetText(listing.name ?? "") ||
@@ -527,8 +506,8 @@ function sessionNode(
 			: listing.orphaned === true
 				? mark === "idle"
 					? "orphaned"
-					: `orphaned ${GLYPH.sep} ${MARK_WORDS[mark]}`
-				: MARK_WORDS[mark];
+					: `orphaned ${GLYPH.sep} ${surfaceStateWords(mark)}`
+				: surfaceStateWords(mark);
 	const cwdOpt = cwd || undefined;
 	const off = ended ? "ended" : undefined;
 	// Enter goes to the session's tab; one the map shows has none opens one instead of failing to find it.
@@ -586,7 +565,7 @@ function runNode(
 		address,
 		reachable: mine,
 		runId: row.runId,
-		mark: STATE_MARK[rowSurfaceState(row, needsInput)],
+		mark: rowSurfaceState(row, needsInput),
 		label,
 		subtitle: `${sanitizeCallTargetText(row.agentId) || "worker"} ${GLYPH.sep} ${runDetail(row, needsInput)}`,
 		// A plan stands for many workers: it has no tab or channel of its own, only its inspector.
@@ -635,15 +614,30 @@ function buildAgents(input: SidebarNavSnapshotInput): SidebarAgentItem[] {
 		.filter((listing) => listing.address !== selfAddress)
 		.sort((a, b) => AGENT_ORDER[a.relation] - AGENT_ORDER[b.relation]);
 	// The window map says which agents have a tab, so the rail offers only the tab verbs that can work (#65).
-	const noTab = (address: string): string | undefined =>
-		input.agents?.hasSurface?.(address) === false ? NO_TAB : undefined;
-	const toNode = (listing: AgentListing) =>
-		sessionNode(listing, members, hasTabControl, selfAddress, noTab(listing.address));
+	const toNode = (listing: AgentListing) => {
+		const surface = input.agents?.surface?.(listing.address);
+		return sessionNode(
+			listing,
+			members,
+			hasTabControl,
+			selfAddress,
+			surface === null ? NO_TAB : undefined,
+			surface?.state,
+		);
+	};
 	const nodes: AgentNode[] = listings.filter((listing) => listing.relation === "creator").map(toNode);
 	const others = listings.filter((listing) => listing.relation !== "creator").map(toNode);
 	const runs = input.rows
 		.filter((row) => !isTerminalStatus(row.status))
-		.map((row) => runNode(row, input, hasTabControl, currentId, noTab(`worker:${row.runId}`)));
+		.map((row) =>
+			runNode(
+				row,
+				input,
+				hasTabControl,
+				currentId,
+				input.agents?.surface?.(`worker:${row.runId}`) === null ? NO_TAB : undefined,
+			),
+		);
 	const creator = nodes[0]?.item.address;
 	const below = others.some((n) => n.parent === selfAddress) || runs.some((n) => n.parent === selfAddress);
 	if (selfAddress !== undefined && (creator !== undefined || below)) {

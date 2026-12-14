@@ -12,7 +12,6 @@ import type { DispatchBoardRow } from "./dispatch-row-model.js";
 import { SEP } from "./dispatch-row-model.js";
 import { type HintEntry, windowRows } from "./overlay-frame.js";
 import { confirmOnceRail } from "./overlays/confirm-once.js";
-import { STATE_MARK } from "./sidebar-nav-model.js";
 import { GLYPH, type PancodeTheme, RAIL_MARKS } from "./theme/index.js";
 
 /** A hidden tab as the hub lists it: what runs in it, how it stands and where, never its screen. */
@@ -58,7 +57,7 @@ function hiddenTabLines(
 		boardRule(theme, "annotation", `Hidden tabs${SEP}${tabs.length}`, width),
 		...window.map((tab) => {
 			const selected = tab.id === selectedId;
-			const mark = RAIL_MARKS[STATE_MARK[tab.state ?? "idle"]];
+			const mark = RAIL_MARKS[tab.state ?? "idle"];
 			const facts = [tab.runs, tab.state === null ? null : surfaceStateWords(tab.state), tab.folder];
 			const lead = `${selected ? theme.fg("selectedOption", GLYPH.cursor) : " "} ${theme.fg(mark.tone, mark.glyph)} `;
 			const name = selected ? theme.style("selectedOption", tab.name, { bold: true }) : tab.name;

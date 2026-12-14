@@ -15,6 +15,7 @@
  */
 
 import { formatElapsed, formatWaitClock } from "../../core/format-time.js";
+import { SURFACE_GLYPH } from "../../core/glyphs.js";
 import { presentationTier, type TierPolicy, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { asciiOnly } from "../../core/terminal-preferences.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -283,7 +284,7 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 		const running = live.running + live.unverified + live.failed + live.cancelled + live.ok;
 		const counts = [
 			...(live.waiting > 0
-				? [`${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("activity", `${live.waiting} waiting`)}`]
+				? [`${theme.fg("attention", SURFACE_GLYPH.waiting)} ${theme.fg("activity", `${live.waiting} waiting`)}`]
 				: []),
 			...(running > 0 ? [theme.fg("activity", `${GLYPH.running} ${running} running`)] : []),
 			...(live.queued > 0 ? [theme.fg("activity", `${GLYPH.queued} ${live.queued} queued`)] : []),
@@ -333,7 +334,7 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 
 	switch (status.phase) {
 		case "tool_blocked":
-			return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 96 ? "needs approval" : "approval")}`;
+			return `${theme.fg("attention", SURFACE_GLYPH.waiting)} ${theme.fg("warning", width >= 96 ? "needs approval" : "approval")}`;
 		case "cancelling":
 			return withClock(theme.fg("counter", GLYPH.cancelled), "canceling", { token: "counter", shimmer: false });
 		case "retrying": {
@@ -379,7 +380,7 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 			const tool = status.tool;
 			const name = tool?.toolName?.trim() ?? "tool";
 			if (name === ToolNames.AskUser) {
-				return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 80 ? "needs input" : "input")}`;
+				return `${theme.fg("attention", SURFACE_GLYPH.waiting)} ${theme.fg("warning", width >= 80 ? "needs input" : "input")}`;
 			}
 			if (name === ToolNames.Dispatch) return waitingForWorkers();
 			if (tool?.judging === true) return withClock(spin, "checking permission", { shortSubject: "checking" });

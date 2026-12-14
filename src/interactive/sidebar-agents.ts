@@ -32,8 +32,7 @@ export interface AgentTabs {
 	focus(agent: AgentTabTarget): Promise<string | null>;
 	open(agent: AgentTabTarget): Promise<string | null>;
 	close(agent: AgentTabTarget): Promise<string | null>;
-	/** Whether the window map (#65) shows a surface for this address; null until the window has been listed. */
-	hasSurface(address: string): boolean | null;
+	surface: NonNullable<SidebarAgentsInput["surface"]>;
 }
 
 interface AgentNavDeps {
@@ -149,7 +148,7 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 		return {
 			listings: listed ?? [],
 			hasTabControl,
-			...(deps.tabs !== null ? { hasSurface: deps.tabs.hasSurface } : {}),
+			...(deps.tabs !== null ? { surface: deps.tabs.surface } : {}),
 		};
 	};
 

@@ -4,7 +4,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { safeIso, safeStoredString } from "../../../../../src/acp/server-bounds.js";
-import { listableSessionId, sessionListFields } from "../../../../../src/acp/session-list-row.js";
+import { listableSessionId, sessionListFields, sessionListStates } from "../../../../../src/acp/session-list-row.js";
 import { cwdHash } from "../../../../../src/core/cwd-hash.js";
 import { relativePathEscapes } from "../../../../../src/core/path-containment.js";
 import { pancodeStateDir } from "../../../../../src/core/xdg.js";
@@ -20,6 +20,7 @@ import {
 	renderTranscriptMarkdown,
 	UnreadableSessionError,
 } from "../../../../../src/domains/session/index.js";
+import type { LiveElsewhere } from "../../../contracts/sessions.js";
 import { AppProblem } from "../../services/problem.js";
 
 function assertWithinState(root: string, path: string): void {
@@ -89,15 +90,8 @@ type HistoryRow = {
 	firstMessagePreview?: string;
 	messageCount?: number;
 	lastActivityAt: string;
-	liveElsewhere?: LiveElsewhereRow;
+	liveElsewhere?: LiveElsewhere;
 	unreadable?: { path: string; reason: string };
-};
-type LiveElsewhereRow = {
-	surface: "terminal" | "headless" | "app" | "process";
-	since: string;
-	host: string;
-	pid: number;
-	stale: boolean;
 };
 const SURFACES = { tui: "terminal", run: "headless", acp: "app" } as const;
 const HISTORY_LIMIT = 2_000;
@@ -106,7 +100,10 @@ const unreadable = () => new AppProblem("unavailable", "The saved session list c
  * The process that holds this session open, when it is another one: its live record names the surface and when it
  * opened. This app's own engine children are live too; the server, which knows their pids, drops those.
  */
-function liveElsewhereFor(entry: WorkspaceSessionEntry): LiveElsewhereRow | undefined {
+function liveElsewhereFor(
+	entry: WorkspaceSessionEntry,
+	activity: LiveElsewhere["activity"],
+): LiveElsewhere | undefined {
 	if (entry.owner === null) return undefined;
 	const record = entry.live?.record;
 	return {
@@ -115,10 +112,11 @@ function liveElsewhereFor(entry: WorkspaceSessionEntry): LiveElsewhereRow | unde
 		host: safeStoredString(entry.owner.host, 255),
 		pid: entry.owner.pid,
 		stale: entry.live?.stale ?? false,
+		...(activity ? { activity } : {}),
 	};
 }
-function historyRow(entry: WorkspaceSessionEntry): HistoryRow {
-	const live = liveElsewhereFor(entry);
+function historyRow(entry: WorkspaceSessionEntry, activity: LiveElsewhere["activity"]): HistoryRow {
+	const live = liveElsewhereFor(entry, activity);
 	if (entry.saved !== null) {
 		let fields: ReturnType<typeof sessionListFields>;
 		try {
@@ -151,7 +149,7 @@ function historyRow(entry: WorkspaceSessionEntry): HistoryRow {
  * listing in this thread rather than by booting an engine for ACP `session/list`. Saved-only sessions without
  * a model turn stay hidden, while live host sessions are always visible so GUI and phone list the same live IDs.
  */
-export function listSessionHistory(cwd: string): HistoryRow[] {
+export async function listSessionHistory(cwd: string): Promise<HistoryRow[]> {
 	let listed: ReturnType<typeof listWorkspaceSessions>;
 	try {
 		// Always check symlink containment when a ledger bucket exists; still read live sessions when none exists yet.
@@ -163,10 +161,11 @@ export function listSessionHistory(cwd: string): HistoryRow[] {
 		throw unreadable();
 	}
 	const rows: HistoryRow[] = [];
+	const states = await sessionListStates(listed.sessions);
 	for (const entry of listed.sessions) {
 		if (!listableSessionId(entry.id)) continue;
 		if (entry.owner === null && (entry.saved === null || entry.saved.hasModelTurn === false)) continue;
-		rows.push(historyRow(entry));
+		rows.push(historyRow(entry, states.get(entry.id)));
 	}
 	for (const entry of listed.unreadable) {
 		if (!listableSessionId(entry.id)) continue;

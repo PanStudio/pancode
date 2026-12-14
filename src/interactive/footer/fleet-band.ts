@@ -9,6 +9,7 @@
  */
 
 import { formatElapsed } from "../../core/format-time.js";
+import { SURFACE_GLYPH } from "../../core/glyphs.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import {
 	compareRuns,
@@ -456,7 +457,7 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 	} else if (isWaiting && fact.approval) {
 		const waitWords = fact.approval.words(Math.max(1, phaseRoom - 2));
 		phaseText = truncateToWidth(
-			`${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("warning", waitWords)}`,
+			`${theme.fg("attention", SURFACE_GLYPH.waiting)} ${theme.fg("warning", waitWords)}`,
 			phaseRoom,
 			GLYPH.ellipsis,
 			false,

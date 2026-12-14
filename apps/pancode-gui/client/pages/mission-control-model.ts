@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SessionOverviewItem } from "../../contracts/session-overview.js";
 import type { Workspace } from "../../contracts/sessions.js";
-import { type StatusTone, toneForOutcome } from "../design/status.js";
+import { toneForOutcome } from "../design/status.js";
 import { matchesText } from "../design/text-match.js";
-import { READY_LABEL, STATE_LABELS, taskState, taskSurfaceState } from "../shell/shell-model.js";
+import { READY_LABEL, STATE_LABELS, SURFACE_MARKS, taskState, taskSurfaceState } from "../shell/shell-model.js";
 
 export const SESSION_FILTERS = ["all", "attention", "working", "ready", "closed"] as const;
 export type SessionFilter = (typeof SESSION_FILTERS)[number];
@@ -24,8 +24,9 @@ export const ACTIVITY: Readonly<
 };
 
 /** The card's mark: the tone of the session's state in the shared set, as the sidebar marks it. */
-export function activityTone(item: Pick<SessionOverviewItem, "activity">): StatusTone {
-	return toneForOutcome(taskSurfaceState(taskState(item)));
+export function activityMark(item: Pick<SessionOverviewItem, "activity">) {
+	const state = item.activity === "closed" ? "done" : taskSurfaceState(taskState(item));
+	return { tone: toneForOutcome(state), glyph: SURFACE_MARKS[state] };
 }
 
 /** The card's state word: the sidebar's, except that a failed agent is not a failed turn. */

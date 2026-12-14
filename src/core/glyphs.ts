@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { asciiOnly } from "./terminal-preferences.js";
-import { ASCII_SURFACE_MARKS, SURFACE_MARKS } from "./views/surface-state.js";
-
-export const SURFACE_GLYPH = asciiOnly() ? ASCII_SURFACE_MARKS : SURFACE_MARKS;
+import { SURFACE_MARKS } from "./views/surface-state.js";
 
 /**
  * PanCode's chrome glyphs. The table lives in core so code outside `src/interactive` (doctor, fleet view, the
@@ -203,10 +201,10 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	classNetwork: "N",
 	classInteraction: "?",
 	classExternal: "E",
-	running: ASCII_SURFACE_MARKS.working,
+	running: "@",
 	queued: "o",
-	ok: ASCII_SURFACE_MARKS.done,
-	error: ASCII_SURFACE_MARKS.failed,
+	ok: "+",
+	error: "x",
 	cancelled: "-",
 	active: "O",
 	scoped: "*",
@@ -220,7 +218,7 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	optionKey: "Alt+",
 	crumb: ">",
 	submenu: ">",
-	hollow: ASCII_SURFACE_MARKS.idle,
+	hollow: "o",
 	degraded: "~",
 	none: "-",
 	range: "-",
@@ -261,7 +259,7 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	estimate: "~",
 	atLeast: ">=",
 	info: "i",
-	warn: ASCII_SURFACE_MARKS.waiting,
+	warn: "!",
 	warnInline: "!",
 	phaseWaiting: "o",
 	phaseThinking: "?",
@@ -295,6 +293,13 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 
 /** One glyph vocabulary for the process; cards never select their own fallback. */
 export const GLYPH = asciiOnly() ? ASCII_GLYPHS : UNICODE_GLYPHS;
+export const SURFACE_GLYPH = {
+	idle: GLYPH.hollow,
+	working: GLYPH.running,
+	waiting: GLYPH.warn,
+	done: GLYPH.ok,
+	failed: GLYPH.error,
+};
 
 /**
  * The Unicode table in every mode, for reading text a mode-blind producer wrote: a read model's figure, a recorded

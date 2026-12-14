@@ -16,10 +16,9 @@ import { InventoryMore } from "../interaction/InventoryMore.js";
 import { useInventoryWindow } from "../interaction/use-inventory-window.js";
 import { HomeAside } from "../shell/HomeAside.js";
 import { InlineRename } from "../shell/InlineRename.js";
-import { PancodePulse, PULSE_SIZE } from "../shell/PancodeMark.js";
 import { useMinuteClock, useRenameSession, useSessionActions, useSessionOverview } from "../shell/sessions.js";
 import type { TaskRow } from "../shell/shell-model.js";
-import { READY_LABEL, STATE_LABELS, shortAge, taskRows } from "../shell/shell-model.js";
+import { READY_LABEL, STATE_LABELS, SURFACE_MARKS, shortAge, taskRowState, taskRows } from "../shell/shell-model.js";
 import { TopBar } from "../shell/TopBar.js";
 import { liveSearchWith, searchWith, useSearchDraft } from "../shell/use-search-draft.js";
 import { PROJECT_SESSION_FILTERS, PROJECT_SESSION_SORTS, projectSessionInventory } from "./project-sessions-model.js";
@@ -76,14 +75,6 @@ export function SessionHistoryActions({
 			{rename.error ? <p role="alert">{rename.error.message}</p> : null}
 		</div>
 	);
-}
-
-function Glyph({ state }: { state: TaskRow["state"] }) {
-	if (state === "working" || state === "starting") return <PancodePulse size={PULSE_SIZE.row} />;
-	if (state === "approval" || state === "question" || state === "unknown")
-		return <span className="wb-dot wb-dot--approval" aria-hidden="true" />;
-	if (state === "failed") return <span className="wb-dot wb-dot--failed" aria-hidden="true" />;
-	return <Icon name="sessions" />;
 }
 
 export function Sessions({ client }: { client: Client }) {
@@ -273,7 +264,7 @@ export function Sessions({ client }: { client: Client }) {
 								const body = (
 									<>
 										<span className="taskpage__glyph">
-											<Glyph state={row.state} />
+											<span aria-hidden="true">{SURFACE_MARKS[taskRowState(row)]}</span>
 										</span>
 										<span className="taskpage__text">
 											<strong>{actions.resuming === row.id ? "Opening…" : row.title}</strong>
