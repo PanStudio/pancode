@@ -303,6 +303,18 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		checkoutAfter !== null &&
 		checkoutAfter.root === checkoutBaseline.root &&
 		changedCheckoutPaths(checkoutBaseline, checkoutAfter).length === 0;
+	// A structured handback may have no assistant text for the finish window, and a subprocess has no tool
+	// trail. Only reject a contradictory done when the host can also account for the absence of work (#83).
+	const work = gradeFacts.work;
+	if (settling.reportsNoTask && work?.completion?.state === "done" && settling.finalOutcome === "succeeded") {
+		work.noTaskAndNoChange =
+			req.taskWorktree !== undefined
+				? !taskWorktreeHoldsWork(req.taskWorktree)
+				: checkoutBaseline !== null
+					? observedNoCheckoutChanges
+					: gradeContract.toolLaneObserved && !observedRunEffects.mutationObserved;
+		applyGrade(grade(gradeContract, gradeFacts));
+	}
 	const isReviewOrVerificationRole =
 		req.executionRole === "reviewer" ||
 		req.executionRole === "checker" ||

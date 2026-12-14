@@ -412,19 +412,37 @@ function isBuilderReportKind(kind: string | null | undefined): boolean {
 	return kind === "mutation-report" || kind === "artifact-report";
 }
 
-/**
- * The completion a builder report declares, or null when the contract is not a builder report or the output does not
- * carry a valid declaration. The grader reads this typed field and never the report's prose.
- */
-export function builderReportCompletion(
+// A builder can declare done while saying it received no assignment (#83). Only a direct statement counts,
+// not a quoted error, a mention in evidence or a conclusion that no change was needed.
+function reportsMissingAssignment(text: string): boolean {
+	return text.split(/[.!;](?=\s|$)|\n/u).some((sentence) => {
+		const statement = sentence.trim().replace(/[:,]\s.*$/u, "");
+		const subject = statement
+			.replace(/ in (?:this|the) (?:dispatch|prompt|message)$/iu, "")
+			.replace(/^i (?:was not given|wasn't given|did not receive|didn't receive) (?:a|an|any) /iu, "no ")
+			.replace(/^i received no /iu, "no ")
+			.replace(/ (?:was |has been )?(?:given|provided|specified|assigned|received|included)$/iu, "");
+		const claim = subject.replace(/^no (?:specific|concrete|explicit|actionable|assigned) /iu, "no ");
+		return /^no (?:(?:coding|implementation) (?:task|request)|task|assignment)$/iu.test(claim);
+	});
+}
+
+/** Keep the declaration as submitted. Only the host knows whether the run actually changed anything. */
+export function builderReportFinish(
 	contract: ResultContract | null,
 	output: string | null,
-): CompletionDeclaration | null {
+): { completion: CompletionDeclaration; reportsNoTask: boolean } | null {
 	if (contract === null || !isBuilderReportKind(contract.kind)) return null;
 	const parsed = parseJson(output);
 	if (!parsed.ok) return null;
-	const completion = parseCompletionDeclaration(parsed.value.completion);
-	return completion.ok ? completion.completion : null;
+	const declaration = parseCompletionDeclaration(parsed.value.completion);
+	if (!declaration.ok) return null;
+	const { completion } = declaration;
+	const summary = parsed.value.summary;
+	const reportsNoTask =
+		(typeof summary === "string" && reportsMissingAssignment(summary)) ||
+		completion.limitations.some(({ what }) => reportsMissingAssignment(what));
+	return { completion, reportsNoTask };
 }
 
 export function validateArtifactReport(

@@ -116,6 +116,8 @@ export interface WorkFacts {
 	writeRootRequest: string | null;
 	/** The builder report's typed completion; null when the run has no builder report. */
 	completion: CompletionDeclaration | null;
+	/** The builder denied receiving an assignment and the host confirmed an unchanged workspace (#83). */
+	noTaskAndNoChange?: boolean;
 	/** Passing checks the report claims with no matching execution on the final tree. */
 	ungroundedChecks: ReadonlyArray<string>;
 	/** A gate decider's verdict as its verdict contract parses it; null for any other run or an unparsed one. */
@@ -271,6 +273,12 @@ function checkChangeOrDeclared(facts: WorkFacts, contract: GradeContract): RuleC
 					detail: `worker declared its assignment ${state} and changed nothing${reason}`,
 				};
 	}
+	if (facts.noTaskAndNoChange && !activity?.storeWritten)
+		return {
+			status: "fail",
+			code: "worker_not_done",
+			detail: "worker reported receiving no assignment and changed nothing despite declaring done",
+		};
 	// A recorded limitation is a typed declaration too; a store put is a store-only worker's deliverable.
 	if (
 		unchanged(facts) &&
