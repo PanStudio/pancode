@@ -18,7 +18,12 @@ import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { AgentStatusChangedPayload } from "../core/telemetry/live-events.js";
 import { multiplexed } from "../engine/instrumented-tui.js";
 import type { Terminal } from "../engine/tui.js";
-import { isPantermControlAvailable, markPantermTab, PANTERM_TAB_ENV } from "../lib/panterm/control.js";
+import {
+	isPantermControlAvailable,
+	markPantermTab,
+	PANTERM_PANE_ENV,
+	PANTERM_TAB_ENV,
+} from "../lib/panterm/control.js";
 import type { PantermTabStatus } from "../lib/panterm/control-types.js";
 
 type ProgramStatusMode = "off" | "query" | "on";
@@ -67,12 +72,17 @@ function tabStatusFor(payload: AgentStatusChangedPayload, shown: PantermTabStatu
 	return selfStateFor(payload.phase, payload.metadata?.toolName) === "blocked" ? "waiting" : "working";
 }
 
-/** Marks this PanCode's tab in the PanCode window's strip (#67). One request is in flight at a time, latest wins. */
+/**
+ * Marks this PanCode in the PanCode window's strip (#67). The mark goes on this PanCode's own pane, so a tab of several
+ * panes shows each one's state and the window rolls them up to the tab; a window that only marks whole tabs refuses a
+ * pane, and from then the tab is marked. One request is in flight at a time, latest wins.
+ */
 function createWindowTabReport(
 	bus: ProgramStatusReportDeps["bus"],
 	tabId: string,
 	env: NodeJS.ProcessEnv,
 ): { dispose(): void } {
+	let target = env[PANTERM_PANE_ENV]?.trim() || tabId;
 	let wanted: PantermTabStatus = "idle";
 	let sent: PantermTabStatus | null = null;
 	let sending = false;
@@ -81,8 +91,12 @@ function createWindowTabReport(
 		sending = true;
 		while (sent !== wanted) {
 			const next = wanted;
-			// A refused or failed request is not retried: the window is gone or does not know this tab.
-			await markPantermTab(tabId, next, { env });
+			const marked = await markPantermTab(target, next, { env });
+			if (!marked.ok && marked.kind === "refused" && target !== tabId) {
+				target = tabId;
+				continue;
+			}
+			// Any other refused or failed request is not retried: the window is gone or does not know this tab.
 			sent = next;
 		}
 		sending = false;

@@ -31,7 +31,7 @@
  * | `close, id`                                          | (none)            | A tab closes with its panes; a window's last tab is refused. |
  * | `focus, id`                                          | (none)            | Selects the tab (and the pane); raises the window unless it is hidden (tray, `--hidden`). |
  * | `title, id, text`                                    | (none)            | Tabs only; empty text restores the automatic title. |
- * | `style-tab, id, color, status, pinned`               | (none)            | Tabs only; an empty field leaves that property alone. `status` is a {@link PantermTabStatus}. |
+ * | `style-tab, id, color, status, pinned`               | (none)            | A tab, or with only `status` set one of its panes, which the tab rolls up. An empty field leaves that property alone. |
  * | `resize, id, ratio`                                  | (none)            | Panes only: the pane's share of its split, 0.1..0.9. |
  * | `send, id, text`                                     | (none)            | Writes text as typed to the pane (a tab: its active pane). |
  * | `events`                                             | (none), then frames | One frame per event until the client disconnects. |
