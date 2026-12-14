@@ -78,9 +78,12 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 			});
 		}
 		sessionSlotReserved = true;
+		const running = bind();
+		scope.openingSession = running;
 		try {
-			return await bind();
+			return await running;
 		} finally {
+			if (scope.openingSession === running) scope.openingSession = null;
 			sessionSlotReserved = false;
 		}
 	};

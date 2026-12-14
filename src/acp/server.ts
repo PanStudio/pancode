@@ -135,6 +135,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 		promptSerial: 0,
 		startupHintsSessionId: null,
 		promptSettled: null,
+		openingSession: null,
 		activeShell: null,
 		contextActivity: null,
 		contextCommandInFlight: null,
@@ -398,6 +399,8 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 				scope.activeShell?.settled ?? null,
 				scope.contextCommandInFlight,
 				aside?.settled ?? null,
+				scope.openingSession,
+				...scope.closingSessions.values(),
 			].filter((pending): pending is Promise<unknown> => pending !== null);
 			// Accepted out-of-turn work owns its finalization just as a prompt does.
 			void settleAcpWork(settling).then(() => resolve(0));

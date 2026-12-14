@@ -72,8 +72,12 @@ export interface PreparedRestore {
 export function createAcpServerOpen(scope: AcpServerScope) {
 	const { options } = scope;
 	const admitAttach = async (): Promise<void> => {
-		if (!options.startupAttach) return;
+		if (!options.startupAttach || options.transport.closed) return;
 		const result = await options.chat.attach?.admit(options.startupAttach);
+		if (options.transport.closed) {
+			await options.chat.attach?.admit(null);
+			return;
+		}
 		options.diagnostics?.(result?.text ?? "attach is unavailable on this host");
 	};
 	options.transport.onRequest("session/new", async (params) => {
@@ -90,6 +94,10 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			if (route.connection !== null) createInput.connection = route.connection;
 			if (route.model !== null) createInput.model = route.model;
 			await attachClientMcpServers(options, clientMcpServers, ceiling);
+			if (options.transport.closed) {
+				await options.mcpCapabilities?.detachClientServers();
+				throw new AcpRequestError(-32000, "ACP transport closed", { code: "transport_closed" });
+			}
 			let meta: SessionMeta | undefined;
 			try {
 				meta = options.session?.create(createInput);
@@ -353,6 +361,25 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			}
 			const recordedRoute = resumedSessionRoute(stored, entries);
 			await attachClientMcpServers(options, clientMcpServers, ceiling);
+			if (options.transport.closed) {
+				await options.mcpCapabilities?.detachClientServers();
+				throw new AcpRequestError(-32000, "ACP transport closed", { code: "transport_closed" });
+			}
+			const rollbackRestored = async (): Promise<void> => {
+				scope.sessions.delete(id);
+				if (scope.boundSessionId === id) scope.boundSessionId = null;
+				scope.sessionCreated = false;
+				await options.chat.attach?.admit(null);
+				options.chat.attach?.closeSession?.("restore aborted");
+				await options.mcpCapabilities?.detachClientServers();
+				if (options.session?.current()?.id === id) {
+					try {
+						await options.session.close();
+					} catch {
+						// Best effort: nothing was appended so there is no boundary to checkpoint.
+					}
+				}
+			};
 			try {
 				const restored = restoreControlledSession(
 					{
@@ -367,15 +394,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 					? prepareAcpReplay(restored.entries, restored.leafTurnId, id, scope.canonicalCwd, stored.connection)
 					: undefined;
 			} catch (error) {
-				await options.mcpCapabilities?.detachClientServers();
-				// The session never loaded: nothing was bound or appended, so there is no boundary to checkpoint.
-				if (options.session.current()?.id === id) {
-					try {
-						await options.session.close();
-					} catch {
-						// Best effort: no replay has been emitted and the slot remains unused.
-					}
-				}
+				await rollbackRestored();
 				// Another process claimed the session between the check above and the
 				// resume's locked claim, which refused it. The client gets the same
 				// code as the early check rather than a generic load failure.
@@ -398,16 +417,24 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 				activePrompt: null,
 				...(ceiling !== undefined ? { ceiling } : {}),
 			};
-			scope.sessionCreated = true;
-			// Its first prompt, in whichever process took it, carried the startup notices; a reload does not repeat them.
-			if (entries.some((entry) => entry.kind === "message" && entry.role === "user")) scope.startupHintsSessionId = id;
-			const ceilingEcho = scope.guards.applySessionCeiling(session);
-			replay = await replayWithUsage(replay, id);
-			// The first usage frame and the ledger read the view the next request would publish, not the saved snapshot.
-			await options.chat.nextRequestReady?.();
-			await bindRestored(session, replay);
-			const prefix = sessionOpenPrefix(session, ceilingEcho, true, replay);
-			return finishSessionOpen(session, prefix, await scope.guards.workspaceResultMeta(), {});
+			try {
+				// Its first prompt, in whichever process took it, carried the startup notices; a reload does not repeat them.
+				if (entries.some((entry) => entry.kind === "message" && entry.role === "user")) scope.startupHintsSessionId = id;
+				const ceilingEcho = scope.guards.applySessionCeiling(session);
+				replay = await replayWithUsage(replay, id);
+				// The first usage frame and the ledger read the view the next request would publish, not the saved snapshot.
+				await options.chat.nextRequestReady?.();
+				if (options.transport.closed) {
+					throw new AcpRequestError(-32000, "ACP transport closed", { code: "transport_closed" });
+				}
+				scope.sessionCreated = true;
+				await bindRestored(session, replay);
+				const prefix = sessionOpenPrefix(session, ceilingEcho, true, replay);
+				return finishSessionOpen(session, prefix, await scope.guards.workspaceResultMeta(), {});
+			} catch (error) {
+				await rollbackRestored();
+				throw error;
+			}
 		});
 	};
 	options.transport.onRequest("session/load", (params) => restoreSession(params, true));
