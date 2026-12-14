@@ -52,12 +52,27 @@ interface OuterHerdrPaneProcesses {
 }
 
 interface OuterHerdrSocket {
-	paneProcessInfo?(paneId: string, signal?: AbortSignal): Promise<OuterHerdrPaneProcesses>;
-	paneHasAgent?(paneId: string, signal?: AbortSignal): Promise<boolean>;
+	paneProcessInfo(paneId: string, signal?: AbortSignal): Promise<OuterHerdrPaneProcesses>;
+	paneHasAgent(paneId: string, signal?: AbortSignal): Promise<boolean>;
 	paneReportAgent(request: ReportRequest): Promise<void>;
 	paneReportAgentSession(request: SessionRequest): Promise<void>;
 	paneReleaseAgent(request: ReleaseRequest): Promise<void>;
 	close(): Promise<void>;
+}
+
+class HerdrRpcError extends Error {
+	readonly code: string | number | undefined;
+	constructor(method: string, code: unknown, message: unknown) {
+		super(`herdr ${method}: ${String(message ?? code ?? "failed")}`);
+		this.code = typeof code === "string" || typeof code === "number" ? code : undefined;
+	}
+}
+
+/** True when an older herdr reports that a probe RPC is not a known method (serde tagged enum or JSON-RPC -32601). */
+function isUnknownMethodError(error: unknown): boolean {
+	if (!(error instanceof HerdrRpcError)) return false;
+	if (error.code === -32601 || error.code === "method_not_found" || error.code === "unknown_method") return true;
+	return /unknown variant|unknown method|method not found/iu.test(error.message);
 }
 
 /**
@@ -120,7 +135,7 @@ function herdrCall(
 				// herdr answers a request it could not parse with an empty id.
 				if (reply === null || (reply.id !== id && !(reply.id === "" && error))) continue;
 				if (error) {
-					finish(new Error(`herdr ${method}: ${String(error.message ?? error.code ?? "failed")}`));
+					finish(new HerdrRpcError(method, error.code, error.message));
 				} else {
 					finish(null, asRecord(reply.result) ?? {});
 				}
@@ -240,8 +255,7 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 	 * Pane ownership, checked before the first claim: a PanCode in the pane's foreground owns it; one that is not
 	 * (such as a nested tool PTY or a tmux pane) only claims a pane that has no existing agent.
 	 */
-	let ownership: "unknown" | "owned" | "foreign" =
-		client.paneProcessInfo === undefined && client.paneHasAgent === undefined ? "owned" : "unknown";
+	let ownership: "unknown" | "owned" | "foreign" = "unknown";
 	/** True once any `pane.report_agent` succeeded or was aborted in flight (server may have applied it). */
 	let mayHoldPane = false;
 	/** True initially and after any failed or ambiguous send so recovery reclaims with a full report. */
@@ -272,15 +286,15 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 	};
 
 	const verifyOwnership = async (signal: AbortSignal): Promise<"owned" | "foreign"> => {
-		if (client.paneProcessInfo !== undefined) {
+		try {
 			const info = await client.paneProcessInfo(deps.coords.paneId, signal);
 			if (info.shellPid === process.pid || info.foregroundPids.includes(process.pid)) return "owned";
+			return (await client.paneHasAgent(deps.coords.paneId, signal)) ? "foreign" : "owned";
+		} catch (error) {
+			// An older herdr without pane.process_info or agent.list falls back once to the plain claim.
+			if (isUnknownMethodError(error)) return "owned";
+			throw error;
 		}
-		if (client.paneHasAgent !== undefined) {
-			const occupied = await client.paneHasAgent(deps.coords.paneId, signal);
-			if (occupied) return "foreign";
-		}
-		return "owned";
 	};
 
 	const pump = (): Promise<void> => {
