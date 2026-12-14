@@ -89,6 +89,8 @@ export interface TerminalEntry {
 	readonly cwd: string;
 	readonly focused: boolean;
 	readonly exited?: { readonly code: number };
+	/** The run a worker view shows, known for a view this process opened. */
+	readonly run?: string;
 	/** Present only for surfaces backed by a restricted remote-tab lane (detach-only close, no global discovery). */
 	readonly remoteLane?: true;
 }
@@ -108,7 +110,10 @@ export class TerminalRegistry {
 	private readonly surfaces = new Map<string, PantermSurface>();
 	private readonly foreignNames = new Map<string, string>();
 	/** Exact surface ids this process opened, mapped to the kind it launched them as and the folder it launched them in. */
-	private readonly opened = new Map<string, { readonly kind: TerminalKind; readonly cwd: string }>();
+	private readonly opened = new Map<
+		string,
+		{ readonly kind: TerminalKind; readonly cwd: string; readonly run?: string }
+	>();
 	private nextForeign = 1;
 
 	/** Replace the cached surfaces with a full `list` answer. */
@@ -120,8 +125,8 @@ export class TerminalRegistry {
 	}
 
 	/** Record ids this process opened, their launch kind and folder, so tags read back never relax policy on their own. */
-	markOpened(kind: TerminalKind, cwd: string, ...ids: string[]): void {
-		for (const id of ids) this.opened.set(id, { kind, cwd });
+	markOpened(launch: { kind: TerminalKind; cwd: string; run?: string }, ...ids: string[]): void {
+		for (const id of ids) this.opened.set(id, launch);
 	}
 
 	forget(id: string): void {
@@ -191,6 +196,7 @@ export class TerminalRegistry {
 		): TerminalEntry => {
 			const tag = tags.get(surface.id);
 			const exited = fields.pane?.exited ?? surface.exited;
+			const run = this.opened.get(fields.pane?.id ?? surface.id)?.run;
 			return {
 				name: fields.name,
 				kind: surface.kind,
@@ -212,6 +218,7 @@ export class TerminalRegistry {
 				cwd: fields.pane?.cwd || surface.cwd || this.opened.get(fields.pane?.id ?? surface.id)?.cwd || "",
 				focused: (this.surfaces.get(surface.tabId)?.focused ?? false) && (fields.pane ?? surface).focused,
 				...(exited !== undefined ? { exited } : {}),
+				...(run !== undefined ? { run } : {}),
 			};
 		};
 		for (const tab of this.surfaces.values()) {

@@ -17,8 +17,12 @@ import type { PantermSurface } from "../lib/panterm/control-types.js";
 import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import type { TerminalHost } from "../session-control/terminal-host.js";
 import type { TerminalEntry, TerminalSnapshot } from "../tools/terminal-registry.js";
+import type { DispatchBoardView } from "./dispatch-board.js";
+import type { DispatchBoardRow } from "./dispatch-row-model.js";
 import type { AgentTabs, AgentTabTarget } from "./sidebar-agents.js";
+import { rowSurfaceState } from "./sidebar-nav-model.js";
 import { clipPlain } from "./sidebar-popup.js";
+import { createWindowMapView } from "./window-map-view.js";
 
 const WORKER_PREFIX = "worker:";
 const SESSION_PREFIX = "session:";
@@ -26,6 +30,14 @@ const CONFIRM_NAME_CELLS = 40;
 
 interface AgentTabsDeps {
 	defaultCwd(): string;
+	sessionId(): string | null;
+	/** The runs the Agents hub lists, for the state of a run a tab shows. */
+	rows(): ReadonlyArray<DispatchBoardRow>;
+	/** The window map changed; repaint the views that read it. */
+	onMapChange(): void;
+	/** The Agents hub, whose `o` opens a run's worker tab or goes to the one it has (#68). */
+	board: Pick<DispatchBoardView, "setTabOpener">;
+	warn(text: string, key: string): void;
 	/** Operator confirmation before closing a tab this session did not open (or holding foreign panes). */
 	confirm?: (question: string, yes: string) => Promise<boolean>;
 }
@@ -198,19 +210,6 @@ function matchWorkerEntry(
 	return { reason: `No tab is open for worker "${agent.name}"; choose Open tab.` };
 }
 
-/** What `o` on an Agents hub run does: open that run's worker tab, or go to the one it has, and say why if it cannot (#68). */
-export function workerTabOpener(
-	tabs: AgentTabs,
-	warn: (text: string, key: string) => void,
-): (row: { readonly runId: string; readonly agentId: string; readonly taskSummary?: string }) => void {
-	return (row) => {
-		const name = row.taskSummary ? `${row.agentId}: ${row.taskSummary}` : row.agentId;
-		void tabs.open({ address: `${WORKER_PREFIX}${row.runId}`, name, ended: false }).then((problem) => {
-			if (problem !== null) warn(problem, `dispatch-board:tab:${row.runId}`);
-		});
-	};
-}
-
 /**
  * Build the {@link AgentTabs} seam over L2's {@link TerminalHost}, shared by the rail and the Agents hub so each finds
  * the tab the other opened; null outside a PanCode window with tab control.
@@ -218,6 +217,14 @@ export function workerTabOpener(
 export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsDeps): AgentTabs | null {
 	if (host === undefined || host.surfaceUnavailable !== null || !isPantermControlAvailable()) return null;
 	const openedByAddress = new Map<string, string>();
+	const map = createWindowMapView(host, {
+		sessionId: deps.sessionId,
+		runState: (runId) => {
+			const row = deps.rows().find((candidate) => candidate.runId === runId);
+			return row === undefined ? null : rowSurfaceState(row);
+		},
+		onChange: deps.onMapChange,
+	});
 
 	const find = async (agent: AgentTabTarget): Promise<MatchResult> => {
 		const listed = await host.snapshot();
@@ -237,7 +244,8 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 		return focused.ok ? null : focused.error;
 	};
 
-	return {
+	const tabs: AgentTabs = {
+		hasSurface: map.hasSurface,
 		async focus(agent) {
 			const matched = await find(agent);
 			if ("reason" in matched) return matched.reason;
@@ -325,4 +333,14 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 			return null;
 		},
 	};
+	deps.board.setTabOpener(
+		(row) => {
+			const name = row.taskSummary ? `${row.agentId}: ${row.taskSummary}` : row.agentId;
+			void tabs.open({ address: `${WORKER_PREFIX}${row.runId}`, name, ended: false }).then((problem) => {
+				if (problem !== null) deps.warn(problem, `dispatch-board:tab:${row.runId}`);
+			});
+		},
+		(row) => map.hasSurface(`${WORKER_PREFIX}${row.runId}`) === true,
+	);
+	return tabs;
 }

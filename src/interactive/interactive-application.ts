@@ -36,7 +36,7 @@ import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
 import { readSideRailWidth, rememberSideRailWidth } from "./side-rail-width.js";
-import { createAgentTabs, workerTabOpener } from "./sidebar-agent-tabs.js";
+import { createAgentTabs } from "./sidebar-agent-tabs.js";
 import { createAgentNav } from "./sidebar-agents.js";
 import { askOne, createGoalNav } from "./sidebar-goals.js";
 import { createSidebarNavController, sidebarThreadUsage } from "./sidebar-nav.js";
@@ -502,6 +502,11 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		: null;
 	const agentTabs = createAgentTabs(deps.terminalHost, {
 		defaultCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
+		sessionId: () => deps.session?.current()?.id ?? null,
+		rows: () => appPresentation.dispatchBoardStore.allLiveRows(),
+		onMapChange: () => tui.requestRender(),
+		board: appPresentation.dispatchBoard,
+		warn: (text, key) => notify("warning", text, key),
 		confirm: async (question, yes) =>
 			(
 				await askOne(
@@ -512,8 +517,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				)
 			)?.option === yes,
 	});
-	if (agentTabs !== null)
-		appPresentation.dispatchBoard.setTabOpener(workerTabOpener(agentTabs, (text, key) => notify("warning", text, key)));
 	agentNav = sidebarRail
 		? createAgentNav({
 				sessionId: () => deps.session?.current()?.id ?? null,
