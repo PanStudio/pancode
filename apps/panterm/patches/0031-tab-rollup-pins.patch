@@ -1,0 +1,290 @@
+Subject: [PATCH] panterm: roll pane states up to the tab
+
+A tab kept one status, so two programs in the panes of one tab wrote over
+each other and the last writer won. Each pane now keeps its own:
+`style-tab` with a pane id sets that pane's status (colour and pin stay
+the tab's and are refused for a pane), and an OSC 9;4 report marks the
+pane that sent it. The tab-level status stays for a tab id, for exit and
+for resume. The strip, the rail and `tab-style` show the most urgent of
+the tab and its live panes: waiting, then failed, working, done. Viewing
+a tab acknowledges done on both levels.
+---
+ frontends/rioterm/src/context/mod.rs          | 47 ++++++++++++++++++++------
+ frontends/rioterm/src/layout/mod.rs           | 10 ++++++
+ frontends/rioterm/src/panterm_control.rs      | 26 +++++++++++---
+ frontends/rioterm/src/panterm_tab.rs          | 15 ++++++++
+ frontends/rioterm/src/renderer/island.rs      | 23 ++++---------
+ frontends/rioterm/src/renderer/island/rail.rs |  6 ++--
+ 6 files changed, 93 insertions(+), 34 deletions(-)
+
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index 5a6b0c261bb85e721a8f4ef3dde852854e33da4e..98e6a94973c7706b7cb7a33e64faf1e69ec09b92 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -85,6 +85,9 @@ pub struct Context<T: EventListener> {
+     pub spawned_program: String,
+     /// The command exited and the pane is held open until a key press.
+     pub exited: bool,
++    /// What the program in this pane last said it is doing, by `style-tab`
++    /// with the pane's id or by OSC 9;4. The tab shows its panes' most urgent.
++    pub status: crate::panterm_tab::TabStatus,
+     /// Decoded exit status recorded when `RioEvent::ChildExited` arrives.
+     pub exit_status: Option<crate::panterm_exit::ChildExitStatus>,
+     io_thread: Option<JoinHandle<(Machine<teletypewriter::Pty, T>, performer::State)>>,
+@@ -316,6 +319,7 @@ fn create_dead_context_with_origin<T: rio_backend::event::EventListener>(
+         title_dirty: false,
+         spawned_program: String::new(),
+         exited: false,
++        status: Default::default(),
+         exit_status: None,
+         io_thread: None,
+     }
+@@ -584,6 +588,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             title_dirty: false,
+             spawned_program: spawned_program_name(config),
+             exited: false,
++            status: Default::default(),
+             exit_status: None,
+             io_thread,
+         };
+@@ -1663,6 +1668,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         self.contexts[index].style
+     }
+ 
++    /// A tab's style as the strip shows it: its own, with the most urgent
++    /// status among the tab and its panes.
++    #[inline]
++    pub fn shown_tab_style(&self, index: usize) -> crate::panterm_tab::TabStyle {
++        let grid = &self.contexts[index];
++        crate::panterm_tab::TabStyle {
++            status: grid.status(),
++            ..grid.style
++        }
++    }
++
+     pub fn saved_target(&self, index: usize) -> Option<&Target> {
+         self.contexts[index].current().workspace.offer()
+     }
+@@ -1809,8 +1825,16 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         use crate::panterm_tab::TabStatus;
+         let grid = &mut self.contexts[self.current_index];
+         let pane = grid.current();
+-        if grid.style.status == TabStatus::Done && !pane.exited && !pane.is_remote() {
+-            grid.style.status = TabStatus::Idle;
++        if !pane.exited && !pane.is_remote() {
++            if grid.style.status == TabStatus::Done {
++                grid.style.status = TabStatus::Idle;
++            }
++            for item in grid.contexts_mut().values_mut() {
++                let pane = item.context_mut();
++                if pane.status == TabStatus::Done {
++                    pane.status = TabStatus::Idle;
++                }
++            }
+         }
+         std::mem::replace(&mut grid.bell, false)
+     }
+@@ -1960,15 +1984,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         let Some(tab_index) = self.tab_index_for_route(route_id) else {
+             return false;
+         };
+-        let grid = &mut self.contexts[tab_index];
+-        // A held pane keeps the mark its exit left; nothing reports for it now.
+-        if grid
+-            .get_by_route_id(route_id)
+-            .is_some_and(|item| item.context().exited)
+-        {
+-            return false;
++        let pane = self.contexts[tab_index]
++            .contexts_mut()
++            .values_mut()
++            .map(|item| item.context_mut())
++            .find(|pane| pane.route_id == route_id);
++        // A held pane reports nothing more; its tab keeps the mark the exit left.
++        match pane {
++            Some(pane) if !pane.exited => {
++                std::mem::replace(&mut pane.status, status) != status
++            }
++            _ => false,
+         }
+-        std::mem::replace(&mut grid.style.status, status) != status
+     }
+ 
+     #[inline]
+diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
+index 91e5f5809b37e367471b4e6251dd6985c132b10d..96878da115c172195e8a3a10bcfcab8498a02e6e 100644
+--- a/frontends/rioterm/src/layout/mod.rs
++++ b/frontends/rioterm/src/layout/mod.rs
+@@ -284,6 +284,16 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+     }
+ 
+     #[inline]
++    /// The status the strip shows for this tab: the most urgent of its own
++    /// and its live panes'.
++    pub fn status(&self) -> crate::panterm_tab::TabStatus {
++        let panes = self.inner.values().map(|item| &item.val);
++        crate::panterm_tab::TabStatus::most_urgent(
++            std::iter::once(self.style.status)
++                .chain(panes.filter(|pane| !pane.exited).map(|pane| pane.status)),
++        )
++    }
++
+     /// The session that opened this tab, from PanCode's terminal tag
+     /// `<session>/<kind>/<name>`. Any other tag names no opener: a thread
+     /// tab's bare tag is the session that runs in it.
+diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
+index b5a1ac857c040308ea8de9dde16ee895dbd178f5..d76944d27151bf07f148ddaba1b759e6f7f1ccbf 100644
+--- a/frontends/rioterm/src/panterm_control.rs
++++ b/frontends/rioterm/src/panterm_control.rs
+@@ -24,6 +24,8 @@
+ //! - `style-tab`, `id`, `color`, `status`, `pinned`: update a tab. Empty fields leave that
+ //!   property alone. Color: default/red/orange/yellow/green/blue/purple. Status:
+ //!   idle/working/waiting/done/failed. Pinned: 0/1. Defaults: default, idle, 0.
++//!   A pane `id` takes a status only (`color` and `pinned` empty): the tab shows the most
++//!   urgent status among itself and its panes, and `tab-style` answers that.
+ //! - `tab-style`, `id`: `ok`, color, status, pinned. `list` and `events` keep their v2 shape.
+ //! - `workspace-target`, `pane`: `ok` for a normal launch, or `ok`, absolute folder,
+ //!   session id (empty for a folder) when a person explicitly activated a saved tab.
+@@ -1333,14 +1335,28 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+         }
+         ("tab-style", [id]) | ("style-tab", [id, _, _, _]) => {
+             let (route, index, node) = find(router, id)?;
+-            if node.is_some() {
+-                return Err(format!("{verb} names a tab"));
+-            }
+             let screen = &mut route.window.screen;
+-            let style = screen.ctx().tab_style(index);
+             let [_, color, status, pinned] = args else {
+-                return style.fields();
++                if node.is_some() {
++                    return Err("tab-style names a tab".into());
++                }
++                // What the strip shows: the most urgent of the tab and its panes.
++                return screen.ctx().shown_tab_style(index).fields();
+             };
++            if let Some(node) = node {
++                // A pane has a status of its own; colour and pin are its tab's.
++                if status.is_empty() || !color.is_empty() || !pinned.is_empty() {
++                    return Err("style-tab sets only the status of a pane".into());
++                }
++                let status = TabStyle::default().updated("", status, "")?.status;
++                let grid = &mut screen.ctx_mut().contexts_mut()[index];
++                grid.get_mut(node).ok_or("no pane")?.context_mut().status = status;
++                screen.mark_dirty();
++                changed();
++                route.request_redraw();
++                return Ok(Vec::new());
++            }
++            let style = screen.ctx().tab_style(index);
+             screen.set_tab_style(index, style.updated(color, status, pinned)?);
+             route.request_redraw();
+             Ok(Vec::new())
+diff --git a/frontends/rioterm/src/panterm_tab.rs b/frontends/rioterm/src/panterm_tab.rs
+index dff0ce16c39eb7eaa275c2fbeaed693ac6e3c9b6..2398f31c623e38892d78dc9d15bf86736202d17e 100644
+--- a/frontends/rioterm/src/panterm_tab.rs
++++ b/frontends/rioterm/src/panterm_tab.rs
+@@ -19,6 +19,21 @@ pub enum TabStatus {
+     Failed,
+ }
+ 
++impl TabStatus {
++    /// The state that most needs the person: waiting, then failed, working,
++    /// done. A tab shows this over its panes, a stack over its tabs.
++    pub fn most_urgent(states: impl IntoIterator<Item = TabStatus>) -> TabStatus {
++        let urgency = |status: &TabStatus| match status {
++            TabStatus::Idle => 0,
++            TabStatus::Done => 1,
++            TabStatus::Working => 2,
++            TabStatus::Failed => 3,
++            TabStatus::Waiting => 4,
++        };
++        states.into_iter().max_by_key(urgency).unwrap_or_default()
++    }
++}
++
+ /// An OSC 9;4 report with no successor for this long is taken back.
+ pub const PROGRESS_STALE_AFTER: std::time::Duration =
+     std::time::Duration::from_secs(15);
+diff --git a/frontends/rioterm/src/renderer/island.rs b/frontends/rioterm/src/renderer/island.rs
+index e295ed91cbc34c4568cbb9dbbb3ebd3722260ee6..712dd09c47da9eed78905825d7b065ea4f562a81 100644
+--- a/frontends/rioterm/src/renderer/island.rs
++++ b/frontends/rioterm/src/renderer/island.rs
+@@ -1144,19 +1144,10 @@ impl Island {
+         fills: &IslandFills,
+         bg_color: [f32; 4],
+     ) {
+-        let urgency = [
+-            TabStatus::Waiting,
+-            TabStatus::Failed,
+-            TabStatus::Working,
+-            TabStatus::Done,
+-        ];
+-        let status = urgency
+-            .into_iter()
+-            .find(|status| {
+-                tabs.clone()
+-                    .any(|at| context_manager.tab_style(at).status == *status)
+-            })
+-            .unwrap_or(TabStatus::Idle);
++        let status = TabStatus::most_urgent(
++            tabs.clone()
++                .map(|at| context_manager.shown_tab_style(at).status),
++        );
+         let style = TabStyle {
+             status,
+             ..TabStyle::default()
+@@ -1216,7 +1207,7 @@ impl Island {
+         for counted in [TabStatus::Waiting, TabStatus::Working] {
+             let members = tabs
+                 .clone()
+-                .filter(|&tab| context_manager.tab_style(tab).status == counted)
++                .filter(|&tab| context_manager.shown_tab_style(tab).status == counted)
+                 .count();
+             if members == 0 || iw < 36.0 {
+                 continue;
+@@ -1631,7 +1622,7 @@ impl Island {
+             // leaves the width of the window to spend on the title, and no
+             // fill to carry a custom colour, which moves to the text.
+             let single = num_tabs == 1;
+-            let style = context_manager.tab_style(tab_index);
++            let style = context_manager.shown_tab_style(tab_index);
+             let mut swatch = style.color;
+             if !is_active {
+                 if let Some(color) = &mut swatch {
+@@ -1880,7 +1871,7 @@ impl Island {
+                 11,
+             );
+ 
+-            let style = context_manager.tab_style(drag_idx);
++            let style = context_manager.shown_tab_style(drag_idx);
+             let ink = style
+                 .color
+                 .map(swatch_ink)
+diff --git a/frontends/rioterm/src/renderer/island/rail.rs b/frontends/rioterm/src/renderer/island/rail.rs
+index bd61df7e3292f19debd5573fcbae27cdfe3176c4..6ba715b92de2a40bcef4db29a3a21f00630a5257 100644
+--- a/frontends/rioterm/src/renderer/island/rail.rs
++++ b/frontends/rioterm/src/renderer/island/rail.rs
+@@ -87,12 +87,12 @@ fn rows(tabs: &ContextManager<EventProxy>, view: View) -> Vec<usize> {
+         let mb = row_meta(tabs, b);
+         let prio_a = view == View::Home
+             && !matches!(
+-                tabs.tab_style(a).status,
++                tabs.shown_tab_style(a).status,
+                 TabStatus::Failed | TabStatus::Waiting
+             );
+         let prio_b = view == View::Home
+             && !matches!(
+-                tabs.tab_style(b).status,
++                tabs.shown_tab_style(b).status,
+                 TabStatus::Failed | TabStatus::Waiting
+             );
+         let key_a = (
+@@ -210,7 +210,7 @@ pub(super) fn draw(
+             continue;
+         };
+         let y = FIRST + slot as f32 * ROW;
+-        let style = tabs.tab_style(index);
++        let style = tabs.shown_tab_style(index);
+         if selected == index {
+             surface.rounded_rect(
+                 None,
