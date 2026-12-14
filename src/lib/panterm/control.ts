@@ -44,6 +44,7 @@ import type {
 	PantermSplitRequest,
 	PantermSshWorkspaceBindRequest,
 	PantermSshWorkspaceTargetResult,
+	PantermPaneRect,
 	PantermSurface,
 	PantermSurfaceKind,
 	PantermTabStatus,
@@ -641,12 +642,14 @@ function isSurfaceKind(value: string | undefined): value is PantermSurfaceKind {
 	return value === "tab" || value === "pane";
 }
 
-function parseSurfaces(values: ReadonlyArray<string>): PantermSurface[] | null {
-	if (values.length % RECORD_FIELDS !== 0) return null;
+/** Records of `fields` fields each: the nine `list` answers, or `list-all`'s ten, which end in the hidden flag. */
+function parseSurfaces(values: ReadonlyArray<string>, fields: number = RECORD_FIELDS): PantermSurface[] | null {
+	if (values.length % fields !== 0) return null;
 	const surfaces: PantermSurface[] = [];
-	for (let at = 0; at < values.length; at += RECORD_FIELDS) {
-		const [kind, id, tabId, focused, title, cwd, pid, exit, tag] = values.slice(at, at + RECORD_FIELDS);
+	for (let at = 0; at < values.length; at += fields) {
+		const [kind, id, tabId, focused, title, cwd, pid, exit, tag, hidden] = values.slice(at, at + fields);
 		if (!isSurfaceKind(kind) || !id || !tabId || (focused !== "0" && focused !== "1")) return null;
+		if (fields > RECORD_FIELDS && hidden !== "0" && hidden !== "1") return null;
 		if (title === undefined || cwd === undefined || tag === undefined) return null;
 		if (pid === undefined || (pid !== "" && !/^\d+$/u.test(pid))) return null;
 		if (exit === undefined || (exit !== "" && !INTEGER.test(exit))) return null;
@@ -660,6 +663,7 @@ function parseSurfaces(values: ReadonlyArray<string>): PantermSurface[] | null {
 			focused: focused === "1",
 			...(exit !== "" ? { exited: { code: Number(exit) } } : {}),
 			...(tag !== "" ? { tag } : {}),
+			...(hidden === "1" ? { hidden: true as const } : {}),
 		});
 	}
 	return surfaces;
@@ -675,6 +679,7 @@ function parseEvent(fields: ReadonlyArray<string>): PantermEvent | null {
 		const [id, code] = rest;
 		return rest.length === 2 && id && INTEGER.test(code ?? "") ? { type, id, code: Number(code) } : null;
 	}
+	if (type === "hidden" || type === "shown") return rest.length === 1 && rest[0] ? { type, id: rest[0] } : null;
 	const [kind, id, value] = rest;
 	if (!isSurfaceKind(kind) || !id) return null;
 	if (type === "focus" && rest.length === 2) return { type, kind, id };
@@ -691,6 +696,38 @@ export async function listPantermSurfaces(
 	if (!reply.ok) return reply;
 	const surfaces = parseSurfaces(reply.value);
 	return surfaces !== null ? { ok: true, surfaces } : failure("failed", "malformed window control reply");
+}
+
+/**
+ * Every tab and pane with the hidden ones (#63): `list`, then each hidden tab with its panes, marked `hidden`. A
+ * window that knows no hidden tabs refuses the request and is listed as it always was.
+ */
+export async function listPantermWindow(
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ surfaces: PantermSurface[] }>> {
+	const reply = await sendPantermControl(["list-all"], options);
+	if (!reply.ok) return reply.kind === "refused" ? await listPantermSurfaces(options) : reply;
+	const surfaces = parseSurfaces(reply.value, RECORD_FIELDS + 1);
+	return surfaces !== null ? { ok: true, surfaces } : failure("failed", "malformed window control reply");
+}
+
+const RECT_FIELDS = 5;
+
+/** Where every pane of every visible tab sits in its tab, for telling what is left of, right of, above or below what. */
+export async function layoutPantermPanes(
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ panes: PantermPaneRect[] }>> {
+	const reply = await sendPantermControl(["layout"], options);
+	if (!reply.ok) return reply;
+	const panes: PantermPaneRect[] = [];
+	for (let at = 0; at < reply.value.length; at += RECT_FIELDS) {
+		const [paneId, ...numbers] = reply.value.slice(at, at + RECT_FIELDS);
+		if (!paneId || numbers.length !== RECT_FIELDS - 1 || numbers.some((value) => !/^\d+$/u.test(value)))
+			return failure("failed", "malformed window control reply");
+		const [x, y, width, height] = numbers.map(Number) as [number, number, number, number];
+		panes.push({ paneId, x, y, width, height });
+	}
+	return { ok: true, panes };
 }
 
 /** Every open PanTerm tab in tab order across windows, or `null` when unavailable or malformed. */
@@ -721,7 +758,7 @@ function launchFields(
 	return { ok: true, fields: [String(env.length), ...env, ...command] };
 }
 
-/** Open a tab in the focused PanTerm window; answers the tab's id and its first pane's. */
+/** Open a tab in the focused PanTerm window, in the strip or hidden; answers the tab's id and its first pane's. */
 export async function openPantermTab(
 	input: PantermOpenTabRequest,
 	options: PantermControlOptions = {},
@@ -729,7 +766,13 @@ export async function openPantermTab(
 	const launch = launchFields(input);
 	if (!launch.ok) return launch;
 	const reply = await sendPantermControl(
-		["open-tab", input.cwd ?? "", input.title ?? "", input.tag ?? "", ...launch.fields],
+		[
+			input.hidden === true ? "open-tab-hidden" : "open-tab",
+			input.cwd ?? "",
+			input.title ?? "",
+			input.tag ?? "",
+			...launch.fields,
+		],
 		options,
 	);
 	if (!reply.ok) return reply;
@@ -779,6 +822,16 @@ export function closePantermSurface(id: string, options: PantermControlOptions =
 	return sendSurfaceRequest("close", id, [], options);
 }
 
+/** Take a tab out of the strip; what runs in it keeps running (#63). PanTerm refuses a window's last visible tab. */
+export function hidePantermTab(tabId: string, options: PantermControlOptions = {}): Promise<PantermControlResult> {
+	return sendSurfaceRequest("hide", tabId, [], options);
+}
+
+/** Put a hidden tab back in the strip, without selecting it. */
+export function showPantermTab(tabId: string, options: PantermControlOptions = {}): Promise<PantermControlResult> {
+	return sendSurfaceRequest("show", tabId, [], options);
+}
+
 /** Select a tab or pane and raise its PanTerm window, unless that window is hidden (tray or `--hidden`). */
 export function focusPantermTab(id: string, options: PantermControlOptions = {}): Promise<PantermControlResult> {
 	return sendSurfaceRequest("focus", id, [], options);
@@ -793,13 +846,16 @@ export function titlePantermTab(
 	return sendSurfaceRequest("title", tabId, [title], options);
 }
 
-/** Set the status mark a tab carries in the strip, leaving its color and pin alone. */
+/**
+ * Set the status mark a tab carries in the strip, leaving its color and pin alone. `id` is a tab, or one pane of it:
+ * the window then shows the tab the most urgent state among its panes.
+ */
 export function markPantermTab(
-	tabId: string,
+	id: string,
 	status: PantermTabStatus,
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult> {
-	return sendSurfaceRequest("style-tab", tabId, ["", status, ""], options);
+	return sendSurfaceRequest("style-tab", id, ["", status, ""], options);
 }
 
 /** Set a pane's share of its split (PanTerm clamps to 0.1..0.9). */
@@ -1368,7 +1424,7 @@ function openEventStream(transport: Transport, timeoutMs: number): EventStream {
 }
 
 /**
- * Hear PanTerm's events (opened, closed, exited, focus, title) until `unsubscribe` or the stream ends, when
+ * Hear PanTerm's events (opened, closed, exited, focus, title, hidden, shown) until `unsubscribe` or the stream ends, when
  * `onEnd` says why (PanTerm exited, the relay died). Subscribe before listing, so the list misses no change.
  * The stream never holds PanCode's event loop open.
  */
