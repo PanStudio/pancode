@@ -10,7 +10,7 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - Install on native Windows in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 22.19 or newer): `npm install -g @panstudio/pancode`
 - Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
-- Current release: v0.9.10. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Current release: v0.9.11. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
 
 ## Start
 
@@ -97,16 +97,16 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 
 ## Research
 
-- [Drivers: model routes and the prompt cache](https://pancode.dev/research/drivers.html): How PanCode shapes requests for provider prompt caches and attributes cache breaks, with source links and planned evaluation work.
+- [Drivers: model routes and the prompt cache](https://pancode.dev/research/drivers.html): How PanCode shapes requests for provider prompt caches and attributes cache breaks, with source links and known limits.
 - [Memory: retain, recall and summarize](https://pancode.dev/research/memory.html): How PanCode evicts stale tool output, recalls removed blocks, and builds checkpoint summaries, with source links and room to improve.
 - [Scheduling: bound and grade worker runs](https://pancode.dev/research/scheduling.html): How PanCode bounds worker permissions, grades obligations, and coordinates review gates, councils, and competing runs.
 - [Protection: containment and approvals](https://pancode.dev/research/protection.html): How PanCode layers fixed safety blocks, OS sandboxing, workspace snapshots, and a tool-free safety judge across tools and agents.
 - [Accounting: checks and completion records](https://pancode.dev/research/accounting.html): How PanCode tracks check freshness across edits, seals run journals, and separates measured usage from estimates.
-- [Where can a small decision model help?](https://pancode.dev/research/system-one-decisions.html): Architecture and planned evaluation for routing typed filter and triage questions to a fast opt-in decision model alongside chat.
+- [Where can a small decision model help?](https://pancode.dev/research/system-one-decisions.html): Architecture and early observations for routing typed filter and triage questions to a fast opt-in decision model alongside chat.
 - [What does a sealed run record prove?](https://pancode.dev/research/sealed-run-records.html): How SHA-256 run journals and content-free share archives support offline verification and reproducible agent evaluations.
-- [Can memory stop a mistake from recurring?](https://pancode.dev/research/proactive-memory.html): How PanCode's approved repository lessons and automatic promotion gates work, and the study planned to measure their impact.
+- [Can memory stop a mistake from recurring?](https://pancode.dev/research/proactive-memory.html): How PanCode's approved repository lessons and automatic promotion gates work, and what is still unknown about their effect.
 - [Which facts survive a context summary?](https://pancode.dev/research/context-and-retrieval.html): How structural eviction, checkpoint summaries, and local semantic search trade off prompt size, cache hits, and retained constraints.
-- [When is more than one agent worth it?](https://pancode.dev/research/fleets-and-local-models.html): Architecture and planned comparative study for single-agent runs versus reviewed builders, councils, and competing local workers.
+- [When is more than one agent worth it?](https://pancode.dev/research/fleets-and-local-models.html): Architecture and open questions for single-agent runs versus reviewed builders, councils, and competing local workers.
 - [Can a check catch a wrong numerical change?](https://pancode.dev/research/scientific-and-hpc-workflows.html): How pre-registered tolerances, reference checks, and PanStore provenance apply to scientific software and cluster workflows.
 
 ## Optional

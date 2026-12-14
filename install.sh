@@ -8,8 +8,9 @@
 #   curl -fsSL https://pancode.dev/install.sh | sh -s -- --version 0.9.0
 #
 # What it does, in order:
-#   1. Detects OS, CPU and C library (glibc version or musl) and picks the
-#      bundle built for them.
+#   1. Detects the OS, CPU and glibc version and picks the bundle built for
+#      them: Linux x64 on glibc 2.28 or newer, or an Apple Silicon Mac. Any
+#      other system is told to install the npm package.
 #   2. Reads the channel's version from pancode.dev and that release's
 #      SHA256SUMS from GitHub, downloads the bundle and verifies its SHA-256.
 #      A mismatch stops the install.
@@ -55,9 +56,9 @@ Install PanCode with the Node.js it runs on. No root, no system Node.
 
 Options:
   --version <spec>      PanCode version: an exact version such as 0.9.0, or
-                        latest or beta. Default: the --channel. An exact
-                        version pins the install. Env: PANCODE_VERSION
-  --channel <name>      latest (default) or beta. Env: PANCODE_CHANNEL
+                        latest. Default: the --channel. An exact version pins
+                        the install. Env: PANCODE_VERSION
+  --channel <name>      latest (default). Env: PANCODE_CHANNEL
   --leave-prerelease    With the latest channel, move from an active pre-release
                         to stable even when stable is older. Without it, a
                         channel older than the active version is refused.
@@ -101,11 +102,9 @@ Options:
 
 Environment:
   PANCODE_RELEASE_MIRROR  Base URL (https:// or file://) of a mirror laid out as
-                          <base>/channel/<latest|beta> and
+                          <base>/channel/latest and
                           <base>/v<version>/<release asset>
-  PANCODE_TARGET          Force a bundle: linux-x64, linux-arm64,
-                          linux-x64-glibc-217, linux-x64-musl, linux-arm64-musl,
-                          darwin-x64, darwin-arm64
+  PANCODE_TARGET          Force a bundle: linux-x64 or darwin-arm64
 
 Remove everything later with:
   pancode uninstall
@@ -177,13 +176,11 @@ validate_version() {
 		printf '%s\n' "$spec"
 		return 0
 	fi
-	case "$spec" in
-		latest | beta)
-			printf '%s\n' "$spec"
-			return 0
-			;;
-	esac
-	fail "invalid --version '$1'; use an exact version such as 0.9.0, or latest or beta"
+	if [ "$spec" = latest ]; then
+		printf '%s\n' "$spec"
+		return 0
+	fi
+	fail "invalid --version '$1'; use an exact version such as 0.9.0, or latest"
 }
 
 refuse_sudo() {
@@ -195,12 +192,82 @@ refuse_sudo() {
 	fi
 }
 
+# Prints a distro package-install command for the given package names on Linux.
+# Prints nothing on macOS so callers keep their existing messages there.
+install_command() {
+	[ "${os:-}" = linux ] || return 0
+	ic_file=""
+	if [ -r /etc/os-release ]; then
+		ic_file=/etc/os-release
+	elif [ -r /usr/lib/os-release ]; then
+		ic_file=/usr/lib/os-release
+	fi
+	ic_id=""
+	ic_like=""
+	if [ -n "$ic_file" ]; then
+		while IFS= read -r ic_line || [ -n "$ic_line" ]; do
+			case "$ic_line" in
+				ID=*) ic_id="${ic_line#ID=}" ;;
+				ID_LIKE=*) ic_like="${ic_line#ID_LIKE=}" ;;
+			esac
+		done <"$ic_file"
+	fi
+	ic_id="$(printf '%s' "$ic_id" | tr 'A-Z' 'a-z' 2>/dev/null | tr -cd 'a-z0-9._ -' 2>/dev/null || printf '%s' "$ic_id")"
+	ic_like="$(printf '%s' "$ic_like" | tr 'A-Z' 'a-z' 2>/dev/null | tr -cd 'a-z0-9._ -' 2>/dev/null || printf '%s' "$ic_like")"
+	ic_cmd=""
+	for ic_tok in $ic_id $ic_like; do
+		case "$ic_tok" in
+			debian | ubuntu) ic_cmd="apt-get install -y $*" ;;
+			fedora | rhel | centos | rocky | alma | almalinux) ic_cmd="dnf install -y $*" ;;
+			arch | archlinux | manjaro) ic_cmd="pacman -S --needed $*" ;;
+			opensuse* | suse | sles) ic_cmd="zypper install -y $*" ;;
+			alpine) ic_cmd="apk add $*" ;;
+		esac
+		[ -z "$ic_cmd" ] || break
+	done
+	if [ -z "$ic_cmd" ]; then
+		printf "your package manager's install for: %s\n" "$*"
+		return 0
+	fi
+	if [ "$(id -u 2>/dev/null || echo 1)" = 0 ]; then
+		printf '%s\n' "$ic_cmd"
+	elif have sudo; then
+		printf 'sudo %s\n' "$ic_cmd"
+	else
+		printf 'as root: %s\n' "$ic_cmd"
+	fi
+}
+
+require_unpack_tool() {
+	have "$1" && return 0
+	tool_cmd="$(install_command "$2")"
+	if [ -n "$tool_cmd" ]; then
+		fail "$1 was not found (needed to unpack the bundle); install it with: $tool_cmd"
+	fi
+	fail "$1 was not found; it is needed to unpack the bundle"
+}
+
+require_sha256_tool() {
+	if have sha256sum || have shasum || have openssl; then
+		return 0
+	fi
+	sha_cmd="$(install_command coreutils)"
+	if [ -n "$sha_cmd" ]; then
+		fail "no SHA-256 tool found (sha256sum, shasum or openssl); install one with: $sha_cmd"
+	fi
+	fail "no SHA-256 tool found (sha256sum, shasum or openssl); one is needed to verify downloads"
+}
+
 pick_downloader() {
 	if have curl; then
 		downloader=curl
 	elif have wget; then
 		downloader=wget
 	else
+		dl_cmd="$(install_command curl ca-certificates)"
+		if [ -n "$dl_cmd" ]; then
+			fail "curl was not found; install it with: $dl_cmd, or copy a bundle here and pass --bundle <file>"
+		fi
 		fail "neither curl nor wget was found; install one, or fetch a bundle by hand and pass --bundle"
 	fi
 }
@@ -231,13 +298,24 @@ download() {
 }
 
 # Why the last download failed: "not found" when the server or mirror has no
-# such file (HTTP 404), else the downloader's last line of complaint.
+# such file (HTTP 404), "no ca certificates" on a Linux TLS trust failure, else
+# the downloader's last line of complaint.
 download_failure() {
 	if grep -Eq 'returned error: 404|ERROR 404|^not found$' "$work/download.err" 2>/dev/null; then
 		echo "not found"
+	elif [ "${os:-}" = linux ] && grep -Eiq 'trust anchors|SSL certificate problem|certificate verify|certificate file|unable to get local issuer|CA file|ca-certificates\.crt|ca-bundle\.crt|cannot verify|Unable to locally verify' "$work/download.err" 2>/dev/null; then
+		echo "no ca certificates"
 	else
 		sed '/^[[:space:]]*$/d' "$work/download.err" 2>/dev/null | tail -n 1 | sed 's/^curl: ([0-9]*) //'
 	fi
+}
+
+fail_if_no_ca() {
+	[ "$1" = "no ca certificates" ] || return 0
+	ca_cmd="$(install_command ca-certificates)"
+	[ -n "$ca_cmd" ] || return 0
+	ca_suffix="${3:-}"
+	fail "$2: this system has no CA certificates, so HTTPS downloads fail; install them with: $ca_cmd${ca_suffix:+; $ca_suffix}"
 }
 
 sha256_of() {
@@ -248,66 +326,45 @@ sha256_of() {
 	elif have openssl; then
 		openssl dgst -sha256 "$1" | awk '{print $NF}'
 	else
-		fail "no SHA-256 tool found (sha256sum, shasum or openssl); one is needed to verify downloads"
+		require_sha256_tool
 	fi
 }
 
 detect_platform() {
-	case "$(uname -s 2>/dev/null || echo unknown)" in
+	os="$(uname -s 2>/dev/null || echo unknown)"
+	case "$os" in
 		Linux) os=linux ;;
 		Darwin) os=darwin ;;
 		MINGW* | MSYS* | CYGWIN*) fail "this installer targets Linux and macOS; on Windows, run in PowerShell: irm https://pancode.dev/install.ps1 | iex" ;;
-		*) fail "unsupported operating system: $(uname -s 2>/dev/null || echo unknown). Supported: Linux and macOS." ;;
 	esac
-	case "$(uname -m 2>/dev/null || echo unknown)" in
+	arch="$(uname -m 2>/dev/null || echo unknown)"
+	case "$arch" in
 		x86_64 | amd64) arch=x64 ;;
 		aarch64 | arm64) arch=arm64 ;;
-		*) fail "unsupported CPU: $(uname -m). Supported: x86_64 and arm64. Install Node $NODE_MIN or newer yourself (conda-forge builds more CPUs), then: npm install -g $NPM_PACKAGE" ;;
 	esac
 	# An x64 shell under Rosetta on Apple silicon should still get native Node.
 	if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
 		arch=arm64
 	fi
-	libc=""
 	glibc=""
 	[ "$os" = linux ] || return 0
-	# Ask glibc first: only glibc answers GNU_LIBC_VERSION, while a glibc host
-	# can also carry the musl loader (Debian's musl package installs
-	# /lib/ld-musl-*.so.1) and must still get a glibc Node.
+	# Only glibc names a version here: getconf first, then the first line of its ldd. musl leaves it empty.
 	glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')" || glibc=""
-	if [ -n "$glibc" ]; then
-		libc=glibc
-		return 0
-	fi
-	if ls /lib/ld-musl-*.so.1 >/dev/null 2>&1 || (ldd --version 2>&1 | grep -qi musl); then
-		libc=musl
-		return 0
-	fi
-	libc=glibc
-	glibc="$(ldd --version 2>&1 | head -n 1 | grep -Eo '[0-9]+\.[0-9]+' | tail -n 1)" || glibc=""
-	[ -n "$glibc" ] || fail "could not determine the glibc version (getconf GNU_LIBC_VERSION and ldd --version both failed); set PANCODE_TARGET to pick a bundle"
+	[ -n "$glibc" ] || glibc="$(ldd --version 2>&1 | head -n 1 | grep -Eo '[0-9]+\.[0-9]+' | tail -n 1)" || glibc=""
 }
 
-# Sets target, the bundle built for this OS, CPU and C library.
+# Sets target, the bundle built for this system. Every other system is refused with the npm route.
 select_target() {
-	if [ -n "${PANCODE_TARGET:-}" ]; then
-		target="$PANCODE_TARGET"
-	elif [ "$os" = darwin ]; then
-		target="darwin-$arch"
-	elif [ "$libc" = musl ]; then
-		target="linux-$arch-musl"
-	elif version_ge "$glibc" 2.28; then
-		target="linux-$arch"
-	elif [ "$arch" = x64 ] && version_ge "$glibc" 2.17; then
-		target="linux-x64-glibc-217"
-	elif [ "$arch" = arm64 ]; then
-		fail "glibc $glibc is older than 2.28, which arm64 Node.js builds need, and no older-glibc arm64 bundle exists. Use conda-forge nodejs (conda create -n node -c conda-forge 'nodejs>=22'), then run npm install -g $NPM_PACKAGE with that Node."
-	else
-		fail "glibc $glibc is older than 2.17, the oldest any Node.js 22+ build supports"
+	target="${PANCODE_TARGET:-}"
+	if [ -z "$target" ]; then
+		case "$os-$arch" in
+			darwin-arm64) target=darwin-arm64 ;;
+			linux-x64) if version_ge "$glibc" 2.28; then target=linux-x64; fi ;;
+		esac
 	fi
 	case "$target" in
-		linux-x64 | linux-arm64 | linux-x64-glibc-217 | linux-x64-musl | linux-arm64-musl | darwin-x64 | darwin-arm64) ;;
-		*) fail "unknown bundle target '$target'; see --help for PANCODE_TARGET values" ;;
+		linux-x64 | darwin-arm64) ;;
+		*) fail "no PanCode bundle for ${target:-$os $arch${glibc:+ with glibc $glibc}}; bundles cover Linux x64 on glibc 2.28 or newer and Apple Silicon Macs. Install Node $NODE_MIN or newer yourself, then: npm install -g $NPM_PACKAGE" ;;
 	esac
 }
 
@@ -315,6 +372,7 @@ select_target() {
 resolve_channel() {
 	download "$channel_base/$1" "$work/channel" || {
 		why="$(download_failure)"
+		fail_if_no_ca "$why" "could not read $channel_base/$1"
 		fail "could not read $channel_base/$1${why:+ ($why)}; check the network or proxy (https_proxy), pass --version <exact version>, or set PANCODE_RELEASE_MIRROR"
 	}
 	resolved="$(head -n 1 "$work/channel" | tr -d ' \r')"
@@ -355,6 +413,7 @@ fetch_bundle() {
 			[ "$version" != "$1" ] || hint="; check the version, or leave out --version to install the latest release"
 			fail "PanCode $1 is not published at $release_base (it has no v$1/SHA256SUMS)$hint"
 		fi
+		fail_if_no_ca "$why" "could not read $release_base/v$1/SHA256SUMS"
 		fail "could not read $release_base/v$1/SHA256SUMS${why:+ ($why)}; check the network or proxy (https_proxy)"
 	fi
 	expected="$(awk -v file="$asset" '$2 == file || $2 == "*" file {print $1; exit}' "$work/SHA256SUMS")"
@@ -362,6 +421,7 @@ fetch_bundle() {
 	log "downloading $asset"
 	download "$release_base/v$1/$asset" "$work/$asset" || {
 		why="$(download_failure)"
+		fail_if_no_ca "$why" "could not download $release_base/v$1/$asset"
 		fail "could not download $release_base/v$1/$asset${why:+ ($why)}"
 	}
 	actual="$(sha256_of "$work/$asset")"
@@ -372,13 +432,7 @@ fetch_bundle() {
 
 check_node_runs() {
 	if ! ran="$("$node_bin" -e 'process.stdout.write(process.versions.node)' 2>"$work/node.err")"; then
-		detail="$(head -n 3 "$work/node.err")"
-		hint=""
-		case "$detail" in
-			*GLIBC* | *libstdc* | *CXXABI*) hint=" This bundle needs a newer C or C++ runtime than this system has; on x64, PANCODE_TARGET=linux-x64-glibc-217 selects the older-glibc bundle." ;;
-		esac
-		if [ "$libc" = musl ]; then hint=" musl bundles need libstdc++ and libgcc (apk add libstdc++)."; fi
-		fail "the bundled Node at $node_bin does not run: $detail.$hint"
+		fail "the bundled Node at $node_bin does not run: $(head -n 3 "$work/node.err"). Install Node $NODE_MIN or newer yourself, then: npm install -g $NPM_PACKAGE"
 	fi
 	ok "Node v$ran runs ($target)"
 }
@@ -814,8 +868,8 @@ EOF
 # Decides whether and where PanTerm is provisioned on this host:
 #   - Linux x64 (glibc >= 2.28): <data>/tools/panterm/<version>/panterm
 #   - WSL x64: %LOCALAPPDATA%\PanCode\PanTerm\panterm.exe (Windows side)
-#   - macOS (arm64, x64): <data>/tools/panterm/<version>/bundle.noindex/PanTerm.app
-#   - Linux glibc < 2.28, musl, arm64 (and WSL arm64): skipped; default terminal fallback
+#   - Apple Silicon macOS: <data>/tools/panterm/<version>/bundle.noindex/PanTerm.app
+#   - a forced PANCODE_TARGET that does not match this host: skipped; default terminal fallback
 plan_panterm() {
 	panterm_mode=none
 	panterm_target=""
@@ -833,7 +887,7 @@ plan_panterm() {
 	case "$os" in
 		darwin)
 			case "$target" in
-				darwin-arm64 | darwin-x64)
+				darwin-arm64)
 					panterm_mode=darwin
 					panterm_target="$target"
 					panterm_ext=tar.gz
@@ -843,14 +897,14 @@ plan_panterm() {
 			esac
 			;;
 		linux)
-			if is_wsl_host && [ "$arch" = x64 ] && { [ -z "${PANCODE_TARGET:-}" ] || [ "$target" = linux-x64 ]; }; then
+			if is_wsl_host && [ "$arch" = x64 ] && [ "$target" = linux-x64 ]; then
 				panterm_mode=wsl
 				panterm_target=win-x64
 				panterm_ext=zip
 				panterm_bin_name=panterm.exe
 				return 0
 			fi
-			if [ "$target" = linux-x64 ] && [ "$arch" = x64 ] && [ "$libc" = glibc ] && version_ge "$glibc" 2.28; then
+			if [ "$target" = linux-x64 ] && [ "$arch" = x64 ] && version_ge "$glibc" 2.28; then
 				panterm_mode=linux
 				panterm_target=linux-x64
 				panterm_ext=tar.gz
@@ -933,6 +987,7 @@ fetch_panterm() {
 		fi
 		download "$release_base/v$resolved/$panterm_asset" "$work/$panterm_asset" || {
 			why="$(download_failure)"
+			fail_if_no_ca "$why" "could not download a PanCode component" "nothing was installed"
 			fail "could not download a PanCode component${why:+ ($why)}; nothing was installed"
 		}
 		pt_actual="$(sha256_of "$work/$panterm_asset")"
@@ -1222,7 +1277,7 @@ function isThinMachOForCpu(buf, expectedCpu) {
 }
 
 function isMachOForTarget(buf, targetName) {
-	const expectedCpu = targetName === "darwin-arm64" ? 0x0100000c : (targetName === "darwin-x64" ? 0x01000007 : 0);
+	const expectedCpu = targetName === "darwin-arm64" ? 0x0100000c : 0;
 	if (!expectedCpu || !buf || buf.length < 8) return false;
 	if (isThinMachOForCpu(buf, expectedCpu)) return true;
 	const magic = buf.readUInt32BE(0);
@@ -1927,8 +1982,8 @@ main() {
 	done
 
 	case "$channel" in
-		latest | beta) ;;
-		*) fail "--channel must be latest or beta, got '$channel'" ;;
+		latest) ;;
+		*) fail "--channel must be latest, got '$channel'" ;;
 	esac
 	case "$install_gui" in
 		0 | 1 | ask) ;;
@@ -1943,7 +1998,6 @@ main() {
 	else
 		version="$channel"
 	fi
-	case "$version" in latest | beta) channel="$version" ;; esac
 	if [ "$leave_prerelease" = 1 ] && [ "$version" != latest ]; then
 		fail "--leave-prerelease only moves to the latest channel, not $version"
 	fi
@@ -1984,7 +2038,7 @@ main() {
 		source_label="PanCode $version for $target from $release_base"
 	fi
 
-	log "platform:     $os-$arch${libc:+ ($libc${glibc:+ $glibc})}"
+	log "platform:     $os-$arch${glibc:+ (glibc $glibc)}"
 	log "bundle:       $source_label"
 	log "install root: $install_root"
 	log "launcher:     $launcher"
@@ -2008,13 +2062,14 @@ main() {
 		return 0
 	fi
 
-	have tar || fail "tar was not found; it is needed to unpack the bundle"
-	have gzip || fail "gzip was not found; it is needed to unpack the bundle"
+	require_unpack_tool tar tar
+	require_unpack_tool gzip gzip
 	# A local bundle and a file:// mirror are read with cp.
 	case "${bundle_file:+local}$release_base" in
 		local* | file://*) ;;
 		*) pick_downloader ;;
 	esac
+	[ -n "$bundle_file" ] || require_sha256_tool
 	check_writable_dir "install dir" "$install_root" "--install-dir or PANCODE_INSTALL_DIR"
 	check_writable_dir "bin dir" "$bin_dir" "--bin-dir or PANCODE_BIN_DIR"
 	check_existing_launcher
@@ -2041,14 +2096,13 @@ main() {
 	work="$(mktemp -d "$install_root/.work.XXXXXX")" || fail "could not create a work directory under $install_root"
 
 	if [ -z "$bundle_file" ]; then
-		case "$version" in
-			latest | beta)
-				resolved="$(resolve_channel "$version")"
-				guard_downgrade "$resolved"
-				log "resolved $channel to $resolved"
-				;;
-			*) resolved="$version" ;;
-		esac
+		if [ "$version" = latest ]; then
+			resolved="$(resolve_channel "$version")"
+			guard_downgrade "$resolved"
+			log "resolved $channel to $resolved"
+		else
+			resolved="$version"
+		fi
 		fetch_bundle "$resolved"
 	fi
 	fetch_panterm

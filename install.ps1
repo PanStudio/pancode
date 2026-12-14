@@ -21,13 +21,13 @@
 # bundled Node with your arguments unchanged; a .cmd would pass them through
 # cmd.exe, which expands %NAME% in them.
 # It reads the channel's version from pancode.dev and that release's
-# SHA256SUMS from GitHub, downloads the win-x64 or win-arm64 bundle, verifies
+# SHA256SUMS from GitHub, downloads the win-x64 bundle, verifies
 # its SHA-256, and adds the launcher to the user PATH and the current
 # PowerShell session on interactive installs by default. Use -NoModifyPath
 # (or PANCODE_MODIFY_PATH=0) to opt out; non-interactive installs keep PATH
 # unchanged unless -ModifyPath (or PANCODE_MODIFY_PATH=1).
 # PANCODE_RELEASE_MIRROR names a mirror laid out as
-# <base>/channel/<latest|beta> and <base>/v<version>/<release asset>.
+# <base>/channel/latest and <base>/v<version>/<release asset>.
 #
 # Everything runs inside Install-Pancode, called on the last line, so a
 # truncated download fails to parse and runs nothing.
@@ -165,7 +165,7 @@ function Install-Pancode {
 	}
 	function Test-DesktopSession { (Test-InteractiveTerminal) -and -not ($env:SSH_CONNECTION -or $env:SSH_TTY -or $env:SSH_CLIENT) }
 
-	if ($Options.Channel -notin @("latest", "beta")) { Fail "-Channel must be latest or beta, got '$($Options.Channel)'" }
+	if ($Options.Channel -ne "latest") { Fail "-Channel must be latest, got '$($Options.Channel)'" }
 	if ($env:PANCODE_MODIFY_PATH -and $env:PANCODE_MODIFY_PATH -notin @("0", "1")) { Fail "PANCODE_MODIFY_PATH must be 1 or 0, got '$($env:PANCODE_MODIFY_PATH)'" }
 	if ($env:PANCODE_INSTALL_GUI -and $env:PANCODE_INSTALL_GUI -notin @("0", "1")) { Fail "PANCODE_INSTALL_GUI must be 1 or 0, got '$($env:PANCODE_INSTALL_GUI)'" }
 	$installGui = if ($Options.NoGui) { "0" } elseif ($Options.Gui) { "1" } elseif ($env:PANCODE_INSTALL_GUI) { $env:PANCODE_INSTALL_GUI } else { "ask" }
@@ -173,22 +173,18 @@ function Install-Pancode {
 	$spec = $Options.Channel
 	if ($Options.Version) {
 		$v = $Options.Version -replace "^v(?=\d)", ""
-		if ($v -notmatch "^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$" -and $v -notin @("latest", "beta")) {
-			Fail "invalid -Version '$($Options.Version)'; use an exact version such as 0.9.0, or latest or beta"
+		if ($v -notmatch "^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$" -and $v -ne "latest") {
+			Fail "invalid -Version '$($Options.Version)'; use an exact version such as 0.9.0, or latest"
 		}
 		$spec = $v
 	}
 
-	if ($spec -in @("latest", "beta")) { $Options.Channel = $spec }
 	if ($Options.LeavePrerelease -and $spec -ne "latest") { Fail "-LeavePrerelease only moves to the latest channel, not $spec" }
 	if ($Options.Bundle -and $Options.IncludeClaudeSdk) { Fail "-IncludeClaudeSdk installs the Claude Agent SDK from npm, and a -Bundle install makes no network call; install without it, then run 'pancode programs install claude-sdk' when online" }
 
 	$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-	$build = switch ($arch) {
-		"AMD64" { "win-x64" }
-		"ARM64" { "win-arm64" }
-		default { Fail "unsupported CPU '$arch'; Node.js ships win-x64 and win-arm64" }
-	}
+	if ($arch -ne "AMD64") { Fail "no PanCode bundle for Windows on $arch; the bundle covers Windows x64. Install Node.js yourself, then: npm install -g $PackageName" }
+	$build = "win-x64"
 	$installRoot = if ($Options.InstallDir) { $Options.InstallDir } elseif ($env:PANCODE_HOME) { Join-Path $env:PANCODE_HOME "install" } else { Join-Path $env:LOCALAPPDATA "pancode\install" }
 	$binDir = if ($Options.BinDir) { $Options.BinDir } else { Join-Path $env:USERPROFILE ".local\bin" }
 	# Resolve against the PowerShell location: [IO.Path]::GetFullPath uses the
@@ -204,7 +200,6 @@ function Install-Pancode {
 		$appData = if ($env:APPDATA -and $env:APPDATA.Trim()) { $env:APPDATA.Trim() } else { Join-Path $env:USERPROFILE "AppData\Roaming" }
 		return (Get-AbsolutePath (Join-Path $appData "pancode\data"))
 	}
-	$pantermSupported = ($build -eq "win-x64")
 	$pantermDataRoot = Get-PancodeDataDir
 	function Test-PantermAlreadyInstalled([string]$Dir, [string]$BinName, [string]$ExpectedArchiveSha) {
 		$receiptPath = Join-Path $Dir "pancode-install.json"
@@ -259,9 +254,6 @@ function Install-Pancode {
 		}
 		Say "would unpack the bundle into $installRoot\versions\<version>"
 		Say "would run pancode upgrade --post-install (which restores any SDK components configured connections need)"
-		if (-not $pantermSupported) {
-			Say "PanCode will open in your terminal"
-		}
 		if ($modifyPath) {
 			Say "would add $binDir to your user PATH if not already present (use -NoModifyPath or PANCODE_MODIFY_PATH=0 to skip)"
 		}
@@ -364,7 +356,7 @@ function Install-Pancode {
 			$bundleFile = $bundleSource
 		} else {
 			$resolved = $spec
-			if ($spec -in @("latest", "beta")) {
+			if ($spec -eq "latest") {
 				$channelFile = Join-Path $work "channel"
 				try { Get-File "$ChannelBase/$spec" $channelFile } catch { Fail "could not read $ChannelBase/$spec ($(Get-DownloadFailure $_)); check the network or proxy (HTTPS_PROXY), pass -Version <exact version>, or set PANCODE_RELEASE_MIRROR" }
 				$resolved = ([string](Get-Content -LiteralPath $channelFile -TotalCount 1)).Trim()
@@ -418,9 +410,7 @@ function Install-Pancode {
 		$pantermInstallDir = $null
 		$pantermReused = $false
 		$pantermChanged = $false
-		if (-not $pantermSupported) {
-			Say "PanCode will open in your terminal"
-		} elseif (-not $Options.Bundle) {
+		if (-not $Options.Bundle) {
 			$ptMatches = @()
 			foreach ($line in Get-Content -LiteralPath $sums) {
 				$cleanLine = $line.TrimEnd("`r")
@@ -601,7 +591,7 @@ function Install-Pancode {
 
 		# Unpack verified PanTerm into <data>\tools\panterm\<version>\panterm.exe before post-install and GUI
 		# background/Start Menu setup so both find and target PanTerm (I-6 d/e).
-		if ($pantermSupported -and -not $pantermReused -and $pantermArchive) {
+		if (-not $pantermReused -and $pantermArchive) {
 			$ptScript = Join-Path $work "install-panterm.cjs"
 			$ptCode = @'
 const fs = require("node:fs");
