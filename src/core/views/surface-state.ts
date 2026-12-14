@@ -9,6 +9,14 @@
 /** `waiting` is waiting on the person; `done` and `failed` say how the last work ended. */
 export type SurfaceState = "idle" | "working" | "waiting" | "done" | "failed";
 
+/** A session's own turn in the same set: in flight, parked on the person, or neither. */
+export type TurnSurfaceState = Extract<SurfaceState, "idle" | "working" | "waiting">;
+
+/** The state in words, wherever a list spells it out beside the mark. */
+export function surfaceStateWords(state: SurfaceState): string {
+	return state === "waiting" ? "waiting for input" : state;
+}
+
 /**
  * A session's state from the lane state its heartbeat publishes. One that publishes none, such as a headless run, is
  * working; one that ended reads as done.

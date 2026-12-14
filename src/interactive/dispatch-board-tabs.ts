@@ -5,7 +5,7 @@
  * hidden tabs (#63) are one list under the runs whose rows take the hub's own keys. Only a PanCode window with tab
  * control wires the port; without it the hub lists runs as it always did.
  */
-import type { SurfaceState } from "../core/views/surface-state.js";
+import { type SurfaceState, surfaceStateWords } from "../core/views/surface-state.js";
 import { matchesKey, truncateToWidth } from "../engine/tui.js";
 import { boardRule } from "./dispatch-board-items.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
@@ -59,7 +59,7 @@ function hiddenTabLines(
 		...window.map((tab) => {
 			const selected = tab.id === selectedId;
 			const mark = RAIL_MARKS[STATE_MARK[tab.state ?? "idle"]];
-			const facts = [tab.runs, tab.state === "waiting" ? "waiting for input" : tab.state, tab.folder];
+			const facts = [tab.runs, tab.state === null ? null : surfaceStateWords(tab.state), tab.folder];
 			const lead = `${selected ? theme.fg("selectedOption", GLYPH.cursor) : " "} ${theme.fg(mark.tone, mark.glyph)} `;
 			const name = selected ? theme.style("selectedOption", tab.name, { bold: true }) : tab.name;
 			const rest = theme.fg("annotation", `${SEP}${facts.filter((fact) => fact).join(SEP)}`);

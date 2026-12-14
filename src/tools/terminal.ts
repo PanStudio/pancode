@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { SurfaceState } from "../core/views/surface-state.js";
+import { runSurfaceState, type SurfaceState, surfaceStateWords } from "../core/views/surface-state.js";
 import { type LedgerSnapshot, readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { PantermPaneRect } from "../lib/panterm/control-types.js";
 import type { TerminalFailure } from "../session-control/terminal-host.js";
@@ -41,8 +41,8 @@ function ledgerRunState(): (runId: string) => SurfaceState | null {
 		ledger = readLedgerSnapshot(ledger);
 		const run = ledger.runs.find((candidate) => candidate.id === runId);
 		if (run === undefined) return null;
-		if (run.status === "queued" || run.status === "running" || run.status === "stale") return "working";
-		return run.status === "completed" ? "done" : "failed";
+		const ended = run.status !== "queued" && run.status !== "running" && run.status !== "stale";
+		return runSurfaceState({ ended, clean: run.status === "completed", needsInput: false });
 	};
 }
 
@@ -58,7 +58,7 @@ function entryLine(entry: TerminalEntry, seen: VisibleSurface): string {
 		entry.kind,
 		owner,
 		...(seen.runs !== null && !entry.self ? [`runs ${seen.runs}`] : []),
-		...(seen.state !== null ? [seen.state === "waiting" ? "waiting for input" : seen.state] : []),
+		...(seen.state !== null ? [surfaceStateWords(seen.state)] : []),
 		...(entry.exited !== undefined ? [`exited ${entry.exited.code}`] : []),
 		...(entry.focused ? ["focused"] : []),
 		...(seen.hidden ? ["hidden"] : []),

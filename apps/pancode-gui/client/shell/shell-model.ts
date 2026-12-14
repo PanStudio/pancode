@@ -6,6 +6,7 @@
 // holds everything an operator inspects or configures, so the first thing a new person sees is a
 // task list and a composer, not ten equally weighted destinations.
 
+import type { SurfaceState } from "../../../../src/core/views/surface-state.js";
 import type { SessionOverviewItem } from "../../contracts/session-overview.js";
 import type { LiveElsewhere, SessionSnapshot, SessionSummary } from "../../contracts/sessions.js";
 import { isAwaitingAnswer } from "../chat/permission-state.js";
@@ -86,6 +87,17 @@ export function taskState(
 	if (last?.status === "running") return last.queued ? "waiting" : "working";
 	if (last?.status === "failed") return "failed";
 	return "idle";
+}
+
+/**
+ * A task's state in the set every PanCode surface marks (#65), so a session draws one mark here, in the window's
+ * tab strip and in the terminal's rail. The task's own words stay finer: an approval and a question both wait on
+ * the person, and a turn queued for a slot or a paused task is idle.
+ */
+export function taskSurfaceState(state: TaskState): SurfaceState {
+	if (state === "working" || state === "starting") return "working";
+	if (state === "approval" || state === "question" || state === "unknown") return "waiting";
+	return state === "failed" ? "failed" : "idle";
 }
 
 const ACTIVE_STATES: ReadonlySet<TaskState> = new Set<TaskState>([

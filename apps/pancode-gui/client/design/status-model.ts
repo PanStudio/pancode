@@ -27,10 +27,12 @@ export const STATUS_GLYPHS = {
 export function toneForOutcome(outcome: string | null | undefined): StatusTone {
 	switch (outcome) {
 		case "running":
+		case "working":
 		case "streaming":
 		case "in_progress":
 			return "running";
 		case "completed":
+		case "done":
 		case "success":
 		case "healthy":
 		case "verified":
