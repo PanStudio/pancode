@@ -53,6 +53,7 @@ import {
 	terminateRequestPath,
 } from "../lib/heartbeat/heartbeat.js";
 import { cleanupManagedRemoteTabForOwner, stopLiveSessionOwner } from "../lib/heartbeat/session-stop.js";
+import { findManagedRemoteTabForOwner } from "../lib/herdr/remote-tab-host.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { leafUsage } from "./lib/help.js";
 import { jsonDocument, jsonFailure, writeJson } from "./lib/json-out.js";
@@ -65,6 +66,7 @@ const USAGE = `usage: pancode ${leafUsage(sessionLeaves, "session list")}
        pancode ${leafUsage(sessionLeaves, "session start")}
        pancode ${leafUsage(sessionLeaves, "session inspect")}
        pancode ${leafUsage(sessionLeaves, "session attach")}
+       pancode ${leafUsage(sessionLeaves, "session reattach")}
        pancode ${leafUsage(sessionLeaves, "session terminate")}
        pancode ${leafUsage(sessionLeaves, "session history")}
        pancode ${leafUsage(sessionLeaves, "session show")}
@@ -76,6 +78,8 @@ const USAGE = `usage: pancode ${leafUsage(sessionLeaves, "session list")}
        pancode session remove <session> [--yes|-y] [--json]
        pancode ${leafUsage(sessionLeaves, "session compact")}
 <session> is an id, a unique id prefix or a session name in this directory; --all-projects widens reads only.
+attach opens a reduced view. reattach returns to the full terminal started with --persist (Linux with herdr).
+Use the id from session list. Over SSH: ssh -t <host> pancode session reattach <id>
 prompts writes only your prompts as Markdown; without <session> it takes every session in this directory.
 remove asks first; --yes skips the question and never removes a session open elsewhere or one with forks.
 compact summarizes older history with the /context compact route and refuses a session open elsewhere.
@@ -97,7 +101,12 @@ export async function runSessionCommand(args: ReadonlyArray<string>): Promise<nu
 	const [sub, ...rest] = args;
 	const historyVerb = sub !== undefined && HISTORY_VERBS.has(sub);
 	if (
-		(sub === "list" || sub === "start" || sub === "inspect" || sub === "terminate" || historyVerb) &&
+		(sub === "list" ||
+			sub === "start" ||
+			sub === "inspect" ||
+			sub === "terminate" ||
+			sub === "reattach" ||
+			historyVerb) &&
 		(rest.includes("--help") || rest.includes("-h"))
 	) {
 		process.stdout.write(USAGE);
@@ -112,6 +121,14 @@ export async function runSessionCommand(args: ReadonlyArray<string>): Promise<nu
 	if (sub === "inspect") return runInspect(rest);
 	if (sub === "terminate") return runTerminate(rest);
 	if (sub === "attach") return (await import("./session-attach.js")).runSessionAttach(rest);
+	if (sub === "reattach") {
+		const [id] = rest;
+		if (rest.length !== 1 || !id || id.startsWith("-") || !isSafeSessionSelector(id)) {
+			process.stderr.write(`usage: pancode ${leafUsage(sessionLeaves, "session reattach")}\n`);
+			return 2;
+		}
+		return (await import("./remote-tab.js")).runPersistentTerminal({ id });
+	}
 	if (sub === undefined || sub === "--help" || sub === "-h") {
 		process.stdout.write(USAGE);
 		return sub === undefined ? 2 : 0;
@@ -120,9 +137,18 @@ export async function runSessionCommand(args: ReadonlyArray<string>): Promise<nu
 	return 2;
 }
 
+function persistent(view: LiveSessionView): boolean {
+	return (
+		view.record.surface === "tui" &&
+		ownerOnThisHost(view) === "alive" &&
+		findManagedRemoteTabForOwner(view.record) !== null
+	);
+}
+
 function stateOf(view: LiveSessionView): string {
 	const state = view.terminateRequested ? "terminating" : view.stale ? `stale ${formatWaitClock(view.ageMs)}` : "live";
-	return view.skewMs > HEARTBEAT_SKEW_MS ? `${state} skew ${formatWaitClock(view.skewMs)}` : state;
+	const label = persistent(view) ? `${state} persistent` : state;
+	return view.skewMs > HEARTBEAT_SKEW_MS ? `${label} skew ${formatWaitClock(view.skewMs)}` : label;
 }
 
 function activitySummaryOf(view: LiveSessionView): string {
@@ -171,6 +197,7 @@ function projectUnifiedSessionRow(entry: WorkspaceSessionEntry): Record<string, 
 		live: isLive,
 		saved: saved !== null,
 		attachAvailable: live !== null ? attachSocketReady(entry.id) : false,
+		persistent: live !== null && persistent(live),
 		startedAt: liveRecord?.startedAt ?? saved?.createdAt ?? entry.lastActivityAt,
 		createdAt: saved?.createdAt ?? liveRecord?.startedAt ?? entry.lastActivityAt,
 		endedAt: saved?.endedAt ?? null,
@@ -341,6 +368,7 @@ function runList(args: ReadonlyArray<string>): number {
 					skewMs: Math.round(view.skewMs),
 					state: view.terminateRequested ? "terminating" : view.stale ? "stale" : "live",
 					attachAvailable: attachSocketReady(view.record.id),
+					persistent: persistent(view),
 					control: liveOwnerControl(view, {
 						host: view.record.host,
 						pid: view.record.pid,
@@ -538,6 +566,7 @@ function runInspect(args: ReadonlyArray<string>): number {
 					owner,
 					terminateRequested: view.terminateRequested,
 					attachAvailable,
+					persistent: persistent(view),
 					activity: record.activity ?? null,
 				},
 				clockOffsetMs,

@@ -4,7 +4,7 @@ import { defineCommandSpec, type LeafFlagsSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["session"],
-	summary: "list, attach, inspect, export, list prompts, fork, compact, rename, remove or terminate sessions",
+	summary: "list, attach, reattach, inspect, export, list prompts, fork, compact, rename, remove or terminate sessions",
 	hidden: false,
 });
 
@@ -72,6 +72,14 @@ export const leaves = [
 		summary: "",
 		hidden: false,
 		usage: "session prompts [<session>] [--out <path>] [--all-projects] [--json]",
+	}),
+	defineCommandSpec({
+		path: ["session", "reattach"],
+		summary: "return to the full persistent terminal (Linux with herdr)",
+		hidden: false,
+		usage: "session reattach <id>",
+		longRunning: true,
+		effects: ["read", "write-local"],
 	}),
 	defineCommandSpec({
 		path: ["session", "rename"],

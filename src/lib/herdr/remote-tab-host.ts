@@ -161,8 +161,8 @@ export interface RemoteTabCreateOptions {
 	readonly herdrBinary?: string;
 	readonly env?: NodeJS.ProcessEnv;
 	/**
-	 * In-process override for controlled host integration probes; never exposed
-	 * on any CLI flag, wire request, or environment variable.
+	 * Fixed local PanCode launch for --persist or controlled integration probes.
+	 * A remote request never supplies a launcher.
 	 */
 	readonly managedLaunchArgv?: readonly [string, ...string[]];
 }
@@ -1316,9 +1316,10 @@ export async function attachRemoteTabHostSession(
 			status.reason ? `remote tab '${ref}' is unknown (${status.reason})` : `remote tab '${ref}' is unknown`,
 		);
 	}
-	if (status.status === "ended" || status.herdrSession === null || status.paneId === null) {
+	if (status.status === "ended" || status.herdrSession === null || status.paneId === null || status.livePid === null) {
 		return reply(false, "ended", REMOTE_TAB_EXIT_CODES.ended, `remote tab '${ref}' has ended`);
 	}
+	const owner = { host: ownerIdentity().host, pid: status.livePid, birth: processBirthToken(status.livePid) };
 
 	const leaseResult = await acquireRemoteTabLease(ref);
 	if (!leaseResult.acquired) {
@@ -1403,7 +1404,9 @@ export async function attachRemoteTabHostSession(
 
 	const after = await inspectRemoteTabHostSession(ref, { env });
 	if (after.status === "ended") {
-		await endRemoteTabHostSession(ref, { herdrBinary, env });
+		// Normal TUI quit leaves no live pane for endRemoteTabHostSession to verify (#73).
+		const ended = await finalizeManagedRemoteTabForOwner(ref, owner, { herdrBinary, env });
+		if (!ended.ok) return reply(false, "failed", REMOTE_TAB_EXIT_CODES.failed, ended.error);
 		return reply(true, "ended", REMOTE_TAB_EXIT_CODES.ok);
 	}
 	if (deliberateDetach) return reply(true, "detached", REMOTE_TAB_EXIT_CODES.ok);

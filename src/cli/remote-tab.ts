@@ -9,6 +9,8 @@
  * commands or env accepted).
  */
 
+import { relaunchScript } from "../core/relaunch-script.js";
+import { liveSessionView, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
 import {
 	attachRemoteTabHostSession,
 	cleanupManagedRemoteTabs,
@@ -16,6 +18,7 @@ import {
 	detachRemoteTabHostSession,
 	endRemoteTabHostSession,
 	fenceDeadRemoteTabViewer,
+	findManagedRemoteTabForOwner,
 	inspectRemoteTabHostSession,
 	listManagedRemoteTabs,
 	REMOTE_TAB_EXIT_CODES,
@@ -24,6 +27,7 @@ import {
 	resolveManagedPancodeCliEntry,
 } from "../lib/herdr/remote-tab-host.js";
 import { buildRemoteTabHostArgv, runRemoteTabViewerLoop } from "../lib/panterm/remote-tab.js";
+import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { runRemoteLaneBridge } from "./remote-lane.js";
 
@@ -33,6 +37,40 @@ const USAGE = `usage: pancode remote-tab <identity|create|attach|status|detach|e
 
 function writeJson(value: unknown): void {
 	process.stdout.write(`${JSON.stringify(value)}\n`);
+}
+
+export async function runPersistentTerminal(request: { args: readonly string[] } | { id: string }): Promise<number> {
+	const label = "id" in request ? "session reattach" : "--persist";
+	const refuse = (message: string): number => {
+		process.stderr.write(`pancode ${label}: ${message}\n`);
+		return 1;
+	};
+	if (process.platform !== "linux") return refuse("persistent terminals require Linux with herdr");
+	const herdrBinary = findExecutableOnPath("herdr");
+	if (!herdrBinary) return refuse("herdr is required but was not found on PATH");
+	if (!process.stdin.isTTY || !process.stdout.isTTY)
+		return refuse("an interactive terminal is required; use ssh -t for a remote terminal");
+	let ref: string;
+	if ("id" in request) {
+		const live = liveSessionView(request.id);
+		if (!live || live.terminateRequested || ownerOnThisHost(live) !== "alive")
+			return refuse("no live session with that id on this host; see pancode session list");
+		const managed = live.record.surface === "tui" ? findManagedRemoteTabForOwner(live.record) : null;
+		if (!managed) return refuse("this session has no persistent terminal; start one with pancode --persist");
+		ref = managed;
+	} else {
+		const created = await createRemoteTabHostSession({
+			cwd: process.cwd(),
+			herdrBinary,
+			env: { ...process.env, PANCODE_INTERACTIVE: "1" },
+			managedLaunchArgv: [process.execPath, relaunchScript(resolveManagedPancodeCliEntry()), ...request.args],
+		});
+		if (!created.ok) return refuse(created.error);
+		ref = created.ref;
+	}
+	const result = await attachRemoteTabHostSession(ref, { herdrBinary });
+	if (!result.ok) process.stderr.write(`pancode ${label}: ${result.error ?? result.outcome}\n`);
+	return result.exitCode;
 }
 
 function parsePositiveInt(raw: string, flag: string): number | null {
