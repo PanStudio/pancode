@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { updateSettings } from "../core/config.js";
+import { plainHttpWarning } from "../core/project-connection-urls.js";
 import { qrMatrix } from "../core/qr.js";
 import { effectiveSettings } from "../core/settings-layers.js";
 import { terminalBackground } from "../core/terminal-background.js";
@@ -236,11 +237,13 @@ export async function offerComputers(wizard: SetupPicker, computers: readonly My
 								if (wizard.host?.cancelled()) break;
 								const model = route.model ?? route.connection.defaultModel;
 								const modelSuffix = model ? ` (${model})` : "";
+								const httpWarning = plainHttpWarning(route.connection.url ?? route.source, route.connection.id);
 								const answer = await askSetup(
 									wizard,
 									[
 										`Add ${route.runtime.displayName} on ${id}${modelSuffix} as a connection?`,
 										`Address: ${route.source}. Saved as a connection without changing your current chat route.`,
+										...(httpWarning ? [`Warning: ${httpWarning}`] : []),
 									],
 									[
 										{ label: "Yes, add connection", value: true },

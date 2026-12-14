@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createTwoFilesPatch } from "diff";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
 import { settingsValuesEqual } from "../core/config.js";
+import { plainHttpWarning } from "../core/project-connection-urls.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { type RouteEntryValue, setRoute } from "../core/route-layers.js";
 import { parseRouteTable } from "../core/routes.js";
@@ -423,7 +424,15 @@ function runPreview(
 			"after",
 			fileName,
 		);
-		const preview = parsed.batch ? unifiedDiff : boundPreviewLines(summaryLines, 20, "more changed values");
+		const transportWarnings = effectiveChanges.flatMap((change) => {
+			if (change.kind !== "connection") return [];
+			const warning = plainHttpWarning(change.connection.url, change.id);
+			return warning === null ? [] : [`warning: ${warning}`];
+		});
+		const basePreview = parsed.batch ? unifiedDiff : boundPreviewLines(summaryLines, 20, "more changed values");
+		const warningBlock =
+			transportWarnings.length > 0 ? boundPreviewLines(transportWarnings, 10, "more transport warnings") : "";
+		const preview = warningBlock ? `${basePreview}\n${warningBlock}` : basePreview;
 		const routing = paths.some(isFleetRoutingPath) ? ` ${ROUTING_PIN_HINT}` : "";
 		if (blocked !== null) {
 			state.pending = null;

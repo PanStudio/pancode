@@ -183,7 +183,7 @@ function Install-Pancode {
 	if ($Options.Bundle -and $Options.IncludeClaudeSdk) { Fail "-IncludeClaudeSdk installs the Claude Agent SDK from npm, and a -Bundle install makes no network call; install without it, then run 'pancode programs install claude-sdk' when online" }
 
 	$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-	if ($arch -ne "AMD64") { Fail "no PanCode bundle for Windows on $arch; the bundle covers Windows x64. Install Node.js yourself, then: npm install -g $PackageName" }
+	if ($arch -ne "AMD64") { Fail "no PanCode bundle for Windows on $arch; the bundle covers Windows x64. Install Node.js 24.7.0 or newer yourself, then: npm install -g $PackageName" }
 	$build = "win-x64"
 	$installRoot = if ($Options.InstallDir) { $Options.InstallDir } elseif ($env:PANCODE_HOME) { Join-Path $env:PANCODE_HOME "install" } else { Join-Path $env:LOCALAPPDATA "pancode\install" }
 	$binDir = if ($Options.BinDir) { $Options.BinDir } else { Join-Path $env:USERPROFILE ".local\bin" }

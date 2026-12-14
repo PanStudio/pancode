@@ -9,8 +9,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-/** The Node majors the `ci (22)` and `ci (24)` jobs test. */
-const QUALIFIED_MAJORS = ["22", "24"];
+/** The Node major the `ci (24)` job tests. */
+const QUALIFIED_MAJORS = ["24"];
 
 const root = resolve(import.meta.dirname, "../..");
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));

@@ -188,7 +188,7 @@ function wrapUsage(line: string): string[] {
 /** Engines floor from package.json; npm only warns on EBADENGINE, so the CLI
  * states the requirement itself instead of failing with an arbitrary syntax
  * or API error on old Node versions. */
-const MIN_NODE = [22, 19, 0] as const;
+const MIN_NODE = [24, 7, 0] as const;
 
 interface CliBootOptions {
 	apiKey?: string;
@@ -237,7 +237,7 @@ function nodeVersionError(): { message: string; detail: string } | null {
 			return {
 				message: `PanCode requires Node.js >=${MIN_NODE.join(".")}; this is ${process.versions.node}.`,
 				detail:
-					"Distro and cluster module Node builds are often older. Install PanCode with its own Node, no root needed: curl -fsSL https://pancode.dev/install.sh | sh. Or set PANCODE_NODE to a Node 22.19+ binary, or install one with nvm, fnm or conda-forge and reinstall with its npm.",
+					"Distro and cluster module Node builds are often older. Install PanCode with its own Node, no root needed: curl -fsSL https://pancode.dev/install.sh | sh. Or upgrade Node to 24.7+ (nvm install 24, fnm install 24, or conda-forge nodejs) and reinstall with that Node's npm, or set PANCODE_NODE to a Node 24.7+ binary.",
 			};
 		}
 	}

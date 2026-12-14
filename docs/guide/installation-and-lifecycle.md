@@ -16,7 +16,7 @@ On Windows, run `irm https://pancode.dev/install.ps1 | iex` in PowerShell. Both 
 PanCode installs with `scripts/install.sh` (or `scripts/install.ps1` on Windows), which unpacks a bundle that carries its own Node.js; from the npm registry as
 `@panstudio/pancode` using npm, pnpm, or Bun; or from a source checkout using the
 pinned pnpm workflow. The [README quick start](../../README.md#get-started) covers
-installing and first run. The package routes require Node.js `>=22.19.0`,
+installing and first run. The package routes require Node.js `>=24.7.0`,
 including installations managed by Bun; the installer satisfies that itself. On
 an older Node, the package's `pancode` command says so before loading anything
 else and names the installer, or a newer Node given by `PANCODE_NODE`.
@@ -73,7 +73,7 @@ a package registry when you install. A bundle is about 85 MB and unpacks to abou
 | `darwin-arm64` | Apple Silicon macOS; an x64 shell under Rosetta gets it too |
 | `win-x64` | Windows x64, installed by `install.ps1` |
 
-On any other system (Linux on ARM, an older glibc or musl, an Intel Mac, Windows on ARM) the installer stops and names the npm route: install Node.js 22.19 or newer yourself, then `npm install -g @panstudio/pancode`.
+On any other system (Linux on ARM, an older glibc or musl, an Intel Mac, Windows on ARM) the installer stops and names the npm route: install Node.js 24.7 or newer yourself, then `npm install -g @panstudio/pancode`.
 
 Every bundle comes with the PanCode window: `linux-x64` on native Linux, `win-x64` on native Windows and for a `linux-x64` install under WSL, and `darwin-arm64` on macOS. An npm install runs PanCode in your own terminal.
 

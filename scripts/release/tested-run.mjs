@@ -36,7 +36,6 @@ const REQUIRED_JOBS = [
 	"panterm (macos)",
 	"panterm (linux, windows)",
 	"build",
-	"ci (22)",
 	"ci (24)",
 	...TARGETS.map((target) => `install (${target})`),
 ];

@@ -6,7 +6,7 @@ Written for PanCode 0.9.9. The host is any machine PanCode can reach over SSH, s
 
 ::: needs
 - Key-based, noninteractive SSH from the laptop to the host, with the host key already in `known_hosts`.
-- Node.js 22.19 or newer and npm on the host's noninteractive SSH `PATH`.
+- Node.js 24.7 or newer and npm on the host's noninteractive SSH `PATH`.
 - The project as a Git checkout on a branch, committed and clean, on the laptop.
 - A model route the worker can use from the host.
 :::

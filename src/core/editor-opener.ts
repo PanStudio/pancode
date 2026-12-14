@@ -8,7 +8,7 @@
  * Every path lookup and process launch goes through injectable seams so tests never
  * start a real editor window. On Windows, VS Code family `.cmd` shims are resolved to
  * their underlying Electron binary + `cli.js` with `ELECTRON_RUN_AS_NODE=1`, avoiding
- * both Node 22/24's `EINVAL` on direct `.cmd` spawns and `cmd.exe` argument parsing.
+ * both Node 24's `EINVAL` on direct `.cmd` spawns and `cmd.exe` argument parsing.
  */
 
 import { existsSync, readFileSync } from "node:fs";

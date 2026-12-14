@@ -8,7 +8,7 @@ private: PanCode bundles it at build time and never publishes it on its own.
 
 ## Install
 
-The extension API comes with the `@panstudio/pancode` npm package, which needs Node 22.19 or later, and its source is licensed
+The extension API comes with the `@panstudio/pancode` npm package, which needs Node 24.7 or later, and its source is licensed
 Apache-2.0.
 
 ```bash

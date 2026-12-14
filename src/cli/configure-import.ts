@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings, updateSettings } from "../core/config.js";
-import { isLoopbackUrl } from "../core/project-connection-urls.js";
+import { plainHttpWarning } from "../core/project-connection-urls.js";
 import { agentsRoute, applyCallRoutes, mainRoute } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import { validateSettings } from "../core/settings-validate.js";
@@ -175,26 +175,6 @@ export function parseSetupFile(text: string): SetupFileParse {
 	};
 }
 
-function isPrivateHost(url: string): boolean {
-	if (isLoopbackUrl(url)) return true;
-	let host: string;
-	try {
-		host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/gu, "");
-	} catch {
-		return false;
-	}
-	if (/^10\./u.test(host) || /^192\.168\./u.test(host) || /^169\.254\./u.test(host)) return true;
-	if (/^172\.(1[6-9]|2\d|3[01])\./u.test(host)) return true;
-	return /^f[cd][0-9a-f]{2}:/u.test(host) || /^fe80:/u.test(host);
-}
-
-/** A plain-http address that leaves this machine and its private network sends prompts in the clear. */
-function plainHttpWarning(connection: ConnectionDescriptor): string | null {
-	if (connection.url === undefined || !connection.url.startsWith("http://") || isPrivateHost(connection.url))
-		return null;
-	return `warning: ${connection.id} uses plain http to a public address; prompts and keys cross the network unencrypted`;
-}
-
 interface ImportPlan {
 	added: ConnectionDescriptor[];
 	replaced: ConnectionDescriptor[];
@@ -322,8 +302,8 @@ function describePlan(file: SetupFile, plan: ImportPlan): string[] {
 		lines.push(`  ${verb(connection)} connection ${connection.id} (${connection.runtime})`);
 		lines.push(`    prompts go to ${connection.url ?? "the provider's default address"}`);
 		lines.push(`    model ${connection.defaultModel ?? "not set"}; ${keySource(connection)}`);
-		const warning = plainHttpWarning(connection);
-		if (warning) lines.push(`    ${warning}`);
+		const warning = plainHttpWarning(connection.url, connection.id);
+		if (warning) lines.push(`    warning: ${warning}`);
 	}
 	for (const connection of plan.unchanged) lines.push(`  keep connection ${connection.id} (already saved, unchanged)`);
 	if (plan.setsChat && file.chat)

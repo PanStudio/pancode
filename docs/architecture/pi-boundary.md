@@ -312,7 +312,7 @@ Upgrading `pi-ai` and `pi-tui` moves the pins, the patch and the affected code i
 5. Run `pnpm run typecheck` and `pnpm run lint`, then the test files that
    exercise the engine seam, the patched TUI behavior, Markdown rendering,
    OAuth and provider transport through `pnpm run test:file -- <files>` on
-   Node 24 and on Node 22.
+   Node 24.
 6. Run `pnpm run build`, then `pnpm run test:package`, which checks packaging
    and the Stage 0 chunk budget against the bundle.
 

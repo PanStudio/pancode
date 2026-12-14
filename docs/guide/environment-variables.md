@@ -137,7 +137,7 @@ Written without backticks because `check-hygiene` scans `src/` and `scripts/buil
 
 | Name | Reader | Purpose |
 | --- | --- | --- |
-| PANCODE_NODE | [pancode.cjs](../../bin/pancode.cjs) | Path to Node.js 22.19+; triggers single re-exec when different from current Node. |
+| PANCODE_NODE | [pancode.cjs](../../bin/pancode.cjs) | Path to Node.js 24.7+; triggers single re-exec when different from current Node. |
 | PANCODE_NODE_GUARD | [pancode.cjs](../../bin/pancode.cjs) | Re-exec loop guard set by launcher; do not set manually. |
 | PANCODE_CHANNEL, PANCODE_MODIFY_PATH | [install.sh](../../scripts/install.sh), [install.ps1](../../scripts/install.ps1) | Installer overrides; see [Installer environment variables](installation-and-lifecycle.md#installer-environment-variables). |
 | PANCODE_TARGET, PANCODE_INSTALL_ALLOW_SUDO | [install.sh](../../scripts/install.sh) | Unix installer target override (`linux-x64` or `darwin-arm64`) and sudo opt-in; see [Installer environment variables](installation-and-lifecycle.md#installer-environment-variables). |

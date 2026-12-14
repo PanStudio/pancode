@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
+import { plainHttpWarning } from "../core/project-connection-urls.js";
 import { agentsRoute, mainRoute } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
@@ -160,6 +161,11 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 				connection = undefined;
 			} else if (step === "key") {
 				presenter.note(`Endpoint: ${url}`);
+				// clearScreen() only redraws on interactive terminals; avoid repeating the address warning on non-TTY streams.
+				if (prompts.interactive) {
+					const httpWarning = plainHttpWarning(url);
+					if (httpWarning) presenter.warn(httpWarning);
+				}
 				if (optionalKey)
 					presenter.note("Some APIs publish models publicly but require a key for chat. Leave blank for a keyless server.");
 				key = (await prompts.text("API key (saved locally when you choose Connect)", "", true)) || undefined;
@@ -170,6 +176,10 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 				askedKey = true;
 			}
 			if (step === "url" || step === "key") {
+				if (step === "url") {
+					const httpWarning = plainHttpWarning(url);
+					if (httpWarning) presenter.warn(httpWarning);
+				}
 				presenter.note("Checking the endpoint and reading its model list…");
 				connection = await connect(url, key);
 				if (!connection.probe.ok) {
@@ -222,6 +232,8 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 				continue;
 			}
 			const hostFacts = observeHostCapacityFacts();
+			const saveWarning = plainHttpWarning(url);
+			if (saveWarning) presenter.warn(saveWarning);
 			presenter.fields([
 				["Endpoint", url],
 				["Model", model],

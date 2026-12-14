@@ -3,7 +3,7 @@ run-name: ${{ inputs.release && 'release' || 'ci' }} ${{ github.ref_name }} ${{ 
 
 # Release-focused pipeline with change classification and PanTerm archive reuse.
 # - Site-only and docs-only pushes/PRs run only their own checks (never publishable).
-# - Full PRs run static gates, the npm build, and the packed npm tarball on Node 22 and Node 24.
+# - Full PRs run static gates, the npm build, and the packed npm tarball on Node 24.
 # - Full version-branch pushes add core and GUI tests against that tarball, PanTerm archives
 #   (rebuilt only when apps/panterm/** changed: macOS restores its archive from the cache keyed on
 #   that tree, Linux and Windows reuse the SHA-256-pinned archives of a green version-branch run),
@@ -127,7 +127,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24]
+        node: [24]
     steps:
       - name: Require upstream checks and npm build
         env:

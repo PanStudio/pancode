@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
 import { readSettings } from "../core/config.js";
-import { isLoopbackUrl } from "../core/project-connection-urls.js";
+import { isLoopbackUrl, plainHttpWarning } from "../core/project-connection-urls.js";
 import { routeOf } from "../core/route-layers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { backgroundPackageRoot } from "../domains/install/install-plan.js";
@@ -68,6 +68,7 @@ export const REVIEW_STEP: Step = {
 			// An added connection takes chat while chat has no route (#53), so the review must not say routes stay. Read on
 			// each draw: another window can route chat while this screen waits.
 			const addTakesChat = chatEligible && answers.mode === "add" && routeOf(readSettings(), "main").status === "unrouted";
+			const httpWarning = plainHttpWarning(answers.url);
 			const result = await wizard.select({
 				heading: [
 					"",
@@ -75,6 +76,7 @@ export const REVIEW_STEP: Step = {
 					truncate(`Connection: ${answers.connectionId}`, wizard.host ? 36 : 70),
 					truncate(`Model: ${answers.model}`, wizard.host ? 36 : 70),
 					...verificationSummary(answers),
+					...(httpWarning ? [chalk.yellow(`Warning: ${httpWarning}`)] : []),
 					...(unmediated
 						? [
 								answers.runtime?.id === "claude-code" || answers.runtime?.id === "codex-cli"

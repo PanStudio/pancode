@@ -60,7 +60,7 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 ## Conventions
 - Formatting is tabs, double quotes, trailing commas, 120 columns and organized imports (`biome.json`); a formatting-only diff fails `pnpm run lint`. Biome skips the GUI app, which `pnpm run check:gui` covers.
 - `tsconfig.json` is strict with `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noUnusedLocals` and `noImplicitOverride`: pass an optional as `...(x !== undefined ? { x } : {})`, never `x: undefined`. Relative imports end in `.js`, in the GUI client too.
-- Supported Node is 22.19 and later; landing gates run on Node 22 and Node 24, so code that depends on timer, stream or child-process lifetime is checked on both.
+- Supported Node is 24.7 and later; landing gates run on Node 24.
 - PanCode writes only to the XDG directories and the project's `.pancode/`, never another top-level path in a project. The main sandbox binds `.pancode` read-only, so data a sandboxed script produces goes to the state dir through a path the harness hands it, as `PANCODE_BOARD_FACTS` does.
 - A new manifest field, CLI verb, settings key or file convention needs a second consumer that exists today; one consumer earns a skill, a script or a project-local plugin, not an API.
 - No compatibility code: no migration, alias, legacy reader, retired-key table or "was renamed" notice. A rename or removal edits every use and deletes the old one.
@@ -105,7 +105,7 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 - All worktrees share one `.git/config`, stash and object store: never `git stash`, never move a branch by relative ref, never amend a commit you did not just make, and unset `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` and `GIT_PREFIX` for any command a git-driven runner such as `git bisect run` executes.
 - Publication is the maintainer's release flow in `scripts/release/README.md`: only the `publish` job of the CI workflow publishes, after the maintainer approves it.
 - A branch that exists is work that has not landed. A landed branch is deleted with its worktree, and after a release the version branch before the one just released is deleted on GitHub and locally (`scripts/release/README.md`); its tag keeps the commits.
-- `.github/workflows/ci.yml` is the one pipeline, and its `ci (22)` and `ci (24)` job names are branch-protection names. No `continue-on-error`, no `--ignore-scripts`, no Dependabot or other PR-opening bot; every job's `GITHUB_TOKEN` is `contents: read`, only the `publish` jobs of `ci.yml` and `hub-index.yml` write, and action pins move by hand.
+- `.github/workflows/ci.yml` is the one pipeline, and `ci (24)` is its required CI check name. No `continue-on-error`, no `--ignore-scripts`, no Dependabot or other PR-opening bot; every job's `GITHUB_TOKEN` is `contents: read`, only the `publish` jobs of `ci.yml` and `hub-index.yml` write, and action pins move by hand.
 - Run the full gate with a short `TMPDIR`: Unix sockets fail past 107 characters. Linux CI is no evidence for macOS or Windows behavior, so name the platform limits of what you checked.
 
 ## Review and landing

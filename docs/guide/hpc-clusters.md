@@ -5,11 +5,11 @@ root on a login node, connecting a model through a proxy or on a compute node,
 letting the agent use the scheduler, and sharing one home directory across
 nodes and users.
 
-PanCode needs Node.js 22.19 or newer. Cluster login nodes often offer Node 18
+PanCode needs Node.js 24.7 or newer. Cluster login nodes often offer Node 18
 or 20 through `module load nodejs`, sit behind a proxy, or have no internet at
 all. On Linux x64 with glibc 2.28 or newer the installer handles each of these
 without root. A login node with an older glibc, a musl C library or an ARM CPU
-gets no bundle: install Node.js 22.19 or newer there, for example conda-forge
+gets no bundle: install Node.js 24.7 or newer there, for example conda-forge
 `nodejs`, and run `npm install -g @panstudio/pancode` with it.
 
 Source: installer selection and verification are in
@@ -76,7 +76,7 @@ for the host:
 | --- | --- |
 | Linux x64, glibc 2.28 or newer | `linux-x64` |
 | Apple Silicon macOS | `darwin-arm64` |
-| Any other system | None; the installer stops and names the npm route: Node.js 22.19 or newer (conda-forge `nodejs` runs on older glibc and on ARM), then `npm install -g @panstudio/pancode` |
+| Any other system | None; the installer stops and names the npm route: Node.js 24.7 or newer (conda-forge `nodejs` runs on older glibc and on ARM), then `npm install -g @panstudio/pancode` |
 
 `PANCODE_TARGET` forces a bundle when detection is wrong, for example
 `PANCODE_TARGET=linux-x64` on a node where neither `getconf` nor `ldd` reports
@@ -351,11 +351,11 @@ version, and the config, data, state and cache roots; `--keep-config` and
 
 ## Using a Node you already have
 
-If the site provides Node 22.19 or newer somewhere other than the default `PATH`,
+If the site provides Node 24.7 or newer somewhere other than the default `PATH`,
 for example a module whose `node` you cannot put first, point PanCode at it:
 
 ```bash
-export PANCODE_NODE=/path/to/node22/bin/node
+export PANCODE_NODE=/path/to/node24/bin/node
 pancode --version
 ```
 

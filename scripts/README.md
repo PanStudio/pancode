@@ -138,7 +138,7 @@ Shipped installers (root):
 
 CI builds the npm tarball once in `build-npm` and assembles the platform bundles,
 PanTerm archives and website in `build` (consuming `panterm (macos)` and
-`panterm (linux, windows)`). The required checks `ci (22)` and `ci (24)` run
+`panterm (linux, windows)`). The required check `ci (24)` runs
 the package tier and the packed npm install of that tarball on every pull request
 and push. Version-branch pushes add `test` (the core and GUI tiers on Node 24
 against the tarball), the PanTerm build jobs, `build` and the `install` jobs,

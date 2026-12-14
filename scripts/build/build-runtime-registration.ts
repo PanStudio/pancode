@@ -36,7 +36,7 @@ export function generateRuntimeRegistration(): string {
 	const { code } = transformSync(readFileSync(path.join(root, sourceRelative), "utf8"), {
 		loader: "ts",
 		format: "esm",
-		target: "node22",
+		target: "node24",
 	});
 	return formatted(
 		[

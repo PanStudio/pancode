@@ -116,6 +116,7 @@ async function buildOne(root: string, directory: string): Promise<PluginServerBu
 		minify: true,
 		platform: "node",
 		format: "esm",
+		// Standalone plugin servers run under the host's Node in other harnesses (their READMEs promise Node 22+).
 		target: "node22",
 		tsconfig: path.join(root, "tsconfig.json"),
 		banner: { js: BANNER },
