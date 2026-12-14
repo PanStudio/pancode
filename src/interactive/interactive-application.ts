@@ -7,7 +7,6 @@ import { getTerminationCoordinator } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { TuiAltScreen } from "../engine/tui.js";
 import { updateSessionLiveActivity } from "../lib/heartbeat/heartbeat.js";
-import { isPantermControlAvailable } from "../lib/panterm/control.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../session-control/worker-run-results.js";
 import { createAppEditor } from "./application/editor.js";
@@ -37,7 +36,7 @@ import { writeInputWedgeDump } from "./render-trace.js";
 import { createSessionFileRecorder, sessionFileOutcomeForExitCode } from "./session-file.js";
 import { createSessionTranscript } from "./session-transcript.js";
 import { readSideRailWidth, rememberSideRailWidth } from "./side-rail-width.js";
-import { createAgentTabs } from "./sidebar-agent-tabs.js";
+import { createAgentTabs, workerTabOpener } from "./sidebar-agent-tabs.js";
 import { createAgentNav } from "./sidebar-agents.js";
 import { askOne, createGoalNav } from "./sidebar-goals.js";
 import { createSidebarNavController, sidebarThreadUsage } from "./sidebar-nav.js";
@@ -501,6 +500,20 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				refresh: () => sidebarRail?.scheduleRefresh(true),
 			})
 		: null;
+	const agentTabs = createAgentTabs(deps.terminalHost, {
+		defaultCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
+		confirm: async (question, yes) =>
+			(
+				await askOne(
+					(questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
+					"Close tab",
+					question,
+					[yes, "Cancel"],
+				)
+			)?.option === yes,
+	});
+	if (agentTabs !== null)
+		appPresentation.dispatchBoard.setTabOpener(workerTabOpener(agentTabs, (text, key) => notify("warning", text, key)));
 	agentNav = sidebarRail
 		? createAgentNav({
 				sessionId: () => deps.session?.current()?.id ?? null,
@@ -509,21 +522,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
 				steer: (runId, text) => deps.dispatch.steer(runId, text),
 				notify: (text) => notify("info", text, "sidebar:agents"),
-				tabs:
-					deps.terminalHost && deps.terminalHost.surfaceUnavailable === null && isPantermControlAvailable()
-						? createAgentTabs(deps.terminalHost, {
-								defaultCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
-								confirm: async (question, yes) =>
-									(
-										await askOne(
-											(questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
-											"Close tab",
-											question,
-											[yes, "Cancel"],
-										)
-									)?.option === yes,
-							})
-						: null,
+				tabs: agentTabs,
 			})
 		: null;
 	const sidebarNav = createSidebarNavController({

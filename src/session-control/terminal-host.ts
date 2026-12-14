@@ -19,6 +19,7 @@ import { basename } from "node:path";
 import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
 import { attachSocketReady } from "../domains/attach/index.js";
+import { PANTERM_LANE_FLAG, PANTERM_PARENT_TAB_FLAG } from "../lib/panterm/control.js";
 import type {
 	PantermControlErrorKind,
 	PantermControlFailure,
@@ -121,6 +122,8 @@ export interface TerminalOpenPlan {
 	readonly args?: ReadonlyArray<string>;
 	/** worker-view: the run; dashboard: the agent ledger or fleet root (default this session's ledger). */
 	readonly run?: string;
+	/** worker-view in its own tab: the tab closes itself after the run ends. Set for a tab Panos opens, never the person (#68). */
+	readonly closesAfterRun?: boolean;
 	/** pancode-view: the session to attach to. */
 	readonly session?: string;
 	/** command: the shell command, which runs outside the sandbox as the operator. */
@@ -345,7 +348,12 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			built = pancode(plan.args ?? [], title, env);
 		} else if (plan.kind === "worker-view") {
 			const run = plan.run ?? "";
-			built = pancode(["fleet", "view", run, "--follow", "--all"], plan.title ?? `worker ${run}`);
+			const parent = binding.self.paneId ?? binding.self.tabId;
+			const lane =
+				plan.closesAfterRun === true && plan.where === "tab"
+					? [PANTERM_LANE_FLAG, ...(parent !== null ? [PANTERM_PARENT_TAB_FLAG, parent] : [])]
+					: [];
+			built = pancode(["fleet", "view", run, "--follow", "--all", ...lane], plan.title ?? `worker ${run}`);
 		} else if (plan.kind === "dashboard") {
 			const ledger = plan.run ?? sessionId;
 			built = pancode(["fleet", "view", ledger, "--collective", "--follow", "--all"], plan.title ?? "dashboard");

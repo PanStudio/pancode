@@ -12,7 +12,7 @@ import { realpathOrNull } from "../core/path-canonical.js";
 import { attachSocketReady } from "../domains/attach/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { liveSessionView } from "../lib/heartbeat/heartbeat.js";
-import { listPantermSurfaces } from "../lib/panterm/control.js";
+import { isPantermControlAvailable, listPantermSurfaces } from "../lib/panterm/control.js";
 import type { PantermSurface } from "../lib/panterm/control-types.js";
 import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import type { TerminalHost } from "../session-control/terminal-host.js";
@@ -198,8 +198,25 @@ function matchWorkerEntry(
 	return { reason: `No tab is open for worker "${agent.name}"; choose Open tab.` };
 }
 
-/** Build the rail's {@link AgentTabs} seam over L2's {@link TerminalHost}. */
-export function createAgentTabs(host: TerminalHost, deps: AgentTabsDeps): AgentTabs {
+/** What `o` on an Agents hub run does: open that run's worker tab, or go to the one it has, and say why if it cannot (#68). */
+export function workerTabOpener(
+	tabs: AgentTabs,
+	warn: (text: string, key: string) => void,
+): (row: { readonly runId: string; readonly agentId: string; readonly taskSummary?: string }) => void {
+	return (row) => {
+		const name = row.taskSummary ? `${row.agentId}: ${row.taskSummary}` : row.agentId;
+		void tabs.open({ address: `${WORKER_PREFIX}${row.runId}`, name, ended: false }).then((problem) => {
+			if (problem !== null) warn(problem, `dispatch-board:tab:${row.runId}`);
+		});
+	};
+}
+
+/**
+ * Build the {@link AgentTabs} seam over L2's {@link TerminalHost}, shared by the rail and the Agents hub so each finds
+ * the tab the other opened; null outside a PanCode window with tab control.
+ */
+export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsDeps): AgentTabs | null {
+	if (host === undefined || host.surfaceUnavailable !== null || !isPantermControlAvailable()) return null;
 	const openedByAddress = new Map<string, string>();
 
 	const find = async (agent: AgentTabTarget): Promise<MatchResult> => {

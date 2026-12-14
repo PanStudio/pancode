@@ -100,7 +100,7 @@ one of those run ids back to see that step.
 
 /** Journal poll cadence, matching WAIT_POLL_MS in src/tools/monitor.ts. */
 const POLL_MS = 250;
-/** Grace period after clean completion before an unselected PanTerm lane tab auto-closes. */
+/** How long a lane tab stays after its run ended, and how often it then looks whether the person has left it. */
 const LANE_AUTO_CLOSE_GRACE_MS = 5_000;
 const MAX_LANE_TITLE_CHARS = 48;
 
@@ -420,9 +420,9 @@ function laneFooterHint(status: LaneStatus, parentTabId: string | null): string 
 		case "approval":
 			return `approval needed in Panos. ${panos}q to quit`;
 		case "succeeded":
-			return `run finished. ${panos}q or Enter to close`;
+			return `run finished. this tab closes when you leave it ${GLYPH.sep} ${panos}q or Enter to close`;
 		case "failed":
-			return `run failed or needs review. ${panos}q to quit`;
+			return `run failed or needs review. this tab closes when you leave it ${GLYPH.sep} ${panos}q to close`;
 	}
 }
 
@@ -477,7 +477,6 @@ async function followRun(
 	return await new Promise<number>((resolve) => {
 		let settled = false;
 		let autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
-		let autoCloseScheduled = false;
 		let lastEmittedTitle: string | null = null;
 		let wasAwaitingApproval = false;
 
@@ -506,31 +505,30 @@ async function followRun(
 				});
 		};
 
+		/** Ended, or gone from the ledger: either way nothing more will show here. */
+		const runEnded = (): boolean => model === null || model.terminal;
+
 		const cancelAutoClose = (): void => {
-			if (autoCloseTimer !== null) {
-				clearTimeout(autoCloseTimer);
-				autoCloseTimer = null;
-			}
-			autoCloseScheduled = false;
+			if (autoCloseTimer !== null) clearTimeout(autoCloseTimer);
+			autoCloseTimer = null;
 		};
 
+		// #68: the tab closes once the run has ended, clean or not, and the person is not looking at it. A tab being
+		// viewed is asked again each grace period, so it closes after the person leaves it, not never.
 		const scheduleAutoClose = (): void => {
-			if (laneMode === null || autoCloseScheduled || settled) return;
-			autoCloseScheduled = true;
+			if (laneMode === null || autoCloseTimer !== null || settled) return;
 			autoCloseTimer = setTimeout(() => {
 				autoCloseTimer = null;
-				if (settled || currentLaneStatus !== "succeeded") return;
 				void listPantermTabs()
 					.then((tabs) => {
-						if (settled || currentLaneStatus !== "succeeded" || tabs === null) return;
-						const selfTab = tabs.find((tab) => tab.id === laneMode.selfTabId);
-						// Auto-close only when the operator is not currently viewing this tab.
-						if (selfTab !== undefined && !selfTab.selected) {
-							finish();
-						}
+						if (settled || !runEnded()) return;
+						const selfTab = tabs?.find((tab) => tab.id === laneMode.selfTabId);
+						if (selfTab !== undefined && !selfTab.selected) finish();
+						else scheduleAutoClose();
 					})
 					.catch(() => {
-						// Safe fallback: leave the tab open when selection state cannot be confirmed.
+						// The window did not answer; ask again after the next grace period.
+						scheduleAutoClose();
 					});
 			}, LANE_AUTO_CLOSE_GRACE_MS);
 			autoCloseTimer.unref?.();
@@ -547,11 +545,8 @@ async function followRun(
 			} else if (nextStatus !== "approval") {
 				wasAwaitingApproval = false;
 			}
-			if (nextStatus === "succeeded") {
-				scheduleAutoClose();
-			} else {
-				cancelAutoClose();
-			}
+			if (runEnded()) scheduleAutoClose();
+			else cancelAutoClose();
 		};
 
 		const timer = setInterval(() => {
@@ -565,10 +560,7 @@ async function followRun(
 			if (settled) return;
 			settled = true;
 			clearInterval(timer);
-			if (autoCloseTimer !== null) {
-				clearTimeout(autoCloseTimer);
-				autoCloseTimer = null;
-			}
+			cancelAutoClose();
 			removeInput();
 			tui.stop();
 			resolve(0);

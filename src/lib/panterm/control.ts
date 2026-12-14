@@ -58,7 +58,10 @@ export const PANTERM_TAB_ENV = "PANTERM_TAB";
 export const PANTERM_PANE_ENV = "PANTERM_PANE";
 /** Per-launch 128-bit hex capability handed only to the local launcher for marked SSH panes. */
 export const PANTERM_REMOTE_ENV = "PANTERM_REMOTE";
-/** Internal `fleet view` flag activating PanTerm lane-tab ergonomics (title updates, auto-close, parent jump). */
+/**
+ * Internal `fleet view` flag for a worker tab Panos opened itself (#68): the view names its state in the tab title,
+ * jumps to Panos on `p`, and closes its tab once the run has ended and the person is not looking at it.
+ */
 export const PANTERM_LANE_FLAG = "--panterm-lane";
 /** Internal `fleet view` flag naming the Panos tab id to focus on `p` or approval-needed. */
 export const PANTERM_PARENT_TAB_FLAG = "--parent-tab";

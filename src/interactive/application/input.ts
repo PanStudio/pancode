@@ -793,6 +793,8 @@ export function createAppInput(scope: ApplicationScope) {
 			armCancel: (on) => dispatchBoard.armCancel(on),
 			isInlineSteerOpen: () => dispatchBoard.isInlineSteerOpen(),
 			markFailuresRead: () => dispatchBoard.markFailuresRead(),
+			offersTab: () => dispatchBoard.offersTab(),
+			openTab: () => dispatchBoard.openTab(),
 		},
 		steerSelectedDispatch,
 		cancelSelectedDispatch,

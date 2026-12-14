@@ -730,6 +730,12 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, Displayed
 	offersCollectives(): boolean;
 	/** Say when `c` opens something: this host wired the Collectives view and the session has a collective in it. */
 	setCollectivesKey(available: () => boolean): void;
+	/** Whether `o` opens the selected run in a window tab: the host wired an opener and the row is one run. */
+	offersTab(): boolean;
+	/** Wire what `o` runs on a run; only a PanCode window with tab control sets it (#68). */
+	setTabOpener(open: (row: DispatchBoardRow) => void): void;
+	/** `o`: open the selected run in its own tab, or go to the tab it already has. */
+	openTab(): void;
 	/** Unread failures at the last layout, so the rail offers `r` without counting them on every frame. */
 	unreadFailures(): number;
 	/** `r`: mark every failure the board lists read, the operator's explicit review of them all. */
@@ -758,6 +764,7 @@ export function dispatchBoardHintEntries(
 				| "takeoverActive"
 				| "canTakeover"
 				| "unreadFailures"
+				| "offersTab"
 			>
 		>,
 ): HintEntry[] {
@@ -801,6 +808,7 @@ export function dispatchBoardHintEntries(
 	}
 	if (canSteerInline) entries.push({ key: "Space", verb: "steer", critical: true });
 	if (isDispatchBoardRowCancellable(row)) entries.push({ key: "x", verb: "cancel", critical: true });
+	if (board.offersTab?.() === true) entries.push({ key: "o", verb: "open in tab", short: "tab" });
 	return entries;
 }
 
@@ -931,6 +939,7 @@ export function createDispatchBoardView(
 	let expanded = false;
 	const detailWindow = { offset: 0, pageRows: 0 };
 	let collectivesKey: () => boolean = () => false;
+	let tabOpener: ((row: DispatchBoardRow) => void) | null = null;
 	let inlineSteer: InlineSteerState = null;
 	// The lead already ends in ›; Input's own "> " prompt drew a second marker after it.
 	const inlineInput = new Input({ prompt: "" });
@@ -970,6 +979,11 @@ export function createDispatchBoardView(
 		return currentRows.length > 0 && hasVisibleTargetFor(currentRows, normalizeSelection(currentRows));
 	};
 	const detailExpanded = (): boolean => expanded && hasVisibleTarget();
+	/** The selected row when it is one worker run; a plan or a council is several, and each has its own row or detail. */
+	const tabRow = (): DispatchBoardRow | null => {
+		const row = visibleSelected(rows());
+		return row !== null && row.plan === undefined && row.council === undefined ? row : null;
+	};
 
 	const findLiveInlineTarget = (currentRows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow | null => {
 		if (inlineSteer?.status !== "active") return null;
@@ -1387,6 +1401,15 @@ export function createDispatchBoardView(
 		setCollectivesKey(available: () => boolean): void {
 			collectivesKey = available;
 			memo = null;
+		},
+		offersTab: () => tabOpener !== null && tabRow() !== null,
+		setTabOpener(open): void {
+			tabOpener = open;
+			memo = null;
+		},
+		openTab(): void {
+			const row = tabRow();
+			if (row !== null) tabOpener?.(row);
 		},
 		unreadFailures: () => review.unread,
 		markFailuresRead(): void {
