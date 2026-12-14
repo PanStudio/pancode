@@ -5,7 +5,7 @@ Subject: [PATCH] panterm: connect the layout, renderer, strip and input to Rio
 
 
 diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
-index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810fa2dccf25 100644
+index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586cdd41905 100644
 --- a/frontends/rioterm/src/layout/mod.rs
 +++ b/frontends/rioterm/src/layout/mod.rs
 @@ -1,5 +1,7 @@
@@ -16,7 +16,15 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
 
  use crate::context::Context;
  use crate::mouse::Mouse;
-@@ -106,14 +108,24 @@ impl Default for BorderConfig {
+@@ -37,6 +39,7 @@ pub struct PanelBorder {
+ /// Active resize drag state
+ #[derive(Debug, Clone, Copy)]
+ pub struct ResizeState {
++    pub tab_id: usize,
+     pub border: PanelBorder,
+     /// Mouse position at drag start (physical pixels)
+     pub start_pos: f32,
+@@ -106,14 +109,24 @@ impl Default for BorderConfig {
  }
 
  pub struct ContextGrid<T: EventListener> {
@@ -43,7 +51,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
      // bell is set when a pane in this tab rang while the tab was in the
      // background; cleared once the tab is focused again.
      pub bell: bool,
-@@ -129,6 +141,7 @@ pub struct ContextGrid<T: EventListener> {
+@@ -129,6 +142,7 @@ pub struct ContextGrid<T: EventListener> {
  pub struct ContextGridItem<T: EventListener> {
      pub val: Context<T>,
      pub layout_rect: [f32; 4],
@@ -51,7 +59,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
  }
 
  impl<T: rio_backend::event::EventListener> ContextGridItem<T> {
-@@ -136,6 +149,7 @@ impl<T: rio_backend::event::EventListener> ContextGridItem<T> {
+@@ -136,6 +150,7 @@ impl<T: rio_backend::event::EventListener> ContextGridItem<T> {
          Self {
              val: context,
              layout_rect: [0.0; 4],
@@ -59,7 +67,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
          }
      }
 
-@@ -219,6 +233,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -219,6 +234,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
 
          // Use NodeId as the key
          let mut inner = FxHashMap::default();
@@ -67,7 +75,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
          inner.insert(panel_node, ContextGridItem::new(context));
 
          let border_config = BorderConfig {
-@@ -227,11 +242,19 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -227,11 +243,19 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          };
 
          let mut grid = Self {
@@ -88,7 +96,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
              bell: false,
              scale,
              width,
-@@ -247,7 +270,11 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -247,7 +271,11 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
      }
 
      #[inline]
@@ -101,7 +109,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
      pub fn get_mut(&mut self, key: NodeId) -> Option<&mut ContextGridItem<T>> {
          self.inner.get_mut(&key)
      }
-@@ -264,10 +291,67 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -264,10 +292,67 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
      }
 
      #[inline]
@@ -169,7 +177,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
      pub fn panel_count(&self) -> usize {
          self.inner.len()
      }
-@@ -298,6 +382,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -298,6 +383,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          };
          self.tree.compute_layout(self.root_node, available)?;
          self.update_layout_rects();
@@ -177,7 +185,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
          Ok(())
      }
 
-@@ -330,13 +415,18 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -330,13 +416,18 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
      }
 
      pub fn find_context_at_position(&self, x: f32, y: f32) -> Option<NodeId> {
@@ -197,7 +205,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
                  && adj_x < left + width
                  && adj_y >= top
                  && adj_y < top + height
-@@ -350,7 +440,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -350,7 +441,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
      /// Find a draggable border near the given mouse position (physical pixels).
      /// Returns None if no border is within the hit threshold.
      pub fn find_border_at_position(&self, x: f32, y: f32) -> Option<PanelBorder> {
@@ -206,7 +214,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
              return None;
          }
 
-@@ -751,7 +841,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -751,7 +842,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
                              }
 
                              let _ = self.tree.remove_child(child, grandchild);
@@ -215,7 +223,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
                              let _ =
                                  self.tree.insert_child_at_index(node, idx, grandchild);
                              collapsed = true;
-@@ -759,7 +849,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -759,7 +850,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
                          }
                      } else if grandchildren.is_empty() {
                          // Empty container — remove it
@@ -224,7 +232,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
                          collapsed = true;
                          break;
                      } else {
-@@ -898,49 +988,13 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -898,49 +989,13 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          None
      }
 
@@ -276,7 +284,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
          }
          true
      }
-@@ -987,9 +1041,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -987,9 +1042,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          let keys = self.get_ordered_keys();
          if let Some(current_pos) = keys.iter().position(|&k| k == self.current) {
              if current_pos >= keys.len() - 1 {
@@ -288,7 +296,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
              }
          }
      }
-@@ -1005,7 +1059,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1005,7 +1060,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
              if current_pos >= keys.len() - 1 {
                  return false;
              } else {
@@ -297,7 +305,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
                  return true;
              }
          }
-@@ -1021,9 +1075,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1021,9 +1076,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          let keys = self.get_ordered_keys();
          if let Some(current_pos) = keys.iter().position(|&k| k == self.current) {
              if current_pos == 0 {
@@ -309,7 +317,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
              }
          }
      }
-@@ -1039,7 +1093,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1039,7 +1094,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
              if current_pos == 0 {
                  return false;
              } else {
@@ -318,7 +326,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
                  return true;
              }
          }
-@@ -1095,6 +1149,36 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1095,6 +1150,36 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          }
      }
 
@@ -355,7 +363,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
      pub fn current_context_with_computed_dimension(&self) -> (&Context<T>, Margin) {
          let len = self.inner.len();
          if len <= 1 {
-@@ -1113,7 +1197,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1113,7 +1198,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
              // absolute offset so that mouse coordinates (which are relative
              // to the window) are correctly translated to panel-local grid
              // positions.
@@ -364,7 +372,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
              let margin = Margin {
                  left: self.scaled_margin.left + abs_x,
                  top: self.scaled_margin.top + abs_y,
-@@ -1146,7 +1230,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1146,7 +1231,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          // Use Taffy's find_context_at_position to find the panel
          if let Some(context_id) = self.find_context_at_position(x, y) {
              if context_id != self.current {
@@ -373,7 +381,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810f
                  return true;
              }
          }
-@@ -1671,6 +1755,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1671,6 +1756,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
      /// overlays and the images they drew.
      pub fn remove_from_sugarloaf(&self, sugarloaf: &mut Sugarloaf) {
          for item in self.inner.values() {

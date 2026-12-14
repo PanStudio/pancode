@@ -7,10 +7,10 @@ Subject: [PATCH] panterm: provide local control, WSL relay and atomic window
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..60d4829c80237e489e0bee7383e1deade95b05d0
+index 0000000000000000000000000000000000000000..489732ceddf9f8f291859c3fb9a7bfa41104241e
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2088 @@
+@@ -0,0 +1,2099 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -1425,6 +1425,15 @@ index 0000000000000000000000000000000000000000..60d4829c80237e489e0bee7383e1dead
 +    Ok(parsed)
 +}
 +
++fn cancel_interactive(route: &mut Route<'_>) {
++    if route.window.screen.cancel_interactive() {
++        route
++            .window
++            .winit_window
++            .set_cursor(rio_window::window::CursorIcon::Default);
++    }
++}
++
 +fn place_pane(router: &mut Router<'_>, args: &[String]) -> Result<Vec<String>, String> {
 +    let [source, kind, target, ratio, x, y, width, height, focus, tail @ ..] = args
 +    else {
@@ -1563,6 +1572,7 @@ index 0000000000000000000000000000000000000000..60d4829c80237e489e0bee7383e1dead
 +        screen.resize_top_or_bottom_line(screen.ctx().len());
 +        screen.mark_dirty();
 +    }
++    cancel_interactive(route);
 +    changed();
 +    route.request_redraw();
 +    Ok(vec![tab.to_string(), pane.to_string()])
@@ -1621,10 +1631,7 @@ index 0000000000000000000000000000000000000000..60d4829c80237e489e0bee7383e1dead
 +            } else {
 +                WindowOp::Show(tab)
 +            })?;
-+            if let Some(island) = &mut screen.renderer.island {
-+                island.cancel_drag();
-+                island.dismiss_color_picker();
-+            }
++            cancel_interactive(route);
 +            route.request_redraw();
 +            Ok(Vec::new())
 +        }
@@ -1828,6 +1835,7 @@ index 0000000000000000000000000000000000000000..60d4829c80237e489e0bee7383e1dead
 +            } else {
 +                screen.window_op(WindowOp::Style(tab, style))?;
 +                screen.window_op(WindowOp::Focus(tab))?;
++                cancel_interactive(route);
 +                route.request_redraw();
 +            }
 +            Ok(vec![tab.to_string(), pane.to_string()])
@@ -1925,6 +1933,7 @@ index 0000000000000000000000000000000000000000..60d4829c80237e489e0bee7383e1dead
 +            let pane = opened.route_id;
 +            screen.refresh_titles();
 +            screen.mark_dirty();
++            cancel_interactive(route);
 +            route.request_redraw();
 +            Ok(vec![pane.to_string()])
 +        }
@@ -1932,6 +1941,7 @@ index 0000000000000000000000000000000000000000..60d4829c80237e489e0bee7383e1dead
 +            let (route, _, _) = find(router, id)?;
 +            let screen = &mut route.window.screen;
 +            screen.window_op(WindowOp::Close(id.parse().map_err(|_| "bad id")?))?;
++            cancel_interactive(route);
 +            route.request_redraw();
 +            Ok(Vec::new())
 +        }
@@ -1941,6 +1951,7 @@ index 0000000000000000000000000000000000000000..60d4829c80237e489e0bee7383e1dead
 +                .window
 +                .screen
 +                .window_op(WindowOp::Focus(id.parse().map_err(|_| "bad id")?))?;
++            cancel_interactive(route);
 +            if route.window.winit_window.is_visible().unwrap_or(true) {
 +                reveal(route);
 +            } else {

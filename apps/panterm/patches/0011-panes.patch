@@ -7,10 +7,10 @@ Subject: [PATCH] panterm: own tiled and floating pane geometry, drawing and
 
 diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5d77c7851d8022bea5a57ea30bfeea213fbe3bf5
+index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c245a2832
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
-@@ -0,0 +1,334 @@
+@@ -0,0 +1,339 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, FloatingPane};
 +
@@ -343,6 +343,11 @@ index 0000000000000000000000000000000000000000..5d77c7851d8022bea5a57ea30bfeea21
 +        nodes.retain(|node| !self.inner[node].is_float());
 +        nodes.extend(self.floats.iter().map(|f| f.node));
 +        nodes
++    }
++
++    pub fn has_border(&self, border: &PanelBorder) -> bool {
++        self.tree.parent(border.left_or_top).is_some()
++            && self.tree.parent(border.right_or_bottom).is_some()
 +    }
 +}
 diff --git a/frontends/rioterm/src/layout/panterm_share.rs b/frontends/rioterm/src/layout/panterm_share.rs
@@ -1079,10 +1084,10 @@ index 0000000000000000000000000000000000000000..f89ab0627d5ad5750960fb200c7b8609
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/floating.rs b/frontends/rioterm/src/screen/panterm/floating.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c66652f26c80e93fa45aa5c49ce977bd640925e2
+index 0000000000000000000000000000000000000000..127afc45e48d967eac8b969c238850b6c37b8ece
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/floating.rs
-@@ -0,0 +1,387 @@
+@@ -0,0 +1,388 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, PaneId, Placement, TabId, WindowOp};
 +use crate::renderer::island::{self, ISLAND_HEIGHT};
@@ -1316,6 +1321,7 @@ index 0000000000000000000000000000000000000000..c66652f26c80e93fa45aa5c49ce977bd
 +                    || !grid.contexts()[&grid.current].is_float()
 +                {
 +                    self.float_drag = None;
++                    window.set_cursor(CursorIcon::Default);
 +                    self.mark_dirty();
 +                    return true;
 +                }
@@ -1472,10 +1478,10 @@ index 0000000000000000000000000000000000000000..c66652f26c80e93fa45aa5c49ce977bd
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8b754c5028dbb4fa86f0e54fa76cd5289c6141b3
+index 0000000000000000000000000000000000000000..0cfc3f988e8455feef38ba15d77bc3c5ae57fdfe
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,76 @@
 +mod chrome;
 +mod commands;
 +mod floating;
@@ -1520,6 +1526,18 @@ index 0000000000000000000000000000000000000000..8b754c5028dbb4fa86f0e54fa76cd528
 +        }
 +    }
 +
++    /// Cancel active interactive drags, menus and pickers when another controller mutates layout.
++    pub fn cancel_interactive(&mut self) -> bool {
++        let dragged =
++            self.float_drag.take().is_some() | self.resize_state.take().is_some();
++        if let Some(island) = &mut self.renderer.island {
++            island.cancel_drag();
++            island.dismiss_color_picker();
++            island.menu = None;
++        }
++        dragged
++    }
++
 +    /// Called before Rio dispatch. CursorMoved carries the new position;
 +    /// consume the event only when the window owns it.
 +    pub fn panterm_input(
@@ -1531,6 +1549,7 @@ index 0000000000000000000000000000000000000000..8b754c5028dbb4fa86f0e54fa76cd528
 +        if self.float_drag.is_some() {
 +            if self.window_overlay_active() {
 +                self.float_drag = None;
++                window.set_cursor(rio_window::window::CursorIcon::Default);
 +                self.mark_dirty();
 +            } else if self.captured_pointer(event, window) {
 +                return true;

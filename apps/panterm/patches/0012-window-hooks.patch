@@ -6,7 +6,7 @@ Subject: [PATCH] panterm: connect Rio startup, event dispatch and contexts to
 
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff28ff4df6a 100644
+index bb22a6372775369e9a93e908cd93578ff67643d1..095ee492fa8198495e3f35ebff74901ccc5bfe9a 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
 @@ -1,8 +1,8 @@
@@ -419,7 +419,15 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                      self.router.routes.remove(&window_id);
                  }
 
-@@ -1547,7 +1621,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1515,6 +1589,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                                     );
+                                     route.window.screen.resize_state =
+                                         Some(crate::layout::ResizeState {
++                                            tab_id: grid.tab_id,
+                                             border,
+                                             start_pos,
+                                             original_sizes: (size_a, size_b),
+@@ -1547,7 +1622,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                              }
 
                              let handled_by_island =
@@ -428,7 +436,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                                      &route.window.winit_window,
                                      &mut self.router.clipboard,
                                      false,
-@@ -1579,7 +1653,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1579,7 +1654,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                              }
                          } else if let MouseButton::Right = button {
                              let handled_by_island =
@@ -437,7 +445,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                                      &route.window.winit_window,
                                      &mut self.router.clipboard,
                                      true,
-@@ -1681,7 +1755,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1681,7 +1756,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                                  .as_ref()
                                  .is_some_and(|i| i.is_dragging())
                          {
@@ -446,7 +454,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                              if started {
                                  route.request_redraw();
                                  return;
-@@ -1787,6 +1861,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1787,6 +1862,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              }
 
              WindowEvent::CursorLeft { .. } => {
@@ -454,7 +462,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                  if route.window.screen.clear_close_button_hover() {
                      route.request_redraw();
                  }
-@@ -1808,6 +1883,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1808,6 +1884,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  route.window.screen.mouse.x = x;
                  route.window.screen.mouse.y = y;
                  route.window.screen.mouse.raw_y = position.y;
@@ -462,7 +470,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
 
                  if route.path != RoutePath::Terminal
                      || route.window.screen.renderer.confirm_quit.is_active()
-@@ -1908,13 +1984,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1908,13 +1985,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                          .is_some_and(|i| i.is_dragging())
                  {
                      let scale = route.window.screen.sugarloaf.scale_factor();
@@ -478,7 +486,24 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                      route.request_redraw();
                  }
 
-@@ -1962,6 +2038,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1942,8 +2019,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 }
+
+                 // Handle panel border resize
+-                if route.window.screen.resize_state.is_some() {
+-                    let state = route.window.screen.resize_state.unwrap();
++                if let Some(state) = route.window.screen.resize_state {
++                    let grid = route.window.screen.context_manager.current_grid();
++                    if grid.tab_id != state.tab_id || !grid.has_border(&state.border) {
++                        route.window.screen.resize_state = None;
++                        route.window.winit_window.set_cursor(CursorIcon::Default);
++                        route.request_redraw();
++                        return;
++                    }
+                     let current_pos = match state.border.direction {
+                         crate::layout::BorderDirection::Vertical => x as f32,
+                         crate::layout::BorderDirection::Horizontal => y as f32,
+@@ -1962,6 +2045,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                              delta,
                              &mut route.window.screen.sugarloaf,
                          );
@@ -486,7 +511,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                      // Dragging a split divider displaces panel origins;
                      // that is layout, not cursor travel.
                      route.window.screen.renderer.trail_cursor.snap();
-@@ -2120,28 +2197,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2120,28 +2204,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
 
                  match delta {
                      MouseScrollDelta::LineDelta(columns, lines) => {
@@ -517,7 +542,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                              }
                              TouchPhase::Moved => {
                                  // When the angle between (x, 0) and (x, y) is lower than ~25 degrees
-@@ -2277,6 +2339,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2277,6 +2346,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
 
                  let focus_changed = route.window.is_focused != focused;
                  route.window.is_focused = focused;
@@ -527,7 +552,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                  route.window.focus_seen = true;
 
                  // Focus is a cheap checkpoint to catch backing-scale changes
-@@ -2294,6 +2359,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2294,6 +2366,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      route.request_redraw();
                  }
 
@@ -538,7 +563,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                  route.window.screen.on_focus_change(focused);
              }
 
-@@ -2313,6 +2382,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2313,6 +2389,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      {
                          route.window.update_vblank_interval();
                      }
@@ -546,7 +571,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                      // An idle terminal produces no PTY traffic to trigger the
                      // deferred post-occlusion render; request it directly.
                      route.request_redraw();
-@@ -2342,12 +2412,20 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2342,12 +2419,20 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  route.window.screen.paste(&(path + " "), true);
              }
 
@@ -567,7 +592,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                  if self.title_tracks_size {
                      route.window.screen.refresh_titles();
                  }
-@@ -2363,7 +2441,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2363,7 +2448,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      .window
                      .screen
                      .set_scale(scale, route.window.winit_window.inner_size());
@@ -578,7 +603,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                  route.request_redraw();
              }
 
-@@ -2421,10 +2502,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2421,10 +2509,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  }
 
                  #[cfg(target_os = "windows")]
@@ -594,7 +619,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
                      use rio_window::platform::windows::WindowExtWindows;
                      route.window.winit_window.set_cloaked(false);
                      route.window.initial_frame_rendered = true;
-@@ -2477,6 +2560,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2477,6 +2567,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              event_loop.exit();
              return;
          }
@@ -609,7 +634,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
          let control_flow = match self.scheduler.update() {
              Some(instant) => ControlFlow::WaitUntil(instant),
              None => ControlFlow::Wait,
-@@ -2485,6 +2576,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2485,6 +2583,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
      }
 
      fn open_config(&mut self, event_loop: &ActiveEventLoop) {
@@ -620,7 +645,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
          if self.config.navigation.open_config_with_split {
              self.router.open_config_split(&self.config);
          } else {
-@@ -2496,13 +2591,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2496,13 +2598,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          }
      }
 
@@ -643,7 +668,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
              Some(window_id) => window_id,
              None => return,
          };
-@@ -2512,27 +2612,47 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2512,27 +2619,47 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              None => return,
          };
 
@@ -706,7 +731,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
          // Ensure that all the windows are dropped, so the destructors for
          // Renderer and contexts ran.
          self.router.routes.clear();
-@@ -2541,6 +2661,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2541,6 +2668,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          // replace it with a safe no-op placeholder.
          self.router.clipboard = Clipboard::new_nop();
 
