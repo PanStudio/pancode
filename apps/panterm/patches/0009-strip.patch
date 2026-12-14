@@ -2910,10 +2910,10 @@ index 0000000000000000000000000000000000000000..61741b51de8194f6af6600ff8a8e28f8
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e9e63ad1f646079e66fc6c89ac7be04a48e3ed68
+index 0000000000000000000000000000000000000000..2bc4682a09c6fbfd4d6421b2f3b41784297d499c
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,658 @@
+@@ -0,0 +1,659 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
@@ -3075,6 +3075,7 @@ index 0000000000000000000000000000000000000000..e9e63ad1f646079e66fc6c89ac7be04a
 +                        // Shift, a floating pane's header and the tab reach the window's.
 +                        Some(item)
 +                            if !self.modifiers.state().shift_key()
++                                && !item.val.is_board()
 +                                && item.reports_mouse_at(
 +                                    px - grid.scaled_margin.left,
 +                                    py - grid.scaled_margin.top,

@@ -7,10 +7,10 @@ Subject: [PATCH] panterm: own tiled and floating pane geometry, drawing and
 
 diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c32a7392a578a468fabe7de6471944026e91653
+index 0000000000000000000000000000000000000000..f08c62c59b7b02ac872f4f9176ff083a8f1006b3
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,325 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, FloatingPane};
 +
@@ -286,6 +286,16 @@ index 0000000000000000000000000000000000000000..2c32a7392a578a468fabe7de64719440
 +            let [l, t, w, h] = self.inner[&f.node].layout_rect;
 +            (x >= l && x < l + w && y >= t && y < t + h).then_some(f.node)
 +        })
++    }
++
++    /// The pane that names the tab: the tiled one used last. A float never does.
++    pub fn title_node(&self) -> NodeId {
++        std::iter::once(&self.current)
++            .chain(self.focus_history.iter().rev())
++            .copied()
++            .find(|node| self.inner.get(node).is_some_and(|item| !item.is_float()))
++            .or(self.root)
++            .unwrap_or(self.current)
 +    }
 +
 +    fn remember_focus(&mut self) {

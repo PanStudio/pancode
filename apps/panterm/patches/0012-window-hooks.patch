@@ -717,7 +717,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..774a1e4c0ecdb5171343d0581c71aff2
      }
  }
 diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
-index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e2e553922 100644
+index da4a54422114b9cc7b9c9e73a010f2d219e6637f..e0c272802e64c2cc6a49baccd84153e46445e019 100644
 --- a/frontends/rioterm/src/context/mod.rs
 +++ b/frontends/rioterm/src/context/mod.rs
 @@ -1,14 +1,28 @@
@@ -1178,7 +1178,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
 -    pub fn hold_exited(&mut self, route_id: usize) -> bool {
 -        let Some(item) = self.get_by_route_id(route_id) else {
 -            return false;
--        };
+         };
 -        let context = item.context_mut();
 -        if context.exited {
 -            return false;
@@ -1248,7 +1248,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
 -        // rather than assuming the focused one.
 -        let Some(tab_index) = self.tab_index_for_route(route_id) else {
 -            return self.contexts.is_empty();
-         };
+-        };
 -
 -        // A split dies: remove just that panel, keep the tab. When
 -        // the tab is focused and its focused panel was the one that
@@ -1427,7 +1427,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
          let content = update_title(template, context, prefetched_title);
          if content == context.title.content {
              return false;
-@@ -976,6 +1081,14 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -976,17 +1081,29 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
      /// nothing visible. One route scan serves every decision. Returns
      /// whether the strip must repaint.
      pub fn on_title_change(&mut self, route_id: usize, raw_title: Option<&str>) -> bool {
@@ -1442,7 +1442,25 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
          let Some(tab_index) = self.tab_index_for_route(route_id) else {
              return false;
          };
-@@ -1003,6 +1116,24 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+-        if self.contexts[tab_index].current().route_id != route_id {
+-            if let Some(item) = self.contexts[tab_index].get_by_route_id(route_id) {
++        let grid = &mut self.contexts[tab_index];
++        let shown = grid.title_node();
++        let Some(context) = grid.get_mut(shown).map(|item| item.context_mut()) else {
++            return false;
++        };
++        if context.route_id != route_id {
++            if let Some(item) = grid.get_by_route_id(route_id) {
+                 item.context_mut().title_dirty = true;
+             }
+             return false;
+         }
+         let template = self.config.title.content.clone();
+-        let context = self.contexts[tab_index].current_mut();
+         context.title_dirty = false;
+         Self::refresh_item_title(&template, context, raw_title)
+     }
+@@ -1003,6 +1120,24 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          }
      }
 
@@ -1467,7 +1485,20 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
      /// Re-render tab titles from local state: a config reload can
      /// change the template, and a resize changes `{{columns}}`/
      /// `{{lines}}`. OSC title and OSC 7 changes arrive via
-@@ -1032,23 +1163,39 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1023,7 +1158,11 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             0..self.contexts.len()
+         };
+         for index in range {
+-            let context = self.contexts[index].current_mut();
++            let grid = &mut self.contexts[index];
++            let shown = grid.title_node();
++            let Some(context) = grid.get_mut(shown).map(|item| item.context_mut()) else {
++                continue;
++            };
+             context.title_dirty = false;
+             repaint |= Self::refresh_item_title(&template, context, None);
+         }
+@@ -1032,23 +1171,39 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
      }
 
      /// The title the strip displays for `index`'s tab: the user rename,
@@ -1489,8 +1520,9 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
 +            return custom.clone();
          }
 -        if let Some(grid) = self.contexts.get(index) {
-+        {
-             let context = grid.current();
+-            let context = grid.current();
++        if let Some(item) = grid.get(grid.title_node()) {
++            let context = item.context();
 +            if let Some(saved) = &grid.saved_title {
 +                if context.workspace.restoring() || context.title.content.is_empty() {
 +                    return saved.clone();
@@ -1517,7 +1549,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
      }
 
      #[inline]
-@@ -1061,16 +1208,15 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1061,16 +1216,15 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
      /// time, so a queued poke can never overwrite a newer title with a
      /// stale snapshot, and redundant pokes dedupe at the sink.
      fn sync_window_title(&mut self) {
@@ -1536,7 +1568,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
          if self.current().title_dirty {
              let template = self.config.title.content.clone();
              let context = self.contexts[self.current_index].current_mut();
-@@ -1085,19 +1231,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1085,19 +1239,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          &mut self,
          route_id: usize,
      ) -> Option<&mut ContextGridItem<T>> {
@@ -1558,7 +1590,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
      }
 
      #[inline]
-@@ -1190,7 +1325,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1190,7 +1333,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
      #[inline]
      pub fn current_route(&self) -> usize {
@@ -1567,7 +1599,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
      }
 
      #[inline]
-@@ -1211,7 +1346,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1211,7 +1354,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              return;
          }
 
@@ -1576,7 +1608,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
              self.current_index = 0;
          } else {
              self.current_index += 1;
-@@ -1229,7 +1364,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1229,7 +1372,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          }
 
          if self.current_index == 0 {
@@ -1585,7 +1617,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
          } else {
              self.current_index -= 1;
          }
-@@ -1239,27 +1374,35 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1239,27 +1382,35 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
      #[inline]
      pub fn move_current_to_prev(&mut self) {
@@ -1623,7 +1655,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
          self.select_tab(target_index);
      }
 
-@@ -1270,12 +1413,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1270,12 +1421,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          }
 
          let current = self.current_index;
@@ -1643,7 +1675,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
          self.set_current(target);
      }
 
-@@ -1323,16 +1472,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1323,16 +1480,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              rich_text_id,
              self.current().dimension,
              &cloned_config,
@@ -1663,7 +1695,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
                  self.sync_window_title();
              }
              Err(..) => {
-@@ -1356,6 +1506,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1356,6 +1514,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          );
 
          let context_manager_config = ContextManagerConfig {
@@ -1671,7 +1703,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
              #[cfg(test)]
              dead_pty: false,
              cwd: config.navigation.current_working_directory,
-@@ -1387,16 +1538,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1387,16 +1546,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              rich_text_id,
              self.current().dimension,
              &context_manager_config,
@@ -1691,7 +1723,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
                  self.sync_window_title();
              }
              Err(..) => {
-@@ -1407,79 +1559,20 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1407,79 +1567,20 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
      #[inline]
      pub fn add_context(&mut self, redirect: bool, rich_text_id: usize) {
@@ -1779,7 +1811,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..043bd406124b912650de0c874f22cf0e
              }
          }
      }
-@@ -1732,6 +1825,49 @@ pub mod test {
+@@ -1732,6 +1833,49 @@ pub mod test {
          assert!(!cm.hold_exited(usize::MAX));
      }
 

@@ -171,10 +171,10 @@ index 0000000000000000000000000000000000000000..b0e732d0876d1f4a53d7679e8206c587
 +}
 diff --git a/frontends/rioterm/src/context/lifecycle.rs b/frontends/rioterm/src/context/lifecycle.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a18c93b33e57c107ae01ef9df36b65e2d7ee27cd
+index 0000000000000000000000000000000000000000..e6fd060be3d7b2910af919228346a549a2a27501
 --- /dev/null
 +++ b/frontends/rioterm/src/context/lifecycle.rs
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,341 @@
 +use super::*;
 +
 +impl<T: EventListener> Context<T> {
@@ -320,15 +320,17 @@ index 0000000000000000000000000000000000000000..a18c93b33e57c107ae01ef9df36b65e2
 +            grid.style.status = crate::panterm_tab::TabStatus::Failed;
 +            return Some("Could not resume. Press Enter to retry.".into());
 +        }
-+        if pane.command && !pane.exited {
-+            use crate::panterm_exit::{exit_description, ChildExitStatus};
-+            use crate::panterm_tab::TabStatus;
-+            let status = if exit_status == Some(ChildExitStatus::Success) {
-+                TabStatus::Done
-+            } else {
-+                TabStatus::Failed
-+            };
++        use crate::panterm_exit::{exit_description, ChildExitStatus};
++        use crate::panterm_tab::TabStatus;
++        let status = if exit_status == Some(ChildExitStatus::Success) {
++            TabStatus::Done
++        } else {
++            TabStatus::Failed
++        };
++        if !pane.exited {
 +            pane.status = status;
++        }
++        if pane.command && !pane.exited {
 +            if grid.len() == 1 {
 +                grid.style.status = status;
 +            }
@@ -341,14 +343,8 @@ index 0000000000000000000000000000000000000000..a18c93b33e57c107ae01ef9df36b65e2
 +            return Some("Process exited. Hidden work is still running.".into());
 +        }
 +        if grid.style.pinned && grid.len() == 1 {
-+            use crate::panterm_exit::{exit_description, ChildExitStatus};
-+            use crate::panterm_tab::TabStatus;
 +            if !grid.current().exited && grid.style.status != TabStatus::Failed {
-+                grid.style.status = if exit_status == Some(ChildExitStatus::Success) {
-+                    TabStatus::Done
-+                } else {
-+                    TabStatus::Failed
-+                };
++                grid.style.status = status;
 +            }
 +            return Some(format!(
 +                "{} Unpin the tab to close it.",
@@ -522,10 +518,10 @@ index 0000000000000000000000000000000000000000..a18c93b33e57c107ae01ef9df36b65e2
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8910cc52285ca0a7ecedbb3edfeed3deff70fc4c
+index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2b112e6fa
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,524 @@
+@@ -0,0 +1,548 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -750,6 +746,14 @@ index 0000000000000000000000000000000000000000..8910cc52285ca0a7ecedbb3edfeed3de
 +        self.is_remote()
 +            || matches!(self.workspace, Binding::Bound(_) | Binding::Opening(_))
 +            || !self.command && !self.is_view()
++    }
++
++    /// A board or a worker's view: it takes the mouse but has no menu of its own.
++    pub fn is_board(&self) -> bool {
++        matches!(
++            self.tag.split('/').nth(1),
++            Some("dashboard" | "worker-view")
++        )
 +    }
 +
 +    pub fn is_view(&self) -> bool {
@@ -995,6 +999,21 @@ index 0000000000000000000000000000000000000000..8910cc52285ca0a7ecedbb3edfeed3de
 +    }
 +
 +    #[test]
++    fn a_crash_shows_on_the_tab_and_a_saved_session_rejoins_its_group() {
++        let mut tabs = tabs(&["", &format!("{ME}/command/a")]);
++        let pane = tabs.contexts[0].current_mut();
++        pane.workspace = Binding::Offered(Target::new("/work", ME).unwrap());
++        pane.status = TabStatus::Done;
++        pane.exit_status = None;
++        let route = pane.route_id;
++        assert_eq!(tabs.strip_groups(), [(0, 2)]);
++
++        let notice = tabs.hold_notice_for_close(route, true).unwrap();
++        assert!(tabs.hold_exited_with_notice(route, &notice));
++        assert_eq!(tabs.tabs()[0].status(), TabStatus::Failed);
++    }
++
++    #[test]
 +    fn floats_stay_in_the_tab_and_are_hit_front_to_back() {
 +        let rect = |x, y, width, height| FloatRect {
 +            x,
@@ -1033,6 +1052,7 @@ index 0000000000000000000000000000000000000000..8910cc52285ca0a7ecedbb3edfeed3de
 +        assert_eq!(grid.find_context_at_position(700.0, 200.0), Some(b));
 +        grid.focus_pane(a);
 +        assert_eq!(grid.drawable_panes(), [tile, b, a]);
++        assert_eq!(grid.title_node(), tile, "a focused float does not name the tab");
 +        assert_eq!(grid.find_context_at_position(700.0, 200.0), Some(a));
 +        assert_eq!(grid.find_context_at_position(100.0, 900.0), Some(tile));
 +
@@ -3044,7 +3064,7 @@ index 0000000000000000000000000000000000000000..daf8c165379e85d3ef881af8aca9beab
 +}
 diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..eeed3d7cb6149cea421605f60b1fbc10343d868e
+index 0000000000000000000000000000000000000000..037b98816ee1a03ac3633782910c3a8830d24f08
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
 @@ -0,0 +1,768 @@
@@ -3132,7 +3152,7 @@ index 0000000000000000000000000000000000000000..eeed3d7cb6149cea421605f60b1fbc10
 +        !matches!(self, Self::Unbound | Self::Bound(_))
 +    }
 +
-+    fn target(&self) -> Option<&Target> {
++    pub fn target(&self) -> Option<&Target> {
 +        match self {
 +            Self::Unbound | Self::Inactive { .. } => None,
 +            Self::Bound(t) | Self::Offered(t) | Self::Opening(t) | Self::Failed(t) => {
