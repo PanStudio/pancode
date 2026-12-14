@@ -7,10 +7,10 @@ Subject: [PATCH] panterm: provide local control, WSL relay and atomic window
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7ee084cf69cb10984ff290fea37cbbe6c113f00e
+index 0000000000000000000000000000000000000000..fafcb6f93fa423e3cd512d4f6d481c8873c2cdbc
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2082 @@
+@@ -0,0 +1,2085 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -1595,7 +1595,10 @@ index 0000000000000000000000000000000000000000..7ee084cf69cb10984ff290fea37cbbe6
 +                            continue;
 +                        };
 +                        let pane = item.context();
-+                        if pane.is_workspace_placeholder() || pane.is_remote() {
++                        if item.is_float()
++                            || pane.is_workspace_placeholder()
++                            || pane.is_remote()
++                        {
 +                            continue;
 +                        }
 +                        out.push(pane.route_id.to_string());
