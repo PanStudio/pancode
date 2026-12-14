@@ -836,6 +836,28 @@ export function installPermissionBridge(input: {
 	};
 	const queuedRequestIds = new Set<string>();
 	const queuedRequestDetails = new Map<string, { tool: string; actionClass: string }>();
+	let activeMainRequestId: string | null = null;
+	const clearQueuedRequests = (
+		skipRequestId: string | null,
+		status: "denied" | "expired",
+		decidedBy: string,
+		reason: string,
+	): void => {
+		for (const requestId of queuedRequestIds) {
+			if (requestId === skipRequestId) continue;
+			const details = queuedRequestDetails.get(requestId);
+			emitApproval(input.bus, "approval.resolved", {
+				status,
+				requestId,
+				origin: "acp-server",
+				decidedBy,
+				...(details !== undefined ? { tool: details.tool, actionClass: details.actionClass } : {}),
+				reason,
+			});
+		}
+		queuedRequestIds.clear();
+		queuedRequestDetails.clear();
+	};
 	const unregister = input.toolRegistry?.onPermissionRequired((call, decision, meta) => {
 		if (queuedRequestIds.has(meta.requestId)) return;
 		// The facts are kept, not just the presentation built from them. The ask
@@ -894,43 +916,13 @@ export function installPermissionBridge(input: {
 					...(reason !== undefined ? { reason } : {}),
 				},
 			);
-		const emitQueuedErrorResolutions = (currentRequestId: string, reason: string): void => {
-			for (const requestId of queuedRequestIds) {
-				if (requestId === currentRequestId) continue;
-				const details = queuedRequestDetails.get(requestId);
-				emitApproval(input.bus, "approval.resolved", {
-					status: "denied",
-					requestId,
-					origin: "acp-server",
-					decidedBy: "error",
-					...(details !== undefined ? { tool: details.tool, actionClass: details.actionClass } : {}),
-					reason,
-				});
-			}
-		};
-		const emitQueuedExpiryResolutions = (currentRequestId: string): void => {
-			for (const requestId of queuedRequestIds) {
-				if (requestId === currentRequestId) continue;
-				const details = queuedRequestDetails.get(requestId);
-				emitApproval(input.bus, "approval.resolved", {
-					status: "expired",
-					requestId,
-					origin: "acp-server",
-					decidedBy: "timeout",
-					...(details !== undefined ? { tool: details.tool, actionClass: details.actionClass } : {}),
-					reason: "permission approval expired",
-				});
-			}
-		};
 		const run = async (): Promise<void> => {
 			if (!queuedRequestIds.has(meta.requestId)) return;
 			const sessionId = input.activeSessionId();
 			const noSessionReason = "ACP permission requested with no active session";
 			if (!sessionId) {
 				void resolve({ status: "denied", decidedBy: "error", reason: noSessionReason }, "stop", () => {
-					emitQueuedErrorResolutions(meta.requestId, noSessionReason);
-					queuedRequestIds.clear();
-					queuedRequestDetails.clear();
+					clearQueuedRequests(meta.requestId, "denied", "error", noSessionReason);
 				});
 				return;
 			}
@@ -987,6 +979,7 @@ export function installPermissionBridge(input: {
 			// the outstanding request against a local deferral. The client's late
 			// answer resolves a promise nothing is waiting on any more.
 			const cancelled = new Promise<{ kind: "cancelled"; reason: string }>((resolveCancelled) => {
+				activeMainRequestId = meta.requestId;
 				queue.cancel = (reason: string) => resolveCancelled({ kind: "cancelled", reason });
 			});
 			// A client that takes withdrawn asks gets the same notice for a main-session
@@ -1155,7 +1148,9 @@ export function installPermissionBridge(input: {
 				}
 				if (outcome.kind === "cancelled") {
 					withdraw({ status: "cancelled" });
-					void resolve({ status: "denied", decidedBy: "cancelled", reason: outcome.reason });
+					void resolve({ status: "denied", decidedBy: "cancelled", reason: outcome.reason }, "stop", () => {
+						clearQueuedRequests(meta.requestId, "denied", "cancelled", outcome.reason);
+					});
 					return;
 				}
 				if (outcome.kind === "response") {
@@ -1221,23 +1216,20 @@ export function installPermissionBridge(input: {
 				withdraw({ status: err instanceof AcpTimeoutError ? "expired" : "cancelled" });
 				if (err instanceof AcpTimeoutError) {
 					void resolve({ status: "expired", decidedBy: "timeout", reason: "permission approval expired" }, "expire", () => {
-						emitQueuedExpiryResolutions(meta.requestId);
-						queuedRequestIds.clear();
-						queuedRequestDetails.clear();
+						clearQueuedRequests(meta.requestId, "expired", "timeout", "permission approval expired");
 						input.expireActivePrompt();
 					});
 					return;
 				}
 				void resolve({ status: "denied", decidedBy: "error", reason: message }, "stop", () => {
-					emitQueuedErrorResolutions(meta.requestId, message);
-					queuedRequestIds.clear();
-					queuedRequestDetails.clear();
+					clearQueuedRequests(meta.requestId, "denied", "error", message);
 				});
 			} finally {
 				directSlot.closeUnanswered();
 				if (settledPoll !== undefined) clearInterval(settledPoll);
 				queue.pendingDecisions.delete(meta.requestId);
 				queue.onPendingChanged?.();
+				if (activeMainRequestId === meta.requestId) activeMainRequestId = null;
 				queue.cancel = null;
 				queuedRequestIds.delete(meta.requestId);
 				queuedRequestDetails.delete(meta.requestId);
@@ -1247,11 +1239,10 @@ export function installPermissionBridge(input: {
 			queue,
 			run,
 			(reason) => {
+				if (activeMainRequestId === meta.requestId) activeMainRequestId = null;
 				queue.cancel = null;
 				return resolve({ status: "denied", decidedBy: "error", reason }, "stop", () => {
-					emitQueuedErrorResolutions(meta.requestId, reason);
-					queuedRequestIds.clear();
-					queuedRequestDetails.clear();
+					clearQueuedRequests(meta.requestId, "denied", "error", reason);
 				});
 			},
 			input.diagnostics,
@@ -1264,7 +1255,15 @@ export function installPermissionBridge(input: {
 		},
 		cancelPending: (reason: string) => {
 			queue.cancelWorkers?.();
+			if (activeMainRequestId !== null) {
+				queue.cancel?.(reason);
+				return;
+			}
 			queue.cancel?.(reason);
+			if (queuedRequestIds.size > 0) {
+				clearQueuedRequests(null, "denied", "cancelled", reason);
+				input.toolRegistry?.cancelParkedCalls(reason);
+			}
 		},
 		...bridgeDecisionApi(queue),
 	};
