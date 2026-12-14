@@ -179,7 +179,11 @@ async function probeSelf(timeoutMs) {
 			if (client !== null) client.destroy();
 			for (const sock of accepted) sock.destroy();
 			accepted.clear();
-			server.close();
+			try {
+				server.close();
+			} catch {
+				// Listener may never have opened if server.listen threw synchronously.
+			}
 			server.unref();
 			resolve(outcome);
 		};
@@ -213,20 +217,29 @@ async function probeSelf(timeoutMs) {
 			settle({ ok: false, reason: `loopback listener unavailable (${safeErrorSummary(err)})` });
 		});
 
-		server.listen(0, "127.0.0.1", () => {
-			if (settled) return;
-			const addr = server.address();
-			const port = typeof addr === "object" && addr ? addr.port : 0;
-			client = tls.connect({
-				host: "127.0.0.1",
-				port,
-				servername: "localhost",
-				rejectUnauthorized: false,
+		try {
+			server.listen(0, "127.0.0.1", () => {
+				if (settled) return;
+				const addr = server.address();
+				const port = typeof addr === "object" && addr ? addr.port : 0;
+				try {
+					client = tls.connect({
+						host: "127.0.0.1",
+						port,
+						servername: "localhost",
+						rejectUnauthorized: false,
+					});
+				} catch (err) {
+					settle({ ok: false, reason: `loopback client setup failed (${safeErrorSummary(err)})` });
+					return;
+				}
+				client.on("error", (err) => {
+					if (!settled) settle({ ok: false, reason: `loopback client failed (${safeErrorSummary(err)})` });
+				});
 			});
-			client.on("error", (err) => {
-				if (!settled) settle({ ok: false, reason: `loopback client failed (${safeErrorSummary(err)})` });
-			});
-		});
+		} catch (err) {
+			settle({ ok: false, reason: `loopback listener setup failed (${safeErrorSummary(err)})` });
+		}
 	});
 
 	if (!capture.ok) {
@@ -303,34 +316,41 @@ function isSpecificPeerHybridRefusal(err) {
 function singleHandshake(host, port, options, timeoutMs) {
 	return new Promise((resolve) => {
 		let done = false;
+		let socket = null;
+		let timer = null;
 		const finish = (result) => {
 			if (done) return;
 			done = true;
-			clearTimeout(timer);
-			socket.destroy();
+			if (timer !== null) clearTimeout(timer);
+			if (socket !== null) socket.destroy();
 			resolve(result);
 		};
-		const socket = tls.connect(
-			{
-				host,
-				port,
-				servername: net.isIP(host) ? undefined : host,
-				rejectUnauthorized: true,
-				...(options.ecdhCurve ? { ecdhCurve: options.ecdhCurve } : {}),
-				...(options.minVersion ? { minVersion: options.minVersion } : {}),
-			},
-			() => {
-				const ephemeral = socket.getEphemeralKeyInfo?.() ?? null;
-				const group = ephemeral && typeof ephemeral === "object" && "name" in ephemeral ? String(ephemeral.name) : null;
-				finish({
-					ok: true,
-					protocol: socket.getProtocol() ?? null,
-					cipher: socket.getCipher()?.name ?? null,
-					group,
-				});
-			},
-		);
-		const timer = setTimeout(() => {
+		try {
+			socket = tls.connect(
+				{
+					host,
+					port,
+					servername: net.isIP(host) ? undefined : host,
+					rejectUnauthorized: true,
+					...(options.ecdhCurve ? { ecdhCurve: options.ecdhCurve } : {}),
+					...(options.minVersion ? { minVersion: options.minVersion } : {}),
+				},
+				() => {
+					const ephemeral = socket.getEphemeralKeyInfo?.() ?? null;
+					const group = ephemeral && typeof ephemeral === "object" && "name" in ephemeral ? String(ephemeral.name) : null;
+					finish({
+						ok: true,
+						protocol: socket.getProtocol() ?? null,
+						cipher: socket.getCipher()?.name ?? null,
+						group,
+					});
+				},
+			);
+		} catch (err) {
+			finish({ ok: false, kind: "local-error", error: safeErrorSummary(err) });
+			return;
+		}
+		timer = setTimeout(() => {
 			finish({ ok: false, kind: "timeout", error: `timed out after ${timeoutMs}ms` });
 		}, timeoutMs);
 		timer.unref();
@@ -344,8 +364,7 @@ function singleHandshake(host, port, options, timeoutMs) {
 	});
 }
 
-async function probeHost(target, timeoutMs) {
-	const { host, port } = parseHostTarget(target);
+async function probeHost({ host, port }, timeoutMs) {
 	const control = await singleHandshake(host, port, { ecdhCurve: "X25519:P-256" }, timeoutMs);
 	if (!control.ok) {
 		return {
@@ -409,13 +428,12 @@ async function main() {
 	if (!Number.isFinite(timeoutMs) || timeoutMs < 200 || timeoutMs > 30_000) {
 		throw new UsageError("--timeout must be a number between 200 and 30000 ms");
 	}
-	if (!values.self && !values.host) {
-		process.stdout.write(`${JSON.stringify(await probeSelf(timeoutMs), null, 2)}\n`);
-		return;
-	}
+	const hasHost = values.host !== undefined;
+	const hostTarget = hasHost ? parseHostTarget(values.host) : null;
+	const runSelf = values.self || !hasHost;
 	const results = [];
-	if (values.self) results.push(await probeSelf(timeoutMs));
-	if (values.host) results.push(await probeHost(values.host, timeoutMs));
+	if (runSelf) results.push(await probeSelf(timeoutMs));
+	if (hostTarget !== null) results.push(await probeHost(hostTarget, timeoutMs));
 	process.stdout.write(`${JSON.stringify(results.length === 1 ? results[0] : results, null, 2)}\n`);
 }
 
