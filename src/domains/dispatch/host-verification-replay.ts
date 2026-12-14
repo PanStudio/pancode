@@ -124,16 +124,22 @@ const PASSING_LINE_RE = /^(?:✔|✓|√|ok\b|PASS\b)/u;
 /**
  * A check's output as lines comparable across two checkouts: escape codes
  * stripped, each checkout root replaced, every digit run (line and column
- * numbers, counts, durations) replaced, whitespace collapsed, and blank or
- * passing-test lines dropped.
+ * numbers, counts, durations) replaced except for worker test comparisons,
+ * whitespace collapsed, and blank or passing-test lines dropped.
  */
-export function outputLines(output: string, roots: ReadonlyArray<string>): string[] {
+export function outputLines(output: string, roots: ReadonlyArray<string>, testFailures = false): string[] {
 	const ordered = [...new Set(roots)].sort((left, right) => right.length - left.length);
 	const lines = new Set<string>();
 	for (const raw of redactCommandOutputSecrets(output).split(/\r?\n/u)) {
 		let line = raw.replace(ANSI_ESCAPE_RE, "");
 		for (const root of ordered) line = line.split(root).join("<root>");
-		line = line.replace(/\d+/gu, "N").replace(/\s+/gu, " ").trim();
+		line = line.replace(/\s+/gu, " ").trim();
+		if (testFailures) {
+			// A fixed test changes progress and totals. Keep digits in names and assertions: case_2 is not case_1 (#77).
+			if (/^[.EFsxX]+(?: \[\s*\d+%\])?$|^Ran \d+ tests? in [\d.]+s$|^FAILED \((?:failures|errors)=/u.test(line)) continue;
+			if (/^\S+::.+ PASSED \[\s*\d+%\]$/u.test(line)) continue;
+			if (/^(?:=+ )?\d+ (?:failed|passed|skipped|errors?)\b.* in [\d.]+s(?: =+)?$/u.test(line)) continue;
+		} else line = line.replace(/\d+/gu, "N");
 		if (line !== "" && !PASSING_LINE_RE.test(line)) lines.add(line);
 	}
 	return [...lines];

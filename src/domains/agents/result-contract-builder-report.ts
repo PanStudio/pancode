@@ -168,6 +168,19 @@ function stripTrailingValidationProse(name: string): string {
 	}
 }
 
+function confirmedOnBase(name: string, failures: ReadonlyMap<string, string> | undefined): boolean {
+	if (!failures) return false;
+	const check = stripTrailingValidationProse(name);
+	if (failures.has(check)) return true;
+	for (const command of failures.values()) {
+		const quiet = command.replace(/ -[qv]$/u, "");
+		if (command === check || quiet === check) return true;
+		// A report may label the whole suite by its module. Never widen a selection of files to a suite (#77).
+		if (check === "pytest" && /^python3? (?:-B )?-m pytest$/u.test(quiet)) return true;
+	}
+	return false;
+}
+
 /** Root package-script identity (`argv:["npm"|"pnpm"|"yarn","run","<script>",...args]`) with zero selectors. */
 function packageScriptIdentity(identity: string): { script: string; forwarded: ReadonlyArray<string> } | null {
 	if (!identity.startsWith("argv:")) return null;
@@ -269,7 +282,7 @@ export function mutationReportFailures(
 	output: string | null,
 	notRunChecks?: ReadonlySet<string>,
 	checkOutcomes?: ReadonlyMap<string, boolean>,
-	baselineFailures?: ReadonlySet<string>,
+	baselineFailures?: ReadonlyMap<string, string>,
 ): string[] {
 	if (contract?.kind !== "mutation-report") return [];
 	const parsed = parseJson(output);
@@ -280,7 +293,7 @@ export function mutationReportFailures(
 		return check.passed === false &&
 			!isBaselineValidation(check) &&
 			string(check.name) &&
-			!baselineFailures?.has((check.name as string).trim()) &&
+			!confirmedOnBase(check.name as string, baselineFailures) &&
 			!settledByObservedPass(check.name as string, checkOutcomes) &&
 			!reportedNotRun(check.name as string, notRunChecks)
 			? [check.name as string]
@@ -511,11 +524,11 @@ export function validateMutation(
 	const baselines = new Set(
 		input.observedRunEffects?.mutationObserved === false
 			? reported.filter(isBaselineValidation).map((check) => observedValidationCommand(check.name))
-			: input.observedRunEffects?.baselineFailures,
+			: input.observedRunEffects?.baselineFailures?.keys(),
 	);
 	const reportedFailure =
 		validations.some((check) => {
-			if (input.observedRunEffects?.baselineFailures?.has(check.name.trim())) return check.passed;
+			if (confirmedOnBase(check.name, input.observedRunEffects?.baselineFailures)) return check.passed;
 			if (check.passed) return false;
 			if (settledByObservedPass(check.name, outcomes)) return false;
 			const observed = outcomes?.get(observedValidationCommand(check.name));

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { projectDispatchedRunOutcome } from "../../src/cli/modes/headless-dispatched-runs.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { appendHostHandoffNotes } from "../../src/core/host-verification.js";
+import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { mutationReportFailures, validateMutation } from "../../src/domains/agents/result-contract-builder-report.js";
 import type { ObservedRunEffects, ResultContract } from "../../src/domains/agents/result-contract-types.js";
 import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
@@ -597,7 +598,6 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 		toolName: string,
 		args: Record<string, unknown>,
 		failed = false,
-		checkFailureDigest?: string,
 	): Array<Record<string, unknown>> {
 		return [
 			{ type: "tool_execution_start", toolCallId, toolName, args },
@@ -612,34 +612,53 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 				isError: failed,
 				result: {
 					content: [{ type: "text", text: failed ? "fail" : "ok" }],
-					...(toolName === "bash" ? { details: { exitCode: failed ? 1 : 0, checkFailureDigest } } : {}),
+					...(toolName === "bash" ? { details: { exitCode: failed ? 1 : 0 } } : {}),
 				},
 			},
 		];
 	}
 
-	it("excuses only the same host-observed failure from before the edit, without claiming a pass", async () => {
+	it("host replay excuses a remaining old failure, not a new one or a dirty baseline", async () => {
 		const cwd = project([]);
+		const test = join(cwd, "test_legacy.py");
+		writeFileSync(
+			test,
+			[
+				"from pathlib import Path",
+				"import unittest",
+				"state = Path('input.txt').read_text().strip()",
+				"class Cases(unittest.TestCase):",
+				"    def test_1(self): self.fail('old')",
+				"    def test_2(self): self.assertNotEqual(state, 'base')",
+				"    def test_3(self): self.assertNotEqual(state, 'new')",
+			].join("\n"),
+		);
+		execFileSync("git", ["-C", cwd, "add", "test_legacy.py"]);
+		execFileSync("git", ["-C", cwd, "commit", "-qm", "tests"]);
 		const command = "python3 -m unittest -q";
 		const report = {
 			completion: { state: "done", limitations: [], unverified: [] },
 			mutatedPaths: ["input.txt"],
 			validations: [{ name: command, passed: false, evidence: "already broken", baseline: false }],
 		};
-		const digest = "a".repeat(64);
-		for (const before of [digest, "b".repeat(64), undefined]) {
+		for (const state of ["fixed", "new", "dirty", "added-test"]) {
+			writeFileSync(join(cwd, "input.txt"), state === "dirty" ? "dirty\n" : "base\n");
 			const { receipt } = await settleStubBuilder({
 				cwd,
+				report,
+				beforeExit: () => {
+					writeFileSync(join(cwd, "input.txt"), state);
+					if (state === "added-test") writeFileSync(join(cwd, "test_added.py"), "\n");
+				},
 				events: [
-					...toolCallEvents("before", "bash", { command }, true, before),
 					...toolCallEvents("edit", "edit", { path: "input.txt", edits: [] }),
-					...toolCallEvents("after", "bash", { command }, true, digest),
+					...toolCallEvents("after", "bash", { command }, true),
 					{ type: "pancode_helper_result", payload: { version: 1, kind: "mutation-report", data: report } },
 				],
-				report,
 			});
-			strictEqual(receipt.outcome, before === digest ? "succeeded" : "failed", receipt.outcomeDetail ?? undefined);
-			if (before === digest) {
+			const known = state === "fixed" && sandboxAvailability().backend === "bwrap";
+			strictEqual(receipt.outcome, known ? "succeeded" : "failed", receipt.outcomeDetail ?? state);
+			if (known) {
 				match(receipt.outcomeDetail ?? "", /already failing before the change: python3 -m unittest/u);
 				strictEqual(receipt.verification.state, "unverified");
 				deepStrictEqual(receipt.quality.typedValidations, []);

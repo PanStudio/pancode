@@ -188,7 +188,7 @@ export interface ObservedRunEffects {
 	/** Checks whose latest verify receipt sealed could-not-run, under the same keys; see `RunEffects.notRunChecks`. */
 	notRunChecks?: ReadonlySet<string>;
 	/** Matching original-tree failures confirmed by the host, not the worker's declaration. */
-	baselineFailures?: ReadonlySet<string>;
+	baselineFailures?: ReadonlyMap<string, string>;
 	/** Whether the run made an observed workspace mutation; absent reads as unknown. */
 	mutationObserved?: boolean;
 }

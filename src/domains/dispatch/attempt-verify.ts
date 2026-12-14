@@ -2,15 +2,18 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { accessSync, existsSync, constants as fsConstants } from "node:fs";
-import { delimiter, join, resolve as resolvePath } from "node:path";
+import { delimiter, join, relative, resolve as resolvePath } from "node:path";
 import {
 	HOST_VERIFICATION_EVENT,
 	REFUSED_PACKAGE_CHECK_PREFIX,
 	type RunRefusedPackageCheck,
 	type VerificationSlotState,
 } from "../../core/host-verification.js";
+import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
+import { shellLikeArgv } from "../../core/shell-argv.js";
 import { isTestFilePath } from "../../core/test-paths.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { refreshTaskWorktreeIndex, taskWorktreeBaseDiff } from "../../tools/task-worktree.js";
 import { taskWorktreeHoldsWork } from "../../tools/task-worktree-claims.js";
@@ -30,8 +33,10 @@ import {
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { grade } from "./grading.js";
 import { compareHostVerificationBase, hostVerificationRejection, runHostVerification } from "./host-verification.js";
+import { checkedTree } from "./host-verification-memo.js";
+import { failsTheSameOnBase } from "./host-verification-note.js";
 import { runResolvedCheck } from "./host-verification-runner.js";
-import type { ResolvedCheck } from "./host-verification-scope.js";
+import { type ResolvedCheck, taskChangedPaths } from "./host-verification-scope.js";
 import {
 	boundedCheck,
 	compromisedCause,
@@ -178,6 +183,97 @@ async function runRefusedPackageChecks(
 	return finish({ ...(existing ?? {}), status, checks: [...(existing?.checks ?? []), ...ran] }, ranResolvedChecks);
 }
 
+/** Only replay plain test invocations with stable, named failure output. No wrappers, fail-fast or plugin flags (#77). */
+function replayArgv(command: string): string[] | null {
+	const argv = shellLikeArgv(command, { rejectComments: true });
+	if (argv instanceof Error) return null;
+	const moduleFlag = argv[1] === "-B" ? 2 : 1;
+	const module = /^python3?$/u.test(argv[0] ?? "") && argv[moduleFlag] === "-m";
+	const [runner, ...args] = module ? argv.slice(moduleFlag + 1) : argv;
+	if (runner !== "pytest" && !(runner === "unittest" && module)) return null;
+	if (args.some((arg) => !/^(?:-[qv]|discover|[\w.][\w./-]*\.py)$/u.test(arg) || arg.split("/").includes("..")))
+		return null;
+	// Both host runs get fresh private scratch. Neither should depend on (or update) a previous pytest cache.
+	return runner === "pytest" ? [...argv, "-o", "cache_dir=/tmp/pytest-cache"] : argv;
+}
+
+/** Confirm a worker's standing reds from two independent, sandboxed host executions, never from its output. */
+export async function confirmWorkerFailures(
+	rt: DispatchRuntime,
+	attempt: FinalizingAttempt,
+	failures: ReadonlyMap<string, string>,
+): Promise<ReadonlyMap<string, string>> {
+	const confirmed = new Map<string, string>();
+	const { lifecycle, req, checkoutBaseline, envelope, placed } = attempt;
+	if (placed.kind !== "local" || lifecycle.runtimeKind !== "http" || req.expect === "red" || req.readOnly || req.council)
+		return confirmed;
+	const worktree =
+		req.taskWorktree ??
+		req.candidateWorktree ??
+		(checkoutBaseline?.cleanHead
+			? { path: checkoutBaseline.root, root: checkoutBaseline.root, base: checkoutBaseline.cleanHead }
+			: undefined);
+	if (!worktree || sandboxAvailability().backend !== "bwrap") return confirmed;
+	const { cwd } = lifecycle;
+	const sandbox = hostVerificationSandbox(lifecycle.settings, worktree);
+	if (!sandbox) return confirmed;
+	const changed = taskChangedPaths(worktree, true);
+	if (
+		!changed?.length ||
+		changed.some(
+			(file) =>
+				isTestFilePath(relative(worktree.path, file)) ||
+				/\/(?:test[^/]*\.py|conftest\.py|pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini)$/u.test(file),
+		)
+	)
+		return confirmed;
+	const { signal } = rt.control.cancellationFor(rt.control.controlRootOf(envelope.id));
+	const shellSandbox = {
+		...sandbox,
+		readOnly: true as const,
+		writableRoots: [],
+		network: false,
+		unixSockets: "block" as const,
+	};
+	let index = 0;
+	for (const [name, command] of failures) {
+		if (signal.aborted) break;
+		const argv = replayArgv(command);
+		if (!argv || rt.core.safety.evaluate({ tool: ToolNames.Bash, args: { command } }).kind !== "allow") continue;
+		const resolvedCheck: ResolvedCheck = {
+			check: `worker-red-${index + 1}`,
+			argv,
+			cwd,
+			timeoutMs: 120_000,
+			kind: "command",
+		};
+		try {
+			const { check, completeOutput } = await runResolvedCheck({
+				runId: envelope.id,
+				index: index++,
+				resolvedCheck,
+				stateDir: pancodeStateDir(),
+				env: process.env,
+				signal,
+				shellSandbox,
+			});
+			if (!completeOutput || check.notRun || !check.tree || signal.aborted) continue;
+			await compareHostVerificationBase({
+				verification: { status: "rejected", checks: [check] },
+				testOutputs: new Map([[check.check, completeOutput]]),
+				request: { candidateWorktree: worktree, resolvedVerification: [resolvedCheck] },
+				...(sandbox.homeReads ? { homeReads: sandbox.homeReads } : {}),
+				signal,
+			});
+			if (!signal.aborted && failsTheSameOnBase(check) && check.tree.fingerprint === checkedTree(cwd)?.tree.fingerprint)
+				confirmed.set(name, command);
+		} catch (error) {
+			reportDispatchDiagnostic(`compare worker check for ${envelope.id}`, error);
+		}
+	}
+	return confirmed;
+}
+
 export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: GradedSettlement) {
 	const { context } = rt;
 	const { checkoutBaseline, envelope, lifecycle, req, runEffects, settlement, toolStats, verifyCalls } = attempt;
@@ -317,7 +413,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	}
 	const { baselineFailures } = observedRunEffects;
 	if (baselineFailures?.size)
-		detailNotes.push(`already failing before the change: ${[...baselineFailures].map(boundedCheck).join("; ")}`);
+		detailNotes.push(`already failing before the change: ${[...baselineFailures.values()].map(boundedCheck).join("; ")}`);
 	// The detail the operator reads so far: the graded words, then the notes beside them.
 	const notedDetail = (): string | null => [settling.finalDetail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).

@@ -138,7 +138,7 @@ interface MergeGateInput {
 	notRunChecks?: ReadonlySet<string>;
 	/** Final-tree observed check outcomes; a reported failure settled by an observed pass of the same check is cleared. */
 	checkOutcomes?: ReadonlyMap<string, boolean>;
-	baselineFailures?: ReadonlySet<string>;
+	baselineFailures?: ReadonlyMap<string, string>;
 	/** Host verification checks when declared checks were configured for this run. */
 	hostVerification?: { checks: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun">> };
 	/** True for an `expect: red` step whose red outcome is host-observed failing checks (K8). */
@@ -157,7 +157,7 @@ export function compromisedCause(
 	failedChecks: ReadonlyArray<string> = [],
 	notRunChecks?: ReadonlySet<string>,
 	checkOutcomes?: ReadonlyMap<string, boolean>,
-	baselineFailures?: ReadonlySet<string>,
+	baselineFailures?: ReadonlyMap<string, string>,
 ): { cause: string; failedValidation?: string } {
 	const verdict = compromisedVerdict(contract, output, failedChecks, notRunChecks, checkOutcomes, baselineFailures);
 	return {
@@ -172,7 +172,7 @@ function compromisedVerdict(
 	failedChecks: ReadonlyArray<string>,
 	notRunChecks?: ReadonlySet<string>,
 	checkOutcomes?: ReadonlyMap<string, boolean>,
-	baselineFailures?: ReadonlySet<string>,
+	baselineFailures?: ReadonlyMap<string, string>,
 ): MergeGateVerdict & { failedValidation?: string } {
 	const listed = (names: ReadonlyArray<string>): string => {
 		const named = names.slice(0, 3).map(boundedCheck).join("; ");

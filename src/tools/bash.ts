@@ -14,7 +14,6 @@ import {
 	combineLiveBashOutput,
 	runBashCommand,
 } from "../core/bash-exec.js";
-import { sha256Hex } from "../core/hash.js";
 import { withoutLeadingCdTo } from "../core/leading-cd.js";
 import { neutralizeFraming, TOOL_RESULT_NOTES_SEPARATOR, toolResultNote } from "../core/reminder-framing.js";
 import { combineSafeOutput, resolveSafeCwd } from "../core/safe-exec.js";
@@ -211,21 +210,6 @@ function checkCouldNotStart(
 	if (!named || (named !== launcher && !(code === 126 && path.isAbsolute(named) && path.basename(named) === launcher)))
 		return false;
 	return unavailableLauncher(launcher, cwd);
-}
-
-/** Compare the whole failure before display truncation. Only the test summary's elapsed time can vary (#77). */
-function checkFailureDigest(command: string, result: BashCommandResult): string | undefined {
-	const { exitCode, stdout, stderr } = result;
-	if (!exitCode || exitCode >= 126 || result.signal || !(stdout.trim() || stderr.trim())) return undefined;
-	const [step, next] = readCommand(command).checkSteps;
-	if (next || !step?.literal || step.grouped || step.tokens.length !== step.argv.length || !isCheckStep(step))
-		return undefined;
-	const stable = (text: string) =>
-		text.replace(
-			/^(Ran \d+ tests?|(?:\d+ (?:passed|failed|errors?|skipped), )*\d+ (?:passed|failed|errors?|skipped)) in \d+\.\d+s$/gmu,
-			"$1",
-		);
-	return sha256Hex(JSON.stringify([command, exitCode, stable(stdout), stable(stderr)]));
 }
 
 function bashResultDetails(
@@ -651,10 +635,6 @@ async function startBash(
 		// Under pipefail `cmd | head` exits 141 once head stops reading (SIGPIPE): the output is whole, not a failure.
 		const pipeClosed = result.exitCode === 141;
 		if (error && !pipeClosed) {
-			const digest =
-				captured.stdout === result.stdout && captured.stderr === result.stderr
-					? checkFailureDigest(command, result)
-					: undefined;
 			const code = typeof error.code === "number" ? error.code : (error as { code?: string }).code;
 			const sandboxHint =
 				options?.shellSandbox === undefined ? null : mainSandboxWriteHint(rawOutput, options.shellSandbox);
@@ -668,7 +648,6 @@ async function startBash(
 				message,
 				details: {
 					...bashResultDetails(result, rawOutput, "nonzero", elapsedMs, receiptCommand, cwd, launcher),
-					...(digest !== undefined ? { checkFailureDigest: digest } : {}),
 					...observedLinesDetail(command, rawOutput, outputPolicy, cwd, options?.toolResultMaxBytes),
 				},
 			});

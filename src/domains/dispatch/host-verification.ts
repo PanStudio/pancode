@@ -81,6 +81,8 @@ const IMPLICATED_PATH_CAP = PATH_BOUNDARY_MAX_ENTRIES;
  */
 export async function compareHostVerificationBase(input: {
 	verification: RunHostVerification | undefined;
+	/** Host reruns of worker tests need positive failure identities, not just a matching exit or an output tail. */
+	testOutputs?: ReadonlyMap<string, string>;
 	request: Pick<DispatchRequest, "resolvedVerification" | "taskWorktree" | "candidateWorktree">;
 	stateDir?: string;
 	env?: NodeJS.ProcessEnv;
@@ -150,6 +152,7 @@ export async function compareHostVerificationBase(input: {
 	}
 	for (const { check, declared } of candidates) {
 		if (input.signal?.aborted) break;
+		const testFailures = input.testOutputs !== undefined;
 		const relativeCwd = relative(worktree.path, declared.cwd);
 		if (
 			relativeCwd === ".." ||
@@ -177,6 +180,7 @@ export async function compareHostVerificationBase(input: {
 				: sha256Hex(
 						JSON.stringify({
 							baseSha,
+							...(testFailures ? { testFailures } : {}),
 							argv: declared.argv,
 							relativeCwd,
 							links,
@@ -287,7 +291,10 @@ export async function compareHostVerificationBase(input: {
 					outcome.failure !== null ||
 					outcome.exitCode === null ||
 					outcome.exitCode === 125,
-				lines: outputLines(`${outcome.stdout}\n${outcome.stderr}`, [basePath]).slice(0, BASE_REPLAY_LINES_MAX),
+				lines: outputLines(`${outcome.stdout}\n${outcome.stderr}`, [basePath], testFailures).slice(
+					0,
+					BASE_REPLAY_LINES_MAX,
+				),
 			};
 		};
 		const stateDir = input.stateDir ?? pancodeStateDir();
@@ -345,10 +352,20 @@ export async function compareHostVerificationBase(input: {
 			// A failure the base has too excuses the task only when the task's output
 			// adds nothing to the base's: a new error in an already red check rejects.
 			const known = new Set(lines);
-			const added =
+			const current =
 				incomplete || exitCode === 0
 					? []
-					: outputLines(taskCheckOutput(check), taskRoots(worktree.path)).filter((line) => !known.has(line));
+					: outputLines(
+							testFailures ? (input.testOutputs?.get(check.check) ?? "") : taskCheckOutput(check),
+							taskRoots(worktree.path),
+							testFailures,
+						);
+			if (
+				testFailures &&
+				(exitCode !== check.exitCode || !current.some((line) => /^(?:FAILED \S+::|(?:FAIL|ERROR): \S+ \()/u.test(line)))
+			)
+				continue;
+			const added = current.filter((line) => !known.has(line));
 			check.baseComparison = {
 				status: incomplete ? "not_compared" : exitCode === 0 ? "passed" : "failed",
 				base: worktree.base,
