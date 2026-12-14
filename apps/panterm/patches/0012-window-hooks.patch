@@ -6,7 +6,7 @@ Subject: [PATCH] panterm: connect Rio startup, event dispatch and contexts to
 
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index bb22a6372775369e9a93e908cd93578ff67643d1..85be27de899ddae36c991ef90b3696f725a30a3d 100644
+index bb22a6372775369e9a93e908cd93578ff67643d1..12373058b55954df1b8273809edab17750107dad 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
 @@ -1,8 +1,8 @@
@@ -655,13 +655,11 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..85be27de899ddae36c991ef90b3696f7
                      use rio_window::platform::windows::WindowExtWindows;
                      route.window.winit_window.set_cloaked(false);
                      route.window.initial_frame_rendered = true;
-@@ -2477,14 +2596,30 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2477,7 +2596,23 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              event_loop.exit();
              return;
          }
 -        let control_flow = match self.scheduler.update() {
--            Some(instant) => ControlFlow::WaitUntil(instant),
--            None => ControlFlow::Wait,
 +        // Wayland delivers monitor changes through wl_surface.enter/leave
 +        // without WindowEvent::Moved or ScaleFactorChanged when scale matches;
 +        // polling current_monitor() here is an in-memory read on Linux.
@@ -673,12 +671,16 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..85be27de899ddae36c991ef90b3696f7
 +        self.flush_control_redraws();
 +        let save_deadline =
 +            crate::panterm_workspace::Workspace::flush_due(&mut self.router);
-+        let control_flow = match (self.scheduler.update(), save_deadline) {
-+            (Some(a), Some(b)) => ControlFlow::WaitUntil(a.min(b)),
-+            (Some(a), None) | (None, Some(a)) => ControlFlow::WaitUntil(a),
-+            (None, None) => ControlFlow::Wait,
++        let trim_deadline = crate::panterm_control::flush_heap_trim();
++        let next_deadline = [self.scheduler.update(), save_deadline, trim_deadline]
++            .into_iter()
++            .flatten()
++            .min();
++        let control_flow = match next_deadline {
+             Some(instant) => ControlFlow::WaitUntil(instant),
+             None => ControlFlow::Wait,
          };
-         event_loop.set_control_flow(control_flow);
+@@ -2485,6 +2620,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
      }
 
      fn open_config(&mut self, event_loop: &ActiveEventLoop) {
@@ -689,7 +691,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..85be27de899ddae36c991ef90b3696f7
          if self.config.navigation.open_config_with_split {
              self.router.open_config_split(&self.config);
          } else {
-@@ -2496,13 +2631,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2496,13 +2635,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          }
      }
 
@@ -712,7 +714,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..85be27de899ddae36c991ef90b3696f7
              Some(window_id) => window_id,
              None => return,
          };
-@@ -2512,27 +2652,47 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2512,27 +2656,47 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              None => return,
          };
 
@@ -775,7 +777,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..85be27de899ddae36c991ef90b3696f7
          // Ensure that all the windows are dropped, so the destructors for
          // Renderer and contexts ran.
          self.router.routes.clear();
-@@ -2541,6 +2701,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2541,6 +2705,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          // replace it with a safe no-op placeholder.
          self.router.clipboard = Clipboard::new_nop();
 
@@ -786,7 +788,7 @@ index bb22a6372775369e9a93e908cd93578ff67643d1..85be27de899ddae36c991ef90b3696f7
      }
  }
 diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
-index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee07c63cc7c 100644
+index da4a54422114b9cc7b9c9e73a010f2d219e6637f..73b87f8d654a0afebdbcbaa9cfef22dff7e91057 100644
 --- a/frontends/rioterm/src/context/mod.rs
 +++ b/frontends/rioterm/src/context/mod.rs
 @@ -1,14 +1,28 @@
@@ -836,7 +838,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      pub terminal: Arc<FairMutex<Crosswords<T>>>,
      pub renderable_content: RenderableContent,
      pub messenger: Messenger,
-@@ -70,13 +94,22 @@ pub struct Context<T: EventListener> {
+@@ -70,13 +94,23 @@ pub struct Context<T: EventListener> {
      pub spawned_program: String,
      /// The command exited and the pane is held open until a key press.
      pub exited: bool,
@@ -855,13 +857,14 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
 +            self.release_views();
 +        }
 +        crate::panterm_control::changed();
++        crate::panterm_control::note_surface_dropped();
          // Shutdown the terminal's PTY.
 -        let _ = self.messenger.channel.send(Msg::Shutdown);
 +        self.messenger.shutdown();
          // Also hang up synchronously: quit paths call process::exit
          // right after dropping routes, before the reader thread can run
          // its shutdown escalation. The handle is a no-op once the child
-@@ -109,6 +142,31 @@ impl<T: EventListener> Context<T> {
+@@ -109,6 +143,31 @@ impl<T: EventListener> Context<T> {
              content: self.renderable_content.cursor.content,
          }
      }
@@ -893,7 +896,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
  }
 
  #[derive(Clone, Default)]
-@@ -120,6 +178,7 @@ pub struct ContextManagerConfig {
+@@ -120,6 +179,7 @@ pub struct ContextManagerConfig {
      #[cfg(test)]
      pub dead_pty: bool,
      pub shell: Shell,
@@ -901,7 +904,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      #[cfg(not(target_os = "windows"))]
      pub use_fork: bool,
      pub shell_integration: bool,
-@@ -140,8 +199,9 @@ const DEFAULT_CONTEXT_CAPACITY: usize = 28;
+@@ -140,8 +200,9 @@ const DEFAULT_CONTEXT_CAPACITY: usize = 28;
 
  pub struct ContextManager<T: EventListener> {
      contexts: SmallVec<[ContextGrid<T>; DEFAULT_CONTEXT_CAPACITY]>,
@@ -912,7 +915,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      #[allow(unused)]
      capacity: usize,
      event_proxy: T,
-@@ -155,16 +215,7 @@ pub struct ContextManager<T: EventListener> {
+@@ -155,16 +216,7 @@ pub struct ContextManager<T: EventListener> {
  fn spawned_program_name(config: &ContextManagerConfig) -> String {
      let program = match config.shell.program.as_deref() {
          Some(program) if !program.is_empty() => program.to_string(),
@@ -930,7 +933,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      };
      std::path::Path::new(&program)
          .file_name()
-@@ -172,6 +223,15 @@ fn spawned_program_name(config: &ContextManagerConfig) -> String {
+@@ -172,6 +224,15 @@ fn spawned_program_name(config: &ContextManagerConfig) -> String {
          .unwrap_or(program)
  }
 
@@ -946,7 +949,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
  pub fn create_dead_context<T: rio_backend::event::EventListener>(
      event_proxy: T,
      window_id: WindowId,
-@@ -179,7 +239,46 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
+@@ -179,7 +240,46 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
      rich_text_id: usize,
      dimension: ContextDimension,
  ) -> Context<T> {
@@ -994,7 +997,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          dimension,
          CursorShape::Block,
          event_proxy,
-@@ -188,18 +287,28 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
+@@ -188,18 +288,28 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
          // Dead context never sees new input — no scrollback needed.
          0,
      );
@@ -1025,7 +1028,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          renderable_content: RenderableContent::new(Cursor::default()),
          terminal,
          rich_text_id,
-@@ -208,7 +317,9 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
+@@ -208,7 +318,9 @@ pub fn create_dead_context<T: rio_backend::event::EventListener>(
          title_dirty: false,
          spawned_program: String::new(),
          exited: false,
@@ -1036,7 +1039,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      }
  }
 
-@@ -232,6 +343,8 @@ pub fn create_mock_context<
+@@ -232,6 +344,8 @@ pub fn create_mock_context<
          rich_text_id,
          dimension,
          &config,
@@ -1045,7 +1048,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      )
      .unwrap()
  }
-@@ -252,6 +365,7 @@ fn current_index_after_tab_removal(current: usize, removed: usize) -> usize {
+@@ -252,6 +366,7 @@ fn current_index_after_tab_removal(current: usize, removed: usize) -> usize {
 
  impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
      #[inline]
@@ -1053,7 +1056,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      fn create_context(
          cursor_state: (&Cursor, bool),
          event_proxy: T,
-@@ -259,18 +373,36 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -259,18 +374,36 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          rich_text_id: usize,
          dimension: ContextDimension,
          config: &ContextManagerConfig,
@@ -1092,7 +1095,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          }
 
          let cols: u16 = dimension.columns.try_into().unwrap_or(MIN_COLUMNS as u16);
-@@ -286,11 +418,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -286,11 +419,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              route_id,
              config.scrollback_history_limit,
          );
@@ -1112,7 +1115,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
              crate::shell_integration::prepare(
                  config.shell.program.as_deref(),
                  &config.shell.args,
-@@ -298,6 +437,39 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -298,6 +438,39 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          } else {
              crate::shell_integration::SpawnIntegration::default()
          };
@@ -1152,7 +1155,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          let (shell_program, shell_args) = match &integration.command {
              Some((program, args)) => (program.as_deref(), args.as_slice()),
              None => (
-@@ -305,6 +477,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -305,6 +478,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
                  config.shell.args.as_slice(),
              ),
          };
@@ -1162,7 +1165,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
 
          let pty;
          #[cfg(not(target_os = "windows"))]
-@@ -390,6 +565,14 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -390,6 +566,14 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
          let mut context = Context {
              route_id,
@@ -1177,7 +1180,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
              #[cfg(not(target_os = "windows"))]
              main_fd,
              #[cfg(not(target_os = "windows"))]
-@@ -405,7 +588,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -405,7 +589,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              title_dirty: false,
              spawned_program: spawned_program_name(config),
              exited: false,
@@ -1188,7 +1191,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          };
          context.title = ContextTitle {
              content: update_title(&config.title.content, &context, None),
-@@ -433,6 +618,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -433,6 +619,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              rich_text_id,
              size,
              &ctx_config,
@@ -1197,7 +1200,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          ) {
              Ok(context) => context,
              Err(err_message) => {
-@@ -474,8 +661,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -474,8 +662,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          }
 
          let mut manager = ContextManager {
@@ -1208,7 +1211,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
              contexts: smallvec![ContextGrid::new(
                  initial_context,
                  scaled_margin,
-@@ -491,6 +679,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -491,6 +680,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          // The native titlebar starts as the placeholder; one poke makes
          // it converge on the displayed title even for shells that never
          // emit an OSC title or OSC 7.
@@ -1217,7 +1220,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          manager.sync_window_title();
          Ok(manager)
      }
-@@ -513,11 +703,14 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -513,11 +704,14 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              0,
              ContextDimension::default(),
              &config,
@@ -1234,7 +1237,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
              contexts: smallvec![ContextGrid::new(
                  initial_context,
                  Margin::default(),
-@@ -529,125 +722,15 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -529,125 +723,15 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              event_proxy,
              window_id,
              config,
@@ -1363,7 +1366,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      }
 
      #[inline]
-@@ -655,7 +738,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -655,7 +739,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          // PrepareRender will force a render for any route that is focused on window
          // PrepareRenderOnRoute only call render function for specific route ids.
          self.event_proxy.send_event(
@@ -1372,7 +1375,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
              self.window_id,
          );
      }
-@@ -663,7 +746,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -663,7 +747,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
      #[inline]
      pub fn schedule_render_on_route(&mut self, millis: u64) {
          self.event_proxy.send_event(
@@ -1381,7 +1384,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
              self.window_id,
          );
      }
-@@ -705,7 +788,6 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -705,7 +789,6 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              }
              keep
          });
@@ -1389,7 +1392,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          self.set_current(0);
      }
 
-@@ -759,21 +841,25 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -759,21 +842,25 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
      #[inline]
      pub fn move_divider_up(&mut self, amount: f32, sugarloaf: &mut Sugarloaf) -> bool {
@@ -1415,7 +1418,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          self.contexts[self.current_index].move_divider_right(amount, sugarloaf)
      }
 
-@@ -831,7 +917,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -831,7 +918,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              return;
          }
 
@@ -1424,7 +1427,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      }
 
      #[inline]
-@@ -869,6 +955,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -869,6 +956,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
      pub fn set_custom_title(&mut self, index: usize, title: Option<String>) {
          if let Some(grid) = self.contexts.get_mut(index) {
              grid.custom_title = title;
@@ -1432,7 +1435,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          }
          self.sync_window_title();
      }
-@@ -884,13 +971,14 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -884,13 +972,14 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
      #[inline]
      pub fn custom_color(&self, index: usize) -> Option<[f32; 4]> {
@@ -1449,7 +1452,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          }
      }
 
-@@ -899,9 +987,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -899,9 +988,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
      /// included), so the search covers every panel of every tab.
      #[inline]
      pub fn tab_index_for_route(&mut self, route_id: usize) -> Option<usize> {
@@ -1460,7 +1463,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      }
 
      /// A pane rang the bell. Flags its tab so the strip can surface it.
-@@ -931,9 +1017,26 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -931,9 +1018,26 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
      /// the mark drops the moment the tab is shown to the user, whatever
      /// brought it to the front; an unfocused window still renders on PTY
      /// damage, and clearing there would wipe a mark nobody has seen yet.
@@ -1487,7 +1490,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          std::mem::replace(&mut grid.bell, false)
      }
 
-@@ -958,6 +1061,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -958,6 +1062,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          context: &mut Context<T>,
          prefetched_title: Option<&str>,
      ) -> bool {
@@ -1497,7 +1500,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          let content = update_title(template, context, prefetched_title);
          if content == context.title.content {
              return false;
-@@ -976,17 +1082,29 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -976,17 +1083,29 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
      /// nothing visible. One route scan serves every decision. Returns
      /// whether the strip must repaint.
      pub fn on_title_change(&mut self, route_id: usize, raw_title: Option<&str>) -> bool {
@@ -1530,7 +1533,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          context.title_dirty = false;
          Self::refresh_item_title(&template, context, raw_title)
      }
-@@ -1003,6 +1121,24 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1003,6 +1122,24 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          }
      }
 
@@ -1555,7 +1558,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      /// Re-render tab titles from local state: a config reload can
      /// change the template, and a resize changes `{{columns}}`/
      /// `{{lines}}`. OSC title and OSC 7 changes arrive via
-@@ -1023,7 +1159,11 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1023,7 +1160,11 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              0..self.contexts.len()
          };
          for index in range {
@@ -1568,7 +1571,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
              context.title_dirty = false;
              repaint |= Self::refresh_item_title(&template, context, None);
          }
-@@ -1032,23 +1172,39 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1032,23 +1173,39 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
      }
 
      /// The title the strip displays for `index`'s tab: the user rename,
@@ -1619,7 +1622,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      }
 
      #[inline]
-@@ -1061,16 +1217,32 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1061,16 +1218,32 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
      /// time, so a queued poke can never overwrite a newer title with a
      /// stale snapshot, and redundant pokes dedupe at the sink.
      fn sync_window_title(&mut self) {
@@ -1655,7 +1658,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          if self.current().title_dirty {
              let template = self.config.title.content.clone();
              let context = self.contexts[self.current_index].current_mut();
-@@ -1085,19 +1257,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1085,19 +1258,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          &mut self,
          route_id: usize,
      ) -> Option<&mut ContextGridItem<T>> {
@@ -1677,7 +1680,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      }
 
      #[inline]
-@@ -1190,7 +1351,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1190,7 +1352,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
      #[inline]
      pub fn current_route(&self) -> usize {
@@ -1686,7 +1689,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
      }
 
      #[inline]
-@@ -1211,7 +1372,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1211,7 +1373,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              return;
          }
 
@@ -1695,7 +1698,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
              self.current_index = 0;
          } else {
              self.current_index += 1;
-@@ -1229,7 +1390,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1229,7 +1391,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          }
 
          if self.current_index == 0 {
@@ -1704,7 +1707,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          } else {
              self.current_index -= 1;
          }
-@@ -1239,27 +1400,35 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1239,27 +1401,35 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
      #[inline]
      pub fn move_current_to_prev(&mut self) {
@@ -1742,7 +1745,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          self.select_tab(target_index);
      }
 
-@@ -1270,12 +1439,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1270,12 +1440,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          }
 
          let current = self.current_index;
@@ -1762,7 +1765,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
          self.set_current(target);
      }
 
-@@ -1323,16 +1498,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1323,16 +1499,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              rich_text_id,
              self.current().dimension,
              &cloned_config,
@@ -1782,7 +1785,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
                  self.sync_window_title();
              }
              Err(..) => {
-@@ -1356,6 +1532,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1356,6 +1533,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
          );
 
          let context_manager_config = ContextManagerConfig {
@@ -1790,7 +1793,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
              #[cfg(test)]
              dead_pty: false,
              cwd: config.navigation.current_working_directory,
-@@ -1387,16 +1564,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1387,16 +1565,17 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
              rich_text_id,
              self.current().dimension,
              &context_manager_config,
@@ -1810,7 +1813,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
                  self.sync_window_title();
              }
              Err(..) => {
-@@ -1407,79 +1585,20 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+@@ -1407,79 +1586,20 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
 
      #[inline]
      pub fn add_context(&mut self, redirect: bool, rich_text_id: usize) {
@@ -1898,7 +1901,7 @@ index da4a54422114b9cc7b9c9e73a010f2d219e6637f..4224ec3a4ab0c6a04572b2b79db34ee0
              }
          }
      }
-@@ -1732,6 +1851,49 @@ pub mod test {
+@@ -1732,6 +1852,49 @@ pub mod test {
          assert!(!cm.hold_exited(usize::MAX));
      }
 
