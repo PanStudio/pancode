@@ -465,8 +465,13 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			];
 			built = pancode(["fleet", "view", run, "--follow", "--all", ...lane], plan.title ?? "Worker view");
 		} else if (plan.kind === "dashboard") {
-			const ledger = plan.run ?? sessionId;
-			built = pancode(["fleet", "view", ledger, "--collective", "--follow", "--all"], plan.title ?? "dashboard");
+			built =
+				plan.where === "float"
+					? pancode(["fleet", "view", sessionId, "--task-board", "--follow"], "Task board")
+					: pancode(
+							["fleet", "view", plan.run ?? sessionId, "--collective", "--follow", "--all"],
+							plan.title ?? "Fleet board",
+						);
 		} else if (plan.kind === "pancode-view") {
 			const session = plan.session ?? "";
 			if (!isSafeId(session)) {
@@ -500,7 +505,10 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		};
 	};
 
-	const open = async (plan: TerminalOpenPlan, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>> => {
+	const launchSurface = async (
+		plan: TerminalOpenPlan,
+		signal?: AbortSignal,
+	): Promise<TerminalResult<TerminalOpened>> => {
 		const callerAborted = (): boolean => signal?.aborted === true;
 		const bound = await bind();
 		if (!bound.ok) return bound;
@@ -515,6 +523,11 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (plan.hidden && plan.kind === "panos") return failure("refused", "a PanCode session cannot be hidden");
 		const listed = await snapshot();
 		if (!listed.ok) return listed;
+		const taskBoard = plan.kind === "dashboard" && plan.where === "float";
+		if (taskBoard) {
+			const existing = listed.snapshot.entries.find((e) => e.owned && e.taskBoard && !e.exited);
+			if (existing) return { ok: true, entry: existing, note: "The task board was already open." };
+		}
 		const self = listed.snapshot.find("self");
 		const target = plan.nearId ?? (plan.where === "float" ? self?.tabId : self?.paneId);
 		if (plan.where !== "tab" && !target)
@@ -538,6 +551,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const launched = {
 			kind: plan.kind,
 			cwd: plan.cwd,
+			taskBoard,
 			...(plan.kind === "worker-view" && plan.run !== undefined ? { run: plan.run } : {}),
 		};
 		let paneId: string;
@@ -586,6 +600,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (!legacy && !(await waitForPane(paneId)))
 			return failure("failed", `'${plan.name}' opened but was not reported by the window`);
 		registry.markOpened(launched, paneId);
+		if (taskBoard) notifyListeners();
 		// PanTerm selects what it opens in the strip; the operator's keyboard stays with this PanCode, as worker lane tabs do.
 		const home = binding.self.paneId ?? binding.self.tabId;
 		if (!placed?.ok && home !== null && plan.hidden !== true) await client.focus(home);
@@ -631,6 +646,15 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			...(session !== undefined ? { session } : {}),
 			...(note !== undefined ? { note } : {}),
 		};
+	};
+
+	let openingBoard: Promise<TerminalResult<TerminalOpened>> | null = null;
+	const open: TerminalHost["open"] = (plan, signal) => {
+		if (plan.kind !== "dashboard" || plan.where !== "float") return launchSurface(plan, signal);
+		openingBoard ??= launchSurface(plan, signal).finally(() => {
+			openingBoard = null;
+		});
+		return openingBoard;
 	};
 
 	const actLocal = async (

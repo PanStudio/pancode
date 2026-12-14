@@ -523,15 +523,6 @@ async function followCollectivesView(
 	scope: CollectivesViewScope,
 	collectiveId?: string,
 ): Promise<number> {
-	const { PassiveProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
-	const terminal = new PassiveProcessTerminal();
-	const tui = new TuiAltScreen(terminal, undefined, undefined, {
-		copySelection: (text) =>
-			import("../engine/clipboard.js")
-				.then(({ copyToSystemClipboard }) => copyToSystemClipboard(text, (sequence) => terminal.write(sequence)))
-				.catch(() => "Copy failed: clipboard module did not load"),
-	});
-
 	const recent: LedgerViewEntry[] = [];
 	const follower = createCollectivesViewFollower(service, scope, {
 		onUpdate: (update) => {
@@ -547,7 +538,9 @@ async function followCollectivesView(
 		return target.length > 0 && target.every((c) => isCollectiveSettled(c));
 	};
 
-	const view = {
+	return followBoard({
+		pull: () => follower.pull(),
+		stop: () => follower.stop(),
 		render(width: number): string[] {
 			const snap = follower.snapshot();
 			const lines = renderCollectivesView(snap, {
@@ -564,14 +557,28 @@ async function followCollectivesView(
 			);
 			return lines;
 		},
-		invalidate(): void {},
-	};
-	tui.addChild(view);
+	});
+}
+
+export async function followBoard(view: {
+	render(width: number): string[];
+	pull(): boolean;
+	stop?(): void;
+}): Promise<number> {
+	const { PassiveProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
+	const terminal = new PassiveProcessTerminal();
+	const tui = new TuiAltScreen(terminal, undefined, undefined, {
+		copySelection: (text) =>
+			import("../engine/clipboard.js")
+				.then(({ copyToSystemClipboard }) => copyToSystemClipboard(text, (sequence) => terminal.write(sequence)))
+				.catch(() => "Copy failed: clipboard module did not load"),
+	});
+	tui.addChild({ render: view.render, invalidate() {} });
 
 	return await new Promise<number>((resolve) => {
 		let finished = false;
 		const timer = setInterval(() => {
-			if (follower.pull()) tui.requestRender();
+			if (view.pull()) tui.requestRender();
 		}, FOLLOW_POLL_MS);
 		const finish = (): void => {
 			if (finished) return;
@@ -579,7 +586,7 @@ async function followCollectivesView(
 			clearInterval(timer);
 			stopOwner();
 			removeInput();
-			follower.stop();
+			view.stop?.();
 			tui.stop();
 			resolve(0);
 		};

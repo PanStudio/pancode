@@ -134,6 +134,7 @@ function fail(message: string): number {
 
 interface ParsedViewArgs {
 	runId?: string;
+	taskBoard?: true;
 	collective: boolean;
 	collectiveId?: string;
 	dirs?: CliDirs;
@@ -159,6 +160,10 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 	for (let i = 0; i < args.length; i += 1) {
 		const arg = args[i];
 		if (arg === undefined) continue;
+		if (arg === "--task-board") {
+			parsed.taskBoard = true;
+			continue;
+		}
 		if (arg === "--collective") {
 			parsed.collective = true;
 			const next = args[i + 1];
@@ -240,6 +245,11 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 	if (parsed.runId === undefined) {
 		process.stderr.write(HELP);
 		return 2;
+	}
+	if (parsed.taskBoard) {
+		if (!parsed.follow || parsed.json || parsed.collective || parsed.runId !== process.env.PANCODE_VIEW_SESSION)
+			return fail("the task board follows its opening session");
+		return (await import("./fleet-view-tasks.js")).followTaskBoard(parsed.runId);
 	}
 	const collectiveTarget = parseCollectiveTarget(parsed.runId);
 	const requestedCollectiveId = parsed.collectiveId ?? collectiveTarget.collectiveId;

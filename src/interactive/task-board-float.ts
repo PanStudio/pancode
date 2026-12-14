@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { errorText } from "../core/type-guards.js";
+import { isPantermControlAvailable } from "../lib/panterm/control.js";
+import { freeTerminalName } from "../tools/terminal-registry.js";
+import type { InteractiveDeps } from "./interactive-deps.js";
+
+/** Only remember the person's choice. The window owns the board's rectangle. */
+export function taskBoardFloat(
+	app: Pick<InteractiveDeps, "terminalHost" | "session" | "stateDir" | "bus">,
+	fallback: () => void,
+	warn: (text: string) => void,
+) {
+	const host = app.terminalHost;
+	if (!host || !isPantermControlAvailable()) return null;
+	const marker = (meta: { id: string; cwdHash: string }) =>
+		join(app.stateDir, "sessions", meta.cwdHash, meta.id, "task-board.open");
+	let board: { session: string; pane: string } | null = null;
+	let disposed = false;
+	const stop = host.onChange(() => {
+		const meta = app.session?.current();
+		const snapshot = host.current();
+		if (!meta || !snapshot?.find("self")) return;
+		const pane = snapshot.entries.find((e) => e.owned && e.taskBoard && !e.exited)?.paneId;
+		try {
+			if (pane && board?.pane !== pane) {
+				board = { session: meta.id, pane };
+				safeResourceWrite(marker(meta), "open\n", { mode: 0o600 });
+			} else if (!pane && board?.session === meta.id) {
+				board = null;
+				rmSync(marker(meta), { force: true });
+			}
+		} catch (error) {
+			warn(`Could not remember task board: ${errorText(error)}`);
+		}
+	});
+	const open = async (restore: boolean) => {
+		const meta = app.session?.current();
+		if (!meta || disposed || (restore && !existsSync(marker(meta)))) {
+			if (!restore && !disposed) fallback();
+			return;
+		}
+		const listed = await host.snapshot();
+		if (disposed || app.session?.current()?.id !== meta.id) return;
+		if (!listed.ok || !listed.snapshot.find("self")?.place) {
+			if (!restore) fallback();
+			if (!listed.ok) warn(listed.error);
+			return;
+		}
+		const result = await host.open({
+			kind: "dashboard",
+			where: "float",
+			cwd: meta.cwd,
+			name: freeTerminalName(listed.snapshot, "tasks"),
+		});
+		if (!result.ok) warn(result.error);
+	};
+	const resume = () =>
+		queueMicrotask(() => {
+			if (!disposed) void open(true);
+		});
+	const off = app.bus.subscribe("session.reattached", resume);
+	resume();
+	return {
+		open: () => void open(false),
+		dispose() {
+			disposed = true;
+			off();
+			stop();
+		},
+	};
+}

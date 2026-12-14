@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { asciiOnly } from "./terminal-preferences.js";
+import { ASCII_SURFACE_MARKS, SURFACE_MARKS } from "./views/surface-state.js";
+
+export const SURFACE_GLYPH = asciiOnly() ? ASCII_SURFACE_MARKS : SURFACE_MARKS;
 
 /**
  * PanCode's chrome glyphs. The table lives in core so code outside `src/interactive` (doctor, fleet view, the
@@ -38,10 +41,10 @@ const UNICODE_GLYPHS = {
 	classNetwork: "↗",
 	classInteraction: "?",
 	classExternal: "⇢",
-	running: "●",
+	running: SURFACE_MARKS.working,
 	queued: "◌",
-	ok: "✓",
-	error: "✗",
+	ok: SURFACE_MARKS.done,
+	error: SURFACE_MARKS.failed,
 	cancelled: "⊘",
 	// The tip or lane the operator is on. Filled diamonds belong to model-started work.
 	active: "◉",
@@ -62,7 +65,7 @@ const UNICODE_GLYPHS = {
 	// A slash command whose verbs open a submenu.
 	submenu: "▸",
 	// An empty mark: an unselected choice, a host that is down or not ready, an inner tree node.
-	hollow: "○",
+	hollow: SURFACE_MARKS.idle,
 	// A route or host that answers but is degraded, probing or recovering.
 	degraded: "◐",
 	// A cell with no value.
@@ -120,7 +123,7 @@ const UNICODE_GLYPHS = {
 	// One mark for a lower bound.
 	atLeast: "≥",
 	info: "i",
-	warn: "!",
+	warn: SURFACE_MARKS.waiting,
 	warnInline: "!",
 	phaseWaiting: "◔",
 	phaseThinking: "◐",
@@ -200,10 +203,10 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	classNetwork: "N",
 	classInteraction: "?",
 	classExternal: "E",
-	running: "@",
+	running: ASCII_SURFACE_MARKS.working,
 	queued: "o",
-	ok: "+",
-	error: "x",
+	ok: ASCII_SURFACE_MARKS.done,
+	error: ASCII_SURFACE_MARKS.failed,
 	cancelled: "-",
 	active: "O",
 	scoped: "*",
@@ -217,7 +220,7 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	optionKey: "Alt+",
 	crumb: ">",
 	submenu: ">",
-	hollow: "o",
+	hollow: ASCII_SURFACE_MARKS.idle,
 	degraded: "~",
 	none: "-",
 	range: "-",
@@ -258,7 +261,7 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	estimate: "~",
 	atLeast: ">=",
 	info: "i",
-	warn: "!",
+	warn: ASCII_SURFACE_MARKS.waiting,
 	warnInline: "!",
 	phaseWaiting: "o",
 	phaseThinking: "?",

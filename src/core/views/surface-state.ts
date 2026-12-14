@@ -10,6 +10,9 @@
 export const SURFACE_STATES = ["idle", "working", "waiting", "done", "failed"] as const;
 export type SurfaceState = (typeof SURFACE_STATES)[number];
 
+export const SURFACE_MARKS = { idle: "○", working: "●", waiting: "!", done: "✓", failed: "✗" } as const;
+export const ASCII_SURFACE_MARKS = { idle: "o", working: "@", waiting: "!", done: "+", failed: "x" } as const;
+
 export function isSurfaceState(value: string | undefined): value is SurfaceState {
 	return SURFACE_STATES.some((state) => state === value);
 }

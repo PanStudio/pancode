@@ -16,6 +16,7 @@ import { createOverlayResourceOpeners } from "./overlay-resource-openers.js";
 import { createOverlaySessionLifecycle, type OverlaySessionLifecycleDeps } from "./overlay-session-lifecycle.js";
 import { createOverlayTransitions } from "./overlay-transitions.js";
 import type { PermissionOverlayBodyHandle } from "./permission-overlay.js";
+import { taskBoardFloat } from "./task-board-float.js";
 
 export * from "./overlay-key-routing.js";
 
@@ -43,6 +44,7 @@ type OverlayLifecycleApplicationDeps = Pick<
 	| "getSessionId"
 	| "getSettings"
 	| "getTaskBoard"
+	| "terminalHost"
 	| "editTaskBoard"
 	| "userTasks"
 	| "userTasksInbox"
@@ -876,6 +878,9 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 	};
 
 	const askTransient = overlayAskUser.transientHandler;
+	const tasks = taskBoardFloat(deps.app, overlayGeneralOpeners.openTasks, (text) =>
+		notify("warning", text, "tasks:window"),
+	);
 	return {
 		getState: () => overlayTransitions.state,
 		closeOverlay,
@@ -891,7 +896,9 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openContextResetOverlayState: overlayGeneralOpeners.openContextReset,
 		openThinkingLevelOverlayState: overlayGeneralOpeners.openThinkingLevel,
 		toggleFooterDashboardState: overlayGeneralOpeners.toggleFooter,
-		openTasksOverlayState: overlayGeneralOpeners.openTasks,
+		openTasksOverlayState: () => {
+			if (overlayTransitions.state === "closed") (tasks?.open ?? overlayGeneralOpeners.openTasks)();
+		},
 		openDecisionsOverlayState: overlayGeneralOpeners.openDecisions,
 		openMemoryOverlayState: overlayGeneralOpeners.openMemory,
 		openRewindOverlayState: overlayGeneralOpeners.openRewind,
@@ -1051,6 +1058,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			overlayPermission?.dispose();
 			overlayModelSelectors.dispose();
 			overlayTransitions.dispose?.();
+			tasks?.dispose();
 			overlayGeneralOpeners.dispose?.();
 			permissionSettle.dispose();
 		},

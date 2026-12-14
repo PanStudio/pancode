@@ -68,6 +68,8 @@ export interface LiveSessionActivity {
 	turns: number;
 	lastTurn: LiveSessionLastTurn | null;
 	waitingOn?: LiveWaitingOn;
+	/** Pending operator decisions, in addition to the single card in front. */
+	decisions?: readonly LiveWaitingOn[];
 	pendingInput: { queued: number; queuedTurns: number };
 }
 
@@ -269,6 +271,8 @@ function isLiveActivity(value: unknown): value is LiveSessionActivity {
 		isNonNegativeInt(activity.turns) &&
 		isLiveLastTurn(activity.lastTurn) &&
 		(activity.waitingOn === undefined || isLiveWaitingOn(activity.waitingOn)) &&
+		(activity.decisions === undefined ||
+			(Array.isArray(activity.decisions) && activity.decisions.every(isLiveWaitingOn))) &&
 		pending !== null &&
 		pending !== undefined &&
 		typeof pending === "object" &&
