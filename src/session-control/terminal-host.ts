@@ -364,6 +364,8 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	let watching: Promise<TerminalResult> | null = null;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let legacy = false;
+	let legacySeq = 0;
+	let legacyAppliedSeq = 0;
 	let eventsBroken = false;
 	let disposed = false;
 	/** This PanCode's own tab and pane as of the last list; null before it. */
@@ -466,10 +468,14 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (!connected.ok) return connected;
 		if (legacy) {
 			watchLegacy(bound.client);
+			const seq = ++legacySeq;
 			const listed = await bound.client.list();
 			if (!listed.ok) return listed;
-			registry.reconcile(listed.surfaces);
-			listedSelf = bound.binding.self;
+			if (seq > legacyAppliedSeq) {
+				legacyAppliedSeq = seq;
+				registry.reconcile(listed.surfaces);
+				listedSelf = bound.binding.self;
+			}
 		}
 		if (disposed || !listedSelf) return failure("unavailable", "window watch ended");
 		return {
@@ -595,6 +601,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		}
 		if (!legacy && !(await waitForPane(paneId)))
 			return failure("failed", `'${plan.name}' opened but was not reported by the window`);
+		if (legacy) legacyAppliedSeq = ++legacySeq;
 		registry.markOpened(launched, paneId);
 		if (taskBoard) notifyListeners();
 		// PanTerm selects what it opens in the strip; the operator's keyboard stays with this PanCode, as worker lane tabs do.
