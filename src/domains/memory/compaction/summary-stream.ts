@@ -120,11 +120,15 @@ export class SummaryStallError extends Error {
 	}
 }
 
+/** Post-abort grace before cutting a compaction stream whose transport ignores AbortSignal. */
+const COMPACTION_ABORT_CUT_GRACE_MS = 1_500;
+
 /**
  * Yield `events` until they go silent past the stall window, then stop the request through `bound` and throw a
  * `provider` failure, which the checkpoint retry never repeats (CLI-P9). Every event is progress; the first generated
- * delta ends the first-token window, as on the main turn. The caller's own stop is left to its signal, so it still
- * reads as aborted. `next()` is raced, so a transport that ignores the abort cannot hold the summary open.
+ * delta ends the first-token window, as on the main turn. When `callerSignal` aborts, a cooperative stream still
+ * closes on its own; if the transport ignores the abort past the short grace, `next()` rejects with `AbortError`
+ * and `return()` is skipped so the compaction unwinds cleanly through every finally block.
  */
 async function* stallWatched<T>(
 	events: AsyncIterable<T>,
@@ -132,42 +136,60 @@ async function* stallWatched<T>(
 	bound: AbortController,
 	callerSignal: AbortSignal | undefined,
 ): AsyncGenerator<T> {
-	if (window === undefined || window.streamMs <= 0) {
+	const watchStall = window !== undefined && window.streamMs > 0;
+	if (!watchStall && callerSignal === undefined) {
 		yield* events;
 		return;
 	}
 	const iterator = events[Symbol.asyncIterator]();
 	let lastActivityAt = performance.now();
 	let started = false;
-	let stall: SummaryStallError | undefined;
-	let onStall: ((error: SummaryStallError) => void) | undefined;
+	let cutError: Error | undefined;
+	let onCut: ((error: Error) => void) | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let abortTimer: ReturnType<typeof setTimeout> | undefined;
+	let done = false;
+	const triggerAbortCut = (): void => {
+		if (abortTimer !== undefined || cutError !== undefined || done) return;
+		abortTimer = setTimeout(() => {
+			abortTimer = undefined;
+			if (done || cutError !== undefined) return;
+			cutError = new DOMException("Compaction cancelled", "AbortError");
+			bound.abort();
+			onCut?.(cutError);
+		}, COMPACTION_ABORT_CUT_GRACE_MS);
+		abortTimer.unref?.();
+	};
+	if (callerSignal !== undefined) {
+		if (callerSignal.aborted) triggerAbortCut();
+		else callerSignal.addEventListener("abort", triggerAbortCut, { once: true });
+	}
 	const arm = (delayMs: number): void => {
+		if (!watchStall) return;
 		timer = setTimeout(
 			() => {
 				timer = undefined;
-				if (callerSignal?.aborted) return;
+				if (callerSignal?.aborted || cutError !== undefined || done) return;
 				const limitMs = started ? window.streamMs : window.firstTokenMs;
 				if (limitMs === null) return arm(window.streamMs);
 				const idleMs = performance.now() - lastActivityAt;
 				if (idleMs < limitMs) return arm(limitMs - idleMs);
-				stall = tagCompactionFailure(new SummaryStallError(!started, idleMs), "provider");
+				cutError = tagCompactionFailure(new SummaryStallError(!started, idleMs), "provider");
 				bound.abort();
-				onStall?.(stall);
+				onCut?.(cutError);
 			},
 			Math.max(1, delayMs),
 		);
 	};
-	arm(window.firstTokenMs ?? window.streamMs);
-	let done = false;
+	if (watchStall) arm(window.firstTokenMs ?? window.streamMs);
 	try {
 		while (true) {
-			if (stall) throw stall;
+			if (cutError !== undefined) throw cutError;
 			const next = await new Promise<IteratorResult<T>>((resolve, reject) => {
-				onStall = reject;
+				onCut = reject;
 				iterator.next().then(resolve, reject);
 			});
-			onStall = undefined;
+			onCut = undefined;
 			if (next.done) {
 				done = true;
 				return;
@@ -178,8 +200,10 @@ async function* stallWatched<T>(
 		}
 	} finally {
 		if (timer !== undefined) clearTimeout(timer);
-		// A stalled transport may never answer `return()`; `bound` already ended its request.
-		if (!done && stall === undefined) await iterator.return?.();
+		if (abortTimer !== undefined) clearTimeout(abortTimer);
+		callerSignal?.removeEventListener("abort", triggerAbortCut);
+		// A stalled or abort-ignoring transport may never answer `return()`; `bound` already ended its request.
+		if (!done && cutError === undefined) await iterator.return?.();
 	}
 }
 

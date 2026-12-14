@@ -157,9 +157,6 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 		createAutoCompactSummary(shared, compaction, contextFold, emitCompactionActivity),
 	);
 
-	/** Post-abort grace before cutting a compaction stream that ignores AbortSignal. */
-	const COMPACTION_ABORT_GRACE_MS = 1_500;
-
 	const runAutoCompact: TurnContext["runAutoCompact"] = (...args) => {
 		if (compaction.reductionInFlight) {
 			if (args[7]) return Promise.reject(new Error("Another context reduction is already in progress."));
@@ -168,54 +165,12 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 		const controller = new AbortController();
 		shared.compactionController = controller;
 		const operationArgs: Parameters<TurnContext["runAutoCompact"]> = [...args];
-		const combinedSignal = args[6] ? AbortSignal.any([args[6], controller.signal]) : controller.signal;
-		operationArgs[6] = combinedSignal;
+		operationArgs[6] = args[6] ? AbortSignal.any([args[6], controller.signal]) : controller.signal;
 		shared.lastCompactionCardSettled = false;
 		compaction.foldDecision = null;
 		shared.reductionPendingText = args[4];
 		const compactStarted = performance.now();
-		const rawAttempt = performAutoCompact(...operationArgs);
-		// Prevent an unhandled rejection if the underlying provider call rejects after the abort grace cut.
-		void rawAttempt.catch(() => {});
-		let abortGraceTimer: ReturnType<typeof setTimeout> | null = null;
-		const guardedAttempt = new Promise<boolean>((resolve, reject) => {
-			let settled = false;
-			const cleanup = (): void => {
-				if (abortGraceTimer !== null) {
-					clearTimeout(abortGraceTimer);
-					abortGraceTimer = null;
-				}
-				combinedSignal.removeEventListener("abort", onAbort);
-			};
-			const onAbort = (): void => {
-				if (settled || abortGraceTimer !== null) return;
-				abortGraceTimer = setTimeout(() => {
-					abortGraceTimer = null;
-					if (settled) return;
-					settled = true;
-					cleanup();
-					reject(new DOMException("Compaction cancelled", "AbortError"));
-				}, COMPACTION_ABORT_GRACE_MS);
-				abortGraceTimer.unref?.();
-			};
-			if (combinedSignal.aborted) onAbort();
-			else combinedSignal.addEventListener("abort", onAbort, { once: true });
-			rawAttempt.then(
-				(changed) => {
-					if (settled) return;
-					settled = true;
-					cleanup();
-					resolve(changed);
-				},
-				(err) => {
-					if (settled) return;
-					settled = true;
-					cleanup();
-					reject(err);
-				},
-			);
-		});
-		const operation = guardedAttempt
+		const operation = performAutoCompact(...operationArgs)
 			.then(
 				(changed) => {
 					const outcome = changed || compaction.compactionFacts.length > 0 ? "completed" : "unchanged";
