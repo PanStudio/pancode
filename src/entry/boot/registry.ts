@@ -344,24 +344,24 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		lastProvidedRefs = refs;
 		return refs;
 	});
+	const syncSessionBoards = (invalidateTaskBoard: boolean): void => {
+		if (invalidateTaskBoard) taskBoard.invalidate();
+		// Refold eagerly at the session boundary so cache-only island reads stay warm after /tree, /new, /fork and /resume.
+		taskBoard.snapshot();
+		decisionBoard.invalidate();
+		resetDecisionBaseline();
+	};
 	// getSessionId alone never notices a /tree switch: it moves the active
 	// append point inside the same session, so the id-keyed cache above kept
 	// showing the abandoned branch's board (issue #94). SessionTurnSwitched is
 	// the signal that switch actually happened; invalidate() forces the next
 	// read to refold from the now-current leaf.
-	bus.subscribe("session.turn_switched", () => {
-		taskBoard.invalidate();
-		// The tree switch is the I/O boundary: refold eagerly here so the 250-ms
-		// island ticker remains a cache-only consumer after changing branches.
-		taskBoard.snapshot();
-		decisionBoard.invalidate();
-		resetDecisionBaseline();
-	});
-	// Every create/fork path emits session.created once state points at the new
-	// session; refold eagerly so cache-only island reads stay warm after /new.
-	bus.subscribe("session.created", () => {
-		taskBoard.snapshot();
-	});
+	bus.subscribe("session.turn_switched", () => syncSessionBoards(true));
+	// Every create/fork/resume path updates the current session; refold eagerly so cache-only reads stay warm.
+	bus.subscribe("session.created", () => syncSessionBoards(false));
+	bus.subscribe("session.reattached", () => syncSessionBoards(false));
+	const runBelongsToCurrentSession = (runSessionId: string | null | undefined): boolean =>
+		runSessionId == null || runSessionId === "" || (session?.current()?.id ?? null) === runSessionId;
 	// Link in-flight dispatch runs to the live board via the ledger's
 	// activeRunIds field: a run is tracked from the moment its child process is
 	// live until it finalizes either way. attach/detach are no-ops when no board
@@ -369,27 +369,41 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 	// failover retry is stamped internal, so the root origin says who asked for the
 	// work: a retry of the agent's own run still lands on its row.
 	bus.subscribe("run.started", (payload) => {
-		if (typeof payload?.runId === "string") {
-			const origin = payload.rootRequestOrigin ?? payload.requestOrigin;
-			taskBoard.attachRun(payload.runId, payload.agentId, payload.parentToolCallId, origin);
-		}
+		if (typeof payload?.runId !== "string" || !runBelongsToCurrentSession(payload.sessionId)) return;
+		const origin = payload.rootRequestOrigin ?? payload.requestOrigin;
+		taskBoard.attachRun(payload.runId, payload.agentId, payload.parentToolCallId, origin);
 	});
 	// The receipt's flow label is absorbed the moment a run settles (its landed record, then its live end), so any
 	// later injection of its output (a collect, a continuation, a resume) already finds the session ledger carrying it.
-	const absorbDispatchFlow = (payload: { runId?: unknown; flowRestrictions?: unknown } | undefined): void => {
-		if (typeof payload?.runId !== "string" || !isFlowRestrictionSet(payload.flowRestrictions)) return;
+	const absorbDispatchFlow = (
+		payload: { runId?: unknown; sessionId?: string | null; flowRestrictions?: unknown } | undefined,
+	): void => {
+		if (
+			typeof payload?.runId !== "string" ||
+			!runBelongsToCurrentSession(payload.sessionId) ||
+			!isFlowRestrictionSet(payload.flowRestrictions)
+		)
+			return;
 		flowLedger.absorb(payload.flowRestrictions, { tool: "dispatch", toolCallId: payload.runId });
 	};
-	bus.subscribe("run.settled", (data, ctx) => absorbDispatchFlow({ ...data, runId: ctx?.runId }));
+	bus.subscribe("run.settled", (data, ctx) =>
+		absorbDispatchFlow({
+			...data,
+			runId: ctx?.runId,
+			...(ctx?.sessionId !== undefined ? { sessionId: ctx.sessionId } : {}),
+		}),
+	);
 	bus.subscribe("run.completed", (payload) => {
 		if (typeof payload?.runId !== "string") return;
 		taskBoard.detachRun(payload.runId, payload.outcome);
+		if (!runBelongsToCurrentSession(payload.sessionId)) return;
 		absorbDispatchFlow(payload);
 		foldDispatchSkillActivations(session, payload);
 	});
 	bus.subscribe("run.failed", (payload) => {
 		if (typeof payload?.runId !== "string") return;
 		taskBoard.detachRun(payload.runId, payload.outcome);
+		if (!runBelongsToCurrentSession(payload.sessionId)) return;
 		absorbDispatchFlow(payload);
 		// A run that failed after loading a skill is the case the operator most
 		// needs the provenance for, and the receipt already carried it here.
