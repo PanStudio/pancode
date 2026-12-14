@@ -99,6 +99,8 @@ export interface RunEffects {
 	 * one is not a failed validation; a later settled run of the check retires every identity its refusals left (L10).
 	 */
 	notRunChecks: ReadonlySet<string>;
+	/** Checks the host observed failing identically before the first edit and on this tree. Never a pass. */
+	baselineFailures?: ReadonlySet<string>;
 	/** True once a call counted as a workspace mutation ran, so no standing outcome predates every change. */
 	mutationObserved: boolean;
 	/** True only when every observed checking call has an authoritative blocked outcome. */
@@ -188,6 +190,8 @@ export interface CheckFreshness {
 }
 
 interface RunEffectsRecorderOptions {
+	/** The native dispatch host compares its own observations on the initial and final trees (#77). */
+	compareBaseline?: boolean;
 	/** Fires once, when the first allowed opaque call (even one that failed) opens the record. */
 	onWriteRecordDowngraded?(downgrade: WriteRecordDowngrade): void;
 	/** The environment the run's commands inherit, whose `GIT_CONFIG_*` entries join the git config read. */
@@ -716,6 +720,14 @@ function collectedShellOutcome(details: Record<string, unknown>): {
 	return { echoed, failed, outcome: failed ? "error" : "ok" };
 }
 
+function comparableFailure(effects: PendingEffects, cwd: string, result: unknown): string | undefined {
+	const { reading } = effects;
+	if (effects.tool !== ToolNames.Bash || reading.shape !== "pure" || reading.base !== cwd) return undefined;
+	if (reading.shell?.outsideCwd || reading.shell?.outsideLockedEnv) return undefined;
+	const digest = resultDetails(result)?.checkFailureDigest;
+	return typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest) ? digest : undefined;
+}
+
 function recordNotRunAliases(
 	effects: PendingEffects,
 	notRunAliases: Map<string, Set<string>>,
@@ -758,6 +770,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	const validationCommands = new Set<string>();
 	const validationOutcomes = new Map<string, boolean>();
 	const checkOutcomes = new Map<string, boolean>();
+	const initialFailures = new Map<string, string>();
+	const baselineFailures = new Set<string>();
+	let initialTreeKnown = true;
 	const notRunChecks = new Set<string>();
 	// Every identity each check's refusals filed in `notRunChecks`, so one settled run of the check retires them together.
 	const notRunAliases = new Map<string, Set<string>>();
@@ -823,6 +838,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 		// An outcome before a later mutation judged a tree that is gone: a pass
 		// cannot settle the final tree and a red baseline cannot fail it (bt-27).
 		const { reading } = effects;
+		if (reading.verdict === "unknown" && settleOutcome !== "blocked") initialTreeKnown = false;
 		// False when a bash call's exit status is only its last command's, so it settles nothing about the check.
 		const statusAttributable = () => echoed !== null || reading.shell?.statusAttributable !== false;
 		const { mutation, checkedAfterOwnMutation, fresh, settled } = settleCheckCall(
@@ -839,6 +855,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				...(reading.changedPaths.length > 0 ? reading.changedPaths : reading.paths),
 			]);
 			validationOutcomes.clear();
+			baselineFailures.clear();
 			checkOutcomes.clear();
 			outcomeSequence.clear();
 			outcomeIdentity.clear();
@@ -859,6 +876,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				notRunAliases.delete(check);
 			}
 			for (const key of names) {
+				baselineFailures.delete(key);
 				checkOutcomes.set(key, !failed);
 				outcomeSequence.set(key, sequence);
 				if (validationOutcomes.has(key)) validationOutcomes.set(key, !failed);
@@ -867,8 +885,23 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 		};
 		// `pytest; echo done` ran the check, but its status is echo's, so the outcome stays unknown either way.
 		if (effects.validationName !== null && settled && statusAttributable()) {
-			settleOutcomes([effects.validationName]);
-			validationOutcomes.set(effects.validationName, !failed);
+			const name = effects.validationName;
+			const digest =
+				options.compareBaseline && failed && fresh && inFlight.size === 0 && backgroundedShells.size === 0
+					? comparableFailure(effects, cwd, result)
+					: undefined;
+			const known =
+				digest !== undefined &&
+				mutationRevision > 0 &&
+				initialFailures.get(name) === digest &&
+				(!checkOutcomes.has(name) || baselineFailures.has(name));
+			if (mutationRevision === 0) {
+				if (digest !== undefined && initialTreeKnown) initialFailures.set(name, digest);
+				else initialFailures.delete(name);
+			}
+			settleOutcomes([name]);
+			validationOutcomes.set(name, !failed);
+			if (known) baselineFailures.add(name);
 		}
 		if (effects.proofCheck !== null && effects.proofCheck.length > 0 && settled)
 			settleOutcomes([
@@ -1173,6 +1206,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				validationOutcomes: new Map(validationOutcomes),
 				checkOutcomes: new Map(checkOutcomes),
 				notRunChecks: new Set(notRunChecks),
+				...(baselineFailures.size > 0 ? { baselineFailures: new Set(baselineFailures) } : {}),
 				mutationObserved: mutationRevision > 0,
 				checksAllBlocked: checkingCalls.size > 0 && [...checkingCalls.values()].every((outcome) => outcome === "blocked"),
 				verificationCommands: new Set(verificationCommandRevisions.keys()),

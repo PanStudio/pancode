@@ -33,6 +33,7 @@ import { compareHostVerificationBase, hostVerificationRejection, runHostVerifica
 import { runResolvedCheck } from "./host-verification-runner.js";
 import type { ResolvedCheck } from "./host-verification-scope.js";
 import {
+	boundedCheck,
 	compromisedCause,
 	mergeGateVerdict,
 	mergeWithheldDetail,
@@ -314,6 +315,9 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		detailNotes.push(strayNote);
 		attempt.failureMessage = [attempt.failureMessage, strayNote].filter(Boolean).join("; ");
 	}
+	const { baselineFailures } = observedRunEffects;
+	if (baselineFailures?.size)
+		detailNotes.push(`already failing before the change: ${[...baselineFailures].map(boundedCheck).join("; ")}`);
 	// The detail the operator reads so far: the graded words, then the notes beside them.
 	const notedDetail = (): string | null => [settling.finalDetail, ...detailNotes].filter(Boolean).join("; ") || null;
 	// Assurance is the one value the merge gate, the exit code and a parent's finish contract read (4.8).
@@ -351,6 +355,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 			failedChecks,
 			observedRunEffects.notRunChecks,
 			observedRunEffects.checkOutcomes,
+			baselineFailures,
 		),
 		...(expectedRed ? { expectedRed: true } : {}),
 	};
@@ -373,6 +378,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 					failedChecks,
 					notRunChecks: observedRunEffects.notRunChecks,
 					checkOutcomes: observedRunEffects.checkOutcomes,
+					...(baselineFailures ? { baselineFailures } : {}),
 					...(hostVerification !== undefined ? { hostVerification } : {}),
 					...(expectedRed ? { expectedRed: true } : {}),
 					contract: appliedResultContract,

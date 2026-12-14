@@ -439,6 +439,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 	// it validated. The sealed mutation-report contract is measured against
 	// this, so a reported path the run never touched cannot seal as fact.
 	const runEffects = createRunEffectsRecorder(lifecycle.cwd, {
+		compareBaseline: lifecycle.runtimeKind === "http" && (placement === null || placement.host.kind === "local"),
 		gitHelpers,
 		scratchRoots: lifecycle.settings?.safety.scratchRoots ?? [],
 		onWriteRecordDowngraded(downgrade) {

@@ -269,6 +269,7 @@ export function mutationReportFailures(
 	output: string | null,
 	notRunChecks?: ReadonlySet<string>,
 	checkOutcomes?: ReadonlyMap<string, boolean>,
+	baselineFailures?: ReadonlySet<string>,
 ): string[] {
 	if (contract?.kind !== "mutation-report") return [];
 	const parsed = parseJson(output);
@@ -279,6 +280,7 @@ export function mutationReportFailures(
 		return check.passed === false &&
 			!isBaselineValidation(check) &&
 			string(check.name) &&
+			!baselineFailures?.has((check.name as string).trim()) &&
 			!settledByObservedPass(check.name as string, checkOutcomes) &&
 			!reportedNotRun(check.name as string, notRunChecks)
 			? [check.name as string]
@@ -509,10 +511,11 @@ export function validateMutation(
 	const baselines = new Set(
 		input.observedRunEffects?.mutationObserved === false
 			? reported.filter(isBaselineValidation).map((check) => observedValidationCommand(check.name))
-			: [],
+			: input.observedRunEffects?.baselineFailures,
 	);
 	const reportedFailure =
 		validations.some((check) => {
+			if (input.observedRunEffects?.baselineFailures?.has(check.name.trim())) return check.passed;
 			if (check.passed) return false;
 			if (settledByObservedPass(check.name, outcomes)) return false;
 			const observed = outcomes?.get(observedValidationCommand(check.name));

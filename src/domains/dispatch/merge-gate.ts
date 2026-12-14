@@ -138,6 +138,7 @@ interface MergeGateInput {
 	notRunChecks?: ReadonlySet<string>;
 	/** Final-tree observed check outcomes; a reported failure settled by an observed pass of the same check is cleared. */
 	checkOutcomes?: ReadonlyMap<string, boolean>;
+	baselineFailures?: ReadonlySet<string>;
 	/** Host verification checks when declared checks were configured for this run. */
 	hostVerification?: { checks: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun">> };
 	/** True for an `expect: red` step whose red outcome is host-observed failing checks (K8). */
@@ -156,8 +157,9 @@ export function compromisedCause(
 	failedChecks: ReadonlyArray<string> = [],
 	notRunChecks?: ReadonlySet<string>,
 	checkOutcomes?: ReadonlyMap<string, boolean>,
+	baselineFailures?: ReadonlySet<string>,
 ): { cause: string; failedValidation?: string } {
-	const verdict = compromisedVerdict(contract, output, failedChecks, notRunChecks, checkOutcomes);
+	const verdict = compromisedVerdict(contract, output, failedChecks, notRunChecks, checkOutcomes, baselineFailures);
 	return {
 		cause: verdict.reason,
 		...(verdict.failedValidation !== undefined ? { failedValidation: verdict.failedValidation } : {}),
@@ -170,12 +172,13 @@ function compromisedVerdict(
 	failedChecks: ReadonlyArray<string>,
 	notRunChecks?: ReadonlySet<string>,
 	checkOutcomes?: ReadonlyMap<string, boolean>,
+	baselineFailures?: ReadonlySet<string>,
 ): MergeGateVerdict & { failedValidation?: string } {
 	const listed = (names: ReadonlyArray<string>): string => {
 		const named = names.slice(0, 3).map(boundedCheck).join("; ");
 		return `${named}${names.length > 3 ? `; and ${names.length - 3} more` : ""}`;
 	};
-	const failed = mutationReportFailures(contract, output, notRunChecks, checkOutcomes);
+	const failed = mutationReportFailures(contract, output, notRunChecks, checkOutcomes, baselineFailures);
 	const already = "if that failure was already there";
 	if (failed.length > 0)
 		return {
@@ -340,6 +343,7 @@ export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null
 			input.failedChecks ?? [],
 			input.notRunChecks,
 			input.checkOutcomes,
+			input.baselineFailures,
 		);
 		return { reason, appliesWhen };
 	}

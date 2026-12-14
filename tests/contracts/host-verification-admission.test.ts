@@ -597,6 +597,7 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 		toolName: string,
 		args: Record<string, unknown>,
 		failed = false,
+		checkFailureDigest?: string,
 	): Array<Record<string, unknown>> {
 		return [
 			{ type: "tool_execution_start", toolCallId, toolName, args },
@@ -611,11 +612,40 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 				isError: failed,
 				result: {
 					content: [{ type: "text", text: failed ? "fail" : "ok" }],
-					...(toolName === "bash" ? { details: { exitCode: failed ? 1 : 0 } } : {}),
+					...(toolName === "bash" ? { details: { exitCode: failed ? 1 : 0, checkFailureDigest } } : {}),
 				},
 			},
 		];
 	}
+
+	it("excuses only the same host-observed failure from before the edit, without claiming a pass", async () => {
+		const cwd = project([]);
+		const command = "python3 -m unittest -q";
+		const report = {
+			completion: { state: "done", limitations: [], unverified: [] },
+			mutatedPaths: ["input.txt"],
+			validations: [{ name: command, passed: false, evidence: "already broken", baseline: false }],
+		};
+		const digest = "a".repeat(64);
+		for (const before of [digest, "b".repeat(64), undefined]) {
+			const { receipt } = await settleStubBuilder({
+				cwd,
+				events: [
+					...toolCallEvents("before", "bash", { command }, true, before),
+					...toolCallEvents("edit", "edit", { path: "input.txt", edits: [] }),
+					...toolCallEvents("after", "bash", { command }, true, digest),
+					{ type: "pancode_helper_result", payload: { version: 1, kind: "mutation-report", data: report } },
+				],
+				report,
+			});
+			strictEqual(receipt.outcome, before === digest ? "succeeded" : "failed", receipt.outcomeDetail ?? undefined);
+			if (before === digest) {
+				match(receipt.outcomeDetail ?? "", /already failing before the change: python3 -m unittest/u);
+				strictEqual(receipt.verification.state, "unverified");
+				deepStrictEqual(receipt.quality.typedValidations, []);
+			}
+		}
+	});
 
 	function assertCleared(
 		label: string,
