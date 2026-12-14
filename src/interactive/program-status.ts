@@ -111,7 +111,14 @@ function createWindowTabReport(
 		wanted = tabStatusFor(payload, wanted);
 		void pump();
 	});
-	return { dispose: unsubscribe };
+	return {
+		dispose: () => {
+			unsubscribe();
+			// The shell PanCode was started from can live on in this tab.
+			wanted = "idle";
+			void pump();
+		},
+	};
 }
 
 export function createProgramStatusReport(deps: ProgramStatusReportDeps): { dispose(): void } {
