@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { performance } from "node:perf_hooks";
+import { cutAfterAbort } from "../../../core/abort-stream.js";
 import type { CallFailureRecord } from "../../../core/call-failure.js";
 import { trackCallFetch } from "../../../core/call-failure.js";
 import { isCopilotRefusal } from "../../../core/copilot-refusal.js";
@@ -120,15 +121,11 @@ export class SummaryStallError extends Error {
 	}
 }
 
-/** Post-abort grace before cutting a compaction stream whose transport ignores AbortSignal. */
-const COMPACTION_ABORT_CUT_GRACE_MS = 1_500;
-
 /**
  * Yield `events` until they go silent past the stall window, then stop the request through `bound` and throw a
  * `provider` failure, which the checkpoint retry never repeats (CLI-P9). Every event is progress; the first generated
- * delta ends the first-token window, as on the main turn. When `callerSignal` aborts, a cooperative stream still
- * closes on its own; if the transport ignores the abort past the short grace, `next()` rejects with `AbortError`
- * and `return()` is skipped so the compaction unwinds cleanly through every finally block.
+ * delta ends the first-token window, as on the main turn. The caller's own stop is left to its signal, so it still
+ * reads as aborted. `next()` is raced, so a transport that ignores the abort cannot hold the summary open.
  */
 async function* stallWatched<T>(
 	events: AsyncIterable<T>,
@@ -136,60 +133,42 @@ async function* stallWatched<T>(
 	bound: AbortController,
 	callerSignal: AbortSignal | undefined,
 ): AsyncGenerator<T> {
-	const watchStall = window !== undefined && window.streamMs > 0;
-	if (!watchStall && callerSignal === undefined) {
+	if (window === undefined || window.streamMs <= 0) {
 		yield* events;
 		return;
 	}
 	const iterator = events[Symbol.asyncIterator]();
 	let lastActivityAt = performance.now();
 	let started = false;
-	let cutError: Error | undefined;
-	let onCut: ((error: Error) => void) | undefined;
+	let stall: SummaryStallError | undefined;
+	let onStall: ((error: SummaryStallError) => void) | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	let abortTimer: ReturnType<typeof setTimeout> | undefined;
-	let done = false;
-	const triggerAbortCut = (): void => {
-		if (abortTimer !== undefined || cutError !== undefined || done) return;
-		abortTimer = setTimeout(() => {
-			abortTimer = undefined;
-			if (done || cutError !== undefined) return;
-			cutError = new DOMException("Compaction cancelled", "AbortError");
-			bound.abort();
-			onCut?.(cutError);
-		}, COMPACTION_ABORT_CUT_GRACE_MS);
-		abortTimer.unref?.();
-	};
-	if (callerSignal !== undefined) {
-		if (callerSignal.aborted) triggerAbortCut();
-		else callerSignal.addEventListener("abort", triggerAbortCut, { once: true });
-	}
 	const arm = (delayMs: number): void => {
-		if (!watchStall) return;
 		timer = setTimeout(
 			() => {
 				timer = undefined;
-				if (callerSignal?.aborted || cutError !== undefined || done) return;
+				if (callerSignal?.aborted) return;
 				const limitMs = started ? window.streamMs : window.firstTokenMs;
 				if (limitMs === null) return arm(window.streamMs);
 				const idleMs = performance.now() - lastActivityAt;
 				if (idleMs < limitMs) return arm(limitMs - idleMs);
-				cutError = tagCompactionFailure(new SummaryStallError(!started, idleMs), "provider");
+				stall = tagCompactionFailure(new SummaryStallError(!started, idleMs), "provider");
 				bound.abort();
-				onCut?.(cutError);
+				onStall?.(stall);
 			},
 			Math.max(1, delayMs),
 		);
 	};
-	if (watchStall) arm(window.firstTokenMs ?? window.streamMs);
+	arm(window.firstTokenMs ?? window.streamMs);
+	let done = false;
 	try {
 		while (true) {
-			if (cutError !== undefined) throw cutError;
+			if (stall) throw stall;
 			const next = await new Promise<IteratorResult<T>>((resolve, reject) => {
-				onCut = reject;
+				onStall = reject;
 				iterator.next().then(resolve, reject);
 			});
-			onCut = undefined;
+			onStall = undefined;
 			if (next.done) {
 				done = true;
 				return;
@@ -200,10 +179,8 @@ async function* stallWatched<T>(
 		}
 	} finally {
 		if (timer !== undefined) clearTimeout(timer);
-		if (abortTimer !== undefined) clearTimeout(abortTimer);
-		callerSignal?.removeEventListener("abort", triggerAbortCut);
-		// A stalled or abort-ignoring transport may never answer `return()`; `bound` already ended its request.
-		if (!done && cutError === undefined) await iterator.return?.();
+		// A stalled transport may never answer `return()`; `bound` already ended its request.
+		if (!done && stall === undefined) await iterator.return?.();
 	}
 }
 
@@ -357,7 +334,12 @@ async function runSummaryRequest(
 					options as unknown as Parameters<typeof streamSimple>[2],
 				);
 		let writtenChars = 0;
-		for await (const event of stallWatched(events, input.summaryStall, bound, input.signal)) {
+		for await (const event of stallWatched(
+			cutAfterAbort(events, input.signal),
+			input.summaryStall,
+			bound,
+			input.signal,
+		)) {
 			if (event.type === "text_delta" || event.type === "thinking_delta") {
 				writtenChars += event.delta.length;
 				input.onSummaryOutput?.({

@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type {
 	Api,
-	AssistantMessageEvent,
 	AssistantMessageEventStream,
 	Context,
 	Model,
@@ -10,6 +9,7 @@ import type {
 	StreamOptions,
 	Usage,
 } from "@earendil-works/pi-ai";
+import { cutAfterAbort } from "../../core/abort-stream.js";
 import type { CallFailureRecord } from "../../core/call-failure.js";
 import { classifyCallFailure } from "../../core/call-failure.js";
 import { codexAccountScope } from "../../core/codex-account.js";
@@ -211,74 +211,38 @@ export async function compactOpenAI(input: {
 		} as SimpleStreamOptions);
 		let failed = false;
 		let failureCategory = "native-stream-failed";
-		const iterator = events[Symbol.asyncIterator]();
-		let abortCut: Error | undefined;
-		let onAbortCut: ((error: Error) => void) | undefined;
-		let abortTimer: ReturnType<typeof setTimeout> | undefined;
-		let streamDone = false;
-		const triggerAbortCut = (): void => {
-			if (abortTimer !== undefined || abortCut !== undefined || streamDone) return;
-			abortTimer = setTimeout(() => {
-				abortTimer = undefined;
-				if (streamDone || abortCut !== undefined) return;
-				abortCut = new DOMException("Native compaction cancelled", "AbortError");
-				onAbortCut?.(abortCut);
-			}, 1_500);
-			abortTimer.unref?.();
-		};
-		if (options.signal !== undefined) {
-			if (options.signal.aborted) triggerAbortCut();
-			else options.signal.addEventListener("abort", triggerAbortCut, { once: true });
-		}
-		try {
-			while (true) {
-				if (abortCut !== undefined) throw abortCut;
-				const step = await new Promise<IteratorResult<AssistantMessageEvent>>((resolve, reject) => {
-					onAbortCut = reject;
-					iterator.next().then(resolve, reject);
-				});
-				onAbortCut = undefined;
-				if (step.done) {
-					streamDone = true;
-					break;
-				}
-				const event = step.value;
-				if ("partial" in event) usage = event.partial.usage ?? usage;
-				if (event.type === "done") {
-					usage = event.message.usage ?? usage;
-					input.callTelemetry?.settle(event.message);
-				}
-				if (event.type === "error") {
-					usage = event.error.usage ?? usage;
-					failed = true;
-					const transport = (
-						event.error as typeof event.error & {
-							codexTransport?: { counters?: { requests?: number; sseFallbacks?: number } | null; mode?: string };
-						}
-					).codexTransport;
-					const sent = transport?.counters
-						? (transport.counters.requests ?? 0) + (transport.counters.sseFallbacks ?? 0) > 0 || transport.mode === "sse"
-						: payloadPrepared;
-					failure = classifyCallFailure(event.error, {
-						invoked: sent || (usage?.totalTokens ?? 0) > 0,
-						aborted: options.signal?.aborted ?? false,
-					});
-					input.callTelemetry?.settle({ ...event.error, failure });
-					const detail = event.error.errorMessage ?? "";
-					if (/TypeError|ReferenceError|Cannot read properties|is not a function/u.test(detail))
-						throw new Error("native-compaction-programming-error");
-					const replayFailure = detail.match(
-						/native-replay-(?:checkpoint-unreadable|provider-or-model-changed|account-changed-or-unknown|non-codex-route)/u,
-					)?.[0];
-					if (detail.includes("native-setting-or-route-disabled")) failureCategory = "native-setting-or-route-disabled";
-					else if (replayFailure) failureCategory = replayFailure;
-					else if (/compaction|unsupported|400/iu.test(detail)) failureCategory = "native-trigger-rejected";
-				}
+		for await (const event of cutAfterAbort(events, options.signal)) {
+			if ("partial" in event) usage = event.partial.usage ?? usage;
+			if (event.type === "done") {
+				usage = event.message.usage ?? usage;
+				input.callTelemetry?.settle(event.message);
 			}
-		} finally {
-			if (abortTimer !== undefined) clearTimeout(abortTimer);
-			options.signal?.removeEventListener("abort", triggerAbortCut);
-			if (!streamDone && abortCut === undefined) await iterator.return?.();
+			if (event.type === "error") {
+				usage = event.error.usage ?? usage;
+				failed = true;
+				const transport = (
+					event.error as typeof event.error & {
+						codexTransport?: { counters?: { requests?: number; sseFallbacks?: number } | null; mode?: string };
+					}
+				).codexTransport;
+				const sent = transport?.counters
+					? (transport.counters.requests ?? 0) + (transport.counters.sseFallbacks ?? 0) > 0 || transport.mode === "sse"
+					: payloadPrepared;
+				failure = classifyCallFailure(event.error, {
+					invoked: sent || (usage?.totalTokens ?? 0) > 0,
+					aborted: options.signal?.aborted ?? false,
+				});
+				input.callTelemetry?.settle({ ...event.error, failure });
+				const detail = event.error.errorMessage ?? "";
+				if (/TypeError|ReferenceError|Cannot read properties|is not a function/u.test(detail))
+					throw new Error("native-compaction-programming-error");
+				const replayFailure = detail.match(
+					/native-replay-(?:checkpoint-unreadable|provider-or-model-changed|account-changed-or-unknown|non-codex-route)/u,
+				)?.[0];
+				if (detail.includes("native-setting-or-route-disabled")) failureCategory = "native-setting-or-route-disabled";
+				else if (replayFailure) failureCategory = replayFailure;
+				else if (/compaction|unsupported|400/iu.test(detail)) failureCategory = "native-trigger-rejected";
+			}
 		}
 		options.signal?.throwIfAborted();
 		if (failed || !completed || !outputJson || !usage)
