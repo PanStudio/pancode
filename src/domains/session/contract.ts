@@ -131,6 +131,12 @@ export interface SessionContract {
 	 * modelChange and the like) to the current session.
 	 */
 	appendEntry(entry: SessionEntryInput): SessionEntry;
+	/**
+	 * Append a structured entry to `sessionId` when it is current or at rest.
+	 * Returns true when durably appended, false while a writer is closing or
+	 * another live process holds the session (SPEC L3).
+	 */
+	appendEntryToOther?(sessionId: string, entry: SessionEntryInput): boolean;
 	/** Append a skill activation ledger entry and mirror it into meta.json. */
 	recordSkillActivation(activation: SkillActivation): SkillActivation;
 	/**

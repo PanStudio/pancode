@@ -9,6 +9,8 @@
 
 import { hostname } from "node:os";
 import {
+	hasVerifiedLocalBirth,
+	isProcessGroupLeader,
 	ownerIdentity,
 	ownerInSameEnvironment,
 	ownerIsThisProcess,
@@ -35,6 +37,12 @@ export interface RemoteOrphanTarget {
 	hostId: string;
 	pid: number;
 	processGroupId: number | null;
+}
+
+export interface LocalOrphanTarget {
+	runId: string;
+	row: RunEnvelope;
+	pid: number;
 }
 
 interface RunRecoverySummary {
@@ -137,6 +145,91 @@ function workerPidAlive(row: RunEnvelope, localHost: string, localPidNs: string 
 	const anchorMs = Date.parse(row.heartbeatAt ?? row.startedAt);
 	if (startedAtMs !== null && Number.isFinite(anchorMs) && startedAtMs > anchorMs + 5_000) return false;
 	return true;
+}
+
+const LOCAL_ORPHAN_SIGKILL_GRACE_MS = 1_500;
+const LOCAL_ORPHAN_TEARDOWN_BOUND_MS = 2_000;
+const LOCAL_ORPHAN_POLL_MS = 25;
+
+/**
+ * Strict proof required before signaling a local orphan PID: the row's recorded owner must be
+ * in this host/PID namespace and confirmed gone, and the worker PID itself must carry a real
+ * kernel-backed birth token matching the live non-zombie process. Refuses whenever unsure.
+ */
+function verifiedLocalOrphanAlive(row: RunEnvelope, localHost: string, localPidNs: string | null): boolean {
+	if (row.host?.kind === "ssh" || row.owner === undefined || row.pid === null) return false;
+	if (row.pid === row.owner.pid || row.pid === process.pid) return false;
+	if (!ownerInSameEnvironment(row.owner) || ownerState(row.owner) !== "gone") return false;
+	const samePidNs = !row.owner.pidNs || localPidNs === null || row.owner.pidNs === localPidNs;
+	if (!samePidNs) return false;
+	if (!hasVerifiedLocalBirth({ host: localHost, pid: row.pid, birth: row.pidBirthToken })) return false;
+	return !processIsZombie(row.pid);
+}
+
+/**
+ * Local workers that outlived a dead parent orchestrator in this host and PID namespace.
+ * Only rows whose recorded owner is confirmed `gone` and whose worker PID has a verified
+ * real birth token matching the live process are returned; unproven PIDs are left alone.
+ */
+export function findLocalOrphans(ledger: RunRegistry): LocalOrphanTarget[] {
+	const localHost = hostname();
+	const localPidNs = ownerIdentity().pidNs;
+	const orphans: LocalOrphanTarget[] = [];
+	for (const row of ledger.list({ where: isOpenRunRow })) {
+		if (row.pid === null || !verifiedLocalOrphanAlive(row, localHost, localPidNs)) continue;
+		orphans.push({ runId: row.id, row, pid: row.pid });
+	}
+	return orphans;
+}
+
+function signalLocalOrphan(target: LocalOrphanTarget, signal: NodeJS.Signals): boolean {
+	const localHost = hostname();
+	const localPidNs = ownerIdentity().pidNs;
+	// Re-verify exact real birth identity immediately before every signal so PID reuse cannot hit a stranger.
+	if (!verifiedLocalOrphanAlive(target.row, localHost, localPidNs)) return false;
+	const killTarget = process.platform !== "win32" && isProcessGroupLeader(target.pid) ? -target.pid : target.pid;
+	try {
+		process.kill(killTarget, signal);
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+		// Fall back to signaling the worker pid alone if the group could not be signaled.
+		if (killTarget < 0) {
+			try {
+				process.kill(target.pid, signal);
+				return true;
+			} catch {
+				return false;
+			}
+		}
+		return false;
+	}
+}
+
+async function waitUntilLocalOrphanGone(target: LocalOrphanTarget, boundMs: number): Promise<boolean> {
+	const localHost = hostname();
+	const localPidNs = ownerIdentity().pidNs;
+	const deadline = Date.now() + boundMs;
+	while (verifiedLocalOrphanAlive(target.row, localHost, localPidNs)) {
+		const remaining = deadline - Date.now();
+		if (remaining <= 0) return false;
+		await new Promise<void>((resolve) => setTimeout(resolve, Math.min(LOCAL_ORPHAN_POLL_MS, remaining)));
+	}
+	return true;
+}
+
+/**
+ * Terminate a local worker that outlived its dead parent orchestrator: SIGTERM first,
+ * escalating to SIGKILL if it does not exit within the grace window.
+ */
+export async function reapLocalOrphan(
+	target: LocalOrphanTarget,
+	graceMs = LOCAL_ORPHAN_SIGKILL_GRACE_MS,
+): Promise<boolean> {
+	if (!signalLocalOrphan(target, "SIGTERM")) return true;
+	if (await waitUntilLocalOrphanGone(target, graceMs)) return true;
+	if (!signalLocalOrphan(target, "SIGKILL")) return true;
+	return await waitUntilLocalOrphanGone(target, LOCAL_ORPHAN_TEARDOWN_BOUND_MS);
 }
 
 /**

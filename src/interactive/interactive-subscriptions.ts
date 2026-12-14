@@ -271,16 +271,12 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 	};
 	const isTracked = (...ids: Array<string | undefined>): boolean =>
 		ids.some((id) => id !== undefined && workers.get(id) !== undefined);
-	// While getSessionId() is null after /new (before the first message), an old helper's run.failed or a late
-	// run.started cannot be distinguished by session id alone; workers.reset() guards existing cards in that window.
+	// When getSessionId is wired, any event stamped with a different non-empty sessionId (including while getSessionId()
+	// is null right after /new before the first turn) belongs to another session and must not paint or record here.
 	const isForeignUntracked = (sessionId: string | null | undefined, runId: string, extraId?: string): boolean => {
-		const active = deps.getSessionId?.() ?? null;
-		return (
-			active !== null &&
-			Boolean(sessionId) &&
-			sessionId !== active &&
-			!isTracked(extraId, assignmentOfRun.get(runId), runId)
-		);
+		if (deps.getSessionId === undefined) return false;
+		const active = deps.getSessionId() ?? null;
+		return Boolean(sessionId) && sessionId !== active && !isTracked(extraId, assignmentOfRun.get(runId), runId);
 	};
 	const clearSessionState = (preserveLive: boolean): void => {
 		for (const held of heldRunFailures.values()) clearTimeout(held);
@@ -349,8 +345,11 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		}),
 		deps.bus.subscribe("run.completed", (payload) => {
 			settleRunNotices(payload.runId);
-			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) repaint();
-			else {
+			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) {
+				// Retire any parked entry for this foreign run without painting or recording into the active session.
+				workers.completed(payload);
+				repaint();
+			} else {
 				helperNotice(payload, "completed");
 				folded(workers.completed, recordSettled)(payload);
 			}
@@ -358,8 +357,10 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		}),
 		deps.bus.subscribe("run.failed", (payload) => {
 			settleRunNotices(payload.runId);
-			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) repaint();
-			else {
+			if (isForeignUntracked(payload.sessionId, payload.runId, payload.lineage?.rootRunId)) {
+				workers.failed(payload);
+				repaint();
+			} else {
 				helperNotice(payload, "failed");
 				folded(workers.failed, (change) => {
 					recordSettled(change);

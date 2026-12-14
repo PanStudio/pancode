@@ -10,7 +10,7 @@ import type { DispatchBundleOptions } from "./bundle-types.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { gateDecisionsDirectory } from "./gate-decisions.js";
 import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.js";
-import { isOpenRunRow, recoverAbandonedRuns } from "./orphan-recovery.js";
+import { findLocalOrphans, reapLocalOrphan, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
 import { reapRemoteOrphan } from "./transport.js";
@@ -44,11 +44,22 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 			reportDispatchDiagnostic("ledger recovery", error);
 			return;
 		}
-		// Symphony P10: restart recovery from durable artifacts. A row whose
-		// host died settles from its run's journal, or closes as stalled.
+		// Symphony P10: restart recovery from durable artifacts. Reap any local
+		// worker that outlived its dead parent orchestrator before scanning rows,
+		// so its row settles from its journal or closes as stalled on this boot.
 		try {
+			const localOrphans = findLocalOrphans(runLedger);
+			if (localOrphans.length > 0) {
+				await Promise.all(
+					localOrphans.map((orphan) =>
+						reapLocalOrphan(orphan).catch((error) => reportDispatchDiagnostic(`reap local orphan ${orphan.runId}`, error)),
+					),
+				);
+			}
+			// Pass seated rows with a recorded owner; `endRecoveredAttempts` enforces the single
+			// `ownerState === "gone"` check (returning "unknown" for other environments) and spares live/stale-heartbeat owners.
 			const seated = runLedger
-				.list({ where: (row) => row.ledgerLocator !== null && isOpenRunRow(row) })
+				.list({ where: (row) => row.ledgerLocator !== null && row.owner !== undefined })
 				.map(({ id }) => id);
 			const recovery = recoverAbandonedRuns(runLedger, {
 				journalUnsealed: (runId) => {
@@ -91,17 +102,28 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 					(error) => reportDispatchDiagnostic(`seal the journal of run ${runId}`, error),
 				),
 			);
-			// Their ledger attempts end once each run's record has landed, citing it.
-			void trackDurableWrite(
+			// Their ledger attempts end once each run's record has landed, citing it,
+			// before persisting terminal rows so a second crash cannot strand open seats.
+			// Failures here are reported without blocking `runLedger.persist()` below.
+			await trackDurableWrite(
 				Promise.all(sealing)
 					.then(() =>
-						endRecoveredAttempts(runLedger, [...seated, ...recovery.unsealed.map(({ runId }) => runId)], pancodeStateDir()),
+						endRecoveredAttempts(
+							runLedger,
+							new Set([
+								...seated,
+								...recovery.unsettled.map(({ runId }) => runId),
+								...recovery.unsealed.map(({ runId }) => runId),
+							]),
+							pancodeStateDir(),
+						),
 					)
 					.then(() => sealOrphanedFleetRoots(runLedger, pancodeStateDir()))
 					.then((sealed) => {
 						if (sealed > 0 && process.env.PANCODE_INTERACTIVE !== "1")
 							process.stderr.write(`[dispatch] fleet recovery: sealed=${sealed} orphaned root(s)\n`);
-					}),
+					})
+					.catch((error) => reportDispatchDiagnostic("recovered ledger and fleet cleanup", error)),
 			);
 			if (recovery.abandoned > 0 || recovery.sealed > 0) {
 				await runLedger.persist();

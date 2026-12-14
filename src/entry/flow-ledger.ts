@@ -47,8 +47,10 @@ interface FlowLedger {
 	 * persisted; an outbound transfer must be refused with this reason.
 	 */
 	refusal(): string | null;
-	/** Record restrictions that just entered the session. Persists before returning when it can. */
-	absorb(set: FlowRestrictionSet, origin: { tool?: string; toolCallId?: string }): void;
+	/** Record restrictions that entered the current session, or `targetSessionId` when given. Persists when it can. */
+	absorb(set: FlowRestrictionSet, origin: { tool?: string; toolCallId?: string }, targetSessionId?: string | null): void;
+	/** Best-effort flush of queued non-current session restrictions once their writers are at rest. */
+	flushPending(): void;
 	/** What any session's ledger carries, current or not. Throws when that ledger cannot be read. */
 	restrictionsOf(sessionId: string): FlowRestrictionSet | null;
 	/** Whether a session carries a restriction. An unreadable ledger answers true, since the ledger never downgrades on failure. */
@@ -168,11 +170,58 @@ export function createFlowLedger(deps: {
 		}
 	};
 
+	const buildFlowEntry = (
+		next: { set: FlowRestrictionSet; origin: { tool?: string; toolCallId?: string } },
+		parentTurnId: string | null,
+	) => ({
+		kind: "custom" as const,
+		customType: FLOW_RESTRICTION_ENTRY_TYPE,
+		// A fact about the session's provenance, never a model message.
+		display: false,
+		parentTurnId,
+		data: {
+			set: next.set,
+			...(next.origin.tool !== undefined ? { tool: next.origin.tool } : {}),
+			...(next.origin.toolCallId !== undefined ? { toolCallId: next.origin.toolCallId } : {}),
+		},
+	});
+
+	const flushOther = (targetId: string): void => {
+		const session = deps.session;
+		if (!session?.appendEntryToOther) return;
+		const queue = pending.get(targetId);
+		if (queue === undefined || queue.length === 0) return;
+		while (queue.length > 0) {
+			const next = queue[0];
+			if (next === undefined) break;
+			try {
+				if (!session.appendEntryToOther(targetId, buildFlowEntry(next, null))) return;
+				queue.shift();
+			} catch {
+				// Leave queued in `pending.get(targetId)` so reopening `targetId` or a later flush retries it.
+				return;
+			}
+		}
+		if (queue.length === 0) pending.delete(targetId);
+	};
+
+	const flushPending = (): void => {
+		const currentId = deps.session?.current()?.id ?? null;
+		for (const targetId of [...pending.keys()]) {
+			if (targetId === null || targetId === currentId) continue;
+			flushOther(targetId);
+		}
+	};
+
 	const flush = (): void => {
+		flushPending();
 		const session = deps.session;
 		const meta = session?.current();
 		if (!session || !meta) {
-			writeFailure = pending.size > 0 ? "information-flow restriction could not be persisted: no current session" : null;
+			writeFailure =
+				(pending.get(null)?.length ?? 0) > 0
+					? "information-flow restriction could not be persisted: no current session"
+					: null;
 			return;
 		}
 		const queue = pending.get(meta.id);
@@ -184,18 +233,7 @@ export function createFlowLedger(deps: {
 			const next = queue[0];
 			if (next === undefined) break;
 			try {
-				session.appendEntry({
-					kind: "custom",
-					customType: FLOW_RESTRICTION_ENTRY_TYPE,
-					// A fact about the session's provenance, never a model message.
-					display: false,
-					parentTurnId: session.leafId(meta.id) ?? null,
-					data: {
-						set: next.set,
-						...(next.origin.tool !== undefined ? { tool: next.origin.tool } : {}),
-						...(next.origin.toolCallId !== undefined ? { toolCallId: next.origin.toolCallId } : {}),
-					},
-				});
+				session.appendEntry(buildFlowEntry(next, session.leafId(meta.id) ?? null));
 				queue.shift();
 				writeFailure = null;
 			} catch (error) {
@@ -203,6 +241,7 @@ export function createFlowLedger(deps: {
 				return;
 			}
 		}
+		if (queue.length === 0) pending.delete(meta.id);
 	};
 
 	const restrictionsOf = (sessionId: string): FlowRestrictionSet | null => {
@@ -227,8 +266,29 @@ export function createFlowLedger(deps: {
 		flush();
 		return ((carried?.restrictions.length ?? 0) > 0 || hasSourceRules() ? readFailure : null) ?? writeFailure;
 	};
-	const absorb = (set: FlowRestrictionSet, origin: { tool?: string; toolCallId?: string }): void => {
+	const absorb = (
+		set: FlowRestrictionSet,
+		origin: { tool?: string; toolCallId?: string },
+		targetSessionId?: string | null,
+	): void => {
 		sync();
+		const target =
+			targetSessionId !== undefined && targetSessionId !== null && targetSessionId.length > 0
+				? targetSessionId
+				: loadedFor;
+		if (target !== null && target !== loadedFor) {
+			const prior = mergeFlowRestrictions(known.get(target), ...(pending.get(target) ?? []).map((item) => item.set));
+			const merged = mergeFlowRestrictions(prior, set);
+			if (merged !== null) known.set(target, merged);
+			const before = prior?.restrictions.length ?? 0;
+			if (merged !== null && merged.restrictions.length > before) {
+				const queue = pending.get(target) ?? [];
+				queue.push({ set, origin });
+				pending.set(target, queue);
+			}
+			flushOther(target);
+			return;
+		}
 		const merged = mergeFlowRestrictions(carried, set);
 		const before = carried?.restrictions.length ?? 0;
 		carried = merged;
@@ -248,6 +308,7 @@ export function createFlowLedger(deps: {
 		current,
 		refusal,
 		absorb,
+		flushPending,
 		restrictionsOf,
 		isRestricted(sessionId) {
 			try {

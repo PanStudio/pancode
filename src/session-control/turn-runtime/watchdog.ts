@@ -14,9 +14,6 @@ import { stallAbortReason } from "./wait.js";
 
 export type StallWatchdog = ReturnType<typeof createStallWatchdog>;
 
-// How long a stream aborted mid-output has to end on its own before it is cut.
-const STALL_ABORT_GRACE_MS = 5_000;
-
 // Stall watchdog. `agent_start` arms a timer for `retry.streamStallMs`;
 // every later engine event counts as progress and pushes the deadline
 // out. When the deadline passes with nothing from the stream, the
@@ -115,17 +112,8 @@ export function createStallWatchdog(scope: AgentBuildScope) {
 					scope.cutStalledRequest = null;
 				};
 				// A request that never started is ended here, not by its provider, so nothing it sends later reaches the turn.
+				// A mid-stream abort's grace cut is owned by the stream's runSignal listener in build.ts.
 				if (awaitingFirstToken) cutRequest();
-				else if (cut !== null) {
-					// A stream that honors the abort ends with what it streamed. One that ignores it would hold the turn and
-					// the messages queued behind it (the 13:57 hang), so it is cut if it has not ended within the grace.
-					setTimeout(
-						() => {
-							if (!scope.rt.disposed && scope.cutStalledRequest === cut) cutRequest();
-						},
-						Math.min(retry.streamStallMs, STALL_ABORT_GRACE_MS),
-					).unref?.();
-				}
 				scope.localRuntime.agent.abort();
 			},
 			Math.max(1, delayMs),

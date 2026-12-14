@@ -16,7 +16,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { formatWaitClock } from "../../core/format-time.js";
-import { BIRTH_TOKEN_SOURCE_AVAILABLE, processAlive, processBirthToken } from "../../core/process-identity.js";
+import {
+	hasVerifiedLocalBirth,
+	isRealBirthToken,
+	processAlive,
+	processBirthToken,
+} from "../../core/process-identity.js";
 import { assertSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import {
@@ -66,17 +71,6 @@ interface VerifiedLocalOwner {
 	readonly host: string;
 	readonly pid: number;
 	readonly birth: string | null;
-}
-
-function isRealBirthToken(birth: string | null): birth is string {
-	return BIRTH_TOKEN_SOURCE_AVAILABLE && birth !== null && birth.length > 0 && !birth.startsWith("pid-");
-}
-
-function hasVerifiedLocalBirth(owner: VerifiedLocalOwner): boolean {
-	if (owner.host !== hostname()) return false;
-	if (!Number.isSafeInteger(owner.pid) || owner.pid <= 0) return false;
-	if (!isRealBirthToken(owner.birth)) return false;
-	return processAlive(owner.pid) && processBirthToken(owner.pid) === owner.birth;
 }
 
 function isOwnerConfirmedEnded(id: string, owner: VerifiedLocalOwner): boolean {

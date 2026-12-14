@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
+import { type OwnerIdentity, type OwnerState, ownerState } from "../../core/process-identity.js";
 import { registeredLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import {
 	type AgentLedger,
 	type CollectiveView,
 	closeCollective,
 	endSeat,
+	foldLedger,
 	hostLedger,
 	ledgerDir,
 	normalizeLedgerId,
+	readCollective,
+	readLedgerSource,
 	releaseHostLedger,
 } from "../agentives/index.js";
 import { readSettledRun } from "../telemetry/index.js";
@@ -37,7 +41,33 @@ export async function endRecoveredAttempts(
 	runIds: Iterable<string>,
 	stateDir: string,
 ): Promise<void> {
-	const collectives = new Map<string, { ledger: string; collective: string }>();
+	const ownerStates = new Map<string, OwnerState>();
+	const stateOf = (owner: OwnerIdentity): OwnerState => {
+		const key = `${owner.host}\0${owner.env ?? ""}\0${owner.pid}\0${owner.birthToken ?? ""}\0${owner.pidNs ?? ""}\0${owner.bootId ?? ""}`;
+		let state = ownerStates.get(key);
+		if (state === undefined) {
+			state = ownerState(owner);
+			ownerStates.set(key, state);
+		}
+		return state;
+	};
+	const liveRegistryOwners = new Map<string, boolean>();
+	const sessionHasRegisteredOwner = (sessionId: string): boolean => {
+		let live = liveRegistryOwners.get(sessionId);
+		if (live === undefined) {
+			live = registeredLiveOwner(sessionId) !== null;
+			liveRegistryOwners.set(sessionId, live);
+		}
+		return live;
+	};
+	// Refuse any session that still has a row owned by a live or indeterminate process (e.g. stale heartbeat after sleep/SIGSTOP).
+	const liveOwnerSessions = new Set<string>();
+	for (const row of runs.list()) {
+		if (row.sessionId !== null && row.owner !== undefined && stateOf(row.owner) !== "gone") {
+			liveOwnerSessions.add(row.sessionId);
+		}
+	}
+	const collectivesByLedger = new Map<string, Set<string>>();
 	for (const runId of runIds) {
 		const row = runs.get(runId) ?? undefined;
 		const locator = row?.ledgerLocator;
@@ -46,23 +76,52 @@ export async function endRecoveredAttempts(
 			!locator ||
 			isOpenRunRow(row) ||
 			row.sessionId === null ||
-			registeredLiveOwner(row.sessionId) !== null
+			(row.owner !== undefined && stateOf(row.owner) !== "gone") ||
+			liveOwnerSessions.has(row.sessionId) ||
+			sessionHasRegisteredOwner(row.sessionId)
 		)
 			continue;
-		collectives.set(`${locator.ledger}\n${locator.collective}`, locator);
+		let set = collectivesByLedger.get(locator.ledger);
+		if (set === undefined) {
+			set = new Set();
+			collectivesByLedger.set(locator.ledger, set);
+		}
+		set.add(locator.collective);
 	}
-	for (const { ledger: ledgerId, collective } of collectives.values()) {
+	const needsWriter = (view: CollectiveView | undefined): boolean =>
+		view !== undefined && view.close === undefined && view.attempts.some((attempt) => attempt.end === undefined);
+	for (const [ledgerId, collectiveIds] of collectivesByLedger) {
+		if (!existsSync(ledgerDir(ledgerId))) continue;
+		const openCollectives: string[] = [];
 		try {
-			const ledger = await hostLedger(ledgerId);
-			const view = ledger.collective(collective);
-			const closable = view !== undefined && view.close === undefined && ledger.state === "open";
-			const live = closable && endSettledAttempts(ledger, view, runs, stateDir);
-			// Fleet-root collectives belong to their root's owner (when running) or sealOrphanedFleetRoots (when orphaned),
-			// which closes them failed with the owner-gone reason instead of a verdictless close here.
-			const ownedByFleet = closable && ownedByActiveOrOrphanedFleetRoot(view.policy.root);
-			await (closable && !live && !ownedByFleet ? closeCollective(ledgerId, collective) : releaseHostLedger(ledgerId));
+			// Fold read-only first (once per ledger) so closed collectives and collectives with no open attempt never acquire a writer.
+			if (collectiveIds.size === 1) {
+				const [only] = collectiveIds;
+				if (only !== undefined && needsWriter(readCollective(ledgerId, only))) openCollectives.push(only);
+			} else {
+				const folded = foldLedger(readLedgerSource(ledgerId).entries).collectives;
+				const byId = new Map(folded.map((entry) => [entry.id, entry]));
+				for (const collective of collectiveIds) {
+					if (needsWriter(byId.get(collective))) openCollectives.push(collective);
+				}
+			}
 		} catch (error) {
-			reportDispatchDiagnostic(`end the recovered attempts on agent ledger ${ledgerId}`, error);
+			reportDispatchDiagnostic(`read agent ledger ${ledgerId} during recovery`, error);
+			continue;
+		}
+		for (const collective of openCollectives) {
+			try {
+				const ledger = await hostLedger(ledgerId);
+				const view = ledger.collective(collective);
+				const closable = view !== undefined && view.close === undefined && ledger.state === "open";
+				const live = closable && endSettledAttempts(ledger, view, runs, stateDir);
+				// Fleet-root collectives belong to their root's owner (when running) or sealOrphanedFleetRoots (when orphaned),
+				// which closes them failed with the owner-gone reason instead of a verdictless close here.
+				const ownedByFleet = closable && ownedByActiveOrOrphanedFleetRoot(view.policy.root);
+				await (closable && !live && !ownedByFleet ? closeCollective(ledgerId, collective) : releaseHostLedger(ledgerId));
+			} catch (error) {
+				reportDispatchDiagnostic(`end the recovered attempts on agent ledger ${ledgerId}`, error);
+			}
 		}
 	}
 }
@@ -82,7 +141,17 @@ function ownedByActiveOrOrphanedFleetRoot(rootId: string | undefined): boolean {
 function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: RunRegistry, stateDir: string): boolean {
 	let live = false;
 	for (const attempt of view.attempts) {
-		if (attempt.end !== undefined || attempt.run === undefined) continue;
+		if (attempt.end !== undefined) continue;
+		if (attempt.run === undefined) {
+			// Seat was assigned (seatRequest / holdRetrySeat) before the owner died without joining a run.
+			endSeat(ledger, view.id, {
+				member: attempt.member,
+				attempt: attempt.id,
+				noRun: "cancelled-before-spawn",
+				outcome: "abandoned",
+			});
+			continue;
+		}
 		const row = runs.get(attempt.run) ?? undefined;
 		if (row !== undefined && isOpenRunRow(row)) {
 			live = true;

@@ -55,6 +55,18 @@ export function processStartedAtMs(pid: number): number | null {
 	}
 }
 
+/** True when /proc shows `pid` leads its own process group (`pgrp === pid`). False where /proc is absent. */
+export function isProcessGroupLeader(pid: number): boolean {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+		// slice begins at field 3 (state); field 5 (pgrp) is index 2
+		return Number(fields[2]) === pid;
+	} catch {
+		return false;
+	}
+}
+
 /** True when /proc shows `pid` exited and awaits reaping; such a process holds nothing. False where /proc is absent. */
 export function processIsZombie(pid: number): boolean {
 	try {
@@ -92,6 +104,27 @@ export function processIdentityAlive(identity: {
 	if (identity.birthToken === null) return true;
 	const current = processBirthToken(identity.pid);
 	return current === null || current === identity.birthToken;
+}
+
+/** True when `birth` is a kernel-backed birth token, never null/empty or a synthetic `pid-*` fallback. */
+export function isRealBirthToken(birth: string | null | undefined): birth is string {
+	return BIRTH_TOKEN_SOURCE_AVAILABLE && typeof birth === "string" && birth.length > 0 && !birth.startsWith("pid-");
+}
+
+/**
+ * Strict identity check required before sending a signal to a local PID: true only when the target is on this host,
+ * carries a real kernel-backed birth token, and the live process at `pid` still holds that exact birth token.
+ * Refuses whenever identity cannot be proven (missing /proc on macOS/Windows, synthetic `pid-*`, or null token).
+ */
+export function hasVerifiedLocalBirth(target: {
+	readonly host: string;
+	readonly pid: number;
+	readonly birth: string | null | undefined;
+}): boolean {
+	if (target.host !== hostname()) return false;
+	if (!Number.isSafeInteger(target.pid) || target.pid <= 0) return false;
+	if (!isRealBirthToken(target.birth)) return false;
+	return processAlive(target.pid) && processBirthToken(target.pid) === target.birth;
 }
 
 function readPidNamespace(pid: number | "self"): string | null {

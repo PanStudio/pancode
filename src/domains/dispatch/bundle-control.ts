@@ -4,9 +4,10 @@
 import { resolveGuardrail } from "../../core/guardrails.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { forkParentSessionId } from "../session/fork-journal.js";
+import { AdmissionCanceledError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ActiveRun } from "./bundle-types.js";
-import type { DispatchRequest } from "./contract.js";
+import type { AbortReason, DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { ledgerAssignment } from "./ledger-assignment.js";
 import { sessionAncestorIds } from "./ownership.js";
@@ -42,6 +43,7 @@ export function createControlRoots(rt: DispatchRuntime) {
 		}
 	};
 	const cancellations = new Map<string, AbortController>();
+	const cancellationReasons = new Map<string, AbortReason>();
 	function cancellationFor(root: string): AbortController {
 		let controller = cancellations.get(root);
 		if (!controller) {
@@ -50,8 +52,18 @@ export function createControlRoots(rt: DispatchRuntime) {
 		}
 		return controller;
 	}
+	function recordCancellation(root: string, reason?: AbortReason): void {
+		if (reason !== undefined && !cancellationReasons.has(root)) cancellationReasons.set(root, reason);
+		cancellationFor(root).abort(new AdmissionCanceledError(reason?.detail));
+	}
+	function cancellationReason(root: string): AbortReason | undefined {
+		return cancellationReasons.get(root);
+	}
 	function clearCancellation(root: string): void {
-		if (!controlAttempts.has(root)) cancellations.delete(root);
+		if (!controlAttempts.has(root)) {
+			cancellations.delete(root);
+			cancellationReasons.delete(root);
+		}
 	}
 	/** Control roots the dispatching session canceled through the steer tool (ns:61). */
 	const steerCanceledRoots = new Set<string>();
@@ -74,6 +86,7 @@ export function createControlRoots(rt: DispatchRuntime) {
 			controlAttempts.delete(attempt.id);
 		}
 		cancellations.delete(root);
+		cancellationReasons.delete(root);
 		if (steerCanceledRoots.has(root)) remember(root, root);
 	}
 
@@ -225,11 +238,13 @@ export function createControlRoots(rt: DispatchRuntime) {
 	return {
 		assignmentRootFor,
 		cancellationFor,
+		cancellationReason,
 		clearCancellation,
 		controlAttempts,
 		controlRootFor,
 		controlRootForAttempt,
 		controlRootOf,
+		recordCancellation,
 		retireMember,
 		currentAssignmentRun,
 		lineageFor,

@@ -5,6 +5,7 @@ import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { sumFactSums, sumRunSpend } from "../../core/telemetry/pricing.js";
 import { rawDurationMs } from "../../core/timers.js";
 import { type LedgerAssignment, projectLedgerAssignments, runOnBoard } from "./agent-ledger.js";
+import { type AttemptLedgerSeat, endAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { RUN_WRITE_TARGET_HISTORY } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
@@ -86,6 +87,8 @@ export function createRunTable(rt: DispatchRuntime) {
 		rt.control.trackMemberWork(controlRoot, release);
 	}
 
+	const settlingAssignments = new Set<string>();
+
 	/** Release the settling member's lease, keyed by `controlRoot`, then settle its assignment. */
 	function settleAssignmentDurably(
 		assignmentId: import("./assignment.js").AssignmentId,
@@ -94,18 +97,23 @@ export function createRunTable(rt: DispatchRuntime) {
 		status: "succeeded" | "failed" | "canceled",
 		outcomeDetail?: string,
 	): void {
+		settlingAssignments.add(assignmentId);
 		const settlement = trackDurableWrite(
 			(async () => {
 				try {
-					await rt.capacity.capacityAdmission.releaseAssignmentAsync(controlRoot);
-				} catch (error) {
-					reportDispatchDiagnostic(`release capacity for member ${controlRoot}`, error);
-				}
-				// Terminal observers wait for the capacity release to land (#428).
-				try {
-					assignments.settle(assignmentId, receipt, status, outcomeDetail);
-				} catch (error) {
-					reportDispatchDiagnostic(`settle assignment ${assignmentId}:${status}`, error);
+					try {
+						await rt.capacity.capacityAdmission.releaseAssignmentAsync(controlRoot);
+					} catch (error) {
+						reportDispatchDiagnostic(`release capacity for member ${controlRoot}`, error);
+					}
+					// Terminal observers wait for the capacity release to land (#428).
+					try {
+						assignments.settle(assignmentId, receipt, status, outcomeDetail);
+					} catch (error) {
+						reportDispatchDiagnostic(`settle assignment ${assignmentId}:${status}`, error);
+					}
+				} finally {
+					settlingAssignments.delete(assignmentId);
 				}
 			})(),
 		);
@@ -159,6 +167,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			runJournal: RunTelemetryJournal | undefined;
 			resolvedTerminal: ResolvedTerminalReason | undefined;
 			timing: RunPhaseMarks;
+			ledgerSeat?: AttemptLedgerSeat | null;
 			connectionOutcomeRecorded?: boolean;
 			terminalEventEmitted?: boolean;
 			assignmentCompleted?: boolean;
@@ -167,8 +176,22 @@ export function createRunTable(rt: DispatchRuntime) {
 	): Promise<void> {
 		const { runRegistryRef, envelope } = state;
 		reportDispatchDiagnostic(`finalize run ${envelope.id}`, error);
+		const settleGrantState = (reason: string): void => {
+			rt.grants.workerApprovalWindows.settleRun(envelope.id);
+			rt.grants.dropAdoptedAsks(envelope.id);
+			rt.grants.grantBroker.revokeRun(envelope.id, reason, { final: true });
+			rt.grants.grantRunFallbacks.delete(envelope.id);
+		};
 		const landed = state.runJournal?.landed()?.facts;
 		if (landed !== undefined) {
+			settleGrantState("the worker exited");
+			if (state.ledgerSeat) {
+				endAttemptSeat(
+					state.ledgerSeat,
+					{ outcome: landed.outcome, outcomeCode: landed.outcomeCode, outcomeDetail: landed.outcomeDetail },
+					true,
+				);
+			}
 			state.timing.endedAt = landed.endedAt;
 			try {
 				runRegistryRef.update(envelope.id, settledRowPatch(landed));
@@ -204,6 +227,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		const endedAt = new Date().toISOString();
 		state.timing.endedAt = endedAt;
 		const detail = `finalization failure: ${error instanceof Error ? error.message : String(error)}`;
+		settleGrantState(detail);
 		await state.runJournal
 			?.settle(
 				settleUnfinishedRun(runRegistryRef.get(envelope.id) ?? envelope, {
@@ -215,6 +239,9 @@ export function createRunTable(rt: DispatchRuntime) {
 				}),
 			)
 			.catch((settleError: unknown) => reportDispatchDiagnostic(`settle run ${envelope.id}`, settleError));
+		if (state.ledgerSeat) {
+			endAttemptSeat(state.ledgerSeat, { outcome: "failed", outcomeDetail: detail }, true);
+		}
 		try {
 			runRegistryRef.update(envelope.id, {
 				status: "failed",
@@ -385,10 +412,15 @@ export function createRunTable(rt: DispatchRuntime) {
 		};
 	}
 
-	/** Register an opened run as active, stop it if its lease was lost during launch, arm its deadline, and wait for its running row to land (#428). */
+	/** Register an opened run as active, stop it if cancelled or its lease was lost during launch, arm its deadline, and wait for its running row to land (#428). */
 	async function activateRun(activeRun: ActiveRun, leaseId: string, runningRowPersisted: Promise<void>): Promise<void> {
 		active.set(activeRun.runId, activeRun);
-		rt.capacity.stopIfCapacityLost(activeRun.runId, leaseId);
+		const controlRoot = rt.control.controlRootOf(activeRun.runId);
+		if (rt.control.cancellationFor(controlRoot).signal.aborted) {
+			rt.contract.contract.abort(activeRun.runId, rt.control.cancellationReason(controlRoot));
+		} else {
+			rt.capacity.stopIfCapacityLost(activeRun.runId, leaseId);
+		}
 		rt.heartbeat.watchAssignmentDeadline(activeRun);
 		await runningRowPersisted;
 	}
@@ -402,6 +434,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		emitRunAborted,
 		failFinalization,
 		flushDurableWrites,
+		isSettlingAssignment: (assignmentId: string) => settlingAssignments.has(assignmentId),
 		get journalBridge() {
 			return journalBridge;
 		},

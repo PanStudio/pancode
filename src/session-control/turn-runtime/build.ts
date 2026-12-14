@@ -26,6 +26,9 @@ import { createTranscriptStream } from "./stream.js";
 import { createToolGates } from "./tool-gates.js";
 import { createStallWatchdog } from "./watchdog.js";
 
+/** How long an aborted provider stream has to close on its own before PanCode cuts it so cancel always ends. */
+const ABORT_CUT_GRACE_MS = 5_000;
+
 export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean }): AgentRuntime | null {
 	const { deps, state, persistence } = rt;
 
@@ -223,11 +226,48 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 	// The stream the engine loop reads for each request of a run. Only a request under the run's own signal can be cut: a
 	// prewarm sends through the same function without it (MD11).
 	const runStream = handle.agent.streamFunction;
+	let detachAbortCut: (() => void) | null = null;
 	handle.agent.streamFunction = async (requestModel, requestContext, requestOptions) => {
 		const stream = await runStream(requestModel, requestContext, requestOptions);
 		const runSignal = handle.agent.signal;
-		if (runSignal !== undefined && requestOptions?.signal === runSignal)
-			scope.cutStalledRequest = (reason) => stream.push(stalledRequestEnd(requestModel, reason));
+		if (runSignal !== undefined && requestOptions?.signal === runSignal) {
+			detachAbortCut?.();
+			const serial = scope.requestSerial;
+			let graceTimer: ReturnType<typeof setTimeout> | null = null;
+			const detach = (): void => {
+				if (graceTimer !== null) {
+					clearTimeout(graceTimer);
+					graceTimer = null;
+				}
+				runSignal.removeEventListener("abort", armAbortCut);
+				if (detachAbortCut === detach) detachAbortCut = null;
+			};
+			const cut = (reason: string): void => {
+				detach();
+				scope.retiredThrough = Math.max(scope.retiredThrough, serial);
+				stream.push(stalledRequestEnd(requestModel, reason));
+			};
+			const armAbortCut = (): void => {
+				if (rt.disposed || scope.cutStalledRequest !== cut || graceTimer !== null) return;
+				const retry = deps.retrySettings();
+				// Wait briefly so a cooperative provider settles with its partial output; cut an unresponsive one so Esc/interrupt always ends.
+				const graceMs = retry.streamStallMs > 0 ? Math.min(retry.streamStallMs, ABORT_CUT_GRACE_MS) : ABORT_CUT_GRACE_MS;
+				graceTimer = setTimeout(() => {
+					graceTimer = null;
+					if (rt.disposed || scope.cutStalledRequest !== cut) return;
+					scope.cutStalledRequest = null;
+					cut(state.activeInterruptReason ?? state.streamStallReason ?? "Request aborted");
+				}, graceMs);
+				graceTimer.unref?.();
+			};
+			detachAbortCut = detach;
+			scope.cutStalledRequest = cut;
+			if (typeof (stream as { result?: unknown }).result === "function") {
+				void (stream as { result: () => Promise<unknown> }).result().then(detach, detach);
+			}
+			if (runSignal.aborted) armAbortCut();
+			else runSignal.addEventListener("abort", armAbortCut, { once: true });
+		}
 		return stream;
 	};
 

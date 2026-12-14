@@ -131,10 +131,10 @@ export function createEditorInterrupt(deps: EditorSubmitDeps, submitEditorText: 
 				if (cleared?.owns()) editor.setLiteralText(literal);
 				deps.ui.requestRender();
 			};
-			// A constrained submission while a turn is live is refused by the chat
-			// loop rather than queued; the operator keeps the draft and sees no
-			// queued notice for it.
+			// A submission that settles without admitting or queueing (a refusal, an Esc during the
+			// prior run's cancel wait, or a failed preflight) restores the draft if the editor is still empty.
 			let refused = false;
+			let settled: "pending" | "admitted" | "queued" = "pending";
 			const localGrant = deps.chat.attach?.checkLocalInputGrant();
 			if (localGrant !== undefined && !localGrant.ok) {
 				restoreDraft();
@@ -156,6 +156,12 @@ export function createEditorInterrupt(deps: EditorSubmitDeps, submitEditorText: 
 				onRefused: () => {
 					refused = true;
 				},
+				onQueued: () => {
+					settled = "queued";
+				},
+				onAdmitted: () => {
+					settled = "admitted";
+				},
 			};
 			if (choice === "wait") {
 				// The choice promises the head of the queue, whichever slot a queued entry was in. An empty-draft flush sends
@@ -164,8 +170,13 @@ export function createEditorInterrupt(deps: EditorSubmitDeps, submitEditorText: 
 				const taken = flushed ? deps.chat.removeQueuedEntry(flushed.id, "sent-now") : null;
 				if (flushed && taken === null) return;
 				deps.beforeSemanticBoundary?.("send-now-wait");
-				await deps.chat.submit(submitted.text, { ...common, queueFront: true, ...(taken ? { queued: taken } : {}) });
-				if (refused) restoreDraft();
+				try {
+					await deps.chat.submit(submitted.text, { ...common, queueFront: true, ...(taken ? { queued: taken } : {}) });
+				} catch (err) {
+					if (settled === "pending") restoreDraft();
+					throw err;
+				}
+				if (refused || settled === "pending") restoreDraft();
 				else
 					deps.notify("info", "queued ahead of everything else; it lands as soon as the running tool returns", "steer:wait");
 				return;
@@ -205,13 +216,18 @@ export function createEditorInterrupt(deps: EditorSubmitDeps, submitEditorText: 
 					},
 				});
 			} else {
-				await deps.chat.submit(submitted.text, {
-					steering: "interrupt",
-					...common,
-					...(taken ? { queued: taken } : {}),
-				});
+				try {
+					await deps.chat.submit(submitted.text, {
+						steering: "interrupt",
+						...common,
+						...(taken ? { queued: taken } : {}),
+					});
+				} catch (err) {
+					if (settled === "pending") restoreDraft();
+					throw err;
+				}
 			}
-			if (refused) restoreDraft();
+			if (refused || settled === "pending") restoreDraft();
 			await deps.settleVisibleFrame?.("interrupt-submit-return");
 		})()
 			.catch((err) => {

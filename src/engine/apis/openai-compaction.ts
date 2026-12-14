@@ -9,6 +9,7 @@ import type {
 	StreamOptions,
 	Usage,
 } from "@earendil-works/pi-ai";
+import { cutAfterAbort } from "../../core/abort-stream.js";
 import type { CallFailureRecord } from "../../core/call-failure.js";
 import { classifyCallFailure } from "../../core/call-failure.js";
 import { codexAccountScope } from "../../core/codex-account.js";
@@ -210,7 +211,7 @@ export async function compactOpenAI(input: {
 		} as SimpleStreamOptions);
 		let failed = false;
 		let failureCategory = "native-stream-failed";
-		for await (const event of events) {
+		for await (const event of cutAfterAbort(events, options.signal)) {
 			if ("partial" in event) usage = event.partial.usage ?? usage;
 			if (event.type === "done") {
 				usage = event.message.usage ?? usage;

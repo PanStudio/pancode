@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isAbsolute } from "node:path";
-import { AdmissionCanceledError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { DispatchContract } from "./contract.js";
 import { sealCouncilSynthesis } from "./council-synthesis.js";
@@ -194,13 +193,17 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			if (run?.sealing) {
 				const rootRunId = rt.control.controlRootFor(runId);
 				// Stop any subsequent retry of this control root even though the sealing attempt itself can no longer cancel.
-				rt.control.cancellationFor(rootRunId).abort(new AdmissionCanceledError(reason?.detail));
+				rt.control.recordCancellation(rootRunId, reason);
 				return "too_late";
 			}
 			// A run another PanCode process owns: its owner takes the durable cancel request and seals it canceled.
 			if (run === null && rt.grants.crossProcessFleet.cancelForeign(runId, reason?.detail ?? null)) return;
 			const rootRunId = rt.control.controlRootFor(runId);
-			rt.control.cancellationFor(rootRunId).abort(new AdmissionCanceledError(reason?.detail));
+			if (run === null && rt.runs.isSettlingAssignment(rootRunId)) {
+				rt.control.recordCancellation(rootRunId, reason);
+				return "too_late";
+			}
+			rt.control.recordCancellation(rootRunId, reason);
 			if (reason?.cause === "steer") rt.control.steerCanceledRoots.add(rootRunId);
 			const queued = rt.capacity.pendingCapacity.get(rootRunId);
 			// A fleet member waits for its own slot under its control root without a queued row; with no live

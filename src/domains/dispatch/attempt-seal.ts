@@ -377,7 +377,6 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 			if (note !== null) reportDispatchDiagnostic(`release task worktree ${req.taskWorktree.runId}`, new Error(note));
 		}
 	}
-	rt.runs.active.delete(envelope.id);
 	recordConnectionOutcome(
 		envelope.id,
 		lifecycle.connection.connection.id,
@@ -390,7 +389,6 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 	attempt.connectionOutcomeRecorded = true;
 	rt.heartbeat.recordHostChannelOutcome(activeRun, settling.finalOutcome, failureClass, settling.finalDetail);
 	if (result.remoteCleanupIncomplete === true) activeRun.remoteCleanupIncomplete = true;
-	rt.runs.accumulateFinalizedTotals(receipt);
 	// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.
 	rt.runs.journalBridge?.closeFeed(settling.finalOutcome, receipt.outcomeDetail, {
 		runId: envelope.id,
@@ -398,6 +396,8 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		exitCode: receipt.exitCode,
 	});
 	await Promise.all([closeRunJournal(), flushRunFeed(envelope.id)]);
+	rt.runs.active.delete(envelope.id);
+	rt.runs.accumulateFinalizedTotals(receipt);
 	attempt.terminalEventEmitted = true;
 	emitTerminalDispatchEvent({ context }, finalizing, receipt, settling.finalOutcome);
 	const continues = rt.retry.completeAssignmentAttempt(

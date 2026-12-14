@@ -461,6 +461,8 @@ async function runBootFoundation(
 		},
 	});
 	cells.safety = sessionStart.safety;
+	// Registered after `domains.result.stop` so all session writers closed by shutdown are at rest before flushing.
+	termination.onPersist(() => sessionStart.flowLedger.flushPending());
 	const { dispatch } = domains;
 	const { safety, telemetry, middleware, middlewareRegistrar } = sessionStart;
 	if (!providers || !dispatch || !telemetry || !safety || !middleware || !middlewareRegistrar) {

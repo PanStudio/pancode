@@ -661,6 +661,7 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 		const sessionId = deps.getSessionId?.() ?? null;
 		if (!dirty && cachedSessionId === sessionId) return;
 		operatorEdits.length = 0;
+		firstRunOfCall.clear();
 		dirty = false;
 		cachedSessionId = sessionId;
 		try {

@@ -258,6 +258,15 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				followerLane = null;
 				return lane;
 			};
+			const turnSignal = preparation?.detached === true ? undefined : preparation?.signal;
+			const onTurnAbort = (): void => {
+				if (attempt.followerWorker !== null) return;
+				const runId = attempt.envelope?.id;
+				if (runId !== undefined && rt.runs.active.has(runId)) rt.contract.contract.abort(runId);
+				else
+					rt.control.recordCancellation(runId !== undefined ? rt.control.controlRootOf(runId) : launch.lease.assignmentId);
+			};
+			turnSignal?.addEventListener("abort", onTurnAbort, { once: true });
 			worker = startAfterPrefixHold(
 				async (local) => {
 					const waitSignal = AbortSignal.any([followerSignal, local]);
@@ -285,11 +294,17 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				// PanCode on this state directory does not recover a held follower as abandoned.
 				process.pid,
 				(started) => {
+					turnSignal?.removeEventListener("abort", onTurnAbort);
 					attempt.followerWorker = started;
 					attempt.onFollowerStarted?.(started);
 				},
 				placement?.host.kind === "ssh" ? { forwardDetached: true } : undefined,
 			);
+			const releaseFollowerHold = (): void => {
+				turnSignal?.removeEventListener("abort", onTurnAbort);
+				takeLane()?.release();
+			};
+			void worker.promise.then(releaseFollowerHold, releaseFollowerHold);
 		} else {
 			const lane = await claimLane();
 			if (signal.aborted) {

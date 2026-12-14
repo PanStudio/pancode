@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { performance } from "node:perf_hooks";
+import { cutAfterAbort } from "../../../core/abort-stream.js";
 import type { CallFailureRecord } from "../../../core/call-failure.js";
 import { trackCallFetch } from "../../../core/call-failure.js";
 import { isCopilotRefusal } from "../../../core/copilot-refusal.js";
@@ -333,7 +334,12 @@ async function runSummaryRequest(
 					options as unknown as Parameters<typeof streamSimple>[2],
 				);
 		let writtenChars = 0;
-		for await (const event of stallWatched(events, input.summaryStall, bound, input.signal)) {
+		for await (const event of stallWatched(
+			cutAfterAbort(events, input.signal),
+			input.summaryStall,
+			bound,
+			input.signal,
+		)) {
 			if (event.type === "text_delta" || event.type === "thinking_delta") {
 				writtenChars += event.delta.length;
 				input.onSummaryOutput?.({
