@@ -9,6 +9,7 @@
 
 import { hostname } from "node:os";
 import {
+	hasVerifiedLocalBirth,
 	isProcessGroupLeader,
 	ownerIdentity,
 	ownerInSameEnvironment,
@@ -151,21 +152,31 @@ const LOCAL_ORPHAN_TEARDOWN_BOUND_MS = 2_000;
 const LOCAL_ORPHAN_POLL_MS = 25;
 
 /**
+ * Strict proof required before signaling a local orphan PID: the row's recorded owner must be
+ * in this host/PID namespace and confirmed gone, and the worker PID itself must carry a real
+ * kernel-backed birth token matching the live non-zombie process. Refuses whenever unsure.
+ */
+function verifiedLocalOrphanAlive(row: RunEnvelope, localHost: string, localPidNs: string | null): boolean {
+	if (row.host?.kind === "ssh" || row.owner === undefined || row.pid === null) return false;
+	if (row.pid === row.owner.pid || row.pid === process.pid) return false;
+	if (!ownerInSameEnvironment(row.owner) || ownerState(row.owner) !== "gone") return false;
+	const samePidNs = !row.owner.pidNs || localPidNs === null || row.owner.pidNs === localPidNs;
+	if (!samePidNs) return false;
+	if (!hasVerifiedLocalBirth({ host: localHost, pid: row.pid, birth: row.pidBirthToken })) return false;
+	return !processIsZombie(row.pid);
+}
+
+/**
  * Local workers that outlived a dead parent orchestrator in this host and PID namespace.
- * Only rows whose recorded owner is confirmed `gone` (never `alive`, `unknown`, or absent)
- * and whose worker PID still passes identity verification are returned.
+ * Only rows whose recorded owner is confirmed `gone` and whose worker PID has a verified
+ * real birth token matching the live process are returned; unproven PIDs are left alone.
  */
 export function findLocalOrphans(ledger: RunRegistry): LocalOrphanTarget[] {
 	const localHost = hostname();
 	const localPidNs = ownerIdentity().pidNs;
 	const orphans: LocalOrphanTarget[] = [];
 	for (const row of ledger.list({ where: isOpenRunRow })) {
-		if (row.host?.kind === "ssh" || row.owner === undefined || row.pid === null) continue;
-		if (row.pid === row.owner.pid || row.pid === process.pid) continue;
-		if (ownerState(row.owner) !== "gone") continue;
-		const samePidNs = !row.owner.pidNs || localPidNs === null || row.owner.pidNs === localPidNs;
-		if (!samePidNs) continue;
-		if (!workerPidAlive(row, localHost, localPidNs)) continue;
+		if (row.pid === null || !verifiedLocalOrphanAlive(row, localHost, localPidNs)) continue;
 		orphans.push({ runId: row.id, row, pid: row.pid });
 	}
 	return orphans;
@@ -174,8 +185,8 @@ export function findLocalOrphans(ledger: RunRegistry): LocalOrphanTarget[] {
 function signalLocalOrphan(target: LocalOrphanTarget, signal: NodeJS.Signals): boolean {
 	const localHost = hostname();
 	const localPidNs = ownerIdentity().pidNs;
-	// Re-verify process identity immediately before signaling so PID reuse cannot hit an unrelated process.
-	if (!workerPidAlive(target.row, localHost, localPidNs)) return false;
+	// Re-verify exact real birth identity immediately before every signal so PID reuse cannot hit a stranger.
+	if (!verifiedLocalOrphanAlive(target.row, localHost, localPidNs)) return false;
 	const killTarget = process.platform !== "win32" && isProcessGroupLeader(target.pid) ? -target.pid : target.pid;
 	try {
 		process.kill(killTarget, signal);
@@ -199,7 +210,7 @@ async function waitUntilLocalOrphanGone(target: LocalOrphanTarget, boundMs: numb
 	const localHost = hostname();
 	const localPidNs = ownerIdentity().pidNs;
 	const deadline = Date.now() + boundMs;
-	while (workerPidAlive(target.row, localHost, localPidNs)) {
+	while (verifiedLocalOrphanAlive(target.row, localHost, localPidNs)) {
 		const remaining = deadline - Date.now();
 		if (remaining <= 0) return false;
 		await new Promise<void>((resolve) => setTimeout(resolve, Math.min(LOCAL_ORPHAN_POLL_MS, remaining)));
