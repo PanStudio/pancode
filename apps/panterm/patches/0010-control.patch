@@ -1,5 +1,5 @@
 From 08d38e831f964a2c1b9a89d37b7e6077c4f02b1f Mon Sep 17 00:00:00 2001
-From: akougkas <akougkas@users.noreply.github.com>
+From: PanTerm Builder <panterm@pancode.dev>
 Date: Sat, 12 Dec 2026 07:30:48 -0600
 Subject: [PATCH] panterm: local tab and pane control, events and WSL relay
 

@@ -20,6 +20,8 @@ export { readBoundedFile } from "../../../../src/core/bounded-file.js";
 export { runningBuildId } from "../../../../src/core/build-info.js";
 export { readPackagedChangelog, whatsNewSections } from "../../../../src/core/changelog.js";
 export { ACP_CONTEXT_STATUS_METHOD } from "../../../../src/core/context-operation.js";
+// Setting defaults the server applies before PanCode answers, read from the schema instead of copied (#66).
+export { DEFAULT_SETTINGS } from "../../../../src/core/defaults.js";
 export { parseDuration } from "../../../../src/core/duration.js";
 export { readUserLinkedFolders } from "../../../../src/core/linked-folders.js";
 export { makeDirectory } from "../../../../src/core/make-directory.js";

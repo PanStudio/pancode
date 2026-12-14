@@ -5,7 +5,7 @@
  *
  * Whether a session kept what it learned used to rest on the lesson model
  * choosing to write an operation. On identical evidence, a session that read a
- * validator, learned its required flag and ran it with exit 0, Ornith kept the
+ * validator, learned its required flag and ran it with exit 0, the lesson model kept the
  * recipe in some runs and answered with an empty list in others, and the next
  * session rediscovered the validator step for step. A recipe the receipts
  * already prove needs no model's agreement: the model pass may add lessons,

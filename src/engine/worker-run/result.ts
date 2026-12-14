@@ -321,7 +321,7 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		// provider round all see the same text.
 		// A markup-only locked reply re-prompted this round; the result-contract
 		// check below stands aside so the round costs the one re-prompt, not one
-		// of the contract's bounded repair slots (on ornith both were queued for
+		// of the contract's bounded repair slots (on a local model both were queued for
 		// the same message and the run then ran out of repairs on a later
 		// grounding violation).
 		let repromptedThisMessage = false;

@@ -759,7 +759,7 @@ function prepareBackgroundMemoryRoute(
 								// preamble.
 								thinkingLevel: thinkingLevel === "off" ? leastThinkingLevel(refined) : refined.effectiveThinkingLevel,
 								// Memory decides what to keep; the same completed task must get the same answer.
-								// A live Ornith review retained a validator recipe in one run and abstained on
+								// A live local-model review retained a validator recipe in one run and abstained on
 								// the identical trajectory in the next, at the server's default temperature.
 								deterministicRuntimeId: refined.runtimeId,
 								...(NON_BILLABLE_COPILOT_PURPOSES.has(request.purpose) ? { copilotBillable: false } : {}),

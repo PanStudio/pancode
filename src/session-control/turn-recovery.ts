@@ -338,9 +338,6 @@ async function compactAndRetry(
 	}
 }
 
-/** At most this many identical retries after consecutive stream-stall aborts before stopping for the operator. */
-const STREAM_STALL_MAX_RETRIES = 1;
-
 export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 	const { state, persistence } = deps;
 	let retryCountdown: RetryCountdownHandle | null = null;
@@ -431,7 +428,8 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 	// A stated wait is worth sitting out in every mode, whatever the failure's own class would have said about retrying.
 	const retryableFailure = (failure: RecoveryFailure, message?: unknown): boolean =>
 		isRetryableRecoveryFailure(failure) || waitsOutRateLimit(failure) || statedRetryWaitMs(message, failure) !== null;
-	const streamStallLimit = (): number => Math.min(deps.retrySettings().maxRetries, STREAM_STALL_MAX_RETRIES);
+	// Stream-stall retries spend `chat.retry.maxRetries` like any other retry; no lower cap overrides the setting (#66).
+	const streamStallLimit = (): number => deps.retrySettings().maxRetries;
 	/** Whether the next attempt can happen at all: a stated wait spends the chain's time, anything else its attempts. */
 	const mayAttempt = (attempt: number, failure: RecoveryFailure, message?: unknown): boolean => {
 		if (statedRetryWaitMs(message, failure) !== null) return true;

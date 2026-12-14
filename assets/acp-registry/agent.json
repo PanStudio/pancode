@@ -8,7 +8,7 @@
 	"website": "https://pancode.dev",
 	"license": "LicenseRef-PanCode-1.0",
 	"license_url": "https://github.com/PanStudio/pancode/blob/main/LICENSE",
-	"authors": ["Anthony Kougkas <a.kougkas@gmail.com>"],
+	"authors": ["PanStudio <contact@pancode.dev>"],
 	"distribution": {
 		"npx": {
 			"package": "@panstudio/pancode@0.9.12-dev",

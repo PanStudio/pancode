@@ -307,10 +307,12 @@ test("LiteLLM completion replay retains completed reasoning and tool calls", asy
 	deepStrictEqual(context, before);
 });
 
-// Replaying the reasoning made Qwopus repeat the call it led to (12 of 18 as
-// sent, 0 of 18 without); the saved transcript keeps it.
-test("Qwopus tool turns replay without reasoning, and its interrupted thought survives", async () => {
-	const model = fixtureModel("node-b/qwopus3.8-27b-flash-v2");
+// A profile declaring `toolTurnReasoning: drop` sends tool turns without the reasoning that made its model repeat the
+// call (12 of 18 as sent, 0 of 18 without); the saved transcript keeps it.
+test("declared toolTurnReasoning drop replays tool turns without reasoning, and an interrupted thought survives", async () => {
+	const model = fixtureModel("node-b/local-27b-flash-v2");
+	const routed = model as unknown as { pancode?: Record<string, unknown> };
+	routed.pancode = { ...routed.pancode, quirks: { toolTurnReasoning: "drop" } };
 	const id = "0123456789abcdef0123456789abcdef";
 	const context: Context = {
 		messages: [

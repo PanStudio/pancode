@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { DEFAULT_SETTINGS } from "../../../core/defaults.js";
 /**
  * Auto-compaction trigger.
  *
@@ -22,7 +23,8 @@ export interface ContextCompactionVerdict {
 	threshold: number;
 }
 
-export const DEFAULT_COMPACTION_THRESHOLD = 0.8;
+/** `context.compaction.threshold`'s schema default, read from the one source of truth (#66). */
+export const DEFAULT_COMPACTION_THRESHOLD = DEFAULT_SETTINGS.context.compaction.threshold;
 
 /**
  * Report whether `contextTokens / contextWindow` crossed `threshold`.

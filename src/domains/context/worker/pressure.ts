@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { assistantMessageNeverSent } from "../../../core/assistant-model.js";
-import { DEFAULT_WORKING_SET_SETTINGS } from "../../../core/defaults.js";
+import { DEFAULT_SETTINGS, DEFAULT_WORKING_SET_SETTINGS } from "../../../core/defaults.js";
 import type { ContextFoldPayload } from "../../../core/telemetry/live-events.js";
 import { effectiveToolCall } from "../../../core/tool-surface.js";
 import type { AgentMessage } from "../../../engine/types.js";
@@ -54,7 +54,7 @@ export class WorkerContextExhaustedError extends Error {}
  * serves an unreported window and a known one alike.
  */
 const OVERFLOW_RECOVERY_KEEP = 0.7;
-const DEFAULT_THRESHOLD = 0.8;
+const DEFAULT_THRESHOLD = DEFAULT_SETTINGS.context.compaction.threshold;
 /** Only observations with known read semantics leave; mutations and opaque tools stay. */
 const READ_CLASS = new Set(["read", "grep", "find", "ls", "code_nav", "web_read", "web_fetch"]);
 const OBSERVATION_FLOOR_CHARS = 1000;

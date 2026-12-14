@@ -95,7 +95,7 @@ export function releaseSpaces(row: string): string {
 /**
  * Cells an abbreviated wire id may use. Gateway routes carry their quant as a
  * suffix (`node/nemotron3-30b-moe-omni-udq4km`, 34 cells), and at 24 cells
- * `node/qwopus3.6-27b-dense-q4km` and `node/qwopus3.8-27b-dense-q4km` read as the
+ * `node/model3.6-27b-dense-q4km` and `node/model3.8-27b-dense-q4km` read as the
  * same model. 34 keeps every prefixed route whole and no two gateway routes alike.
  */
 export const MODEL_ID_LABEL_WIDTH = 34;
@@ -138,8 +138,6 @@ export function modelNickname(modelId: string | null | undefined): string {
 		.replaceAll("_", "-")
 		// Publisher names in a wire id are redundant in the narrow activity rail.
 		.replace(/^(?:nvidia|openai|google|meta)-/iu, "");
-	const ornith = /^ornith-?(\d+(?:\.\d+)*)$/iu.exec(name);
-	if (ornith) return `Ornith-${ornith[1]}`;
 	if (/^gpt(?:-|\d)/iu.test(name)) return name.replace(/^gpt/iu, "GPT");
 	if (name !== leaf && /^[a-z]+-\d+(?:\.\d+)?(?:-[a-z]+)+$/iu.test(name))
 		return name

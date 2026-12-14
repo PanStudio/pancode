@@ -723,7 +723,7 @@ function operationsEndIndex(text: string, from: number): number {
 
 /**
  * An operation list whose only defect is the missing final bracket before the
- * close tag. A live Ornith retention pass wrote two complete, valid operations
+ * close tag. A live local-model retention pass wrote two complete, valid operations
  * as `[{...},{...}</operations>`, and the grounded validator recipe in the first
  * one was discarded with the bracket. Only that exact defect is repaired: the
  * text must open an array, and appending `]` must make it valid JSON. Every

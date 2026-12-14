@@ -135,9 +135,9 @@ export function buildMcpToolSpec(
 			uiLabel: `${declaration.id}/${tool.name}`,
 			repeatableRead:
 				trustClass === "read" && tool.annotations?.readOnlyHint === true && tool.annotations?.idempotentHint === true,
-			// The session cap alone (64 KiB) let one search result spend a sixth
-			// of a 131k window. Bound MCP output like the built-in observation
-			// tools; the full text is offloaded and stays readable by path.
+			// `context.toolResultMaxBytes` bounds MCP output, so an operator on a small
+			// window lowers that one setting (#66); the full text is offloaded and
+			// stays readable by path.
 			resultSizePolicy: {
 				kind: "bounded",
 				maxBytes: MCP_RESULT_CONTEXT_BYTES,
