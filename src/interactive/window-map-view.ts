@@ -88,6 +88,8 @@ export function createWindowMapView(host: TerminalHost, deps: WindowMapViewDeps)
 				asked = true;
 				void host.snapshot().then((listed) => {
 					if (listed.ok) changed();
+					else if (listed.kind !== "unavailable" && listed.kind !== "refused" && listed.kind !== "not-running")
+						asked = false;
 				});
 			}
 			return null;

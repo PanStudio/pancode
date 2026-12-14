@@ -353,6 +353,10 @@ async function programFor(
 	};
 }
 
+function isPermanentChannelFailure(why: PantermControlFailure | null | undefined): boolean {
+	return why != null && (why.kind === "unavailable" || why.kind === "refused" || why.kind === "not-running");
+}
+
 function paneOf(entry: TerminalEntry): TerminalResult<{ paneId: string }> {
 	return entry.paneId !== null
 		? { ok: true, paneId: entry.paneId }
@@ -424,6 +428,15 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		return { ok: true, mode: "local", binding, client: binding.client };
 	};
 
+	const scheduleRetry = (why?: PantermControlFailure | null): void => {
+		if (disposed || retry || isPermanentChannelFailure(why)) return;
+		retry = setTimeout(() => {
+			retry = undefined;
+			if (!disposed && !watching) void snapshot();
+		}, 1000);
+		retry.unref();
+	};
+
 	const watchLegacy = (client: PantermClient): void => {
 		if (stopEvents !== null || eventsBroken || disposed) return;
 		stopEvents = client.subscribe(
@@ -433,15 +446,19 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			},
 			(ended) => {
 				stopEvents = null;
-				// A stream PanTerm refused or that is gone stays off; a transient drop reconnects on the next snapshot.
-				if (ended !== null && (ended.kind === "unavailable" || ended.kind === "refused" || ended.kind === "not-running"))
+				// A stream PanTerm refused or that is gone stays off; a transient drop reconnects automatically.
+				if (isPermanentChannelFailure(ended)) {
 					eventsBroken = true;
+					return;
+				}
+				watching = null;
+				scheduleRetry(ended);
 			},
 		);
 	};
 
 	const connectWindow = async (client: PantermClient, self: TerminalBinding["self"]): Promise<TerminalResult> => {
-		if (!client.watch) {
+		if (legacy || !client.watch) {
 			legacy = true;
 			return { ok: true };
 		}
@@ -449,17 +466,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			watching = null;
 			listedSelf = null;
 			stopEvents = null;
-			if (
-				disposed ||
-				retry ||
-				(why !== undefined && (why.kind === "unavailable" || why.kind === "refused" || why.kind === "not-running"))
-			)
-				return;
-			retry = setTimeout(() => {
-				retry = undefined;
-				if (!disposed && !watching) void snapshot();
-			}, 1000);
-			retry.unref();
+			scheduleRetry(why);
 		};
 		const result = await client.watch((surfaces) => {
 			if (disposed) return;
@@ -498,6 +505,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				legacyAppliedSeq = seq;
 				registry.reconcile(listed.surfaces);
 				listedSelf = bound.binding.self;
+				notifyListeners();
 			}
 		}
 		if (disposed || !listedSelf) return failure("unavailable", "window watch ended");
