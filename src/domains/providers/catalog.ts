@@ -8,6 +8,7 @@ import type { Api, KnownProvider, Model, Usage } from "../../engine/types.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { connectionCatalogRow } from "./connection-catalog-rows.js";
 import { acceptsImageInput } from "./image-input.js";
+import { referenceTierBoundaries } from "./reference-tariff.js";
 import type { CapabilityFlags, ThinkingLevel } from "./types/capability-flags.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "./types/knowledge-base.js";
@@ -125,9 +126,8 @@ export function calculatePricingCostUsd(
 
 /**
  * C1 / #423: tier boundaries price the whole input, including cache reads/writes.
- * Prefer Pi's tier schedule. These fallbacks cover synthesized flat-price rows:
- * https://platform.claude.com/docs/en/about-claude/pricing (Haiku 5.5, 100K)
- * https://developers.openai.com/api/docs/pricing (GPT-6 family, 272K), 2026-10-20.
+ * Prefer Pi's tier schedule. A synthesized flat-price row falls back to the shipped reference tariff
+ * (`models/economy-rates.json`), so no model id is named here (#66).
  */
 export function compactionBudget(
 	contextWindow: number,
@@ -138,11 +138,7 @@ export function compactionBudget(
 	const boundaries = (model?.cost?.tiers ?? [])
 		.filter((tier) => tier.inputTokensAbove > 0 && tier.input > (model?.cost?.input ?? 0))
 		.map((tier) => tier.inputTokensAbove);
-	const id = model?.id?.split("/").at(-1) ?? "";
-	if (boundaries.length === 0) {
-		if (/^claude-haiku-5-5(?:$|-)/.test(id)) boundaries.push(100_000);
-		else if (/^gpt-6(?:\.\d+)?-(?:astra|sol|terra|luna)(?:$|-)/.test(id)) boundaries.push(272_000);
-	}
+	if (boundaries.length === 0 && model?.id) boundaries.push(...referenceTierBoundaries(model.id));
 	// A 2% estimation margin stays below the price boundary; it is not a fit guarantee.
 	const tierCeiling = boundaries.length > 0 ? Math.floor(Math.min(...boundaries) * 0.98) : Infinity;
 	const ceilingTokens = Math.min(maxTokens, tierCeiling);

@@ -39,6 +39,7 @@ interface PrunePolicy {
 	researchDays: number;
 	researchMaxBytes: number;
 }
+/** The automatic prune policy; `pancode telemetry prune` starts from it and its flags override each field (#66). */
 export const DEFAULT_PRUNE_POLICY: PrunePolicy = {
 	days: 90,
 	maxBytes: GIB,

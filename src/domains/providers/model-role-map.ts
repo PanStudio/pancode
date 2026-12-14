@@ -95,6 +95,32 @@ const GEMINI_LINE_TIER: Readonly<Record<string, ModelTier>> = {
 	flash: "small",
 };
 
+/**
+ * The product-line vocabulary each family's id grammar admits, read from the tier tables above so a new line is one
+ * table row and no id regex names a checkpoint (#66). Live discovery supplies the ids; this only classifies them.
+ */
+function lineAlternation(table: Readonly<Record<string, ModelTier>>, exclude: ReadonlyArray<string> = []): string {
+	return Object.keys(table)
+		.filter((line) => !exclude.includes(line))
+		.join("|");
+}
+
+const CLAUDE_LINES = lineAlternation(CLAUDE_LINE_TIER);
+const CLAUDE_LEGACY_LINES = lineAlternation(CLAUDE_LINE_TIER, ["fable"]);
+const CLAUDE_ID = new RegExp(`^claude-(${CLAUDE_LINES})-(\\d+)(?:[.-](\\d{1,2})(?=$|[-.]))?(?:[-.]([\\w.-]+))?$`, "u");
+const CLAUDE_LEGACY_ID = new RegExp(
+	`^claude-(\\d+)(?:[.-](\\d{1,2}))?-(${CLAUDE_LEGACY_LINES})(?:[-.]([\\w.-]+))?$`,
+	"u",
+);
+const GPT_ID = new RegExp(
+	`^gpt-(\\d+)(?:\\.(\\d{1,2})(?=$|[-.]))?-(${lineAlternation(GPT_LINE_TIER)})(?:[-.]([\\w.-]+))?$`,
+	"u",
+);
+const GEMINI_ID = new RegExp(
+	`^gemini-(\\d+)(?:\\.(\\d{1,2})(?=$|[-.]))?-(${lineAlternation(GEMINI_LINE_TIER)})(?:[-.]([\\w.-]+))?$`,
+	"u",
+);
+
 function parseVersionRank(majorText: string | undefined, minorText: string | undefined, hasSuffix: boolean): number {
 	const major = Number(majorText ?? "0");
 	const minor = Number(minorText ?? "0");
@@ -123,9 +149,7 @@ export function classifyModelId(modelId: string, _vendor?: SubscriptionVendor): 
 		if (tier) return { id: stripped, family: "anthropic", tier, line: lower, rank: hasBracketSuffix ? 0.5 : 1 };
 	}
 
-	const claude =
-		/^claude-(fable|opus|sonnet|haiku)-(\d+)(?:[.-](\d{1,2})(?=$|[-.]))?(?:[-.]([\w.-]+))?$/u.exec(lower) ??
-		/^claude-(\d+)(?:[.-](\d{1,2}))?-(opus|sonnet|haiku)(?:[-.]([\w.-]+))?$/u.exec(lower);
+	const claude = CLAUDE_ID.exec(lower) ?? CLAUDE_LEGACY_ID.exec(lower);
 	if (claude) {
 		const legacy = claude[1] !== undefined && /^\d+$/u.test(claude[1]);
 		const line = (legacy ? claude[3] : claude[1]) ?? "";
@@ -137,9 +161,7 @@ export function classifyModelId(modelId: string, _vendor?: SubscriptionVendor): 
 		return { id: stripped, family: "anthropic", tier: CLAUDE_LINE_TIER[line] ?? "small", line, rank };
 	}
 
-	const gpt = /^gpt-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(astra|sol|terra|luna|codex|mini|nano)(?:[-.]([\w.-]+))?$/u.exec(
-		lower,
-	);
+	const gpt = GPT_ID.exec(lower);
 	if (gpt) {
 		const rawLine = gpt[3] ?? "";
 		const suffix = gpt[4];
@@ -154,8 +176,7 @@ export function classifyModelId(modelId: string, _vendor?: SubscriptionVendor): 
 		};
 	}
 
-	const gemini =
-		/^gemini-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(carbon|neon|argon|hydrogen|pro|flash)(?:[-.]([\w.-]+))?$/u.exec(lower);
+	const gemini = GEMINI_ID.exec(lower);
 	if (gemini) {
 		const line = gemini[3] ?? "";
 		return {

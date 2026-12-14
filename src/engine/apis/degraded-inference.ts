@@ -32,6 +32,7 @@ import { ceilChars } from "../../domains/session/context-accounting.js";
 import { declareRuntimeNoticeProducer } from "./residency.js";
 import type { ResidentModelInfo } from "./resident-models.js";
 
+// Fixed notice thresholds (#66): they decide only when the degraded-inference notice shows, never a limit.
 /** Time a prediction gets before its rate is judged. */
 const DEGRADED_GRACE_MS = 30_000;
 /** Sustained output tokens per second below which inference is reported as degraded. */

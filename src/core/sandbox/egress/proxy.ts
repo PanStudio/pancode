@@ -87,6 +87,8 @@ export interface EgressProxy {
 	close(): void;
 }
 
+// Fixed protocol ceilings of the sandbox egress proxy (#66): they bound what a contained process can make the
+// proxy hold open, so no setting loosens them.
 const MAX_RECEIPTS = 64;
 const MAX_CONNECTIONS = 256;
 const DIAL_TIMEOUT_MS = 30_000;

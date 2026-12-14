@@ -39,7 +39,11 @@ import { signalWin32ProcessTree } from "./win32-taskkill.js";
 // this bound, and only a runaway command that blows past it gets the child
 // killed. Never truncate merely because the *display* cap was hit. The tail
 // (failing assertion, compiler error, exit summary) must survive.
+// A fixed memory-safety floor, not a tuning knob (#66): no setting may raise it past what one process can hold.
 export const BASH_HARD_CAP_BYTES = 16 * 1024 * 1024;
+
+/** The one default wall clock for a shell command that names none: the bash tool, `!` lines and ACP terminals (#66). */
+export const BASH_DEFAULT_TIMEOUT_MS = 300_000;
 
 export interface BashStreamByteCounts {
 	observedStdoutBytes: number;
@@ -870,7 +874,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		};
 	}
 	return new Promise<BashCommandResult>((deliver) => {
-		const timeout = clampTimerDelayMs(options.timeoutMs ?? 300_000);
+		const timeout = clampTimerDelayMs(options.timeoutMs ?? BASH_DEFAULT_TIMEOUT_MS);
 		let aborted = false;
 		let timedOut = false;
 		let idledOut = false;
