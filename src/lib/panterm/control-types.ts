@@ -25,8 +25,13 @@
  *
  * | Request                                              | Reply values      | Notes                                           |
  * | ---------------------------------------------------- | ----------------- | ----------------------------------------------- |
- * | `list`                                               | records...        | Per window, each tab then its panes in view order. |
+ * | `list`                                               | records...        | Per window, each tab then its panes in view order. Hidden tabs are left out. |
+ * | `list-all`                                           | records + `hidden`... | `list`, then every hidden tab with its panes; each record ends in a tenth field, `1` for a hidden surface, else `0`. |
+ * | `layout`                                             | `pane, x, y, width, height`... | Every pane of every visible tab, as whole numbers in one unit from the tab's top left corner. |
  * | `open-tab, cwd, title, tag, n, env×n, program, args...` | `tab, pane`    | Focused window; empty program runs `[shell]`. Tag marks tab and pane. |
+ * | `open-tab-hidden, cwd, title, tag, n, env×n, program, args...` | `tab, pane` | `open-tab` for a tab that starts hidden (#63): it runs with no place in the strip and is never selected. |
+ * | `hide, id`                                           | (none)            | Tabs only: takes the tab out of the strip; what runs in it keeps running. A window's last visible tab is refused. |
+ * | `show, id`                                           | (none)            | Tabs only: puts a hidden tab back in the strip without selecting it. |
  * | `open-pane, target, dir, ratio, cwd, tag, n, env×n, program, args...` | `pane` | `target` pane, tab (its active pane) or empty (focused pane); `dir` `right`/`down`; `ratio` the new pane's share, empty is 0.5, clamped to 0.1..0.9. |
  * | `close, id`                                          | (none)            | A tab closes with its panes; a window's last tab is refused. |
  * | `focus, id`                                          | (none)            | Selects the tab (and the pane); raises the window unless it is hidden (tray, `--hidden`). |
@@ -48,7 +53,7 @@
  * On Windows PanTerm adds every name to the pane's `WSLENV`, so a `wsl.exe` program carries them into WSL.
  *
  * Event frames: `opened` + a record; `closed, kind, id, tab`; `exited, pane, code`; `focus, kind, id` (a surface
- * became focused); `title, kind, id, title`.
+ * became focused); `title, kind, id, title`; `hidden, tab` and `shown, tab` (a tab left or rejoined the strip).
  *
  * Errors carry PanTerm's message: an unknown id (`no surface <id>`), a malformed field, the last-tab refusal, a
  * pane that is not split, a surface that did not start, an unknown request. A change to a request's fields renames
@@ -60,6 +65,7 @@
  * opened, and `seq` alone when that request's connection ends. The relay exits when its stdin closes.
  *
  * Client (`control.ts`), each never throwing and answering {@link PantermControlResult}: `listPantermSurfaces`,
+ * `listPantermWindow`, `layoutPantermPanes`, `hidePantermTab`, `showPantermTab`,
  * `openPantermTab`, `splitPantermPane`, `closePantermSurface`, `focusPantermTab`, `titlePantermTab`,
  * `markPantermTab`, `resizePantermPane`, `sendPantermText`, `subscribePantermEvents`, `queryPantermWorkspaceTarget`,
  * `bindPantermWorkspace`, `queryPantermSshWorkspaceTarget`, `bindPantermSshWorkspace`,
@@ -91,6 +97,17 @@ export interface PantermSurface {
 	readonly exited?: { readonly code: number };
 	/** The creator's opaque tag (the creating session id), when one was given. */
 	readonly tag?: string;
+	/** A tab with no place in the strip, or a pane of one (#63). It runs and keeps its output, and is never focused. */
+	readonly hidden?: true;
+}
+
+/** Where a pane sits in its tab, in the window's own unit from the tab's top left corner. */
+export interface PantermPaneRect {
+	readonly paneId: string;
+	readonly x: number;
+	readonly y: number;
+	readonly width: number;
+	readonly height: number;
 }
 
 export interface PantermLaunch {
@@ -109,6 +126,8 @@ export interface PantermLaunch {
 
 export interface PantermOpenTabRequest extends PantermLaunch {
 	readonly title?: string;
+	/** Start the tab hidden (#63). */
+	readonly hidden?: boolean;
 }
 
 export interface PantermSplitRequest extends PantermLaunch {
@@ -138,7 +157,8 @@ export type PantermEvent =
 	| { readonly type: "closed"; readonly kind: PantermSurfaceKind; readonly id: string; readonly tabId: string }
 	| { readonly type: "exited"; readonly id: string; readonly code: number }
 	| { readonly type: "focus"; readonly kind: PantermSurfaceKind; readonly id: string }
-	| { readonly type: "title"; readonly kind: PantermSurfaceKind; readonly id: string; readonly title: string };
+	| { readonly type: "title"; readonly kind: PantermSurfaceKind; readonly id: string; readonly title: string }
+	| { readonly type: "hidden" | "shown"; readonly id: string };
 
 /**
  * Why a control call failed:
