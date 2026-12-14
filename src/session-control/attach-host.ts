@@ -206,6 +206,8 @@ export interface AttachControlSurface {
 		readonly grantId: string;
 		readonly reason?: string;
 	}): SessionControlResult;
+	/** End and clear the active session's control machine when the host closes that session. */
+	closeSession?(reason?: string): void;
 	/** Subscribe to local host control view updates (emitted whenever links, grants, or work state change). */
 	onControlChanged(listener: (control: SessionControlView) => void): () => void;
 }
@@ -435,6 +437,7 @@ function createHostControlFacade(input: {
 	getOpenHost: () => AttachHost | null;
 }): AttachControlSurface & {
 	ensure: (explicitSessionId?: string) => SessionControlMachine;
+	closeSession: (reason?: string) => void;
 	notifyChanged: () => void;
 	dispose: () => void;
 } {
@@ -558,6 +561,10 @@ function createHostControlFacade(input: {
 		stopSession: (req) => {
 			const m = ensure();
 			return m.stopSession({ sessionId: m.sessionId, ...req });
+		},
+		closeSession: (reason = "session closed") => {
+			machine?.endSession(reason);
+			machine = null;
 		},
 		onControlChanged: (listener) => {
 			listeners.add(listener);
@@ -786,6 +793,71 @@ function buildAttachSessionPort(input: {
 	};
 }
 
+function bindControlScreenPorts(ports: AttachScreenPorts, bump: () => void): () => void {
+	const offCards = ports.cards?.().onCardShown(bump);
+	const offOpened = ports.questions?.().onQuestionOpened(bump);
+	const offClosed = ports.questions?.().onQuestionClosed(bump);
+	return () => {
+		offCards?.();
+		offOpened?.();
+		offClosed?.();
+	};
+}
+
+function sweepClosedAttachDecisions(
+	open: Open | null,
+	screen: AttachScreenPorts,
+	openCards: Set<string>,
+	openQuestions: Set<string>,
+): void {
+	if (open === null) return;
+	const onScreen = screen.cards?.().cardOnScreen()?.requestId;
+	for (const requestId of [...openCards]) {
+		if (requestId === onScreen) continue;
+		openCards.delete(requestId);
+		open.host.publish({ type: "approval.closed", requestId, status: "expired" });
+	}
+	const onScreenQuestion = screen.questions?.().questionOnScreen()?.requestId;
+	for (const requestId of [...openQuestions]) {
+		if (requestId === onScreenQuestion) continue;
+		openQuestions.delete(requestId);
+		open.host.publish({ type: "question.closed", requestId, status: "expired" });
+	}
+}
+
+function createAttachComms(input: {
+	commsRound: ChatLoop["commsRound"] | undefined;
+	blocks: () => AttachBlock[];
+	brief: () => string;
+	recall: (words: string) => string | null;
+	ensureControl: () => SessionControlMachine;
+	say: (text: string, by: AttachActor, voice: boolean) => AttachSayOutcome | Promise<AttachSayOutcome>;
+}) {
+	const commsRound = input.commsRound;
+	if (commsRound === undefined) return null;
+	return createCommsManager({
+		round: (request) => commsRound(request),
+		blocks: input.blocks,
+		brief: input.brief,
+		recall: input.recall,
+		steer: (instruction, by, channel) => {
+			const machine = input.ensureControl();
+			if (by.linkId === undefined || by.grantId === undefined) {
+				return { status: "refused", detail: "only the current input holder can hand work to the session" };
+			}
+			const check = machine.checkInputGrant({
+				sessionId: machine.sessionId,
+				linkId: by.linkId,
+				grantId: by.grantId,
+			});
+			if (!check.ok) return { status: "refused", detail: check.reason };
+			return looksLikeSlashCommand(instruction)
+				? { status: "refused", detail: "slash commands stay with the host operator" }
+				: input.say(instruction, by, channel === "voice" || attachRegister("say", by.label) === "voice");
+		},
+	});
+}
+
 export function createAttachController(deps: AttachControllerDeps): AttachController {
 	const surface = deps.surface ?? "tui";
 	let screen: AttachScreenPorts = deps;
@@ -793,7 +865,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	const consentListeners = new Set<() => void>();
 	let pagingChanged = (): void => {};
 	let open: Open | null = null;
-	let opening = false;
+	let opening: Promise<unknown> | null = null;
 	let admissionGeneration = 0;
 	let disposed = false;
 	let lastPhase = "idle";
@@ -892,18 +964,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		};
 	};
 
-	let unbindLocalScreen = (): void => {};
-	const bindControlScreen = (ports: AttachScreenPorts): (() => void) => {
-		const offCards = ports.cards?.().onCardShown(() => controlFacade.bumpControlView());
-		const offOpened = ports.questions?.().onQuestionOpened(() => controlFacade.bumpControlView());
-		const offClosed = ports.questions?.().onQuestionClosed(() => controlFacade.bumpControlView());
-		return () => {
-			offCards?.();
-			offOpened?.();
-			offClosed?.();
-		};
-	};
-	unbindLocalScreen = bindControlScreen(screen);
+	let unbindLocalScreen = bindControlScreenPorts(screen, controlFacade.bumpControlView);
 
 	/** A holder's words into the session: a steer while a run is going, a turn when idle, refused while a decision is open. */
 	const say = (text: string, by: AttachActor, voice: boolean): AttachSayOutcome | Promise<AttachSayOutcome> =>
@@ -944,31 +1005,14 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		composeBrief,
 	});
 
-	const commsRound = deps.chat.commsRound;
-	const comms =
-		commsRound === undefined
-			? null
-			: createCommsManager({
-					round: (request) => commsRound(request),
-					blocks: readBlocks,
-					brief: port.brief,
-					recall: (words) => screen.recallForComms?.(words) ?? null,
-					steer: (instruction, by, channel) => {
-						const machine = controlFacade.ensure();
-						if (by.linkId === undefined || by.grantId === undefined) {
-							return { status: "refused", detail: "only the current input holder can hand work to the session" };
-						}
-						const check = machine.checkInputGrant({
-							sessionId: machine.sessionId,
-							linkId: by.linkId,
-							grantId: by.grantId,
-						});
-						if (!check.ok) return { status: "refused", detail: check.reason };
-						return looksLikeSlashCommand(instruction)
-							? { status: "refused", detail: "slash commands stay with the host operator" }
-							: say(instruction, by, channel === "voice" || attachRegister("say", by.label) === "voice");
-					},
-				});
+	const comms = createAttachComms({
+		commsRound: deps.chat.commsRound,
+		blocks: readBlocks,
+		brief: port.brief,
+		recall: (words) => screen.recallForComms?.(words) ?? null,
+		ensureControl: () => controlFacade.ensure(),
+		say,
+	});
 	if (comms !== null) {
 		port.talk = comms.talk;
 		port.warmTalk = comms.warm;
@@ -1022,6 +1066,8 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			open.host.publish({ type: "event", kind, payload: runEndPayload(kind, identity, payload) });
 		};
 
+	const sweepClosedDecisions = (): void => sweepClosedAttachDecisions(open, screen, openCards, openQuestions);
+
 	const unsubscribers = [
 		deps.bus.subscribe("agent.status_changed", (payload) => {
 			const prevPhase = lastPhase;
@@ -1043,18 +1089,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			controlFacade.bumpControlView();
 			if (lastPhase !== "idle" && lastPhase !== "ended") return;
 			if (open.host.canTalk() && comms?.hasTalked() && (lastPhase === "ended" || !running())) comms.warm();
-			const onScreen = screen.cards?.().cardOnScreen()?.requestId;
-			for (const requestId of [...openCards]) {
-				if (requestId === onScreen) continue;
-				openCards.delete(requestId);
-				open.host.publish({ type: "approval.closed", requestId, status: "expired" });
-			}
-			const onScreenQuestion = screen.questions?.().questionOnScreen()?.requestId;
-			for (const requestId of [...openQuestions]) {
-				if (requestId === onScreenQuestion) continue;
-				openQuestions.delete(requestId);
-				open.host.publish({ type: "question.closed", requestId, status: "expired" });
-			}
+			sweepClosedDecisions();
 		}),
 		deps.bus.subscribe("approval.resolved", (payload) => {
 			if (open !== null && typeof payload.requestId === "string" && openCards.delete(payload.requestId)) {
@@ -1090,10 +1125,15 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				if (event.type !== "agent_start" && event.type !== "agent_end") return;
 				lastPhase = event.type === "agent_start" ? "thinking" : "ended";
 				phaseSinceAt = now();
-				if (open === null) return;
+				if (open === null) {
+					controlFacade.bumpControlView();
+					follow();
+					return;
+				}
 				refresh();
 				open.host.publish({ type: "status", status: currentStatus() });
 				controlFacade.bumpControlView();
+				if (event.type === "agent_end") sweepClosedDecisions();
 			}),
 		);
 	}
@@ -1102,8 +1142,12 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	});
 	if (unsubscribeReset) unsubscribers.push(unsubscribeReset);
 
-	async function openFor(role: AttachRole, id: string): Promise<{ level: "info" | "warn" | "error"; text: string }> {
-		if (opening) return { level: "warn", text: "attach is still opening; run /attach again in a moment" };
+	async function openFor(
+		role: AttachRole,
+		id: string,
+		generation = admissionGeneration,
+	): Promise<{ level: "info" | "warn" | "error"; text: string }> {
+		if (opening !== null) return { level: "warn", text: "attach is still opening; run /attach again in a moment" };
 		ceiling = role;
 		if (open !== null) {
 			for (const listener of consentListeners) listener();
@@ -1113,13 +1157,17 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				text: `attach now admits up to ${role}; ${open.host.presence().length} attached. Join with: ${attachJoinCommand(id, role)}`,
 			};
 		}
-		opening = true;
 		const host = createAttachHost({
 			session: port,
 			control: controlFacade.ensure(id),
-			...(surface === "headless"
-				? { onSessionStopped: (reason?: string) => deps.chat.cancel({ reason: reason ?? "stopped by attach" }) }
-				: {}),
+			onSessionStopped: (reason?: string) => {
+				const stopReason = reason ?? "stopped by attach";
+				if (screen.cancelTurn !== undefined) screen.cancelTurn(stopReason);
+				else deps.chat.cancel({ reason: stopReason });
+				admissionGeneration++;
+				ceiling = null;
+				stop("the session was stopped");
+			},
 			consent: {
 				ceiling: () => ceiling,
 				...(surface === "headless"
@@ -1138,55 +1186,59 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			notice: notify,
 			now,
 		});
-		try {
-			const transport = (screen.transport ?? createUnixSocketTransport)(id);
-			const listener = await transport.listen((connection) => host.connect(connection));
-			const current = sessionId();
-			if (disposed || ceiling === null || (current !== null && current !== id)) {
-				host.close("the host stopped admitting attach clients");
-				listener.close();
-				if (!disposed && ceiling !== null && current !== null) {
-					opening = false;
-					return await openFor(ceiling, current);
+		const attempt = (async (): Promise<{ level: "info" | "warn" | "error"; text: string }> => {
+			try {
+				const transport = (screen.transport ?? createUnixSocketTransport)(id);
+				const listener = await transport.listen((connection) => host.connect(connection));
+				const current = sessionId();
+				if (disposed || ceiling === null || generation !== admissionGeneration || (current !== null && current !== id)) {
+					host.close("the host stopped admitting attach clients");
+					listener.close();
+					if (!disposed && ceiling !== null && generation === admissionGeneration && current !== null) {
+						opening = null;
+						return await openFor(ceiling, current, generation);
+					}
+					return { level: "info", text: "attach off" };
 				}
-				return { level: "info", text: "attach off" };
+				sentKeys = new Set(readKeyedBlocks().map((item) => item.key));
+				const timer = setInterval(() => {
+					if (open !== null && open.host.presence().length > 0) refresh();
+				}, REFRESH_MS);
+				timer.unref?.();
+				const unsubscribeScreen = bindAttachScreenListeners(
+					screen,
+					host,
+					() => open?.host === host,
+					openCards,
+					openQuestions,
+					controlFacade.bumpControlView,
+				);
+				open = {
+					sessionId: id,
+					host,
+					address: listener.address,
+					close: listener.close,
+					timer,
+					unsubscribeScreen,
+				};
+				pagingChanged();
+				return {
+					level: role === "observer" ? "info" : "warn",
+					text: `attach open, up to ${role}, at ${listener.address}. Join from another terminal on this host or over ssh: ${attachJoinCommand(id, role)}. /attach off closes it`,
+				};
+			} catch (error) {
+				host.close("the host could not open attach");
+				if (generation === admissionGeneration) ceiling = null;
+				return {
+					level: "error",
+					text: `attach could not open: ${error instanceof Error ? error.message : String(error)}`,
+				};
 			}
-			sentKeys = new Set(readKeyedBlocks().map((item) => item.key));
-			const timer = setInterval(() => {
-				if (open !== null && open.host.presence().length > 0) refresh();
-			}, REFRESH_MS);
-			timer.unref?.();
-			const unsubscribeScreen = bindAttachScreenListeners(
-				screen,
-				host,
-				() => open?.host === host,
-				openCards,
-				openQuestions,
-				controlFacade.bumpControlView,
-			);
-			open = {
-				sessionId: id,
-				host,
-				address: listener.address,
-				close: listener.close,
-				timer,
-				unsubscribeScreen,
-			};
-			pagingChanged();
-			return {
-				level: role === "observer" ? "info" : "warn",
-				text: `attach open, up to ${role}, at ${listener.address}. Join from another terminal on this host or over ssh: ${attachJoinCommand(id, role)}. /attach off closes it`,
-			};
-		} catch (error) {
-			host.close("the host could not open attach");
-			ceiling = null;
-			return {
-				level: "error",
-				text: `attach could not open: ${error instanceof Error ? error.message : String(error)}`,
-			};
-		} finally {
-			opening = false;
-		}
+		})();
+		opening = attempt;
+		return attempt.finally(() => {
+			if (opening === attempt) opening = null;
+		});
 	}
 
 	const pagePort: AttachPagePort = {
@@ -1200,7 +1252,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	const rebindScreen = (next: AttachScreenPorts): void => {
 		screen = next;
 		unbindLocalScreen();
-		unbindLocalScreen = bindControlScreen(screen);
+		unbindLocalScreen = bindControlScreenPorts(screen, controlFacade.bumpControlView);
 		const activeOpen = open;
 		if (activeOpen !== null) {
 			activeOpen.unsubscribeScreen();
@@ -1234,7 +1286,16 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		authorizeInput: controlFacade.authorizeInput,
 		authorizeQuestionAnswer: controlFacade.authorizeQuestionAnswer,
 		authorizeApproval: controlFacade.authorizeApproval,
-		stopSession: controlFacade.stopSession,
+		stopSession(req) {
+			const res = controlFacade.stopSession(req);
+			if (res.ok) {
+				admissionGeneration++;
+				ceiling = null;
+				stop("the session was stopped");
+			}
+			return res;
+		},
+		closeSession: controlFacade.closeSession,
 		onControlChanged: controlFacade.onControlChanged,
 		bindScreen(ports) {
 			const bound: AttachScreenPorts = { ...deps, ...ports };
@@ -1246,22 +1307,30 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		async admit(role) {
 			if (disposed) return { level: "error", text: "attach is unavailable while the terminal shuts down" };
 			if (role === null) {
-				admissionGeneration++;
+				const generation = ++admissionGeneration;
 				ceiling = null;
 				left = null;
+				while (opening !== null) {
+					await opening;
+					if (generation !== admissionGeneration) return { level: "info", text: "attach off" };
+				}
 				if (open === null) return { level: "info", text: "attach is already off" };
 				stop("the host stopped admitting attach clients");
 				return { level: "info", text: "attach off: the socket is closed and every client was dropped" };
 			}
 			try {
-				const generation = admissionGeneration;
+				const generation = ++admissionGeneration;
+				while (opening !== null) {
+					await opening;
+					if (generation !== admissionGeneration || disposed) return { level: "info", text: "attach off" };
+				}
 				const pending = deps.session?.pendingCreate();
 				if (pending) await pending;
 				if (generation !== admissionGeneration) return { level: "info", text: "attach off" };
 				if (disposed) return { level: "error", text: "attach is unavailable while the terminal shuts down" };
 				const id = sessionId() ?? deps.session?.reserveId?.();
 				if (!id) return { level: "error", text: "attach requires the session service" };
-				return openFor(role, id);
+				return openFor(role, id, generation);
 			} catch (error) {
 				return { level: "error", text: `attach could not open: ${error instanceof Error ? error.message : String(error)}` };
 			}

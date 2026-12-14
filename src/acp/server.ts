@@ -369,6 +369,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	options.onReady?.();
 	return await new Promise<number>((resolve) => {
 		options.transport.onClose(() => {
+			void options.chat.attach?.admit(null);
 			scope.telemetry.dispose();
 			attachObserver.dispose();
 			collectives.dispose();
