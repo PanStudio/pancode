@@ -19,6 +19,9 @@ interface ProductTransport {
 	send(receipt: ProductMeasurement): void | Promise<void>;
 }
 
+// Keep undefined until a transport meets all three hardening preconditions:
+// (1) https:// destination only, (2) hybrid TLS (X25519MLKEM768) verified on the wire,
+// and (3) renewed destination-specific consent (including pinning PANCODE_PRODUCT_ANALYTICS=1).
 const configuredTransport: ProductTransport | undefined = undefined;
 
 function optIn(transport: ProductTransport | undefined) {
