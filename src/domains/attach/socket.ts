@@ -17,7 +17,7 @@ import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { assertSafeId } from "../../core/safe-id.js";
-import { hostOwnerState, listLiveSessions, liveSessionsDir, ownerOnThisHost } from "../../lib/heartbeat/heartbeat.js";
+import { hostOwnerState, liveSessionsDir, liveSessionView, ownerOnThisHost } from "../../lib/heartbeat/heartbeat.js";
 import type { AttachChannel, AttachConnection, AttachTransport } from "./host.js";
 import { ATTACH_CLIENT_LINE_MAX_BYTES } from "./protocol.js";
 
@@ -40,9 +40,9 @@ export function pruneStaleAttachSocket(sessionId: string, knownOwner?: AttachOwn
 	try {
 		const path = attachSocketPath(sessionId);
 		if (lstatSync(path, { throwIfNoEntry: false })?.isSocket() !== true) return false;
-		const live = listLiveSessions().sessions.find((view) => view.record.id === sessionId);
+		const live = liveSessionView(sessionId);
 		const ownerGone =
-			live !== undefined ? ownerOnThisHost(live) === "gone" : knownOwner != null && hostOwnerState(knownOwner) === "gone";
+			live !== null ? ownerOnThisHost(live) === "gone" : knownOwner != null && hostOwnerState(knownOwner) === "gone";
 		if (!ownerGone) return false;
 		rmSync(path, { force: true });
 		return true;
@@ -262,8 +262,8 @@ export function attachOwnerState(
 	sessionId: string,
 	knownOwner?: AttachOwnerIdentity | null,
 ): "live" | "stopped" | "foreign" | "unknown" {
-	const live = listLiveSessions().sessions.find((view) => view.record.id === sessionId);
-	if (live !== undefined) {
+	const live = liveSessionView(sessionId);
+	if (live !== null) {
 		const hostState = ownerOnThisHost(live);
 		if (hostState === "gone" || live.terminateRequested) return "stopped";
 		return hostState === "foreign" ? "foreign" : "live";
