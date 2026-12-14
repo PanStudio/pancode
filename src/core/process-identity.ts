@@ -55,6 +55,18 @@ export function processStartedAtMs(pid: number): number | null {
 	}
 }
 
+/** True when /proc shows `pid` leads its own process group (`pgrp === pid`). False where /proc is absent. */
+export function isProcessGroupLeader(pid: number): boolean {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+		// slice begins at field 3 (state); field 5 (pgrp) is index 2
+		return Number(fields[2]) === pid;
+	} catch {
+		return false;
+	}
+}
+
 /** True when /proc shows `pid` exited and awaits reaping; such a process holds nothing. False where /proc is absent. */
 export function processIsZombie(pid: number): boolean {
 	try {

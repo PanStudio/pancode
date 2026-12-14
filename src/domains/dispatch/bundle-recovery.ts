@@ -10,7 +10,7 @@ import type { DispatchBundleOptions } from "./bundle-types.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { gateDecisionsDirectory } from "./gate-decisions.js";
 import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.js";
-import { isOpenRunRow, recoverAbandonedRuns } from "./orphan-recovery.js";
+import { findLocalOrphans, isOpenRunRow, reapLocalOrphan, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
 import { reapRemoteOrphan } from "./transport.js";
@@ -44,9 +44,18 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 			reportDispatchDiagnostic("ledger recovery", error);
 			return;
 		}
-		// Symphony P10: restart recovery from durable artifacts. A row whose
-		// host died settles from its run's journal, or closes as stalled.
+		// Symphony P10: restart recovery from durable artifacts. Reap any local
+		// worker that outlived its dead parent orchestrator before scanning rows,
+		// so its row settles from its journal or closes as stalled on this boot.
 		try {
+			const localOrphans = findLocalOrphans(runLedger);
+			if (localOrphans.length > 0) {
+				await Promise.all(
+					localOrphans.map((orphan) =>
+						reapLocalOrphan(orphan).catch((error) => reportDispatchDiagnostic(`reap local orphan ${orphan.runId}`, error)),
+					),
+				);
+			}
 			const seated = runLedger
 				.list({ where: (row) => row.ledgerLocator !== null && isOpenRunRow(row) })
 				.map(({ id }) => id);
