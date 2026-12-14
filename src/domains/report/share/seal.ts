@@ -23,7 +23,7 @@ import { isRecord } from "../../../core/type-guards.js";
  * 32-byte hybrid shared secret to the maintainers' 1216-byte public key,
  * HKDF-SHA256 derives an AES-256-GCM key, and the envelope is plain JSON text
  * that fits in a gist. Only the holder of the maintainers' 32-byte X-Wing seed
- * can open it; nothing here ever sees that seed.
+ * can open it; nothing in the sealing path ever sees that seed.
  */
 
 interface ShareRecipient {
@@ -33,10 +33,11 @@ interface ShareRecipient {
 
 /**
  * The maintainers' X-Wing intake key. Stays unset until the maintainer supplies
- * a real public key; never commit a development or placeholder key here. After
- * `notAfter` (a UTC day, inclusive) this build seals nothing to it (SF-20, R-18).
+ * a real public key and `notAfter`; never commit a development or placeholder
+ * key here. After `notAfter` (a UTC day, inclusive) this build seals nothing to
+ * it (SF-20, R-18).
  */
-const SHARE_RECIPIENT: ShareRecipient | undefined = undefined;
+const SHARE_RECIPIENT: Required<ShareRecipient> | undefined = undefined;
 
 const SHARE_NO_RECIPIENT = "no share recipient key is configured in this build; report sharing is turned off";
 const SHARE_KEY_EXPIRED =
@@ -49,7 +50,6 @@ const SHARE_KINDS = ["report-bundle", "telemetry-share"] as const;
 type ShareKind = (typeof SHARE_KINDS)[number];
 const HKDF_INFO = "pancode share v2";
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/u;
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
 
 const XWING_SEED_BYTES = 32;
 const ML_KEM_768_PK_BYTES = 1184;
@@ -95,12 +95,19 @@ export interface SealedShare {
 	ct: string;
 }
 
-/** Strict canonical base64 decoding so non-canonical spellings are refused. */
+/** Strict canonical base64 decoding without regex recursion, safe for multi-MiB archives. */
 function decodeStrictBase64(text: string, label: string): Buffer {
-	if (!BASE64.test(text)) throw new Error(`${label} is not valid base64`);
+	if (text.length === 0 || text.length % 4 !== 0) throw new Error(`${label} is not canonical base64`);
 	const bytes = Buffer.from(text, "base64");
 	if (bytes.toString("base64") !== text) throw new Error(`${label} is not canonical base64`);
 	return bytes;
+}
+
+/** End of an inclusive UTC calendar day (`YYYY-MM-DD`), or NaN for malformed or impossible dates (e.g. 2026-02-29). */
+function utcDayEndMs(day: string): number {
+	if (!ISO_DAY.test(day)) return Number.NaN;
+	const end = Date.parse(`${day}T23:59:59.999Z`);
+	return Number.isFinite(end) && new Date(end).toISOString().slice(0, 10) === day ? end : Number.NaN;
 }
 
 function shareKid(rawPublicKey: Buffer): string {
@@ -149,6 +156,13 @@ function expandXWingSeed(seed: Buffer): { skM: KeyObject; skX: KeyObject; pkX: B
 	return { skM, skX, pkX, publicKey: Buffer.concat([pkM, pkX]) };
 }
 
+function x25519SharedSecret(privateKey: KeyObject, peerPublicRaw: Buffer): Buffer {
+	const shared = diffieHellman({ privateKey, publicKey: x25519PublicKeyFromRaw(peerPublicRaw) });
+	// A low-order X25519 point agrees an all-zero secret; reject it even under hybrid combination.
+	if (shared.every((byte) => byte === 0)) throw new Error("the X25519 agreement produced no secret");
+	return shared;
+}
+
 function xwingCombine(ssM: Buffer, ssX: Buffer, ctX: Buffer, pkX: Buffer): Buffer {
 	return createHash("sha3-256")
 		.update(Buffer.concat([ssM, ssX, ctX, pkX, XWING_LABEL]))
@@ -156,14 +170,11 @@ function xwingCombine(ssM: Buffer, ssX: Buffer, ctX: Buffer, pkX: Buffer): Buffe
 }
 
 function xwingEncapsulate(recipientPk: Buffer): { sharedSecret: Buffer; encapsulation: Buffer } {
-	if (recipientPk.length !== XWING_PK_BYTES) throw new Error("an X-Wing public key is 1216 bytes");
 	const pkM = recipientPk.subarray(0, ML_KEM_768_PK_BYTES);
 	const pkX = recipientPk.subarray(ML_KEM_768_PK_BYTES, XWING_PK_BYTES);
 	const ekX = generateKeyPairSync("x25519").privateKey;
 	const ctX = rawX25519PublicKey(createPublicKey(ekX));
-	const ssX = diffieHellman({ privateKey: ekX, publicKey: x25519PublicKeyFromRaw(pkX) });
-	// A low-order X25519 point agrees an all-zero secret; reject it even under hybrid combination.
-	if (ssX.every((byte) => byte === 0)) throw new Error("the X25519 agreement produced no secret");
+	const ssX = x25519SharedSecret(ekX, pkX);
 	const { sharedKey: ssM, ciphertext: ctM } = encapsulate(mlKem768PublicKeyFromRaw(pkM));
 	return {
 		sharedSecret: xwingCombine(ssM, ssX, ctX, pkX),
@@ -172,12 +183,10 @@ function xwingEncapsulate(recipientPk: Buffer): { sharedSecret: Buffer; encapsul
 }
 
 function xwingDecapsulate(encapsulation: Buffer, seed: Buffer): { sharedSecret: Buffer; publicKey: Buffer } {
-	if (encapsulation.length !== XWING_CT_BYTES) throw new Error("an X-Wing encapsulation is 1120 bytes");
 	const { skM, skX, pkX, publicKey } = expandXWingSeed(seed);
 	const ctM = encapsulation.subarray(0, ML_KEM_768_CT_BYTES);
 	const ctX = encapsulation.subarray(ML_KEM_768_CT_BYTES, XWING_CT_BYTES);
-	const ssX = diffieHellman({ privateKey: skX, publicKey: x25519PublicKeyFromRaw(ctX) });
-	if (ssX.every((byte) => byte === 0)) throw new Error("the X25519 agreement produced no secret");
+	const ssX = x25519SharedSecret(skX, ctX);
 	const ssM = decapsulate(skM, ctM);
 	return { sharedSecret: xwingCombine(ssM, ssX, ctX, pkX), publicKey };
 }
@@ -203,9 +212,8 @@ export function sealShare(plain: SharePlaintext, options: SealOptions = {}): Sea
 	const recipient = options.recipient ?? SHARE_RECIPIENT;
 	if (recipient === undefined) throw new Error(SHARE_NO_RECIPIENT);
 	if (recipient.notAfter !== undefined) {
-		const end = ISO_DAY.test(recipient.notAfter) ? Date.parse(`${recipient.notAfter}T23:59:59.999Z`) : Number.NaN;
-		// An unreadable date fails closed, like a passed one.
-		if (!(end >= (options.now ?? new Date()).getTime())) throw new Error(SHARE_KEY_EXPIRED);
+		// An unreadable or impossible calendar day fails closed, like a passed one.
+		if (!(utcDayEndMs(recipient.notAfter) >= (options.now ?? new Date()).getTime())) throw new Error(SHARE_KEY_EXPIRED);
 	}
 	const recipientRaw = decodeStrictBase64(recipient.publicKey, "recipient public key");
 	if (recipientRaw.length !== XWING_PK_BYTES) throw new Error("an X-Wing public key is 1216 bytes");
