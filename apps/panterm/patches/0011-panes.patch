@@ -7,10 +7,10 @@ Subject: [PATCH] panterm: own tiled and floating pane geometry, drawing and
 
 diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f08c62c59b7b02ac872f4f9176ff083a8f1006b3
+index 0000000000000000000000000000000000000000..5d77c7851d8022bea5a57ea30bfeea213fbe3bf5
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,334 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, FloatingPane};
 +
@@ -151,6 +151,15 @@ index 0000000000000000000000000000000000000000..f08c62c59b7b02ac872f4f9176ff083a
 +                .renderable_content
 +                .pending_update
 +                .set_dirty();
++        }
++        if !self.tag.is_empty()
++            && item.val.tag == self.tag
++            && !self.inner.values().any(|other| other.val.tag == self.tag)
++        {
++            self.tag = self
++                .get(self.title_node())
++                .map(|i| i.val.tag.clone())
++                .unwrap_or_default();
 +        }
 +        sugarloaf.clear_image_overlays_for(item.val.rich_text_id);
 +        Ok(item.val)

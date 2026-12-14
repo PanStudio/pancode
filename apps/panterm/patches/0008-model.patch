@@ -171,10 +171,10 @@ index 0000000000000000000000000000000000000000..b0e732d0876d1f4a53d7679e8206c587
 +}
 diff --git a/frontends/rioterm/src/context/lifecycle.rs b/frontends/rioterm/src/context/lifecycle.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b52c1caf8d8707f2b922eee13dff04e6f4aee17
+index 0000000000000000000000000000000000000000..9f2979793e78a60cc0b475eb8be3af3e1c99c06b
 --- /dev/null
 +++ b/frontends/rioterm/src/context/lifecycle.rs
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,358 @@
 +use super::*;
 +
 +impl<T: EventListener> Context<T> {
@@ -487,6 +487,7 @@ index 0000000000000000000000000000000000000000..3b52c1caf8d8707f2b922eee13dff04e
 +                return false;
 +            }
 +            self.routes.remove(&route_id);
++            self.render_tab_title(tab);
 +            if self.current_grid().tab_id == tab {
 +                self.sync_current_route();
 +            }
@@ -1088,10 +1089,10 @@ index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2
 +}
 diff --git a/frontends/rioterm/src/context/placement.rs b/frontends/rioterm/src/context/placement.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..564eb4fb178add4f9979b96e760bf7653619e575
+index 0000000000000000000000000000000000000000..1362336863e13d7569ffb3599b4ff69f3796b1c6
 --- /dev/null
 +++ b/frontends/rioterm/src/context/placement.rs
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,278 @@
 +use super::panterm::{PaneId, Placement, TabId};
 +use super::*;
 +use taffy::NodeId;
@@ -1364,6 +1365,8 @@ index 0000000000000000000000000000000000000000..564eb4fb178add4f9979b96e760bf765
 +            pane.tab_id = ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
 +            self.singleton(pane, place == Placement::Parked, "", sugarloaf)
 +        };
++        self.render_tab_title(source);
++        self.render_tab_title(tab);
 +        self.sync_current_route();
 +        Ok(tab)
 +    }
