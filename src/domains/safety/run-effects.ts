@@ -93,8 +93,8 @@ export interface RunEffects {
 	 */
 	checkOutcomes: ReadonlyMap<string, boolean>;
 	/**
-	 * Checks whose latest `verify` receipt sealed could-not-run (`unresolved`: refused, unavailable, or its runner's usage
-	 * error), under the receipt's identities: its check id, the call as spelled (`<id> <args...>`, each argument one shell
+	 * Bash checks that could not start and `verify` checks sealed could-not-run (`unresolved`), under the receipt's
+	 * identities: its check id, the call as spelled (`<id> <args...>`, each argument one shell
 	 * word), each of those as `verify ...`, and the command it resolved to. Nothing ran, so a worker's own `passed:false` for
 	 * one is not a failed validation; a later settled run of the check retires every identity its refusals left (L10).
 	 */
@@ -716,11 +716,20 @@ function collectedShellOutcome(details: Record<string, unknown>): {
 	return { echoed, failed, outcome: failed ? "error" : "ok" };
 }
 
-function recordNotRunProofAliases(
+function recordNotRunAliases(
 	effects: PendingEffects,
 	notRunAliases: Map<string, Set<string>>,
 	notRunChecks: Set<string>,
 ): void {
+	if (effects.tool === ToolNames.Bash && effects.validationName !== null) {
+		const name = effects.validationName;
+		const aliases = new Set([name]);
+		const first = readCommand(name).checkSteps[0];
+		if (first?.joinedBy === ";") aliases.add(name.slice(0, first.tokens.at(-1)?.end));
+		notRunAliases.set(name, aliases);
+		for (const alias of aliases) notRunChecks.add(alias);
+		return;
+	}
 	if (effects.proofCheck === null || effects.proofCheck.length === 0) return;
 	const spelling = verifyCallSpelling(effects.proofCheck, effects.args);
 	const aliases = notRunAliases.get(effects.proofCheck) ?? new Set<string>();
@@ -1011,7 +1020,6 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			const unresolved = effects?.unresolved === true || call?.unresolved === true || details?.unresolved === true;
 			if (unresolved) {
 				if (effects !== undefined) {
-					recordNotRunProofAliases(effects, notRunAliases, notRunChecks);
 					if (
 						effects.tool === ToolNames.Bash &&
 						typeof details?.backgroundId === "string" &&
@@ -1022,6 +1030,9 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 							...effects,
 							mutationRevision: call?.revision ?? effects.mutationRevision,
 						});
+					} else {
+						recordNotRunAliases(effects, notRunAliases, notRunChecks);
+						if (checkingCalls.has(toolCallId)) checkingCalls.set(toolCallId, "blocked");
 					}
 				}
 				return;

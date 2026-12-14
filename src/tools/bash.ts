@@ -8,6 +8,7 @@ import {
 	BASH_HARD_CAP_BYTES,
 	type BashCommandResult,
 	type BashTimeoutLimit,
+	bashSearchPath,
 	bashSecretValues,
 	combineLiveBashOutput,
 	runBashCommand,
@@ -21,8 +22,11 @@ import { SUDO_PASSWORD_FAILURE } from "../core/sudo-password.js";
 import { runDeadlineAt } from "../core/termination-phase.js";
 import { ToolNames } from "../core/tool-names.js";
 import { echoedCheckStatus } from "../domains/safety/check-command-shape.js";
+import { readCommand } from "../domains/safety/command-reading.js";
+import { isCheckStep } from "../domains/safety/shell-command-verdict.js";
 import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { CumulativeOutputMask } from "../lib/output-mask/output-mask.js";
+import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import { backgroundShellLabel } from "./background-work.js";
 import { bashObservedLines } from "./bash-observed-lines.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
@@ -144,12 +148,45 @@ export function shapeBashProgress(rawOutput: string, outputBytes: number, policy
 	};
 }
 
+/** A check that started can itself exit 126/127. Require both the shell's diagnostic and a missing launcher (#77). */
+function checkCouldNotStart(command: string, cwd: string, result: BashCommandResult, echoed: number | null): boolean {
+	const code = echoed ?? result.exitCode;
+	if (code !== 126 && code !== 127) return false;
+	const [step, next, ...rest] = readCommand(command).checkSteps;
+	if (!step?.literal || step.grouped || step.check !== 0 || !isCheckStep(step)) return false;
+	const launcher = step.argv[0];
+	if (!launcher) return false;
+	const redirects = step.tokens.length - step.argv.length;
+	if (redirects && !(redirects === 3 && command.slice(0, step.tokens.at(-1)?.end).endsWith(" 2>&1"))) return false;
+	const pipe =
+		step.joinedBy === "|" &&
+		next?.argv[0] === "tail" &&
+		next.literal &&
+		next.tokens.length === next.argv.length &&
+		rest.length === 0;
+	if (next && echoed === null && !pipe) return false;
+	const diagnostic = (pipe && !result.stderr ? result.stdout : result.stderr).trim();
+	const match =
+		/^(?:\/[^:\n]*\/)?bash: (?:line \d+: )?([^:\n]+): (command not found|No such file or directory|Permission denied|Is a directory)$/u.exec(
+			diagnostic,
+		);
+	const named = match?.[1];
+	if (!named || (named !== launcher && !(code === 126 && path.isAbsolute(named) && path.basename(named) === launcher)))
+		return false;
+	const search = bashSearchPath();
+	if (search === null) return false;
+	const dirs = launcher.includes("/") ? [path.resolve(cwd, path.dirname(launcher))] : search.split(path.delimiter);
+	const PATH = dirs.map((dir) => path.resolve(cwd, dir)).join(path.delimiter);
+	return findExecutableOnPath(path.basename(launcher), { env: { PATH } }) === null;
+}
+
 function bashResultDetails(
 	result: Awaited<ReturnType<typeof runBashCommand>>,
 	rawOutput: string,
 	outcome: "success" | "nonzero" | "timeout" | "abort" | "output-cap",
 	elapsedMs?: number,
 	command?: string,
+	cwd?: string,
 ): ToolResultDetails {
 	const exitSpeaks = command === undefined || shellExitSpeaksForCommand(command);
 	// `check; echo "EXIT=$?"` printed the check's own status; the completion assessor judges the check on it.
@@ -161,6 +198,9 @@ function bashResultDetails(
 		// The model read a chained command's trailing `echo` status as the suite's; say whose status this is.
 		...(exitSpeaks ? {} : { exitScope: "last-command" }),
 		...(checkExitCode === null ? {} : { checkExitCode }),
+		...(command !== undefined && cwd !== undefined && checkCouldNotStart(command, cwd, result, checkExitCode)
+			? { unresolved: true }
+			: {}),
 		// `message` trims the output, and a killed process's last line releases only if whitespace finished it (#446).
 		outputEndsOpen: /\S$/u.test(rawOutput),
 		exitCode: result.exitCode,
@@ -574,7 +614,7 @@ async function startBash(
 				kind: "error",
 				message,
 				details: {
-					...bashResultDetails(result, rawOutput, "nonzero", elapsedMs, receiptCommand),
+					...bashResultDetails(result, rawOutput, "nonzero", elapsedMs, receiptCommand, cwd),
 					...observedLinesDetail(command, rawOutput, outputPolicy, cwd, options?.toolResultMaxBytes),
 				},
 			});
@@ -585,7 +625,7 @@ async function startBash(
 			kind: "ok",
 			output: `${body}${pipeNote}${observeToolsNudge(command, options?.sessionId)}${pancodeIssueNudge(command)}`,
 			details: {
-				...bashResultDetails(result, rawOutput, pipeClosed ? "nonzero" : "success", elapsedMs, receiptCommand),
+				...bashResultDetails(result, rawOutput, pipeClosed ? "nonzero" : "success", elapsedMs, receiptCommand, cwd),
 				...observedLinesDetail(command, rawOutput, outputPolicy, cwd, options?.toolResultMaxBytes),
 			},
 		});
