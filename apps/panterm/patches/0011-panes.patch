@@ -638,10 +638,10 @@ index 0000000000000000000000000000000000000000..7d7778943dc14001520f625168c2022c
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/chrome.rs b/frontends/rioterm/src/screen/panterm/chrome.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e0e36dea3124974f5489b9c2e4064a5ba34547d0
+index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef0a574031
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/chrome.rs
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,315 @@
 +use super::*;
 +use crate::context::StripSlot;
 +use crate::crosswords::Mode;
@@ -721,8 +721,7 @@ index 0000000000000000000000000000000000000000..e0e36dea3124974f5489b9c2e4064a5b
 +                pane.workspace =
 +                    crate::panterm_workspace::Binding::Failed(target.clone());
 +            }
-+            self.context_manager.current_grid_mut().style.status =
-+                crate::panterm_tab::TabStatus::Failed;
++            pane.status = crate::panterm_tab::TabStatus::Failed;
 +        }
 +        self.mark_dirty();
 +    }
