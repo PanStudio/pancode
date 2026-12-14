@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { grade } from "../../src/domains/dispatch/grading.js";
 import { composeTrustStatus } from "../../src/domains/evidence/trust-status.js";
 import { classifyCall, settleCheckCall } from "../../src/domains/safety/check-classifier.js";
 import type { CompletionEvaluationInput } from "../../src/domains/safety/decision-events.js";
@@ -112,6 +113,36 @@ function workspace(t: TestContext, prefix: string) {
 }
 
 describe("finish contract: the limitation receipt replaces the prose regex", () => {
+	it("keeps only typed no-runner and out-of-scope notes on a declared done, unchanged answer", () => {
+		const outcome = (reasons: string[], done = true) =>
+			grade(
+				{ role: "builder", obligation: "change-or-declared", contractKind: "mutation", toolLaneObserved: true },
+				{
+					termination: { outcome: "succeeded", detail: null },
+					workerCode: { code: null },
+					finishGateEngaged: false,
+					blockedWrites: null,
+					work: {
+						activity: { executed: 2, observations: 1, mutatingSucceeded: false, storeWritten: false },
+						mutatedPathCount: 0,
+						blockedStateChanging: 0,
+						escalations: { denied: 0, timedOut: 0 },
+						recordedLimitations: ["no-runner", "out-of-scope"],
+						recordedLimitationReasons: reasons,
+						writeRootRequest: null,
+						completion: done ? { state: "done", limitations: [], unverified: [] } : null,
+						ungroundedChecks: [],
+						gateVerdict: null,
+					},
+				},
+			).outcome;
+		strictEqual(outcome(["no-runner", "out-of-scope"]), "succeeded");
+		strictEqual(outcome(["no-runner", "out-of-scope"], false), "failed");
+		strictEqual(outcome(["no-runner"]), "failed");
+		for (const reason of ["blocked", "environment", "write-root", "remove", "other"])
+			strictEqual(outcome(["no-runner", reason]), "failed", reason);
+	});
+
 	it("does not demand code checks for PanCode settings and fleet definitions", () => {
 		for (const path of [".pancode/settings.yaml", ".pancode/settings.local.yaml", ".pancode/playbooks/review-sol.md"]) {
 			const entries = mutationWindow(path);

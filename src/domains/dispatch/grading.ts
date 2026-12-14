@@ -200,14 +200,13 @@ const unchanged = (facts: WorkFacts): boolean => facts.mutatedPathCount === 0;
 const changed = (facts: WorkFacts): boolean =>
 	(facts.mutatedPathCount ?? 0) > 0 || (facts.mutatedPathCount === null && facts.activity?.mutatingSucceeded === true);
 
-/** True when every recorded limitation carries the typed reason `out-of-scope`, read from the reasons, never the text. */
-function recordedLimitationsAllOutOfScope(facts: WorkFacts): boolean {
+function recordedLimitationsOnly(facts: WorkFacts, ...allowed: string[]): boolean {
 	const reasons = facts.recordedLimitationReasons;
 	if (facts.recordedLimitations.length === 0) return true;
 	return (
 		reasons !== undefined &&
 		reasons.length === facts.recordedLimitations.length &&
-		reasons.every((reason) => reason === "out-of-scope")
+		reasons.every((reason) => allowed.includes(reason))
 	);
 }
 
@@ -251,7 +250,7 @@ function checkChangeOrDeclared(facts: WorkFacts, contract: GradeContract): RuleC
 			(completion.unverified?.length ?? 0) === 0 &&
 			uniqueLimits.length > 0 &&
 			completion.limitations.every((entry) => entry.why === "out_of_scope") &&
-			recordedLimitationsAllOutOfScope(facts)
+			recordedLimitationsOnly(facts, "out-of-scope")
 		) {
 			return {
 				status: "pass",
@@ -273,7 +272,12 @@ function checkChangeOrDeclared(facts: WorkFacts, contract: GradeContract): RuleC
 				};
 	}
 	// A recorded limitation is a typed declaration too; a store put is a store-only worker's deliverable.
-	if (unchanged(facts) && activity?.storeWritten !== true && facts.recordedLimitations.length > 0)
+	if (
+		unchanged(facts) &&
+		activity?.storeWritten !== true &&
+		facts.recordedLimitations.length > 0 &&
+		!(completion?.state === "done" && recordedLimitationsOnly(facts, "no-runner", "out-of-scope"))
+	)
 		return {
 			status: "fail",
 			code: "worker_not_done",
