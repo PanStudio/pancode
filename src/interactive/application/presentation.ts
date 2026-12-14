@@ -24,7 +24,7 @@ import { createInteractiveDesktopNotifications } from "../footer/notifications.j
 import { createInteractivePresentation } from "../interactive-presentation.js";
 import { focusedComponent, keyboardOwner } from "../keyboard-owner.js";
 import { createPanelRouter } from "../panel-router.js";
-import { createProgramStatusReport } from "../program-status.js";
+import { createProgramStatusReport, windowTab } from "../program-status.js";
 import { createProjectTrustSession } from "../project-trust-session.js";
 import { hydrateResumedSessionPresentation } from "../resumed-session-presentation.js";
 import { rowNeedsInput } from "../sidebar-nav-model.js";
@@ -387,7 +387,8 @@ export function createAppPresentation(scope: ApplicationScope) {
 		footer.refresh();
 		tui.requestRender();
 	};
-	const agentProgress = createAgentProgress(terminal);
+	// The PanCode window draws OSC 9;4 as one line under every tab, so there the mark on this tab says it instead (#67).
+	const agentProgress = createAgentProgress(windowTab() === undefined ? terminal : { setProgress: () => undefined });
 	const programStatus = createProgramStatusReport({
 		bus: deps.bus,
 		terminal,

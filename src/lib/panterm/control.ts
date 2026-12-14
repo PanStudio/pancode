@@ -46,6 +46,7 @@ import type {
 	PantermSshWorkspaceTargetResult,
 	PantermSurface,
 	PantermSurfaceKind,
+	PantermTabStatus,
 	PantermWorkspaceTarget,
 	PantermWorkspaceTargetResult,
 } from "./control-types.js";
@@ -785,6 +786,15 @@ export function titlePantermTab(
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult> {
 	return sendSurfaceRequest("title", tabId, [title], options);
+}
+
+/** Set the status mark a tab carries in the strip, leaving its color and pin alone. */
+export function markPantermTab(
+	tabId: string,
+	status: PantermTabStatus,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	return sendSurfaceRequest("style-tab", tabId, ["", status, ""], options);
 }
 
 /** Set a pane's share of its split (PanTerm clamps to 0.1..0.9). */
