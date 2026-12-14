@@ -16,7 +16,6 @@
 import { selfStateFor } from "../core/agent-self-state.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { AgentStatusChangedPayload } from "../core/telemetry/live-events.js";
-import { multiplexed } from "../engine/instrumented-tui.js";
 import type { Terminal } from "../engine/tui.js";
 import {
 	isPantermControlAvailable,
@@ -26,26 +25,12 @@ import {
 	PANTERM_TAB_ENV,
 } from "../lib/panterm/control.js";
 import type { PantermTabStatus } from "../lib/panterm/control-types.js";
-
-type ProgramStatusMode = "off" | "query" | "on";
+import { programStatusMode } from "./program-status-policy.js";
 
 /** How long idle must hold before the tab says so, so the gap between turns does not flicker it. */
 const IDLE_SETTLE_MS = 250;
 /** Growing retry delays for transient control transport failures (`timeout` or dropped socket). */
 const TAB_MARK_RETRY_MS = [250, 500, 1_000] as const;
-
-function programStatusMode(env: NodeJS.ProcessEnv = process.env): ProgramStatusMode {
-	if (env.PANCODE_PROGRAM_STATUS === "0" || multiplexed(env) || env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY)
-		return "off";
-	return env.PANCODE_PROGRAM_STATUS === "1" ? "on" : "query";
-}
-
-/** Sets pi-tui's switch from PanCode's mode before the terminal starts; pi-tui reads it on every start. */
-export function applyProgramStatusPolicy(env: NodeJS.ProcessEnv = process.env): void {
-	const mode = programStatusMode(env);
-	if (mode === "query") Reflect.deleteProperty(env, "PI_PROGRAM_STATUS");
-	else env.PI_PROGRAM_STATUS = mode === "on" ? "1" : "0";
-}
 
 interface ProgramStatusReportDeps {
 	bus: Pick<TelemetryHub, "subscribe">;

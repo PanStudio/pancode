@@ -24,7 +24,7 @@ import {
 	setCapabilities,
 } from "../engine/tui.js";
 import { createTerminalClipboardCopy } from "./command-clipboard.js";
-import { applyProgramStatusPolicy } from "./program-status.js";
+import { applyProgramStatusPolicy } from "./program-status-policy.js";
 import {
 	createRenderTrace,
 	type RenderTrace,

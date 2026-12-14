@@ -270,6 +270,7 @@ class FooterView extends Text {
 	private composedDeckRev = -1;
 	private composedTimeBucket = "";
 	private composedExtKey = "";
+	private dirty = true;
 
 	constructor(
 		private readonly compose: (width: number, refreshFacts: boolean) => string[],
@@ -285,7 +286,12 @@ class FooterView extends Text {
 		super("", 0, 0);
 	}
 
+	markDirty(): void {
+		this.dirty = true;
+	}
+
 	composeAt(width: number, refreshFacts = true): void {
+		this.dirty = false;
 		const next = this.compose(width, refreshFacts);
 		// Capture facts revision and time bucket AFTER `compose` so any revision bump or
 		// `lastTimeKind` transition performed during composition matches on the very next render.
@@ -308,13 +314,13 @@ class FooterView extends Text {
 
 	override render(width: number): string[] {
 		const factsRev = this.getFactsRev();
-		const factsChanged = factsRev !== this.composedFactsRev;
+		const factsChanged = this.dirty || factsRev !== this.composedFactsRev;
 		if (
+			factsChanged ||
 			this.composedEpoch !== skinEpoch() ||
 			width !== this.composedWidth ||
 			this.getRows() !== this.composedRows ||
 			this.getOwner() !== this.composedOwner ||
-			factsChanged ||
 			this.composedTierRev !== tierRevision() ||
 			this.getWelcome() !== this.composedWelcome ||
 			this.getFleetBoard() !== this.composedFleetBoard ||
@@ -381,11 +387,25 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	let deckOverrideRev = 0;
 	// Tracks whether the last composed state had any time-driven element (busy spinner/clock, loop countdown,
 	// background call, or expiring notice) so idle keystrokes return `"0"` in O(1) without reading `Date.now()`.
+	// Latch Date.now() for the current synchronous render turn so activity.render,
+	// measureHeight, and view.render inside one doRender() share one timestamp and
+	// compose the footer once instead of multiple times per frame.
+	let frameNow: number | null = null;
+	const currentNow = (): number => {
+		if (deps.now !== undefined) return deps.now();
+		if (frameNow === null) {
+			frameNow = Date.now();
+			queueMicrotask(() => {
+				frameNow = null;
+			});
+		}
+		return frameNow;
+	};
 	let lastTimeKind: "none" | "second" | "animate" = "none";
 	let activityLines: string[] = [];
 	const timeBucket = (): string => {
 		if (lastTimeKind === "none") return "0";
-		const now = deps.now?.() ?? Date.now();
+		const now = currentNow();
 		const sec = Math.floor(now / 1000);
 		if (lastTimeKind === "animate" && continuousMotionAllowed()) {
 			const step = hasTruecolorMotionPalette(pancodeTheme()) ? now : animationStep(now);
@@ -418,6 +438,13 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	let cachedSnapshotBranch: string | null = null;
 	let cachedSnapshotTierRev = -1;
 	let cachedReadiness: HarnessRouteReadinessData | null = null;
+	// Sub-second animation ticks reuse the projected render state within the same second when no UI input changed.
+	let cachedProjected: {
+		snapshot: HarnessFactsSnapshot;
+		second: number;
+		uiKey: string;
+		state: FooterDashboardRenderState;
+	} | null = null;
 	// Explicit operator toggle per tier; switching tiers resets to the new tier's default
 	// (detailed = open, except auto-folded while the Welcome Launchpad is visible).
 	let explicitDeckOverride: { tier: OutputStyle; open: boolean } | null = null;
@@ -452,7 +479,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	};
 
 	function composeFooter(width: number, refreshFacts = true): string[] {
-		const now = deps.now?.() ?? Date.now();
+		const now = currentNow();
+		const second = Math.floor(now / 1000);
 		let snapshot = cachedSnapshot;
 		if (
 			refreshFacts ||
@@ -465,6 +493,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			cachedSnapshotBranch = branchSlot;
 			cachedSnapshotTierRev = tierRevision();
 			cachedReadiness = facts.routeReadiness();
+			cachedProjected = null;
 		}
 		const welcomeVisible = welcomeOpen();
 		const keyContext = deps.getKeyContext?.();
@@ -507,42 +536,63 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const fleetBandVisible = deps.fleetBand?.isVisible() === true;
 		const workspace = deps.getWorkspaceLine?.(width) ?? null;
 		const extensionFacts = deps.getExtensionFacts?.() ?? [];
-		const projected = projectFooterRenderState(snapshot, {
-			width,
-			now,
-			welcomeVisible,
-			...(settings?.fleet.permissions.mode === "deny" ? { fleetDenied: true } : {}),
-			deckOpen,
-			readiness: cachedReadiness,
-			compactKeysDoor,
-			fleetBandVisible,
-			fleetBoardOpen,
-			...(extensionFacts.length > 0 ? { extensionFacts } : {}),
-			...(workspace ? { workspaceLine: workspace } : {}),
-			...(keyContext ? { keyContext } : {}),
-			...(deps.getKeyHintFacts ? { keyHintFacts: deps.getKeyHintFacts(snapshot) } : {}),
-		});
-		const baseState: FooterDashboardRenderState = {
-			...projected,
-			...(deps.isApprovalDocked?.() === true ? { approvalDocked: true } : {}),
-			...(backgroundShells.length > 0 ? { backgroundShells } : {}),
-		};
-		const moment = !deckOpen ? selectContextualMoment(baseState, width, profile.lessons, activeMoment?.id ?? null) : null;
-		if (moment !== null && !recordedMoments.has(moment.id)) {
-			recordedMoments.add(moment.id);
-			activeMoment = { id: moment.id, turn: snapshot.activity.lastTurn, busy: mainBusy };
-			setImmediate(() => recordLessonShown(moment.id));
+		const approvalDocked = deps.isApprovalDocked?.() === true;
+		const fleetDenied = settings?.fleet.permissions.mode === "deny";
+		const keyHintFacts = deps.getKeyHintFacts?.(snapshot);
+		const uiKey =
+			backgroundShells.length === 0
+				? `${width}|${rows}|${welcomeVisible ? 1 : 0}|${deckOpen ? 1 : 0}|${fleetBandVisible ? 1 : 0}|${fleetBoardOpen ? 1 : 0}|${approvalDocked ? 1 : 0}|${fleetDenied ? 1 : 0}|${compactKeysDoor ? 1 : 0}|${keyContext ?? ""}|${workspace ?? ""}|${extensionFactsKey(extensionFacts)}|${keyHintFacts?.queued ?? 0}|${keyHintFacts?.backgroundable ? 1 : 0}|${keyHintFacts?.focus ?? ""}|${keyHintFacts?.edges ? `${keyHintFacts.edges.workers ? 1 : 0}${keyHintFacts.edges.tasks ? 1 : 0}${keyHintFacts.edges.rail ? 1 : 0}` : ""}`
+				: null;
+		let current: FooterDashboardRenderState;
+		if (
+			uiKey !== null &&
+			cachedProjected !== null &&
+			cachedProjected.snapshot === snapshot &&
+			cachedProjected.second === second &&
+			cachedProjected.uiKey === uiKey
+		) {
+			current = { ...cachedProjected.state, now, tick: animationStep(now) };
+		} else {
+			const projected = projectFooterRenderState(snapshot, {
+				width,
+				now,
+				welcomeVisible,
+				...(fleetDenied ? { fleetDenied: true } : {}),
+				deckOpen,
+				readiness: cachedReadiness,
+				compactKeysDoor,
+				fleetBandVisible,
+				fleetBoardOpen,
+				...(extensionFacts.length > 0 ? { extensionFacts } : {}),
+				...(workspace ? { workspaceLine: workspace } : {}),
+				...(keyContext ? { keyContext } : {}),
+				...(keyHintFacts ? { keyHintFacts } : {}),
+			});
+			const baseState: FooterDashboardRenderState = {
+				...projected,
+				...(approvalDocked ? { approvalDocked: true } : {}),
+				...(backgroundShells.length > 0 ? { backgroundShells } : {}),
+			};
+			const moment = !deckOpen
+				? selectContextualMoment(baseState, width, profile.lessons, activeMoment?.id ?? null)
+				: null;
+			if (moment !== null && !recordedMoments.has(moment.id)) {
+				recordedMoments.add(moment.id);
+				activeMoment = { id: moment.id, turn: snapshot.activity.lastTurn, busy: mainBusy };
+				setImmediate(() => recordLessonShown(moment.id));
+			}
+			const whisper =
+				moment === null && !deckOpen && keyContext !== "surface" ? selectWhisperCue(baseState, width, whisperSeed) : null;
+			current =
+				moment !== null || whisper !== null
+					? {
+							...baseState,
+							...(whisper !== null ? { whisper } : {}),
+							...(moment !== null ? { contextualMoment: moment.text } : {}),
+						}
+					: baseState;
+			cachedProjected = uiKey !== null ? { snapshot, second, uiKey, state: current } : null;
 		}
-		const whisper =
-			moment === null && !deckOpen && keyContext !== "surface" ? selectWhisperCue(baseState, width, whisperSeed) : null;
-		const current: FooterDashboardRenderState =
-			moment !== null || whisper !== null
-				? {
-						...baseState,
-						...(whisper !== null ? { whisper } : {}),
-						...(moment !== null ? { contextualMoment: moment.text } : {}),
-					}
-				: baseState;
 		const lifecycleHint = snapshot.extensions.lifecycleHint;
 		const lifecycleLine = lifecycleHint ? [fitDashboardLine(pancodeTheme().fg("annotation", lifecycleHint), width)] : [];
 		// Footer stack order (top to bottom): Alert row -> Fleet band -> Context progress -> Deck drawer -> Status bar / Row 2.
@@ -561,7 +611,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 				: [];
 		const historyId = historySession();
 		const history =
-			historyId !== null && rows >= 20 && width >= 40 && baseState.approvalDocked !== true
+			historyId !== null && rows >= 20 && width >= 40 && current.approvalDocked !== true
 				? renderDecisionHistory(historyId, width)
 				: [];
 		const lines = [
@@ -579,7 +629,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	}
 	const refresh = (): void => {
 		if (disposed) return;
-		view.composeAt(deps.getTerminalColumns?.() ?? process.stdout.columns ?? 80);
+		view.markDirty();
 	};
 	const isExpanded = (): boolean => {
 		const tier = currentTier();

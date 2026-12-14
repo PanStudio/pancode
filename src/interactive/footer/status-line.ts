@@ -1179,6 +1179,7 @@ interface StatusLineMemo {
 	baseKey: string;
 	alertRows: string[];
 	feedback: Notification | undefined;
+	statusBar: string;
 	row2: string | null;
 	parts: StatusLineParts;
 }
@@ -1219,7 +1220,8 @@ export function renderStatusLineParts(
 			? `${Math.floor(state.now / 1000)}`
 			: "0";
 	const voice = state.session.voice ?? null;
-	const voiceKey = `${voice?.phase ?? ""}:${voice?.detail ?? ""}:${voice?.stopLabel ?? ""}:${actionKeyLabel("pancode.dictation.toggle") ?? ""}`;
+	const showIdleVoiceHint = !busy && voice === null && keyContext === "idle" && !deckOpen;
+	const voiceKey = `${voice?.phase ?? ""}:${voice?.detail ?? ""}:${voice?.stopLabel ?? ""}:${showIdleVoiceHint ? (actionKeyLabel("pancode.dictation.toggle") ?? "") : ""}`;
 	const baseKey =
 		themeOverride === undefined && state.factsRevision !== undefined
 			? [
@@ -1308,7 +1310,11 @@ export function renderStatusLineParts(
 	const compactIdle = !policy.hintRow && !busy && !reduced;
 	const compactKeysDoor = !deckOpen && compactIdle && state.compactKeysDoor === true && state.learned?.hydrated === true;
 	const inlineFeedback = !showRow2 && !(compactIdle && alertRows.length === 0) ? feedback : undefined;
-	bodyRows.push(renderStatusBar(theme, state, w, policy, { compactKeysDoor, inlineFeedback }));
+	const statusBar =
+		staticMemo !== null
+			? staticMemo.statusBar
+			: renderStatusBar(theme, state, w, policy, { compactKeysDoor, inlineFeedback });
+	bodyRows.push(statusBar);
 	if (showRow2) {
 		cachedRow2 =
 			staticMemo !== null && staticMemo.row2 !== null ? staticMemo.row2 : renderKeyWhisperRow(theme, state, w, feedback);
@@ -1321,7 +1327,7 @@ export function renderStatusLineParts(
 	const activityRows = activityRow ? [activityRow] : [];
 	const parts: StatusLineParts = { activityRows, alertRows, bodyRows };
 	if (memoKey !== null && baseKey !== null) {
-		lastMemo = { key: memoKey, baseKey, alertRows, feedback, row2: cachedRow2, parts };
+		lastMemo = { key: memoKey, baseKey, alertRows, feedback, statusBar, row2: cachedRow2, parts };
 	}
 	return parts;
 }

@@ -57,6 +57,9 @@ function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBa
 	const baseDoRender = (Base.prototype as unknown as { doRender: () => void }).doRender;
 	abstract class FrameClockScreen extends Base {
 		private pendingForce = false;
+		private inContentRequest = false;
+		private inRender = false;
+		private immediateViewPending = false;
 
 		readonly frameClock: FrameClock = (() => {
 			const clock = createFrameClock();
@@ -70,26 +73,52 @@ function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBa
 			if (this.stopped) return;
 			if (force) this.pendingForce = true;
 			this.contentChanged = true;
-			this.requestViewRender();
+			this.inContentRequest = true;
+			try {
+				this.requestViewRender();
+			} finally {
+				this.inContentRequest = false;
+			}
 		}
 
 		protected override requestViewRender(): void {
 			if (this.stopped) return;
+			if (!this.inContentRequest && !this.inRender) {
+				// Direct viewport actions (PageUp/PageDown/wheel/drag) preempt the throttled
+				// frame clock like keystrokes do, leaving `contentChanged` untouched so pure
+				// scroll frames reuse layout output and stay O(viewport).
+				if (this.immediateViewPending) return;
+				this.immediateViewPending = true;
+				this.frameClock.cancel();
+				process.nextTick(() => {
+					if (!this.immediateViewPending || this.stopped) return;
+					this.immediateViewPending = false;
+					this.doRender();
+				});
+				return;
+			}
 			this.frameClock.requestFrame();
 		}
 
 		protected override doRender(): void {
-			this.frameClock.runExternalFrame(() => {
-				if (this.pendingForce) {
-					this.pendingForce = false;
-					this.resetRenderState();
-				}
-				baseDoRender.call(this);
-			});
+			this.immediateViewPending = false;
+			this.inRender = true;
+			try {
+				this.frameClock.runExternalFrame(() => {
+					if (this.pendingForce) {
+						this.pendingForce = false;
+						this.resetRenderState();
+					}
+					baseDoRender.call(this);
+				});
+			} finally {
+				this.inRender = false;
+			}
 		}
 
 		override stop(options?: TuiStopOptions): void {
 			this.pendingForce = false;
+			this.immediateViewPending = false;
 			this.frameClock.cancel();
 			super.stop(options);
 		}
