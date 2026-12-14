@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import { ACP_BUDGET_META_KEY, ACP_NOTICE_META_KEY } from "./types.js";
-import type { AcpBudgetBlock, AcpBudgetCapability } from "./types-capabilities.js";
+import type { AcpBudgetBlock } from "./types-capabilities.js";
 
 export { ACP_BUDGET_META_KEY } from "./types.js";
 
@@ -20,13 +20,7 @@ import { describeBudgetBlock, readBudgetBlock, SESSION_COST_CEILING_SETTING } fr
 import type { CustomEntry } from "../domains/session/entries.js";
 import { BUDGET_BLOCK_ENTRY } from "../domains/session/entries.js";
 
-export const ACP_BUDGET_CAPABILITY: AcpBudgetCapability = {
-	version: 1,
-	meta: ACP_BUDGET_META_KEY,
-	update: "agent_message_chunk",
-	setting: SESSION_COST_CEILING_SETTING,
-	replay: true,
-};
+export { ACP_BUDGET_CAPABILITY } from "./handshake-constants.js";
 
 interface AcpBudgetFrame {
 	update: { sessionUpdate: "agent_message_chunk"; content: { type: "text"; text: string } };

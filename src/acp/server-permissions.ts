@@ -649,20 +649,9 @@ export interface AcpPermissionBridge {
 	): Promise<{ readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string }>;
 }
 
-/**
- * The closed set of option ids a `session/request_permission` from this server
- * offers, announced at initialize. `allow-once` grants; the two rejects deny and
- * differ only in what happens to the rest of the turn. `allow-session-scope`
- * rides only a sandbox escape whose card names a session scope (M-7), and grants
- * the call and that scope. A client that returns anything this ask did not offer
- * is denied, so minting `allow-always` cannot buy a grant this server never offered.
- */
-export const ACP_PERMISSION_OPTION_IDS = [
-	"allow-once",
-	"reject-once",
-	"reject-and-stop",
-	"allow-session-scope",
-] as const;
+import { ACP_PERMISSION_OPTION_IDS } from "./handshake-constants.js";
+
+export { ACP_PERMISSION_OPTION_IDS } from "./handshake-constants.js";
 
 /** Bound for one line of decision copy. The longest of them is well under this. */
 const ACP_MAX_DECISION_COPY_BYTES = 512;

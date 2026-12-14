@@ -7,11 +7,11 @@ import { narrowTurnConstraints, snapshotTurnConstraints } from "../core/turn-con
 import type { SessionContract, SessionMeta } from "../domains/session/contract.js";
 import { replayCurrentSession } from "../session-control/index.js";
 import type { McpClientServerSpec } from "../tools/gateway/mcp-capability-types.js";
+import { assertNoAdditionalDirectories, parseClientMcpServers } from "./client-mcp-servers.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import { requireBoundedClientString, safeStoredIdentifier } from "./server-bounds.js";
 import { checkpointBeforeClose, resetBoundSessionState } from "./server-catalog.js";
 import { ACP_MAX_SESSION_ID_BYTES, assertCeilingEnforceable, assertParamKeys } from "./server-guards.js";
-import { assertNoAdditionalDirectories, parseClientMcpServers } from "./server-handshake.js";
 import { modelsResultMeta, sessionConfig } from "./server-models.js";
 import type { PreparedRestore } from "./server-open.js";
 import { attachClientMcpServers } from "./server-open.js";
