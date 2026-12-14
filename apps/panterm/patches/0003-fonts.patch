@@ -1,59 +1,17 @@
-From 54316c922f782dfb565222a3aadafb47cb66baf2 Mon Sep 17 00:00:00 2001
-From: PanTerm Builder <panterm@pancode.dev>
-Date: Sun, 6 Dec 2026 20:15:00 -0600
-Subject: [PATCH] panterm: embed JetBrainsMono Nerd Font Mono primary, DejaVu
- fallback, and DirectWrite MapCharacters
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: akougkas <akougkas@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 07:20:37 -0600
+Subject: [PATCH] panterm: embed the PanCode fonts and use DirectWrite fallback
 
-What PanCode gets:
-- Replaces upstream's 2-file variable CascadiaCodeNF default with four static
-  ttfautohint JetBrainsMono Nerd Font Mono v3.4.0 faces (Regular, Bold, Italic,
-  BoldItalic) in `sugarloaf/src/font/panterm_embedded.rs` and sets
-  `DEFAULT_FONT_FAMILY = "jetbrainsmononerdfontmono"` so PanTerm ships a modern
-  Nerd Font Mono primary with contextual programming ligatures, all 10,410
-  Nerd Fonts 3.4.0 Mono icons, and native `∀` (U+2200) without linking Cascadia
-  Code bytes into release binaries.
-- Keeps DejaVuSansMono 2.37 and DejaVuSans 2.37 as embedded fallbacks so every
-  code point in PanCode's source-derived repertoire (enforced by
-  `apps/panterm/scripts/check-glyphs.py`) paints on the first frame with zero
-  missing glyphs.
-- Eliminates the ~540 ms Windows first-paint fallback stall for all Unicode
-  code points by replacing the `font-kit` system-font walk in
-  `sugarloaf/src/font/windows.rs` with a single cached DirectWrite
-  `IDWriteFontFallback::MapCharacters` call via `dwrote`.
 
----
- Cargo.lock                             |   1 +
- sugarloaf/Cargo.toml                   |   3 +
- sugarloaf/src/font/constants.rs        |  16 +--
- sugarloaf/src/font/mod.rs              |  32 +++--
- sugarloaf/src/font/panterm_embedded.rs |  36 ++++++
- sugarloaf/src/font/windows.rs          | 168 ++++++++++++++-----------
- 6 files changed, 164 insertions(+), 92 deletions(-)
- create mode 100644 sugarloaf/src/font/panterm_embedded.rs
-
-diff --git a/Cargo.lock b/Cargo.lock
-index de52ae7..5d3d633 100644
---- a/Cargo.lock
-+++ b/Cargo.lock
-@@ -4629,6 +4629,7 @@ dependencies = [
-  "criterion",
-  "dashmap",
-  "deflate",
-+ "dwrote",
-  "font-kit",
-  "fontconfig-parser",
-  "futures",
 diff --git a/sugarloaf/Cargo.toml b/sugarloaf/Cargo.toml
-index 8256543..f526c08 100644
+index 82565434e2a010e13066f6e0961676709a3761a0..f526c08cdb2f4501fc16124a0c067af5ae99081d 100644
 --- a/sugarloaf/Cargo.toml
 +++ b/sugarloaf/Cargo.toml
 @@ -122,6 +122,9 @@ ash = "0.38.0"
  # only Debian-packaged DirectWrite binding (winapi 0.3) is fading out and the
  # higher-level `windows` crate isn't in Debian at all.
- 
+
 +[target.'cfg(target_os = "windows")'.dependencies]
 +dwrote = { version = "0.11.5", default-features = false }
 +
@@ -61,16 +19,16 @@ index 8256543..f526c08 100644
  rio-window = { workspace = true }
  png = "0.17.16"
 diff --git a/sugarloaf/src/font/constants.rs b/sugarloaf/src/font/constants.rs
-index 7f5c0f8..db66583 100644
+index 7f5c0f8f575b3abddf3fafb519eecbf2e2cef9bb..db6658356f43e629f0662fd1d2fe9f5107d8bfdd 100644
 --- a/sugarloaf/src/font/constants.rs
 +++ b/sugarloaf/src/font/constants.rs
 @@ -5,21 +5,21 @@ macro_rules! font {
      };
  }
- 
+
 -pub const DEFAULT_FONT_FAMILY: &str = "cascadiacode";
 +pub const DEFAULT_FONT_FAMILY: &str = "jetbrainsmononerdfontmono";
- 
+
 -/// Cascadia Code Nerd Font, upright, variable `wght` axis (200–700).
 -/// Used for Regular and Bold slots — same outlines, different `wght` value.
 +/// Upstream Cascadia Code Nerd Font constants retained for unit tests only;
@@ -79,23 +37,23 @@ index 7f5c0f8..db66583 100644
 +#[cfg(test)]
  pub const FONT_CASCADIA_CODE_NF: &[u8] =
      font!("./resources/CascadiaCode/CascadiaCodeNF.ttf");
- 
+
 -/// Cascadia Code Nerd Font, italic, variable `wght` axis (200–700).
 -/// Used for Italic and Bold-Italic slots — same outlines, different `wght` value.
 +#[cfg(test)]
  pub const FONT_CASCADIA_CODE_NF_ITALIC: &[u8] =
      font!("./resources/CascadiaCode/CascadiaCodeNFItalic.ttf");
- 
+
 -/// Default `wght` axis value used when a slot wants regular weight.
 +#[cfg(test)]
  pub const WGHT_REGULAR: f32 = 400.0;
- 
+
 -/// `wght` axis value used when a slot wants bold weight (matches the
 -/// Cascadia Code variable font's bold instance).
 +#[cfg(test)]
  pub const WGHT_BOLD: f32 = 700.0;
 diff --git a/sugarloaf/src/font/mod.rs b/sugarloaf/src/font/mod.rs
-index ba4199d..f6dd79a 100644
+index ba4199dd5ec953f75d005ef12de48b7075c7b11a..f6dd79afd541bc113a3204545ab6d06e5b8ba212 100644
 --- a/sugarloaf/src/font/mod.rs
 +++ b/sugarloaf/src/font/mod.rs
 @@ -12,6 +12,7 @@ pub mod loader;
@@ -109,7 +67,7 @@ index ba4199d..f6dd79a 100644
 @@ -982,6 +983,15 @@ impl FontLibraryData {
              }
          }
- 
+
 +        // Register PanTerm's embedded fallback fonts so every code point in
 +        // PanCode's repertoire resolves in memory without platform font
 +        // discovery on first paint.
@@ -123,18 +81,18 @@ index ba4199d..f6dd79a 100644
          // font. Dynamic fallback: we let CoreText name every font it would
          // normally fall back to (emoji, CJK, symbols, script typefaces) so
 @@ -1080,7 +1090,7 @@ impl FontLibraryData {
- 
+
      #[cfg(target_arch = "wasm32")]
      pub fn load(&mut self, _font_spec: SugarloafFonts) -> Vec<SugarloafFont> {
 -        self.insert(FontData::from_slice(FONT_CASCADIA_CODE_NF).unwrap());
 +        self.insert(FontData::from_static_slice(panterm_embedded::FONT_PRIMARY_REGULAR).unwrap());
- 
+
          vec![]
      }
 @@ -2308,21 +2318,17 @@ fn find_font(
      FindResult::NotFound(font_spec)
  }
- 
+
 -/// Load a bundled fallback face for `slot` from the embedded Cascadia Code
 -/// variable font: regular and bold load
 -/// the same upright variable file, italic and bold-italic load the same
@@ -155,15 +113,15 @@ index ba4199d..f6dd79a 100644
 +        Slot::Italic => panterm_embedded::FONT_PRIMARY_ITALIC,
 +        Slot::BoldItalic => panterm_embedded::FONT_PRIMARY_BOLD_ITALIC,
      };
- 
+
 -    FontData::from_static_slice_with_wght(data, wght).unwrap()
 +    FontData::from_static_slice(data).unwrap()
  }
- 
+
  #[cfg(test)]
 diff --git a/sugarloaf/src/font/panterm_embedded.rs b/sugarloaf/src/font/panterm_embedded.rs
 new file mode 100644
-index 0000000..09800c2
+index 0000000000000000000000000000000000000000..09800c25e90ce5bfe6fa6156fa35f2741e2eca9a
 --- /dev/null
 +++ b/sugarloaf/src/font/panterm_embedded.rs
 @@ -0,0 +1,36 @@
@@ -204,7 +162,7 @@ index 0000000..09800c2
 +    FONT_DEJAVU_SANS,
 +];
 diff --git a/sugarloaf/src/font/windows.rs b/sugarloaf/src/font/windows.rs
-index 2d596b2..677e541 100644
+index 2d596b2256464d9fe7fb520396e83532fb738993..677e5419805b7713f9992a50dc8a47bcc7604cd4 100644
 --- a/sugarloaf/src/font/windows.rs
 +++ b/sugarloaf/src/font/windows.rs
 @@ -1,91 +1,117 @@
@@ -232,7 +190,7 @@ index 2d596b2..677e541 100644
 +//! Replaces upstream's font-kit `SystemSource::all_fonts()` full-directory walk
 +//! and per-font mmap/CMAP scan (which stalled ~540 ms on the first missing
 +//! codepoint) with a single cached DirectWrite fallback lookup.
- 
+
 +use std::borrow::Cow;
  use std::path::PathBuf;
 -use std::sync::OnceLock;
@@ -242,7 +200,7 @@ index 2d596b2..677e541 100644
 +    FontCollection, FontFallback, FontStretch, FontStyle, FontWeight,
 +    TextAnalysisSource, TextAnalysisSourceMethods,
 +};
- 
+
 -use font_kit::handle::Handle;
 -use font_kit::source::SystemSource;
 -use memmap2::Mmap;
@@ -255,14 +213,14 @@ index 2d596b2..677e541 100644
 +// COM objects (created via `DWRITE_FACTORY_TYPE_SHARED`) are free-threaded and
 +// safe to send across threads; access is serialized through the `Mutex`.
 +unsafe impl Send for DWriteFallback {}
- 
+
 -/// Cached list of every installed font path + collection index.
 -/// Built once on first miss; subsequent misses iterate in-memory only.
 -/// `Vec<(PathBuf, u32)>` rather than `Vec<Handle>` so we don't hold
 -/// onto font-kit's Memory variant (would defeat the lazy mmap).
 -static SYSTEM_FONTS: OnceLock<Vec<(PathBuf, u32)>> = OnceLock::new();
 +static DWRITE_FALLBACK: OnceLock<Option<Mutex<DWriteFallback>>> = OnceLock::new();
- 
+
 -fn system_font_index() -> &'static [(PathBuf, u32)] {
 -    SYSTEM_FONTS
 +fn dwrite_fallback() -> Option<&'static Mutex<DWriteFallback>> {
@@ -288,7 +246,7 @@ index 2d596b2..677e541 100644
 -        .as_slice()
 +        .as_ref()
  }
- 
+
 -/// Find a font file installed on the system that contains `ch`.
 +struct SingleCharSource {
 +    utf16_len: u32,
@@ -335,7 +293,7 @@ index 2d596b2..677e541 100644
 -}
 +    let state_lock = dwrite_fallback()?;
 +    let state = state_lock.lock().ok()?;
- 
+
 -/// `true` if the font at `(path, face_index)` declares a glyph for
 -/// `ch`. mmap + parse + CMAP lookup; fast in practice (< 1 ms per
 -/// font) because ttf-parser only walks the table directory and the
