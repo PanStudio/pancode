@@ -13,10 +13,9 @@
  * decide that separately. {@link visibleSurface} is the one place that applies the rule: every answer an agent gets
  * about the window is built from it, and it hands titles and folders on as the untrusted text they are, sanitized.
  */
-import { hostname } from "node:os";
 import { type SurfaceState, sessionSurfaceState } from "../core/views/surface-state.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { type LiveSessionRecord, listLiveSessions } from "../lib/heartbeat/heartbeat.js";
+import { type LiveSessionRecord, listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
 import {
 	isPantermControlAvailable,
 	listPantermWindow,
@@ -76,7 +75,8 @@ function surfaceOf(entry: TerminalEntry, selfSessionId: string | null, facts: Wi
 		return { entry, openedBy, content: { kind: "command" }, state };
 	}
 	const content: SurfaceContent = kind === null || kind === "panos" ? { kind: "unknown" } : { kind: "view" };
-	return { entry, openedBy, content, state: reported ?? null };
+	const state = reported ?? (entry.exited === undefined ? null : entry.exited.code === 0 ? "done" : "failed");
+	return { entry, openedBy, content, state };
 }
 
 /** Join the registry's surfaces to the facts, in the registry's order: each tab, then its panes. */
@@ -91,8 +91,9 @@ export function windowMap(
 /** The live sessions of this machine by the pane their heartbeat names, joined to `runState` for the runs. */
 export function liveWindowFacts(runState: WindowMapFacts["runState"]): WindowMapFacts {
 	const byPane = new Map<string, LiveSessionRecord[]>();
-	for (const { record, stale } of listLiveSessions().sessions) {
-		if (stale || record.pantermPane === undefined || record.host !== hostname()) continue;
+	for (const view of listLiveSessions().sessions) {
+		const { record, stale } = view;
+		if (stale || record.pantermPane === undefined || ownerOnThisHost(view) !== "alive") continue;
 		const records = byPane.get(record.pantermPane) ?? [];
 		records.push(record);
 		byPane.set(record.pantermPane, records);

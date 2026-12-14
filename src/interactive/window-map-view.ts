@@ -35,7 +35,23 @@ export function createWindowMapView(host: TerminalHost, deps: WindowMapViewDeps)
 	let memo: { at: number; surfaces: WindowSurface[] } | null = null;
 	let facts: WindowMapFacts | undefined;
 	let refreshFacts = 0;
-	const marked = new Map<string, PantermTabStatus>();
+	const marked = new Map<string, { wanted: PantermTabStatus; sent: PantermTabStatus | null; sending: boolean }>();
+	let disposed = false;
+
+	const pumpMark = async (
+		paneId: string,
+		entry: { wanted: PantermTabStatus; sent: PantermTabStatus | null; sending: boolean },
+	): Promise<void> => {
+		if (entry.sending) return;
+		entry.sending = true;
+		while (!disposed && entry.sent !== entry.wanted && marked.get(paneId) === entry) {
+			const next = entry.wanted;
+			// Best effort: a tab that closed in between refuses the mark, and nothing depends on it.
+			await markPantermTab(paneId, next);
+			entry.sent = next;
+		}
+		entry.sending = false;
+	};
 
 	/** A command's tab has no PanCode in it to say how it stands, so the session that opened it marks it. */
 	const markCommandTabs = (surfaces: ReadonlyArray<WindowSurface>): void => {
@@ -44,10 +60,13 @@ export function createWindowMapView(host: TerminalHost, deps: WindowMapViewDeps)
 		for (const { entry, openedBy, content, state } of surfaces) {
 			if (content.kind !== "command" || state === null || !entry.owned || !entry.paneId || openedBy !== self) continue;
 			live.add(entry.paneId);
-			if (marked.get(entry.paneId) === state) continue;
-			marked.set(entry.paneId, state);
-			// Best effort: a tab that closed in between refuses the mark, and nothing depends on it.
-			void markPantermTab(entry.paneId, state);
+			let slot = marked.get(entry.paneId);
+			if (slot === undefined) {
+				slot = { wanted: state, sent: null, sending: false };
+				marked.set(entry.paneId, slot);
+			} else if (slot.wanted === state) continue;
+			else slot.wanted = state;
+			void pumpMark(entry.paneId, slot);
 		}
 		for (const pane of marked.keys()) if (!live.has(pane)) marked.delete(pane);
 	};
@@ -69,6 +88,8 @@ export function createWindowMapView(host: TerminalHost, deps: WindowMapViewDeps)
 				asked = true;
 				void host.snapshot().then((listed) => {
 					if (listed.ok) changed();
+					else if (listed.kind !== "unavailable" && listed.kind !== "refused" && listed.kind !== "not-running")
+						asked = false;
 				});
 			}
 			return null;
@@ -97,6 +118,10 @@ export function createWindowMapView(host: TerminalHost, deps: WindowMapViewDeps)
 			);
 		},
 		hiddenTabs: () => (read() ?? []).filter(({ entry }) => entry.kind === "tab" && entry.hidden === true),
-		dispose: stop,
+		dispose() {
+			disposed = true;
+			marked.clear();
+			stop();
+		},
 	};
 }

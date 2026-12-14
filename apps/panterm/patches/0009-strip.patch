@@ -951,10 +951,10 @@ index 0000000000000000000000000000000000000000..5b9ac66cf8dfa9d13a41dd99f63958fb
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/mod.rs b/frontends/rioterm/src/renderer/island/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6597c6faf06c1e959209fda9fca2b8d8b0759420
+index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3776925b1
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,1083 @@
+@@ -0,0 +1,1116 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -1124,6 +1124,7 @@ index 0000000000000000000000000000000000000000..6597c6faf06c1e959209fda9fca2b8d8
 +    pub(crate) captured_button: Option<rio_window::event::MouseButton>,
 +    pub(crate) captured_key: Option<rio_window::keyboard::PhysicalKey>,
 +    pub(crate) menu: Option<Menu>,
++    pub(crate) menu_owner: Option<(TabId, Option<crate::context::panterm::PaneId>)>,
 +    /// Open destination chooser for native New Tab when remote hosts exist.
 +    tab_chooser: Option<TabChooser>,
 +}
@@ -1166,6 +1167,7 @@ index 0000000000000000000000000000000000000000..6597c6faf06c1e959209fda9fca2b8d8
 +            captured_button: None,
 +            captured_key: None,
 +            menu: None,
++            menu_owner: None,
 +            tab_chooser: None,
 +        }
 +    }
@@ -1481,6 +1483,37 @@ index 0000000000000000000000000000000000000000..6597c6faf06c1e959209fda9fca2b8d8
 +    pub fn cancel_drag(&mut self) {
 +        self.drag_tab = None;
 +        self.rio.cancel_drag();
++    }
++
++    pub fn reconcile_interactive(&mut self, tabs: &ContextManager<EventProxy>) {
++        if let Some(id) = self.drag_tab {
++            let grid = tabs.current_grid();
++            if grid.tab_id != id
++                || self.drag_pinned() != grid.style.pinned
++                || tabs.len() < 2
++            {
++                self.cancel_drag();
++            }
++        }
++        if let Some(id) = self.color_picker_tab {
++            if tabs.visible_index(id).is_none() {
++                self.dismiss_color_picker();
++            }
++        }
++        if self.menu.is_some() {
++            let stale = match self.menu_owner {
++                Some((tab, Some(pane))) => {
++                    tabs.current_grid().tab_id != tab
++                        || tabs.route_location(pane).map(|(t, _)| t) != Some(tab)
++                }
++                Some((tab, None)) => tabs.visible_index(tab).is_none(),
++                None => false,
++            };
++            if stale {
++                self.menu = None;
++                self.menu_owner = None;
++            }
++        }
 +    }
 +
 +    /// The dragged pinned tab took another place in its zone. Pinned tabs
@@ -2910,10 +2943,10 @@ index 0000000000000000000000000000000000000000..61741b51de8194f6af6600ff8a8e28f8
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2bc4682a09c6fbfd4d6421b2f3b41784297d499c
+index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043b79095f1
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,659 @@
+@@ -0,0 +1,677 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
@@ -2999,6 +3032,7 @@ index 0000000000000000000000000000000000000000..2bc4682a09c6fbfd4d6421b2f3b41784
 +                menu.input(event, point, (size.width / scale, size.height / scale))
 +            {
 +                strip.menu = None;
++                strip.menu_owner = None;
 +                if let Err(err) = self.strip_action(action, clipboard) {
 +                    tracing::error!("Window action failed: {err}");
 +                }
@@ -3127,7 +3161,7 @@ index 0000000000000000000000000000000000000000..2bc4682a09c6fbfd4d6421b2f3b41784
 +                let title = if title.is_empty() { "Command" } else { title };
 +                menu.add(title, MenuAction::Show(grid.tab_id));
 +            }
-+            self.open_strip_menu(menu);
++            self.open_strip_menu(menu, None);
 +            return true;
 +        }
 +        if !self.renderer.navigation.island_visible(self.ctx().len()) {
@@ -3186,12 +3220,17 @@ index 0000000000000000000000000000000000000000..2bc4682a09c6fbfd4d6421b2f3b41784
 +        true
 +    }
 +
-+    fn open_strip_menu(&mut self, menu: Menu) {
++    fn open_strip_menu(
++        &mut self,
++        menu: Menu,
++        owner: Option<(TabId, Option<PaneId>)>,
++    ) {
 +        if let Some(strip) = &mut self.renderer.island {
 +            strip.cancel_drag();
 +            strip.dismiss_color_picker();
 +            strip.close_tab_chooser();
 +            strip.menu = Some(menu);
++            strip.menu_owner = owner;
 +            self.mark_dirty();
 +        }
 +    }
@@ -3256,7 +3295,7 @@ index 0000000000000000000000000000000000000000..2bc4682a09c6fbfd4d6421b2f3b41784
 +                menu.add("Close group", MenuAction::Close(group));
 +            }
 +        }
-+        self.open_strip_menu(menu);
++        self.open_strip_menu(menu, Some((tab, pane)));
 +    }
 +
 +    fn placement_actions(&self, menu: &mut Menu, index: usize, pane: PaneId) {
@@ -3473,8 +3512,20 @@ index 0000000000000000000000000000000000000000..2bc4682a09c6fbfd4d6421b2f3b41784
 +        } else {
 +            menu.add("Keep", MenuAction::Dismiss);
 +        }
++        let owner = match ids.as_slice() {
++            &[id] => {
++                if self.ctx().visible_index(id).is_some() {
++                    Some((id, None))
++                } else {
++                    self.ctx()
++                        .route_location(id)
++                        .map(|(tab, _)| (tab, Some(id)))
++                }
++            }
++            _ => None,
++        };
 +        menu.add("End", MenuAction::End(ids));
-+        self.open_strip_menu(menu);
++        self.open_strip_menu(menu, owner);
 +    }
 +
 +    fn finish_close(&mut self, ids: Vec<usize>, hide: bool) -> Result<(), String> {

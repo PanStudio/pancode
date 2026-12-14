@@ -7,10 +7,10 @@ Subject: [PATCH] panterm: provide local control, WSL relay and atomic window
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251ea7aaa31
+index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f49008026af7f8a4
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2078 @@
+@@ -0,0 +1,2153 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -166,13 +166,59 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +        {
 +            screen.resize_top_or_bottom_line(screen.ctx().len());
 +            screen.mark_dirty();
-+            route.request_redraw();
++            route.request_control_redraw();
 +        }
 +    }
 +}
 +
 +pub fn changed() {
 +    CHANGED.store(true, Ordering::Relaxed);
++}
++
++static PENDING_REDRAW: Mutex<Vec<rio_backend::event::WindowId>> = Mutex::new(Vec::new());
++
++pub(crate) fn mark_redraw(window_id: rio_backend::event::WindowId) {
++    let mut list = lock(&PENDING_REDRAW);
++    if !list.contains(&window_id) {
++        list.push(window_id);
++    }
++}
++
++pub(crate) fn take_pending_redraws() -> Vec<rio_backend::event::WindowId> {
++    std::mem::take(&mut *lock(&PENDING_REDRAW))
++}
++
++#[cfg(all(target_os = "linux", target_env = "gnu"))]
++static TRIM_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
++
++pub(crate) fn note_surface_dropped() {
++    #[cfg(all(target_os = "linux", target_env = "gnu"))]
++    {
++        // Trailing debounce: once a close burst finishes and PTY reader threads
++        // have dropped their Crosswords/buffers, return freed glibc heap to OS.
++        *lock(&TRIM_AT) =
++            Some(std::time::Instant::now() + std::time::Duration::from_millis(200));
++    }
++}
++
++pub(crate) fn flush_heap_trim() -> Option<std::time::Instant> {
++    #[cfg(all(target_os = "linux", target_env = "gnu"))]
++    {
++        let deadline = (*lock(&TRIM_AT))?;
++        if std::time::Instant::now() >= deadline {
++            *lock(&TRIM_AT) = None;
++            unsafe {
++                libc::malloc_trim(0);
++            }
++            None
++        } else {
++            Some(deadline)
++        }
++    }
++    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
++    {
++        None
++    }
 +}
 +
 +#[derive(PartialEq)]
@@ -1136,7 +1182,7 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +        tabs.mark_seen(route.window.is_focused);
 +        tabs.flush_parked(&mut dirty);
 +    }
-+    Workspace::save(router);
++    Workspace::mark_dirty(router);
 +    let mut hub = lock(&HUB);
 +    if hub.subscribers.is_empty() {
 +        hub.seen = None;
@@ -1425,6 +1471,15 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +    Ok(parsed)
 +}
 +
++fn reconcile_interactive(route: &mut Route<'_>) {
++    if route.window.screen.reconcile_interactive() {
++        route
++            .window
++            .winit_window
++            .set_cursor(rio_window::window::CursorIcon::Default);
++    }
++}
++
 +fn place_pane(router: &mut Router<'_>, args: &[String]) -> Result<Vec<String>, String> {
 +    let [source, kind, target, ratio, x, y, width, height, focus, tail @ ..] = args
 +    else {
@@ -1554,17 +1609,25 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +                .move_pane(id, placement, &mut screen.sugarloaf)?;
 +        (tab, id)
 +    };
++    let parked = matches!(placement, Placement::Parked) && !focus;
 +    if focus {
 +        screen.window_op(WindowOp::Focus(pane))?;
-+    } else {
++    } else if !parked {
 +        screen
 +            .context_manager
 +            .keep_only_active_context_visible(&mut screen.sugarloaf);
 +        screen.resize_top_or_bottom_line(screen.ctx().len());
 +        screen.mark_dirty();
 +    }
++    reconcile_interactive(route);
 +    changed();
-+    route.request_redraw();
++    if parked {
++        route.request_control_overlay_redraw();
++    } else if focus {
++        route.request_redraw();
++    } else {
++        route.request_control_redraw();
++    }
 +    Ok(vec![tab.to_string(), pane.to_string()])
 +}
 +
@@ -1595,7 +1658,10 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +                            continue;
 +                        };
 +                        let pane = item.context();
-+                        if pane.is_workspace_placeholder() || pane.is_remote() {
++                        if item.is_float()
++                            || pane.is_workspace_placeholder()
++                            || pane.is_remote()
++                        {
 +                            continue;
 +                        }
 +                        out.push(pane.route_id.to_string());
@@ -1618,17 +1684,14 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +            } else {
 +                WindowOp::Show(tab)
 +            })?;
-+            if let Some(island) = &mut screen.renderer.island {
-+                island.cancel_drag();
-+                island.dismiss_color_picker();
-+            }
-+            route.request_redraw();
++            reconcile_interactive(route);
++            route.request_control_redraw();
 +            Ok(Vec::new())
 +        }
 +        ("tab-hosts", [local_label, ids @ ..]) => {
 +            replace_tab_hosts(local_label, ids)?;
 +            for route in router.routes.values_mut() {
-+                route.request_overlay_redraw();
++                route.request_control_overlay_redraw();
 +            }
 +            Ok(vec![
 +                REMOTE_PROTOCOL_VERSION.into(),
@@ -1688,7 +1751,7 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +            remote.launch_target = target;
 +            remote.bound = true;
 +            changed();
-+            route.request_overlay_redraw();
++            route.request_control_overlay_redraw();
 +            Ok(Vec::new())
 +        }
 +        ("attachment-state", [pane_id, cap, generation, seq, state, activity]) => {
@@ -1710,7 +1773,7 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +            remote.activity = activity;
 +            pane.status = tab_status_for_remote(attachment, activity);
 +            changed();
-+            route.request_overlay_redraw();
++            route.request_control_overlay_redraw();
 +            Ok(Vec::new())
 +        }
 +        ("remote-action", [pane_id, cap, generation]) => {
@@ -1772,7 +1835,7 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +                route.window.screen.ctx_mut().place_bound_owner(tab);
 +            }
 +            changed();
-+            route.request_overlay_redraw();
++            route.request_control_overlay_redraw();
 +            Ok(Vec::new())
 +        }
 +        (
@@ -1821,11 +1884,12 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +                &mut screen.sugarloaf,
 +            )?;
 +            if hidden {
-+                route.request_overlay_redraw();
++                route.request_control_overlay_redraw();
 +            } else {
 +                screen.window_op(WindowOp::Style(tab, style))?;
 +                screen.window_op(WindowOp::Focus(tab))?;
-+                route.request_redraw();
++                reconcile_interactive(route);
++                route.request_control_redraw();
 +            }
 +            Ok(vec![tab.to_string(), pane.to_string()])
 +        }
@@ -1851,10 +1915,17 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +                }
 +                let status = TabStyle::default().updated("", status, "")?.status;
 +                let grid = screen.ctx_mut().grid_mut(tab).ok_or("no tab")?;
-+                grid.get_mut(node).ok_or("no pane")?.context_mut().status = status;
++                let pane = grid.get_mut(node).ok_or("no pane")?.context_mut();
++                if pane.exited
++                    || pane.exit_status.is_some()
++                    || matches!(pane.workspace, Binding::Inactive { .. })
++                {
++                    return Err("the pane's program has exited".into());
++                }
++                pane.status = status;
 +                screen.mark_dirty();
 +                changed();
-+                route.request_redraw();
++                route.request_control_redraw();
 +                return Ok(Vec::new());
 +            }
 +            let style = screen
@@ -1864,7 +1935,8 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +                .style
 +                .updated(color, status, pinned)?;
 +            screen.window_op(WindowOp::Style(tab, style))?;
-+            route.request_redraw();
++            reconcile_interactive(route);
++            route.request_control_redraw();
 +            Ok(Vec::new())
 +        }
 +        ("open-pane", [target, dir, ratio, cwd, tag, launch @ ..]) => {
@@ -1913,16 +1985,18 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +                .current_mut();
 +            opened.launch_metadata(tag, cwd, explicit, "");
 +            let pane = opened.route_id;
-+            screen.refresh_titles();
++            screen.ctx_mut().render_tab_title(tab);
 +            screen.mark_dirty();
-+            route.request_redraw();
++            reconcile_interactive(route);
++            route.request_control_redraw();
 +            Ok(vec![pane.to_string()])
 +        }
 +        ("close", [id]) => {
 +            let (route, _, _) = find(router, id)?;
 +            let screen = &mut route.window.screen;
 +            screen.window_op(WindowOp::Close(id.parse().map_err(|_| "bad id")?))?;
-+            route.request_redraw();
++            reconcile_interactive(route);
++            route.request_control_redraw();
 +            Ok(Vec::new())
 +        }
 +        ("focus", [id]) => {
@@ -1931,6 +2005,7 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +                .window
 +                .screen
 +                .window_op(WindowOp::Focus(id.parse().map_err(|_| "bad id")?))?;
++            reconcile_interactive(route);
 +            if route.window.winit_window.is_visible().unwrap_or(true) {
 +                reveal(route);
 +            } else {
@@ -1948,7 +2023,7 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +                tab,
 +                (!text.is_empty()).then(|| text.clone()),
 +            ))?;
-+            route.request_redraw();
++            route.request_control_redraw();
 +            Ok(Vec::new())
 +        }
 +        ("resize", [id, ratio]) => {
@@ -1962,7 +2037,7 @@ index 0000000000000000000000000000000000000000..f4303a55168d26ac7058f43452be3251
 +            grid.set_share(node, share, &mut screen.sugarloaf)?;
 +            changed();
 +            screen.mark_dirty();
-+            route.request_redraw();
++            route.request_control_redraw();
 +            Ok(Vec::new())
 +        }
 +        ("send", [id, text]) => {

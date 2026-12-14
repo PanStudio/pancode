@@ -31,6 +31,8 @@ type ProgramStatusMode = "off" | "query" | "on";
 
 /** How long idle must hold before the tab says so, so the gap between turns does not flicker it. */
 const IDLE_SETTLE_MS = 250;
+/** Growing retry delays for transient control transport failures (`timeout` or dropped socket). */
+const TAB_MARK_RETRY_MS = [250, 500, 1_000] as const;
 
 function programStatusMode(env: NodeJS.ProcessEnv = process.env): ProgramStatusMode {
 	if (env.PANCODE_PROGRAM_STATUS === "0" || multiplexed(env) || env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY)
@@ -87,33 +89,76 @@ function createWindowTabReport(
 	let wanted: PantermTabStatus = "idle";
 	let sent: PantermTabStatus | null = null;
 	let sending = false;
+	let disposed = false;
+	let retries = 0;
+	let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+	const clearRetry = (): void => {
+		if (retryTimer !== undefined) {
+			clearTimeout(retryTimer);
+			retryTimer = undefined;
+		}
+	};
+
 	const pump = async (): Promise<void> => {
 		if (sending) return;
 		sending = true;
-		while (sent !== wanted) {
-			const next = wanted;
-			const marked = await markPantermTab(target, next, { env });
-			if (!marked.ok && marked.kind === "refused" && target === env[PANTERM_PANE_ENV]?.trim()) {
-				const listed = await listPantermSurfaces({ env });
-				const current = listed.ok && listed.surfaces.find((s) => s.kind === "pane" && s.id === target);
-				if (current) {
-					target = current.tabId;
+		clearRetry();
+		try {
+			while (sent !== wanted) {
+				const next = wanted;
+				const marked = await markPantermTab(target, next, { env });
+				if (!marked.ok && marked.kind === "refused" && target === env[PANTERM_PANE_ENV]?.trim()) {
+					const listed = await listPantermSurfaces({ env });
+					const current = listed.ok && listed.surfaces.find((s) => s.kind === "pane" && s.id === target);
+					if (current) {
+						target = current.tabId;
+						continue;
+					}
+				}
+				if (marked.ok) {
+					sent = next;
+					retries = 0;
 					continue;
 				}
+				if (wanted !== next) {
+					retries = 0;
+					continue;
+				}
+				const transient = marked.kind === "timeout" || marked.kind === "failed";
+				const delay = TAB_MARK_RETRY_MS[retries];
+				if (!transient || disposed || delay === undefined) {
+					// Refused, missing window, disposed, or retries exhausted: do not retry further.
+					sent = next;
+					retries = 0;
+					continue;
+				}
+				retries += 1;
+				retryTimer = setTimeout(() => {
+					retryTimer = undefined;
+					void pump();
+				}, delay);
+				retryTimer.unref?.();
+				break;
 			}
-			// Any other refused or failed request is not retried: the window is gone or does not know this tab.
-			sent = next;
+		} finally {
+			sending = false;
 		}
-		sending = false;
 	};
 	void pump();
 	const unsubscribe = bus.subscribe("agent.status_changed", (payload) => {
-		wanted = tabStatusFor(payload, wanted);
+		const next = tabStatusFor(payload, wanted);
+		if (next === wanted) return;
+		wanted = next;
+		retries = 0;
+		clearRetry();
 		void pump();
 	});
 	return {
 		dispose: () => {
+			disposed = true;
 			unsubscribe();
+			clearRetry();
 			// The shell PanCode was started from can live on in this tab.
 			wanted = "idle";
 			void pump();

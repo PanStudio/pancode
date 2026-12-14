@@ -176,8 +176,13 @@ export class TerminalRegistry {
 			return;
 		}
 		if (event.type === "hidden" || event.type === "shown") {
-			if (event.type === "hidden") this.hiddenTabs.add(event.id);
-			else this.hiddenTabs.delete(event.id);
+			if (event.type === "hidden") {
+				this.hiddenTabs.add(event.id);
+				const tab = this.surfaces.get(event.id);
+				if (tab?.focused) this.surfaces.set(event.id, { ...tab, focused: false });
+			} else {
+				this.hiddenTabs.delete(event.id);
+			}
 			return;
 		}
 		const surface = event.type === "opened" ? event.surface : this.surfaces.get(event.id);

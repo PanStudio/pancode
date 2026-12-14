@@ -91,7 +91,7 @@ index 0c01d373d1bd77aa8648c16d7c92234909fc365b..56325604da0deddd0c1ae1714bb786b2
 
  /// Mode for clearing line.
 diff --git a/rio-vt/src/crosswords/mod.rs b/rio-vt/src/crosswords/mod.rs
-index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f77db9346 100644
+index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace71fd49ac 100644
 --- a/rio-vt/src/crosswords/mod.rs
 +++ b/rio-vt/src/crosswords/mod.rs
 @@ -110,6 +110,8 @@ bitflags! {
@@ -103,6 +103,15 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          const MOUSE_MODE = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits() | Self::MOUSE_REPORT_X10.bits();
          const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
                                        | Self::REPORT_EVENT_TYPES.bits()
+@@ -441,7 +443,7 @@ where
+     pub vi_mode_cursor: ViModeCursor,
+     semantic_escape_chars: String,
+     pub grid: Grid<Square>,
+-    inactive_grid: Grid<Square>,
++    inactive_grid: Option<Grid<Square>>,
+     scroll_region: Range<Line>,
+     tabs: TabStops,
+     event_proxy: U,
 @@ -484,6 +486,9 @@ where
      /// so terminals that never use the protocol never wake the embedder
      /// for it.
@@ -113,7 +122,24 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
 
      /// When the running shell command started its output (OSC 133 `C`),
      /// so `D` can report how long it ran. `None` between commands.
-@@ -558,6 +563,7 @@ impl<U: EventListener> Crosswords<U> {
+@@ -516,7 +521,6 @@ impl<U: EventListener> Crosswords<U> {
+         let cols = dimensions.columns();
+         let rows = dimensions.screen_lines();
+         let grid = Grid::new(rows, cols, scrollback_history_limit);
+-        let alt = Grid::new(rows, cols, 0);
+
+         let scroll_region = Line(0)..Line(rows as i32);
+         let semantic_escape_chars = String::from(",│`|:\"' ()[]{}<>\t\0");
+@@ -530,7 +534,7 @@ impl<U: EventListener> Crosswords<U> {
+             semantic_escape_chars,
+             selection: None,
+             grid,
+-            inactive_grid: alt,
++            inactive_grid: None,
+             active_charset: CharsetIndex::default(),
+             scroll_region,
+             event_proxy,
+@@ -558,6 +562,7 @@ impl<U: EventListener> Crosswords<U> {
              sync_update_started: None,
              program_status_enabled: false,
              program_status_seen: false,
@@ -121,7 +147,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
              command_started_at: None,
              modify_other_keys: 0,
              keyboard_mode_stack: Default::default(),
-@@ -578,6 +584,22 @@ impl<U: EventListener> Crosswords<U> {
+@@ -578,6 +583,22 @@ impl<U: EventListener> Crosswords<U> {
          self.program_status_enabled = enabled;
      }
 
@@ -144,7 +170,136 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
      pub fn set_grapheme_clustering(&mut self, enabled: bool) {
          self.grapheme_clustering_default = enabled;
          self.mode.set(Mode::GRAPHEME_CLUSTER, enabled);
-@@ -2830,6 +2852,10 @@ impl<U: EventListener> Crosswords<U> {
+@@ -910,13 +931,17 @@ impl<U: EventListener> Crosswords<U> {
+
+         let is_alt = self.mode.contains(Mode::ALT_SCREEN);
+         self.grid.track_reflow_remap = active_has_placements;
+-        self.inactive_grid.track_reflow_remap = inactive_has_placements;
+         self.grid.resize(!is_alt, num_lines, num_cols);
+-        self.inactive_grid.resize(is_alt, num_lines, num_cols);
+         self.grid.track_reflow_remap = false;
+-        self.inactive_grid.track_reflow_remap = false;
+         let active_remap = self.grid.reflow_remap.take();
+-        let inactive_remap = self.inactive_grid.reflow_remap.take();
++        let inactive_remap = if let Some(inactive) = &mut self.inactive_grid {
++            inactive.track_reflow_remap = inactive_has_placements;
++            inactive.resize(is_alt, num_lines, num_cols);
++            inactive.track_reflow_remap = false;
++            inactive.reflow_remap.take()
++        } else {
++            None
++        };
+
+         // Invalidate selection and tabs only when necessary.
+         if old_cols != num_cols {
+@@ -1010,9 +1035,11 @@ impl<U: EventListener> Crosswords<U> {
+                 self.send_graphics_updates();
+             }
+         }
+-        if let Some(remap) = &inactive_remap {
+-            let max_abs = self.inactive_grid.lines_evicted() as i64
+-                + self.inactive_grid.total_lines() as i64;
++        if let (Some(remap), Some(inactive_grid)) =
++            (&inactive_remap, self.inactive_grid.as_ref())
++        {
++            let max_abs = inactive_grid.lines_evicted() as i64
++                + inactive_grid.total_lines() as i64;
+             let inactive = &mut self.graphics.kitty_inactive_screen;
+             for p in inactive.kitty_placements.values_mut() {
+                 if let Some(abs) = remap.remap_abs(p.dest_row) {
+@@ -2477,35 +2504,38 @@ impl<U: EventListener> Crosswords<U> {
+     }
+
+     pub fn swap_alt(&mut self) {
+-        if !self.mode.contains(Mode::ALT_SCREEN) {
++        let entering_alt = !self.mode.contains(Mode::ALT_SCREEN);
++        if entering_alt {
++            let inactive = self.inactive_grid.get_or_insert_with(|| {
++                Grid::new(self.grid.screen_lines(), self.grid.columns(), 0)
++            });
+             // Set alt screen cursor to the current primary screen cursor.
+-            self.inactive_grid.cursor = self.grid.cursor.clone();
++            inactive.cursor = self.grid.cursor.clone();
+
+             // Style ids are local to a grid's table too: the cloned
+             // template carries a primary-table id, so force the
+             // `sync_template_style` below to re-intern `pending_style`
+             // (the id-independent value) into the alt table.
+-            self.inactive_grid.cursor.style_dirty = true;
++            inactive.cursor.style_dirty = true;
+
+             // Extras ids are local to a grid's table. If the template
+             // carries a hyperlink (OSC 8 open across the screen
+             // switch), re-intern it into the alt table; a foreign id
+             // would resolve against the wrong table on every cell the
+             // alt screen writes.
+-            if let Some(id) = self.inactive_grid.cursor.template.extras_id() {
++            if let Some(id) = inactive.cursor.template.extras_id() {
+                 let hyperlink = self
+                     .grid
+                     .extras_table
+                     .get(id)
+                     .and_then(|extras| extras.hyperlink.clone());
+                 let new_id = hyperlink.map(|hyperlink| {
+-                    self.inactive_grid
+-                        .alloc_extras(crate::crosswords::square::Extras {
+-                            hyperlink: Some(hyperlink),
+-                            ..Default::default()
+-                        })
++                    inactive.alloc_extras(crate::crosswords::square::Extras {
++                        hyperlink: Some(hyperlink),
++                        ..Default::default()
++                    })
+                 });
+-                self.inactive_grid
++                inactive
+                     .cursor
+                     .template
+                     .set_extras_id(new_id.filter(|&id| id != 0));
+@@ -2515,13 +2545,15 @@ impl<U: EventListener> Crosswords<U> {
+             self.grid.saved_cursor = self.grid.cursor.clone();
+
+             // Reset alternate screen contents.
+-            self.inactive_grid.sync_template_style();
+-            self.inactive_grid.reset_region(..);
++            inactive.sync_template_style();
++            inactive.reset_region(..);
+
+             // The alt screen starts blank: sixel/iTerm2 placements
+             // stashed from a previous alt session die with its
+-            // contents (DEC grid-plane semantics; kitty state
+-            // intentionally persists per screen).
++            // contents (DEC grid-plane semantics; non-virtual kitty
++            // placements are dropped with the alt grid on exit to match
++            // kitty's mode-1049 `alt_grman.clear(true)`, while kitty
++            // images and virtual placements persist per screen).
+             let stale = &mut self.graphics.kitty_inactive_screen;
+             if !stale.atlas_placements.is_empty() {
+                 let keys: Vec<u64> = stale.atlas_key_refs.keys().copied().collect();
+@@ -2546,7 +2578,21 @@ impl<U: EventListener> Crosswords<U> {
+             &mut self.inactive_keyboard_mode_idx,
+         );
+
+-        mem::swap(&mut self.grid, &mut self.inactive_grid);
++        if entering_alt {
++            mem::swap(
++                &mut self.grid,
++                self.inactive_grid
++                    .as_mut()
++                    .expect("alt grid allocated on entry"),
++            );
++        } else if let Some(primary) = self.inactive_grid.take() {
++            // Leaving alt screen restores the primary grid and drops the
++            // discarded alt grid along with its non-virtual kitty placements
++            // (matching kitty's mode-1049 `alt_grman.clear(true)` so no
++            // placement outlives the grid whose `lines_evicted` anchored it).
++            self.grid = primary;
++            self.graphics.kitty_placements.clear();
++        }
+         self.mode ^= Mode::ALT_SCREEN;
+         self.selection = None;
+
+@@ -2830,6 +2876,10 @@ impl<U: EventListener> Crosswords<U> {
  }
 
  impl<U: EventListener> Handler for Crosswords<U> {
@@ -155,7 +310,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
      #[inline]
      fn set_mode(&mut self, mode: AnsiMode) {
          let mode = match mode {
-@@ -2978,6 +3004,13 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -2978,6 +3028,13 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  self.mode.insert(Mode::SYNC_UPDATE);
                  self.sync_update_started = Some(crate::time::Instant::now());
              }
@@ -169,7 +324,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          }
      }
 
-@@ -3047,6 +3080,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3047,6 +3104,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
              }
              NamedPrivateMode::GraphemeCluster => self.mode.remove(Mode::GRAPHEME_CLUSTER),
              NamedPrivateMode::SyncUpdate => self.end_sync_update(),
@@ -179,7 +334,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          }
      }
 
-@@ -3105,6 +3141,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3105,6 +3165,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  NamedPrivateMode::SyncUpdate => {
                      self.mode.contains(Mode::SYNC_UPDATE).into()
                  }
@@ -189,7 +344,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
                  NamedPrivateMode::ColumnMode => ModeState::NotSupported,
              },
              PrivateMode::Unknown(_) => ModeState::NotSupported,
-@@ -3272,6 +3311,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3272,6 +3335,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn push_title(&mut self) {
@@ -199,7 +354,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          trace!("Pushing '{:?}' onto title stack", self.title);
 
          if self.title_stack.len() >= TITLE_STACK_MAX_DEPTH {
-@@ -3287,6 +3329,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3287,6 +3353,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn pop_title(&mut self) {
@@ -209,7 +364,24 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          trace!("Attempting to pop title from stack...");
 
          if let Some(popped) = self.title_stack.pop() {
-@@ -3570,7 +3615,15 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3433,12 +3502,14 @@ impl<U: EventListener> Handler for Crosswords<U> {
+     #[inline]
+     fn reset_state(&mut self) {
+         if self.mode.contains(Mode::ALT_SCREEN) {
+-            std::mem::swap(&mut self.grid, &mut self.inactive_grid);
++            if let Some(primary) = self.inactive_grid.take() {
++                self.grid = primary;
++            }
+         }
++        self.inactive_grid = None;
+         self.active_charset = Default::default();
+         self.cursor_shape = self.default_cursor_shape;
+         self.grid.reset();
+-        self.inactive_grid.reset();
+         self.scroll_region = Line(0)..Line(self.grid.screen_lines() as i32);
+         self.tabs = TabStops::new(self.grid.columns());
+         self.title_stack = Vec::new();
+@@ -3570,7 +3641,15 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn set_title(&mut self, title: Option<String>) {
@@ -226,7 +398,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          if title != self.title {
              self.title = title;
              self.event_proxy.send_event(
-@@ -3581,12 +3634,17 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3581,12 +3660,17 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn set_progress_report(&mut self, report: crate::event::ProgressReport) {
@@ -247,7 +419,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
              return;
          }
          self.program_status_seen = true;
-@@ -3597,7 +3655,7 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3597,7 +3681,7 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn report_program_status_support(&mut self, terminator: &str) {
@@ -256,7 +428,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
              return;
          }
          // The reply only ever carries this fixed list, never anything a
-@@ -3611,6 +3669,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3611,6 +3695,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn prompt_start(&mut self) {
@@ -266,7 +438,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          // A running command stays open across `A`: a program that
          // draws prompts of its own (a shell on an `ssh` host, a nested
          // shell) must not make the shell's eventual `D` go unreported.
-@@ -3625,12 +3686,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3625,12 +3712,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn command_start(&mut self) {
@@ -285,7 +457,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          // Without a `C` there is no command to report: the shell is
          // closing a command line it never ran, or marks only ends.
          let Some(started) = self.command_started_at.take() else {
-@@ -3647,6 +3714,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3647,6 +3740,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn set_current_directory(&mut self, path: Option<std::path::PathBuf>) {
@@ -295,7 +467,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          trace!("Setting working directory {:?}", path);
          if self.current_directory == path {
              return;
-@@ -3699,6 +3769,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3699,6 +3795,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      /// Store data into clipboard.
      #[inline]
      fn clipboard_store(&mut self, clipboard: u8, base64: &[u8]) {
@@ -305,7 +477,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          let clipboard_type = match clipboard {
              b'c' => ClipboardType::Clipboard,
              b'p' | b's' => ClipboardType::Selection,
-@@ -4120,8 +4193,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4120,8 +4219,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[inline]
      fn report_version(&mut self) {
          trace!("Reporting terminal version (XTVERSION)");
@@ -317,7 +489,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          self.event_proxy
              .send_event(RioEvent::PtyWrite(self.route_id, text), self.window_id);
      }
-@@ -4383,6 +4457,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4383,6 +4483,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn set_hyperlink(&mut self, hyperlink: Option<Hyperlink>) {
@@ -327,7 +499,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          // OSC 8 hyperlinks live in `Grid::extras_table` after the cell
          // repack. Setting one allocates a side-table slot holding the
          // Hyperlink and stores its id on the cursor template, so every
-@@ -4451,12 +4528,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4451,12 +4554,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn bell(&mut self) {
@@ -346,7 +518,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          self.event_proxy.send_event(
              RioEvent::DesktopNotification { title, body },
              self.window_id,
-@@ -4470,6 +4553,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4470,6 +4579,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn clipboard_load(&mut self, clipboard: u8, terminator: &str) {
@@ -356,7 +528,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          let clipboard_type = match clipboard {
              b'c' => ClipboardType::Clipboard,
              b'p' | b's' => ClipboardType::Selection,
-@@ -4771,6 +4857,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4771,6 +4883,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn sixel_graphic_start(&mut self, params: &Params) {
@@ -366,7 +538,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          let palette = self.graphics.sixel_shared_palette.take();
          self.graphics.sixel_parser = Some(Box::new(sixel::Parser::new(params, palette)));
      }
-@@ -4818,6 +4907,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4818,6 +4933,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
          palette: Option<Vec<ColorRgb>>,
          cursor_movement: Option<u8>,
      ) {
@@ -376,7 +548,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          debug!(
              "insert_graphic called: id={}, {}x{}, format={:?}, cursor_movement={:?}",
              graphic.id.get(),
-@@ -5471,6 +5563,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -5471,6 +5589,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
          width: u8,
          layout: rio_graphics::glyph_layout::GlyphLayout,
      ) -> Result<(), crate::ansi::glyph_protocol::RegisterError> {
@@ -386,7 +558,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          use crate::ansi::glyph_protocol::{is_pua, GlyphPayload, RegisterError};
          use rio_graphics::glyph::glyf_decode;
          use rio_graphics::glyph::glyph_registry::{
-@@ -5592,6 +5687,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -5592,6 +5713,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[cfg(feature = "graphics")]
      #[cfg(feature = "graphics")]
      fn glyph_clear(&mut self, cp: Option<u32>) {
@@ -396,7 +568,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          // Nothing to clear if nothing was ever registered.
          let Some(registry) = self.glyph_registry.as_ref() else {
              return;
-@@ -5606,6 +5704,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -5606,6 +5730,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn glyph_query(&mut self, cp: u32) {
@@ -406,7 +578,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          // Defer to the frontend: only it has access to both the per-
          // route registry and the FontLibrary, so only it can compute
          // the System / Glossary / Both bits accurately. The frontend
-@@ -5624,6 +5725,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -5624,6 +5751,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      fn kitty_chunking_state_mut(
          &mut self,
      ) -> Option<&mut crate::ansi::kitty_graphics_protocol::KittyGraphicsState> {
@@ -416,7 +588,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
          Some(&mut self.graphics.kitty_chunking_state)
      }
  }
-@@ -8444,17 +8548,17 @@ mod tests {
+@@ -8444,17 +8574,17 @@ mod tests {
          // Verify the event is PtyWrite with the correct format
          match &captured_events[0] {
              RioEvent::PtyWrite(_route_id, text) => {
@@ -439,7 +611,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..dca72670ffd3efbfbe217ed680b5256f
                  assert_eq!(
                      text, &expected,
                      "XTVERSION response should match expected format"
-@@ -9755,6 +9859,81 @@ mod tests {
+@@ -9755,6 +9885,81 @@ mod tests {
          assert!(!cw.mode().contains(Mode::GRAPHEME_CLUSTER));
      }
 
@@ -707,10 +879,22 @@ index 54f59a8b4740e619fb4ed9b731809a081d8be358..f4d63f1772eb02cb10661878814ea926
              },
              ('u', [b'?']) => handler.report_keyboard_mode(),
 diff --git a/rio-vt/src/performer/mod.rs b/rio-vt/src/performer/mod.rs
-index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..dec2c449755a77e6414d527793f71e4b2bef981c 100644
+index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..6f619a9cea5f781ee65f389edec4ef7c334764f4 100644
 --- a/rio-vt/src/performer/mod.rs
 +++ b/rio-vt/src/performer/mod.rs
-@@ -264,7 +264,11 @@ where
+@@ -64,6 +64,11 @@ where
+
+ #[cfg(feature = "pty")]
+ const READ_BUFFER_SIZE: usize = 0x10_0000;
++/// Idle per-pane read buffer size. Any full read ramps immediately to
++/// `READ_CHUNK`, and draining returns to this floor so hundreds of idle or
++/// parked panes do not each pin 64 KiB.
++#[cfg(feature = "pty")]
++const IDLE_READ_BUFFER: usize = 4096;
+ /// Max bytes per read(2). Draining the whole tty queue in one giant
+ /// read and then parking in poll serializes against the writer;
+ /// reading in bounded chunks, with a parse between chunks, keeps the
+@@ -264,7 +269,11 @@ where
      /// throughput; the confirming read that ends a burst costs a
      /// single `EAGAIN`.
      #[inline]
@@ -723,21 +907,37 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..dec2c449755a77e6414d527793f71e4b
          let mut unprocessed = 0;
          let mut processed = 0;
          let mut result = Ok(ReadOutcome::Budget);
-@@ -275,6 +279,13 @@ where
+@@ -275,8 +284,19 @@ where
          let mut held_before = None;
 
          loop {
 +            // Unparsed bytes pile up only while the terminal lock is
 +            // contended: grow toward the limit then, so an idle pane
-+            // holds one chunk instead of the whole megabyte.
-+            if unprocessed + READ_CHUNK > buf.len() && buf.len() < READ_BUFFER_SIZE {
-+                buf.resize((buf.len() * 2).min(READ_BUFFER_SIZE), 0);
++            // holds `IDLE_READ_BUFFER` instead of 64 KiB or the whole megabyte.
++            if unprocessed > 0
++                && unprocessed + READ_CHUNK > buf.len()
++                && buf.len() < READ_BUFFER_SIZE
++            {
++                buf.resize((buf.len() * 2).max(READ_CHUNK).min(READ_BUFFER_SIZE), 0);
 +            }
 +
              // Read from the PTY.
              let cap = (unprocessed + READ_CHUNK).min(buf.len());
++            let space = cap - unprocessed;
              let stopped = match self.pty.reader().read(&mut buf[unprocessed..cap]) {
-@@ -305,7 +316,7 @@ where
+                 Ok(0) => {
+                     result = Ok(ReadOutcome::Closed);
+@@ -284,6 +304,9 @@ where
+                 }
+                 Ok(got) => {
+                     unprocessed += got;
++                    if got == space && buf.len() < READ_CHUNK {
++                        buf.resize(READ_CHUNK, 0);
++                    }
+                     false
+                 }
+                 Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+@@ -305,7 +328,7 @@ where
                  Some(terminal) => terminal,
                  None => terminal.insert(match self.terminal.try_lock_unfair() {
                      // Force block if we are at the buffer size limit.
@@ -746,25 +946,25 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..dec2c449755a77e6414d527793f71e4b
                          self.terminal.lock_unfair()
                      }
                      None => continue,
-@@ -327,6 +338,12 @@ where
+@@ -327,6 +350,12 @@ where
              }
          }
 
 +        // Give a burst's growth back once the PTY is drained.
-+        if buf.len() > READ_CHUNK && !matches!(result, Ok(ReadOutcome::Budget)) {
-+            buf.truncate(READ_CHUNK);
++        if buf.len() > IDLE_READ_BUFFER && !matches!(result, Ok(ReadOutcome::Budget)) {
++            buf.truncate(IDLE_READ_BUFFER);
 +            buf.shrink_to_fit();
 +        }
 +
          // Notify renderer that new damage is available.
          // Only send if no event is already in flight: the renderer will
          // extract all accumulated damage when it locks the terminal.
-@@ -401,14 +418,18 @@ where
+@@ -401,14 +430,18 @@ where
      pub fn spawn(mut self) -> JoinHandle<(Self, State)> {
          spawn_named("PTY reader", move || {
              let mut state = State::default();
 -            let mut buf = [0u8; READ_BUFFER_SIZE];
-+            let mut buf = vec![0u8; READ_CHUNK];
++            let mut buf = vec![0u8; IDLE_READ_BUFFER];
              let reason = self.run(&mut state, &mut buf);
              self.finish(&mut state, &mut buf, reason);
              (self, state)
@@ -780,16 +980,19 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..dec2c449755a77e6414d527793f71e4b
          let mut tokens = (0..).map(Into::into);
 
          // The channel is drained to empty on every wakeup, which clears
-@@ -438,6 +459,8 @@ where
+@@ -436,8 +469,10 @@ where
+         self.pty
+             .register(&self.poll, &mut tokens, Ready::readable(), poll_opts)?;
 
-         let mut events = Events::with_capacity(1024);
+-        let mut events = Events::with_capacity(1024);
++        let mut events = Events::with_capacity(16);
          let mut last_interest = Ready::readable();
 +        #[cfg(target_os = "linux")]
 +        let mut pty_closed = false;
 
          loop {
              // Wakeup the event loop when a synchronized update timeout was reached.
-@@ -497,10 +520,37 @@ where
+@@ -497,10 +532,37 @@ where
                          let hung_up = false;
                          // HUP can accompany unread final output.
                          if event.readiness().is_readable() || hung_up {
@@ -829,7 +1032,7 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..dec2c449755a77e6414d527793f71e4b
                              self.pty_write(state)?;
                          }
                      }
-@@ -509,13 +559,19 @@ where
+@@ -509,13 +571,19 @@ where
              }
 
              // Update the PTY registration when write interest changed.
@@ -856,7 +1059,7 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..dec2c449755a77e6414d527793f71e4b
              }
          }
      }
-@@ -524,7 +580,7 @@ where
+@@ -524,7 +592,7 @@ where
      fn finish(
          &mut self,
          state: &mut State,

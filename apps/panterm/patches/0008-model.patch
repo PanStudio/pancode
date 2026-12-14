@@ -171,10 +171,10 @@ index 0000000000000000000000000000000000000000..b0e732d0876d1f4a53d7679e8206c587
 +}
 diff --git a/frontends/rioterm/src/context/lifecycle.rs b/frontends/rioterm/src/context/lifecycle.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e6fd060be3d7b2910af919228346a549a2a27501
+index 0000000000000000000000000000000000000000..9f2979793e78a60cc0b475eb8be3af3e1c99c06b
 --- /dev/null
 +++ b/frontends/rioterm/src/context/lifecycle.rs
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,358 @@
 +use super::*;
 +
 +impl<T: EventListener> Context<T> {
@@ -226,7 +226,11 @@ index 0000000000000000000000000000000000000000..e6fd060be3d7b2910af919228346a549
 +            if grid.len() == 1 {
 +                grid.style.pinned = false;
 +                if last {
-+                    grid.current_mut().messenger.shutdown();
++                    let pane = grid.current_mut();
++                    // Mark already held so CloseTerminal skips hold_notice_for_close
++                    // even under hold=true or if ChildExited(SIGHUP) arrives first.
++                    pane.exited = true;
++                    pane.messenger.shutdown();
 +                    self.event_proxy
 +                        .send_event(RioEvent::CloseTerminal(id), self.window_id);
 +                    continue;
@@ -244,8 +248,15 @@ index 0000000000000000000000000000000000000000..e6fd060be3d7b2910af919228346a549
 +        if let Some(item) = self.get_by_route_id(route_id) {
 +            let pane = item.context_mut();
 +            pane.release_views();
-+            pane.exit_status =
-+                Some(crate::panterm_exit::ChildExitStatus::from_raw(raw_status));
++            let exit = crate::panterm_exit::ChildExitStatus::from_raw(raw_status);
++            pane.exit_status = Some(exit);
++            if !pane.is_remote() && !pane.exited {
++                pane.status = if exit == crate::panterm_exit::ChildExitStatus::Success {
++                    crate::panterm_tab::TabStatus::Done
++                } else {
++                    crate::panterm_tab::TabStatus::Failed
++                };
++            }
 +            if let Some(remote) = pane.remote.as_mut() {
 +                // Revoke capability on exit so it can never be reused.
 +                remote.revoke_capability();
@@ -273,19 +284,23 @@ index 0000000000000000000000000000000000000000..e6fd060be3d7b2910af919228346a549
 +            self.len() == 1 && !self.hidden_tabs().is_empty() && !self.is_parked(tab);
 +        let grid = self.grid_mut(tab)?;
 +        let exit_status = grid.get(node)?.val.exit_status;
++        let other_live = grid
++            .contexts()
++            .values()
++            .any(|item| item.val.route_id != route_id && item.val.has_live_child());
 +        let remote_hold = if let Some(item) = grid.get_by_route_id(route_id) {
 +            let pane = item.context_mut();
 +            if let Some(remote) = pane.remote.as_mut() {
 +                remote.revoke_capability();
-+                if remote.attachment == AttachmentState::Ended {
++                let (status, notice) = if remote.attachment == AttachmentState::Ended {
 +                    // Never automatically restart ended sessions.
 +                    let status =
 +                        tab_status_for_remote(remote.attachment, remote.activity);
-+                    Some((
++                    (
 +                        status,
 +                        "Session ended. Press Enter for a new session or close the tab."
 +                            .to_string(),
-+                    ))
++                    )
 +                } else {
 +                    // Lost link or launcher exit: retain even unpinned panes and keep
 +                    // the last confirmed target (including host-only prebind) for Reattach.
@@ -300,28 +315,35 @@ index 0000000000000000000000000000000000000000..e6fd060be3d7b2910af919228346a549
 +                        .unwrap_or("Disconnected · status unknown");
 +                    let status =
 +                        tab_status_for_remote(remote.attachment, remote.activity);
-+                    Some((status, format!("{banner}. Press Enter to reattach.")))
-+                }
++                    (status, format!("{banner}. Press Enter to reattach."))
++                };
++                pane.status = status;
++                Some(notice)
 +            } else {
 +                None
 +            }
 +        } else {
 +            None
 +        };
-+        if let Some((status, notice)) = remote_hold {
-+            grid.style.status = status;
++        if let Some(notice) = remote_hold {
++            if !other_live {
++                grid.style.status = crate::panterm_tab::TabStatus::Idle;
++            }
 +            return Some(notice);
++        }
++        use crate::panterm_exit::{exit_description, ChildExitStatus};
++        use crate::panterm_tab::TabStatus;
++        if !other_live {
++            grid.style.status = TabStatus::Idle;
 +        }
 +        let pane = grid.get_mut(node)?.context_mut();
 +        if let Binding::Opening(target) = &pane.workspace {
 +            // The child never confirmed a bind. Keep the original reference
 +            // and the child's diagnostic, including for an unpinned tab.
 +            pane.workspace = Binding::Failed(target.clone());
-+            grid.style.status = crate::panterm_tab::TabStatus::Failed;
++            pane.status = TabStatus::Failed;
 +            return Some("Could not resume. Press Enter to retry.".into());
 +        }
-+        use crate::panterm_exit::{exit_description, ChildExitStatus};
-+        use crate::panterm_tab::TabStatus;
 +        let status = if exit_status == Some(ChildExitStatus::Success) {
 +            TabStatus::Done
 +        } else {
@@ -331,9 +353,6 @@ index 0000000000000000000000000000000000000000..e6fd060be3d7b2910af919228346a549
 +            pane.status = status;
 +        }
 +        if pane.command && !pane.exited {
-+            if grid.len() == 1 {
-+                grid.style.status = status;
-+            }
 +            return Some(format!(
 +                "{} Close the pane to dismiss it.",
 +                exit_description(exit_status)
@@ -343,9 +362,6 @@ index 0000000000000000000000000000000000000000..e6fd060be3d7b2910af919228346a549
 +            return Some("Process exited. Hidden work is still running.".into());
 +        }
 +        if grid.style.pinned && grid.len() == 1 {
-+            if !grid.current().exited && grid.style.status != TabStatus::Failed {
-+                grid.style.status = status;
-+            }
 +            return Some(format!(
 +                "{} Unpin the tab to close it.",
 +                exit_description(exit_status)
@@ -471,6 +487,7 @@ index 0000000000000000000000000000000000000000..e6fd060be3d7b2910af919228346a549
 +                return false;
 +            }
 +            self.routes.remove(&route_id);
++            self.render_tab_title(tab);
 +            if self.current_grid().tab_id == tab {
 +                self.sync_current_route();
 +            }
@@ -1072,10 +1089,10 @@ index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2
 +}
 diff --git a/frontends/rioterm/src/context/placement.rs b/frontends/rioterm/src/context/placement.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..564eb4fb178add4f9979b96e760bf7653619e575
+index 0000000000000000000000000000000000000000..1362336863e13d7569ffb3599b4ff69f3796b1c6
 --- /dev/null
 +++ b/frontends/rioterm/src/context/placement.rs
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,278 @@
 +use super::panterm::{PaneId, Placement, TabId};
 +use super::*;
 +use taffy::NodeId;
@@ -1348,6 +1365,8 @@ index 0000000000000000000000000000000000000000..564eb4fb178add4f9979b96e760bf765
 +            pane.tab_id = ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
 +            self.singleton(pane, place == Placement::Parked, "", sugarloaf)
 +        };
++        self.render_tab_title(source);
++        self.render_tab_title(tab);
 +        self.sync_current_route();
 +        Ok(tab)
 +    }
@@ -3064,10 +3083,10 @@ index 0000000000000000000000000000000000000000..daf8c165379e85d3ef881af8aca9beab
 +}
 diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..037b98816ee1a03ac3633782910c3a8830d24f08
+index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b3898c7bc
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
-@@ -0,0 +1,768 @@
+@@ -0,0 +1,797 @@
 +//! One checkpoint per control owner. Restored tabs have no PTY until a person
 +//! chooses Resume or Reattach. The file is data, never a launch command,
 +//! capability, ticket, or environment.
@@ -3082,9 +3101,13 @@ index 0000000000000000000000000000000000000000..037b98816ee1a03ac3633782910c3a88
 +use serde::{Deserialize, Serialize};
 +use std::io::{self, Read, Write};
 +use std::path::{Path, PathBuf};
++use std::sync::Mutex;
++use std::time::{Duration, Instant};
 +
 +const FILE: &str = "workspace.json";
 +const TEMP: &str = ".workspace.json.tmp.";
++const SAVE_DEBOUNCE: Duration = Duration::from_millis(150);
++static DIRTY_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 +const MAX_BYTES: u64 = 1 << 20;
 +const MAX_TABS: usize = 128;
 +const MAX_PANES_PER_TAB: usize = 16;
@@ -3675,7 +3698,32 @@ index 0000000000000000000000000000000000000000..037b98816ee1a03ac3633782910c3a88
 +        Ok(Self { dir, saved })
 +    }
 +
++    pub fn mark_dirty(router: &mut Router<'_>) {
++        if router.workspace.is_some() {
++            let mut slot = DIRTY_SINCE.lock().unwrap_or_else(|e| e.into_inner());
++            slot.get_or_insert_with(Instant::now);
++        }
++    }
++
++    pub fn flush_due(router: &mut Router<'_>) -> Option<Instant> {
++        if router.workspace.is_none() {
++            *DIRTY_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
++            return None;
++        }
++        let deadline = {
++            let slot = DIRTY_SINCE.lock().unwrap_or_else(|e| e.into_inner());
++            (*slot).map(|since| since + SAVE_DEBOUNCE)?
++        };
++        if Instant::now() >= deadline {
++            Self::save(router);
++            None
++        } else {
++            Some(deadline)
++        }
++    }
++
 +    pub fn save(router: &mut Router<'_>) {
++        *DIRTY_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 +        let Some(workspace) = &mut router.workspace else {
 +            return;
 +        };

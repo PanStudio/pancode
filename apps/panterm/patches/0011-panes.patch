@@ -7,10 +7,10 @@ Subject: [PATCH] panterm: own tiled and floating pane geometry, drawing and
 
 diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f08c62c59b7b02ac872f4f9176ff083a8f1006b3
+index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c245a2832
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,339 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, FloatingPane};
 +
@@ -151,6 +151,15 @@ index 0000000000000000000000000000000000000000..f08c62c59b7b02ac872f4f9176ff083a
 +                .renderable_content
 +                .pending_update
 +                .set_dirty();
++        }
++        if !self.tag.is_empty()
++            && item.val.tag == self.tag
++            && !self.inner.values().any(|other| other.val.tag == self.tag)
++        {
++            self.tag = self
++                .get(self.title_node())
++                .map(|i| i.val.tag.clone())
++                .unwrap_or_default();
 +        }
 +        sugarloaf.clear_image_overlays_for(item.val.rich_text_id);
 +        Ok(item.val)
@@ -334,6 +343,11 @@ index 0000000000000000000000000000000000000000..f08c62c59b7b02ac872f4f9176ff083a
 +        nodes.retain(|node| !self.inner[node].is_float());
 +        nodes.extend(self.floats.iter().map(|f| f.node));
 +        nodes
++    }
++
++    pub fn has_border(&self, border: &PanelBorder) -> bool {
++        self.tree.parent(border.left_or_top).is_some()
++            && self.tree.parent(border.right_or_bottom).is_some()
 +    }
 +}
 diff --git a/frontends/rioterm/src/layout/panterm_share.rs b/frontends/rioterm/src/layout/panterm_share.rs
@@ -638,10 +652,10 @@ index 0000000000000000000000000000000000000000..7d7778943dc14001520f625168c2022c
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/chrome.rs b/frontends/rioterm/src/screen/panterm/chrome.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e0e36dea3124974f5489b9c2e4064a5ba34547d0
+index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef0a574031
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/chrome.rs
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,315 @@
 +use super::*;
 +use crate::context::StripSlot;
 +use crate::crosswords::Mode;
@@ -721,8 +735,7 @@ index 0000000000000000000000000000000000000000..e0e36dea3124974f5489b9c2e4064a5b
 +                pane.workspace =
 +                    crate::panterm_workspace::Binding::Failed(target.clone());
 +            }
-+            self.context_manager.current_grid_mut().style.status =
-+                crate::panterm_tab::TabStatus::Failed;
++            pane.status = crate::panterm_tab::TabStatus::Failed;
 +        }
 +        self.mark_dirty();
 +    }
@@ -1071,10 +1084,10 @@ index 0000000000000000000000000000000000000000..f89ab0627d5ad5750960fb200c7b8609
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/floating.rs b/frontends/rioterm/src/screen/panterm/floating.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c66652f26c80e93fa45aa5c49ce977bd640925e2
+index 0000000000000000000000000000000000000000..520d5d5b11f7acfb5470f2d84f811eeaf8643fec
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/floating.rs
-@@ -0,0 +1,387 @@
+@@ -0,0 +1,397 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, PaneId, Placement, TabId, WindowOp};
 +use crate::renderer::island::{self, ISLAND_HEIGHT};
@@ -1104,6 +1117,18 @@ index 0000000000000000000000000000000000000000..c66652f26c80e93fa45aa5c49ce977bd
 +}
 +
 +impl FloatDrag {
++    pub(super) fn matches(
++        self,
++        grid: &crate::layout::ContextGrid<rio_backend::event::EventProxy>,
++    ) -> bool {
++        grid.tab_id == self.tab
++            && grid.current().route_id == self.pane
++            && grid
++                .contexts()
++                .get(&grid.current)
++                .is_some_and(|item| item.is_float())
++    }
++
 +    fn update(self, point: [f32; 2], size: [f32; 2], min: [f32; 2]) -> FloatRect {
 +        let mut rect = self.rect;
 +        for i in 0..2 {
@@ -1303,11 +1328,9 @@ index 0000000000000000000000000000000000000000..c66652f26c80e93fa45aa5c49ce977bd
 +                self.mouse.raw_y = position.y;
 +                self.mouse.inside_window = true;
 +                let grid = self.ctx().current_grid();
-+                if grid.tab_id != drag.tab
-+                    || grid.current().route_id != drag.pane
-+                    || !grid.contexts()[&grid.current].is_float()
-+                {
++                if !drag.matches(grid) {
 +                    self.float_drag = None;
++                    window.set_cursor(CursorIcon::Default);
 +                    self.mark_dirty();
 +                    return true;
 +                }
@@ -1464,10 +1487,10 @@ index 0000000000000000000000000000000000000000..c66652f26c80e93fa45aa5c49ce977bd
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8b754c5028dbb4fa86f0e54fa76cd5289c6141b3
+index 0000000000000000000000000000000000000000..9fd7d621b2c1c76b06c9352caf03d11a0b98339a
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,102 @@
 +mod chrome;
 +mod commands;
 +mod floating;
@@ -1512,6 +1535,44 @@ index 0000000000000000000000000000000000000000..8b754c5028dbb4fa86f0e54fa76cd528
 +        }
 +    }
 +
++    /// Cancel active drags, pointer capture and open strip menus when the window loses focus.
++    pub(crate) fn on_window_blur(&mut self) -> bool {
++        let dragged =
++            self.float_drag.take().is_some() | self.resize_state.take().is_some();
++        if let Some(island) = &mut self.renderer.island {
++            if island.is_dragging() {
++                island.cancel_drag();
++            }
++            island.captured_button = None;
++            island.menu = None;
++            island.menu_owner = None;
++        }
++        dragged
++    }
++
++    /// Cancel only active drags, menus and pickers whose target tab or pane
++    /// was removed, moved or lost the screen; keep unrelated interactions alive.
++    pub fn reconcile_interactive(&mut self) -> bool {
++        let grid = self.context_manager.current_grid();
++        let mut cancelled_drag = false;
++        if let Some(drag) = self.float_drag {
++            if !drag.matches(grid) {
++                self.float_drag = None;
++                cancelled_drag = true;
++            }
++        }
++        if let Some(state) = self.resize_state {
++            if grid.tab_id != state.tab_id || !grid.has_border(&state.border) {
++                self.resize_state = None;
++                cancelled_drag = true;
++            }
++        }
++        if let Some(island) = &mut self.renderer.island {
++            island.reconcile_interactive(&self.context_manager);
++        }
++        cancelled_drag
++    }
++
 +    /// Called before Rio dispatch. CursorMoved carries the new position;
 +    /// consume the event only when the window owns it.
 +    pub fn panterm_input(
@@ -1523,6 +1584,7 @@ index 0000000000000000000000000000000000000000..8b754c5028dbb4fa86f0e54fa76cd528
 +        if self.float_drag.is_some() {
 +            if self.window_overlay_active() {
 +                self.float_drag = None;
++                window.set_cursor(rio_window::window::CursorIcon::Default);
 +                self.mark_dirty();
 +            } else if self.captured_pointer(event, window) {
 +                return true;

@@ -353,6 +353,28 @@ async function programFor(
 	};
 }
 
+function isPermanentChannelFailure(why: PantermControlFailure | null | undefined): boolean {
+	return why != null && (why.kind === "unavailable" || why.kind === "refused" || why.kind === "not-running");
+}
+
+function paneOf(entry: TerminalEntry): TerminalResult<{ paneId: string }> {
+	return entry.paneId !== null
+		? { ok: true, paneId: entry.paneId }
+		: failure("refused", `'${entry.name}' is a tab of several panes; name one of its panes`);
+}
+
+/** An unprompted close of an owned tab must not destroy a foreign pane added after admission. */
+function resolveCloseTarget(entry: TerminalEntry, current: TerminalSnapshot): TerminalResult<{ targetId: string }> {
+	if (entry.kind === "tab" && entry.owned && !entry.hasForeignPanes) {
+		const latest = current.entries.find((item) => item.kind === "tab" && item.id === entry.id);
+		if (latest?.hasForeignPanes) {
+			if (entry.paneId === null) return failure("refused", `'${entry.name}' now holds surfaces this session did not open`);
+			return { ok: true, targetId: entry.paneId };
+		}
+	}
+	return { ok: true, targetId: entry.id };
+}
+
 export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	const surfaceUnavailable = options.surface === "tui" ? null : SURFACE_UNAVAILABLE[options.surface];
 	const registry = new TerminalRegistry();
@@ -364,6 +386,8 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	let watching: Promise<TerminalResult> | null = null;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let legacy = false;
+	let legacySeq = 0;
+	let legacyAppliedSeq = 0;
 	let eventsBroken = false;
 	let disposed = false;
 	/** This PanCode's own tab and pane as of the last list; null before it. */
@@ -404,6 +428,15 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		return { ok: true, mode: "local", binding, client: binding.client };
 	};
 
+	const scheduleRetry = (why?: PantermControlFailure | null): void => {
+		if (disposed || retry || isPermanentChannelFailure(why)) return;
+		retry = setTimeout(() => {
+			retry = undefined;
+			if (!disposed && !watching) void snapshot();
+		}, 1000);
+		retry.unref();
+	};
+
 	const watchLegacy = (client: PantermClient): void => {
 		if (stopEvents !== null || eventsBroken || disposed) return;
 		stopEvents = client.subscribe(
@@ -413,28 +446,27 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			},
 			(ended) => {
 				stopEvents = null;
-				// A stream PanTerm refused or that is gone stays off; a transient drop reconnects on the next snapshot.
-				if (ended !== null && (ended.kind === "unavailable" || ended.kind === "refused" || ended.kind === "not-running"))
+				// A stream PanTerm refused or that is gone stays off; a transient drop reconnects automatically.
+				if (isPermanentChannelFailure(ended)) {
 					eventsBroken = true;
+					return;
+				}
+				watching = null;
+				scheduleRetry(ended);
 			},
 		);
 	};
 
 	const connectWindow = async (client: PantermClient, self: TerminalBinding["self"]): Promise<TerminalResult> => {
-		if (!client.watch) {
+		if (legacy || !client.watch) {
 			legacy = true;
 			return { ok: true };
 		}
-		const reconnect = (): void => {
+		const reconnect = (why?: PantermControlFailure): void => {
 			watching = null;
 			listedSelf = null;
 			stopEvents = null;
-			if (disposed || retry) return;
-			retry = setTimeout(() => {
-				retry = undefined;
-				if (!disposed && !watching) void snapshot();
-			}, 1000);
-			retry.unref();
+			scheduleRetry(why);
 		};
 		const result = await client.watch((surfaces) => {
 			if (disposed) return;
@@ -447,7 +479,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				legacy = true;
 				return { ok: true };
 			}
-			reconnect();
+			reconnect(result);
 			return result;
 		}
 		if (disposed) result.unsubscribe();
@@ -466,10 +498,15 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (!connected.ok) return connected;
 		if (legacy) {
 			watchLegacy(bound.client);
+			const seq = ++legacySeq;
 			const listed = await bound.client.list();
 			if (!listed.ok) return listed;
-			registry.reconcile(listed.surfaces);
-			listedSelf = bound.binding.self;
+			if (seq > legacyAppliedSeq) {
+				legacyAppliedSeq = seq;
+				registry.reconcile(listed.surfaces);
+				listedSelf = bound.binding.self;
+				notifyListeners();
+			}
 		}
 		if (disposed || !listedSelf) return failure("unavailable", "window watch ended");
 		return {
@@ -528,11 +565,17 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (taskBoard && placement.where === "float") {
 			const existing = listed.snapshot.entries.find((e) => e.owned && e.taskBoard && !e.exited);
 			if (existing) {
+				let entry = existing;
 				if (existing.hidden || existing.tabId !== placement.target || existing.place !== "float") {
 					const moved = await move(existing, placement);
 					if (!moved.ok) return moved;
+					const refreshed = await snapshot();
+					const updated = refreshed.ok
+						? refreshed.snapshot.entries.find((item) => item.paneId === existing.paneId)
+						: undefined;
+					if (updated) entry = updated;
 				}
-				return { ok: true, entry: existing, note: "The task board was already open." };
+				return { ok: true, entry, note: "The task board was already open." };
 			}
 		}
 		const built = await programFor(plan, binding, sessionId);
@@ -595,6 +638,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		}
 		if (!legacy && !(await waitForPane(paneId)))
 			return failure("failed", `'${plan.name}' opened but was not reported by the window`);
+		if (legacy) legacyAppliedSeq = ++legacySeq;
 		registry.markOpened(launched, paneId);
 		if (taskBoard) notifyListeners();
 		// PanTerm selects what it opens in the strip; the operator's keyboard stays with this PanCode, as worker lane tabs do.
@@ -666,8 +710,13 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const bound = await bind();
 		if (!bound.ok) return bound;
 		if (bound.mode === "remote-lane") return await bound.remote.close(entry);
-		const closed = await bound.client.close(entry.id);
-		if (closed.ok && legacy) registry.forget(entry.id);
+		const target = resolveCloseTarget(
+			entry,
+			registry.snapshot(options.sessionId(), bound.binding.self.paneId, bound.binding.self.tabId),
+		);
+		if (!target.ok) return target;
+		const closed = await bound.client.close(target.targetId);
+		if (closed.ok && legacy) registry.forget(target.targetId);
 		return closed;
 	};
 	/** A request only a tab takes. `moved` says where the tab went, for a window whose events are not heard. */
@@ -688,10 +737,6 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		}
 		return result;
 	};
-	const paneOf = (entry: TerminalEntry): TerminalResult<{ paneId: string }> =>
-		entry.paneId !== null
-			? { ok: true, paneId: entry.paneId }
-			: failure("refused", `'${entry.name}' is a tab of several panes; name one of its panes`);
 
 	const move: TerminalHost["move"] = async (entry, placement) => {
 		const pane = paneOf(entry);
