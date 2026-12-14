@@ -666,7 +666,7 @@ describe("saved session history over shared reads lane", () => {
 			JSON.stringify({
 				...withoutPv,
 				id: "bad-no-pv",
-				clioCoderVersion: "0.8.5-dev",
+				legacyVersion: "0.8.5-dev",
 				endedAt: "2026-11-28T10:00:00.000Z",
 			}),
 			[header("bad-no-pv")],

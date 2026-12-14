@@ -794,12 +794,12 @@ describe("bash-output-cap", () => {
 		}
 	});
 
-	it("keeps both bash output ends in a 16 KiB model context including multibyte text", () => {
+	it("keeps both bash output ends within context.toolResultMaxBytes including multibyte text", () => {
 		const output = `HEAD matches\n${"€ x ".repeat(6000)}\nTAIL diagnostic`;
 		const result = shapeToolResult(
 			asBuiltin(bashTool),
 			{ kind: "ok", output },
-			{ sessionId: "head-tail" },
+			{ sessionId: "head-tail", toolResultMaxBytes: 16 * 1024 },
 			BASH_DEFAULT_RESULT_DISPOSITION,
 		);
 		strictEqual(result.kind, "ok");

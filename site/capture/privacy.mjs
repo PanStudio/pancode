@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// The privacy scan for everything the capture harness publishes: machine and
-// operator names, private addresses, credential shapes, and gateway model
-// ids. Nothing that matches is written to the site. Tested by
-// `node --test site/capture/tests/privacy.test.mjs`.
+// The privacy scan for everything the capture harness publishes: operator
+// names, private addresses, credential shapes, and machine-local patterns such
+// as host names and gateway model ids. Nothing that matches is written to the
+// site. Tested by `node --test site/capture/tests/privacy.test.mjs`.
+
+import { existsSync, readFileSync } from "node:fs";
 
 // Strips terminal control sequences, enough for scanning the output text.
 const ESC = "\u001b";
@@ -18,9 +20,27 @@ export const plain = (text) => controls.reduce((value, pattern) => value.replace
 
 const HOME = "/home/researcher";
 const homePath = /\/home\/(?!researcher(?![\w.-]))[a-z]/g;
+
+// Host names and gateway prefixes are the capturing machine's own, so they never
+// live in this tracked file (#66). Each line of PANCODE_CAPTURE_DENY, of the file
+// PANCODE_CAPTURE_DENY_FILE names, and of the untracked site/capture/deny.local is
+// one case-insensitive regex; blank lines and lines starting with # are skipped.
+const denyLines = (text) =>
+	text
+		.split(/\r?\n/u)
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0 && !line.startsWith("#"));
+const denyFile = (path) => (path && existsSync(path) ? denyLines(readFileSync(path, "utf8")) : []);
+function localDenyPatterns(env = process.env, localFile = new URL("deny.local", import.meta.url)) {
+	return [
+		...denyLines(env.PANCODE_CAPTURE_DENY ?? ""),
+		...denyFile(env.PANCODE_CAPTURE_DENY_FILE),
+		...denyFile(localFile),
+	].map((source) => [new RegExp(source, "iu"), "a machine-local name"]);
+}
+
 const patterns = [
-	[/mini\//i, "a gateway model id"],
-	[/\b(?:blade|mini|dragon|zbook|dynamo)\b/i, "a host name"],
+	...localDenyPatterns(),
 	[/\b192\.168\.\d/, "a private address"],
 	[/\b10\.\d+\.\d+\.\d+\b/, "a private address"],
 	[/\b(?:sk|ghp|gho|github_pat|xox[bp]|AKIA)[-_][A-Za-z0-9_-]{12,}/, "a key shape"],

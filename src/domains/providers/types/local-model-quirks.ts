@@ -95,6 +95,12 @@ export interface LocalModelQuirks {
 	thinking?: ThinkingQuirks;
 	chatTemplateKwargs?: ChatTemplateKwargsQuirks;
 	harmony?: HarmonyQuirks;
+	/**
+	 * `drop` sends assistant tool turns without their reasoning, for a model that copies replayed reasoning
+	 * and so repeats the call it led to. Request only; the saved transcript keeps it. Unset keeps the replay,
+	 * which Harmony and providers that require the field depend on (#66).
+	 */
+	toolTurnReasoning?: "keep" | "drop";
 }
 
 const HARMONY_REASONING_FIELDS: ReadonlyArray<HarmonyReasoningField> = [
@@ -308,5 +314,7 @@ export function extractLocalModelQuirks(raw: unknown): LocalModelQuirks | undefi
 	if (chatTemplateKwargs) out.chatTemplateKwargs = chatTemplateKwargs;
 	const harmony = extractHarmonyQuirks(raw.harmony);
 	if (harmony) out.harmony = harmony;
+	if (raw.toolTurnReasoning === "keep" || raw.toolTurnReasoning === "drop")
+		out.toolTurnReasoning = raw.toolTurnReasoning;
 	return Object.keys(out).length > 0 ? out : undefined;
 }

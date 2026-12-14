@@ -84,7 +84,7 @@ export function createWorkerBounds(scope: WorkerRunScope) {
 		const wallLimits = input.limits?.time;
 		const now = input.now ?? Date.now;
 		const synthesisDelayMs = input.synthesisAt === undefined ? undefined : Math.max(0, input.synthesisAt - now());
-		// Qwopus 3.8 explored context init's whole 240 s ceiling one read at a time and was
+		// A local 27B model explored context init's whole 240 s ceiling one read at a time and was
 		// aborted before submitting. A host deadline ends exploration while the terminal round fits.
 		const synthesisTimer =
 			synthesisDelayMs === undefined

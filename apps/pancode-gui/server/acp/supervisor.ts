@@ -113,7 +113,7 @@ import {
 	type AcpAutonomyLevelSchema as AutonomyLevel,
 	AcpSafeSettings as SafeSettings,
 } from "../../contracts/wire.js";
-import { ACP_CONTEXT_STATUS_METHOD } from "../pancode/http-shims.js";
+import { ACP_CONTEXT_STATUS_METHOD, DEFAULT_SETTINGS } from "../pancode/http-shims.js";
 import { withLedgerDisplay } from "../services/context-display.js";
 import type { EventHub } from "../services/event-hub.js";
 import { AppProblem, projected } from "../services/problem.js";
@@ -145,8 +145,8 @@ const COMMAND_TIMEOUT_MS = 10 * 60_000;
 const PARK_AFTER_MS = 5 * 60_000;
 /** The ownership row's place for an installation read, which has no recent workspace. */
 const INSTALLATION_CONTROL = "installation";
-/** The `interface.guiTurnCapacity` default and bounds; PanCode's settings validation enforces the same range. */
-const DEFAULT_TURN_CAPACITY = 4;
+/** The `interface.guiTurnCapacity` default comes from PanCode's settings schema; its `int(1, 16)` check bounds it (#66). */
+const DEFAULT_TURN_CAPACITY = DEFAULT_SETTINGS.interface.guiTurnCapacity;
 const MAX_TURN_CAPACITY = 16;
 /** A value outside 1..16 or not a whole number keeps the default rather than unlimiting or stalling turns. */
 function boundedTurnCapacity(value: unknown) {

@@ -17,6 +17,7 @@ import {
 	type ToolSourceInfo,
 	type ToolSpec,
 } from "./tool-spec.js";
+import { DEFAULT_MAX_BYTES } from "./truncate.js";
 
 function withSourceInfo<T extends ToolSpec>(spec: T, sourceInfo: ToolSourceInfo): T {
 	return { ...spec, sourceInfo };
@@ -268,6 +269,8 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		uiLabel: "Shell",
 		resultSizePolicy: {
 			...summaryPolicy("Use a narrower command or a dedicated verification/read/search tool to inspect omitted output."),
+			// Context follows `context.toolResultMaxBytes`; the 16 KiB summary ceiling would cap the setting (#66).
+			maxBytes: DEFAULT_MAX_BYTES,
 			offloadMaxBytes: BASH_HARD_CAP_BYTES,
 		},
 		resultDisposition: BASH_DEFAULT_RESULT_DISPOSITION,

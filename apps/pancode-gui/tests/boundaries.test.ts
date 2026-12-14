@@ -54,6 +54,7 @@ const httpModules = new Map([
 	["src/core/package-root.ts", new Set(["readPantermVersion", "resolvePackageRoot"])],
 	["src/core/path-containment.ts", new Set(["relativePathEscapes"])],
 	["src/core/context-operation.ts", new Set(["ACP_CONTEXT_STATUS_METHOD"])],
+	["src/core/defaults.ts", new Set(["DEFAULT_SETTINGS"])],
 	[
 		"src/core/process-identity.ts",
 		new Set(["ownerIdentity", "ownerState", "processAlive", "processBirthToken", "processIsZombie"]),

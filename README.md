@@ -268,9 +268,8 @@ This summary is not the license. The full terms are in [LICENSE](LICENSE).
 
 ## Author
 
-PanCode is written and maintained by Anthony Kougkas
-([@akougkas](https://github.com/akougkas)). For a commercial license, write
-to `a.kougkas@gmail.com`.
+PanCode is written and maintained by [PanStudio](https://github.com/PanStudio).
+For a commercial license, write to `contact@pancode.dev`.
 
 PanCode speaks [ACP](https://agentclientprotocol.com) and [MCP](https://modelcontextprotocol.io).
 It uses two [Pi libraries](https://github.com/earendil-works/pi): `pi-ai` for

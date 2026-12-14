@@ -31,6 +31,7 @@ import {
 } from "../hygiene/docs-and-inventories.js";
 import { checkHubSpec } from "../hygiene/hub-spec.js";
 import { checkPackaging } from "../hygiene/packaging.js";
+import { checkPrivateLeaks } from "../hygiene/private-leaks.js";
 import {
 	checkGitignoredReference,
 	checkHubPin,
@@ -107,6 +108,7 @@ const allChecks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["packaging", checkPackaging],
 	["gitignored-reference", checkGitignoredReference],
 	["tracked-ignored", checkTrackedIgnored],
+	["private-leaks", checkPrivateLeaks],
 	["prompts", checkPromptsDocLinks],
 	["prompt-preconditions", checkPromptPreconditions],
 ];

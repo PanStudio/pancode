@@ -48,6 +48,9 @@ AGENTS.md
 /docs/sprints/
 /docs/release-notes/
 /apps/*/notes/
+# Machine-local capture deny patterns (host names, gateway prefixes), read by
+# site/capture/privacy.mjs (#66).
+/site/capture/deny.local
 *HANDOFF*.md
 /CODEX_*.md
 /ROOT-CAUSE.md

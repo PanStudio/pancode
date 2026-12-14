@@ -37,33 +37,33 @@ import {
 import { shapeToolResult, writeToolOffloadWithError } from "./result-shaping.js";
 import { shellExitSpeaksForCommand } from "./shell-exit-scope.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
-import { DEFAULT_MAX_LINES, truncateTailAtToken } from "./truncate.js";
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateTailAtToken } from "./truncate.js";
 import { byteLength, truncateUtf8 } from "./truncate-utf8.js";
 
-// Operator presentation cap, tail-biased because diagnostics usually land last.
+// Operator presentation cap, tail-biased because diagnostics usually land last. Display only: what reaches the
+// model is bounded by `context.toolResultMaxBytes` (#66).
 export const BASH_DISPLAY_MAX_BYTES = 16 * 1024;
-// What a bounded result leaves in the model's context, which every later
-// request resends. A 16 KB tail kept the least useful end of a search: three
-// rg results held 51 KB of campaign T3's transcript. Head and tail keep the
-// first matches and the closing diagnostics, at 16 KiB in total.
-const BASH_CONTEXT_MAX_BYTES = 16 * 1024;
+// A context disposition defers to the registry's hard cap, the smaller of the tool policy and the session's
+// `context.toolResultMaxBytes`, so no bash-only constant caps the setting from below (#66). A bounded result keeps
+// head and tail: a tail alone kept the least useful end of a search.
+const BASH_CONTEXT_MAX_BYTES = DEFAULT_MAX_BYTES;
 type BashOutputPolicy = "full" | "bounded" | "summary" | "metadata-only";
 
 const BASH_OUTPUT_POLICIES = new Set<BashOutputPolicy>(["full", "bounded", "summary", "metadata-only"]);
 
 function bashContextDisposition(policy: BashOutputPolicy): ToolResultContextDisposition & { maxBytes: number } {
 	if (policy === "full") {
-		return { mode: "full", maxBytes: BASH_DISPLAY_MAX_BYTES, downgradeExcerpt: "tail" };
+		return { mode: "full", maxBytes: BASH_CONTEXT_MAX_BYTES, downgradeExcerpt: "tail" };
 	}
 	if (policy === "summary") {
 		return {
 			mode: "summary",
-			maxBytes: BASH_DISPLAY_MAX_BYTES,
+			maxBytes: BASH_CONTEXT_MAX_BYTES,
 			strategy: "diagnostic",
 			redact: true,
 		};
 	}
-	if (policy === "metadata-only") return { mode: "metadata-only", maxBytes: BASH_DISPLAY_MAX_BYTES };
+	if (policy === "metadata-only") return { mode: "metadata-only", maxBytes: BASH_CONTEXT_MAX_BYTES };
 	return { mode: "bounded", maxBytes: BASH_CONTEXT_MAX_BYTES, excerpt: "head-tail" };
 }
 
@@ -115,7 +115,6 @@ function closedLikeSource(rawOutput: string, shown: string): string {
 
 /** Bound a cumulative live snapshot without writing an offload file per tick. */
 export function shapeBashProgress(rawOutput: string, outputBytes: number, policy: BashOutputPolicy): ToolResult {
-	const disposition = normalizedBashDisposition(policy);
 	let output: string;
 	if (policy === "metadata-only") {
 		output = `bash: running; captured ${outputBytes} bytes; stdout/stderr omitted by metadata-only policy`;
@@ -124,7 +123,7 @@ export function shapeBashProgress(rawOutput: string, outputBytes: number, policy
 	} else {
 		const { content } = truncateTailAtToken(
 			rawOutput,
-			{ maxLines: DEFAULT_MAX_LINES, maxBytes: disposition.context.maxBytes },
+			{ maxLines: DEFAULT_MAX_LINES, maxBytes: BASH_DISPLAY_MAX_BYTES },
 			"all",
 		);
 		output = closedLikeSource(rawOutput, content);
@@ -189,8 +188,10 @@ function observedLinesDetail(
 	rawOutput: string,
 	policy: BashOutputPolicy,
 	cwd: string,
+	toolResultMaxBytes: number | undefined,
 ): { observedLines?: Record<string, number[]> } {
-	if ((policy !== "bounded" && policy !== "full") || byteLength(rawOutput) > BASH_CONTEXT_MAX_BYTES - 1024) return {};
+	const contextMaxBytes = Math.min(BASH_CONTEXT_MAX_BYTES, toolResultMaxBytes ?? BASH_CONTEXT_MAX_BYTES);
+	if ((policy !== "bounded" && policy !== "full") || byteLength(rawOutput) > contextMaxBytes - 1024) return {};
 	const observedLines = bashObservedLines(command, rawOutput, cwd);
 	return observedLines === undefined ? {} : { observedLines };
 }
@@ -572,7 +573,7 @@ async function startBash(
 				message,
 				details: {
 					...bashResultDetails(result, rawOutput, "nonzero", elapsedMs, receiptCommand),
-					...observedLinesDetail(command, rawOutput, outputPolicy, cwd),
+					...observedLinesDetail(command, rawOutput, outputPolicy, cwd, options?.toolResultMaxBytes),
 				},
 			});
 		}
@@ -583,7 +584,7 @@ async function startBash(
 			output: `${body}${pipeNote}${observeToolsNudge(command, options?.sessionId)}${pancodeIssueNudge(command)}`,
 			details: {
 				...bashResultDetails(result, rawOutput, pipeClosed ? "nonzero" : "success", elapsedMs, receiptCommand),
-				...observedLinesDetail(command, rawOutput, outputPolicy, cwd),
+				...observedLinesDetail(command, rawOutput, outputPolicy, cwd, options?.toolResultMaxBytes),
 			},
 		});
 	} catch (err) {
