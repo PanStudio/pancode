@@ -360,6 +360,7 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 					recordToolFinish(toolStats, {
 						tool: child.capability,
 						outcome: child.admission.outcome,
+						...(child.admission.unresolved ? { unresolved: true } : {}),
 						notExecuted: resultNotExecuted(child.result),
 					});
 					const guardBlock = child.admission.decision === "blocked" && child.admission.reasonCode === TOOL_GUARD_REASON_CODE;

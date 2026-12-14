@@ -855,6 +855,8 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				...(reading.changedPaths.length > 0 ? reading.changedPaths : reading.paths),
 			]);
 			validationOutcomes.clear();
+			notRunAliases.clear();
+			notRunChecks.clear();
 			baselineFailures.clear();
 			checkOutcomes.clear();
 			outcomeSequence.clear();
@@ -1063,7 +1065,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 							...effects,
 							mutationRevision: call?.revision ?? effects.mutationRevision,
 						});
-					} else {
+					} else if (effects.mutationRevision === mutationRevision) {
 						recordNotRunAliases(effects, notRunAliases, notRunChecks);
 						if (checkingCalls.has(toolCallId)) checkingCalls.set(toolCallId, "blocked");
 					}
@@ -1205,7 +1207,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				validationCommands: new Set(validationCommands),
 				validationOutcomes: new Map(validationOutcomes),
 				checkOutcomes: new Map(checkOutcomes),
-				notRunChecks: new Set(notRunChecks),
+				notRunChecks: new Set([...notRunChecks].filter((key) => !checkOutcomes.has(key))),
 				...(baselineFailures.size > 0 ? { baselineFailures: new Set(baselineFailures) } : {}),
 				mutationObserved: mutationRevision > 0,
 				checksAllBlocked: checkingCalls.size > 0 && [...checkingCalls.values()].every((outcome) => outcome === "blocked"),

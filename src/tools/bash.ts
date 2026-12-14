@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { accessSync, constants } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { Type } from "typebox";
@@ -27,7 +28,6 @@ import { readCommand } from "../domains/safety/command-reading.js";
 import { isCheckStep } from "../domains/safety/shell-command-verdict.js";
 import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { CumulativeOutputMask } from "../lib/output-mask/output-mask.js";
-import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import { backgroundShellLabel } from "./background-work.js";
 import { bashObservedLines } from "./bash-observed-lines.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
@@ -149,36 +149,68 @@ export function shapeBashProgress(rawOutput: string, outputBytes: number, policy
 	};
 }
 
-/** A check that started can itself exit 126/127. Require both the shell's diagnostic and a missing launcher (#77). */
-function checkCouldNotStart(command: string, cwd: string, result: BashCommandResult, echoed: number | null): boolean {
-	const code = echoed ?? result.exitCode;
-	if (code !== 126 && code !== 127) return false;
+/** Keep `link/..` intact: the kernel must follow the link before stepping up (#77). */
+function unavailableLauncher(launcher: string, cwd: string): boolean {
+	const search = bashSearchPath();
+	if (search === null || process.platform === "win32") return false;
+	const candidates = launcher.includes("/")
+		? [launcher]
+		: search.split(path.delimiter).map((dir) => `${dir || "."}/${launcher}`);
+	return candidates.every((file) => {
+		try {
+			accessSync(path.isAbsolute(file) ? file : `${cwd}/${file}`, constants.X_OK);
+			return false;
+		} catch (error) {
+			return (
+				error instanceof Error &&
+				"code" in error &&
+				(error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "EACCES")
+			);
+		}
+	});
+}
+
+/** A running check can remove its own executable and print a shell diagnostic. Probe both sides of the call (#77). */
+function missingCheckLauncher(command: string, cwd: string): string | undefined {
 	const [step, next, ...rest] = readCommand(command).checkSteps;
-	if (!step?.literal || step.grouped || step.check !== 0 || !isCheckStep(step)) return false;
+	if (!step?.literal || step.grouped || step.check !== 0 || !isCheckStep(step)) return undefined;
 	const launcher = step.argv[0];
-	if (!launcher) return false;
+	if (!launcher) return undefined;
 	const redirects = step.tokens.length - step.argv.length;
-	if (redirects && !(redirects === 3 && command.slice(0, step.tokens.at(-1)?.end).endsWith(" 2>&1"))) return false;
+	if (redirects && !(redirects === 3 && command.slice(0, step.tokens.at(-1)?.end).endsWith(" 2>&1"))) return undefined;
 	const pipe =
 		step.joinedBy === "|" &&
 		next?.argv[0] === "tail" &&
 		next.literal &&
 		next.tokens.length === next.argv.length &&
 		rest.length === 0;
-	if (next && echoed === null && !pipe) return false;
-	const diagnostic = (pipe && !result.stderr ? result.stdout : result.stderr).trim();
+	if (next && step.joinedBy !== ";" && !pipe) return undefined;
+	return unavailableLauncher(launcher, cwd) ? launcher : undefined;
+}
+
+function checkCouldNotStart(
+	command: string,
+	cwd: string,
+	result: BashCommandResult,
+	echoed: number | null,
+	launcher: string,
+): boolean {
+	const code = echoed ?? result.exitCode;
+	if (code !== 126 && code !== 127) return false;
+	const [step] = readCommand(command).checkSteps;
+	if (step?.joinedBy === ";" && echoed === null) return false;
+	const merged = step && step.tokens.length !== step.argv.length;
+	const diagnostic = (merged ? result.stdout : result.stderr).trim().split("\n");
+	if (echoed !== null && merged) diagnostic.pop();
+	if (diagnostic.length !== 1 || (merged ? result.stderr : echoed === null && result.stdout)) return false;
 	const match =
 		/^(?:\/[^:\n]*\/)?bash: (?:line \d+: )?([^:\n]+): (command not found|No such file or directory|Permission denied|Is a directory)$/u.exec(
-			diagnostic,
+			diagnostic[0] ?? "",
 		);
 	const named = match?.[1];
 	if (!named || (named !== launcher && !(code === 126 && path.isAbsolute(named) && path.basename(named) === launcher)))
 		return false;
-	const search = bashSearchPath();
-	if (search === null) return false;
-	const dirs = launcher.includes("/") ? [path.resolve(cwd, path.dirname(launcher))] : search.split(path.delimiter);
-	const PATH = dirs.map((dir) => path.resolve(cwd, dir)).join(path.delimiter);
-	return findExecutableOnPath(path.basename(launcher), { env: { PATH } }) === null;
+	return unavailableLauncher(launcher, cwd);
 }
 
 /** Compare the whole failure before display truncation. Only the test summary's elapsed time can vary (#77). */
@@ -203,6 +235,7 @@ function bashResultDetails(
 	elapsedMs?: number,
 	command?: string,
 	cwd?: string,
+	launcher?: string,
 ): ToolResultDetails {
 	const exitSpeaks = command === undefined || shellExitSpeaksForCommand(command);
 	// `check; echo "EXIT=$?"` printed the check's own status; the completion assessor judges the check on it.
@@ -214,7 +247,7 @@ function bashResultDetails(
 		// The model read a chained command's trailing `echo` status as the suite's; say whose status this is.
 		...(exitSpeaks ? {} : { exitScope: "last-command" }),
 		...(checkExitCode === null ? {} : { checkExitCode }),
-		...(command !== undefined && cwd !== undefined && checkCouldNotStart(command, cwd, result, checkExitCode)
+		...(command && cwd && launcher && checkCouldNotStart(command, cwd, result, checkExitCode, launcher)
 			? { unresolved: true }
 			: {}),
 		// `message` trims the output, and a killed process's last line releases only if whitespace finished it (#446).
@@ -545,6 +578,8 @@ async function startBash(
 				options.onUpdate?.(shapeBashProgress(output, progress.outputBytes, outputPolicy));
 			};
 		}
+		const receiptCommand = withoutLeadingCdTo(command, cwd);
+		const launcher = missingCheckLauncher(receiptCommand, cwd);
 		const startedAt = performance.now();
 		const captured = await runBashCommand(command, runOptions);
 		const elapsedMs = Math.round(performance.now() - startedAt);
@@ -565,8 +600,6 @@ async function startBash(
 		const { error, aborted, timedOut, outputCapped } = result;
 		const limit: BashTimeoutLimit = captured.timeoutLimit ?? { by: "timeout", ms: requested };
 		const rawOutput = combineSafeOutput(result);
-		// The receipt speaks for the command after a leading `cd` into the directory it already ran in (XR-9).
-		const receiptCommand = withoutLeadingCdTo(command, cwd);
 		// Command output cannot speak in the host's voice: a `[middleware:` line or a reminder tag in it is made inert,
 		// so only the notes appended below read as host notes.
 		const shown = neutralizeFraming(rawOutput);
@@ -634,7 +667,7 @@ async function startBash(
 				kind: "error",
 				message,
 				details: {
-					...bashResultDetails(result, rawOutput, "nonzero", elapsedMs, receiptCommand, cwd),
+					...bashResultDetails(result, rawOutput, "nonzero", elapsedMs, receiptCommand, cwd, launcher),
 					...(digest !== undefined ? { checkFailureDigest: digest } : {}),
 					...observedLinesDetail(command, rawOutput, outputPolicy, cwd, options?.toolResultMaxBytes),
 				},
@@ -646,7 +679,15 @@ async function startBash(
 			kind: "ok",
 			output: `${body}${pipeNote}${observeToolsNudge(command, options?.sessionId)}${pancodeIssueNudge(command)}`,
 			details: {
-				...bashResultDetails(result, rawOutput, pipeClosed ? "nonzero" : "success", elapsedMs, receiptCommand, cwd),
+				...bashResultDetails(
+					result,
+					rawOutput,
+					pipeClosed ? "nonzero" : "success",
+					elapsedMs,
+					receiptCommand,
+					cwd,
+					launcher,
+				),
 				...observedLinesDetail(command, rawOutput, outputPolicy, cwd, options?.toolResultMaxBytes),
 			},
 		});

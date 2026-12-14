@@ -377,6 +377,7 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 		...(resultFacts ? { callFacts: resultFacts } : {}),
 		...(verdict.executionStarted === true ? { executionStarted: true as const } : {}),
 		...(verdict.executionDecisions !== undefined ? { executionDecisions: verdict.executionDecisions } : {}),
+		...(verdict.result.details?.unresolved === true ? { unresolved: true as const } : {}),
 		...(verdict.result.kind === "ok" && verdict.result.details?.notExecuted === OBSERVATION_BUDGET_NOT_EXECUTED
 			? { notExecuted: OBSERVATION_BUDGET_NOT_EXECUTED }
 			: {}),
@@ -388,7 +389,6 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 				...withResultFacts,
 				reason: verdict.result.message,
 				decision: verdict.decision,
-				...(verdict.result.details?.unresolved === true ? { unresolved: true as const } : {}),
 			},
 			verdict.result,
 		);

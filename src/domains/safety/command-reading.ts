@@ -229,7 +229,14 @@ function buildCheckSteps(command: string, bodyless: ReadonlyArray<ShellToken>): 
 			start = pastIdentityPrefix(step.argv, start);
 		}
 		const literal = shellCommandWords(step.tokens).every((token) => {
-			if (token.substitutions?.length || token.hiddenContent || token.ansiCQuoted || token.homeRelative) return false;
+			if (
+				token.substitutions?.length ||
+				token.hiddenContent ||
+				token.ansiCQuoted ||
+				token.homeRelative ||
+				token.unquotedBrace
+			)
+				return false;
 			const raw = command.slice(token.start, token.end);
 			if (/[$`]/u.test(raw) && !/^'[^']*'$/u.test(raw)) return false;
 			return token.quoted || !/[*?[]/u.test(token.value);

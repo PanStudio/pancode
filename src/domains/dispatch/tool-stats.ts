@@ -33,6 +33,7 @@ export interface ToolFinishPayload {
 	actionClass?: string;
 	/** An `ok` call that did no work (C-17); see `ToolFinishEvent.notExecuted`. */
 	notExecuted?: string | undefined;
+	unresolved?: boolean;
 }
 
 interface ToolStartPayload {
@@ -114,7 +115,7 @@ export function recordToolFinish(stats: Map<string, ToolCallStat>, payload: Tool
 	if (typeof payload.durationMs === "number" && Number.isFinite(payload.durationMs) && payload.durationMs >= 0) {
 		existing.totalDurationMs += payload.durationMs;
 	}
-	if (payload.outcome === "ok" && payload.notExecuted === "observation_budget")
+	if (payload.outcome === "ok" && (payload.notExecuted === "observation_budget" || payload.unresolved === true))
 		existing.withheld = (existing.withheld ?? 0) + 1;
 	else if (payload.outcome === "ok") existing.ok += 1;
 	else if (payload.outcome === "error") existing.errors += 1;

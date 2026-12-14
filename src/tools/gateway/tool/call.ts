@@ -243,9 +243,7 @@ export async function runGatewayCall(
 					? { terminate: true }
 					: {}),
 				// A verify step naming no declared check ran nothing; receipts must not fold it as a failed check.
-				...(verdict.kind === "ok" && verdict.result.kind === "error" && verdict.result.details?.unresolved === true
-					? { unresolved: true }
-					: {}),
+				...(verdict.kind === "ok" && verdict.result.details?.unresolved === true ? { unresolved: true } : {}),
 			}
 		: undefined;
 	if (verdict.kind === "blocked") {
