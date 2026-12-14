@@ -271,6 +271,9 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		// cancellation hooks so no hook can admit a fresh notice while close is in progress.
 		scope.closingSessions.set(id, close);
 		void (async (): Promise<Record<string, never>> => {
+			if (scope.openingSession !== null && session.id === scope.boundSessionId) {
+				await scope.openingSession.catch(() => undefined);
+			}
 			if (session.id === scope.boundSessionId) {
 				await options.chat.attach?.admit(null);
 				options.chat.attach?.closeSession?.("session closed");
