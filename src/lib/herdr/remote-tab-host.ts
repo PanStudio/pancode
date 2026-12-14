@@ -556,10 +556,15 @@ function readSocketIdentity(socketPath: string): { readonly dev: string; readonl
 	}
 }
 
+/** True only when this host has a real kernel birth-token source and `token` is a non-synthetic token. */
+function hasVerifiedBirthToken(token: string | null): token is string {
+	return BIRTH_TOKEN_SOURCE_AVAILABLE && token !== null && !token.startsWith("pid-");
+}
+
 function captureSpawnedHerdrServerIdentity(serverPid: number | undefined): HerdrServerIdentity | undefined {
 	if (serverPid === undefined || !Number.isInteger(serverPid) || serverPid <= 0) return undefined;
 	const birthToken = processBirthToken(serverPid);
-	if (BIRTH_TOKEN_SOURCE_AVAILABLE && birthToken === null) return undefined;
+	if (!hasVerifiedBirthToken(birthToken)) return undefined;
 	const proc: OwnerIdentity = { ...ownerIdentity(), pid: serverPid, birthToken };
 	if (liveOwnerState(proc) !== "alive") return undefined;
 	return { process: proc, apiSocketDev: "0", apiSocketIno: "0" };
@@ -571,7 +576,7 @@ function captureHerdrServerIdentity(
 ): HerdrServerIdentity | undefined {
 	if (serverPid === undefined || !Number.isInteger(serverPid) || serverPid <= 0) return undefined;
 	const birthToken = processBirthToken(serverPid);
-	if (BIRTH_TOKEN_SOURCE_AVAILABLE && birthToken === null) return undefined;
+	if (!hasVerifiedBirthToken(birthToken)) return undefined;
 	const proc: OwnerIdentity = { ...ownerIdentity(), pid: serverPid, birthToken };
 	if (liveOwnerState(proc) !== "alive") return undefined;
 	const socketId = readSocketIdentity(apiSocketPath);
@@ -582,7 +587,7 @@ function captureHerdrServerIdentity(
 function verifyManagedHerdrServerIdentity(meta: RemoteTabHostMetadata, env: NodeJS.ProcessEnv): string | null {
 	const expected = meta.herdrServer;
 	if (expected === undefined) return "managed herdr server identity is unavailable";
-	if (BIRTH_TOKEN_SOURCE_AVAILABLE && expected.process.birthToken === null) {
+	if (!hasVerifiedBirthToken(expected.process.birthToken)) {
 		return "managed herdr server birth token is unavailable";
 	}
 	const serverState = liveOwnerState(expected.process);
@@ -599,14 +604,13 @@ function verifyManagedHerdrServerIdentity(meta: RemoteTabHostMetadata, env: Node
 	return null;
 }
 
-/** True when a `creating` metadata record's recorded herdr server matches the live process (or socket once bound). */
+/** True when a `creating` metadata record's recorded herdr server matches the live process with a verified birth token. */
 function abandonedCreationServerVerified(meta: RemoteTabHostMetadata, env: NodeJS.ProcessEnv): boolean {
 	const expected = meta.herdrServer;
-	if (expected === undefined) return false;
+	if (expected === undefined || !hasVerifiedBirthToken(expected.process.birthToken)) return false;
 	if (expected.apiSocketDev !== "0" || expected.apiSocketIno !== "0") {
 		return verifyManagedHerdrServerIdentity(meta, env) === null;
 	}
-	if (BIRTH_TOKEN_SOURCE_AVAILABLE && expected.process.birthToken === null) return false;
 	return liveOwnerState(expected.process) === "alive";
 }
 
@@ -664,7 +668,7 @@ function resolveLiveOwner(identity: OwnerIdentity): { readonly state: OwnerState
 
 function resolveVerifiedSignalPid(identity: OwnerIdentity): number | null {
 	if (ownerIsThisProcess(identity)) return null;
-	if (BIRTH_TOKEN_SOURCE_AVAILABLE && identity.birthToken === null) return null;
+	if (!hasVerifiedBirthToken(identity.birthToken)) return null;
 	const resolved = resolveLiveOwner(identity);
 	if (resolved.state !== "alive" || resolved.hostPid === null || resolved.hostPid === process.pid) return null;
 	return resolved.hostPid;
@@ -1234,6 +1238,9 @@ export async function inspectRemoteTabHostSession(
 	if (meta.state === "ended") return statusReport(identity, ref, "ended", { meta });
 	if (meta.state === "creating") {
 		if (meta.creator !== undefined && liveOwnerState(meta.creator) === "gone") {
+			if (meta.herdrServer !== undefined && !hasVerifiedBirthToken(meta.herdrServer.process.birthToken)) {
+				return statusReport(identity, ref, "unknown", { meta, reason: "abandoned-creation" });
+			}
 			const ping = await herdrSocketRpc(herdrSocketPaths(ref, env).api, "ping", {}, 1_000);
 			const serverGone = !ping.ok && ping.error.code === "server_not_running";
 			const state = serverGone || abandonedCreationServerVerified(meta, env) ? "ended" : "unknown";
