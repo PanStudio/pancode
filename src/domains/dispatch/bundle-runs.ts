@@ -385,10 +385,15 @@ export function createRunTable(rt: DispatchRuntime) {
 		};
 	}
 
-	/** Register an opened run as active, stop it if its lease was lost during launch, arm its deadline, and wait for its running row to land (#428). */
+	/** Register an opened run as active, stop it if cancelled or its lease was lost during launch, arm its deadline, and wait for its running row to land (#428). */
 	async function activateRun(activeRun: ActiveRun, leaseId: string, runningRowPersisted: Promise<void>): Promise<void> {
 		active.set(activeRun.runId, activeRun);
-		rt.capacity.stopIfCapacityLost(activeRun.runId, leaseId);
+		const controlRoot = rt.control.controlRootOf(activeRun.runId);
+		if (rt.control.cancellationFor(controlRoot).signal.aborted) {
+			rt.contract.contract.abort(activeRun.runId, rt.control.cancellationReason(controlRoot));
+		} else {
+			rt.capacity.stopIfCapacityLost(activeRun.runId, leaseId);
+		}
 		rt.heartbeat.watchAssignmentDeadline(activeRun);
 		await runningRowPersisted;
 	}
