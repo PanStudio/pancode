@@ -426,8 +426,7 @@ function runPreview(
 		);
 		const transportWarnings = effectiveChanges.flatMap((change) => {
 			if (change.kind !== "connection") return [];
-			const next = candidate.connections.find((c) => c.id === change.id);
-			const warning = plainHttpWarning(next?.url, `connections.${change.id}`);
+			const warning = plainHttpWarning(change.connection.url, change.id);
 			return warning === null ? [] : [`warning: ${warning}`];
 		});
 		const basePreview = parsed.batch ? unifiedDiff : boundPreviewLines(summaryLines, 20, "more changed values");

@@ -151,16 +151,15 @@ export function plainHttpWarning(url: string | undefined, subject?: string): str
 	const hit = classifyPlainTransport(url);
 	if (hit === null) return null;
 	const actor = subject ? subject : "This endpoint";
-	const transport = hit.protocol === "ws:" ? "plain WebSocket (ws://)" : "plain HTTP";
-	const proto = hit.protocol === "ws:" ? "ws://" : "HTTP";
+	const transport = hit.protocol === "ws:" ? "plain ws://" : "plain HTTP";
 	const secure = hit.protocol === "ws:" ? "wss://" : "https://";
 	if (hit.scope === "shared") {
-		return `${actor} uses ${transport} on a shared address (100.64.0.0/10); ${proto} provides no encryption, so prompts and keys cross in the clear unless a tunnel protects it (for example Tailscale or SSH)`;
+		return `${actor} (${transport}, 100.64/10): prompts/keys unencrypted unless tunneled (Tailscale/SSH)`;
 	}
 	if (hit.scope === "private") {
-		return `${actor} uses ${transport} on a private/LAN address; ${proto} provides no encryption, so prompts and keys cross in the clear unless a tunnel protects it (use ${secure} or an SSH/VPN tunnel)`;
+		return `${actor} (${transport}, private/LAN): prompts/keys unencrypted unless tunneled (use ${secure})`;
 	}
-	return `${actor} uses ${transport} to a non-loopback address; ${proto} provides no encryption, so prompts and keys cross in the clear unless a tunnel protects it (use ${secure} or a tunnel)`;
+	return `${actor} (${transport}, non-loopback): prompts/keys unencrypted unless tunneled (use ${secure})`;
 }
 
 /** How every redeclared-connection refusal's fix begins; doctor keys on it to drop its generic `pancode configure` hint. */
